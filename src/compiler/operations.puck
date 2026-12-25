@@ -66,7 +66,7 @@ export enum Bit: u8 {
 }
 
 /// What a [Code.packed] does to vectors. Their lanes go by [Operation.kind]: `u32` for the four of 16 bytes, and `u8`,
-/// `u16`, `i32` for those of 4 bytes, and `u64` for vectors of 32 bytes.
+/// `u16`, `i32` for those of 4 bytes, and `u64` for vectors of 32 or 64 bytes, and for masks over these.
 export enum Vector: u8 {
   constant = 0         /// Reads its operand, or gives zeros without one.
   add = 1
@@ -105,7 +105,64 @@ export enum Vector: u8 {
   processor = 34       /// What CPUID says of a leaf and a subleaf.
   processor_lane = 35  /// A lane of that, on any processor.
   ones = 36            /// The number of set bits in each word, on the upper target.
+  // These read their lanes with a sign, of 32 or 64 bytes.
+  above = 37           /// All bits of the lanes of the first that are the greater ones.
+  least_signed = 38
+  greatest_signed = 39
+  add_held_signed = 40      /// The sum held to the ends of a lane of 1 or 2 bytes,
+  subtract_held_signed = 41  /// or the difference.
+  shift_right_signed = 42
+  magnitude = 43       /// Each lane without its sign.
+  pairs = 44           /// The products of lanes of 2 bytes, each two neighbours added.
+  multiply_signed = 45  /// The whole product of the lower halves of each word,
+  multiply_halves = 46  /// and that without a sign. [multiply] gives the lower half of a product.
+  choose_signed = 47          /// Each lane of the second or the third operand by the top bit of the first.
+  // What follows is there for 64 bytes alone ([Trait.broad]). A mask is the first of its operands.
+  total = 48           /// The sum of all lanes, which are words, in a general register.
+  compare = 49         /// The mask of the lanes that compare as [Operation.number] says ([Broad]).
+  choose = 50          /// Each lane of the second or the third operand by the mask,
+  keep = 51            /// or of the second one, or zero.
+  pack = 52            /// The lanes of the second operand that the mask has, one behind the other, and zeros.
+  load_lanes = 53      /// Reads the lanes of the mask, the second operand, and gives zeros in the others.
+  store_lanes = 54     /// Writes the lanes of the mask, the third operand.
+  first_lanes = 55     /// The mask of as many of the first lanes as the operand says.
+  which = 56           /// The bits of a mask in a general register.
+  mask_constant = 57   /// The mask that its operand is, or that of all lanes without one.
+  mask_and = 58
+  mask_or = 59
+  mask_xor = 60
+  mask_not = 61
+  // For 32 bytes, and [lookup] and [pairs_bytes] for 64 too.
+  marks = 62           /// The top bit of each lane.
+  lookup = 63          /// Each byte of the first operand that the byte of the second names, from 0 to 15, at its side.
+  /// The products of bytes, the second with a sign, each two neighbours added in 16 bits and held to their ends.
+  pairs_bytes = 64
+  squeeze = 65         /// Does what [pack] does, for 32 bytes.
+  /// The bytes of the word that its last operand is, put side by side as the entry of a table at the first says.
+  pack_word = 66
 }
+
+/// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
+export const among: i32 = 256
+/// The same where it asks for zero: of the bits that its first two operands share.
+export const shared: i32 = 512
+/// And where the lanes have a sign.
+export const signed: i32 = 1024
+
+/// What a [Vector.compare] asks, by the numbers of the processor. The last two ask it of a lane and zero.
+export enum Broad: u8 {
+  equal = 0
+  less = 1
+  at_most = 2
+  unequal = 4
+  at_least = 5
+  greater = 6
+  is_some = 16
+  is_zero = 17
+}
+
+/// How a [Vector.constant] of 64 bytes is made: from memory, zeros, all bits, or one word from memory for all.
+export enum Filled: u8 { memory = 0 zeros = 1 ones = 2 word = 3 }
 
 /// An [Operation.share] of all runs, and one that nobody counted.
 export const always: u32 = 1 << 31
@@ -133,6 +190,8 @@ export flags Trait: u16 {
   swapped = 64         /// The bytes lie in memory the other way round.
   bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
   asked = 256          /// Something behind it takes the truth value that it gives from the flags.
+  broad = 512          /// Its vectors have 64 bytes.
+  around = 1024        /// It stands around the part of the function that calls ([Splits]).
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].
@@ -201,7 +260,6 @@ export struct Function {
   buffers: [u32]       /// The bytes of each buffer, a multiple of 16.
   labels: u32          /// Its labels have the numbers below this one.
   outgoing: u32        /// The most slots that a call takes for its operands.
-  framed: bool         /// Whether it has a frame even if it keeps nothing there.
   ordered: bool        /// Whether other threads see the order of its reads.
   outside: bool        /// Whether code of others calls it.
 }
@@ -250,3 +308,8 @@ export positional fn named(o: Operand) -> u32 { return wrap(o.number >> 32) }
 export positional fn base(o: Operand) -> u8 { return wrap(o.number >> 40) }
 export positional fn index(o: Operand) -> u8 { return wrap(o.number >> 48) }
 export positional fn scale(o: Operand) -> u8 { return wrap(o.number >> 32) }
+
+/// Whether [o], which uses [uses], names a buffer: memory of the frame.
+export positional fn takes_buffer(o: Operation, uses: [Operand]) -> bool {
+  return o.code == .buffer or any(for u in uses { u.value == buffer })
+}

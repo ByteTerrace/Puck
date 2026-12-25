@@ -414,7 +414,7 @@ positional fn time(
 ) -> u64? {
   let w = stack(Images.Work)
   var made: u64? = none
-  if w.open(by = &by, windows = true) {
+  if w.open(by = &by, system = .windows) {
     w.begin(title)
     let told = stack(Texts.Writer(to = stack([u8; 256])))
     let is_there = make(&w.merge, &b, steps, is_none)

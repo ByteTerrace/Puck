@@ -25,10 +25,10 @@ import Notes
 // How often all jumps are gone through, and how many jumps one is followed over: jumps in a circle would never end.
 const rounds: u32 = 16
 const hops: u32 = 8
-const ret: u8 = named("ret")
-const pop: u8 = named("pop")
+const ret: u16 = named("ret")
+const pop: u16 = named("pop")
 
-positional fn named(name: [u8]) -> u8 {
+positional fn named(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
@@ -85,8 +85,7 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
 
 /// Puts a copy of an end in place of each `jmp` to it from the note [first] on, if the end takes no more bytes than the
 /// jump: two or five. Where the code of each note lies says [placed], so the notes are to be assembled again if this
-/// returns true. [Tails] has to be done, since it joins no returns. Windows knows by its instructions where an end
-/// gives the frame back, wherever that stands, and takes what comes before that for the body, so no table names it.
+/// returns true. [Tails] has to be done, since it joins no returns.
 export positional fn copy_ends(n: &Notes.Notes, first: u32, placed: [Assembler.Placed]) -> bool {
   let notes = n.body.used()
   let count = u32(min(length(notes), length(placed))) else { return false }
@@ -389,6 +388,77 @@ example {
   // cmp, je first, add, jae end, jmp other, ..
   length(notes) > 4 and notes[3].member == u8(Notes.Condition.above_or_equal)
   notes[3].label == end and notes[4].label == other
+}
+
+// How many of a million runs come to the instruction [asked], where the number of a mark is how many of a thousand take
+// its jump, or do not. All jumps go down.
+positional fn runs_of(n: &Notes.Notes, asked: Assembler.Note) -> u64 {
+  let notes = n.body.used()
+  let runs = stack([u64; 32])
+  runs[0] = 1000000
+  var sum: u64 = 0
+  for i in 0..min(length(notes), 31) {
+    let own = notes[i]
+    let here = runs[i]
+    if own == asked { sat(sum += here) }
+    var goes: u64 = 0
+    if own.what == .jump {
+      goes = here
+      if own.row != Notes.jump_always {
+        let mark = first(for one in n.marks.used() where one.note == i { one }) else { return 0 }
+        let share = min(mark.number, 1000)
+        goes = min(here / 1000 * (if mark.mark == .taken then share else 1000 - share), here)
+      }
+      let to = first(for k: u32 in 0..32 where (notes[k] else own).what == .bind
+          and (notes[k] else own).label == own.label) else {
+        return 0
+      }
+      sat(runs[to] += goes)
+    }
+    if Notes.goes_on(own) and not (own.what == .jump and own.row == Notes.jump_always) {
+      sat(runs[i + 1] += here - goes)
+    }
+  }
+  return sum
+}
+
+// Whoever turns a jump round turns what is known of it. Nothing but the price of the code tells if that is forgotten.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  let over = n.new_label()
+  let far = n.new_label()
+  let other = n.new_label()
+  let end = n.new_label()
+  n.add(on("test", 0, 0))
+  n.mark(.taken, 900)
+  n.jump_if_so(.no_sign, over)
+  n.jump(far)
+  n.bind(over, 0)
+  n.add(on("add", 1, 2))
+  n.mark(.taken, 10)
+  n.jump_if_so(.below, other)
+  n.jump(end)
+  n.bind(far, 0)
+  n.add(on("mov", 3, 1))
+  n.bind(other, 0)
+  n.add(on("mov", 1, 3))
+  n.bind(end, 0)
+  n.add(on("mov", 0, 1))
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+  let steps = stack([on("test", 0, 0), on("add", 1, 2), on("mov", 3, 1), on("mov", 1, 3), on("mov", 0, 1)])
+  let before = stack([u64; 5])
+  for k in 0..5 { before[k] = runs_of(&n, steps[k]) }
+  before == stack([1000000u64, 900000, 100000, 109000, 1000000])
+  run(&n, 0)
+  // test, js far, add, jae end, jmp other, .. : both have another condition now, and the same steps run as often.
+  let notes = n.body.used()
+  if length(notes) < 4 { return false }
+  notes[1].member == u8(Notes.Condition.sign) and notes[3].member == u8(Notes.Condition.above_or_equal)
+  for k in 0..5 { runs_of(&n, steps[k]) == before[k] }
 }
 
 // Has [copy_ends] look at the notes as they are assembled.

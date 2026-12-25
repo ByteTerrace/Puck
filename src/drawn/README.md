@@ -17,6 +17,9 @@ It starts `puckc` through the [stub](../stub/README.md).
 | `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type, also in the arms of a `match` or the ways of an `if` with one `else` behind all |
 | `widecmp` | Compare wide numbers with each other and with constants |
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
+| `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
+| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends |
+| `rows` | Go over views of 0 to 200 elements in larger buffers: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`. A `property` hands the same functions views at either end of a page |
 
 ## A model that shares a fault with the compiler
 
@@ -120,9 +123,37 @@ the cut too 41 times. `checked` finds the last one 38 times and the first one on
 
 [A case](../../cases/goes-on.puck) keeps the two about loops, which no other one saw.
 
+`rows` finds these in [several turns at once](../compiler/abreast.puck) and in
+[what says that turns are free of each other](../compiler/apart.puck), here in 3,000 programs:
+
+| Planted | Found |
+|---|---|
+| The last whole block of a loop that may leave, or that moves numbers, ends one past the end | 1,076 |
+| That block is left out where one turn is left | 234 |
+| Its lanes that leave are told wrongly | 315 |
+| A move writes before it has read the last block | 316 |
+| Turns that go down have their block one element too low | 253 |
+| The bits of one word in four are not counted | 176 |
+| No turn counts as reading what an earlier one wrote | 293 |
+| The distance between the two is asked one turn too short | 121 |
+
+The last one passed every other trial, and [a case](../../cases/sum-of-the-turn-before.puck) keeps it. A
+view lies between numbers that would change the answer, and in one of four programs at the
+end of its buffer. A read past the end that changes nothing is not seen: no page behind
+the buffer is missing.
+
+`choices` was made for two faults that people found: a way that was not taken read an element or
+divided all the same, and a choice took the operand of its other way. The interpreter gave the same wrong
+value as the machine code, since the steps were wrong already, so only a model could see it. Of
+6,000 programs on that compiler about 440 stopped and 60 to 80 gave a wrong value.
+
+`steps` found that a choice with an `else` around it rounded each of its ways before the rest was worked
+out: `(if k == 0 then a / 2 else b / c) * 4 else 1` gave 8 steps for 3, not 6. It leaves out a constant beside
+a `unit64` behind a `fixed64`, as in `a * sqrt(w * 0.5)`: there the constant counts as a `fixed64`, and in
+`sqrt(w * 0.5) * a` it does not.
+
 In [jumps](../compiler/jumps.puck) `checked` finds a carry that is asked the wrong way round where the
-sum that fits jumps on, 28 times in 3,000 programs. No kind finds a comparison of a `fixed64` with a
-constant at its end that [is taken apart](../compiler/values.puck) as if the type had no ends.
+sum that fits jumps on, 28 times in 3,000 programs.
 
 Two others are no trial, since the whole compiler comes out in the same bytes with
 them: the question in `is_late` whether a use stands under a loop, and the names of the parts of a

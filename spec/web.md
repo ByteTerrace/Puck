@@ -1,0 +1,181 @@
+# Web
+
+A page of the web is a system like Windows and Linux: the [launcher](../src/stub/README.md) and the
+[node](../src/page/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
+them. Another host can take the place of the [page](../src/stub/web/page.js) if it does what this says.
+
+## 1. What is served
+
+[`puckc page`](../src/puckc/README.md#a-page-of-the-web) writes these files to one folder. All are fetched from the same
+place, and nothing else is.
+
+| File | Content |
+|---|---|
+| `index.html` `page.js` `system.js` `card.js` | the page: what is on it, what a program finds (§5), and the picture (§6) |
+| `launcher.wasm` | the launcher for every game |
+| `plays` | a line for each folder of worlds: its name and the name of its store |
+| `play/<folder>` | the store of these worlds, a bundle |
+| `puckc.wasm` `sources` `worlds` | for an author: the compiler, and the sources of the library, the node and the worlds as bundles |
+| `version` | the digest of all of it |
+
+A bundle has for each file a line `<path> <bytes>` and then its bytes.
+
+| Header | Why |
+|---|---|
+| `Cross-Origin-Opener-Policy: same-origin`<br>`Cross-Origin-Embedder-Policy: require-corp` | Without both a browser lets no threads share memory. The page then runs everything on one, with the same state. |
+| `Content-Type: application/wasm` for modules | The compiler is compiled while it comes, and the browser keeps that code for the next visit. |
+| `Cache-Control: no-cache` and an `ETag` | A file that is still the same is not sent again. |
+
+`?world=<folder>` opens a world with its sources, and `?play=<folder>` the world alone. `seed=<hex>` begins it again with
+that seed. `alone` takes one thread and `low` the form of the code for every browser, as a check of both.
+
+## 2. Memory
+
+A program has a memory of its own with addresses of 64 bits. Addresses are those of WebAssembly, so they mean the same
+to all modules in it. From the lowest:
+
+| Bytes | Content |
+|---|---|
+| 0–65535 | nothing. No browser stops a program that reads or writes there, as a system does. |
+| 65536–131071 | where the images are placed (§4), for helpers |
+| up to a multiple of 65536 | the stack of the first thread, as long as the module says |
+| what the module says | its constants and cells |
+| the rest | what the program [reserves](../src/stub/web/os.puck). The memory grows by it. |
+
+Nothing there is reserved without being taken. So arenas begin small in a page and double
+([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/page/node.puck). The page gives a
+launcher at most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in 160 MiB, of which 96 MiB are the
+pools, and the compiler takes 128 MiB to build it.
+
+`puckc` works out how much of the stack in memory a function takes with all that it calls, as it does for x86. The other
+stack is the browser's: the code cannot see it, and `WasmDepths` counts 8 bytes for each local and 160 for each call,
+which is more than the engines take. The larger of both is held against the
+[budget](budget.md) of the thread. A browser that ends its own stack before that stops the tick with a
+[fault](abi.md#9-a-fault-in-the-code-of-a-world).
+
+## 3. Threads
+
+The threads of a program take turns on the thread of the page. One goes on until it waits. Then the page runs another
+one whose wait is over, or draws. That takes JavaScript Promise Integration: `wait` and what else can last is a
+`WebAssembly.Suspending`, and a thread begins by `WebAssembly.promising`. The back end puts `env.stack` back behind
+every call of the page, for another thread may have moved it.
+
+Only the [helpers](abi.md#8-a-loop-on-several-cores) of a tick are workers. They share the memory, never call the page,
+and wait with `memory.atomic.wait32`. They have to be there before the program begins, as a browser starts none while
+the page works.
+
+Plain loads and stores of two workers have no order. A word that says something to another worker is written and read by
+the [atomic steps](pir.md#34-words-that-threads-share).
+
+## 4. Modules
+
+A module is WebAssembly 3.0 as [`Wasm`](../src/compiler/wasm.puck) writes it, with memory64, table64, several results,
+bulk memory, `v128` and atomic instructions. It takes no relaxed instruction, whose result can differ between machines.
+A program exports `entry`, and an image `e0`, `e1` and so on in the order of its [exports](image.md).
+
+| Import | What it is |
+|---|---|
+| `env.memory` `env.table` | what all modules of a program share |
+| `env.stack` | mutable `i64`: the end of the stack in memory of the thread that runs |
+| `env.base` `env.first` | `i64`: where the constants of this module lie, and its first place in the table |
+| `env.fault` | takes the address of a message that ends in a NUL, and never returns |
+| `env.split` | `(context i64, from i32, to i32, grain i32, body i64) -> i32`: runs the steps of a loop on several threads |
+| `m.0` `m.1` … | what an image calls of others, in the order of its slots |
+| `page.*` `gpu.*` | functions of the page, which only a program takes (§5, §6) |
+
+The address of a function is its place in the table. Each thread has a table and globals of its own and places the
+images there itself, by rows that all of them read ([`Map`](../src/stub/web/launcher/map.puck)). The first section of a
+module is a custom one with the name `puck`, all of it `u32`:
+
+```
+0     bytes of the constants and cells, which are placed at a multiple of 64
+4     places that the module takes in the table
+8     bytes of the stack in memory that its deepest export takes
+12    number of exports
+16    where in the file the flags of the memory stand: 5, which the page makes 7 where threads share it
+20    n, the functions that can call themselves
+24    for each: its number, how many calls can be open, and how many there are in all (u64)
+```
+
+There are two forms of an image, the images of [ISA 1 and ISA 2](abi.md#1-the-puck-abi) in the plan. The upper one is
+for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAssembly.validate` takes an `i64.add128`.
+Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --upper` makes a
+program of that form, which other browsers refuse.
+
+`puckc` reads its own modules back ([`WasmReader`](../src/compiler/wasm_reader.puck)): it checks them as a browser does
+and makes machine code of them. So `puckc check` runs every test as WebAssembly too, and `puckc states` and
+`puckc run --end web` play worlds that went through it, all without a browser.
+
+## 5. What a program calls
+
+Numbers are `i32` and addresses, sizes and times `i64`. A path ends in a NUL. A time is in nanoseconds, and the greatest
+number is one that never comes. `~` marks what may let other threads run.
+
+| `page.` | Meaning |
+|---|---|
+| `say(kind, text, count)` | shows text: 1 a report, 2 an error |
+| `now() -> i64`, `seconds() -> i64` | the clock of the page, and the seconds since 1970 |
+| `chance(to, count)` | random bytes |
+| `heap() -> i64`, `grow_to(end) -> i32` | where free memory begins, and whether it now reaches so far |
+| `argument_of(nth, to, room) -> i64`, `variable_of(name, to, room) -> i64` | writes a word of the command or a variable, and returns its bytes or −1 |
+| `~wait(at, expected, time) -> i32`, `wake_up(at, count)` | as a futex: 0 woken, 1 another value, 2 the time is over |
+| `begin_thread(start, given, stack) -> i32`, `begin_helper(start, given, stack) -> i32` | runs the function at `start` with `given` and a stack that ends at `stack`, as §3 says |
+| `thread_with(at) -> i64`, `count_cores() -> i32`, `level() -> i32` | the thread whose stack has that address, the cores, and the form of the code (§4) |
+| `images_at(rows, count, last, split)`, `place_image(nth) -> i32`, `take_code()` | where the images stand and what runs their loops; places one or takes it away; places what other threads have placed |
+| `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
+| `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
+| `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
+| `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
+| `take_events(to, most, bell) -> i32` | writes what the player did since (§7) |
+| `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
+| `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
+| `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
+
+## 6. The picture
+
+[`Frames`](../src/page/frames.puck) takes the same [frame programs](frame.md) as the node of a desktop, with shaders in
+[WGSL](../src/compiler/wgsl.puck). It writes each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
+WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
+frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for
+each pass where a browser has none. The canvas shows sRGB. Depth is `depth32float` and greater is nearer.
+
+| `gpu.` | Meaning |
+|---|---|
+| `begin() -> i32` | 1 with a card, 0 without one, 2 where no picture is wanted |
+| `program(which, shown, work)` | begins the program 0 or 1 with buffers of so many bytes |
+| `pipeline(which, vertex, count, fragment, count, how)` | its next pipeline. `how` has the blend (1 over, 2 add), 4 for a program with depth, 8 for a pass that tests it, and 16 for a kernel. |
+| `~made(which) -> i32` | whether the card took all of them |
+| `~next(to) -> i32` | waits for the display and writes `{ u64 now, u32 width, u32 height }`, or returns 0 once the card is lost |
+| `draw(frame)` | draws a `Frame`, whose fields `frames.puck` has |
+
+## 7. Input
+
+An event is `{ u32 kind, u32 code, u32 device, i32 value }` with the numbers of
+[`Devices.Event`](../src/node/devices.puck). The page has the keyboard and touch or the mouse as device 1, for they are
+of one player, and the gamepads of the browser from 100 on, which have to be `standard`. The buttons are those of a gamepad on Linux.
+
+- The arrows and WASD are the stick. The space bar, Enter, E, Q, Shift left and right, Z, C, Backspace and Escape are the
+  buttons south, east, north, west, the bumpers and triggers, select and start.
+- A finger or the mouse is a stick around the place where it went down. A short tap is south, and a second finger east.
+- A hidden page tells `window` 3, and the node saves at once.
+
+## 8. What stays
+
+The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
+`running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were at
+one moment, and the [saves](release.md) hold as on a disk. It keeps the edited sources under `/worlds` and what the
+compiler made under `/out/c`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
+a time.
+
+## 9. Browsers
+
+| Needs | Chrome, Edge | Firefox | Safari |
+|---|---|---|---|
+| memory64 and table64 | 133 | 134 | 27.3 |
+| JavaScript Promise Integration | 137 | 153 | 27 |
+| WebGPU | 113 | 141 | 26 |
+| threads, `v128` | 91 | 89 | 16.4 |
+| wide arithmetic, if there | no | 155 | no |
+| immediates in WebGPU, if there | 149 | no | no |
+
+Tried are Chrome and Edge 159 and Firefox 157, all on Windows. Safari was not.

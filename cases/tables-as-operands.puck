@@ -1,0 +1,186 @@
+/// Calls through a table as operands, arguments, conditions and ways of a choice, with and without one `else` behind
+/// the whole. Each form is held against [model], which asks for the number with `if`, statement by statement, and works
+/// in `i64`.
+///
+/// Each function of a table stops the program if it runs for a number that is not its own, and notes that it ran. So a
+/// call that ran ahead of its condition, or twice, shows whatever the form gives.
+module TablesAsOperands
+
+// Which function ran how often, and all together.
+struct Log { runs: [u32; 3] all: u32 = 0 }
+
+// Ends the program unless [k] is [own].
+fn must_be(k: u32, own: u32) { while k != own bound 1 { } }
+
+fn same(k: u32, a: u8, b: u8) -> u8 {
+  must_be(k = k, own = 0)
+  let _ = b
+  return a
+}
+fn quotient(k: u32, a: u8, b: u8) -> u8 {
+  must_be(k = k, own = 1)
+  return if b == 0 then 0 else a / b
+}
+fn most(k: u32, a: u8, b: u8) -> u8 {
+  must_be(k = k, own = 2)
+  return max(a, b)
+}
+const pure_ones: [fn(k: u32, a: u8, b: u8) -> u8; 3] = [same, quotient, most]
+
+fn noted(log: &Log, k: u32 in 0..3) {
+  sat(log.runs[k] += 1)
+  sat(log.all += 1)
+}
+fn first(log: &Log, k: u32, a: u8) -> u8 {
+  must_be(k = k, own = 0)
+  noted(log = &log, k = 0)
+  return a
+}
+fn second(log: &Log, k: u32, a: u8) -> u8 {
+  must_be(k = k, own = 1)
+  noted(log = &log, k = 1)
+  return a / 2
+}
+fn third(log: &Log, k: u32, a: u8) -> u8 {
+  must_be(k = k, own = 2)
+  noted(log = &log, k = 2)
+  return wrap(a + 1)
+}
+const noting: [fn(log: &Log, k: u32, a: u8) -> u8; 3] = [first, second, third]
+
+fn small(k: u32, a: u8) -> u8? {
+  must_be(k = k, own = 0)
+  return if a < 100 then a else none
+}
+fn never(k: u32, a: u8) -> u8? {
+  must_be(k = k, own = 1)
+  let _ = a
+  return none
+}
+fn always(k: u32, a: u8) -> u8? {
+  must_be(k = k, own = 2)
+  return a
+}
+const perhaps: [fn(k: u32, a: u8) -> u8?; 3] = [small, never, always]
+
+// ---- The model
+
+fn pure_model(k: u32, a: u8, b: u8) -> i64 in 0..=255? {
+  if k == 0 { return a }
+  if k == 1 { return if b == 0 then 0 else a / b }
+  if k == 2 { return max(a, b) }
+  return none
+}
+fn noting_model(k: u32, a: u8) -> i64 in 0..=255? {
+  if k == 0 { return a }
+  if k == 1 { return a / 2 }
+  if k == 2 { return if a == 255 then 0 else a + 1 }
+  return none
+}
+fn perhaps_model(k: u32, a: u8) -> i64 in 0..=255? {
+  if k == 0 and a < 100 { return a }
+  if k == 2 { return a }
+  return none
+}
+// 99 where [x] is no `u8`.
+fn fitted(x: i64) -> u8 { return if x >= 0 and x <= 255 then wrap(u8(x)) else 99 }
+
+const forms: u32 = 13
+
+fn model(form: u32 in 0..forms, k: u32, a: u8, b: u8, c: u8) -> u8 {
+  if form == 9 { return if k < 3 and a > b then fitted(x = pure_model(k = k, a = a, b = b) else 99) else c }
+  if form == 10 {
+    let one = pure_model(k = k, a = a, b = b) else { return 2 }
+    return if one > c then 1 else 0
+  }
+  if form == 6 {
+    let one = perhaps_model(k = k, a = a) else { return 99 }
+    return fitted(x = one + c)
+  }
+  if form == 11 { return fitted(x = perhaps_model(k = k, a = a) else 99) }
+  let one = pure_model(k = k, a = a, b = b) else { return 99 }
+  if form == 1 { return fitted(x = one + c) }
+  if form == 2 { return fitted(x = c - one) }
+  if form == 3 { return fitted(x = one * c) }
+  if form == 4 {
+    let other = pure_model(k = 2, a = b, b = c) else { return 99 }
+    return fitted(x = one - other)
+  }
+  if form == 5 {
+    let inner = pure_model(k = k, a = fitted(x = one), b = c) else { return 99 }
+    return fitted(x = inner)
+  }
+  if form == 7 { return fitted(x = if a < b then c else one + 1) }
+  if form == 8 { return if k == 0 then c else fitted(x = one + c) }
+  if form == 12 { return fitted(x = one + (if a < b then one else c)) }
+  return fitted(x = one)
+}
+
+// ---- The forms
+
+fn code(form: u32 in 0..forms, k: u32, a: u8, b: u8, c: u8) -> u8 {
+  return match form {
+    0 { pure_ones[k](k = k, a = a, b = b) else 99 }
+    1 { pure_ones[k](k = k, a = a, b = b) + c else 99 }
+    2 { c - pure_ones[k](k = k, a = a, b = b) else 99 }
+    3 { pure_ones[k](k = k, a = a, b = b) * c else 99 }
+    4 { pure_ones[k](k = k, a = a, b = b) - pure_ones[2](k = 2, a = b, b = c) else 99 }
+    5 { pure_ones[k](k = k, a = pure_ones[k](k = k, a = a, b = b), b = c) else 99 }
+    6 { perhaps[k](k = k, a = a) + c else 99 }
+    7 { (if a < b then (if k < 3 then c else 99) else pure_ones[k](k = k, a = a, b = b) + 1) else 99 }
+    8 { (match k { 0 { c } else { pure_ones[k](k = k, a = a, b = b) + c } }) else 99 }
+    9 { if k < 3 and a > b then pure_ones[k](k = k, a = a, b = b) else c }
+    10 { if k < 3 then (if pure_ones[k](k = k, a = a, b = b) > c then 1 else 0) else 2 }
+    11 { perhaps[k](k = k, a = a) else 99 }
+    12 {
+      pure_ones[k](k = k, a = a, b = b) + (if a < b then pure_ones[k](k = k, a = a, b = b) else c) else 99
+    }
+  }
+}
+
+property(k: u32 in 0..5, a: u8, b: u8, c: u8) {
+  for form in 0..forms {
+    if code(form = form, k = k, a = a, b = b, c = c) != model(form = form, k = k, a = a, b = b, c = c) { return false }
+  }
+  true
+}
+
+// ---- What a call does besides
+
+// A call in a condition, behind it and in a sum: it runs once where something gets, and else not at all.
+property(k: u32 in 0..5, a: u8, b: u8, c: u8) {
+  let log = stack(Log)
+  let one: i64 in -1..=255 = noting_model(k = k, a = a) else -1
+  let is_there: u32 = if k < 3 then 1 else 0
+  let sum = noting[k](log = &log, k = k, a = a) + c else 99
+  sum == (if k < 3 then fitted(x = one + c) else 99)
+  log.all == is_there
+  // Only where the first condition holds.
+  let large = a > b and k < 3 and noting[k](log = &log, k = k, a = a) > c
+  large == (a > b and one > c)
+  log.all == is_there + (if a > b then is_there else 0)
+  let before = log.all
+  let either = a > b or (k < 3 and noting[k](log = &log, k = k, a = a) > c)
+  either == (a > b or one > c)
+  log.all == before + (if a > b then 0 else is_there)
+  // It fails behind the call, which ran.
+  let less = noting[k](log = &log, k = k, a = a) - b else 99
+  less == (if k < 3 then fitted(x = one - b) else 99)
+  log.all == before + is_there + (if a > b then 0 else is_there)
+  k >= 3 or log.runs[k] == log.all
+}
+
+// Few functions at many places are found by a table of bytes first.
+fn even(at: u32, n: u8) -> u8 {
+  while at % 2 != 0 bound 1 { }
+  return n
+}
+fn odd(at: u32, n: u8) -> u8 {
+  while at % 2 != 1 bound 1 { }
+  return n / 2
+}
+const many: [fn(at: u32, n: u8) -> u8; 12] = [even, odd, even, odd, even, odd, even, odd, even, odd, even, odd]
+fn at_many(at: u32, n: u8, c: u8) -> u8 { return many[at](at = at, n = n) + c else 99 }
+property(at: u32 in 0..14, n: u8, c: u8) {
+  at_many(at = at, n = n, c = c) == (if at >= 12 then 99 else fitted(x = (if at % 2 == 0 then n else n / 2) + i64(c)))
+}

@@ -1,0 +1,641 @@
+/// Follows what memory holds through the code of a function, so that no step writes what a place has already or reads
+/// what a register has.
+///
+/// The front end writes a struct member by member, also where only one of them is new: `list = List(memory =
+/// list.memory, count = n)`. A write goes if its place holds that value on each way there: it was read from there or
+/// written there, and nothing since can have written over it. Where a branch gives a value of which one side is what
+/// the place holds, the write goes into the other side. A read of a place that is known gives what it holds.
+///
+/// A place is so many bytes behind an address. Writes behind another address may be to the same bytes, and so may a
+/// call, unless one of the two leads into a buffer of the frame that the other cannot reach ([OwnBuffers]). Two
+/// parameters can always be the same address: nothing here goes by what the checker knows of types, which a raw module
+/// can view as others.
+///
+/// Behind a branch a place holds what its sides left there, which is a result of the branch where they differ. In a
+/// loop it holds what it held before if no turn writes it, and what the turn before left if the turns write it by its
+/// own address alone: then the loop carries that beside the memory, which still gets each write. Such a place is read
+/// once before the loop ([hoist]) where the turns read it. Loops take a second round over the code, behind the one that
+/// takes out the writes that change nothing: those count for none.
+///
+/// A write through a mask leaves the bytes of the other lanes as they were. So its place holds nothing that is known
+/// behind it, and a read through a mask is one that nothing answers.
+///
+/// Another thread may write between two reads of code of a node. Only steps that are loose ([Pir.Traits]) are looked at
+/// there, and everything else that has to do with memory ends what is known: behind it, others may have written what
+/// this thread wrote before. `ContentsTrials` tries all this.
+///
+/// A value that is read only to be written elsewhere is still read there: [StructCopies] copies such members together.
+/// So is one that has waited long ([is_near]). It would wait in a slot of the frame, while its own place has it.
+module Contents
+import Edited
+import Lists
+import OwnBuffers
+import Pir
+import Unused
+
+const nowhere: u32 = Pir.nowhere
+
+// The most places that are known at once. The one that was noted first makes room.
+const most: u32 = 64
+// The most places that one loop keeps in registers.
+const most_kept: u32 = 6
+// How many places are asked for, and how many steps pass, until a register is taken for others: what was known longer is
+// read again.
+const near_places: u32 = 7
+const near_steps: u32 = 48
+// How many steps may stand between a branch and the write that goes into one of its sides.
+const between: u32 = 16
+// The rows for the places that are read or written further on ([Work.last]).
+const rows: u32 = 256
+
+// The [bytes] at [at] behind the address [base], and the value that they hold.
+struct Cell {
+  base: u32 = nowhere
+  at: i64 = 0
+  bytes: u32 = 0
+  value: u32 = nowhere
+  param: u32 = nowhere      // In [Work.saved], what a loop carries for it.
+  step: u32 = 0             // How many steps the pass had seen when it was asked for last.
+}
+
+// A branch or a loop that the pass is in. What was known before it lies in [Work.saved] from [from] on, and what the
+// first side of a branch left from [other] on.
+struct Frame { from: u32 other: u32 }
+
+// What the turns of a loop do with a place.
+enum Fate: u8 { stays = 0 carried = 1 gone = 2 }
+
+struct Work {
+  params: [Pir.Param]
+  ordered: bool             // Whether other threads may see the order of what is not loose.
+  carries: bool             // Whether this is the round for loops.
+  buffers: OwnBuffers.Known
+  now: Lists.List(Cell)     // What is known at the step at hand, what was asked for last at the end.
+  seen: u32                 // How many steps the pass has seen.
+  saved: Lists.List(Cell)
+  frames: Lists.List(Frame)
+  loops: u32                // How many of [frames] are loops.
+  writes: Lists.List(Cell)  // What the loop at hand writes, each with the value of the write.
+  clobbers: bool            // Whether something in it may write anywhere.
+  same: &[u32]              // For a value the one from before it that has the same bits, and one more, or 0.
+  asked: &[bool]            // Whether a value is read for more than to be written or to be a lane.
+  places: &[u32]            // The place of each step in the code.
+  last: [u32; rows]         // The last place at which something is read or written so many bytes behind an address.
+  is_changed: bool
+  has_loop: bool
+}
+
+/// Does [c], whose values are numbered, of a function that takes [params]. In code of a node, which is [ordered], other
+/// threads may look at what it writes. Returns whether it changed something.
+export positional fn run(c: &Edited.Code, params: [Pir.Param], ordered: bool) -> bool {
+  let w = stack(Work)
+  w.params = params
+  w.ordered = ordered
+  prepare(&c, &w)
+  if not any(for one in w.last { one != 0 }) { return false }
+  let was = c.changed
+  c.changed = false
+  go(&c, &w)
+  if w.has_loop {
+    // What nobody asked for goes first, or its readers would count. The buffers and the steps are others then.
+    if c.changed { Unused.remove(&c) }
+    w.carries = true
+    w.buffers.is_looked = false
+    prepare(&c, &w)
+    go(&c, &w)
+  }
+  if not c.changed {
+    c.changed = was
+    return false
+  }
+  Unused.remove(&c)
+  c.settle_claims()
+  return w.is_changed
+}
+
+positional fn prepare(c: &Edited.Code, w: &Work) {
+  w.same = c.room.zeros(c.values.count)
+  w.asked = c.room.zeros(c.values.count)
+  w.places = c.room.zeros(c.steps.count)
+  w.now.clear()
+  let order = c.order(0)
+  for k in 0..length(order) { w.places[order[k]] = wrap(u32(k + 1)) else { return } }
+  for k in 0..length(order) {
+    // The readers of a value stand behind it, but for what a turn hands to the next.
+    let at = order[length(order) - 1 - k]
+    let step = c.step(at)
+    if step.op == .loop { w.has_loop = true }
+    if step.op == .load or step.op == .store {
+      let row = row_of(place(&c, &w, at).at)
+      w.last[row] = max(w.last[row], wrap(u32(length(order) - k)))
+    }
+    if step.op == .prove and not (w.asked[c.result(at)] else false) { continue }
+    let reads = c.reads(at)
+    for n in 0..length(reads) {
+      if step.op == .vector or (step.op == .store and n == 0) { continue }
+      w.asked[reads[n]] = true else { continue }
+    }
+  }
+}
+
+positional fn row_of(number: i64) -> u32 in 0..rows { return wrap(u32(number)) % rows }
+
+positional fn go(c: &Edited.Code, w: &Work) {
+  var walk = c.walk(0)
+  while walk.at != nowhere and not c.room.short bound nowhere {
+    let at = walk.at
+    let step = c.step(at)
+    wrap(w.seen += 1)
+    if step.region != 0 {
+      if walk.done {
+        if step.op == .loop { leave(&c, &w, at) } else { join(&c, &w, at) }
+      } else {
+        c.settle(at)
+        if step.op == .loop { enter(&c, &w, at) } else { begin(&c, &w, at) }
+      }
+      walk = c.next(walk)
+      continue
+    }
+    walk = c.next(walk)
+    c.settle(at)
+    if step.op == .load {
+      read(&c, &w, at)
+    } else if step.op == .store {
+      write(&c, &w, at)
+    } else if step.op == .load_lanes or step.op == .store_lanes {
+      mask(&c, &w, at)
+    } else if step.op == .yield {
+      turn(&c, &w, at)
+    } else if is_far(step) {
+      forget(&c, &w)
+    }
+  }
+  // What stands for a value that a loop or a branch further up reads was found behind that.
+  for at in c.order(0) { c.settle(at) }
+}
+
+// ---- Places
+
+// Whether [step] may write anywhere, or have others see what was written. So may each that is not named here.
+positional fn is_far(step: Pir.Step) -> bool {
+  let op = step.op
+  if op.within(.call, .split) { return step.member == 0 }
+  return not (Edited.is_expression(op)
+      or op == .load
+      or op == .load_lanes
+      or op == .store
+      or op == .store_lanes
+      or op == .stack
+      or op == .table
+      or op == .disjoint
+      or op.within(.sha_rounds, .hash_values)
+      or op.within(.branch, .leave))
+}
+
+// Whether [op] reads or writes at an address, all of its bytes or those of the lanes that a mask says.
+positional fn has_place(op: Pir.Op) -> bool { return op.within(.load, .store_lanes) }
+
+positional fn writes(op: Pir.Op) -> bool { return op == .store or op == .store_lanes }
+
+// The place that the read or write [at] has to do with, without its value: through a mask the bytes of all lanes.
+positional fn place(c: &Edited.Code, w: &Work, at: u32) -> Cell {
+  let step = c.step(at)
+  let is_store = writes(step.op)
+  var base = c.stand(c.read_at(at, if is_store then 1 else 0))
+  var past = step.number
+  for _ in 0..nowhere {
+    let maker = c.maker(base)
+    if c.step(maker).op != .offset or c.step(maker).extra.count != 0 { break }
+    past = sat(past + c.step(maker).number)
+    base = c.stand(c.read_at(maker, 0))
+  }
+  let type = c.type(if is_store then c.read_at(at, 0) else c.result(at))
+  // Of a distance that is not known yet nothing is.
+  if step.extra.count != 0 { return Cell(bytes = 1) }
+  return Cell(base = origin(&c, &w, base), at = past, bytes = type.kind.bytes() * type.lanes)
+}
+
+// Whether the read or write [at] of [cell] is one that the pass may take out or put elsewhere: no other thread has to
+// do with these bytes meanwhile.
+positional fn is_free(c: &Edited.Code, w: &Work, at: u32, cell: Cell) -> bool {
+  if cell.base == nowhere { return false }
+  return not w.ordered or c.step(at).traits & .loose != .none or OwnBuffers.is_own(&c, &w.buffers, cell.base)
+}
+
+// The first value that has the bits of [value].
+positional fn origin(c: &Edited.Code, w: &Work, value: u32) -> u32 {
+  var here = c.stand(value)
+  for _ in 0..nowhere {
+    let before = w.same[here] else 0
+    let maker = c.maker(here)
+    let step = c.step(maker)
+    var next = nowhere
+    if before != 0 {
+      next = before - 1
+    } else if step.op == .prove {
+      next = c.read_at(maker, 0)
+    } else if step.op == .branch and step.other != 0 {
+      let nth = Edited.place_in(c.gives(maker), here)
+      let one = c.stand(c.end_read(step.region, nth))
+      if one == c.stand(c.end_read(step.other, nth)) { next = one }
+    }
+    if next == nowhere { break }
+    here = c.stand(next)
+  }
+  return here
+}
+
+// Whether [a] and [b] have the same bits, wherever they stand.
+positional fn is_same(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
+  let x = origin(&c, &w, a)
+  let y = origin(&c, &w, b)
+  if x == y { return true }
+  let one = c.step(c.maker(x))
+  let two = c.step(c.maker(y))
+  if one.op != .constant or two.op != .constant or c.type(x) != c.type(y) { return false }
+  let numbers = one.extra.of(c.numbers.used()) else { return false }
+  let others = two.extra.of(c.numbers.used()) else { return false }
+  return length(numbers) == length(others) and all(for k in 0..length(numbers) { numbers[k] == others[k] })
+}
+
+// Whether [a] and [b] are the same bytes, read and written as the same type.
+positional fn is_one(c: &Edited.Code, a: Cell, b: Cell) -> bool {
+  return a.base == b.base and a.at == b.at and a.bytes == b.bytes and c.type(a.value) == c.type(b.value)
+}
+
+// Whether a write to [b] may change what [a] holds.
+positional fn may_meet(c: &Edited.Code, w: &Work, a: Cell, b: Cell) -> bool {
+  if a.base == b.base { return a.at < sat(b.at + b.bytes) and b.at < sat(a.at + a.bytes) }
+  return not OwnBuffers.is_apart(&c, &w.buffers, a.base, b.base)
+}
+
+positional fn find(c: &Edited.Code, w: &Work, cell: Cell) -> u32? {
+  return first_position(for it in w.now.used() where is_one(&c, it, cell))
+}
+
+// Notes that [cell] is known from here on.
+positional fn note(c: &Edited.Code, w: &Work, cell: Cell) {
+  if w.now.count >= most { let _ = w.now.remove(0) }
+  var own = cell
+  own.step = w.seen
+  c.room.push(&w.now, own)
+}
+
+// Whether the value of the place [nth] in [Work.now] may still be in its register. A constant needs none.
+positional fn is_near(c: &Edited.Code, w: &Work, nth: u32) -> bool {
+  let cell = w.now.get(nth) else { return false }
+  return c.step(c.maker(cell.value)).op == .constant
+      or (w.now.count - nth <= near_places and wrap(w.seen - cell.step) <= near_steps)
+}
+
+// Forgets all that something else may write.
+positional fn forget(c: &Edited.Code, w: &Work) {
+  let _ = w.now.remove_where((it) { not OwnBuffers.is_own(&c, &w.buffers, it.base) })
+}
+
+// ---- Reads and writes
+
+positional fn read(c: &Edited.Code, w: &Work, at: u32) {
+  let result = c.result(at)
+  var cell = place(&c, &w, at)
+  if not is_free(&c, &w, at, cell) {
+    if w.ordered { forget(&c, &w) }
+    return
+  }
+  cell.value = result
+  if let known = find(&c, &w, cell) {
+    let value = (w.now.get(known) else cell).value
+    let is_used = w.asked[result] else false
+    if is_used and is_held(c.type(result)) and is_near(&c, &w, known) {
+      cell.value = value
+      c.replace(result, value)
+      c.remove(at)
+      w.is_changed = true
+    } else {
+      w.same[result] = wrap(value + 1) else { return }
+    }
+    let _ = w.now.remove(known)
+    note(&c, &w, cell)
+    return
+  }
+  note(&c, &w, cell)
+}
+
+// Whether one register holds a value of [type]: one of several is as well read again.
+positional fn is_held(type: Pir.Type) -> bool { return type.kind.bytes() <= 8 }
+
+positional fn write(c: &Edited.Code, w: &Work, at: u32) {
+  let value = c.read_at(at, 0)
+  var cell = place(&c, &w, at)
+  cell.value = value
+  let free = is_free(&c, &w, at, cell)
+  if free {
+    if let known = find(&c, &w, cell) {
+      let held = (w.now.get(known) else cell).value
+      let is_there = is_same(&c, &w, held, value)
+      if is_there or sink(&c, &w, at, cell, held) {
+        c.remove(at)
+        w.is_changed = true
+        // In a side it still writes, and another address may be the same place.
+        if is_there {
+          let _ = w.now.remove(known)
+        } else {
+          let _ = w.now.remove_where((it) { may_meet(&c, &w, it, cell) })
+        }
+        note(&c, &w, cell)
+        return
+      }
+    }
+  } else if w.ordered {
+    forget(&c, &w)
+  }
+  let _ = w.now.remove_where((it) { may_meet(&c, &w, it, cell) })
+  if free { note(&c, &w, cell) }
+}
+
+// Reads or writes some of the lanes at an address.
+positional fn mask(c: &Edited.Code, w: &Work, at: u32) {
+  let cell = place(&c, &w, at)
+  if w.ordered and not is_free(&c, &w, at, cell) { forget(&c, &w) }
+  if writes(c.step(at).op) { let _ = w.now.remove_where((it) { may_meet(&c, &w, it, cell) }) }
+}
+
+// Puts the write [at] of [cell], which holds [held], into the one side of the branch before it that gives something
+// else. Returns `false`, and changes nothing, if there is no such branch, or if something in between has to do with
+// the place.
+positional fn sink(c: &Edited.Code, w: &Work, at: u32, cell: Cell, held: u32) -> bool {
+  let value = origin(&c, &w, cell.value)
+  let branch = c.maker(value)
+  let step = c.step(branch)
+  if step.op != .branch or step.other == 0 or c.place(branch).region != c.place(at).region { return false }
+  let nth = Edited.place_in(c.gives(branch), value)
+  let one = c.end_read(step.region, nth)
+  let two = c.end_read(step.other, nth)
+  let first = is_same(&c, &w, one, held)
+  if first == is_same(&c, &w, two, held) { return false }
+  let to = c.read_at(at, 1)
+  if c.maker(to) == branch { return false }
+  var here = c.place(branch).after
+  for _ in 0..between {
+    if here == at {
+      let row = c.step(at)
+      let side = if first then step.other else step.region
+      let again = Pir.Step(op = .store, traits = row.traits, gap = row.gap, mark = row.mark, number = row.number)
+      let _ = c.add(again, [if first then two else one, to], c.no_values(), c.ends(side).last)
+      return true
+    }
+    let op = c.step(here).op
+    if has_place(op) {
+      let other = place(&c, &w, here)
+      if may_meet(&c, &w, cell, other) or not is_free(&c, &w, here, other) { return false }
+    } else if not Edited.is_expression(op) {
+      return false
+    }
+    if c.maker(to) == here { return false }
+    here = c.place(here).after
+  }
+  return false
+}
+
+// ---- Branches
+
+// Puts what is known aside, and gives where that begins.
+positional fn save(c: &Edited.Code, w: &Work) -> u32 {
+  let from = w.saved.count
+  c.room.push_all(&w.saved, w.now.used())
+  return from
+}
+
+positional fn begin(c: &Edited.Code, w: &Work, at: u32) {
+  let from = save(&c, &w)
+  c.room.push(&w.frames, Frame(from = from, other = w.saved.count))
+}
+
+// Goes on from the end [at] of a side to the other one.
+positional fn turn(c: &Edited.Code, w: &Work, at: u32) {
+  let region = c.place(at).region
+  let owner = c.step((c.regions.get(region) else Pir.Region(owner = nowhere)).owner)
+  if owner.other == 0 or region != owner.region { return }
+  let frame = w.frames.last() else { return }
+  let _ = save(&c, &w)
+  w.now.clear()
+  c.room.push_all(&w.now, w.saved.used()[frame.from..frame.other] else [])
+}
+
+// Leaves the branch [at].
+positional fn join(c: &Edited.Code, w: &Work, at: u32) {
+  let frame = w.frames.pop() else { return }
+  let has_other = c.step(at).other != 0
+  let end = if has_other then w.saved.count else frame.other
+  let start = if has_other then frame.other else frame.from
+  // Without another side it leaves what was there before.
+  let others = w.saved.used()[start..end] else { return }
+  let joined = stack(Lists.List(Cell))
+  for it in w.now.used() {
+    let that = first(for one in others where is_one(&c, one, it) { one }) else { continue }
+    var cell = it
+    if it.value != that.value {
+      let one = if has_other then that.value else it.value
+      let two = if has_other then it.value else that.value
+      cell.value = given(&c, &w, at, one, two, it.at)
+      if cell.value == nowhere { continue }
+    }
+    c.room.push(&joined, cell)
+  }
+  w.saved.truncate(frame.from)
+  w.now = joined
+}
+
+// The result of the branch [at] that is [one] in its first side and [two] in the other. If there is none, it gets one
+// where something may ask for it: a read or write so many bytes behind an address, [past]. Else it is [nowhere].
+positional fn given(c: &Edited.Code, w: &Work, at: u32, one: u32, two: u32, past: i64) -> u32 {
+  let step = c.step(at)
+  if step.other != 0 {
+    for k in 0..c.give_count(at) {
+      if is_same(&c, &w, c.end_read(step.region, k), one) and is_same(&c, &w, c.end_read(step.other, k), two) {
+        return c.give_at(at, k)
+      }
+    }
+  }
+  let last = w.last[row_of(past)]
+  if last == 0 or (w.loops == 0 and last < (w.places[at] else 0)) or not is_held(c.type(one)) { return nowhere }
+  var other = step.other
+  if other == 0 {
+    other = c.region(at)
+    if let row = &c.steps.used()[at] { row.other = other }
+    let _ = c.append(Pir.Step(op = .yield), c.no_values(), c.no_values(), other)
+  }
+  let result = c.fresh(c.type(one), nowhere, "held", wrap(c.values.count))
+  extend(&c, c.ends(step.region).last, one)
+  extend(&c, c.ends(other).last, two)
+  let gives = stack(Lists.List(u32))
+  c.room.push_all(&gives, c.gives(at))
+  c.room.push(&gives, result)
+  c.set_gives(at, gives.used())
+  return result
+}
+
+// Has the step [at] read [value] behind all else.
+positional fn extend(c: &Edited.Code, at: u32, value: u32) {
+  let reads = stack(Lists.List(u32))
+  c.room.push_all(&reads, c.reads(at))
+  c.room.push(&reads, value)
+  c.set_reads(at, reads.used())
+}
+
+// ---- Loops
+
+positional fn enter(c: &Edited.Code, w: &Work, at: u32) {
+  let body = c.step(at).region
+  look(&c, &w, body)
+  // What the loop may still keep.
+  var left = if w.carries then most_kept - hoist(&c, &w, at) else 0
+  let kept = stack(Lists.List(Cell))
+  for it in w.now.used() {
+    var cell = it
+    match fate(&c, &w, it) {
+      gone { continue }
+      stays { }
+      carried {
+        if left == 0 or not is_held(c.type(it.value)) or w.last[row_of(it.at)] == 0 { continue }
+        left -= 1
+        cell.param = c.fresh(c.type(it.value), nowhere, "held", wrap(c.values.count))
+      }
+    }
+    c.room.push(&kept, cell)
+  }
+  w.now.clear()
+  let from = w.saved.count
+  for it in kept.used() {
+    c.room.push(&w.saved, it)
+    let value = if it.param == nowhere then it.value else it.param
+    c.room.push(&w.now, Cell(base = it.base, at = it.at, bytes = it.bytes, value = value, step = w.seen))
+    // Nobody makes it yet. What it leads to is no buffer of the frame that is known.
+    if let row = &c.values.used()[it.param] { row.region = body }
+  }
+  c.room.push(&w.frames, Frame(from = from, other = w.saved.count))
+  wrap(w.loops += 1)
+}
+
+// Finds what the turns of the loop with the body [body] write.
+positional fn look(c: &Edited.Code, w: &Work, body: u32) {
+  w.writes.clear()
+  w.clobbers = false
+  for at in c.order(body) {
+    let step = c.step(at)
+    if has_place(step.op) {
+      var cell = place(&c, &w, at)
+      if not is_free(&c, &w, at, cell) and w.ordered { w.clobbers = true }
+      if not writes(step.op) { continue }
+      // Through a mask it has no value of the whole place.
+      if step.op == .store { cell.value = c.read_at(at, 0) }
+      c.room.push(&w.writes, cell)
+    } else if is_far(step) {
+      w.clobbers = true
+    }
+  }
+}
+
+positional fn fate(c: &Edited.Code, w: &Work, cell: Cell) -> Fate {
+  if w.clobbers and not OwnBuffers.is_own(&c, &w.buffers, cell.base) { return .gone }
+  var found: Fate = .stays
+  for one in w.writes.used() {
+    if is_one(&c, one, cell) {
+      found = .carried
+    } else if may_meet(&c, &w, cell, one) {
+      return .gone
+    }
+  }
+  return found
+}
+
+// Has what the turns of the loop [at] read be read before it, where they leave that alone or write it by the same
+// address. Each turn has to come to that read, or the bytes are there for sure. Returns how many those are.
+positional fn hoist(c: &Edited.Code, w: &Work, at: u32) -> u32 in 0..=most_kept {
+  let body = c.step(at).region
+  var count: u32 in 0..=most_kept = 0
+  // Whether each turn comes this far.
+  var is_sure = true
+  for one in c.order(body) {
+    let step = c.step(one)
+    is_sure = is_sure and not ends(step)
+    if step.op != .load or loop_of(&c, one) != at { continue }
+    let result = c.result(one)
+    let is_new = (w.same[result] else 1) == 0
+    if not (w.asked[result] else false) or not is_held(c.type(result)) or not is_new { continue }
+    var cell = place(&c, &w, one)
+    cell.value = result
+    if not is_free(&c, &w, one, cell) or find(&c, &w, cell) != none { continue }
+    let maker = c.maker(cell.base)
+    let region = (c.values.get(cell.base) else Pir.Value(region = body)).region
+    let is_inside = if maker == nowhere then region == body else c.within(maker, body)
+    if is_inside { continue }
+    let way = fate(&c, &w, cell)
+    if way == .gone or not ((is_sure and c.place(one).region == body) or is_there(&c, &w, cell)) { continue }
+    if count == most_kept { break }
+    count += 1
+    let value = c.fresh(c.type(result), nowhere, "held", wrap(c.values.count))
+    let row = Pir.Step(op = .load, traits = step.traits, gap = step.gap, mark = step.mark, number = cell.at)
+    let _ = c.add(row, [cell.base], [value], at)
+    note(&c, &w, Cell(base = cell.base, at = cell.at, bytes = cell.bytes, value = value))
+    // Addresses that go on from it are known before the loop too.
+    if way == .stays { w.same[result] = wrap(value + 1) else { break } }
+    w.is_changed = true
+  }
+  return count
+}
+
+// The innermost loop that the step [at] stands in.
+positional fn loop_of(c: &Edited.Code, at: u32) -> u32 {
+  var here = at
+  for _ in 0..nowhere {
+    here = (c.regions.get(c.place(here).region) else Pir.Region(owner = nowhere)).owner
+    if c.step(here).op == .loop or here == nowhere { break }
+  }
+  return here
+}
+
+// Whether what lies at [cell] can be read for as long as the function runs, as whoever calls it says.
+positional fn is_there(c: &Edited.Code, w: &Work, cell: Cell) -> bool {
+  let nth = first_position(for it in c.params(0) where it == cell.base) else { return false }
+  let param = w.params[nth] else { return false }
+  return param.times == nowhere and cell.at >= 0 and sat(cell.at + cell.bytes) <= param.holds
+}
+
+// Whether what follows [step] may never run.
+positional fn ends(step: Pir.Step) -> bool {
+  return step.op == .fault
+      or step.op == .leave
+      or step.op == .discard
+      or is_far(step)
+      or (step.op == .loop and step.number == 0)
+}
+
+// Leaves the loop [at], which carries what the turns write at the places that it knew.
+positional fn leave(c: &Edited.Code, w: &Work, at: u32) {
+  let frame = w.frames.pop() else { return }
+  w.loops = sat(w.loops - 1)
+  let slots = stack(Lists.List(Edited.Slot))
+  c.slots(at, &slots)
+  let was = slots.count
+  let last = c.ends(c.step(at).region).last
+  let kept = stack(Lists.List(Cell))
+  for it in (w.saved.used()[frame.from..] else []) {
+    var cell = it
+    if it.param != nowhere {
+      var next = nowhere
+      if let known = find(&c, &w, it) { next = (w.now.get(known) else it).value }
+      if next == nowhere {
+        next = c.fresh(c.type(it.value), nowhere, "held", wrap(c.values.count))
+        let _ = c.add(Pir.Step(op = .load, traits = .loose, number = it.at), [it.base], [next], last)
+      }
+      cell.value = c.fresh(c.type(it.value), nowhere, "held", wrap(c.values.count))
+      cell.param = nowhere
+      c.room.push(&slots, Edited.Slot(start = it.value, param = it.param, next = next, give = cell.value))
+    }
+    c.room.push(&kept, cell)
+  }
+  if slots.count != was { c.set_slots(at, slots.used()) }
+  w.saved.truncate(frame.from)
+  w.now = kept
+}

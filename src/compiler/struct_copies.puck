@@ -4,7 +4,8 @@
 /// local holds in between. Here the writes that stand beside each other and go to one address are made anew:
 ///
 /// - Those whose values were read from places that lie to each other as those do become reads and writes of 32, 16, 8
-///   bytes and less, and a loop where there are many. The last piece can begin before the one in front of it ends.
+///   bytes and less, for the upper target also of 64, and a loop where there are many. The last piece can begin before
+///   the one in front of it ends.
 /// - Zeros are written as many at once, over what lies between them, which is written after them. Other numbers beside
 ///   each other become one number.
 ///
@@ -17,8 +18,8 @@
 /// The reads stay where the last of them was, so whatever writes between them and the writes changes nothing, and none
 /// comes before a word that another thread may have written first. All of them come before the first of the writes,
 /// since the two places may overlap: `p.last = Last(a = p.next, b = p.last.a)` shifts the members by one. Only where
-/// one of them is a buffer of the frame that the other cannot be ([is_apart]) does each piece go by itself, and many in
-/// a loop. A member that something else reads too is still read by itself as well.
+/// one of them is a buffer of the frame that the other cannot be ([OwnBuffers.is_apart]) does each piece go by itself,
+/// and many in a loop. A member that something else reads too is still read by itself as well.
 ///
 /// What other threads may look at goes one word after the other: in code of a node only steps that are loose
 /// ([Pir.Traits]) are joined.
@@ -27,6 +28,7 @@ import Arenas
 import Bits
 import Edited
 import Lists
+import OwnBuffers
 import Pir
 import PirText
 import Supplies
@@ -35,7 +37,7 @@ import Unused
 
 const nowhere: u32 = Pir.nowhere
 
-// From so many pieces of 32 bytes on they take a loop.
+// From so many pieces of the largest size on they take a loop.
 const most_listed: u32 = 8
 
 // Where the value of a write comes from: the step [Write.read], a constant, or anything else.
@@ -66,6 +68,8 @@ struct Number { to: i64 bytes: u32 number: u64 }
 export struct Tile { at: u32 = 0 bytes: u32 = 0 }
 
 struct Work {
+  widest: u32 in 32..=64 = 32  // The bytes of the largest piece.
+  is_large: bool         // Whether 64 bytes were copied or cleared together somewhere.
   ordered: bool          // Whether other threads may see the order of what is not loose.
   // The numbers of the stretches that the pass is in, one for each [sort_of] address: nothing in a stretch writes to
   // memory of its sort.
@@ -83,16 +87,15 @@ struct Work {
   before: [u32; 3]       // and the stretches before the first of them.
   first: u32             // The first and the last of them.
   last: u32
-  zeros: [u32; 2]        // The zeros of 16 and of 32 bytes for them, or [nowhere].
-  // Whether the address of the buffer that each step makes goes anywhere but into reads and writes, once [is_looked].
-  leaks: &[bool]
-  is_looked: bool
+  zeros: [u32; 3]        // The zeros of 16, of 32 and of 64 bytes for them, or [nowhere].
+  buffers: OwnBuffers.Known
 }
 
-/// Does all regions of [c]. In code of a node, which is [ordered], it joins only what no other thread looks at. Returns
-/// whether it changed something.
-export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
+/// Does all regions of [c]. In code of a node, which is [ordered], it joins only what no other thread looks at. No
+/// piece is larger than [widest] bytes. Returns whether that may decide what it did: some of it has 64 bytes.
+export positional fn run(c: &Edited.Code, ordered: bool, widest: u32 in 32..=64) -> bool {
   let w = stack(Work)
+  w.widest = widest
   w.ordered = ordered
   w.stretches = c.room.zeros(c.steps.count)
   w.order = c.room.zeros(c.steps.count)
@@ -120,7 +123,7 @@ export positional fn run(c: &Edited.Code, ordered: bool) -> bool {
   // They go once nothing is put before them any more.
   for step in w.gone.used() { c.remove(step) }
   if w.gone.count != 0 { Unused.remove(&c) }
-  return w.gone.count != 0
+  return w.is_large
 }
 
 // Ends all stretches.
@@ -136,18 +139,14 @@ positional fn begin(w: &Work, sort: u32 in 0..3) {
 }
 
 // Where the address [value] leads: 0 for memory that others can reach, 1 for a block of `Blocks`, and 2 for one that a
-// branch or a loop chose, which can be either. The blocks are a buffer of the frame of which nothing is cleared, and no
-// address in it is ever kept.
+// branch or a loop chose, which can be either.
 positional fn sort_of(c: &Edited.Code, value: u32) -> u32 in 0..3 {
-  let from = root(&c, value)
+  let from = OwnBuffers.root(&c, value)
   let maker = c.maker(from)
   if maker == nowhere { return if (c.values.get(from) else Pir.Value(region = 1)).region == 0 then 0 else 2 }
   let step = c.step(maker)
   if step.op == .load or step.op == .call or step.op == .address { return 0 }
-  if step.op != .stack { return 2 }
-  if step.operands.count == 0 { return 0 }
-  let used = c.step(c.maker(c.listed(step.operands)[0] else nowhere))
-  return if used.op == .constant and (c.numbers.get(used.extra.at) else 1) == 0 then 1 else 0
+  return if step.op != .stack then 2 else if OwnBuffers.is_blocks(&c, maker) then 1 else 0
 }
 
 // Puts the read [at] into its stretch, if it [is_free]. The writes that were met last go on behind it if they change
@@ -157,7 +156,7 @@ positional fn read(c: &Edited.Code, w: &Work, at: u32, is_free: bool) {
   let sort = sort_of(&c, from)
   var stretch = w.now[sort]
   if w.all.count != 0 {
-    if is_apart(&c, &w, from, w.to) {
+    if OwnBuffers.is_apart(&c, &w.buffers, from, w.to) {
       stretch = w.before[sort]
     } else {
       place(&c, &w)
@@ -203,9 +202,10 @@ positional fn add(c: &Edited.Code, w: &Work, at: u32) {
   c.room.push(&w.all, own)
 }
 
-/// The largest size of a piece that [left] bytes have room for.
-export positional fn piece_of(left: u32) -> u32 in 1..=32 {
-  return if left >= 32 then 32
+/// The largest size of a piece that [left] bytes have room for, up to [widest].
+export positional fn piece_of(left: u32, widest: u32 in 32..=64) -> u32 in 1..=64 {
+  return if left >= 64 and widest == 64 then 64
+      else if left >= 32 then 32
       else if left >= 16 then 16
       else if left >= 8 then 8
       else if left >= 4 then 4
@@ -215,32 +215,33 @@ export positional fn piece_of(left: u32) -> u32 in 1..=32 {
 
 /// The part of [bytes] bytes with which a copy goes on that has the first [done] of them. The last one begins before
 /// [done] where it would take several otherwise.
-export positional fn tile(bytes: u32, done: u32) -> Tile {
+export positional fn tile(bytes: u32, done: u32, widest: u32 in 32..=64) -> Tile {
   let left = sat(bytes - done)
-  let size = piece_of(left)
-  if size == left or left >= 32 or 2 * size > bytes { return Tile(at = done, bytes = size) }
+  let size = piece_of(left, widest)
+  if size == left or left >= widest or 2 * size > min(bytes, widest) { return Tile(at = done, bytes = size) }
   return Tile(at = sat(bytes - 2 * size), bytes = 2 * size)
 }
 
-property(bytes: u32 in 1..=300) {
+property(bytes: u32 in 1..=300, broad: bool) {
+  let widest = if broad then 64 else 32
   // Each byte is in one of them, and none lies behind the end.
   var done: u32 = 0
   var count: u32 = 0
   while done < bytes bound 300 {
-    let one = tile(bytes, done)
+    let one = tile(bytes, done, widest)
     if one.at > done or one.at + u64(one.bytes) <= done or one.at + u64(one.bytes) > bytes { return false }
     done = sat(one.at + one.bytes)
     wrap(count += 1)
   }
-  count == tiles(bytes) and count <= bytes / 32 + 2
+  count == tiles(bytes, widest) and count <= bytes / widest + 2
 }
 
 // How many [tile] makes of [bytes] bytes.
-positional fn tiles(bytes: u32) -> u32 {
-  var count = bytes / 32
-  var done = count * 32
-  while done < bytes bound 32 {
-    let one = tile(bytes, done)
+positional fn tiles(bytes: u32, widest: u32 in 32..=64) -> u32 {
+  var count = bytes / widest
+  var done = sat(count * widest)
+  while done < bytes bound 64 {
+    let one = tile(bytes, done, widest)
     done = max(sat(one.at + one.bytes), done + 1)
     wrap(count += 1)
   }
@@ -249,7 +250,8 @@ positional fn tiles(bytes: u32) -> u32 {
 
 /// What a register holds of [bytes] bytes, which [piece_of] gave.
 export positional fn type_of(bytes: u32) -> Pir.Type {
-  return if bytes == 32 then Pir.vector(kind = .u64, lanes = 4)
+  return if bytes == 64 then Pir.vector(kind = .u64, lanes = 8)
+      else if bytes == 32 then Pir.vector(kind = .u64, lanes = 4)
       else if bytes == 16 then Pir.vector(kind = .u32, lanes = 4)
       else Pir.single(kind = if bytes == 8 then .u64 else if bytes == 4 then .u32 else if bytes == 2 then .u16 else .u8)
 }
@@ -297,7 +299,8 @@ positional fn place(c: &Edited.Code, w: &Work) {
         end += 1
       }
       // What lies behind the last member goes along where that saves a piece.
-      if tiles(sat(bytes + spare)) < tiles(bytes) { bytes = sat(bytes + spare) }
+      if tiles(sat(bytes + spare), w.widest) < tiles(bytes, w.widest) { bytes = sat(bytes + spare) }
+      if sat(bytes + spare) >= 64 { w.is_large = true }
       if is_less(&c, &w, all[from..end], bytes) {
         pieces(&c, &w, all[from..end], bytes)
         for k in from..end { all[k].is_done = true }
@@ -335,7 +338,7 @@ positional fn covered(all: [Write], from: u64, most: u32) -> u32 {
   for one in all[from..] {
     let past = wrap(one.to - start.to)
     if past > bytes or bytes >= most { break }
-    bytes = u32(clamp(past, 0, 1 << 25)) + min(one.bytes, 32) + min(one.gap, 16)
+    bytes = u32(clamp(past, 0, 1 << 25)) + min(one.bytes, 64) + min(one.gap, 16)
   }
   return min(bytes, most)
 }
@@ -377,27 +380,28 @@ positional fn clear(c: &Edited.Code, w: &Work, all: &[Write], from: u64) {
   if not is_zero(start) { return }
   var size = start.bytes
   var most: u32 = 1
-  for next: u32 in stack([2, 4, 8, 16, 32]) {
-    if next <= start.bytes or covered(all, from, next) < next { continue }
+  for next: u32 in stack([2, 4, 8, 16, 32, 64]) {
+    if next <= start.bytes or next > w.widest or covered(all, from, next) < next { continue }
     let count = zeros_in(all, from, start.to, next)
     if count > most {
       most = count
       size = next
     }
   }
+  if covered(all, from, 64) >= 64 { w.is_large = true }
   if most < 2 { return }
   // A long row of them takes a loop.
   var turns: u32 = 1
-  if size == 32 {
-    let room = covered(all, from, 1 << 24) / 32
+  if size >= 32 {
+    let room = covered(all, from, 1 << 24) / clamp(size, 32, 64)
     while turns < room bound 1 << 24 {
-      if zeros_in(all, from, sat(start.to + 32 * i64(turns)), 32) < 2 { break }
+      if zeros_in(all, from, sat(start.to + size * i64(turns)), size) < 2 { break }
       turns += 1
     }
   }
   if turns > most_listed {
-    let zero = zeros(&c, &w, 32)
-    repeat(&c, &w, start.to, nowhere, 0, zero, turns)
+    let zero = zeros(&c, &w, size)
+    repeat(&c, &w, start.to, nowhere, 0, zero, turns, size)
   } else {
     for k in 0..turns { store(&c, &w, zeros(&c, &w, size), sat(start.to + size * i64(k))) }
   }
@@ -424,7 +428,7 @@ positional fn zeros_in(all: [Write], from: u64, to: i64, bytes: u32) -> u32 {
 // Zeros in a register of [bytes], once for the writes at hand.
 positional fn zeros(c: &Edited.Code, w: &Work, bytes: u32) -> u32 {
   if bytes < 16 { return constant(&c, &w, type_of(bytes), 0) }
-  let nth: u32 = if bytes == 16 then 0 else 1
+  let nth: u32 = if bytes == 16 then 0 else if bytes == 32 then 1 else 2
   if w.zeros[nth] == nowhere { w.zeros[nth] = constant(&c, &w, type_of(bytes), 0) }
   return w.zeros[nth]
 }
@@ -439,57 +443,10 @@ positional fn goes_on(c: &Edited.Code, w: &Work, start: Write, one: Write, past:
       and c.read_at(one.read, 0) == c.read_at(start.read, 0)
 }
 
-// The address that [value] goes on from.
-positional fn root(c: &Edited.Code, value: u32) -> u32 {
-  var here = value
-  for _ in 0..nowhere {
-    let op = c.step(c.maker(here)).op
-    if op != .offset and op != .index { break }
-    here = c.read_at(c.maker(here), 0)
-  }
-  return here
-}
-
-// Whether what lies behind the address [a] and what lies behind [b] never overlap: one of them is a buffer of the frame,
-// and the other is another one, came from the caller, or was read where the address of the first never went.
-positional fn is_apart(c: &Edited.Code, w: &Work, a: u32, b: u32) -> bool {
-  let x = root(&c, a)
-  let y = root(&c, b)
-  return x != y and (is_beside(&c, &w, x, y) or is_beside(&c, &w, y, x))
-}
-
-positional fn is_beside(c: &Edited.Code, w: &Work, buffer: u32, other: u32) -> bool {
-  let at = c.maker(buffer)
-  if c.step(at).op != .stack { return false }
-  let maker = c.maker(other)
-  let op = c.step(maker).op
-  let is_given = maker == nowhere and (c.values.get(other) else Pir.Value(region = 1)).region == 0
-  if is_given or op == .stack or op == .address { return true }
-  if op != .load and op != .call { return false }
-  if sort_of(&c, buffer) == 1 { return true }
-  if not w.is_looked { look(&c, &w) }
-  return not (w.leaks[at] else true)
-}
-
-// Finds out which buffers of the frame something else may know of.
-positional fn look(c: &Edited.Code, w: &Work) {
-  w.is_looked = true
-  w.leaks = c.room.zeros(c.steps.count)
-  for at in c.order(0) {
-    let op = c.step(at).op
-    let reads = c.reads(at)
-    for k in 0..length(reads) {
-      if c.type(reads[k]).kind != .ptr or (op == .load or op == .offset or op == .index) { continue }
-      if op == .store and k == 1 { continue }
-      w.leaks[c.maker(root(&c, reads[k]))] = true else { continue }
-    }
-  }
-}
-
 // Whether the [bytes] of [all] take fewer steps in pieces. A member that something else reads stays a read of its own.
 positional fn is_less(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) -> bool {
   let others = count(for one in all where (w.uses[c.result(one.read)] else 0) > 1)
-  return 2 * u64(tiles(bytes)) + others < 2 * u64(length(all))
+  return 2 * u64(tiles(bytes, w.widest)) + others < 2 * u64(length(all))
 }
 
 // Reads and writes the [bytes] of [all].
@@ -501,16 +458,16 @@ positional fn pieces(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) {
   let from = c.read_at(start.read, 0)
   let traits = c.step(start.step).traits & c.step(start.read).traits & .loose
   let is_near = stretch == w.before[sort_of(&c, from)]
-  let is_single = is_near and is_apart(&c, &w, from, w.to)
+  let is_single = is_near and OwnBuffers.is_apart(&c, &w.buffers, from, w.to)
   var done: u32 = 0
-  if is_single and bytes / 32 > most_listed {
-    repeat(&c, &w, start.to, from, start.at, nowhere, bytes / 32)
-    done = bytes / 32 * 32
+  if is_single and bytes / w.widest > most_listed {
+    repeat(&c, &w, start.to, from, start.at, nowhere, bytes / w.widest, w.widest)
+    done = sat(bytes / w.widest * w.widest)
   }
   // Without a write in between they are read as late as they can be.
   let point = if is_single then w.last else if is_near then w.first else end
   while done < bytes bound nowhere {
-    let one = tile(bytes, done)
+    let one = tile(bytes, done, w.widest)
     let at = wrap(start.at + i64(one.at))
     var value = nowhere
     for it in w.pieces.used() {
@@ -527,9 +484,9 @@ positional fn pieces(c: &Edited.Code, w: &Work, all: [Write], bytes: u32) {
   }
 }
 
-// Has a loop write [turns] times 32 bytes from [to] on: [value], or where that is [nowhere] what lies [at] bytes behind
-// the address [from] and further.
-positional fn repeat(c: &Edited.Code, w: &Work, to: i64, from: u32, at: i64, value: u32, turns: u32) {
+// Has a loop write [turns] times [size] bytes from [to] on: [value], or where that is [nowhere] what lies [at] bytes
+// behind the address [from] and further.
+positional fn repeat(c: &Edited.Code, w: &Work, to: i64, from: u32, at: i64, value: u32, turns: u32, size: u32) {
   let mark = c.step(w.last).mark
   let word = Pir.single(kind = .u64)
   let start = constant(&c, &w, word, 0)
@@ -543,13 +500,13 @@ positional fn repeat(c: &Edited.Code, w: &Work, to: i64, from: u32, at: i64, val
   if what == nowhere {
     let there = c.fresh(Pir.single(kind = .ptr), nowhere, "from", wrap(c.values.count))
     let _ = c.append(Pir.Step(op = .index, mark = mark, number = 1), [from, past], [there], body)
-    what = c.fresh(type_of(32), nowhere, "copied", wrap(c.values.count))
+    what = c.fresh(type_of(size), nowhere, "copied", wrap(c.values.count))
     let _ = c.append(Pir.Step(op = .load, traits = .loose, mark = mark, number = at), [there], [what], body)
   }
   let here = c.fresh(Pir.single(kind = .ptr), nowhere, "to", wrap(c.values.count))
   let _ = c.append(Pir.Step(op = .index, mark = mark, number = 1), [w.to, past], [here], body)
   let _ = c.append(Pir.Step(op = .store, traits = .loose, mark = mark, number = to), [what, here], c.no_values(), body)
-  let numbers = stack([32u64, 32 * u64(turns)])
+  let numbers = stack([u64(size), size * u64(turns)])
   let held = stack([u32; 2])
   for k in 0..2 {
     held[k] = c.fresh(word, nowhere, "bytes", wrap(c.values.count))
@@ -564,7 +521,7 @@ positional fn repeat(c: &Edited.Code, w: &Work, to: i64, from: u32, at: i64, val
 }
 
 // Reads the function [source], joins its writes, and gives back its text.
-positional fn joined(source: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
+positional fn joined(source: [u8], ordered: bool, widest: u32 in 32..=64, from: &Arenas.Arena) -> [u8] {
   let room = stack(Supplies.Supply)
   room.open(&from.source)
   let m = stack(Pir.Module)
@@ -577,7 +534,7 @@ positional fn joined(source: [u8], ordered: bool, from: &Arenas.Arena) -> [u8] {
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body) { return "" }
   c.read(&body)
-  let _ = run(&c, ordered)
+  let _ = run(&c, ordered, widest)
   // One letter and the bytes for each read and write, with the place that it begins at.
   let said = stack(Lists.List(u8))
   for at in c.order(0) {
@@ -642,6 +599,14 @@ const written_again: [u8] = """
   return
 """
 
+const two_halves: [u8] = """
+  %a = load loose u64x4, %from + 0
+  %b = load loose u64x4, %from + 32
+  store loose %a, %to + 0
+  store loose %b, %to + 32
+  return
+"""
+
 const with_numbers: [u8] = """
   %a = const u32 0
   %b = const u8 3
@@ -662,10 +627,13 @@ example {
   arena.over(stack([u8; 65536]))
   // The reads stay in front of the branch, and the first also by itself for the comparison. What lies behind the
   // fourth goes along only where the write says so too, so the last one goes by itself.
-  joined(with_gaps, true, &arena) == "r4@0 r16@0 r1@16 r1@24 w16@8 w1@24 w1@32 "
+  joined(with_gaps, true, 32, &arena) == "r4@0 r16@0 r1@16 r1@24 w16@8 w1@24 w1@32 "
   // Zeros go over the word that was read, and that is written after them. Behind the last of them is a hole.
-  joined(with_numbers, true, &arena) == "r8@0 w32@0 w4@4 w8@16 w4@40 "
+  joined(with_numbers, true, 32, &arena) == "r8@0 w32@0 w4@4 w8@16 w4@40 "
   // The wide copy lies over the member behind the next one too.
-  joined(written_twice, true, &arena) == "r32@0 r8@0 r8@40 r8@16 r8@56 w32@0 w8@0 w8@8 w8@16 w8@24 "
-  joined(written_again, true, &arena) == "r32@0 w32@0 "
+  joined(written_twice, true, 32, &arena) == "r32@0 r8@0 r8@40 r8@16 r8@56 w32@0 w8@0 w8@8 w8@16 w8@24 "
+  joined(written_again, true, 32, &arena) == "r32@0 w32@0 "
+  // Two halves of 64 bytes are one piece of the upper target, and so are zeros over as many.
+  joined(two_halves, true, 32, &arena) == "r32@0 r32@32 w32@0 w32@32 "
+  joined(two_halves, true, 64, &arena) == "r64@0 w64@0 "
 }

@@ -19,8 +19,11 @@ export enum What: u8 {
   sign = 5
 }
 
-/// The place of an operand that lies in memory. A general register is its number, and a vector register that and 16.
-export const memory: u8 = 32
+/// The places of operands: a general register is its number, a vector register that and [first_vector], a mask that and
+/// [first_mask], and [memory] stands for one that lies in memory.
+export const first_vector: u8 = 16
+export const first_mask: u8 = 48
+export const memory: u8 = 64
 
 /// One note.
 export struct Note {
@@ -28,7 +31,7 @@ export struct Note {
   disp: i32 = 0        /// The offset in the memory operand.
   label: u32 = 0
   what: What = .instruction
-  row: u8 = 0          /// The first row of its name,
+  row: u16 = 0         /// The first row of its name,
   member: u8 = 0       /// and which of the family there it is.
   size: u8 = 4         /// The bytes that it works on, or those of its vectors.
   a: u8 = 0            /// The operands but the number, as many as [count] says.
@@ -38,7 +41,23 @@ export struct Note {
   base: u8 = 0         /// [Instructions.no_register] for memory beside the code, which the caller fills in.
   index: u8 = 255      /// [Instructions.no_register] if there is none.
   scale: u8 = 1
+  veil: u8 = 0         /// The mask of a form with EVEX and what goes with it, as [Instructions.Step.veil].
   numbered: bool = false         /// Whether a number is among the operands.
+  /// How many steps of the frame stand before it ([stood]), 16 times, and behind it ([stands]), if it makes or undoes
+  /// some, or 0.
+  frame: u8 = 0
+}
+
+/// How many steps of the frame stand before [n], if it makes or undoes some ([Unwinding.Step]),
+export positional fn stood(n: Note) -> u8 { return n.frame >> 4 }
+/// and behind it.
+export positional fn stands(n: Note) -> u8 { return n.frame & 15 }
+
+/// The note [n] with that. A frame has 15 steps at most.
+export positional fn stepped(n: Note, before: u32, behind: u32) -> Note {
+  var own = n
+  own.frame = u8(((before & 15) << 4) | (behind & 15))
+  return own
 }
 
 /// Where the code of a note lies.
@@ -57,15 +76,15 @@ export struct Finished {
 }
 
 // The rows that stand for more than what a note names.
-const mov: u8 = first_of("mov")
-const movabs: u8 = first_of("movabs")
-const ret: u8 = first_of("ret")
-const jmp: u8 = first_of("jmp")
-const test: u8 = first_of("test")
+const mov: u16 = first_of("mov")
+const movabs: u16 = first_of("movabs")
+const ret: u16 = first_of("ret")
+const jmp: u16 = first_of("jmp")
+const test: u16 = first_of("test")
 /// The number of `xor` in the family of add, which is the first of the rows.
 export const with_xor: u8 = 6
 
-positional fn first_of(name: [u8]) -> u8 {
+positional fn first_of(name: [u8]) -> u16 {
   return first_position(for it in Instructions.rows where it.name == Instructions.letters(name))
       else Instructions.no_row
 }
@@ -91,14 +110,38 @@ struct Fields {
   first: u8 = 0
   low: bool = false    // One is the low byte of rsp, rbp, rsi or rdi, which only a REX prefix names.
   apart: bool = false  // The register that VEX names is another one than the first operand, so that VEX is needed.
+  far: bool = false    // One is a vector register from 16 on, or there is a mask, which only EVEX names.
   memory: bool = false
+}
+
+/// Whether [own] is the place of a general register, of a vector register or of a mask.
+export positional fn is_general(own: u8) -> bool { return own < first_vector }
+export positional fn is_vector(own: u8) -> bool { return own >= first_vector and own < first_mask }
+export positional fn is_mask(own: u8) -> bool { return own >= first_mask and own < memory }
+
+// The number that the register [own] has among those of its kind, or 0 for memory.
+positional fn number_of(own: u8) -> u8 in 0..32 {
+  return if is_mask(own) then own & 7
+      else if own >= memory then 0
+      else if own >= first_vector then (own - first_vector) & 31
+      else own
+}
+
+// In the operands [own] of a note, a byte each, the number of the one at [k], or 0 where that is 3.
+positional fn number_at(own: u32, k: u8 in 0..=3) -> u8 {
+  return if k == 3 then 0 else number_of(u8((own >> (8 * k)) & 0xFF))
 }
 
 // What each operand of [n] is, as [Instructions.Taken] says it.
 positional fn kinds_of(n: Note) -> u16 { return kind_of(n, 0, n.a) | kind_of(n, 1, n.b) | kind_of(n, 2, n.c) }
 
 positional fn kind_of(n: Note, k: u8 in 0..3, own: u8) -> u16 {
-  return (if k >= n.count then 8u16 else if own == memory then 4 else if own >= 16 then 2 else 1) << (4 * k)
+  return (if k >= n.count then 8u16
+      else if own == memory then 4
+      else if is_mask(own) then 16
+      else if is_vector(own) then 2
+      else 1)
+      << (5 * k)
 }
 
 // Puts the operands of [n], which are of the [kinds], in the fields of [r], or returns `none` if they do not fit.
@@ -109,15 +152,26 @@ positional fn fit(r: Instructions.Row, n: Note, kinds: u16) -> Fields? {
   if not all and kinds & ~r.shorter.accepts != 0 { return none }
   let t = if all then r.taken else r.shorter
   let own = n.a | (u32(n.b) << 8) | (u32(n.c) << 16)
+  let beside = kinds & any_memory != 0
+  let high = any(for one in stack([n.a, n.b, n.c]) { is_vector(one) and one >= first_vector + 16 })
+  let far = high or n.veil != 0
+  // Only EVEX has these. Zeros need a mask, and no memory keeps them, and one element for all lanes lies in memory.
+  if far and r.forms & .evex == .none { return none }
+  if n.veil & Instructions.zeroing != 0 and (n.veil & Instructions.masked == 0 or n.a == memory) { return none }
+  if n.veil & Instructions.spread != 0 and (not beside or r.forms & .spreads == .none) { return none }
   return Fields(
-    reg = u8((own >> (8 * t.reg)) & 15),
-    rm = if t.rm == 3 then r.rest else u8((own >> (8 * t.rm)) & 15),
-    first = u8((own >> (8 * t.first)) & 15),
+    reg = number_at(own, t.reg),
+    rm = if t.rm == 3 then r.rest else number_at(own, t.rm),
+    first = number_at(own, t.first),
     low = t.bytes != 0 and any(for k in 0..3 { (t.bytes >> k) & 1 == 1 and ((own >> (8 * k)) & 0xFF) >> 2 == 1 }),
     apart = all and r.shorter.accepts != 0 and n.a != n.b,
-    memory = kinds & 0x444 != 0,
+    far = far,
+    memory = beside,
   )
 }
+
+// The bits of memory in what [kinds_of] gives, for each operand.
+const any_memory: u16 = 4 | (4 << 5) | (4 << 10)
 
 /// What an instruction does beside what its operands say: the general registers that it may write, as a mask with rax
 /// in bit 0, what it leaves in the flags and whether it asks for them, and whether it reads rax, rcx or rdx without
@@ -204,12 +258,15 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
       else f.reg
   // The upper bits of the reg field (4), the index (2) and the r/m field (1).
   let base = if f.memory then n.base else f.rm
-  let more = ((reg >> 3) << 2)
-      | (if f.memory and n.index != Instructions.no_register then (n.index >> 3) << 1 else 0)
-      | (if base == Instructions.no_register then 0 else base >> 3)
-  let evex = r.takes_evex(n.size)
+  // A vector register in the r/m field has its fifth bit where the index would have its fourth.
+  let more = (((reg >> 3) & 1) << 2)
+      | (if f.memory and n.index != Instructions.no_register then ((n.index >> 3) & 1) << 1
+          else if f.memory then 0
+          else (base >> 4) << 1)
+      | (if base == Instructions.no_register then 0 else (base >> 3) & 1)
+  let evex = r.takes_evex(n.size, f.far)
   let wide = r.is_wide(evex) or (r.forms & .either != .none and n.size == 8)
-  let whole = n.size == 32 and r.forms & .whole != .none
+  let whole = (n.size == 32 or r.forms & .masks != .none) and r.forms & .whole != .none
   if r.forms & .short != .none {
     t.put_number(0xF8C5, 2)
   } else if r.forms & .legacy == .none or whole or evex or ((vexed or f.apart) and r.forms & .narrow != .none) {
@@ -221,10 +278,12 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
       t.put(((~more & 4) << 5) | last)
     } else {
       t.put(if evex then 0x62 else 0xC4)
-      t.put(((~more & 7) << 5) | (if evex then 0x10 else 0) | r.map)
+      t.put(((~more & 7) << 5) | (if evex then ~reg & 16 else 0) | r.map)
       t.put((if wide then 0x80 else 0) | last)
     }
-    if evex { t.put((if n.size == 64 then 0x40 else if n.size == 32 then 0x20 else 0) | 8) }
+    if evex {
+      t.put(n.veil | (if n.size == 64 then 0x40 else if n.size == 32 then 0x20 else 0) | ((~f.first >> 1) & 8))
+    }
   } else {
     if r.prefix != 0 { t.put(r.prefix) }
     if wide or more != 0 or f.low { t.put(0x40 | (if wide then 8 else 0) | (more & 7)) }
@@ -234,7 +293,7 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
   let fields = r.forms & .fields != .none
   let opcode: u8 = wrap(r.opcode + n.member * r.apart)
   t.put(opcode | (if fields then 0 else f.rm & 7))
-  let beside = if fields then t.put_fields(reg, f, n, if evex then Instructions.bytes_of(r.size, n.size, wide) else 1)
+  let beside = if fields then t.put_fields(reg, f, n, if evex then r.operand_bytes(n.size, wide, n.veil) else 1)
       else t.used
   t.put_number(n.number, r.number)
   return beside
@@ -275,7 +334,7 @@ positional fn put_note(t: &Tape, left: &Left, n: Note, vexed: bool) -> u32? {
     let told = r.left_in_flags(n.member, n.number)
     if told != .kept {
       let tells = told == .zero or told == .sign or (same and n.row == test)
-      left.sign = if tells and n.size >= 4 and n.a < 16 then n.a else Instructions.no_register
+      left.sign = if tells and n.size >= 4 and is_general(n.a) then n.a else Instructions.no_register
       left.size = n.size
       left.zero = told == .zero
     } else if (written >> (left.sign & 31)) & 1 != 0 {
@@ -527,16 +586,21 @@ example {
   made.wrong == 0 and made.length == 7 and placed[1].at == 2
 }
 
-// Whether [Instructions.read] finds in the code of row [i] on vectors of 64 bytes what it was asked for. Four bits each of
-// [registers] name the operands, the base and the index, and the lowest bits of [how] say whether there is memory, an
-// index and which scale.
-positional fn comes_back(i: u8, registers: u32, how: u32, disp: i32) -> bool {
+// Whether [Instructions.read] finds in the code of row [i] what it was asked for: on vectors of 64 bytes, or of the
+// length that two bits of [how] say. Five bits each of [registers] name the operands, the base and the index, and [how]
+// says too whether there is memory, an index, which scale, a mask, zeros and one element for all lanes.
+positional fn comes_back(i: u16, registers: u32, how: u32, disp: i32) -> bool {
   let r = Instructions.rows[i] else { return true }
-  if r.forms & .evex == .none { return true }
-  let beside = how & 1 == 1
+  if r.forms & (.evex | .masks) == .none { return true }
+  let has_memory = any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'm' })
+  let beside = how & 1 == 1 and has_memory
   let index = u8((registers >> 20) & 15)
   let indexed = beside and how & 2 != 0 and index != 4
-  var n = Note(row = i, size = 64)
+  let has_masks = r.forms & .masks != .none
+  let bytes: u8 = if has_masks then 8 else if how & 0x3000 == 0 then 64 else if how & 0x1000 == 0 then 32 else 16
+  let fixed = any(for k in 0..4 { (r.operands >> (16 * k + 8)) & 0xFF == 'X' })
+  var n = Note(row = i, size = if fixed then (if r.is_wide(true) then 8 else 4) else bytes)
+  if r.sizes & n.size == 0 { return true }
   if beside {
     n.base = u8((registers >> 16) & 15)
     n.disp = disp
@@ -545,63 +609,182 @@ positional fn comes_back(i: u8, registers: u32, how: u32, disp: i32) -> bool {
     n.index = index
     n.scale = 1u8 << ((how >> 2) & 3)
   }
+  let owns = stack([0u8, 0, 0, 0])
   for k in 0..4 {
     let field = (r.operands >> (16 * k)) & 0xFF
+    let width = (r.operands >> (16 * k + 8)) & 0xFF
     if field == 0 { break }
     if field == 'u' {
       n.numbered = true
       n.number = (how >> 4) & 127
       continue
     }
-    let own = if field == 'm' and beside then memory else 16 + u8((registers >> (4 * k)) & 15)
+    let drawn = u8((registers >> (5 * k)) & 31)
+    let place = if width == 'k' then first_mask + (drawn & 7)
+        else if width <= '9' then drawn & 15
+        else first_vector + drawn
+    let own = if field == 'm' and beside then memory else place
+    owns[k] = number_of(own)
     if n.count == 0 { n.a = own } else if n.count == 1 { n.b = own } else { n.c = own }
     sat(n.count += 1)
   }
-  let f = fit(r, n, kinds_of(n)) else { return false }
+  if r.forms & .evex != .none and not fixed {
+    n.veil = u8((how >> 14) & 7)
+    if n.veil != 0 and how & 0x20000 != 0 and n.a != memory { n.veil = n.veil | Instructions.zeroing }
+    if beside and how & 0x40000 != 0 and r.forms & .spreads != .none { n.veil = n.veil | Instructions.spread }
+  }
+  // Only the first of the rows with one name and these operands is written.
+  let kinds = kinds_of(n)
+  let f = fit(r, n, kinds) else { return false }
   let t = stack(Tape)
   let to = stack([u8; 16])
   t.to = to
-  let _ = t.put_instruction(r, n, f, false)
+  let _ = t.put_instruction(r, n, f, true)
   let s = Instructions.read(to, 0) else { return false }
-  var right = s.next == t.used and s.row == i and s.evex and s.vector == 64 and s.immediate == n.number
-  right = right
-      and s.memory == (beside and r.size != 0 and any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'm' }))
+  let evex = r.takes_evex(n.size, f.far)
+  var right = s.next == t.used and s.row == i and s.evex == evex and s.immediate == n.number and s.veil == n.veil
+  if not has_masks and not fixed { right = right and s.vector == bytes }
+  right = right and s.memory == beside
   if s.memory {
     // Without an offset the base and the index may have changed places.
     let turned = n.scale == 1 and s.base == n.index and s.index == n.base
     right = right and s.disp == disp and s.scale == n.scale and ((s.base == n.base and s.index == n.index) or turned)
+    right = right and (n.veil & Instructions.spread == 0 or s.size == (if s.wide then 8 else 4))
   }
   for k in 0..4 {
     let field = (r.operands >> (16 * k)) & 0xFF
-    let own = u8((registers >> (4 * k)) & 15)
-    if field == 'r' { right = right and s.reg == own }
-    if field == 'v' { right = right and s.first == own }
-    if field == 'm' and not beside { right = right and s.rm == own }
+    if field == 'r' { right = right and s.reg == owns[k] }
+    if field == 'v' { right = right and s.first == owns[k] }
+    if (field == 'm' or field == 'q') and not beside { right = right and s.rm == owns[k] }
   }
   return right
 }
 
-property(registers: u32, how: u32 in 0..2048, disp: i32) {
-  // Offsets around those that one byte holds, in operands of 64, 16 and 1 bytes, and any others.
+property(registers: u32, how: u32 in 0..1 << 19, disp: i32) {
+  // Offsets around those that one byte holds, in operands of 64, 32, 16, 8 and 1 bytes, and any others.
   let few = disp >> 23
-  for i: u8 in 0..length(Instructions.rows) {
+  for i: u16 in 0..length(Instructions.rows) {
     comes_back(i, registers, how, few * 64)
+    comes_back(i, registers, how, few * 32)
     comes_back(i, registers, how, few * 16)
+    comes_back(i, registers, how, few * 8)
     comes_back(i, registers, how, few)
     comes_back(i, registers, how, disp)
   }
 }
 
-// vpaddq zmm1, zmm2, zmmword ptr [rax + 64], whose offset is one operand, and vpaddq ymm1, ymm2, ymmword ptr [rax + 64].
+// The code of the instruction called [name] on [size] bytes.
+positional fn is_code(name: [u8], note: Note, size: u8, code: [u8]) -> bool {
+  let own = Instructions.find(name = name) else { return false }
+  var n = note
+  n.row = own.row
+  n.member = own.member
+  n.size = size
+  let t = stack(Tape)
+  let to = stack([u8; 16])
+  t.to = to
+  let left = stack(Left)
+  return t.put_note(&left, n, true) != none and t.used == length(code) and (to[0..length(code)] else []) == code
+}
+
+const x1: u8 = first_vector + 1
+const k1: u8 = first_mask + 1
+
+// Bytes worked out from the rules of the prefix (Intel SDM Vol. 2, §2.7), one for each way to name an operand.
+example {
+  // vpaddq zmm1, zmm2, zmmword ptr [rax + 64], whose offset is one operand.
+  let sum = Note(disp = 64, a = x1, b = x1 + 1, c = memory, count = 3, base = 0)
+  is_code("paddq", sum, 64, [0x62, 0xF1, 0xED, 0x48, 0xD4, 0x48, 0x01])
+  // vpaddq zmm1, zmm2, qword ptr [rax + 64]{1to8}, whose offset is eight, and the same {k3}{z}.
+  var one = sum
+  one.veil = Instructions.spread
+  is_code("paddq", one, 64, [0x62, 0xF1, 0xED, 0x58, 0xD4, 0x48, 0x08])
+  one.veil = Instructions.spread | Instructions.zeroing | 3
+  is_code("paddq", one, 64, [0x62, 0xF1, 0xED, 0xDB, 0xD4, 0x48, 0x08])
+  // vpaddd zmm17, zmm26, zmm3 and vpaddd ymm1, ymm18, ymm27, which VEX does not reach.
+  is_code("paddd", Note(a = x1 + 16, b = x1 + 25, c = x1 + 2, count = 3), 64, [0x62, 0xE1, 0x2D, 0x40, 0xFE, 0xCB])
+  is_code("paddd", Note(a = x1, b = x1 + 17, c = x1 + 26, count = 3), 32, [0x62, 0x91, 0x6D, 0x20, 0xFE, 0xCB])
+}
+example {
+  // vmovdqu8 zmm9{k1}{z}, zmmword ptr [rdi + 2*r10 + 128] and `vmovdqu16 zmmword ptr [rsi]{k7}, zmm31`.
+  let load = Note(disp = 128, a = x1 + 8, b = memory, count = 2, base = 7, index = 10, scale = 2, veil = 0x81)
+  is_code("movdqu8", load, 64, [0x62, 0x31, 0x7F, 0xC9, 0x6F, 0x4C, 0x57, 0x02])
+  let store = Note(a = memory, b = x1 + 30, count = 2, base = 6, veil = 7)
+  is_code("movdqu16", store, 64, [0x62, 0x61, 0xFF, 0x4F, 0x7F, 0x3E])
+  // Memory keeps no zeros, zeros need a mask, `movups` has no form with one element, and `vpand` none with a mask.
+  let zeroed = Note(a = memory, b = x1, count = 2, base = 6, veil = 0x81)
+  not is_code("movdqu8", zeroed, 64, [])
+  let two = Note(a = x1, b = x1 + 1, count = 2, veil = 0x80)
+  let own = Instructions.find(name = "movdqu8") else { return false }
+  let plain = Instructions.find(name = "pand") else { return false }
+  not fits(Note(row = own.row, size = 64, a = two.a, b = two.b, count = 2, veil = 0x80))
+  fits(Note(row = own.row, size = 64, a = two.a, b = two.b, count = 2, veil = 0x81))
+  not fits(Note(row = own.row, size = 64, a = two.a, b = memory, count = 2, base = 0, veil = 0x10))
+  not fits(Note(row = plain.row, size = 32, a = x1, b = x1, c = x1, count = 3, veil = 1))
+  fits(Note(row = plain.row, size = 32, a = x1, b = x1, c = x1, count = 3))
+}
+example {
+  // vpcmpleuq k2{k1}, zmm4, qword ptr [rcx - 8]{1to8} and vpcmpltub k1, zmm20, zmm5.
+  let asks = Note(
+    number = 2,
+    disp = -8,
+    a = k1 + 1,
+    b = x1 + 3,
+    c = memory,
+    count = 3,
+    base = 1,
+    veil = 0x11,
+    numbered = true,
+  )
+  is_code("pcmpuq", asks, 64, [0x62, 0xF3, 0xDD, 0x59, 0x1E, 0x51, 0xFF, 0x02])
+  let less = Note(number = 1, a = k1, b = x1 + 19, c = x1 + 4, count = 3, numbered = true)
+  is_code("pcmpub", less, 64, [0x62, 0xF3, 0x5D, 0x40, 0x3E, 0xCD, 0x01])
+  // vpcompressd dword ptr [rax + 4]{k1}, zmm2, whose offset counts elements, and vpexpandq zmm2{k1}{z}, zmm3.
+  is_code(
+    "pcompressd",
+    Note(disp = 4, a = memory, b = x1 + 1, count = 2, base = 0, veil = 1),
+    64,
+    [0x62, 0xF2, 0x7D, 0x49, 0x8B, 0x50, 0x01],
+  )
+  is_code("pexpandq", Note(a = x1 + 1, b = x1 + 2, count = 2, veil = 0x81), 64, [0x62, 0xF2, 0xFD, 0xC9, 0x89, 0xD3])
+  // vpermt2b zmm1, zmm2, zmm3; vpermq zmm1, zmm2, zmm3; vpbroadcastq zmm1, r9; vpternlogq zmm8{k2}, zmm9, zmm10, 0xE8.
+  is_code("permt2b", Note(a = x1, b = x1 + 1, c = x1 + 2, count = 3), 64, [0x62, 0xF2, 0x6D, 0x48, 0x7D, 0xCB])
+  is_code("permq", Note(a = x1, b = x1 + 1, c = x1 + 2, count = 3), 64, [0x62, 0xF2, 0xED, 0x48, 0x36, 0xCB])
+  is_code("pbroadcastq", Note(a = x1, b = 9, count = 2), 64, [0x62, 0xD2, 0xFD, 0x48, 0x7C, 0xC9])
+  is_code(
+    "pternlogq",
+    Note(number = 0xE8, a = x1 + 7, b = x1 + 8, c = x1 + 9, count = 3, veil = 2, numbered = true),
+    64,
+    [0x62, 0x53, 0xB5, 0x4A, 0x25, 0xC2, 0xE8],
+  )
+}
+example {
+  // kmovq k1, qword ptr [rbp - 8]; kmovq qword ptr [rbp - 8], k1; kmovq k1, k2; kmovq k3, r8; kmovq r9, k4.
+  is_code("kmovq", Note(disp = -8, a = k1, b = memory, count = 2, base = 5), 8, [0xC4, 0xE1, 0xF8, 0x90, 0x4D, 0xF8])
+  is_code("kmovq", Note(disp = -8, a = memory, b = k1, count = 2, base = 5), 8, [0xC4, 0xE1, 0xF8, 0x91, 0x4D, 0xF8])
+  is_code("kmovq", Note(a = k1, b = k1 + 1, count = 2), 8, [0xC4, 0xE1, 0xF8, 0x90, 0xCA])
+  is_code("kmovq", Note(a = k1 + 2, b = 8, count = 2), 8, [0xC4, 0xC1, 0xFB, 0x92, 0xD8])
+  is_code("kmovq", Note(a = 9, b = k1 + 3, count = 2), 8, [0xC4, 0x61, 0xFB, 0x93, 0xCC])
+  // kandq k1, k2, k3; knotb k1, k2; kortestb k1, k1; kortestq k1, k2; kshiftrq k1, k2, 5; kxnorw k1, k1, k1.
+  is_code("kandq", Note(a = k1, b = k1 + 1, c = k1 + 2, count = 3), 8, [0xC4, 0xE1, 0xEC, 0x41, 0xCB])
+  is_code("knotb", Note(a = k1, b = k1 + 1, count = 2), 8, [0xC5, 0xF9, 0x44, 0xCA])
+  is_code("kortestb", Note(a = k1, b = k1, count = 2), 8, [0xC5, 0xF9, 0x98, 0xC9])
+  is_code("kortestq", Note(a = k1, b = k1 + 1, count = 2), 8, [0xC4, 0xE1, 0xF8, 0x98, 0xCA])
+  is_code(
+    "kshiftrq",
+    Note(number = 5, a = k1, b = k1 + 1, count = 2, numbered = true),
+    8,
+    [0xC4, 0xE3, 0xF9, 0x31, 0xCA, 0x05],
+  )
+  is_code("kxnorw", Note(a = k1, b = k1, c = k1, count = 3), 8, [0xC5, 0xF4, 0x46, 0xC9])
+}
+
 example {
   let t = stack(Tape)
   let to = stack([u8; 16])
   t.to = to
   let left = stack(Left)
-  let n = Note(disp = 64, row = first_of("paddq"), size = 64, a = 17, b = 18, c = memory, count = 3, base = 0)
-  t.put_note(&left, n, false) != none and t.used == 7
-  load(u64, to) & 0xFFFFFFFFFFFFFF == 0x0148D448EDF162
   left.holding = 7
   t.put_note(&left, Note(row = ret), false) != none
-  t.used == 8 and to[7] == 0xC3 and left.holding == 0
+  t.used == 1 and to[0] == 0xC3 and left.holding == 0
 }

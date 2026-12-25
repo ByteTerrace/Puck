@@ -5,6 +5,7 @@
 ///     w.items[k].write(text)     // `write` of the module with the type of the items.
 module Leads
 import Checking
+import Entries
 import Families
 import Heirs
 import Imports
@@ -129,6 +130,8 @@ export positional fn leader(c: &Checking.Checking, node: u32) -> u32 {
 /// What the call [node] calls. For `x.f(...)` that is the `f` of the module that declares the type of `x`.
 export positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
   let callee = c.part(node, 0)
+  let through = Entries.called(&c, node)
+  if through != nowhere { return Checking.Meaning(means = .function, at = through) }
   if c.kind(callee) == .Name { return c.called(c.name(c.word(callee, 0))) }
   if c.kind(callee) != .Select { return Checking.Meaning() }
   let what = c.meant(callee)

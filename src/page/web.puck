@@ -1,0 +1,22 @@
+/// A page of the web as Os. What the page shows, and what it hears, [Frames](frames.puck) takes from it by the
+/// functions that [vulkan] leads to: there is no window to open.
+raw module Web implements Os
+
+/// The function of the page that finds the others, a `fn(name: ptr) -> ptr`.
+export fn vulkan(host: Host) -> ptr { return host.sym(library = "page", symbol = "find") }
+
+export fn surface_extension() -> ptr { return "" }
+
+export fn windows() -> bool { return true }
+
+export fn open(host: Host, os: &[u8; 4096], width: u32, height: u32, title: [u8], shown: bool) -> bool { return true }
+
+export fn surface(host: Host, os: &[u8; 4096], instance: ptr, gipa: ptr) -> u64? { return none }
+
+export fn pump(host: Host, os: &[u8; 4096], ring: ptr) -> bool { return false }
+
+export fn size(os: [u8; 4096]) -> u64 { return 0 }
+
+export fn close(host: Host, os: &[u8; 4096]) { }
+
+export fn last_refresh(host: Host, os: &[u8; 4096], out: &[u64; 3]) -> bool { return false }

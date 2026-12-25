@@ -552,6 +552,19 @@ export positional fn store_needs_writable(c: &Checking.Checking, node: u32) {
   )
 }
 
+export positional fn pack_needs_writable(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .N011,
+    at.start,
+    at.end,
+    "`pack` requires a writable view\nhelp: Pass a writable view (`&[u8; 32]`) as the destination.\nplaceholder: 0",
+    "",
+    "",
+  )
+}
+
 /// Tells `N011` when taking a writable reference to a read-only view.
 export positional fn cannot_borrow_view(c: &Checking.Checking, node: u32, view_type: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
@@ -622,6 +635,9 @@ const common_builtins: [[u8]] = [
   "all",
   "first",
   "first_position",
+  "positions",
+  "look_up",
+  "pack",
   "length",
   "isqrt",
   "round",
@@ -718,21 +734,23 @@ positional fn near_module_type(c: &Checking.Checking, mod_name: [u8], target: [u
   return best.name
 }
 
+// The name in front of a dot that [target], which names nothing, most likely means: one that can be seen here, or a
+// module.
+positional fn near_before_dot(c: &Checking.Checking, target: [u8]) -> [u8] {
+  let best = stack(Spellings.Closest(word = target))
+  let seen = near_visible(&c, target)
+  let type = near_type(&c, target)
+  let module = near_shown_module(&c, target)
+  for text in stack([seen, type, module]) { if text != "" { best.offer(text) } }
+  return best.name
+}
+
 positional fn near_shown_module(c: &Checking.Checking, target: [u8]) -> [u8] {
   let own = c.own_name()
   let best = stack(Spellings.Closest(word = target))
   for one in c.shown {
     if one.module == own or one.module == "" { continue }
     best.offer(one.module)
-  }
-  return best.name
-}
-
-positional fn near_imported_module(c: &Checking.Checking, target: [u8]) -> [u8] {
-  let best = stack(Spellings.Closest(word = target))
-  for name in c.modules.used() {
-    let text = c.names.text(name)
-    best.offer(text)
   }
   return best.name
 }
@@ -777,14 +795,6 @@ positional fn find_variant_enum(c: &Checking.Checking, name: [u8], want_type: u3
   return if count == 1 then found else ""
 }
 
-positional fn header_end(c: &Checking.Checking) -> u32 {
-  let mod_node = c.child(0, .Module)
-  let whole = c.tree.node(mod_node)
-  var ti = whole.first
-  while ti < whole.end and c.tree.tokens.text(ti) != "module" bound nowhere { ti = wrap(ti + 1) }
-  return c.tree.tokens.token(min(wrap(ti + 1), max(whole.end, 1) - 1)).end
-}
-
 // ---- N001, N008, N004: names, uses, and modules
 
 /// A choice has one type that something can keep, and no view or floating-point number is kept with whether it is
@@ -822,7 +832,25 @@ export positional fn unknown_snapshot(c: &Checking.Checking, node: u32, call: u3
   return Checking.Found()
 }
 
-// Whether [name] is a module that is imported and shows nothing. Its import says that nobody has it, or it has mistakes
+// Tells `N001` for the name [text] at [at] in front of a dot, which names nothing here and no module: [stands] is what
+// can stand there until somebody mends it.
+positional fn no_module(c: &Checking.Checking, at: Grammar.Span, text: [u8], stands: [u8]) {
+  let b = &c.told.book
+  let hidden = interface_of(&c, text)
+  let near = near_before_dot(&c, text)
+  if hidden != "" {
+    let say = "Module `{a}` implements an interface, and others call it by that\nhelp: Name `{b}` in its place.\nsuggestion: {b}"
+    b.tell(.N001, at.start, at.end, say, text, hidden)
+  } else if near != "" {
+    let say = "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}"
+    b.tell(.N001, at.start, at.end, say, text, near)
+  } else {
+    let say = "Cannot find `{a}` in this scope\nname: {a}\nnote: No module among the sources has this name either.\nhelp: Check the spelling, or pass the file or directory of the module on the command line (for example `puckc check mine src/std`).\nplaceholder: {b}"
+    b.tell(.N001, at.start, at.end, say, text, stands)
+  }
+}
+
+// Whether [name] is a module that is imported or named and shows nothing. Its import says that nobody has it, or it has mistakes
 // of its own. Nothing is known of what is made of it in the function that is walked again.
 positional fn missing_import(c: &Checking.Checking, name: [u8]) -> bool {
   let is_missing = any(for one in c.modules.used() { c.names.text(one) == name }) and not c.is_shown(name)
@@ -973,6 +1001,11 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, want: Checki
     return Checking.Found()
   }
   if missing_import(&c, text) { return Checking.Found() }
+  let is_before_dot = (c.tree.tokens.kinds[c.tree.node(node).end] else .End) == .Dot
+  if is_before_dot {
+    no_module(&c, at, text, "0")
+    return Checking.Found()
+  }
   let near = near_visible(&c, text)
   if near != "" {
     c.told.book.tell(
@@ -1059,7 +1092,7 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
       .N001,
       at.start,
       at.end,
-      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Chance.below(draw = {b}, n = {c})` one below `{c}`, with `import Chance`.",
+      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Chance.below(draw = {b}, n = {c})` one below `{c}`, from the standard module `Chance`.",
       name,
       draw,
     )
@@ -1189,40 +1222,12 @@ export positional fn unknown_type(c: &Checking.Checking, node: u32, named: u32) 
       }
       return
     }
-    if c.is_known(mod_name) {
-      let hdr_end = header_end(&c)
-      c.told.book.tell(
-        .N001,
-        mod_tok.start,
-        mod_tok.end,
-        "Module `{a}` is not imported\nhelp: Add `import {a}` at the top of this module.",
-        mod_name,
-        "",
-      )
-      c.told.book.more(hdr_end, hdr_end, "\nsuggestion: \nimport {a}")
+    if c.meaning(c.name(mod_name)).means != .nothing {
+      let say = "`{a}` is no module here\nnote: A declaration of this module has the name.\nhelp: Rename that, or use another type.\nplaceholder: u32"
+      c.told.book.tell(.N001, at.start, at.end, say, mod_name, "")
       return
     }
-    let near = near_imported_module(&c, mod_name)
-    if near != "" {
-      c.told.book.tell(
-        .N001,
-        mod_tok.start,
-        mod_tok.end,
-        "Cannot find imported module `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
-        mod_name,
-        near,
-      )
-    } else {
-      c.told.book.tell(
-        .N001,
-        mod_tok.start,
-        mod_tok.end,
-        "Cannot find imported module `{a}`\nhelp: Check the module name and import it.",
-        mod_name,
-        "",
-      )
-      c.told.book.more(at.start, at.end, "\nplaceholder: u32")
-    }
+    no_module(&c, Grammar.Span(mod_tok.start, mod_tok.end), mod_name, mod_name)
     return
   }
   let name = c.word(named, 0)
@@ -1936,6 +1941,66 @@ export positional fn bad_match_arm(c: &Checking.Checking, type: u32, arm: u32, n
     b.tell(.N010, at.start, at.end, "Enum `{a}` has no variant `{b}`", ename, name)
     b.more(arm_span.start, arm_span.end, "\nplaceholder: ")
   }
+}
+
+/// Tells of the element [part] in the list of a table by the enum [type] that its name is that of an earlier one, or of
+/// no variant.
+export positional fn bad_element(c: &Checking.Checking, type: u32, part: u32, is_duplicate: bool) {
+  if not TellTypes.start(&c, part) { return }
+  let first = c.tree.tokens.token(c.tree.node(part).first)
+  let whole = c.tree.span(part)
+  let name = c.word(part, 0)
+  let b = &c.told.book
+  if is_duplicate {
+    b.tell(
+      .N002,
+      first.start,
+      first.end,
+      "Variant `{a}` already has an element\nhelp: Remove one of the two.",
+      name,
+      "",
+    )
+    b.more(whole.start, whole.end, "\nplaceholder: ")
+    return
+  }
+  b.tell(.N010, first.start, first.end, "Enum `{a}` has no variant `{b}`", qualified_type_name(&c, type), name)
+  let near = near_variant(&c, type, name)
+  b.c = near
+  if near != "" { b.more(first.start, first.end, "\nhelp: Did you mean `{c}`?\nsuggestion: {c}") }
+}
+
+/// Tells that the elements of the table by the enum [type] in [node] have no names. Where there is one for each of the
+/// [count] variants, they were meant in the order of the numbers of these.
+export positional fn unnamed_elements(c: &Checking.Checking, type: u32, node: u32, count: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(
+    .T033,
+    at.start,
+    at.end,
+    "The elements of a table by `{a}` have the names of its variants\nhelp: Write each as `{b} = value`. Their order says nothing.",
+    qualified_type_name(&c, type),
+    c.text((c.variants(type)[0] else Types.Part()).name),
+  )
+  if c.kind(node) != .List or c.count(node) != count { return }
+  let source = c.tree.tokens.source
+  let made = stack(Lists.List(u8))
+  var from = at.start
+  var part = c.first(node)
+  for nth in 0..count {
+    if c.kind(part) == .For or c.kind(part) == .Argument { return }
+    let start = c.start(part)
+    let own = first(for one in c.variants(type) where c.limit_of(one.number) == nth { one.name }) else 0
+    c.kept.push_all(&made, source[from..start] else "")
+    c.kept.push_all(&made, c.text(own))
+    c.kept.push_all(&made, " = ")
+    from = start
+    part = c.after(node, part)
+  }
+  c.kept.push_all(&made, source[from..at.end] else "")
+  b.c = made.used()
+  b.more(at.start, at.end, "\nfix: {c}")
 }
 
 /// Tells `T039` where the names [node] of an arm take a payload that its variant or number [name] does not have, or one

@@ -114,6 +114,94 @@ property(a: i128, b: i128, first: u8, second: u8, by: u8) {
   sums_right(a = x, b = y, by = by)
 }
 
+// Sums in sums. Where a part that is past an end takes all of it there, each asks its own flag. That is not so for a
+// difference in a sum, a product with what can be 0, and most numbers with a sign.
+fn sum_in_sum(a: T, b: T) -> T? where T in u8, u32, i32, u64, i64, u128, i128 { return a + (b + 1) else none }
+fn sum_taken(a: T, b: T) -> T? where T in u8, u32, i32, u64, i64, u128, i128 { return a - (b + 1) else none }
+fn sum_of_four(a: T, b: T, c: T) -> T? where T in u8, u32, i32, u64, i64, u128, i128 {
+  return a + b + (c + 3) else none
+}
+fn difference_in_sum(a: T, b: T, c: T) -> T? where T in u8, u32, i32, u64, i64, u128, i128 {
+  return a + (b - c) else none
+}
+fn as_u32(a: T, b: T) -> u32? where T in u8, u32, i32, u64, i64 { return u32(a + b + 1) else none }
+fn chosen(way: bool, a: T, b: T) -> T? where T in u8, u32, i32, u64, i64, u128, i128 {
+  return a + (if way then b + 1 else b) else none
+}
+fn matched(way: u32, a: T, b: T, c: T) -> T? where T in u8, u32, i32, u64, i64, u128, i128 {
+  return 1 + (match way { 0 { b + a + c } 1 { c } 2 { a / 3 } else { a + 1 } }) else none
+}
+fn sum_of_product(a: T, b: T, c: T) -> T? where T in u8, u32, i32, u64, i64 { return a * b + c else none }
+fn sum_in_product(a: T, b: T) -> T? where T in u8, u32, i32, u64, i64 { return a * (b + 1) else none }
+fn read(all: [u32], a: T, b: T) -> u32 where T in u8, u32, i32, u64, i64 { return all[a + b + 1] else 77 }
+
+fn nested_right(a: T, b: T, c: T, way: u32) -> bool where T in u8, u32, i32, u64, i64, u128, i128 {
+  let x: i256 = a
+  let y: i256 = b
+  let z: i256 = c
+  let one: i256 = if way == 0 then wrap(y + x + z) else if way == 1 then z else if way == 2 then x / 3 else wrap(x + 1)
+  return is_right(made = sum_in_sum(a = a, b = b), whole = wrap(x + y + 1))
+      and is_right(made = sum_taken(a = a, b = b), whole = wrap(x - y - 1))
+      and is_right(made = sum_of_four(a = a, b = b, c = c), whole = wrap(x + y + z + 3))
+      and is_right(made = difference_in_sum(a = a, b = b, c = c), whole = wrap(x + y - z))
+      and is_right(made = chosen(way = way == 0, a = a, b = b), whole = wrap(x + y + (if way == 0 then 1 else 0)))
+      and is_right(made = matched(way = way, a = a, b = b, c = c), whole = wrap(one + 1))
+}
+fn nested_words_right(a: T, b: T, c: T) -> bool where T in u8, u32, i32, u64, i64 {
+  let x: i256 = a
+  let y: i256 = b
+  let all = stack([3u32, 9, 27, 81])
+  let at: i256 = wrap(x + y + 1)
+  let whole = u32(at) else 0
+  return is_right(made = sum_of_product(a = a, b = b, c = c), whole = wrap(x * y + c))
+      and is_right(made = sum_in_product(a = a, b = b), whole = wrap(x * (y + 1)))
+      and is_right(made = as_u32(a = a, b = b), whole = at)
+      and read(all = all, a = a, b = b) == (if at < 0 or at > 3 then 77 else all[whole] else 77)
+}
+
+property(a: u8, b: u8, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way) and nested_words_right(a = x, b = y, c = z)
+}
+property(a: u32, b: u32, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way) and nested_words_right(a = x, b = y, c = z)
+}
+property(a: i32, b: i32, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way) and nested_words_right(a = x, b = y, c = z)
+}
+property(a: u64, b: u64, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way) and nested_words_right(a = x, b = y, c = z)
+}
+property(a: i64, b: i64, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way) and nested_words_right(a = x, b = y, c = z)
+}
+property(a: u128, b: u128, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way)
+}
+property(a: i128, b: i128, first: u8, second: u8, third: u8, way: u32 in 0..4) {
+  let x = placed(which = first, drawn = a)
+  let y = placed(which = second, drawn = b)
+  let z = placed(which = third, drawn = a)
+  nested_right(a = x, b = y, c = z, way = way)
+}
+
 // In a loop, where something else is done if it does not fit.
 struct Total { sum: i64 past: u32 }
 

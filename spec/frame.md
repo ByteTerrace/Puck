@@ -98,7 +98,7 @@ floating-point conversion.
 ```
 off  size    field
 0    8       magic 50 55 43 4B 46 52 4D 04 ("PUCKFRM", version 4; FRM05)
-8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3)
+8    4       GPU code target: 1 (SPIR-V 1.6 for Vulkan 1.3) or 2 (WGSL for a [page](../src/puckc/README.md#a-page-of-the-web))
 12   4       pass count N, 1 to 16
 16   16      float32 clear[4] (linear RGBA)
      N passes, each:

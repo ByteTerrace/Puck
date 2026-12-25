@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Commands, Comments, Costs, Coverage, Cpu, Crews, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Keeping, KeptModules, KeptTrials, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, TickEnvs, Timing, TrialCode, Twice, Types, Usage, Using, Varied, Weighed, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CallRecords, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CodeKeys, Codes, Columns, Commands, Comments, Costs, Coverage, Cpu, Crews, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Keeping, KeptModules, KeptTrials, Linking, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, PageServing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Symbols, Terminal, Ticked, TickEnvs, Timing, TrialCode, Twice, Types, Usage, Using, Varied, WebPages, Weighed, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -16,6 +16,7 @@ import Lists
 import Measuring
 import MemoryMap
 import Moving
+import Os
 import Outcomes
 import PageBuilds
 import Planting
@@ -30,11 +31,13 @@ import Timing
 import Twice
 import Usage
 import Using
+import WebPages
 import Why
 import Workspace
 
 entry(start: ptr) -> u32 {
-  let missing = Cpu.missing_baseline_feature()
+  let missing = if Shell.system == "web" then "" else Cpu.missing_baseline_feature()
+  if Shell.system == "web" { Cpu.take_isa(level = Os.isa_level()) }
   if length(missing) != 0 {
     Shell.warn("puckc needs ")
     Shell.warn(missing)
@@ -123,6 +126,7 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
   if word == "link" { return Linking.link(&m, rest) }
+  if word == "page" { return WebPages.page(&m, rest) }
   if word == "kept" { return Keeping.kept(&m, rest) }
   if word == "states" { return Outcomes.states(&m, rest) }
   if word == "times" { return Timing.times(&m, rest) }

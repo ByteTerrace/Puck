@@ -283,9 +283,23 @@ positional fn read(c: &Checking.Checking, f: Planning.Node, asks: Asks) -> Spans
     if type.lanes > 1 {
       one = Numerals.emit(&c, Pir.Step(op = .extract, number = lane), [value], type.kind, "t")
     }
-    put(&c, Numerals.of(&c, [bits_of(&c, f, one)]))
+    put(&c, if is_long(&c, f, one) then words_of(&c, one) else Numerals.of(&c, [bits_of(&c, f, one)]))
   }
   return since(&c, first)
+}
+
+// Whether [one] is a number of [f] that 128 bits do not hold, as the way of a choice can give it.
+positional fn is_long(c: &Checking.Checking, f: Planning.Node, one: u32) -> bool {
+  return Limbs.is_wide(Numerals.kind(&c, one)) and not Bounds.between(f.low, f.high).within(Bounds.full(.i128))
+}
+
+positional fn words_of(c: &Checking.Checking, one: u32) -> Draft.Number {
+  let words = stack([u32; Limbs.words])
+  for k in 0..Limbs.words {
+    let own = if k == 0 then one else Numerals.with(&c, .shift_right, one, 64 * i256(k))
+    words[k] = Numerals.cast(&c, own, .u64)
+  }
+  return Numerals.of(&c, words)
 }
 
 // The steps that the value [one] of [f] is, or the whole number, in 64 bits if these hold it.
@@ -296,7 +310,8 @@ positional fn bits_of(c: &Checking.Checking, f: Planning.Node, one: u32) -> u32 
   let own = Bounds.between(f.low, f.high)
   if kind.bytes() < 8 { return Numerals.turned(&c, one, .i64, .convert) }
   if own.within(Bounds.full(.i64)) { return Numerals.cast(&c, one, .i64) }
-  return if kind.bytes() > 8 and own.within(Bounds.full(.u64)) then Numerals.cast(&c, one, .u64) else one
+  if kind.bytes() > 8 and own.within(Bounds.full(.u64)) { return Numerals.cast(&c, one, .u64) }
+  return if Limbs.is_wide(kind) then Numerals.cast(&c, one, .i128) else one
 }
 
 // The product of two numbers of the parts of [f].
@@ -822,9 +837,9 @@ positional fn ended_one(c: &Checking.Checking, own: Planning.End, end: u32) -> u
   let is_free = own.by == 0 and not is_root
   var what = Ended(own = own, f = f, by = by, form = .long)
   let is_scaled = is_root or (own.by != 0 and not is_whole(&c, by))
-  what.step = p.to(f, if is_scaled then p.product(scale, scale) else scale)
+  what.step = if is_scaled then p.to(f, p.product(scale, scale)) else p.to_end(own, f)
   what.bits = Numerals.size(p.end_bits(f, what.step))
-  what.range = p.rounded(f, scale, own.how)
+  what.range = if own.scale.over != 0 then p.range(f, what.step.over) else p.rounded(f, scale, own.how)
   what.is_within = is_free and what.range.within(Bounds.full(own.kind))
   let is_shift = what.step.over == 1 and Bits.is_power_of_two(x = what.step.under)
   let places = if is_shift then log(what.step.under) else 0
@@ -890,9 +905,9 @@ positional fn as(c: &Checking.Checking, value: u32, type: Pir.Type) -> u32 {
   return made
 }
 
-// Whether [f] reads a whole number.
+// Whether [f] reads a whole number. One that counts the steps of a choice is none.
 positional fn is_whole(c: &Checking.Checking, f: Planning.Node) -> bool {
-  return f.op == .read and c.draft.code.type(f.value).kind.is_integer()
+  return f.op == .read and f.step == Planning.Step() and c.draft.code.type(f.value).kind.is_integer()
 }
 
 // The end of a sum of which one side counts whole steps of the place, so that it can be rounded without it, or

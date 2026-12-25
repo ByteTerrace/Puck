@@ -180,7 +180,10 @@ positional fn is_less(r: &Revisions.Revision, i: u32, from: Operations.Operand, 
   if o.code != .jump_unless or o.traits & .tests != .none { return false }
   let a = r.use(o, 0)
   let b = r.use(o, 1)
+  // What has no sign is more than 0 if it is another number.
+  let is_from_zero = Revisions.is(from, 0) and Revisions.is(b, 0) and not Revisions.is_signed(o.kind)
   return (o.op == .less and Revisions.same(a, from) and Revisions.same(b, to))
+      or (o.op == .unequal and is_from_zero and Revisions.same(a, to))
       or (o.op == .greater and Revisions.same(a, to) and Revisions.same(b, from))
 }
 

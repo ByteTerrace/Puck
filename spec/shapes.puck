@@ -381,3 +381,263 @@ workload(n: u32 in 1..=3) {
   for k in 0..64 { at[k] = wrap(k * n) }
   unindexed(to = to, from = from, at = at)
 }
+
+// ---- Loads by an index that was loaded itself, and the same ones by an index that is counted.
+
+/// Four loads for each of 64 places, three of them by the index that the first one gives.
+export fn looked(from: [u64], at: [u32]) -> u64 where length(from) == 256 and length(at) == 64 {
+  var sum: u64 = 0
+  for k in 0..64 {
+    let i = u64(at[k]) & 127
+    sum = sum ^ from[i] ^ from[i + 1] ^ from[i + 17]
+  }
+  return sum
+}
+
+workload(n: u32 in 1..=3) {
+  let from = stack([u64; 256])
+  let at = stack([u32; 64])
+  for k in 0..64 { at[k] = wrap(k * n) }
+  looked(from = from, at = at)
+}
+
+/// The same four, none of which waits for another one.
+export fn counted(from: [u64], at: [u32], n: u32) -> u64 where length(from) == 256 and length(at) == 64 {
+  var sum: u64 = 0
+  for k in 0..64 {
+    let i = u64(wrap(k * n)) & 127
+    sum = sum ^ at[k] ^ from[i] ^ from[i + 1] ^ from[i + 17]
+  }
+  return sum
+}
+
+workload(n: u32 in 1..=3) { counted(from = stack([u64; 256]), at = stack([u32; 64]), n = n) }
+
+/// Those and two stores for each place, by the same index: six addresses.
+export fn accessed(to: &[u64], from: [u64], at: [u32], n: u32) where length(to) == 256
+    and length(from) == 256
+    and length(at) == 64 {
+  for k in 0..64 {
+    let i = u64(wrap(k * n)) & 127
+    to[i] = from[i] ^ at[k]
+    to[i + 40] = from[i + 1] ^ from[i + 17]
+  }
+}
+
+workload(n: u32 in 1..=3) {
+  accessed(to = stack([u64; 256]), from = stack([u64; 256]), at = stack([u32; 64]), n = n)
+}
+
+// ---- The end of a loop. Of one that takes a cycle a turn it costs some more, but work that waits hides that.
+
+/// 32 loops of [turns] turns, of a cycle each.
+export fn ended(first: u64, turns: u32 in 1..=64) -> u64 {
+  var x = first
+  for _ in 0..32 { for _ in 0..turns { x = (x << 1) | (x >> 63) } }
+  return x
+}
+
+workload by_2(first: u64, turns: u32 in 2..=2) { ended(first = first, turns = turns) }
+workload by_4(first: u64, turns: u32 in 4..=4) { ended(first = first, turns = turns) }
+workload by_8(first: u64, turns: u32 in 8..=8) { ended(first = first, turns = turns) }
+workload by_16(first: u64, turns: u32 in 16..=16) { ended(first = first, turns = turns) }
+workload by_32(first: u64, turns: u32 in 32..=32) { ended(first = first, turns = turns) }
+
+/// The same with three cycles a turn, of which all wait for those before.
+export fn ended_late(first: u64, turns: u32 in 1..=64) -> u64 {
+  var x = first
+  for _ in 0..32 { for _ in 0..turns { x = wrap(x * 0x9E3779B97F4A7C15) } }
+  return x
+}
+
+workload by_4(first: u64, turns: u32 in 4..=4) { ended_late(first = first, turns = turns) }
+workload by_16(first: u64, turns: u32 in 16..=16) { ended_late(first = first, turns = turns) }
+
+// ---- 64 bytes and masks, which only the upper target has. `puckc measure Shapes spec/shapes.puck --baseline` times the
+// code with 32 bytes on the same processor.
+
+/// A row of as many numbers as [with] says, written through a mask where it is short, and one of them read right behind
+/// it.
+export fn veiled(to: &[u32], with: u32, at: u32) -> u32 {
+  for i in 0..length(to) { to[i] = wrap(with + 1) }
+  return to[at] else 0
+}
+
+// Always 12, so that the mask and the store are all that is asked, and any number up to 15, whose end nobody foresees.
+workload steady(with: u32, at: u32 in 0..12) { veiled(to = stack([u32; 12]), with = with, at = at) }
+workload any(with: u32, n: u32 in 1..=15) { veiled(to = stack([u32; 16])[0..n], with = with, at = n - 1) }
+
+/// The sum of a row: loads, additions, and at the end the lanes of one vector.
+export fn summed(of: [u32]) -> u64 { return sum(for x in of { u64(x) }) }
+
+workload short(n: u32 in 1..=16) { summed(of = stack([u32; 16])[0..n]) }
+workload middle(n: u32 in 60..=70) { summed(of = stack([u32; 70])[0..n]) }
+workload long(n: u32 in 1000..=1024) { summed(of = stack([u32; 1024])[0..n]) }
+
+/// How many numbers of a row lie below [end]: a comparison into a mask, and the bits of that.
+export fn below(of: [u32], end: u32) -> u64 { return count(for x in of where x < end) }
+
+workload short(n: u32 in 1..=16, end: u32) { below(of = stack([u32; 16])[0..n], end = end) }
+workload long(n: u32 in 1000..=1024, end: u32) { below(of = stack([u32; 1024])[0..n], end = end) }
+
+/// The first byte that is another one: a mask that a jump asks in every block.
+export fn odd_one(of: [u8], like: u8) -> u64 {
+  return first(for i in 0..length(of) where of[i] != like) else length(of)
+}
+
+workload short(n: u32 in 1..=64) { odd_one(of = stack([u8; 64])[0..n], like = 0) }
+workload long(at: u32 in 4000..4096) {
+  let of = stack([u8; 4096])
+  of[at] = 1
+  odd_one(of = of, like = 0)
+}
+
+/// The least number of a row, which no block may take from a lane without a turn.
+export fn lowest(of: [u64]) -> u64 {
+  var least = greatest(u64)
+  for x in of { least = min(least, x) }
+  return least
+}
+
+workload short(n: u32 in 1..=8) { lowest(of = stack([u64; 8])[0..n]) }
+workload long(n: u32 in 1000..=1024) { lowest(of = stack([u64; 1024])[0..n]) }
+
+/// A struct of 64 bytes.
+export struct Eight { a: u64 b: u64 c: u64 d: u64 e: u64 f: u64 g: u64 h: u64 }
+
+/// Copied whole at two places, of which each is no multiple of 64, and a member of the second one read.
+export fn moved(rows: &[Eight], i: u32 in 0..8, j: u32 in 8..16) -> u64 where length(rows) >= 32 {
+  rows[j] = rows[i]
+  rows[j + 16] = rows[j]
+  return rows[j + 16].f
+}
+
+workload(i: u32 in 0..8, j: u32 in 8..16) { moved(rows = stack([Eight; 32]), i = i, j = j) }
+
+/// What stays of a row, moved together: `vpcompressd`, the bits of its mask, and a store through another one.
+export fn kept(of: &[u32], end: u32) -> u32 {
+  var count: u32 = 0
+  for i in 0..min(length(of), 4096) {
+    let it = of[i]
+    of[count] = it
+    count += if it < end then 0 else 1
+  }
+  return count
+}
+
+workload(seed: u32) {
+  let of = stack([u32; 1024])
+  for i in 0..1024 { of[i] = wrap(wrap(seed + i) * 0x9E3779B1) }
+  kept(of = of, end = 1 << 30)
+}
+
+// ---- One instruction for masks at a time. Where the name says chain, each step waits for the one before, and beside it
+// stand the same steps apart.
+
+/// 64 times how many of 16 numbers lie below a bound that the count before gives: a broadcast from a register, a
+/// comparison into a mask, `kmov` out of it and `popcnt`.
+export fn compared_chain(of: [u32], end: u32) -> u32 where length(of) == 16 {
+  var x = end
+  for _ in 0..64 {
+    var n: u32 = 0
+    for i in 0..16 { wrap(n += if of[i] < x then 1 else 0) }
+    x = wrap(n + 1)
+  }
+  return x
+}
+
+workload(end: u32 in 1..=17) { compared_chain(of = stack([u32; 16]), end = end) }
+
+/// The same with bounds that are counted.
+export fn compared_apart(of: [u32], end: u32) -> u32 where length(of) == 16 {
+  var x: u32 = 0
+  for k in 0..64 {
+    var n: u32 = 0
+    for i in 0..16 { wrap(n += if of[i] < wrap(end + k) then 1 else 0) }
+    x = x ^ n
+  }
+  return x
+}
+
+workload(end: u32 in 1..=17) { compared_apart(of = stack([u32; 16]), end = end) }
+
+/// 32 times the sum of the first numbers of a row, and the sum says how many the next one takes.
+export fn veiled_chain(of: [u32], first: u32) -> u32 where length(of) == 16 {
+  var n = first
+  for _ in 0..32 {
+    var sum = first
+    for x in of[0..min(n, 16)] { wrap(sum += x) }
+    n = sum
+  }
+  return n
+}
+
+// 12 numbers need a mask, 16 fill a block.
+workload through(n: u32 in 12..=12) { veiled_chain(of = stack([u32; 16]), first = n) }
+workload whole(n: u32 in 16..=16) { veiled_chain(of = stack([u32; 16]), first = n) }
+
+/// 32 rows of [n] numbers each, written one behind the other and never read.
+export fn veiled_stores(to: &[u32], n: u32 in 1..=16, with: u32) where length(to) == 512 {
+  for k in 0..32 {
+    let row = &to[k * 16..][0..n]
+    for i in 0..length(row) { row[i] = with }
+  }
+}
+
+workload through(with: u32, n: u32 in 15..=15) { veiled_stores(to = stack([u32; 512]), n = n, with = with) }
+workload whole(with: u32, n: u32 in 16..=16) { veiled_stores(to = stack([u32; 512]), n = n, with = with) }
+
+/// Whether any of 1024 numbers is another one, with a jump for each block and nothing found. The compiler takes the
+/// mask out with `kmovq` and tests that; it does not make `kortestq`.
+export fn asked(of: [u32], like: u32) -> bool where length(of) == 1024 { return any(for x in of { x != like }) }
+
+workload() { asked(of = stack([u32; 1024]), like = 0) }
+
+/// 32 times what stays of 16 numbers, moved together in their place, and the bound of the next time is one that was
+/// moved: from the mask through `vpcompressd` and a store to a load.
+export fn kept_chain(of: &[u32], end: u32) -> u32 {
+  var x = end
+  for _ in 0..32 {
+    var count: u32 = 0
+    for i in 0..min(length(of), 16) {
+      let it = of[i]
+      of[count] = it
+      count += if it < x then 1 else 0
+    }
+    x = wrap((of[0] else 0) + end)
+  }
+  return x
+}
+
+workload(end: u32 in 1..=9) { kept_chain(of = stack([u32; 16]), end = end) }
+
+/// Eight sums side by side over 1024 numbers, so that the units for vectors are what there is too little of.
+export fn held_twice(of: [u32]) -> u32 where length(of) == 1024 {
+  var sum: u32 = 0
+  for x in of {
+    let a: u32 = wrap(x + 0x9E3779B1)
+    let b: u32 = wrap(a ^ (a >> 7))
+    let c: u32 = wrap(b + (b << 3))
+    let d: u32 = wrap(c ^ (c >> 11))
+    wrap(sum += wrap(d + (d << 5)))
+  }
+  return sum
+}
+
+workload() { held_twice(of = stack([u32; 1024])) }
+
+/// 1024 numbers in the other order, and 1024 looked up in a table of 16. `vpermd` could do 16 of either at once, but
+/// the compiler makes one load and one store for each number.
+export fn turned(to: &[u32], of: [u32]) where length(to) == 1024 and length(of) == 1024 {
+  for i in 0..1024 { to[i] = of[1023 - i] }
+}
+
+workload() { turned(to = stack([u32; 1024]), of = stack([u32; 1024])) }
+
+export fn translated(to: &[u32], of: [u32], table: [u32]) where length(to) == 1024
+    and length(of) == 1024
+    and length(table) == 16 {
+  for i in 0..1024 { to[i] = table[of[i] & 15] }
+}
+
+workload() { translated(to = stack([u32; 1024]), of = stack([u32; 1024]), table = stack([u32; 16])) }

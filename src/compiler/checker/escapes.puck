@@ -21,6 +21,7 @@ module Escapes
 import Bounds
 import Checking
 import Closed
+import Edges
 import Edited
 import Graphs
 import Growable
@@ -526,6 +527,9 @@ positional fn is_same_ask(c: &Checking.Checking, a: u32, b: u32) -> u32 {
   let one = code.maker(a)
   let two = code.maker(b)
   if one == nowhere or two == nowhere { return 2 }
+  let nil = is_nil(&c, one)
+  let other = is_nil(&c, two)
+  if nil.value != nowhere and nil.value == other.value { return if nil.is == other.is then 1 else 0 }
   let first = code.step(one).op
   let second = code.step(two).op
   let turns = (first == .equal and second == .unequal) or (first == .unequal and second == .equal)
@@ -538,6 +542,26 @@ positional fn is_same_ask(c: &Checking.Checking, a: u32, b: u32) -> u32 {
     if x != y and not (is_constant and range.low == range.high and range == c.draft.known(y)[0].range) { return 2 }
   }
   return if turns then 0 else 1
+}
+
+// That a step asks whether [value] is 0, or if not [is] whether it is not.
+struct Nil { value: u32 = nowhere is: bool = false }
+
+// What the step [at] asks of a number and 0, which stands for `x > 0` as for `x != 0` where `x` is never below that.
+positional fn is_nil(c: &Checking.Checking, at: u32) -> Nil {
+  let code = &c.draft.code
+  let op = code.step(at).op
+  let is_sized = op == .less or op == .greater
+  if op != .equal and op != .unequal and not is_sized { return Nil() }
+  for nth in 0u32..2 {
+    let zero = code.read_at(at, nth)
+    let x = code.read_at(at, 1 - nth)
+    let range = c.draft.known(zero)[0].range
+    if range.low != Edges.End() or range.high != Edges.End() { continue }
+    if is_sized and ((nth == 0) != (op == .less) or c.draft.known(x)[0].range.low.near() < 0) { continue }
+    return Nil(value = x, is = op == .equal)
+  }
+  return Nil()
 }
 
 // If the value [asks] is that of a parameter which is true or not, the [Checking.Told.when] of it, or else 0.
@@ -640,7 +664,9 @@ positional fn step(c: &Checking.Checking, n: &Notes, at: u32) {
     let has = is_address(&c, had)
     put(&c, .same, n.elsewhere, code.result(at))
     if has { tell_both(&c, .moved, had, code.result(at), 0) }
-    tell_both(&c, .room, code.read_at(at, 1), code.result(at), if has then had else nowhere)
+    let made = code.result(at)
+    tell_both(&c, .room, code.read_at(at, 1), made, if has then had else nowhere)
+    for one in c.roomed.used() { if one.value == made { tell(&c, .typed, 0, made, one.type) } }
   } else if op == .select and is_address(&c, code.result(at)) {
     // It is one of two ways, as if there was a branch.
     let asks = code.read_at(at, 0)
@@ -1291,7 +1317,7 @@ positional fn follow(c: &Checking.Checking, at: u32, turn: u32, last: bool) -> b
           if join(&l, l.lends, from) { grows = true }
         }
         returned, room, used, param, given, counted, gets, answer { }
-        either, way, met, turns, again, over, runs, block, closed, done, decides, holds { }
+        either, way, met, turns, again, over, runs, block, closed, done, decides, holds, typed { }
         passed {
           let inside = c.insides.get(one.by) else 0
           let what = Checking.Origin(own = from.own & ~inside, lent = from.lent, out = from.out)

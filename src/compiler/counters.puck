@@ -1,0 +1,208 @@
+/// The numbers that a loop counts its turns with. A `while` with a `bound` has one that nobody wrote:
+///
+///     %ask = eq %turns, 64           // too many turns end the program
+///     if %ask { fault .. }
+///     %turns.2 = add.wrap %turns, 1
+///
+/// [join] has one that the source counts with as well stand for it, and one that is left alone counts down, so that a
+/// turn asks the flags of a single step.
+module Counters
+import Edited
+import Lists
+import Pir
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+/// Has each loop carry one of the numbers that begin and grow alike, and count down for a limit that nothing but its
+/// test reads (linear function test replacement, Cocke and Kennedy, 1977).
+export positional fn join(c: &Edited.Code) {
+  let order = c.order(0)
+  if not any(for at in order { c.step(at).op == .loop and length(c.carried(at)) > 0 }) { return }
+  let reads: &[u32] = c.room.zeros(c.values.count)
+  for at in order { for v in c.reads(at) { if v < length(reads) { sat(reads[v] += 1) } } }
+  var joins = false
+  for at in order {
+    c.settle(at)
+    if c.step(at).op == .loop and join_in(&c, at, reads) { joins = true }
+  }
+  if joins {
+    for at in order { c.settle(at) }
+    for v in 0..length(reads) { reads[v] = 0 }
+    for at in c.order(0) { for v in c.reads(at) { if v < length(reads) { sat(reads[v] += 1) } } }
+  }
+  for at in c.order(0) { if c.step(at).op == .loop { turn_down(&c, at, reads) } }
+}
+
+// Has the loop [at] carry one of those that are alike in it. Returns whether there were some.
+positional fn join_in(c: &Edited.Code, at: u32, reads: [u32]) -> bool {
+  let all = stack(Lists.List(Edited.Slot))
+  let kept = stack(Lists.List(Edited.Slot))
+  c.slots(at, &all)
+  for one in all.used() {
+    let by = step_of(&c, at, one)
+    let place = first_position(for other in kept.used() where by != nowhere and is_alike(&c, at, one, by, other))
+        else kept.count
+    let other = kept.get(place) else {
+      c.room.push(&kept, one)
+      continue
+    }
+    // The step that stands last serves both, as long as nobody reads the other one in the turn: what reads the number
+    // from before stands in front of it then, and a register is enough.
+    let first = c.maker(one.next)
+    let second = c.maker(other.next)
+    let is_first = is_before(&c, first, second)
+    let early = if is_first then one else other
+    let late = if is_first then other else one
+    let stays = if (reads[early.next] else 0) == 1 then late else early
+    let goes = if stays == late then early else late
+    // Both take each turn to its end, so what is proved of one holds.
+    if c.step(first).mode == .proved or c.step(second).mode == .proved {
+      if let step = &c.steps.used()[c.maker(stays.next)] { step.mode = .proved }
+    }
+    let _ = kept.set(index = place, item = stays)
+    c.replace(goes.param, stays.param)
+    c.replace(goes.give, stays.give)
+    c.replace(goes.next, stays.next)
+    c.remove(c.maker(goes.next))
+  }
+  if kept.count == all.count { return false }
+  c.set_slots(at, kept.used())
+  return true
+}
+
+// Whether the step [one] stands before [other], which is in the same region.
+positional fn is_before(c: &Edited.Code, one: u32, other: u32) -> bool {
+  var here = c.place(one).after
+  while here != nowhere and here != other bound nowhere { here = c.place(here).after }
+  return here == other
+}
+
+// What the number of [slot] grows by in each turn of the loop [at], or [nowhere] if it does something else.
+positional fn step_of(c: &Edited.Code, at: u32, slot: Edited.Slot) -> u32 {
+  let maker = c.maker(slot.next)
+  let step = c.step(maker)
+  let is_step = step.op == .add
+      and (step.mode == .wrap or step.mode == .proved)
+      and c.is_word(slot.param)
+      and c.place(maker).region == c.step(at).region
+      and c.read_at(maker, 0) == slot.param
+  return if is_step then c.read_at(maker, 1) else nowhere
+}
+
+// Whether [one] of the loop [at], which grows by [by], always is what [other] is.
+positional fn is_alike(c: &Edited.Code, at: u32, one: Edited.Slot, by: u32, other: Edited.Slot) -> bool {
+  let beside = step_of(&c, at, other)
+  return beside != nowhere
+      and c.type(one.param) == c.type(other.param)
+      and is_same(&c, one.start, other.start)
+      and is_same(&c, by, beside)
+}
+
+positional fn is_same(c: &Edited.Code, a: u32, b: u32) -> bool {
+  if a == b { return true }
+  let one = c.step(c.maker(a))
+  let two = c.step(c.maker(b))
+  if one.op != .constant or two.op != .constant { return false }
+  let number = c.numbers.get(one.extra.at) else { return false }
+  return number == (c.numbers.get(two.extra.at) else wrap(number + 1))
+}
+
+// The number that the constant [value] is.
+positional fn number_of(c: &Edited.Code, value: u32) -> u32? {
+  let step = c.step(c.maker(value))
+  if step.op != .constant or c.type(value) != Pir.single(kind = .u32) { return none }
+  let number = c.numbers.get(step.extra.at) else { return none }
+  return u32(number) else none
+}
+
+// What the end [last] of a way gives in the place [nth], or the end of a turn.
+struct End { value: u32 last: u32 nth: u32 }
+
+// Has what the loop [at] counts for its limit begin with the turns that are left and 1 more, if only the test for the
+// turn that is one too many and its own step read it. It is 0 behind that step when they are used up.
+positional fn turn_down(c: &Edited.Code, at: u32, reads: [u32]) {
+  let all = stack(Lists.List(Edited.Slot))
+  c.slots(at, &all)
+  for nth in 0..all.count {
+    let own = all.get(nth) else { return }
+    if c.type(own.param) != Pir.single(kind = .u32) or (reads[own.give] else 0) != 0 { continue }
+    let from = number_of(&c, own.start) else { continue }
+    let test = first(for one in c.own(c.step(at).region) where c.step(one).op == .equal
+        and c.read_at(one, 0) == own.param) else { continue }
+    let most = number_of(&c, c.read_at(test, 1)) else { continue }
+    let ends = stack(Lists.List(End))
+    let step = grows(&c, at, own, reads, &ends)
+    if step == nowhere { continue }
+    // In place of `n` stands `most + 1 - n`.
+    let start = constant(&c, own.start, wrap(most + 1 - from), at)
+    for one in ends.used() {
+      let number = number_of(&c, one.value) else { continue }
+      let now = constant(&c, one.value, wrap(most + 1 - number), one.last)
+      let at_operand = c.operands.count
+      for k in 0..c.step(one.last).operands.count {
+        c.room.push(&c.operands, if k == one.nth then now else c.read_at(one.last, k))
+      }
+      c.set_reads(one.last, c.listed(Spans.since(at = at_operand, end = c.operands.count)))
+    }
+    let single = constant(&c, own.start, 1, test)
+    let zero = constant(&c, own.start, 0, test)
+    c.become(step, Pir.Step(op = .subtract, mode = .wrap), [own.param, single])
+    c.move(step, test)
+    c.become(test, Pir.Step(op = .equal), [c.result(step), zero])
+    if let slot = &all.used()[nth] { slot.start = start }
+    c.set_slots(at, all.used())
+  }
+}
+
+// The step that adds 1 to the number of [slot], if on every way through a turn of the loop [at] that is what the next
+// one gets, or the number as it was, or a constant, and nobody else reads it but one test. The ends of ways that give a
+// constant go to [ends]. Else [nowhere].
+positional fn grows(c: &Edited.Code, at: u32, slot: Edited.Slot, reads: [u32], ends: &Lists.List(End)) -> u32 {
+  let body = c.step(at).region
+  let open = stack(Lists.List(End))
+  // What branches give on the way, once for each time that somebody reads it.
+  let met = stack(Lists.List(u32))
+  c.room.push(&open, End(value = slot.next, last = c.ends(body).last, nth = nowhere))
+  var step = nowhere
+  var given: u32 = 0
+  var stays: u32 = 0
+  while open.count > 0 bound nowhere {
+    let one = open.pop() else { break }
+    if one.value == slot.param {
+      sat(stays += 1)
+      continue
+    }
+    let maker = c.maker(one.value)
+    let row = c.step(maker)
+    if row.op == .add and c.read_at(maker, 0) == slot.param and (number_of(&c, c.read_at(maker, 1)) else 0) == 1 {
+      if step != nowhere and step != maker { return nowhere }
+      step = maker
+      sat(given += 1)
+    } else if row.op == .branch and row.other != 0 and c.within(maker, body) {
+      let is_known = any(for v in met.used() { v == one.value })
+      c.room.push(&met, one.value)
+      if is_known { continue }
+      let nth = Edited.place_in(c.gives(maker), one.value)
+      for side in stack([row.region, row.other]) {
+        c.room.push(&open, End(value = c.end_read(side, nth), last = c.ends(side).last, nth = nth))
+      }
+    } else if one.nth != nowhere and number_of(&c, one.value) != none {
+      c.room.push(&ends, one)
+    } else {
+      return nowhere
+    }
+  }
+  for v in met.used() { if count(for other in met.used() where other == v) != (reads[v] else 0) { return nowhere } }
+  let alone = step != nowhere and (reads[c.result(step)] else 0) == given and (reads[slot.param] else 0) == stays + 2
+  return if alone then step else nowhere
+}
+
+// The constant [number] like the value [like], in front of the step [at].
+positional fn constant(c: &Edited.Code, like: u32, number: u32, at: u32) -> u32 {
+  let type = Pir.single(kind = .u32)
+  wrap(c.copies += 1)
+  let value = c.fresh(type, like, "^down", c.copies)
+  let _ = c.add(Pir.Step(op = .constant, extra = c.lanes_of(number, type)), c.no_values(), [value], at)
+  return value
+}

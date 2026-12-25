@@ -57,6 +57,8 @@ export struct Work {
   buffers: &[i64]      /// How far below rbp each buffer begins.
   saved: i32           /// How many registers the function saves,
   frame: i32           /// and the bytes that it takes below them.
+  bare: bool           /// Whether there is no frame where the operation at hand runs: rsp is what it was at the start.
+  based: bool          /// Whether rbp says where the frame is. Else nothing but the saved registers lies in it.
   asking: bool
   known: Reused.Known  /// What the registers have of the frame behind the notes so far.
   // The operation at hand.
@@ -74,7 +76,7 @@ export struct Work {
   takes: u8            /// The bytes that a memory operand has,
   signed: bool         /// and whether they have a sign.
   written: u8          // The values that it has written, a bit each.
-  taken: u32           // The registers that it may write: a general one is its bit, and a vector register 16 more.
+  taken: u64           // The registers that it may write.
   stands: u32          /// The operation, and 1, whose comparison the flags still tell of, as [flags].
   flags: Notes.Condition
   tells: Tells
@@ -93,11 +95,11 @@ export struct Work {
 
 const none_such: u8 = 255
 const rbp: u8 = 5
-const lea: u8 = row_of("lea")
-const test: u8 = row_of("test")
-const movss: u8 = row_of("movss")
+const lea: u16 = row_of("lea")
+const test: u16 = row_of("test")
+const movss: u16 = row_of("movss")
 
-positional fn row_of(name: [u8]) -> u8 {
+positional fn row_of(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
@@ -115,18 +117,22 @@ export positional fn home(w: &Work, value: i32, during: bool) -> Notes.Spot {
     let reloads = w.choice.reloads.used()[given.reloads..] else { return Notes.Spot() }
     for i in 0..given.count {
       let own = reloads[i] else { break }
-      if i64(own.value) == value { return Notes.register(own.register & 31) }
+      if i64(own.value) == value { return Notes.register(own.register & 63) }
     }
   }
   let own = w.choice.homes[value] else Registers.Home()
-  if own.in_register { return Notes.register(own.number & 31) }
+  if own.in_register { return Notes.register(own.number & 63) }
   return w.at_slot(own.number, w.shape(value).slots)
 }
 
 /// Where the slot `number` of [Registers.Home] is, with so many words.
 export positional fn at_slot(w: &Work, number: u32, words: u8) -> Notes.Spot {
   if number >= Machine.calls { return Notes.slot(4, sat(i32(8 * i64(number - Machine.calls))), words) }
-  if number >= Machine.callers { return Notes.slot(5, sat(i32(16 + 8 * i64(number - Machine.callers))), words) }
+  if number >= Machine.callers {
+    let past = 8 * i64(number - Machine.callers)
+    if w.based and not w.bare { return Notes.slot(5, sat(i32(16 + past)), words) }
+    return Notes.slot(4, sat(i32(8 + past + (if w.bare then 0 else 8 * i64(w.saved)))), words)
+  }
   return Notes.slot(5, sat(i32(-8 * (i64(w.saved) + 1 + number))), words)
 }
 
@@ -161,7 +167,8 @@ export positional fn spot(w: &Work, o: Operations.Operand) -> Notes.Spot {
 // slot and that the operation leaves as it is. It is not asked while the texts ask.
 positional fn source(w: &Work, value: i32) -> Notes.Spot {
   let at = w.home(value, true)
-  if at.at != .word or at.register != rbp or w.shape(value).vector { return at }
+  let own = w.shape(value)
+  if at.at != .word or at.register != rbp or own.vector or own.mask { return at }
   let r = Reused.holder(&w.known, &w.notes, at.disp)
   return if r >= 16 or (w.taken >> r) & 1 != 0 then at else Notes.register(r)
 }
@@ -181,7 +188,7 @@ positional fn source_in(w: &Work, n: Assembler.Note, k: u32, value: i32) -> Note
 // lies in the frame in its place: a float is stored in as many, and the slot keeps above them what it held before.
 positional fn bring(w: &Work, to: u8, value: i32) {
   let at = w.source(value)
-  if to < 16 and Notes.is_slot(at) and w.shape(value).vector {
+  if Assembler.is_general(to) and Notes.is_slot(at) and w.shape(value).vector {
     w.notes.extend(to, at, 4, false)
   } else {
     w.notes.move(Notes.register(to), at, 0, false)
@@ -190,24 +197,24 @@ positional fn bring(w: &Work, to: u8, value: i32) {
 
 // The registers that the operation at hand may write: those of its results and its reloads, and what it takes for
 // itself.
-positional fn writes_all(w: &Work) -> u32 {
+positional fn writes_all(w: &Work) -> u64 {
   let own = w.step()
   var all = own.reading | own.writing | own.named
-  let given = w.choice.given[w.number] else { return greatest(u32) }
+  let given = w.choice.given[w.number] else { return greatest(u64) }
   let temps = w.choice.temps.used()
   let more = u32(own.temps) + own.vector_temps
   for k in 0..more {
     let mine = temps[u64(given.temps) + k] else 0
-    if mine < 32 { all = all | (1u32 << (mine & 31)) }
+    if mine < 64 { all = all | (1u64 << (mine & 63)) }
   }
   let reloads = w.choice.reloads.used()
   for k in 0..given.count {
-    let one = reloads[u64(given.reloads) + k] else { return greatest(u32) }
-    all = all | (1u32 << (one.register & 31))
+    let one = reloads[u64(given.reloads) + k] else { return greatest(u64) }
+    all = all | (1u64 << (one.register & 63))
   }
   for d in w.defines {
     let at = w.home(d.value, true)
-    if at.at == .register { all = all | (1u32 << (at.register & 31)) }
+    if at.at == .register { all = all | (1u64 << (at.register & 63)) }
   }
   return all
 }
@@ -231,10 +238,21 @@ export positional fn is_told(w: &Work, k: u8, zero: u8, size: u8) -> bool {
   return Assembler.tells_behind(w.notes.last(), sign_of(at.register, zero, size))
 }
 
-/// Whether argument `k` is a value in vector registers.
+/// Whether argument `k` is a value in vector registers,
 export positional fn is_vector(w: &Work, k: u8) -> bool {
   let a = w.args[k & 3]
   return a.operand.value >= 0 and w.shape(a.operand.value).vector
+}
+
+/// or in a mask.
+export positional fn is_mask(w: &Work, k: u8) -> bool {
+  let a = w.args[k & 3]
+  return a.operand.value >= 0 and w.shape(a.operand.value).mask
+}
+
+// The first register of the kind that a value has, which stands for each of them while the texts ask.
+positional fn first_of(shape: Machine.Shape) -> u8 {
+  return if shape.mask then Assembler.first_mask else if shape.vector then Assembler.first_vector else 0
 }
 
 positional fn reads(w: &Work, o: Operations.Operand, r: u8) -> bool {
@@ -336,8 +354,8 @@ positional fn read(w: &Work, use: u8, more: Machine.Ask) {
 positional fn name(w: &Work, r: u8) {
   let own = &w.steps[w.number] else { return }
   if not w.asking or r == 4 or r == 5 { return }
-  own.reading = own.reading | (1u32 << (r & 31))
-  own.writing = own.writing | (1u32 << (r & 31))
+  own.reading = own.reading | (1u64 << (r & 63))
+  own.writing = own.writing | (1u64 << (r & 63))
 }
 
 /// Whether the operation at hand takes the flags that the one before it left, and compares nothing itself
@@ -358,8 +376,8 @@ positional fn temp(w: &Work, k: u8, vector: bool) -> u8 {
   let past = if vector then u32(own.temps) else 0
   let mine = w.choice.temps.used()[u64(given.temps) + past + k] else 0
   // One that each `take` was to have from an operand is none ([Registers.Given.temps]).
-  if mine >= 32 { w.lacks() }
-  return mine & 31
+  if mine >= 64 { w.lacks() }
+  return mine & 63
 }
 
 // The next register for what an instruction needs in one.
@@ -405,7 +423,7 @@ positional fn named(w: &Work, what: u8) -> u8 {
   let value = (w.defines[k] else Operations.Operand(value = 0)).value
   if w.asking {
     w.ask(k, .register)
-    return if w.shape(value).vector then 16 else 0
+    return first_of(w.shape(value))
   }
   return w.home(value, true).register
 }
@@ -445,7 +463,7 @@ positional fn need(w: &Work, k: u8, other: u8, late: bool, strict: bool) -> u8 {
   let a = w.args[k & 3]
   if a.register != none_such { return a.register }
   if a.operand.value < 0 { return w.load(k, other, false) }
-  let vector = w.shape(a.operand.value).vector
+  let own = w.shape(a.operand.value)
   if w.asking {
     let loads = other != Forms.nothing and not strict
     let more: Machine.Ask = if loads then .none else .register
@@ -456,10 +474,10 @@ positional fn need(w: &Work, k: u8, other: u8, late: bool, strict: bool) -> u8 {
     }
     if a.other != none_such { w.ask(u64(w.o.defines) + a.other, more) }
     if loads { let _ = w.named(other) }
-    return if vector then 16 else 0
+    return first_of(own)
   }
   let at = w.source(a.operand.value)
-  return if at.at == .register then at.register else w.load(k, other, vector)
+  return if at.at == .register then at.register else w.load(k, other, own.vector)
 }
 
 // The register of a base or an index of a memory operand: operand `use` of the operation.
@@ -530,10 +548,12 @@ positional fn writes(w: &Work, l: Forms.Line) {
 
 positional fn instruction(w: &Work, l: Forms.Line) {
   var n = Assembler.Note(
-    row = sat(l.row + (if l.traits & .row != .none then w.lane else 0)),
+    row = sat(l.row + (if l.traits & .row != .none then u16(w.lane) else 0)),
     member = sat(l.member + (if l.traits & .member != .none then w.how else 0)),
     size = if l.traits & .sized != .none then w.size else l.size,
     count = l.count,
+    veil = if l.veil == Forms.nothing then 0
+        else 1 | (if l.traits & .zeroing != .none then Instructions.zeroing else 0),
     numbered = l.traits & .numbered != .none,
   )
   let row = Instructions.rows[n.row] else { return }
@@ -555,7 +575,7 @@ positional fn instruction(w: &Work, l: Forms.Line) {
         n = set(n, k, a.register)
       } else {
         open = open | (1u32 << k)
-        n = set(n, k, if a.operand.value >= 0 and w.shape(a.operand.value).vector then 16 else 0)
+        n = set(n, k, if a.operand.value >= 0 then first_of(w.shape(a.operand.value)) else 0)
       }
     }
   }
@@ -629,6 +649,12 @@ positional fn instruction(w: &Work, l: Forms.Line) {
   }
   if l.base != Forms.nothing { n = w.text_address(n, l) }
   if let o = reached { n = w.reach(n, o) }
+  if l.veil != Forms.nothing {
+    // The register k0 would let all lanes count.
+    let own = w.need(l.veil & 3, Forms.nothing, true, true)
+    if not w.asking and (not Assembler.is_mask(own) or own == Assembler.first_mask) { w.lacks() }
+    n.veil = (n.veil & Instructions.zeroing) | (own & Instructions.masked)
+  }
   w.writes(l)
   if w.asking { return }
   if l.traits & .counted != .none { w.notes.mark(.width, wrap(w.number_of(l))) }
@@ -671,7 +697,7 @@ positional fn move(w: &Work, l: Forms.Line) {
     // From a register. A result in the frame takes it from one of its kind.
     let from = w.named(l.b & Forms.kind)
     let value = (w.defines[which] else Operations.Operand(value = 0)).value
-    if result and (from >= 16) == w.shape(value).vector {
+    if result and from < Assembler.first_mask and (from >= 16) == w.shape(value).vector and not w.shape(value).mask {
       if not w.asking { w.notes.move(w.home(value, true), Notes.register(from), 0, false) }
     } else {
       let to = w.named(l.a & Forms.kind)
@@ -698,6 +724,7 @@ positional fn move(w: &Work, l: Forms.Line) {
     }
     if not w.asking { w.bring(to, a.operand.value) }
   } else {
+    // A number gets to a vector or a mask through a general register.
     let by = if to >= 16 then w.stage(false) else 0
     if not w.asking { w.notes.move(Notes.register(to), w.spot(a.operand), by, false) }
   }
@@ -708,7 +735,8 @@ positional fn move(w: &Work, l: Forms.Line) {
 // has it.
 positional fn may_lend(w: &Work, k: u8) -> bool {
   let a = w.args[k & 3]
-  return a.use != none_such and a.register == none_such and a.operand.value >= 0 and not w.shape(a.operand.value).vector
+  let own = w.shape(a.operand.value)
+  return a.use != none_such and a.register == none_such and a.operand.value >= 0 and not own.vector and not own.mask
 }
 
 // The register of operand `use` of the operation if a `take` has it for the texts ([Registers.Given.lent]), or 255.
@@ -772,11 +800,11 @@ positional fn borrow(w: &Work, l: Forms.Line, a: u8, b: u8, both: bool) {
     return
   }
   w.lent[k].register = from
-  w.taken = w.taken | (1u32 << (from & 31))
+  w.taken = w.taken | (1u64 << (from & 63))
 }
 
 /// Runs a text.
-export positional fn run(w: &Work, form: Forms.Form) { w.run_lines(u8(form)) }
+export positional fn run(w: &Work, form: Forms.Form) { w.run_lines(u16(form)) }
 
 /// Runs the text for a vector of 16 bytes, or of 32.
 export positional fn run_vector(w: &Work, v: Operations.Vector, whole: bool) { w.run_lines(Forms.vector(v, whole)) }

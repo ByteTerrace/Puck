@@ -64,8 +64,14 @@ export struct Item {
 }
 
 /// A register that a function takes: what lies at [at] in the frame, or the address of that. The first number of it is
-/// that of [item].
-export struct Leaf { type: Pir.Type = Pir.Type() at: u32 = 0 points: bool = false item: u32 = 0 }
+/// that of [item]. Behind an address lie [bytes] of them, or as many at most where that is a view ([lent]).
+export struct Leaf {
+  type: Pir.Type = Pir.Type()
+  at: u32 = 0
+  points: bool = false
+  item: u32 = 0
+  bytes: u32 = 0
+}
 
 /// That the numbers of some items, each as often as [names] say, and [plus] are at most 0 together, as a `where` has
 /// it. It counts only where these are there.
@@ -106,9 +112,10 @@ export struct Inputs {
 /// One input. The numbers of the item `k` begin at `runs[k].at`.
 export struct Input { numbers: Lists.List(u256) runs: Lists.List(Spans.Span) }
 
+// Nothing lies right beside another thing, so that the interpreter knows an access that leaves one ([lent]).
 positional fn take_room(i: &Inputs, bytes: u32) -> u32 {
   let at = i.bytes
-  i.bytes = aligned(sat(at + max(bytes, 1)), slot)
+  i.bytes = aligned(sat(sat(at + max(bytes, 1)) + slot), slot)
   return at
 }
 
@@ -282,18 +289,20 @@ positional fn take(
     return
   }
   if is.form == .reference or (is.form == .view and is.marks & .sized != .none) {
-    let bytes = if is.form == .view then sat(is.count * Records.stride(&c, is.of)) else c.row(is.of).bytes
+    // A struct can be copied with the bytes behind its last member.
+    let bytes = sat((if is.form == .view then is.count else 1) * Records.stride(&c, is.of))
     let at = take_room(&i, bytes)
-    r.push(&i.leaves, Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = i.items.count))
+    r.push(&i.leaves, Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = i.items.count, bytes = bytes))
     spots(&c, &i, &r, &i.items, if is.form == .view then type else is.of, at, tag, 0)
     return
   }
   if is.form == .view {
     let each = Records.stride(&c, is.of)
     let most = if i.most == 0 then longest else i.most
-    let at = take_room(&i, sat(most * each))
+    let bytes = sat(most * each)
+    let at = take_room(&i, bytes)
     let length = take_room(&i, 8)
-    r.push(&i.leaves, Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = i.items.count))
+    r.push(&i.leaves, Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = i.items.count, bytes = bytes))
     r.push(&i.leaves, Leaf(type = Pir.single(kind = .u64), at = length, item = i.items.count))
     let first = i.inner.count
     spots(&c, &i, &r, &i.inner, is.of, 0, nowhere, 0)
@@ -399,7 +408,7 @@ positional fn put_known(i: &Inputs, r: &Supplies.Supply, one: &Item, first: u32,
 
 /// Lists what the function [f] of [c] takes, a test before its report. The numbers in [named] are those of its code.
 export positional fn list(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, f: u32, named: [u256]) {
-  i.bytes = aligned(report_bytes, slot)
+  i.bytes = aligned(report_bytes + slot, slot)
   let own = c.functions.get(f) else { return }
   let params = c.params_of(own.params)
   let firsts: &[u32] = if own.claims.count == 0 then [] else r.zeros(length(params))
@@ -1433,6 +1442,15 @@ export positional fn write(i: &Inputs, from: &Input, frame: &[u8]) {
   }
 }
 
+/// How many bytes the function may reach at the address that [leaf] is, where [write] put the input into [frame].
+export positional fn lent(i: &Inputs, leaf: Leaf, frame: [u8]) -> u32 {
+  let one = i.items.get(leaf.item) else { return leaf.bytes }
+  // What has no numbers has no item of its own.
+  if not one.many or one.at != leaf.at { return leaf.bytes }
+  let count: u64 = Views.read_number(frame, one.length_at, 8, 0u64)
+  return wrap(u32(min(sat(count * one.stride), leaf.bytes)))
+}
+
 // ---- Smaller ones
 
 positional fn copy(r: &Supplies.Supply, from: &Input, to: &Input) {
@@ -1727,7 +1745,7 @@ export positional fn write_input(
 
 /// Lists what a value of [type] is, as [list] does for all that a function takes.
 export positional fn list_value(c: &Checking.Checking, i: &Inputs, r: &Supplies.Supply, type: u32) {
-  i.bytes = aligned(report_bytes, slot)
+  i.bytes = aligned(report_bytes + slot, slot)
   take(&c, &i, &r, type, nowhere)
 }
 
@@ -1840,7 +1858,8 @@ export positional fn put_key(i: &Inputs, r: &Supplies.Supply, to: &Lists.List(u3
   r.push_all(&to, [i.bytes, i.leaves.count, i.items.count, i.inner.count])
   r.push_all(&to, [i.facts.count, i.names.count, i.known.count])
   for one in i.leaves.used() {
-    r.push_all(&to, [u8(one.type.kind), one.type.lanes, one.type.open, one.at, if one.points then 1 else 0, one.item])
+    r.push_all(&to, [u8(one.type.kind), one.type.lanes, one.type.open])
+    r.push_all(&to, [one.at, if one.points then 1 else 0, one.item, one.bytes])
   }
   for one in i.items.used() { put_item(&r, &to, one) }
   for one in i.inner.used() { put_item(&r, &to, one) }
@@ -1907,7 +1926,7 @@ example {
       one = before
     }
   }
-  for k in 0..15 {
+  for k in 0..16 {
     let leaf = &i.leaves.used()[0] else { return false }
     let fact = &i.facts.used()[0] else { return false }
     let name = &i.names.used()[0] else { return false }
@@ -1926,6 +1945,7 @@ example {
     if k == 12 { name.next = 1 }
     if k == 13 { let _ = i.known.set(index = 0, item = 6) }
     if k == 14 { i.bytes = 64 }
+    if k == 15 { leaf.bytes = 8 }
     is_noticed(&i, &r, was)
     leaf = Leaf(type = Pir.single(kind = .u32))
     fact = Fact()
@@ -1935,5 +1955,5 @@ example {
   }
   not is_noticed(&i, &r, was)
   // A new member of one of these needs a line above and one in [put_key].
-  size(Item) == 168 and size(Leaf) == 16 and size(Fact) == 32 and size(Name) == 24
+  size(Item) == 168 and size(Leaf) == 20 and size(Fact) == 32 and size(Name) == 24
 }

@@ -1,0 +1,1 @@
+module M fn f(v: [u8; 20]) -> u32 { return positions(for c in v where c == 9) }

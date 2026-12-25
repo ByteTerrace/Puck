@@ -1,0 +1,263 @@
+/// `puckc page`: writes a page that has the compiler, the launcher and the worlds of the checkout in it, and gives it
+/// to a browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
+raw module WebPages
+import Builds
+import Images
+import KeptDigests
+import Linking
+import Lists
+import Messages
+import PageServing
+import Paths
+import Resources
+import Running
+import Sessions
+import Shell
+import Shelves
+import Supplies
+import Texts
+import Wasm
+import Workspace
+
+// The parts of the compiler, with a space between them.
+const compiler: [u8] = "/src/puckc /src/compiler /src/std /src/stub/gates.puck /src/stub/faults.puck /src/stub/cas.puck /src/stub/installs.puck /src/stub/terminal.puck /src/stub/test-root/root.puck /src/stub/web/os.puck"
+const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
+// What of a store is of the machine that made it, and not of the release.
+const own_of_store: [[u8]] = [
+  "/running",
+  "/log.txt",
+  "/process",
+  "/round",
+  "/index-a",
+  "/index-b",
+  "/worlds/",
+  "/w/",
+  "/saves/",
+  "/asleep-a",
+  "/asleep-b",
+  "/puck.wasm",
+  "/puck.exe",
+]
+
+/// Does the command with these arguments and returns its exit code.
+export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let home = Workspace.home(&m)
+  if home == "" {
+    return Workspace.refuse(first = "page needs the checkout, whose sources the page has", second = "", third = "")
+  }
+  var out = m.room.joined([home, "/out/page"])
+  var port: u32 = 8080
+  var serves = false
+  var makes = true
+  var at: u64 = 0
+  while at < length(words) bound 16 {
+    let word = words[at].text
+    let next = (words[at + 1] else Shell.Path()).text
+    at += 1
+    if word == "--serve" {
+      serves = true
+    } else if word == "--made" {
+      makes = false
+      serves = true
+    } else if word == "--out" and next != "" {
+      out = m.whole(next)
+      at = sat(at + 1)
+    } else if word == "--port" and next != "" {
+      port = Texts.parse_u64(text = next) else 0
+      if port == 0 or port > 65535 {
+        return Workspace.refuse(first = "`--port` takes a number from 1 to 65535", second = "", third = "")
+      }
+      serves = true
+      at = sat(at + 1)
+    } else {
+      return Workspace.refuse(first = "page does not take `", second = word, third = "`; see `puckc help page`")
+    }
+  }
+  if makes {
+    let code = make(&m, home, out)
+    if code != 0 { return code }
+  }
+  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535)) else 0
+}
+
+positional fn make(m: &Shell.Shell, home: [u8], out: [u8]) -> u32 {
+  let work = m.room.joined([out, "/work"])
+  let known = lines_of(&m, home, work)
+  if known == "" { return 1 }
+  let program = link(&m, home, compiler, work)
+  if program == "" or not put(&m, m.room.joined([out, "/puckc.wasm"]), program) { return 1 }
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let launcher = Running.launcher(&m, &l, home, work, .web)
+  if launcher == "" or not put(&m, m.room.joined([out, "/launcher.wasm"]), launcher) { return 1 }
+  for name in own_files {
+    let from = m.room.joined([home, "/src/stub/web", name])
+    let text = m.read(from) else { return Workspace.cannot(&m, "read", from) }
+    if not put(&m, m.room.joined([out, name]), text) { return 1 }
+  }
+  // The sources for an author: the library, what `explain` and `check` read, and the node, which no page makes itself.
+  let all = stack(Lists.List(u8))
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(m.room.joined([home, "/src/std"]), ".puck", &files)
+  m.list_all(m.room.joined([home, "/explain"]), "", &files)
+  m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
+  for one in files.used() {
+    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    add(&m.room, &all, one.text[length(home)..] else one.text, text)
+  }
+  add(&m.room, &all, "/bootstrap/seed/lines", known)
+  let objects = m.room.joined([work, "/node"])
+  Shell.make_folders(m.room.joined([objects, "/"]))
+  let before = stack(Lists.List(Shell.Path))
+  m.list(objects, false, &before)
+  for one in before.used() { Shell.remove(one.text) }
+  let plan = Running.node(&m, &l, home, work, objects, false, .web)
+  if plan == "" { return 1 }
+  add(&m.room, &all, "/web/node", m.room.hex(plan))
+  let made = stack(Lists.List(Shell.Path))
+  m.list(objects, false, &made)
+  for one in made.used() {
+    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    add(&m.room, &all, m.room.joined(["/web/objects/", Paths.name_of(one.text)]), text)
+  }
+  if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
+  let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, launcher, all.used()])))
+  if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
+  return worlds(&m, home, out, work)
+}
+
+// Writes the sources of the worlds, and for each of their folders a store that a launcher plays as it is.
+positional fn worlds(m: &Shell.Shell, home: [u8], out: [u8], work: [u8]) -> u32 {
+  let sources = stack(Lists.List(u8))
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(m.room.joined([home, "/worlds"]), ".puck", &files)
+  for one in files.used() { add(&m.room, &sources, one.text[length(home)..] else one.text, m.read(one.text) else "") }
+  if not put(&m, m.room.joined([out, "/worlds"]), sources.used()) { return 1 }
+  let folders = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([home, "/worlds"]), true, &folders)
+  m.sort_paths(&folders.used())
+  // A store keeps what it had before, which no player needs.
+  let before = stack(Lists.List(Shell.Path))
+  m.list_all(m.room.joined([work, "/run"]), "", &before)
+  for one in before.used() { Shell.remove(one.text) }
+  let plays = stack(Lists.List(u8))
+  for one in folders.used() {
+    let root = Running.prepare(&m, one.text, work) else { return 1 }
+    let own = stack(Lists.List(Shell.Path))
+    m.list_all(root, "", &own)
+    let bundle = stack(Lists.List(u8))
+    let folder = m.room.joined(["/out/run/", Paths.name_of(root)])
+    for file in own.used() {
+      let rest = file.text[length(root)..] else ""
+      if any(for name in own_of_store { Texts.starts_with(text = rest, front = name) }) { continue }
+      add(&m.room, &bundle, m.room.joined([folder, rest]), m.read(file.text) else "")
+    }
+    let name = Paths.name_of(one.text)
+    if not put(&m, m.room.joined([out, "/play/", name]), bundle.used()) { return 1 }
+    for text in stack([name, " ", Paths.name_of(root), "\n"]) { m.room.push_all(&plays, text) }
+  }
+  return if put(&m, m.room.joined([out, "/plays"]), plays.used()) then 0 else 1
+}
+
+// Puts a line with the path and the bytes of [text] behind [to], and then the text.
+positional fn add(room: &Supplies.Supply, to: &Lists.List(u8), path: [u8], text: [u8]) {
+  room.push_all(&to, path)
+  room.push(&to, ' ')
+  room.push_number(&to, length(text))
+  room.push(&to, '\n')
+  room.push_all(&to, text)
+}
+
+positional fn put(m: &Shell.Shell, path: [u8], bytes: [u8]) -> bool {
+  Shell.make_folders(path)
+  if not m.write(path, bytes, false) {
+    let _ = Workspace.cannot(&m, "write", path)
+    return false
+  }
+  Shell.say(path)
+  Shell.say(" ")
+  Shell.say_number(length(bytes))
+  Shell.say("\n")
+  return true
+}
+
+// Opens [s] with the sources of [paths], and returns the digest of their texts, or nothing once it said what is wrong.
+positional fn open_all(m: &Shell.Shell, s: &Sessions.Session, paths: [Shell.Path]) -> [u8] {
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  if not s.open(by = &m.system) {
+    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return ""
+  }
+  if not Workspace.give(&m, &l, &s, paths) { return "" }
+  let texts = stack(Lists.List(u8))
+  for one in s.sources.used() { add(&m.room, &texts, one.path, one.text) }
+  return KeptDigests.digest(&m.room, texts.used())
+}
+
+// What this compiler finds out of the lines with `=>` of the library and the worlds ([Shelves]), or nothing once it said
+// why there is none. The page would need ten seconds and a gigabyte to find it out again.
+positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  for part in stack(["/src/std", "/worlds"]) { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
+  let s = stack(Sessions.Session)
+  let key = open_all(&m, &s, paths.used())
+  if key == "" { return "" }
+  let b = stack(Builds.Build)
+  if not b.open(&m, work, "") { return "" }
+  let name = "the lines of a page"
+  var lines = b.program_of(name, key)
+  if lines == "" {
+    Shelves.hold_lines(&m, &s)
+    if not s.check() {
+      let _ = Workspace.refuse(first = "the system gives no memory to check the library", second = "", third = "")
+      return ""
+    }
+    if Messages.say(&m, &s) { return "" }
+    let path = m.room.joined([work, "/lines"])
+    if not Shelves.write_lines(&m, path) {
+      let _ = Workspace.cannot(&m, "write", path)
+      return ""
+    }
+    lines = m.read(path) else ""
+    b.put_program(name, key, lines)
+  }
+  b.close()
+  s.close()
+  return lines
+}
+
+// The program of the paths [parts] of the checkout as WebAssembly, or nothing once it said why there is none. The last one
+// stays under [work], and is taken again for the same sources.
+positional fn link(m: &Shell.Shell, home: [u8], parts: [u8], work: [u8]) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  let rest = stack(Texts.Cursor(rest = parts))
+  while length(rest.rest) > 0 bound 64 {
+    m.room.push(&paths, Shell.Path(text = m.room.joined([home, rest.read_part(' ')])))
+  }
+  let s = stack(Sessions.Session)
+  let key = open_all(&m, &s, paths.used())
+  if key == "" { return "" }
+  let b = stack(Builds.Build)
+  if not b.open(&m, work, "") { return "" }
+  let name = "the compiler of a page"
+  let there = b.program_of(name, key)
+  if there != "" {
+    b.close()
+    s.close()
+    return there
+  }
+  Shelves.hold_lines(&m, &s)
+  if not s.check() {
+    let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return ""
+  }
+  if Messages.say(&m, &s) { return "" }
+  let who = stack(Resources.Identity)
+  let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), .web, false, false, &who)
+  s.close()
+  let short = Wasm.without_names(file)
+  if short != "" { b.put_program(name, key, short) }
+  b.close()
+  return short
+}

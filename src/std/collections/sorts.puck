@@ -43,10 +43,17 @@ property(all: [u8x2]) {
 }
 
 // A hand or a list of units on a screen, by a number that each has.
-workload(seed: u32) {
+workload usual(seed: u32) {
   let units = stack([u8x4; 32])
   for i in 0..32 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
   sort(items = units, less = (a, b) { a.x < b.x })
+}
+
+// A few of them.
+workload short(seed: u32, n: u32 in 1..=8) {
+  let units = stack([u8x4; 8])
+  for i in 0..8 { units[i] = (wrap((seed ^ i) * Multipliers.golden_prime) >> (bits(u32) - bits(u8)), i, 0, 0) }
+  sort(items = units[0..n], less = (a, b) { a.x < b.x })
 }
 
 // How often the rule is asked where [n] mixed numbers are sorted by their tens. 7919 and 211 are primes, so that the

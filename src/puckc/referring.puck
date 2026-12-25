@@ -472,7 +472,7 @@ positional fn destination(a: &Answers.Answer, j: &Job, folder: [u8], to: u32, me
       }
     }
   }
-  let line = a.line((a.table.pages.get(one.page) else Symbols.Page()).source, tree.span(node).start)
+  let line = a.line_seen((a.table.pages.get(one.page) else Symbols.Page()).source, tree.span(node).start)
   return a.table.room.joined([to_source(&a, &j, folder, one.page), "#L", a.table.room.decimal(line)])
 }
 
@@ -653,7 +653,7 @@ positional fn write_bare_type(p: &Pens.Pen, types: [Interfaces.Type], at: u32) d
     return
   }
   match of.form {
-    none, behaviour { let _ = p.raw_bytes(of.low) }
+    none, behaviour, entry { let _ = p.raw_bytes(of.low) }
     exact {
       let _ = p.raw_bytes(of.home)
       if of.name != "1" {
@@ -1377,7 +1377,7 @@ positional fn say_place(a: &Answers.Answer, j: &Job, at: u32, is_node: bool) {
     if table { a.say("\n<details>\n<summary>Declaration</summary>\n") }
     say_part(&a, a.table.room.joined(["```puck\n", a.signature(one.page, item.node, 16), "\n```"]))
     if table { a.say("\n</details>\n") } else { say_part(&a, words) }
-    let line = a.table.room.decimal(a.line(page.source, tree.span(item.node).start))
+    let line = a.table.room.decimal(a.line_seen(page.source, tree.span(item.node).start))
     let source = to_source(&a, &j, leaf.folder, one.page)
     room.push_all(&places, " · [")
     for part in stack([Paths.name_of(leaf.source), ":", line, "](", source, "#L", line, ")"]) {
@@ -1541,7 +1541,7 @@ positional fn say_code(a: &Answers.Answer, j: &Job, one: Place, shown: &Coded.Sh
       a.say("; entry\n")
     } else {
       let byte = sat(start + row.byte)
-      a.say_count("; L", a.line(page.source, byte), "  ")
+      a.say_count("; L", a.line_seen(page.source, byte), "  ")
       if row.cycles != 0 {
         a.say("(")
         Estimates.write_cycles(&a.text, row.cycles)

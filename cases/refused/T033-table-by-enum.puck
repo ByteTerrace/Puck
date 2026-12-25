@@ -1,0 +1,12 @@
+// edits mend it
+// The edit names the variants in the order of their numbers, which is what the list meant, and keeps what stands there.
+module Speeds
+enum Kind { idle hunt flee }
+enum Tone: u8 { high = 1 low = 0 }
+// says T033 fix
+const speeds: [u32; Kind] = [
+  0,  // It stays.
+  3, 5
+]
+const names: [[u8]; Tone] = ["low", "high"]  // says T033 fix
+example { speeds[.flee] == 5 and names[.low] == "low" and names[.high] == "high" }

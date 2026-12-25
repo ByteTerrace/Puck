@@ -22,8 +22,8 @@ positional fn name_of(i: Instructions.Step, to: &[u8; longest_name]) -> [u8] {
   let row = Instructions.rows[i.row] else { return "" }
   let w = stack(Texts.Writer(to = to))
   if row.prefix == 0xF0 { w.write("lock ") }
-  // A form with VEX that is not one on general registers alone.
-  if (i.vex or i.evex or row.forms & .short != .none) and row.forms & .general == .none { w.write("v") }
+  // A form with VEX that is not one on general registers or masks alone.
+  if (i.vex or i.evex or row.forms & .short != .none) and row.forms & (.general | .masks) == .none { w.write("v") }
   // Behind a `$` stands the family that [Instructions.Step.member] picks one of.
   var family = false
   for k in 0..16 {
@@ -69,6 +69,14 @@ positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), value: i64, s
       else if size == 2 then 0xFFFF
       else 0xFF
   put_offset(&r, &to, whole & mask)
+}
+
+// The mask of [i] that says which lanes it gives, and whether the others become zero.
+positional fn put_veil(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step) {
+  if i.veil & Instructions.masked == 0 { return }
+  say(&r, &to, " {k")
+  r.push_number(&to, i.veil & Instructions.masked)
+  say(&r, &to, if i.veil & Instructions.zeroing != 0 then "} {z}" else "}")
 }
 
 positional fn put_register(r: &Supplies.Supply, to: &Lists.List(u8), number: u8, bytes: u8, vector: bool) {
@@ -160,9 +168,15 @@ export fn write(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step, 
     if field == 0 or (field == 'v' and not i.vex and not i.evex) { continue }
     say(&r, &to, between)
     between = ", "
-    let bytes = Instructions.bytes_of(width, i.vector, i.wide)
+    let is_element = width == 'B' or width == 'H' or width == 'S' or width == 'D'
+    let bytes = if is_element then i.vector else Instructions.bytes_of(width, i.vector, i.wide)
     if field == 'm' and i.memory {
-      put_memory(&r, &to, i, if width == '0' then 0 else bytes, origin, name)
+      put_memory(&r, &to, i, if width == '0' then 0 else if is_element then bytes else i.size, origin, name)
+      if i.veil & Instructions.spread != 0 {
+        say(&r, &to, "{1to")
+        r.push_number(&to, i.vector / max(i.size, 1))
+        say(&r, &to, "}")
+      }
     } else if field == 'i' {
       put_number(&r, &to, i.immediate, i.size)
     } else if field == 'u' {
@@ -175,8 +189,14 @@ export fn write(r: &Supplies.Supply, to: &Lists.List(u8), i: Instructions.Step, 
           else if field == 'c' then 1
           else if field == 'z' then 0
           else i.rm
-      put_register(&r, &to, number, bytes, width > '9')
+      if width == 'k' {
+        say(&r, &to, "k")
+        r.push_number(&to, number)
+      } else {
+        put_register(&r, &to, number, bytes, width > '9')
+      }
     }
+    if k == 0 { put_veil(&r, &to, i) }
   }
 }
 
@@ -197,4 +217,23 @@ example {
   prints(steps[0], "add rax, qword ptr [r9 + 4*rcx - 0x8]")
   prints(steps[1], "jne 0x4")
   prints(steps[2], "ror esi, cl")
+}
+
+// Masks, zeros, one element for all lanes, and registers from 16 on.
+const veiled: [u8] = [
+  0x62, 0x31, 0x7F, 0xC9, 0x6F, 0x4C, 0x57, 0x02, 0x62, 0x61, 0xFF, 0x4F, 0x7F, 0x3E, 0x62, 0xF1, 0xED, 0x58, 0xD4,
+  0x48, 0x08, 0x62, 0xF3, 0xDD, 0x59, 0x1E, 0x51, 0xFF, 0x02, 0x62, 0xF2, 0xFD, 0xC9, 0x8B, 0xD3, 0xC4, 0x61, 0xFB,
+  0x93, 0xCC, 0xC5, 0xF9, 0x98, 0xC9
+]
+example {
+  let steps = stack([Instructions.Step; 8])
+  let count = Instructions.read_all(code = veiled, at = 0, end = u32(length(veiled)), to = steps)
+  count == 7
+  prints(steps[0], "vmovdqu8 zmm9 {k1} {z}, zmmword ptr [rdi + 2*r10 + 0x80]")
+  prints(steps[1], "vmovdqu16 zmmword ptr [rsi] {k7}, zmm31")
+  prints(steps[2], "vpaddq zmm1, zmm2, qword ptr [rax + 0x40]{1to8}")
+  prints(steps[3], "vpcmpuq k2 {k1}, zmm4, qword ptr [rcx - 0x8]{1to8}, 2")
+  prints(steps[4], "vpcompressq zmm3 {k1} {z}, zmm2")
+  prints(steps[5], "kmovq r9, k4")
+  prints(steps[6], "kortestb k1, k1")
 }

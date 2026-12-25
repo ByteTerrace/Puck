@@ -1,0 +1,278 @@
+/// Plays what the passes over loops leave for the upper target, vectors of 64 bytes and masks, in the [Interpreter],
+/// against the loop as it was. So the steps for these are held to what they say, on any processor, and each byte that a
+/// loop reaches is known: the rows of a loop end where the memory of the program ends, and stand behind bytes that have
+/// to stay. A block that reads or writes one lane past its last turn goes [Interpreter.Stop.astray], which a processor
+/// shows only at the end of a page.
+module LaneTrials
+import Arenas
+import Backend
+import Interpreter
+import Lists
+import OperatorRules
+import Pir
+import PirText
+import Rules
+import Selection
+import Supplies
+import Texts
+import Verifier
+
+// What each of them has around its loop: two rows of as many elements, of which one at least is there.
+const front: [u8] = ") -> (u64) effect sim {\n  %zero = const u64 0\n  %one = const u64 1\n  %some = lt %zero, %n\n  %all = if %some -> (u64) {\n"
+const back: [u8] = "    yield %out\n  } else {\n    yield %zero\n  }\n  return %all\n}\n"
+
+struct Loop { bytes: u32 in 1..=8 = 1 takes: [u8] body: [u8] }
+
+const loops: [Loop] = [
+  // The sum of numbers.
+  Loop(
+    bytes = 4,
+    takes = "%v: ptr 4 by %n, %w: ptr 4 by %n, %n: u64",
+    body = """
+        %i.3, %out = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u64 = %zero) -> (u64, u64) {
+          %p = index %v, %i, 4
+          %x = load u32, %p + 0
+          %t = convert u64, %x
+          %r.2 = add.wrap %r, %t
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+
+    """,
+  ),
+  // How often one is less than the other, and the set bits of the first where it is.
+  Loop(
+    bytes = 8,
+    takes = "%v: ptr 8 by %n, %w: ptr 8 by %n, %n: u64",
+    body = """
+        %i.3, %out = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u64 = %zero) -> (u64, u64) {
+          %p = index %v, %i, 8
+          %q = index %w, %i, 8
+          %x = load u64, %p + 0
+          %y = load u64, %q + 0
+          %t = lt %x, %y
+          %a = popcount %x
+          %b = select %t, %a, %one
+          %r.2 = add.wrap %r, %b
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+
+    """,
+  ),
+  // The least of both rows.
+  Loop(
+    bytes = 2,
+    takes = "%v: ptr 2 by %n, %w: ptr 2 by %n, %n: u64",
+    body = """
+        %most = const u16 65535
+        %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u16 = %most) -> (u64, u16) {
+          %p = index %v, %i, 2
+          %q = index %w, %i, 2
+          %x = load u16, %p + 0
+          %y = load u16, %q + 0
+          %t = max %x, %y
+          %r.2 = min %r, %t
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+        %out = convert u64, %r.3
+
+    """,
+  ),
+  // Whether all bytes of one are those of the other.
+  Loop(
+    bytes = 1,
+    takes = "%v: ptr 1 by %n, %w: ptr 1 by %n, %n: u64",
+    body = """
+        %yes = const bool true
+        %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: bool = %yes) -> (u64, bool) {
+          %p = index %v, %i, 1
+          %q = index %w, %i, 1
+          %x = load u8, %p + 0
+          %y = load u8, %q + 0
+          %t = eq %x, %y
+          %r.2 = and %r, %t
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+        %out = select %r.3, %one, %zero
+
+    """,
+  ),
+  // Only some numbers change, by what stands in the other row.
+  Loop(
+    bytes = 4,
+    takes = "%v: ptr 4 by %n, %w: ptr 4 by %n, %n: u64",
+    body = """
+        %few = const u32 4
+        %i.3 = loop bound 4294967295 ends carry(%i: u64 = %zero) -> (u64) {
+          %p = index %v, %i, 4
+          %q = index %w, %i, 4
+          %y = load u32, %q + 0
+          %t = lt %y, %few
+          if %t {
+            %x = load u32, %p + 0
+            %z = add.wrap %x, %y
+            store %z, %p + 0
+            yield
+          } else {
+            store %y, %p + 0
+            yield
+          }
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2 while %more
+        }
+        %out = sub %i.3, %zero
+
+    """,
+  ),
+  // A number that no turn asks for lies behind the memory, and nothing says that it can be read.
+  Loop(
+    bytes = 4,
+    takes = "%v: ptr 4 by %n, %w: ptr, %n: u64",
+    body = """
+        %far = const u32 1000000
+        %none = const u32 0
+        %i.3, %out = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u64 = %zero) -> (u64, u64) {
+          %p = index %v, %i, 4
+          %q = index %w, %i, 4
+          %x = load u32, %p + 0
+          %t = lt %far, %x
+          %y = if %t -> (u32) {
+            %z = load u32, %q + 600
+            yield %z
+          } else {
+            yield %none
+          }
+          %a = xor %x, %y
+          %b = convert u64, %a
+          %r.2 = add.wrap %r, %b
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+
+    """,
+  ),
+  // Those that are not less than one stay, one behind the other.
+  Loop(
+    bytes = 4,
+    takes = "%v: ptr 4 by %n, %w: ptr 4 by %n, %n: u64",
+    body = """
+        %few = const u32 3
+        %none = const u32 0
+        %up = const u32 1
+        %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u32 = %none) -> (u64, u32) {
+          %p = index %v, %i, 4
+          %x = load u32, %p + 0
+          %k = convert u64, %r
+          %q = index %v, %k, 4
+          store %x, %q + 0
+          %t = lt %x, %few
+          %s = select %t, %none, %up
+          %r.2 = add %r, %s
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+        %out = convert u64, %r.3
+
+    """,
+  )
+]
+
+const most: u32 = 150
+const room: u32 = 8 * (2 * most + 8)
+
+// What a run left: its answer, or that it did not come to the end.
+struct Left { done: bool answer: u64 }
+
+// Runs the first function of [m] over [memory], where the second row ends with that and the first one in front of it.
+positional fn played(m: &Pir.Module, memory: &[u8; room], bytes: u32 in 1..=8, n: u32, from: &Arenas.Arena) -> Left {
+  let mark = from.mark()
+  let run = stack(Interpreter.Run)
+  run.module = m
+  run.base = 4096
+  run.weight = 1
+  run.memory = memory
+  let is_open = run.open(from = &from.source)
+  let to = run.arguments(3, &from.source) else { return Left(done = false, answer = 0) }
+  if not is_open or length(to) < 3 { return Left(done = false, answer = 0) }
+  let end = 4096 + u64(room)
+  to[0] = sat(end - 2 * u64(bytes * min(n, most)))
+  to[1] = sat(end - u64(bytes * min(n, most)))
+  to[2] = n
+  run.left = 1 << 20
+  var stop = run.enter(0, &from.source)
+  if stop == .none { stop = run.go(&from.source) }
+  let answer: u64 = wrap(u64(run.handed()[0] else 0))
+  let left = Left(done = stop == .done, answer = answer)
+  from.reset(mark)
+  return left
+}
+
+// Whether the code that the passes make of loop number [nth] does the same as the loop itself, for each count up to
+// [most], and has vectors of 64 bytes and masks.
+positional fn plays(nth: u32 in 0..length(loops)) -> bool {
+  let own = loops[nth]
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 786432]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let source = supply.joined(["module m\n\nfn @main(", own.takes, front, own.body, back])
+  let m = stack(Pir.Module)
+  let made = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &kept.source) { return false }
+  if not PirText.read(source = source, to = &made, told = &told, from = &kept.source) { return false }
+  let terms = stack(Lists.List(Rules.Term))
+  if Rules.read(text = OperatorRules.table, to = &terms, from = &kept.source) != none { return false }
+  let bench = stack(Backend.Bench)
+  bench.code.arena.over(stack([u8; 524288]))
+  bench.code.room.open(&bench.code.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return false }
+  let target = Backend.Target(executable = false, platform = .win64, upper = true)
+  if not bench.passed(&m, Selection.index(&supply, &m), terms.used(), f, target, &body) { return false }
+  // The same module with those steps.
+  let rows = stack(Pir.begin(of = &made))
+  supply.push_all(&made.steps, body.steps)
+  supply.push_all(&made.values, body.values)
+  supply.push_all(&made.regions, body.regions)
+  supply.push_all(&made.operands, body.operands)
+  supply.push_all(&made.numbers, body.numbers)
+  supply.push_all(&made.names, body.names)
+  Pir.finish(of = &made, function = &rows)
+  if let first = &made.functions.used()[0] { first.take_code(rows) }
+  if not Verifier.verify(of = &made, told = &told, from = &kept.source) or supply.short { return false }
+  if not any(for step in body.steps { step.op == .load_lanes }) { return false }
+
+  for n in 0..=most {
+    let one = stack([u8; room])
+    let two = stack([u8; room])
+    let had: u32 = room - 2 * own.bytes * n
+    for i in 0..room {
+      // Many of the numbers are small, and both rows are often the same.
+      let small = i % own.bytes != 0 and (i * 7 + n) % 5 != 0
+      let place = if i >= had then (i - had) % max(own.bytes * n, 1) else i
+      let bits: u32 = wrap(wrap((place / own.bytes + n) * 0x9E3779B1) >> 13)
+      one[i] = if small or i % own.bytes > 1 then 0
+          else if nth == 3 and (i + n) % 97 != 0 then u8(place & 255)
+          else u8(bits % 7)
+      two[i] = one[i]
+    }
+    let first = played(&m, &one, own.bytes, n, &kept)
+    let second = played(&made, &two, own.bytes, n, &kept)
+    if not first.done or not second.done or first.answer != second.answer { return false }
+    if one[..] != two[..] { return false }
+  }
+  return true
+}
+
+property(nth: u32 in 0..length(loops)) { plays(nth) }

@@ -389,13 +389,16 @@ struct Logic {
   cuts: Lists.List(Cell)
 }
 
+// Whether `vpternlog` works on a vector of [type].
+positional fn has_tables(type: Pir.Type) -> bool { return is_packed(type) or type.is_broad() }
+
 // Whether each bit of the result comes from the bits at its place. It does where lanes are chosen: every bit of a lane
 // of the mask is the same.
 positional fn is_bitwise(c: &Edited.Code, at: u32) -> bool {
   let op = c.step(at).op
   if op == .lanes_blend { return true }
   let logic = op == .bits_and or op == .bits_or or op == .bits_xor or op == .complement
-  return logic and is_packed(c.type(c.result(at)))
+  return logic and has_tables(c.type(c.result(at)))
 }
 
 /// Covers `and`, `or`, `xor`, `not` and chosen lanes over vectors with functions of three inputs, each of which a
@@ -524,7 +527,7 @@ positional fn cuts_of(c: &Edited.Code, l: &Logic, value: u32) -> Spans.Span {
   if let node = l.own.get(node_of(&l, value) - 1) { return node.cuts }
   var cell = itself(value)
   let step = c.step(c.maker(value))
-  if step.op == .constant and is_packed(c.type(value)) {
+  if step.op == .constant and has_tables(c.type(value)) {
     let lanes = step.extra.of(c.numbers.used()) else []
     let lane = lanes[0] else 1
     let full = (1u128 << (8 * min(c.type(value).kind.bytes(), 8))) - 1

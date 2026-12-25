@@ -1,0 +1,46 @@
+// A product that stops at the end of 128 bits has a root of 2^64 - 1 and a rest, so that the nearest one is 2^64. As
+// WebAssembly that once became 0. The calls keep the compiler from working anything out beforehand.
+module GreatestRoot
+
+fn root(w: unit64, deep: u32 in 0..2) -> unit64 depth deep + 1 {
+  return if deep > 0 then root(w = w, deep = deep - 1) else sqrt(abs(w * 100))
+}
+
+fn floored(u: unit64, w: unit64, deep: u32 in 0..2) -> i64 depth deep + 1 {
+  return if deep > 0 then floored(u = u, w = w, deep = deep - 1) else floor((u - (w * 0.5)) + sqrt(abs(w * 100)))
+}
+
+const most: unit64 = unit_from_raw(0x7FFFFFFFFFFFFFFF)
+
+example { root(w = most, deep = 1) == most and root(w = unit_from_raw(-0x7FFFFFFFFFFFFFFF), deep = 1) == most }
+example { floored(u = unit_from_raw(2), w = most, deep = 1) == 1 }
+example {
+  root(w = unit_from_raw(0), deep = 1) == 0
+      and root(w = unit_from_raw(1 << 50), deep = 1) == sqrt(unit_from_raw(100 << 50))
+}
+
+// At 0.16 the number under the root is 2^128, the first that stops. Below that it is the root that stops, or none.
+example {
+  for part in 0..4 {
+    let w: unit64 = match part { 0 { 0.16 } 1 { 0.5 } 2 { 1 } 3 { -1.9 } }
+    root(w = w, deep = 1) == most
+  }
+  root(w = 0.1599, deep = 1) == most and root(w = 0.015625, deep = 1) == 1.25
+}
+
+fn long(a: fixed64, b: fixed64, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+  return if deep > 0 then long(a = a, b = b, deep = deep - 1) else sqrt((a * a + b * b) / 0.3)
+}
+fn lanes(a: unit64xN, deep: u32 in 0..2) -> unit64xN depth deep + 1 where N in 2..=4 {
+  return if deep > 0 then lanes(a = a, deep = deep - 1) else sqrt(abs(a * 100))
+}
+
+const far: fixed64 = greatest(fixed64)
+
+example {
+  long(a = far, b = far, deep = 1) == long(a = far, b = 0, deep = 1) and long(a = far, b = far, deep = 1) > 1 << 20
+}
+example {
+  lanes(a = (most, 0.015625), deep = 1) == (most, 1.25)
+  lanes(a = (most, 0.015625, -1, 0), deep = 1) == (most, 1.25, most, 0)
+}

@@ -1,0 +1,120 @@
+// The name of a module stands for it without an `import`, in every place where one can name something of it. The
+// library's are found too, and none of these modules says what it needs.
+module Orders
+
+/// What an order is.
+export enum Sort { quick slow(u32) }
+
+/// So many at such a price.
+export struct Order { price: u32 count: u32 sort: Sort = .quick }
+
+/// The most of one order.
+export const most: u32 = 8
+
+/// What the first orders cost.
+export const prices: [u32; 4] = [2, 3, 5, 7]
+
+/// Returns what [of] costs.
+export fn total(of: Order) -> u64 { return u64(of.price) * of.count }
+
+/// Returns [x], or [least] if that is more.
+export fn raised(x: T, least: T) -> T where T in integer { return max(x, least) }
+
+/// Calls [work] for each number below [count].
+export fn each(count: u32, work: fn(i: u32)) { for i in 0..count { work(i = i) } }
+
+interface Clocks { fn now() -> u32 }
+
+module Fixed implements Clocks
+
+export fn now() -> u32 { return 7 }
+
+module Boats
+
+/// What a boat has taken.
+export state { cargo: u32 = 0 }
+
+/// Adds [more] to what [own] has.
+export fn load_more(own: &State, more: u32) { own.cargo = sat(own.cargo + more) }
+
+module Shop
+
+const first: u32 = Orders.prices[0]
+const twice: [u32; Orders.most] = [for i in 0..Orders.most { i * 2 }]
+const plain = Orders.Order(price = 1, count = 1)
+
+/// One order with its place. See [Orders.total].
+export struct Line { order: Orders.Order at: u32 in 0..Orders.most }
+
+enum Found { nothing one(Orders.Sort) }
+
+state { last: Orders.Sort = .quick boats: u32 = 0 }
+
+input boat: Boats
+
+input size: u32 in 1..=Orders.most = Orders.most
+
+tick {
+  let kept = Orders.Sort.slow(first)
+  last = kept
+  boats = sat(boat.cargo * size)
+}
+
+fn cost(of: &Orders.Order) -> u64 { return Orders.total(of = of) }
+
+// A parameter wins over a module of its name, and so does a variable, as far as it goes.
+fn own(Lists: Line) -> u32 { return Lists.at }
+
+fn held() -> u32 {
+  if first == 2 {
+    let Lists = Line(order = plain, at = 3)
+    return Lists.at
+  }
+  return stack(Lists.List(memory = stack([u32; 4]), count = 2)).count
+}
+
+fn summed() -> u32 {
+  var sum: u32 = 0
+  Orders.each(count = 4, work = (i) { sum = sat(sum + i) })
+  return sum
+}
+
+fn higher(x: u32, by: u32) -> u32 { return Orders.raised(x = x, least = by) }
+
+property(a: u32, by: u32) { higher(x = a, by = by) >= Integers.ceil_divide(a = a, b = 1) }
+
+identity(a: u32, by: u32) { higher(x = a, by = by) == Orders.raised(x = by, least = a) }
+
+workload(a: u32 in 0..Orders.most) { higher(x = a, by = Orders.prices[a % 4]) }
+
+fn waited(sort: Orders.Sort) -> u32 {
+  return match sort {
+    quick { Clocks.now() }
+    slow(by) { sat(by + Clocks.now()) }
+  }
+}
+
+example {
+  let sort = Orders.Sort.slow(2)
+  let order = stack(Orders.Order(price = Orders.prices[1], count = Orders.most, sort = sort))
+  cost(of = &order) == 24 and order.total() == 24
+  Orders.raised(x = 3u8, least = 5) == 5
+  summed() == 6 and twice[3] == 6
+  own(Lists = Line(order = order, at = 5)) == 5 and held() == 3
+  let boat = stack(Boats.State)
+  boat.load_more(5)
+  let shop = stack(State)
+  tick(own = &shop, boat = &boat)
+  let row = stack([bool; Orders.most])
+  not row[Integers.align_down(x = 7u32, to = 4)]
+  shop.boats == 40 and shop.last == .slow(2)
+  let made = Found.one(.quick)
+  made != .nothing
+}
+
+world shop {
+  rate 60
+  Boats()
+  Shop(boat = Boats, size = Orders.most / 2)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

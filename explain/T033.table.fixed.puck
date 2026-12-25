@@ -1,0 +1,5 @@
+module Kitchen
+enum Dish { soup bread pie }
+const minutes: [u32; Dish] = [soup = 20, bread = 60, pie = 45]
+fn time(of: Dish) -> u32 { return minutes[of] }
+example { time(of = .pie) == 45 }

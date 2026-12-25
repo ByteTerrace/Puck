@@ -1,6 +1,7 @@
 # ABI
 
-Windows and Linux share the [Puck ABI](../src/compiler/conventions.puck) for each instruction set.
+Windows and Linux share the [Puck ABI](../src/compiler/conventions.puck) for each instruction set. A page of the web has
+another one for calls ([modules](web.md#4-modules)), and the same entry points, blocks and HostTable.
 
 ## 1. The Puck ABI
 
@@ -13,6 +14,8 @@ Report the first missing baseline feature and exit 1.
   `XGETBV(0)` bits 1 and 2.
 - ISA 2 adds x86-64-v4, `IFMA`, `VBMI`, `VBMI2`, `GFNI`, `VPCLMULQDQ` and `VPOPCNTDQ`.
   The OS must also save opmask and `zmm` registers (bits 5–7).
+- Vectors of 64 bytes and masks are how code for ISA 2 runs loops and copies, and no type that a source can name
+  ([PIR](pir.md#310-byte-loops)). What a program does is the same on both.
 - Guard [SHA instructions](pir.md#36-steps-not-every-processor-has) separately.
   Choose the highest usable image per entry. `--end low` caps selection at ISA 1.
 
@@ -26,12 +29,12 @@ Report the first missing baseline feature and exit 1.
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry. These slots and those of the results are the callee's to write until it returns. |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
-| Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register and every `xmm`/`ymm` register is caller-saved |
+| Callee-saved | `rbx rbp r12 r13 r14 r15`; every other general register, every vector register up to `zmm31` and every mask is caller-saved. Windows keeps only the low 16 bytes of `xmm6`–`xmm15`, so inbound thunks save no more. |
 | Stack and red zone | `rsp` is 16-byte aligned at every `call` (`rsp ≡ 8 mod 16` on entry); Windows exception dispatch can overwrite bytes below `rsp`, so there is no red zone |
-| Frame pointer | every function that calls or allocates a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer |
+| Frame pointer | a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer. The part of a function that calls or keeps anything in memory of its own has one. A part that does neither only pushes the registers that it saves, since no caller is found through it. The ways around such a part have no frame: `rsp` is what it was on entry |
 | Stack probes | a frame of 4096 bytes or more touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
 | Context | passed explicitly as arguments; Puck code never uses thread-local storage or reads or writes `fs` or `gs` |
-| MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` lanes clears them before calling or returning to foreign code |
+| MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` or `zmm` lanes clears them before calling or returning to foreign code (`vzeroupper` reaches registers 0 to 15, and no foreign code waits for the others) |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
 A function passes large values otherwise if all its callers are in its own image or program and none calls it
@@ -153,7 +156,7 @@ A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
 off        field
 0          32   hash: SHA-256(tag("puck.host.v1") ‖ entries)
 32         u32  version = 1
-36         u32  platform: 1 Windows, 2 Linux
+36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'

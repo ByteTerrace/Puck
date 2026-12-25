@@ -1,0 +1,3 @@
+module Kitchen
+export enum Dish { soup bread pie }
+export const minutes: [u32; Dish] = [soup = 20, bread = 60, pie = 45]

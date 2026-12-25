@@ -269,3 +269,357 @@ property(a: u32, i: u32 in 0..2) {
   stored(a = a, i = i, n = &n)
   n[i] == kept(all = all, other = 77u32) and n[1 - i] == 6 - i
 }
+
+// ---- With more of an expression around the choice
+
+// What the choice gives there is exact, as a sum in brackets is, and the `else` decides once for all of it.
+fn way(op: u32, a: i256, b: i256) -> i256 {
+  return if op == 0 then wrap(b + 1) else if op == 1 then wrap(b - a) else if op == 2 then wrap(a * 3) else b
+}
+
+fn sums(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return a + (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) else 5
+}
+fn sums_as_ways(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return a + (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) else 5
+}
+fn rests(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) - a else 5
+}
+fn rests_as_ways(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) - a else 5
+}
+fn products(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return a * (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) else 5
+}
+fn products_as_ways(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return a * (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) else 5
+}
+fn halves(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  let one = (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) / 2 else { return 5 }
+  return one
+}
+fn halves_as_ways(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  let one = (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) / 2 else { return 5 }
+  return one
+}
+fn is_less(op: u32, a: T, b: T) -> bool where T in u8, u32, i32, u64, i64 {
+  return (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) < a
+}
+fn is_less_as_ways(op: u32, a: T, b: T) -> bool where T in u8, u32, i32, u64, i64 {
+  return (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) < a
+}
+fn bytes(op: u32, a: T, b: T) -> u8 where T in u8, u32, i32, u64, i64 {
+  return u8(match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) else 5
+}
+fn bytes_as_ways(op: u32, a: T, b: T) -> u8 where T in u8, u32, i32, u64, i64 {
+  return u8(if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) else 5
+}
+fn lows(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return wrap(a + (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }))
+}
+fn lows_as_ways(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return wrap(a + (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b))
+}
+// The same where the arms have statements. These run in front of all of it.
+fn sums_worked(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  return a + (match op {
+        0 {
+          let part = b / 2
+          b - part + part + 1
+        }
+        1 {
+          if a == b { 0 } else { match a { 0 { b } else { b - a } } }
+        }
+        2 {
+          let twice: T = wrap(a + a)
+          a + (if twice == 0 then a + a else a * 2)
+        }
+        else { b }
+      }) else 5
+}
+fn bytes_worked(op: u32, a: T, b: T) -> u8 where T in u8, u32, i32, u64, i64 {
+  return u8(match op {
+    0 {
+      let part = b / 2
+      b - part + part + 1
+    }
+    1 { b - a }
+    2 { a * 3 }
+    else { b }
+  }) else 5
+}
+fn lows_worked(op: u32, a: T, b: T) -> T where T in u8, u32, i32, u64, i64 {
+  let all: T = wrap(a + (match op {
+        0 {
+          let part = b
+          part + 1
+        }
+        1 { b - a }
+        2 { a * 3 }
+        else { b }
+      }))
+  return all
+}
+
+// The low bits of [all] in the type of [like].
+fn lowest(all: i256, like: T) -> T where T in u8, u32, i32, u64, i64 {
+  let one: T = wrap(all)
+  return one ^ (like & 0)
+}
+
+fn holds_around(op: u32, a: T, b: T) -> bool where T in u8, u32, i32, u64, i64 {
+  let one = way(op = op, a = a, b = b)
+  let sum = kept(all = wrap(one + a), other = T(5))
+  let rest = kept(all = wrap(one - a), other = T(5))
+  let product = kept(all = wrap(one * a), other = T(5))
+  let half = kept(all = one / 2, other = T(5))
+  let byte = kept(all = one, other = 5u8)
+  let low = lows_as_ways(op = op, a = a, b = b)
+  return sums(op = op, a = a, b = b) == sum
+      and sums_as_ways(op = op, a = a, b = b) == sum
+      and sums_worked(op = op, a = a, b = b) == sum
+      and rests(op = op, a = a, b = b) == rest
+      and rests_as_ways(op = op, a = a, b = b) == rest
+      and products(op = op, a = a, b = b) == product
+      and products_as_ways(op = op, a = a, b = b) == product
+      and halves(op = op, a = a, b = b) == half
+      and halves_as_ways(op = op, a = a, b = b) == half
+      and is_less(op = op, a = a, b = b) == (one < a)
+      and is_less_as_ways(op = op, a = a, b = b) == (one < a)
+      and bytes(op = op, a = a, b = b) == byte
+      and bytes_as_ways(op = op, a = a, b = b) == byte
+      and bytes_worked(op = op, a = a, b = b) == byte
+      and low == lowest(all = wrap(one + a), like = a)
+      and lows(op = op, a = a, b = b) == low
+      and lows_worked(op = op, a = a, b = b) == low
+}
+property(op: u32 in 0..4, a: u8, b: u8) { holds_around(op = op, a = a, b = b) }
+property(op: u32 in 0..4, a: u32, b: u32) { holds_around(op = op, a = a, b = b) }
+property(op: u32 in 0..4, a: i32, b: i32) { holds_around(op = op, a = a, b = b) }
+property(op: u32 in 0..4, a: u64, b: u64) { holds_around(op = op, a = a, b = b) }
+property(op: u32 in 0..4, a: i64, b: i64) { holds_around(op = op, a = a, b = b) }
+
+// The other places of a part: an index, an argument, a member, one choice in another, and beside an operator that needs
+// both sides in their type.
+struct Two { a: u32 b: u32 }
+fn added(a: u32, b: u32) -> u32 { return wrap(a + b) }
+fn placed(place: u32, op: u32, a: u32, b: u32, v: [u32]) -> u32 {
+  if place == 0 { return v[(match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) - 1] else 5 }
+  if place == 1 { return added(a = (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) - 1 else 5, b = 0) }
+  if place == 2 { return Two(a = (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) - 1 else 5, b = 1).a }
+  if place == 3 { return a ^ (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) else 5 }
+  if place == 4 { return a + (match op { 0, 1 { b + (match op { 0 { 1 } else { a } }) } else { b * 2 } }) - a else 5 }
+  let one: u32 in 0..1000 = 7 - (match op { 0 { b + 1 } 1 { b - a } 2 { a * 3 } else { b } }) else 5
+  return one
+}
+fn placed_as_ways(place: u32, op: u32, a: u32, b: u32, v: [u32]) -> u32 {
+  if place == 0 {
+    return v[(if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) - 1] else 5
+  }
+  if place == 1 {
+    let one = added(
+      a = (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) - 1 else 5,
+      b = 0,
+    )
+    return one
+  }
+  if place == 2 {
+    let two = Two(
+      a = (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) - 1 else 5,
+      b = 1,
+    )
+    return two.a
+  }
+  if place == 3 {
+    return a ^ (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b) else 5
+  }
+  if place == 4 { return a + (if op < 2 then b + (if op == 0 then 1 else a) else b * 2) - a else 5 }
+  let one: u32 in 0..1000 = 7 - (if op == 0 then b + 1 else if op == 1 then b - a else if op == 2 then a * 3 else b)
+      else 5
+  return one
+}
+fn placed_model(place: u32, op: u32, a: u32, b: u32, v: [u32]) -> u32 {
+  let one = way(op = op, a = a, b = b)
+  let less: i256 = wrap(one - 1)
+  if place == 0 { return v[less] else 5 }
+  if place < 3 { return kept(all = less, other = 5u32) }
+  if place == 3 { return if one >= 0 and one <= 0xFFFFFFFF then a ^ kept(all = one, other = 0u32) else 5 }
+  let sum: i256 = if op == 0 then i256(b) + 1 else if op == 1 then i256(a) + b else i256(b) * 2
+  if place == 4 { return kept(all = sum, other = 5u32) }
+  let rest = kept(all = wrap(7 - one), other = 5u32)
+  return if rest < 1000 then rest else 5
+}
+property(place: u32 in 0..6, op: u32 in 0..4, a: u32, b: u32) {
+  let v = stack([3u32, 9, 27, 81])
+  let all = placed_model(place = place, op = op, a = a, b = b, v = v)
+  placed(place = place, op = op, a = a, b = b, v = v) == all
+  placed_as_ways(place = place, op = op, a = a, b = b, v = v) == all
+}
+property(place: u32 in 0..6, op: u32 in 0..4, a: u32 in 0..9, b: u32 in 0..9) {
+  let v = stack([3u32, 9, 27, 81])
+  let all = placed_model(place = place, op = op, a = a, b = b, v = v)
+  placed(place = place, op = op, a = a, b = b, v = v) == all
+  placed_as_ways(place = place, op = op, a = a, b = b, v = v) == all
+}
+
+// Whatever else fails in an arm leads to the `else` around as well, in a sum, a conversion and a `wrap`. Of the sum
+// nothing is lost.
+fn reads(op: u32, v: [u32], i: u32, b: u32) -> u32 {
+  return b - (match op { 0 { v[i] + 1 } 1 { 100 / i } 2 { found(n = i) } else { u8(i) } }) else 77
+}
+fn reads_as_ways(op: u32, v: [u32], i: u32, b: u32) -> u32 {
+  return b - (if op == 0 then v[i] + 1 else if op == 1 then 100 / i else if op == 2 then found(n = i) else u8(i))
+      else 77
+}
+fn reads_worked(op: u32, v: [u32], i: u32, b: u32) -> u32 {
+  let one = b - (match op {
+        0 {
+          let more = 1
+          v[i] + more
+        }
+        1 { 100 / i }
+        2 { found(n = i) }
+        else { u8(i) }
+      }) else { return 77 }
+  return one
+}
+fn reads_low(op: u32, v: [u32], i: u32, b: u32) -> u32 {
+  return wrap(b - (match op { 0 { v[i] + 1 } 1 { 100 / i } 2 { found(n = i) } else { u8(i) } })) else 77
+}
+fn reads_low_as_ways(op: u32, v: [u32], i: u32, b: u32) -> u32 {
+  return wrap(b - (if op == 0 then v[i] + 1 else if op == 1 then 100 / i else if op == 2 then found(n = i) else u8(i)))
+      else 77
+}
+fn read_model(op: u32, v: [u32], i: u32, b: u32) -> i64? {
+  if op == 0 { return if i < length(v) then i64(b) - v[i] - 1 else none }
+  if op == 1 { return if i > 0 then i64(b) - 100 / max(i, 1) else none }
+  if op == 2 { return if i > 7 then i64(b) - i else none }
+  return if i < 256 then i64(b) - i else none
+}
+fn holds_reads(op: u32, i: u32, b: u32) -> bool {
+  let v = stack([5u32, 0, 0xFFFFFFFF])
+  let there = read_model(op = op, v = v, i = i, b = b) else -1 << 40
+  let all = u32(there) else 77
+  // A conversion in a `wrap` takes the low bits.
+  let cut: u32 = wrap(if op == 3 then i64(b) - (i & 0xFF) else there)
+  let low = if op < 3 and there == -1 << 40 then 77 else cut
+  return reads(op = op, v = v, i = i, b = b) == all
+      and reads_as_ways(op = op, v = v, i = i, b = b) == all
+      and reads_worked(op = op, v = v, i = i, b = b) == all
+      and reads_low(op = op, v = v, i = i, b = b) == low
+      and reads_low_as_ways(op = op, v = v, i = i, b = b) == low
+}
+property(op: u32 in 0..4, i: u32, b: u32) { holds_reads(op = op, i = i, b = b) }
+property(op: u32 in 0..4, i: u32 in 0..9, b: u32) { holds_reads(op = op, i = i, b = b) }
+
+// In 128 bits the sum of an arm needs more, which an `else` around has room for.
+fn rest_of_128(op: u32, a: u128, b: u128) -> u128 { return (match op { 0 { b + a } else { b } }) - a else 5 }
+fn rest_of_128_as_ways(op: u32, a: u128, b: u128) -> u128 { return (if op == 0 then b + a else b) - a else 5 }
+property(op: u32 in 0..2, a: u128, b: u128) {
+  let all: u128 = if op == 0 then b else if b < a then 5 else wrap(b - a)
+  rest_of_128(op = op, a = a, b = b) == all and rest_of_128_as_ways(op = op, a = a, b = b) == all
+}
+
+// A number that the type of the place does not have goes on exactly like the others, so its way has the `else`. In 64
+// bits each way asks for itself, and has it too.
+fn too_large(k: u32, a: i8, b: i8) -> i8 { return match k { 0 { a - 1 } 1 { 255 } 2 { 100 + 27 } else { b } } else 77 }
+fn too_large_as_ways(k: u32, a: i8, b: i8) -> i8 {
+  return (if k == 0 then a - 1 else if k == 1 then 255 else if k == 2 then 100 + 27 else b) else 77
+}
+fn too_large_worked(k: u32, a: i8, b: i8) -> i8 {
+  let one: i8 = match k {
+    0 {
+      let less = 1
+      a - less
+    }
+    1 { 255 }
+    2 { 127 }
+    else { b }
+  } else { return 77 }
+  return one
+}
+fn too_long(k: u32, a: i64, b: i64) -> i64 {
+  return match k { 0 { a - 1 } 1 { 0xFFFFFFFFFFFFFFFF } 2 { -1 } else { b } } else 77
+}
+fn too_long_as_ways(k: u32, a: i64, b: i64) -> i64 {
+  return (if k == 0 then a - 1 else if k == 1 then 0xFFFFFFFFFFFFFFFF else if k == 2 then -1 else b) else 77
+}
+property(k: u32 in 0..4, a: i8, b: i8) {
+  let all = if k == 0 then kept(all = i256(a) - 1, other = 77i8) else if k == 1 then 77 else if k == 2 then 127 else b
+  too_large(k = k, a = a, b = b) == all
+  too_large_as_ways(k = k, a = a, b = b) == all
+  too_large_worked(k = k, a = a, b = b) == all
+}
+property(k: u32 in 0..4, a: i64, b: i64) {
+  let all = if k == 0 then kept(all = i256(a) - 1, other = 77i64) else if k == 1 then 77 else if k == 2 then -1 else b
+  too_long(k = k, a = a, b = b) == all
+  too_long_as_ways(k = k, a = a, b = b) == all
+}
+
+// Two numbers without a type meet in that of the arms behind them, also halfway through a search, and in the low bits of
+// a `wrap`.
+fn first_numbers(w: u32, a: u32, v: [u32]) -> u32 {
+  return wrap((match w { 0 { 1 } 1 { 2 } 2 { a } else { a / w } }) + v[w]) else 77
+}
+fn first_numbers_as_ways(w: u32, a: u32, v: [u32]) -> u32 {
+  return wrap((if w == 0 then 1 else if w == 1 then 2 else if w == 2 then a else a / w) + v[w]) else 77
+}
+fn halves_of_numbers(w: u32, a: u32, v: [u32]) -> u32 {
+  return wrap((if w < 2 then (if w == 0 then 1 else 2) else if w == 2 then a else a / w) + v[w]) else 77
+}
+fn numbers_in_an_arm(w: u32, k: u32, a: u64, v: [u64]) -> u64 {
+  return wrap((match k { 0 { (match w { 0 { 4 } else { 1 } }) + a } 1 { a } else { k } }) + v[w]) else 77
+}
+fn numbers_in_an_arm_as_ways(w: u32, k: u32, a: u64, v: [u64]) -> u64 {
+  return wrap((if k == 0 then (if w == 0 then 4 else 1) + a else if k == 1 then a else k) + v[w]) else 77
+}
+property(w: u32 in 0..6, a: u32) {
+  let v = stack([3u32, 9, 0xFFFFFFFF, 81, 5])
+  let long = stack([3u64, 9, greatest(u64), 81, 5])
+  let one = if w == 0 then 1 else if w == 1 then 2 else if w == 2 then a else a / max(w, 1)
+  let all = if w > 4 then 77 else wrap(one + v[min(w, 4)])
+  first_numbers(w = w, a = a, v = v) == all
+  first_numbers_as_ways(w = w, a = a, v = v) == all
+  halves_of_numbers(w = w, a = a, v = v) == all
+  for k in 0..3 {
+    let more: u64 = if k == 0 then (if w == 0 then 4 else 1) + u64(a) else if k == 1 then a else k
+    let sum = if w > 4 then 77 else wrap(more + long[min(w, 4)])
+    numbers_in_an_arm(w = w, k = k, a = a, v = long) == sum
+    numbers_in_an_arm_as_ways(w = w, k = k, a = a, v = long) == sum
+  }
+}
+
+// ---- Without an `else`
+
+// Numbers meet in the wider type, one without a type goes as the others do, and `.tool` is of the enum that another
+// arm names.
+enum Sort { tool food }
+fn met(op: u32, a: u8, b: u32) -> u32 {
+  let one = match op { 0 { a } 1 { 7 } else { b } }
+  let two = match op { 0 { .tool } else { Sort.food } }
+  let three = match op { 0 { fixed64(1.5) } else { 2.5 } }
+  return one ^ (if two == .tool then 1 else 0) ^ (if three < 2 then 2 else 0)
+}
+fn met_as_ways(op: u32, a: u8, b: u32) -> u32 {
+  let one = if op == 0 then a else if op == 1 then 7 else b
+  let two = if op == 0 then .tool else Sort.food
+  let three = if op == 0 then fixed64(1.5) else 2.5
+  return one ^ (if two == .tool then 1 else 0) ^ (if three < 2 then 2 else 0)
+}
+property(op: u32 in 0..3, a: u8, b: u32) { met(op = op, a = a, b = b) == met_as_ways(op = op, a = a, b = b) }
+
+// A formula of fixed-point numbers is rounded once, where its place stores it, and a `sum` of lanes is one formula.
+fn thirds(op: u32, a: fixed64, v: fixed64x2) -> fixed64 {
+  let one = (match op { 0 { a * 0.3 } 1 { a / 7 } else { a } }) * 3
+  return one + sum((match op { 0 { v * 0.3 } 1 { v } else { v * 0.7 } }) * 3)
+}
+fn thirds_as_ways(op: u32, a: fixed64, v: fixed64x2) -> fixed64 {
+  let one = (if op == 0 then a * 0.3 else if op == 1 then a / 7 else a) * 3
+  return one + sum((if op == 0 then v * 0.3 else if op == 1 then v else v * 0.7) * 3)
+}
+property(op: u32 in 0..3, a: i32, x: i32, y: i32) {
+  let v: fixed64x2 = (fixed64(x) / 9, fixed64(y) / 11)
+  let one = fixed64(a) / 13
+  thirds(op = op, a = one, v = v) == thirds_as_ways(op = op, a = one, v = v)
+}

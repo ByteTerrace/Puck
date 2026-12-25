@@ -99,17 +99,23 @@ export positional fn write(p: &Excerpts.Page, lines: [Line]) {
   }
 }
 
-/// A change by so many thousandths, or 0 for a time without a limit, which is none to compare with.
+/// What [dearer] says where a limit came or went, which is more than any number of percent.
+export const without: i64 = 1 << 60
+
+/// A change by so many millionths, at 100 elements. Where only one of the two times has a limit it is [without], or
+/// less than 0 by as much.
 export positional fn dearer(now: CallTimes.Time, was: CallTimes.Time) -> i64 {
-  if now.sort == .endless or was.sort == .endless { return 0 }
+  if now.sort == .endless or was.sort == .endless {
+    return if now.sort == was.sort then 0 else if now.sort == .endless then without else -without
+  }
   let before = max(CallTimes.at(was, compared), 100)
   let after = CallTimes.at(now, compared)
-  return clamp(i128(after) * 1000000 / before - 1000000, -(1 << 60), 1 << 60)
+  return clamp(i128(after) * 1000000 / before - 1000000, 1 - without, without - 1)
 }
 
-/// Puts [by], such as `+12 %`, in brackets behind [p], or nothing for 0.
+/// Puts [by], such as `+12 %`, in brackets behind [p], or nothing for 0 and for [without].
 export positional fn write_change(p: &Excerpts.Page, by: i64) {
-  if by == 0 { return }
+  if by == 0 or abs(i128(by)) == without { return }
   let percent = u64((abs(i128(by)) + 5000) / 10000)
   p.write(" (")
   if percent > 0 { p.write(if by < 0 then "-" else "+") }
@@ -133,4 +139,13 @@ example {
   second.usual == CallTimes.Time(call = 7500, each = 1400, sort = .turns)
   second.longest == CallTimes.endless
   second.said == "jumps 0.02"
+}
+
+example {
+  let was = CallTimes.Time(call = 2300, each = 345, sort = .elements)
+  // More for a call and less for each element is no change where 100 of them take the same.
+  dearer(CallTimes.Time(call = 6800, each = 300, sort = .elements), was) == 0
+  dearer(CallTimes.Time(call = 40480, sort = .nested), was) == 100000
+  dearer(CallTimes.endless, was) == without and dearer(was, CallTimes.endless) == -without
+  dearer(CallTimes.endless, CallTimes.endless) == 0
 }

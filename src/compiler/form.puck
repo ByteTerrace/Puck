@@ -503,7 +503,10 @@ positional fn list(fm: &Formatter, id: u32) {
   var apart = many
   var calls = false
   while at < whole.next bound Views.most {
-    let one = fm.kind(at)
+    let is_named = fm.kind(at) == .Argument
+    let one = fm.kind(if is_named then wrap(at + 1) else at)
+    // Names are read one below the other.
+    calls = calls or is_named
     rows = rows and (one == .Text or one == .List)
     apart = apart and (one == .Group or one == .Invoke) and fm.fresh(fm.node(at).first)
     calls = calls or one == .Invoke

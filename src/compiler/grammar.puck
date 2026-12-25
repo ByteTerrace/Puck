@@ -1245,7 +1245,8 @@ positional fn gives_block(p: &Parser) -> bool {
       or (before == .Assign and (p.text(p.item) == "const" or p.text(wrap(p.item + 1)) == "const"))
 }
 
-// Parses the elements of a list, or the loop that makes them.
+// Parses the elements of a list, or the loop that makes them. Those of a table by an enum have the names of its variants,
+// and are nodes as the arguments of a call are.
 positional fn list(p: &Parser) {
   let from = p.mark()
   p.take()
@@ -1256,7 +1257,14 @@ positional fn list(p: &Parser) {
     p.close(each, .For)
   }
   while p.kind != .CloseBracket and p.kind != .End bound Views.most {
+    let one = p.mark()
+    let is_named = p.kind == .Name and p.next == .Assign
+    if is_named {
+      p.take()
+      p.take()
+    }
     p.expression()
+    if is_named { p.close(one, .Argument) }
     if not p.accept(.Comma) { break }
   }
   p.need(.CloseBracket)

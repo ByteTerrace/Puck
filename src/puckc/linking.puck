@@ -1,4 +1,6 @@
-/// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
+/// `puckc link`: an entry module and all that it imports as a program for Windows, Linux or a page of the web. Its code
+/// is that for every processor, or with `--upper` that of ISA 2 alone. Such a program says so and ends where that
+/// cannot run.
 raw module Linking
 import Builds
 import Checkout
@@ -28,6 +30,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   var platform: [u8] = ""
   var out: [u8] = ""
   var window = false
+  var upper = false
   var pages: [u8] = ""
   let who = stack(Resources.Identity)
   var at: u64 = 0
@@ -37,6 +40,10 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     at += 1
     if (word[0..2] else "") != "--" {
       m.room.push(&paths, Shell.Path(text = word))
+      continue
+    }
+    if word == "--upper" {
+      upper = true
       continue
     }
     at = sat(at + 1)
@@ -63,9 +70,10 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
       return 2
     }
   }
-  if paths.count == 0 or (platform != "windows" and platform != "linux") {
+  let system = system_of(platform) else .web
+  if paths.count == 0 or (system == .web and platform != "web") {
     let _ = Workspace.refuse(
-      first = "link takes a path and --platform windows or --platform linux",
+      first = "link takes a path and --platform windows, --platform linux or --platform web",
       second = "",
       third = "",
     )
@@ -75,17 +83,25 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Workspace.open_library(&m, &library)
   let files = stack(Lists.List(Shell.Path))
   let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
+  if upper { Workspace.add(&m, &library, &files, Programs.asker) }
   // What is kept goes by the name of the program too, so that comes first.
-  if out == "" { out = name_of_entry(&m, &library, files.used(), platform == "windows") }
+  if out == "" {
+    out = name_of_entry(
+      &m,
+      &library,
+      files.used(),
+      if platform == "windows" then ".exe" else if platform == "web" then ".wasm" else "",
+    )
+  }
   let folder = Paths.folder_of(out)
   let b = stack(Builds.Build)
   if not b.open(&m, folder, "") {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   // Wherever it goes, a program of this name comes out the same.
-  let name = m.room.joined([platform, " ", Paths.name_of(out)])
+  let name = m.room.joined([platform, if upper then " upper " else " ", Paths.name_of(out)])
   let window_word: [u8] = if window then "gui" else "console"
-  let key = key_of(&m, &library, files.used(), named, [platform, window_word, Paths.name_of(out)], &who)
+  let key = key_of(&m, &library, files.used(), named, [name, window_word], &who)
   let kept = b.program_of(name, key)
   let r = stack(PageBuilds.Run)
   var has_pages = true
@@ -134,7 +150,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if who.text == "" { who.text = who.version }
   // The sources say what the checker remarks on them, and who takes the program from there does not hear it.
   let is_quiet = s.messages.count == 0
-  let file = program(&m, &s, &b, name, main, platform == "windows", window, &who)
+  let file = program(&m, &s, &b, name, main, system, window, upper, &who)
   if file == "" { return 1 }
   if kept != "" and kept != file {
     return Workspace.refuse(
@@ -152,7 +168,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
 
 // The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
 // there is none or another one, which [entry_of] says.
-positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shell.Path], windows: bool) -> [u8] {
+positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shell.Path], suffix: [u8]) -> [u8] {
   var name: [u8] = ""
   for path in files {
     let text = Workspace.text_at(&m, &l, path.text) else ""
@@ -167,7 +183,7 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
     while at < end bound greatest(u32) {
       if tree.kind(at) == .Module and tree.child(at, .Entry) != Grammar.nowhere {
         has_other = name != ""
-        name = m.room.joined([tree.own_name(at, 1), if windows then ".exe" else ""])
+        name = m.room.joined([tree.own_name(at, 1), suffix])
       }
       if has_other { break }
       at = tree.node(at).next
@@ -176,6 +192,13 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
     if has_other { return "" }
   }
   return name
+}
+
+/// The system that `--platform` names with [word], or `none`.
+export positional fn system_of(word: [u8]) -> Programs.System? {
+  if word == "windows" { return .windows }
+  if word == "linux" { return .linux }
+  return if word == "web" then .web else none
 }
 
 // Writes the program [file] to [out], and says so. Returns the exit code.
@@ -291,15 +314,17 @@ const no_memory = "the system gives no memory to make the program"
 /// The program of the module at [main] of [s], which is checked, as the bytes of its file, or nothing once it said why.
 /// It closes [s] once it has the code of its modules ([Sessions.hand_over]), so that what the checker made is not in
 /// memory while the program is. Nothing is left to ask [s] afterwards. [b] has the code of the functions from the last
-/// build of the program [name], and takes that of this one, if it is open.
+/// build of the program [name], and takes that of this one, if it is open. With [upper] all code is that of ISA 2, and
+/// the module [Programs.asker] has to be in [s].
 export positional fn program(
   m: &Shell.Shell,
   s: &Sessions.Session,
   b: &Builds.Build,
   name: [u8],
   main: u32,
-  windows: bool,
+  system: Programs.System,
   window: bool,
+  upper: bool,
   who: &Resources.Identity,
 ) -> [u8] {
   let first = s.parts.get(main) else { return "" }
@@ -317,11 +342,18 @@ export positional fn program(
     Shell.say("` to `takes` or remove the dependency\n")
     return ""
   }
+  if upper {
+    let more = stack(Lists.List(u32))
+    let asker = s.find(Programs.asker) else { return "" }
+    s.reached(first = asker, to = &more)
+    for k in more.used() { if not any(for other in reached.used() { other == k }) { m.room.push(&reached, k) } }
+  }
   let w = stack(Programs.Work)
-  if not w.open(system = if windows then .windows else .linux, by = &m.system) {
+  if not w.open(system = system, by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
+  if upper { w.require_upper() }
   w.linker.crew = Commands.crew(&m)
   w.begin(first.name)
   let others = reached.used()[1..] else []

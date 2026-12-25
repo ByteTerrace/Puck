@@ -860,7 +860,7 @@ positional fn put(c: &Edited.Code, w: &Work, value: u32, into: u32, to: u32, at:
 positional fn copy(c: &Edited.Code, w: &Work, found: Found, into: u32, to: u32, at: u32) {
   var done: u32 = 0
   while done < found.bytes bound nowhere {
-    let piece = StructCopies.tile(found.bytes, done)
+    let piece = StructCopies.tile(found.bytes, done, 32)
     let made = c.fresh(StructCopies.type_of(piece.bytes), nowhere, "copied", wrap(w.spots.count + 1))
     let step = c.add(Pir.Step(op = .load, traits = .loose, mark = c.step(at).mark), [nowhere], [made], at)
     point_at(&c, &w, step, 0, found.block, wrap(found.at + piece.at))

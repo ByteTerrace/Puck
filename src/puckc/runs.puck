@@ -36,7 +36,7 @@ fn begin() -> bool {
   Faults.watch(event = address(s.event))
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
       and Os.hear_faults()
-      and Os.thread(start = address(look), given = null, stack = 65536)
+      and (Os.system == "web" or Os.thread(start = address(look), given = null, stack = 65536))
 }
 
 /// Shows in [to] how code runs here, on a thread that has [stack] bytes of stack. Returns `false` where none can.
@@ -44,7 +44,26 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
   let s = &State(address(state))
   if s.opened == 0 { s.opened = if begin() then 1 else 2 }
   if s.opened != 1 { return false }
+  if Os.system == "web" {
+    // The browser is the processor, and a loop that does not end stops by a count ([TrialCode]).
+    to = TrialCode.Host(
+      place = null,
+      release = null,
+      call = address(call),
+      module = address(module),
+      drop = address(drop),
+      stack = stack,
+      sha = false,
+      upper = Cpu.isa_level() == 2,
+      windows = false,
+      web = true,
+      answers = Answered.Answers(),
+    )
+    return true
+  }
   to = TrialCode.Host(
+    module = null,
+    drop = null,
     place = address(place),
     release = address(release),
     call = address(call),
@@ -52,6 +71,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     upper = Cpu.isa_level() == 2,
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
+    web = true,
     answers = Answered.told(asked()),
   )
   return true
@@ -90,6 +110,12 @@ fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
 
 fn release(copy: ptr) { Os.release(at = copy) }
 
+fn module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+  return Os.place_module(bytes = bytes, count = count, base = base, to = to, exports = exports)
+}
+
+fn drop(module: u64) { Os.drop_module(module = module) }
+
 fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let s = &State(address(state))
   let to = &view_from_pointer(&[TrialCode.Ended], ended, 1)[0]
@@ -123,6 +149,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       return 0
     }
     to.way = .fault
+    if fault.cause == .memory { to.address = u64(fault.address) }
     let w = stack(Texts.Writer(to = to.text))
     Faults.describe(w = &w, fault = &fault)
     to.count = wrap(u32(length(w.shortened())))

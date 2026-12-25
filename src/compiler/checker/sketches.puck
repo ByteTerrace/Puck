@@ -90,6 +90,6 @@ export positional fn work_out(c: &Checking.Checking, at: u32) {
   if not c.goes_on() { return }
   let row = &c.constants.used()[at] else { return }
   row.table = table
-  row.type = Tables.type_of(&c, byte, u32(Sha256.digest_bytes))
+  row.type = Tables.type_of(&c, byte, u32(Sha256.digest_bytes), 0)
   row.is_worked = true
 }

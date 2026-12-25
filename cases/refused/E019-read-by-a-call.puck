@@ -1,0 +1,43 @@
+// A function ends the memory of a member and reads that member, and who calls it has another view there by the time that
+// it returns itself. Whether the read is late follows from what lay there at the call.
+module ReadByACall
+import Arenas
+
+struct Desk { a: Arenas.Arena text: [u8] row: [[u8]; 3] }
+
+positional fn read(d: &Desk) -> u8 {
+  d.a.reset(0)
+  return d.text[0] else 0
+}
+export positional fn put_again(d: &Desk) -> u8 {
+  d.text = room([u8; 4], &d.a.source) else { return 0 }
+  let one = read(&d)  // says E019 "`read` reads what `d.text` shows"
+  d.text = ""
+  return one
+}
+
+// The function that reads is called by another one, which is handed the view.
+positional fn read_with(d: &Desk, text: [u8]) -> u8 {
+  d.text = text
+  let one = read(&d)
+  d.text = ""
+  return one
+}
+export positional fn given(d: &Desk) -> u8 {
+  let x = room([u8; 4], &d.a.source) else { return 0 }
+  return read_with(&d, x)  // says E019 "`read_with` reads what `text` shows"
+}
+
+// It ends what lies behind a mark, and reads an element.
+positional fn read_second(d: &Desk, mark: u64) -> u8 {
+  d.a.reset(mark)
+  return d.row[1][0] else 0
+}
+positional fn clear(d: &Desk) { d.row[1] = "" }
+export positional fn to_a_mark(d: &Desk) -> u8 {
+  let mark = d.a.mark()
+  d.row[1] = room([u8; 4], &d.a.source) else { return 0 }
+  let one = read_second(&d, mark)  // says E019 "`read_second` reads what `d.row"
+  clear(&d)
+  return one
+}

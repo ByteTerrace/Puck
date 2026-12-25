@@ -52,7 +52,7 @@ name appears in fault messages.
 Bodies travel into callers unless the module is raw, implements an interface, has a
 cell or calls code whose body cannot travel.
 
-[PUCKIFC v16](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v17](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -80,7 +80,7 @@ Identical images need only ISA 1 in the code table.
 off    size  field
 0      8     magic 50 55 43 4B 50 4C 4E 01 ("PUCKPLN", version 1; PLN02)
 8      4     kind: 1 world plan, 2 node plan (PLN03)
-12     4     os (platform): 0 for a world plan; 1 Windows or 2 Linux for a node plan (PLN03)
+12     4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16     4     sim section size S
 20     4     present section size P
 24     4     budget section size B

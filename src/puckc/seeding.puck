@@ -154,7 +154,17 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     if Messages.say(&m, &s) { return 1 }
     Linking.tell(&m, &s, "checking")
     let who = stack(Resources.Identity)
-    let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), is_windows, false, &who)
+    let file = Linking.program(
+      &m,
+      &s,
+      stack(Builds.Build),
+      "",
+      Linking.entry_of(&s),
+      if is_windows then .windows else .linux,
+      false,
+      false,
+      &who,
+    )
     s.close()
     if file == "" { return 1 }
     let path = m.room.joined([to, name])

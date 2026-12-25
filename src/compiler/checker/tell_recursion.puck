@@ -111,7 +111,7 @@ export positional fn shared(c: &Checking.Checking, index: u32, most: u32, total:
     at.start,
     at.end,
     "The limits on `{a}` differ from those of the other calls in its cycle\nhelp: Use the same fixed depth and bound for the calls counted together.",
-    c.names.text(own.name),
+    c.told_name(own.name),
     "",
   )
   let bound_ = c.child(own.node, .Bound)

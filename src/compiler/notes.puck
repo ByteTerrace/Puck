@@ -17,8 +17,7 @@ export enum Mark: u32 {
   untaken = 6          /// or where it does not.
   usual = 7            /// The label of the operation [Said.number], whose usual turns are known.
   width = 8            /// The instruction takes as long as [Said.number] bits do.
-  leave = 9            /// The function gives its frame back in front of this.
-  aside = 10           /// The code of the operation [Said.number] behind the function begins.
+  aside = 9            /// The code of the operation [Said.number] behind the function begins.
 }
 
 /// A mark in front of an instruction.
@@ -50,6 +49,7 @@ export struct Notes {
   split: u32           /// How many notes the body has, once [gather] put the others behind it.
   aside: bool          /// Whether instructions go to [cold].
   vexed: bool          /// Whether vectors have 32 bytes somewhere, so that every move takes the form with VEX.
+  broad: bool          /// Whether they have 64, so that every move between their registers takes that with EVEX.
 }
 
 positional fn named(name: [u8]) -> Instructions.Named {
@@ -57,23 +57,26 @@ positional fn named(name: [u8]) -> Instructions.Named {
 }
 
 /// The instructions that code asks for by itself.
-export const mov: u8 = named("mov").row
-const lea: u8 = named("lea").row
-const movd: u8 = named("movd").row
-const movss: u8 = named("movss").row
-const movups: u8 = named("movups").row
-const movupd: u8 = named("movupd").row
-const movaps: u8 = named("movaps").row
-const movdqa: u8 = named("movdqa").row
-const movzx: u8 = named("movzx").row
-const movsx: u8 = named("movsx").row
-const movsxd: u8 = named("movsxd").row
-const call_near: u8 = named("call").row
-const xchg: u8 = named("xchg").row
-export const jump_always: u8 = named("jmp").row
-const jump_if: u8 = named("jo").row
-const ret: u8 = named("ret").row
-const undefined: u8 = named("ud1").row
+export const mov: u16 = named("mov").row
+const lea: u16 = named("lea").row
+const movd: u16 = named("movd").row
+const movss: u16 = named("movss").row
+const movups: u16 = named("movups").row
+const movupd: u16 = named("movupd").row
+const movaps: u16 = named("movaps").row
+const movdqa: u16 = named("movdqa").row
+const movdqa64: u16 = named("movdqa64").row
+const movdqu64: u16 = named("movdqu64").row
+const kmovq: u16 = named("kmovq").row
+const movzx: u16 = named("movzx").row
+const movsx: u16 = named("movsx").row
+const movsxd: u16 = named("movsxd").row
+const call_near: u16 = named("call").row
+const xchg: u16 = named("xchg").row
+export const jump_always: u16 = named("jmp").row
+const jump_if: u16 = named("jo").row
+const ret: u16 = named("ret").row
+const undefined: u16 = named("ud1").row
 
 /// Whether what follows [n] can run behind it.
 export positional fn goes_on(n: Assembler.Note) -> bool {
@@ -187,7 +190,7 @@ export positional fn rearrange(w: &Notes, gone: [bool], ahead: [u32], binds: [u3
 }
 
 /// Notes an instruction by its name, with up to two registers.
-export positional fn put(w: &Notes, row: u8, size: u8, count: u8, a: u8, b: u8) {
+export positional fn put(w: &Notes, row: u16, size: u8, count: u8, a: u8, b: u8) {
   w.add(Assembler.Note(row = row, size = size, a = a, b = b, count = count))
 }
 
@@ -213,9 +216,10 @@ export enum At: u8 {
   word = 1             /// The 8 bytes there, of which a vector register reads and writes 4.
   pair = 2             /// The 16 bytes there.
   whole = 3            /// The 32 bytes there.
-  number = 4           /// It is [Spot.number].
-  address = 5          /// It is that address, or the one of a symbol,
-  outside = 6          /// or the 8 bytes at the symbol.
+  broad = 4            /// The 64 bytes there.
+  number = 5           /// It is [Spot.number].
+  address = 6          /// It is that address, or the one of a symbol,
+  outside = 7          /// or the 8 bytes at the symbol.
 }
 
 /// The same with what it takes to say where.
@@ -224,7 +228,7 @@ export struct Spot {
   disp: i32 = 0
   symbol: u32 = 0
   at: At = .register
-  register: u8 = 0     /// A vector register is its number and 16. For memory it is the base, or 255 with a symbol.
+  register: u8 = 0     /// As in [Assembler]. For memory it is the base, or 255 with a symbol.
 }
 
 /// The register `r`.
@@ -232,7 +236,8 @@ export positional fn register(r: u8) -> Spot { return Spot(register = r) }
 
 /// So many words of 8 bytes at an offset from `base`.
 export positional fn slot(base: u8, disp: i32, words: u8) -> Spot {
-  return Spot(disp = disp, at = if words == 4 then .whole else if words == 2 then .pair else .word, register = base)
+  let at: At = if words == 8 then .broad else if words == 4 then .whole else if words == 2 then .pair else .word
+  return Spot(disp = disp, at = at, register = base)
 }
 
 /// Whether two spots are the same.
@@ -245,13 +250,19 @@ export positional fn same(a: Spot, b: Spot) -> bool {
 }
 
 /// Whether it is a vector register.
-export positional fn is_vector(s: Spot) -> bool { return s.at == .register and s.register >= 16 }
+export positional fn is_vector(s: Spot) -> bool { return s.at == .register and Assembler.is_vector(s.register) }
+
+/// Whether it is a mask.
+export positional fn is_mask(s: Spot) -> bool { return s.at == .register and Assembler.is_mask(s.register) }
 
 /// Whether it is a general register.
-export positional fn is_general(s: Spot) -> bool { return s.at == .register and s.register < 16 }
+export positional fn is_general(s: Spot) -> bool { return s.at == .register and Assembler.is_general(s.register) }
 
 /// Whether it lies in the frame.
-export positional fn is_slot(s: Spot) -> bool { return s.at == .word or s.at == .pair or s.at == .whole }
+export positional fn is_slot(s: Spot) -> bool { return s.at == .word or is_vector_slot(s) }
+
+/// Whether it is as much of the frame as a vector has.
+export positional fn is_vector_slot(s: Spot) -> bool { return s.at == .pair or s.at == .whole or s.at == .broad }
 
 /// Whether an instruction can hold `value` in 4 bytes with its sign.
 export positional fn is_small(value: u64) -> bool {
@@ -276,7 +287,7 @@ positional fn with_spot(note: Assembler.Note, s: Spot, k: u8) -> Assembler.Note 
 }
 
 // The instruction `row` between two places, on so many bytes.
-positional fn between(w: &Notes, row: u8, size: u8, to: Spot, from: Spot) {
+positional fn between(w: &Notes, row: u16, size: u8, to: Spot, from: Spot) {
   var n = Assembler.Note(row = row, size = size, count = 2)
   n = with_spot(n, to, 0)
   n = with_spot(n, from, 1)
@@ -298,7 +309,7 @@ export positional fn extend(w: &Notes, to: u8, from: Spot, size: u8, signed: boo
   w.between(reading(size, signed), size, register(to), from)
 }
 
-/// Whether a move from `from` to `to` goes through another register.
+/// Whether a move from `from` to `to` goes through another register, as a number does on its way to a vector or a mask.
 export positional fn is_long(to: Spot, from: Spot) -> bool {
   if to.at == .register {
     return to.register >= 16 and (from.at == .number or from.at == .address or from.at == .outside)
@@ -309,11 +320,25 @@ export positional fn is_long(to: Spot, from: Spot) -> bool {
 
 /// Whether that is a vector register.
 export positional fn is_wide(to: Spot, from: Spot) -> bool {
-  return is_slot(from) and (to.at == .pair or to.at == .whole) and from.at != .word
+  return is_vector_slot(from) and is_vector_slot(to)
+}
+
+// The instruction that reads or writes as much of the frame as `s` is by a vector register, and its bytes.
+struct Way { row: u16 size: u8 }
+positional fn vector_way(s: Spot) -> Way {
+  return if s.at == .word then Way(row = movss, size = 4)
+      else if s.at == .pair then Way(row = movups, size = 16)
+      else if s.at == .whole then Way(row = movupd, size = 32)
+      else Way(row = movdqu64, size = 64)
 }
 
 // The same without another register.
 positional fn direct(w: &Notes, to: Spot, from: Spot, dead: bool) {
+  if is_mask(to) or is_mask(from) {
+    // Its 8 bytes, of which those above its lanes are zero.
+    w.between(kmovq, 8, to, from)
+    return
+  }
   if to.at == .register and to.register < 16 {
     if from.at == .number {
       if dead and from.number == 0 {
@@ -334,16 +359,14 @@ positional fn direct(w: &Notes, to: Spot, from: Spot, dead: bool) {
     if from.at == .register {
       if from.register < 16 {
         w.between(movd, 4, to, from)
+      } else if w.broad {
+        w.between(movdqa64, 64, to, from)
       } else {
         w.between(if w.vexed then movdqa else movaps, if w.vexed then 32 else 16, to, from)
       }
     } else {
-      w.between(
-        if from.at == .word then movss else if from.at == .pair then movups else movupd,
-        if from.at == .word then 4 else if from.at == .pair then 16 else 32,
-        to,
-        from,
-      )
+      let way = vector_way(from)
+      w.between(way.row, way.size, to, from)
     }
     return
   }
@@ -352,12 +375,8 @@ positional fn direct(w: &Notes, to: Spot, from: Spot, dead: bool) {
   } else if from.register < 16 {
     w.between(mov, 8, to, from)
   } else {
-    w.between(
-      if to.at == .word then movss else if to.at == .pair then movups else movupd,
-      if to.at == .word then 4 else if to.at == .pair then 16 else 32,
-      to,
-      from,
-    )
+    let way = vector_way(to)
+    w.between(way.row, way.size, to, from)
   }
 }
 
@@ -367,10 +386,11 @@ export positional fn move(w: &Notes, to: Spot, from: Spot, through: u8, dead: bo
   if same(to, from) { return }
   if not is_long(to, from) {
     w.direct(to, from, dead)
-  } else if from.at == .pair or from.at == .whole {
+  } else if is_vector_slot(from) {
     // A vector goes as a whole, or its lowest lane.
-    let row = if to.at == .word then mov else if to.at == .whole and from.at == .whole then movupd else movups
-    let size: u8 = if row == mov then 4 else if row == movupd then 32 else 16
+    let way = vector_way(if to.at == from.at then to else slot(0, 0, 2))
+    let row = if to.at == .word then mov else way.row
+    let size: u8 = if row == mov then 4 else way.size
     w.between(row, size, register(through), from)
     w.between(row, size, to, register(through))
   } else {

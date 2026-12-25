@@ -39,6 +39,8 @@ before destroying the window. Treat external destruction or a lost X connection
 as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
 checkpoint and leave the diagnostic last for the stub.
 
+A page of the web has [Frames](../page/frames.puck) of its own, with the same functions for the scheduler.
+
 Enable `watch` before reading scenes. Advance `drawn` only when the GPU releases
 all older scenes. A refused program can release them because the fallback owns
 its storage. Disable `watch` on the last release to wake the worker even if no

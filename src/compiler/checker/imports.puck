@@ -1,7 +1,7 @@
 /// What a module sees of others. All that an interface shows gets the name here by which the source calls it. After
-/// `import Lists`, the name `Lists.push` stands for a row of [Checking.Checking.functions] as `push` does in the module
-/// itself, so that whoever looks a name up has nothing to know of modules. Such a row has no node, and those of this
-/// module come before it.
+/// `import Lists`, or where the source just writes it, the name `Lists.push` stands for a row of
+/// [Checking.Checking.functions] as `push` does in the module itself, so that whoever looks a name up has nothing to
+/// know of modules. Such a row has no node, and those of this module come before it.
 ///
 /// `orders.push(x)` calls a function of the module that declares the type of `orders`, imported or not. So the
 /// interfaces of these modules are read too. Their names are there, but a source that writes one gets no further than
@@ -14,6 +14,7 @@ import Bounds
 import Checking
 import Claims
 import Edges
+import Entries
 import Families
 import Interfaces
 import Kinds
@@ -45,6 +46,17 @@ export positional fn declare(c: &Checking.Checking, node: u32) {
   see(&c, name)
 }
 
+/// Has the names [all] stand for modules as an `import` of each does: those that the code names without one
+/// ([Mentions]). What the module declares by one of these names stays what it is.
+export positional fn declare_named(c: &Checking.Checking, all: [[u8]]) {
+  for one in all {
+    let name = c.name(one)
+    if c.meaning(name).means != .nothing { continue }
+    c.mean(name, .module, Checking.unimported)
+    see(&c, name)
+  }
+}
+
 /// Has [name] stand for the module of that name, whose state an input is, as an `import` does.
 export positional fn bring(c: &Checking.Checking, name: u32) {
   if c.meaning(name).means == .nothing { c.mean(name, .module, 0) }
@@ -56,9 +68,9 @@ export positional fn owner_of(c: &Checking.Checking, name: [u8]) -> u32 {
   return c.entered(Types.Type(form = .owner, name = c.run(name)))
 }
 
-/// Reads the interfaces of the modules that are imported, and of those that declare the types in these. `==` of two
-/// views calls a function of `Views`, `hash` one of `MulCrc`, and a population those of `Populations`, which nobody has
-/// to import for that.
+/// Reads the interfaces of the modules that are imported or named, and of those that declare the types in these. `==`
+/// of two views calls a function of `Views`, `hash` one of `MulCrc`, and a population those of `Populations`, which
+/// nobody has to import for that.
 export positional fn read(c: &Checking.Checking) {
   if c.is_shown("Views") { see(&c, c.name("Views")) }
   if c.is_shown("MulCrc") { see(&c, c.name("MulCrc")) }
@@ -279,7 +291,7 @@ positional fn type(
     )
   }
   if it.form == .owner { return Checking.Known(type = owner_of(&c, it.name)) }
-  if it.form == .behaviour {
+  if it.form == .behaviour or it.form == .entry {
     let gives = before[it.of] else Checking.Known()
     let parts: &[Types.Part] = c.kept.zeros(length(it.members))
     for k in 0..min(length(parts), length(it.members)) {
@@ -290,13 +302,19 @@ positional fn type(
     if gives.why != .none { return gives }
     let types = &c.types[0] else { return Checking.Known() }
     return Checking.Known(
-      type = c.entered(Types.Type(form = .behaviour, of = gives.type, parts = types.enter_parts(parts))),
+      type = c.entered(Types.Type(
+        form = if it.form == .entry then .entry else .behaviour,
+        of = gives.type,
+        parts = types.enter_parts(parts),
+      )),
     )
   }
   if it.form == .table {
     let of = before[it.of] else Checking.Known()
     if of.why != .none { return of }
-    return Checking.Known(type = Tables.type_of(&c, of.type, it.count).type)
+    let by = if length(it.given) == 0 then Checking.Known() else before[it.given[0]] else Checking.Known()
+    if by.why != .none { return by }
+    return Checking.Known(type = Tables.type_of(&c, of.type, it.count, by.type).type)
   }
   // A function that gives nothing gives this.
   if it.form == .special and it.name == "nothing" { return Checking.Known() }
@@ -493,6 +511,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     effect = effect,
     outside = it.outside,
     asker = it.asker,
+    takes_element = (it.names[0] else "") == Entries.element_name,
   )
   for k in 0..length(it.takes) {
     let type = (types[it.takes[k]] else Checking.Known()).type
@@ -625,9 +644,10 @@ positional fn constant(
     return
   } else {
     own.type = Records.said(&c, type.type)
+    if Entries.holds(&c, type.type) or c.row(c.row(type.type).is.of).traits & .entries != .none { c.has_entries = true }
     let is = c.row(type.type).is
     if is.form == .table {
-      own.table = table(&c, name, is, it.lanes)
+      own.table = table(&c, name, is, Tables.enum_of(&c, type.type), it.lanes)
     } else if own.type.kind == .none {
       own.start = begun(&c, type.type, it.lanes)
     } else {
@@ -678,7 +698,7 @@ positional fn begun(c: &Checking.Checking, type: u32, lanes: [Interfaces.Lane]) 
 }
 
 // 1 more than the number of the table [name] of the type [is], or 0 if it holds what no table does.
-positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [Interfaces.Lane]) -> u32 {
+positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, by: u32, lanes: [Interfaces.Lane]) -> u32 {
   if is_listed(&c, is.of) { return 0 }
   let row = Tables.as_array(&c, is.of)
   let cells = Records.cells(&c, row)
@@ -686,7 +706,7 @@ positional fn table(c: &Checking.Checking, name: u32, is: Types.Type, lanes: [In
   let count = u64(rows) * Records.widths(&c, Records.leaves(&c, cells.of))
   let made = Tables.add(&c, name, cells.of, rows, numbers(&c, lanes, count), texts(&c, lanes, count))
   if row != cells.of { Tables.in_rows(&c, made, row) }
-  return made
+  return Tables.read_by(&c, made, by)
 }
 
 // The number without a type that [it] is, or nothing if that is too long.

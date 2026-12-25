@@ -1,0 +1,693 @@
+/// Loops over numbers of each kind, with a sign and without, that do several turns at once: what lanes gather, and what
+/// they write. Each is held against the same worked out one number after the other in 128 bits, in an order that no
+/// lanes have ([beside]).
+///
+/// Every loop has its turn at every length up to 200. That is more than two blocks of 64 bytes for each kind, a last
+/// block that is full, and one that is not. The numbers fill their lanes: two in three are drawn from all bits, and the
+/// others are the ends of the kind or lie around zero ([draw]). A product of half its width, a lane of another width or
+/// a sign taken for a bit shows only with such numbers. They have their turn too where memory ends right behind them,
+/// or begins, as in `LoopsWhereMemoryEnds`.
+raw module LoopsOverEachKind
+
+const most: u32 = 200
+
+// ---- What lanes gather
+
+fn most_of(v: [T]) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = v[0] else 0
+  for it in v { all = max(all, it) }
+  return all
+}
+
+fn least_of(v: [T]) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = v[0] else 0
+  for it in v { all = min(all, it) }
+  return all
+}
+
+// The greatest of those that are no greater than [x], or the least number of all.
+fn most_up_to(v: [T], x: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all = least(T)
+  for it in v { if it <= x { all = max(all, it) } }
+  return all
+}
+
+// A sum in the kind itself.
+fn sum_in_kind(v: [T]) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn products_in_kind(a: [T], b: [T]) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + a[i] * b[i]) }
+  return all
+}
+
+fn count_above(v: [T], x: T) -> u32 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  return count(for it in v where it > x)
+}
+
+fn count_from(v: [T], x: T) -> u64 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: u64 = 0
+  for it in v { if it >= x { all = wrap(all + 1) } }
+  return all
+}
+
+fn count_less(a: [T], b: [T]) -> u32 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: u32 = 0
+  for i in 0..min(length(a), length(b)) { if a[i] < b[i] { all = wrap(all + 1) } }
+  return all
+}
+
+fn count_up_to_five(v: [T]) -> u32 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  return count(for it in v where it <= 5)
+}
+
+fn count_other(v: [T], x: T) -> u32 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  return count(for it in v where it != x)
+}
+
+fn first_below(v: [T], x: T) -> u32 where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  return first_position(for it in v where it < x) else 0xFFFFFFFF
+}
+
+// Whether the loop number [how] says of [a] and [b] what the turns say one after the other.
+fn gathers(how: u32 in 0..11, a: [T], b: [T], x: T) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let n: u32 = length(a) else { return false }
+  if length(b) != n or length(a) != n { return false }
+  var top: i128 = a[0] else 0
+  var low = top
+  var held: i128 = least(T)
+  var all: i128 = 0
+  var products: i128 = 0
+  let counts = stack([0u32, 0, 0, 0, 0])
+  var first: u32 = 0xFFFFFFFF
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it: i128 = a[at]
+    let by: i128 = b[at]
+    top = max(top, it)
+    low = min(low, it)
+    all = wrap(all + it)
+    products = wrap(products + wrap(it * by))
+    if it <= x { held = max(held, it) }
+    if it > x { wrap(counts[0] += 1) }
+    if it >= x { wrap(counts[1] += 1) }
+    if it < by { wrap(counts[2] += 1) }
+    if it <= 5 { wrap(counts[3] += 1) }
+    if it != x { wrap(counts[4] += 1) }
+    if it < x { first = min(first, at) }
+  }
+  return if how == 0 then most_of(v = a) == top
+      else if how == 1 then least_of(v = a) == low
+      else if how == 2 then most_up_to(v = a, x = x) == held
+      else if how == 3 then sum_in_kind(v = a) == cut(x = all, like = x)
+      else if how == 4 then products_in_kind(a = a, b = b) == cut(x = products, like = x)
+      else if how == 5 then count_above(v = a, x = x) == counts[0]
+      else if how == 6 then count_from(v = a, x = x) == counts[1]
+      else if how == 7 then count_less(a = a, b = b) == counts[2]
+      else if how == 8 then count_up_to_five(v = a) == counts[3]
+      else if how == 9 then count_other(v = a, x = x) == counts[4]
+      else first_below(v = a, x = x) == first
+}
+
+// ---- Sums that are wider than what they add
+
+fn wide_sum(v: [T]) -> i64 where T in i8, i16, i32 {
+  var all: i64 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn half_sum(v: [T]) -> i32 where T in i8, i16 {
+  var all: i32 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn wide_products(a: [T], b: [T]) -> i64 where T in i8, i16, i32 {
+  var all: i64 = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + i64(a[i]) * i64(b[i])) }
+  return all
+}
+
+fn half_products(a: [T], b: [T]) -> i32 where T in i8, i16 {
+  var all: i32 = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + i32(a[i]) * i32(b[i])) }
+  return all
+}
+
+fn wide_squares(v: [T]) -> i64 where T in i8, i16, i32 {
+  var all: i64 = 0
+  for it in v { all = wrap(all + i64(it) * i64(it)) }
+  return all
+}
+
+// Those above [x] take a product off, and the others one number.
+fn less_above(a: [T], b: [T], x: T) -> i64 where T in i8, i16, i32 {
+  var all: i64 = 0
+  for i in 0..min(length(a), length(b)) {
+    if a[i] > x { all = wrap(all - i64(a[i]) * i64(b[i])) } else { all = wrap(all - b[i]) }
+  }
+  return all
+}
+
+fn sizes(v: [T]) -> i64 where T in i8, i16, i32 {
+  var all: i64 = 0
+  for it in v { all = wrap(all + abs(i64(it))) }
+  return all
+}
+
+fn halves_right(how: u32 in 0..2, a: [T], b: [T]) -> bool where T in i8, i16 {
+  let right = totals(a = a, b = b, x = 0)
+  return if how == 0 then low_half(x = half_sum(v = a)) == low_half(x = right.all)
+      else low_half(x = half_products(a = a, b = b)) == low_half(x = right.products)
+}
+
+fn sums_right(how: u32 in 0..5, a: [T], b: [T], x: T) -> bool where T in i8, i16, i32 {
+  let right = totals(a = a, b = b, x = x)
+  return if how == 0 then low_word(x = wide_sum(v = a)) == right.all
+      else if how == 1 then low_word(x = wide_products(a = a, b = b)) == right.products
+      else if how == 2 then low_word(x = wide_squares(v = a)) == right.squares
+      else if how == 3 then low_word(x = less_above(a = a, b = b, x = x)) == right.less
+      else low_word(x = sizes(v = a)) == (if least(T) < 0 then right.sizes else right.apart)
+}
+
+// The same of numbers without a sign. The last one adds how far each lies from 100.
+
+fn wide_sum_plain(v: [T]) -> u64 where T in u8, u16, u32 {
+  var all: u64 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn half_sum_plain(v: [T]) -> u32 where T in u8, u16 {
+  var all: u32 = 0
+  for it in v { all = wrap(all + it) }
+  return all
+}
+
+fn wide_products_plain(a: [T], b: [T]) -> u64 where T in u8, u16, u32 {
+  var all: u64 = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + u64(a[i]) * u64(b[i])) }
+  return all
+}
+
+fn half_products_plain(a: [T], b: [T]) -> u32 where T in u8, u16 {
+  var all: u32 = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + u32(a[i]) * u32(b[i])) }
+  return all
+}
+
+fn wide_squares_plain(v: [T]) -> u64 where T in u8, u16, u32 {
+  var all: u64 = 0
+  for it in v { all = wrap(all + u64(it) * u64(it)) }
+  return all
+}
+
+// Those above [x] take a product off, and the others one number.
+fn less_above_plain(a: [T], b: [T], x: T) -> u64 where T in u8, u16, u32 {
+  var all: u64 = 0
+  for i in 0..min(length(a), length(b)) {
+    if a[i] > x { all = wrap(all - u64(a[i]) * u64(b[i])) } else { all = wrap(all - b[i]) }
+  }
+  return all
+}
+
+fn sizes_plain(v: [T]) -> u64 where T in u8, u16, u32 {
+  var all: u64 = 0
+  for it in v { all = wrap(all + (max(it, 100) - min(it, 100))) }
+  return all
+}
+
+fn halves_right_plain(how: u32 in 0..2, a: [T], b: [T]) -> bool where T in u8, u16 {
+  let right = totals(a = a, b = b, x = 0)
+  return if how == 0 then low_half(x = half_sum_plain(v = a)) == low_half(x = right.all)
+      else low_half(x = half_products_plain(a = a, b = b)) == low_half(x = right.products)
+}
+
+fn sums_right_plain(how: u32 in 0..5, a: [T], b: [T], x: T) -> bool where T in u8, u16, u32 {
+  let right = totals(a = a, b = b, x = x)
+  return if how == 0 then low_word(x = wide_sum_plain(v = a)) == right.all
+      else if how == 1 then low_word(x = wide_products_plain(a = a, b = b)) == right.products
+      else if how == 2 then low_word(x = wide_squares_plain(v = a)) == right.squares
+      else if how == 3 then low_word(x = less_above_plain(a = a, b = b, x = x)) == right.less
+      else low_word(x = sizes_plain(v = a)) == (if least(T) < 0 then right.sizes else right.apart)
+}
+
+// All of them, one number after the other.
+struct Totals { all: u64 products: u64 squares: u64 less: u64 sizes: u64 apart: u64 }
+
+fn totals(a: [T], b: [T], x: T) -> Totals where T in u8, i8, u16, i16, u32, i32 {
+  let n: u32 = min(length(a), most)
+  var all: i128 = 0
+  var products: i128 = 0
+  var squares: i128 = 0
+  var less: i128 = 0
+  var sizes: i128 = 0
+  var apart: i128 = 0
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it: i128 = a[at] else 0
+    let by: i128 = b[at] else 0
+    let far = wrap(it - 100)
+    all = wrap(all + it)
+    products = wrap(products + wrap(it * by))
+    squares = wrap(squares + wrap(it * it))
+    less = wrap(less - (if it > x then wrap(it * by) else by))
+    sizes = wrap(sizes + (if it < 0 then wrap(0 - it) else it))
+    apart = wrap(apart + (if far < 0 then wrap(0 - far) else far))
+  }
+  return Totals(
+    all = low_word(x = all),
+    products = low_word(x = products),
+    squares = low_word(x = squares),
+    less = low_word(x = less),
+    sizes = low_word(x = sizes),
+    apart = low_word(x = apart),
+  )
+}
+
+// ---- What lanes write
+
+fn hold(to: &[T], a: T, b: T) where T in u8, i8, u16, i16, u32, i32, u64, i64 where a <= b {
+  for i in 0..length(to) { to[i] = clamp(to[i], a, b) }
+}
+fn add(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..min(length(to), length(b)) { to[i] = sat(to[i] + b[i]) }
+}
+fn take_off(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..min(length(to), length(b)) { to[i] = sat(to[i] - b[i]) }
+}
+fn multiply(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..min(length(to), length(b)) { to[i] = wrap(to[i] * b[i]) }
+}
+fn shift_down(to: &[T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..length(to) { to[i] = to[i] >> 5 }
+}
+fn shift_up(to: &[T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..length(to) { to[i] = wrap(to[i] << 3) }
+}
+fn raise(to: &[T], x: T) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..length(to) { if to[i] < x { to[i] = x } }
+}
+fn take_greater(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..min(length(to), length(b)) { to[i] = max(to[i], b[i]) }
+}
+fn take_lesser(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..min(length(to), length(b)) { to[i] = min(to[i], b[i]) }
+}
+// A condition within another one, each with something to write.
+fn choose(to: &[T], b: [T], x: T) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  for i in 0..min(length(to), length(b)) {
+    if to[i] > x {
+      if b[i] > to[i] { to[i] = b[i] } else { to[i] = wrap(to[i] - b[i]) }
+    } else if b[i] == x {
+      to[i] = 7
+    }
+  }
+}
+// A sum by way of a wider kind, held between two limits of this one.
+fn mix(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32 {
+  for i in 0..min(length(to), length(b)) { to[i] = T(clamp(i64(to[i]) + b[i], least(T), greatest(T))) }
+}
+// The upper half of a product.
+fn upper_half(to: &[T], b: [T]) where T in u8, i8, u16, i16, u32, i32 {
+  for i in 0..min(length(to), length(b)) { to[i] = wrap(T((i64(to[i]) * i64(b[i])) >> bits(T))) }
+}
+fn drop_signs(to: &[T]) where T in i8, i16, i32, i64 { for i in 0..length(to) { to[i] = sat(abs(to[i])) } }
+fn drop_signs_or_wrap(to: &[T]) where T in i8, i16, i32, i64 { for i in 0..length(to) { to[i] = wrap(abs(to[i])) } }
+
+fn put_back(own: &[T], was: [T]) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let n: u32 = min(length(own), most)
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    if at < length(own) and at < length(was) { own[at] = was[at] }
+  }
+}
+
+// Tries the loop number [how] of those that write to [own], which begins as [was].
+fn writes(
+  how: u32 in 0..10,
+  own: &[T],
+  was: [T],
+  b: [T],
+  x: T,
+  y: T,
+) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let n: u32 = length(was) else { return false }
+  if length(own) != n or length(b) != n or length(was) != n { return false }
+  let low = min(x, y)
+  let high = max(x, y)
+  put_back(own = &own, was = was)
+  if how == 0 { hold(to = &own, a = low, b = high) }
+  if how == 1 { add(to = &own, b = b) }
+  if how == 2 { take_off(to = &own, b = b) }
+  if how == 3 { multiply(to = &own, b = b) }
+  if how == 4 { shift_down(to = &own) }
+  if how == 5 { shift_up(to = &own) }
+  if how == 6 { raise(to = &own, x = x) }
+  if how == 7 { take_greater(to = &own, b = b) }
+  if how == 8 { take_lesser(to = &own, b = b) }
+  if how == 9 { choose(to = &own, b = b, x = x) }
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it: i128 = was[at]
+    let by: i128 = b[at]
+    let right: i128 = if how == 0 then min(max(it, low), high)
+        else if how == 1 then held(x = wrap(it + by), like = x)
+        else if how == 2 then held(x = wrap(it - by), like = x)
+        else if how == 3 then cut(x = wrap(it * by), like = x)
+        else if how == 4 then (if it < 0 then wrap(0 - wrap(31 - it) / 32) else it / 32)
+        else if how == 5 then cut(x = wrap(it * 8), like = x)
+        else if how == 6 then max(it, x)
+        else if how == 7 then max(it, by)
+        else if how == 8 then min(it, by)
+        else if it > x then (if by > it then by else cut(x = wrap(it - by), like = x))
+        else if by == x then 7
+        else it
+    if own[at] != right { return false }
+  }
+  return true
+}
+
+fn writes_by_wide(how: u32 in 0..2, own: &[T], was: [T], b: [T]) -> bool where T in u8, i8, u16, i16, u32, i32 {
+  let n: u32 = length(was) else { return false }
+  if length(own) != n or length(b) != n or length(was) != n { return false }
+  put_back(own = &own, was = was)
+  if how == 0 { mix(to = &own, b = b) } else { upper_half(to = &own, b = b) }
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it: i128 = was[at]
+    let by: i128 = b[at]
+    let product = wrap(it * by)
+    let size = 1i128 << bits(T)
+    let above = if product < 0 then wrap(0 - wrap(wrap(size - 1) - product) / size) else product / size
+    let right = if how == 0 then held(x = wrap(it + by), like = b[at]) else cut(x = above, like = b[at])
+    if own[at] != right { return false }
+  }
+  return true
+}
+
+fn writes_sizes(how: u32 in 0..2, own: &[T], was: [T]) -> bool where T in i8, i16, i32, i64 {
+  let n: u32 = length(was) else { return false }
+  if length(own) != n or length(was) != n { return false }
+  put_back(own = &own, was = was)
+  if how == 0 { drop_signs(to = &own) } else { drop_signs_or_wrap(to = &own) }
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it: i128 = was[at]
+    let size = if it < 0 then wrap(0 - it) else it
+    if own[at] != (if how == 0 then held(x = size, like = was[at]) else cut(x = size, like = was[at])) { return false }
+  }
+  return true
+}
+
+// ---- What the trials stand on
+
+// The number [k] of [n] in another order: each two that lie beside each other have changed places.
+fn beside(k: u32, n: u32) -> u32 in 0..n where k < n {
+  let other = k ^ 1
+  if other < n { return other }
+  return k
+}
+
+// [x] held to the ends of the kind of [like], or its low bits in that kind.
+fn held(x: i128, like: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 { return sat(T(x)) }
+fn cut(x: i128, like: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 { return wrap(T(x)) }
+fn low_word(x: T) -> u64 where T in u64, i64, i128 { return wrap(u64(x)) }
+fn low_half(x: T) -> u32 where T in u32, i32, u64 { return wrap(u32(x)) }
+
+// Numbers that fill the kind: two in three have bits drawn from all, and the others lie at an end or around zero.
+fn draw(to: &[T], seed: u64) where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let ends = stack([T; 8])
+  ends[0] = least(T)
+  ends[1] = greatest(T)
+  ends[2] = wrap(greatest(T) + 2)
+  ends[3] = wrap(least(T) - 2)
+  ends[4] = 1
+  ends[5] = wrap(T(~0u64))
+  ends[6] = greatest(T) / 2 + 1
+  for i in 0..length(to) {
+    let one: u64 = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15)
+    let two: u64 = wrap((one ^ (one >> 29)) * 0xBF58476D1CE4E5B9)
+    let three = two ^ (two >> 32)
+    to[i] = if three % 3 == 0 then ends[(two >> 60) & 7] else wrap(T(three >> 3))
+  }
+}
+
+// The last [n] numbers of [v], or its first ones.
+fn part_of(
+  v: [T],
+  n: u32 in 0..=most,
+  ends: bool,
+) -> &[T] where T in u8, i8, u16, i16, u32, i32, u64, i64 where length(result) == n {
+  let from = if ends then sat(length(v) - n) else 0
+  return view_from_pointer(&[T], address(v) + from * size(T), n)
+}
+
+// ---- Every loop at every length
+
+// The limit is one of the numbers, so that some are the same, more and less.
+fn tries(how: u32 in 0..21, n: u32 in 0..=most, like: T) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  let room = stack([T; most])
+  let limits = stack([T; 2])
+  let seed: u64 = how * 1000 + n
+  draw(to = a[0..n], seed = seed)
+  draw(to = b[0..n], seed = seed + 500000)
+  draw(to = limits, seed = seed + 900000)
+  if how < 11 { return gathers(how = how, a = a[0..n], b = b[0..n], x = limits[0]) }
+  return writes(how = how - 11, own = &room[0..n], was = a[0..n], b = b[0..n], x = limits[0], y = limits[1])
+}
+
+fn tries_wide(how: u32 in 0..2, n: u32 in 0..=most, like: T) -> bool where T in u8, i8, u16, i16, u32, i32 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  let room = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  draw(to = b[0..n], seed = u64(how) * 1000 + n + 500000)
+  return writes_by_wide(how = how, own = &room[0..n], was = a[0..n], b = b[0..n])
+}
+
+fn tries_sums(how: u32 in 0..5, n: u32 in 0..=most, like: T) -> bool where T in i8, i16, i32 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  draw(to = b[0..n], seed = u64(how) * 1000 + n + 500000)
+  return sums_right(how = how, a = a[0..n], b = b[0..n], x = b[0])
+}
+
+fn tries_sums_plain(how: u32 in 0..5, n: u32 in 0..=most, like: T) -> bool where T in u8, u16, u32 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  draw(to = b[0..n], seed = u64(how) * 1000 + n + 500000)
+  return sums_right_plain(how = how, a = a[0..n], b = b[0..n], x = b[0])
+}
+
+fn tries_halves(how: u32 in 0..2, n: u32 in 0..=most, like: T) -> bool where T in i8, i16 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  draw(to = b[0..n], seed = u64(how) * 1000 + n + 500000)
+  return halves_right(how = how, a = a[0..n], b = b[0..n])
+}
+
+fn tries_halves_plain(how: u32 in 0..2, n: u32 in 0..=most, like: T) -> bool where T in u8, u16 {
+  let a = stack([T; most])
+  let b = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  draw(to = b[0..n], seed = u64(how) * 1000 + n + 500000)
+  return halves_right_plain(how = how, a = a[0..n], b = b[0..n])
+}
+
+fn tries_sizes(how: u32 in 0..2, n: u32 in 0..=most, like: T) -> bool where T in i8, i16, i32, i64 {
+  let a = stack([T; most])
+  let room = stack([T; most])
+  draw(to = a[0..n], seed = u64(how) * 1000 + n)
+  return writes_sizes(how = how, own = &room[0..n], was = a[0..n])
+}
+
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0u8) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0i8) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0u16) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0i16) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0u32) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0i32) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0u64) }
+property(how: u32 in 0..21, n: u32 in 0..=most) { tries(how = how, n = n, like = 0i64) }
+property(how: u32 in 0..2, n: u32 in 0..=most) {
+  tries_wide(how = how, n = n, like = 0u8) and tries_wide(how = how, n = n, like = 0i8)
+  tries_wide(how = how, n = n, like = 0u16) and tries_wide(how = how, n = n, like = 0i16)
+  tries_wide(how = how, n = n, like = 0u32) and tries_wide(how = how, n = n, like = 0i32)
+}
+property(how: u32 in 0..5, n: u32 in 0..=most) { tries_sums_plain(how = how, n = n, like = 0u8) }
+property(how: u32 in 0..5, n: u32 in 0..=most) { tries_sums(how = how, n = n, like = 0i8) }
+property(how: u32 in 0..5, n: u32 in 0..=most) { tries_sums_plain(how = how, n = n, like = 0u16) }
+property(how: u32 in 0..5, n: u32 in 0..=most) { tries_sums(how = how, n = n, like = 0i16) }
+property(how: u32 in 0..5, n: u32 in 0..=most) { tries_sums_plain(how = how, n = n, like = 0u32) }
+property(how: u32 in 0..5, n: u32 in 0..=most) { tries_sums(how = how, n = n, like = 0i32) }
+property(how: u32 in 0..2, n: u32 in 0..=most) {
+  tries_halves_plain(how = how, n = n, like = 0u8) and tries_halves(how = how, n = n, like = 0i8)
+  tries_halves_plain(how = how, n = n, like = 0u16) and tries_halves(how = how, n = n, like = 0i16)
+}
+property(how: u32 in 0..2, n: u32 in 0..=most) {
+  tries_sizes(how = how, n = n, like = 0i8) and tries_sizes(how = how, n = n, like = 0i16)
+  tries_sizes(how = how, n = n, like = 0i32) and tries_sizes(how = how, n = n, like = 0i64)
+}
+
+// ---- The same where memory ends
+
+// The numbers lie in [a] and [b], the last ones there or the first.
+fn tries_at_ends(
+  how: u32 in 0..21,
+  a: [T],
+  b: [T],
+  n: u32 in 0..=most,
+  ends: bool,
+  seed: u64,
+) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let own = part_of(v = a, n = n, ends = ends)
+  let by = part_of(v = b, n = n, ends = ends)
+  let room = stack([T; most])
+  let limits = stack([T; 2])
+  let was = &room[0..n]
+  draw(to = was, seed = seed)
+  draw(to = by, seed = ~seed)
+  draw(to = limits, seed = seed >> 1)
+  put_back(own = own, was = was)
+  if how < 11 { return gathers(how = how, a = own, b = by, x = limits[0]) }
+  return writes(how = how - 11, own = own, was = was, b = by, x = limits[0], y = limits[1])
+}
+
+fn sums_at_ends(
+  how: u32 in 0..5,
+  a: [T],
+  b: [T],
+  n: u32 in 0..=most,
+  ends: bool,
+  seed: u64,
+  x: T,
+) -> bool where T in i8, i16, i32 {
+  let own = part_of(v = a, n = n, ends = ends)
+  let by = part_of(v = b, n = n, ends = ends)
+  draw(to = own, seed = seed)
+  draw(to = by, seed = ~seed)
+  return sums_right(how = how, a = own, b = by, x = x)
+}
+
+fn sums_at_ends_plain(
+  how: u32 in 0..5,
+  a: [T],
+  b: [T],
+  n: u32 in 0..=most,
+  ends: bool,
+  seed: u64,
+  x: T,
+) -> bool where T in u8, u16, u32 {
+  let own = part_of(v = a, n = n, ends = ends)
+  let by = part_of(v = b, n = n, ends = ends)
+  draw(to = own, seed = seed)
+  draw(to = by, seed = ~seed)
+  return sums_right_plain(how = how, a = own, b = by, x = x)
+}
+
+// Each kind has a block of its own, for the kinds of one share its steps.
+property(how: u32 in 0..21, a: [u8; most], b: [u8; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i8; most], b: [i8; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [u16; most], b: [u16; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i16; most], b: [i16; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [u32; most], b: [u32; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i32; most], b: [i32; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [u64; most], b: [u64; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..21, a: [i64; most], b: [i64; most], n: u32 in 0..=most, ends: bool, seed: u64) {
+  tries_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed)
+}
+property(how: u32 in 0..5, a: [i8; most], b: [i8; most], n: u32 in 0..=most, ends: bool, seed: u64, x: i8) {
+  sums_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed, x = x)
+}
+property(how: u32 in 0..5, a: [i16; most], b: [i16; most], n: u32 in 0..=most, ends: bool, seed: u64, x: i16) {
+  sums_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed, x = x)
+}
+property(how: u32 in 0..5, a: [i32; most], b: [i32; most], n: u32 in 0..=most, ends: bool, seed: u64, x: i32) {
+  sums_at_ends(how = how, a = a, b = b, n = n, ends = ends, seed = seed, x = x)
+}
+property(how: u32 in 0..5, a: [u8; most], b: [u8; most], n: u32 in 0..=most, ends: bool, seed: u64, x: u8) {
+  sums_at_ends_plain(how = how, a = a, b = b, n = n, ends = ends, seed = seed, x = x)
+}
+property(how: u32 in 0..5, a: [u16; most], b: [u16; most], n: u32 in 0..=most, ends: bool, seed: u64, x: u16) {
+  sums_at_ends_plain(how = how, a = a, b = b, n = n, ends = ends, seed = seed, x = x)
+}
+property(how: u32 in 0..5, a: [u32; most], b: [u32; most], n: u32 in 0..=most, ends: bool, seed: u64, x: u32) {
+  sums_at_ends_plain(how = how, a = a, b = b, n = n, ends = ends, seed = seed, x = x)
+}
+
+// ---- Numbers of a fixed step
+
+// Numbers of a fixed step have a sign too.
+fn most_fixed(v: [T]) -> T where T in fixed64, unit64 {
+  var all = v[0] else 0
+  for it in v { all = max(all, it) }
+  return all
+}
+
+fn least_fixed(v: [T]) -> T where T in fixed64, unit64 {
+  var all = v[0] else 0
+  for it in v { all = min(all, it) }
+  return all
+}
+
+fn fixed_above(v: [T], x: T) -> u32 where T in fixed64, unit64 { return count(for it in v where it > x) }
+
+fn hold_fixed(to: &[T], a: T, b: T) where T in fixed64, unit64 where a <= b {
+  for i in 0..length(to) { to[i] = clamp(to[i], a, b) }
+}
+
+fn holds_fixed(v: &[T], x: T, y: T) -> bool where T in fixed64, unit64 {
+  let n: u32 = min(length(v), most)
+  let was = stack([T; most])
+  var top = v[0] else 0
+  var low = top
+  var above: u32 = 0
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it = v[at] else { return false }
+    was[at] = it else { return false }
+    top = max(top, it)
+    low = min(low, it)
+    if it > x { wrap(above += 1) }
+  }
+  if most_fixed(v = v) != top or least_fixed(v = v) != low or fixed_above(v = v, x = x) != above { return false }
+  hold_fixed(to = &v, a = min(x, y), b = max(x, y))
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    let it = was[at] else { return false }
+    let own = v[at] else { return false }
+    if own != min(max(it, min(x, y)), max(x, y)) { return false }
+  }
+  return true
+}
+
+property(v: [T; most], n: u32 in 0..=most, x: T, y: T) {
+  let room = stack([T; most])
+  for k in 0..most { room[k] = v[k] }
+  holds_fixed(v = &room[0..n], x = x, y = y)
+}

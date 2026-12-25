@@ -17,3 +17,43 @@ example {
   all(for i in 3..1 { false })
   (max(for one in table[1..1]) else 7) == 7
 }
+
+// Where the ends say that there is a turn nobody asks in front of the first one. The first `n` that has none is next to
+// these.
+fn once(n: u32 in 1..100) -> u32 {
+  var all: u32 = 0
+  for i in 0..n { all = sat(all + (i + 1)) }
+  return all
+}
+fn from_itself(n: u32) -> u32 {
+  var all: u32 = 0
+  for i in n..=n { all = sat(all + i) }
+  return all
+}
+fn behind_a_condition(a: u32, b: u32) -> u32 {
+  if a > b { return 0 }
+  var all: u32 = 0
+  for i in a..=b bound 200 {
+    wrap(all += 1)
+    if i == 150 { break }
+  }
+  return all
+}
+fn left_early(n: u32 in 0..100) -> u32 {
+  for i in 0..n + 1 { if i == 7 { return i } }
+  return n
+}
+fn maybe(n: u32 in 0..100) -> u32 {
+  var all: u32 = 0
+  for i in 0..n { all = sat(all + (i + 1)) }
+  return all
+}
+
+property(n: u32 in 0..100, a: u32 in 0..200) {
+  maybe(n = n) == n * (n + 1) / 2
+  n == 0 or once(n = max(n, 1)) == n * (n + 1) / 2
+  from_itself(n = a) == a
+  behind_a_condition(a = a, b = n) == (if a > n then 0 else n - a + 1)
+  left_early(n = n) == min(n, 7)
+}
+example { from_itself(n = greatest(u32)) == greatest(u32) }

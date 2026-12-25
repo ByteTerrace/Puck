@@ -1,0 +1,49 @@
+// Functions of a table that call through it again, with their depth.
+module Trees
+
+struct Node { op: u8 in 0..3 value: i32 left: u8 in 0..5 right: u8 in 0..5 }
+const nodes: [Node; 5] = [
+  Node(op = 1, value = 0, left = 1, right = 2),
+  Node(op = 0, value = 5, left = 0, right = 0),
+  Node(op = 2, value = 0, left = 3, right = 4),
+  Node(op = 0, value = 3, left = 0, right = 0),
+  Node(op = 0, value = 4, left = 0, right = 0)
+]
+
+fn value(at: u8 in 0..5) -> i32 { return nodes[at].value }
+fn sum(at: u8 in 0..5) -> i32 depth 8 bound 64 {
+  return wrap(worth(at = nodes[at].left) + worth(at = nodes[at].right))
+}
+fn product(at: u8 in 0..5) -> i32 depth 8 bound 64 {
+  return wrap(worth(at = nodes[at].left) * worth(at = nodes[at].right))
+}
+const ops: [fn(at: u8 in 0..5) -> i32; 3] = [value, sum, product]
+fn worth(at: u8 in 0..5) -> i32 { return ops[nodes[at].op](at = at) }
+
+example { worth(at = 0) == 17 }
+
+// A depth that each call makes smaller needs no count.
+fn stop(left: u32 in 0..=20) -> u32 { return left }
+fn down(left: u32 in 0..=20) -> u32 depth left + 1 {
+  if left == 0 { return 0 }
+  return wrap(ways[left % 2](left = left - 1) + 1)
+}
+const ways: [fn(left: u32 in 0..=20) -> u32; 2] = [down, stop]
+example {
+  down(left = 20) == 1 + 19
+  down(left = 5) == 5
+}
+
+// The table has the greater depth of the two, which is what each call has to be below.
+fn near(n: u32 in 0..=9) -> u32 depth n + 1 { return if n < 2 then 0 else walks[n % 2](n = n - 2) }
+fn far(n: u32 in 0..=9) -> u32 depth n + 2 { return if n == 0 then 0 else walks[n % 2](n = n - 1) }
+const walks: [fn(n: u32 in 0..=9) -> u32; 2] = [near, far]
+example { far(n = 9) == 0 and walks[1](n = 8) == 0 }
+
+// All calls that a formula allows are there, however many of the table lie between them.
+fn grow(n: u32 in 0..=12) -> u32 depth n + 1 {
+  if n == 0 { return 1 }
+  return wrap(growing[0](n = n - 1) + growing[n % 2](n = n - 1))
+}
+const growing: [fn(n: u32 in 0..=12) -> u32; 2] = [grow, grow]
+example { grow(n = 12) == 4096 }

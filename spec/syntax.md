@@ -54,6 +54,9 @@ example {
 }
 ```
 
+`Lists.List` names what the module `Lists` exports, also without the `import`. A name that the module gives to
+something of its own wins there.
+
 Each line of an `example` that is a truth value must hold. A
 `property(a: u32, b: u32) { ... }` is tried with many inputs, and so is
 `identity(x: u32) { f(x = f(x = x)) == x when x > 0 }`, of which both sides must be the same.
@@ -82,9 +85,11 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `fn f<T>(x: T)` | `fn f(x: T) where T in any`, or `in integer`, `in zeroed`, `in key` |
 | `items.map(x => x + 1)` | `[for x in items { x + 1 }]` in constants, a loop elsewhere |
 | `items.find(...)`, `indexOf`, `filter(...).length` | `first(for x in v where ...)`, `first_position(...)`, `count(...)`, `any(...)`, `all(for x in v { ... })` |
+| `_mm256_movemask_epi8(...)`, `_mm256_shuffle_epi8`, `vpcompressb` | `positions(for b in block where b == ',')`, `look_up(table, b & 15)`, `pack(to, block, chosen)` over [blocks](lang.md#blocks) |
 | `for (i = 0; i < n; i++)` | `for i in 0..n`, with `0..=n` for n too |
 | `while (true)` | `while c bound 100 { ... }`: a loop says its limit, or `unbounded` outside of worlds |
 | `"a" + b`, `` `${b}` `` | `Texts.Writer` puts pieces of text behind each other, and `written()` gives `none` if one did not fit |
+| `Action[] actions = { walk, fire };`, `actions[i](m)` | `const actions: [fn(m: &Monster); 2] = [walk, fire]`, `actions[i](m = &m)`. State keeps `i`, never the function |
 | `new`, `malloc` | `stack(S)` and `stack([u8; 64])`, or memory from an `Arenas.Arena` |
 
 ## What the checker wants to know
@@ -106,8 +111,8 @@ fn low(n: u64) -> u32? {
 
 - A condition proves things: behind `if i < length(v)`, `v[i]` needs no `else`.
 - A type can say it: `n: u32 in 1..=8`, `-> u32 in 0..n`, `where at <= length(v)`.
-- `else` stands for the whole expression before it, also for a failed conversion or a division by zero, and behind
-  a `match` or an `if` for the value that each way ends in: `match n { 0 { a + 1 } else { v[n] } } else 0`.
+- `else` stands for the whole expression before it, also for a failed conversion or a division by zero, and for the
+  value that each way of a `match` or an `if` in it ends in: `a + (match n { 0 { b + 1 } else { v[n] } }) else 0`.
 - A number changes its type by itself where it fits, else with `u32(x)`.
 
 ## Things that surprise

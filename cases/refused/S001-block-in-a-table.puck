@@ -1,0 +1,3 @@
+// A constant names its functions. A block has none, and hides what it takes from around it.
+module ABlock
+const rules: [fn(n: u32) -> u32; 1] = [(n) { n }] // says S001

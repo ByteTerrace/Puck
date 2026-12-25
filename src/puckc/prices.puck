@@ -14,6 +14,7 @@ import Priced
 import Sessions
 import Shell
 import Shelves
+import Texts
 import Ticked
 import Usage
 import Views
@@ -27,9 +28,20 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var keeps = false
   var weaves = false
   var is_upper = false
+  var is_between = false
+  var share: u64 = 1
   let named = stack(Lists.List([u8]))
-  for one in words {
-    if one.text == "--keep" {
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let one = words[at]
+    at += 1
+    if one.text == "--by" {
+      let next = (words[at] else Shell.Path()).text
+      at += 1
+      share = Texts.parse_u64(text = next) else { return Usage.unknown(command = "prices", option = one.text) }
+    } else if one.text == "--between" {
+      is_between = true
+    } else if one.text == "--keep" {
       keeps = true
     } else if one.text == "--weave" {
       weaves = true
@@ -48,6 +60,10 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "",
     )
     return 2
+  }
+  if is_between {
+    if named.count != 2 or keeps or weaves { return Usage.tell("prices") }
+    return compare(&m, named.used()[0] else "", named.used()[1] else "", share)
   }
   if (named.count > 0 and not weaves) or (keeps and weaves) { return Usage.tell("prices") }
   let home = Workspace.home(&m)
@@ -74,14 +90,40 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if Messages.say(&m, &s) { return 1 }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return 1 }
-  let code = if weaves then weave(&m, &s, &p, named.used(), is_upper) else say(&m, &s, &p, home, keeps)
+  let code = if weaves then weave(&m, &s, &p, named.used(), is_upper) else say(&m, &s, &p, home, keeps, share)
   s.close()
   return code
 }
 
 // ---- The list
 
-positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home: [u8], keeps: bool) -> u32 {
+// Says what is different in the board at [now] from that at [was].
+positional fn compare(m: &Shell.Shell, was: [u8], now: [u8], share: u64) -> u32 {
+  let boards = stack([Lists.List(Boards.Line); 2])
+  for k in 0..2 {
+    let path = if k == 0 then was else now
+    let text = m.read(path) else { return Workspace.cannot(&m, "read", path) }
+    Boards.read(&m.room, text, &boards[k])
+    if boards[k].count == 0 {
+      return Workspace.refuse(first = "`", second = path, third = "` is no board: it has no line with a time")
+    }
+    Boards.sort(&m.room, &boards[k])
+  }
+  let p = stack(Excerpts.Page)
+  if not p.open(&m.system) { return 1 }
+  say_changes(&m, &p, boards[1].used(), boards[0].used(), 0, share, was)
+  Shell.say(p.text.used())
+  return 0
+}
+
+positional fn say(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  p: &Excerpts.Page,
+  home: [u8],
+  keeps: bool,
+  share: u64,
+) -> u32 {
   let lines = stack(Lists.List(Boards.Line))
   let refusals = stack(Lists.List([u8]))
   let pools = stack(CallRecords.Pools)
@@ -121,7 +163,7 @@ positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home
     if Boards.find(stored.used(), one.name) != none { p.write("; kept stored baseline") }
     p.write("\n")
   }
-  say_changes(&m, &p, now, stored.used(), carried)
+  say_changes(&m, &p, now, stored.used(), carried, share, "spec/prices.txt")
   Shell.say(p.text.used()[text..] else "")
   for one in refusals.used() { Shell.warn(one) }
   if refusals.count > 0 { return 1 }
@@ -136,53 +178,74 @@ positional fn say(m: &Shell.Shell, s: &Sessions.Session, p: &Excerpts.Page, home
 
 struct Change { line: u32 by: i64 is_longest: bool }
 
-positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line], stored: [Boards.Line], carried: u32) {
-  let width = max(Boards.width(now), Boards.width(stored))
+// Puts behind [p] which lines of [now] are different from those of [stored], which [name] tells, by more than [share]
+// percent: those that rose and those that fell, each with how many they are, and those where only the longest time is
+// another one. Behind them stands how many are different at all.
+positional fn say_changes(
+  m: &Shell.Shell,
+  p: &Excerpts.Page,
+  now: [Boards.Line],
+  stored: [Boards.Line],
+  carried: u32,
+  share: u64,
+  name: [u8],
+) {
+  let width = sat(max(Boards.width(now), Boards.width(stored)) + 2)
   let changes = stack(Lists.List(Change))
   var slower: u32 = 0
   var faster: u32 = 0
   var longer: u32 = 0
+  var both: u32 = 0
   for k in 0..length(now) {
     let one = now[k]
     let at = Boards.find(stored, one.name) else { continue }
     let was = stored[at] else { continue }
-    let usual = CallTimes.rounded(one.usual)
-    let before = CallTimes.rounded(was.usual)
-    if usual != before {
-      let by = Boards.dearer(usual, before)
-      if by > 0 { sat(slower += 1) }
-      if by < 0 { sat(faster += 1) }
-      m.room.push(&changes, Change(line = sat(u32(k)), by = by, is_longest = false))
-    } else if CallTimes.rounded(one.longest) != CallTimes.rounded(was.longest) {
-      let by = Boards.dearer(CallTimes.rounded(one.longest), CallTimes.rounded(was.longest))
-      sat(longer += 1)
-      m.room.push(&changes, Change(line = sat(u32(k)), by = by, is_longest = true))
-    }
+    sat(both += 1)
+    let is_longest = CallTimes.rounded(one.usual) == CallTimes.rounded(was.usual)
+    let time = CallTimes.rounded(if is_longest then one.longest else one.usual)
+    let before = CallTimes.rounded(if is_longest then was.longest else was.usual)
+    if time == before { continue }
+    let by = Boards.dearer(time, before)
+    if is_longest { sat(longer += 1) } else if by > 0 { sat(slower += 1) } else if by < 0 { sat(faster += 1) }
+    m.room.push(&changes, Change(line = sat(u32(k)), by = by, is_longest = is_longest))
   }
   let order = &changes.used()[0..changes.count] else { return }
   m.room.sort(items = &order, less = (a, b) {
-    if a.is_longest != b.is_longest then b.is_longest else a.by > b.by
+    a.by > b.by
   })
-  for one in changes.used() {
-    let line = now[one.line] else { continue }
-    let at = Boards.find(stored, line.name) else { continue }
-    let was = stored[at] else { continue }
-    Columns.put(&p.room, &p.text, line.name, width)
-    p.write(if one.is_longest then "  only at the longest: " else "  ")
-    CallTimes.write(&p, if one.is_longest then line.longest else line.usual, "")
-    p.write(", was ")
-    CallTimes.write(&p, if one.is_longest then was.longest else was.usual, "")
-    Boards.write_change(&p, one.by)
-    p.write("\n")
-  }
-  if length(stored) > 0 {
-    for one in now {
-      if Boards.find(stored, one.name) != none { continue }
-      Columns.put(&p.room, &p.text, one.name, width)
+  let least = i128(share) * 10000
+  for part: u32 in 0..3 {
+    let count = count(for one in changes.used() where is_in(one, part, least))
+    if part == 2 and count == 0 { continue }
+    if p.text.count > 0 and count > 0 { p.write("\n") }
+    p.write_number(count)
+    p.write(if part == 0 then " rose" else if part == 1 then " fell" else " changed only at the longest")
+    p.write(" by more than ")
+    p.write_number(share)
+    p.write(if count == 0 then " %\n" else " %:\n")
+    for one in changes.used() {
+      if not is_in(one, part, least) { continue }
+      let line = now[one.line] else { continue }
+      let at = Boards.find(stored, line.name) else { continue }
+      let was = stored[at] else { continue }
       p.write("  ")
-      Boards.write_times(&p, one.usual, one.longest)
-      p.write(", new\n")
+      Columns.put(&p.room, &p.text, line.name, sat(width - 2))
+      p.write("  ")
+      CallTimes.write(&p, if one.is_longest then line.longest else line.usual, "")
+      p.write(", was ")
+      CallTimes.write(&p, if one.is_longest then was.longest else was.usual, "")
+      Boards.write_change(&p, one.by)
+      p.write("\n")
     }
+  }
+  var new: u32 = 0
+  for one in now {
+    if length(stored) == 0 or Boards.find(stored, one.name) != none { continue }
+    sat(new += 1)
+    Columns.put(&p.room, &p.text, one.name, width)
+    p.write("  ")
+    Boards.write_times(&p, one.usual, one.longest)
+    p.write(", new\n")
   }
   var removed: u32 = 0
   for one in stored {
@@ -193,23 +256,31 @@ positional fn say_changes(m: &Shell.Shell, p: &Excerpts.Page, now: [Boards.Line]
     Boards.write_times(&p, one.usual, one.longest)
     p.write("\n")
   }
+  p.write("Of ")
+  p.write_number(both)
+  p.write(" lines that ")
+  p.write(name)
+  p.write(" has too ")
   p.write_number(slower)
-  p.write(" slower and ")
+  p.write(" rose and ")
   p.write_number(faster)
-  p.write(" faster (usual) than spec/prices.txt; ")
+  p.write(" fell at all; ")
   p.write_number(longer)
-  p.write(" changed only at longest")
-  if removed > 0 {
+  p.write(" changed only at the longest")
+  for k in 0..3 {
+    let some = if k == 0 then new else if k == 1 then removed else carried
+    if some == 0 { continue }
     p.write("; ")
-    p.write_number(removed)
-    p.write(" removed")
-  }
-  if carried > 0 {
-    p.write("; ")
-    p.write_number(carried)
-    p.write(" withdrawn, kept from baseline")
+    p.write_number(some)
+    p.write(if k == 0 then " new" else if k == 1 then " removed" else " withdrawn, kept from there")
   }
   p.write("\n")
+}
+
+// Whether [one] is by more than [least] millionths, and rose (0), fell (1), or changed only at the longest (2).
+positional fn is_in(one: Change, part: u32, least: i128) -> bool {
+  let own: u32 = if one.is_longest then 2 else if one.by > 0 then 0 else 1
+  return own == part and abs(i128(one.by)) > least
 }
 
 positional fn text_of(m: &Shell.Shell, parts: [[u8]]) -> [u8] {

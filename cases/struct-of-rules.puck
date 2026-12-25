@@ -1,0 +1,26 @@
+// A constant struct that holds functions, called by the names of its members.
+module Rules
+
+fn low_byte(i: u32) -> u8 { return wrap(u8(i)) }
+fn high_byte(i: u32) -> u8 { return u8(i >> 24) }
+fn near(a: u8, b: u8) -> bool { return max(a, b) - min(a, b) < 2 }
+fn same(a: u8, b: u8) -> bool { return a == b }
+
+struct Tests { fits: fn(a: u8, b: u8) -> bool wide: u8 }
+struct Rules { name: [u8] at: fn(i: u32) -> u8 tests: Tests }
+
+const low: Rules = Rules(name = "low", at = low_byte, tests = Tests(fits = near, wide = 1))
+// A constant of such a struct may stand in another one.
+const both: [Rules; 2] = [low, Rules(name = "high", at = high_byte, tests = Tests(fits = same, wide = 0))]
+
+example {
+  low.at(i = 0x1234) == 0x34
+  low.tests.fits(a = 4, b = 5)
+  not both[1].tests.fits(a = 4, b = 5)
+  both[1].at(i = 0x12345678) == 0x12
+}
+
+property(i: u32, k: u32 in 0..2) {
+  both[k].at(i = i) == (if k == 0 then low_byte(i = i) else high_byte(i = i))
+  both[k].tests.fits(a = 4, b = 5) == (both[k].tests.wide == 1)
+}

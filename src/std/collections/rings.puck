@@ -271,9 +271,15 @@ example {
 }
 
 // The next 128 samples for a device, of which some may be missing.
-workload(head: u32 in 0..480, held: u32 in 96..=480) {
+workload usual(head: u32 in 0..480, held: u32 in 96..=480) {
   let ring = stack(Ring(memory = stack([i16; 480]), head = head, count = held))
   pop_into(from = &ring, to = &stack([i16; 128]))
+}
+
+// A few at a time.
+workload short(head: u32 in 0..480, held: u32 in 8..=480, n: u32 in 1..=8) {
+  let ring = stack(Ring(memory = stack([i16; 480]), head = head, count = held))
+  pop_into(from = &ring, to = &stack([i16; 8])[0..n])
 }
 
 /// Takes the [count] oldest elements away, or all if there are fewer. This costs the same however many go.

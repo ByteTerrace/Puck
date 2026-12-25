@@ -1,0 +1,691 @@
+/// What a program finds in a browser, in place of a system (mirrors `stub/linux/os.puck`). `spec/web.md` says what each
+/// function of the page does ([page.js](page.js) has them).
+///
+/// The page has the files, all in its memory, and keeps those of a game for the next visit. A file has a number from 1
+/// on, and 0 stands for none. There is no socket.
+///
+/// The threads of a program take turns on the one thread of the page: one goes on until it waits, and then the page
+/// runs another one whose wait is over, or draws. Only [helper] starts one that works beside the others, if the page
+/// can. The module is raw since the page takes addresses.
+raw module Os
+import Bytes
+import Faults
+import Texts
+import Views
+
+foreign sysv "page" {
+  fn say(kind: u32, text: ptr, count: u64)
+  fn file_open(path: ptr, how: u32) -> u32
+  fn file_size_of(file: u32) -> i64
+  fn file_read(file: u32, to: ptr, count: u64) -> i64
+  fn file_write(file: u32, from: ptr, count: u64) -> i64
+  fn file_seek(file: u32, at: u64)
+  fn file_close(file: u32)
+  // Opens the file as [file_open] does with 3, and holds it alone or together with others who share it, until it is closed.
+  // Returns 0 if somebody holds it otherwise.
+  fn file_lock(path: ptr, shares: u32) -> u32
+  fn file_move(from: ptr, to: ptr) -> u32
+  fn file_remove(path: ptr) -> u32
+  fn folder_make(path: ptr) -> u32
+  fn folder_is(path: ptr) -> u32
+  fn entry_name(path: ptr, folders: u32, nth: u32, to: ptr, room: u64) -> i64
+  fn argument_of(nth: u32, to: ptr, room: u64) -> i64
+  fn variable_of(name: ptr, to: ptr, room: u64) -> i64
+  fn now() -> u64
+  fn seconds() -> u64
+  fn chance(to: ptr, count: u64)
+  fn heap() -> u64
+  fn grow_to(end: u64) -> u32
+  // Waits until somebody wakes [at] or the time (ns) is over, which the greatest number is not. Returns 0 if woken.
+  fn wait(at: ptr, expected: u32, time: u64) -> u32
+  fn wake_up(at: ptr, count: u32)
+  fn begin_thread(start: ptr, given: ptr, stack: ptr) -> u32
+  fn begin_helper(start: ptr, given: ptr, stack: ptr) -> u32
+  // The number of the thread that has this address in its stack.
+  fn thread_with(at: ptr) -> u64
+  fn count_cores() -> u32
+  // 2 where the browser has all that the upper form of the code asks for (`spec/web.md` §4), else 1.
+  fn level() -> u32
+  // Places the code that other threads have placed since this one last asked.
+  fn take_code()
+  fn attempt(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32, cause: ptr, text: ptr) -> u32
+  fn end_attempt(call: ptr)
+  // Places a module with its constants at [base], and writes the places of its first [exports] functions, `e0` and so on,
+  // to [to], each as a `u64`. Returns a number for [drop_trial], or 0 for bytes that the browser refuses.
+  fn place_trial(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64
+  fn drop_trial(module: u64)
+  // Runs the program at the path until it ends, or returns -1. Writes a number that is not 0 to [started].
+  fn run_program_at(path: ptr, arguments: ptr, count: u64, started: ptr) -> i64
+  fn hear_end(quit: ptr)
+  fn end_of(process: u32, hard: u32) -> u32
+}
+
+/// The number of this system in plans.
+export const platform: u32 = 3
+
+/// The name of this system in a channel.
+export const system = "web"
+
+/// What the names of programs end in.
+export const suffix = ".wasm"
+
+/// The bytes of a deep stack, for a thread that goes over programs of any size.
+export const deep_stack: u64 = 64 << 20
+
+/// The longest path that it takes, without the NUL behind it.
+export const longest_path: u64 = 4095
+
+/// What [last_error] says of a path that is too long.
+export const too_long: u32 = 36
+
+// Why something failed last, by the numbers of Linux: there is no such file, and it is there already.
+const no_entry: u32 = 2
+const is_there: u32 = 17
+const not_here: u32 = 38
+
+struct Memory { rows: ptr count: u32 used: u64 failed: u32 }
+cell memory
+
+fn fails(why: u32) { Memory(address(memory)).failed = why }
+
+/// Writes [text] to standard output.
+export fn out(text: [u8]) -> bool {
+  say(kind = 1, text = address(text), count = length(text))
+  return true
+}
+
+/// Writes [text] to standard error.
+export fn warn(text: [u8]) -> bool {
+  say(kind = 2, text = address(text), count = length(text))
+  return true
+}
+
+/// Writes [text] to standard output.
+export fn report(text: [u8]) { let _ = out(text = text) }
+
+positional fn opened(path: ptr, how: u32) -> u64 {
+  let file = file_open(path = path, how = how)
+  if file == 0 { fails(why = if how == 1 then is_there else no_entry) }
+  return file
+}
+
+/// Opens an existing file for reading. Returns `0` on failure.
+export fn open_read(path: ptr) -> u64 { return opened(path, 0) }
+
+/// Creates a new file. Returns `0` if one is there.
+export fn open_new(path: ptr) -> u64 { return opened(path, 1) }
+
+/// Opens or creates a file and writes behind what it has.
+export fn open_append(path: ptr) -> u64 { return opened(path, 2) }
+
+/// Opens or creates a file and writes over what it has.
+export fn open_over(path: ptr) -> u64 { return opened(path, 3) }
+
+/// Returns the bytes of an open file.
+export fn file_size(file: u64) -> u64? { return file_size_of(file = clamp(file)) else none }
+
+/// When a file was taken last: nobody keeps that here.
+export fn marked(path: ptr) -> u64? { return none }
+
+/// Notes that a file is taken.
+export fn mark(path: ptr) { }
+
+/// Reads into [to]. Returns how many bytes came.
+export fn read(file: u64, to: &[u8]) -> u64? {
+  return file_read(file = clamp(file), to = address(to), count = length(to)) else none
+}
+
+/// Writes all of [bytes].
+export fn write(file: u64, bytes: [u8]) -> bool {
+  return file_write(file = clamp(file), from = address(bytes), count = length(bytes)) >= 0
+}
+
+/// Has what was written lie on a disk, of which there is none.
+export fn sync(file: u64) -> bool { return true }
+
+/// The same, without waiting.
+export fn begin_sync(file: u64) { }
+
+/// Closes a file.
+export fn close(file: u64) { file_close(file = clamp(file)) }
+
+/// Goes on at the byte [at].
+export fn seek(file: u64, at: u64 in 0..=0x7FFFFFFFFFFFFFFF) -> bool {
+  file_seek(file = clamp(file), at = at)
+  return true
+}
+
+/// Whether a move lasts without more.
+export fn flushes_moves() -> bool { return true }
+
+/// Moves a file over what is there.
+export fn rename(from: ptr, to: ptr) -> bool { return moved(from, to) }
+
+/// The same.
+export fn replace(from: ptr, to: ptr) -> bool { return moved(from, to) }
+
+positional fn moved(from: ptr, to: ptr) -> bool {
+  if file_move(from = from, to = to) != 0 { return true }
+  fails(why = no_entry)
+  return false
+}
+
+const held: u32 = 11
+
+/// Whether the last file could not be opened since somebody holds it.
+export fn in_use() -> bool { return last_error() == held }
+
+positional fn locked(path: ptr, shares: u32) -> u64 {
+  let file = file_lock(path = path, shares = shares)
+  if file == 0 { fails(why = held) }
+  return file
+}
+
+/// Takes the lock of a file. Returns `0` if somebody holds it.
+export fn lock_file(path: ptr) -> u64 { return locked(path, 0) }
+
+/// The same, and says in [made] whether the file is new.
+export fn first_lock(path: ptr, made: &[bool; 1]) -> u64 {
+  let new = open_new(path = path)
+  made[0] = new != 0
+  if new != 0 { close(file = new) }
+  return locked(path, 0)
+}
+
+/// Shares the lock of a file.
+export fn share_file(path: ptr) -> u64 { return locked(path, 1) }
+
+/// Whether files have no locks.
+export fn no_locks() -> bool { return false }
+
+/// Whether the last call failed since there is no such file.
+export fn absent() -> bool { return last_error() == no_entry }
+
+/// Has the names of a folder lie on a disk.
+export fn sync_dir(path: ptr) -> bool { return true }
+
+/// Has all of a disk lie there.
+export fn sync_all(path: ptr) -> bool { return true }
+
+/// Whether folders cannot do that.
+export fn no_directory_sync() -> bool { return false }
+
+/// Takes a file away.
+export fn remove(path: ptr) -> bool {
+  if file_remove(path = path) != 0 { return true }
+  fails(why = no_entry)
+  return false
+}
+
+foreign puck { fn visit_file(given: ptr, name: ptr) }
+
+positional fn each_entry(path: ptr, folders: bool, given: ptr, visit: ptr) -> bool {
+  let name = stack([u8; 1024])
+  var nth: u32 = 0
+  while nth < greatest(u32) bound greatest(u32) {
+    let count = entry_name(path = path, folders = if folders then 1 else 0, nth = nth, to = address(name), room = 1023)
+    if count < 0 { return true }
+    name[count] = 0 else { return false }
+    visit_file(at = visit, given = given, name = address(name))
+    nth += 1
+  }
+  return true
+}
+
+/// Calls [visit] with [given] and the name of each file in [path].
+export fn each_file(path: ptr, given: ptr, visit: ptr) -> bool { return each_entry(path, false, given, visit) }
+
+/// Calls [visit] with [given] and the name of each folder in [path].
+export fn each_directory(path: ptr, given: ptr, visit: ptr) -> bool { return each_entry(path, true, given, visit) }
+
+/// Whether [path] is a folder.
+export fn is_directory(path: ptr) -> bool { return folder_is(path = path) != 0 }
+
+/// The folder that the program works in is the root.
+export fn working_directory(to: &[u8; 1024]) -> [u8]? {
+  to[0] = '/'
+  return to[0..1]
+}
+
+/// Writes the variable [name] that the page has for the program to [to].
+export fn variable(name: ptr, to: &[u8; 1024]) -> [u8]? {
+  let count = variable_of(name = name, to = address(to), room = 1023)
+  if count <= 0 or count > 1023 { return none }
+  to[count] = 0
+  return to[0..count]
+}
+
+/// Makes a folder. Returns `false` if it is there.
+export fn create_dir(path: ptr) -> bool {
+  if folder_make(path = path) != 0 { return true }
+  fails(why = is_there)
+  return false
+}
+
+/// Folders stay.
+export fn remove_dir(path: ptr) -> bool { return true }
+
+/// Has a folder be there.
+export fn make_dir(path: ptr) -> bool {
+  let _ = create_dir(path = path)
+  return is_directory(path = path)
+}
+
+// ---- Memory
+
+// A piece of the memory, which was given out or is free. All behind the first [clean] bytes of it was never written. The
+// pieces lie in their order without a gap between them, and no two free ones beside each other.
+struct Piece { at: u64 bytes: u64 clean: u64 is_free: bool }
+
+const most_pieces: u32 = 1 << 16
+const unit: u64 = 65536
+
+fn pieces() -> &[Piece] where length(result) == most_pieces {
+  return view_from_pointer(&[Piece], Memory(address(memory)).rows, most_pieces)
+}
+
+// Has the memory go on to [end].
+positional fn reach(m: &Memory, end: u64) -> bool {
+  if grow_to(end = end) == 0 { return false }
+  m.used = end
+  return true
+}
+
+fn begins() -> bool {
+  let m = &Memory(address(memory))
+  if m.rows != null { return true }
+  let from = wrap(heap() + (unit - 1)) / unit * unit
+  if not reach(&m, wrap(from + u64(most_pieces) * size(Piece))) { return false }
+  m.rows = ptr(from)
+  return true
+}
+
+// Puts [new] at the place [k] of the pieces, before the one that is there.
+positional fn put_piece(m: &Memory, k: u32, new: Piece) -> bool {
+  let count = m.count
+  if count >= most_pieces or k > count { return false }
+  let all = &pieces()
+  let _ = Views.copy_within(items = &all, to = k + 1, from = k, count = count - k)
+  m.count = count + 1
+  all[k] = new
+  return true
+}
+
+positional fn take_piece(m: &Memory, k: u32) {
+  if k >= m.count { return }
+  let _ = Views.copy_within(items = &pieces(), to = k, from = k + 1, count = i64(m.count) - k - 1)
+  sat(m.count -= 1)
+}
+
+// The place of the piece that has the address [at], or [most_pieces].
+positional fn place_of(m: &Memory, at: u64) -> u32 {
+  let all = pieces()
+  var low: u32 = 0
+  var high = min(m.count, most_pieces)
+  while low < high bound 32 {
+    let middle = low + (high - low) / 2
+    if all[middle].at <= at { low = middle + 1 } else { high = middle }
+  }
+  let k: u32 in 0..most_pieces = low - 1 else { return most_pieces }
+  return if wrap(at - all[k].at) < all[k].bytes then k else most_pieces
+}
+
+/// Reserves [bytes] bytes, which can be used at once and are zero, or returns null.
+export fn reserve(bytes: u64) -> ptr {
+  let m = &Memory(address(memory))
+  if bytes > 1 << 40 or not begins() { return null }
+  let some = (max(bytes, 1) + (unit - 1)) / unit * unit
+  let all = pieces()
+  // The smallest free one that is large enough.
+  var best = most_pieces
+  for k in 0..min(m.count, most_pieces) {
+    if not all[k].is_free or all[k].bytes < some { continue }
+    if best >= most_pieces or all[k].bytes < all[best].bytes { best = k }
+  }
+  if best >= most_pieces {
+    // The last one grows, if it is free.
+    let last = sat(m.count - 1)
+    let is_free = m.count > 0 and last < most_pieces and all[last].is_free
+    let from = if is_free then all[last].at else m.used
+    if not reach(&m, wrap(from + some)) { return null }
+    if is_free {
+      all[last].bytes = some
+      best = last
+    } else {
+      best = m.count
+      if not put_piece(&m, best, Piece(at = from, bytes = some, clean = 0, is_free = true)) { return null }
+    }
+  }
+  if best >= most_pieces { return null }
+  let one = &all[best]
+  if one.bytes > some {
+    let rest = Piece(
+      at = wrap(one.at + some),
+      bytes = wrap(one.bytes - some),
+      clean = sat(one.clean - some),
+      is_free = true,
+    )
+    // Without a place for the rest the piece stays whole.
+    if put_piece(&m, best + 1, rest) {
+      one.bytes = some
+      one.clean = min(one.clean, some)
+    }
+  }
+  Bytes.fill(to = ptr(one.at), value = 0, count = one.clean)
+  one.clean = one.bytes
+  one.is_free = false
+  return ptr(one.at)
+}
+
+/// Gives back what [reserve] gave.
+export fn release(at: ptr) {
+  let m = &Memory(address(memory))
+  if at == null or m.rows == null { return }
+  let all = pieces()
+  var k = place_of(&m, u64(at))
+  if k >= most_pieces or all[k].is_free { return }
+  all[k].is_free = true
+  if k + 1 < m.count and k + 1 < most_pieces and all[k + 1].is_free {
+    if all[k + 1].clean > 0 { all[k].clean = wrap(all[k].bytes + all[k + 1].clean) }
+    wrap(all[k].bytes += all[k + 1].bytes)
+    take_piece(&m, k + 1)
+  }
+  if k > 0 and all[k - 1].is_free {
+    k -= 1
+    if all[k + 1].clean > 0 { all[k].clean = wrap(all[k].bytes + all[k + 1].clean) }
+    wrap(all[k].bytes += all[k + 1].bytes)
+    take_piece(&m, k + 1)
+  }
+}
+
+// The two functions that give and take memory as `VirtualAlloc` and `VirtualFree` of Windows do. All that is reserved can
+// be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
+foreign sysv {
+  fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
+    return if kind & 0x2000 != 0 then reserve(bytes = bytes) else at
+  }
+  fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
+    if kind & 0x8000 != 0 { release(at = at) } else { Bytes.fill(to = at, value = 0, count = bytes) }
+    return 1
+  }
+}
+
+/// The functions that give and take memory, in the order in which `Pages.windows` takes them.
+export fn memory_functions(to: &[ptr; 4]) {
+  to[0] = address(allocate)
+  to[1] = address(free)
+}
+
+/// Nobody can keep a program from what lies in its memory, and nothing there runs.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool { return true }
+
+/// Nobody unwinds a stack here.
+export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool { return true }
+
+/// Takes that back.
+export fn remove_unwind(rows: ptr) -> bool { return true }
+
+/// Reserves addresses.
+export fn reserve_space(bytes: u64) -> ptr { return reserve(bytes = bytes) }
+
+/// Has addresses be used.
+export fn commit_pages(at: ptr, bytes: u64) -> bool { return true }
+
+/// Clears them.
+export fn decommit_pages(at: ptr, bytes: u64) { Bytes.fill(to = at, value = 0, count = bytes) }
+
+// ---- Other programs
+
+/// Runs the program at [path] with [arguments], each with a NUL behind it, until it ends. Returns its exit code, or
+/// `none` if the page starts none. The one that a page starts is the launcher of a game.
+export fn run_program(path: ptr, arguments: [u8]) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = 0, started = null)
+}
+
+/// The same.
+export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
+  return run_program_told(path = path, arguments = arguments, to = to, started = null)
+}
+
+/// The same, and writes the number of the program to [started] once it runs.
+export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+  let code = run_program_at(path = path, arguments = address(arguments), count = length(arguments), started = started)
+  return code else none
+}
+
+/// How a program learns that the one that started it has ended. A page ends both, so the numbers say nothing.
+export struct Bond { given: u64 kept: u64 }
+
+/// Makes one.
+export fn bond() -> Bond? { return Bond(given = 1, kept = 0) }
+
+/// Asks a program for what Ctrl+C asks of it.
+export fn ask_end(process: u32) -> bool { return end_of(process = process, hard = 0) != 0 }
+
+/// Ends it at once.
+export fn end_process(process: u32) { let _ = end_of(process = process, hard = 1) }
+
+/// The program lies where the page puts it.
+export fn own_path(to: &[u8; 1024]) -> [u8]? {
+  let name = "/puckc.wasm"
+  for k in 0..length(name) { to[k] = name[k] }
+  return to[0..length(name)]
+}
+
+/// Nobody signs programs here.
+export fn unfit_to_follow(path: ptr) -> u32? { return none }
+
+/// Why the last call failed, by the numbers of Linux.
+export fn last_error() -> u32 { return Memory(address(memory)).failed }
+
+/// Files need no leave to run.
+export fn make_executable(path: ptr) -> bool { return true }
+
+foreign puck { fn finds(library: ptr, name: ptr) -> ptr }
+cell finder
+
+/// Has [symbol] ask the function at [find], a `fn(library: ptr, name: ptr) -> ptr`.
+export fn find_symbols(find: ptr) { store(ptr, address(finder), find) }
+
+/// Finds a function of a library. Only the launcher of a game has some, for its node.
+export fn symbol(library: ptr, name: ptr) -> ptr {
+  let find = load(ptr, address(finder))
+  return if find == null then null else finds(at = find, library = library, name = name)
+}
+
+/// The calls of a system into the program.
+export fn gate_address(index: u32) -> ptr { return null }
+
+positional fn protected(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32 {
+  let own = &Faults.Call(call)
+  return attempt(
+    call = call,
+    target = target,
+    context = context,
+    from = from,
+    to = to,
+    place = place,
+    cause = address(own.cause),
+    text = address(own.text),
+  )
+}
+
+positional fn protected_tick(call: ptr, target: ptr, context: ptr) {
+  let _ = protected(call, target, context, 0, 0, 0)
+}
+
+positional fn left(call: ptr) { end_attempt(call = call) }
+
+/// Has the page make protected calls: a fault ends the call that it met.
+export fn hear_faults() -> bool {
+  Faults.through(run = address(protected), tick = address(protected_tick), leave = address(left))
+  return true
+}
+
+/// Ends the program with the fault [call].
+export fn end_by_fault(call: ptr) {
+  let _ = warn(text = Faults.line(to = stack([u8; 512]), fault = &Faults.Call(call)))
+  end_attempt(call = call)
+}
+
+/// Nothing stops a call on another thread here: it goes on to its end, and nobody uses what it did.
+export fn stop(call: ptr) { }
+
+// ---- Time and chance
+
+/// The nanoseconds of a clock that only goes forward.
+export fn now_ns() -> u64 { return now() }
+
+/// The seconds since 1970.
+export fn unix_seconds() -> u64 { return seconds() }
+
+/// Fills [to] with chance.
+export fn random(to: &[u8]) -> bool {
+  chance(to = address(to), count = length(to))
+  return true
+}
+
+cell sleeping
+
+/// Lets [milliseconds] pass. For none it returns at once: whoever waits for a helper looks again.
+export fn sleep_ms(milliseconds: u32) {
+  if milliseconds == 0 { return }
+  let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
+}
+
+// ---- Threads
+
+// Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
+fn stack_end(bytes: u64) -> ptr {
+  let some = max(bytes, unit) & ~15u64
+  let at = reserve(bytes = some)
+  return if at == null then null else at + some
+}
+
+/// Starts a thread that takes turns with the others ([wait_u32]) with a stack in memory of [stack] bytes.
+export fn thread(start: ptr, given: ptr, stack: u64) -> bool {
+  let end = stack_end(bytes = stack)
+  return end != null and begin_thread(start = start, given = given, stack = end) != 0
+}
+
+/// Starts one that works beside the others, for work that never waits for the page. Returns `false` where the page can
+/// start none, which is so unless its server isolates it.
+export fn helper(start: ptr, given: ptr, stack: u64) -> bool {
+  if count_cores() < 2 { return false }
+  let end = stack_end(bytes = stack)
+  return end != null and begin_helper(start = start, given = given, stack = end) != 0
+}
+
+/// Has a helper know the code that was placed since it last worked.
+export fn catch_up() { take_code() }
+
+/// Which form of the code this browser runs: 2 for the upper one, or 1.
+export fn isa_level() -> u32 { return level() }
+
+/// Has the browser run the module of WebAssembly at [bytes] beside this program, with its constants and cells at
+/// [base]. Writes the addresses of its first [exports] functions to [to], and returns a number for [drop_module], or
+/// `0` if the browser refuses it.
+export fn place_module(bytes: ptr, count: u64, base: ptr, to: ptr, exports: u32) -> u64 {
+  return place_trial(bytes = bytes, count = count, base = base, to = to, exports = exports)
+}
+
+/// Takes such a module away.
+export fn drop_module(module: u64) { drop_trial(module = module) }
+
+/// Waits need no better clock.
+export fn steady_waits() { }
+
+export enum Waited: u32 {
+  woken = 0
+  differed = 1         /// memory value did not equal expected at entry
+  late = 2
+}
+
+/// Waits until [wake] is called for [at], for [timeout] ns at most, if [expected] stands there. Meanwhile other threads
+/// go on, and the page draws.
+export fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
+  if load(u32, at) != expected { return .differed }
+  return if wait(at = at, expected = expected, time = timeout) == 0 then .woken else .late
+}
+
+/// Wakes up to [count] threads that wait for [at].
+export fn wake(at: ptr, count: u32) { wake_up(at = at, count = count) }
+
+/// The cores that helpers can use, with this one.
+export fn cores() -> u32 in 1.. { return max(count_cores(), 1) }
+
+/// The number of the thread.
+export fn thread_id() -> u64 {
+  let here = stack([u64; 1])
+  return thread_with(at = address(here))
+}
+
+/// It stays where it is.
+export fn pin_thread() -> i32 { return 0 }
+
+/// It runs as it can.
+export fn prefer_thread() -> bool { return false }
+
+/// Nobody counts its cycles.
+export fn thread_cycles() -> u64 { return 0 }
+
+/// Nor its moves.
+export fn thread_moves() -> u64 { return 0 }
+
+/// Nor anything else.
+export fn open_counter(kind: u32, event: u64) -> ptr { return null }
+
+/// The same.
+export fn counter_number(page: ptr) -> u32 { return 0 }
+
+// ---- The end
+
+struct Quit { asked: u32 bell: ptr times: u32 }
+cell quitting
+
+/// What says that the program is to end.
+export fn quit_cell() -> ptr { return address(quitting) }
+
+/// The page asks both programs to end together.
+export fn follow_owner(bond: u64) -> bool { return true }
+
+/// How often the page asked for the end.
+export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(quitting)).times), 0) }
+
+/// Has the page ask for the end by [quit_cell]: it sets the first word, counts in the one behind the bell, and wakes
+/// the bell.
+export fn listen_quit() -> [u8] {
+  hear_end(quit = address(quitting))
+  let _ = hear_faults()
+  return ""
+}
+
+/// Nobody waits for that.
+export fn quit_ended() { }
+
+// ---- Sockets, of which there are none
+
+export fn open_socket() -> u64 { return 0 }
+export fn close_socket(s: u64) { }
+export fn connect(s: u64, to: ptr) -> bool { return false }
+export fn connected(s: u64) -> bool { return false }
+export fn unfinished() -> bool { return false }
+export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? { return none }
+export fn send(s: u64, bytes: [u8]) -> i64 { return -1 }
+export fn send_at_once(s: u64) { }
+export fn end_sending(s: u64) { }
+export fn receive(s: u64, to: &[u8]) -> i64 { return -1 }
+export fn listen(at: ptr) -> u64 { return 0 }
+export fn accept(s: u64) -> u64 { return 0 }
+
+// ---- Arguments
+
+/// The longest argument.
+export const argument_bytes: u32 = 131072
+
+/// Writes argument [index] to [to], or returns `none` behind the last.
+export fn argument(start: ptr, index: u32, to: &[u8]) -> [u8]? {
+  let count = argument_of(nth = index, to = address(to), room = length(to))
+  if count < 0 { return none }
+  return to[0..count] else none
+}

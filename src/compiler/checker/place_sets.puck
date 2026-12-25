@@ -1,58 +1,96 @@
-/// Sets of places for one function in Spent. A set is one word, so copying the state at a fork shares everything. Up to
-/// place 62 the word is a bit mask. Above that it holds the greatest place and the number of the set left without it.
-/// Equal tails have the same number, so equality of words still tells when a loop has settled.
+/// Sets of places for one function in Spent. A set is one word, so copying the state at a fork shares everything, and
+/// equal sets are equal words, which tells when a loop has settled. A set of places below 63 is a bit mask, and a
+/// single one above that is itself. Any other word is the number of a [Part]: up to 64 places near each other, and the
+/// word of the set left without them. So what is asked of two sets costs a step for 64 places, and nothing where they
+/// share a rest: a function can take thousands of blocks of memory, and most of what it asks is of all that came so
+/// far.
 module PlaceSets
+import Arenas
 import Growable
+import Indexes
 import Lists
-import Sets
 import Supplies
 
 export struct Table {
   room: Supplies.Supply
-  tails: Sets.Set(u64)
-  saved: Lists.List(u32)
+  parts: Lists.List(Part)
+  index: Indexes.Index
+  saved: Lists.List(Kept)
 }
+
+// The places of a set whose number divided by 64 is [level] less one, by the rest of that, and the set of all below.
+// A mask has the level 0, and is not in the table.
+export struct Part { next: u64 = 0 bits: u64 = 0 level: u32 in 0..=most_levels = 0 }
+
+// The places that stay on one level, and what the two sets were there: often the set that is made is one of them.
+export struct Kept { bits: u64 level: u32 in 0..=most_levels a: u64 b: u64 }
 
 const high: u64 = 1 << 63
+// The levels of all numbers that a place can have.
+const most_levels: u32 = 1 << 26
+// The mark of a word that is a single place.
+const single: u64 = high | (1 << 62)
 
 /// A set of the place [k] alone.
-export positional fn one(k: u32) -> u64 { return if k < 63 then 1u64 << k else high | k }
-
-/// One place of a nonempty [set].
-export positional fn head(set: u64) -> u32 { return if set < high then u32(tzcnt(set)) else u32(set & greatest(u32)) }
-
-/// The set left after [head].
-export positional fn tail(t: &Table, set: u64) -> u64 {
-  if set < high { return set & wrap(set - 1) }
-  let at = (set ^ high) >> 32
-  return if at == 0 then 0 else (t.tails.used()[at - 1] else 0)
-}
+export positional fn one(k: u32) -> u64 { return if k < 63 then 1u64 << k else single | k }
 
 /// Whether [set] names exactly one place.
-export positional fn alone(t: &Table, set: u64) -> bool { return set != 0 and t.tail(set) == 0 }
+export positional fn alone(set: u64) -> bool { return if set < high then popcount(set) == 1 else set >= single }
 
-// Add [k], which is at least 63 and greater than all of [set]. There is room for the number of any tail
-// since the list of words itself must fit in a view.
-positional fn before(t: &Table, k: u32, set: u64) -> u64 {
-  if set == 0 { return one(k) }
-  let added = Growable.add(to = &t.tails, key = set, from = &t.room.from) else {
-    t.room.mark_short()
-    return 0
+/// The place of a [set] that is [alone].
+export positional fn only(set: u64) -> u32 { return if set < high then u32(tzcnt(set)) else u32(set & greatest(u32)) }
+
+// The greatest places of [set].
+positional fn part(t: &Table, set: u64) -> Part {
+  if set < high { return Part(bits = set) }
+  if set >= single {
+    let k = only(set)
+    return Part(bits = 1u64 << (k % 64), level = k / 64 + 1)
   }
-  let index = if added then t.tails.count() else sat((t.tails.place_of(set) else greatest(u32)) + 1)
-  if index >= 1 << 31 { t.room.mark_short() return 0 }
-  return high | (u64(index) << 32) | k
+  return t.parts.get(u32(set & greatest(u32))) else Part()
+}
+
+// The place [nth] of the 64 of a [level] above 0.
+positional fn place(level: u32 in 0..=most_levels, nth: u32 in 0..64) -> u32 { return sat(sat(level - 1) * 64 + nth) }
+
+/// The places of a set that are still to come, and the one [at] hand.
+export struct Walk { at: u32 = 0 bits: u64 = 0 level: u32 in 0..=most_levels = 0 next: u64 = 0 }
+
+/// Begins to go over the places of [set]. What becomes of the set on the way does not matter.
+export positional fn walk(set: u64) -> Walk { return Walk(next = set) }
+
+/// Has [Walk.at] be the next place, or returns `false` if there is none.
+export positional fn next(t: &Table, walk: &Walk) -> bool {
+  if walk.bits == 0 {
+    if walk.next == 0 { return false }
+    let one = part(&t, walk.next)
+    walk.bits = one.bits
+    walk.level = one.level
+    walk.next = one.next
+  }
+  let bits = walk.bits
+  if walk.level == 0 {
+    walk.at = u32(tzcnt(bits))
+    walk.bits = bits & wrap(bits - 1)
+    return true
+  }
+  let nth: u32 in 0..64 = 63 - min(lzcnt(bits), 63)
+  walk.at = place(walk.level, nth)
+  walk.bits = bits & ~(1u64 << nth)
+  return true
 }
 
 /// Whether [set] has place [k].
 export positional fn has(t: &Table, set: u64, k: u32) -> bool {
+  let level = k / 64 + 1
   var left = set
   while left >= high bound greatest(u32) {
-    let at = head(left)
-    if at <= k { return at == k }
-    left = t.tail(left)
+    let there = part(&t, left)
+    if there.level < level { return false }
+    if there.level == level and there.bits & (1u64 << (k % 64)) != 0 { return true }
+    left = there.next
   }
-  return k < 63 and left & one(k) != 0
+  return k < 63 and left & (1u64 << (k % 64)) != 0
 }
 
 /// The places in either set.
@@ -76,32 +114,146 @@ export positional fn without(t: &Table, a: u64, b: u64) -> u64 {
   return if a == 0 or b == 0 then a else merge(&t, a, b, .without)
 }
 
+/// Whether some place is in both sets.
+export positional fn overlap(t: &Table, a: u64, b: u64) -> bool {
+  var x = a
+  var y = b
+  while (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
+    if x == y { return true }
+    let i = part(&t, x)
+    let j = part(&t, y)
+    if i.level == j.level and i.bits & j.bits != 0 { return true }
+    if i.level >= j.level { x = i.next }
+    if j.level >= i.level { y = j.next }
+  }
+  return x != 0 and y != 0 and x & y != 0
+}
+
+/// Whether all places of [a] are in [b].
+export positional fn is_in(t: &Table, a: u64, b: u64) -> bool {
+  var x = a
+  var y = b
+  while (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
+    if x == y { return true }
+    let i = part(&t, x)
+    let j = part(&t, y)
+    if i.level > j.level or (i.level == j.level and i.bits & ~j.bits != 0) { return false }
+    if i.level == j.level { x = i.next }
+    y = j.next
+  }
+  return x == 0 or (y != 0 and (x | y) < high and x & ~y == 0)
+}
+
 enum Keep { either common without }
 
-// Walk down the two lists together until they agree or both are masks, then put the places kept back in order.
+// Walk down the two sets together until they agree or both are masks, then put the places kept back in order.
 positional fn merge(t: &Table, a: u64, b: u64, keep: Keep) -> u64 {
   var x = a
   var y = b
   t.saved.clear()
   while x != y and (x | y) >= high and x != 0 and y != 0 bound greatest(u32) {
-    let i = head(x)
-    let j = head(y)
-    if keep == .either or (if keep == .common then i == j else i > j) { t.room.push(&t.saved, max(i, j)) }
-    if i >= j { x = t.tail(x) }
-    if i <= j { y = t.tail(y) }
+    let i = part(&t, x)
+    let j = part(&t, y)
+    let level = max(i.level, j.level)
+    let ours = if i.level == level then i.bits else 0
+    let theirs = if j.level == level then j.bits else 0
+    let bits = match keep { either { ours | theirs } common { ours & theirs } without { ours & ~theirs } }
+    if bits != 0 { t.room.push(&t.saved, Kept(bits = bits, level = level, a = x, b = y)) }
+    if ours != 0 { x = i.next }
+    if theirs != 0 { y = j.next }
   }
   var made = match keep { either { x | y } common { x & y } without { x & ~y } }
   while t.saved.count != 0 bound greatest(u32) {
-    let k = t.saved.pop() else { break }
-    made = before(&t, k, made)
+    let one = t.saved.pop() else { break }
+    made = before(&t, one, made)
   }
   return made
 }
 
+// The places of [kept] and those of [set], which are all below them.
+positional fn before(t: &Table, kept: Kept, set: u64) -> u64 {
+  if set == 0 and popcount(kept.bits) == 1 { return one(place(kept.level, min(u32(tzcnt(kept.bits)), 63))) }
+  let made = Part(next = set, bits = kept.bits, level = kept.level)
+  if kept.a >= high and kept.a < single and part(&t, kept.a) == made { return kept.a }
+  if kept.b >= high and kept.b < single and part(&t, kept.b) == made { return kept.b }
+  let count = t.parts.count
+  if count >= most { t.room.mark_short() return 0 }
+  let place = Growable.find_or_insert(
+    into = &t.index,
+    hash = (seed) { hash(made, seed) },
+    number = count,
+    same = (n) { (t.parts.get(n) else Part()) == made },
+    from = &t.room.from,
+  ) else {
+    t.room.mark_short()
+    return 0
+  }
+  if place == count { t.room.push(&t.parts, made) }
+  return high | place
+}
+
+// A view of the parts has fewer than 2^32 bytes.
+const most: u32 = 1 << 28
+
 example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
   let t = stack(Table)
-  let set = one(0)
-  not t.alone(0) and t.alone(one(64)) and not t.alone(set | one(1))
-  t.has(set, 0) and not t.has(set, 63)
-  t.has(one(256), 256) and not t.has(one(256), 0)
+  t.room.open(&arena.source)
+  let low = one(0)
+  not alone(0) and alone(low) and alone(one(64)) and only(one(64)) == 64 and not alone(low | one(1))
+  t.has(low, 0) and not t.has(low, 63)
+  t.has(one(256), 256) and not t.has(one(256), 0) and not t.has(one(256), 192)
+  let far = t.both(one(63), one(200))
+  let all = t.both(t.both(low, one(5)), far)
+  all == t.both(t.both(one(200), low), t.both(one(5), one(63))) and not alone(all)
+  t.has(all, 0) and t.has(all, 5) and t.has(all, 63) and t.has(all, 200) and not t.has(all, 64) and not t.has(all, 1)
+  t.without(all, far) == low | one(5) and t.common(all, t.both(one(63), one(64))) == one(63)
+  t.overlap(all, one(63)) and not t.overlap(all, one(62)) and not t.overlap(all, one(199))
+  // From the greatest on, but those of a mask from the least.
+  let each = stack(Walk)
+  each = walk(all)
+  t.next(&each) and each.at == 200 and t.next(&each) and each.at == 63
+  t.next(&each) and each.at == 0 and t.next(&each) and each.at == 5 and not t.next(&each)
+}
+
+// It does what a row of truth values does, one for each place.
+property(steps: [u8x2]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let t = stack(Table)
+  t.room.open(&arena.source)
+  let ours = stack([bool; 256])
+  let theirs = stack([bool; 256])
+  var a: u64 = 0
+  var b: u64 = 0
+  for step in steps {
+    let k: u32 = step.x
+    if step.y % 2 == 0 {
+      ours[k] = step.y % 8 != 0
+      a = if ours[k] then t.both(a, one(k)) else t.without(a, one(k))
+    } else {
+      theirs[k] = step.y % 8 != 1
+      b = if theirs[k] then t.both(b, one(k)) else t.without(b, one(k))
+    }
+  }
+  let either = t.both(a, b)
+  let shared = t.common(a, b)
+  let left = t.without(a, b)
+  t.overlap(a, b) == (shared != 0)
+  t.is_in(a, b) == (left == 0) and t.is_in(shared, b)
+  t.both(left, shared) == a and t.both(either, a) == either
+  for k in 0..256u32 {
+    t.has(either, k) == (ours[k] or theirs[k])
+    t.has(shared, k) == (ours[k] and theirs[k])
+    t.has(left, k) == (ours[k] and not theirs[k])
+  }
+  let each = stack(Walk)
+  each = walk(either)
+  var count: u32 = 0
+  while t.next(&each) bound 256 {
+    ours[each.at % 256] or theirs[each.at % 256]
+    count += 1
+  }
+  count == count(for k in 0..256u32 where ours[k] or theirs[k])
 }

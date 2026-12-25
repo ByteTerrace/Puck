@@ -1,0 +1,630 @@
+/// A choice as an operand, with one `else` behind the whole. Each form of the table is one expression, made of a choice
+/// ([Ask]), what each way of it ends in ([Way]), an operator ([Does]) and what stands on the other side ([Other]). It
+/// is held against [model], which works the way that is taken out in 256 bits, one step after the other.
+///
+/// The interpreter and the machine code run the same steps, so both give the same wrong number where the checker took
+/// the wrong ones: only a model that shares no expression with the code sees that. So a new form is a function and a
+/// row here, and nothing else.
+///
+/// A way can be safe only by what it asks, such as `marks[k]` where `k` is 1. The numbers that are asked for lie far
+/// outside of that too.
+module ChoicesAsOperands
+
+enum Op { add less same }
+
+// What leads to the ways, by `k` or by the variant that stands for it.
+enum Ask: u8 {
+  zero = 0       // `if k == 0 then first else second`
+  question = 1   // `if k == 1 then second else first`
+  numbers = 2    // `match k { 0 { first } 1 { second } else { third } }`
+  variants = 3   // `match op { add { first } less { second } same { third } }`
+  nested = 4     // `if k == 1 then second else match k { 0 { first } else { third } }`
+  within = 5     // `match k { 1 { if a < b then second else first } else { third } }`
+}
+
+// What a way ends in: `c`, `3`, `a + b`, `a - b`, `a * b`, `marks[k]`, `c / T(k)`,
+// `T(w)`, `c % T(k)` or, where `k` is 1, `c >> k`.
+enum Way: u8 { name = 0 number = 1 sum = 2 less = 3 times = 4 element = 5 share = 6 turned = 7 rest = 8 down = 9 }
+
+// What is made of the choice: itself, a sum, a difference, a product, bits, a comparison, `T(..)`, `T(i128(..) - 1)` ,
+// `marks[.. % 4]` or `wrap(.. + y)`.
+enum Does: u8 { alone = 0 plus = 1 minus = 2 product = 3 xor = 4 above = 5 converted = 6 widened = 7 index = 8 low = 9 }
+
+// On which side of the operator the choice stands.
+enum Side: u8 { left = 0 right = 1 }
+
+// What stands on the other one: `c`, `a + b`, `a * b` or `if a < b then c else a - b`.
+enum Other: u8 { name = 0 sum = 1 times = 2 choice = 3 }
+
+positional struct Form { ask: Ask first: Way second: Way third: Way does: Does side: Side other: Other }
+
+const marks: [u8; 3] = [7, 90, 120]
+
+// ---- The model
+
+struct Numbers { k: u32 a: i256 b: i256 c: i256 w: i256 }
+
+// The type of the code, by its ends.
+struct Ends { least: i256 most: i256 }
+
+positional fn holds(ends: Ends, x: i256) -> bool { return x >= ends.least and x <= ends.most }
+
+// The low bits of [x].
+positional fn low(x: i256, ends: Ends) -> i256 {
+  let all = wrap(ends.most - ends.least + 1)
+  if all <= 0 { return 0 }
+  var rest = x % all
+  if rest < 0 { rest = wrap(rest + all) }
+  if rest > ends.most { rest = wrap(rest - all) }
+  return rest
+}
+
+positional fn way_taken(form: Form, of: &Numbers) -> Way {
+  if form.ask == .zero {
+    if of.k == 0 { return form.first }
+    return form.second
+  }
+  if form.ask == .question {
+    if of.k == 1 { return form.second }
+    return form.first
+  }
+  if form.ask == .within {
+    if of.k != 1 { return form.third }
+    if of.a < of.b { return form.second }
+    return form.first
+  }
+  if of.k == 0 { return form.first }
+  if of.k == 1 { return form.second }
+  return form.third
+}
+
+positional fn way_end(way: Way, of: &Numbers, ends: Ends) -> i256? {
+  if way == .name { return of.c }
+  if way == .number { return 3 }
+  if way == .sum { return wrap(of.a + of.b) }
+  if way == .less { return wrap(of.a - of.b) }
+  if way == .times { return wrap(of.a * of.b) }
+  if way == .element {
+    if of.k >= 3 { return none }
+    return marks[of.k]
+  }
+  if way == .down { return of.c >> 1 }
+  if way == .share or way == .rest {
+    let by = i256(of.k)
+    if by == 0 or not holds(ends, by) { return none }
+    if way == .rest { return of.c % by }
+    return of.c / by
+  }
+  if not holds(ends, of.w) { return none }
+  return of.w
+}
+
+positional fn beside(other: Other, of: &Numbers) -> i256 {
+  if other == .name { return of.c }
+  if other == .sum { return wrap(of.a + of.b) }
+  if other == .times { return wrap(of.a * of.b) }
+  if of.a < of.b { return of.c }
+  return wrap(of.a - of.b)
+}
+
+// What the code of [form] has to give: 99 where something in it is none or does not fit.
+positional fn model(form: Form, of: &Numbers, ends: Ends) -> i256 {
+  let x = way_end(way_taken(form, &of), &of, ends) else {
+    if form.does == .above { return 1 }
+    return 99
+  }
+  let y = beside(form.other, &of)
+  var one = x
+  var two = y
+  if form.side == .right {
+    one = y
+    two = x
+  }
+  var made = x
+  if form.does == .plus { made = wrap(one + two) }
+  if form.does == .minus { made = wrap(one - two) }
+  if form.does == .product { made = wrap(one * two) }
+  if form.does == .above {
+    if one > two { return 1 }
+    return 2
+  }
+  if form.does == .xor {
+    // Bits are those of the type.
+    if not holds(ends, x) or not holds(ends, y) { return 99 }
+    made = x ^ y
+  }
+  if form.does == .low { return low(wrap(x + y), ends) }
+  if form.does == .widened { made = wrap(x - 1) }
+  if form.does == .index {
+    let at = x % 4
+    if at < 0 or at >= 3 { return 99 }
+    return marks[at]
+  }
+  if not holds(ends, made) { return 99 }
+  return made
+}
+
+// ---- The trial
+
+struct Input { a: u128 b: u128 c: u128 w: i64 }
+
+const inputs: [Input] = [
+  Input(a = 5, b = 6, c = 7, w = 8),
+  Input(a = 6, b = 5, c = 7, w = -1),
+  Input(a = 0, b = 0, c = 0, w = 0),
+  Input(a = 1, b = 0, c = 2, w = 300),
+  Input(a = 0, b = 1, c = 1, w = 70000),
+  Input(a = 9, b = 9, c = 200, w = 5000000000),
+  // All bits, alone and beside small numbers.
+  Input(a = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, b = 1, c = 1, w = 9223372036854775807),
+  Input(a = 1, b = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, c = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF, w = 1),
+  Input(
+    a = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF,
+    b = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF,
+    c = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF,
+    w = -9223372036854775808,
+  ),
+  // The sign of each type alone, and all but that.
+  Input(a = 0x80000000000000008000000080008080, b = 1, c = 0x7FFFFFFFFFFFFFFF7FFFFFFF7FFF7F7F, w = 127),
+  Input(
+    a = 0x7FFFFFFFFFFFFFFF7FFFFFFF7FFF7F7F,
+    b = 0x80000000000000008000000080008080,
+    c = 0x80000000000000008000000080008080,
+    w = 255,
+  ),
+  // Around the roots of their ends.
+  Input(a = 0x0000000000000001000000010001000F, b = 0x00000000000000000000000000000011, c = 3, w = 65535),
+  Input(a = 0x9E3779B97F4A7C15F39CC0605CEDC834, b = 0x1082276BF3A27251F86C6A11D0C18E95, c = 40, w = 4294967295)
+]
+
+// The numbers that the ways are chosen by. Only the first two have an arm.
+const asked: [u32] = [0, 1, 2, 3, 200, 400000000, 0x80000000, 0xFFFFFFFF]
+
+// Tries the code [by] of [form] with each input and each number that is asked. Returns 0, or for the first that is wrong
+// a hundred times the number of the input, from 1, and more by that of what is asked.
+positional fn wrong(
+  form: Form,
+  like: T,
+  by: fn(k: u32, op: Op, a: T, b: T, c: T, w: i64) -> T,
+) -> u32 where T in u8, u16, u32, u64, i32, i64, u128 {
+  let ends = Ends(least = i256(least(T)), most = i256(greatest(T)))
+  let of = stack(Numbers(k = 0, a = 0, b = 0, c = 0, w = 0))
+  for nth in 0..length(inputs) {
+    let one = inputs[nth]
+    let a: T = wrap(one.a)
+    let b: T = wrap(one.b)
+    let c: T = wrap(one.c)
+    of.a = i256(a)
+    of.b = i256(b)
+    of.c = i256(c)
+    of.w = one.w
+    for at in 0..length(asked) {
+      of.k = asked[at]
+      let op: Op = if of.k == 0 then .add else if of.k == 1 then .less else .same
+      let given = by(k = of.k, op = op, a = a, b = b, c = c, w = one.w)
+      if i256(given) != model(form, &of, ends) { return u32(100 * (nth + 1) + at) }
+    }
+  }
+  return 0
+}
+
+// ---- The table
+
+example {
+  wrong(
+    Form(.question, .sum, .share, .name, .plus, .right, .sum),
+    0u8,
+    (k, op, a, b, c, w) { (a + b) + (if k == 1 then c / u8(k) else a + b) else 99 },
+  ) == 0
+  wrong(Form(.nested, .number, .less, .element, .xor, .left, .choice), 0u8, (k, op, a, b, c, w) {
+    (if k == 1 then a - b else match k { 0 { 3 } else { marks[k] } }) ^ (if a < b then c else a - b) else 99
+  }) == 0
+  wrong(
+    Form(.zero, .name, .share, .less, .alone, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { (if k == 0 then c else c / u8(k)) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .name, .share, .less, .alone, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { match k { 0 { c } 1 { c / u8(k) } else { a - b } } else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .less, .element, .name, .alone, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { match op { add { a - b } less { marks[k] } same { c } } else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .turned, .share, .element, .alone, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { (if k == 1 then c / u8(k) else match k { 0 { u8(w) } else { marks[k] } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .sum, .share, .name, .converted, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { u8((match k { 0 { a + b } 1 { c / u8(k) } else { c } })) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .sum, .down, .name, .alone, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { (if k == 1 then c >> k else a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .less, .down, .element, .index, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { marks[(match k { 0 { a - b } 1 { c >> k } else { marks[k] } }) % 4] else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .less, .name, .name, .product, .left, .sum),
+    0u8,
+    (k, op, a, b, c, w) { (if k == 0 then a - b else c) * (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .times, .name, .less, .minus, .right, .name),
+    0u8,
+    (k, op, a, b, c, w) { c - (if k == 0 then a * b else c) else 99 },
+  ) == 0
+  wrong(Form(.numbers, .element, .times, .share, .product, .left, .choice), 0u8, (k, op, a, b, c, w) {
+    (match k { 0 { marks[k] } 1 { a * b } else { c / u8(k) } }) * (if a < b then c else a - b) else 99
+  }) == 0
+  wrong(
+    Form(.variants, .number, .share, .turned, .xor, .left, .times),
+    0u8,
+    (k, op, a, b, c, w) { (match op { add { 3 } less { c / u8(k) } same { u8(w) } }) ^ (a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .name, .element, .times, .widened, .left, .name),
+    0u8,
+    (k, op, a, b, c, w) { u8(i128((if k == 1 then marks[k] else match k { 0 { c } else { a * b } })) - 1) else 99 },
+  ) == 0
+}
+example {
+  wrong(Form(.nested, .number, .less, .element, .plus, .left, .choice), 0u16, (k, op, a, b, c, w) {
+    (if k == 1 then a - b else match k { 0 { 3 } else { marks[k] } }) + (if a < b then c else a - b) else 99
+  }) == 0
+  wrong(Form(.nested, .number, .share, .turned, .minus, .right, .choice), 0u16, (k, op, a, b, c, w) {
+    (if a < b then c else a - b) - (if k == 1 then c / u16(k) else match k { 0 { 3 } else { u16(w) } }) else 99
+  }) == 0
+  wrong(
+    Form(.nested, .less, .element, .name, .alone, .left, .name),
+    0u16,
+    (k, op, a, b, c, w) { (if k == 1 then marks[k] else match k { 0 { a - b } else { c } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .turned, .sum, .name, .minus, .left, .times),
+    0u16,
+    (k, op, a, b, c, w) { (match k { 1 { if a < b then a + b else u16(w) } else { c } }) - (a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .sum, .share, .name, .product, .left, .times),
+    0u16,
+    (k, op, a, b, c, w) { (if k == 0 then a + b else c / u16(k)) * (a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .name, .element, .times, .converted, .left, .name),
+    0u16,
+    (k, op, a, b, c, w) { u16((match op { add { c } less { marks[k] } same { a * b } })) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .sum, .times, .name, .index, .left, .name),
+    0u16,
+    (k, op, a, b, c, w) { marks[(if k == 1 then a * b else a + b) % 4] else 99 },
+  ) == 0
+}
+example {
+  wrong(
+    Form(.numbers, .less, .element, .name, .alone, .left, .name),
+    0u32,
+    (k, op, a, b, c, w) { match k { 0 { a - b } 1 { marks[k] } else { c } } else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .turned, .sum, .name, .minus, .left, .name),
+    0u32,
+    (k, op, a, b, c, w) { (match op { add { u32(w) } less { a + b } same { c } }) - c else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .sum, .share, .name, .xor, .right, .sum),
+    0u32,
+    (k, op, a, b, c, w) { (a + b) ^ (if k == 1 then c / u32(k) else a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .turned, .share, .element, .alone, .left, .name),
+    0u32,
+    (k, op, a, b, c, w) { (if k == 0 then u32(w) else c / u32(k)) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .less, .element, .name, .alone, .left, .name),
+    0u32,
+    (k, op, a, b, c, w) { match op { add { a - b } less { marks[k] } same { c } } else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .name, .share, .less, .alone, .left, .name),
+    0u32,
+    (k, op, a, b, c, w) { match k { 1 { if a < b then c / u32(k) else c } else { a - b } } else 99 },
+  ) == 0
+  wrong(Form(.within, .name, .share, .element, .above, .right, .choice), 0u32, (k, op, a, b, c, w) {
+    if ((if a < b then c else a - b) > (match k { 1 { if a < b then c / u32(k) else c } else { marks[k] } }) else true)
+        then 1
+        else 2
+  }) == 0
+  wrong(
+    Form(.numbers, .times, .name, .less, .plus, .left, .sum),
+    0u32,
+    (k, op, a, b, c, w) { (match k { 0 { a * b } 1 { c } else { a - b } }) + (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .number, .less, .element, .minus, .right, .times),
+    0u32,
+    (k, op, a, b, c, w) { (a * b) - (match op { add { 3 } less { a - b } same { marks[k] } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .turned, .sum, .name, .product, .right, .sum),
+    0u32,
+    (k, op, a, b, c, w) { (a + b) * (if k == 1 then a + b else match k { 0 { u32(w) } else { c } }) else 99 },
+  ) == 0
+  wrong(Form(.nested, .turned, .element, .sum, .above, .left, .times), 0u32, (k, op, a, b, c, w) {
+    if ((if k == 1 then marks[k] else match k { 0 { u32(w) } else { a + b } }) > (a * b) else true) then 1 else 2
+  }) == 0
+  wrong(
+    Form(.within, .less, .element, .rest, .minus, .left, .times),
+    0u32,
+    (k, op, a, b, c, w) { (match k { 1 { if a < b then marks[k] else a - b } else { c % u32(k) } }) - (a * b) else 99 },
+  ) == 0
+}
+example {
+  wrong(
+    Form(.zero, .sum, .number, .name, .minus, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { (if k == 0 then a + b else 3) - c else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .name, .element, .sum, .plus, .right, .choice),
+    0u64,
+    (k, op, a, b, c, w) { (if a < b then c else a - b) + (match k { 0 { c } 1 { marks[k] } else { a + b } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .name, .element, .sum, .minus, .left, .sum),
+    0u64,
+    (k, op, a, b, c, w) { (if k == 1 then marks[k] else match k { 0 { c } else { a + b } }) - (a + b) else 99 },
+  ) == 0
+  wrong(Form(.nested, .number, .share, .turned, .minus, .right, .choice), 0u64, (k, op, a, b, c, w) {
+    (if a < b then c else a - b) - (if k == 1 then c / u64(k) else match k { 0 { 3 } else { u64(w) } }) else 99
+  }) == 0
+  wrong(
+    Form(.within, .number, .share, .turned, .xor, .right, .name),
+    0u64,
+    (k, op, a, b, c, w) { c ^ (match k { 1 { if a < b then c / u64(k) else 3 } else { u64(w) } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .name, .element, .sum, .xor, .right, .choice),
+    0u64,
+    (k, op, a, b, c, w) { (if a < b then c else a - b) ^ (match k { 0 { c } 1 { marks[k] } else { a + b } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .turned, .share, .element, .alone, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { (if k == 0 then u64(w) else c / u64(k)) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .name, .share, .less, .alone, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { match op { add { c } less { c / u64(k) } same { a - b } } else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .less, .element, .name, .alone, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { (if k == 1 then marks[k] else match k { 0 { a - b } else { c } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .turned, .share, .element, .alone, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { match k { 1 { if a < b then c / u64(k) else u64(w) } else { marks[k] } } else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .less, .element, .name, .alone, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { (if k == 1 then marks[k] else a - b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .less, .name, .number, .converted, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { u64((if k == 0 then a - b else c)) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .less, .down, .rest, .plus, .left, .sum),
+    0u64,
+    (k, op, a, b, c, w) { (match k { 0 { a - b } 1 { c >> k } else { c % u64(k) } }) + (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .name, .turned, .times, .plus, .left, .times),
+    0u64,
+    (k, op, a, b, c, w) { (match op { add { c } less { u64(w) } same { a * b } }) + (a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .sum, .share, .name, .product, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { (match k { 1 { if a < b then c / u64(k) else a + b } else { c } }) * c else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .less, .name, .number, .product, .right, .times),
+    0u64,
+    (k, op, a, b, c, w) { (a * b) * (match k { 1 { if a < b then c else a - b } else { 3 } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .less, .name, .number, .widened, .left, .name),
+    0u64,
+    (k, op, a, b, c, w) { u64(i128((match k { 0 { a - b } 1 { c } else { 3 } })) - 1) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .sum, .element, .name, .low, .left, .times),
+    0u64,
+    (k, op, a, b, c, w) { wrap((if k == 0 then a + b else marks[k]) + (a * b)) else 99 },
+  ) == 0
+}
+example {
+  wrong(
+    Form(.within, .number, .share, .turned, .plus, .right, .name),
+    0u128,
+    (k, op, a, b, c, w) { c + (match k { 1 { if a < b then c / u128(k) else 3 } else { u128(w) } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .sum, .share, .name, .plus, .right, .sum),
+    0u128,
+    (k, op, a, b, c, w) { (a + b) + (if k == 1 then c / u128(k) else a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .name, .element, .sum, .minus, .left, .sum),
+    0u128,
+    (k, op, a, b, c, w) { (if k == 1 then marks[k] else match k { 0 { c } else { a + b } }) - (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .number, .less, .element, .xor, .left, .sum),
+    0u128,
+    (k, op, a, b, c, w) { (match k { 0 { 3 } 1 { a - b } else { marks[k] } }) ^ (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .name, .share, .less, .alone, .left, .name),
+    0u128,
+    (k, op, a, b, c, w) { (if k == 1 then c / u128(k) else match k { 0 { c } else { a - b } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .sum, .share, .name, .converted, .left, .name),
+    0u128,
+    (k, op, a, b, c, w) { u128((match k { 0 { a + b } 1 { c / u128(k) } else { c } })) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .less, .down, .rest, .plus, .left, .sum),
+    0u128,
+    (k, op, a, b, c, w) { (match k { 0 { a - b } 1 { c >> k } else { c % u128(k) } }) + (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .sum, .down, .name, .alone, .left, .name),
+    0u128,
+    (k, op, a, b, c, w) { (if k == 1 then c >> k else a + b) else 99 },
+  ) == 0
+}
+example {
+  wrong(
+    Form(.numbers, .less, .element, .name, .alone, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { match k { 0 { a - b } 1 { marks[k] } else { c } } else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .less, .name, .number, .plus, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 0 then a - b else c) + c else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .name, .element, .sum, .plus, .right, .choice),
+    0i32,
+    (k, op, a, b, c, w) { (if a < b then c else a - b) + (match k { 0 { c } 1 { marks[k] } else { a + b } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .less, .name, .number, .minus, .left, .choice),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 1 then c else a - b) - (if a < b then c else a - b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .less, .element, .name, .alone, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 0 then a - b else marks[k]) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .turned, .share, .element, .alone, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { match op { add { i32(w) } less { c / i32(k) } same { marks[k] } } else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .less, .element, .name, .alone, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { match k { 1 { if a < b then marks[k] else a - b } else { c } } else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .less, .element, .name, .alone, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 1 then marks[k] else a - b) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .turned, .share, .element, .alone, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 1 then c / i32(k) else i32(w)) else 99 },
+  ) == 0
+  wrong(Form(.numbers, .name, .element, .share, .above, .left, .sum), 0i32, (k, op, a, b, c, w) {
+    if ((match k { 0 { c } 1 { marks[k] } else { c / i32(k) } }) > (a + b) else true) then 1 else 2
+  }) == 0
+  wrong(
+    Form(.zero, .element, .times, .share, .plus, .right, .times),
+    0i32,
+    (k, op, a, b, c, w) { (a * b) + (if k == 0 then marks[k] else a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .element, .times, .share, .product, .left, .sum),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 1 then a * b else marks[k]) * (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .times, .name, .less, .product, .right, .choice),
+    0i32,
+    (k, op, a, b, c, w) { (if a < b then c else a - b) * (if k == 1 then c else a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .name, .turned, .times, .xor, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { (if k == 0 then c else i32(w)) ^ c else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .sum, .share, .name, .widened, .left, .name),
+    0i32,
+    (k, op, a, b, c, w) { i32(i128((match op { add { a + b } less { c / i32(k) } same { c } })) - 1) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .times, .less, .element, .low, .right, .sum),
+    0i32,
+    (k, op, a, b, c, w) { wrap((a + b) + (match k { 0 { a * b } 1 { a - b } else { marks[k] } })) else 99 },
+  ) == 0
+}
+example {
+  wrong(
+    Form(.numbers, .turned, .share, .element, .alone, .left, .name),
+    0i64,
+    (k, op, a, b, c, w) { match k { 0 { i64(w) } 1 { c / i64(k) } else { marks[k] } } else 99 },
+  ) == 0
+  wrong(
+    Form(.within, .less, .element, .name, .alone, .left, .name),
+    0i64,
+    (k, op, a, b, c, w) { match k { 1 { if a < b then marks[k] else a - b } else { c } } else 99 },
+  ) == 0
+  wrong(Form(.variants, .less, .share, .name, .above, .right, .name), 0i64, (k, op, a, b, c, w) {
+    if (c > (match op { add { a - b } less { c / i64(k) } same { c } }) else true) then 1 else 2
+  }) == 0
+  wrong(
+    Form(.zero, .less, .name, .name, .product, .left, .sum),
+    0i64,
+    (k, op, a, b, c, w) { (if k == 0 then a - b else c) * (a + b) else 99 },
+  ) == 0
+  wrong(
+    Form(.numbers, .name, .turned, .times, .minus, .right, .sum),
+    0i64,
+    (k, op, a, b, c, w) { (a + b) - (match k { 0 { c } 1 { i64(w) } else { a * b } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.variants, .name, .element, .sum, .product, .right, .name),
+    0i64,
+    (k, op, a, b, c, w) { c * (match op { add { c } less { marks[k] } same { a + b } }) else 99 },
+  ) == 0
+  wrong(
+    Form(.question, .times, .name, .less, .product, .right, .choice),
+    0i64,
+    (k, op, a, b, c, w) { (if a < b then c else a - b) * (if k == 1 then c else a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.zero, .element, .times, .share, .xor, .right, .times),
+    0i64,
+    (k, op, a, b, c, w) { (a * b) ^ (if k == 0 then marks[k] else a * b) else 99 },
+  ) == 0
+  wrong(
+    Form(.nested, .name, .rest, .share, .product, .right, .sum),
+    0i64,
+    (k, op, a, b, c, w) { (a + b) * (if k == 1 then c % i64(k) else match k { 0 { c } else { c / i64(k) } }) else 99 },
+  ) == 0
+}

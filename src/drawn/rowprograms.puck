@@ -1,0 +1,1002 @@
+/// Programs that go over views: they look for something, count, copy and move. A compiler does several turns of such a
+/// loop at once and leaves it early, and then reads too much, takes a turn twice, or reads what a later turn has
+/// written.
+///
+/// Each program lays its views out inside larger buffers, one length after the other. What a loop looks for stands also
+/// right before a view and right behind it, where nothing may see it, and the answer takes in the whole buffer, so that
+/// a byte written beside the view shows.
+module RowPrograms
+import Decisions
+import Lists
+import Sheets
+import Supplies
+import Texts
+
+// What a function does. `a` is the view that it is about, `b` another one, which can lie in the same buffer.
+export enum Does: u8 {
+  any_of = 0
+  all_of = 1
+  place = 2         // The place of the first,
+  first_of = 3      // and the first itself.
+  counted = 4
+  total = 5
+  total_where = 6
+  ones = 7
+  ones_shared = 8
+  least = 9
+  most = 10
+  any_pair = 11
+  all_pairs = 12
+  same = 13
+  left = 14         // A loop that a `return` ends,
+  passed = 15       // one that goes on while it does not hold,
+  back = 16         // and one from the end on.
+  put_both = 17     // Puts something made of both at each place,
+  put_one = 18      // or of the one.
+  closes = 19       // Takes what stands [Row.far] further up, from the start on.
+  smears = 20       // Puts it there, so that the same comes again and again.
+  opens = 21        // Puts it there from the end on.
+  falls = 22        // Takes it from there from the end on.
+  sums_on = 23      // Each with the one before it.
+  keeps = 24        // Those that hold, one behind the other.
+  within_up = 25
+  within_down = 26
+  reversed = 27
+  filled = 28
+  items = 29
+  inserted = 30
+  removed = 31
+  removed_where = 32
+  pushed_all = 33
+  queued = 34
+  set_is_empty = 35
+  set_count = 36
+  set_first = 37
+  set_next = 38
+  set_meets = 39
+  set_holds = 40
+  set_shared = 41
+  set_join = 42
+  set_keep = 43
+  set_drop = 44
+  bytes_equal = 45
+  bytes_less = 46
+  bytes_zero = 47
+  bytes_clear = 48
+  bytes_copy = 49
+}
+
+enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 }
+
+// In a text, `#a` and `#b` are the views, `#q` is a question to the number before it, `#r` and `#z` stand between and
+// behind a pair, `#k` is a number, `#d` a distance, `#g` a fixed one, `#i` a place in a list, `#v` and `#w` what is put,
+// `#m` how many places both have, and `#t` the type.
+struct Shape { does: Does text: [u8] of: Of = .all }
+const shapes: [Shape] = [
+  Shape(does = .any_of, text = "return if any(for x in #a { x#q }) then 1 else 2"),
+  Shape(does = .all_of, text = "return if all(for x in #a { x#q }) then 1 else 2"),
+  Shape(does = .place, text = "return first_position(for x in #a where x#q) else 9999"),
+  Shape(does = .first_of, text = "return wrap(u32(first(for x in #a where x#q) else 5))"),
+  Shape(does = .counted, text = "return wrap(u32(count(for x in #a where x#q)))"),
+  Shape(does = .total, text = "var s: #t = 0\n  for x in #a { s = wrap(s + x) }\n  return wrap(u32(s))"),
+  Shape(
+    does = .total_where,
+    text = "var s: #t = 0\n  for x in #a { if x#q { s = wrap(s + x) } }\n  return wrap(u32(s))",
+  ),
+  Shape(does = .ones, text = "return wrap(u32(sum(for x in #a { u64(popcount(x)) })))", of = .unsigned),
+  Shape(
+    does = .ones_shared,
+    text = "return wrap(u32(sum(for i in 0..#m { u64(popcount(#a[i] & #b[i])) })))",
+    of = .unsigned,
+  ),
+  Shape(does = .least, text = "var m: #t = #k\n  for x in #a { m = min(m, x) }\n  return wrap(u32(m))"),
+  Shape(does = .most, text = "var m: #t = #k\n  for x in #a { m = max(m, x) }\n  return wrap(u32(m))"),
+  Shape(does = .any_pair, text = "return if any(for i in 0..#m { #a[i]#r#b[i]#z }) then 1 else 2"),
+  Shape(does = .all_pairs, text = "return if all(for i in 0..#m { #a[i]#r#b[i]#z }) then 1 else 2"),
+  Shape(does = .same, text = "return if #a[..] == #b[..] then 1 else 2"),
+  Shape(does = .left, text = "for i in 0..length(#a) { if #a[i]#q { return wrap(u32(i)) } }\n  return 9999"),
+  Shape(
+    does = .passed,
+    text = "var at: u64 = 0\n  while at < length(#a) bound 1000 {\n    if #a[at]#q { break }\n    at += 1\n  }\n  return wrap(u32(at))",
+  ),
+  Shape(
+    does = .back,
+    text = "let n = length(#a)\n  for i in 0..n { if #a[n - 1 - i]#q { return wrap(u32(i)) } }\n  return 9999",
+  ),
+  Shape(does = .put_both, text = "for i in 0..#m { #a[i] = #v }\n  return 0"),
+  Shape(does = .put_one, text = "for i in 0..length(#a) { #a[i] = #w }\n  return 0"),
+  Shape(
+    does = .closes,
+    text = "let n = length(#a)\n  if n < #d { return 3 }\n  for i in 0..n - #d { #a[i] = #a[i + #d] }\n  return 0",
+  ),
+  Shape(
+    does = .smears,
+    text = "let n = length(#a)\n  if n < #d { return 3 }\n  for i in 0..n - #d { #a[i + #d] = #a[i] }\n  return 0",
+  ),
+  Shape(
+    does = .opens,
+    text = "let n = length(#a)\n  if n < #d { return 3 }\n  let to = &#a[#d..]\n  let from = #a[0..n - #d]\n  let m = min(length(to), length(from))\n  for i in 0..m { to[m - 1 - i] = from[m - 1 - i] }\n  return 0",
+  ),
+  Shape(
+    does = .falls,
+    text = "let n = length(#a)\n  if n < #d { return 3 }\n  let to = &#a[0..n - #d]\n  let from = #a[#d..]\n  let m = min(length(to), length(from))\n  for i in 0..m { to[m - 1 - i] = from[m - 1 - i] }\n  return 0",
+  ),
+  Shape(does = .sums_on, text = "for i in 1..length(#a) { #a[i] = wrap(#a[i] + #a[i - 1]) }\n  return 0"),
+  Shape(
+    does = .keeps,
+    text = "var n: u32 = 0\n  for i in 0..length(#a) {\n    let x = #a[i]\n    if x#q {\n      #a[n] = x else { break }\n      n = wrap(n + 1)\n    }\n  }\n  return n",
+  ),
+  Shape(
+    does = .within_up,
+    text = "let n = i64(length(#a)) - max(#d, #g)\n  return if Views.copy_within(items = #a, to = #d, from = #g, count = n) then 1 else 2",
+  ),
+  Shape(
+    does = .within_down,
+    text = "let n = i64(length(#a)) - max(#d, #g)\n  return if Views.copy_within(items = #a, to = #g, from = #d, count = n) then 1 else 2",
+  ),
+  Shape(does = .reversed, text = "Views.reverse(items = #a)\n  return 0"),
+  Shape(does = .filled, text = "Views.fill(to = #a, value = #k)\n  return 0"),
+  Shape(does = .items, text = "Views.copy_items(to = #a, from = #b) else { return 3 }\n  return 0"),
+  Shape(
+    does = .inserted,
+    text = "let l = stack(Lists.List(memory = #a, count = sat(u32(min(length(#a), 5 * u64(#d))))))\n  return if l.insert(index = #i, item = #k) then l.count else 9999",
+  ),
+  Shape(
+    does = .removed,
+    text = "let l = stack(Lists.List(memory = #a, count = sat(u32(min(length(#a), 5 * u64(#d))))))\n  let x = l.remove(index = #i) else { return 9999 }\n  #a[l.count] = 0 else { return 8888 }\n  return wrap(u32(x))",
+  ),
+  Shape(
+    does = .removed_where,
+    text = "let l = stack(Lists.List(memory = #a, count = sat(u32(min(length(#a), 5 * u64(#d))))))\n  let gone = l.remove_where((x) { x#q })\n  for i in 0..gone { #a[l.count + i] = 0 else { break } }\n  return gone",
+  ),
+  Shape(
+    does = .pushed_all,
+    text = "let l = stack(Lists.List(memory = #a, count = sat(u32(min(length(#a), 5 * u64(#d))))))\n  return if l.push_all(#b) then l.count else 9999",
+  ),
+  Shape(
+    does = .queued,
+    text = "let l = stack(Queues.Queue(#t))\n  for x in #a { if not l.push(x) { break } }\n  let x = l.pop() else { return 9999 }\n  for i in 0..min(length(#a), 32) { #a[i] = l.items[i] }\n  return wrap(u32(x))",
+  ),
+  Shape(does = .set_is_empty, text = "return if BitSets.is_empty(of = #a) then 1 else 2", of = .words),
+  Shape(does = .set_count, text = "return BitSets.count(of = #a)", of = .words),
+  Shape(does = .set_first, text = "return BitSets.first(of = #a) else 99999", of = .words),
+  Shape(does = .set_next, text = "return BitSets.next(of = #a, after = #d * 97) else 99999", of = .words),
+  Shape(does = .set_meets, text = "return if BitSets.meets(a = #a, b = #b) then 1 else 2", of = .words),
+  Shape(does = .set_holds, text = "return if BitSets.holds(all = #a, of = #b) then 1 else 2", of = .words),
+  Shape(does = .set_shared, text = "return BitSets.shared(a = #a, b = #b)", of = .words),
+  Shape(does = .set_join, text = "BitSets.join(to = #a, more = #b)\n  return 0", of = .words),
+  Shape(does = .set_keep, text = "BitSets.keep(of = #a, only = #b)\n  return 0", of = .words),
+  Shape(does = .set_drop, text = "BitSets.drop(from = #a, those = #b)\n  return 0", of = .words),
+  Shape(does = .bytes_equal, text = "return if Views.equal(a = #a, b = #b) then 1 else 2", of = .bytes),
+  Shape(does = .bytes_less, text = "return if Views.is_less(a = #a, b = #b) then 1 else 2", of = .bytes),
+  Shape(does = .bytes_zero, text = "return if Views.is_zero(of = #a) then 1 else 2", of = .bytes),
+  Shape(does = .bytes_clear, text = "Views.clear(of = #a)\n  return 0", of = .bytes),
+  Shape(does = .bytes_copy, text = "Views.copy(to = #a, from = #b) else { return 3 }\n  return 0", of = .bytes)
+]
+
+// What a number is asked, and what two are. The last two ask for shared bits.
+const orders: [[u8]] = [" == ", " != ", " < ", " >= ", " > ", " <= ", " & ", " & "]
+const both: [[u8]] = [
+  "#b[i]",
+  "wrap(#a[i] + #b[i])",
+  "#a[i] & ~#b[i]",
+  "#a[i] | #b[i]",
+  "if #a[i]#q then #b[i] else #a[i]",
+  "max(#a[i], #b[i])",
+  "wrap(#b[i] - #a[i])",
+  "wrap(#b[i] * #k)",
+]
+const alone: [[u8]] = ["#k", "wrap(#a[i] + #k)", "if #a[i]#q then #k else #a[i]", "#a[i] ^ #k", "#a[i] >> 1"]
+
+// A function: what it does, and what it is given.
+export struct Row {
+  does: Does = .any_of
+  order: u32 in 0..8 = 0
+  puts: u32 in 0..8 = 0
+  k: u64 = 0
+  is_open: bool = false     // Whether the number comes from the caller, as [Program.k].
+  far: u32 = 1
+  is_far_open: bool = false  // Whether the distance changes with each turn.
+  fixed: u32 = 0            // Another distance.
+  is_behind: bool = false   // Whether a place in a list counts from its end.
+}
+
+// How a number follows from the turn: `(turn * by + from) % under`.
+export struct Rule { by: u32 = 0 from: u32 = 0 under: u32 = 1 }
+
+const most_rows: u32 = 4
+const most_cells: u32 = 528
+
+/// A drawn program.
+export struct Program {
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  bits: u32 in 0..=64
+  signed: bool
+  rows: Lists.List(Row)
+  longest: u32 in 0..=200
+  buffer: u32 in 0..=264
+  k: u64
+  hit: u64
+  // The rules of a turn.
+  rises: bool               // Whether the length rises by one each turn.
+  length: Rule
+  start: Rule
+  other_length: Rule
+  other_start: Rule
+  far: Rule
+  place: Rule
+  other_place: Rule
+  fill: Rule
+  fill_shift: u32
+  fill_mask: u32
+  fill_or: u32
+  spread: u64
+  is_shared: bool           // Whether both views lie in one buffer.
+  is_equal: bool            // Whether as many places as both have hold the same at first.
+  is_twin: bool             // Whether the second hit stands at the place of the first.
+  has_guards: bool
+  is_last: bool             // Whether the views end where their buffers do.
+  // What the texts have used.
+  uses_b: bool
+  uses_k: bool
+  uses_d: bool
+  uses_views: bool
+  uses_lists: bool
+  uses_queues: bool
+  uses_sets: bool
+  // Both buffers, one behind the other, and where the views lie in them.
+  cells: [u64; most_cells]
+  a: u32
+  n: u32
+  b: u32
+  m: u32
+  d: u32
+  body: Sheets.Sheet
+  sheet: Sheets.Sheet
+}
+
+// ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
+
+positional fn cut(p: &Program, a: u64) -> u64 {
+  let away = 64 - max(p.bits, 1)
+  return if p.signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
+}
+positional fn rank(p: &Program, a: u64) -> u64 { return if p.signed then a ^ (1 << 63) else a }
+positional fn is_less(p: &Program, a: u64, b: u64) -> bool { return rank(&p, a) < rank(&p, b) }
+positional fn lowest(p: &Program) -> u64 { return if p.signed then cut(&p, 1 << (max(p.bits, 1) - 1)) else 0 }
+positional fn highest(p: &Program) -> u64 {
+  return if p.signed then (greatest(u64) >> 1) >> (64 - max(p.bits, 1)) else cut(&p, greatest(u64))
+}
+
+positional fn put_number(p: &Program, to: &Sheets.Sheet, a: u64) {
+  let digits = stack([u8; Texts.longest_number])
+  if p.signed and a >> 63 == 1 {
+    to.put("-")
+    to.put(Texts.decimal(wrap(0 - a), digits))
+  } else {
+    to.put(Texts.decimal(a, digits))
+  }
+}
+
+positional fn draw_number(p: &Program) -> u64 {
+  let q = p.drawn.below(10)
+  if q < 2 { return u64(q) }
+  if q == 2 { return highest(&p) }
+  if q == 3 { return lowest(&p) }
+  if q == 4 { return cut(&p, greatest(u64)) }
+  if q < 7 { return cut(&p, 1 << p.drawn.below(clamp(p.bits, 1, 64))) }
+  if q < 9 { return u64(p.drawn.below(100)) }
+  let high = p.drawn.word()
+  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+}
+
+positional fn put_type(p: &Program, to: &Sheets.Sheet) { to.count(if p.signed then "i" else "u", p.bits) }
+
+positional fn is_so(p: &Program, order: u32, a: u64, b: u64) -> bool {
+  return match order {
+    0 { a == b }
+    1 { a != b }
+    2 { is_less(&p, a, b) }
+    3 { not is_less(&p, a, b) }
+    4 { is_less(&p, b, a) }
+    5 { not is_less(&p, b, a) }
+    6 { a & b != 0 }
+    else { a & b == 0 }
+  }
+}
+
+// ---- Drawing
+
+// Whether nobody could say no to it, or yes, so that the compiler refuses the question.
+positional fn is_idle(p: &Program, one: Row) -> bool {
+  if one.is_open or one.order < 2 { return false }
+  if one.order < 4 { return one.k == lowest(&p) or (one.order == 2 and one.k == highest(&p)) }
+  if one.order < 6 { return one.k == highest(&p) or one.k == lowest(&p) }
+  return one.k == 0 or one.k == cut(&p, greatest(u64))
+}
+
+// A question that mostly tells a hit from what stands elsewhere.
+positional fn draw_asked(p: &Program, one: &Row) {
+  let tells = p.drawn.is_so(80)
+  let is_wanted = one.does != .all_of
+  for _ in 0..8 {
+    one.order = p.drawn.below(8)
+    one.is_open = p.drawn.is_so(40)
+    one.k = if one.is_open then p.k else if p.drawn.is_so(50) then p.hit else draw_number(&p)
+    if is_idle(&p, one) { continue }
+    if not tells { return }
+    let of_hit = is_so(&p, one.order, p.hit, one.k) == is_wanted
+    let of_others = is_so(&p, one.order, filled(&p, 1, 0), one.k) == is_wanted
+        or is_so(&p, one.order, filled(&p, 5, 3), one.k) == is_wanted
+    if of_hit and not of_others { return }
+  }
+  one.order = if is_wanted then 0 else 1
+  one.is_open = false
+  one.k = p.hit
+}
+
+positional fn draw_rule(p: &Program, under: u32) -> Rule {
+  return Rule(by = p.drawn.below(40), from = p.drawn.below(40), under = max(under, 1))
+}
+
+positional fn at_turn(of: Rule, t: u32) -> u32 { return wrap(t * of.by + of.from) % max(of.under, 1) }
+
+// The number that a buffer has at [i] in the turn [t] before anything else is put there.
+positional fn filled(p: &Program, i: u32, t: u32) -> u64 {
+  let mixed: u32 = wrap(i * p.fill.by + t * p.fill.under + p.fill.from)
+  let small = ((mixed >> min(p.fill_shift, 31)) & p.fill_mask) | p.fill_or
+  return cut(&p, wrap(u64(small) * p.spread))
+}
+
+positional fn draw_row(p: &Program) {
+  let one = stack(Row)
+  let start = p.drawn.below(clamp(length(shapes), 1, 64))
+  // The next one that is for numbers of this kind.
+  for k in 0..length(shapes) {
+    let shape = shapes[(start + k) % length(shapes)]
+    let fits = match shape.of {
+      all { true }
+      unsigned { not p.signed }
+      words { p.bits == 64 and not p.signed }
+      bytes { p.bits == 8 and not p.signed }
+    }
+    // [Views.copy] says nothing of bytes that change on the way.
+    if fits and not (shape.does == .bytes_copy and p.is_shared) {
+      one.does = shape.does
+      break
+    }
+  }
+  one.puts = p.drawn.below(8)
+  let far = p.drawn.below(10)
+  one.far = if far < 5 then 1 + p.drawn.below(4) else if far < 9 then 1 + p.drawn.below(40) else 64
+  one.is_far_open = p.drawn.is_so(50)
+  one.fixed = p.drawn.below(20)
+  one.is_behind = p.drawn.is_so(40)
+  draw_asked(&p, &one)
+  p.room.push(&p.rows, one)
+}
+
+// ---- Writing
+
+positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) depth 2 - level bound 100000 {
+  let to = &p.body
+  var is_code = false
+  for c in text {
+    if not is_code {
+      if c == '#' { is_code = true } else { p.room.push(&p.body.text, c) }
+      continue
+    }
+    is_code = false
+    if c == 'a' {
+      to.put("a")
+    } else if c == 'b' {
+      to.put("b")
+      p.uses_b = true
+    } else if c == 'm' {
+      to.put("min(length(a), length(b))")
+      p.uses_b = true
+    } else if c == 't' {
+      put_type(&p, &p.body)
+    } else if c == 'k' {
+      put_k(&p, one)
+    } else if c == 'q' {
+      to.put(orders[one.order])
+      put_k(&p, one)
+      if one.order == 6 { to.put(" != 0") }
+      if one.order == 7 { to.put(" == 0") }
+    } else if c == 'r' {
+      to.put(orders[one.order])
+    } else if c == 'z' {
+      if one.order == 6 { to.put(" != 0") }
+      if one.order == 7 { to.put(" == 0") }
+    } else if c == 'd' {
+      if one.is_far_open {
+        to.put("d")
+        p.uses_d = true
+      } else {
+        to.count("", one.far)
+      }
+    } else if c == 'g' {
+      to.count("", one.fixed)
+    } else if c == 'i' {
+      to.count(if one.is_behind then "i64(l.count) - " else "", one.fixed)
+    } else if c == 'v' {
+      if level == 0 { spell(&p, one, both[one.puts], 1) }
+    } else if c == 'w' {
+      if level == 0 { spell(&p, one, alone[one.puts % 5], 1) }
+    }
+  }
+}
+
+positional fn put_k(p: &Program, one: Row) {
+  if one.is_open {
+    p.body.put("k")
+    p.uses_k = true
+  } else {
+    put_number(&p, &p.body, one.k)
+  }
+}
+
+positional fn is_writer(does: Does) -> bool {
+  let own = u8(does)
+  return (own >= u8(Does.put_both) and own <= u8(Does.queued))
+      or does == .set_join
+      or does == .set_keep
+      or does == .set_drop
+      or does == .bytes_clear
+      or does == .bytes_copy
+}
+
+struct Uses { b: bool = false k: bool = false d: bool = false }
+
+positional fn write_row(p: &Program, number: u32, one: Row) -> Uses {
+  p.uses_b = false
+  p.uses_k = false
+  p.uses_d = false
+  p.body.begin(p.room)
+  let shape = first(for it in shapes where it.does == one.does) else shapes[0]
+  spell(&p, one, shape.text, 0)
+  let own = u8(one.does)
+  if own >= u8(Does.within_up) and own <= u8(Does.items) { p.uses_views = true }
+  if own >= u8(Does.inserted) and own <= u8(Does.pushed_all) { p.uses_lists = true }
+  if one.does == .queued { p.uses_queues = true }
+  if own >= u8(Does.set_is_empty) and own <= u8(Does.set_drop) { p.uses_sets = true }
+  if own >= u8(Does.bytes_equal) { p.uses_views = true }
+  let to = &p.sheet
+  to.count("fn f", number)
+  to.put(if is_writer(one.does) then "(a: &[" else "(a: [")
+  put_type(&p, &p.sheet)
+  if p.uses_b {
+    to.put("], b: [")
+    put_type(&p, &p.sheet)
+  }
+  to.put("]")
+  if p.uses_k {
+    to.put(", k: ")
+    put_type(&p, &p.sheet)
+  }
+  if p.uses_d { to.put(", d: u32") }
+  to.put(") -> u32 {\n  ")
+  to.put(p.body.text.used())
+  to.put("\n}\n")
+  return Uses(b = p.uses_b, k = p.uses_k, d = p.uses_d)
+}
+
+positional fn put_rule(p: &Program, name: [u8], add: u32, of: Rule) {
+  let to = &p.sheet
+  to.put("    let ")
+  to.put(name)
+  to.put(" = ")
+  if add != 0 { to.count("", add) }
+  to.count(if add != 0 then " + wrap(t * " else "wrap(t * ", of.by)
+  to.count(" + ", of.from)
+  to.count(") % ", of.under)
+  to.put("\n")
+}
+
+positional fn put_fill(p: &Program, name: [u8], further: u32) {
+  let to = &p.sheet
+  to.count("    for i: u32 in 0..", p.buffer)
+  to.count(" {\n      let c: u32 = wrap(i * ", p.fill.by)
+  to.count(" + t * ", p.fill.under)
+  to.count(" + ", wrap(p.fill.from + further * p.fill.by))
+  to.put(")\n      ")
+  to.put(name)
+  to.put("[i] = wrap(")
+  put_type(&p, &p.sheet)
+  to.count("(((c >> ", p.fill_shift)
+  to.count(") & ", p.fill_mask)
+  to.count(") | ", p.fill_or)
+  to.put(") * ")
+  put_number(&p, &p.sheet, p.spread)
+  to.put(")\n    }\n")
+}
+
+positional fn put_hit(p: &Program, name: [u8], place: [u8]) {
+  let to = &p.sheet
+  to.put(name)
+  to.put("[")
+  to.put(place)
+  to.put("] = ")
+  put_number(&p, &p.sheet, p.hit)
+}
+
+// Calls each function in a line behind [before], and puts what it says into `h`. Returns whether one of them writes.
+positional fn put_calls(p: &Program, uses: [Uses], before: [u8]) -> bool {
+  let to = &p.sheet
+  var writes = false
+  for k: u32 in 0..length(uses) {
+    let own = uses[k]
+    let row = p.rows.get(k) else { break }
+    writes = writes or is_writer(row.does)
+    to.put(before)
+    to.count("h = wrap(h * 31 + f", k)
+    to.put("(a = a")
+    if own.b { to.put(", b = b") }
+    if own.k { to.put(", k = k") }
+    if own.d { to.put(", d = d") }
+    to.put("))\n")
+  }
+  return writes
+}
+
+// Takes each element into `h`, behind the head of a loop in [before].
+positional fn put_sum(p: &Program, before: [u8]) {
+  p.sheet.put(before)
+  p.sheet.put(if p.bits == 64 then " { h = wrap((h * 31 + wrap(u32(z))) * 31 + wrap(u32(z >> 32))) }\n"
+      else " { h = wrap(h * 31 + wrap(u32(z))) }\n")
+}
+
+// A `property` that has the functions say the same of views that begin or end where memory does, with pages that are not
+// there beside them, and of copies in the middle of buffers.
+positional fn write_property(p: &Program, uses: [Uses]) {
+  let to = &p.sheet
+  to.put("fn each(a: &[")
+  put_type(&p, &p.sheet)
+  to.put("], b: [")
+  put_type(&p, &p.sheet)
+  to.put("], k: ")
+  put_type(&p, &p.sheet)
+  to.put(", d: u32) -> u32 {\n  var h: u32 = 0\n")
+  let _ = put_calls(&p, uses, "  ")
+  put_sum(&p, "  for z in a")
+  to.put("  return h\n}\nproperty(")
+  for k in 0..2 {
+    to.put(if k == 0 then "a: [" else "b: [")
+    put_type(&p, &p.sheet)
+    to.count("; ", p.longest)
+    to.count(if k == 0 then "], n: u32 in 0..=" else "], m: u32 in 0..=", p.longest)
+    to.put(", ")
+  }
+  to.put("ends: bool, k: ")
+  put_type(&p, &p.sheet)
+  to.put(", d: u32 in 0..=40) {\n")
+  for k in 0..2 {
+    to.put(if k == 0 then "  let x = view_from_pointer(&[" else "  let y = view_from_pointer([")
+    put_type(&p, &p.sheet)
+    to.put(if k == 0 then "], address(a) + (if ends then " else "], address(b) + (if ends then ")
+    to.count("", p.longest)
+    to.put(if k == 0 then " - n else 0) * size(" else " - m else 0) * size(")
+    put_type(&p, &p.sheet)
+    to.put(if k == 0 then "), n)\n" else "), m)\n")
+    to.put(if k == 0 then "  let one = stack([" else "  let two = stack([")
+    put_type(&p, &p.sheet)
+    to.count("; ", wrap(p.longest + 16))
+    to.put(if k == 0 then "])\n  let u = &one[3..3 + n]\n  for i in 0..n { u[i] = x[i] }\n"
+        else "])\n  let v = &two[5..5 + m]\n  for i in 0..m { v[i] = y[i] }\n")
+  }
+  to.put("  each(a = u, b = v, k = k, d = d) == each(a = x, b = y, k = k, d = d)\n}\n")
+}
+
+positional fn write_all(p: &Program, uses: [Uses]) {
+  let to = &p.sheet
+  let any_b = any(for one in uses { one.b })
+  let any_d = any(for one in uses { one.d })
+  let has_b = any_b and not p.is_shared
+  to.put("fn all(q: u32, k: ")
+  put_type(&p, &p.sheet)
+  to.put(") -> u32 {\n  let one = stack([")
+  put_type(&p, &p.sheet)
+  to.count("; ", p.buffer)
+  to.put("])\n")
+  if has_b {
+    to.put("  let two = stack([")
+    put_type(&p, &p.sheet)
+    to.count("; ", p.buffer)
+    to.put("])\n")
+  }
+  to.put("  var h: u32 = 0\n")
+  to.count("  for turn: u32 in 0..", p.longest + 1)
+  to.put(" {\n    let t = wrap(turn + q)\n")
+  if p.rises { to.put("    let n = turn\n") } else { put_rule(&p, "n", 0, p.length) }
+  if p.is_last {
+    to.count("    let s = ", p.buffer)
+    to.put(" - n\n")
+  } else {
+    put_rule(&p, "s", 8, p.start)
+  }
+  if any_b {
+    put_rule(&p, "m", 0, p.other_length)
+    if p.is_last {
+      to.count("    let e = ", p.buffer)
+      to.put(" - m\n")
+    } else {
+      put_rule(&p, "e", 8, p.other_start)
+    }
+  }
+  if any_d { put_rule(&p, "d", 0, p.far) }
+  put_fill(&p, "one", 0)
+  if has_b { put_fill(&p, "two", 3) }
+  if has_b and p.is_equal { to.put("    for i in 0..min(n, m) { two[e + i] = one[s + i] }\n") }
+  if p.has_guards {
+    to.put("    ")
+    put_hit(&p, "one", "s - 1")
+    if not p.is_last {
+      to.put("\n    ")
+      put_hit(&p, "one", "s + n")
+    }
+    to.put("\n")
+    if has_b {
+      to.put("    ")
+      put_hit(&p, "two", "e - 1")
+      if not p.is_last {
+        to.put("\n    ")
+        put_hit(&p, "two", "e + m")
+      }
+      to.put("\n")
+    }
+  }
+  to.count("    let x = wrap(t * ", p.place.by)
+  to.count(" + ", p.place.from)
+  to.put(") % (n + 3)\n    if x < n { ")
+  put_hit(&p, "one", "s + x")
+  to.put(" }\n")
+  if has_b {
+    if p.is_twin {
+      to.put("    if x < m { ")
+      put_hit(&p, "two", "e + x")
+    } else {
+      to.count("    let y = wrap(t * ", p.other_place.by)
+      to.count(" + ", p.other_place.from)
+      to.put(") % (m + 3)\n    if y < m { ")
+      put_hit(&p, "two", "e + y")
+    }
+    to.put(" }\n")
+  }
+  to.put("    let a = &one[s..s + n]\n")
+  if any_b { to.put(if p.is_shared then "    let b = one[e..e + m]\n" else "    let b = two[e..e + m]\n") }
+  let writes = put_calls(&p, uses, "    ")
+  if writes { put_sum(&p, "    for z in one") }
+  to.put("  }\n  return h\n}\n")
+}
+
+// ---- The model. It takes one element after the other, as the text says.
+
+positional fn get(p: &Program, at: u32) -> u64 { return p.cells[at] else 0 }
+positional fn set(p: &Program, at: u32, x: u64) { p.cells[at] = cut(&p, x) else { return } }
+positional fn of_a(p: &Program, i: u32) -> u64 { return get(&p, wrap(p.a + i)) }
+positional fn of_b(p: &Program, i: u32) -> u64 { return get(&p, wrap(p.b + i)) }
+positional fn put_a(p: &Program, i: u32, x: u64) { set(&p, wrap(p.a + i), x) }
+positional fn low(x: u64) -> u32 { return wrap(u32(x)) }
+
+// Counts the bits that are set, one by one.
+positional fn ones_of(x: u64) -> u32 {
+  var all: u32 = 0
+  for i in 0..64u32 { if (x >> i) & 1 == 1 { all = wrap(all + 1) } }
+  return all
+}
+
+// The place of the first bit from [from] on in the view, or a number that no set has.
+positional fn next_bit(p: &Program, from: u32) -> u32 {
+  for i in from..wrap(p.n * 64) { if (of_a(&p, i / 64) >> (i % 64)) & 1 == 1 { return i } }
+  return 99999
+}
+
+positional fn put_of(p: &Program, one: Row, k: u64, a: u64, b: u64) -> u64 {
+  if one.does == .put_both {
+    return match one.puts {
+      0 { b }
+      1 { wrap(a + b) }
+      2 { a & ~b }
+      3 { a | b }
+      4 { if is_so(&p, one.order, a, k) then b else a }
+      5 { if is_less(&p, a, b) then b else a }
+      6 { wrap(b - a) }
+      else { wrap(b * k) }
+    }
+  }
+  return match one.puts % 5 {
+    0 { k }
+    1 { wrap(a + k) }
+    2 { if is_so(&p, one.order, a, k) then k else a }
+    3 { a ^ k }
+    else { if p.signed then wrap(u64(wrap(i64(a)) >> 1)) else a >> 1 }
+  }
+}
+
+positional fn work(p: &Program, one: Row) -> u32 {
+  let n = p.n
+  let k = one.k
+  let d = if one.is_far_open then p.d else one.far
+  let pairs = min(n, p.m)
+  let held: u32 = min(n, sat(5 * d))        // How many a list holds.
+  let q = one.order
+  match one.does {
+    any_of { return if any(for i in 0..n { is_so(&p, q, of_a(&p, i), k) }) then 1 else 2 }
+    all_of { return if all(for i in 0..n { is_so(&p, q, of_a(&p, i), k) }) then 1 else 2 }
+    place, left {
+      for i in 0..n { if is_so(&p, q, of_a(&p, i), k) { return i } }
+      return 9999
+    }
+    first_of {
+      for i in 0..n { if is_so(&p, q, of_a(&p, i), k) { return low(of_a(&p, i)) } }
+      return 5
+    }
+    passed {
+      for i in 0..n { if is_so(&p, q, of_a(&p, i), k) { return i } }
+      return n
+    }
+    back {
+      for i in 0..n { if is_so(&p, q, of_a(&p, sat(n - 1 - i)), k) { return i } }
+      return 9999
+    }
+    counted {
+      var all: u32 = 0
+      for i in 0..n { if is_so(&p, q, of_a(&p, i), k) { all = wrap(all + 1) } }
+      return all
+    }
+    total, total_where {
+      var all: u64 = 0
+      for i in 0..n { if one.does == .total or is_so(&p, q, of_a(&p, i), k) { all = wrap(all + of_a(&p, i)) } }
+      return low(cut(&p, all))
+    }
+    ones, set_count {
+      var all: u32 = 0
+      for i in 0..n { all = wrap(all + ones_of(of_a(&p, i))) }
+      return all
+    }
+    ones_shared, set_shared {
+      var all: u32 = 0
+      for i in 0..pairs { all = wrap(all + ones_of(of_a(&p, i) & of_b(&p, i))) }
+      return all
+    }
+    least, most {
+      var own = k
+      for i in 0..n {
+        let x = of_a(&p, i)
+        let is_nearer = if one.does == .least then is_less(&p, x, own) else is_less(&p, own, x)
+        if is_nearer { own = x }
+      }
+      return low(own)
+    }
+    any_pair { return if any(for i in 0..pairs { is_so(&p, q, of_a(&p, i), of_b(&p, i)) }) then 1 else 2 }
+    all_pairs { return if all(for i in 0..pairs { is_so(&p, q, of_a(&p, i), of_b(&p, i)) }) then 1 else 2 }
+    same, bytes_equal {
+      return if n == p.m and all(for i in 0..n { of_a(&p, i) == of_b(&p, i) }) then 1 else 2
+    }
+    bytes_less {
+      for i in 0..pairs {
+        if of_a(&p, i) != of_b(&p, i) { return if of_a(&p, i) < of_b(&p, i) then 1 else 2 }
+      }
+      return if n < p.m then 1 else 2
+    }
+    put_both { for i in 0..pairs { put_a(&p, i, put_of(&p, one, k, of_a(&p, i), of_b(&p, i))) } }
+    put_one { for i in 0..n { put_a(&p, i, put_of(&p, one, k, of_a(&p, i), 0)) } }
+    closes {
+      if n < d { return 3 }
+      for i in 0..n - d { put_a(&p, i, of_a(&p, i + d)) }
+    }
+    smears {
+      if n < d { return 3 }
+      for i in 0..n - d { put_a(&p, i + d, of_a(&p, i)) }
+    }
+    opens {
+      if n < d { return 3 }
+      for i in 0..n - d { put_a(&p, sat(n - 1 - i), of_a(&p, sat(n - 1 - i - d))) }
+    }
+    falls {
+      if n < d { return 3 }
+      for i in 0..n - d { put_a(&p, sat(n - 1 - i - d), of_a(&p, sat(n - 1 - i))) }
+    }
+    sums_on { for i in 1..n { put_a(&p, i, wrap(of_a(&p, i) + of_a(&p, i - 1))) } }
+    keeps, removed_where {
+      let end = if one.does == .keeps then n else held
+      var kept: u32 = 0
+      for i in 0..end {
+        let x = of_a(&p, i)
+        if is_so(&p, q, x, k) == (one.does == .keeps) {
+          put_a(&p, kept, x)
+          kept = wrap(kept + 1)
+        }
+      }
+      if one.does == .keeps { return kept }
+      for i in kept..end { put_a(&p, i, 0) }
+      return sat(end - kept)
+    }
+    within_up { return moved(&p, d, one.fixed) }
+    within_down { return moved(&p, one.fixed, d) }
+    reversed {
+      for i in 0..n / 2 {
+        let x = of_a(&p, i)
+        put_a(&p, i, of_a(&p, sat(n - 1 - i)))
+        put_a(&p, sat(n - 1 - i), x)
+      }
+    }
+    filled { for i in 0..n { put_a(&p, i, k) } }
+    items, bytes_copy {
+      if p.m > n { return 3 }
+      for i in 0..p.m { put_a(&p, i, of_b(&p, i)) }
+    }
+    inserted {
+      let at = if one.is_behind then i64(held) - one.fixed else i64(one.fixed)
+      if at < 0 or at > held or held >= n { return 9999 }
+      let place = wrap(u32(at))
+      for i in 0..sat(held - place) { put_a(&p, sat(held - i), of_a(&p, sat(held - 1 - i))) }
+      put_a(&p, place, k)
+      return wrap(held + 1)
+    }
+    removed {
+      let at = if one.is_behind then i64(held) - one.fixed else i64(one.fixed)
+      if at < 0 or at >= held { return 9999 }
+      let place = wrap(u32(at))
+      let gone = of_a(&p, place)
+      for i in wrap(place + 1)..held { put_a(&p, sat(i - 1), of_a(&p, i)) }
+      put_a(&p, sat(held - 1), 0)
+      return low(gone)
+    }
+    pushed_all {
+      if held + p.m > n { return 9999 }
+      for i in 0..p.m { put_a(&p, wrap(held + i), of_b(&p, i)) }
+      return wrap(held + p.m)
+    }
+    queued {
+      if n == 0 { return 9999 }
+      let first = of_a(&p, 0)
+      let end = min(n, 32)
+      for i in 1..end { put_a(&p, i - 1, of_a(&p, i)) }
+      put_a(&p, sat(end - 1), 0)
+      return low(first)
+    }
+    set_is_empty, bytes_zero { return if all(for i in 0..n { of_a(&p, i) == 0 }) then 1 else 2 }
+    set_first { return next_bit(&p, 0) }
+    set_next { return next_bit(&p, wrap(d * 97 + 1)) }
+    set_meets { return if any(for i in 0..pairs { of_a(&p, i) & of_b(&p, i) != 0 }) then 1 else 2 }
+    set_holds {
+      for i in 0..p.m { if of_b(&p, i) & ~(if i < n then of_a(&p, i) else 0) != 0 { return 2 } }
+      return 1
+    }
+    set_join { for i in 0..pairs { put_a(&p, i, of_a(&p, i) | of_b(&p, i)) } }
+    set_keep { for i in 0..n { put_a(&p, i, if i < p.m then of_a(&p, i) & of_b(&p, i) else 0) } }
+    set_drop { for i in 0..pairs { put_a(&p, i, of_a(&p, i) & ~of_b(&p, i)) } }
+    bytes_clear { for i in 0..n { put_a(&p, i, 0) } }
+  }
+  return 0
+}
+
+// Has all from [from] on stand from [to] on as it was before.
+positional fn moved(p: &Program, to: u32, from: u32) -> u32 {
+  if p.n < max(to, from) { return 2 }
+  let was = stack([u64; most_cells])
+  for i in 0..p.n { was[i] = of_a(&p, i) else { break } }
+  for i in 0..sat(p.n - max(to, from)) { put_a(&p, wrap(to + i), was[from + i] else 0) }
+  return 1
+}
+
+// What `all` gives.
+positional fn run(p: &Program, q: u32) -> u32 {
+  var h: u32 = 0
+  let two = p.buffer
+  let writes = any(for one in p.rows.used() { is_writer(one.does) })
+  for turn in 0..p.longest + 1 {
+    let t: u32 = wrap(turn + q)
+    p.n = if p.rises then turn else at_turn(p.length, t)
+    // At the end of the buffer nothing stands behind the view.
+    p.a = if p.is_last then sat(two - p.n) else wrap(8 + at_turn(p.start, t))
+    p.m = at_turn(p.other_length, t)
+    let other: u32 = if p.is_last then sat(two - p.m) else wrap(8 + at_turn(p.other_start, t))
+    p.b = if p.is_shared then other else wrap(two + other)
+    p.d = at_turn(p.far, t)
+    for i in 0..two {
+      set(&p, i, filled(&p, i, t))
+      set(&p, two + i, filled(&p, wrap(i + 3), t))
+    }
+    if not p.is_shared and p.is_equal { for i in 0..min(p.n, p.m) { set(&p, wrap(two + other + i), of_a(&p, i)) } }
+    if p.has_guards {
+      set(&p, sat(p.a - 1), p.hit)
+      set(&p, wrap(two + other - 1), p.hit)
+      if not p.is_last {
+        set(&p, wrap(p.a + p.n), p.hit)
+        set(&p, wrap(two + other + p.m), p.hit)
+      }
+    }
+    let place = wrap(t * p.place.by + p.place.from) % max(wrap(p.n + 3), 1)
+    if place < p.n { put_a(&p, place, p.hit) }
+    let next = if p.is_twin then place else wrap(t * p.other_place.by + p.other_place.from) % max(wrap(p.m + 3), 1)
+    if next < p.m { set(&p, wrap(two + other + next), p.hit) }
+    for one in p.rows.used() { h = wrap(h * 31 + work(&p, one)) }
+    if writes {
+      for i in 0..two {
+        let x = get(&p, i)
+        h = wrap(h * 31 + low(x))
+        if p.bits == 64 { h = wrap(h * 31 + low(x >> 32)) }
+      }
+    }
+  }
+  return h
+}
+
+// ---- The whole
+
+/// Draws a program from the decisions of [p], into [Program.sheet]. All memory comes from [room].
+export positional fn draw(p: &Program, room: Supplies.Supply) {
+  p.room = room
+  p.rows = Lists.List(memory = [])
+  p.sheet.begin(room)
+  p.uses_views = false
+  p.uses_lists = false
+  p.uses_queues = false
+  p.uses_sets = false
+  let size = p.drawn.below(10)
+  p.bits = if size < 3 then 64 else if size < 5 then 32 else if size < 7 then 16 else 8
+  p.signed = p.drawn.is_so(30)
+  let long = p.drawn.below(10)
+  p.longest = if long < 3 then 20 else if long < 7 then 70 else if long < 9 then 140 else 200
+  p.buffer = p.longest + 64
+  p.k = draw_number(&p)
+  p.hit = draw_number(&p)
+  p.rises = p.drawn.is_so(70)
+  p.length = draw_rule(&p, p.longest + 1)
+  p.start = draw_rule(&p, 24)
+  p.other_length = if p.drawn.is_so(60) and not p.rises then p.length else draw_rule(&p, p.longest + 1)
+  p.other_start = draw_rule(&p, 40)
+  p.far = draw_rule(&p, 41)
+  p.place = draw_rule(&p, 1)
+  p.other_place = draw_rule(&p, 1)
+  // Mostly small odd numbers, or the same one everywhere, and now and then any.
+  p.fill = draw_rule(&p, 1 + p.drawn.below(40))
+  p.fill_shift = p.drawn.below(4)
+  let fill = p.drawn.below(10)
+  p.fill_mask = if fill < 3 then 0 else if fill < 5 then 3 else 63
+  p.fill_or = if fill < 7 then p.drawn.below(2) else 0
+  p.spread = if p.drawn.is_so(30) then max(1, draw_number(&p) & (highest(&p) >> 1)) else 1
+  p.is_shared = p.drawn.is_so(25)
+  p.is_equal = p.drawn.is_so(50)
+  p.is_twin = p.drawn.is_so(50)
+  p.has_guards = p.drawn.is_so(85)
+  p.is_last = p.drawn.is_so(25)
+  let count = 1 + p.drawn.below(3)
+  for _ in 0..count {
+    let group = p.drawn.open()
+    draw_row(&p)
+    p.drawn.close(group)
+  }
+  let uses = stack([Uses; most_rows])
+  let whole = p.sheet
+  for i: u32 in 0..count { uses[i] = write_row(&p, i, p.rows.get(i) else Row()) }
+  let written = p.sheet.text.used()
+  p.sheet = whole
+  p.sheet.begin(room)
+  p.sheet.put("/// Drawn by src/drawn.\nraw module Made\n")
+  if p.uses_sets { p.sheet.put("import BitSets\n") }
+  if p.uses_lists { p.sheet.put("import Lists\n") }
+  if p.uses_queues { p.sheet.put("import Queues\n") }
+  if p.uses_views { p.sheet.put("import Views\n") }
+  p.sheet.put("\n")
+  p.sheet.put(written)
+  write_all(&p, uses[0..count])
+  p.sheet.put("fn far(q: u32, k: ")
+  put_type(&p, &p.sheet)
+  p.sheet.put(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+  p.sheet.put("  if deep > 0 { return far(q = q, k = k, deep = deep - 1) }\n  return all(q = q, k = k)\n}\n\nexample {\n")
+  for _ in 0..3 {
+    let q = p.drawn.below(1000)
+    p.sheet.count("  far(q = ", q)
+    p.sheet.put(", k = ")
+    put_number(&p, &p.sheet, p.k)
+    p.sheet.count(", deep = 1) == ", run(&p, q))
+    p.sheet.put("\n")
+  }
+  p.sheet.put("}\n\n")
+  write_property(&p, uses[0..count])
+}

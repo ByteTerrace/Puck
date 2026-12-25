@@ -8,6 +8,9 @@
 ///     session.hand_over(reached, &work.merge)
 ///     let file = work.write(who = &who, window = false, told = &told)
 ///     work.close()
+///
+/// With [require_upper] all code of the program is that of the upper target, and it does not start on a processor or a
+/// system that lacks what this needs.
 raw module Programs
 import Arenas
 import Backend
@@ -25,6 +28,7 @@ import OwnCode
 import Pages
 import Pe
 import Pir
+import PirText
 import Resources
 import Selection
 import Spans
@@ -32,13 +36,15 @@ import Stores
 import Supplied
 import Swaps
 import Texts
+import Unwinding
 import Verifier
+import Wasm
 import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
 /// The system that starts the program.
-export enum System: u8 { windows = 0 linux = 1 }
+export enum System: u8 { windows = 0 linux = 1 web = 2 }
 
 /// What was just done on the way to a program.
 export enum Phase: u32 {
@@ -96,9 +102,139 @@ export positional fn begin(w: &Work, name: [u8]) { Merged.begin(&w.merge, name) 
 /// Says that the module [name] belongs to the program.
 export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
 
+/// The module that a program with [require_upper] has beside those that its entry reaches.
+export const asker: [u8] = "Cpu"
+
+/// Has all code of the program be that of the upper target. [asker] has to be one of its modules.
+export positional fn require_upper(w: &Work) { w.linker.target.upper = true }
+
+// What runs first in a program for the upper target alone, with code for every processor: it asks for what the program
+// needs, and calls the entry or says what is missing and ends. How the bytes go out is another function on each system.
+const guard: [u8] = """
+
+fn @begin(%start: ptr) -> (u32) effect node {
+  %none = const u64 0
+  %wrong = const u32 1
+  %name, %count = call @baseline() -> (ptr, u64)
+  %lacks = ne %count, %none
+  %code = if %lacks -> (u32) {
+    call @refuse(%name, %count)
+    yield %wrong
+  } else {
+    %name.2, %count.2 = call @upper() -> (ptr, u64)
+    %lacks.2 = ne %count.2, %none
+    %code.2 = if %lacks.2 -> (u32) {
+      call @refuse(%name.2, %count.2)
+      yield %wrong
+    } else {
+      %made = call @go(%start) -> (u32)
+      yield %made
+    }
+    yield %code.2
+  }
+  return %code
+}
+
+"""
+
+const say_on_windows: [u8] = """
+
+extern @handle win64 "kernel32.dll" "GetStdHandle" (u32) -> (ptr) effect node
+
+extern @write win64 "kernel32.dll" "WriteFile" (ptr, ptr, u32, ptr, ptr) -> (i32) effect node
+
+fn @say(%text: ptr, %count: u64) -> () effect node {
+  %errors = const u32 4294967284
+  %to = call @handle(%errors) -> (ptr)
+  %few = wrap u32, %count
+  %wrote = stack 8
+  %null = const ptr null
+  %done = call @write(%to, %text, %few, %wrote, %null) -> (i32)
+  return
+}
+
+"""
+
+const say_on_linux: [u8] = """
+
+extern @write sysv "libc.so.6" "write" version "GLIBC_2.2.5" (i32, ptr, u64) -> (i64) effect node
+
+fn @say(%text: ptr, %count: u64) -> () effect node {
+  %errors = const i32 2
+  %done = call @write(%errors, %text, %count) -> (i64)
+  return
+}
+
+"""
+
+// What stands before and behind the name of what is missing.
+const lacks_first: [u8] = "This program is made for ISA 2 alone, and this processor or its system lacks "
+const lacks_last: [u8] = ".\n"
+
+// Puts the text of a table behind [to].
+positional fn put_table(w: &Work, to: &Lists.List(u8), name: [u8], bytes: [u8]) {
+  let room = &w.merge.room
+  room.push_all(&to, room.joined(["\ntable @", name, " u8 ["]))
+  for k in 0..length(bytes) {
+    if k > 0 { room.push_all(&to, ", ") }
+    room.push_all(&to, room.decimal(bytes[k]))
+  }
+  room.push_all(&to, "]\n")
+}
+
+// Adds the module that has [guard], and has the program begin there.
+positional fn put_guard(w: &Work, told: &Texts.Writer) -> bool {
+  let room = &w.merge.room
+  let m = &w.merge.to
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, "module Requirement\n")
+  w.put_table(&text, "first", lacks_first)
+  w.put_table(&text, "last", lacks_last)
+  let main = room.copy(Pir.text(of = &m, symbol = m.name))
+  room.push_all(&text, room.joined(["\nextern @go puck \"", main, "\" \"entry\" (ptr) -> (u32) effect node\n"]))
+  for one in stack(["baseline", "upper"]) {
+    room.push_all(&text, room.joined(["\nextern @", one, " puck \"", asker, "\" \"missing_", one, "_feature\""]))
+    room.push_all(&text, " () -> (ptr, u64) effect node\n")
+  }
+  room.push_all(&text, if w.system == .windows then say_on_windows else say_on_linux)
+  room.push_all(&text, "\nfn @refuse(%name: ptr, %count: u64) -> () effect node {\n  %first = address @first\n")
+  room.push_all(&text, room.joined(["  %some = const u64 ", room.decimal(u32(length(lacks_first))), "\n"]))
+  room.push_all(&text, "  call @say(%first, %some)\n  call @say(%name, %count)\n  %last = address @last\n")
+  room.push_all(&text, room.joined(["  %few = const u64 ", room.decimal(u32(length(lacks_last))), "\n"]))
+  room.push_all(&text, "  call @say(%last, %few)\n  return\n}\n")
+  room.push_all(&text, guard)
+  let own = stack(Pir.Module)
+  if not PirText.read(source = text.used(), to = &own, told = &told, from = &room.from) { return false }
+  Merged.add(&w.merge, &own, false, 0, [])
+  w.linker.first = Merged.symbol_in(&room, &m, "Requirement.begin")
+  return true
+}
+
+// Notes in [Linker.Linker.plain] the functions that run before the program knows its processor: the one that it begins
+// with and all that this calls but the [entry].
+positional fn mark_plain(w: &Work, entry: u32) {
+  let room = &w.linker.room
+  let m = &w.merge.to
+  let plain: &[bool] = room.zeros(m.symbols.count)
+  let rows = Merged.by_symbol(&room, &m)
+  let open = stack(Lists.List(u32))
+  room.push(&open, w.linker.first)
+  while open.count > 0 bound nowhere {
+    let symbol = open.pop() else { break }
+    let was = plain[symbol] else true
+    if was or symbol == entry { continue }
+    plain[symbol] = true else { break }
+    let f = m.functions.get(wrap((rows[symbol] else 0) - 1)) else { continue }
+    for step in f.steps.each(m.steps.used()) { if step.op == .call { room.push(&open, step.symbol) } }
+  }
+  w.linker.plain = plain
+}
+
 // The functions of the system that ends a program, which the start of a program calls.
 positional fn put_exit(w: &Work) {
   let m = &w.merge.to
+  // The page calls `entry` itself, and hears what that returns.
+  if w.system == .web { return }
   let windows = w.system == .windows
   let text: [u8] = if windows then "ExitProcess" else "exit"
   let name = Merged.symbol_in(&w.merge.room, &m, text)
@@ -236,6 +372,8 @@ positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [
 /// and tells why where there is no such program. The file can be read until [close].
 export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores.Store, told: &Texts.Writer) -> &[u8]? {
   w.put_exit()
+  let is_upper = w.linker.target.upper and w.system != .web
+  if is_upper and not w.put_guard(&told) { return none }
   let m = &w.merge.to
   let platform = w.linker.target.platform
   for one in m.externals.used() {
@@ -251,11 +389,17 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
     return none
   }
   let roots = stack(Lists.List(u32))
-  w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
+  let entry = Merged.symbol_in(&w.merge.room, &m, "entry")
+  w.merge.room.push(&roots, if is_upper then w.linker.first else entry)
+  if w.system == .web { return w.write_web(entry, &by, &told) }
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
-  if not weave_told(&w.code, &w.made, &m, roots.used(), [], &w.linker, &store, &told, w.watch) {
+  // The code of the entry is that of the upper target, so it is no part of what asks whether that can run.
+  let own: [u32] = stack([entry])
+  let apart = own[0..if is_upper then 1 else 0]
+  if not weave_told(&w.code, &w.made, &m, roots.used(), apart, &w.linker, &store, &told, w.watch) {
     return none
   }
+  if is_upper { w.mark_plain(entry) }
   tell(w.watch, .verified)
   let l = &w.linker
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
@@ -280,6 +424,35 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   }
   image.constants = tables
   return w.write_image(&image, window, &who, &told)
+}
+
+// Makes the module of WebAssembly. What a store has is code for another processor, so it takes none.
+positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Writer) -> &[u8]? {
+  let m = &w.merge.to
+  let roots = stack([u32; 1])
+  roots[0] = main
+  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
+  tell(w.watch, .verified)
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write("the system gives no memory for the code")
+    return none
+  }
+  let exports = stack([Wasm.Export; 1])
+  exports[0] = Wasm.Export(name = "entry", symbol = main)
+  let made = stack(Wasm.Made)
+  made.is_wide = w.linker.target.upper
+  let is_made = Wasm.write(&w.linker.room, &work, &w.linker, &m, exports, &told, &made)
+  work.close()
+  if not is_made { return none }
+  tell(w.watch, .linked)
+  let file = made.bytes
+  if OwnCode.waits(&m) {
+    let whole = w.linker.room.copy(file)
+    let constants = &file[made.constants_at..] else { return none }
+    if not OwnCode.fill_program(&m, made.tables_at, &constants, whole) { return none }
+  }
+  return file
 }
 
 positional fn write_image(
@@ -317,8 +490,10 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   let linked = &w.linked
   let m = &w.merge.to
   let names = stack(Lists.List(u8))
+  let rows = stack(Lists.List(Unwinding.Row))
   let unwind = stack(Lists.List(u8))
-  let returns = stack(Lists.List(u32))
+  let chains = stack(Lists.List(u32))
+  let stands = stack(Lists.List(Unwinding.Stand))
   let functions = stack(Lists.List(Executables.Function))
   let start = Merged.symbol_in(&w.merge.room, &m, Linker.process_start)
   room.push(&names, 0)
@@ -330,17 +505,31 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
       begin = one.offset,
       size = wrap(u32(length(piece.bytes))),
       name = names.count,
-      unwind = Spans.Span(at = unwind.count),
-      returns = Spans.Span(at = returns.count),
+      stands = Spans.Span(at = stands.count),
     )
     for c in Pir.text(of = &m, symbol = piece.name) { room.push(&names, if c == ' ' then ':' else c) }
     room.push(&names, 0)
-    if length(piece.unwind) > 0 {
-      room.push_all(&unwind, piece.unwind)
-      room.push_all(&returns, piece.leaves)
-      row.unwind.count = wrap(u32(length(piece.unwind)))
-      row.returns.count = wrap(u32(length(piece.leaves)))
+    let steps = piece.steps
+    var last = Unwinding.Stand()
+    for c in piece.changes {
+      var next = Unwinding.stand(steps, c.stands, c.at)
+      last.at = c.at
+      if next == last { continue }
+      room.push(&stands, next)
+      last = next
     }
+    row.stands.count = sat(stands.count - row.stands.at)
+    Unwinding.describe(
+      r = &room,
+      steps = steps,
+      changes = piece.changes,
+      offset = one.offset,
+      size = row.size,
+      origin = Unwinding.Origin(),
+      rows = &rows,
+      data = &unwind,
+      chains = &chains,
+    )
     room.push(&functions, row)
   }
   let imports = stack(Lists.List(Executables.Import))
@@ -375,8 +564,10 @@ positional fn fill(w: &Work, image: &Executables.Image) -> bool {
   image.data = wrap(u32(64 * u64(m.cells.count)))
   image.functions = functions.used()
   image.names = names.used()
+  image.rows = rows.used()
   image.unwind = unwind.used()
-  image.returns = returns.used()
+  image.chains = chains.used()
+  image.stands = stands.used()
   image.imports = imports.used()
   image.texts = texts.used()
   image.fixups = fixups.used()

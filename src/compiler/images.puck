@@ -1,7 +1,7 @@
 /// Makes the image of a module (`spec/image.md`): its code with that of all modules which others may take into their
 /// own, once for every processor and once more for those with the upper instructions, if that code is another.
 ///
-///     work.open(by = &by, windows = true)
+///     work.open(by = &by, system = .windows)
 ///     work.begin("Game")
 ///     work.join("Lists")
 ///     work.add(&game, true)
@@ -35,6 +35,9 @@ import Supplied
 import Supplies
 import Swaps
 import Texts
+import Unwinding
+import Wasm
+import WasmReader
 import Worked
 
 const nowhere: u32 = Pir.nowhere
@@ -53,6 +56,12 @@ export struct Work {
   low: Linker.Linked
   upper: Linker.Linked
   roots: Lists.List(u32)
+  system: Programs.System
+  web: Wasm.Made       // The module of WebAssembly, for a page,
+  wide: Wasm.Made      // and that for a browser with wide arithmetic, if it is another one ([is_two]).
+  /// Whether the code goes through WebAssembly and back before it becomes machine code, for whoever wants to see what
+  /// that comes to without a browser.
+  is_through: bool
   is_two: bool         /// Whether the code for the upper instructions is another one.
   spent: Spent         /// How long each part of the work took, if [Linker.Linker.clock] of [linker] says the time.
   last: u64
@@ -73,8 +82,9 @@ positional fn lap(w: &Work) -> u64 {
 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.
-export fn open(w: &Work, by: &Pages.System, windows: bool) -> bool {
-  let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
+export fn open(w: &Work, by: &Pages.System, system: Programs.System) -> bool {
+  w.system = system
+  let platform = if system == .windows then Pir.Convention.win64 else Pir.Convention.sysv
   if not w.merge.open(&by, 1 << 26) or not w.code.arena.open(by = &by, first = 1 << 26) { return false }
   w.code.room.open(&w.code.arena.source)
   w.code.rows.open(&w.merge.memory.source)
@@ -147,6 +157,8 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
     if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
+  if w.system == .web { return w.make_web(&told, &by) }
+  if w.is_through and not w.go_through(&told, &by) { return false }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }
   w.spent.inlining = lap(&w)
   let l = &w.linker
@@ -161,6 +173,50 @@ export positional fn make(w: &Work, store: &Stores.Store, told: &Texts.Writer, b
   }
   w.spent.coding = l.spent
   w.spent.laying = sat(lap(&w) - l.spent)
+  return true
+}
+
+// Makes the module of WebAssembly, whose functions `e0`, `e1` and so on are the exports. What a store has is code for
+// another processor, so it takes none.
+positional fn make_web(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool {
+  let m = &w.merge.to
+  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, stack(Stores.Store), &told) { return false }
+  let room = &w.linker.room
+  let exports: &[Wasm.Export] = room.zeros(w.roots.count)
+  for k in 0..length(exports) {
+    let symbol = w.roots.get(k) else { break }
+    exports[k] = Wasm.Export(name = room.joined(["e", room.decimal(k)]), symbol = symbol)
+  }
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write("the system gives no memory for the code")
+    return false
+  }
+  var is_made = Wasm.write(&room, &work, &w.linker, &m, exports, &told, &w.web)
+  if is_made and w.web.has_wide and w.system == .web {
+    w.wide.is_wide = true
+    is_made = Wasm.write(&room, &work, &w.linker, &m, exports, &told, &w.wide)
+    w.is_two = true
+  }
+  work.close()
+  w.spent.coding = lap(&w)
+  return is_made
+}
+
+// Has the module be what a reader makes of the WebAssembly that is written of it, under the names that it had.
+positional fn go_through(w: &Work, told: &Texts.Writer, by: &Pages.System) -> bool {
+  // The trials of a check hold the form for every browser, and this the one for those with wide arithmetic.
+  w.web.is_wide = true
+  if not w.make_web(&told, &by) { return false }
+  let m = &w.merge.to
+  let room = &w.merge.room
+  let names: &[[u8]] = room.zeros(w.roots.count)
+  for k in 0..length(names) { names[k] = Pir.text(of = &m, symbol = w.roots.get(k) else 0) }
+  let read = stack(Pir.Module)
+  if not WasmReader.read(&room, &w.code, &w.made, w.web.bytes, names, &m, &read, &told) { return false }
+  m = read
+  for k in 0..length(names) { let _ = w.roots.set(index = k, item = Merged.symbol_in(&room, &m, names[k])) }
+  Merged.keep(&w.code, &m, w.roots.used(), false)
   return true
 }
 
@@ -218,27 +274,45 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   let linked = if upper then &w.upper else &w.low
   let room = &w.linker.room
   let m = &w.merge.to
+  if w.system == .web {
+    // The module names the functions of others by their places among these.
+    let others = face.others
+    for e in m.externals.used() {
+      if e.convention != .puck { continue }
+      let library = Pir.text(of = &m, symbol = e.library)
+      let symbol = Pir.text(of = &m, symbol = e.symbol)
+      let at = first_position(for it in others where it.library == library and it.symbol == symbol) else {
+        return ""
+      }
+      let one = Composer.Import(kind = Composer.of_function, binding = others[at].binding, ordinal = others[at].ordinal)
+      room.push(&imports, one)
+    }
+    return if upper then w.wide.bytes else w.web.bytes
+  }
   let text = stack(Lists.List(u8))
   room.push_all(&text, linked.text.used())
   let constants = stack(Lists.List(u8))
   room.push_all(&constants, linked.tables.used())
   align(&room, &constants, 4)
   let constants_at = pages(text.count)
-  let infos = stack(Lists.List(u32))
+  let rows = stack(Lists.List(Unwinding.Row))
+  let chains = stack(Lists.List(u32))
   for one in linked.functions.used() {
-    if not one.stands or length(one.piece.unwind) == 0 { continue }
-    room.push(&infos, constants.count)
-    room.push_all(&constants, one.piece.unwind)
+    if not one.stands { continue }
+    Unwinding.describe(
+      r = &room,
+      steps = one.piece.steps,
+      changes = one.piece.changes,
+      offset = one.offset,
+      size = sat(u32(length(one.piece.bytes))),
+      origin = Unwinding.Origin(code = 0, data = constants_at),
+      rows = &rows,
+      data = &constants,
+      chains = &chains,
+    )
   }
-  let rows_at: u32 = if infos.count == 0 then 0 else sat(constants_at + constants.count)
-  var nth: u32 = 0
-  for one in linked.functions.used() {
-    if not one.stands or length(one.piece.unwind) == 0 { continue }
-    put(&room, &constants, one.offset)
-    put(&room, &constants, sat(one.offset + length(one.piece.bytes)))
-    put(&room, &constants, sat(u64(constants_at) + (infos.get(nth) else 0)))
-    nth = sat(nth + 1)
-  }
+  let rows_at: u32 = if rows.count == 0 then 0 else sat(constants_at + constants.count)
+  for row in rows.used() { for word in stack([row.begin, row.end, row.info]) { put(&room, &constants, word) } }
   let slots_at = sat(constants_at + pages(constants.count))
   // The slots: functions of other modules, those of the system, the one that runs a loop on several cores, and cells.
   let table = stack(Lists.List(u8))
@@ -325,7 +399,7 @@ export positional fn encode(w: &Work, upper: bool, face: &Face, imports: &Lists.
   room.push_all(&out, face.binding)
   let count = table.count / import_bytes
   for n in stack([
-    text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, infos.count, 0, 0
+    text.count, constants_at, constants.count, slots_at, count, w.roots.count, rows_at, rows.count, 0, 0
   ]) {
     put(&room, &out, n)
   }
@@ -356,11 +430,46 @@ positional fn named(w: &Work, first: [u8], last: [u8]) -> u32 {
   return Merged.symbol_in(&w.linker.room, &w.merge.to, all.used())
 }
 
+// The function [k] of a module of WebAssembly. Of the two stacks of a page the one that takes more counts, as a budget
+// knows one. Whatever it calls of others is called at its deepest.
+positional fn web_function(w: &Work, k: u32, to: &Supplies.Supply) -> Composer.Function {
+  let m = &w.merge.to
+  let need = w.web.needs[k] else { return Composer.Function(name = "", stack = 0, calls = []) }
+  let bytes = max(need.memory, need.kept)
+  let calls = stack(Lists.List(Composer.Call))
+  let open = stack(Lists.List(u32))
+  let met: &[bool] = to.zeros(m.symbols.count)
+  let first = (m.functions.get(k) else Pir.Function()).name
+  to.push(&open, first)
+  while open.count > 0 bound nowhere {
+    let symbol = open.pop() else { break }
+    for e in m.externals.used() {
+      if e.name != symbol or e.convention != .puck { continue }
+      let module = to.copy(Pir.text(of = &m, symbol = e.library))
+      to.push(
+        &calls,
+        Composer.Call(module = module, name = to.copy(Pir.text(of = &m, symbol = e.symbol)), stack = bytes),
+      )
+    }
+    let f = Pir.function(of = &m, symbol = symbol) else { continue }
+    for step in f.steps.each(m.steps.used()) {
+      if (step.op != .call and step.op != .split) or (met[step.symbol] else true) { continue }
+      met[step.symbol] = true else { break }
+      to.push(&open, step.symbol)
+    }
+  }
+  return Composer.Function(name = to.copy(Pir.text(of = &m, symbol = first)), stack = bytes, calls = calls.used())
+}
+
 /// The functions of the image in the room [to], with the most stack that each takes.
 export positional fn functions(w: &Work, upper: bool, to: &Supplies.Supply) -> [Composer.Function] {
   let linked = if upper then &w.upper else &w.low
   let m = &w.merge.to
   let all = stack(Lists.List(Composer.Function))
+  if w.system == .web {
+    for k in 0..m.functions.count { to.push(&all, w.web_function(k, &to)) }
+    return all.used()
+  }
   for one in linked.functions.used() {
     let calls = stack(Lists.List(Composer.Call))
     for k in one.outside.at..one.outside.end() {

@@ -1,0 +1,98 @@
+// A constant table of functions, called by a number.
+module Steps
+
+// What walks a line.
+struct Walker { at: i32 = 0 steps: u32 = 0 }
+
+fn walk(m: &Walker, by: i32 in 0..=9) -> u32 {
+  wrap(m.at += by)
+  sat(m.steps += 1)
+  return 1
+}
+fn chase(m: &Walker, by: i32 in 0..=9) -> u32 {
+  wrap(m.at += by * 2)
+  sat(m.steps += 1)
+  return 2
+}
+// It takes more and gives less than the table asks for.
+fn rest(m: &Walker, by: i32) -> u32 in 0..=3 {
+  let _ = m.at
+  return if by == 0 then 0 else 3
+}
+
+const actions: [fn(m: &Walker, by: i32 in 0..=9) -> u32; 4] = [walk, chase, rest, chase]
+
+// The same by hand.
+fn by_hand(at: u32 in 0..4, m: &Walker, by: i32 in 0..=9) -> u32 {
+  return match at {
+    0 { walk(m = &m, by = by) }
+    1, 3 { chase(m = &m, by = by) }
+    2 { rest(m = &m, by = by) }
+  }
+}
+
+property(at: u32 in 0..4, by: i32 in 0..=9) {
+  let a = stack(Walker)
+  let b = stack(Walker)
+  actions[at](m = &a, by = by) == by_hand(at = at, m = &b, by = by)
+  a.at == b.at and a.steps == b.steps
+}
+
+example {
+  let m = stack(Walker)
+  // A number that is known, one that is not, and all of them.
+  actions[1](m = &m, by = 3) == 2
+  m.at == 6
+  var sum: u32 = 0
+  for i in 0..length(actions) { sum = wrap(sum + actions[i](m = &m, by = 1)) }
+  sum == 8
+  m.at == 11 and m.steps == 4
+}
+
+// Without a proof there is an `else`, for a number past the end and for nothing else.
+fn step(m: &Walker, at: u32) -> u32 { return actions[at](m = &m, by = 1) else 100 }
+fn drive(m: &Walker, at: u32) -> bool {
+  let gave = actions[at](m = &m, by = 1) else { return false }
+  return gave > 0
+}
+property(at: u32) {
+  let m = stack(Walker)
+  step(m = &m, at = at) == (match at { 0 { 1 } 1, 3 { 2 } 2 { 3 } else { 100 } })
+  drive(m = &m, at = at) == (at < 4)
+  at < 4 or m.steps == 0
+}
+
+// What runs for an argument runs once, and in the order that is written.
+fn count(m: &Walker) -> u32 in 0..4 {
+  sat(m.steps += 1)
+  return m.steps % 4
+}
+example {
+  let m = stack(Walker)
+  let n = stack(Walker)
+  // The number is 1, so it is `chase`.
+  actions[count(m = &n)](m = &m, by = 2) == 2
+  n.steps == 1 and m.at == 4
+}
+
+// A name for an element, which is there to be called.
+example {
+  let m = stack(Walker)
+  for i in 0..2 {
+    let act = actions[i]
+    let _ = act(m = &m, by = 1)
+    let _ = act(m = &m, by = 1)
+  }
+  m.at == 6
+}
+
+// A row of rows, and functions that take and give nothing or may give nothing.
+fn low(n: u32) -> u32? { return if n < 10 then n else none }
+fn none_of(n: u32) -> u32? { return if n == 0 then 0 else none }
+const looks: [[fn(n: u32) -> u32?; 2]; 2] = [[low, none_of], [none_of, low]]
+example {
+  looks[0][0](n = 3) == 3
+  looks[1][0](n = 3) == none
+  (looks[1][1](n = 12) else 7) == 7
+  count(for y in 0..2 where looks[y][y](n = 5) != none) == 2
+}

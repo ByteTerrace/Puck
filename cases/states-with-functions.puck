@@ -1,0 +1,52 @@
+// A constant table of structs with a function in each, as the states of a monster are.
+module Monsters
+
+struct Monster { state: u8 in 0..5 = 0 left: u32 = 1 x: i32 = 0 anger: u32 = 0 }
+
+fn stand(m: &Monster) { sat(m.anger += 1) }
+fn walk(m: &Monster) { wrap(m.x += 1) }
+fn chase(m: &Monster) {
+  wrap(m.x += 3)
+  // What runs in a state can choose another one.
+  if m.x > 40 { enter(m = &m, state = 4) }
+}
+fn nothing(m: &Monster) { let _ = m.x }
+
+struct Pose { name: [u8] ticks: u32 in 1.. action: fn(m: &Monster) next: u8 in 0..5 }
+const states: [Pose; 5] = [
+  Pose(name = "stand", ticks = 2, action = stand, next = 1),
+  Pose(name = "walk", ticks = 1, action = walk, next = 2),
+  Pose(name = "walk", ticks = 1, action = walk, next = 3),
+  Pose(name = "chase", ticks = 3, action = chase, next = 0),
+  Pose(name = "dead", ticks = 1, action = nothing, next = 4)
+]
+
+fn enter(m: &Monster, state: u8 in 0..5) {
+  m.state = state
+  m.left = states[state].ticks
+}
+
+// One turn: the function of the state runs, and at the end of its time the next one comes.
+fn turn(m: &Monster) {
+  let now = states[m.state]
+  now.action(m = &m)
+  if m.left > 1 { m.left = m.left - 1 return }
+  enter(m = &m, state = now.next)
+}
+
+// The world keeps the number of the state and nothing of the function.
+state { all: [Monster; 3] turns: u32 = 0 }
+tick {
+  sat(turns += 1)
+  for i in 0..3 { turn(m = &all[i]) }
+}
+
+example {
+  let m = stack(Monster)
+  m.left = 2
+  for i in 0..2 { turn(m = &m) }
+  m.anger == 2 and m.state == 1
+  states[m.state].name == "walk"
+  for i in 0..5 { turn(m = &m) }
+  m.x == 11 and m.state == 0
+}

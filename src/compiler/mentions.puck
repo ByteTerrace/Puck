@@ -1,0 +1,229 @@
+/// The modules that the code of a module names without an `import`: `Lists.push(...)` or `Lists.List(u32)`, where no
+/// `import Lists` stands and the module has nothing of its own by that name. Whoever wants to know what a module needs
+/// asks here, and so all of them know the same: which files of the library a program takes, the order in which modules
+/// are checked, what the checker lets a name stand for, and what a key of something that is kept has to have.
+///
+/// Only a name in front of a dot, and behind none, can be a module. It is something else where the module declares that
+/// name, and from where a parameter, a variable, a loop or an arm gives it to something as far as that goes.
+module Mentions
+import Arenas
+import Grammar
+import Growable
+import Indexes
+import Lists
+import Supplies
+import Words
+
+const nowhere: u32 = Grammar.nowhere
+
+/// The first token from [at] on and before [end] that can name a module, or [Grammar.nowhere].
+export positional fn next(of: &Words.Tokens, at: u32, end: u32) -> u32 {
+  let kinds = of.kinds
+  for k in at..max(at, end) {
+    if (kinds[k] else .End) == .Name
+        and (kinds[k + 1] else .End) == .Dot
+        and (k == 0 or (kinds[k - 1] else .End) != .Dot) {
+      return k
+    }
+  }
+  return nowhere
+}
+
+/// The modules and interfaces that code can name, each by its place in [names].
+export struct Known {
+  names: Lists.List([u8])
+  index: Indexes.Index
+  begins: u256  // The bits of the bytes that one of them begins with.
+}
+
+/// Puts the module [name] into [to], in memory of [room]. The name is copied there, so that [to] shows nothing of
+/// whoever gave it: a session outlives the texts that its commands read.
+export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
+  let names = to.names.used()
+  let at = Growable.find_or_insert_text(
+    into = &to.index,
+    text = name,
+    number = min(to.names.count, Indexes.most),
+    same = (n) { (names[n] else "") == name },
+    from = &room.from,
+  ) else {
+    room.mark_short()
+    return
+  }
+  if at != to.names.count { return }
+  room.push(&to.names, room.copy(name))
+  to.begins = to.begins | first_bit(name)
+}
+
+positional fn first_bit(name: [u8]) -> u256 { return 1u256 << (name[0] else 0) }
+
+/// The place of the module [name] in [Known.names], or `none`.
+export positional fn find(of: &Known, name: [u8]) -> u32? {
+  // Nearly all names in front of a dot are variables, which go no further than this.
+  if of.begins & first_bit(name) == 0 { return none }
+  let names = of.names.used()
+  return of.index.find_text(text = name, same = (n) { (names[n] else "") == name })
+}
+
+// The name at [token], which the node [by] gives to something, or that something of the whole module [by] has.
+positional struct Own { token: u32 by: u32 }
+
+/// Puts the first token behind [to] by which the module [module] names each one of [known] that it does not import, in
+/// the order of the text.
+export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Lists.List(u32), room: &Supplies.Supply) {
+  if of.kind(module) != .Module { return }
+  let marks: &[bool] = room.zeros(known.names.count)
+  let whole = of.node(module)
+  var item = wrap(module + 1)
+  while item < whole.next bound nowhere {
+    if of.kind(item) == .Import {
+      if let at = find(&known, of.own_name(item, 1)) { marks[at] = true else { return } }
+    }
+    item = of.node(item).next
+  }
+  let own = stack(Lists.List(Own))
+  // Most modules have nothing by the name of a module, so nobody looks for that before it matters.
+  var is_known = false
+  var after = next(&of.tokens, whole.first, whole.end)
+  while after != nowhere bound nowhere {
+    let token = after
+    after = next(&of.tokens, wrap(token + 1), whole.end)
+    let name = of.tokens.text(token)
+    let at = find(&known, name) else { continue }
+    let is_had = marks[at] else true
+    if is_had { continue }
+    if not is_known {
+      let all = stack(Lists.List(Own))
+      gather(&of, module, &all, &room)
+      for one in all.used() { if find(&known, of.tokens.text(one.token)) != none { room.push(&own, one) } }
+      is_known = true
+    }
+    if any(for one in own.used() { of.tokens.text(one.token) == name and is_within(&of, module, one.by, token) }) {
+      continue
+    }
+    marks[at] = true else { return }
+    room.push(&to, token)
+  }
+}
+
+/// The first token by which the module [module] names the module [name] without importing it, or [Grammar.nowhere].
+export positional fn first_of(of: &Grammar.Tree, module: u32, name: [u8], room: &Supplies.Supply) -> u32 {
+  let all = stack(Lists.List(u32))
+  let known = stack(Known)
+  known.add(name, &room)
+  list(&of, module, &known, &all, &room)
+  return all.get(0) else nowhere
+}
+
+// Puts all names behind [to] that the module [module] gives to something.
+positional fn gather(of: &Grammar.Tree, module: u32, to: &Lists.List(Own), room: &Supplies.Supply) {
+  let end = of.node(module).next
+  var item = wrap(module + 1)
+  while item < end bound nowhere {
+    let kind = of.kind(item)
+    if kind != .Import and kind != .Takes { put(&to, of.name_token(item) else nowhere, module, &room) }
+    item = of.node(item).next
+  }
+  for id in module..max(end, module) {
+    let kind = of.kind(id)
+    // What a block of these holds can be named in the module by itself.
+    if kind == .Field {
+      put_own(&of, id, 0, module, &to, &room)
+    } else if kind == .ForeignFunction {
+      put(&to, of.name_token(id) else nowhere, module, &room)
+    } else if kind == .Let or kind == .Var or kind == .Where {
+      put_own(&of, id, 1, id, &to, &room)
+    } else if kind == .Parameter {
+      put_own(&of, id, 0, id, &to, &room)
+    } else if kind == .For or kind == .Handed {
+      var nth: u32 = if kind == .For then 1 else 0
+      while true bound nowhere {
+        let name = of.own_name(id, nth)
+        if name == "" or name == "in" { break }
+        put_own(&of, id, nth, id, &to, &room)
+        wrap(nth += 1)
+      }
+    } else if kind == .Bindings {
+      let by = of.parent(id)
+      for part in id..max(of.node(id).next, id) { put_own(&of, part, 0, by, &to, &room) }
+    }
+  }
+}
+
+positional fn put(to: &Lists.List(Own), token: u32, by: u32, room: &Supplies.Supply) {
+  if token != nowhere { room.push(&to, Own(token, by)) }
+}
+
+// Puts the name with the number [nth] that lies in the node [id] itself.
+positional fn put_own(of: &Grammar.Tree, id: u32, nth: u32, by: u32, to: &Lists.List(Own), room: &Supplies.Supply) {
+  put(&to, of.own_token_of(id = id, kind = .Name, nth = nth) else nowhere, by, &room)
+}
+
+// Whether the name that the node [by] gives to something stands for that at [token].
+positional fn is_within(of: &Grammar.Tree, module: u32, by: u32, token: u32) -> bool {
+  let kind = of.kind(by)
+  let own = of.node(by)
+  if kind == .Let or kind == .Var { return token >= own.end and token < around(&of, module, by, false).end }
+  let whole = if kind == .Parameter or kind == .Where then around(&of, module, by, true) else own
+  return token >= whole.first and token < whole.end
+}
+
+// The node in which the name that [id] gives can be used: the block, the condition with its blocks, or the item. With
+// [is_head] it is what the parameters stand in front of.
+positional fn around(of: &Grammar.Tree, module: u32, id: u32, is_head: bool) -> Grammar.Node {
+  var at = of.parent(id)
+  while of.parent(at) != module and at != nowhere bound nowhere {
+    let kind = of.kind(at)
+    let is_it = if is_head then kind != .Parameters
+        else kind == .Block or kind == .If or kind == .While or kind == .Conditional
+    if is_it { break }
+    at = of.parent(at)
+  }
+  return of.node(at)
+}
+
+// Whether the module in [source] names just [names], each with a blank behind it, of the modules `Lists`, `Maps` and
+// `Texts`.
+positional fn are_named(source: [u8], names: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let made = stack(Grammar.Parsed)
+  if not Grammar.read(source = source, to = &made, from = &arena.source) { return false }
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let known = stack(Known)
+  known.add("Lists", &room)
+  known.add("Maps", &room)
+  known.add("Texts", &room)
+  let all = stack(Lists.List(u32))
+  list(&made.tree, made.tree.child(0, .Module), &known, &all, &room)
+  let text = stack(Lists.List(u8))
+  for token in all.used() {
+    room.push_all(&text, made.tree.tokens.text(token))
+    room.push(&text, ' ')
+  }
+  return made.book.mistakes.count == 0 and not room.short and text.used() == names
+}
+
+example {
+  // In the order of the text, each once, and none that is imported.
+  are_named("module M\nfn f(x: Maps.Map(u8, u8)) -> u32 { return Lists.a(Maps.b, Lists.c) }\n", "Maps Lists ")
+  are_named("module M\nimport Lists\nfn f() -> u32 { return Lists.a(Texts.b) }\n", "Texts ")
+  // No other name goes behind a dot, and none stands by itself or in a comment.
+  are_named("module M\n// Maps.a\nfn f(x: u32) -> u32 { return x.Lists.a + Others.b + Texts }\n", "")
+  // What the module declares wins everywhere, also a field and what stands further down.
+  are_named("module M\nfn f() -> u32 { return Lists.a + Maps.b }\nenum Lists { a }\nstate { Maps: u32 = 0 }\n", "")
+  // A name of a function goes as far as the function, and one of a block as far as the block.
+  are_named("module M\nfn f(Lists: u32) -> u32 { return Lists.a }\n", "")
+  are_named("module M\nfn f(Lists: u32) -> u32 { return Lists.a }\nfn g() -> u32 { return Lists.a }\n", "Lists ")
+  are_named("module M\nfn f() -> u32 {\n  let Lists = 1\n  return Lists.a\n}\n", "")
+  are_named("module M\nfn f() -> u32 {\n  let Lists = Lists.a\n  return 1\n}\n", "Lists ")
+  are_named("module M\nfn f(a: bool) -> u32 {\n  if a { let Lists = 1 }\n  return Lists.a\n}\n", "Lists ")
+  are_named("module M\nfn f(a: u32) -> u32 {\n  let (Lists, Maps) = g(a)\n  return Lists.a + Maps.b\n}\n", "")
+  are_named("module M\nfn f(a: u32) -> u32 {\n  for Lists in 0..a { g(Lists.a) }\n  return Maps.a\n}\n", "Maps ")
+  are_named(
+    "module M\nfn f(a: E) -> u32 {\n  return match a {\n    b(Maps) { Maps.a }\n    c { Texts.b }\n  }\n}\n",
+    "Texts ",
+  )
+  are_named("module M\nfn f(a: u32) -> u32 { return g(a, (Lists) { Lists.a }) + Lists.b }\n", "Lists ")
+}

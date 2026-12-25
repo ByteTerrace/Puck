@@ -6,6 +6,10 @@
 /// memory is not there. Machine code would only fail in some of these cases, and not say why. Each input for which a
 /// block holds there is then tried with the machine code that ships ([TrialCode]), for each instruction set that this
 /// processor runs. What the two do not agree on is a fault of the compiler, and the message says so.
+///
+/// A block can only reach what its inputs lead to. The interpreter ends one that leaves a view, and so does the machine
+/// code: each input whose block gets something by an address runs twice there, once with all of that at the end of
+/// pages that nothing lies behind, and once at the beginning of them.
 module Tried
 import Checking
 import Claimed
@@ -20,6 +24,7 @@ import Merged
 import Pages
 import Pir
 import Reports
+import Spans
 import Supplies
 import Swaps
 import Texts
@@ -73,7 +78,9 @@ export struct Told {
   cut_inputs: u64  /// in the interpreter and have no machine code, and on how many inputs these were tried.
   no_sha: u32      /// Blocks left to the interpreter because they can call SHA instructions.
   coded: u32       /// How many of the blocks ran as machine code too.
-  upper: bool      /// Whether that was also the code for the upper target.
+  low: bool        /// Whether that was machine code for every processor,
+  upper: bool      /// also the code for the upper target,
+  web: bool        /// and WebAssembly.
 }
 
 /// Adds what [more] counts to [to].
@@ -87,7 +94,9 @@ export positional fn add(to: &Told, more: Told) {
   to.cut_inputs = sat(to.cut_inputs + more.cut_inputs)
   to.no_sha = sat(to.no_sha + more.no_sha)
   to.coded = sat(to.coded + more.coded)
+  to.low = to.low or more.low
   to.upper = to.upper or more.upper
+  to.web = to.web or more.web
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -130,6 +139,7 @@ export struct Trial {
   stop: Interpreter.Stop
   // The block as machine code: its number in [TrialCode], from 1, or 0 where there is none.
   nth: u32
+  lent: Lists.List(Spans.Span)  // For [Interpreter.Run.lent].
 }
 
 /// Tries all blocks of [c]. [m] is its code with that of all it calls, without anything left open. [room] is for the
@@ -173,7 +183,9 @@ export positional fn run(
     }
     if has_code(&t, &code, 0) {
       sat(told.coded += 1)
-      if host.upper { told.upper = true }
+      told.low = told.low or TrialCode.has_processor(host)
+      told.upper = told.upper or host.upper
+      told.web = told.web or host.web
     } else {
       // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
       t.nth = 0
@@ -221,7 +233,7 @@ positional fn make_code(
     let own = c.functions.get(test.function) else { break }
     let i = stack(Drawn.Inputs)
     Drawn.list(&c, &i, &room, test.function, [])
-    nths[k] = wrap(code.put(c.names.text(own.name), i.leaves.used()) + 1) else { break }
+    nths[k] = wrap(code.put(c.names.text(own.name), i.leaves.used(), i.bytes) + 1) else { break }
     if first == nowhere { first = k }
   }
   let test = c.tests.get(first) else { return true }
@@ -309,8 +321,19 @@ export positional fn set_out(
   return r.enter(f, &room.from)
 }
 
+// Has the run of [t] reach only the report and what the input in its frame leads to.
+positional fn lend(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial) {
+  Edited.empty(&t.lent, true)
+  room.push(&t.lent, Spans.Span(at = 0, count = Drawn.report_bytes))
+  for leaf in i.leaves.used() {
+    if leaf.points { room.push(&t.lent, Spans.Span(at = leaf.at, count = Drawn.lent(&i, leaf, t.run.memory))) }
+  }
+  t.run.lent = t.lent.used()
+}
+
 /// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
 export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
+  lend(&room, &i, &t)
   var stop = set_out(&room, &i, &t, f, takes_report)
   if stop == .full {
     sat(t.spent += 1)
@@ -336,13 +359,18 @@ export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, 
 positional fn code_fails(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now: &Drawn.Input, image: u32) -> bool {
   let frame = &code.frame
   Drawn.write(&i, &now, &frame)
-  return runs_wrong(&t, &code, image)
+  return runs_wrong(&t, &code, &i, image)
 }
 
 // The same for the input that lies in the frame.
-positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
-  code.run(image, sat(t.nth - 1))
-  return code.ended.line != 0 or code.ended.way != .returned
+positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, image: u32) -> bool {
+  for side in stack([TrialCode.Side.end, .start]) {
+    code.lend(&i, side)
+    code.run(image, sat(t.nth - 1))
+    if code.ended.line != 0 or code.ended.way != .returned { return true }
+    if not code.lends() { break }
+  }
+  return false
 }
 
 positional fn has_code(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
@@ -391,7 +419,7 @@ positional fn run_all(
   for place in 0..all {
     if is_there {
       sat(met.tried += 1)
-      if runs_wrong(&t, &code, image) {
+      if runs_wrong(&t, &code, &i, image) {
         let _ = Drawn.nth(&i, &room, place, &now)
         return place
       }
@@ -577,7 +605,10 @@ export positional fn try_block(
   let frame: &[u8] = room.zeros(i.bytes)
   t.run.memory = &frame
   t.spent = 0
-  if t.nth != 0 { code.take_frame(i.bytes) }
+  if t.nth != 0 and not code.take_places(&i) {
+    room.mark_short()
+    return
+  }
   t.run.clear_cells()
   code.clear_cells()
   let now = stack(Drawn.Input)
@@ -828,7 +859,7 @@ positional fn stands(c: &Checking.Checking, test: Checking.Test, line: u32) -> u
 positional fn why(stop: Interpreter.Stop) -> [u8] {
   if stop == .fault { return "a `fault` was met" }
   if stop == .refused { return "a step has no result, since what the checker proved of its operands does not hold" }
-  if stop == .astray { return "it reached memory that is not there" }
+  if stop == .astray { return "it reached memory outside of what it may use" }
   if stop == .endless { return "a loop asked for a turn past its bound" }
   if stop == .deep { return "more calls are open than `depth` states" }
   if stop == .many { return "there were more calls than `calls` states" }
@@ -838,6 +869,39 @@ positional fn why(stop: Interpreter.Stop) -> [u8] {
     return "the interpreter gives up after ten million steps, and there is no machine code of it here"
   }
   return "it called what only a shader or another system has"
+}
+
+// Which leaf the interpreter left when it went astray, or `none` where it was at no address of the input.
+positional fn beyond(t: &Trial, i: &Drawn.Inputs) -> TrialCode.Beyond? {
+  let at = t.run.asked
+  if t.stop != .astray or at < base or at >= base + u64(i.bytes) { return none }
+  let to = stack(TrialCode.Beyond)
+  to = TrialCode.Beyond()
+  for k in 0..i.leaves.count {
+    let leaf = i.leaves.get(k) else { break }
+    if leaf.points { to.note_beyond(at, k, base + u64(leaf.at), Drawn.lent(&i, leaf, t.run.memory)) }
+  }
+  return if to.leaf == Pir.nowhere then none else to
+}
+
+// Writes how far [to] lies outside of what the test [f] got, and the parameter that this was.
+positional fn write_beyond(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  i: &Drawn.Inputs,
+  at: TrialCode.Beyond,
+  f: u32,
+) {
+  let leaf = i.leaves.get(at.leaf) else Drawn.Leaf()
+  let owner = (i.items.get(leaf.item) else Drawn.Item()).owner
+  let own = c.functions.get(f) else { return }
+  let param = c.params_of(own.params)[owner] else { return }
+  r.push_all(&to, r.decimal(at.by))
+  r.push_all(&to, if at.by == 1 then " byte " else " bytes ")
+  r.push_all(&to, if at.is_before then "in front of the beginning of `" else "behind the end of `")
+  r.push_all(&to, c.names.text(param.name))
+  r.push(&to, '`')
 }
 
 // Writes the value of [type] at [at] of the report.
@@ -884,11 +948,16 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    write_code(&room, &to, &code, code.isa(image), t.tired)
+    write_code(&c, &room, &to, &code, &i, test.function, code.isa(image), t.tired)
     if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
-    room.push_all(&to, why(t.stop))
+    if let out = beyond(&t, &i) {
+      room.push_all(&to, "it reached outside of a view, ")
+      write_beyond(&c, &room, &to, &i, out, test.function)
+    } else {
+      room.push_all(&to, why(t.stop))
+    }
     room.push(&to, '.')
   } else {
     write_observed(&c, &m, &room, &to, memory, test, f, at, i.items.count > 0)
@@ -902,11 +971,29 @@ positional fn tell(
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
-positional fn write_code(r: &Supplies.Supply, to: &Lists.List(u8), code: &TrialCode.Code, isa: u32, is_tired: bool) {
-  r.push_all(&to, "The machine code")
-  if isa != 0 { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
+positional fn write_code(
+  c: &Checking.Checking,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  f: u32,
+  isa: u32,
+  is_tired: bool,
+) {
+  let is_web = isa == TrialCode.web_isa
+  r.push_all(&to, if is_web then "The WebAssembly" else "The machine code")
+  if isa != 0 and not is_web { r.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
   if code.ended.way == .returned {
     r.push_all(&to, " fails here")
+  } else if let out = code.beyond() {
+    r.push_all(&to, " reached outside of a view here, at address 0x")
+    let digits = stack([u8; 8])
+    for k in 0..8u32 { digits[k] = wrap(u8(code.ended.address >> (8 * (7 - k)))) }
+    r.push_all(&to, r.hex(digits))
+    r.push_all(&to, ", ")
+    write_beyond(&c, &r, &to, &i, out, f)
+    r.push(&to, ',')
   } else {
     r.push_all(&to, " stopped here (")
     let why: [u8] = code.ended.text[0..code.ended.count] else ""

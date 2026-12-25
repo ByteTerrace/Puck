@@ -1,12 +1,13 @@
 /// What a call takes by the price model ([Costs]), and how that goes on where nobody knows how often a loop turns. The
 /// list of prices, the reference and every other list say it in these words:
 ///
-///     3.1                    every loop has a limit, or a number of turns that was counted
-///     7.7 + 12.4 each        so much more for each element that the caller gives
-///     5.0 + 2.1 a turn       a loop ends by its data, as that of `Integers.gcd`
+///     3.14                   every loop has a limit, or a number of turns that was counted
+///     7.70 + 12.4 each       so much more for each element that the caller gives
+///     5.03 + 2.15 a turn     a loop ends by its data, as that of `Integers.gcd`
 ///     640.2 at 100 each      loops without a limit lie in each other, and each has 100 turns
 ///     no limit known
 module CallTimes
+import Arenas
 import Costs
 import Excerpts
 import Texts
@@ -43,7 +44,7 @@ export positional fn assumed(picoseconds: u64, is_unknown: bool) -> Time {
   return if picoseconds < second then Time(call = picoseconds, sort = .nested) else endless
 }
 
-/// The time by those with 100, 200 and 300 elements.
+/// The time by those with 100, 200 and 300 elements. With 100 of them it is just [few], by which boards are compared.
 export positional fn by_elements(few: u64, many: u64, more: u64) -> Time {
   if few == greatest(u64) { return endless }
   if many == greatest(u64) or more == greatest(u64) { return assumed(few, true) }
@@ -52,7 +53,7 @@ export positional fn by_elements(few: u64, many: u64, more: u64) -> Time {
   let first = i128(many) - few
   let over = i128(more) - many - first
   if over > first / 10 and over > i128(few) / 20 { return assumed(few, true) }
-  let each = sat(many - few) / Costs.few
+  let each = min(sat(many - few), few) / Costs.few
   return Time(call = sat(few - sat(Costs.few * each)), each = each, sort = .elements)
 }
 
@@ -75,9 +76,24 @@ export positional fn at(t: Time, elements: u64) -> u64 {
   return sat(t.call + sat((if t.sort == .turns then compared else elements) * t.each))
 }
 
-/// Puts [picoseconds] behind [p] in nanoseconds with one digit after the point.
+// Times below this have two digits after the point, and others one: a tenth of a nanosecond is a third of what an element
+// takes in a small loop, and at a hundred of them that made one a sixth dearer that had not changed.
+const short: u64 = 10000
+
+/// Puts [picoseconds] behind [p] in nanoseconds, below 10 of them with two digits after the point and else with one.
 export positional fn write_number(p: &Excerpts.Page, picoseconds: u64) {
-  p.write_steps(sat(picoseconds + 50) / 100, 1)
+  if picoseconds < short {
+    p.write_steps(rounded_to(picoseconds, 10), 2)
+  } else {
+    p.write_steps(rounded_to(picoseconds, 100), 1)
+  }
+}
+
+positional fn rounded_to(picoseconds: u64, step: u64 in 1..=100) -> u64 { return sat(picoseconds + step / 2) / step }
+
+positional fn as_written(picoseconds: u64) -> u64 {
+  let step: u64 in 1..=100 = if picoseconds < short then 10 else 100
+  return sat(rounded_to(picoseconds, step) * step)
 }
 
 /// Puts the time in words behind [p], with [unit] behind each number.
@@ -133,12 +149,12 @@ export positional fn read(text: [u8]) -> Time {
   return Time(call = read_number(text))
 }
 
-/// The same time as it is written: with one digit after the point.
+/// The same time as [write] writes it.
 export positional fn rounded(t: Time) -> Time {
   if t.sort == .endless { return t }
   var made = t
-  made.call = sat(t.call + 50) / 100 * 100
-  made.each = sat(t.each + 50) / 100 * 100
+  made.call = as_written(t.call)
+  made.each = as_written(t.each)
   if made.each == 0 and made.sort != .nested { made.sort = .whole }
   return made
 }
@@ -148,4 +164,20 @@ example {
   read("640.2 at 100 each") == Time(call = 640200, sort = .nested)
   read("no limit known") == endless
   read("3.1") == Time(call = 3100)
+}
+
+example {
+  for picoseconds in stack([0u64, 4, 5, 368, 9994, 9995, 9999, 10000, 10049, 10050, 405042]) {
+    // What was written is read as what [rounded] says, so a board that is made again has no changes.
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 4096]))
+    let p = stack(Excerpts.Page)
+    p.room.open(&arena.source)
+    let time = Time(call = picoseconds, each = 368, sort = .elements)
+    write(&p, time, "")
+    read(p.text.used()) == rounded(time)
+  }
+  // Of 100 elements the time is what was found, also where more of them take less than the first ones did.
+  at(by_elements(100000, 205000, 312000), 100) == 100000
+  by_elements(100000, 205000, 312000).sort == .elements
 }

@@ -1,0 +1,37 @@
+// Names for elements with functions: a `let`, a loop, a query, and a block that reads one from around it.
+module Shapes
+
+fn area(w: u32 in 0..=100, h: u32 in 0..=100) -> u32 { return w * h }
+fn half(w: u32 in 0..=100, h: u32 in 0..=100) -> u32 { return w * h / 2 }
+fn none_of(w: u32 in 0..=100, h: u32 in 0..=100) -> u32 {
+  let _ = w + h
+  return 0
+}
+
+struct Shape { name: [u8] corners: u8 size: fn(w: u32 in 0..=100, h: u32 in 0..=100) -> u32 }
+const shapes: [Shape] = [
+  Shape(name = "square", corners = 4, size = area),
+  Shape(name = "triangle", corners = 3, size = half),
+  Shape(name = "line", corners = 2, size = none_of)
+]
+
+fn named(name: [u8], w: u32 in 0..=100, h: u32 in 0..=100) -> u32? {
+  for shape in shapes { if shape.name == name { return shape.size(w = w, h = h) } }
+  return none
+}
+
+fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9)) { for i in 0..count { do(i = i) } }
+
+example {
+  named(name = "triangle", w = 6, h = 4) == 12
+  named(name = "circle", w = 6, h = 4) == none
+  sum(for shape in shapes { u64(shape.size(w = 10, h = 10)) }) == 150
+  count(for shape in shapes where shape.size(w = 1, h = 2) == 1) == 1
+  // A block reads the name of an element that stands around it.
+  let shape = shapes[1]
+  var all: u32 = 0
+  each(count = 3, do = (i) { all = wrap(all + shape.size(w = i, h = 10)) })
+  all == 15
+  let other = shape
+  other.size(w = 2, h = 2) == 2 and other.corners == 3
+}

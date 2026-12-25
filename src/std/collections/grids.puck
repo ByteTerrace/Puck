@@ -282,6 +282,12 @@ const board_cells: u32 = 19 * 19
 const board_words: u32 = (board_cells + word - 1) / word
 // Words for [lay_out], which needs 34 for the board.
 const board_memory: u32 = 64
+// The most rows and columns of a small grid, and the most words of a set on it.
+const small_side: u32 = 22
+const small_words: u32 = (small_side * small_side + word - 1) / word
+
+// Fills a set with about every other cell.
+fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) } }
 
 fn is_set(of: [u64], cell: u32) -> bool { return ((of[cell / word] else 0) >> (cell % word)) % 2 == 1 }
 
@@ -440,7 +446,7 @@ property(by: Drawn, direction: u32 in 0..=most_directions) {
 }
 
 // A set on [board], with about half of the cells.
-workload(cells: u64x3, more: u64x3, direction: u32 in 0..sides) {
+workload usual(cells: u64x3, more: u64x3, direction: u32 in 0..sides) {
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   shift(
@@ -449,6 +455,17 @@ workload(cells: u64x3, more: u64x3, direction: u32 in 0..sides) {
     cells = [cells.x, cells.y, cells.z, more.x, more.y, more.z],
     direction = direction,
   )
+}
+
+// The same on a grid of any size up to 8 words.
+workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small_side, direction: u32 in 0..sides) {
+  let small = Rectangle(rows = rows, columns = columns)
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
+  let words = (rows * columns + word - 1) / word
+  let cells = stack([u64; small_words])
+  fill_half(to = cells, seed = seed)
+  shift(on = &grid, to = stack([u64; small_words])[0..words], cells = cells[0..words], direction = direction)
 }
 
 /// Adds [cells] and all their neighbors to [to]. The two must not overlap.
@@ -552,7 +569,14 @@ property(by: Drawn, direction: u32 in 0..=most_directions) {
 }
 
 // One cell of [board]. About a quarter of the others are taken.
-workload(cell: u32 in 0..board_cells, taken: u64x3, more: u64x3, also: u64x3, last: u64x3, direction: u32 in 0..sides) {
+workload usual(
+  cell: u32 in 0..board_cells,
+  taken: u64x3,
+  more: u64x3,
+  also: u64x3,
+  last: u64x3,
+  direction: u32 in 0..sides,
+) {
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let one = stack([u64; board_words])
@@ -564,6 +588,34 @@ workload(cell: u32 in 0..board_cells, taken: u64x3, more: u64x3, also: u64x3, la
     to = stack([u64; board_words]),
     cells = one,
     taken = [x.x, x.y, x.z, y.x, y.y, y.z],
+    direction = direction,
+  )
+}
+
+// The same on a grid of any size up to 8 words.
+workload short(
+  seed: u64,
+  rows: u32 in 1..=small_side,
+  columns: u32 in 1..=small_side,
+  cell: u32,
+  direction: u32 in 0..sides,
+) {
+  let small = Rectangle(rows = rows, columns = columns)
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
+  let words = (rows * columns + word - 1) / word
+  let one = stack([u64; small_words])
+  BitSets.add(to = one, number = cell % (rows * columns))
+  let taken = stack([u64; small_words])
+  fill_half(to = taken, seed = seed)
+  let more = stack([u64; small_words])
+  fill_half(to = more, seed = ~seed)
+  BitSets.keep(of = taken, only = more)
+  trace(
+    on = &grid,
+    to = stack([u64; small_words])[0..words],
+    cells = one[0..words],
+    taken = taken[0..words],
     direction = direction,
   )
 }
@@ -617,12 +669,25 @@ property(by: Drawn) {
 }
 
 // One cell of [board], through about half of the others.
-workload(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
+workload usual(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let group = stack([u64; board_words])
   BitSets.add(to = group, number = cell)
   flood(on = &grid, cells = group, through = [through.x, through.y, through.z, more.x, more.y, more.z])
+}
+
+// The same on a grid of any size up to 8 words.
+workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small_side, cell: u32) {
+  let small = Rectangle(rows = rows, columns = columns)
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
+  let words = (rows * columns + word - 1) / word
+  let group = stack([u64; small_words])
+  BitSets.add(to = group, number = cell % (rows * columns))
+  let through = stack([u64; small_words])
+  fill_half(to = through, seed = seed)
+  flood(on = &grid, cells = group[0..words], through = through[0..words])
 }
 
 /// Turns [cells] into its complement: all other cells that exist.

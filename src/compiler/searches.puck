@@ -1,0 +1,387 @@
+/// The choices between numbers that hang on one other number, as all spellings of them come here:
+///
+///     if k == 0 then 5 else if k == 1 then 42 else 79
+///     match k { 0 { 5 } 1 { 42 } else { 79 } }
+///
+/// Each gives one number for each stretch of `k`, and that alone says what code there is for it. The questions halve
+/// what is left, or ask for each number by itself where all others give the same. Of a few, a [Pir.Op.select] for each
+/// question chooses. Of more, a jump halves them where that costs less than the choices do that it saves.
+///
+/// A number may be worked out in front of the question for it only if its steps cannot stop and are right for whatever
+/// they read ([Regions.can_always]). Anything else stays as it was written.
+module Searches
+import Bounds
+import Edited
+import Evaluator
+import Lists
+import Pir
+import Regions
+
+const nowhere: u32 = Pir.nowhere
+
+// The most stretches that are looked at.
+const most: u32 = 64
+// What numbers and choices between them may cost together until a jump, which is guessed wrong at times, costs less than
+// half of them: 1 for each step, a constant, a test and a choice. By `puckc prices`, 12 constants cost as much either
+// way.
+const chosen_at_most: u32 = 34
+// The same for numbers that are asked for one by one, of which halving would ask for both ends.
+const asked_at_most: u32 = 60
+const most_levels: u32 = 7
+
+// The number [value] for all of the other from [low] to [high].
+struct Stretch { low: i256 = 0 high: i256 = 0 value: u32 = nowhere }
+
+struct Search {
+  subject: u32                 // The number that is asked,
+  type: Pir.Type               // and its type.
+  mark: u32
+  home: u32                    // The region that it stands in.
+  all: [Stretch; 64]
+  count: u32 in 0..=most
+  nodes: Lists.List(u32)       // The steps that ask it.
+  reads: Lists.List(u32)       // How often each value is read,
+  within: &[bool]              // and the steps whose number is chosen on by the next one.
+}
+
+/// Writes each search with more than one question anew.
+export positional fn settle(c: &Edited.Code) {
+  let order = c.order(0)
+  if count(for at in order where asks(c.step(at))) < 2 { return }
+  let s = stack(Search)
+  for _ in 0..c.values.count { c.room.push(&s.reads, 0) }
+  s.within = c.room.zeros(c.steps.count)
+  for at in order {
+    c.settle(at)
+    for v in c.reads(at) { set_reads_of(&s, v, sat(reads_of(&s, v) + 1)) }
+  }
+  for at in order {
+    if c.step(at).op != .select { continue }
+    let of = question(&c, at).of
+    for nth in 1..3 {
+      let value = c.read_at(at, nth)
+      let maker = c.maker(value)
+      if of == nowhere or c.step(maker).op != .select or reads_of(&s, value) != 1 { continue }
+      if question(&c, maker).of == of and maker < length(s.within) { s.within[maker] = true }
+    }
+  }
+  var changed = false
+  // What stands in a way comes in front of the question for that.
+  for at in order {
+    if not asks(c.step(at)) or (s.within[at] else true) or c.place(at).region == nowhere { continue }
+    if gathered(&c, &s, at) and written(&c, &s, at) { changed = true }
+  }
+  if changed { for at in c.order(0) { c.settle(at) } }
+}
+
+// Whether [step] chooses one of two numbers by what data says.
+positional fn asks(step: Pir.Step) -> bool {
+  return step.op == .select
+      or (step.op == .branch and step.answers == .guessed and step.other != 0 and step.results.count == 1)
+}
+
+positional fn reads_of(s: &Search, value: u32) -> u32 { return s.reads.get(value) else 9 }
+
+positional fn set_reads_of(s: &Search, value: u32, count: u32) { let _ = s.reads.set(index = value, item = count) }
+
+// A question: whether the number [of] lies from [low] to [high], or not.
+struct Question { of: u32 = nowhere low: i256 = 0 high: i256 = 0 not_: bool = false }
+
+// What the step [at] asks, or nothing if that is no comparison of a word with a constant.
+positional fn question(c: &Edited.Code, at: u32) -> Question {
+  let test = c.step(c.maker(c.stand(c.read_at(at, 0))))
+  let place = c.maker(c.stand(c.read_at(at, 0)))
+  let of = c.stand(c.read_at(place, 0))
+  if not test.op.is_comparison() or not c.is_word(of) { return Question() }
+  let bits = c.known(c.stand(c.read_at(place, 1)))[0] else { return Question() }
+  if c.step(c.maker(c.stand(c.read_at(place, 1)))).op != .constant { return Question() }
+  let kind = c.type(of).kind
+  let number: i256 = Evaluator.number(kind, bits)
+  let ends = Bounds.full(kind)
+  let first = ends.low.near()
+  let last = ends.high.near()
+  return match test.op {
+    equal { Question(of = of, low = number, high = number) }
+    unequal { Question(of = of, low = number, high = number, not_ = true) }
+    less { Question(of = of, low = first, high = sat(number - 1)) }
+    at_most { Question(of = of, low = first, high = number) }
+    greater { Question(of = of, low = sat(number + 1), high = last) }
+    at_least { Question(of = of, low = number, high = last) }
+    else { Question() }
+  }
+}
+
+// What the step [at] gives where its question holds, or where not.
+positional fn given(c: &Edited.Code, at: u32, holds: bool) -> u32 {
+  let step = c.step(at)
+  if step.op == .select { return c.stand(c.read_at(at, if holds then 1 else 2)) }
+  return c.stand(c.end_read(if holds then step.region else step.other, 0))
+}
+
+// Whether all steps in both ways of the branch [at] can run in front of it.
+positional fn is_early(c: &Edited.Code, at: u32) -> bool {
+  let step = c.step(at)
+  if step.op == .select { return true }
+  if not Regions.is_plain(&c, c.result(at)) { return false }
+  for side in stack([step.region, step.other]) {
+    for one in c.own(side) {
+      let op = c.step(one).op
+      if op != .prove and op != .yield and not Regions.can_always(&c, one) { return false }
+    }
+  }
+  return true
+}
+
+// Whether more than the step [at] asks its question, as for each word of a struct. One comparison serves all of them then.
+positional fn is_shared(c: &Edited.Code, s: &Search, at: u32) -> bool {
+  return reads_of(&s, c.stand(c.read_at(at, 0))) > 1
+}
+
+// Finds the numbers that the search from the step [at] on gives, for each stretch of what it asks. Returns whether it
+// has more than one question.
+positional fn gathered(c: &Edited.Code, s: &Search, at: u32) -> bool {
+  let first = question(&c, at)
+  if first.of == nowhere or not is_early(&c, at) or is_shared(&c, &s, at) { return false }
+  let ends = Bounds.full(c.type(first.of).kind)
+  s.subject = first.of
+  s.type = c.type(first.of)
+  s.mark = c.step(at).mark
+  s.home = c.place(at).region
+  s.nodes.clear()
+  s.count = 1
+  s.all[0] = Stretch(low = ends.low.near(), high = ends.high.near(), value = c.result(at))
+  var here: u32 = 0
+  while here < s.count bound 512 {
+    let own = s.all[here] else { return false }
+    let maker = c.maker(own.value)
+    let is_known = any(for one in s.nodes.used() { one == maker })
+    let is_node = maker == at or (asks(c.step(maker)) and reads_of(&s, own.value) == 1 and is_early(&c, maker))
+    let asked = if is_node then question(&c, maker) else Question()
+    if asked.of != s.subject {
+      here += 1
+      continue
+    }
+    if is_shared(&c, &s, maker) { return false }
+    if not is_known { c.room.push(&s.nodes, maker) }
+    let yes = given(&c, maker, not asked.not_)
+    let no = given(&c, maker, asked.not_)
+    // What lies in front of the stretch that is asked for, in it, and behind it.
+    let parts = stack([Stretch; 3])
+    parts[0] = Stretch(low = own.low, high = min(own.high, sat(asked.low - 1)), value = no)
+    parts[1] = Stretch(low = max(own.low, asked.low), high = min(own.high, asked.high), value = yes)
+    parts[2] = Stretch(low = max(own.low, sat(asked.high + 1)), high = own.high, value = no)
+    let some = count(for one in parts where one.low <= one.high)
+    if some == 0 or s.count + some - 1 > most { return false }
+    let more: u32 = u32(some) - 1
+    var k = s.count
+    while k > here + 1 bound most {
+      k -= 1
+      s.all[k + more] = s.all[k] else { return false }
+    }
+    var to = here
+    for one in parts {
+      if one.low > one.high { continue }
+      s.all[to] = one else { return false }
+      to += 1
+    }
+    s.count = min(s.count + more, most)
+  }
+  // Neighbours with one number are one stretch.
+  var kept: u32 in 0..=most = 0
+  for k in 0..s.count {
+    let own = s.all[k] else { break }
+    if kept > 0 and s.all[kept - 1].value == own.value {
+      s.all[kept - 1].high = own.high
+      continue
+    }
+    s.all[kept] = own else { return false }
+    kept = min(kept + 1, most)
+  }
+  s.count = kept
+  return s.nodes.count > 1 and s.count > 1
+}
+
+// Where steps are put: in front of [at], or at the end of [region] if there is none.
+struct Spot { at: u32 region: u32 }
+
+positional fn put(c: &Edited.Code, s: &Search, to: Spot, row: Pir.Step, reads: [u32], type: Pir.Type) -> u32 {
+  wrap(c.copies += 1)
+  let value = c.fresh(type, s.subject, "^by", c.copies)
+  // Each new number has one reader.
+  while s.reads.count <= value and not c.room.short bound nowhere { c.room.push(&s.reads, 1) }
+  var own = row
+  own.mark = s.mark
+  let _ = if to.at != nowhere then c.add(own, reads, [value], to.at) else c.append(own, reads, [value], to.region)
+  return value
+}
+
+// The question [op] of the number and [with].
+positional fn ask(c: &Edited.Code, s: &Search, to: Spot, op: Pir.Op, with: i256) -> u32 {
+  let bits = Evaluator.bits(s.type.kind, with)
+  let number = put(&c, &s, to, Pir.Step(op = .constant, extra = c.lanes_of(bits, s.type)), c.no_values(), s.type)
+  return put(&c, &s, to, Pir.Step(op = op), [s.subject, number], Pir.single(kind = .bool))
+}
+
+// Writes the search that was gathered from the step [root] on. Returns `false` if it stays as it is.
+positional fn written(c: &Edited.Code, s: &Search, root: u32) -> bool {
+  let result = c.result(root)
+  let type = c.type(result)
+  let has_jumps = any(for at in s.nodes.used() { c.step(at).op == .branch })
+  // Whoever only asks for a number that a search came to goes on from the way that gave it ([Regions.choose]).
+  if has_jumps and all(for k in 0..s.count { c.step(c.maker(s.all[k].value)).op == .constant }) {
+    var only_tests = true
+    for at in c.order(0) {
+      if not any(for v in c.reads(at) { c.stand(v) == result }) { continue }
+      if not c.step(at).op.is_comparison() and c.step(at).op != .prove { only_tests = false }
+    }
+    if only_tests { return false }
+  }
+  // Where all but a few numbers give the same, each of the few is asked for. Else the stretches are halved.
+  let last = s.all[s.count - 1] else { return false }
+  let singles = count(for k in 0..s.count where s.all[k].value != last.value)
+  let are_single = all(for k in 0..s.count { s.all[k].value == last.value or s.all[k].low == s.all[k].high })
+  let by_number = are_single and singles + 1 < s.count
+  if (if by_number then singles else s.count - 1) > s.nodes.count { return false }
+  for at in s.nodes.used() { if c.step(at).op == .branch { early(&c, at, root) } }
+  let to = Spot(at = root, region = c.place(root).region)
+  var made = nowhere
+  if by_number and price_by_number(&c, &s, last.value) <= asked_at_most {
+    made = brought(&c, &s, last.value, to)
+    for back in 1..=s.count {
+      let own = s.all[s.count - back] else { break }
+      if own.value == last.value { continue }
+      let one = brought(&c, &s, own.value, to)
+      let test = ask(&c, &s, to, .equal, own.low)
+      made = put(&c, &s, to, Pir.Step(op = .select), [test, one, made], type)
+    }
+  } else {
+    made = halved(&c, &s, 0, s.count, to, type, false) else { return false }
+  }
+  c.replace(result, made)
+  set_reads_of(&s, made, reads_of(&s, result))
+  for at in s.nodes.used() { c.remove(at) }
+  return true
+}
+
+// Moves the steps of both ways of the branch [at] in front of the step [to].
+positional fn early(c: &Edited.Code, at: u32, to: u32) {
+  let step = c.step(at)
+  for side in stack([step.region, step.other]) {
+    for one in c.own(side) {
+      let row = c.step(one)
+      if row.op == .yield { continue }
+      if row.op == .prove {
+        c.replace(c.result(one), c.read_at(one, 0))
+        continue
+      }
+      c.settle(one)
+      if let own = &c.steps.used()[one] {
+        if own.op == .add or own.op == .subtract or own.op == .shift_left { own.mode = .wrap }
+        if own.op == .convert { own.op = .wrap }
+      }
+      c.move(one, to)
+    }
+  }
+}
+
+// What the stretches from [from] to before [end] cost with a choice for each question.
+positional fn price(c: &Edited.Code, s: &Search, from: u32, end: u32) -> u32 {
+  var sum: u32 = 0
+  for k in from..end bound most {
+    let own = s.all[k] else { break }
+    wrap(sum += max(cost_of(&c, &s, own.value, 4) else 1, 1) + 2)
+  }
+  return sat(sum - 2)
+}
+
+// The same for one question for each number that gives something else than [rest].
+positional fn price_by_number(c: &Edited.Code, s: &Search, rest: u32) -> u32 {
+  var sum: u32 = 0
+  for k in 0..s.count {
+    let own = s.all[k]
+    if own.value != rest { wrap(sum += max(cost_of(&c, &s, own.value, 4) else 1, 1) + 2) }
+  }
+  return sum
+}
+
+// What the steps cost that only work out [value].
+positional fn cost_of(c: &Edited.Code, s: &Search, value: u32, left: u32 in 0..=4) -> u32 depth 6 bound 64 {
+  let maker = c.maker(value)
+  if left == 0 or not is_own(&c, &s, value) { return 0 }
+  var sum = c.cost(maker)
+  for v in c.reads(maker) { wrap(sum += (cost_of(&c, &s, c.stand(v), left - 1) else 0)) }
+  return sum
+}
+
+// Whether [value] is worked out by a step beside the search that has one reader and can stand anywhere in front of that.
+positional fn is_own(c: &Edited.Code, s: &Search, value: u32) -> bool {
+  let maker = c.maker(value)
+  return maker != nowhere
+      and reads_of(&s, value) == 1
+      and c.give_count(maker) == 1
+      and c.place(maker).region == s.home
+      and c.step(maker).op != .constant
+      and Edited.is_expression(c.step(maker).op)
+      and value != s.subject
+}
+
+// The number that the stretches from [from] to before [end] give, worked out at [to]. The question for them [follows] one
+// for the first of them, whose lowest number it can compare with too: one comparison answers `k < 0` and `k <= 0`.
+positional fn halved(
+  c: &Edited.Code,
+  s: &Search,
+  from: u32,
+  end: u32,
+  to: Spot,
+  type: Pir.Type,
+  follows: bool,
+) -> u32 depth most_levels + 1 bound 256 {
+  let first = s.all[from] else { return nowhere }
+  if end - from <= 1 {
+    return brought(&c, &s, first.value, to)
+  }
+  let half = from + (end - from) / 2
+  let second = s.all[half] else { return nowhere }
+  let is_same = follows and first.low == first.high
+  let op: Pir.Op = if is_same then .at_most else .less
+  let with = if is_same then first.low else second.low
+  if price(&c, &s, from, end) <= chosen_at_most {
+    let one = halved(&c, &s, from, half, to, type, false) else { return nowhere }
+    let other = halved(&c, &s, half, end, to, type, end - from == 3) else { return nowhere }
+    // The flags are read right behind the test.
+    let test = ask(&c, &s, to, op, with)
+    return put(&c, &s, to, Pir.Step(op = .select), [test, one, other], type)
+  }
+  let test = ask(&c, &s, to, op, with)
+  let yes = c.region(nowhere)
+  let one = halved(&c, &s, from, half, Spot(at = nowhere, region = yes), type, false) else { return nowhere }
+  let _ = c.append(Pir.Step(op = .yield, mark = s.mark), [one], c.no_values(), yes)
+  let no = c.region(nowhere)
+  let other = halved(&c, &s, half, end, Spot(at = nowhere, region = no), type, false) else { return nowhere }
+  let _ = c.append(Pir.Step(op = .yield, mark = s.mark), [other], c.no_values(), no)
+  let made = put(&c, &s, to, Pir.Step(op = .branch, answers = .guessed, region = yes, other = no), [test], type)
+  for region in stack([yes, no]) { if let own = &c.regions.used()[region] { own.owner = c.maker(made) } }
+  return made
+}
+
+// The number [value] at [to]: a constant stands there anew, and the steps that only work it out move there. So the code is
+// the same however the search was written, and a way with a jump in front of it works out its own numbers alone.
+positional fn brought(c: &Edited.Code, s: &Search, value: u32, to: Spot) -> u32 {
+  let step = c.step(c.maker(value))
+  if step.op == .constant { return put(&c, &s, to, step, c.no_values(), c.type(value)) }
+  // One number can stand for several stretches.
+  if count(for k in 0..s.count where s.all[k].value == value) == 1 { bring(&c, &s, value, to, 4) else { return value } }
+  return value
+}
+
+positional fn bring(c: &Edited.Code, s: &Search, value: u32, to: Spot, left: u32 in 0..=4) depth 6 bound 64 {
+  let maker = c.maker(value)
+  if left == 0 or not is_own(&c, &s, value) { return }
+  for v in c.reads(maker) { bring(&c, &s, c.stand(v), to, left - 1) else { return } }
+  if to.at != nowhere {
+    c.move(maker, to.at)
+  } else {
+    c.remove(maker)
+    c.put_last(maker, to.region)
+  }
+}

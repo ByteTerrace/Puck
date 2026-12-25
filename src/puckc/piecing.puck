@@ -300,10 +300,14 @@ positional fn role_of(b: &Pir.Body, step: Pir.Step) -> Pieces.Role {
   if op == .constant { return .constant }
   let reads = step.operands.each(b.operands)
   let is_alike = type_of(&b, reads[0] else nowhere) == type_of(&b, reads[1] else nowhere)
-  if (op.trades() and is_alike) or op == .multiply_wide or op == .multiply_carryless or op == .lanes_equal {
+  if (op.trades() and is_alike)
+      or op == .multiply_wide
+      or op == .multiply_carryless
+      or op == .lanes_equal
+      or op == .lanes_pairs {
     return .commutes
   }
-  let is_plain = op.within(.add, .lanes_least)
+  let is_plain = op.within(.add, .lanes_pairs)
       or op.within(.checksum, .count_ones)
       or op == .leading_zeros
       or op == .trailing_zeros

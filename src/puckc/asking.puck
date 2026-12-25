@@ -2,6 +2,7 @@
 /// a module come from the sources alone, and are said at once. Then the files that can use the name are checked with
 /// what they need, for its effect, its uses and its time.
 raw module Asking
+import Alterations
 import Answers
 import Checkout
 import Comments
@@ -12,6 +13,7 @@ import Graphs
 import KeptModules
 import Kinds
 import Lists
+import Mentions
 import Spellings
 import Pir
 import Sessions
@@ -467,7 +469,8 @@ positional fn say_module(a: &Answers.Answer, at: u32) {
   say_module_links(&a, page.name)
 }
 
-// The byte where the page [from] first names the module [name] as one that it needs, or [nowhere].
+// The byte where the page [from] imports the module [name] or has its state as an input, or else names it first, or
+// [nowhere].
 positional fn imports_at(a: &Answers.Answer, from: u32, name: [u8]) -> u32 {
   let page = page(&a, from)
   let tree = &a.table.tree(page.source)[0].tree
@@ -489,7 +492,8 @@ positional fn imports_at(a: &Answers.Answer, from: u32, name: [u8]) -> u32 {
     if is_owner { return tree.span(type).start }
     item = Symbols.next_item(&tree, page.node, item)
   }
-  return nowhere
+  let named = Mentions.first_of(&tree, page.node, name, &a.table.room)
+  return if named == nowhere then nowhere else tree.tokens.token(named).start
 }
 
 // The pages by the paths of their files.
@@ -863,6 +867,18 @@ positional fn picked(a: &Answers.Answer, n: Symbols.Name, use: Symbols.Use) -> [
   return all.used()
 }
 
+// Those of [all], which name a function, that stand in a constant and call nothing there: it is an element of that.
+positional fn listed_in(a: &Answers.Answer, all: [Symbols.Reference]) -> [Symbols.Reference] {
+  let some = stack(Lists.List(Symbols.Reference))
+  for r in all {
+    let page = page(&a, r.from)
+    let tree = &a.table.tree(page.source)[0].tree
+    if tree.kind(r.item) != .Constant or Alterations.call_at(&tree, page.node, r.end) != nowhere { continue }
+    a.table.room.push(&some, r)
+  }
+  return some.used()
+}
+
 positional fn tell(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Name]) {
   let t = &a.table
   let page = page(&a, n.page)
@@ -895,7 +911,23 @@ positional fn tell(a: &Answers.Answer, n: Symbols.Name, all: [Symbols.Name]) {
   }
   for k in 0..6 {
     let use = Symbols.Use(k)
-    let some = picked(&a, n, use)
+    var some = picked(&a, n, use)
+    if use == .calls {
+      let listed = listed_in(&a, some)
+      if length(listed) != 0 {
+        a.say("  stands in constants, and is called through them\n")
+        each_page(listed, pages, (from, to) {
+          a.say("    ")
+          say_lines(&a, listed[from..to] else [], "  ", "; ")
+          a.say("\n")
+        })
+        let others = stack(Lists.List(Symbols.Reference))
+        for r in some {
+          if not any(for x in listed { x.start == r.start and x.from == r.from }) { a.table.room.push(&others, r) }
+        }
+        some = others.used()
+      }
+    }
     if length(some) == 0 { continue }
     if use == .links {
       let count = length(some)

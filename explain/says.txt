@@ -52,7 +52,7 @@ L008 A quote that cannot end the text it stands in needs no escape.
 L009 A single-quoted character literal must be one ASCII character; put other text in double quotes.
 L010 A single-quoted character literal must contain exactly one character.
 L011 Control characters in a character literal must use an escape sequence such as `\t`.
-N001 A name is not declared here, imported or built in.
+N001 A name is not declared here or built in, and in front of a dot it is no module either.
 N002.import An owner input already imports its module. Remove the extra `import`.
 N002.name Choose a distinct name for each field or declaration in a scope.
 N002.parameter Each parameter needs its own name.
@@ -69,7 +69,7 @@ N010.member A type, module or `host` has no member, variant or function by that 
 N010.function `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
 N011 A `let`, a parameter or a read-only view `[T]` is not written; write through `var`, `&` or `&[T]`.
 N012 A graphics pass has a `vertex`, a `fragment` and a `draw`.
-N013 Imports form no cycle, and a module never imports itself.
+N013 What modules import or name forms no cycle, and a module neither imports nor names itself.
 N014 A module that implements an interface exports exactly the interface's functions, in its order.
 N015 A module implements an interface that is declared among the sources.
 R001 An integer or `unit64` result cannot be proved to fit its type.
@@ -123,12 +123,16 @@ T011.copy Read array elements in place.
 T012 A foreign call passes only scalar ABI types, and a `foreign puck` function is not variadic.
 T014 A type name is undeclared or cannot be used as a type here.
 T015 A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.
-T016 A table or array value has as many elements as its type, written in brackets.
+T016.count A table or array value has as many elements as its type, written in brackets.
+T016.variant A constant table by an enum has an element for each variant.
 T017 Values crossing module boundaries or `entry` must have fixed layouts: no view inside a returned struct, and `entry` takes one `ptr` and returns `u32`.
 T018.missing Supply each missing argument in declaration order.
 T018.extra Remove extra arguments.
 T018.clamp Use `clamp` with a bounded destination or give both limits.
 T018.count `count` of a loop counts the steps that its `where` picks, and takes no block.
+T018.positions `positions` sets a bit for each step that its `where` picks, so the loop has 8, 16, 32 or 64.
+T018.table `look_up` takes a byte from a table of 16. Any other table is read by index.
+T018.pack `pack` takes two views of one length, 8, 16, 32 or 64, whose elements are whole numbers without a range.
 T019 `sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.
 T020 Only arrays, views and vectors are indexed or sliced.
 T021 A struct value names every member without a default, and a world binds each input once.
@@ -150,6 +154,7 @@ T033.order Pass named arguments in declaration order.
 T033.unknown Use the declared parameter name.
 T033.positional Omit the names for a `positional fn` and a `positional struct`.
 T033.member Initialize struct members in declaration order.
+T033.table The list of a constant table by an enum names the variant of each element, so that the order of the variants says nothing; any other list has no names.
 T034 A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.
 T035 A range bound applies to integers and fixed-point numbers, and a bound named after a parameter shares its type.
 T036 `&state` passes a tick's own state to a function, so the module has a `state` block and the call stands alone.
@@ -161,8 +166,10 @@ T041 No choice of a generic type or lane count fits every argument and the resul
 T042 A module draws from a source either by count, with `next`, or by index, with `draw`; a timeless source only by index.
 T043 `==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.
 T044 A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.
-T045 Behaviour of type `fn(...)` exists while compiling: a function calls it or hands it on, and no variable, member, result or array holds it.
-T046 A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.
+T045.block Behaviour that a function is handed exists while compiling: the function calls it or hands it on, and no variable, member, result or array holds it.
+T045.table A function stands in a constant table or a constant struct, and nowhere else: state, variables and parameters keep the number of its element, which only a call reads.
+T046.block A parameter of type `fn(...)` is given a block with a name for each of its parameters, or the name of a function or behaviour that takes and gives the same.
+T046.table A function in a constant takes all that the type there can hand it, by the same names, and gives nothing that the type does not say.
 T047.sums A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.
 T047.never Comparisons in a `where` that cannot hold together leave a function that nothing can call.
 T048 A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.
@@ -176,7 +183,7 @@ W005 An instance binds every input of its module that has no default.
 W006 A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.
 W007 A budget names known items with sizes in `B`, `KiB`, `MiB` or `GiB`.
 W008 A world's modules reach the host through the node, so none of them imports native code.
-W009 A node names its platform with `os windows` or `os linux`.
+W009 A node names its platform with `os windows`, `os linux` or `os web`.
 W010 A node starts at an `entry` instance whose module exports `run`.
 W011 A node states how many worlds it holds and how many retiring plans it keeps, each from 1 to 65536.
 W012 A world that calls an interface instantiates exactly one module that implements it.

@@ -335,8 +335,8 @@ positional fn stands(c: &Checking.Checking, has: u32, needs: u32) -> bool {
       and not any(for k in 0..min(length(a), length(b)) { not fits(&c, b[k].type, a[k].type) })
 }
 
-// Whether a value of the type [from] is one of [to] as it is.
-positional fn fits(c: &Checking.Checking, from: u32, to: u32) -> bool {
+/// Whether a value of the type [from] is one of [to] as it is.
+export positional fn fits(c: &Checking.Checking, from: u32, to: u32) -> bool {
   let a = c.row(from)
   let b = c.row(to)
   if a.is.form != .plain or b.is.form != .plain { return a.same == b.same }

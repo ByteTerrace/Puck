@@ -8,7 +8,7 @@ positional struct Line { command: [u8] work: bool text: [u8] }
 
 const lines: [Line] = [
   ("run", false, "puckc run <path>... [--out <dir>] [--fresh] [--headless | --ticks n] [--seed s] [--frames [n]]"),
-  ("run", false, "                                          [--end low]"),
+  ("run", false, "                                          [--end low] [--end web]"),
   (
     "run",
     false,
@@ -51,6 +51,11 @@ const lines: [Line] = [
     "run",
     false,
     "                                          stays hidden, tells what each pass took on the card, and ends."
+  ),
+  (
+    "run",
+    false,
+    "                                          --end web runs what a page would: the images go through WebAssembly and back,"
   ),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
@@ -137,10 +142,11 @@ const lines: [Line] = [
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
   ),
+  ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
   (
     "compose",
     false,
-    "puckc compose <path>... [--out <dir>]     Build and store plans under <dir>/o. Derive migrations from prior plans"
+    "                                          Build and store plans under <dir>/o. Derive migrations from prior plans"
   ),
   (
     "compose",
@@ -152,8 +158,29 @@ const lines: [Line] = [
     false,
     "puckc serve <path>... [--out <dir>]       Watch sources and recompose changed snapshots into <dir>."
   ),
-  ("link", false, "puckc link <path>... --platform windows|linux [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--reference <dir>]"),
+  ("page", false, "puckc page [--out <dir>] [--serve] [--made] [--port <n>]"),
+  (
+    "page",
+    false,
+    "                                          Write a page of the web under <dir>, else out/page, that plays the"
+  ),
+  (
+    "page",
+    false,
+    "                                          worlds of the checkout and has this compiler for who changes them."
+  ),
+  (
+    "page",
+    false,
+    "                                          --serve gives it to browsers of this machine at 127.0.0.1, port 8080"
+  ),
+  (
+    "page",
+    false,
+    "                                          or <n>, until Ctrl+C. --made serves what is there already."
+  ),
+  ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
+  ("link", false, "           [--upper] [--reference <dir>]"),
   (
     "link",
     false,
@@ -162,7 +189,7 @@ const lines: [Line] = [
   (
     "link",
     false,
-    "                                          Link one entry module and its imports. Output defaults to the module"
+    "                                          Link one entry module and all it needs. Output defaults to the module"
   ),
   (
     "link",
@@ -170,6 +197,12 @@ const lines: [Line] = [
     "                                          name (.exe on Windows). Only Windows accepts --subsystem (default"
   ),
   ("link", false, "                                          console) and the optional product identity flags."),
+  (
+    "link",
+    false,
+    "                                          With --upper all code is that of ISA 2, and the program ends with a line"
+  ),
+  ("link", false, "                                          that says so where that cannot run."),
   (
     "link",
     false,
@@ -426,7 +459,7 @@ const lines: [Line] = [
   (
     "",
     false,
-    "A path is a .puck file or directory. The default output directory is out. Standard imports load automatically."
+    "A path is a .puck file or directory. The default output directory is out. Standard modules load automatically."
   ),
   (
     "",
@@ -503,10 +536,25 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "puckc prices [--keep]                     Print estimated usual and longest Steam Deck times for standard functions"
+    "puckc prices [--keep] [--by <percent>]    Print estimated usual and longest Steam Deck times for standard functions"
   ),
-  ("prices", true, "                                          and world ticks, and compare with spec/prices.txt."),
+  (
+    "prices",
+    true,
+    "                                          and world ticks, and which lines rose or fell by more than so many percent (1)"
+  ),
+  (
+    "prices",
+    true,
+    "                                          of spec/prices.txt, the most first, with how many they are."
+  ),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
+  ("prices", true, "puckc prices --between <board> <board> [--by <percent>]"),
+  (
+    "prices",
+    true,
+    "                                          Say the same of two such files, the older one first, and price nothing."
+  ),
   ("prices", true, "puckc prices --weave [--upper] [<Module>...]"),
   (
     "prices",

@@ -1,0 +1,12 @@
+// `puckc measure` shows what is wrong with a `workload`. It does not say that there is none.
+
+// puckc measure Sums.total fails "R011"
+module Sums
+
+export fn total(of: [u32]) -> u64 { return sum(for x in of { u64(x) }) }
+
+workload(n: u32 in 1..=9) {
+  let some = stack([u32; 8])
+  // says R011
+  total(of = some[0..n])
+}

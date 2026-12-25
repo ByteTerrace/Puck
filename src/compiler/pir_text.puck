@@ -283,7 +283,8 @@ positional fn type_named(text: [u8]) -> Pir.Type? {
   if kind == .open or bytes > 16 { return none }
   if end == n { return Pir.single(kind = kind) }
   let lanes = Literals.read(text = text[end + 1..], kind = .u8) else { return none }
-  let full = kind.sort() == .unsigned and lanes * bytes == 32
+  let full = (kind.sort() == .unsigned and (lanes * bytes == 32 or lanes * bytes == 64))
+      or (kind == .bool and (lanes == 8 or lanes == 16 or lanes == 32 or lanes == 64))
   if kind == .ptr or lanes < 2 or (lanes > 4 and not full) { return none }
   return Pir.vector(kind = kind, lanes = u8(lanes & 0xFF))
 }

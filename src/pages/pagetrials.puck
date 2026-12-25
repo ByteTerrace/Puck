@@ -1,0 +1,139 @@
+/// `pages`: goes over views that end where a page does, with nothing behind it, and over views that begin where one
+/// does, with nothing before it. The pages beside it are reserved and not committed, so one byte read or written past
+/// the view stops the program, also where the answer would be right. See the [README](README.md).
+raw module PageTrials takes Arenas, Boots, Bytes, Faults, Gates, Memory, Os, Pages, Shell
+import BitSets
+import Lists
+import Pages
+import Shell
+import Views
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+// Loops that only read. The answer takes in what each says.
+fn scans(a: [T], b: [T], it: T) -> u32 where T in unsigned {
+  var h: u32 = 0
+  h = wrap(h * 3 + (if any(for x in a { x == it }) then 1 else 0))
+  h = wrap(h * 3 + (if all(for x in a { x != it }) then 1 else 0))
+  h = wrap(h * 3 + (if any(for x in a { x & it != 0 }) then 1 else 0))
+  h = wrap(h * 3 + (if any(for i in 0..min(length(a), length(b)) { a[i] & b[i] != 0 }) then 1 else 0))
+  h = wrap(h * 3 + (if all(for i in 0..min(length(a), length(b)) { a[i] == b[i] }) then 1 else 0))
+  h = wrap(h * 3 + (if a == b then 1 else 0))
+  h = wrap(h * 3 + (first_position(for x in a where x == it) else 7))
+  h = wrap(h * 3 + wrap(u32(count(for x in a where x == it))))
+  h = wrap(h * 3 + wrap(u32(sum(for x in a { u64(popcount(x)) }))))
+  h = wrap(h * 3 + wrap(u32(sum(for i in 0..min(length(a), length(b)) { u64(popcount(a[i] & b[i])) }))))
+  for i in 0..length(a) {
+    if a[length(a) - 1 - i] == it {
+      h = wrap(h + wrap(u32(i)))
+      break
+    }
+  }
+  var most = it
+  for x in a { most = max(most, x) }
+  return wrap(h * 3 + wrap(u32(most)))
+}
+
+// Loops and functions that write.
+fn moves(a: &[T], b: [T], it: T) where T in unsigned {
+  for i in 0..min(length(a), length(b)) { a[i] = b[i] }
+  for i in 0..length(a) { a[i] = a[i] ^ it }
+  for i in 1..length(a) { a[i - 1] = a[i] }
+  let n = length(a)
+  for i in 1..n { a[n - i] = a[n - i - 1] else { break } }
+  Views.reverse(items = a)
+  let _ = Views.copy_within(items = a, to = 1, from = 0, count = i64(length(a)) - 1)
+  let _ = Views.copy_within(items = a, to = 0, from = 3, count = i64(length(a)) - 3)
+  let l = stack(Lists.List(memory = a, count = sat(u32(min(length(a), 199)))))
+  let _ = l.insert(index = 0, item = it)
+  let _ = l.remove(0)
+  let _ = l.remove_where((x) { x == it })
+  Views.fill(to = a, value = it)
+  for i in 0..length(a) { if a[i] == it { a[i] = 0 } }
+}
+
+// The functions of [BitSets], as a set of one word less or more reads another last block.
+fn sets(a: &[u64], b: [u64]) -> u32 {
+  var h: u32 = BitSets.count(of = a)
+  h = wrap(h * 3 + BitSets.shared(a = a, b = b))
+  h = wrap(h * 3 + (BitSets.first(of = a) else 5))
+  h = wrap(h * 3 + (BitSets.next(of = a, after = 70) else 5))
+  h = wrap(h * 3 + (if BitSets.meets(a = a, b = b) then 1 else 0))
+  h = wrap(h * 3 + (if BitSets.holds(all = a, of = b) then 1 else 0))
+  BitSets.join(to = a, more = b)
+  BitSets.keep(of = a, only = b)
+  BitSets.drop(from = a, those = b)
+  return h
+}
+
+// Goes over all lengths in the page at [at], at its end and at its start, and beside a view in memory of the stack.
+fn over(at: ptr, inner: &[T]) -> u32 where T in unsigned {
+  let most: u32 = Pages.page / size(T)
+  let page: &[T] = view_from_pointer(&[T], at, most)
+  var h: u32 = 0
+  for n in 0..=min(200, most) {
+    for side in 0..2u32 {
+      for hit in 0..3u32 {
+        let a = (if side == 0 then &page[most - n..most] else &page[0..n]) else { return 1 }
+        for i in 0..length(a) { a[i] = 0 }
+        if hit == 1 and length(a) != 0 { a[length(a) - 1] = 2 }
+        if hit == 2 and length(a) != 0 { a[length(a) / 2] = 2 }
+        let b = &inner[0..n] else { return 1 }
+        for i in 0..min(length(a), length(b)) { b[i] = a[i] }
+        let one = scans(a = a, b = b, it = 2)
+        let two = scans(a = b, b = a, it = 2)
+        if one != two { return 2 }
+        h = wrap(h * 31 + one)
+        moves(a = a, b = b, it = 3)
+      }
+    }
+  }
+  return h
+}
+
+// The same for sets.
+fn over_sets(at: ptr, inner: &[u64]) -> bool {
+  let most: u32 = Pages.page / size(u64)
+  let page: &[u64] = view_from_pointer(&[u64], at, most)
+  for n in 0..=200u32 {
+    for side in 0..2u32 {
+      let a = (if side == 0 then &page[most - n..most] else &page[0..n]) else { return false }
+      let b = &inner[0..n] else { return false }
+      for i in 0..length(a) { a[i] = if i % 5 == 4 then 1 << (i % 64) else 0 }
+      for i in 0..length(b) { b[i] = if i % 3 == 2 then 1 << (i % 64) else 0 }
+      let one = sets(a = a, b = b)
+      for i in 0..length(b) { b[i] = if i % 5 == 4 then 1 << (i % 64) else 0 }
+      for i in 0..length(a) { a[i] = if i % 3 == 2 then 1 << (i % 64) else 0 }
+      if one != sets(a = b, b = a) { return false }
+    }
+  }
+  return true
+}
+
+// Says a number for each width, the same on every system, or stops.
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 9 }
+  let at = m.system.reserve(3 * Pages.step)
+  if at == null { return 9 }
+  // One page between two that nobody may touch.
+  let page = at + Pages.step
+  if not m.system.commit(at = page, bytes = Pages.page) { return 9 }
+  let args = m.arguments() else { return 9 }
+  Shell.say("begun\n")
+  if length(args) != 0 {
+    // With any argument it reads one byte too many, to show that nothing is there.
+    let past: [u8] = view_from_pointer([u8], page, Pages.page + 1)
+    Shell.say_number(past[Pages.page])
+    return 8
+  }
+  Shell.say_number(over(at = page, inner = stack([u8; 256])))
+  Shell.say(" ")
+  Shell.say_number(over(at = page, inner = stack([u16; 256])))
+  Shell.say(" ")
+  Shell.say_number(over(at = page, inner = stack([u32; 256])))
+  Shell.say(" ")
+  Shell.say_number(over(at = page, inner = stack([u64; 256])))
+  Shell.say("\n")
+  return if over_sets(at = page, inner = stack([u64; 256])) then 0 else 1
+}

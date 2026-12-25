@@ -28,7 +28,8 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 ### Fixed formulas
 
 A lane stays exact through sums, products, negation, `abs`, `min`, `max`,
-`clamp`, either branch of `if`, constant division and the `sum` of lanes.
+`clamp`, either branch of `if`, constant division and the `sum` of lanes. An `else` behind the whole
+changes nothing in that, also where a branch can fail.
 [Formula limits](../src/compiler/checker/formulas.puck) include the rounding
 step. At the finest common scale, the largest magnitude allowed by the
 ranges must fit 256 bits. For `floor` and `round`, include 1 as well.

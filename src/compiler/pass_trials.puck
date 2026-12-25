@@ -326,6 +326,33 @@ property(pass: Pass, in_rows: bool) {
   }
 }
 
+// A step that stands in front of what gives its operand is refused. It once came out as one that reads the first
+// parameter, which gives a number like any other.
+example {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 65536]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let text = "module m\nfn @f(%a: u32, %b: u32) -> (u32) effect pure {\n  %c = xor %b, %b\n  %d = or %c, %b\n  return %d\n}\n"
+  PirText.read(source = text, to = &m, told = &told, from = &kept.source)
+  let d = stack(Desk)
+  let c = &d.code
+  c.rows.open(&kept.source)
+  Edited.own_rows(&c.rows, &m)
+  c.arena.over(stack([u8; 65536]))
+  c.room.open(&c.arena.source)
+  let body = stack(Pir.Body)
+  let own = m.functions.get(0) else { return false }
+  Pir.show(of = &m, function = own, to = &body)
+  c.read(&body)
+  let first = c.ends(0).first
+  c.move(first, c.ends(0).last)
+  Inliner.write(&c, &d.made, &m, 0)
+  not c.is_short() and not Verifier.verify(of = &m, told = &told, from = &kept.source)
+  let said = told.written() else ""
+  Texts.starts_with(text = said, front = "PIR03 Function `@f`: a step reads a value that nothing gives in front of it.")
+}
+
 // A linker that makes code beside another one, as those of [CodeAhead] do, and its memory: that of its bench in three
 // parts, its own, and what stays from one function to the next.
 struct Helper {
@@ -398,8 +425,8 @@ fn @other(%n: u64) -> (u64) effect sim {
 
 const parts: u32 = 5
 // The first memory holds the code on its way through all passes.
-const first_bytes: u64 = 524288
-const part_bytes: u64 = 131072
+const first_bytes: u64 = 393216
+const part_bytes: u64 = 163840
 const all_bytes: u64 = first_bytes + (parts - 1) * part_bytes
 
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of

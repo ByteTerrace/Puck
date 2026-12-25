@@ -1,0 +1,323 @@
+/// The functions that choose among those in a constant ([Entries]):
+///
+///     const actions: [fn(m: &Monster); 3] = [walk, chase, fire]
+///
+/// has `actions'call`, which is what this would be:
+///
+///     fn call(at: u32 in 0..3, m: &Monster) { match at { 0 { walk(m = &m) } 1 { chase(m = &m) } 2 { fire(m = &m) } } }
+///
+/// It is code like any other, with a call of each function that stands there. So what they do to memory, whom they call
+/// and what a shader or a simulation may not do is known of a call of an element as it is of any call, and the passes
+/// put them into it.
+module Dispatches
+import Bounds
+import Checking
+import Claims
+import Entries
+import Handed
+import Kinds
+import Operators
+import Optionals
+import Pir
+import Records
+import Rounds
+import Spans
+import Tables
+import TellTypes
+import Types
+import Versions
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// How many more stretches of elements than functions there can be before a table of bytes says the number of the
+// function: as many comparisons as that saves cost more than to read it.
+const most_apart: u32 = 4
+
+// ---- What they take
+
+/// Has the function [at], which calls those at one place of a constant, take what the type of that says, if the
+/// constant is known and the parameters of all functions are. Each function there has to fit the type.
+export positional fn settle(c: &Checking.Checking, at: u32) {
+  let row = c.functions.get(at) else { return }
+  let own = c.dispatches.get(row.through - 1) else { return }
+  if not row.is_unsaid { return }
+  let it = c.constants.get(own.constant) else { return }
+  if not it.is_worked or c.meaning(it.name).means != .constant { return }
+  let table = c.tables.get(it.table - 1) else Checking.Table()
+  let of = if it.table == 0 then it.type.type else table.of
+  if own.nth >= Entries.in_type(&c, of) { return }
+  let type = nth_of(&c, of, own.nth)
+  let is = c.row(type.type).is
+  let calls = called(&c, it, table, of, type.leaf)
+  let first = c.params.count
+  if it.table != 0 {
+    let last = i256(max(table.count, 1)) - 1
+    let whole = Types.Type(form = .plain, kind = .u32, lanes = 1, low = c.limit(0), high = c.limit(last))
+    c.kept.push(
+      &c.params,
+      Checking.Param(name = c.name(Entries.element_name), type = Records.said(&c, c.entered(whole))),
+    )
+  }
+  for one in c.members_of(is.parts) {
+    if row.is_exported and Records.is_owned(&c, one.type) { TellTypes.owner_behind(&c, it.node) }
+    c.kept.push(&c.params, Checking.Param(name = c.name(c.text(one.name)), type = Records.said(&c, one.type)))
+  }
+  if let own_row = &c.functions.used()[at] {
+    own_row.params = Spans.since(at = first, end = c.params.count)
+    own_row.gives = Records.said(&c, is.of)
+    own_row.takes_element = it.table != 0
+    own_row.is_unsaid = not c.goes_on()
+    if c.goes_on() { deepen(&c, &own_row, calls) }
+  }
+  if let one = &c.dispatches.used()[row.through - 1] {
+    one.calls = calls
+    one.member = Entries.member_name(&c, of, own.nth)
+  }
+}
+
+struct Slot { type: u32 leaf: u32 }
+
+// The type of the function at the place [nth] of a value of [of], and which of the numbers of that it is.
+positional fn nth_of(c: &Checking.Checking, of: u32, nth: u32) -> Slot {
+  let all = Records.leaves(&c, of).each(c.numbers.used())
+  var left = nth
+  for k in 0..length(all) {
+    if not Entries.is_one(&c, all[k].type) { continue }
+    if left == 0 { return Slot(type = all[k].type, leaf = wrap(u32(k))) }
+    left -= 1
+  }
+  return Slot(type = 0, leaf = 0)
+}
+
+// The functions at the number [leaf] of all elements of the constant [it], which are of the type [of], or of itself.
+positional fn called(c: &Checking.Checking, it: Checking.Constant, table: Checking.Table, of: u32, leaf: u32) -> [u32] {
+  let all = Records.leaves(&c, of)
+  let width = Records.widths(&c, all)
+  let place = Records.widths(&c, Spans.Span(at = all.at, count = leaf))
+  let count = if it.table == 0 then 1 else table.count
+  let made: &[u32] = c.kept.zeros(count)
+  // Many elements can have one function, which is asked about once.
+  let known: &[u32] = c.kept.zeros(c.entries.count)
+  for k in 0..length(made) {
+    let at = u64(k) * width + place
+    let number = if it.table != 0 then (table.values[at] else 0) else number_in(c.text(it.start), place)
+    let nth = sat(u32(number))
+    let entry = c.entries.get(nth - 1) else {
+      TellTypes.of_another_table(&c, it.node)
+      return made
+    }
+    var to = known[nth - 1] else 0
+    if to == 0 {
+      to = sat(fitting(&c, entry) + 1)
+      if not c.goes_on() { return made }
+      known[nth - 1] = to else { return made }
+    }
+    made[k] = to - 1 else { return made }
+  }
+  return made
+}
+
+// The number at [at] of those in [bytes], which has 16 for each.
+positional fn number_in(bytes: [u8], at: u32) -> u128 {
+  let from = u64(at) * 16
+  let lane = bytes[from..from + 16] else ""
+  return if length(lane) == 16 then load(u128, lane) else 0
+}
+
+// The function that the entry [one] is, in the version that its place asks for.
+positional fn fitting(c: &Checking.Checking, one: Checking.Entry) -> u32 {
+  // The second function of a name is for `float32`.
+  let twin = (c.functions.get(one.at) else Checking.Function(outside = "")).twin
+  let is_second = twin != nowhere and not takes(&c, one.at, one.type) and takes(&c, twin, one.type)
+  let at = Versions.named(&c, if is_second then twin else one.at, one.type, one.node)
+  let to = c.functions.get(at) else Checking.Function(outside = "")
+  let says = "The table says something else than `{a}`: {b}\nhelp: Write a function for it that calls this one.\nplaceholder: 0"
+  let is_owned = c.kind(to.node) == .ForeignFunction or to.inbound != .puck
+  if at == nowhere or is_owned { TellTypes.bad_entry(&c, one.node, says, "no version of it takes and gives that") }
+  if to.is_unsaid { c.follow(.functions_that_stopped, one.node) }
+  if not c.goes_on() { return 0 }
+  let parts = Handed.takes(&c, one.type)
+  let params = c.params_of(to.params)
+  if length(params) != length(parts) { TellTypes.bad_entry(&c, one.node, says, "it takes more or fewer") }
+  for k in 0..min(length(params), length(parts)) {
+    let name = c.names.text(params[k].name)
+    if name != c.text(parts[k].name) and not (to.is_positional and name == "") {
+      TellTypes.bad_entry(&c, one.node, says, c.kept.joined(["it calls a parameter `", name, "`"]))
+    }
+    if not Handed.fits(&c, parts[k].type, params[k].type.type) {
+      TellTypes.bad_entry(&c, one.node, says, c.kept.joined(["it takes less for `", name, "`"]))
+    }
+  }
+  let gives = c.row(one.type).is.of
+  if (gives == 0) != (to.gives.type == 0) or (gives != 0 and not Handed.fits(&c, to.gives.type, gives)) {
+    TellTypes.bad_entry(&c, one.node, says, "it gives something else, or more than that")
+  }
+  if any(for claim in Claims.of(&c, to.claims) { not Claims.promises(claim) }) {
+    TellTypes.bad_entry(&c, one.node, says, "its `where` asks for more")
+  }
+  return at
+}
+
+// Whether the function [at] can be handed all that the function type [type] takes.
+positional fn takes(c: &Checking.Checking, at: u32, type: u32) -> bool {
+  let parts = Handed.takes(&c, type)
+  let params = c.params_of((c.functions.get(at) else Checking.Function(outside = "")).params)
+  return length(parts) == length(params)
+      and all(for k in 0..min(length(parts), length(params)) { Handed.fits(&c, parts[k].type, params[k].type.type) })
+}
+
+// Has the function [own] have the greatest depth that the functions [calls] state by formulas of the same parameters: a
+// call of an element makes that smaller, or it is told as one that does not. Calls that are counted are counted there.
+positional fn deepen(c: &Checking.Checking, own: &Checking.Function, calls: [u32]) {
+  let shift: u32 = if own.takes_element then 1 else 0
+  var first = nowhere
+  for at in calls {
+    let one = c.functions.get(at) else { continue }
+    if one.node == 0 or one.terms.count == 0 { continue }
+    if first == nowhere {
+      first = at
+      continue
+    }
+    let other = c.functions.get(first) else { return }
+    let a = one.terms.each(c.terms.used())
+    let b = other.terms.each(c.terms.used())
+    if a != b { return }
+    if one.plus > other.plus { first = at }
+  }
+  let one = c.functions.get(first) else { return }
+  own.terms.at = c.terms.count
+  for k in 0..one.terms.count { c.kept.push(&c.terms, wrap((c.terms.get(one.terms.at + k) else 0) + shift)) }
+  own.terms.count = one.terms.count
+  own.plus = one.plus
+  own.depth = one.depth
+}
+
+/// The functions that the function [at] of a constant calls.
+export positional fn calls_of(c: &Checking.Checking, at: u32) -> [u32] {
+  let row = c.functions.get(at) else { return [] }
+  return (c.dispatches.get(row.through - 1) else Checking.Dispatch(constant = 0, nth = 0)).calls
+}
+
+// ---- Their code
+
+// What it chooses among: [which] is the number of the element, [calls] has the function for each, and [starts] the
+// elements at which another one begins, of which there are [count]. The arguments from [from] to before [end] go to the
+// one that is called.
+struct Choice { which: Checking.Found calls: [u32] starts: &[u32] count: u32 from: u32 end: u32 node: u32 }
+
+/// Writes the code of the function [at], whose parameters are the [Checking.Checking.args].
+export positional fn write(c: &Checking.Checking, at: u32) {
+  let own = c.functions.get(at) else { return }
+  let calls = calls_of(&c, at)
+  let count = u32(min(length(calls), greatest(u32)))
+  var from: u32 = 0
+  let choice = stack(Choice(calls = calls, starts = c.kept.zeros(count), count = 0, from = 0, end = 0, node = own.node))
+  if own.takes_element {
+    from = 1
+    let last = (c.params.get(own.params.at) else Checking.Param()).type.type
+    choice.which = c.value(c.args.get(0) else nowhere, last, c.draft.here())
+  }
+  choice.from = from
+  choice.end = sat(c.args.count - (if Rounds.is_counted(Rounds.of(&c, at)) then hidden(&c, at) else 0))
+  stretch(&choice, calls)
+  let kinds = distinct(&c, calls)
+  if choice.count > sat(length(kinds) + most_apart)
+      and choice.count > sat(u32(length(kinds)) * 2)
+      and length(kinds) <= 256 {
+    // Which function it is stands in a table, and that is searched. So each function is called in one place.
+    let bytes: &[u8] = c.kept.zeros(count)
+    for k in 0..min(length(bytes), length(calls)) {
+      bytes[k] = wrap(u8(first_position(for one in kinds where one == calls[k]) else 0))
+    }
+    let name = c.name(c.kept.joined([c.names.text(own.name), "'which"]))
+    let table = Tables.add_bytes(&c, name, bytes)
+    choice.which = Tables.element(&c, table, choice.which, Tables.whole(&c, table))
+    choice.calls = kinds
+    stretch(&choice, kinds)
+  }
+  let made = choose(&c, &choice, 0, choice.count) else {
+    c.stop(.deep_expressions, own.node)
+    return
+  }
+  if not c.goes_on() { return }
+  // The memory check asks which views are given where.
+  for nth in 0..length(made) {
+    c.kept.push(&c.returned, Checking.Returned(value = made[nth], node = own.node, region = 0, nth = wrap(u32(nth))))
+  }
+  c.draft.end(0, Pir.Step(op = .leave), made)
+}
+
+// How many of the arguments of the function [at] say how many calls there can still be.
+positional fn hidden(c: &Checking.Checking, at: u32) -> u32 {
+  let cycle = Rounds.of(&c, at)
+  return (if cycle.depth > 0 then 1u32 else 0) + (if cycle.total > 0 then 1u32 else 0)
+}
+
+// Notes where in [calls] another function begins than the one before.
+positional fn stretch(to: &Choice, calls: [u32]) {
+  to.count = 0
+  for k in 0..length(calls) {
+    if k > 0 and calls[k] == calls[k - 1] { continue }
+    to.starts[to.count] = wrap(u32(k)) else { return }
+    wrap(to.count += 1)
+  }
+}
+
+// The functions of [calls], each once, in the order in which they come.
+positional fn distinct(c: &Checking.Checking, calls: [u32]) -> [u32] {
+  let all: &[u32] = c.kept.zeros(length(calls))
+  var count: u32 = 0
+  let met: &[bool] = c.kept.zeros(c.functions.count)
+  for one in calls {
+    let is_met = met[one] else true
+    if is_met { continue }
+    met[one] = true else { break }
+    all[count] = one else { break }
+    wrap(count += 1)
+  }
+  return all[0..count] else []
+}
+
+// Calls the function of the stretch that the number lies in, among those from [low] to before [high], and returns the
+// numbers of its result.
+positional fn choose(
+  c: &Checking.Checking,
+  of: &Choice,
+  low: u32,
+  high: u32,
+) -> [u32]? depth Checking.most_nested bound Views.most {
+  if not c.goes_on() { return [] }
+  let d = &c.draft
+  if sat(high - low) <= 1 {
+    let at = of.starts[low] else 0
+    let to = of.calls[at] else { return [] }
+    let from = c.args.count
+    for k in of.from..max(of.from, of.end) { c.kept.push(&c.args, c.args.get(k) else nowhere) }
+    Rounds.count(&c, c.body_of(to))
+    let found = Handed.call(&c, to, from, nowhere, Spans.Span(), of.node)
+    if not c.goes_on() { return [] }
+    let made = c.kept.copy(Records.values(&c, found, false).each(c.args.used()))
+    c.args.truncate(from)
+    return made
+  }
+  let half = wrap(low + sat(high - low) / 2)
+  let first = c.number(.u32, of.starts[half] else 0, d.here())
+  let which = Operators.turn(&c, of.which, .u32)
+  let ask = Operators.work(&c, Operators.Made(op = .less, range = Bounds.full(.bool)), which, first)
+  let was = d.open()
+  let ones = choose(&c, &of, low, half) else { return none }
+  let yes = d.shut(was)
+  let _ = d.open()
+  let others = choose(&c, &of, half, high) else { return none }
+  let no = d.shut(was)
+  if not c.goes_on() { return [] }
+  d.end(yes, Pir.Step(op = .yield), ones)
+  d.end(no, Pir.Step(op = .yield), others)
+  let from = c.args.count
+  let results = Records.fresh(&c, c.gives, c.labels.r, false)
+  let made = c.kept.copy(results.each(c.args.used()))
+  c.args.truncate(from)
+  let _ = d.branch(ask.value, yes, no, made, .guessed)
+  return made
+}

@@ -33,7 +33,7 @@ positional fn aligned(bytes: u32 in 0..=8 * most) -> u32 in 0..=8 * most + 15 {
 }
 
 positional fn spot(place: Operations.Place, inside: bool) -> Notes.Spot {
-  if place.in_register { return Notes.register(u8(place.number & 31)) }
+  if place.in_register { return Notes.register(u8(place.number & 63)) }
   let at = 8 * i32(min(place.number, 1 << 20))
   return Notes.slot(if inside then rbp else rsp, if inside then 16 + at else at, 1)
 }
@@ -201,7 +201,7 @@ example {
   made.code.frame == 16 + 64
   make_inbound(s = &s, called = 0, made = &made, from = &arena.source)
   made.code.fault == .none
-  length(made.code.unwind) != 0
+  made.code.changes.count != 0
   made.code.fixups.count == 1
   let begun = stack(Emitter.Made)
   make_start(windows = true, entry = 1, exit = 2, made = &begun, from = &arena.source)

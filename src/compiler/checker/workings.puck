@@ -21,6 +21,7 @@ module Workings
 import Alike
 import Bounds
 import Checking
+import Entries
 import Expressions
 import Fixed
 import Imports
@@ -167,6 +168,12 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     if not compares and c.tree.tokens.token(token).kind != .Name { continue }
     let what = if compares then Alike.equality(&c) else meaning(&c, token, own.end)
     let by_type = not compares and is_of_type(&c, token, own.end)
+    // In a constant with functions their names call nothing, and the constant does not wait for them.
+    if it.task == .constant and what.means == .function and c.tree.tokens.text(wrap(token + 1)) != "(" {
+      let own_name = (c.constants.get(it.at) else Checking.Constant()).name
+      if c.has_entries and c.meaning(Entries.call_name(&c, own_name, 0)).means == .function { continue }
+    }
+    if it.task == .constant and what.means == .constant and what.at == it.at { continue }
     if what.means == .function { meet_all(&c, &w, what.at) }
     if by_type {
       for home in c.modules.used() {
@@ -174,7 +181,18 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
         if one.means == .function { meet_all(&c, &w, one.at) }
       }
     }
-    if what.means == .constant { meet(&c, &w, Next(task = .constant, at = what.at)) }
+    if what.means == .constant {
+      // What calls the functions in it is written behind these, and it is known by then.
+      let name = (c.constants.get(what.at) else Checking.Constant()).name
+      var nth: u32 = 0
+      while c.has_entries bound nowhere {
+        let to = c.meaning(Entries.call_name(&c, name, nth))
+        if to.means != .function { break }
+        meet(&c, &w, Next(task = .write, at = to.at))
+        wrap(nth += 1)
+      }
+      meet(&c, &w, Next(task = .constant, at = what.at))
+    }
   }
   return Next()
 }
@@ -223,6 +241,7 @@ export struct Job {
   type: Checking.Said  /// The type of that, or of each element.
   row: u32             /// The type of a row, if it is a table of tables.
   count: u32           /// How many elements there are in all.
+  by: u32              /// The enum whose variants are their numbers, or 0.
   is_table: bool
   lanes: u32           /// How many numbers of PIR a value is.
   made: &[u128]        /// These of all values.
@@ -270,7 +289,9 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       let first = c.first(value)
       let is_said = c.kind(type) == .ArrayType
       // Without a number of its own the table has as many elements as the list, or as its loop has turns.
-      let count = if is_said then Listings.number(&c, c.part(type, 1))
+      let size = if is_said then Expressions.size_of(&c, c.part(type, 1), Tables.most) else Expressions.Sized()
+      to.by = size.by
+      let count = if is_said then size.count
           else if c.kind(first) == .For then Listings.turns(&c, first)
           else c.count(value)
       let cells = Records.cells(&c, of)
@@ -296,7 +317,7 @@ export positional fn plan(c: &Checking.Checking, at: u32, to: &Job) {
       }
       if not c.goes_on() { return }
       to.count = sat(u32(all))
-      Listings.read(&c, &to.cells, value, of, count, 0, 0)
+      Listings.read(&c, &to.cells, value, of, count, to.by)
     } else {
       to.type = Expressions.said(&c, type)
       c.kept.push(&to.cells.cells, Listings.Cell(node = value, at = 0, turn = 0))
@@ -595,10 +616,11 @@ export positional fn close(c: &Checking.Checking, job: &Job, at: u32) {
   if job.is_table {
     let table = Tables.add(&c, row.name, job.type.type, job.count, job.made, "")
     Tables.in_rows(&c, table, job.row)
+    let _ = Tables.read_by(&c, table, job.by)
     Tables.lay(&c, wrap(table - 1))
     row.table = table
     let of = if job.row == 0 then job.type.type else job.row
-    row.type = Tables.type_of(&c, of, Tables.length_of(&c, table))
+    row.type = Tables.type_of(&c, of, Tables.length_of(&c, table), job.by)
   } else {
     let start = run_of(&c, job.made)
     row.found = Records.begun(&c, Types.Part(type = job.type.type, start = start))

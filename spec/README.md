@@ -9,6 +9,7 @@
 | Launch and loading | [ELF and PE](executables.md) · [Mapped images](image.md) · [ABI and host calls](abi.md) |
 | Composer and node | [Plans, keys and migrations](plan.md) · [Budgets and pools](budget.md) |
 | Simulation and display | [State layout, hashes and snapshots](layout.md) · [Input and replay](input.md) · [Frames](frame.md) |
+| A page of the web | [What it has and gives a program](web.md) |
 | Distribution | [Signed releases and installation](release.md) · [HTTP channel](channel.md) |
 
 ## Conventions

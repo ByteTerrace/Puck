@@ -1,0 +1,5 @@
+module Monsters
+struct Monster { x: i32 = 0 act: fn(m: &Monster) }
+state { all: [Monster; 4] }
+fn walk(m: &Monster) { wrap(m.x += 1) }
+tick { for i in 0..4 { all[i].act(m = &all[i]) } }

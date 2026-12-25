@@ -173,12 +173,20 @@ fn retire(by: &Pages.System, base: ptr, ready: u64, peak: u64) {
 // in further ranges as any arena does.
 const first_guarded: u64 = 1 << 20
 
+// The same where each address that is reserved takes memory ([Pages.System.flat]).
+const first_flat: u64 = 1 << 18
+
+// The bytes of a first range for which [first] were asked.
+fn beginning(by: &Pages.System, first: u64) -> u64 {
+  if first > Pages.most { return first }
+  return if by.guard != null then min(first, first_guarded) else if by.flat then min(first, first_flat) else first
+}
+
 /// Opens [of] by reserving [first] bytes through [by], rounded up to a multiple of [Pages.step], or 1 MiB at most with
-/// [guard]. No pages are committed yet. Returns `false` if the size is zero, exceeds [Pages.most] or cannot be
-/// reserved. Keep [by] at a fixed address until [close].
+/// [guard] and 256 KiB at most for a system that is [Pages.System.flat]. No pages are committed yet. Returns `false` if
+/// the size is zero, exceeds [Pages.most] or cannot be reserved. Keep [by] at a fixed address until [close].
 export fn open(of: &Arena, by: &Pages.System, first: u64) -> bool {
-  let is_free = by.guard == null or first > Pages.most
-  return of.open_range(by = &by, bytes = if is_free then first else min(first, first_guarded))
+  return of.open_range(by = &by, bytes = beginning(by = &by, first = first))
 }
 
 /// Does [open] with a range of [bytes] bytes in any case, for whoever knows how long the first block gets.
@@ -205,8 +213,7 @@ export fn open_range(of: &Arena, by: &Pages.System, bytes: u64) -> bool {
 /// For a struct whose first field is an [Arena], request the size of the whole struct. Never call [reset] below
 /// [bytes], since that would erase the arena itself. Use [close] to release it.
 export fn root(by: &Pages.System, first: u64, bytes: u64) -> ptr {
-  let is_free = by.guard == null or first > Pages.most
-  return root_range(by = &by, first = if is_free then first else min(first, first_guarded), bytes = bytes)
+  return root_range(by = &by, first = beginning(by = &by, first = first), bytes = bytes)
 }
 
 /// Does [root] with a range of [first] bytes in any case, as [open_range] does [open].

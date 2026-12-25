@@ -1,0 +1,82 @@
+/// Which addresses of a function lead into buffers of its frame, and which can never lead to the same bytes.
+///
+/// An address goes on from another one through [Pir.Op.offset] and [Pir.Op.index]. Where that began is its [root]. An
+/// access lies in the buffer that its address starts from.
+module OwnBuffers
+import Edited
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+/// What is known of the buffers of a function, once somebody asked.
+export struct Known {
+  /// Whether the address of the buffer that each step makes goes anywhere but into reads and writes.
+  leaks: &[bool]
+  is_looked: bool
+}
+
+/// The address that [value] goes on from.
+export positional fn root(c: &Edited.Code, value: u32) -> u32 {
+  var here = value
+  for _ in 0..nowhere {
+    let op = c.step(c.maker(here)).op
+    if op != .offset and op != .index { break }
+    here = c.read_at(c.maker(here), 0)
+  }
+  return here
+}
+
+/// Whether the step [at] makes the blocks of `Blocks`: a buffer of the frame of which nothing is cleared. No address in
+/// it is ever kept.
+export positional fn is_blocks(c: &Edited.Code, at: u32) -> bool {
+  let step = c.step(at)
+  if step.op != .stack or step.operands.count == 0 { return false }
+  let used = c.step(c.maker(c.read_at(at, 0)))
+  return used.op == .constant and (c.numbers.get(used.extra.at) else 1) == 0
+}
+
+/// Whether what lies behind the address [a] and what lies behind [b] never overlap: one of them is a buffer of the
+/// frame, and the other is another one, came from the caller, or was read where the address of the first never went.
+export positional fn is_apart(c: &Edited.Code, of: &Known, a: u32, b: u32) -> bool {
+  let x = root(&c, a)
+  let y = root(&c, b)
+  return x != y and (is_beside(&c, &of, x, y) or is_beside(&c, &of, y, x))
+}
+
+/// Whether [address] leads into a buffer of the frame whose address went nowhere: no other function and no other thread
+/// can read or write it.
+export positional fn is_own(c: &Edited.Code, of: &Known, address: u32) -> bool {
+  let at = c.maker(root(&c, address))
+  return c.step(at).op == .stack and not is_known(&c, &of, at)
+}
+
+positional fn is_beside(c: &Edited.Code, of: &Known, buffer: u32, other: u32) -> bool {
+  let at = c.maker(buffer)
+  if c.step(at).op != .stack { return false }
+  let maker = c.maker(other)
+  let op = c.step(maker).op
+  let is_given = maker == nowhere and (c.values.get(other) else Pir.Value(region = 1)).region == 0
+  if is_given or op == .stack or op == .address { return true }
+  if op != .load and op != .call { return false }
+  return is_blocks(&c, at) or not is_known(&c, &of, at)
+}
+
+// Whether something else may know of the buffer that the step [at] makes.
+positional fn is_known(c: &Edited.Code, of: &Known, at: u32) -> bool {
+  if not of.is_looked { look(&c, &of) }
+  return of.leaks[at] else true
+}
+
+positional fn look(c: &Edited.Code, of: &Known) {
+  of.is_looked = true
+  of.leaks = c.room.zeros(c.steps.count)
+  for at in c.order(0) {
+    let op = c.step(at).op
+    let reads = c.reads(at)
+    for k in 0..length(reads) {
+      if c.type(reads[k]).kind != .ptr or op == .load or op == .load_lanes or op == .offset or op == .index { continue }
+      if (op == .store or op == .store_lanes) and k == 1 { continue }
+      of.leaks[c.maker(root(&c, reads[k]))] = true else { continue }
+    }
+  }
+}

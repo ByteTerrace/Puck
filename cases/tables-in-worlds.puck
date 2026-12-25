@@ -1,0 +1,34 @@
+// Functions of a table that write the state, and that call a block.
+module Camp
+
+state { food: u32 in 0..=100 = 10 wood: u32 in 0..=100 = 0 day: u32 = 0 plan: [u8 in 0..3; 4] = [0, 1, 2, 1] }
+
+fn gather(own: &State, by: u32 in 0..=5) { own.food = min(own.food + by, 100) }
+fn cut(own: &State, by: u32 in 0..=5) { own.wood = min(own.wood + by, 100) }
+fn eat(own: &State, by: u32 in 0..=5) { own.food = sat(own.food - by) }
+const works: [fn(own: &State, by: u32 in 0..=5); 3] = [gather, cut, eat]
+
+tick {
+  let work = plan[day % 4]
+  works[work](own = &state, by = 3)
+  sat(day += 1)
+}
+
+example {
+  let own = stack(State)
+  for i in 0..8 { works[own.plan[i % 4]](own = &own, by = 3) }
+  own.food == 10 and own.wood == 12
+}
+
+// An element does not stand where a block is taken, and a block that calls it does.
+fn each(count: u32 in 0..=9, do: fn(i: u32 in 0..9) -> u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..count { sum = wrap(sum + do(i = i)) }
+  return sum
+}
+fn same(i: u32) -> u32 { return i }
+fn squared(i: u32) -> u32 { return wrap(i * i) }
+const shapes: [fn(i: u32) -> u32; 2] = [same, squared]
+property(at: u32 in 0..2) {
+  each(count = 4, do = (i) { shapes[at](i = i) }) == (if at == 0 then 6 else 14)
+}

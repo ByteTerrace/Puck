@@ -35,10 +35,10 @@ export struct Cell {
 
 export struct Listing { cells: Lists.List(Cell) turns: Lists.List(Turn) }
 
-/// Notes what the list [node] says for [count] elements or rows of the type [of], which begin with the element [at] of
-/// the table, in the loop [turn].
-export positional fn read(c: &Checking.Checking, to: &Listing, node: u32, of: u32, count: u32, at: u32, turn: u32) {
-  nested_read(&c, &to, node, of, count, at, turn) else { c.stop(.deep_types, node) }
+/// Notes what the list [node] says for [count] elements or rows of the type [of], which begin with the first element of
+/// the table. The variants of the enum [by] read them, unless that is 0.
+export positional fn read(c: &Checking.Checking, to: &Listing, node: u32, of: u32, count: u32, by: u32) {
+  nested_read(&c, &to, node, of, count, by, 0, 0) else { c.stop(.deep_types, node) }
 }
 
 positional fn nested_read(
@@ -47,9 +47,13 @@ positional fn nested_read(
   node: u32,
   of: u32,
   count: u32,
+  by: u32,
   at: u32,
   turn: u32,
 ) depth Checking.most_nested bound Views.most {
+  let named: [u32] = if by == 0 then [] else Expressions.named_elements(&c, node, by, count)
+  if c.kind(node) == .Argument { let _ = TellTypes.named_element(&c, node) }
+  if not c.goes_on() { return }
   if c.kind(node) == .Text {
     if of != c.plain(.u8) { TellTypes.elements(&c, node, count, length(text(&c, node)), true) }
     if length(text(&c, node)) != count { TellTypes.elements(&c, node, count, length(text(&c, node)), true) }
@@ -60,6 +64,7 @@ positional fn nested_read(
   if not c.goes_on() { return }
   let row = c.row(of).is
   let is_row = row.form == .array
+  let row_by = Tables.enum_of(&c, of)
   let size = Records.cells(&c, of).count
   let first = c.first(node)
   if c.kind(first) == .For {
@@ -82,18 +87,21 @@ positional fn nested_read(
       c.stop(.list, block)
       return
     }
-    nested_read(&c, &to, one, row.of, row.count, at, inner)
+    nested_read(&c, &to, one, row.of, row.count, row_by, at, inner)
     return
   }
   if c.count(node) != count { TellTypes.elements(&c, node, count, c.count(node), false) }
   var next = first
   var place = at
+  var nth: u32 = 0
   while next != nowhere and c.goes_on() bound nowhere {
+    let value = named[nth] else next
     if is_row {
-      nested_read(&c, &to, next, row.of, row.count, place, turn)
+      nested_read(&c, &to, value, row.of, row.count, row_by, place, turn)
     } else {
-      c.kept.push(&to.cells, Cell(node = next, at = place, turn = turn))
+      c.kept.push(&to.cells, Cell(node = value, at = place, turn = turn))
     }
+    wrap(nth += 1)
     place = sat(place + size)
     next = c.after(node, next)
   }
@@ -113,8 +121,10 @@ positional fn never(c: &Checking.Checking, node: u32) -> u32 {
 positional fn nested_element(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
   if c.kind(node) != .ArrayType { return Expressions.said(&c, node).type }
   let of = nested_element(&c, c.part(node, 0))
-  let count = Expressions.count_of(&c, c.part(node, 1), Tables.most)
-  return if c.goes_on() then c.entered(Types.Type(form = .array, of = of, count = count)) else 0
+  let size = Expressions.size_of(&c, c.part(node, 1), Tables.most)
+  if not c.goes_on() { return 0 }
+  let given = Tables.listed_by(&c, size.by)
+  return c.entered(Types.Type(form = .array, of = of, count = size.count, given = given))
 }
 
 /// How many turns the `for` in [node] has.

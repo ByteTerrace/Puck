@@ -18,7 +18,7 @@ export const longest: u64 = 1000
 
 /// The stack of the thread that a command runs on. The checker walks 200 expressions deep and again for the constants
 /// in them.
-export const stack_bytes: u64 = 256 << 20
+export const stack_bytes: u64 = Os.deep_stack
 
 /// A path. Views of views can live in no struct of their own.
 export struct Path { text: [u8] = "" }
@@ -47,8 +47,9 @@ export struct Shell {
 export fn open(m: &Shell, start: ptr) -> bool {
   let from = stack([ptr; 4])
   Os.memory_functions(to = &from)
-  if Os.system == "win" {
+  if Os.system != "linux" {
     m.system.windows(virtual_alloc = from[0], virtual_free = from[1])
+    m.system.flat = Os.system == "web"
   } else {
     m.system.linux(map = from[0], protect = from[1], advise = from[2], unmap = from[3])
   }

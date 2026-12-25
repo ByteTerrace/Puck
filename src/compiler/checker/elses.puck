@@ -48,13 +48,33 @@ positional fn asked(c: &Checking.Checking, op: Pir.Op, a: Checking.Found, b: Che
   return ask.value
 }
 
-/// [a], and where an `else` is around that is taken if [a] does not lie in [ends].
+/// [a], and where an `else` is around that is taken if [a] does not lie in [ends]. It comes back in the type of half as
+/// many bits if that holds [ends] and all of it is worked out there ([Carries.split]).
 export positional fn within(c: &Checking.Checking, a: Checking.Found, ends: Bounds.Range) -> Checking.Found {
-  if not c.fails or a.gives != .value or not c.goes_on() { return a }
-  let range = c.range(a)
-  if range.within(ends) { return a }
+  if not c.fails or a.gives != .value or not c.goes_on() or c.range(a).within(ends) { return a }
+  let parts = stack(Carries.Parts)
+  let kind = Carries.split(&c, a.value, ends, &parts)
+  if kind == .none { return held_in(&c, a, ends, false) }
+  let full = Bounds.full(kind)
+  for back in 1..=parts.count {
+    let part = parts.all[parts.count - back] else { break }
+    let _ = held_in(&c, c.value(part, c.plain(c.draft.code.type(part).kind), c.draft.here()), full, true)
+  }
+  var own = held_in(&c, a, full, true)
+  if full == ends { return own }
+  let is_cut = Operators.is_cut(&c, a, .u256)
+  own = Operators.turn(&c, own, kind)
+  own.said = Operators.said(a)
+  own.is_cut = is_cut
+  return held_in(&c, own, ends, false)
+}
+
+// The same for all of [a] at once. Its parts were asked before it if it [is_parted].
+positional fn held_in(c: &Checking.Checking, a: Checking.Found, ends: Bounds.Range, is_parted: bool) -> Checking.Found {
   var own = a
   own.fresh = false
+  let range = c.range(a)
+  if range.within(ends) { return own }
   var low = nowhere
   var high = nowhere
   if range.low.is_below(ends.low) {
@@ -63,7 +83,7 @@ export positional fn within(c: &Checking.Checking, a: Checking.Found, ends: Boun
   if ends.high.is_below(range.high) {
     high = asked(&c, .at_most, own, c.number_of(a.kind, ends.high, c.draft.here()))
   }
-  Carries.note(&c, a.value, ends, low, high)
+  Carries.note(&c, a.value, ends, low, high, is_parted)
   own.after = c.draft.here()
   return own
 }

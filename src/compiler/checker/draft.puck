@@ -37,8 +37,10 @@ export struct Known {
   partial: bool = false  /// Whether a join states a range only on the way that continues.
   present: u32 = nowhere  /// For a witness, the tag of an optional value, or the length of an optional view.
   fits: bool = false    /// Whether its step wraps only since it may run where nobody asked for it.
+  asks: bool = false    /// Whether its step only runs where somebody asks for it, by what an operator is worth.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
   width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.
+  is_bare: bool = false  /// Whether it is a choice between numbers without a type.
   is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it,
@@ -73,9 +75,13 @@ export struct Over {
   kind: Kinds.Kind
   low: u32                  /// Whether it is not below that, or [nowhere] if nobody had to ask,
   high: u32                 /// and whether it is not above.
+  is_parted: bool = false   /// Whether each part of it that can leave [kind] was asked before it.
   is_read: bool = false     /// Whether a step takes it as a number of [kind] or asks one of these,
-  is_kept: bool = false     /// or does something else with it.
-  word: u32 = nowhere       /// The number of [kind] that `Carries` has instead.
+  is_kept: bool = false     /// or does something else with it,
+  is_asked: bool = false    /// whether its first comparison was passed on the way through the code,
+  is_early: bool = false    /// and whether one does that where the first comparison was not asked yet.
+  word: u32 = nowhere       /// The number of [kind] that `Carries` has instead,
+  past: u32 = nowhere       /// and whether that is another one, as the number leaves [kind].
 }
 
 /// A region that [finish] walks in, and how many constants there were before it.
@@ -116,7 +122,7 @@ export struct Draft {
 // asked for.
 const optional: u32 = 1
 
-// What it says of a sum that runs before it is asked for. It wraps, but whoever asks for it knows what was proved of it.
+// What it says of a sum or a product that runs before it is asked for. It wraps, but whoever asks for it knows what was proved of it.
 const asked: u32 = 2
 
 /// What it says of the end of a formula, of which all steps run before it is asked for.
@@ -249,11 +255,26 @@ export positional fn here(d: &Draft) -> u32 {
   return d.code.append(Pir.Step(), d.code.no_values(), d.code.no_values(), d.region)
 }
 
-/// Puts a step like [row] behind the step [after], and returns its number.
+/// Puts a step like [row] behind the step [after], and returns its number. What makes one of [reads] can have moved
+/// behind that since ([lower]). Then it goes behind that one.
 export positional fn put_after(d: &Draft, after: u32, row: Pir.Step, reads: [u32], gives: [u32]) -> u32 {
-  let place = d.code.place(after)
+  var last = after
+  for value in reads { last = d.last_of(last, d.code.maker(d.code.stand(value))) }
+  let place = d.code.place(last)
   if place.after != nowhere { return d.code.add(row, reads, gives, place.after) }
   return d.code.append(row, reads, gives, place.region)
+}
+
+// The step [at] if it stands behind [after], and else [after]. Whoever goes on can read both, so that one region is in
+// the other where they differ, and that was opened later.
+positional fn last_of(d: &Draft, after: u32, at: u32) -> u32 {
+  if at == nowhere or at == after { return after }
+  let inner = d.code.place(at).region
+  let outer = d.code.place(after).region
+  if inner != outer { return if inner != nowhere and inner > outer then at else after }
+  var here = d.code.place(after).after
+  while here != nowhere and here != at bound nowhere { here = d.code.place(here).after }
+  return if here == at then at else after
 }
 
 /// Takes out all that was put behind the mark [after], in the region where steps are put.
@@ -522,8 +543,8 @@ export positional fn end(d: &Draft, region: u32, row: Pir.Step, values: [u32]) {
   let _ = d.code.append(row, values, d.code.no_values(), region)
 }
 
-/// Puts the steps of [region] behind all others, to run whether they are asked for or not: their sums wrap, and what
-/// they only claimed is left out.
+/// Puts the steps of [region] behind all others, to run whether they are asked for or not: their sums and products
+/// wrap, and what they only claimed is left out.
 export positional fn hoist(d: &Draft, region: u32) {
   while d.code.ends(region).first != nowhere bound nowhere {
     let at = d.code.ends(region).first
@@ -533,7 +554,8 @@ export positional fn hoist(d: &Draft, region: u32) {
       d.code.replace(d.code.result(at), d.code.read_at(at, 0))
       continue
     }
-    if (step.op == .add or step.op == .subtract) and d.code.type(d.code.result(at)).kind.is_integer() {
+    let sums = step.op.within(.add, .multiply) or step.op == .shift_left
+    if sums and d.code.type(d.code.result(at)).kind.is_integer() {
       if step.mode == .proved {
         if let own = &d.code.steps.used()[at] { own.mode = .wrap }
         d.say(at, asked)
@@ -546,9 +568,35 @@ export positional fn hoist(d: &Draft, region: u32) {
 }
 
 /// Whether all that [region] does may run where nobody asks for it, as far as its steps say: it calls nothing, writes
-/// nothing and has no way of its own. What a value is known as says less: a view that a call gave stands like a name
-/// once it is there, and nothing of the call is left in it.
-export positional fn is_free(d: &Draft, region: u32) -> bool { return free_from(&d, d.code.ends(region).first) }
+/// nothing and has no way of its own, and each step [is_total]. What a value is known as says less: one that a call or
+/// a read gave stands like a name once it is there, and nothing of what made it is left in it.
+export positional fn is_free(d: &Draft, region: u32) -> bool {
+  var at = d.code.ends(region).first
+  if not free_from(&d, at) { return false }
+  while at != nowhere bound nowhere {
+    if not is_total(&d, at) { return false }
+    at = d.code.place(at).after
+  }
+  return true
+}
+
+// Whether the step [at] can run for any numbers of the types that it reads, whatever was proved of them in the way that
+// it stands in: it reads no memory, divides by no zero, and claims nothing. A sum or a product may leave its type, since
+// [hoist] has it wrap.
+positional fn is_total(d: &Draft, at: u32) -> bool {
+  let step = d.code.step(at)
+  let op = step.op
+  if op == .prove { return says(step, optional) }
+  if op == .load or op == .disjoint or op.within(.shown, .lookup) { return false }
+  if not d.known(d.code.result(at))[0].asks { return true }
+  // These are only not worth it.
+  if not d.code.type(d.code.read_at(at, 0)).kind.is_integer() { return false }
+  if op.within(.add, .multiply) or op == .clamp { return true }
+  let by = d.code.stand(d.code.read_at(at, 1))
+  if d.code.step(d.code.maker(by)).op != .constant { return false }
+  let least = d.known(by)[0].range.low.near()
+  return if op == .divide or op == .remainder then least > 0 else op == .shift_left or op == .shift_right
+}
 
 /// Whether all that was put behind the mark [after] may be left out, as [is_free] says it of a region.
 export positional fn is_free_behind(d: &Draft, after: u32) -> bool { return free_from(&d, d.code.place(after).after) }

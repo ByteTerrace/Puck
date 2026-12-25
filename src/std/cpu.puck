@@ -168,6 +168,11 @@ export fn features() -> Features { return Features(answers() >> features_at) }
 /// returned an empty text.
 export fn isa_level() -> u32 in 1..=2 { return if answers() & upper != 0 then 2 else 1 }
 
+/// Has [isa_level] answer [level] from now on, where there is no processor to ask: a page of the web asks its browser.
+export fn take_isa(level: u32) {
+  store(u64, address(known), (answers() & ~upper) | (if level == 2 then upper else 0))
+}
+
 /// Has [isa_level] answer 1 from now on, whatever the processor has. [features] stays as it is. Call it before anything
 /// is mapped.
 export fn limit_isa() { store(u64, address(known), answers() & ~upper) }

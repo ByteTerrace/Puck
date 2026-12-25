@@ -68,12 +68,15 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
   Faults.watch(event = address(first))
   var made: u32 = 0
   for place in 1..wanted + 1 {
-    if not Os.thread(start = address(help), given = ptr(u64(place)), stack = stack) { break }
+    if not Os.helper(start = address(help), given = ptr(u64(place)), stack = stack) { break }
     made = place
   }
   l.helpers = made
   return made
 }
+
+/// Returns the address of the function that runs the steps of a loop.
+export fn split_steps() -> ptr { return address(split) }
 
 /// Returns the address of the function that runs the steps of a loop, for the slot of an image that asks for one with
 /// [signature], or null if this is another.
@@ -212,6 +215,7 @@ fn help(given: ptr) -> u32 {
   var last: u32 = 0
   while true unbounded {
     last = opened(word = open, last = last)
+    Os.catch_up()
     if seen(address(calls_open)) & 1 == 1 {
       atomic_add(u32, address(calls_inside), 1)
       if seen(address(calls_open)) & 1 == 1 { take_calls() }

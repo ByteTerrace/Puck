@@ -1,0 +1,36 @@
+/// A way that is safe only by what leads to it: a read, a quotient, a product. It runs only where it is taken, also
+/// where all ways end in numbers and one `else` stands behind them.
+module WaysNotTaken
+
+fn element(k: u32, a: u32, v: [u32; 3]) -> u32 { return match k { 0 { a - 1 } 1 { v[k] } else { a } } else 9 }
+fn elements(k: i32, b: i32, c: i32, v: [i32; 9]) -> i32 {
+  return match k { 0 { c * b } 1, 2 { v[k] } else { k } } else 77
+}
+fn chosen(k: u32, a: i32, b: i32, c: i32, v: [i32; 9]) -> i32 {
+  return (if k == 0 then i8(a) else if k == 1 then v[k] - 255 else c) * b else 77
+}
+fn share(k: u32, a: u64, b: u64, c: u64) -> u64 {
+  return (if k == 0 then b + c else if k == 1 then c / k else a) else 77
+}
+fn last_share(k: u32, a: u32, b: u32) -> u32 { return match k { 0 { a - 1 } 1 { b } else { a / k } } else 77 }
+fn product(k: u32, a: u128, b: u128) -> u128 { return match k { 0 { a - b } 1 { a * k } else { b } } else 77 }
+
+example {
+  let v = stack([7u32, 8, 9])
+  element(k = 400000000, a = 5, v = v) == 5
+  element(k = 1, a = 5, v = v) == 8
+  element(k = 0, a = 0, v = v) == 9
+  let w = stack([1i32, 2, 3, 4, 5, 6, 7, 8, 9])
+  elements(k = 400000000, b = 3, c = 4, v = w) == 400000000
+  chosen(k = 400000000, a = 5, b = 3, c = 4, v = w) == 12
+  chosen(k = 1, a = 5, b = 3, c = 4, v = w) == -759
+}
+example {
+  share(k = 4, a = 5, b = 6, c = 7) == 5
+  share(k = 1, a = 5, b = 6, c = 7) == 7
+  last_share(k = 1, a = 5, b = 3) == 3
+  last_share(k = 0, a = 0, b = 3) == 77
+  last_share(k = 2, a = 5, b = 3) == 2
+  product(k = 4000000000, a = greatest(u128), b = 3) == 3
+  product(k = 1, a = greatest(u128), b = 3) == greatest(u128)
+}

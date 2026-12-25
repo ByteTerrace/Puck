@@ -1,0 +1,39 @@
+// Functions of a table that take views and give parts of them.
+module Parts
+
+fn front(of: [u8], count: u64) -> [u8] { return of[0..min(count, length(of))] }
+fn back(of: [u8], count: u64) -> [u8] { return of[length(of) - min(count, length(of))..] }
+fn whole(of: [u8], count: u64) -> [u8] {
+  let _ = count
+  return of
+}
+const cuts: [fn(of: [u8], count: u64) -> [u8]; 3] = [front, back, whole]
+
+fn fill(to: &[u8], with: u8) { for i in 0..length(to) { to[i] = with } }
+fn raise(to: &[u8], with: u8) { for i in 0..length(to) { to[i] = wrap(to[i] + with) } }
+const changes: [fn(to: &[u8], with: u8); 2] = [fill, raise]
+
+example {
+  let text: [u8] = "hello"
+  cuts[0](of = text, count = 2) == "he"
+  cuts[1](of = text, count = 2) == "lo"
+  var all: u64 = 0
+  for i in 0..3 { sat(all += length(cuts[i](of = text, count = 9))) }
+  all == 15
+  let room = stack([u8; 3])
+  for i in 0..2 { changes[i](to = room, with = 4) }
+  room[0] == 8 and room[2] == 8
+}
+
+// None of them keeps what it is given, so it may be a buffer of the one that calls.
+fn summed(of: [u8]) -> u32 { return wrap(sum(for b in of { u64(b) })) }
+fn first(of: [u8]) -> u32 { return of[0] else 0 }
+const reads: [fn(of: [u8]) -> u32; 2] = [summed, first]
+fn read(at: u32 in 0..2, n: u8) -> u32 {
+  let own = stack([u8; 4])
+  own[0] = n
+  own[1] = 2
+  let some = cuts[at](of = own, count = 2)
+  return wrap(reads[at](of = own) + sat(u32(length(some))))
+}
+example { read(at = 0, n = 5) == 9 and read(at = 1, n = 5) == 7 }

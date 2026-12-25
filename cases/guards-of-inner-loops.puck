@@ -1,0 +1,75 @@
+/// A loop within a loop asks whether it has a turn. Where that is the same each time and the turns around have nothing
+/// else to do, it is asked once in front of both. What a turn does all the same is still done.
+module GuardsOfInnerLoops
+
+fn grid(w: u32, h: u32) -> u64 {
+  var sum: u64 = 0
+  for y in 0..h bound 40 { for x in 0..w bound 40 { sum = wrap(sum + (x + 1) * (y + 1)) } }
+  return sum
+}
+fn deep(a: u32, b: u32, c: u32) -> u64 {
+  var sum: u64 = 3
+  for x in 0..a bound 40 {
+    for y in 0..b bound 40 { for z in 0..c bound 40 { sum = wrap(sum * 3 + x + y * 5 + z * 7) } }
+  }
+  return sum
+}
+// The turns around count, write, leave or change how often the inner one turns.
+fn counted(w: u32, h: u32) -> u64 {
+  var sum: u64 = 0
+  var rows: u64 = 0
+  for y in 0..h bound 40 {
+    for x in 0..w bound 40 { sum = wrap(sum + x + 1) }
+    wrap(rows += 100000)
+  }
+  return wrap(sum + rows)
+}
+fn written(w: u32, h: u32, to: &[u32; 40]) {
+  for y in 0..h bound 40 {
+    to[y] = 1 else { return }
+    for x in 0..w bound 40 { to[y] = wrap(to[y] + 1) else { return } }
+  }
+}
+fn left(w: u32, h: u32) -> u32 {
+  for y in 0..h bound 40 {
+    for x in 0..w bound 40 { if x * y == 6 { return x } }
+    if y == 9 { return 99 }
+  }
+  return 77
+}
+fn triangle(h: u32) -> u64 {
+  var sum: u64 = 0
+  for y in 0..h bound 40 { for x in 0..y bound 40 { sum = wrap(sum + x) } }
+  return sum
+}
+fn last_row(w: u32, h: u32) -> u32 {
+  var row: u32 = 50
+  var sum: u32 = 0
+  for y in 0..h bound 40 {
+    row = y
+    for x in 0..w bound 40 { sum = wrap(sum + 1) }
+  }
+  return wrap(row * 10000 + sum)
+}
+
+fn sum_to(n: u32 in 0..=40) -> u64 { return n * (n + 1) / 2 }
+
+property(w: u32 in 0..12, h: u32 in 0..12, d: u32 in 0..3) {
+  grid(w = w, h = h) == sum_to(n = w) * sum_to(n = h)
+  var all: u64 = 3
+  for k in 0..w * h * d bound 400 {
+    let z = k % max(d, 1)
+    let y = k / max(d, 1) % max(h, 1)
+    let x = k / max(d, 1) / max(h, 1)
+    all = wrap(all * 3 + x + y * 5 + z * 7)
+  }
+  deep(a = w, b = h, c = d) == all
+  counted(w = w, h = h) == sum_to(n = w) * h + 100000 * u64(h)
+  let to = stack([u32; 40])
+  written(w = w, h = h, to = &to)
+  all(for y in 0..40 { to[y] == (if y < h then w + 1 else 0) })
+  let is_there = h > 1 and ((w > 6) or (w > 3 and h > 2) or (w > 2 and h > 3) or (w > 1 and h > 6))
+  (left(w = w, h = h) == 77) == (not is_there and h < 10)
+  triangle(h = h) == h * sat(h - 1) * sat(h - 2) / 6
+  last_row(w = w, h = h) == (if h == 0 then 500000 else (h - 1) * 10000 + w * h)
+}

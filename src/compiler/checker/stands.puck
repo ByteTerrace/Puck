@@ -238,12 +238,14 @@ positional fn is_kept(c: &Checking.Checking, up: [u32], script: u32, wait: u32, 
 }
 
 // Whether the name [node] needs what it names to be there: it reads or writes that, and does not only name what is
-// called or bound.
+// called or bound. What is called is a variable too, if it has no other meaning: an element with a function.
 positional fn needs(c: &Checking.Checking, up: [u32], script: u32, node: u32) -> bool {
   let over = up[wrap(node - script)] else { return false }
   let kind = c.kind(over)
   let is_first = node == wrap(over + 1)
-  return kind != .Arm and kind != .Bindings and not (is_first and kind == .Invoke)
+  return kind != .Arm
+      and kind != .Bindings
+      and not (is_first and kind == .Invoke and c.called(c.name(c.word(node, 0))).means != .nothing)
 }
 
 // Whether a loop that stands around [wait] and behind [from] runs [node] again.

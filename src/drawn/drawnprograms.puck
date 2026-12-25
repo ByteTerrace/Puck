@@ -4,6 +4,7 @@
 ///     drawn <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path>] [--out <dir>] [--shrink [--tries <n>]]
 raw module DrawnPrograms takes Arenas, Boots, Bytes, Faults, Gates, Judging, Memory, Os, Pages, Shell
 import Arenas
+import ChoicePrograms
 import Decisions
 import EdgePrograms
 import Judging
@@ -11,9 +12,11 @@ import Lists
 import MachinePrograms
 import NumberPrograms
 import Paths
-import Shell
+import RowPrograms
 import Sheets
+import Shell
 import Smaller
+import StepPrograms
 import Supplies
 import Texts
 import WholePrograms
@@ -37,9 +40,16 @@ pressed   Many shifts of wide numbers in loops, so that registers are short.
 checked   Sums, differences and products of 8 to 128 bits that may not fit their type.
 widecmp   Comparisons of wide numbers with each other and with constants.
 edges     Questions at the ends of the ranges that numbers have, one behind the other, in branches and loops.
+choices   A `match` or an `if` inside sums and products, with one `else` around it all.
+steps     Formulas of `fixed64` and `unit64`, between two steps and at the ends.
+rows      Loops and functions of the library over views in larger buffers: search, count, copy and move.
 """
 
-enum Kind: u8 { structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 machines = 6 checked = 7 edges = 8 }
+enum Kind: u8 {
+  structs = 0 blocks = 1 bitops = 2 pressed = 3 widecmp = 4 turns = 5 machines = 6 checked = 7 edges = 8 rows = 9
+  choices = 10
+  steps = 11
+}
 struct Named { kind: Kind name: [u8] front: [u8] }
 const kinds: [Named] = [
   Named(kind = .structs, name = "structs", front = "s"),
@@ -50,7 +60,10 @@ const kinds: [Named] = [
   Named(kind = .bitops, name = "bitops", front = "n"),
   Named(kind = .pressed, name = "pressed", front = "p"),
   Named(kind = .widecmp, name = "widecmp", front = "w"),
-  Named(kind = .edges, name = "edges", front = "e")
+  Named(kind = .edges, name = "edges", front = "e"),
+  Named(kind = .rows, name = "rows", front = "r"),
+  Named(kind = .choices, name = "choices", front = "h"),
+  Named(kind = .steps, name = "steps", front = "f")
 ]
 
 struct Wish {
@@ -143,6 +156,9 @@ struct Desk {
   numbers: NumberPrograms.Program
   machine: MachinePrograms.Program
   edge: EdgePrograms.Program
+  row: RowPrograms.Program
+  choice: ChoicePrograms.Program
+  step: StepPrograms.Program
 }
 
 // Draws the program that the decisions of [desk] say, and returns its text. The program takes them along and gives them
@@ -165,6 +181,24 @@ positional fn draw(desk: &Desk, kind: Kind) -> [u8] {
     desk.edge.draw(desk.room)
     desk.drawn = desk.edge.drawn
     return desk.edge.sheet.text.used()
+  }
+  if kind == .steps {
+    desk.step.drawn = desk.drawn
+    desk.step.draw_all(desk.room)
+    desk.drawn = desk.step.drawn
+    return desk.step.sheet.text.used()
+  }
+  if kind == .choices {
+    desk.choice.drawn = desk.drawn
+    desk.choice.draw(desk.room)
+    desk.drawn = desk.choice.drawn
+    return desk.choice.sheet.text.used()
+  }
+  if kind == .rows {
+    desk.row.drawn = desk.drawn
+    desk.row.draw(desk.room)
+    desk.drawn = desk.row.drawn
+    return desk.row.sheet.text.used()
   }
   desk.numbers.drawn = desk.drawn
   desk.numbers.draw(

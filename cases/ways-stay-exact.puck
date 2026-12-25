@@ -1,0 +1,197 @@
+/// The ways of a choice of fixed-point numbers, with one `else` behind more than the choice. One of them can fail, and
+/// each goes on exactly all the same: only what stands in front of the `else` is rounded to a step and stops at an end.
+///
+/// Each line of the table is one expression, held against [model], which works with quotients of whole numbers.
+module WaysStayExact
+
+/// What a way ends in: `a / 3`, `a * b`, `a + b`, `b / c`, `a` or `0.1`.
+export enum Way: u8 { third = 0 product = 1 sum = 2 quotient = 3 name = 4 decimal = 5 }
+
+/// What is made of the choice: `x * 1.5`, `x * 0.5` or `x + b / 7`.
+export enum Does: u8 { times = 0 half = 1 beside = 2 }
+
+/// The ways for 0, for 1 and for any other number.
+export positional struct Form { first: Way second: Way third: Way does: Does }
+
+// ---- The model
+
+// The number `over / under`, with an [under] above zero.
+positional struct Quotient { over: i256 under: i256 }
+
+// The number of steps that is nearest to [x], of which [scale] are the number 1, or the even one from the middle.
+positional fn steps(x: Quotient, scale: i256) -> i256 {
+  let over: i256 = wrap(x.over * scale)
+  if x.under <= 0 { return 0 }
+  var low = over / x.under
+  if over % x.under < 0 { low = wrap(low - 1) }
+  let rest: i256 = wrap(over - low * x.under)
+  let left: i256 = wrap(x.under - rest)
+  return if rest > left or (rest == left and low % 2 != 0) then wrap(low + 1) else low
+}
+
+positional fn held(x: i256, least: i256, most: i256) -> i256 {
+  return if x < least then least else if x > most then most else x
+}
+
+positional fn way_end(way: Way, a: i256, b: i256, c: i256, scale: i256) -> Quotient {
+  if way == .third { return (a, wrap(3 * scale)) }
+  if way == .product { return (wrap(a * b), wrap(scale * scale)) }
+  if way == .sum { return (wrap(a + b), scale) }
+  if way == .name { return (a, scale) }
+  if way == .decimal { return (1, 10) }
+  // A division by a number of the code ends in a step.
+  let sign: i256 = if c < 0 then -1 else 1
+  return (steps((wrap(sign * b), wrap(sign * c)), scale), scale)
+}
+
+// The steps that the code of [form] has to give, or a fourth of the number 1 where it divides by zero.
+positional fn model(form: Form, k: u32, a: i256, b: i256, c: i256, scale: i256, least: i256, most: i256) -> i256 {
+  let way = if k == 0 then form.first else if k == 1 then form.second else form.third
+  if way == .quotient and c == 0 { return scale / 4 }
+  let x = way_end(way, a, b, c, scale)
+  // A quotient is a number of the code, and stops at an end itself.
+  let over = if way == .quotient then held(x.over, least, most) else x.over
+  var all: Quotient = (wrap(over * scale * 7 + b * x.under), wrap(x.under * scale * 7))
+  if form.does == .times { all = (wrap(over * 3), wrap(x.under * 2)) }
+  if form.does == .half { all = (over, wrap(x.under * 2)) }
+  return held(steps(all, scale), least, most)
+}
+
+// ---- The trial
+
+// Steps between which a third and a half lie, a product of less than one, the ends, and the number 1 of both types.
+const numbers: [i64] = [
+  0, 1, 2, 3, -1, -3, 255, 257, 65536, -65537, 32769, 4611686018427387904, 2147483649, 9223372036854775807,
+  -9223372036854775807, 9223372036854775806
+]
+const asked: [u32] = [0, 1, 2, 400000000]
+
+// Tries the code [by] of [form], which works with steps of which [scale] are the number 1. Returns 0, or for the first
+// that is wrong a number that says which: 1 and what is asked, `a`, `b` and `c`, with two digits each.
+positional fn tried(
+  form: Form,
+  scale: i256,
+  least: i256,
+  most: i256,
+  by: fn(k: u32, a: i64, b: i64, c: i64) -> i64,
+) -> u32 {
+  for at in 0..length(asked) {
+    for i in 0..length(numbers) {
+      for j in 0..length(numbers) {
+        // The divisor goes along, so that each of them stands beside most others.
+        let m = (i * 5 + j * 3) % length(numbers)
+        let given = by(k = asked[at], a = numbers[i], b = numbers[j], c = numbers[m])
+        let wanted = model(form, asked[at], numbers[i], numbers[j], numbers[m], scale, least, most)
+        if given != wanted { return u32(1000000 * (at + 1) + 10000 * i + 100 * j + m) }
+      }
+    }
+  }
+  return 0
+}
+
+positional fn fixed(form: Form, by: fn(a: fixed64, b: fixed64, c: fixed64, k: u32) -> fixed64) -> u32 {
+  return tried(form, 65536, least(i64) + 1, greatest(i64), (k, a, b, c) {
+    raw(by(a = from_raw(a), b = from_raw(b), c = from_raw(c), k = k))
+  })
+}
+
+positional fn unit(form: Form, by: fn(a: unit64, b: unit64, c: unit64, k: u32) -> unit64) -> u32 {
+  return tried(form, 1i256 << 62, least(i64), greatest(i64), (k, a, b, c) {
+    raw(by(a = unit_from_raw(a), b = unit_from_raw(b), c = unit_from_raw(c), k = k))
+  })
+}
+
+// ---- The table
+example {
+  fixed(
+    Form(.third, .quotient, .name, .times),
+    (a, b, c, k) { (if k == 0 then a / 3 else if k == 1 then b / c else a) * 1.5 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.product, .quotient, .quotient, .times),
+    (a, b, c, k) { (match k { 0 { a * b } 1 { b / c } else { b / c } }) * 1.5 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.quotient, .third, .product, .half),
+    (a, b, c, k) { (if k == 0 then b / c else if k == 1 then a / 3 else a * b) * 0.5 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.sum, .quotient, .decimal, .half),
+    (a, b, c, k) { (match k { 0 { a + b } 1 { b / c } else { 0.1 } }) * 0.5 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.quotient, .sum, .third, .beside),
+    (a, b, c, k) { (if k == 0 then b / c else if k == 1 then a + b else a / 3) + b / 7 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.product, .decimal, .quotient, .beside),
+    (a, b, c, k) { (match k { 0 { a * b } 1 { 0.1 } else { b / c } }) + b / 7 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.third, .third, .quotient, .times),
+    (a, b, c, k) { (if k == 0 then a / 3 else if k == 1 then a / 3 else b / c) * 1.5 else 0.25 },
+  ) == 0
+  fixed(
+    Form(.decimal, .product, .quotient, .half),
+    (a, b, c, k) { (match k { 0 { 0.1 } 1 { a * b } else { b / c } }) * 0.5 else 0.25 },
+  ) == 0
+}
+example {
+  unit(
+    Form(.third, .quotient, .name, .times),
+    (a, b, c, k) { (match k { 0 { a / 3 } 1 { b / c } else { a } }) * 1.5 else 0.25 },
+  ) == 0
+  unit(
+    Form(.product, .quotient, .quotient, .times),
+    (a, b, c, k) { (if k == 0 then a * b else if k == 1 then b / c else b / c) * 1.5 else 0.25 },
+  ) == 0
+  unit(
+    Form(.quotient, .third, .product, .half),
+    (a, b, c, k) { (match k { 0 { b / c } 1 { a / 3 } else { a * b } }) * 0.5 else 0.25 },
+  ) == 0
+  unit(
+    Form(.sum, .quotient, .decimal, .half),
+    (a, b, c, k) { (if k == 0 then a + b else if k == 1 then b / c else 0.1) * 0.5 else 0.25 },
+  ) == 0
+  unit(
+    Form(.quotient, .sum, .third, .beside),
+    (a, b, c, k) { (match k { 0 { b / c } 1 { a + b } else { a / 3 } }) + b / 7 else 0.25 },
+  ) == 0
+  unit(
+    Form(.product, .decimal, .quotient, .beside),
+    (a, b, c, k) { (if k == 0 then a * b else if k == 1 then 0.1 else b / c) + b / 7 else 0.25 },
+  ) == 0
+  unit(
+    Form(.third, .third, .quotient, .times),
+    (a, b, c, k) { (match k { 0 { a / 3 } 1 { a / 3 } else { b / c } }) * 1.5 else 0.25 },
+  ) == 0
+  unit(
+    Form(.decimal, .product, .quotient, .half),
+    (a, b, c, k) { (if k == 0 then 0.1 else if k == 1 then a * b else b / c) * 0.5 else 0.25 },
+  ) == 0
+}
+
+fn times(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
+  return (if k == 0 then a / 2 else b / c) * 4 else 1
+}
+fn product(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
+  return (if k == 0 then a * b else b / c) * 65536 else 1
+}
+fn unit_times(a: unit64, b: unit64, c: unit64) -> unit64 { return (if a < b then a / 2 else b / c) * 1.5 else 1 }
+// 128 bits do not hold a product of three, and both ways of a choice in a way are exact too.
+fn long(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
+  return (if k == 0 then a * b * c else b / c) * 65536 * 65536 else 1
+}
+fn within(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
+  return (if k == 0 then a / 2 else (if k == 1 then b / c else a / 4) * 2) * 2 else 1
+}
+
+example {
+  raw(times(k = 0, a = from_raw(3), b = 1, c = 1)) == 6
+  times(k = 1, a = 1, b = 1, c = 0) == 1
+  raw(product(k = 0, a = from_raw(3), b = from_raw(3), c = 1)) == 9
+  raw(unit_times(a = unit_from_raw(1), b = 1, c = 1)) == 1
+  raw(long(k = 0, a = from_raw(3), b = from_raw(5), c = from_raw(-7))) == -105
+  raw(within(k = 2, a = from_raw(1), b = 1, c = 0)) == 1
+  raw(within(k = 0, a = from_raw(1), b = 1, c = 0)) == 1
+}

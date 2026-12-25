@@ -101,6 +101,7 @@ positional fn listed(
   let of = c.row(is.of)
   let is_text = c.kind(node) == .Text
   let is_byte = of.is.form == .plain and of.is.kind == .u8 and of.is.lanes == 1 and of.is.low == 0 and of.is.high == 0
+  if c.kind(node) == .Argument { let _ = TellTypes.named_element(&c, node) }
   if c.kind(node) != .List and not (is_text and is_byte) { c.stop(.list, node) }
   if c.kind(c.first(node)) == .For { c.stop(.worked_out_constants, node) }
   if not c.goes_on() { return }

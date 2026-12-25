@@ -2,12 +2,18 @@
 /// of the registers. [Lives] says where each value is needed, `Registers` chooses a place for each, and `Schedules`
 /// puts the steps in an order that needs fewer places.
 ///
-/// A general register has the number that the processor has for it, and a vector register that and 16, as in
-/// [Assembler]. A set of registers has the bit of each.
+/// A general register has the number that the processor has for it, a vector register that and 16, and a mask that and
+/// 48, as in [Assembler]. A set of registers has the bit of each.
 module Machine
 
-/// The vector registers.
-export const vectors: u32 = 0xFFFF0000
+/// The registers for whole numbers,
+export const generals: u64 = 0xFFFF
+/// the vector registers that every instruction reaches, and those that only one with EVEX does,
+export const near_vectors: u64 = 0xFFFF << 16
+export const far_vectors: u64 = 0xFFFF << 32
+export const vectors: u64 = near_vectors | far_vectors
+/// and the masks. The first one, k0, holds none: an instruction that names it works on all lanes.
+export const masks: u64 = 0xFE << 48
 
 /// In place of the number of a value: there is none.
 export const nothing: u32 = greatest(u32)
@@ -41,6 +47,8 @@ export flags Trait: u8 {
   moves = 1            /// It can stand elsewhere among steps like it: it only works out what it defines.
   beside = 2           /// It stays behind the step before it, whose flags it takes: it compares nothing itself.
   reads = 4            /// It reads memory that other threads write, so that such reads stay in their order.
+  /// It stands around the part of the function that calls, on a way that can come to its end without that part.
+  around = 8
 }
 
 /// What a step asks for one of its operands.
@@ -79,9 +87,9 @@ export struct Step {
   defines: u32
   uses: u32
   label: u32 = 0
-  reading: u32 = 0     /// The registers that it takes for itself while it reads,
-  writing: u32 = 0     /// and while it writes.
-  named: u32 = 0       /// Those that the convention of calls has for its operands.
+  reading: u64 = 0     /// The registers that it takes for itself while it reads,
+  writing: u64 = 0     /// and while it writes.
+  named: u64 = 0       /// Those that the convention of calls has for its operands.
   what: What = .plain
   traits: Trait = .none
   temps: u8 = 0        /// How many more general registers it needs for itself,
@@ -95,7 +103,8 @@ export struct Step {
 /// What a value is.
 export struct Shape {
   slots: u8 = 1        /// How many slots of 8 bytes it takes in the frame.
-  vector: bool = false  /// Whether it goes into a vector register.
+  vector: bool = false  /// Whether it goes into a vector register,
+  mask: bool = false   /// or into a mask.
 }
 
 /// A function: its steps, their operands, and the shapes of its values, which are numbered.
@@ -138,5 +147,11 @@ export positional fn takes_slots(what: What) -> bool {
   return what == .copy or what == .enter or what == .call or what == .leave or what == .turn
 }
 
-/// The registers that a value of this shape can live in.
-export positional fn registers(shape: Shape) -> u32 { return if shape.vector then vectors else 0xFFFF }
+/// The registers that a value of this shape can live in. All that works on 64 bytes has EVEX, and what works on fewer
+/// may have no form with it.
+export positional fn registers(shape: Shape) -> u64 {
+  return if shape.mask then masks
+      else if not shape.vector then generals
+      else if shape.slots == 8 then vectors
+      else near_vectors
+}

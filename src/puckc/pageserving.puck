@@ -1,0 +1,184 @@
+/// Gives the files of a page to a browser of this machine: `GET` over HTTP/1.1 (RFC 9112) on 127.0.0.1, and nothing
+/// else. Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). Each
+/// connection has a thread and one answer. The module is raw because sockets and threads take addresses.
+raw module PageServing
+import Os
+import Shell
+import Texts
+import Workspace
+import Xxh128
+
+struct Server { folder: ptr count: u64 }
+cell server
+
+const localhost: u32 = 0x7F000001
+const most_head: u64 = 8192
+// A browser opens some connections and asks nothing: how long (ns) such a one is waited for.
+const patience: u64 = 20000000000
+
+positional struct Type { end: [u8] name: [u8] }
+const types: [Type] = [
+  (".html", "text/html; charset=utf-8"), (".js", "text/javascript; charset=utf-8"), (".wasm", "application/wasm")
+]
+
+/// Answers for the files in [folder] at [port] until the end is asked for. Returns the exit code.
+export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535) -> u32 {
+  let own = &Server(address(server))
+  own.folder = address(folder)
+  own.count = length(folder)
+  let at = stack(16)
+  store(u16, at, 2)      // AF_INET
+  store(u16, at + 2, bswap(u16(port)))
+  store(u32, at + 4, bswap(localhost))
+  let door = Os.listen(at = at)
+  if door == 0 {
+    let number = m.room.decimal(port)
+    return Workspace.refuse(
+      first = "cannot listen on 127.0.0.1:",
+      second = number,
+      third = ", which another program may do; name another `--port`",
+    )
+  }
+  Shell.say("open http://127.0.0.1:")
+  Shell.say_number(port)
+  Shell.say("/ in a browser; Ctrl+C ends\n")
+  let _ = Os.listen_quit()
+  while Os.times_asked() == 0 unbounded {
+    let _ = Os.poll(s = door, sends = false, milliseconds = 200)
+    while true unbounded {
+      let one = Os.accept(s = door)
+      if one == 0 { break }
+      if not Os.thread(start = address(answer), given = ptr(one), stack = 1 << 18) { Os.close_socket(s = one) }
+    }
+  }
+  return 0
+}
+
+fn answer(given: ptr) -> u32 {
+  let socket = u64(given)
+  Os.send_at_once(s = socket)
+  let room = stack([u8; most_head])
+  let head = read_head(socket, room)
+  if head != "" { reply(socket, head) }
+  Os.end_sending(s = socket)
+  // A reset could take away what the browser has not read yet, so it closes first.
+  let until = sat(Os.now_ns() + 2000000000)
+  while Os.now_ns() < until unbounded {
+    let is_there = Os.poll(s = socket, sends = false, milliseconds = 100) else { break }
+    if is_there and Os.receive(s = socket, to = room) <= 0 { break }
+  }
+  Os.close_socket(s = socket)
+  return 0
+}
+
+// The head of a request up to the empty line, or nothing.
+positional fn read_head(socket: u64, room: &[u8; most_head]) -> [u8] {
+  let until = sat(Os.now_ns() + patience)
+  var count: u64 = 0
+  while Os.now_ns() < until and count < most_head unbounded {
+    let got = Os.receive(s = socket, to = &room[count..])
+    if got == 0 or (got < 0 and not Os.unfinished()) { return "" }
+    if got > 0 {
+      count = min(sat(count + u64(got)), most_head)
+      if let end = Texts.find(text = room[0..count], part = "\r\n\r\n") { return room[0..end + 2] }
+      continue
+    }
+    let _ = Os.poll(s = socket, sends = false, milliseconds = 200) else { return "" }
+  }
+  return ""
+}
+
+positional fn send(socket: u64, bytes: [u8]) -> bool {
+  var rest = bytes
+  let until = sat(Os.now_ns() + patience)
+  while length(rest) > 0 and Os.now_ns() < until unbounded {
+    let done = Os.send(s = socket, bytes = rest)
+    if done > 0 {
+      rest = rest[done..] else { return false }
+    } else if done == 0 or not Os.unfinished() {
+      return false
+    } else {
+      let _ = Os.poll(s = socket, sends = true, milliseconds = 200) else { return false }
+    }
+  }
+  return length(rest) == 0
+}
+
+// The headers that every answer has.
+const common: [u8] = "Cache-Control: no-cache\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n"
+
+positional fn refuse(socket: u64, status: [u8]) {
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  for text in stack(["HTTP/1.1 ", status, "\r\n", common, "Content-Length: 0\r\n\r\n"]) { w.write(text) }
+  let _ = send(socket, w.shortened())
+}
+
+positional fn reply(socket: u64, head: [u8]) {
+  let line = Texts.nth_part(head, '\r', 0)
+  let method = Texts.nth_part(line, ' ', 0)
+  if method != "GET" and method != "HEAD" {
+    refuse(socket, "405 Method Not Allowed")
+    return
+  }
+  var target = Texts.nth_part(Texts.nth_part(line, ' ', 1), '?', 0)
+  if target == "/" { target = "/index.html" }
+  // The names of a page are plain, so no other path leads out of the folder.
+  let is_plain = all(for c in target {
+    (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '/' or c == '.' or c == '-' or c == '_'
+  })
+  if (target[0] else 0) != '/' or not is_plain or Texts.find(text = target, part = "..") != none {
+    refuse(socket, "404 Not Found")
+    return
+  }
+  let own = &Server(address(server))
+  let path = stack(Texts.Writer(to = stack([u8; 1024])))
+  path.write(view_from_pointer([u8], own.folder, min(own.count, 1000)))
+  path.write(target)
+  path.write("\0")
+  let file = if path.missed == 0 then Os.open_read(path = address(path.to)) else 0
+  if file == 0 {
+    refuse(socket, "404 Not Found")
+    return
+  }
+  let size = Os.file_size(file = file) else 0
+  let at = Os.reserve(bytes = max(size, 1))
+  let bytes = view_from_pointer(&[u8], at, if at == null then 0 else min(size, greatest(u32)))
+  // The system gives a part at a time.
+  var got: u64 = 0
+  while got < length(bytes) bound greatest(u32) {
+    let part = Os.read(file = file, to = &bytes[got..]) else 0
+    if part == 0 { break }
+    got = min(sat(got + part), length(bytes))
+  }
+  Os.close(file = file)
+  if got == size {
+    give(socket, head, target, bytes, method == "HEAD")
+  } else {
+    refuse(socket, "500 Internal Server Error")
+  }
+  if at != null { Os.release(at = at) }
+}
+
+positional fn give(socket: u64, head: [u8], target: [u8], bytes: [u8], alone: bool) {
+  let digest = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = bytes, out = digest)
+  let tag = stack(Texts.Writer(to = stack([u8; 64])))
+  tag.write("\"")
+  tag.write_hex(digest)
+  tag.write("\"")
+  let is_same = Texts.find(text = head, part = tag.shortened()) != none
+  let w = stack(Texts.Writer(to = stack([u8; 1024])))
+  w.write(if is_same then "HTTP/1.1 304 Not Modified\r\n" else "HTTP/1.1 200 OK\r\n")
+  w.write(common)
+  w.write("ETag: ")
+  w.write(tag.shortened())
+  w.write("\r\nContent-Type: ")
+  w.write(first(for it in types where Texts.ends_with(text = target, end = it.end) { it.name })
+      else "application/octet-stream")
+  if not is_same {
+    w.write("\r\nContent-Length: ")
+    w.write_number(length(bytes))
+  }
+  w.write("\r\n\r\n")
+  if send(socket, w.shortened()) and not is_same and not alone { let _ = send(socket, bytes) }
+}

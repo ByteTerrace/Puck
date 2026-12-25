@@ -1,4 +1,29 @@
+// A decimal says its type, also as each way of a choice: nobody wrote the one that they would meet in.
 module Arms
 enum Kind { off on }
 // says T039 placeholder "This decimal needs a type"
-fn f(k: Kind) -> bool { let v = match k { off { 0.5 } on { 1.5 } } return v == 0.5 }
+fn alone() -> bool { let v = 0.5 return v == 0.5 }
+// says T039 placeholder "This decimal needs a type"
+fn matched(k: Kind) -> bool { let v = match k { off { 0.5 } on { 1.5 } } return v == 0.5 }
+// says T039 placeholder "This decimal needs a type"
+fn chosen(b: bool) -> bool { let v = if b then 0.5 else 1.5 return v == 0.5 }
+fn worked(k: Kind, a: u32) -> bool {
+  // says T039 placeholder "This decimal needs a type"
+  let v = match k {
+    off {
+      let half = a / 2
+      if half > 3 { 0.5 } else { 2.5 }
+    }
+    on { 1.5 }
+  }
+  return v == 0.5
+}
+// says T039 placeholder "This decimal needs a type"
+fn both(b: bool) -> bool { let (v, w) = (0.5, if b then 0.5 else 1.5) return v == w }
+// What stands beside it or takes it can say the type, and so can one way.
+fn beside(k: Kind, x: fixed64) -> fixed64 {
+  let one = x * (match k { off { 0.5 } on { 1.5 } })
+  let two = if k == .on then x else 1.5
+  let three: fixed64 = match k { off { 0.5 } on { 1.5 } }
+  return one + two + three
+}

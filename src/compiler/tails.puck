@@ -10,10 +10,10 @@
 ///
 /// The way back to the head of a loop is left alone: it would take a jump more in every turn. So is what stands in
 /// front of the gap that aligns such a head, for jumps that go behind the gap. No common end begins where something
-/// still asks for the flags: the [Assembler] takes it that none go along on such a jump. And from the second time on
-/// none has in it what the code in front of it did already, which takes no instruction there and would take one behind
-/// a label. The first time that is a price like the jumps: such an end often is all of a block, and a way that ran
-/// around it falls through once it is gone.
+/// still asks for the flags: the [Assembler] takes it that none go along on such a jump. Nor does one begin between two
+/// steps by which the frame is given back. And from the second time on none has in it what the code in front of it did
+/// already, which takes no instruction there and would take one behind a label. The first time that is a price like the
+/// jumps: such an end often is all of a block, and a way that ran around it falls through once it is gone.
 module Tails
 import Arenas
 import Assembler
@@ -22,7 +22,7 @@ import Lists
 import Notes
 
 const nowhere: u32 = greatest(u32)
-const ret: u8 = named("ret")
+const ret: u16 = named("ret")
 
 // How many ends of one place are compared with each other.
 const most_ends: u32 = 256
@@ -30,7 +30,7 @@ const most_ends: u32 = 256
 // How many notes back it is looked for what is done already.
 const most_behind: u64 = 32
 
-positional fn named(name: [u8]) -> u8 {
+positional fn named(name: [u8]) -> u16 {
   return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
 }
 
@@ -144,6 +144,7 @@ positional fn common(
   }
   while count != 0
       and (is_asked(notes, a - count, a)
+          or is_between(notes, a - count)
           or (exact and (is_done(notes, a - count, a) or is_done(notes, b - count, b)))) bound nowhere {
     count -= 1
   }
@@ -183,6 +184,14 @@ positional fn has(before: [Assembler.Note], asked: Assembler.Note) -> bool {
     written = written | (if n.what == .load then 1u32 << (n.a & 31) else Assembler.effects(n).written)
   }
   return false
+}
+
+// Whether the notes at [at] and before it both give some of the frame back. Windows takes a jump between two such steps
+// for the end of the function.
+positional fn is_between(notes: [Assembler.Note], at: u32) -> bool {
+  let own = notes[at] else { return false }
+  let before = notes[i64(at) - 1] else { return false }
+  return Assembler.stood(own) > Assembler.stands(own) and Assembler.stood(before) > Assembler.stands(before)
 }
 
 // Whether the notes from [from] up to [end] ask for flags that none of them sets.

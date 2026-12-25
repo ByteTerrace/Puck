@@ -1,0 +1,830 @@
+/// Programs with a choice inside an expression: a `match` or an `if` as a part of sums and products, whose ways are
+/// names, numbers, sums, an element of a row or a quotient, and one `else` around it all. A sum is exact until the
+/// whole has to fit its type, and only the way that is taken can fail. A compiler that puts the ways together works one
+/// out that is not taken, or takes the operand of another.
+///
+/// Each program says the same twice, with every `match` and `if` in the other spelling. The model goes down the one way
+/// that is taken.
+module ChoicePrograms
+import Chance
+import Decisions
+import Lists
+import Sheets
+import Supplies
+import WideNumbers
+
+export enum Does: u8 {
+  name = 0          // The parameter [Node.a].
+  constant = 1      // [Node.k].
+  sum = 2
+  difference = 3
+  product = 4
+  quotient = 5      // Of the parameter or number `a` and the parameter `b`.
+  element = 6       // Of the row, at the parameter `a`.
+  fitted = 7        // The parameter `a` as one of a narrower type.
+  smaller = 8
+  greater = 9
+  opposite = 10
+  choice = 11       // One of [Program.ways].
+}
+
+export enum Fails: u8 { never = 0 perhaps = 1 surely = 2 }
+
+export struct Node {
+  does: Does = .name
+  a: u32 = 0
+  b: u32 = 0
+  k: u32 = 0
+  type: WideNumbers.Type = WideNumbers.Type()
+  first: u32 = 0      // The ways of a choice from here
+  end: u32 = 0        // to there. The last one is the `else`.
+  is_match: bool = false
+  // What the checker knows: the range, and whether something in it can fail for more than its size.
+  low: i128 = 0
+  high: i128 = 0
+  fails: Fails = .never
+}
+
+// A way holds for the numbers from [from] up to [to]. It gives the node [gives], and may name the parameter [lent] first.
+export struct Way { from: u32 = 0 to: u32 = 0 gives: u32 = 0 lent: u32 = greatest(u32) }
+
+// What is known of a number that is chosen by.
+enum Known: u8 { open = 0 within = 1 rest = 2 }
+struct Chosen { is: Known = .open from: u32 = 0 to: u32 = 0 }
+struct Seen { k: Chosen = Chosen() w: Chosen = Chosen() }
+
+export enum Form: u8 { returned = 0 named = 1 low = 2 asked = 3 }
+
+const nowhere: u32 = greatest(u32)
+const most_nodes: u32 = 128
+const params: u32 = 5
+const names: [[u8]] = ["k", "a", "b", "c", "w"]
+const chooser: u32 = 0
+const second: u32 = 4
+const most_row: u32 = 9
+// No range goes further than this, so that a sum of two is a number of the model's ranges.
+const furthest: i128 = 1 << 120
+
+/// A drawn program.
+export struct Program {
+  room: Supplies.Supply
+  drawn: Decisions.Decisions
+  nodes: Lists.List(Node)
+  ways: Lists.List(Way)
+  types: [WideNumbers.Type; params]
+  result: WideNumbers.Type
+  row: WideNumbers.Type
+  row_length: u32 in 0..=most_row   // 0 for a view of any length.
+  turn: u32                         // Which parameter comes first.
+  form: Form
+  other: u32                        // What the number from a parameter is compared with.
+  no_fit: bool                      // Whether no conversion may fail.
+  nests: bool                       // Whether most ways of the first choice have one of their own in a sum or a product.
+  is_far: bool
+  flips: bool                       // Whether each choice is spelled the other way now.
+  lent: u32                         // The parameter with another name now, and the number of that name.
+  lent_as: u32
+  is_front: bool                    // Whether nothing of the expression stands before what is spelled now.
+  given: [u64; params]              // The numbers of a call,
+  elements: [u64; most_row]
+  count: u32 in 0..=most_row
+  held: [u32; 1024]                 // and what each node gave.
+  desk: WideNumbers.Desk
+  sheet: Sheets.Sheet
+}
+
+// ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
+
+positional fn cut(type: WideNumbers.Type, a: u64) -> u64 {
+  let away = clamp(64 - i64(type.bits), 0, 63)
+  return if type.is_signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
+}
+positional fn lowest(type: WideNumbers.Type) -> i128 {
+  return if type.is_signed then wrap(0 - (1i128 << (clamp(type.bits, 1, 64) - 1))) else 0
+}
+positional fn highest(type: WideNumbers.Type) -> i128 {
+  return wrap((1i128 << (clamp(type.bits, 1, 64) - (if type.is_signed then 1 else 0))) - 1)
+}
+
+positional fn draw_type(p: &Program) -> WideNumbers.Type {
+  let q = p.drawn.below(10)
+  return WideNumbers.Type(
+    bits = if q < 5 then 32 else if q < 8 then 64 else if q == 8 then 16 else 8,
+    is_signed = p.drawn.is_so(35),
+  )
+}
+
+positional fn draw_number(p: &Program, type: WideNumbers.Type) -> u64 {
+  let q = p.drawn.below(12)
+  if q < 6 { return u64(q + p.drawn.below(4)) }
+  if q == 6 { return cut(type, wrap(u64(wrap(u128(highest(type)))))) }
+  if q == 7 { return cut(type, wrap(u64(wrap(u128(lowest(type)))))) }
+  if q == 8 { return cut(type, wrap(0 - u64(1 + p.drawn.below(4)))) }
+  if q == 9 { return cut(type, u64(p.drawn.below(200))) }
+  let high = p.drawn.word()
+  return cut(type, (u64(high) << 32) | u64(p.drawn.word()))
+}
+
+// A number to choose by: one of an arm, or one that lies far from all of them.
+positional fn draw_chosen(p: &Program, type: WideNumbers.Type) -> u64 {
+  let q = p.drawn.below(10)
+  if q < 6 { return u64(p.drawn.below(6)) }
+  if q < 8 { return cut(type, 400000000) }
+  return draw_number(&p, type)
+}
+
+// ---- Drawing
+
+positional fn put(p: &Program, one: Node) -> u32 { return p.room.put(&p.nodes, one) }
+positional fn node(p: &Program, at: u32) -> Node { return p.nodes.get(at) else Node() }
+
+positional fn worst(a: Fails, b: Fails) -> Fails { return if u8(a) > u8(b) then a else b }
+
+positional fn named(p: &Program, at: u32) -> u32 {
+  let type = p.types[at] else WideNumbers.Type()
+  return put(&p, Node(does = .name, a = at, low = lowest(type), high = highest(type)))
+}
+
+positional fn numbered(p: &Program, k: u32) -> u32 { return put(&p, Node(does = .constant, k = k, low = k, high = k)) }
+
+// `k` or `w` as a number, where what is known of it says its range.
+positional fn chosen_by(p: &Program, at: u32, known: Chosen) -> u32 {
+  let own = named(&p, at)
+  if let one = &p.nodes.used()[own] {
+    if known.is == .within and known.from == known.to {
+      one.low = known.from
+      one.high = known.to
+    }
+    // Whether the checker leaves the numbers of the other arms out is its own affair, and of two numbers an `if` says
+    // less than a `match` does.
+    if known.is == .rest or known.from != known.to { one.fails = .perhaps }
+  }
+  return own
+}
+
+positional fn draw_name(p: &Program) -> u32 { return named(&p, 1 + p.drawn.below(3)) }
+
+// Another parameter than that of the node [than].
+positional fn draw_other(p: &Program, than: u32) -> u32 {
+  let was = node(&p, than).a
+  return named(&p, 1 + (was + p.drawn.below(2)) % 3)
+}
+
+positional fn draw_constant(p: &Program) -> u32 {
+  let q = p.drawn.below(8)
+  return numbered(
+    &p,
+    if q < 5 then 1 + q else if q == 5 then 100 else if q == 6 then (if p.no_fit then 9 else 255) else 0,
+  )
+}
+
+positional fn joined(p: &Program, does: Does, a: u32, b: u32) -> u32 {
+  let one = node(&p, a)
+  let two = node(&p, b)
+  let own = stack(Node(does = does, a = a, b = b, fails = worst(one.fails, two.fails)))
+  if does == .product {
+    let ends = stack([
+      clamp(sat(one.low * two.low), -furthest, furthest),
+      clamp(sat(one.low * two.high), -furthest, furthest),
+      clamp(sat(one.high * two.low), -furthest, furthest),
+      clamp(sat(one.high * two.high), -furthest, furthest)
+    ])
+    own.low = ends[0]
+    own.high = ends[0]
+    for it in ends {
+      own.low = min(own.low, it)
+      own.high = max(own.high, it)
+    }
+  } else if does == .sum {
+    own.low = wrap(one.low + two.low)
+    own.high = wrap(one.high + two.high)
+  } else if does == .difference {
+    own.low = wrap(one.low - two.high)
+    own.high = wrap(one.high - two.low)
+  } else if does == .smaller {
+    own.low = min(one.low, two.low)
+    own.high = min(one.high, two.high)
+  } else if does == .greater {
+    own.low = max(one.low, two.low)
+    own.high = max(one.high, two.high)
+  } else {
+    own.low = wrap(0 - one.high)
+    own.high = wrap(0 - one.low)
+  }
+  return put(&p, own)
+}
+
+// How many bits the size of [a] needs.
+positional fn bits_of(p: &Program, a: u32) -> u32 {
+  let one = node(&p, a)
+  var size: u128 = wrap(u128(max(one.high, wrap(0 - one.low), 1)))
+  var all: u32 = 0
+  while size != 0 bound 128 {
+    size = size >> 1
+    all = wrap(all + 1)
+  }
+  return all
+}
+
+// A sum, a difference or a product of the two, or the smaller or the greater one.
+positional fn draw_joined(p: &Program, a: u32, b: u32) -> u32 {
+  let q = p.drawn.below(20)
+  let does: Does = if q < 6 then .sum
+      else if q < 11 then .difference
+      else if q < 18 then .product
+      else if q == 18 then .smaller
+      else .greater
+  // The low bits of the smaller one do not follow from low bits, and in a comparison both have to fit.
+  let bits: u32 = sat(bits_of(&p, a) + bits_of(&p, b))
+  let is_plain = (p.form == .low or p.form == .asked or bits > 100) and q >= 18
+  return joined(&p, if is_plain or (does == .product and bits > 100) then .sum else does, a, b)
+}
+
+// An element of the row at `k` or `w`, or [nowhere] if the checker would know that none is there.
+positional fn element(p: &Program, at: u32, known: Chosen) -> u32 {
+  if known.is == .rest and p.row_length != 0 { return nowhere }
+  let is_there = known.is == .within and p.row_length != 0
+  return put(
+    &p,
+    Node(
+      does = .element,
+      a = at,
+      low = lowest(p.row),
+      high = highest(p.row),
+      fails = if not is_there then .surely else if known.from != known.to then .perhaps else .never,
+    ),
+  )
+}
+
+// A quotient of the node [a], a name or a number, and `k` or `w`, or [nowhere] if that is known to be 0.
+positional fn by_chosen(p: &Program, a: u32, at: u32, known: Chosen) -> u32 {
+  if known.is == .within and known.to == 0 { return nowhere }
+  let from = node(&p, a)
+  let type = p.types[at] else WideNumbers.Type()
+  let is_sure = known.is == .open or (known.is == .within and known.from == 0)
+  let own = stack(Node(does = .quotient, a = a, b = at, low = from.low, high = from.high))
+  own.fails = if is_sure then .surely else if known.is == .rest or known.from != known.to then .perhaps else .never
+  if known.is == .within and known.from != 0 {
+    own.low = from.low / i128(max(known.from, 1))
+    own.high = from.high / i128(max(known.from, 1))
+  } else if type.is_signed {
+    let size = max(from.high, wrap(0 - from.low))
+    own.low = wrap(0 - size)
+    own.high = size
+  }
+  return put(&p, own)
+}
+
+// What a way gives.
+positional fn draw_way(p: &Program, seen: Seen, by: u32, level: u32 in 0..=3) -> u32 depth 9
+    - level
+    - level bound 100000 {
+  let known = if by == chooser then seen.k else seen.w
+  if p.nests and level == 0 {
+    let shape = p.drawn.below(10)
+    if shape < 4 {
+      // A part that can leave its type by itself, inside of what the way comes to, beside others that do so too.
+      let part = draw_choice(&p, seen, 2)
+      let one = if p.drawn.is_so(30) then joined(&p, .sum, part, draw_constant(&p)) else part
+      let side = draw_side(&p)
+      return if p.drawn.is_so(50) then draw_joined(&p, one, side) else draw_joined(&p, side, one)
+    }
+    // The widest that a way comes to, so that all of them meet in a type of twice the width. A comparison has no room for
+    // the one of 64 bits.
+    let one = draw_name(&p)
+    if shape < 6 and (p.form != .asked or bits_of(&p, one) < 50) {
+      return joined(&p, .product, one, joined(&p, .difference, one, draw_name(&p)))
+    }
+    // What always fits in it.
+    if shape == 6 { return joined(&p, .difference, draw_name(&p), draw_constant(&p)) }
+    if shape == 7 { return draw_name(&p) }
+  }
+  let q = p.drawn.below(24)
+  if q >= 21 and level < 3 and (seen.k.is == .open or seen.w.is == .open) {
+    let one = draw_choice(&p, seen, level + 1)
+    return if p.drawn.is_so(50) then one else draw_joined(&p, one, draw_side(&p))
+  }
+  if q >= 17 {
+    let one = element(&p, by, known)
+    if one != nowhere { return if p.drawn.is_so(70) then one else draw_joined(&p, one, draw_constant(&p)) }
+  }
+  if q >= 14 {
+    let from = if p.drawn.is_so(25) then draw_constant(&p) else draw_name(&p)
+    let one = by_chosen(&p, from, by, known)
+    if one != nowhere { return one }
+  }
+  if q == 13 and not p.no_fit {
+    let own = draw_name(&p)
+    let was = p.types[node(&p, own).a] else WideNumbers.Type()
+    if was.bits > 8 {
+      let type = WideNumbers.Type(
+        bits = if was.bits > 32 and p.drawn.is_so(50) then 32 else 8,
+        is_signed = p.drawn.is_so(30),
+      )
+      let from = node(&p, own).a
+      return put(
+        &p,
+        Node(does = .fitted, a = from, type = type, low = lowest(type), high = highest(type), fails = .surely),
+      )
+    }
+  }
+  if q == 12 { return chosen_by(&p, by, known) }
+  if q == 11 { return draw_constant(&p) }
+  let one = draw_name(&p)
+  if q < 4 { return one }
+  if q < 8 {
+    let two = draw_constant(&p)
+    return joined(&p, if p.drawn.is_so(60) then .difference else .sum, one, two)
+  }
+  let two = if p.drawn.is_so(25) then draw_constant(&p) else draw_other(&p, one)
+  return draw_joined(&p, one, two)
+}
+
+// A `match` or an `if` over `k` or `w`.
+positional fn draw_choice(p: &Program, seen: Seen, level: u32 in 0..=3) -> u32 depth 10 - level - level bound 100000 {
+  let is_first = seen.k.is == .open and (seen.w.is != .open or p.drawn.is_so(75))
+  let by = if is_first then chooser else second
+  let own = stack(Node(does = .choice, a = by, is_match = p.drawn.is_so(50), fails = .never))
+  let ways = stack([Way; 5])
+  let count = 1 + p.drawn.below(3)
+  var next: u32 = if p.drawn.is_so(15) then 1 else 0
+  for i in 0..=count {
+    let group = p.drawn.open()
+    let is_last = i == count
+    let to: u32 = sat(next + (if not is_last and p.drawn.is_so(if p.nests then 40 else 15) then 1 else 0))
+    let now = Chosen(is = if is_last then .rest else .within, from = next, to = to)
+    let within = stack(seen)
+    if is_first { within.k = now } else { within.w = now }
+    let gives = draw_way(&p, within, by, level)
+    let one = node(&p, gives)
+    ways[i] = Way(from = next, to = to, gives = gives)
+    // A name for one of its own.
+    if p.drawn.is_so(15) {
+      let first = node(&p, one.a)
+      let lent = if one.does == .name then one.a
+          else if (one.does == .sum or one.does == .difference) and first.does == .name then first.a
+          else nowhere
+      if lent != nowhere and lent != chooser and lent != second { ways[i].lent = lent }
+    }
+    own.low = if i == 0 then one.low else min(own.low, one.low)
+    own.high = if i == 0 then one.high else max(own.high, one.high)
+    own.fails = worst(own.fails, one.fails)
+    next = sat(to + 1)
+    p.drawn.close(group)
+  }
+  own.first = p.ways.count
+  for i in 0..=count { p.room.push(&p.ways, ways[i]) }
+  own.end = p.ways.count
+  return put(&p, own)
+}
+
+// What stands beside a choice.
+positional fn draw_side(p: &Program) -> u32 {
+  let one = draw_name(&p)
+  let q = p.drawn.below(10)
+  if q < 3 { return one }
+  if q == 3 { return draw_constant(&p) }
+  let two = if p.drawn.is_so(25) then draw_constant(&p) else draw_other(&p, one)
+  return draw_joined(&p, one, two)
+}
+
+positional fn draw_whole(p: &Program) -> u32 {
+  p.nests = p.drawn.is_so(50)
+  var one = draw_choice(&p, Seen(), 0)
+  let q = p.drawn.below(10)
+  if q == 0 { return one }
+  let side = if q > 7 then draw_choice(&p, Seen(), 1) else draw_side(&p)
+  one = if p.drawn.is_so(50) then draw_joined(&p, one, side) else draw_joined(&p, side, one)
+  if p.drawn.is_so(20) {
+    let more = draw_side(&p)
+    one = if p.drawn.is_so(50) then draw_joined(&p, one, more) else draw_joined(&p, more, one)
+  }
+  if p.drawn.is_so(8) and bits_of(&p, one) < 100 { one = joined(&p, .opposite, one, one) }
+  return one
+}
+
+// ---- Writing
+
+positional fn put_name(p: &Program, at: u32) {
+  if at == p.lent { p.sheet.count("own", p.lent_as) } else { p.sheet.put(names[at] else "k") }
+}
+
+positional fn put_wide(p: &Program, type: WideNumbers.Type, a: u64) {
+  let all = stack([u32; 8])
+  spread(all, type, a)
+  WideNumbers.write(&p.sheet, all, type)
+}
+
+positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - level - level bound 100000 {
+  let one = node(&p, at)
+  let is_whole = one.does == .name
+      or one.does == .constant
+      or one.does == .element
+      or one.does == .fitted
+      or one.does == .smaller
+      or one.does == .greater
+  if not is_whole { p.sheet.put("(") }
+  spell(&p, at, level)
+  if not is_whole { p.sheet.put(")") }
+}
+
+positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level - level bound 100000 {
+  if level == 20 { return }
+  let one = node(&p, at)
+  let to = &p.sheet
+  match one.does {
+    name { put_name(&p, one.a) }
+    constant { to.count("", one.k) }
+    sum, difference, product {
+      spell_part(&p, one.a, level + 1)
+      p.is_front = false
+      to.put(if one.does == .sum then " + " else if one.does == .difference then " - " else " * ")
+      spell_part(&p, one.b, level + 1)
+    }
+    smaller, greater {
+      p.is_front = false
+      to.put(if one.does == .smaller then "min(" else "max(")
+      spell(&p, one.a, level + 1)
+      to.put(", ")
+      spell(&p, one.b, level + 1)
+      to.put(")")
+    }
+    opposite {
+      p.is_front = false
+      to.put("-")
+      spell_part(&p, one.a, level + 1)
+    }
+    quotient {
+      spell_part(&p, one.a, level + 1)
+      to.put(" / ")
+      put_name(&p, one.b)
+    }
+    element {
+      to.put("v[")
+      put_name(&p, one.a)
+      to.put("]")
+    }
+    fitted {
+      WideNumbers.write_name(&to, "", one.type)
+      to.put("(")
+      put_name(&p, one.a)
+      to.put(")")
+    }
+    choice {
+      let is_match = one.is_match != p.flips
+      // Statements run in front of all of the expression, so nothing of it may stand before them.
+      let is_front = p.is_front and is_match
+      if is_match {
+        to.put("match ")
+        put_name(&p, one.a)
+        to.put(" {")
+      }
+      for i in one.first..one.end {
+        let way = p.ways.get(i) else { break }
+        let is_last = i + 1 == one.end
+        p.is_front = is_front
+        if is_match {
+          if is_last {
+            to.put(" else {")
+          } else {
+            to.count(" ", way.from)
+            if way.to != way.from { to.count(", ", way.to) }
+            to.put(" {")
+          }
+          let was = p.lent
+          let was_as = p.lent_as
+          if way.lent != nowhere and was == nowhere and is_front {
+            to.count("\n let own", i)
+            to.put(" = ")
+            put_name(&p, way.lent)
+            to.put("\n")
+            p.lent = way.lent
+            p.lent_as = i
+          }
+          to.put(" ")
+          p.is_front = is_front and node(&p, way.gives).does == .choice
+          spell(&p, way.gives, level + 1)
+          p.lent = was
+          p.lent_as = was_as
+          to.put(" }")
+        } else {
+          if not is_last {
+            to.put(if i == one.first then "if " else " else if ")
+            put_name(&p, one.a)
+            to.count(" == ", way.from)
+            if way.to != way.from {
+              to.put(" or ")
+              put_name(&p, one.a)
+              to.count(" == ", way.to)
+            }
+            to.put(" then ")
+          } else {
+            to.put(" else ")
+          }
+          let is_choice = node(&p, way.gives).does == .choice
+          if is_choice { spell_part(&p, way.gives, level + 1) } else { spell(&p, way.gives, level + 1) }
+        }
+      }
+      p.is_front = false
+      if is_match { to.put(" }") }
+    }
+  }
+}
+
+positional fn put_params(p: &Program) {
+  let to = &p.sheet
+  to.put("(")
+  for i in 0..params {
+    let at = (p.turn + i) % params
+    to.put(names[at])
+    WideNumbers.write_name(&to, ": ", p.types[at])
+    to.put(", ")
+  }
+  WideNumbers.write_name(&to, "v: [", p.row)
+  if p.row_length != 0 { to.count("; ", p.row_length) }
+  to.put("]")
+}
+
+positional fn write_one(p: &Program, name: [u8], whole: u32, can_fail: bool) {
+  let to = &p.sheet
+  let is_choice = node(&p, whole).does == .choice
+  // An `if` needs brackets in front of an `else`, and a `match` may have them.
+  let has_brackets = is_choice and p.form != .low and (node(&p, whole).is_match == p.flips or p.form == .asked)
+  to.put(name)
+  put_params(&p)
+  if p.form == .asked {
+    to.put(") -> bool {\n  return ")
+  } else {
+    WideNumbers.write_name(&to, ") -> ", p.result)
+    to.put(" {\n  ")
+    if p.form == .named { WideNumbers.write_name(&to, "let all: ", p.result) } else { to.put("return ") }
+    if p.form == .named { to.put(" = ") }
+  }
+  if p.form == .low { to.put("wrap(") }
+  if has_brackets { to.put("(") }
+  p.is_front = true
+  spell(&p, whole, 0)
+  if has_brackets { to.put(")") }
+  if p.form == .low { to.put(")") }
+  if p.form == .asked {
+    to.put(" < ")
+    to.put(names[p.other] else "a")
+  }
+  if can_fail { to.put(if p.form == .named then " else { return 77 }" else " else 77") }
+  if p.form == .named { to.put("\n  return all") }
+  to.put("\n}\n")
+}
+
+positional fn put_handed(p: &Program) {
+  p.sheet.put("(")
+  for i in 0..params {
+    let name = names[(p.turn + i) % params]
+    p.sheet.put(name)
+    p.sheet.put(" = ")
+    p.sheet.put(name)
+    p.sheet.put(", ")
+  }
+  p.sheet.put("v = v")
+}
+
+// ---- The model
+
+positional fn spread(to: &[u32], type: WideNumbers.Type, a: u64) {
+  let fill: u32 = if type.is_signed and a >> 63 == 1 then greatest(u32) else 0
+  for i in 0..length(to) { to[i] = if i == 0 then wrap(u32(a)) else if i == 1 then wrap(u32(a >> 32)) else fill }
+}
+
+const exact: WideNumbers.Type = WideNumbers.Type(bits = 256, is_signed = true)
+
+positional fn keep(p: &Program, at: u32) { for i in 0..8u32 { p.held[at * 8 + i] = p.desk.to[i] else { break } } }
+
+positional fn keep_number(p: &Program, at: u32, type: WideNumbers.Type, a: u64) {
+  spread(&p.desk.to, type, a)
+  keep(&p, at)
+}
+
+positional fn load(p: &Program, a: u32, b: u32) {
+  for i in 0..8u32 {
+    p.desk.a[i] = p.held[a * 8 + i] else 0
+    p.desk.b[i] = p.held[b * 8 + i] else 0
+  }
+}
+
+// Works out the node [at]. Returns `false` if it fails.
+positional fn run(p: &Program, at: u32 in 0..most_nodes, level: u32 in 0..=20) -> bool depth 21 - level bound 1000000 {
+  if level == 20 { return false }
+  let one = node(&p, at)
+  let own = p.given[one.a] else 0
+  let own_type = p.types[one.a] else WideNumbers.Type()
+  match one.does {
+    name { keep_number(&p, at, own_type, own) }
+    constant { keep_number(&p, at, WideNumbers.Type(bits = 64), one.k) }
+    sum, difference, product, smaller, greater, opposite {
+      let a = min(one.a, most_nodes - 1)
+      let b = min(one.b, most_nodes - 1)
+      let is_there = run(&p, a, level + 1) and run(&p, b, level + 1)
+      if not is_there { return false }
+      load(&p, a, b)
+      match one.does {
+        sum { p.desk.work(.sum, exact) }
+        difference { p.desk.work(.difference, exact) }
+        product { p.desk.work(.product, exact) }
+        opposite {
+          for i in 0..8 { p.desk.a[i] = 0 }
+          p.desk.work(.difference, exact)
+        }
+        else {
+          let is_first = p.desk.is_less(exact) == (one.does == .smaller)
+          load(&p, if is_first then a else b, b)
+          p.desk.work(.first, exact)
+        }
+      }
+      keep(&p, at)
+    }
+    quotient {
+      let from = node(&p, one.a)
+      let a = if from.does == .constant then u64(from.k) else p.given[from.a] else 0
+      let type = if from.does == .constant then WideNumbers.Type(bits = 64) else p.types[from.a] else WideNumbers.Type()
+      let b = p.given[one.b] else 0
+      if b == 0 { return false }
+      // In sizes, for a quotient goes towards 0.
+      let is_under = type.is_signed and a >> 63 == 1
+      let is_other = p.types[one.b].is_signed and b >> 63 == 1 else false
+      let size = (if is_under then wrap(0 - a) else a) / max(if is_other then wrap(0 - b) else b, 1)
+      spread(&p.desk.b, WideNumbers.Type(bits = 64), size)
+      for i in 0..8 { p.desk.a[i] = 0 }
+      p.desk.work(if is_under != is_other then .difference else .sum, exact)
+      keep(&p, at)
+    }
+    element {
+      let there = p.elements[own] else 0
+      if own >= p.count { return false }
+      keep_number(&p, at, p.row, there)
+    }
+    fitted {
+      if not is_of(own_type, one.type, own) { return false }
+      keep_number(&p, at, own_type, own)
+    }
+    choice {
+      for i in one.first..one.end {
+        let way = p.ways.get(i) else { break }
+        if i + 1 != one.end and own != way.from and own != way.to { continue }
+        let gives = min(way.gives, most_nodes - 1)
+        if not run(&p, gives, level + 1) { return false }
+        load(&p, gives, gives)
+        p.desk.work(.first, exact)
+        keep(&p, at)
+        break
+      }
+    }
+  }
+  return true
+}
+
+// Whether [a], of the type [from], is a number of [type].
+positional fn is_of(from: WideNumbers.Type, type: WideNumbers.Type, a: u64) -> bool {
+  let is_under = from.is_signed and a >> 63 == 1
+  if is_under { return type.is_signed and cut(type, a) == a }
+  return (cut(type, a) == a) and not (type.is_signed and a >> 63 == 1)
+}
+
+// ---- The whole
+
+/// Draws a program from the decisions of [p], into [Program.sheet]. All memory comes from [room].
+export positional fn draw(p: &Program, room: Supplies.Supply) {
+  p.room = room
+  p.nodes = Lists.List(memory = [])
+  p.ways = Lists.List(memory = [])
+  p.lent = nowhere
+  p.sheet.begin(room)
+  let sort = p.drawn.below(20)
+  let type = draw_type(&p)
+  p.form = if sort < 11 then .returned else if sort < 16 then .named else if sort < 18 then .low else .asked
+  // The low bits are those of the widest type in it, so all have one.
+  let is_even = p.form == .low or p.drawn.is_so(60)
+  for i in 1..4 { p.types[i] = if is_even then type else draw_type(&p) }
+  p.result = if is_even or p.drawn.is_so(50) then type else draw_type(&p)
+  p.row = if is_even then type else draw_type(&p)
+  let by = p.drawn.below(10)
+  for i in 0..2 {
+    p.types[i * second] = if p.form == .low then type
+        else if by < 6 then WideNumbers.Type(bits = 32)
+        else if by == 6 then WideNumbers.Type(bits = 8)
+        else if by == 7 then WideNumbers.Type(bits = 64)
+        else WideNumbers.Type(bits = 32, is_signed = true)
+  }
+  p.row_length = if p.drawn.is_so(70) then 7 + p.drawn.below(3) else 0
+  p.turn = p.drawn.below(params)
+  p.other = 1 + p.drawn.below(3)
+  p.no_fit = p.form == .low
+  p.is_far = not p.drawn.is_so(25)
+  var whole = draw_whole(&p)
+  var is_exact = true
+  let own = node(&p, whole)
+  let fits = own.low >= lowest(p.result) and own.high <= highest(p.result)
+  if p.form == .asked and own.fails != .never { p.form = .named }
+  // The checker refuses an `else` for what never fails, and asks for one where it does not know. So there is one where
+  // some numbers make it fail, and where only the checker may say that something can, something more fails for certain.
+  var can_fail = p.form != .asked and is_seen_to_fail(&p, min(whole, most_nodes - 1))
+  if p.form != .asked and not can_fail and (own.fails != .never or (p.form != .low and not fits)) {
+    whole = joined(&p, .sum, whole, element(&p, second, Chosen()))
+    can_fail = true
+  }
+  if p.form == .low { is_exact = false }
+  p.sheet.put("/// Drawn by src/drawn.\nmodule Made\n\n")
+  p.flips = false
+  write_one(&p, "fn one", whole, can_fail)
+  p.flips = true
+  write_one(&p, "fn two", whole, can_fail)
+  p.sheet.put("fn far")
+  put_params(&p)
+  p.sheet.put(", is_two: bool, deep: u32 in 0..2) -> ")
+  if p.form == .asked { p.sheet.put("bool") } else { WideNumbers.write_name(&p.sheet, "", p.result) }
+  p.sheet.put(" depth deep + 1 {\n  if deep > 0 { return far")
+  put_handed(&p)
+  p.sheet.put(", is_two = is_two, deep = deep - 1) }\n  return if is_two then two")
+  put_handed(&p)
+  p.sheet.put(") else one")
+  put_handed(&p)
+  p.sheet.put(")\n}\n\nexample {\n")
+  for _ in 0..12 { draw_call(&p, min(whole, most_nodes - 1), is_exact) }
+  p.sheet.put("}\n")
+}
+
+// Whether the node [whole] fails for one of some calls, which are the same for every program.
+positional fn is_seen_to_fail(p: &Program, whole: u32 in 0..most_nodes) -> bool {
+  for t: u32 in 0..96 {
+    for i in 0..params + most_row {
+      let one = Chance.splitmix64(seed = 77, index = t * 16 + i)
+      let type = if i < params then p.types[i] else p.row
+      let q = one >> 61
+      let a = if q < 2 then wrap(u64(wrap(u128(highest(type)))))
+          else if q < 4 then wrap(u64(wrap(u128(lowest(type)))))
+          else if q < 6 then one & 7
+          else one
+      let number = cut(type, if (i == chooser or i == second) and q != 0 then one & 7 else a)
+      if i < params { p.given[i] = number } else { p.elements[i - params] = number else { break } }
+    }
+    p.count = if p.row_length != 0 then p.row_length else t % (most_row + 1)
+    if not run(&p, whole, 0) { return true }
+    if p.form == .low { continue }
+    load(&p, whole, whole)
+    p.desk.work(.first, p.result)
+    if any(for i in 0..8 { p.desk.a[i] != p.desk.to[i] }) { return true }
+  }
+  return false
+}
+
+positional fn draw_call(p: &Program, whole: u32 in 0..most_nodes, is_exact: bool) {
+  let group = p.drawn.open()
+  for i in 0..params {
+    p.given[i] = if i == chooser or i == second then draw_chosen(&p, p.types[i]) else draw_number(&p, p.types[i])
+  }
+  p.count = if p.row_length != 0 then p.row_length else p.drawn.below(most_row + 1)
+  for i in 0..p.count { p.elements[i] = draw_number(&p, p.row) }
+  // What the call gives: a number of the result in the first words, or whether it is less.
+  let is_there = run(&p, whole, 0)
+  let answer = stack([u32; 8])
+  var is_less = false
+  if is_there {
+    load(&p, whole, whole)
+    if p.form == .asked {
+      spread(&p.desk.b, p.types[p.other] else WideNumbers.Type(), p.given[p.other] else 0)
+      is_less = p.desk.is_less(exact)
+    }
+    p.desk.work(.first, p.result)
+    let fits = not any(for i in 0..8 { p.desk.a[i] != p.desk.to[i] })
+    if fits or not is_exact {
+      for i in 0..8 { answer[i] = p.desk.to[i] }
+    } else {
+      answer[0] = 77
+    }
+  } else {
+    answer[0] = 77
+  }
+  for call in 0..2 {
+    p.sheet.put(if p.is_far then "  far(" else if call == 0 then "  one(" else "  two(")
+    for k in 0..params {
+      let i = (p.turn + k) % params
+      p.sheet.put(names[i])
+      p.sheet.put(" = ")
+      put_wide(&p, p.types[i], p.given[i])
+      p.sheet.put(", ")
+    }
+    p.sheet.put("v = [")
+    for i in 0..p.count {
+      if i != 0 { p.sheet.put(", ") }
+      put_wide(&p, p.row, p.elements[i])
+    }
+    p.sheet.put("]")
+    if p.is_far { p.sheet.put(if call == 0 then ", is_two = false, deep = 1" else ", is_two = true, deep = 1") }
+    p.sheet.put(") == ")
+    if p.form == .asked {
+      p.sheet.put(if is_less then "true" else "false")
+    } else {
+      WideNumbers.write(&p.sheet, answer, p.result)
+    }
+    p.sheet.put("\n")
+  }
+  p.drawn.close(group)
+}

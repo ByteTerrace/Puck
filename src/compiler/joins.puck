@@ -40,6 +40,7 @@ export positional fn run(r: &Revisions.Revision) -> bool {
   for back in 0..n {
     let i: u32 = n - 1 - back
     if r.is_gone(i) { continue }
+    ask_mask(&r, i)
     ask_itself(&r, i)
     ask_each(&r, i)
     test_bits(&r, i)
@@ -266,7 +267,7 @@ positional fn writes(o: Operations.Operation) -> bool {
       or c == .atomic
       or c == .call
       or c == .buffer
-      or (c == .packed and o.vector == .store)
+      or (c == .packed and (o.vector == .store or o.vector == .store_lanes))
 }
 
 // Whether it reads memory that something could write. Only [Operations.lookup] says that a read stays in a table.
@@ -333,6 +334,27 @@ positional fn ask_itself(r: &Revisions.Revision, i: u32) {
     r.drop(at)
     r.set(i, made)
   }
+}
+
+// What asks whether the word is zero that has the bits of a mask asks the mask, if nothing else reads the word.
+positional fn ask_mask(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if (o.code != .jump_unless and o.code != .select and o.code != .compare)
+      or o.traits & (.tests | .bit) != .none
+      or (o.op != .equal and o.op != .unequal)
+      or Operations.compares(o) != .u64
+      or not Revisions.is(r.use(o, 1), 0) {
+    return
+  }
+  let at = giver(&r, i, r.use(o, 0)) else { return }
+  let own = r.at(at)
+  let mask = r.use(own, 0)
+  if own.code != .packed or own.vector != .which or is_written(&r, at, i, mask) { return }
+  var made = r.with(o, [mask, Revisions.number(0), r.use(o, 2), r.use(o, 3)])
+  made.uses = o.uses
+  if o.code == .select { made.from = .bool } else { made.kind = .bool }
+  r.drop(at)
+  r.set(i, made)
 }
 
 // `o`, which asks whether the truth value of the comparison `own` holds or not, as one that makes the comparison itself.
@@ -1476,6 +1498,8 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
       return if size == 1 then 0 else second | first | swapped
     }
     packed { return loads_of_lanes(o) }
+    // The targets are Zen 2 and Zen 4, which take `popcnt r, [memory]` as one step. Intel processors before Ice Lake
+    // wait there for the old value of `r`; they are no target, so the load goes in.
     unary { return if o.op == .count_ones and (size == 8 or kind == .u32) then first else 0 }
     label, jump, turn, moves, parameters, leave, call, load, store, update, atomic, address { return 0 }
     address_of, buffer, divide, multiply_carryless, deposit, extract, enabled_state, fault { return 0 }
@@ -1491,9 +1515,37 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
 // 16. Neither 8 bytes have one that finds the least or the greatest of two.
 positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
   let how = o.vector
+  // Those on 64 bytes all have one, also a comparison, which is another one the other way round.
+  if o.traits & .broad != .none {
+    let turns = how == .add
+        or how == .multiply
+        or how == .bits_and
+        or how == .bits_or
+        or how == .bits_xor
+        or how == .least
+        or how == .greatest
+        or how == .least_signed
+        or how == .greatest_signed
+        or how == .add_held_signed
+        or how == .pairs
+        or how == .multiply_signed
+        or how == .multiply_halves
+    if how == .ones or how == .magnitude { return first }
+    if how == .subtract
+        or how == .subtract_held
+        or how == .subtract_held_signed
+        or (how == .compare and (o.number & 16 == 0 or o.number & Operations.shared != 0))
+        or how == .choose {
+      return second
+    }
+    return if turns or how == .add_held then second | first | swapped else 0
+  }
   if o.kind == .u32 or (o.kind == .u64 and (how == .least or how == .greatest)) { return 0 }
-  if how == .subtract or how == .subtract_held { return second }
-  if how == .ones { return first }
+  if how == .subtract or how == .subtract_held or how == .subtract_held_signed or how == .above { return second }
+  if how == .ones or how == .magnitude { return first }
+  let signed = how == .least_signed or how == .greatest_signed or how == .add_held_signed
+  let products = how == .pairs or how == .multiply_signed or how == .multiply_halves
+  if signed or products { return second | first | swapped }
   let trades = how == .add or how == .multiply or how == .bits_and or how == .bits_or or how == .bits_xor
   let more = how == .least or how == .greatest or how == .add_held or how == .matches
   return if trades or more then second | first | swapped else 0
@@ -1504,7 +1556,11 @@ positional fn load_for(r: &Revisions.Revision, i: u32, u: Operations.Operand, ki
   let at = giver(&r, i, u) else { return none }
   let load = r.at(at)
   if r.at(i).code == .packed {
-    let is_whole = load.code == .packed and load.vector == .load and load.kind != .u32
+    let is_broad = r.at(i).traits & .broad != .none
+    let is_whole = load.code == .packed
+        and load.vector == .load
+        and load.kind != .u32
+        and is_broad == (load.traits & .broad != .none)
     return if is_whole and passes(&r, at, i, Machine.nothing) then at else none
   }
   if load.code != .load or load.traits & .swapped != .none { return none }

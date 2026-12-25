@@ -1,0 +1,89 @@
+/// Structs that are read whole and written back with one member changed. The compiler leaves out the writes that change
+/// nothing, and none that does: two references can be the same struct, a function may write between the read and the
+/// write, and a member can change on one way only.
+module MembersWrittenBack
+
+struct Four { a: u32 = 0 b: u32 = 0 c: u64 = 0 d: u32 = 0 }
+
+// A call that the compiler does not put into its caller.
+fn change(it: &Four, by: u32) depth 4 {
+  if by > 3 { return }
+  it.a = wrap(it.a + by)
+  it.d = wrap(it.d + 1)
+  if by > 0 { change(it = &it, by = by - 1) else { return } }
+}
+
+// Writes what [one] was over [two] as well.
+fn both(one: &Four, two: &Four, x: u32) {
+  let was = one
+  two.a = x
+  two.c = 9
+  one = Four(a = was.a, b = was.b, c = was.c, d = was.d + 1 else 0)
+}
+
+fn around_a_call(it: &Four) {
+  let was = it
+  change(it = &it, by = 2)
+  it = Four(a = was.a, b = was.b + 1 else 0, c = was.c, d = was.d)
+}
+
+fn on_one_way(it: &Four, some: bool, x: u32) {
+  var own = it
+  if some { own.b = x } else { it.b = 1 }
+  it = own
+}
+
+// The write to [two] happens on one way, and can be to [one]. It calls itself and so stays a call.
+fn chosen(one: &Four, two: &Four, some: bool, x: u32, deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    chosen(one = &one, two = &two, some = some, x = x, deep = deep - 1)
+    return
+  }
+  let first = one.a
+  var second = two.a
+  if some { for k in 0..x % 8 { second = wrap(second * 5 + k) } }
+  two.a = second
+  one.a = first
+}
+
+fn turns(one: &Four, two: &Four, n: u32) -> u32 {
+  var sum: u32 = 0
+  for i in 0..n {
+    let was = one
+    sum = wrap(sum * 3 + was.a + was.d)
+    two.a = wrap(two.a + i)
+    one = Four(a = was.a, b = was.b, c = was.c, d = wrap(was.d + 1))
+  }
+  return sum
+}
+
+property(a: u32, b: u32, c: u64, d: u32 in 0..1000, x: u32, some: bool) {
+  let one = stack(Four(a = a, b = b, c = c, d = d))
+  let two = stack(Four)
+  both(one = &one, two = &two, x = x)
+  one == Four(a = a, b = b, c = c, d = d + 1) and two == Four(a = x, c = 9)
+  // Of one struct under two names the last write stays.
+  both(one = &one, two = &one, x = x)
+  one == Four(a = a, b = b, c = c, d = d + 2)
+  let three = stack(Four(a = a, b = b % 1000, c = c, d = d))
+  around_a_call(it = &three)
+  three == Four(a = a, b = b % 1000 + 1, c = c, d = d)
+  on_one_way(it = &three, some = some, x = x)
+  three.b == (if some then x else b % 1000 + 1)
+  let four = stack(Four(a = a))
+  chosen(one = &four, two = &four, some = some, x = x, deep = 1)
+  four.a == a
+}
+
+property(a: u32, b: u32, n: u32 in 0..20) {
+  let one = stack(Four(a = a, d = b))
+  let two = stack(Four(a = b))
+  var sum: u32 = 0
+  for i in 0..n { sum = wrap(sum * 3 + a + b + i) }
+  turns(one = &one, two = &two, n = n) == sum
+  one == Four(a = a, d = wrap(b + n)) and two.a == wrap(b + n * (max(n, 1) - 1) / 2)
+  // Each turn puts back what the other name wrote.
+  let same = stack(Four(a = a, d = b))
+  turns(one = &same, two = &same, n = n) == sum
+  same == Four(a = a, d = wrap(b + n))
+}

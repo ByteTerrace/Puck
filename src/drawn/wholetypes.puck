@@ -98,6 +98,8 @@ export positional fn draw(t: &Types, room: Supplies.Supply, d: &Decisions.Decisi
       if shape.bits + bits_of(&t, type) > most_bits or shape.cells + cells_of(&t, type) > most_cells { break }
       add(&t, &shape, type)
     }
+    // The first one can be too large already, and a struct needs one.
+    if shape.cells == 0 { add(&t, &shape, Type(of = 1)) }
     // Nine members, since some of them can be small.
     if large and k + 1 == count { for _ in shape.cells..9 { add(&t, &shape, Type(of = 1)) } }
     t.room.push(&t.shapes, shape)

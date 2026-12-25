@@ -35,6 +35,7 @@ import Supplies
 import Swaps
 import Texts
 import TrialCode
+import Tried
 import Usage
 import Views
 import Weighed
@@ -230,6 +231,9 @@ struct Work {
 // What somebody asked for: a function of a module, all of a module, or all of a path.
 struct Ask { module: [u8] = "" function: [u8] = "" path: [u8] = "" }
 
+// A module that is asked for by its place among the parts of the program, and the function of it, or all of them.
+struct Asked { part: u32 function: [u8] }
+
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let w = stack(Work)
@@ -314,6 +318,29 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not Shelves.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
+  let modules = stack(Lists.List(Asked))
+  for ask in asks.used() {
+    if ask.module != "" {
+      if let part = s.find(ask.module) { m.room.push(&modules, Asked(part = part, function = ask.function)) }
+      continue
+    }
+    if is_named { continue }
+    let files = stack(Lists.List(Shell.Path))
+    let _ = Workspace.list(&m, stack([Shell.Path(text = ask.path)]), &files)
+    for k in 0..s.parts.count {
+      let part = s.parts.get(k) else { break }
+      let from = s.sources.get(part.source) else { continue }
+      if part.sort != .module or not any(for file in files.used() { m.shown(file.text) == from.path }) { continue }
+      m.room.push(&modules, Asked(part = k, function = ""))
+    }
+  }
+  // The check of a program passes over its blocks. A mistake in one would leave its module without any to time.
+  let told = stack(Tried.Told)
+  for one in modules.used() {
+    if not s.test(one.part, false, &told) {
+      return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    }
+  }
   if Messages.say(&m, &s) { return 1 }
   if not Runs.host(to = &w.host, stack = Shell.stack_bytes) {
     return Workspace.refuse(
@@ -341,23 +368,11 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not p.open(&m.system) { return 1 }
   var found: u32 = 0
   for ask in asks.used() {
-    if ask.module != "" {
-      let part = s.find(ask.module) else {
-        let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
-        continue
-      }
-      found = sat(found + w.rows_of(&m, &s, &p, part, ask.function, against, lines))
-      continue
-    }
-    if is_named { continue }
-    let files = stack(Lists.List(Shell.Path))
-    let _ = Workspace.list(&m, stack([Shell.Path(text = ask.path)]), &files)
-    for k in 0..s.parts.count {
-      let part = s.parts.get(k) else { break }
-      let from = s.sources.get(part.source) else { continue }
-      if part.sort != .module or not any(for file in files.used() { m.shown(file.text) == from.path }) { continue }
-      found = sat(found + w.rows_of(&m, &s, &p, k, "", "", false))
-    }
+    if ask.module == "" or s.find(ask.module) != none { continue }
+    let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
+  }
+  for one in modules.used() {
+    found = sat(found + w.rows_of(&m, &s, &p, one.part, one.function, against, lines))
   }
   if found == 0 {
     return Workspace.refuse(

@@ -118,7 +118,7 @@ positional fn compile(
 ) -> bool {
   let r = &a.table.room
   let w = stack(Images.Work)
-  if not w.open(by = &m.system, windows = Shell.system == "win") { return false }
+  if not w.open(by = &m.system, system = if Shell.system == "win" then .windows else .linux) { return false }
   w.begin(name)
   w.add(&own, true, [])
   let roots = stack(Lists.List([u8]))

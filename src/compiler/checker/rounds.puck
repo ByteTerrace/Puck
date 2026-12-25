@@ -14,6 +14,7 @@ module Rounds
 import Bounds
 import Checking
 import Elses
+import Entries
 import Graphs
 import Kinds
 import Leads
@@ -58,6 +59,13 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
       c.mean(param.name, .local, c.kept.put(&c.locals, Checking.Local(label = param.name, type = param.type.type)))
     }
   }
+  if let of = c.dispatches.get(own.through - 1) {
+    for to in of.calls { note(&c, first, count, to) }
+    if let row = &c.functions.used()[at] { row.leads = Spans.since(at = first, end = c.leads.count) }
+    c.forget(meanings)
+    c.locals.truncate(locals)
+    return
+  }
   let open = c.args.count
   let end = c.tree.node(own.node).next
   for node in own.node..max(own.node, sat(end + 1)) {
@@ -72,6 +80,7 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
         for k in 0..all.count { note(&c, first, count, wrap(all.at + k)) }
         note(&c, first, count, (c.functions.get(what.at) else own).twin)
       }
+      if c.dispatches.count != 0 { by_name(&c, own.node, last, first, count) }
     }
     if node < end and c.kind(node) == .Invoke { c.kept.push(&c.args, node) }
   }
@@ -79,6 +88,27 @@ positional fn lead(c: &Checking.Checking, at: u32, count: u32) {
   c.forget(meanings)
   c.locals.truncate(locals)
   if let row = &c.functions.used()[at] { row.leads = Spans.since(at = first, end = c.leads.count) }
+}
+
+// Notes each function that chooses among those of a constant by what the call [node] of a member, or of a name that is
+// given in [within], may mean: here nobody knows yet of what a `let` is.
+positional fn by_name(c: &Checking.Checking, within: u32, node: u32, first: u32, count: u32) {
+  let callee = c.part(node, 0)
+  let kind = c.kind(callee)
+  if (kind != .Name and kind != .Select) or Entries.called(&c, node) != nowhere { return }
+  let word = if kind == .Name then c.word(callee, 0) else Records.selected(&c, callee)
+  if kind == .Name {
+    let is_given = any(for at in within..max(within, c.tree.node(within).next) {
+      (c.kind(at) == .Let or c.kind(at) == .For) and c.word(at, 1) == word
+    })
+    if not is_given { return }
+  }
+  let member = if kind == .Name then 0 else c.name(word)
+  for k in 0..count {
+    let own = c.functions.get(k) else { break }
+    let of = c.dispatches.get(own.through - 1) else { continue }
+    if not own.is_unsaid and of.member == member { note(&c, first, count, k) }
+  }
 }
 
 positional fn note(c: &Checking.Checking, first: u32, count: u32, to: u32) {
@@ -91,6 +121,8 @@ positional fn note(c: &Checking.Checking, first: u32, count: u32, to: u32) {
 positional fn target(c: &Checking.Checking, node: u32) -> Checking.Meaning {
   let callee = c.part(node, 0)
   let kind = c.kind(callee)
+  let through = Entries.called(&c, node)
+  if through != nowhere { return Checking.Meaning(means = .function, at = through) }
   if kind != .Name and kind != .Select { return Checking.Meaning() }
   let own = Leads.target(&c, node)
   if kind == .Name or own.means != .nothing { return own }
@@ -327,7 +359,7 @@ positional fn way(c: &Checking.Checking, at: u32) {
       for k in 0..length(way) {
         if k != 0 { c.kept.push_all(&c.module.data, " -> ") }
         let name = (c.functions.get(way[k]) else Checking.Function(outside = "")).name
-        c.kept.push_all(&c.module.data, c.names.text(name))
+        c.kept.push_all(&c.module.data, c.told_name(name))
       }
       return
     }

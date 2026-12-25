@@ -2,8 +2,9 @@
 /// to `to`, and what was put into a member of `empty` before.
 ///
 /// A buffer goes if its address leads nowhere but to reads and writes at places that are known, all writes stand in the
-/// region that it was made in, and each read finds what one of them wrote there, or the zeros from before. Nobody else
-/// knows of such a buffer, so the order of what other threads see stays as it was (`spec/pir.md` §3.4).
+/// region that it was made in, and each read finds what one of them wrote there, or the zeros from before. One that is
+/// never read goes wherever it is written. Nobody else knows of such a buffer, so the order of what other threads see
+/// stays as it was (`spec/pir.md` §3.4).
 module Rooms
 import Arenas
 import Edited
@@ -25,6 +26,7 @@ struct Work {
   all: Lists.List(Access)
   heads: &[u32]          // The last access of each buffer, by its step, from 1.
   stays: &[bool]         // Whether a buffer has another use.
+  far: &[bool]           // Whether a buffer is written in another region than its own.
   places: &[u32]         // The place of each step in the code.
 }
 
@@ -35,6 +37,7 @@ export positional fn run(c: &Edited.Code) -> bool {
   if not any(for at in order { c.step(at).op == .stack and c.step(at).operands.count == 0 }) { return false }
   w.heads = c.room.zeros(c.steps.count)
   w.stays = c.room.zeros(c.steps.count)
+  w.far = c.room.zeros(c.steps.count)
   w.places = c.room.zeros(c.steps.count)
   for k in 0..length(order) { w.places[order[k]] = wrap(u32(k + 1)) else { return false } }
   for at in order { look(&c, &w, at) }
@@ -78,8 +81,7 @@ positional fn look(c: &Edited.Code, w: &Work, at: u32) {
     let type = c.type(if step.op == .load then c.result(at) else c.read_at(at, 0))
     let next = w.heads[room] else 0
     let place = place_in(&c, &w, at, c.place(room).region)
-    // A write in another region may not have run.
-    if step.op == .store and c.place(at).region != c.place(room).region { w.stays[room] = true else { return } }
+    if step.op == .store and c.place(at).region != c.place(room).region { w.far[room] = true else { return } }
     let own = Access(
       step = at,
       room = room,
@@ -115,6 +117,13 @@ positional fn empty(c: &Edited.Code, w: &Work, room: u32) -> bool {
     row = one.next
   }
   let all = writes.used()
+  if reads.count == 0 {
+    for one in all { c.remove(one.step) }
+    return true
+  }
+  // A write in another region may not have run.
+  let is_far = w.far[room] else true
+  if is_far { return false }
   c.room.sort(items = &all, less = (a, b) { a.at < b.at })
   // Each place has one write, or the question would be which came last.
   for k in 1..length(all) { if all[k].at < sat(all[k - 1].at + all[k - 1].bytes) { return false } }

@@ -1,0 +1,53 @@
+// The list of a constant table by an enum names each variant once. Each module is a program of its own, and has to be
+// refused.
+module ByPlace
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [0, 3, 5]  // says T033 fix
+module FunctionsByPlace
+enum Kind { idle hunt }
+fn same(n: u32) -> u32 { return n }
+const rules: [fn(n: u32) -> u32; Kind] = [same, same]  // says T033 fix
+module StructsByPlace
+enum Kind { idle hunt }
+struct Row { x: u32 }
+const rows: [Row; Kind] = [Row(x = 1), Row(x = 2)]  // says T033 fix
+module RowsByPlace
+enum Kind { idle hunt }
+const rows: [[u32; 2]; Kind] = [[1, 2], [3, 4]]  // says T033 fix
+module InnerRowsByPlace
+enum Kind { idle hunt }
+const rows: [[u32; Kind]; 2] = [[idle = 1, hunt = 2], [3, 4]]  // says T033 fix
+module TooFewByPlace
+// Nobody knows which one is missing.
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [0, 3]  // says T033 no edit
+module ByPlaceInPart
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [idle = 0, 3, flee = 5]  // says T033 no edit
+module ByALoop
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [for i in 0..3 { i }]  // says T033 no edit
+module ByAText
+enum Kind { idle hunt flee }
+const letters: [u8; Kind] = "abc"  // says T033 no edit
+module Missing
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [flee = 5, idle = 0]  // says T016 placeholder "no element for `hunt`"
+module MissingInARow
+enum Kind { idle hunt }
+const rows: [[u32; Kind]; 2] = [[idle = 1, hunt = 2], [idle = 3]]  // says T016 placeholder "no element for `hunt`"
+module Twice
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [idle = 0, hunt = 3, idle = 5]  // says N002 placeholder "`idle` already"
+module NoVariant
+enum Kind { idle hunt flee }
+const speeds: [u32; Kind] = [idle = 0, hunt = 3, fled = 5]  // says N010 suggestion "`flee`"
+module NamesWithoutAnEnum
+const speeds: [u32; 2] = [idle = 0, hunt = 3]  // says T033 placeholder, T033 placeholder
+module NamesInARow
+const rows: [[u32; 2]; 2] = [[1, 2], second = [3, 4]]  // says T033 placeholder
+module NamesInAList
+fn total(of: [u32]) -> u32 { return of[0] else 0 }
+fn f() -> u32 { return total(of = [first = 1]) }  // says T033 placeholder
+module NamesInTheState
+state { stock: [u8; 2] = [one = 1, two = 2] }  // says T033 placeholder

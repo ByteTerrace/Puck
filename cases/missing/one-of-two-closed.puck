@@ -1,0 +1,31 @@
+// What a function closes and makes empty holds nothing after it, also where it is one of two structs. Whichever `one` is
+// here, `turn` leaves it empty, and the next `turn` finds nothing to read there. With `let one = &t.first` this passes,
+// and so it does where [Desk.names] gets a copy of the name in memory of the desk.
+module OneOfTwoClosed
+import Arenas
+import Lists
+import Supplies
+
+struct Desk { arena: Arenas.Arena room: Supplies.Supply given: Lists.List([u8]) names: Lists.List([u8]) }
+struct Two { first: Desk second: Desk is_second: bool }
+
+fn note(d: &Desk) {
+  for one in d.given.used() { if not any(for name in d.names.used() { name == one }) { d.room.push(&d.names, one) } }
+}
+
+fn close(d: &Desk) ends d {
+  d.arena.close()
+  let empty = stack(Desk)
+  d = empty
+}
+
+fn turn(t: &Two) {
+  let one = if t.is_second then &t.first else &t.second
+  one.note()
+  one.close()
+}
+
+export fn twice(t: &Two) {
+  turn(t = &t)
+  turn(t = &t)  // says E019 "`turn` reads what"
+}

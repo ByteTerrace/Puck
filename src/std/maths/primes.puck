@@ -375,3 +375,6 @@ example {
   // 61^4 * 71^2 * 79 * 109.
   prime_factor(n = 601020972265891) == 61
 }
+
+// Odd numbers of 32 bits.
+workload(n: u32) { prime_factor(n = u64(n) | 1) }

@@ -1,0 +1,157 @@
+/// How much stack the functions of a module of WebAssembly take, each with all that it calls, as [Linker] works it out
+/// for machine code. There are two stacks. What a `stack` gives lies on the one in memory, and its bytes are known. The
+/// calls themselves, and what the browser keeps of the locals, lie on a stack of the browser that no code sees. Nobody
+/// says how large these frames are, so [kept_of] is above what the engines of 2026 use for code of either of their
+/// compilers.
+module WasmDepths
+import Graphs
+import Lists
+import Pir
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+const deepest: u32 = 4096
+const most_calls: u32 = nowhere
+
+/// What a function that is called through its address may take of both stacks. Nobody knows which one that is.
+export const behind_pointer: u64 = 1 << 20
+
+/// What the browser's own stack has for a program: Chrome gives a thread a little less than 1 MiB, and part of that is
+/// for the page.
+export const browser_stack: u64 = 768 << 10
+
+/// A function: what one call of it takes of the stack in memory and of that of the browser, whether it calls through
+/// addresses, and the limits that it states on calls of itself.
+export struct Frame { memory: u64 = 0 kept: u64 = 0 points: bool = false depth: u32 = 0 counted: bool = false }
+
+/// The most of both that a function takes with all that it calls.
+export struct Need { memory: u64 = 0 kept: u64 = 0 }
+
+/// What the browser keeps of a call: a word for each local, each parameter and result, and a few more.
+export positional fn kept_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
+
+struct Work {
+  frames: [Frame]
+  calls: Graphs.Graph
+  cycle: &[u32]
+  proved: &[u32]
+  on_cycle: Graphs.Graph
+  on_proved: Graphs.Graph
+  known: &[bool]
+  needs: &[Need]
+  ways: &[Need]
+  has_way: &[bool]
+}
+
+/// Works out what each of [frames] needs, which call each other as [calls] says. Returns `none` without memory.
+export positional fn work_out(room: &Supplies.Supply, frames: [Frame], calls: [Graphs.Edge]) -> [Need]? {
+  let count = u32(min(length(frames), nowhere))
+  let w = stack(Work)
+  w.frames = frames
+  let without = stack(Lists.List(Graphs.Edge))
+  for one in calls {
+    let is_apart = (frames[one.from] else Frame()).counted or (frames[one.to] else Frame()).counted
+    if not is_apart { room.push(&without, one) }
+  }
+  w.cycle = room.zeros(count)
+  w.proved = room.zeros(count)
+  let bare = stack(Graphs.Graph)
+  if not w.calls.join(edges = calls, count = count, from = &room.from) { return none }
+  if not bare.join(edges = without.used(), count = count, from = &room.from) { return none }
+  if w.calls.cycles(numbers = &w.cycle, from = &room.from) == none { return none }
+  if bare.cycles(numbers = &w.proved, from = &room.from) == none { return none }
+  if not members(&room, &w.on_cycle, w.cycle) or not members(&room, &w.on_proved, w.proved) { return none }
+  w.known = room.zeros(count)
+  w.needs = room.zeros(count)
+  w.ways = room.zeros(count)
+  w.has_way = room.zeros(count)
+  if room.short { return none }
+  for k in 0..count { w.measure(k) }
+  return w.needs
+}
+
+// Has [to] lead from each number less 1 to the places that have it in [numbers].
+positional fn members(room: &Supplies.Supply, to: &Graphs.Graph, numbers: [u32]) -> bool {
+  let all = stack(Lists.List(Graphs.Edge))
+  for k in 0..length(numbers) {
+    if numbers[k] != 0 { room.push(&all, Graphs.Edge(from = numbers[k] - 1, to = wrap(u32(k)))) }
+  }
+  return to.join(edges = all.used(), count = u32(min(length(numbers), nowhere)), from = &room.from)
+}
+
+positional fn more(a: Need, b: Need) -> Need {
+  return Need(memory = max(a.memory, b.memory), kept = max(a.kept, b.kept))
+}
+
+positional fn sum(a: Need, b: Need) -> Need {
+  return Need(memory = sat(a.memory + b.memory), kept = sat(a.kept + b.kept))
+}
+
+positional fn own(w: &Work, at: u32) -> Need {
+  let f = w.frames[at] else Frame()
+  return Need(memory = f.memory, kept = f.kept)
+}
+
+// The most that the calls of [at] take, but for those of its [cycle].
+positional fn under(w: &Work, at: u32, cycle: u32) -> Need depth deepest bound most_calls {
+  let f = w.frames[at] else Frame()
+  var all = if f.points then Need(memory = behind_pointer, kept = behind_pointer) else Need()
+  for to in w.calls.leads(at) {
+    if cycle != 0 and (w.cycle[to] else 0) == cycle { continue }
+    w.measure(to)
+    all = more(all, w.needs[to] else Need())
+  }
+  return all
+}
+
+positional fn measure(w: &Work, at: u32) depth deepest bound most_calls {
+  if (w.known[at] else true) { return }
+  w.known[at] = true else { return }
+  let cycle = w.cycle[at] else 0
+  if cycle == 0 {
+    w.needs[at] = sum(w.own(at), w.under(at, 0)) else { return }
+    return
+  }
+  // The deepest calls out of the cycle can come at its full depth.
+  var below = Need()
+  var counted = Need()
+  var turns: u64 = 0
+  for k in w.on_cycle.leads(cycle - 1) {
+    let f = w.frames[k] else { break }
+    if f.counted {
+      counted = more(counted, w.way(k))
+      turns = max(turns, f.depth)
+    }
+    below = more(below, w.under(k, cycle))
+  }
+  let open = Need(memory = sat(counted.memory * turns), kept = sat(counted.kept * turns))
+  w.needs[at] = sum(sum(w.way(at), open), below) else { return }
+}
+
+// The most until the next call of a function that counts its calls. Without those, a cycle has a proved depth.
+positional fn way(w: &Work, at: u32) -> Need depth deepest bound most_calls {
+  if (w.has_way[at] else false) { return w.ways[at] else Need() }
+  let part = w.proved[at] else 0
+  let cycle = w.cycle[at] else 0
+  var widest = Need()
+  var further = Need()
+  let alone = stack([u32; 1])
+  alone[0] = at
+  let single: [u32] = alone
+  let together = if part == 0 then single else w.on_proved.leads(part - 1)
+  for k in together {
+    widest = more(widest, w.own(k))
+    for to in w.calls.leads(k) {
+      if (w.cycle[to] else 0) != cycle or (w.frames[to] else Frame()).counted { continue }
+      if part != 0 and (w.proved[to] else 0) == part { continue }
+      further = more(further, w.way(to))
+    }
+  }
+  let times: u64 = if part == 0 then 1 else (w.frames[at] else Frame()).depth
+  let all = sum(Need(memory = sat(widest.memory * times), kept = sat(widest.kept * times)), further)
+  for k in together {
+    w.ways[k] = all else { break }
+    w.has_way[k] = true else { break }
+  }
+  return all
+}

@@ -125,6 +125,7 @@ export positional fn put(
   if let known = &c.draft.about.used()[value] {
     known.ends = (a.after, b.after)
     known.fresh = (if a.fresh then 1 else 0) | (if b.fresh then 2 else 0)
+    known.asks = made.ease == .asked
   }
   var found = c.value(value, if type.kind == .open then a.type else c.plain_of(type), c.draft.code.maker(value))
   found.fresh = true
@@ -253,7 +254,9 @@ export positional fn is_cut(c: &Checking.Checking, a: Checking.Found, to: Kinds.
     if at == nowhere or known.placed or step.op == .convert or step.op == .wrap { continue }
     let kind = code.type(value).kind
     if (step.mode == .wrap and not known.fits) or step.op == .complement {
-      if kind != .bool and known.range == Bounds.full(kind) { return true }
+      // Where only the type is asked, a sum has the range that it has without an end.
+      let is_all = known.range == Bounds.full(kind) or not known.range.within(Bounds.full(kind))
+      if kind != .bool and is_all { return true }
       continue
     }
     if step.mode == .saturate {
@@ -352,7 +355,10 @@ export positional fn convert(
   // What a processor asks of a number that gets narrower it does not ask of lanes.
   let is_one = c.draft.code.type(x.value).lanes == 1
   if op == .wrap and is_one and a.kind.bytes() <= 16 and own.within(Bounds.full(kind)) {
-    from = proved(&c, x, false, x.after)
+    // What a check says of it holds behind that check, and it may stand in front of one.
+    let is_in_front = c.draft.code.place(after).region != c.draft.region
+    if is_in_front and not Bounds.full(a.kind).within(own) { after = c.draft.here() }
+    from = proved(&c, x, false, after)
     if from != x.value { after = c.draft.code.maker(from) }
   }
   let type = Pir.vector(kind = kind, lanes = c.draft.code.type(x.value).lanes)

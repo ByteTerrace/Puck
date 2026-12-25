@@ -1,0 +1,668 @@
+/// A choice between plain values by one number is one program, however it is written: a chain of `if`, halves, or a
+/// `match`. The numbers that are asked for are few or many, next to each other or not, and with a sign or without one.
+/// Each form is held against rows that a loop looks through.
+module SpellingsOfOneSearch
+
+// What the first of [rows] that has [k] makes of [a], or what the last does. Each is four numbers: the first and the last
+// `k`, what [a] is taken by, and what is added.
+fn model(rows: [i64], k: i64, a: u32) -> u32 {
+  var at: u64 = 0
+  while at + 7 < length(rows) and (k < rows[at] or k > rows[at + 1]) bound 64 { at += 4 }
+  return wrap(a * u32(rows[at + 2] else 0) + u32(rows[at + 3] else 0))
+}
+
+fn two_as_ways(k: u32, a: u32) -> u32 { return if k == 0 then 5 else 42 }
+fn two_matched(k: u32, a: u32) -> u32 { return match k { 0 { 5 } else { 42 } } }
+fn two_around(k: u32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (match k { 0 { 5 } else { 42 } } ^ turn)) }
+  return sum
+}
+const two_rows: [i64] = [0, 0, 0, 5, 1, 0, 0, 42]
+property(k: u32 in 0..4, a: u32) {
+  let all = model(rows = two_rows, k = k, a = a)
+  two_as_ways(k = k, a = a) == all
+  two_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = two_rows, k = k, a = sum) ^ turn)) }
+  two_around(k = k, a = a) == sum
+}
+property(k: u32, a: u32) { two_as_ways(k = k, a = a) == two_matched(k = k, a = a) }
+fn four_as_ways(k: u32, a: u32) -> u32 {
+  return if k == 0 then wrap(a + 5) else if k == 1 then wrap(a + 42) else if k == 2 then wrap(a + 79) else wrap(a + 15)
+}
+fn four_matched(k: u32, a: u32) -> u32 {
+  return match k { 0 { wrap(a + 5) } 1 { wrap(a + 42) } 2 { wrap(a + 79) } else { wrap(a + 15) } }
+}
+fn four_around(k: u32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3
+        + (match k { 0 { wrap(sum + 5) } 1 { wrap(sum + 42) } 2 { wrap(sum + 79) } else { wrap(sum + 15) } } ^ turn))
+  }
+  return sum
+}
+const four_rows: [i64] = [0, 0, 1, 5, 1, 1, 1, 42, 2, 2, 1, 79, 1, 0, 1, 15]
+property(k: u32 in 0..6, a: u32) {
+  let all = model(rows = four_rows, k = k, a = a)
+  four_as_ways(k = k, a = a) == all
+  four_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = four_rows, k = k, a = sum) ^ turn)) }
+  four_around(k = k, a = a) == sum
+}
+property(k: u32, a: u32) { four_as_ways(k = k, a = a) == four_matched(k = k, a = a) }
+fn eight_as_ways(k: u8, a: u32) -> u32 {
+  return if k == 0 then 5
+      else if k == 1 then 42
+      else if k == 2 then 79
+      else if k == 3 then 15
+      else if k == 4 then 52
+      else if k == 5 then 89
+      else if k == 6 then 25
+      else 62
+}
+fn eight_matched(k: u8, a: u32) -> u32 {
+  return match k { 0 { 5 } 1 { 42 } 2 { 79 } 3 { 15 } 4 { 52 } 5 { 89 } 6 { 25 } else { 62 } }
+}
+fn eight_around(k: u8, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k { 0 { 5 } 1 { 42 } 2 { 79 } 3 { 15 } 4 { 52 } 5 { 89 } 6 { 25 } else { 62 } } ^ turn))
+  }
+  return sum
+}
+const eight_rows: [i64] = [
+  0, 0, 0, 5, 1, 1, 0, 42, 2, 2, 0, 79, 3, 3, 0, 15, 4, 4, 0, 52, 5, 5, 0, 89, 6, 6, 0, 25, 1, 0, 0, 62
+]
+property(k: u8, a: u32) {
+  let all = model(rows = eight_rows, k = k, a = a)
+  eight_as_ways(k = k, a = a) == all
+  eight_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = eight_rows, k = k, a = sum) ^ turn)) }
+  eight_around(k = k, a = a) == sum
+}
+property(k: u8, a: u32) { eight_as_ways(k = k, a = a) == eight_matched(k = k, a = a) }
+fn signed_as_ways(k: i32, a: u32) -> u32 {
+  return if k == -2 then wrap(a + 5)
+      else if k == -1 then wrap(a + 42)
+      else if k == 0 then wrap(a + 79)
+      else if k == 1 then wrap(a + 15)
+      else if k == 2 then wrap(a + 52)
+      else wrap(a + 89)
+}
+fn signed_matched(k: i32, a: u32) -> u32 {
+  return match k {
+    -2 { wrap(a + 5) }
+    -1 { wrap(a + 42) }
+    0 { wrap(a + 79) }
+    1 { wrap(a + 15) }
+    2 { wrap(a + 52) }
+    else { wrap(a + 89) }
+  }
+}
+fn signed_around(k: i32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k {
+          -2 { wrap(sum + 5) }
+          -1 { wrap(sum + 42) }
+          0 { wrap(sum + 79) }
+          1 { wrap(sum + 15) }
+          2 { wrap(sum + 52) }
+          else { wrap(sum + 89) }
+        } ^ turn))
+  }
+  return sum
+}
+const signed_rows: [i64] = [-2, -2, 1, 5, -1, -1, 1, 42, 0, 0, 1, 79, 1, 1, 1, 15, 2, 2, 1, 52, 1, 0, 1, 89]
+property(k: i32 in -5..6, a: u32) {
+  let all = model(rows = signed_rows, k = k, a = a)
+  signed_as_ways(k = k, a = a) == all
+  signed_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = signed_rows, k = k, a = sum) ^ turn)) }
+  signed_around(k = k, a = a) == sum
+}
+property(k: i32, a: u32) { signed_as_ways(k = k, a = a) == signed_matched(k = k, a = a) }
+fn ends_as_ways(k: i8, a: u32) -> u32 {
+  return if k == -128 then 7
+      else if k == 127 then wrap(a + 9)
+      else if k == 0 then wrap(a + 9)
+      else if k == 5 then 7
+      else 7
+}
+fn ends_matched(k: i8, a: u32) -> u32 {
+  return match k { -128 { 7 } 127 { wrap(a + 9) } 0 { wrap(a + 9) } 5 { 7 } else { 7 } }
+}
+fn ends_around(k: i8, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k { -128 { 7 } 127 { wrap(sum + 9) } 0 { wrap(sum + 9) } 5 { 7 } else { 7 } } ^ turn))
+  }
+  return sum
+}
+const ends_rows: [i64] = [-128, -128, 0, 7, 127, 127, 1, 9, 0, 0, 1, 9, 5, 5, 0, 7, 1, 0, 0, 7]
+property(k: i8, a: u32) {
+  let all = model(rows = ends_rows, k = k, a = a)
+  ends_as_ways(k = k, a = a) == all
+  ends_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = ends_rows, k = k, a = sum) ^ turn)) }
+  ends_around(k = k, a = a) == sum
+}
+property(k: i8, a: u32) { ends_as_ways(k = k, a = a) == ends_matched(k = k, a = a) }
+fn ends_of_64_as_ways(k: u64, a: u32) -> u32 {
+  return if k == 0 then 0 else if k == 1 then a else if k == 2 then 7 else a
+}
+fn ends_of_64_matched(k: u64, a: u32) -> u32 { return match k { 0 { 0 } 1 { a } 2 { 7 } else { a } } }
+fn ends_of_64_around(k: u64, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (match k { 0 { 0 } 1 { sum } 2 { 7 } else { sum } } ^ turn)) }
+  return sum
+}
+const ends_of_64_rows: [i64] = [0, 0, 0, 0, 1, 1, 1, 0, 2, 2, 0, 7, 1, 0, 1, 0]
+property(k: u64 in 0..6, a: u32) {
+  let all = model(rows = ends_of_64_rows, k = k, a = a)
+  ends_of_64_as_ways(k = k, a = a) == all
+  ends_of_64_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = ends_of_64_rows, k = k, a = sum) ^ turn)) }
+  ends_of_64_around(k = k, a = a) == sum
+}
+property(k: u64, a: u32) { ends_of_64_as_ways(k = k, a = a) == ends_of_64_matched(k = k, a = a) }
+fn sparse_as_ways(k: u32, a: u32) -> u32 {
+  return if k == 3 then wrap(a + 5)
+      else if k == 900 then wrap(a + 42)
+      else if k == 17 then wrap(a + 79)
+      else if k == 18 then wrap(a + 15)
+      else if k == 400 then wrap(a + 52)
+      else wrap(a + 89)
+}
+fn sparse_matched(k: u32, a: u32) -> u32 {
+  return match k {
+    3 { wrap(a + 5) }
+    900 { wrap(a + 42) }
+    17 { wrap(a + 79) }
+    18 { wrap(a + 15) }
+    400 { wrap(a + 52) }
+    else { wrap(a + 89) }
+  }
+}
+fn sparse_around(k: u32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k {
+          3 { wrap(sum + 5) }
+          900 { wrap(sum + 42) }
+          17 { wrap(sum + 79) }
+          18 { wrap(sum + 15) }
+          400 { wrap(sum + 52) }
+          else { wrap(sum + 89) }
+        } ^ turn))
+  }
+  return sum
+}
+const sparse_rows: [i64] = [3, 3, 1, 5, 900, 900, 1, 42, 17, 17, 1, 79, 18, 18, 1, 15, 400, 400, 1, 52, 1, 0, 1, 89]
+property(k: u32 in 0..904, a: u32) {
+  let all = model(rows = sparse_rows, k = k, a = a)
+  sparse_as_ways(k = k, a = a) == all
+  sparse_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = sparse_rows, k = k, a = sum) ^ turn)) }
+  sparse_around(k = k, a = a) == sum
+}
+property(k: u32, a: u32) { sparse_as_ways(k = k, a = a) == sparse_matched(k = k, a = a) }
+fn ranges_as_ways(k: i64, a: u32) -> u32 {
+  return if k >= -5 and k <= 3 then 7
+      else if k >= 4 and k <= 9 then wrap(a + 9)
+      else if k >= 20 and k <= 30 then 26
+      else if k == 31 then a
+      else if k >= 33 and k <= 40 then 2
+      else 7
+}
+fn ranges_matched(k: i64, a: u32) -> u32 {
+  return match k { -5..=3 { 7 } 4..=9 { wrap(a + 9) } 20..=30 { 26 } 31 { a } 33..=40 { 2 } else { 7 } }
+}
+fn ranges_around(k: i64, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3
+        + (match k { -5..=3 { 7 } 4..=9 { wrap(sum + 9) } 20..=30 { 26 } 31 { sum } 33..=40 { 2 } else { 7 } } ^ turn))
+  }
+  return sum
+}
+const ranges_rows: [i64] = [-5, 3, 0, 7, 4, 9, 1, 9, 20, 30, 0, 26, 31, 31, 1, 0, 33, 40, 0, 2, 1, 0, 0, 7]
+property(k: i64 in -8..44, a: u32) {
+  let all = model(rows = ranges_rows, k = k, a = a)
+  ranges_as_ways(k = k, a = a) == all
+  ranges_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = ranges_rows, k = k, a = sum) ^ turn)) }
+  ranges_around(k = k, a = a) == sum
+}
+property(k: i64, a: u32) { ranges_as_ways(k = k, a = a) == ranges_matched(k = k, a = a) }
+fn twenty_as_ways(k: u32, a: u32) -> u32 {
+  return if k == 0 then wrap(a + 5)
+      else if k == 1 then wrap(a + 42)
+      else if k == 2 then wrap(a + 79)
+      else if k == 3 then wrap(a + 15)
+      else if k == 4 then wrap(a + 52)
+      else if k == 5 then wrap(a + 89)
+      else if k == 6 then wrap(a + 25)
+      else if k == 7 then wrap(a + 62)
+      else if k == 8 then wrap(a + 99)
+      else if k == 9 then wrap(a + 35)
+      else if k == 10 then wrap(a + 72)
+      else if k == 11 then wrap(a + 8)
+      else if k == 12 then wrap(a + 45)
+      else if k == 13 then wrap(a + 82)
+      else if k == 14 then wrap(a + 18)
+      else if k == 15 then wrap(a + 55)
+      else if k == 16 then wrap(a + 92)
+      else if k == 17 then wrap(a + 28)
+      else if k == 18 then wrap(a + 65)
+      else wrap(a + 1)
+}
+fn twenty_matched(k: u32, a: u32) -> u32 {
+  return match k {
+    0 { wrap(a + 5) }
+    1 { wrap(a + 42) }
+    2 { wrap(a + 79) }
+    3 { wrap(a + 15) }
+    4 { wrap(a + 52) }
+    5 { wrap(a + 89) }
+    6 { wrap(a + 25) }
+    7 { wrap(a + 62) }
+    8 { wrap(a + 99) }
+    9 { wrap(a + 35) }
+    10 { wrap(a + 72) }
+    11 { wrap(a + 8) }
+    12 { wrap(a + 45) }
+    13 { wrap(a + 82) }
+    14 { wrap(a + 18) }
+    15 { wrap(a + 55) }
+    16 { wrap(a + 92) }
+    17 { wrap(a + 28) }
+    18 { wrap(a + 65) }
+    else { wrap(a + 1) }
+  }
+}
+fn twenty_around(k: u32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k {
+          0 { wrap(sum + 5) }
+          1 { wrap(sum + 42) }
+          2 { wrap(sum + 79) }
+          3 { wrap(sum + 15) }
+          4 { wrap(sum + 52) }
+          5 { wrap(sum + 89) }
+          6 { wrap(sum + 25) }
+          7 { wrap(sum + 62) }
+          8 { wrap(sum + 99) }
+          9 { wrap(sum + 35) }
+          10 { wrap(sum + 72) }
+          11 { wrap(sum + 8) }
+          12 { wrap(sum + 45) }
+          13 { wrap(sum + 82) }
+          14 { wrap(sum + 18) }
+          15 { wrap(sum + 55) }
+          16 { wrap(sum + 92) }
+          17 { wrap(sum + 28) }
+          18 { wrap(sum + 65) }
+          else { wrap(sum + 1) }
+        } ^ turn))
+  }
+  return sum
+}
+const twenty_rows: [i64] = [
+  0, 0, 1, 5, 1, 1, 1, 42, 2, 2, 1, 79, 3, 3, 1, 15, 4, 4, 1, 52, 5, 5, 1, 89, 6, 6, 1, 25, 7, 7, 1, 62, 8, 8, 1, 99, 9,
+  9, 1, 35, 10, 10, 1, 72, 11, 11, 1, 8, 12, 12, 1, 45, 13, 13, 1, 82, 14, 14, 1, 18, 15, 15, 1, 55, 16, 16, 1, 92, 17,
+  17, 1, 28, 18, 18, 1, 65, 1, 0, 1, 1
+]
+property(k: u32 in 0..22, a: u32) {
+  let all = model(rows = twenty_rows, k = k, a = a)
+  twenty_as_ways(k = k, a = a) == all
+  twenty_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = twenty_rows, k = k, a = sum) ^ turn)) }
+  twenty_around(k = k, a = a) == sum
+}
+property(k: u32, a: u32) { twenty_as_ways(k = k, a = a) == twenty_matched(k = k, a = a) }
+fn forty_as_ways(k: i32, a: u32) -> u32 {
+  return if k == -7 then 5
+      else if k == -6 then 42
+      else if k == -5 then 79
+      else if k == -4 then 15
+      else if k == -3 then 52
+      else if k == -2 then 89
+      else if k == -1 then 25
+      else if k == 0 then 62
+      else if k == 1 then 99
+      else if k == 2 then 35
+      else if k == 3 then 72
+      else if k == 4 then 8
+      else if k == 5 then 45
+      else if k == 6 then 82
+      else if k == 7 then 18
+      else if k == 8 then 55
+      else if k == 9 then 92
+      else if k == 10 then 28
+      else if k == 11 then 65
+      else if k == 12 then 1
+      else if k == 13 then 38
+      else if k == 14 then 75
+      else if k == 15 then 11
+      else if k == 16 then 48
+      else if k == 17 then 85
+      else if k == 18 then 21
+      else if k == 19 then 58
+      else if k == 20 then 95
+      else if k == 21 then 31
+      else if k == 22 then 68
+      else if k == 23 then 4
+      else if k == 24 then 41
+      else if k == 25 then 78
+      else if k == 26 then 14
+      else if k == 27 then 51
+      else if k == 28 then 88
+      else if k == 29 then 24
+      else if k == 30 then 61
+      else if k == 31 then 98
+      else 34
+}
+fn forty_matched(k: i32, a: u32) -> u32 {
+  return match k {
+    -7 { 5 }
+    -6 { 42 }
+    -5 { 79 }
+    -4 { 15 }
+    -3 { 52 }
+    -2 { 89 }
+    -1 { 25 }
+    0 { 62 }
+    1 { 99 }
+    2 { 35 }
+    3 { 72 }
+    4 { 8 }
+    5 { 45 }
+    6 { 82 }
+    7 { 18 }
+    8 { 55 }
+    9 { 92 }
+    10 { 28 }
+    11 { 65 }
+    12 { 1 }
+    13 { 38 }
+    14 { 75 }
+    15 { 11 }
+    16 { 48 }
+    17 { 85 }
+    18 { 21 }
+    19 { 58 }
+    20 { 95 }
+    21 { 31 }
+    22 { 68 }
+    23 { 4 }
+    24 { 41 }
+    25 { 78 }
+    26 { 14 }
+    27 { 51 }
+    28 { 88 }
+    29 { 24 }
+    30 { 61 }
+    31 { 98 }
+    else { 34 }
+  }
+}
+fn forty_around(k: i32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k {
+          -7 { 5 }
+          -6 { 42 }
+          -5 { 79 }
+          -4 { 15 }
+          -3 { 52 }
+          -2 { 89 }
+          -1 { 25 }
+          0 { 62 }
+          1 { 99 }
+          2 { 35 }
+          3 { 72 }
+          4 { 8 }
+          5 { 45 }
+          6 { 82 }
+          7 { 18 }
+          8 { 55 }
+          9 { 92 }
+          10 { 28 }
+          11 { 65 }
+          12 { 1 }
+          13 { 38 }
+          14 { 75 }
+          15 { 11 }
+          16 { 48 }
+          17 { 85 }
+          18 { 21 }
+          19 { 58 }
+          20 { 95 }
+          21 { 31 }
+          22 { 68 }
+          23 { 4 }
+          24 { 41 }
+          25 { 78 }
+          26 { 14 }
+          27 { 51 }
+          28 { 88 }
+          29 { 24 }
+          30 { 61 }
+          31 { 98 }
+          else { 34 }
+        } ^ turn))
+  }
+  return sum
+}
+const forty_rows: [i64] = [
+  -7, -7, 0, 5, -6, -6, 0, 42, -5, -5, 0, 79, -4, -4, 0, 15, -3, -3, 0, 52, -2, -2, 0, 89, -1, -1, 0, 25, 0, 0, 0, 62,
+  1, 1, 0, 99, 2, 2, 0, 35, 3, 3, 0, 72, 4, 4, 0, 8, 5, 5, 0, 45, 6, 6, 0, 82, 7, 7, 0, 18, 8, 8, 0, 55, 9, 9, 0, 92,
+  10, 10, 0, 28, 11, 11, 0, 65, 12, 12, 0, 1, 13, 13, 0, 38, 14, 14, 0, 75, 15, 15, 0, 11, 16, 16, 0, 48, 17, 17, 0, 85,
+  18, 18, 0, 21, 19, 19, 0, 58, 20, 20, 0, 95, 21, 21, 0, 31, 22, 22, 0, 68, 23, 23, 0, 4, 24, 24, 0, 41, 25, 25, 0, 78,
+  26, 26, 0, 14, 27, 27, 0, 51, 28, 28, 0, 88, 29, 29, 0, 24, 30, 30, 0, 61, 31, 31, 0, 98, 1, 0, 0, 34
+]
+property(k: i32 in -10..35, a: u32) {
+  let all = model(rows = forty_rows, k = k, a = a)
+  forty_as_ways(k = k, a = a) == all
+  forty_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = forty_rows, k = k, a = sum) ^ turn)) }
+  forty_around(k = k, a = a) == sum
+}
+property(k: i32, a: u32) { forty_as_ways(k = k, a = a) == forty_matched(k = k, a = a) }
+fn mixed_ones_as_ways(k: u32, a: u32) -> u32 {
+  return if k == 0 then 7
+      else if k == 1 then 7
+      else if k == 2 then a
+      else if k == 3 then 7
+      else if k == 4 then a
+      else if k == 5 then 15
+      else if k == 6 then wrap(a + 9)
+      else if k == 7 then a
+      else if k == 8 then 4
+      else if k == 9 then a
+      else if k == 10 then 7
+      else if k == 11 then a
+      else if k == 12 then 7
+      else if k == 13 then 7
+      else 32
+}
+fn mixed_ones_matched(k: u32, a: u32) -> u32 {
+  return match k {
+    0 { 7 }
+    1 { 7 }
+    2 { a }
+    3 { 7 }
+    4 { a }
+    5 { 15 }
+    6 { wrap(a + 9) }
+    7 { a }
+    8 { 4 }
+    9 { a }
+    10 { 7 }
+    11 { a }
+    12 { 7 }
+    13 { 7 }
+    else { 32 }
+  }
+}
+fn mixed_ones_around(k: u32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k {
+          0 { 7 }
+          1 { 7 }
+          2 { sum }
+          3 { 7 }
+          4 { sum }
+          5 { 15 }
+          6 { wrap(sum + 9) }
+          7 { sum }
+          8 { 4 }
+          9 { sum }
+          10 { 7 }
+          11 { sum }
+          12 { 7 }
+          13 { 7 }
+          else { 32 }
+        } ^ turn))
+  }
+  return sum
+}
+const mixed_ones_rows: [i64] = [
+  0, 0, 0, 7, 1, 1, 0, 7, 2, 2, 1, 0, 3, 3, 0, 7, 4, 4, 1, 0, 5, 5, 0, 15, 6, 6, 1, 9, 7, 7, 1, 0, 8, 8, 0, 4, 9, 9, 1,
+  0, 10, 10, 0, 7, 11, 11, 1, 0, 12, 12, 0, 7, 13, 13, 0, 7, 1, 0, 0, 32
+]
+property(k: u32 in 0..17, a: u32) {
+  let all = model(rows = mixed_ones_rows, k = k, a = a)
+  mixed_ones_as_ways(k = k, a = a) == all
+  mixed_ones_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = mixed_ones_rows, k = k, a = sum) ^ turn)) }
+  mixed_ones_around(k = k, a = a) == sum
+}
+property(k: u32, a: u32) { mixed_ones_as_ways(k = k, a = a) == mixed_ones_matched(k = k, a = a) }
+fn sparse_many_as_ways(k: u32, a: u32) -> u32 {
+  return if k == 0 then 5
+      else if k == 7 then 42
+      else if k == 14 then 79
+      else if k == 21 then 15
+      else if k == 28 then 52
+      else if k == 35 then 89
+      else if k == 42 then 25
+      else if k == 49 then 62
+      else if k == 56 then 99
+      else if k == 63 then 35
+      else if k == 70 then 72
+      else if k == 77 then 8
+      else if k == 84 then 45
+      else if k == 91 then 82
+      else if k == 98 then 18
+      else if k == 105 then 55
+      else if k == 112 then 92
+      else if k == 119 then 28
+      else if k == 126 then 65
+      else if k == 133 then 1
+      else 38
+}
+fn sparse_many_matched(k: u32, a: u32) -> u32 {
+  return match k {
+    0 { 5 }
+    7 { 42 }
+    14 { 79 }
+    21 { 15 }
+    28 { 52 }
+    35 { 89 }
+    42 { 25 }
+    49 { 62 }
+    56 { 99 }
+    63 { 35 }
+    70 { 72 }
+    77 { 8 }
+    84 { 45 }
+    91 { 82 }
+    98 { 18 }
+    105 { 55 }
+    112 { 92 }
+    119 { 28 }
+    126 { 65 }
+    133 { 1 }
+    else { 38 }
+  }
+}
+fn sparse_many_around(k: u32, a: u32) -> u32 {
+  var sum = a
+  for turn in 0..3 {
+    sum = wrap(sum * 3 + (match k {
+          0 { 5 }
+          7 { 42 }
+          14 { 79 }
+          21 { 15 }
+          28 { 52 }
+          35 { 89 }
+          42 { 25 }
+          49 { 62 }
+          56 { 99 }
+          63 { 35 }
+          70 { 72 }
+          77 { 8 }
+          84 { 45 }
+          91 { 82 }
+          98 { 18 }
+          105 { 55 }
+          112 { 92 }
+          119 { 28 }
+          126 { 65 }
+          133 { 1 }
+          else { 38 }
+        } ^ turn))
+  }
+  return sum
+}
+const sparse_many_rows: [i64] = [
+  0, 0, 0, 5, 7, 7, 0, 42, 14, 14, 0, 79, 21, 21, 0, 15, 28, 28, 0, 52, 35, 35, 0, 89, 42, 42, 0, 25, 49, 49, 0, 62, 56,
+  56, 0, 99, 63, 63, 0, 35, 70, 70, 0, 72, 77, 77, 0, 8, 84, 84, 0, 45, 91, 91, 0, 82, 98, 98, 0, 18, 105, 105, 0, 55,
+  112, 112, 0, 92, 119, 119, 0, 28, 126, 126, 0, 65, 133, 133, 0, 1, 1, 0, 0, 38
+]
+property(k: u32 in 0..137, a: u32) {
+  let all = model(rows = sparse_many_rows, k = k, a = a)
+  sparse_many_as_ways(k = k, a = a) == all
+  sparse_many_matched(k = k, a = a) == all
+  var sum = a
+  for turn in 0..3 { sum = wrap(sum * 3 + (model(rows = sparse_many_rows, k = k, a = sum) ^ turn)) }
+  sparse_many_around(k = k, a = a) == sum
+}
+property(k: u32, a: u32) { sparse_many_as_ways(k = k, a = a) == sparse_many_matched(k = k, a = a) }
+
+// What cannot run in front of its question does not: a read, a quotient, and a product of a number that has to fit.
+fn guarded(k: u32, a: u32, v: [u32; 3]) -> u32 {
+  return match k { 0 { a } 1 { v[k] } 2 { v[k - 1] } 3 { wrap(a + 1) } 4 { a / k } 5 { 9 } else { wrap(a + k) } }
+}
+fn guarded_as_ways(k: u32, a: u32, v: [u32; 3]) -> u32 {
+  return if k == 0 then a
+      else if k == 1 then v[k]
+      else if k == 2 then v[k - 1]
+      else if k == 3 then wrap(a + 1)
+      else if k == 4 then a / k
+      else if k == 5 then 9
+      else wrap(a + k)
+}
+property(k: u32 in 0..9, a: u32, far: u32) {
+  let v = stack([31u32, 32, 33])
+  let all = stack([a, 32, 32, wrap(a + 1), a / 4, 9, wrap(a + 6), wrap(a + 7), wrap(a + 8)])
+  guarded(k = k, a = a, v = v) == all[k]
+  guarded_as_ways(k = k, a = a, v = v) == all[k]
+  far < 6 or guarded(k = far, a = a, v = v) == wrap(a + far)
+  far < 6 or guarded_as_ways(k = far, a = a, v = v) == wrap(a + far)
+}

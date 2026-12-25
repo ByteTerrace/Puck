@@ -1,6 +1,6 @@
 # Standard modules
 
-`import Vectors` resolves by module name anywhere under `src/std`.
+`import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
 Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
@@ -35,6 +35,8 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, and [SystemErrors](text/systemerrors.puck) puts into words why a system did
   not take one.
+- [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
+  `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
 - [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, and [Pens](pens.puck)
   for a record that is both written and read here, so that its order is said once.
 - An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,

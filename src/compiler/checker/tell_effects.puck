@@ -57,7 +57,7 @@ export positional fn simulation(c: &Checking.Checking, index: u32, site: u32) {
     at.start,
     at.end,
     "The simulation cannot run `{a}`\nnote: A calculation or a call here depends on the machine.\nhelp: Keep addresses, system calls and floating-point arithmetic out of the simulation.\nplaceholder: ",
-    c.names.text(own.name),
+    c.told_name(own.name),
     "",
   )
 }
@@ -188,8 +188,7 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
       else if own.outside == "" then "an operation that depends on the machine"
       else own.outside
   let params = c.child(own.node, .Parameters)
-  let name = if params == nowhere then c.names.text(own.name)
-      else c.tree.tokens.text(sat(c.tree.node(params).first - 1))
+  let name = if params == nowhere then c.told_name(own.name) else c.tree.tokens.text(sat(c.tree.node(params).first - 1))
   var site = own.node
   // The effect of a helper reaches its callers. Name the operation only if it is unambiguous here.
   var count: u32 = 0
@@ -502,8 +501,8 @@ export positional fn self(c: &Checking.Checking, node: u32, own: Checking.Script
     at.end,
     if by == own.function then "Script `{a}` can start or stop itself"
         else "Script `{a}` can start or stop itself through `{b}`",
-    c.names.text(own.name),
-    c.names.text((c.functions.get(first) else Checking.Function(outside = "")).name),
+    c.told_name(own.name),
+    c.told_name((c.functions.get(first) else Checking.Function(outside = "")).name),
   )
   b.more(
     at.start,

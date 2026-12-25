@@ -3,12 +3,12 @@
 /// needs them.
 module Words
 import Arenas
+import ByteBlocks
 import Chance
 import Lists
 import Memory
 import Spellings
 import Said
-import StateMachines
 import Texts
 import Utf8
 import Views
@@ -194,6 +194,13 @@ struct State {
   values: Lists.List(Value)
   pool: Lists.List(u8)
   book: Said.Book
+  // The block at hand ([see]): where it begins, and by the places of its bytes which of them go on with a word, which stand
+  // between tokens, and which end a line.
+  from: u32
+  words: u64
+  gaps: u64
+  ends: u64
+  room: [u8; ByteBlocks.size_of_block]
 }
 
 // What a byte can be part of.
@@ -232,7 +239,76 @@ const classes: [Class; byte_values] = [for c in 0..byte_values {
 
 positional fn is(c: u8, class: Class) -> bool { return classes[c] & class != .none }
 
+// The classes [Class.word] and [Class.gap] by the two halves of a byte, for lanes look up 16 bytes at a time. A half has a
+// bit for each group that it can be in, and a byte is in one if both its halves have the bit. The letters with 4 and 6
+// above begin at 1, and those with 5 and 7 end at `Z`, which leaves `_`.
+const in_digits: u8 = 1
+const in_first_letters: u8 = 2
+const in_last_letters: u8 = 4
+const in_line: u8 = 8
+const in_controls: u8 = 16
+const in_space: u8 = 32
+const of_word: u8 = in_digits | in_first_letters | in_last_letters | in_line
+const by_upper: [u8; 16] = [
+  in_controls, 0, in_space, in_digits, in_first_letters, in_last_letters | in_line, in_first_letters, in_last_letters,
+  0, 0, 0, 0, 0, 0, 0, 0
+]
+const by_lower: [u8; 16] = [for half in 0..16 {
+    (if half <= 9 then in_digits else 0)
+        | (if half >= 1 then in_first_letters else 0)
+        | (if half <= 10 then in_last_letters else 0)
+        | (if half == 15 then in_line else 0)
+        | (if half >= 9 and half <= 13 then in_controls else 0)
+        | (if half == 0 then in_space else 0)
+  }]
+
+fn groups(c: u8) -> u8 { return look_up(by_lower, c & 15) & look_up(by_upper, c >> 4) }
+
+property(c: u8) {
+  (groups(c = c) & of_word != 0) == is(c, .word)
+  (groups(c = c) & (in_controls | in_space) != 0) == is(c, .gap)
+}
+
 positional fn byte_at(source: [u8], i: u32) -> u8 { return source[i] else 0 }
+
+// Has the block at hand be the one of the byte [at], with zeros behind the end of the source, which are of no class.
+positional fn see(s: &State, at: u32) {
+  let from = at & ~(ByteBlocks.size_of_block - 1)
+  if from == s.from { return }
+  let block = ByteBlocks.block_at(s.source, from, 0, &s.room)
+  var words: u64 = 0
+  var gaps: u64 = 0
+  var ends: u64 = 0
+  for i in 0..ByteBlocks.size_of_block {
+    let c = block[i]
+    let all = groups(c = c)
+    if all & of_word != 0 { words = words | (1u64 << i) }
+    if all & (in_controls | in_space) != 0 { gaps = gaps | (1u64 << i) }
+    if c == '\n' { ends = ends | (1u64 << i) }
+  }
+  s.from = from
+  s.words = words
+  s.gaps = gaps
+  s.ends = ends
+}
+
+// What a scan goes past: the bytes of a word, those between tokens, or all to the end of a line.
+enum Run { word gap line }
+
+// The first place from [from] on that does not go on with [run], at most the length of the source.
+positional fn run_end(s: &State, from: u32, run: Run) -> u32 {
+  var at = from
+  while at < length(s.source) bound Views.most {
+    s.see(at)
+    let past = at & (ByteBlocks.size_of_block - 1)
+    let goes = if run == .word then s.words else if run == .gap then s.gaps else ~s.ends
+    // The bits that come in from above end the run where the block does.
+    let count = tzcnt(~(goes >> past))
+    wrap(at += min(count, ByteBlocks.size_of_block - past))
+    if past + count < ByteBlocks.size_of_block { break }
+  }
+  return min(at, u32(length(s.source)))
+}
 
 // The byte [ahead] of where the scan stands, or 0 past the end.
 positional fn byte(s: &State, ahead: u32) -> u8 { return s.source[s.at + ahead] else 0 }
@@ -515,6 +591,8 @@ positional fn escape(s: &State, quote: u8) {
   for i in 1..size { s.push(byte_at(s.source, wrap(slash + 1 + i))) }
 }
 
+fn stops_text(c: u8) -> bool { return c == '"' or c == '\\' or c == '\n' or c == '\r' }
+
 // Reads a string or a letter.
 positional fn quoted(s: &State) {
   let start = s.at
@@ -526,6 +604,17 @@ positional fn quoted(s: &State) {
   // Where the first character of a letter ends.
   var first: u32? = none
   while s.at < length(s.source) bound Views.most {
+    if not letter {
+      // As much as has nothing to look at.
+      let block = s.source[s.at..][0..32] else ""
+      let stops = positions(for i in 0..32 where stops_text(c = block[i] else '"'))
+      let count = min(tzcnt(stops), 32)
+      if count > 0 {
+        s.book.supply.push_all(&s.pool, block[0..count] else "")
+        wrap(s.at += count)
+        if count == 32 { continue }
+      }
+    }
     let c = s.byte(0)
     if c == quote or c == '\n' or c == '\r' { break }
     if letter and first == none and s.pool.count > worth and not Utf8.is_tail(c) { first = s.at }
@@ -645,34 +734,53 @@ const signs: [TokenKind; byte_values] = [for c in 0..byte_values {
     kind
   }]
 
-positional fn sign_or_name(s: &State) -> TokenKind {
-  let start = s.at
-  let c = s.byte(0)
-  if is(c, .digit) {
-    s.number()
-    return .Number
-  }
-  if is(c, .word) {
-    s.at = past(s.source, start, .word)
-    return .Name
-  }
-  var kind = signs[c]
-  var size: u64 = 1
-  let next = s.byte(1)
-  if next == '=' or next == '.' or next == '<' or next == '>' {
-    // The longest sign that begins here. Those of more than one byte lie between `..` and `>>`, the longer ones later.
-    for i in u8(TokenKind.Range)..=u8(TokenKind.ShiftRight) {
+// The kind of each sign of two bytes, by the first and the place of the second in [seconds]. Only [TokenKind.Range] begins
+// longer ones.
+const seconds: [u8; 5] = ['<', '=', '>', '?', '.']
+const doubles: [TokenKind; 5 * byte_values] = [for k in 0..5 * byte_values {
+    var kind: TokenKind = .Unknown
+    for i in 0..length(spellings) {
       let text = spellings[i]
-      if length(text) > size and (s.source[start..start + length(text)] else "") == text {
-        kind = TokenKind(i)
-        size = length(text)
-      }
+      if length(text) == 2 and text[0] == k / 5 and text[1] == seconds[k % 5] { kind = TokenKind(i) }
+    }
+    kind
+  }]
+
+// The longest sign that begins with [c] and goes on with [next] and [third], as a token at 0, or one of the kind
+// [TokenKind.Unknown].
+positional fn sign_of(c: u8, next: u8, third: u8) -> Token {
+  let nth: u32 = if next == '.' then 4 else wrap(u32(next) - '<')
+  if nth < length(seconds) {
+    let kind = doubles[5 * u32(c) + nth]
+    if kind == .Range and third == '.' { return (.Ellipsis, 0, 3) }
+    if kind == .Range and third == '=' { return (.Inclusive, 0, 3) }
+    if kind != .Unknown { return (kind, 0, 2) }
+  }
+  return (signs[c], 0, 1)
+}
+
+// Against the longest of all spellings that such a text begins with.
+property(c: u8, a: u32 in 0..6, b: u32 in 0..6) {
+  if is(c, .word) { return true }
+  let next = "<=>.-a"[a]
+  let third = "<=>.-a"[b]
+  let text = stack([c, next, third])
+  var kind: TokenKind = .Unknown
+  var size: u32 = 1
+  for i in u8(TokenKind.OpenParen)..length(spellings) {
+    let own = spellings[i]
+    if length(own) >= size and Texts.starts_with(text = text, front = own) {
+      kind = TokenKind(i)
+      size = u32(length(own))
     }
   }
-  if kind != .Unknown {
-    s.at = wrap(start + size)
-    return kind
-  }
+  sign_of(c, next, third) == Token(kind, 0, size)
+}
+
+// Takes the character that begins no token, and says what it could mean.
+positional fn no_sign(s: &State) {
+  let start = s.at
+  let c = s.byte(0)
   s.at = wrap(start + max(Utf8.decode(bytes = s.source, at = start).length, 1))
   let meant = meant_by(s.source[start..s.at] else "")
   s.book.tell(
@@ -687,7 +795,6 @@ positional fn sign_or_name(s: &State) -> TokenKind {
     meant,
     "",
   )
-  return .Unknown
 }
 
 // Whether a `!` at [at] follows a value, so that it may mean `!=` and not `not`.
@@ -702,59 +809,18 @@ positional fn after_value(source: [u8], at: u32) -> bool {
 
 // ---- Bytes that no text has, and marks that turn the direction of text
 
-// A machine of the module StateMachines finds the marks of [is_bidi] in bytes: U+061C is D8 9C, U+200E and U+200F are
-// E2 80 8E and 8F, U+202A to U+202E are E2 80 AA to AE, and U+2066 to U+2069 are E2 81 A6 to A9. D8 and E2 are leads
-// and never tails, so the three bytes stand at the start of a scalar wherever they stand, in ill-formed text too.
-const idle: u8 = 0
-const after_d8: u8 = 1
-const after_e2: u8 = 2
-const after_e2_80: u8 = 3
-const after_e2_81: u8 = 4
-// A mark was met. It stays so, until the block is read again scalar by scalar.
-const turned: u8 = 5
-const turn_states: u32 = turned + 1
-const most_symbols = StateMachines.most_symbols
-
-fn turn_move(state: u32 in 0..turn_states, byte: u32 in 0..most_symbols) -> u8 {
-  if state == turned { return turned }
-  if state == after_d8 and byte == 0x9C { return turned }
-  if state == after_e2_80 and (byte == 0x8E or byte == 0x8F or (byte >= 0xAA and byte <= 0xAE)) { return turned }
-  if state == after_e2_81 and byte >= 0xA6 and byte <= 0xA9 { return turned }
-  if state == after_e2 and byte == 0x80 { return after_e2_80 }
-  if state == after_e2 and byte == 0x81 { return after_e2_81 }
-  if byte == 0xD8 { return after_d8 }
-  if byte == 0xE2 { return after_e2 }
-  return idle
+// A bit for each byte of `text[Utf8.before..]` that ends one of the marks of [is_bidi]: U+061C is D8 9C, U+200E and U+200F
+// are E2 80 8E and 8F, U+202A to U+202E are E2 80 AA to AE, and U+2066 to U+2069 are E2 81 A6 to A9.
+positional fn turns_in(text: [u8; Utf8.before + 32]) -> u32 {
+  return positions(for i in 0..32 where ends_mark(byte = text[i + 3], one = text[i + 2], two = text[i + 1]))
 }
 
-// Six states without a rejecting move lie side by side in 32 bits, so the compiler works their shifts and the words out.
-const turn_moves: [u8; turn_states * most_symbols] = [
-  for i in 0..turn_states * most_symbols { turn_move(state = i / most_symbols, byte = i % most_symbols) }
-]
-const turn_shifts: [u8; turn_states] = [for s in 0..turn_states {
-    let shift = StateMachines.plain_shift(state = s, width = .narrow) else StateMachines.reject
-    shift
-  }]
-const turns_known: StateMachines.Known = StateMachines.known_of(table = turn_moves, symbols = most_symbols)
-const turn_words: [u32; most_symbols] = [for b in 0..most_symbols {
-    let word = StateMachines.pack_known(
-      of = turns_known,
-      table = turn_moves,
-      symbols = most_symbols,
-      shifts = turn_shifts,
-      width = .narrow,
-      symbol = b,
-    )
-        else 0
-    wrap(u32(word))
-  }]
-const turn_start: u32 = turn_shifts[idle]
-const turn_found: u32 = turn_shifts[turned]
-// The bits of a running word that say how far to shift the next one.
-const in_shift: u32 = bits(u32) - 1
-
-// The bytes that the two machines take before they are asked what they met, a choice.
-const block: u32 = 64
+// Whether [byte] ends a mark behind the bytes [one] and [two] places before it.
+fn ends_mark(byte: u8, one: u8, two: u8) -> bool {
+  let general = one == 0x80 and (byte == 0x8E or byte == 0x8F or wrap(byte - 0xAA) <= 4)
+  let isolates = one == 0x81 and wrap(byte - 0xA6) <= 3
+  return (one == 0xD8 and byte == 0x9C) or (two == 0xE2 and (general or isolates))
+}
 
 // Reads scalars from [from] until [end] is reached or passed, tells each ill-formed byte (L007) and each mark that
 // turns the direction of text (L005), and returns where it stopped.
@@ -788,47 +854,57 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
   return at
 }
 
-// Tells the ill-formed bytes and the marks that turn the direction of text, in the order of their places. ASCII is
-// passed 32 and 8 bytes at a test. A scalar alone among ASCII is read by its lead. Where scalars past ASCII come
-// close, the machine of well-formed text and the one of the marks take a block each, a byte in one load and one
-// shift, and only a block in which one of them met something is read again scalar by scalar, from the scalar that
-// was begun where the block starts.
+// Where the scalar begins that goes on at [at], or [at] if none does. What lies before [told] has been read.
+positional fn begun_before(source: [u8], at: u32, told: u32) -> u32 {
+  for k in 1..=Utf8.before {
+    let there = at - k else { return at }
+    let lead = byte_at(source, there)
+    if there < told or lead < ascii_end { return at }
+    if Utf8.is_tail(lead) { continue }
+    return if (lead >= 0xF0 and k < 4) or (lead >= 0xE0 and k < 3) or k < 2 then there else at
+  }
+  return at
+}
+
+// Tells the ill-formed bytes and the marks that turn the direction of text, in the order of their places. That goes by
+// blocks of 32 bytes, each beside the three before it, and nothing is asked of ASCII behind ASCII. Only a block that has
+// something is read again, scalar by scalar, from the one that was begun where it starts.
 positional fn prescan(source: [u8], book: &Said.Book) {
   let n = length(source)
-  var at: u32 = 0
-  var state = Utf8.start
-  var turn = turn_start
-  var close = false
+  var at = Utf8.past_ascii(bytes = source, from = 0)
+  if n < Utf8.before + 32 {
+    let _ = tell_scalars(source, &book, at, u32(n))
+    return
+  }
+  // The first bytes stand behind nothing.
+  if at < Utf8.before { at = tell_scalars(source, &book, at, Utf8.before) }
+  // What scalars were read up to.
+  var told = at
   while at < n and book.mistakes.count < Said.most bound Views.most {
-    if Utf8.whole(state = state) {
-      let plain = Utf8.past_ascii(bytes = source, from = at)
-      if plain != at { close = false }
-      at = plain
-      if at >= n { break }
-      if not close {
+    // What was told says nothing of the bytes behind it.
+    if let last = book.mistakes.last() {
+      if last.end + Utf8.before > at and told == at {
         at = tell_scalars(source, &book, at, wrap(at + 1))
-        close = true
+        told = at
         continue
       }
     }
-    var end: u32 = n
-    if at + block <= n { end = at + block }
-    var after = state
-    var marks = turn
-    for i in at..end {
-      let byte = source[i] else { break }
-      after = Utf8.step(state = after, byte = byte)
-      marks = turn_words[byte] >> (marks & in_shift)
+    // The last block ends with the source, and has some bytes that were looked at.
+    let here = clamp(min(u64(at), n - 32), Utf8.before, n - 32)
+    var found: u32 = 0
+    if positions(for c in source[here..here + 32] where c >= ascii_end) != 0 or source[here - 1] >= ascii_end {
+      let text = source[here - Utf8.before..here + 32]
+      found = (Utf8.faults_in(text) | turns_in(text)) & (greatest(u32) << (sat(at - here) & 31))
     }
-    if Utf8.rejected(state = after) or marks & in_shift == turn_found or (end >= n and not Utf8.whole(state = after)) {
-      at = tell_scalars(source, &book, wrap(at - Utf8.begun(state = state)), end)
-      state = Utf8.start
-      turn = turn_start
+    if found != 0 {
+      at = tell_scalars(source, &book, begun_before(source, at, told), wrap(u32(here + 32)))
+      told = at
     } else {
-      at = end
-      state = after
-      turn = marks
+      at = wrap(u32(here + 32))
     }
+  }
+  if told < n and Utf8.is_cut(source) {
+    let _ = tell_scalars(source, &book, begun_before(source, u32(n), told), u32(n))
   }
 }
 
@@ -881,28 +957,10 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
 
 const bidi_bad: [u8] = [0xE2, 0x80, 0xAE, ' ', 0xFF]
 
-// Goes to where the next token begins, past spaces and comments. Returns whether there is one.
-positional fn finds_token(s: &State) -> bool {
-  while s.at < length(s.source) bound Views.most {
-    let c = s.byte(0)
-    if is(c, .gap) {
-      wrap(s.at += 1)
-    } else if c == '/' and s.byte(1) == '/' {
-      s.at = line_end(s.source, s.at)
-    } else {
-      if c < ascii_end { return true }
-      let one = Utf8.decode(bytes = s.source, at = s.at)
-      if not one.valid or not is_space(one.scalar) { return true }
-      wrap(s.at += one.length)
-    }
-  }
-  return false
-}
-
 // A token has at least a byte, so the room that [scan] takes holds one for each and the last.
-positional fn put(s: &State, kind: TokenKind, start: u32) {
+positional fn put(s: &State, kind: TokenKind, start: u32, end: u32) {
   s.kinds[s.count] = kind else { return }
-  s.places[s.count] = (start, wrap(s.at - start)) else { return }
+  s.places[s.count] = (start, wrap(end - start)) else { return }
   wrap(s.count += 1)
 }
 
@@ -912,19 +970,67 @@ positional fn scan_all(s: &State) {
   s.places = s.book.supply.zeros(count)
   if s.book.supply.short { return }
   prescan(s.source, &s.book)
-  while s.finds_token() bound Views.most {
-    let start = s.at
-    let first = s.byte(0)
-    if first == '"' or first == '\'' {
-      let worth = s.pool.count
-      if (s.source[start..start + length(fence)] else "") == fence { s.lines() } else { s.quoted() }
-      s.book.supply.push(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)))
-      s.put(if first == '"' then .String else .Number, start)
-    } else {
-      s.put(s.sign_or_name(), start)
+  let source = s.source
+  var at: u32 = 0
+  while at < length(source) bound Views.most {
+    s.see(at)
+    let past = at & (ByteBlocks.size_of_block - 1)
+    // What stands between two tokens, up to the end of the block.
+    let gap = tzcnt(~(s.gaps >> past))
+    if gap != 0 {
+      wrap(at += gap)
+      if past + gap >= ByteBlocks.size_of_block { continue }
     }
+    let start = at
+    let c = source[at] else { break }
+    let size = tzcnt(~(s.words >> ((past + gap) & 63)))
+    if size != 0 {
+      if is(c, .digit) {
+        s.at = at
+        s.number()
+        at = s.at
+        s.put(.Number, start, at)
+        continue
+      }
+      wrap(at += size)
+      if past + gap + size >= ByteBlocks.size_of_block { at = s.run_end(at, .word) }
+      s.put(.Name, start, at)
+      continue
+    }
+    let next = byte_at(source, wrap(at + 1))
+    if c == '/' and next == '/' {
+      at = s.run_end(at, .line)
+      continue
+    }
+    if c == '"' or c == '\'' {
+      let worth = s.pool.count
+      s.at = at
+      if (source[start..start + length(fence)] else "") == fence { s.lines() } else { s.quoted() }
+      at = s.at
+      s.book.supply.push(&s.values, Value(s.count, worth, wrap(s.pool.count - worth)))
+      s.put(if c == '"' then .String else .Number, start, at)
+      continue
+    }
+    let sign = sign_of(c, next, byte_at(source, wrap(at + 2)))
+    if sign.kind != .Unknown {
+      wrap(at += sign.end)
+      s.put(sign.kind, start, at)
+      continue
+    }
+    if c >= ascii_end {
+      let one = Utf8.decode(bytes = source, at = at)
+      if one.valid and is_space(one.scalar) {
+        wrap(at += one.length)
+        continue
+      }
+    }
+    s.at = at
+    s.no_sign()
+    at = s.at
+    s.put(.Unknown, start, at)
   }
-  s.put(.End, s.at)
+  let end: u32 = length(source)
+  s.put(.End, end, end)
 }
 
 /// Scans [source] into [to], in room from [from], and ends the tokens with one of the kind [TokenKind.End]. Returns
@@ -933,6 +1039,8 @@ export fn scan(source: [u8], to: &Scanned, from: &Memory.Source) -> bool {
   let s = stack(State)
   s.source = source
   s.book.source = source
+  // No block begins there.
+  s.from = greatest(u32)
   if not s.book.supply.run(from = &from, work = () { s.scan_all() }) { return false }
   to.tokens.source = source
   to.tokens.kinds = s.kinds[0..s.count] else { return false }

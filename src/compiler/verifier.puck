@@ -47,6 +47,11 @@ const sorts: [Sort] = [
   (.lanes_equal, "matchlanes", .nothing, false),
   (.lanes_blend, "blendlanes", .nothing, false),
   (.lanes_least, "gatherlanes", .nothing, false),
+  (.lanes_pack, "masklanes", .nothing, false),
+  (.lanes_pairs, "matchlanes", .nothing, false),
+  (.lanes_marks, "gatherlanes", .nothing, false),
+  (.lanes_lookup, "lookuplanes", .nothing, false),
+  (.bytes_pack, "pack", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -64,7 +69,9 @@ const sorts: [Sort] = [
   (.extract, "extract", .nothing, false),
   (.insert, "insert", .nothing, false),
   (.load, "load", .memory, true),
+  (.load_lanes, "loadlanes", .memory, false),
   (.store, "store", .memory, true),
+  (.store_lanes, "storelanes", .memory, false),
   (.exchange_if, "atomic", .node, false),
   (.offset, "offset", .memory, false),
   (.push, "pushload", .stage, false),
@@ -141,7 +148,34 @@ const refusals: [Refusal] = [
     "abc",
     "expects three vectors of 32 bytes and gives one, found `({a}, {b}, {c}) -> {r}`"
   ),
-  (.lanes_sum, .lanes_least, "a", "expects a vector of 32 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (.lanes_sum, .lanes_ones, "a", "expects a vector of 32 or 64 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (.lanes_bits, .lanes_bits, "a", "expects a vector of 32 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (.lanes_least, .lanes_least, "a", "expects a vector of 32 or 64 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (.lanes_total, .lanes_total, "a", "expects a `u64x8` and gives `u64`, found `({a}) -> {r}`"),
+  (.lanes_first, .lanes_first, "ar", "expects a `u32` and gives a mask, found `({a}) -> {r}`"),
+  (.lanes_which, .lanes_which, "a", "expects a mask and gives `u64`, found `({a}) -> {r}`"),
+  (.lanes_pack, .lanes_pack, "ab", "expects a vector of 64 bytes and a mask over its lanes, found `({a}, {b}) -> {r}`"),
+  (.lanes_above, .lanes_above, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),
+  (
+    .lanes_pairs,
+    .lanes_pairs,
+    "ab",
+    "expects two vectors of 32 or 64 bytes, of `u8`, `i16`, `i32` or `u32`, and gives `{g}`, found `({a}, {b}) -> {r}`"
+  ),
+  (.lanes_marks, .lanes_marks, "a", "expects a vector of 32 bytes and gives `{g}`, found `({a}) -> {r}`"),
+  (
+    .lanes_lookup,
+    .lanes_lookup,
+    "abn",
+    "expects two vectors of 32 or 64 `u8` and gives one, found `({a}, {b}) -> {r}`"
+  ),
+  (
+    .lanes_squeeze,
+    .lanes_squeeze,
+    "ab",
+    "expects a vector of 32 bytes and a `u32` and gives such a vector, found `({a}, {b}) -> {r}`"
+  ),
+  (.bytes_pack, .bytes_pack, "ab", "expects a `u64` and a `u32` and gives a `u64`, found `({a}, {b}) -> {r}`"),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
   (.negate, .complement, "a", "does not support `{a}`"),
@@ -150,7 +184,12 @@ const refusals: [Refusal] = [
   (.direction, .direction, "a", "requires a `unit64` vector for `direction`, found `{a}`"),
   (.sha_rounds, .sha_second, "abc", "requires `{x}` operands and one result, all `u32x4`"),
   (.processor, .processor, "ab", "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result"),
-  (.equal, .at_least, "ab", "cannot compare `{a}` with `{b}`. Use matching non-pointer scalars."),
+  (
+    .equal,
+    .at_least,
+    "ab",
+    "cannot compare `{a}` with `{b}`. Use matching non-pointer scalars, or vectors of 64 bytes."
+  ),
   (
     .hash_values,
     .hash_values,
@@ -189,6 +228,18 @@ const refusals: [Refusal] = [
   (.exchange, .exchange_if, "r", "requires a scalar `u32` or `u64` result, found `{r}`"),
   (.load, .load, "an", needs_place),
   (.store, .store, "bn", needs_place),
+  (
+    .load_lanes,
+    .load_lanes,
+    "abnr",
+    "requires a `ptr`, a nonnegative byte offset and a mask over the lanes of 64 bytes, found `({a}, {b}) -> {r}`"
+  ),
+  (
+    .store_lanes,
+    .store_lanes,
+    "abcn",
+    "requires 64 bytes, a `ptr`, a nonnegative byte offset and a mask over the lanes, found `{a}`, `{b}` and `{c}`"
+  ),
   (.exchange, .exchange_if, "an", needs_place),
   (.exchange, .exchange_if, "bc", "requires operands matching its result type `{r}`"),
   (.offset, .offset, "a", "requires a `ptr` address"),
@@ -451,6 +502,11 @@ positional fn is_mixed(a: Pir.Type, b: Pir.Type) -> bool {
   return (a.kind == .unit64 and b.kind == .fixed64) or (a.kind == .fixed64 and b.kind == .unit64)
 }
 
+positional fn is_full(t: Pir.Type) -> bool {
+  let kind = t.kind
+  return kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32
+}
+
 // Whether [t] is of the class that [letter] says, in the step.
 positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
   let class = Steps.Class(letter) else { return false }
@@ -472,14 +528,26 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     lane { t == first.lane() }
     part { t == c.result().lane() }
     single { one }
-    plain { one and kind != .ptr }
+    plain { (one and kind != .ptr) or t.is_broad() }
     placeless { kind != .ptr }
     integer { one and kind.is_integer() }
     bits { one and (kind == .u32 or kind == .u64) }
     double { one and (kind == .u64 or kind == .i64) }
     carrying { one and kind.is_integer() and (kind.bytes() == 4 or kind.bytes() == 8) }
     vector { t.lanes > 1 }
-    full { kind.sort() == .unsigned and kind.bytes() < 16 and t.lanes > 1 and t.lanes * kind.bytes() == 32 }
+    paired {
+      (kind == .u8 or kind == .i16 or kind == .i32 or kind == .u32) and (t.lanes * kind.bytes() == 32 or t.is_broad())
+    }
+    full { is_full(t) }
+    filled { is_full(t) or t.is_broad() }
+    broad { t.is_broad() }
+    words { t == Pir.vector(kind = .u64, lanes = 8) }
+    mask { t.is_mask() }
+    own_mask { t == c.operand(0).mask_of() }
+    given_mask { t == c.result().mask_of() }
+    chooses {
+      t == Pir.single(kind = .bool) or (t.is_mask() and c.operand(1).is_broad() and t == c.operand(1).mask_of())
+    }
     integers { kind.is_integer() }
     logic { kind.is_integer() or kind == .bool }
     numbers { is_number(t) }
@@ -549,6 +617,7 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
     return step.extra.count == type.lanes and (type.kind != .ptr or c.number(0) == 0)
   }
   if op == .deposit or op == .gather { return c.effect != .gpu }
+  if op == .lanes_lookup { return c.operand(0).kind == .u8 }
   if op == .hash_values { return any(for k in 0..step.operands.count { c.operand(k).kind == .open }) }
   if is_conversion(op) { return converts(op, c.operand(0), c.result()) }
   if op == .vector { return step.operands.count == c.result().lanes }
@@ -659,7 +728,8 @@ positional fn known(c: &Check, number: u32) -> Known {
 positional fn check_numbers(c: &Check) {
   let op = c.step.op
   let asks = op == .prove or op == .root or op == .divide or op == .remainder or op == .lookup
-  if not asks and op != .shift_left and op != .shift_right { return }
+  let looks = op == .lanes_lookup or (op == .lanes_pairs and c.operand(0).kind == .u8)
+  if not asks and not looks and op != .shift_left and op != .shift_right { return }
   let a = c.known(c.read(0))
   let b = c.known(c.read(1))
   let first = c.operand(0)
@@ -705,6 +775,21 @@ positional fn check_numbers(c: &Check) {
     c.must(
       b.low >= 0 and b.high <= c.x,
       "PIR13 {F} `{i}` `{R}` shift count `{B}` is not proved within `0..={x}`. Establish that `{B}` lies between `0` and `{x}` inclusive.",
+    )
+  }
+  if op == .lanes_lookup {
+    c.must(
+      b.low >= 0 and b.high <= 15,
+      "PIR13 {F} `lanes.lookup` `{R}` index `{B}` is not proved within `0..=15`. Where a lane is past that, the processors differ.",
+    )
+  }
+  if op == .lanes_pairs and first.kind == .u8 {
+    // The processor takes the one as numbers without a sign and the other, and the sum, as numbers with one.
+    c.x = greatest(i16)
+    let sum = 2 * clamp(a.high, 0, 255) * clamp(b.high, 0, 127)
+    c.must(
+      b.high <= 127 and sum <= c.x,
+      "PIR13 {F} `lanes.pairs` `{R}` of `{A}` and `{B}` is not proved within `0..={x}`. Where a sum is past that, the processor holds it to the end or wraps it.",
     )
   }
   if op == .lookup {
@@ -1064,6 +1149,10 @@ positional fn define(c: &Check, number: u32) {
 
 // Holds a value that the step reads to being there: its region is under way, and the step that gives it is over.
 positional fn check_use(c: &Check, number: u32) {
+  c.must(
+    number < length(c.body.values),
+    "PIR03 {F} a step reads a value that nothing gives in front of it. Define it before use in this or an enclosing region.",
+  )
   let value = c.value_of(number)
   let region = c.region_of(value.region)
   c.value = number

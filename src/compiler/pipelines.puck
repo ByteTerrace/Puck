@@ -36,6 +36,9 @@ export struct Place {
   retired: i64 = 0  /// Of a store when it retired,
   left: i64 = 0     /// and when it left at the earliest: one goes in a cycle, in order.
   size: u8 = 0
+  /// Whether a store wrote only the lanes of a mask there. A load behind it waits as for one that covers it in part: by
+  /// uops.info both take about 21 cycles on Zen 4, and 10 where the store has no mask.
+  veiled: bool = false
 }
 
 /// What the six registers for arguments hold, as far as a time depends on it: for each a number (0), a limit (-2), or
@@ -45,8 +48,12 @@ export struct Arguments { of: [i64; 6] by: [i64; 6] }
 /// A register or a word that a turn of a loop changed: its new name, what it is, and what it held before.
 export struct Loosened { name: i64 cell: i64 first: Past }
 
-const carry: u32 = 32
-const flags: u32 = 33
+// Where [State.ready] has the vector registers, the masks, the carry and the other flags, behind the general registers.
+const first_vector: u32 = 16
+const first_mask: u32 = 48
+const carry: u32 = 56
+const flags: u32 = 57
+const all_ready: u32 = 58
 const words: u32 = 128
 const limits: u32 = 32
 const rsp: u32 = 4
@@ -75,6 +82,7 @@ export struct State {
   order: u32 = 0
   writes: u32 = 0
   stored: u32 = 0
+  spread: u32 = 0  // How many loads took a vector of 32 bytes or more.
   slot: u32 = 0  /// In which slot of the first cycle the code begins.
   share: u32 = 0    // and how often that one is, in 65536ths.
   fooled: bool = false  /// Whether every guess is wrong.
@@ -82,12 +90,13 @@ export struct State {
   handed: i64 = 0  // When the caller had stored what it hands over on the stack.
   compared: Compared = Compared()
   registers: [Past; 16]
-  ready: [i64; 34] = 0
+  ready: [i64; 58] = 0
   ended: [i64; 320] = 0
   wrote: [i64; 152] = 0
   queue: [i64; 96] = 0
   wrote_to: [i64; 16] = 0
   busy: [i64; 512] = 0  // The cycle above the units that are taken in it.
+  worked: [u32; 24] = 0  // How often each unit was taken, where that decides which one of several is ([Cores.Core.levels]).
   kept: [Place; 64]
   jumps: u32 = 0             // How many there are
   jumped: [u32; 256] = 0     // of the places of taken jumps, each once, the last one first. 0 is one that nobody knows.
@@ -417,7 +426,9 @@ positional fn follow_known(m: &Machine, s: &State, i: &Instructions.Step, uses: 
     return
   }
   if uses & (.carry_out | .flags_out) != .nothing { s.compared = Compared() }
-  if uses & .reg_out != .nothing and uses & .reg_vector == .nothing { s.registers[i.reg & 15] = nobody(&m) }
+  if uses & .reg_out != .nothing and uses & (.reg_vector | .reg_mask) == .nothing {
+    s.registers[i.reg & 15] = nobody(&m)
+  }
   if uses & .first_out != .nothing and uses & (.reg_vector | .rm_vector) == .nothing {
     s.registers[i.first & 15] = nobody(&m)
   }
@@ -443,12 +454,19 @@ positional fn next(s: &State, cycle: i64, counts: u32) {
 positional fn held(s: &State, until: i64, counts: u32) { if until > s.now { next(&s, until, counts) } }
 
 // Takes one of the units [places] for [count] cycles, from the first cycle at which it is free from [from] on.
-positional fn free(s: &State, places: u32, from: i64, count: u32) -> i64 {
+// Of several it is the lowest one, or if it [levels] the one that worked the least so far.
+positional fn free(s: &State, places: u32, from: i64, count: u32, levels: bool) -> i64 {
   var at = from
   while true bound greatest(u32) {
     var left = places
     while left != 0 bound Cores.units + 8 {
-      let one: u32 = left & wrap(0 - left)
+      var one: u32 = left & wrap(0 - left)
+      if levels {
+        for k in 0..Cores.units {
+          let other = 1u32 << (k & 31)
+          if left & other != 0 and s.worked[k] < s.worked[min(tzcnt(one), Cores.units - 1)] { one = other }
+        }
+      }
       left = left & ~one
       var is_free = true
       for k in 0..count {
@@ -466,6 +484,7 @@ positional fn free(s: &State, places: u32, from: i64, count: u32) -> i64 {
         let own: i64 = if had >> 24 == cycle then had else wrap(cycle << 24)
         s.busy[u32(cycle & 511)] = own | one
       }
+      if levels { wrap(s.worked[min(tzcnt(one), Cores.units - 1)] += count) }
       return at
     }
     if places == 0 { return at }
@@ -519,15 +538,24 @@ positional fn load_at(m: &Machine, s: &State, p: &Place, from: i64, slower: bool
   let f = core.forward
   let full = p.size == 64
   let takes: i64 = if vector then core.vector else if slower then core.scaled else core.plain
-  let begun = free(&s, core.loads, from, if full then 3 else 1)
+  // Zen 4 has three units for 64 bytes, and two that load other vectors.
+  let wide = core.upper and vector and p.size >= 32
+  let across: u32 = if wide then s.spread & 1 else 0
+  if wide { wrap(s.spread += 1) }
+  let begun = if full then free(&s, core.loads, from, 4 + across, core.levels)
+      else free(&s, if vector then core.widely else core.loads, from, 1 + across, core.levels)
   let at: i64 = wrap(begun + takes + (if full then 1 else 0))
   let count = min(s.stored, core.kept)
   for back in 0..count {
     let own = &s.kept[u32(wrap(s.stored - 1 - back)) % core.kept]
-    if own.where_.of != p.where_.of or own.where_.index != p.where_.index { continue }
+    if own.where_.of != p.where_.of { continue }
+    // Who writes the start of a row through a mask writes the end of a short one, and an element of it that is read right
+    // behind that lies there, whatever its index is: `veiled` of spec/shapes.puck, one shape on one machine.
+    let hides = own.veiled and own.where_.index == -1 and p.where_.index != -1
+    if own.where_.index != p.where_.index and not hides { continue }
     let begins: i64 = wrap(own.where_.at - p.where_.at)
-    if begins >= p.size or wrap(begins + own.size) <= 0 { continue }
-    if begins > 0 or wrap(begins + own.size) < p.size {
+    if not hides and (begins >= p.size or wrap(begins + own.size) <= 0) { continue }
+    if begins > 0 or wrap(begins + own.size) < p.size or own.veiled {
       // It waits until that store has left. A store behind this load leaves after it, so such loads go one by one.
       let more: i64 = if own.left > own.retired then f.split_more else 0
       return max(at, wrap(own.retired + f.split + more))
@@ -555,15 +583,26 @@ positional fn apart_for(s: &State, place: &Place) -> i64 in 1..=2 {
   return if place.size == 16 and is_off and s.stored & 1 == 0 then 2 else 1
 }
 
+// How long the two units of Zen 4 hold a vector of [size] bytes that is stored: 2 cycles, and 4 for one of 64 bytes.
+// Across two lines it is half as long again: nobody knows where a vector lies, and of those of 64 bytes only one
+// place in 64 is a line of its own. Of 32 bytes every second one lies across. The Steam Machine filled 4,096 bytes in 136
+// cycles from the start of a line, in 146 from its middle and in 182 to 184 from elsewhere, by 64 bytes at once, and in
+// 146, 147 and 180 by 32 (2026-12-25).
+positional fn across_for(s: &State, size: u8) -> i64 in 2..=6 {
+  return if size == 64 then 6 else if size == 32 and s.stored & 1 == 0 then 3 else 2
+}
+
 /// Runs one instruction.
 export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores.Timing) {
   let core = &m.core
   let uses = f.uses
-  let counts: u32 = f.counts
-  let is_vector = uses & .reg_vector != .nothing
-  let reg: u32 = (i.reg & 15) + (if is_vector then 16 else 0)
-  let rm: u32 = (i.rm & 15) + (if uses & .rm_vector != .nothing then 16 else 0)
-  let first: u32 = (i.first & 15) + (if uses & (.reg_vector | .rm_vector) != .nothing then 16 else 0)
+  // A store with an index is one operation more on Zen 4, and so has two of the units for addresses.
+  let is_apart = i.memory and i.index != Instructions.no_register and f.uses & (.rm_out | .rm_in) == .rm_out
+  let counts: u32 = f.counts + (if is_apart then core.parts else 0)
+  let is_vector = uses & (.reg_vector | .reg_mask) != .nothing
+  let reg = place(i.reg, uses & .reg_vector != .nothing, uses & .reg_mask != .nothing)
+  let rm = place(i.rm, uses & .rm_vector != .nothing, uses & .rm_mask != .nothing)
+  let first = place(i.first, uses & (.reg_vector | .rm_vector) != .nothing, uses & .rm_mask != .nothing)
   let calls = i.is_call()
   let returns = i.map == 0 and i.opcode == 0xC3
   let pushes = i.map == 0 and ((i.opcode >= 0x50 and i.opcode < 0x58) or calls)
@@ -596,6 +635,12 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   var inputs: i64 = 0
   if uses & .reg_in != .nothing { inputs = max(inputs, s.ready[reg]) }
   if uses & .first_in != .nothing { inputs = max(inputs, s.ready[first]) }
+  if i.veil & Instructions.masked != 0 {
+    // What the mask leaves out stays as it was, or becomes zero.
+    inputs = max(inputs, wrap(s.ready[first_mask + (i.veil & Instructions.masked)] + f.veil))
+    let keeps = uses & .reg_out != .nothing and uses & .reg_vector != .nothing and i.veil & Instructions.zeroing == 0
+    if keeps { inputs = max(inputs, s.ready[reg]) }
+  }
   if uses & .ax_in != .nothing { inputs = max(inputs, s.ready[0]) }
   if uses & .cx_in != .nothing { inputs = max(inputs, s.ready[1]) }
   if uses & .dx_in != .nothing { inputs = max(inputs, s.ready[2]) }
@@ -630,6 +675,7 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
       index = if i.index == Instructions.no_register then 0 else s.wrote_to[i.index & 15],
       disp = i.disp,
       size = i.size,
+      veiled = i.veil & Instructions.masked != 0,
     )
   }
   if not works and shared != 0 { s.queue[spot.at] = max(start, address_at) }
@@ -641,25 +687,25 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   }
   var done = max(start, inputs)
   if f.places != 0 {
-    let at = free(&s, places, done, f.holds)
+    let at = free(&s, places, done, f.holds, core.levels)
     if works { s.queue[spot.at] = at }
     done = wrap(at + f.latency)
-    if uses & .later != .nothing { let _ = free(&s, core.high_places, done, core.high_holds) }
+    if uses & .later != .nothing { let _ = free(&s, core.high_places, done, core.high_holds, core.levels) }
   }
   var whole: i64 = wrap(done + (if uses & .later != .nothing then 1 else 0))
   if stores {
     place.ready = done
     s.kept[s.stored % core.kept] = place
     wrap(s.stored += 1)
-    if core.data != 0 { let _ = free(&s, core.data, done, 1) }
-    // Zen 4 stores 64 bytes in four steps of its two units.
-    let takes = if i.size == 64 then 4 else if core.upper or not is_vector then 1 else apart_for(&s, &place)
+    if core.data != 0 { let _ = free(&s, core.data, done, 1, core.levels) }
+    let takes = if not is_vector then 1 else if core.upper then across_for(&s, i.size) else apart_for(&s, &place)
     var from = max(start, address_at)
     // Zen 2 has a unit for the addresses of stores, which takes no index. Such a store has one of those that load, but
     // where the instruction loads from there too, that was done with the load.
     let indexed = i.memory and i.index != Instructions.no_register and uses & .rm_in == .nothing
-    if indexed and core.indexed != 0 { from = free(&s, core.indexed, from, 1) }
-    let left = free(&s, core.stores, from, takes)
+    if indexed and core.indexed != 0 { from = free(&s, core.indexed, from, 1, core.levels) }
+    if core.addressed != 0 { let _ = free(&s, core.addressed, from, 1, core.levels) }
+    let left = free(&s, core.stores, from, takes, core.levels)
     done = max(done, wrap(left + 1))
     whole = done
   }
@@ -693,7 +739,12 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
   if calls or returns or (i.is_jump() and not asks) { goes(&m, &s, i.at) }
 }
 
-positional fn out(s: &State, r: u32 in 0..32, ready: i64) {
+// Where [State.ready] has the register with this number.
+positional fn place(number: u8, vector: bool, mask: bool) -> u32 in 0..all_ready {
+  return if mask then first_mask + (number & 7) else if vector then first_vector + (number & 31) else number & 15
+}
+
+positional fn out(s: &State, r: u32 in 0..all_ready, ready: i64) {
   s.ready[r] = ready
   if r < 16 { s.wrote_to[r] = s.order }
 }
@@ -711,7 +762,7 @@ export positional fn goes(m: &Machine, s: &State, at: u32) {
   let core = &m.core
   let jump: u32 = wrap(at + 1)
   let is_again = s.jumps > 0 and s.jumped[0] == jump
-  if not is_again and s.again >= many { leaves(&m, &s) }
+  if not is_again { leaves(&m, &s, s.again) }
   s.again = if is_again then sat(s.again + 1) else 1
   if s.pieces != 0 { line(&s) }
   s.arrives = max(wrap(s.arrives + max(s.lines, 1)), wrap(s.now - core.ahead))
@@ -721,19 +772,25 @@ export positional fn goes(m: &Machine, s: &State, at: u32) {
   held(&s, s.arrives, 0)
 }
 
-// So often a jump goes one way before it costs something that it goes the other one.
-const many: u32 = 3
+// So often a jump goes one way before it costs something that it goes the other one. Where another jump is taken out of
+// the middle of the loop, that begins earlier and costs a cycle less at first.
+const many: u32 = 5
+const few: u32 = 2
 
 /// The jump at the place [at] was not taken.
 export positional fn falls(m: &Machine, s: &State, at: u32) {
-  if s.jumps > 0 and s.jumped[0] == wrap(at + 1) and s.again >= many { leaves(&m, &s) }
+  if s.jumps == 0 or s.jumped[0] != wrap(at + 1) { return }
+  if s.again >= many { leaves(&m, &s, s.again) }
+  s.again = 0
 }
 
-/// A loop of more than a few turns ends. The processor first goes on with it, even where it knows how many turns there
-/// are, and the right code arrives later.
-export positional fn leaves(m: &Machine, s: &State) {
+/// A loop ends that went back [again] times. The processor first goes on with it, even where it knows how many turns
+/// there are, and the right code arrives later.
+export positional fn leaves(m: &Machine, s: &State, again: u32) {
+  if again < few { return }
   if s.pieces != 0 { line(&s) }
-  s.arrives = wrap(max(wrap(s.arrives + s.lines), wrap(s.now - m.core.ahead)) + m.core.leaves)
+  let more = if again < many then i64(sat(m.core.leaves - 1)) else i64(m.core.leaves)
+  s.arrives = wrap(max(wrap(s.arrives + s.lines), wrap(s.now - m.core.ahead)) + more)
   s.lines = 0
   s.again = 0
   held(&s, s.arrives, 0)
@@ -831,7 +888,7 @@ export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
   s.registers[rsp] = plus(s.registers[rsp], 8)
   count(&s, more, by)
   next(&s, s.retired, 0)
-  for k in 0..34 { s.ready[k] = s.retired }
+  for k in 0..all_ready { s.ready[k] = s.retired }
 }
 
 /// Begins a call with [count] words of which those in registers wait for the answer in rax of the call that has just
@@ -839,10 +896,12 @@ export positional fn wait(m: &Machine, s: &State, more: u64, by: u64) {
 export positional fn follow(m: &Machine, s: &State, count: u32) {
   let top = s.ready[rsp]
   let answer = s.ready[0]
-  for k in 0..34 { s.ready[k] = answer }
+  for k in 0..all_ready { s.ready[k] = answer }
   s.ready[rsp] = top
   s.handed = s.now
-  for k in 0..min(count, 6) { s.ready[min(argument_registers[k], 15)] = free(&s, m.core.loads, answer, 1) }
+  for k in 0..min(count, 6) {
+    s.ready[min(argument_registers[k], 15)] = free(&s, m.core.loads, answer, 1, m.core.levels)
+  }
   // What the calls before stored has names that this one gives to other places.
   begin_known(&s)
   s.stored = 0
@@ -853,18 +912,21 @@ export positional fn follow(m: &Machine, s: &State, count: u32) {
 export positional fn join(m: &Machine, a: &State, b: &State) {
   if a.past >= b.past and a.past - b.past < greatest(i64) {
     let apart = i64(min(a.past - b.past, greatest(i64)))
-    for k in 0..34 { a.ready[k] = max(a.ready[k], wrap(b.ready[k] - apart)) }
+    for k in 0..all_ready { a.ready[k] = max(a.ready[k], wrap(b.ready[k] - apart)) }
   } else {
-    for k in 0..34 { a.ready[k] = max(a.ready[k], 0) }
+    for k in 0..all_ready { a.ready[k] = max(a.ready[k], 0) }
   }
+  // Where they went different ways the last jump did not come again and again for both, and not once if it is another
+  // one for each. A loop whose turns can go either way would else pay in each of them for the end of a loop.
+  a.again = if a.jumped[0] == b.jumped[0] then min(a.again, b.again) else 0
   meet(&m, &a, &b)
 }
 
 // ---- What a Steam Deck took
 
-// The cycles, in tenths, that each of many copies of [code] takes on it in a row.
-positional fn each_of(code: [u8]) -> i64 {
-  let m = stack(Machine)
+// The cycles, in tenths, that each of many copies of [code] takes on [core] in a row.
+positional fn each_of(core: Cores.Core, code: [u8]) -> i64 {
+  let m = stack(Machine(core = core))
   let s = stack(State)
   begin(&s, 0, false)
   var half: u64 = 0
@@ -883,7 +945,60 @@ positional fn each_of(code: [u8]) -> i64 {
 }
 
 // Whether that is as many as were measured, up to a part of ten.
-positional fn took_about(code: [u8], tenths: i64) -> bool { return abs(each_of(code) - tenths) <= tenths / 10 }
+positional fn took_about(code: [u8], tenths: i64) -> bool {
+  return abs(each_of(Cores.low, code) - tenths) <= tenths / 10
+}
+
+// What uops.info and the Steam Machine measured on Zen 4 (2026-12-25), up to a part of eight.
+positional fn read_about(code: [u8], tenths: i64) -> bool {
+  return abs(each_of(Cores.high, code) - tenths) <= tenths / 8
+}
+
+example {
+  // vmovupd [rsp-64], ymm0; vmovupd ymm0, [rsp-64]
+  read_about([0xC5, 0xFD, 0x11, 0x44, 0x24, 0xC0, 0xC5, 0xFD, 0x10, 0x44, 0x24, 0xC0], 100)
+  // vmovdqu32 [rsp-64]{k1}, zmm0; vmovdqu32 zmm0, [rsp-64]
+  read_about([0x62, 0xF1, 0x7E, 0x49, 0x7F, 0x44, 0x24, 0xFF, 0x62, 0xF1, 0x7E, 0x48, 0x6F, 0x44, 0x24, 0xFF], 210)
+  // kmovq k1, rax; kmovq rax, k1
+  read_about([0xC4, 0xE1, 0xFB, 0x92, 0xC8, 0xC4, 0xE1, 0xFB, 0x93, 0xC1], 100)
+  // vmovq xmm0, rax; vmovq rax, xmm0
+  read_about([0xC4, 0xE1, 0xF9, 0x6E, 0xC0, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0], 60)
+  // vpbroadcastq zmm0, rax; vmovq rax, xmm0
+  read_about([0x62, 0xF2, 0xFD, 0x48, 0x7C, 0xC0, 0xC4, 0xE1, 0xF9, 0x7E, 0xC0], 70)
+  // vpermb zmm0, zmm0, zmm1
+  read_about([0x62, 0xF2, 0x7D, 0x48, 0x8D, 0xC1], 50)
+}
+
+// A load from any of the 64 bytes behind the address of a masked store waits for it, also from those that the mask leaves
+// out: kmovd k1, eax; vmovdqu32 [rsp-64]{k1}, zmm0; and `mov eax, [rsp-8]` or `mov eax, [rsp]`, of which only the first
+// lies there. `Rings.pop_into` took 49 cycles on the Steam Machine where a struct lay so, and 13 where it did not.
+example {
+  each_of(
+    Cores.high,
+    [0xC5, 0xFB, 0x92, 0xC8, 0x62, 0xF1, 0x7E, 0x49, 0x7F, 0x44, 0x24, 0xFF, 0x8B, 0x44, 0x24, 0xF8],
+  ) >= 250
+  each_of(Cores.high, [0xC5, 0xFB, 0x92, 0xC8, 0x62, 0xF1, 0x7E, 0x49, 0x7F, 0x44, 0x24, 0xFF, 0x8B, 0x04, 0x24]) <= 40
+}
+
+// Stores with an index take two of the three units that load, and other stores one: `mov [rdi+rcx*4], esi` with
+// `mov eax, [rdx]` twice, and `mov [rdi], esi` with the same.
+example {
+  read_about([0x89, 0x34, 0x8F, 0x8B, 0x02, 0x8B, 0x02], 13)
+  read_about([0x89, 0x37, 0x8B, 0x02, 0x8B, 0x02], 10)
+}
+
+// So often each goes where none waits for another one, and for the two stores where they lie across lines of 64 bytes as
+// `across_for` says.
+example {
+  // `vmovupd [rsi], ymm0`; `vmovdqu32 [rsp-64], zmm0`; `vpcmpltub k1, zmm0, zmm1`
+  read_about([0xC5, 0xFD, 0x11, 0x06], 13)
+  read_about([0x62, 0xF1, 0x7E, 0x48, 0x7F, 0x44, 0x24, 0xFF], 30)
+  read_about([0x62, 0xF3, 0x7D, 0x48, 0x3E, 0xC9, 0x01], 10)
+  // kmovq k1, rax; kmovq rax, k1; kortestq k1, k1
+  read_about([0xC4, 0xE1, 0xFB, 0x92, 0xC8], 14)
+  read_about([0xC4, 0xE1, 0xFB, 0x93, 0xC1], 20)
+  read_about([0xC4, 0xE1, 0xF8, 0x98, 0xC9], 10)
+}
 
 // Loads that stores before them cover in part, timed on a Steam Deck on 2026-12-24 as copies in a row.
 example {
@@ -963,8 +1078,9 @@ example {
       and each_piece(512, 0, 0) == 40
 }
 
-// The cycles that a loop takes of [turns] turns with two instructions and a jump back, run again and again.
-positional fn each_run(turns: u32 in 1..=64) -> u64 {
+// The cycles that a loop takes of [turns] turns with two instructions and a jump back, run again and again: with a jump
+// behind its end, or one out of its [middle].
+positional fn each_run(turns: u32 in 1..=64, middle: bool) -> u64 {
   let m = stack(Machine)
   let s = stack(State)
   begin(&s, 0, false)
@@ -981,17 +1097,68 @@ positional fn each_run(turns: u32 in 1..=64) -> u64 {
         let price = Cores.timing(&m.core, &step) else { return 0 }
         run(&m, &s, &step, price)
       }
-      if turn + 1 < turns { goes(&m, &s, 8) } else { falls(&m, &s, 8) }
+      if turn + 1 < turns {
+        goes(&m, &s, 8)
+      } else if middle {
+        goes(&m, &s, 4)
+      } else {
+        falls(&m, &s, 8)
+        goes(&m, &s, 12)
+      }
     }
   }
   return sat(cycles(&s) - half) / 8
 }
 
 // Such loops around `add` and `cmp`, timed on a Steam Deck on 2026-12-25 with a loop of 8 runs around them: 3.8 cycles
-// for 2 turns, 11.5 to 12.5 for 8, 21.5 to 23.2 for 16 and 41.4 to 45.7 for 32.
+// for 2 turns, 11.5 to 12.5 for 8, 21.5 to 23.2 for 16 and 41.4 to 45.7 for 32. With 32 runs around them 4 turns took
+// 5.1 to 5.9 and 5 turns 5.7 to 6.7, so that nothing is lost there, and 6 turns 9.3 to 12.7.
 example {
-  each_run(2) >= 2 and each_run(2) <= 4
-  each_run(8) >= 11 and each_run(8) <= 14
-  each_run(16) >= 19 and each_run(16) <= 24
-  each_run(32) >= 35 and each_run(32) <= 46
+  each_run(2, false) >= 2 and each_run(2, false) <= 4
+  each_run(4, false) <= 6 and each_run(5, false) <= 7
+  each_run(6, false) >= 8 and each_run(6, false) <= 13
+  each_run(8, false) >= 11 and each_run(8, false) <= 14
+  each_run(16, false) >= 19 and each_run(16, false) <= 24
+  each_run(32, false) >= 35 and each_run(32, false) <= 46
+}
+
+// Such loops that a jump out of their middle ends, as one that looks for a byte: 3.2 cycles for 2 turns, 7.2 for 4 and
+// 10.3 for 6, each with another jump behind it.
+example {
+  each_run(2, true) <= 3
+  each_run(4, true) >= 6 and each_run(4, true) <= 7
+  each_run(6, true) >= 9 and each_run(6, true) <= 10
+}
+
+// Of two ways that join only one took its last jump again and again. What comes behind them does not leave a loop.
+example {
+  let m = stack(Machine)
+  let once = stack(State)
+  let often = stack(State)
+  begin(&once, 0, false)
+  begin(&often, 0, false)
+  for _ in 0..=many { goes(&m, &often, 8) }
+  goes(&m, &once, 8)
+  often.again > many
+  join(&m, &often, &once)
+  often.again == 1
+}
+
+// The turns of a walk in which a jump is taken or not, as in `Arenas.close`: they end no loop, and the last jump of
+// one way is another one than that of the other. 50 turns take a cycle or two each.
+example {
+  let m = stack(Machine)
+  let s = stack(State)
+  begin(&s, 0, false)
+  for _ in 0..50 {
+    let other = stack(State)
+    other = s
+    goes(&m, &other, 4)
+    falls(&m, &s, 4)
+    // The way without the jump is the later one.
+    join(&m, &s, &other)
+    goes(&m, &s, 8)
+    s.again <= 1
+  }
+  s.now <= 110
 }

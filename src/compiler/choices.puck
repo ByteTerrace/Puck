@@ -796,6 +796,10 @@ positional fn compared(w: &Writer.Work) -> Notes.Condition {
     let less: Notes.Condition = if signed then .less else .below
     return if o.op == .less or o.op == .greater then less else Notes.other(less)
   }
+  if w.is_mask(0) {
+    w.run(.mask_test)
+    return condition(o.op, false)
+  }
   if w.is_vector(0) {
     w.size = if size == 8 then 32 else 16
     w.run(.test_vector)
@@ -1249,6 +1253,12 @@ positional fn packed(w: &Writer.Work) {
   w.n = o.number
   w.lane = lanes
   let vector = o.vector
+  let is_broad = o.traits & .broad != .none
+  if is_broad and vector != .table {
+    broad(&w, lanes)
+    return
+  }
+  if vector == .broadcast { w.lane = 2 * lanes }
   if vector == .constant and o.uses == 0 {
     w.run(if whole then .whole_zero else .vector_zero)
     return
@@ -1265,7 +1275,8 @@ positional fn packed(w: &Writer.Work) {
     }
     w.n = w.n & 0xFF
     w.lane = if o.kind == .u64 then 1 else 0
-    w.size = if whole then 32 else 16
+    w.size = if is_broad then 64 else if whole then 32 else 16
+    if is_broad { w.takes = 64 }
     w.run(.ternary)
     return
   }
@@ -1321,14 +1332,148 @@ positional fn packed(w: &Writer.Work) {
     return
   }
   if vector == .sums {
-    w.run(if size == 8 then .whole_same
-        else if size == 4 then .whole_sums_four
-        else if size == 2 then .whole_sums_two
-        else .whole_sums_bytes)
+    w.run(if size == 8 then .whole_same else .whole_sums_bytes)
     return
   }
-  if vector == .multiply or vector == .shift_left or vector == .shift_right { w.lane = sat(lanes - 1) }
+  if vector == .marks {
+    w.run(if size == 8 then .whole_marks
+        else if size == 4 then .whole_marks_four
+        else if size == 2 then .whole_marks_two
+        else .whole_marks_bytes)
+    return
+  }
+  if vector == .lookup or vector == .pairs_bytes or vector == .squeeze or vector == .pack_word {
+    w.run(if vector == .lookup then .whole_lookup
+        else if vector == .pairs_bytes then .whole_pairs_bytes
+        else if vector == .squeeze then .whole_squeeze
+        else .word_pack)
+    return
+  }
+  if vector == .multiply or vector == .shift_left or vector == .shift_right or vector == .shift_right_signed {
+    w.lane = sat(lanes - 1)
+  }
+  if vector == .choose_signed { w.lane = sat(lanes - 2) }
   w.run_vector(vector, true)
+}
+
+// The same for vectors of 64 bytes, and for masks. Which of the instructions for lanes of 1, 2, 4 and 8 bytes it takes
+// is [lanes].
+positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
+  let o = w.o
+  w.takes = 64
+  w.size = 64
+  // Of the moves and the broadcasts each has two rows. The masks over lanes of one byte are the longest.
+  let pairs: u8 = 2 * lanes
+  let masks: u8 = 3 - lanes
+  match o.vector {
+    constant {
+      let how = Operations.Filled(wrap(u8(o.number))) else .memory
+      w.run(if how == .zeros then .broad_zeros
+          else if how == .ones then .broad_ones
+          else if how == .word then .broad_word
+          else .broad_constant)
+    }
+    add { w.run(.broad_add) }
+    subtract { w.run(.broad_subtract) }
+    multiply {
+      // Those of words that lie behind the one of their lower halves.
+      w.lane = if lanes == 3 then 3 else sat(lanes - 1)
+      w.run(.broad_multiply)
+    }
+    bits_and { w.run(.broad_and) }
+    bits_or { w.run(.broad_or) }
+    bits_xor { w.run(.broad_xor) }
+    least { w.run(.broad_least) }
+    greatest { w.run(.broad_greatest) }
+    add_held { w.run(.broad_add_held) }
+    subtract_held { w.run(.broad_subtract_held) }
+    least_signed { w.run(.broad_least_signed) }
+    greatest_signed { w.run(.broad_greatest_signed) }
+    add_held_signed { w.run(.broad_add_held_signed) }
+    subtract_held_signed { w.run(.broad_subtract_held_signed) }
+    magnitude { w.run(.broad_magnitude) }
+    pairs { w.run(.broad_pairs) }
+    multiply_signed { w.run(.broad_multiply_signed) }
+    multiply_halves { w.run(.broad_multiply_halves) }
+    shift_left, shift_right, shift_right_signed {
+      w.lane = sat(lanes - 1)
+      w.run(if o.vector == .shift_left then .broad_shift_left
+          else if o.vector == .shift_right then .broad_shift_right
+          else .broad_shift_right_signed)
+    }
+    complement { w.run(.broad_complement) }
+    sums { w.run(.broad_sums_bytes) }
+    ones { w.run(.broad_counts) }
+    least_lane {
+      w.run(.broad_least_halves)
+      if lanes == 3 {
+        w.run(.broad_least_word)
+      } else if lanes == 2 {
+        w.run(.whole_least_words)
+      } else {
+        if lanes == 0 { w.run(.whole_least_bytes) }
+        w.size = 1u8 << lanes
+        w.run(.whole_least_end)
+      }
+    }
+    total { w.run(.broad_total) }
+    load { w.run(.broad_load) }
+    store { w.run(.broad_store) }
+    broadcast {
+      w.lane = pairs
+      w.run(.broad_spread)
+    }
+    compare {
+      let is_among = o.number & Operations.among != 0
+      w.n = o.number & 255
+      if o.number & Operations.shared != 0 {
+        let is_zero = w.n == u8(Operations.Broad.is_zero)
+        w.run(if is_among then (if is_zero then .broad_shares_none_among else .broad_shares_among)
+            else if is_zero then .broad_shares_none
+            else .broad_shares)
+        return
+      }
+      if w.n == u8(Operations.Broad.is_zero) {
+        w.run(if is_among then .broad_is_zero_among else .broad_is_zero)
+      } else if w.n == u8(Operations.Broad.is_some) {
+        w.run(if is_among then .broad_is_some_among else .broad_is_some)
+      } else if o.number & Operations.signed != 0 {
+        w.run(if is_among then .broad_compare_signed_among else .broad_compare_signed)
+      } else {
+        w.run(if is_among then .broad_compare_among else .broad_compare)
+      }
+    }
+    choose { w.run(.broad_choose) }
+    keep {
+      w.lane = pairs
+      w.run(.broad_keep)
+    }
+    pack { w.run(.broad_pack) }
+    lookup { w.run(.broad_lookup) }
+    pairs_bytes { w.run(.broad_pairs_bytes) }
+    load_lanes {
+      w.lane = pairs
+      w.run(.load_lanes)
+    }
+    store_lanes {
+      w.lane = pairs
+      w.run(.store_lanes)
+    }
+    first_lanes { w.run(if lanes == 0 then .first_lanes else .first_lanes_few) }
+    which { w.run(.move) }
+    mask_constant {
+      w.lane = masks
+      w.run(if o.uses == 0 then .mask_all else .mask_number)
+    }
+    mask_and { w.run(.mask_and) }
+    mask_or { w.run(.mask_or) }
+    mask_xor { w.run(.mask_xor) }
+    mask_not {
+      w.lane = masks
+      w.run(.mask_not)
+    }
+    else { w.lacks() }
+  }
 }
 
 // A vector of four numbers. If there are two different ones at most, each goes in once.

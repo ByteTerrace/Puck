@@ -41,7 +41,7 @@ export enum Means: u8 {
   constant = 2   /// [Checking.constants].
   function = 3   /// [Checking.functions].
   type = 4       /// [Checking.structs].
-  module = 5     /// A module that is imported.
+  module = 5     /// Another module, with [unimported] where no `import` says so.
   later = 6      /// What the checker cannot do yet, for [Meaning.why]. It would be a [Meaning.hides].
   built_in = 7   /// What the language has by that name: [Builtins.rows].
   kind = 8       /// A type of single numbers, by its number for [Kinds.nth].
@@ -56,6 +56,9 @@ export enum Means: u8 {
   script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
   lanes = 19     /// How many lanes the version of a function has that is being checked: the number itself.
 }
+
+/// What a module has as its [Meaning.at] that the code names without an `import`. A variable can have its name.
+export const unimported: u32 = 1
 
 /// How code uses a name.
 export enum Uses: u8 { none = 0 calls = 1 addresses = 2 reads = 3 writes = 4 types = 5 }
@@ -415,6 +418,15 @@ export struct Constant {
 /// the source, of which some name a member, so what was only asked is no fault until the constant fails.
 export enum Circle { none waits asked closed }
 
+/// A function that stands in a constant: the node that names it, what that names in [Checking.functions], and the type
+/// of its place. A constant holds the number of one, from 1. One of another module does not say which it has, and holds
+/// 0.
+export struct Entry { node: u32 at: u32 type: u32 }
+
+/// The function that calls those at one place of [constant], the one at [nth] from 0 on: the one in each element, in
+/// [Checking.functions], and the name of the member that they are, or 0. [Entries] has more.
+export struct Dispatch { constant: u32 nth: u32 member: u32 = 0 calls: [u32] = [] }
+
 /// The numbers at one place in all elements of a table, which are a table of the module.
 export struct Column { name: u32 = 0 kind: Kinds.Kind = .none range: Bounds.Range = Bounds.Range() }
 
@@ -432,6 +444,7 @@ export struct Table {
   text: u32 = 0            /// The name of [pool] in the module.
   columns: [Column] = []
   is_laid: bool = false    /// Whether the module has them.
+  by: u32 = 0              /// The enum whose variants are the numbers of its elements or rows, or 0.
 }
 
 /// How far a loop brings the field [spot] of the state: in front of it this lies in [start], and all turns together add
@@ -622,6 +635,9 @@ export struct Function {
   is_unwritten: bool = false    /// Whether no source writes it, but [Asks]:
   asks: u32 = 0                 /// the function by which an input with this record asks,
   answers: u32 = nowhere        /// or the one that worlds reach for this function.
+  /// Or it is no function of [Asks], but the one with this number in [Checking.dispatches], from 1.
+  through: u32 = 0
+  takes_element: bool = false   /// Whether that takes the number of the element first.
   waits: bool = false           /// Whether it stands for a script, which takes no state before all else.
   is_beyond: bool = false       /// Whether it does what no test can, since it needs the host or some processor.
   makes: Makes = .nothing
@@ -780,6 +796,8 @@ export enum Goes: u8 {
   /// The truth value at [Flow.to] of the result is as [Flow.by] says at the next end: 0, or 1, or 2 if nobody knows.
   decides = 32
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
+  /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
+  typed = 34
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -894,6 +912,9 @@ export struct Told {
 /// which are those in the first.
 export struct Fact {
   type: u32 = 0 to: u32 = 0 within: u32 = nowhere of: u32 = 0 takes: bool = false rows: u32 = 0
+  /// Of a row of [Checking.laid_facts], which are in this order for each struct: [of], or the place in the first
+  /// element if that is each one of a row.
+  like: u32 = 0
 }
 
 /// What the first [known] of [Checking.facts] say of the members of [type], also of those in the structs in it: the
@@ -905,7 +926,8 @@ export struct Laid {
   type: u32 known: u32 = 0 facts: Spans.Span = Spans.Span() looked: u32 = 0 splits: Spans.Span = Spans.Span()
 }
 
-/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs.
+/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs, or what `room` gave, which
+/// a view of [type] shows.
 export struct Roomed { value: u32 type: u32 }
 
 /// A function with the types of a run, of whose calls the [Tie]s are known. The row of an instance can become that of
@@ -929,6 +951,7 @@ export enum How: u8 {
   choice = 4    /// The same of a choice,
   disturbed = 5  /// where what it reads may change.
   widens = 6    /// For whether a conversion leaves its lanes as they are.
+  counted = 7   /// For what the formulas are that the ways of a choice give. [Look.other] has their type.
 }
 
 /// A look at an expression: all that its answer hangs on.
@@ -958,6 +981,19 @@ export struct Seen {
   lanes: u32 = 0           /// Of [How.lanes].
   lane_kind: Kinds.Kind = .none
   is_so: bool = false      /// Of the questions whether something is so.
+  counted: Counted = Counted()  /// Of [How.counted].
+}
+
+/// What the ways of a choice give where an `else` stands behind more than the choice and they are formulas: whole
+/// numbers that count steps of [all], so that the formula around it goes on with what they are exactly.
+export struct Counted {
+  kind: Kinds.Kind = .none  /// The type of the formulas, or none if each way gives a number of its place.
+  looks: bool = false      /// Whether [all] is still being found out.
+  /// All numbers that the ways give, or none yet, as a part of a formula.
+  all: Planning.Node = Planning.Node(op = .read, low = 1, high = 0)
+  rounds: bool = false     /// Whether one of them is no number of [kind].
+  is_long: bool = false    /// Whether they need too many bits,
+  stops: bool = false      /// or something in them cannot be worked out.
 }
 
 /// One walk through a statement or a turn of a loop, whose nodes go from [node] to before [end].
@@ -1078,6 +1114,11 @@ export struct Checking {
   numbers: Lists.List(Said)      /// The numbers of the types in [shapes], each with its type.
   constants: Lists.List(Constant)
   tables: Lists.List(Table)
+  entries: Lists.List(Entry)
+  dispatches: Lists.List(Dispatch)
+  has_entries: bool              /// Whether a constant that has a name here holds a function,
+  calls_entry: bool              /// whether one is looked up right now to be called,
+  element: Found = Found()       /// and which element that was, for the call.
   samples: Lists.List(Sample)
   functions: Lists.List(Function)
   own_functions: u32             /// Functions declared in this module before imports and tests are appended.
@@ -1179,7 +1220,7 @@ export struct Checking {
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.
   exits: Lists.List(Exit)        /// Where its code leaves something.
-  roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame.
+  roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame or that it takes.
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.
@@ -1687,7 +1728,11 @@ export positional fn is_free(c: &Checking, name: u32) -> bool {
       or means == .built_in
       or means == .kind
       or means == .lanes
+      or is_unimported(what)
 }
+
+/// Whether [what] is a module that the code names without an `import`.
+export positional fn is_unimported(what: Meaning) -> bool { return what.means == .module and what.at == unimported }
 
 /// What [name] stands for before a `(`, where no variable, constant or field can stand.
 export positional fn called(c: &Checking, name: u32) -> Meaning {
@@ -1700,6 +1745,14 @@ export positional fn called(c: &Checking, name: u32) -> Meaning {
     what = c.meanings.get(what.was) else Meaning()
   }
   return what
+}
+
+/// The function [name] as a message calls it. What chooses among the functions of a constant ([Entries]) has no name in
+/// the source, and goes by that of the constant.
+export positional fn told_name(c: &Checking, name: u32) -> [u8] {
+  let text = c.names.text(name)
+  for k in 1..length(text) { if text[k] == '\'' and (text[k..k + 5] else "") == "'call" { return text[0..k] } }
+  return text
 }
 
 /// Whether the module has given [name] no meaning. The language may have.

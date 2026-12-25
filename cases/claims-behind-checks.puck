@@ -1,0 +1,12 @@
+/// What a check says of a number holds behind it. `a % k` is worked out in front of the one that `k` is an index, and
+/// was claimed there to be less than 2.
+module ClaimsBehindChecks
+
+fn f(k: u32, a: u32, v: [u32; 3]) -> u32 { return ((a % k) * 5) * (a - v[k]) else 77 }
+
+example {
+  let v = stack([7u32, 8, 9])
+  f(k = 7, a = 5, v = v) == 77
+  f(k = 2, a = 15, v = v) == 30
+  f(k = 0, a = 15, v = v) == 77
+}

@@ -1,0 +1,37 @@
+// Where no place says the type of a choice it is the widest that a way has, in both spellings. A number without a type goes
+// with that one if it fits, and nobody takes another type for its sake.
+module Ways
+fn alone(w: u32, a: u8) -> u32 {
+  let one = if w == 0 then a else 300  // says T002 placeholder "outside the range of `u8`"
+  return one
+}
+fn alone_matched(w: u32, a: u8) -> u32 {
+  let one = match w { 0 { a } else { 300 } }  // says T002 placeholder "outside the range of `u8`"
+  return one
+}
+fn behind(w: u32, a: u8) -> u32 {
+  // says T002 placeholder "outside the range of `u8`"
+  let one = if w == 0 then a else if w == 1 then a else if w == 2 then 1 else 300
+  return one
+}
+fn behind_matched(w: u32, a: u8) -> u32 {
+  let one = match w { 0 { a } 1 { a } 2 { 1 } else { 300 } }  // says T002 placeholder "outside the range of `u8`"
+  return one
+}
+fn beside(w: u32, a: u8) -> u8 {
+  // says T002 placeholder "outside the range of `u8`"
+  return (match w { 0 { 1 } 1 { 300 } 2 { a } else { a } }) ^ a
+}
+// Another way has a type that holds it, wherever that stands.
+fn wider(w: u32, a: u8, b: u32) -> u32 {
+  let one = if w == 0 then b else if w == 1 then 300 else a
+  let two = match w { 0 { b } 1 { 300 } else { a } }
+  let three = (if w == 0 then b else if w == 1 then 300 else if w == 2 then a else 7) ^ b
+  return one ^ two ^ three
+}
+// And if none has one, all of it is an `i32`.
+fn numbers(w: u32) -> i32 {
+  let one = if w == 0 then 1 else 300
+  let two = match w { 0 { 1 } else { 300 } }
+  return if one == two then one else 0
+}

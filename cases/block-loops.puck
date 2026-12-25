@@ -1,0 +1,197 @@
+// What lanes make of loops over blocks beside the three operations (spec/lang.md, Blocks): neighbours, sums of pairs,
+// and numbers held to their type.
+module BlockLoops
+import Chance
+
+/// Tens and ones, of any bytes.
+export fn tens(text: [u8; 64], out: &[u16; 32]) {
+  for i in 0..32 { out[i] = u16(text[2 * i]) * 10 + text[2 * i + 1] }
+}
+
+/// The same of digits, where a hundred fits.
+export fn hundreds(text: [u8 in 0..=99; 32], out: &[u16; 16]) {
+  for i in 0..16 { out[i] = u16(text[2 * i]) * 100 + text[2 * i + 1] }
+}
+
+/// A factor for which the greatest bytes leave the lane.
+export fn too_many(text: [u8; 32], out: &[u16; 16]) {
+  for i in 0..16 { out[i] = wrap(u16(text[2 * i]) * 200 + u16(text[2 * i + 1]) * 100) }
+}
+
+/// Factors that a signed byte holds, with a sum that no signed lane does.
+export fn past_half(text: [u8; 32], out: &[u16; 16]) {
+  for i in 0..16 { out[i] = u16(text[2 * i]) * 100 + u16(text[2 * i + 1]) * 100 }
+}
+
+/// The same over more turns than one block of 64 bytes has.
+export fn past_half_long(from: [u8; 200], out: &[u16; 100]) {
+  for i in 0..100 { out[i] = u16(from[2 * i]) * 100 + u16(from[2 * i + 1]) * 100 }
+}
+
+/// Words.
+export fn thousands(from: [u16 in 0..=9999; 16], out: &[u32; 8]) {
+  for i in 0..8 { out[i] = u32(from[2 * i]) * 10000 + from[2 * i + 1] }
+}
+
+/// The later one weighs more.
+export fn little(from: [u8; 200], out: &[u16; 100]) {
+  for i in 0..100 { out[i] = from[2 * i] + u16(from[2 * i + 1]) * 16 }
+}
+
+/// A sum of pairs.
+export fn weight(from: [u8]) -> u64 {
+  var all: u64 = 0
+  for i in 0..length(from) / 2 { all += u64(from[2 * i]) * 3 + from[2 * i + 1] }
+  return all
+}
+
+/// Shifts.
+export fn shifts(from: [u8; 64], out: &[u8; 64]) {
+  for i in 0..64 { out[i] = (from[i] >> 3) ^ wrap(from[i] << 2) }
+}
+
+/// The two before.
+export fn before(text: [u8; 67], out: &[u8; 64]) {
+  for i in 0..64 { out[i] = (text[i + 3] ^ text[i + 2]) | (text[i + 1] & text[i]) }
+}
+
+/// Held.
+export fn held(a: [u8; 32], b: [u8; 32], out: &[u8; 32]) {
+  for i in 0..32 { out[i] = min(sat(a[i] + b[i]), max(max(a[i] - b[i], 0), 7)) }
+}
+
+/// Held words.
+export fn held_words(a: [u16; 16], b: [u16; 16], out: &[u16; 16]) {
+  for i in 0..16 { out[i] = min(sat(a[i] + b[i]), max(max(a[i] - b[i], 0), 700)) }
+}
+
+property(text: [u8; 200], words: [u16 in 0..=9999; 16], small: [u8 in 0..=99; 32], big: [u16; 32], n: u32 in 0..=200) {
+  let a = stack([u16; 32])
+  tens(text = text[0..64], out = &a)
+  for i in 0..32 { a[i] == u16(text[2 * i]) * 10 + text[2 * i + 1] }
+  let b = stack([u16; 16])
+  hundreds(text = small, out = &b)
+  for i in 0..16 { b[i] == u16(small[2 * i]) * 100 + small[2 * i + 1] }
+  too_many(text = text[0..32], out = &b)
+  for i in 0..16 { b[i] == (u32(text[2 * i]) * 200 + u32(text[2 * i + 1]) * 100) % 65536 }
+  past_half(text = text[0..32], out = &b)
+  for i in 0..16 { b[i] == (u32(text[2 * i]) + text[2 * i + 1]) * 100 }
+  let c = stack([u32; 8])
+  thousands(from = words, out = &c)
+  for i in 0..8 { c[i] == u32(words[2 * i]) * 10000 + words[2 * i + 1] }
+  let d = stack([u16; 100])
+  little(from = text, out = &d)
+  for i in 0..100 { d[i] == text[2 * i] + u16(text[2 * i + 1]) * 16 }
+  past_half_long(from = text, out = &d)
+  for i in 0..100 { d[i] == (u32(text[2 * i]) + text[2 * i + 1]) * 100 }
+  var all: u64 = 0
+  for i in 0..n / 2 { if 2 * i + 1 < 200 { all = wrap(all + u64(text[2 * i]) * 3 + text[2 * i + 1]) } }
+  weight(from = text[0..n]) == all
+  let e = stack([u8; 64])
+  shifts(from = text[0..64], out = &e)
+  for i in 0..64 { e[i] == (text[i] / 8) ^ (u8(text[i] % 64) * 4) }
+  before(text = text[5..72], out = &e)
+  for i in 0..64 { e[i] == (text[i + 8] ^ text[i + 7]) | (text[i + 6] & text[i + 5]) }
+  let f = stack([u8; 32])
+  held(a = text[0..32], b = text[32..64], out = &f)
+  for i in 0..32 {
+    let gap = i32(text[i]) - text[i + 32]
+    f[i] == min(min(u32(text[i]) + text[i + 32], 255), u32(max(gap, 7)))
+  }
+  held_words(a = big[0..16], b = big[16..32], out = &b)
+  for i in 0..16 {
+    let gap = i32(big[i]) - big[i + 16]
+    b[i] == min(min(u32(big[i]) + big[i + 16], 65535), u32(max(gap, 700)))
+  }
+}
+
+// ---- Views of every length from 0 to 200 at every start from 0 to 7
+//
+// Each length at each start is tried with bytes of a number, and what lies beside a view that is written is held to stay.
+// The blocks that are given bytes read them against a page that is not there: at its end, or at its start.
+
+/// Pairs of any bytes, as far as they go.
+export fn pairs(from: [u8], to: &[u16]) where length(from) >= 2 * length(to) {
+  for i in 0..length(to) { to[i] = u16(from[2 * i]) * 10 + from[2 * i + 1] }
+}
+
+/// Pairs of words.
+export fn word_pairs(from: [u16 in 0..=9999], to: &[u32]) where length(from) >= 2 * length(to) {
+  for i in 0..length(to) { to[i] = u32(from[2 * i]) * 10000 + from[2 * i + 1] }
+}
+
+/// A byte with the two before it.
+export fn with_two_before(from: [u8], to: &[u8]) where length(from) >= length(to) + 2 {
+  for i in 0..length(to) { to[i] = (from[i + 2] ^ from[i + 1]) | (from[i] & 15) }
+}
+
+/// Bytes shifted both ways and held.
+export fn shifted_and_held(from: [u8], to: &[u8]) where length(from) == length(to) {
+  for i in 0..length(to) { to[i] = max(sat((from[i] >> 3) + wrap(from[i] << 2)), 9) }
+}
+
+fn mixed(seed: u32, i: u32) -> u8 { return wrap(u8(Chance.splitmix64(seed = seed, index = i) >> 40)) }
+
+// All that is asked of [own], with 7 beside what is written.
+fn holds(own: [u8], start: u32 in 0..8) -> bool where length(own) <= 200 {
+  let n = length(own)
+  let count = n / 2
+  let two = stack([u16; 108])
+  for i in 0..108 { two[i] = 7 }
+  pairs(from = own, to = &two[start..start + count])
+  for i in 0..108 {
+    let nth = i - start
+    if two[i] != (if nth < 0 or nth >= count then 7 else u16(own[2 * nth]) * 10 + own[2 * nth + 1]) { return false }
+  }
+  var all: u64 = 0
+  for i in 0..count { all = wrap(all + u64(own[2 * i]) * 3 + own[2 * i + 1]) }
+  if weight(from = own) != all { return false }
+  let one = stack([u8; 208])
+  for i in 0..208 { one[i] = 7 }
+  let rest = sat(n - 2)
+  if n >= rest + 2 { with_two_before(from = own, to = &one[start..start + rest]) }
+  for i in 0..208 {
+    let nth = i - start
+    let want = if nth < 0 or nth >= rest then 7 else (own[nth + 2] ^ own[nth + 1]) | (own[nth] & 15)
+    if one[i] != want { return false }
+  }
+  shifted_and_held(from = own, to = &one[start..start + n])
+  for i in 0..n {
+    let b = u32(own[i])
+    if one[start + i] != max(min(b / 8 + b * 4 % 256, 255), 9) { return false }
+  }
+  for i in start + n..208 { if one[i] != 7 { return false } }
+  return true
+}
+
+// Every length at every start of what is read and of what is written.
+property(start: u32 in 0..8, n: u32 in 0..=200, seed: u32 in 0..4) {
+  let from = stack([u8; 208])
+  for i in 0..208 { from[i] = mixed(seed = seed, i = i) }
+  holds(own = from[start..start + n], start = (start * 3 + seed) % 8)
+}
+
+property(from: [u8; 208], start: u32 in 0..8, n: u32 in 0..=200, wide: bool) {
+  let at = if wide then 208 - n else start
+  let own = from[at..][0..n] else { return false }
+  holds(own = own, start = start)
+}
+
+fn pairs_of_words(own: [u16 in 0..=9999], start: u32 in 0..8) -> bool where length(own) <= 200 {
+  let count = length(own) / 2
+  let to = stack([u32; 108])
+  for i in 0..108 { to[i] = 7 }
+  word_pairs(from = own, to = &to[start..start + count])
+  for i in 0..108 {
+    let nth = i - start
+    let want = if nth < 0 or nth >= count then 7 else u32(own[2 * nth]) * 10000 + own[2 * nth + 1]
+    if to[i] != want { return false }
+  }
+  return true
+}
+
+property(from: [u16 in 0..=9999; 208], start: u32 in 0..8, n: u32 in 0..=200, wide: bool) {
+  let at = if wide then 208 - n else start
+  let own = from[at..][0..n] else { return false }
+  pairs_of_words(own = own, start = start)
+}

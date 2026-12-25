@@ -1,0 +1,101 @@
+/// A choice under an `else` whose value the other operand is worked out in front of. What converts it stood where it
+/// had been, in front of it, and read the first parameter.
+module ChoicesBesideSums
+
+fn times(k: u32, a: u32, b: u32, c: u32) -> u32 { return (if k == 0 then a - 1 else c) * (a + b) else 0 }
+fn less_element(k: u32, b: u16, v: [u16; 3]) -> u16 { return ((if k == 0 then b + b else 0) - v[k]) else 0 }
+
+// A sum in both ways, and the same sum or name in a way and beside the choice.
+fn same_sum(k: u32, a: u32, b: u32) -> u32 { return (if k == 0 then a else a + b) * (a + b) else 77 }
+fn same_name(k: u32, b: u32, c: u32) -> u32 { return (if k == 1 then b + 2 else c) - (c * b) else 77 }
+fn sums(k: u32, a: u32, b: u32, c: u32) -> u32 { return (match k { 0 { a + 2 } else { a + b } }) * (c * 2) else 77 }
+
+example {
+  times(k = 4, a = 5, b = 6, c = 7) == 77
+  times(k = 0, a = 5, b = 6, c = 7) == 44
+  times(k = 0, a = 0, b = 6, c = 7) == 0
+  same_sum(k = 3, a = 5, b = 2) == 49
+  same_name(k = 0, b = 0, c = 9) == 9
+  sums(k = 5, a = 5, b = 3, c = 1) == 16
+  sums(k = 0, a = 5, b = 3, c = 1) == 14
+}
+example {
+  let v = stack([5u16, 6, 7])
+  less_element(k = 0, b = 40, v = v) == 75
+  less_element(k = 1, b = 40, v = v) == 0
+  less_element(k = 400000000, b = 40, v = v) == 0
+}
+
+// A choice in a way of a choice, of which each has a part that asks its own carry, or none that can leave the type. Beside
+// each other they are asked in one type.
+fn in_ways(k: u32, a: u32, w: u32, b: u8, v: [u32; 7]) -> u32 {
+  return (if w == 0 then (if k == 0 then a + 1 else u8(a)) - a
+      else if w == 1 then (if k == 0 then v[k] + 1 else a + 1) * (a - b)
+      else if w == 2 or w == 3 then a - 1
+      else a)
+      else 77
+}
+fn in_ways_model(k: u32, a: u32, w: u32, b: u8, v: [u32; 7]) -> u32 {
+  if w == 0 and k != 0 and a > 255 { return 77 }
+  let all: i128 = if w == 0 then (if k == 0 then 1 else 0)
+      else if w == 1 then (if k == 0 then i128(v[0]) + 1 else i128(a) + 1) * (i128(a) - b)
+      else if w < 4 then i128(a) - 1
+      else a
+  return u32(all) else 77
+}
+fn in_words(k: u32, w: u32, a: u64, b: u64, c: u64) -> u64 {
+  return a + (match w {
+        0 { (if k == 0 then b + 1 else c) + c }
+        1 { (match k { 0 { b } 1 { c } else { b + c + 1 } }) + 2 }
+        2, 3 { if k == 0 or k == 5 then b else c }
+        else { 1 + (if k == 0 then a / 2 else (if b < c then b + a else 7)) }
+      }) else 77
+}
+fn in_words_model(k: u32, w: u32, a: u64, b: u64, c: u64) -> u64 {
+  let x: u128 = a
+  let y: u128 = b
+  let z: u128 = c
+  let all: u128 = if w == 0 then wrap((if k == 0 then y + 1 else z) + z)
+      else if w == 1 then wrap((if k == 0 then y else if k == 1 then z else y + z + 1) + 2)
+      else if w < 4 then (if k == 0 or k == 5 then y else z)
+      else wrap(1 + (if k == 0 then x / 2 else if b < c then y + x else 7))
+  return u64(wrap(all + x)) else 77
+}
+fn near(which: u32, a: u64) -> u64 {
+  return if which == 0 then wrap(0 - (a & 3)) else if which == 1 then a & 3 else if which == 2 then a >> 1 else a
+}
+property(k: u32 in 0..6, a: u32, w: u32 in 0..6, b: u8, small: bool) {
+  let v = stack([1u32, 2, 0xFFFFFFFF, 4, 5, 6, 7])
+  let own = if small then a & 0x1FF else a
+  in_ways(k = k, a = own, w = w, b = b, v = v) == in_ways_model(k = k, a = own, w = w, b = b, v = v)
+}
+property(k: u32 in 0..7, w: u32 in 0..6, a: u64, b: u64, c: u64, which: u32 in 0..64) {
+  let x = near(which = which & 3, a = a)
+  let y = near(which = (which >> 2) & 3, a = b)
+  let z = near(which = which >> 4, a = c)
+  in_words(k = k, w = w, a = x, b = y, c = z) == in_words_model(k = k, w = w, a = x, b = y, c = z)
+}
+
+// Of what no type of 128 bits holds an `else` around has room for more. A way far below that is not cut to the type of the
+// operands, in which it would be missing.
+fn far_apart(k: u32, a: u64, b: u32, c: u32) -> i32 {
+  return a + (match k { 0 { a * (a - c) } 1 { c - 100 } else { b / k } }) else 77
+}
+fn far_apart_as_ways(k: u32, a: u64, b: u32, c: u32) -> i32 {
+  return a + (if k == 0 then a * (a - c) else if k == 1 then c - 100 else b / k) else 77
+}
+fn least_of(k: u32, a: u32, b: u64, v: [u32; 7]) -> i64 {
+  return min(match k { 0 { a * 5 } else { b * (b - a) } }, a) + v[k] else 77
+}
+property(k: u32 in 0..4, a: u64, b: u32, c: u32, which: u32 in 0..64) {
+  let x = near(which = which & 3, a = a)
+  let z = u32(near(which = (which >> 2) & 3, a = c)) else c
+  let whole: i256 = if k == 0 then wrap(i256(x) * (i256(x) - z)) else if k == 1 then i256(z) - 100 else b / max(k, 1)
+  let all = i32(wrap(whole + x)) else 77
+  far_apart(k = k, a = x, b = b, c = z) == all
+  far_apart_as_ways(k = k, a = x, b = b, c = z) == all
+}
+example {
+  far_apart(k = 1, a = 4, b = 5, c = 7) == -89
+  least_of(k = 5, a = 0, b = greatest(u64) - 3, v = stack([4u32, 0, 9, 0, 0, 2, 3])) == 2
+}

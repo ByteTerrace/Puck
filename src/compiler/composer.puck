@@ -118,6 +118,7 @@ export struct Order {
   sheets: [Sheet]
   chosen: [u32]
   cuts: bool           /// Whether a state may lose what no longer fits.
+  graphics: u32 = graphics_vulkan  /// Whom the shaders are for ([graphics_vulkan]).
   before: [u8]
   layouts: [[u8]]
   kinds: [[u8]]
@@ -193,6 +194,7 @@ struct Work {
   kinds: [[u8]]        // The module of each of its blocks.
   theirs: Lists.List(Laid)     // Its layouts.
   cuts: bool           // Whether a state may lose what no longer fits.
+  graphics: u32
 }
 
 // Whether nothing that comes counts any more. A supply that is short is a stop too, which [compose] tells at the end.
@@ -919,8 +921,9 @@ positional fn place(w: &Work) {
 const pass_operations: u64 = 5
 // The bits of 1 as a `float32`: a colour through which nothing is seen.
 const opaque: u32 = 0x3f800000
-// The kind of graphics card that shaders are made for: any that takes SPIR-V.
-const graphics: u32 = 1
+/// Whom the shaders of a frame are for: a card that takes SPIR-V by Vulkan, or a page that takes WGSL.
+export const graphics_vulkan: u32 = 1
+export const graphics_web: u32 = 2
 
 // Where the member [member] of the state that [layout] describes lies in it.
 positional fn member_at(w: &Work, layout: [u8], member: u32) -> u32 {
@@ -992,10 +995,10 @@ positional fn show(w: &Work) {
   }
   frame.passes = passes.used()
   let p = stack(w.pen())
-  if not Blueprints.pass_frame(&p, graphics, &frame) { w.supply.mark_short() }
+  if not Blueprints.pass_frame(&p, w.graphics, &frame) { w.supply.mark_short() }
   w.to.frame = w.written(&p)
   let frames: &[Blueprints.Made] = w.supply.zeros(1)
-  if let one = &frames[0] { one = Blueprints.Made(target = graphics, name = w.digest(w.to.frame)) }
+  if let one = &frames[0] { one = Blueprints.Made(target = w.graphics, name = w.digest(w.to.frame)) }
   plan.frames = frames
 }
 
@@ -1322,6 +1325,7 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
 positional fn compose_all(w: &Work, order: &Order) {
   w.modules = order.modules
   w.sheets = order.sheets
+  w.graphics = order.graphics
   w.chosen = order.chosen
   w.cuts = order.cuts
   w.text = order.before

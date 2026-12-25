@@ -57,7 +57,7 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
   let name = if c.kind(one.node) == .Invoke then c.first(one.node) else Pir.nowhere
   let span = c.tree.span(name)
   let target = b.source[span.start..span.end] else ""
-  let call = if name == Pir.nowhere then c.names.text(to.name) else target
+  let call = if name == Pir.nowhere then c.told_name(to.name) else target
   b.c = if into != "" then c.kept.joined(["in what `", into, "` shows"]) else "in room that it takes"
   b.tell(
     .E011,
@@ -96,7 +96,7 @@ export positional fn spent(c: &Checking.Checking, node: u32, by: u32, name: u32,
   b.source = c.tree.tokens.source
   let at = c.tree.span(node)
   let end = c.tree.span(by)
-  let text = if name == 0 then "" else c.names.text(name)
+  let text = if name == 0 then "" else c.told_name(name)
   b.c = b.source[end.start..end.end] else ""
   b.tell(
     .E019,
@@ -126,7 +126,7 @@ export positional fn made_again(c: &Checking.Checking, node: u32, by: u32, name:
   b.source = c.tree.tokens.source
   let at = c.tree.span(node)
   let end = c.tree.span(by)
-  let text = if name == 0 then "" else c.names.text(name)
+  let text = if name == 0 then "" else c.told_name(name)
   b.tell(
     .E019,
     at.start,

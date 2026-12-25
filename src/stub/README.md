@@ -8,6 +8,9 @@ The [selector](../selector/selector.puck) and stub share the
 Match `--selected` to a marked trial before recording its start. `tried`
 can survive rollback. Keep file I/O off the thread calling `ready`.
 
+A page of the web takes its [map](web/launcher/map.puck) for the one here, and files that
+[page.js](web/page.js) has in memory for those of a disk ([Web](../../spec/web.md)).
+
 ## Quit
 
 Install [quit handlers](../../spec/abi.md#5-the-hosttable-v1) before update or launch.

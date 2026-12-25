@@ -29,7 +29,7 @@ To plant in one module, give its file. For example, `puckc plant src/std/memory/
 selects `Heaps`. Adding `--only Heaps` is refused because no function or constant
 to plant in has that name.
 
-When a module fails, it shows nothing to its importers. They are still checked: what is wrong by itself
+When a module fails, it shows nothing to those that import or name it. They are still checked: what is wrong by itself
 is told, and what only follows from the missing module is passed over.
 An ordinary check stops at the first fault of an item. Only a failed item is checked
 again to write messages while its names and proofs are available. Keep the words and
@@ -135,6 +135,25 @@ Compiler and node estimates reuse one time for calls with the same arguments
 across callers. The build cache keeps estimates until the function or a
 callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
+## The price board
+
+`puckc prices` makes [spec/prices.txt](../../spec/prices.txt) anew and says which lines rose and which fell by more
+than `--by` percent (1), the most first, with how many they are. `puckc prices --between <older> <newer>` says the
+same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
+are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
+
+A line can move though its code is not slower:
+
+- `each` is a turn of the dearest loop, and not one thing that a caller gives. A loop that takes four words a turn where
+  it took one has a dearer turn and is faster.
+- A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %. Loops within
+  others, and those that settle in one of several rhythms, can differ by up to a tenth.
+- A function without a `workload` has the time of its dearer way. Where a choice becomes a jump, the ways are priced
+  apart, and the cheaper one does not show.
+- The plain functions of a module share a program. A function that another one calls too can go into its callers or
+  stay apart by what else the module has.
+- A line for `by the worlds` and one for `usual` also follow the recorded calls and the cases of the block.
+
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
@@ -145,6 +164,8 @@ with inputs that meet its condition.
 
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
+[spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
+long ones, to time what several turns at once make of them.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
@@ -200,6 +221,28 @@ Resume from the checkpoint’s plan. On edits migrate from what the node
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
+## A page of the web
+
+    puckc page --serve
+
+writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
+until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
+that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
+nothing and serves what is there. Any server of files can show the folder, but without the two headers of the
+[server](pageserving.puck) a browser runs a world on one thread.
+
+The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
+the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.
+
+A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The
+line below takes the commands of `puckc` over the sources in the page, such as `check --fix worlds/pinball`,
+`ask Lists`, `run worlds/slice --ticks 600` or `why worlds/slice shape.pos --tick 5 --seed 7`. `show <path>` prints a
+file that one of them wrote.
+
+`puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a program
+for one. No browser is needed to try them: `check` runs each test as WebAssembly too, `states` plays every world as that,
+and so does `run --end web`.
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
@@ -216,7 +259,7 @@ wherever they run. The file of a module is
 [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the text and
 all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
 that `check` was asked for is checked once more with them, unless its [texts are known](#what-a-check-does-again).
-`check --each` keeps only what the cases import, and `seed` takes nothing.
+`check --each` keeps only what the cases import or name, and `seed` takes nothing.
 
 That a line with `=>` holds is kept by itself, in the file `lines` for all modules and commands. Its
 [key](../compiler/kept_proofs.puck) covers all that this follows from: the code of both sides, of `when`
@@ -231,8 +274,8 @@ too much is not kept: each check judges the price that it finds.
 
 That the blocks of a module passed is kept the same way, with the counts that the last line of `check` needs. It is kept
 twice. `check` looks into the file `wholes` first, by [the texts](../compiler/kept_wholes.puck) of the module and of all
-that it leads to: what these import, what the language calls by itself, whose code they call, and who implements an
-interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
+that it leads to: what these import or name, what the language calls by itself, whose code they call, and who
+implements an interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
 is found there is not checked with its blocks, not put together with what it calls, and not tried. Only one that passed
 without a remark is there, so nothing that a full run says is lost. The names of the functions that the memory check
 does not follow come with the module itself, which every command has in any case. So `link`, `prices` and the lines with
@@ -295,6 +338,11 @@ and the options, so a second link of the same sources reads them, finds the prog
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
 
+With `link --upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
+processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
+the processor or its system lacks something, it says what on stderr and ends with 1. So a program made by hand can run
+the code that `check` tries for that target.
+
 `reference` goes the same way. The [pages](referring.puck) of the same sources are the files that the last run
 [wrote](pagebuilds.puck), as long as these have what it put there. Else each page has a key of all that it shows: its
 source, its interface, each place that it names as others see that, and what was made of the
@@ -328,7 +376,8 @@ each, and compares it with a full build. Taking an edit back is the first save o
 A module that was kept has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 
-`puckc states` also saves into worlds that `puckc run` plays, since no build and no
+`puckc states` plays each world twice, as machine code and as WebAssembly that became machine code again
+([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.

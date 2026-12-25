@@ -1,7 +1,7 @@
 /// Tries [StructCopies] on structs whose members come from several places. The struct is written member by member, as
 /// the front end does it, and in most ways that there are ([Way]) a whole one is written to the same address in front
-/// of it or behind it, in pieces of 32 bytes, as `Blocks` does it. Then the steps that the pass left are played, and
-/// each member has to hold what it was given last.
+/// of it or behind it, in pieces of 32 bytes, as `Blocks` does it, or of 64. Then the steps that the pass left are
+/// played, and each member has to hold what it was given last.
 ///
 /// Bytes that no member has may hold anything. No other byte in memory may change.
 module CopyTrials
@@ -61,7 +61,7 @@ positional fn read(c: &Edited.Code, type: Pir.Type, address: u32, at: u32, gap: 
 
 // Runs the steps of [c] over [memory], where what lies behind each of [addresses] begins at a multiple of [room_of].
 positional fn play(c: &Edited.Code, addresses: [u32], memory: &[u8]) {
-  let held: &[u8] = c.room.zeros(32 * u64(c.values.count))
+  let held: &[u8] = c.room.zeros(64 * u64(c.values.count))
   for at in c.order(0) {
     let step = c.step(at)
     if step.op != .constant and step.op != .load and step.op != .store { continue }
@@ -69,9 +69,9 @@ positional fn play(c: &Edited.Code, addresses: [u32], memory: &[u8]) {
     let value = if is_store then c.read_at(at, 0) else c.result(at)
     let type = c.type(value)
     let bytes: u32 = type.kind.bytes()
-    let own = &held[32 * u64(value)..][0..32] else { return }
+    let own = &held[64 * u64(value)..][0..64] else { return }
     if step.op == .constant {
-      for k in 0..min(bytes * type.lanes, 32) {
+      for k in 0..min(bytes * type.lanes, 64) {
         let lane = c.numbers.get(step.extra.at + k / max(bytes, 1)) else 0
         own[k] = wrap(u8(lane >> min(8 * (k % max(bytes, 1)), 127)))
       }
@@ -79,7 +79,7 @@ positional fn play(c: &Edited.Code, addresses: [u32], memory: &[u8]) {
     }
     let nth = Edited.place_in(addresses, c.read_at(at, if is_store then 1 else 0))
     let from = wrap(nth * room_of + u32(clamp(step.number, 0, room_of)))
-    for k in 0..min(bytes * type.lanes, 32) {
+    for k in 0..min(bytes * type.lanes, 64) {
       if is_store { memory[wrap(from + k)] = own[k] else { return } } else { own[k] = memory[wrap(from + k)] else 0 }
     }
   }
@@ -87,6 +87,11 @@ positional fn play(c: &Edited.Code, addresses: [u32], memory: &[u8]) {
 
 // Whether a struct of the members [all], which takes [bytes], comes out right.
 positional fn is_right(all: [Member], bytes: u32 in 0..=most, way: Way) -> bool {
+  return is_right_by(all, bytes, way, 32) and is_right_by(all, bytes, way, 64)
+}
+
+// The same with pieces of [widest] bytes.
+positional fn is_right_by(all: [Member], bytes: u32 in 0..=most, way: Way, widest: u32 in 32..=64) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let m = stack(Pir.Module)
@@ -119,7 +124,7 @@ positional fn is_right(all: [Member], bytes: u32 in 0..=most, way: Way) -> bool 
     if way == (if k == 0 then Way.turned else Way.under) {
       var done: u32 = 0
       while done < bytes bound most {
-        let one = StructCopies.tile(bytes, done)
+        let one = StructCopies.tile(bytes, done, widest)
         c.room.push(&puts, Put(value = read(&c, StructCopies.type_of(one.bytes), a, one.at, 0, front), at = one.at))
         done = max(sat(one.at + one.bytes), done + 1)
       }
@@ -146,7 +151,7 @@ positional fn is_right(all: [Member], bytes: u32 in 0..=most, way: Way) -> bool 
     let row = Pir.Step(op = .store, traits = .loose, gap = wrap(u8(one.gap)), number = one.at)
     let _ = c.add(row, [one.value, to], c.no_values(), end)
   }
-  let _ = StructCopies.run(&c, false)
+  let _ = StructCopies.run(&c, false, widest)
   let memory = stack([u8; 3 * room_of])
   for k in 0..3 * room_of { memory[k] = wrap(u8(k * 167 + k / 256 * 29)) }
   let before = stack([u8; 3 * room_of])

@@ -1,0 +1,43 @@
+// A table of functions that another module declares, and one of functions of other modules.
+module Tools
+/// What can be done with two numbers.
+export struct Tool { name: [u8] does: fn(a: u32, b: u32) -> u32 }
+
+/// Adds two numbers.
+export fn add(a: u32, b: u32) -> u32 { return wrap(a + b) }
+// Nobody else can name this one, and all can call it through the table.
+fn mix(a: u32, b: u32) -> u32 { return a ^ rotl(b, 5) }
+fn mask(a: u32, b: u32) -> u32 { return a & b }
+
+/// The tools that come with it.
+export const tools: [Tool; 3] = [
+  Tool(name = "add", does = add),
+  Tool(name = "mix", does = mix),
+  Tool(name = "mask", does = mask)
+]
+/// The same functions alone.
+export const plain: [fn(a: u32, b: u32) -> u32; 3] = [add, mix, mask]
+/// Two of them in turn, which are found by a table of bytes.
+export const turns: [fn(a: u32, b: u32) -> u32; 12] = [add, mix, add, mix, add, mix, add, mix, add, mix, add, mix]
+/// The one that is meant where nobody says one.
+export const usual: Tool = Tool(name = "usual", does = mix)
+
+module Shed
+import Tools
+
+fn first(a: u32, b: u32) -> u32 { let _ = b return a }
+
+const own: [Tools.Tool] = [Tools.Tool(name = "first", does = first), Tools.Tool(name = "sum", does = Tools.add)]
+
+property(at: u32 in 0..3, a: u32, b: u32) {
+  let said = match at { 0 { wrap(a + b) } 1 { a ^ rotl(b, 5) } 2 { a & b } }
+  Tools.tools[at].does(a = a, b = b) == said
+  Tools.plain[at](a = a, b = b) == said
+  Tools.usual.does(a = a, b = b) == a ^ rotl(b, 5)
+  all(for i in 0..length(Tools.turns) { Tools.turns[i](a = a, b = b) == Tools.plain[i % 2](a = a, b = b) })
+}
+example {
+  own[0].does(a = 7, b = 9) == 7
+  own[1].does(a = 7, b = 9) == 16
+  Tools.tools[1].name == "mix" and own[1].name == "sum"
+}

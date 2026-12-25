@@ -179,7 +179,19 @@ export positional fn common(c: &Checking.Checking, a: Checking.Found, b: Checkin
   if c.chooses or a.kind == b.kind or not a.kind.is_integer() or not b.kind.is_integer() { return (a, b) }
   if Bounds.full(b.kind).within(Bounds.full(a.kind)) { return (a, Operators.into(&c, b, a.kind)) }
   if Bounds.full(a.kind).within(Bounds.full(b.kind)) { return (Operators.into(&c, a, b.kind), b) }
+  // Where only the type counts, a choice between numbers without one goes as such a number does.
+  if c.weighs and is_choice_of_bare(&c, a) and c.range(a).within(Bounds.full(b.kind)) {
+    return (Operators.turn(&c, a, b.kind), b)
+  }
+  if c.weighs and is_choice_of_bare(&c, b) and c.range(b).within(Bounds.full(a.kind)) {
+    return (a, Operators.turn(&c, b, a.kind))
+  }
   return (a, b)
+}
+
+/// Whether [found] is a number without a type, or a choice between such numbers.
+export positional fn is_choice_of_bare(c: &Checking.Checking, found: Checking.Found) -> bool {
+  return is_bare(found) or (found.gives == .value and c.draft.known(found.value)[0].is_bare)
 }
 
 // The most sums and conversions around a name that [is_named] looks through.

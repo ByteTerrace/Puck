@@ -12,6 +12,7 @@ import Executables
 import Memory
 import Spans
 import Texts
+import Unwinding
 
 const page: u64 = 4096
 
@@ -295,14 +296,6 @@ positional fn put_needs(f: &File, image: &Executables.Image) -> u32 {
 // where they stand; code counted by 1, data by -8. At the first instruction the frame begins 8 bytes above RSP, and the
 // return address lies right below it.
 const at_entry = [1u8, 'z', 'R', 0, 1, 0x78, 16, 1, 0x1B, 0x0C, 7, 8, 0x90, 1]
-// After `push rbp`: the frame begins 16 bytes above RSP, and the caller's RBP lies there.
-const after_push = [0x0Eu8, 16, 0x86, 2]
-// After `mov rbp, rsp`: from here on it is counted from RBP.
-const after_move = [0x0Du8, 6]
-// At a `ret` RBP is the caller's again and the frame is as at the start. What held before it is remembered.
-const at_return = [0x0Au8, 0x0C, 7, 8, 0xC6]
-// Behind it, that holds again.
-const after_return = [0x0Bu8]
 // The entry of the program has no caller.
 const outermost = [0x07u8, 16]
 
@@ -317,6 +310,40 @@ positional fn advance(t: &Executables.Tape, by: u32) {
   } else {
     t.put_low(0x04 | (u64(by) << 8), 5)
   }
+}
+
+// What stands here is remembered (DW_CFA_remember_state), or stands again.
+const remember = [0x0Au8]
+const remembered = [0x0Bu8]
+
+positional fn is_like(a: Unwinding.Stand, b: Unwinding.Stand) -> bool {
+  return a.based == b.based and a.bytes == b.bytes and a.kept == b.kept
+}
+
+// Writes how the frame stands from here on, where it stood as [was] says. DW_CFA_def_cfa takes a register and an offset,
+// and _def_cfa_register and _def_cfa_offset one of them. RBP is found 16 bytes below the frame, or as it was at the start.
+positional fn put_stand(t: &Executables.Tape, was: Unwinding.Stand, now: Unwinding.Stand) {
+  if now.based != was.based and now.bytes != was.bytes {
+    t.put([0x0C, if now.based then 6 else 7])
+    put_leb(&t, now.bytes)
+  } else if now.based != was.based {
+    t.put([0x0D, if now.based then 6 else 7])
+  } else if now.bytes != was.bytes {
+    t.put([0x0E])
+    put_leb(&t, now.bytes)
+  }
+  if now.kept and not was.kept { t.put([0x86, 2]) }
+  if was.kept and not now.kept { t.put([0xC6]) }
+}
+
+// Writes a number in groups of 7 bits, the lowest first (ULEB128).
+positional fn put_leb(t: &Executables.Tape, number: u32) {
+  var left = number
+  while left > 127 bound 5 {
+    t.put_low((left & 127) | 128, 1)
+    left = left >> 7
+  }
+  t.put_low(left, 1)
 }
 
 // Writes the frames of all functions, and says where each lies.
@@ -340,19 +367,25 @@ positional fn put_frames(f: &File, image: &Executables.Image) {
     t.skip(1)
     if one.begin == image.entry {
       t.put(outermost)
-    } else if one.unwind.count != 0 {
-      advance(&t, 1)
-      t.put(after_push)
-      advance(&t, 3)
-      t.put(after_move)
-      var last: u32 = 4
-      for k in 0..one.returns.count {
-        let place = one.returns.get(image.returns, k) else { break }
-        advance(&t, wrap(place - last))
-        t.put(at_return)
-        advance(&t, 1)
-        t.put(after_return)
-        last = wrap(place + 1)
+    } else {
+      let stands = one.stands.of(image.stands) else []
+      var now = Unwinding.Stand()
+      var last: u32 = 0
+      var remembers = false
+      for k in 0..length(stands) {
+        let next = stands[k]
+        advance(&t, sat(next.at - last))
+        last = next.at
+        if remembers {
+          t.put(remembered)
+          remembers = false
+        } else {
+          // Behind a return mostly stands what stood in front of its end.
+          remembers = next.bytes == 8 and is_like(stands[k + 1] else next, now)
+          if remembers { t.put(remember) }
+          put_stand(&t, now, next)
+        }
+        now = next
       }
     }
     t.align(8)

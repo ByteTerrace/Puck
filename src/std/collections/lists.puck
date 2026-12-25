@@ -81,10 +81,11 @@ export fn set(of: &List(T), index: i64, item: T) -> bool where T in any {
 
 /// Puts [item] at the end. Returns `false`, and changes nothing, if the list is full.
 export fn push(to: &List(T), item: T) -> bool where T in any {
-  let own = to
-  if own.count >= length(own.memory) { return false }
-  own.memory[own.count] = item
-  to = List(memory = own.memory, count = own.count + 1)
+  let at = to.count
+  if at >= length(to.memory) { return false }
+  // The count comes first, as nothing is known of a list any more after a write to memory that could be its own.
+  to.count = at + 1
+  to.memory[at] = item
   return true
 }
 
@@ -93,8 +94,8 @@ export fn push(to: &List(T), item: T) -> bool where T in any {
 export fn push_all(to: &List(T), items: [T]) -> bool where T in any {
   let own = to
   let free = own.memory[own.count..own.count + length(items)] else { return false }
-  for i in 0..length(items) { free[i] = items[i] }
   to = List(memory = own.memory, count = own.count + length(items))
+  for i in 0..length(items) { free[i] = items[i] }
   return true
 }
 
@@ -154,9 +155,9 @@ export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
   let own = to
   let count = own.count
   if index < 0 or index > count or count >= length(own.memory) { return false }
+  to = List(memory = own.memory, count = count + 1)
   for k in 0..count - index { own.memory[count - k] = own.memory[count - k - 1] }
   own.memory[index] = item
-  to = List(memory = own.memory, count = count + 1)
   return true
 }
 
@@ -174,10 +175,10 @@ workload long(used: u32 in 1000..1024, at: u32 in 0..32) {
 
 /// Takes the last element away and returns it, or returns `none` if the list is empty.
 export fn pop(from: &List(T)) -> T? where T in any {
-  let own = from
-  if own.count == 0 { return none }
-  from = List(memory = own.memory, count = own.count - 1)
-  return own.memory[own.count - 1]
+  let count = from.count
+  if count == 0 { return none }
+  from.count = count - 1
+  return from.memory[count - 1]
 }
 
 /// Takes the element at [index] away and returns it, or returns `none` where the list has none. This costs more the
@@ -187,8 +188,8 @@ export fn remove(from: &List(T), index: i64) -> T? where T in any {
   let own = from
   let items = own.memory[0..own.count]
   let gone = items[index] else { return none }
-  for i: i64 in index + 1..length(items) { items[i - 1] = items[i] }
   from = List(memory = own.memory, count = own.count - 1)
+  for i: i64 in index + 1..length(items) { items[i - 1] = items[i] }
   return gone
 }
 
@@ -210,8 +211,8 @@ export fn swap_remove(from: &List(T), index: i64) -> T? where T in any {
   let own = from
   let items = own.memory[0..own.count]
   let gone = items[index] else { return none }
-  items[index] = items[length(items) - 1]
   from = List(memory = own.memory, count = own.count - 1)
+  items[index] = items[length(items) - 1]
   return gone
 }
 
@@ -226,7 +227,8 @@ export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 wher
   var kept: u32 = 0
   for i in 0..length(items) {
     let it = items[i]
-    // The place is written in any case, so that no processor has to guess what the rule says.
+    // The place is written in any case, so that no processor has to guess what the rule says, and one with masks moves
+    // the elements of a whole block together.
     items[kept] = it
     kept += if predicate(it = it) then 0 else 1
   }
@@ -257,10 +259,17 @@ property(picked: u32 in 0..1024, n: u32 in 0..=10, spare: u32 in 0..=2) {
 }
 
 // About a quarter of a short list goes.
-workload(picked: u32x2, used: u32 in 1..=32) {
+workload usual(picked: u32x2, used: u32 in 1..=32) {
   let list = stack(List(memory = stack([u32; 32]), count = used))
   for i in 0..used { list.set(index = i, item = i) }
   remove_where(from = &list, predicate = (it) { ((picked.x & picked.y) >> (it % 32)) & 1 != 0 })
+}
+
+// And of a long one, by what the elements are.
+workload long(seed: u32, used: u32 in 1000..=1024) {
+  let list = stack(List(memory = stack([u32; 1024]), count = used))
+  for i in 0..used { list.set(index = i, item = wrap(wrap(seed + i) * 0x9E3779B1)) }
+  remove_where(from = &list, predicate = (it) { it < 1 << 30 })
 }
 
 /// Takes elements away from the end until no more than [count] are left. A list that holds no more stays as it is. This

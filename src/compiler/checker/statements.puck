@@ -965,11 +965,11 @@ positional fn first_part(c: &Checking.Checking, node: u32) -> Rest {
   }
   let inner = if is_open and not is_end(&c, node) then Matches.first_inside(&c, node) else nowhere
   if inner != nowhere and last != inner {
-    let type = asked_inside(&c, node, inner) else {
+    let asked = asked_inside(&c, node, inner) else {
       c.stop(.deep_statements, node)
       return Rest()
     }
-    work_out(&c, node, inner, Checking.Valued(node = inner, type = type))
+    work_out(&c, node, inner, asked)
     return Rest(part = .given)
   }
   if value != nowhere and last != value {
@@ -1297,6 +1297,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
     if c.telling and c.why == .fault { TellEffects.local(&c, node, type) }
   } else if c.kind(last) == .Match or c.kind(last) == .Block {
     found = Matches.given(&c)
+    Expressions.meets_type(&c, if c.kind(last) == .Match then last else c.part(node, max(c.count(node), 2) - 2), found)
     type = Checking.Said(type = found.type, kind = found.kind, limits = Bounds.full(found.kind))
   } else {
     if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
@@ -1388,6 +1389,7 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   }
   if not c.goes_on() { return }
   if Lanes.is_one(&c, found) {
+    Expressions.meets_type(&c, c.part(node, 1), found)
     apart(&c, node, names, found, changes)
     return
   }
@@ -1705,6 +1707,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
     if c.turn.is_tried { c.stop(.something_that_can_fail, node) } else { TellTypes.always_there(&c, last) }
   }
   if own.type.type == 0 {
+    Expressions.meets_type(&c, last, found)
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
     own.type = Expressions.said_of(found)
   }
@@ -2029,21 +2032,32 @@ positional fn said_by(c: &Checking.Checking, of: u32) -> Checking.Valued {
   return own
 }
 
-// The type that the statement [of] asks of the `match` [node] in the middle of it, if it says one. The statement is
-// tried out up to there, and nothing is kept of its code.
+// What the statement [of] asks of the `match` [node] in the middle of it, as [Matches.inside] notes it. The statement is
+// tried out up to there, and nothing is kept of its code. If it only asks for the type first, it is tried once more with
+// that.
 positional fn asked_inside(
   c: &Checking.Checking,
   of: u32,
   node: u32,
-) -> Checking.Said depth Checking.most_nested bound Views.most {
+) -> Checking.Valued depth Checking.most_nested bound Views.most {
+  let first = tried_inside(&c, of, node, Checking.Said())
+  if not c.goes_on() or not Matches.asked(first).weighs { return first }
+  let type = type_of(&c, node, Matches.Asks(fails = Matches.asked(first).fails, weighs = true))
+  if not c.goes_on() or not type.kind.is_integer() { return first }
+  let second = tried_inside(&c, of, node, type)
+  return if Matches.asked(second).weighs then first else second
+}
+
+// The same, once. Of a number that is worked out it is known that it has the [type], if that is one.
+positional fn tried_inside(c: &Checking.Checking, of: u32, node: u32, type: Checking.Said) -> Checking.Valued {
   let trial = try_out(&c)
-  c.kept.push(&c.valued, Checking.Valued(node = node))
+  c.kept.push(&c.valued, Checking.Valued(node = node, there = Checking.Found(kind = type.kind)))
   mark_written(&c, node, c.tree.node(node).next, nowhere)
   if may_leave(&c, node) or any(for one in c.written.used() { one }) { Matches.refuse(&c, node) }
-  if not c.goes_on() { return given_up(&c, trial).type }
+  if not c.goes_on() { return given_up(&c, trial) }
   let _ = statement(&c, of)
   if c.why == .match_in_an_expression and c.where == node { c.why = .none }
-  return given_up(&c, trial).type
+  return given_up(&c, trial)
 }
 
 // Works out the `match` [node], which stands in [of]. Its arms put their last values into a local. What [of] says of it
@@ -2052,9 +2066,33 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking
   if Matches.valued(&c, node) == nowhere { TellTypes.no_arm(&c, node) }
   var own = said
   own.node = node
-  let is_covered = Matches.is_covered(&c, node)
+  let asks = Matches.asked(said)
+  let is_front = Matches.is_covered(&c, node)
+  let is_covered = asks.fails or is_front
   own.is_said = own.type.type != 0
-  if not own.is_said { own.type = if is_covered then type_of_ends(&c, node) else type_of(&c, node) }
+  // In the middle of an expression the place only says the type of numbers without one.
+  let is_part = said.node == node and not is_front and own.type.kind.is_integer()
+  let found = if asks.exact and (is_part or not own.is_said) then tried_arms(&c, node, asks).there else Checking.Found()
+  if asks.low != .none {
+    own.type = Records.said(&c, c.plain(asks.low))
+  } else if found.said != .none {
+    // Numbers of an expression that works them out exactly are of the type that holds each that an arm gives.
+    own.type = Records.said(&c, c.plain(found.kind))
+    own.there.kind = found.said
+    own.found.said = found.said
+    own.found.is_cut = found.is_cut
+    own.is_said = true
+  } else if not own.is_said or is_part {
+    own.type = type_of(&c, node, Matches.Asks(type = asks.type, fails = is_covered, weighs = not is_front))
+    if own.type.kind.is_integer() { own.found.said = own.type.kind }
+    // The first arm of what is no number and no enum says its value as it stands.
+    own.is_said = own.type.kind.is_integer() or own.type.kind.is_fixed()
+    if Enums.is_choice(&c, own.type.type) {
+      own.is_said = true
+      own.found.is_formula = false
+      own.found.fresh = true
+    }
+  }
   if own.type.type == 0 { c.stop(.type_for_the_value_of_a_match, node) }
   if is_covered {
     // The local has whether there is a value too.
@@ -2280,32 +2318,32 @@ positional fn restore(c: &Checking.Checking, trial: Trial) {
   Looks.shrink(&c, trial.sizes)
 }
 
-// The type of the first value that an arm of [node] ends with. Nothing is kept of the code.
-positional fn type_of(c: &Checking.Checking, node: u32) -> Checking.Said {
-  let part = Matches.valued(&c, node)
-  if part == nowhere { return Checking.Said() }
+// The type of what the arms of [node] end with, as [asks] says it: that of whole numbers is the widest of them, as in a
+// choice, and else the one that the first says. Nothing is kept of the code.
+positional fn type_of(c: &Checking.Checking, node: u32, asks: Matches.Asks) -> Checking.Said {
   for one in c.typed.used() { if one.node == node { return one.type } }
-  let trial = try_out(&c)
-  c.kept.push(&c.valued, Checking.Valued(node = node))
-  let found = Expressions.subject(&c, node)
-  Matches.verify(&c, node, found)
-  let own = Expressions.variant(&c, node, found)
-  let all = Expressions.stretches(&c, node, own)
-  var nth: u32 = 0
-  while c.part(node, wrap(nth + 1)) != part and nth < c.count(node) bound nowhere { nth += 1 }
-  Matches.narrow(&c, all, nth, own.one)
-  if c.goes_on() { arm(&c, node, part, own.of) }
-  let type = given_up(&c, trial).type
-  if c.goes_on() and type.type != 0 { c.kept.push(&c.typed, Checking.Typed(node = node, type = type)) }
+  var type = tried_arms(&c, node, asks).type
+  if type.type == 0 and type.kind == .ptr {
+    var last = asks
+    last.is_last = true
+    type = tried_arms(&c, node, last).type
+  }
+  if not c.goes_on() { return type }
+  if type.type == 0 {
+    let is_whole = c.row(asks.type).is.kind.is_integer()
+    type = Records.said(
+      &c,
+      if type.kind == .fixed64 then c.plain(.fixed64) else if is_whole then asks.type else c.plain(.i32),
+    )
+  }
+  c.kept.push(&c.typed, Checking.Typed(node = node, type = type))
   return type
 }
 
-// The type of what the arms of [node] end with, behind which an `else` stands: that of whole numbers is the widest of
-// them, as in a choice. Nothing is kept of the code.
-positional fn type_of_ends(c: &Checking.Checking, node: u32) -> Checking.Said {
-  for one in c.typed.used() { if one.node == node { return one.type } }
+// Walks the arms of [node] for what they end with, of which [asks] says what is asked. Nothing is kept of the code.
+positional fn tried_arms(c: &Checking.Checking, node: u32, asks: Matches.Asks) -> Checking.Valued {
   let trial = try_out(&c)
-  c.kept.push(&c.valued, Checking.Valued(node = node))
+  c.kept.push(&c.valued, Matches.asking(node, asks))
   let found = Expressions.subject(&c, node)
   Matches.verify(&c, node, found)
   let own = Expressions.variant(&c, node, found)
@@ -2320,11 +2358,7 @@ positional fn type_of_ends(c: &Checking.Checking, node: u32) -> Checking.Said {
     part = c.after(node, part)
     wrap(nth += 1)
   }
-  var type = given_up(&c, trial).type
-  if not c.goes_on() { return type }
-  if type.type == 0 { type = Records.said(&c, c.plain(.i32)) }
-  c.kept.push(&c.typed, Checking.Typed(node = node, type = type))
-  return type
+  return given_up(&c, trial)
 }
 
 // The last value [node] of an arm of the innermost `match` that is a value.
@@ -2332,20 +2366,34 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
   let at = wrap(c.valued.count - 1)
   let own = &c.valued.used()[at] else { return }
   let value = c.part(node, 0)
-  var found = Checking.Found()
-  if own.is_said {
-    found = if Optionals.is_one(&c, own.type.type)
-        then Expressions.ending(&c, value, Optionals.inner(&c, own.type.type))
-        else Expressions.fitted(&c, value, own.type)
-  } else if Matches.is_covered(&c, own.node) {
-    own.type = Expressions.type_beside(&c, own.type, value)
+  let asks = Matches.asked(own)
+  if own.into == nowhere {
+    if asks.exact {
+      own.there = Expressions.exact_beside(&c, own.there, value, asks)
+    } else {
+      own.type = Expressions.type_beside(&c, own.type, value, asks)
+    }
     return
+  }
+  var found = Checking.Found()
+  if Optionals.is_one(&c, own.type.type) {
+    found = Expressions.ending(&c, value, Optionals.inner(&c, own.type.type), asks.low)
+  } else if asks.low != .none {
+    found = Expressions.low(&c, value, asks.low)
+  } else if own.found.said != .none {
+    found = Expressions.exactly(&c, value, asks.type, own.type)
+  } else if own.found.fresh {
+    found = Expressions.fitted_beside(&c, value, own.type)
+  } else if own.is_said {
+    found = Expressions.fitted(&c, value, own.type)
   } else {
     found = Expressions.first_value(&c, value)
     own.type = Expressions.said_of(found)
     own.is_said = true
+    // The place said nothing.
+    own.found.fresh = true
   }
-  if own.into != nowhere { keep_in(&c, Locals.values_of(&c, own.into), found) }
+  keep_in(&c, Locals.values_of(&c, own.into), found)
 }
 
 // What [node] gives in a place of the type [to]. A `match` was worked out by now.
@@ -4103,9 +4151,17 @@ positional fn asked(c: &Checking.Checking, l: &Turns.Loop) -> u32 {
   return ask
 }
 
-// Writes the loop [l]. If its turns are not known by their numbers it is asked in front of it whether there is any.
+// Whether the counting loop [l] is sure to take a turn. What is known of its ends stands in no step that a pass could
+// see: a proof is only put where a step needs one.
+positional fn turns_once(c: &Checking.Checking, l: &Turns.Loop) -> bool {
+  if l.asks != nowhere or c.learned.is_idle { return false }
+  return c.range(l.first).high.more(1 - l.extra).is_within(c.range(l.end).low)
+      or c.learned.proves(&c.draft, l.first.value, 1 - l.extra, l.end.value)
+}
+
+// Writes the loop [l]. If it may take no turn it is asked in front of it whether there is any.
 positional fn put_loop(c: &Checking.Checking, l: &Turns.Loop) {
-  if l.is_indexed {
+  if l.is_indexed or turns_once(&c, &l) {
     put_turns(&c, &l)
     return
   }

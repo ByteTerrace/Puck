@@ -167,16 +167,29 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   }
   if not c.goes_on() { return }
   let open = opened(&c, cycle, parts)
+  if any(for k in 0..count { at(&c, k).cycle == cycle and deepest(&c, parts, parts[k] else 0) > most_open }) {
+    TellTypes.stop(
+      &c,
+      node,
+      .E017,
+      "Calls through a table count twice, and at most 65536 can be open\nhelp: State a smaller depth.",
+    )
+    return
+  }
   let levels = if counted == 0 then open else if counted == members then u64(most) else sat(open * (u64(most) + 1))
   // 1 call makes at most `each` more, each of those as many again, and so on for each level.
   var calls: u64 = if each == 1 then levels else 0
   var many: u64 = 1
   var level: u64 = 0
-  while each != 1 and level < levels and calls < greatest(u64) and many > 0 bound nowhere {
+  // What only chooses a function makes one call for each that it gets, so every other level has no more than the last.
+  let chooses = counted == 0 and any(for k in 0..count { at(&c, k).cycle == cycle and at(&c, k).through != 0 })
+  let steps = if chooses then levels / 2 + 1 else levels
+  while each != 1 and level < steps and calls < greatest(u64) and many > 0 bound nowhere {
     sat(calls += many)
     many = sat(many * each)
     wrap(level += 1)
   }
+  if chooses and each != 1 { calls = sat(calls * 2) }
   if bounded == 0 and calls > greatest(u32) { TellRecursion.total(&c, node) }
   if bounded != 0 { calls = if bounded == members then u64(total) else sat(calls * (u64(total) + 1)) }
   for k in 0..count {
@@ -191,13 +204,17 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   }
 }
 
-// The greatest depth of the functions of the part [part], or 0 for none.
+// The most calls of the functions of the part [part] that can be open at once, by the greatest depth of them, or 0 for
+// none. Between two of them that make it smaller there can be one that only chooses the function of a constant.
 positional fn deepest(c: &Checking.Checking, parts: [u32], part: u32) -> u32 {
   var most: u32 = 0
+  var chooses = false
   for k in 0..u32(min(length(parts), greatest(u32))) {
-    if part != 0 and parts[k] == part { most = max(most, at(&c, k).depth) }
+    if part == 0 or parts[k] != part { continue }
+    most = max(most, at(&c, k).depth)
+    chooses = chooses or at(&c, k).through != 0
   }
-  return most
+  return if chooses then sat(most * 2) else most
 }
 
 // The most calls that can be open at once from one counted call to the next, of all functions of the cycle [cycle].
