@@ -44,8 +44,10 @@ Which of two neighbours to take:
   arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
-- [ByteBlocks](text/byteblocks.puck) for a loop over all bytes of a text: blocks of 64 with the last one filled up, for
-  `positions`, `look_up` and `pack`, and eight bytes as one number for texts that are shorter than a block.
+- For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
+  up, for `positions`, `look_up` and `pack`. [ByteWords](memory/bytewords.puck) takes eight bytes as one number, for views
+  that are shorter than a block, and marks those of them that somebody looks for. [AsciiWords](text/asciiwords.puck)
+  reads and writes the digits in such a word, and compares its letters without regard to capitals.
 - [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, also numbers in
   groups of 7 bits (LEB128), which [Supplies](collections/supplies.puck) writes, and [Pens](pens.puck) for a record
   that is both written and read here, so that its order is said once.
