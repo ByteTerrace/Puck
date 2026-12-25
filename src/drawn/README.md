@@ -19,7 +19,7 @@ It starts `puckc` through the [stub](../stub/README.md). With `--web` that runs 
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
 | `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
-| `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`. In half of them a `property` hands the same functions views at either end of a page |
+| `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`; read and store at places that a turn makes, such as `i % 7`, `(i >> 1) & 15` or `6 - i % 7`, from the same view, the other one or a row on the stack. In half of them a `property` hands the same functions views at either end of a page |
 | `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call |
 | `fields` | Do one thing to all fields of a struct or to the words of a `u256`, or to all fields but one another way, by loops over up to 130 elements of rows that often lie over each other; a turn has up to three such statements, and a later one mostly reads what the one before it stored |
 | `orders` | Do up to five things a turn, one after the other, to three rows of numbers or of structs, over up to 300 elements: store a whole element, one field or each field, some only where a number is odd, made of what the rows hold at that moment. Rows often lie over each other, and in some loops one goes back while the others go on |
@@ -178,6 +178,11 @@ in those, and in the lanes that shift by counts of their own, `rows` finds in 3,
 | A division takes a factor that is right for most numbers only | 5 |
 | The place where a store goes on lies one block too low | 7 |
 | Of several blocks only the last one is asked whether the loop ends | Seldom: 3 |
+
+Places like `i % 7` came in after a loop over `a[t % 3]` had taken the remainder of its first turn for a number known
+before the loop, and read on from there. In 3,000 programs `rows` finds that in 143 and 150, at two seeds, as a read
+outside all memory or as a wrong number. With `--web` it finds 146 and 155: the WebAssembly was one that a browser would
+refuse.
 
 Raw code may share its memory with other threads, so the compiler takes nothing there for known. That
 is why only half of `rows`, and one in seven of `shared`, are raw modules with a `property` over a page: a kind
