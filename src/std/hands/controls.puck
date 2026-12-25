@@ -1,0 +1,143 @@
+/// One vocabulary for all that a player can touch: each key, button, half of a stick, turn of a wheel and finger has a
+/// number and a name, whatever device it lies on. Bindings (`Commands`) and pictures ([Glyphs]) name them by it.
+module Controls
+import Gamepads
+
+/// How many numbers there are.
+export const most: u32 = 512
+/// No control.
+export const nothing: u32 = 0
+/// The keys are the numbers below 256, by their places: KEY_A of `input-event-codes.h` is 30 on every system.
+export const keys_end: u32 = 256
+/// The first button of a pad. The others follow as the bits of [Gamepads.Buttons].
+export const first_button: u32 = 256
+/// The first button of the mouse. The others follow: left, right, middle, and what else it has.
+export const first_click: u32 = 320
+/// The wheel, one step of it each time.
+export const wheel_up: u32 = 336
+export const wheel_down: u32 = 337
+export const wheel_left: u32 = 338
+export const wheel_right: u32 = 339
+/// The halves of the sticks as buttons: left, right, up, down of the left stick, and then those of the right one.
+export const first_half: u32 = 352
+/// How far the triggers are pulled, the left one first.
+export const left_trigger: u32 = 360
+export const right_trigger: u32 = 361
+/// What goes in two directions at once.
+export const left_stick: u32 = 368
+export const right_stick: u32 = 369
+export const mouse: u32 = 370          /// How far the mouse went.
+export const turning: u32 = 371        /// How the pad was turned in the hands: to the right, and down.
+export const right_pad: u32 = 372      /// How far a finger went on the touchpad, or on the right one of two.
+export const left_pad: u32 = 373
+/// The fingers on the screen in the order in which they came, and the tip of a pen.
+export const first_finger: u32 = 384
+export const fingers: u32 = 10
+export const pen: u32 = 394
+
+/// Returns the number of the button [one] of a pad, which is a single one.
+export positional fn button(one: Gamepads.Buttons) -> u32 in 256..=320 { return first_button + tzcnt(u32(one)) }
+
+/// Something that a control did at [time], which counts microseconds and begins again after 71 minutes. A button has 1
+/// for down and 0 for up. A stick has x in the lower and y in the upper half of [value], from -32767 to 32767 and +y
+/// down. What the mouse, a touchpad or a hand moved has its way there, and a trigger how far it is pulled.
+export struct Change { control: u16 = 0 value: i32 = 0 time: u32 = 0 }
+
+/// Puts two numbers into one value of a [Change], or of an event.
+export positional fn pair(x: i32, y: i32) -> i32 {
+  return wrap(i32((u32(clamp(y, -32768, 32767) & 0xFFFF) << 16) | u32(clamp(x, -32768, 32767) & 0xFFFF)))
+}
+
+/// The two numbers in [value].
+export positional fn lower(value: i32) -> i16 { return wrap(i16(value)) }
+export positional fn upper(value: i32) -> i16 { return wrap(i16(value >> 16)) }
+
+property(x: i16, y: i16) {
+  let both = pair(x, y)
+  lower(both) == x and upper(both) == y
+}
+
+// ---- Names
+
+positional struct Named { number: u16 name: [u8] }
+// The keys, by what stands on them in the United States. What a layout writes there is another matter ([Glyphs.Letters]).
+const named: [Named] = [
+  (1, "escape"), (2, "1"), (3, "2"), (4, "3"), (5, "4"), (6, "5"), (7, "6"), (8, "7"), (9, "8"), (10, "9"), (11, "0"),
+  (12, "minus"), (13, "equal"), (14, "backspace"), (15, "tab"), (16, "q"), (17, "w"), (18, "e"), (19, "r"), (20, "t"),
+  (21, "y"), (22, "u"), (23, "i"), (24, "o"), (25, "p"), (26, "left_bracket"), (27, "right_bracket"), (28, "enter"),
+  (29, "left_control"), (30, "a"), (31, "s"), (32, "d"), (33, "f"), (34, "g"), (35, "h"), (36, "j"), (37, "k"),
+  (38, "l"), (39, "semicolon"), (40, "quote"), (41, "backquote"), (42, "left_shift"), (43, "backslash"), (44, "z"),
+  (45, "x"), (46, "c"), (47, "v"), (48, "b"), (49, "n"), (50, "m"), (51, "comma"), (52, "period"), (53, "slash"),
+  (54, "right_shift"), (55, "keypad_star"), (56, "left_alt"), (57, "space"), (58, "caps_lock"), (59, "f1"), (60, "f2"),
+  (61, "f3"), (62, "f4"), (63, "f5"), (64, "f6"), (65, "f7"), (66, "f8"), (67, "f9"), (68, "f10"), (69, "num_lock"),
+  (70, "scroll_lock"), (71, "keypad_7"), (72, "keypad_8"), (73, "keypad_9"), (74, "keypad_minus"), (75, "keypad_4"),
+  (76, "keypad_5"), (77, "keypad_6"), (78, "keypad_plus"), (79, "keypad_1"), (80, "keypad_2"), (81, "keypad_3"),
+  (82, "keypad_0"), (83, "keypad_point"), (86, "left_angle"), (87, "f11"), (88, "f12"), (96, "keypad_enter"),
+  (97, "right_control"), (98, "keypad_slash"), (99, "print_screen"), (100, "right_alt"), (102, "home"), (103, "up"),
+  (104, "page_up"), (105, "left"), (106, "right"), (107, "end"), (108, "down"), (109, "page_down"), (110, "insert"),
+  (111, "delete"), (113, "mute"), (114, "volume_down"), (115, "volume_up"), (119, "pause"), (125, "left_super"),
+  (126, "right_super"), (127, "menu"), (163, "media_next"), (164, "media_play"), (165, "media_previous"),
+  (183, "f13"), (184, "f14"), (185, "f15"), (186, "f16"), (187, "f17"), (188, "f18"), (189, "f19"), (190, "f20"),
+  (191, "f21"), (192, "f22"), (193, "f23"), (194, "f24"),
+  (256, "pad.south"), (257, "pad.east"), (258, "pad.capture"), (259, "pad.north"), (260, "pad.west"), (261, "pad.mute"),
+  (262, "pad.left_shoulder"), (263, "pad.right_shoulder"), (264, "pad.left_trigger"), (265, "pad.right_trigger"),
+  (266, "pad.back"), (267, "pad.start"), (268, "pad.guide"), (269, "pad.left_stick.press"),
+  (270, "pad.right_stick.press"), (271, "pad.quick"), (272, "pad.up"), (273, "pad.down"), (274, "pad.left"),
+  (275, "pad.right"), (276, "pad.left_paddle"), (277, "pad.right_paddle"), (278, "pad.left_paddle_low"),
+  (279, "pad.right_paddle_low"), (280, "pad.left_function"), (281, "pad.right_function"), (282, "pad.touchpad.press"),
+  (283, "pad.touchpad_left.press"), (284, "pad.left_stick.touch"), (285, "pad.right_stick.touch"),
+  (286, "pad.left_grip.touch"), (287, "pad.right_grip.touch"),
+  (320, "mouse.left"), (321, "mouse.right"), (322, "mouse.middle"), (323, "mouse.back"), (324, "mouse.forward"),
+  (325, "mouse.6"), (326, "mouse.7"), (327, "mouse.8"), (328, "mouse.9"), (329, "mouse.10"), (330, "mouse.11"),
+  (331, "mouse.12"), (332, "mouse.13"), (333, "mouse.14"), (334, "mouse.15"), (335, "mouse.16"),
+  (336, "mouse.wheel.up"), (337, "mouse.wheel.down"), (338, "mouse.wheel.left"), (339, "mouse.wheel.right"),
+  (352, "pad.left_stick.left"), (353, "pad.left_stick.right"), (354, "pad.left_stick.up"), (355, "pad.left_stick.down"),
+  (356, "pad.right_stick.left"), (357, "pad.right_stick.right"), (358, "pad.right_stick.up"),
+  (359, "pad.right_stick.down"), (360, "pad.left_trigger.pull"), (361, "pad.right_trigger.pull"),
+  (368, "pad.left_stick"), (369, "pad.right_stick"), (370, "mouse.motion"), (371, "pad.turning"),
+  (372, "pad.touchpad"), (373, "pad.touchpad_left"),
+  (384, "touch.1"), (385, "touch.2"), (386, "touch.3"), (387, "touch.4"), (388, "touch.5"), (389, "touch.6"),
+  (390, "touch.7"), (391, "touch.8"), (392, "touch.9"), (393, "touch.10"), (394, "pen.tip")
+]
+
+/// The name of a control, as a file of bindings has it, or an empty text for a number that nobody uses.
+export positional fn name(control: u32) -> [u8] {
+  return first(for it in named where it.number == control { it.name }) else ""
+}
+
+/// Returns the control that is called [name], or 0. A key goes by `key.a` too.
+export fn number(name: [u8]) -> u32 in 0..most {
+  let front = name[0..4] else ""
+  let short = if front == "key." then (name[4..] else "") else name
+  for it in named { if Views.equal(a = it.name, b = short) and it.number < most { return it.number } }
+  return 0
+}
+
+/// Whether a control gives two numbers, as a stick does.
+export positional fn is_way(control: u32) -> bool { return control >= left_stick and control <= left_pad }
+
+/// Whether a control only ever adds to what it did, as the mouse does, and has no place where it rests.
+export positional fn is_motion(control: u32) -> bool { return control >= mouse and control <= left_pad }
+
+property(control: u32 in 0..most) {
+  let text = name(control)
+  text == "" or number(name = text) == control
+}
+example {
+  number(name = "key.w") == 17 and number(name = "pad.south") == button(.south) and number(name = "elbow") == 0
+  name(button(.right_grip_touch)) == "pad.right_grip.touch" and name(first_click + 1) == "mouse.right"
+  is_way(turning) and not is_motion(right_stick) and is_motion(right_pad)
+}
+
+/// From where on a stick or a trigger counts as a button that is down, and below which it is up again, so that a hand
+/// that shakes presses it once.
+export const goes_down: i32 = 16384
+export const goes_up: i32 = 13107
+
+/// Whether an axis at [value] counts as pressed, if it [was] or was not before.
+export fn is_pushed(value: i32, was: bool) -> bool { return value >= (if was then goes_up else goes_down) }
+
+example {
+  is_pushed(value = 16384, was = false) and not is_pushed(value = 16383, was = false)
+  is_pushed(value = 13107, was = true) and not is_pushed(value = 13106, was = true)
+}

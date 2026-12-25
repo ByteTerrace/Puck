@@ -1,0 +1,145 @@
+/// What one player at this machine has at hand, supplied by the node to world seats: the keyboard, the mouse, a gamepad
+/// and the fingers on the screen together, so that a world does not ask which of them somebody plays with.
+module Desks
+import Controls
+import Families
+import Gamepads
+
+/// The devices at the start of a tick, and what they did since the last one. All zeros say that nothing is touched.
+///
+/// A key has the number of its place on the keyboard, whatever it writes there: KEY_A of `input-event-codes.h` is 30 on
+/// every system. Bit `n & 63` of lane `n >> 6` is the key n.
+export struct Desk {
+  down: u64x4 = u64x4(0)           /// The keys that are down.
+  struck: u64x4 = u64x4(0)         /// The keys that went down since the last tick, also those that are up again.
+  moved: i32x2 = i32x2(0)          /// How far the mouse went (+x right, +y down).
+  wheel: i32 = 0                   /// How far its wheel turned, 120 for each step (+ away from the player).
+  wheel_across: i32 = 0            /// The same for one that goes to the sides (+ to the right).
+  buttons: u16 = 0                 /// The buttons of the mouse that are down: bit 0 left, 1 right, 2 middle.
+  clicked: u16 = 0                 /// Those that went down since the last tick.
+  pad: Gamepads.Gamepad = Gamepads.Gamepad()       /// The gamepad, or a finger that stands for one.
+  motion: Motion = Motion()        /// How the pad is held, if the world [asks](../../../spec/input.md) for it.
+  touches: u64x4 = u64x4(0)        /// Fingers and pens. Read them with [touch].
+  touches_more: u64x4 = u64x4(0)
+  touches_last: u64x4 = u64x4(0)
+  presses: u32x4 = u32x4(0)        /// What went down since the last tick and when. Read it with [press].
+  presses_more: u32x4 = u32x4(0)
+  letter: u32 = 0                  /// A letter of the layout of the keyboard, for [Glyphs.Letters].
+  took: Families.Family = .none    /// What the player took up since the last tick, if it is something else.
+  power: Families.Power = .unknown
+  charge: u8 in 0..=100 = 0        /// What the battery of the pad has, in percent, if its [Desk.power] is known.
+}
+
+/// How a pad moves. X goes to the right, y up and z to the player, as somebody holds it who looks at a screen.
+export struct Motion {
+  turned: fixed64x3 = fixed64x3(0)     /// How far it was turned around each since the last tick, in whole turns.
+  pull: fixed64x3 = fixed64x3(0)       /// What it feels of gravity and pushes: (0, 1, 0) at rest.
+  /// How it is held, against how it was when it came. Nothing says where north is, so it can drift around y.
+  pose: unit64x4 = (0, 0, 0, 0)
+}
+
+/// How many touches a desk holds.
+export const touches_most: u32 = 12
+/// How many presses a desk tells the time of. With more, [Desk.struck] and the like still have all of them.
+export const presses_most: u32 = 8
+
+/// What touches.
+export enum Sort: u8 { none = 0 mouse = 1 finger = 2 pen = 3 right_pad = 4 left_pad = 5 }
+
+/// A finger, the tip of a pen, or the mouse while its left button is down and the world does not have it for itself. The
+/// place is a part of the window, or of the touchpad, from its upper left corner on.
+export struct Touch {
+  sort: Sort = .none
+  id: u8 in 0..64 = 0          /// It has this number until it is let go.
+  began: bool = false          /// Since the last tick.
+  ended: bool = false          /// Since the last tick. The next tick has it no more.
+  x: fixed64 in 0..=1 = 0
+  y: fixed64 in 0..=1 = 0
+  force: fixed64 in 0..=1 = 0  /// How hard, or 1 where the device does not say.
+}
+
+// A touch in 64 bits: how hard, y and x in 16 bits each, whether it began and ended, its number in 6 and its sort in 8.
+const force_at: u32 = 48
+const y_at: u32 = 32
+const x_at: u32 = 16
+const began: u64 = 1 << 15
+const ended: u64 = 1 << 14
+
+/// A touch as a desk holds it. [x], [y] and [force] go up to 65,535.
+export fn packed(sort: Sort, id: u32 in 0..64, begins: bool, ends: bool, x: u16, y: u16, force: u16) -> u64 {
+  let front = (u64(force) << force_at) | (u64(y) << y_at) | (u64(x) << x_at)
+  return front | (if begins then began else 0) | (if ends then ended else 0) | (u64(id) << 8) | u8(sort)
+}
+
+/// Returns the [nth] touch of [desk], or `none` if there are not so many.
+export fn touch(desk: Desk, nth: u32) -> Touch? {
+  if nth >= touches_most { return none }
+  let lane = nth & 3
+  let bits = if nth < 4 then desk.touches[lane] else if nth < 8 then desk.touches_more[lane] else desk.touches_last[lane]
+  let sort = Sort(u8(bits & 0xFF)) else { return none }
+  if sort == .none { return none }
+  return Touch(
+    sort = sort,
+    id = u8((bits >> 8) & 63),
+    began = bits & began != 0,
+    ended = bits & ended != 0,
+    x = fixed64((bits >> x_at) & 0xFFFF) / 65535,
+    y = fixed64((bits >> y_at) & 0xFFFF) / 65535,
+    force = fixed64((bits >> force_at) & 0xFFFF) / 65535,
+  )
+}
+
+/// A press and when it was, as a part of the tick: 0 at the beginning.
+export struct Press { control: u16 in 0..Controls.most = 0 at: fixed64 in 0..1 = 0 }
+
+/// Returns the [nth] press since the last tick, the earliest first, or `none` if there were not so many.
+export fn press(desk: Desk, nth: u32) -> Press? {
+  if nth >= presses_most { return none }
+  let bits = if nth < 4 then desk.presses[nth & 3] else desk.presses_more[nth & 3]
+  if bits == 0 { return none }
+  return Press(control = u16(bits & 511), at = fixed64(bits >> 16) / 65536)
+}
+
+/// A press as a desk holds it, [at] as many of 65,536 parts of the tick.
+export fn pressed(control: u32 in 1..Controls.most, at: u16) -> u32 in 1.. { return (u32(at) << 16) | control }
+
+example {
+  let desk = Desk(
+    touches = (packed(sort = .pen, id = 7, begins = true, ends = false, x = 65535, y = 0, force = 65535), 0, 0, 0),
+    presses = (pressed(control = 30, at = 32768), pressed(control = 511, at = 65535), 0, 0),
+  )
+  let one = touch(desk = desk, nth = 0) else { return false }
+  one == Touch(sort = .pen, id = 7, began = true, x = 1, force = 1)
+  touch(desk = desk, nth = 1) == none and touch(desk = desk, nth = 99) == none
+  press(desk = desk, nth = 0) == Press(control = 30, at = 0.5)
+  let last = press(desk = desk, nth = 1) else { return false }
+  last.control == 511 and last.at > 0.9999 and press(desk = desk, nth = 2) == none
+}
+
+/// Whether the key [key] is down.
+export fn is_down(desk: Desk, key: u32 in 0..256) -> bool { return (desk.down[key >> 6] >> (key & 63)) & 1 != 0 }
+
+/// Whether the key [key] went down since the last tick.
+export fn is_struck(desk: Desk, key: u32 in 0..256) -> bool { return (desk.struck[key >> 6] >> (key & 63)) & 1 != 0 }
+
+/// Returns [keys] with the key [key] in it, or without it.
+export fn with_key(keys: u64x4, key: u32 in 0..256, down: bool) -> u64x4 {
+  let bit = 1u64 << (key & 63)
+  let own: u64x4 = (
+    if key >> 6 == 0 then bit else 0,
+    if key >> 6 == 1 then bit else 0,
+    if key >> 6 == 2 then bit else 0,
+    if key >> 6 == 3 then bit else 0
+  )
+  return if down then keys | own else keys & ~own
+}
+
+property(a: u32 in 0..256, b: u32 in 0..256) {
+  var desk = Desk()
+  desk.down = with_key(keys = with_key(keys = desk.down, key = a, down = true), key = b, down = true)
+  is_down(desk = desk, key = a) and is_down(desk = desk, key = b)
+  desk.down = with_key(keys = desk.down, key = a, down = false)
+  is_down(desk = desk, key = b) == (a != b)
+      and not is_down(desk = desk, key = a)
+      and not is_struck(desk = desk, key = b)
+}

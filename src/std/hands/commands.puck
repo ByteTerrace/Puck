@@ -1,0 +1,736 @@
+/// From what the hands do to what the player means: controls are bound to commands, and a world gets the commands of
+/// each tick, whatever the player holds.
+///
+/// A world numbers its commands, exports a table of [Bind] as `commands`, and takes `input told: Commands.Given` on a
+/// `seat`. The node binds outside of the tick, from every report of a device and with its time, so the recorded input is
+/// what the player meant, and no key that somebody typed. The table is a part of the state: a world that changes a row
+/// binds a control anew, and [read] takes rows from a text of the player.
+///
+///     const jump: u32 = 4
+///     const usual: [Commands.Bind] = [
+///       Commands.Bind(control = Controls.left_stick, command = 0, dead = 0.12),
+///       Commands.Bind(control = 30, command = 0, toward = .left),                       // the key A
+///       Commands.Bind(control = 256, command = jump),                                   // the lowest button of a pad
+///       Commands.Bind(control = 57, command = jump)                                     // and the space bar
+///     ]
+///
+/// A program that is no world reads the same: [hear] takes each change of the stream, and [take] tells what came of them.
+module Commands
+import Controls
+import Families
+import Texts
+import Vectors
+import Views
+
+/// How many commands there are, and how many of them, the first ones, can go in two directions by any amount.
+export const most: u32 = 32
+export const ways: u32 = 4
+/// The most rows that a table can have.
+export const binds_most: u32 = 128
+
+/// When a press acts.
+export enum How: u8 {
+  held = 0        /// At once, and the command is on until the control is let go.
+  tap = 1         /// When it is let go before [Bind.after]. If the same control has a row for `double`, once that is over.
+  hold = 2        /// Once it was down for as long as [Bind.after], until it is let go.
+  double = 3      /// With the second press within [Bind.after], until it is let go.
+  toggle = 4      /// At once, and the next press ends it.
+}
+/// Where a command of two directions goes by a row. A stick goes in all of them.
+export enum Toward: u8 { whole = 0 left = 1 right = 2 up = 3 down = 4 }
+
+/// A row of the table: one control and what it does. A row without a control is free.
+export struct Bind {
+  control: u16 in 0..Controls.most = 0
+  with: u16 in 0..Controls.most = 0           /// Has to be down before, as Ctrl in Ctrl+S.
+  with_too: u16 in 0..Controls.most = 0
+  after: u16 = 0                              /// Milliseconds, or 0 for the usual time.
+  command: u8 in 0..most = 0
+  how: How = .held
+  toward: Toward = .whole
+  flips: bool = false                         /// Whether up is down.
+  /// How far a stick, a trigger or a key goes: 1 is all the way. For what moves it is how far 100 steps of the mouse go, or
+  /// the way over a whole touchpad, or a whole turn.
+  scale: fixed64 in -64..=64 = 1
+  dead: fixed64 in 0..=0.9 = 0                /// How far a stick can be from its middle and does nothing.
+  curve: fixed64 in 0..=1 = 0                 /// 0 for a stick that goes evenly, up to 1 for one that is fine in the middle.
+}
+
+/// What a player wants in this tick.
+export struct Given {
+  on: u32 = 0            /// A bit for each command that is on.
+  began: u32 = 0         /// Those that began since the last tick, also if they are over again.
+  ended: u32 = 0
+  way: fixed64x2 in -256..=256 = fixed64x2(0)            /// Where command 0 goes (+x right, +y down).
+  way_too: fixed64x2 in -256..=256 = fixed64x2(0)        /// Command 1,
+  way_third: fixed64x2 in -256..=256 = fixed64x2(0)      /// command 2,
+  way_last: fixed64x2 in -256..=256 = fixed64x2(0)       /// and command 3.
+  times: u64x4 = u64x4(0)          /// When each began. Read them with [began_at].
+  touched: u16 = 0                 /// The control that went down last since the last tick, for who binds anew.
+  took: Families.Family = .none    /// What the player took up since the last tick, if it is something else.
+  letter: u32 = 0                  /// A letter of the layout of the keyboard, for `Glyphs.Letters`.
+}
+
+/// Whether [command] is on, or was for a moment since the last tick.
+export fn is_on(given: Given, command: u32 in 0..most) -> bool { return ((given.on | given.began) >> command) & 1 != 0 }
+
+/// Whether [command] began since the last tick.
+export fn has_begun(given: Given, command: u32 in 0..most) -> bool { return (given.began >> command) & 1 != 0 }
+
+/// Whether [command] ended since the last tick.
+export fn has_ended(given: Given, command: u32 in 0..most) -> bool { return (given.ended >> command) & 1 != 0 }
+
+/// Where in the tick [command] began, in steps of 1/256: 0 at its beginning. It is 0 too for one that did not begin.
+export fn began_at(given: Given, command: u32 in 0..most) -> fixed64 in 0..1 {
+  return fixed64((given.times[command >> 3] >> ((command & 7) * 8)) & 0xFF) / 256
+}
+
+/// Where one of the first commands goes.
+export fn way(given: Given, command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
+  return match command { 0 { given.way } 1 { given.way_too } 2 { given.way_third } 3 { given.way_last } }
+}
+
+// ---- Reading
+
+// What a row does now: whether its command is on by it, whether it waits for its time, and since when.
+export struct Row { on: bool = false waits: bool = false pends: bool = false since: u32 = 0 }
+
+/// What was heard of one player. Zeros say that nothing is down.
+export struct Reader {
+  down: [u64; 8]
+  rows: [Row; binds_most]
+  on: u32
+  began: u32
+  ended: u32
+  began_when: [u32; most]
+  sticks: [i32; 2]
+  triggers: [i32; 2]
+  moved: [[i32; 2]; 4]
+  touched: u16
+}
+
+// How long a tap is at most, how long a hold is at least, and how near two presses are, in milliseconds.
+const usual_after: [u16; 5] = [0, 250, 400, 300, 0]
+
+fn time_of(bind: Bind) -> u32 { return u32(if bind.after != 0 then bind.after else usual_after[u8(bind.how)]) * 1000 }
+
+fn is_down(r: &Reader, control: u32 in 0..Controls.most) -> bool {
+  return (r.down[control >> 6] >> (control & 63)) & 1 != 0
+}
+
+// How many others a row asks for, or none if one of them is up.
+fn company(r: &Reader, bind: Bind) -> u32? {
+  if bind.with != 0 and not r.is_down(bind.with) { return none }
+  if bind.with_too != 0 and not r.is_down(bind.with_too) { return none }
+  return (if bind.with != 0 then 1 else 0) + (if bind.with_too != 0 then 1 else 0)
+}
+
+fn begin(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, time: u32) {
+  if i >= length(binds) { return }
+  let bit = 1u32 << binds[i].command
+  if r.on & bit == 0 {
+    if r.began & bit == 0 { r.began_when[binds[i].command] = time }
+    r.began = r.began | bit
+  }
+  r.on = r.on | bit
+  r.rows[i].on = true
+}
+
+fn end(r: &Reader, binds: [Bind], i: u32 in 0..binds_most) {
+  if i >= length(binds) or not r.rows[i].on { return }
+  r.rows[i].on = false
+  let command = binds[i].command
+  if any(for k in 0..min(length(binds), binds_most) where r.rows[k].on and binds[k].command == command) { return }
+  let bit = 1u32 << command
+  r.on = r.on & ~bit
+  r.ended = r.ended | bit
+}
+
+fn has_double(binds: [Bind], control: u32) -> bool {
+  return any(for it in binds where it.control == control and it.how == .double)
+}
+
+fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32) {
+  let bit = 1u64 << (control & 63)
+  if r.down[control >> 6] & bit != 0 { return }
+  r.touched = control
+  // Of the rows of this control those act that ask for the most others: Ctrl+S is no S.
+  var asked: u32 = 0
+  let count = min(length(binds), binds_most)
+  for i in 0..count {
+    if binds[i].control == control { asked = max(asked, r.company(binds[i]) else 0) }
+  }
+  r.down[control >> 6] = r.down[control >> 6] | bit
+  let is_second = any(for i in 0..count where binds[i].control == control and binds[i].how == .double
+      and r.rows[i].waits and wrap(time - r.rows[i].since) <= time_of(bind = binds[i]))
+  for i in 0..count {
+    let bind = binds[i]
+    if bind.control != control or r.company(bind) != asked { continue }
+    let row = &r.rows[i]
+    match bind.how {
+      held { r.begin(binds = binds, i = i, time = time) }
+      toggle { if row.on { r.end(binds = binds, i = i) } else { r.begin(binds = binds, i = i, time = time) } }
+      tap {
+        // The second of two presses is no tap, and the first was none either.
+        row.waits = not is_second
+        row.pends = row.pends and not is_second
+        row.since = time
+      }
+      hold {
+        row.waits = true
+        row.since = time
+      }
+      double {
+        if row.waits and wrap(time - row.since) <= time_of(bind = bind) {
+          row.waits = false
+          r.begin(binds = binds, i = i, time = time)
+        } else {
+          row.waits = true
+          row.since = time
+        }
+      }
+    }
+  }
+}
+
+fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32) {
+  let bit = 1u64 << (control & 63)
+  if r.down[control >> 6] & bit == 0 { return }
+  r.down[control >> 6] = r.down[control >> 6] & ~bit
+  let doubles = has_double(binds = binds, control = control)
+  for i in 0..min(length(binds), binds_most) {
+    let bind = binds[i]
+    let is_own = bind.control == control
+    if not is_own and bind.with != control and bind.with_too != control { continue }
+    let row = &r.rows[i]
+    match bind.how {
+      toggle { }
+      held { r.end(binds = binds, i = i) }
+      double { r.end(binds = binds, i = i) }
+      hold {
+        // The time can have come between two ticks.
+        if row.waits and is_own { r.come_due(binds = binds, i = i, now = time) }
+        row.waits = false
+        r.end(binds = binds, i = i)
+      }
+      tap {
+        let is_short = row.waits and is_own and wrap(time - row.since) <= time_of(bind = bind)
+        row.waits = false
+        if not is_short { continue }
+        if doubles {
+          row.pends = true
+          row.since = time
+        } else {
+          r.begin(binds = binds, i = i, time = time)
+          r.end(binds = binds, i = i)
+        }
+      }
+    }
+  }
+}
+
+// Lets the row [i] act if it only waited for its time.
+fn come_due(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, now: u32) {
+  if i >= length(binds) { return }
+  let row = &r.rows[i]
+  let due = wrap(row.since + time_of(bind = binds[i]))
+  if wrap(now - due) >= 0x80000000 { return }
+  if row.waits and binds[i].how == .hold {
+    row.waits = false
+    r.begin(binds = binds, i = i, time = due)
+  }
+  // Until now it could have been a double press.
+  if row.pends {
+    row.pends = false
+    r.begin(binds = binds, i = i, time = due)
+    r.end(binds = binds, i = i)
+  }
+}
+
+fn turn(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, down: bool, time: u32) {
+  if down { r.press(binds = binds, control = control, time = time) }
+  else { r.release(binds = binds, control = control, time = time) }
+}
+
+/// Takes one [change] of the stream. The table is the same until [change_table].
+export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
+  let control = u32(change.control)
+  let x = i32(Controls.lower(change.value))
+  let y = i32(Controls.upper(change.value))
+  if control >= Controls.mouse and control <= Controls.left_pad {
+    let to = &r.moved[(control - Controls.mouse) & 3]
+    sat(to[0] += x)
+    sat(to[1] += y)
+  } else if control == Controls.left_stick or control == Controls.right_stick {
+    let nth = control & 1
+    r.sticks[nth] = change.value
+    let halves = stack([-x, x, -y, y])
+    for k in 0..4 {
+      let half = Controls.first_half + nth * 4 + k
+      let is_on = Controls.is_pushed(value = halves[k], was = r.is_down(half))
+      r.turn(binds = binds, control = half, down = is_on, time = change.time)
+    }
+  } else if control == Controls.left_trigger or control == Controls.right_trigger {
+    r.triggers[control & 1] = change.value
+  } else if control >= Controls.wheel_up and control <= Controls.wheel_right {
+    r.press(binds = binds, control = control, time = change.time)
+    r.release(binds = binds, control = control, time = change.time)
+  } else if control != 0 and control < Controls.most {
+    r.turn(binds = binds, control = control, down = change.value != 0, time = change.time)
+  }
+}
+
+/// Goes over from the table [was] to [now], as when a menu opens: every command ends. What is still held goes on by its
+/// new rows if it only says where something goes. Anything else has to be pressed again.
+export fn change_table(r: &Reader, was: [Bind], now: [Bind], time: u32) {
+  for i in 0..min(length(was), binds_most) { r.end(binds = was, i = i) }
+  for i in 0..binds_most { r.rows[i] = Row() }
+  for i in 0..min(length(now), binds_most) {
+    let bind = now[i]
+    let goes_on = bind.how == .held and bind.toward != .whole and bind.control != 0
+    if goes_on and r.is_down(bind.control) and r.company(bind) != none { r.begin(binds = now, i = i, time = time) }
+  }
+}
+
+/// Tells in [given] what came of all since the last call, for a tick that began at [from] and takes [span] microseconds,
+/// and begins anew. The members of [given] that no control has stay as they are.
+export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000, given: &Given) {
+  let now = wrap(from + span)
+  for i in 0..min(length(binds), binds_most) {
+    if r.rows[i].waits or r.rows[i].pends { r.come_due(binds = binds, i = i, now = now) }
+  }
+  given.on = r.on
+  given.began = r.began
+  given.ended = r.ended
+  let bytes = stack([u64; 4])
+  for c in 0..most {
+    if (r.began >> c) & 1 == 0 { continue }
+    let after = wrap(r.began_when[c] - from)
+    // What came while the last tick was still at work belongs to its end, and so to the beginning of this one.
+    let part = if after >= 0x80000000 then 0 else min(u64(after) * 256 / span, 255)
+    bytes[c >> 3] = bytes[c >> 3] | (part << ((c & 7) * 8))
+  }
+  given.times = (bytes[0], bytes[1], bytes[2], bytes[3])
+  given.touched = r.touched
+  given.way = r.way_of(binds = binds, command = 0)
+  given.way_too = r.way_of(binds = binds, command = 1)
+  given.way_third = r.way_of(binds = binds, command = 2)
+  given.way_last = r.way_of(binds = binds, command = 3)
+  r.began = 0
+  r.ended = 0
+  r.touched = 0
+  r.moved = 0
+}
+
+// Where a command goes by all its rows: sticks and keys together go no farther than the farthest of them alone can, and what
+// moved is added.
+fn way_of(r: &Reader, binds: [Bind], command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
+  var rests: fixed64x2 in -64..=64 = fixed64x2(0)
+  var moves: fixed64x2 in -256..=256 = fixed64x2(0)
+  var most_far: fixed64 in 0..=64 = 0
+  for i in 0..min(length(binds), binds_most) {
+    let bind = binds[i]
+    if bind.command != command or bind.control == 0 { continue }
+    let control = u32(bind.control)
+    let turned: fixed64 = if bind.flips then -1 else 1
+    if control == Controls.left_stick or control == Controls.right_stick {
+      if r.company(bind) == none { continue }
+      let at = shaped(value = r.sticks[control & 1], dead = bind.dead, curve = bind.curve)
+      if at == 0 { continue }
+      rests = clamp(rests + (at.x, at.y * turned) * bind.scale, -64, 64)
+      most_far = max(most_far, abs(bind.scale))
+    } else if Controls.is_motion(control) and control >= Controls.mouse {
+      if r.company(bind) == none { continue }
+      let to = &r.moved[(control - Controls.mouse) & 3]
+      let unit: fixed64 = if control == Controls.mouse then 100 else 65536
+      let x = clamp(fixed64(clamp(to[0], -1000000, 1000000)) * bind.scale / unit, -256, 256)
+      let y = clamp(fixed64(clamp(to[1], -1000000, 1000000)) * bind.scale / unit, -256, 256)
+      moves = clamp(moves + (x, y * turned), -256, 256)
+    } else {
+      let far: fixed64 in -64..=64 = if control == Controls.left_trigger or control == Controls.right_trigger
+          then pulled(value = r.triggers[control & 1], dead = bind.dead, curve = bind.curve) * bind.scale
+          else if r.rows[i].on then bind.scale
+          else 0
+      let to: fixed64x2 = match bind.toward { left { (-1, 0) } right { (1, 0) } up { (0, -1) } down { (0, 1) } whole { (0, 0) } }
+      if far == 0 { continue }
+      rests = clamp(rests + to * far, -64, 64)
+      most_far = max(most_far, abs(bind.scale))
+    }
+  }
+  let far = Vectors.magnitude(v = rests)
+  let kept: fixed64x2 = if far > most_far and far > 0 then rests * (most_far / far) else rests
+  return clamp(kept + moves, -256, 256)
+}
+
+// What is left of a push of [part] behind the first [dead] of it, bent by [curve].
+fn bent(part: fixed64 in 0..=1, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+  if part <= dead { return 0 }
+  let past: fixed64 = clamp((part - dead) / (1 - dead), 0, 1)
+  return clamp(past * (1 - curve) + past * past * past * curve, 0, 1)
+}
+
+/// A stick without its [dead] middle and bent by [curve], in the direction in which it was pushed. [value] is that of a
+/// [Controls.Change].
+export fn shaped(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64x2 in -1..=1 {
+  let to: fixed64x2 = (fixed64(Controls.lower(value)) / 32767, fixed64(Controls.upper(value)) / 32767)
+  let far = Vectors.magnitude(v = to)
+  if far == 0 { return fixed64x2(0) }
+  let goes = bent(part = clamp(far, 0, 1), dead = dead, curve = curve)
+  return clamp(to * (goes / far), -1, 1)
+}
+
+/// A trigger without its first [dead] part and bent by [curve].
+export fn pulled(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+  return bent(part = clamp(fixed64(clamp(value, 0, 32767)) / 32767, 0, 1), dead = dead, curve = curve)
+}
+
+property(x: i16 in -32767..=32767, y: i16 in -32767..=32767, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) {
+  let to = shaped(value = Controls.pair(x, y), dead = dead, curve = curve)
+  // It never turns the push around, and never goes farther than the ring.
+  to.x * x >= 0 and to.y * y >= 0
+  Vectors.magnitude(v = to) <= 1.0001
+}
+example {
+  shaped(value = Controls.pair(32767, 0), dead = 0.2, curve = 1) == (1, 0)
+  shaped(value = Controls.pair(3000, 3000), dead = 0.2, curve = 0) == 0
+  abs(shaped(value = Controls.pair(0, -16384), dead = 0, curve = 0).y + 0.5) < 0.001
+  pulled(value = 32767, dead = 0.5, curve = 0.5) == 1 and pulled(value = 16383, dead = 0.5, curve = 0) == 0
+}
+
+// ---- Tried
+
+struct Trial { r: Reader binds: [Bind; 13] = tried given: Given from: u32 }
+const tried: [Bind; 13] = [
+  Bind(control = 368, command = 0, dead = 0.1),
+  Bind(control = 30, command = 0, toward = .left),
+  Bind(control = 32, command = 0, toward = .right),
+  Bind(control = 370, command = 1, flips = true, scale = 0.5),
+  Bind(control = 31, command = 4),
+  Bind(control = 31, with = 29, command = 5),
+  Bind(control = 31, with = 29, with_too = 42, command = 6),
+  Bind(control = 256, command = 7, how = .tap),
+  Bind(control = 256, command = 8, how = .hold),
+  Bind(control = 257, command = 9, how = .tap),
+  Bind(control = 257, command = 10, how = .double),
+  Bind(control = 259, command = 11, how = .toggle),
+  Bind(control = 336, command = 12)
+]
+
+// Lets a control go down or up, [at] milliseconds after the beginning.
+positional fn does(t: &Trial, control: u32 in 0..Controls.most, down: bool, at: u32) {
+  let change = Controls.Change(control = u16(control), value = if down then 1 else 0, time = wrap(at * 1000))
+  t.r.hear(binds = t.binds, change = change)
+}
+// Goes over to the end of the next tick of 16 ms.
+fn ticks(t: &Trial) {
+  t.r.take(binds = t.binds, from = t.from, span = 16000, given = &t.given)
+  wrap(t.from += 16000)
+}
+fn is(t: &Trial, on: u32, began: u32, ended: u32) -> bool {
+  return t.given.on == on and t.given.began == began and t.given.ended == ended
+}
+
+// A press that began and ended within a tick is not lost, and has its time.
+example {
+  let t = stack(Trial)
+  t.does(31, true, 4)
+  t.does(31, false, 6)
+  t.ticks()
+  t.is(on = 0, began = 1 << 4, ended = 1 << 4) and is_on(given = t.given, command = 4)
+  began_at(given = t.given, command = 4) == 0.25 and t.given.touched == 31
+  t.ticks()
+  t.is(on = 0, began = 0, ended = 0) and t.given.touched == 0
+}
+
+// The longest chord acts alone, whatever its parts mean, and ends with any of them.
+example {
+  let t = stack(Trial)
+  t.does(29, true, 0)
+  t.does(42, true, 1)
+  t.does(31, true, 2)
+  t.ticks()
+  t.is(on = 1 << 6, began = 1 << 6, ended = 0)
+  t.does(42, false, 20)
+  t.ticks()
+  t.is(on = 0, began = 0, ended = 1 << 6)
+  t.does(31, false, 33)
+  t.does(31, true, 35)
+  t.ticks()
+  t.is(on = 1 << 5, began = 1 << 5, ended = 0)
+  t.does(29, false, 50)
+  t.does(31, false, 51)
+  t.does(31, true, 52)
+  t.ticks()
+  t.is(on = 1 << 4, began = 1 << 4, ended = 1 << 5)
+}
+
+// One button for a tap and for a hold: never both, and the hold comes at its time and not at the next report.
+example {
+  let t = stack(Trial)
+  t.does(256, true, 0)
+  t.does(256, false, 100)
+  t.ticks()
+  t.is(on = 0, began = 1 << 7, ended = 1 << 7)
+  t.does(256, true, 112)
+  var held_at: u32 = 0
+  for k in 0..40 {
+    t.ticks()
+    if t.given.began == 1 << 8 { held_at = t.from }
+    if t.given.began & (1 << 7) != 0 { return false }
+  }
+  held_at == 512000 and t.given.on == 1 << 8
+  t.does(256, false, 800)
+  t.ticks()
+  t.is(on = 0, began = 0, ended = 1 << 8)
+}
+
+// Two presses are no two taps. One alone counts as soon as no second can come.
+example {
+  let t = stack(Trial)
+  t.does(257, true, 0)
+  t.does(257, false, 50)
+  t.does(257, true, 120)
+  t.ticks()
+  t.is(on = 1 << 10, began = 1 << 10, ended = 0)
+  t.does(257, false, 130)
+  for k in 0..40 {
+    t.ticks()
+    if t.given.began != 0 { return false }
+  }
+  t.does(257, true, 1000)
+  t.does(257, false, 1050)
+  var tapped_at: u32 = 0
+  for k in 0..60 {
+    t.ticks()
+    if t.given.began == 1 << 9 { tapped_at = t.from }
+  }
+  // 1,000 ms and 50 and 300, up to the end of that tick.
+  tapped_at == 1360000
+}
+
+// Keys and a stick go no farther together than one alone. The wheel is there for a moment, and the mouse goes on.
+example {
+  let t = stack(Trial)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 368, value = Controls.pair(32767, 0)))
+  t.does(32, true, 0)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 370, value = Controls.pair(30, -20)))
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 370, value = Controls.pair(-10, -20)))
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 336, value = 1))
+  t.does(259, true, 0)
+  t.does(259, false, 1)
+  t.ticks()
+  t.given.way == (1, 0) and t.given.way_too == (0.1, 0.2)
+  t.given.on == (1 << 0) | (1 << 11) and has_begun(given = t.given, command = 12) and has_ended(given = t.given, command = 12)
+  t.does(30, true, 17)
+  t.does(259, true, 18)
+  t.ticks()
+  t.given.way == (1, 0) and t.given.way_too == 0 and has_ended(given = t.given, command = 11)
+  t.r.change_table(was = t.binds, now = t.binds[0..3], time = 20000)
+  t.ticks()
+  t.given.on == 1
+}
+
+// ---- As text
+
+/// Writes [binds] as text that [read] takes, one line for each command that has a row. [names] are those of the commands.
+export fn write(to: &Texts.Writer, binds: [Bind], names: [[u8]]) {
+  for c in 0..min(length(names), most) {
+    var count: u32 = 0
+    for bind in binds {
+      if bind.command != c or bind.control == 0 { continue }
+      to.write(if count == 0 then names[c] else ",")
+      to.write(if count == 0 then " = " else " ")
+      count = sat(count + 1)
+      if bind.how != .held {
+        to.write(hows[u8(bind.how)])
+        to.write(" ")
+        if bind.after != 0 {
+          to.write_number(bind.after)
+          to.write(" ")
+        }
+      }
+      if bind.with != 0 {
+        to.write(Controls.name(bind.with))
+        to.write("+")
+      }
+      if bind.with_too != 0 {
+        to.write(Controls.name(bind.with_too))
+        to.write("+")
+      }
+      to.write(Controls.name(bind.control))
+      if bind.toward != .whole {
+        to.write(" ")
+        to.write(towards[u8(bind.toward)])
+      }
+      if bind.flips { to.write(" flipped") }
+      if bind.scale != 1 {
+        to.write(" times ")
+        to.write_fixed64(bind.scale)
+      }
+      if bind.dead != 0 {
+        to.write(" dead ")
+        to.write_fixed64(bind.dead)
+      }
+      if bind.curve != 0 {
+        to.write(" curve ")
+        to.write_fixed64(bind.curve)
+      }
+    }
+    if count != 0 { to.write("\n") }
+  }
+}
+const hows: [[u8]; 5] = ["", "tap", "hold", "double", "toggle"]
+const towards: [[u8]; 5] = ["", "left", "right", "up", "down"]
+
+/// Reads what somebody wrote for the commands with these [names], and lets it take the place of what [binds] has for
+/// each command that the text names. Others keep their rows. Returns the number of the first line that says nothing which
+/// can be read, or 0. Such a line changes nothing. What stands behind a `#` is a remark.
+///
+///     move = pad.left_stick dead 0.12, key.a left, key.d right
+///     look = mouse.motion times 0.5, pad.right_stick times 3 curve 0.6
+///     jump = pad.south, key.space
+///     save = key.left_control+key.s
+///     map  = hold 500 pad.back
+export fn read(binds: &[Bind], text: [u8], names: [[u8]]) -> u32 {
+  var wrong: u32 = 0
+  var number: u32 = 0
+  let left = stack(Texts.Cursor(rest = text))
+  while length(left.rest) != 0 bound 4096 else { return number } {
+    number = sat(number + 1)
+    let line = left.read_part('\n')
+    let words = Texts.trimmed(line[0..Texts.end_of_part(line, '#')])
+    if length(words) == 0 { continue }
+    if not read_line(binds = &binds, line = words, names = names) and wrong == 0 { wrong = number }
+  }
+  return wrong
+}
+
+fn read_line(binds: &[Bind], line: [u8], names: [[u8]]) -> bool {
+  let parts = stack(Texts.Cursor(rest = line))
+  let name = Texts.trimmed(parts.read_part('='))
+  let command = number_of(names = names, name = name) else { return false }
+  let rows = stack([Bind; 16])
+  var count: u32 in 0..=16 = 0
+  while length(parts.rest) != 0 bound 17 else { return false } {
+    let one = read_bind(text = Texts.trimmed(parts.read_part(',')), command = command) else { return false }
+    if count >= 16 { return false }
+    rows[count] = one
+    count += 1
+  }
+  // Only once the whole line is good the old rows go.
+  let free = count_free(binds = binds, command = command)
+  if free < count { return false }
+  for i in 0..length(binds) { if binds[i].command == command { binds[i] = Bind() } }
+  var next: u32 in 0..=16 = 0
+  for i in 0..length(binds) {
+    if next < count and binds[i].control == 0 {
+      binds[i] = rows[next]
+      next += 1
+    }
+  }
+  return true
+}
+
+fn number_of(names: [[u8]], name: [u8]) -> u8 in 0..most? {
+  for i in 0..min(length(names), most) { if Views.equal(a = names[i], b = name) { return i } }
+  return none
+}
+
+fn count_free(binds: [Bind], command: u32) -> u64 {
+  var count: u64 = 0
+  for it in binds { if it.control == 0 or it.command == command { count = sat(count + 1) } }
+  return count
+}
+
+fn read_bind(text: [u8], command: u8 in 0..most) -> Bind? {
+  var bind = Bind(command = command)
+  let words = stack(Texts.Cursor(rest = text))
+  var word = next_word(words = &words)
+  for k in 1u8..5 {
+    if not Views.equal(a = word, b = hows[k]) { continue }
+    bind.how = How(k)
+    word = next_word(words = &words)
+    if let after = Texts.parse_u64(text = word) {
+      bind.after = u16(after) else { return none }
+      word = next_word(words = &words)
+    }
+    break
+  }
+  // The last control of a chord is the one that acts.
+  let chord = stack(Texts.Cursor(rest = word))
+  for k in 0..3 {
+    let one = Controls.number(name = chord.read_part('+'))
+    if one == 0 { return none }
+    if length(chord.rest) == 0 {
+      bind.control = one
+      break
+    }
+    if k == 0 { bind.with = one } else { bind.with_too = one }
+  }
+  if bind.control == 0 { return none }
+  while length(words.rest) != 0 bound 16 else { return none } {
+    let what = next_word(words = &words)
+    if what == "flipped" {
+      bind.flips = true
+      continue
+    }
+    if let toward = toward_of(word = what) {
+      bind.toward = toward
+      continue
+    }
+    let value = Texts.parse_fixed64(text = next_word(words = &words)) else { return none }
+    if what == "times" {
+      if value < -64 or value > 64 { return none }
+      bind.scale = value
+    } else if what == "dead" {
+      if value < 0 or value > 0.9 { return none }
+      bind.dead = value
+    } else if what == "curve" {
+      if value < 0 or value > 1 { return none }
+      bind.curve = value
+    } else {
+      return none
+    }
+  }
+  return bind
+}
+
+fn toward_of(word: [u8]) -> Toward? {
+  for k in 1u8..5 { if Views.equal(a = word, b = towards[k]) { return Toward(k) } }
+  return none
+}
+
+// The next word of [words], past the blanks behind it.
+fn next_word(words: &Texts.Cursor) -> [u8] {
+  let word = words.read_part(' ')
+  words.rest = Texts.trimmed(words.rest)
+  return word
+}
+
+example {
+  let names: [[u8]] = ["move", "look", "jump", "save", "map"]
+  let binds = stack([Bind; 12])
+  let text = """
+    # What I like.
+    move = pad.left_stick dead 0.125, key.a left, key.d right
+    look = mouse.motion flipped times 0.5
+    jump = tap pad.south, key.space
+    save = key.left_control+key.s
+    map = hold 500 pad.back
+    """
+  read(binds = &binds, text = text, names = names) == 0
+  binds[0] == Bind(control = 368, dead = 0.125) and binds[1] == Bind(control = 30, toward = .left)
+  binds[3] == Bind(control = 370, command = 1, flips = true, scale = 0.5)
+  binds[6] == Bind(control = 31, with = 29, command = 3)
+  binds[7] == Bind(control = 266, after = 500, command = 4, how = .hold) and binds[8].control == 0
+  // What was written reads as the same.
+  let to = stack(Texts.Writer(to = stack([u8; 512])))
+  write(to = &to, binds = binds, names = names)
+  let again = stack([Bind; 12])
+  let written = to.written() else { return false }
+  read(binds = &again, text = written, names = names) == 0
+  for i in 0..8 { if again[i] != binds[i] { return false } }
+  // A line that is wrong changes nothing.
+  read(binds = &again, text = "jump = key.w\nmove = pad.nose\nlook = key.q times 99", names = names) == 2
+  again[0] == binds[0] and again[3] == binds[3] and count_free(binds = again, command = 31) == 5
+}
