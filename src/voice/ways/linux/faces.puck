@@ -140,7 +140,11 @@ export struct Face {
   next_font: u32 in 0..fonts_most = 0
   copied: [u8; copied_most]
   copied_count: u32 in 0..=copied_most = 0
-  asked_pads: u64 = 0
+  hot: u32 = 0                             /// The commands of the person whose keys were pressed elsewhere, as bits.
+  again: ptr = null                        /// Only Windows needs it.
+  given: ptr = null
+  whole: bool = false
+  grabbed: [u8; 32]                        /// The place of the key for each command, or 0.
 }
 
 const paper_wide: i32 = 4096
@@ -326,6 +330,24 @@ export positional fn reveal(f: &Face, shown: bool) {
   f.is_painted = false
 }
 
+/// Fills the screen that the window is on, without a frame, or gives it its size back: a wish to the desktop
+/// (_NET_WM_STATE of the Extended Window Manager Hints).
+export positional fn fill_screen(f: &Face, on: bool) {
+  if on == f.whole or f.display == null { return }
+  f.whole = on
+  let e = stack([u64; 24])
+  let to = address(e)
+  store(i32, to, 33)
+  store(u64, to + 32, f.own)
+  store(u64, to + 40, name_of(f.display, "_NET_WM_STATE"))
+  store(i32, to + 48, 32)
+  store(u64, to + 56, if on then 1 else 0)
+  store(u64, to + 64, name_of(f.display, "_NET_WM_STATE_FULLSCREEN"))
+  let root = root_of(at = x11("XRootWindow"), d = f.display, screen = f.screen)
+  let _ = answer(at = x11("XSendEvent"), d = f.display, w = root, spreads = 0, mask = 0x180000, event = to)
+  let _ = i1(at = x11("XFlush"), a = f.display)
+}
+
 /// Whether the window is put away, so that nobody sees it.
 export positional fn is_small(f: Face) -> bool { return f.shown and f.is_down }
 
@@ -384,6 +406,13 @@ positional fn heard(f: &Face, ring: &Devices.Ring, e: ptr) {
     2, 3 {
       let is_down = load(i32, e) == 2
       let code = load(u32, e + 84)
+      if own != f.own {
+        // A key that was grabbed for a command ([Guests.take_key]).
+        if is_down {
+          for i in 0..32u32 { if f.grabbed[i] != 0 and f.grabbed[i] + 8 == code { f.hot = f.hot | (1u32 << i) } }
+        }
+        return
+      }
       if code >= 8 and code < 256 { tell(&ring, .key, u16(code - 8), if is_down then 1 else 0) }
       if is_down { letters(&f, &ring, e) }
     }

@@ -1,0 +1,234 @@
+/// Running worlds beside the circle (`spec/presenter.md`), as the module for Windows has it. X11 keeps the windows of a
+/// program in the server, so here the window of a world becomes one within the own window, and nobody waits for
+/// anybody. If this program ends, the server gives the world back to the desktop.
+///
+/// The module is raw because it calls functions by their addresses.
+raw module Guests
+import Faces
+import Os
+
+foreign c {
+  fn root_of(d: ptr, screen: i32) -> u64
+  fn known(d: ptr, name: ptr, only_if_there: i32) -> u64
+  fn property(
+    d: ptr,
+    w: u64,
+    what: u64,
+    first: i64,
+    count: i64,
+    deletes: i32,
+    type: u64,
+    to_type: ptr,
+    to_format: ptr,
+    to_count: ptr,
+    to_rest: ptr,
+    to: ptr,
+  ) -> i32
+  fn free(a: ptr) -> i32
+  fn on_window(d: ptr, w: u64) -> i32
+  fn withdraw(d: ptr, w: u64, screen: i32) -> i32
+  fn move_into(d: ptr, w: u64, parent: u64, x: i32, y: i32) -> i32
+  fn place_at(d: ptr, w: u64, x: i32, y: i32, wide: u32, high: u32) -> i32
+  fn attributes(d: ptr, w: u64, to: ptr) -> i32
+  fn focus(d: ptr, w: u64, back: i32, time: u64) -> i32
+  fn has_focus(d: ptr, w: ptr, back: ptr) -> i32
+  fn sync(d: ptr, drops: i32) -> i32
+  fn on_error(handler: ptr) -> ptr
+  fn grab(d: ptr, key: i32, mods: u32, w: u64, owner: i32, a: i32, b: i32) -> i32
+  fn ungrab(d: ptr, key: i32, mods: u32, w: u64) -> i32
+}
+positional fn x11(name: ptr) -> ptr { return Os.symbol(library = "libX11.so.6", name = name) }
+
+export const name_most: u32 = 96
+export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
+
+export struct Guests {
+  window: ptr = null                       /// Not null while a world is in.
+  called: Called
+  w: i32 = 0
+  h: i32 = 0
+  x: i32 = 0
+  y: i32 = 0
+  is_shown: bool = false
+  own: u64 = 0
+  looked: u64 = 0
+  keys: u32 = 0
+}
+
+// Reads a property as [to], up to its room, and returns its bytes.
+positional fn read(f: Faces.Face, w: u64, name: ptr, to: &[u8]) -> u64 {
+  let told = stack([u64; 5])
+  let p = address(told)
+  let what = known(at = x11("XInternAtom"), d = f.display, name = name, only_if_there = 1)
+  if what == 0 { return 0 }
+  let status = property(
+    at = x11("XGetWindowProperty"),
+    d = f.display,
+    w = w,
+    what = what,
+    first = 0,
+    count = 1024,
+    deletes = 0,
+    type = 0,
+    to_type = p,
+    to_format = p + 8,
+    to_count = p + 16,
+    to_rest = p + 24,
+    to = p + 32,
+  )
+  let from = ptr(told[4])
+  if status != 0 or from == null { return 0 }
+  // Numbers of 32 bits come as 64.
+  let each: u64 = if told[1] & 0xFFFFFFFF == 32 then 8 else 1
+  let count = min(min(told[2], 8192) * each, length(to))
+  for i in 0..count { to[i] = load(u8, from + i) else { break } }
+  let _ = free(at = x11("XFree"), a = from)
+  return count
+}
+
+// Errors about windows that ended meanwhile are no reason to end as well, which is what Xlib does by itself.
+fn no_error(d: ptr, event: ptr) -> i32 { return 0 }
+
+positional fn nth_window(f: Faces.Face, nth: u32) -> u64 {
+  if f.display == null { return 0 }
+  let _ = on_error(at = x11("XSetErrorHandler"), handler = address(no_error))
+  let root = root_of(at = x11("XRootWindow"), d = f.display, screen = f.screen)
+  let all = stack([u64; 256])
+  let bytes = read(f, root, "_NET_CLIENT_LIST", &view_from_pointer(&[u8], address(all), 2048))
+  var left = nth
+  for i in 0..min(bytes / 8, 256) {
+    if all[i] == f.own { continue }
+    let class = stack([u8; 64])
+    let count = read(f, all[i], "WM_CLASS", &class)
+    if count < 5 or class[0..5] != "puck\0" { continue }
+    if left == 0 { return all[i] }
+    left = sat(left - 1)
+  }
+  return 0
+}
+
+/// Writes how the [nth] world that runs on this desktop is called to [to].
+export positional fn list(f: Faces.Face, nth: u32, to: &Called) -> bool {
+  let window = nth_window(f, nth)
+  if window == 0 { return false }
+  to.count = u32(min(read(f, window, "_NET_WM_NAME", &to.bytes), name_most))
+  return true
+}
+
+export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
+  let_out(&g, f)
+  let window = nth_window(f, nth)
+  if window == 0 { return false }
+  let _ = list(f, nth, &g.called)
+  let d = f.display
+  let _ = withdraw(at = x11("XWithdrawWindow"), d = d, w = window, screen = f.screen)
+  let _ = sync(at = x11("XSync"), d = d, drops = 0)
+  let _ = on_window(at = x11("XAddToSaveSet"), d = d, w = window)
+  let _ = move_into(at = x11("XReparentWindow"), d = d, w = window, parent = f.own, x = 0, y = 0)
+  g.own = window
+  g.window = address(g)
+  g.w = 0
+  g.h = 0
+  g.is_shown = false
+  return true
+}
+
+export positional fn is_there(g: &Guests, f: Faces.Face) -> bool {
+  if g.window == null { return false }
+  // Asking the server takes a way there and back, so twice a second is enough.
+  let now = Os.now_ns()
+  if now < sat(g.looked + 500000000) { return true }
+  g.looked = now
+  let all = stack(136)
+  if attributes(at = x11("XGetWindowAttributes"), d = f.display, w = g.own, to = all) != 0 { return true }
+  g.window = null
+  return false
+}
+
+export positional fn let_out(g: &Guests, f: Faces.Face) {
+  if g.window == null or f.display == null { return }
+  g.window = null
+  let root = root_of(at = x11("XRootWindow"), d = f.display, screen = f.screen)
+  let _ = on_window(at = x11("XUnmapWindow"), d = f.display, w = g.own)
+  let _ = move_into(at = x11("XReparentWindow"), d = f.display, w = g.own, parent = root, x = 60, y = 60)
+  let _ = on_window(at = x11("XRemoveFromSaveSet"), d = f.display, w = g.own)
+  let _ = on_window(at = x11("XMapWindow"), d = f.display, w = g.own)
+  let _ = sync(at = x11("XSync"), d = f.display, drops = 0)
+}
+
+export positional fn place(g: &Guests, f: Faces.Face, x: i32, y: i32, w: i32, h: i32) {
+  if not is_there(&g, f) { return }
+  let d = f.display
+  if w <= 0 or h <= 0 {
+    if g.is_shown { let _ = on_window(at = x11("XUnmapWindow"), d = d, w = g.own) }
+    g.is_shown = false
+    return
+  }
+  if x == g.x and y == g.y and w == g.w and h == g.h and g.is_shown { return }
+  g.x = x
+  g.y = y
+  g.w = w
+  g.h = h
+  let _ = place_at(
+    at = x11("XMoveResizeWindow"),
+    d = d,
+    w = g.own,
+    x = x,
+    y = y,
+    wide = u32(max(w, 1)),
+    high = u32(max(h, 1)),
+  )
+  if not g.is_shown { let _ = on_window(at = x11("XMapWindow"), d = d, w = g.own) }
+  g.is_shown = true
+  let _ = free(at = x11("XFlush"), a = d)
+}
+
+export positional fn has_size(g: &Guests, f: Faces.Face) -> bool {
+  let all = stack(136)
+  if g.window == null or attributes(at = x11("XGetWindowAttributes"), d = f.display, w = g.own, to = all) == 0 {
+    return false
+  }
+  return load(i32, all + 8) == g.w and load(i32, all + 12) == g.h
+}
+
+/// Gives the keyboard to the world, or back to the own window.
+export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
+  if f.display == null or not f.shown { return }
+  let to = if to_world and g.window != null then g.own else f.own
+  let _ = focus(at = x11("XSetInputFocus"), d = f.display, w = to, back = 2, time = 0)
+  let _ = free(at = x11("XFlush"), a = f.display)
+}
+export positional fn has_hands(g: Guests, f: Faces.Face) -> bool {
+  if g.window == null or f.focused { return false }
+  let who = stack([u64; 2])
+  let _ = has_focus(at = x11("XGetInputFocus"), d = f.display, w = address(who), back = address(who) + 8)
+  return who[0] == g.own
+}
+
+/// Has the keys for a command of the person come here whoever has the keyboard. Num Lock and Caps Lock do not count.
+export positional fn take_key(g: &Guests, f: &Faces.Face, command: u32 in 0..32, key: u32 in 0..248, on: bool) {
+  let bit = 1u32 << command
+  if (g.keys & bit != 0) == on or f.display == null { return }
+  let _ = on_error(at = x11("XSetErrorHandler"), handler = address(no_error))
+  let root = root_of(at = x11("XRootWindow"), d = f.display, screen = f.screen)
+  for locks in 0..4u32 {
+    // ControlMask and Mod1Mask, with LockMask and Mod2Mask.
+    let mods = 12 | (if locks & 1 != 0 then 2u32 else 0) | (if locks & 2 != 0 then 16u32 else 0)
+    if on {
+      let _ = grab(
+        at = x11("XGrabKey"),
+        d = f.display,
+        key = i32(key + 8),
+        mods = mods,
+        w = root,
+        owner = 0,
+        a = 1,
+        b = 1,
+      )
+    } else {
+      let _ = ungrab(at = x11("XUngrabKey"), d = f.display, key = i32(key + 8), mods = mods, w = root)
+    }
+  }
+  f.grabbed[command] = u8(if on then key else 0)
+  g.keys = if on then g.keys | bit else g.keys & ~bit
+}

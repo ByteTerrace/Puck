@@ -1,0 +1,68 @@
+/// Worlds beside the circle in a page (`spec/presenter.md`): the page of worlds that `puckc page` writes, in a frame of
+/// its own that lies over the canvas. The calls are those of the module for Windows. A world begins when it comes in,
+/// for none runs outside of the page.
+// Raw: the page takes addresses.
+raw module Guests
+import Faces
+
+foreign sysv "voice" {
+  fn guest_name(nth: u32, to: ptr, room: u64) -> i64
+  fn guest_in(nth: u32) -> u32
+  fn guest_out()
+  fn guest_place(x: i32, y: i32, w: i32, h: i32)
+  fn guest_fits(w: i32, h: i32) -> u32
+  fn guest_hands(to_world: u32)
+  fn guest_has_hands() -> u32
+  fn guest_key(command: u32, key: u32, on: u32)
+}
+
+export const name_most: u32 = 96
+export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
+export struct Guests {
+  window: ptr = null
+  called: Called
+  w: i32 = 0
+  h: i32 = 0
+  x: i32 = 0
+  y: i32 = 0
+  is_shown: bool = false
+}
+
+export positional fn list(f: Faces.Face, nth: u32, to: &Called) -> bool {
+  let count = guest_name(nth = nth, to = address(to.bytes), room = name_most)
+  to.count = u32(clamp(count, 0, name_most))
+  return count >= 0
+}
+export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
+  let_out(&g, f)
+  if not list(f, nth, &g.called) or guest_in(nth = nth) == 0 { return false }
+  g.window = address(g)
+  g.is_shown = false
+  g.w = 0
+  return true
+}
+export positional fn is_there(g: &Guests, f: Faces.Face) -> bool { return g.window != null }
+export positional fn let_out(g: &Guests, f: Faces.Face) {
+  if g.window != null { guest_out() }
+  g.window = null
+}
+export positional fn place(g: &Guests, f: Faces.Face, x: i32, y: i32, w: i32, h: i32) {
+  if g.window == null or (x == g.x and y == g.y and w == g.w and h == g.h) { return }
+  g.x = x
+  g.y = y
+  g.w = w
+  g.h = h
+  g.is_shown = w > 0
+  guest_place(x = x, y = y, w = w, h = h)
+}
+export positional fn has_size(g: &Guests, f: Faces.Face) -> bool {
+  return g.window != null and guest_fits(w = g.w, h = g.h) == 1
+}
+export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
+  guest_hands(to_world = if to_world then 1 else 0)
+}
+export positional fn has_hands(g: Guests, f: Faces.Face) -> bool { return g.window != null and guest_has_hands() == 1 }
+/// A page hears these keys while it has the keyboard itself or the world in it has.
+export positional fn take_key(g: &Guests, f: &Faces.Face, command: u32 in 0..32, key: u32 in 0..248, on: bool) {
+  guest_key(command = command, key = key, on = if on then 1 else 0)
+}

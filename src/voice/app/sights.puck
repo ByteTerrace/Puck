@@ -11,6 +11,7 @@ import Circles
 import Docks
 import Engines
 import Faces
+import Guests
 import Invitations
 import Painters
 import SoundWays
@@ -84,6 +85,8 @@ export enum Act: u8 {
   bigger = 40
   smaller = 41
   pick = 42
+  let_out = 43               /// Gives the world back to the desktop.
+  whole = 44
 }
 
 export struct Target { act: Act = .none a: u32 = 0 b: u32 = 0 area: Painters.Area part: u8 = 0 }
@@ -160,11 +163,15 @@ export struct Ui {
   talk_key: u32 = 0                          /// The key to talk with, or 0 for an open microphone.
   starts: bool = false                       /// Whether the program starts with the system.
   capturing: bool = false                    /// Whether the next key becomes that one.
+  guests: [Guests.Called; 16]                 /// The worlds that run on this machine and could come in.
+  guests_count: u32 in 0..=16 = 0
+  guest: Guests.Called                       /// The one that is in.
   world_there: bool = false
   world: Painters.Area                       /// Where the picture of a running world belongs.
   now: u64 = 0
   scale: u32 in 0..=1000 = 96
-  wishes_world: bool = false
+  wishes_world: u32 in 0..=16 = 0             /// The world that is to come in, from 1 on.
+  only_stage: bool = false                   /// The part on the stage has the whole window.
   wishes_close: bool = false
   is_new: bool = true                        /// Whether something changed that has to be painted.
 }
@@ -1275,34 +1282,68 @@ positional fn draw_you(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.A
 // ---- A world beside the circle
 
 positional fn draw_world(v: &Ui, e: &Engines.Engine, f: &Faces.Face, a: Painters.Area) {
-  let body = head(&v, &f, a, "World")
-  v.world = body
+  if v.world_there and v.only_stage {
+    // The world has all of it, up to the edge.
+    v.world = a
+    Painters.fill(&v.painter, a, 0, 0xFF000000)
+    return
+  }
+  var name: [u8] = "World"
+  if v.world_there { name = v.guest.bytes[0..v.guest.count] }
+  let body = head(&v, &f, a, name)
   if v.world_there {
+    let high = u(v, 38)
+    let w = u(v, 76)
+    button(
+      &v,
+      &f,
+      at(a.x + a.w - w - u(v, 6), a.y + u(v, 5), w, high - u(v, 10)),
+      "Let go",
+      .let_out,
+      0,
+      0,
+      raised,
+      dim,
+    )
+    let x = a.x + a.w - 2 * w - u(v, 12)
+    if x > a.x + u(v, 60) {
+      button(&v, &f, at(x, a.y + u(v, 5), w, high - u(v, 10)), "Whole", .whole, 0, 0, raised, dim)
+    }
+    // The rest shows the world itself, whose window lies in front of this place.
+    // Its window takes the place where it will be at once: sizing it in each picture of the way would cost it as many
+    // new pictures of its own.
+    let there = v.places.all[world_part]
+    let low = u(v, 38)
+    v.world = at(there.x + 1, there.y + low, there.w - 2, max(there.h - low - u(v, 1), 0))
     Painters.fill(&v.painter, body, 0, 0xFF000000)
     return
   }
   Painters.fill(&v.painter, body, u(v, 12), 0xFF0C1016)
-  let _ = write(
-    &v,
-    &f,
-    at(body.x, body.y + body.h / 2 - u(v, 50), body.w, u(v, 30)),
-    "No world runs here.",
-    u(v, 15),
-    false,
-    dim,
-    .middle,
-  )
-  button(
-    &v,
-    &f,
-    at(body.x + body.w / 2 - u(v, 70), body.y + body.h / 2 - u(v, 10), u(v, 140), u(v, 40)),
-    "Open a world",
-    .open_world,
-    0,
-    0,
-    ember_dark,
-    ember,
-  )
+  if v.guests_count == 0 {
+    let _ = write(
+      &v,
+      &f,
+      at(body.x + u(v, 10), body.y + body.h / 2 - u(v, 15), body.w - u(v, 20), u(v, 30)),
+      "Start a world, and it can come in here.",
+      u(v, 14),
+      false,
+      dim,
+      .middle,
+    )
+    return
+  }
+  let wide = min(body.w - u(v, 24), u(v, 260))
+  let step = u(v, 46)
+  var y = body.y + max((body.h - i32(v.guests_count) * step) / 2, u(v, 6))
+  for i in 0..v.guests_count {
+    if y + step > body.y + body.h { break }
+    let line = stack(Texts.Writer(to = stack([u8; 200])))
+    line.write("Bring in ")
+    line.write(v.guests[i].bytes[0..v.guests[i].count])
+    let own = at(body.x + (body.w - wide) / 2, y, wide, step - u(v, 8))
+    button(&v, &f, own, line.shortened(), .open_world, i, 0, ember_dark, ember)
+    y = y + step
+  }
 }
 
 // ---- Moving parts
@@ -1647,6 +1688,16 @@ positional fn choose_dock(v: &Ui, wide: i32 in -reach..=reach) {
   v.has_places = false
 }
 
+/// The part on the stage: the bigger one of the world and what is written, whatever the size of the lists beside them.
+export positional fn main_part(v: Ui) -> u8 {
+  let places = stack(Docks.Places())
+  Docks.lay(v.dock, at(0, 0, 3000, 2000), 0, &places)
+  let words = i64(places.all[words_part].w) * places.all[words_part].h
+  let world = i64(places.all[world_part].w) * places.all[world_part].h
+  if words == 0 and world == 0 { return Docks.stage(places) }
+  return if world > words then world_part else words_part
+}
+
 /// Has the parts go to where the arrangement has them, in 120 ms.
 export positional fn settle_parts(v: &Ui) {
   v.docks[v.sort] = v.dock
@@ -1662,6 +1713,18 @@ export positional fn is_moving(v: Ui) -> bool { return v.now < sat(v.moved_at + 
 
 positional fn place_parts(v: &Ui, a: Painters.Area) {
   Docks.lay(v.dock, a, clamp(u(v, 8), 0, 200), &v.places)
+  if v.only_stage and not v.arranging {
+    if main_part(v) == world_part {
+      v.places = Docks.Places()
+      v.places.all[world_part] = all_of(v)
+    } else if Docks.has(v.dock, world_part) {
+      // The circle as a whole is everything but the world.
+      let d = stack(Docks.Dock)
+      d = v.dock
+      Docks.take(&d, world_part)
+      Docks.lay(d, a, clamp(u(v, 8), 0, 200), &v.places)
+    }
+  }
   let passed = sat(v.now - v.moved_at)
   for i in 0..Docks.parts_most {
     let to = v.places.all[i]
@@ -1678,6 +1741,7 @@ positional fn place_parts(v: &Ui, a: Painters.Area) {
   v.has_places = true
 }
 
+positional fn all_of(v: Ui) -> Painters.Area { return at(0, 0, v.painter.wide, v.painter.high) }
 positional fn mid(a: i32, b: i32, share: i32) -> i32 { return i32(i64(a) + (i64(b) - a) * share / 1000) else b }
 
 /// Makes the list of all that is to be seen in a window of [wide] by [high] pixels. The caller holds the lock of the
@@ -1710,6 +1774,7 @@ export positional fn draw(
       for i in 1..=5u8 {
         let a = v.shown[i]
         if a.w <= 0 or a.h <= 0 or not Docks.has(v.dock, i) { continue }
+        if v.only_stage and v.places.all[i].w == 0 { continue }
         v.part = i
         match i {
           1 { draw_rooms(&v, &e, &f, a) }
@@ -1759,6 +1824,15 @@ positional fn draw_arranging(v: &Ui, f: &Faces.Face, a: Painters.Area) {
     ember_dark,
     ember,
   )
+  // What is hidden comes back from here.
+  var x = box.x
+  for i in 1..=5u8 {
+    if Docks.has(v.dock, i) or v.moving != 0 { continue }
+    let text_ = part_words(i)
+    let w = wide_of(&v, &f, text_, u(v, 13), true) + u(v, 28)
+    button(&v, &f, at(x, box.y - u(v, 44), w, u(v, 34)), text_, .bring, i, 0, 0xFF1E3A55, sky)
+    x = go(x, w + u(v, 6))
+  }
 }
 
 /// Writes the strip that lies above a game: who speaks, and whether the one here is muted. Returns how wide it is.

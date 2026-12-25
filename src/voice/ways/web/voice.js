@@ -21,6 +21,17 @@ export function voice(program, canvas, field) {
   // Waits for something, or until the time. The next frame of the browser ends it as well while something is to move.
   const news = until => new Promise(done => { const timer = setTimeout(done, Math.min(until_ms(until), 2 ** 31 - 1)); waiting.push(() => { clearTimeout(timer); done(); }); });
 
+  // ---- A world beside the circle
+
+  let plays = [], frame = null, chords = new Map(), hot = 0;
+  fetch('worlds/plays').then(answer => answer.ok ? answer.text() : '').then(all => { plays = all.trim().split('\n').filter(line => line).map(line => line.split(' ')[0]); wake(); }).catch(() => {});
+  // The keys of the person count whoever has the hands: they are taken before the page or the world in the frame hears.
+  const takes = event => {
+    if (!event.ctrlKey || !event.altKey || event.repeat) return;
+    for (const [command, place] of chords) if (places[event.code] === place) { hot |= 1 << command; event.preventDefault(); event.stopImmediatePropagation(); wake(); }
+  };
+  addEventListener('keydown', takes, true);
+
   // ---- The picture
 
   const fit = () => {
@@ -145,6 +156,24 @@ export function voice(program, canvas, field) {
       program().view(to, 8 * some.length).set(new Uint8Array(bytes.buffer));
       return some.length;
     },
+    face_hot: () => { const now = hot; hot = 0; return now; },
+    face_whole: on => { const done = on ? document.documentElement.requestFullscreen?.() : document.fullscreenElement && document.exitFullscreen(); done?.catch?.(() => {}); },
+    guest_name: (nth, to, room) => plays[nth] === undefined ? -1n : program().put(to, room, plays[nth]),
+    guest_in: nth => {
+      if (plays[nth] === undefined) return 0;
+      frame = document.createElement('iframe');
+      frame.src = `worlds/?play=${encodeURIComponent(plays[nth])}`; frame.allow = 'gamepad; autoplay; fullscreen'; frame.title = plays[nth];
+      frame.style.cssText = 'position: fixed; border: 0; visibility: hidden; left: 0; top: 0; width: 320px; height: 200px;';
+      frame.onload = () => frame?.contentWindow.addEventListener('keydown', takes, true);
+      document.body.append(frame);
+      return 1;
+    },
+    guest_out: () => { frame?.remove(); frame = null; field.focus({ preventScroll: true }); },
+    guest_place: (x, y, w, h) => { const more = devicePixelRatio || 1; if (frame) Object.assign(frame.style, { visibility: w > 0 ? 'visible' : 'hidden', left: `${x / more}px`, top: `${y / more}px`, ...(w > 0 && { width: `${w / more}px`, height: `${h / more}px` }) }); },
+    guest_fits: (w, h) => { const own = frame?.contentDocument?.getElementById('canvas'); return own && Math.abs(own.width - w) <= 1 && Math.abs(own.height - h) <= 1 ? 1 : 0; },
+    guest_hands: to_world => { if (to_world && frame) { frame.focus(); frame.contentDocument?.getElementById('canvas')?.focus(); } else field.focus({ preventScroll: true }); },
+    guest_has_hands: () => frame && document.activeElement === frame ? 1 : 0,
+    guest_key: (command, place, on) => { if (on) chords.set(command, place); else chords.delete(command); },
     face_key: place => held.has(place) ? 1 : 0,
     face_show: (pixels, step, x, y, w, h) => {
       const from = program().view(BigInt(pixels) + BigInt(4 * step * y), 4 * step * h), to = paper.createImageData(w, h), out = new Uint32Array(to.data.buffer), all = new Uint32Array(from.buffer, from.byteOffset, step * h);

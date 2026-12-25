@@ -38,6 +38,9 @@ export struct Face {
   strip_clicked: bool = false
   focused: bool = true
   is_closed: bool = false
+  hot: u32 = 0                             /// The commands of the person whose keys were pressed elsewhere, as bits.
+  again: ptr = null                        /// Only Windows needs it.
+  given: ptr = null
 }
 
 export positional fn open(f: &Face, title: [u8], wide: i32, high: i32) -> bool {
@@ -58,6 +61,11 @@ positional fn read_size(f: &Face) {
 }
 
 export positional fn reveal(f: &Face, shown: bool) { }
+foreign sysv "voice" {
+  fn face_hot() -> u32
+  fn face_whole(on: u32)
+}
+export positional fn fill_screen(f: &Face, on: bool) { face_whole(on = if on then 1 else 0) }
 export positional fn is_small(f: Face) -> bool { return face_shown() == 0 }
 export positional fn close(f: &Face) { }
 
@@ -66,6 +74,7 @@ struct Told { kind: u16 code: u16 value: i32 }
 /// Takes what has happened into [ring], waiting for something until [until].
 export positional fn pump(f: &Face, ring: &Devices.Ring, until: u64) {
   face_wait(until = until)
+  f.hot = f.hot | face_hot()
   read_size(&f)
   let all = stack([Told; 256])
   let count = face_take(to = address(all), room = 256)

@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Keeps, LinuxPads, Memory, Native, Os, PageSide, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Pages, Processes, Scripts, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
 import Arenas
 import Bindings
 import Circles
@@ -15,6 +15,7 @@ import Docks
 import Engines
 import Faces
 import Gamepads
+import Guests
 import Invitations
 import Keeps
 import Native
@@ -37,6 +38,14 @@ struct Room {
   ring: Devices.Ring
   mine: Parts.Parts                          // Only its table: what belongs to the person and to no part.
   keys: Keeps.Keep
+  guests: Guests.Guests                      // The world that is in.
+  looked: u64                                // When it was last looked for worlds that run here.
+  traded: u64                                // When two parts traded, until all of it was seen.
+  trade_first: u64                           // From the trade to the first picture of it, and until the world had its
+  trade_whole: u64                           // new size, in nanoseconds. The longest of each.
+  is_trading: bool
+  first_part: u32
+  pixels: ptr
   stick_x: i32
   stick_y: i32
   stick_next: u64
@@ -104,11 +113,15 @@ entry(start: ptr) -> u32 {
   let pixels = view_from_pointer(&[u32], memory, pixels_most)
   let strip_pixels = view_from_pointer(&[u32], low, 3840 * 80)
   begin_views(&own)
+  own.pixels = memory
+  f.again = address(go_on)
+  f.given = address(own)
   Faces.reveal(&f, not own.script.is_on or own.script.shows)
   if not Engines.start(&e) { return 1 }
   while not f.is_closed and not v.wishes_close unbounded { turn(&own, &pixels, &strip_pixels) }
-  Faces.close(&f)
+  Guests.let_out(&own.guests, f)
   keep_views(&own)
+  Faces.close(&f)
   Engines.stop(&e)
   return own.script.code
 }
@@ -133,6 +146,10 @@ positional fn begin_views(own: &Room) {
   v.by = .mouse
   v.is_new = true
   Parts.bind_as_usual(&own.mine)
+  // What lies where is the business of [Docks]. The table only has to know that there are two parts that can trade.
+  let two = stack([Parts.Part(id = 1, of = .view), Parts.Part(id = 2, of = .window, by_player = true)])
+  Parts.arrange(&own.mine, two)
+  own.first_part = 1
   Parts.answers(
     &own.mine,
     Parts.bit(.mute)
@@ -209,8 +226,18 @@ positional fn turn(own: &Room, pixels: &[u32], strip_pixels: &[u32]) {
   let blinks = v.field != 0 and not v.still
   let needs = v.is_new or not f.is_painted or Sights.is_moving(v) or blinks or (is_talking and not is_small)
   if needs and not is_small { paint(&own, &pixels) }
+  tend_world(&own, is_talking)
   show_strip(&own, &strip_pixels, is_talking)
   if own.script.is_on { shoot(&own, pixels) }
+}
+
+// While the user moves or sizes the window, Windows comes back here again and again and not to [turn].
+fn go_on(given: ptr) -> u32 {
+  let own = &Room(given)
+  if own.pixels == null { return 0 }
+  paint(&own, &view_from_pointer(&[u32], own.pixels, pixels_most))
+  put_world(&own)
+  return 0
 }
 
 positional fn paint(own: &Room, pixels: &[u32]) {
@@ -242,10 +269,103 @@ positional fn paint(own: &Room, pixels: &[u32]) {
   if was_moving and not Sights.is_moving(v) { v.is_new = true }
 }
 
+// ---- The world beside the circle
+
+positional fn put_world(own: &Room) {
+  let v = &own.ui
+  let a = v.world
+  // While parts are being moved, the targets lie where the world is.
+  let is_seen = v.world_there and v.page == .talk and not v.arranging and v.dragged == 0
+  Guests.place(&own.guests, own.face, a.x, a.y, if is_seen then a.w else 0, if is_seen then a.h else 0)
+}
+
+// The keys of the person that have to work while a world or a game has the keyboard: mute, deafen, trade, arrange, back.
+struct Key { command: u8 in 0..32 place: u8 in 0..248 }
+const over_all: [Key] = [
+  Key(command = 4, place = 50),
+  Key(command = 5, place = 49),
+  Key(command = 7, place = 28),
+  Key(command = 8, place = 30),
+  Key(command = 9, place = 1)
+]
+
+positional fn tend_world(own: &Room, is_talking: bool) {
+  let v = &own.ui
+  let f = &own.face
+  let g = &own.guests
+  let now = Os.now_ns()
+  // A button that is held long enough is a command without another event.
+  obey(&own, Parts.told_of(p = &own.mine, player = 0, from = own.ring.time_at(now), span = 1))
+  for k in over_all { Guests.take_key(&g, &f, k.command, k.place, is_talking or v.world_there) }
+  if f.hot != 0 {
+    let hot = f.hot
+    f.hot = 0
+    for i in 0..32u32 { if (hot >> i) & 1 != 0 { command(&own, i) } }
+    v.is_new = true
+  }
+  if v.world_there and not Guests.is_there(&g, f) {
+    v.world_there = false
+    v.wishes_world = 0
+    if v.only_stage { set_whole(&own, false) }
+    Sights.tell(&v, "The world has ended.")
+    own.looked = 0
+  }
+  if not v.world_there and now >= own.looked and not Faces.is_small(f) {
+    // Once in a second.
+    own.looked = sat(now + 1000000000)
+    let before = v.guests_count
+    v.guests_count = 0
+    for i in 0..16u32 {
+      if not Guests.list(f, i, &v.guests[i]) { break }
+      v.guests_count = i + 1
+    }
+    if v.guests_count != before { v.is_new = true }
+  }
+  if v.wishes_world != 0 {
+    if Guests.let_in(&g, f, sat(v.wishes_world - 1)) {
+      v.guest = g.called
+      v.world_there = true
+      if not Docks.has(v.dock, Sights.world_part) {
+        let _ = Docks.put(&v.dock, Sights.world_part, Sights.main_part(v), .above, 640)
+      }
+      Sights.settle_parts(&v)
+    }
+    v.wishes_world = 0
+  }
+  put_world(&own)
+  if own.is_trading {
+    let took = sat(Os.now_ns() - own.traded)
+    if own.trade_first == 0 or (not v.is_new and took < 60000000) { own.trade_first = max(own.trade_first, took) }
+    if not Sights.is_moving(v) and (not v.world_there or Guests.has_size(&g, f)) {
+      own.trade_whole = max(own.trade_whole, took)
+      own.is_trading = false
+    }
+  }
+}
+
+// The part on the stage gets the whole screen, or gives it back.
+positional fn set_whole(own: &Room, on: bool) {
+  let v = &own.ui
+  v.only_stage = on
+  Faces.fill_screen(&own.face, on)
+  Sights.settle_parts(&v)
+  give_to_stage(&own)
+}
+
+// The hands go to the part that is on the stage.
+positional fn give_to_stage(own: &Room) {
+  if own.script.is_on and not own.script.shows { return }
+  let v = &own.ui
+  let is_world = v.world_there and Sights.main_part(v) == Sights.world_part
+  if v.world_there { Guests.give_hands(&own.guests, own.face, is_world) }
+}
+
 // While the window is down and somebody talks, a strip above all others says who. It never takes the keyboard.
 positional fn show_strip(own: &Room, pixels: &[u32], is_talking: bool) {
   let f = &own.face
-  let wants = is_talking and f.window != null and (Faces.is_small(f) or own.strip_on)
+  let wants = is_talking
+      and f.window != null
+      and (Faces.is_small(f) or own.strip_on or (own.ui.only_stage and Sights.main_part(own.ui) == Sights.world_part))
   if not wants {
     Faces.hide_strip(&f)
     return
@@ -308,7 +428,17 @@ positional fn hear(own: &Room) {
       }
       contact { finger(&own, event.code, event.value) }
       pointer_button { click(&own, event.code, event.value != 0) }
-      button { pad(&own, event.code, event.value != 0, event.time) }
+      button {
+        // The table of the person first. After that a pad counts here only while the hands are here, for a game hears the
+        // same presses.
+        let is_down = event.value != 0
+        let control = 256 + u32(event.code & 31)
+        if Parts.takes(p = &own.mine, player = 0, control = control, down = is_down, time = event.time) {
+          obey(&own, Parts.told_of(p = &own.mine, player = 0, from = event.time, span = 1000))
+        } else if own.face.focused or own.script.is_on {
+          pad(&own, event.code, is_down, event.time)
+        }
+      }
       axis {
         if event.code == 0 { own.stick_x = steps_of(event.value) }
         if event.code == 1 { own.stick_y = steps_of(event.value) }
@@ -489,6 +619,7 @@ positional fn key(own: &Room, code: u16, value: i32, time: u32) {
     108 { go_to(&own, 0, 1) }
     105 { go_to(&own, -1, 0) }
     106 { go_to(&own, 1, 0) }
+    87 { set_whole(&own, not v.only_stage) }
     104 { scroll(&own, 800) }
     109 { scroll(&own, -800) }
     107 { v.scroll = 0 }
@@ -497,19 +628,56 @@ positional fn key(own: &Room, code: u16, value: i32, time: u32) {
 }
 
 positional fn obey(own: &Room, given: Bindings.Given) {
-  if Bindings.has_begun(given = given, command = 4) { press(&own, Sights.Target(act = .mute)) }
-  if Bindings.has_begun(given = given, command = 5) { press(&own, Sights.Target(act = .deafen)) }
-  if Bindings.has_begun(given = given, command = 7) { trade(&own) }
-  if Bindings.has_begun(given = given, command = 8) { press(&own, Sights.Target(act = .arrange)) }
-  if Bindings.has_begun(given = given, command = 9) { step_back(&own) }
+  for i in 4..10u32 { if Bindings.has_begun(given = given, command = i) { command(&own, i) } }
+  // The table lets its two parts trade itself, right within the stream, so that is how it says so.
+  if own.mine.all[0].id != own.first_part {
+    own.first_part = own.mine.all[0].id
+    trade(&own)
+  }
+}
+
+// Does what a command of the person says ([Parts.Mine]), whoever has the hands.
+positional fn command(own: &Room, n: u32) {
+  match n {
+    4 { press(&own, Sights.Target(act = .mute)) }
+    5 { press(&own, Sights.Target(act = .deafen)) }
+    7 { trade(&own) }
+    8 {
+      if own.ui.world_there { Guests.give_hands(&own.guests, own.face, false) }
+      press(&own, Sights.Target(act = .arrange))
+    }
+    9 {
+      if own.ui.only_stage {
+        set_whole(&own, false)
+      } else if own.ui.world_there {
+        Guests.give_hands(&own.guests, own.face, false)
+      } else {
+        step_back(&own)
+      }
+    }
+    else { }
+  }
 }
 
 // The world and the part on the stage change places, or the two biggest parts if there is no world.
 positional fn trade(own: &Room) {
   let v = &own.ui
-  let stage = Docks.stage(v.places)
-  var other: u8 = Sights.world_part
-  if stage == other or not Docks.has(v.dock, other) {
+  own.traded = Os.now_ns()
+  own.is_trading = true
+  if not v.world_there and v.guests_count > 0 {
+    // A world that runs beside comes in first, right onto the stage.
+    v.wishes_world = 1
+    if not Docks.has(v.dock, Sights.world_part) {
+      let main = Sights.main_part(v)
+      let _ = Docks.put(&v.dock, Sights.world_part, main, .above, 640)
+      return
+    }
+  }
+  // The world and what is written are what people mean by the two sides. Without one of them the two biggest parts trade.
+  var stage = Sights.main_part(v)
+  var other: u8 = if stage == Sights.world_part then Sights.words_part else Sights.world_part
+  if not Docks.has(v.dock, other) {
+    stage = Docks.stage(v.places)
     var most: i64 = -1
     for i in 1..=5u8 {
       let size = i64(v.places.all[i].w) * v.places.all[i].h
@@ -521,6 +689,7 @@ positional fn trade(own: &Room) {
   }
   Docks.trade(&v.dock, stage, other)
   Sights.settle_parts(&v)
+  give_to_stage(&own)
 }
 
 positional fn nth_room(own: &Room, n: u16, talks: bool) {
@@ -652,6 +821,8 @@ positional fn step_back(own: &Room) {
     v.arranging = false
   } else if v.page == .settings {
     v.page = .talk
+  } else if v.only_stage {
+    set_whole(&own, false)
   } else if v.menu != 0 {
     v.menu = 0
   } else {
@@ -900,7 +1071,10 @@ positional fn press(own: &Room, t: Sights.Target) {
     }
     bring {
       let part = u8(t.a & 7)
-      let _ = Docks.put(&v.dock, part, Docks.stage(v.places), if part == Sights.you_part then .under else .right, 330)
+      let side: Docks.Side = if part == Sights.you_part then .under
+          else if part == Sights.world_part then .above
+          else .right
+      let _ = Docks.put(&v.dock, part, Docks.stage(v.places), side, if part == Sights.world_part then 640 else 330)
       Sights.settle_parts(&v)
       v.page = .talk
     }
@@ -956,7 +1130,14 @@ positional fn press(own: &Room, t: Sights.Target) {
       }
       v.scroll = max(v.scroll - 200, 0)
     }
-    open_world { v.wishes_world = true }
+    open_world { v.wishes_world = min(t.a, 15) + 1 }
+    let_out {
+      if v.only_stage { set_whole(&own, false) }
+      Guests.let_out(&own.guests, own.face)
+      v.world_there = false
+      own.looked = 0
+    }
+    whole { set_whole(&own, not v.only_stage) }
     bigger { v.zoom = min(v.zoom + 10, 300) }
     smaller { v.zoom = clamp(sat(v.zoom - 10), 50, 300) }
   }
@@ -1188,12 +1369,29 @@ positional fn play(own: &Room) {
     invite(&own, false)
     v.page = .talk
     Scripts.write_file(with, v.link[0..v.link_count])
+  } else if what == "world" {
+    // Lets the world come in whose name begins so.
+    let i = first(for i in 0..v.guests_count where Texts.starts_with(
+      text = v.guests[i].bytes[0..v.guests[i].count],
+      front = with,
+    ))
+        else 16
+    if i < 16 {
+      v.wishes_world = i + 1
+    } else {
+      s.code = 1
+      told("no such world among ", v.guests_count)
+    }
   } else if what == "strip" {
     own.strip_on = with == "on"
   } else if what == "times" {
     told("longest from a press to the picture, in microseconds ", own.slowest / 1000)
     told("usual ", own.sum / max(own.presses, 1) / 1000)
     told("longest to make a picture, in microseconds ", own.painted / 1000)
+    if own.trade_first != 0 {
+      told("longest from a trade to its first picture, in microseconds ", own.trade_first / 1000)
+      told("until all was in place, in microseconds ", own.trade_whole / 1000)
+    }
   } else if what == "end" {
     v.wishes_close = true
   }

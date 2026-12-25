@@ -1,0 +1,188 @@
+/// Running worlds beside the circle (`spec/presenter.md`). A world is a program of its own with a window of its own,
+/// and what is done here is only to find that window and to say where it lies. So nothing restarts when it moves, and a
+/// world that hangs or ends takes nobody with it. It never becomes a child of the own window: Windows would join the
+/// two input queues then, and a world that hangs would hold up the talk.
+///
+/// The module is raw because it calls functions by their addresses.
+raw module Guests
+import Faces
+import Os
+import Utf16
+
+foreign c {
+  fn find(parent: ptr, behind: ptr, class: ptr, title: ptr) -> ptr
+  fn title(window: ptr, to: ptr, room: i32) -> i32
+  fn p1(a: ptr) -> i32
+  fn place_at(window: ptr, after: ptr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32
+  fn rect(window: ptr, to: ptr) -> i32
+  fn show(window: ptr, how: i32) -> i32
+  fn own_long(window: ptr, which: i32) -> u64
+  fn set_long(window: ptr, which: i32, value: u64) -> u64
+  fn next_to(window: ptr, which: u32) -> ptr
+  fn front() -> ptr
+  fn hot_key(window: ptr, id: i32, mods: u32, code: u32) -> i32
+  fn no_hot_key(window: ptr, id: i32) -> i32
+  fn map(code: u32, how: u32) -> u32
+}
+positional fn user(name: ptr) -> ptr { return Os.symbol(library = "user32.dll", name = name) }
+
+export const name_most: u32 = 96
+export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
+
+export struct Guests {
+  window: ptr = null                       /// The world that is in, or null.
+  called: Called
+  w: i32 = 0                               /// The size that it was told last.
+  h: i32 = 0
+  x: i32 = 0
+  y: i32 = 0
+  is_shown: bool = false
+  style: u64 = 0                           // How it was before it came in.
+  more: u64 = 0
+  before: [i32; 4]
+  keys: u32 = 0                            // The commands whose keys belong to this program now.
+}
+
+// The class of the engine's windows.
+const class_name: [u16] = ['P', 'u', 'c', 'k', '\0']
+
+positional fn nth_window(nth: u32) -> ptr {
+  var at: ptr = null
+  var left = nth
+  let finds = user("FindWindowExW")
+  let is_visible = user("IsWindowVisible")
+  while true bound 256 else { return null } {
+    at = find(at = finds, parent = null, behind = at, class = address(class_name), title = null)
+    if at == null { return null }
+    if p1(at = is_visible, a = at) == 0 { continue }
+    if left == 0 { return at }
+    left = sat(left - 1)
+  }
+  return null
+}
+
+/// Writes how the [nth] world that runs on this desktop is called to [to].
+export positional fn list(f: Faces.Face, nth: u32, to: &Called) -> bool {
+  let window = nth_window(nth)
+  if window == null { return false }
+  let units = stack([u16; 64])
+  let count = title(at = user("GetWindowTextW"), window = window, to = address(units), room = 64)
+  let made = Utf16.to_utf8(units = units[0..u32(clamp(count, 0, 64))], to = &to.bytes) else ""
+  to.count = u32(min(length(made), name_most))
+  return true
+}
+
+/// Lets the [nth] world come in. It loses its frame and its place at the bar of the system until it goes out.
+export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
+  let_out(&g, f)
+  let window = nth_window(nth)
+  if window == null or window == f.window or p1(at = user("IsHungAppWindow"), a = window) != 0 { return false }
+  let _ = list(f, nth, &g.called)
+  g.window = window
+  g.style = own_long(at = user("GetWindowLongPtrW"), window = window, which = -16)
+  g.more = own_long(at = user("GetWindowLongPtrW"), window = window, which = -20)
+  let _ = rect(at = user("GetWindowRect"), window = window, to = address(g.before))
+  g.w = 0
+  g.h = 0
+  g.is_shown = false
+  // Without WS_OVERLAPPEDWINDOW, and as a WS_EX_TOOLWINDOW in place of a WS_EX_APPWINDOW.
+  let sets = user("SetWindowLongPtrW")
+  let _ = set_long(at = sets, window = window, which = -16, value = (g.style & ~0xCF0000u64) | 0x80000000)
+  let _ = set_long(at = sets, window = window, which = -20, value = (g.more & ~0x40000u64) | 0x80)
+  return true
+}
+
+/// Whether the world that came in still runs.
+export positional fn is_there(g: &Guests, f: Faces.Face) -> bool {
+  if g.window == null { return false }
+  if p1(at = user("IsWindow"), a = g.window) != 0 { return true }
+  g.window = null
+  return false
+}
+
+/// Gives the world its frame, its size and its place on the desktop back.
+export positional fn let_out(g: &Guests, f: Faces.Face) {
+  if not is_there(&g, f) { return }
+  let window = g.window
+  g.window = null
+  if p1(at = user("IsHungAppWindow"), a = window) != 0 { return }
+  let sets = user("SetWindowLongPtrW")
+  let _ = set_long(at = sets, window = window, which = -16, value = g.style)
+  let _ = set_long(at = sets, window = window, which = -20, value = g.more)
+  let r = &g.before
+  // SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_SHOWWINDOW, and SWP_ASYNCWINDOWPOS so that nobody waits for it.
+  let _ = place_at(
+    at = user("SetWindowPos"),
+    window = window,
+    after = null,
+    x = r[0],
+    y = r[1],
+    w = clamp(sat(r[2] - r[0]), 100, 32000),
+    h = clamp(sat(r[3] - r[1]), 100, 32000),
+    flags = 0x4074,
+  )
+}
+
+/// Puts the world into a rectangle of the own window, in its pixels, and right in front of it. A width of 0 hides it.
+/// Once in each turn, since the own window can move and others can come in between.
+export positional fn place(g: &Guests, f: Faces.Face, x: i32, y: i32, w: i32, h: i32) {
+  let own = f.window
+  if not is_there(&g, f) { return }
+  let sets = user("SetWindowPos")
+  let is_down = p1(at = user("IsIconic"), a = own) != 0
+  if w <= 0 or h <= 0 or is_down {
+    if g.is_shown { let _ = show(at = user("ShowWindowAsync"), window = g.window, how = 0) }
+    g.is_shown = false
+    return
+  }
+  let corner = stack([x, y])
+  let _ = rect(at = user("ClientToScreen"), window = own, to = address(corner))
+  let at_front = front(at = user("GetForegroundWindow"))
+  // The one who has the keyboard is in front of all others already, and the other one follows.
+  let is_behind = next_to(at = user("GetWindow"), window = g.window, which = 2) != own
+  if is_behind and at_front == g.window {
+    let _ = place_at(at = sets, window = own, after = g.window, x = 0, y = 0, w = 0, h = 0, flags = 0x13)
+  }
+  let has_moved = corner[0] != g.x or corner[1] != g.y or w != g.w or h != g.h or not g.is_shown
+  if not has_moved and not (is_behind and at_front == own) { return }
+  g.x = corner[0]
+  g.y = corner[1]
+  g.w = w
+  g.h = h
+  // SWP_NOACTIVATE, SWP_FRAMECHANGED, SWP_SHOWWINDOW and SWP_ASYNCWINDOWPOS, at the front (HWND_TOP).
+  let _ = place_at(at = sets, window = g.window, after = null, x = g.x, y = g.y, w = w, h = h, flags = 0x4070)
+  g.is_shown = true
+}
+
+/// Whether the world has the size that it was told, so its picture fills its place.
+export positional fn has_size(g: &Guests, f: Faces.Face) -> bool {
+  let r = stack([i32; 4])
+  if g.window == null or rect(at = user("GetClientRect"), window = g.window, to = address(r)) == 0 { return false }
+  return r[2] == g.w and r[3] == g.h
+}
+
+/// Gives the keyboard to the world, or back to the own window.
+export positional fn give_hands(g: &Guests, f: Faces.Face, to_world: bool) {
+  let to = if to_world and is_there(&g, f) then g.window else f.window
+  let _ = p1(at = user("SetForegroundWindow"), a = to)
+}
+export positional fn has_hands(g: Guests, f: Faces.Face) -> bool {
+  return g.window != null and front(at = user("GetForegroundWindow")) == g.window
+}
+
+/// Has the keys for a command of the person come here whoever has the keyboard (RegisterHotKey). [key] is the place of
+/// the key, and Ctrl and Alt go with it. `Faces` notes them in `hot`. A key that another program has already stays with
+/// that.
+export positional fn take_key(g: &Guests, f: &Faces.Face, command: u32 in 0..32, key: u32 in 0..248, on: bool) {
+  let own = f.window
+  let bit = 1u32 << command
+  if (g.keys & bit != 0) == on or own == null { return }
+  if not on {
+    let _ = no_hot_key(at = user("UnregisterHotKey"), window = own, id = i32(command))
+    g.keys = g.keys & ~bit
+    return
+  }
+  let code = map(at = user("MapVirtualKeyW"), code = key, how = 3) & 0xFF
+  let _ = hot_key(at = user("RegisterHotKey"), window = own, id = i32(command), mods = 0x4003, code = code)
+  g.keys = g.keys | bit
+}

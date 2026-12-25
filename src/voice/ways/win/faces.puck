@@ -166,6 +166,13 @@ export struct Face {
   strip_x: i32 = 0
   strip_y: i32 = 0
   is_closed: bool = false
+  hot: u32 = 0                             /// The commands of the person whose keys were pressed elsewhere, as bits.
+  /// What is called while the user moves or sizes the window, with [given]: Windows
+  again: ptr = null
+  given: ptr = null                        /// does not come back from that until it is over.
+  is_held: bool = false
+  whole: bool = false                      // The window fills the screen.
+  usual: [i32; 4]
 }
 export struct Pad { is_there: bool = false packet: u32 = 0 buttons: u16 = 0 axes: [i32; 6] tried: u64 = 0 }
 
@@ -356,6 +363,21 @@ positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
       f.is_closed = true
       return 0
     }
+    // WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE, with a WM_TIMER in between.
+    0x231 {
+      f.is_held = true
+      let _ = timer(at = user("SetTimer"), window = f.window, id = 1, ms = 10, call = null)
+    }
+    0x232 {
+      f.is_held = false
+      let _ = timer(at = user("KillTimer"), window = f.window, id = 1, ms = 0, call = null)
+    }
+    0x113 { go_on(&f) }
+    0x47 { if f.is_held { go_on(&f) } }
+    0x312 {
+      f.hot = f.hot | (1u32 << u32(wide & 31))
+      return 0
+    }
     7 { f.focused = true }
     8 {
       f.focused = false
@@ -413,6 +435,48 @@ positional fn heard(f: &Face, message: u32, wide: u64, long: u64) -> u64? {
     else { }
   }
   return none
+}
+
+foreign c {
+  fn timer(window: ptr, id: u64, ms: u32, call: ptr) -> u64
+  fn again_with(given: ptr) -> u32
+  fn placement(window: ptr, to: ptr) -> i32
+  fn on_screen(window: ptr, how: u32) -> ptr
+  fn screen_info(screen: ptr, to: ptr) -> i32
+  fn put_long(window: ptr, which: i32, value: u64) -> u64
+}
+positional fn go_on(f: &Face) {
+  if f.is_held and f.again != null { let _ = again_with(at = f.again, given = f.given) }
+}
+
+/// Fills the screen that the window is on, without a frame, or gives it its size back.
+export positional fn fill_screen(f: &Face, on: bool) {
+  if on == f.whole or f.window == null { return }
+  f.whole = on
+  let sets = user("SetWindowLongPtrW")
+  let puts = user("SetWindowPos")
+  let r = stack([i32; 4])
+  r = f.usual
+  if on {
+    let _ = rect(at = user("GetWindowRect"), window = f.window, to = address(f.usual))
+    let info = stack([i32; 10])
+    info[0] = 40
+    let screen = on_screen(at = user("MonitorFromWindow"), window = f.window, how = 2)
+    if screen_info(at = user("GetMonitorInfoW"), screen = screen, to = address(info)) == 0 { return }
+    for i in 0..4 { r[i] = info[1 + i] }
+  }
+  let hidden: u64 = if f.shown then 0x10000000 else 0
+  let _ = put_long(at = sets, window = f.window, which = -16, value = (if on then 0x80000000 else 0x2CF0000) | hidden)
+  let _ = place(
+    at = puts,
+    window = f.window,
+    after = null,
+    x = r[0],
+    y = r[1],
+    w = clamp(sat(r[2] - r[0]), 100, 32000),
+    h = clamp(sat(r[3] - r[1]), 100, 32000),
+    flags = 0x34,
+  )
 }
 
 positional fn button(f: &Face, n: u32, down: bool) {
@@ -497,7 +561,9 @@ const pad_bits: [u32; 16] = [
 ]
 
 positional fn read_pads(f: &Face, ring: &Devices.Ring) {
-  let asks = Os.symbol(library = "xinput1_4.dll", name = "XInputGetState")
+  // The function with this number also tells of the button with the sign of the maker, which the other one keeps quiet.
+  let more = Os.symbol(library = "xinput1_4.dll", name = ptr(100u64))
+  let asks = if more != null then more else Os.symbol(library = "xinput1_4.dll", name = "XInputGetState")
   if asks == null { return }
   let now = Os.now_ns()
   let time = ring.time_at(now)
