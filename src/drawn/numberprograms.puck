@@ -46,29 +46,38 @@ export enum Makes: u8 {
   sum_or = 25         // The other one where it does not fit the type.
   difference_or = 26
   product_or = 27
+  low_sum = 28        // Cut to its lowest bits.
+  low_difference = 29
+  low_product = 30
+  low_up = 31
   // Questions.
-  less = 28
-  same = 29
-  other = 30
-  more = 31
-  at_most = 32
-  at_least = 33
-  is_set = 34
-  is_clear = 35
-  is_single = 36
-  is_turn = 37
-  all = 38
-  any = 39
-  meets = 40
-  misses = 41
-  handed = 42     // By a function.
+  less = 32
+  same = 33
+  other = 34
+  more = 35
+  at_most = 36
+  at_least = 37
+  is_set = 38
+  is_clear = 39
+  is_single = 40
+  is_turn = 41
+  all = 42
+  any = 43
+  meets = 44
+  misses = 45
+  handed = 46     // By a function.
   // Questions about the answers `A` and `B`.
-  is_not = 43
-  is_no = 44
-  denied = 45
-  is_yes = 46
-  agrees = 47
-  differs = 48
+  is_not = 47
+  is_no = 48
+  denied = 49
+  is_yes = 50
+  agrees = 51
+  differs = 52
+  // Questions about the lowest bits alone.
+  low_misses = 53
+  low_meets = 54
+  low_same = 55
+  low_none = 56
 }
 
 // Whether it is a question.
@@ -122,14 +131,22 @@ const spellings: [Spelling] = [
   Spelling(makes = .denied, text = "(not (A))"),
   Spelling(makes = .is_yes, text = "((A) == true)"),
   Spelling(makes = .agrees, text = "((A) == (B))"),
-  Spelling(makes = .differs, text = "((A) != (B))")
+  Spelling(makes = .differs, text = "((A) != (B))"),
+  Spelling(makes = .low_sum, text = "T(wrap(U(wrap(A + B))))"),
+  Spelling(makes = .low_difference, text = "T(wrap(U(wrap(A - B))))"),
+  Spelling(makes = .low_product, text = "T(wrap(U(wrap(A * B))))"),
+  Spelling(makes = .low_up, text = "T(wrap(U(wrap(A << C))))"),
+  Spelling(makes = .low_misses, text = "wrap(U(A & B)) == 0"),
+  Spelling(makes = .low_meets, text = "wrap(U(A & B)) != 0"),
+  Spelling(makes = .low_same, text = "wrap(U(A ^ B)) == 0"),
+  Spelling(makes = .low_none, text = "wrap(U(A | B)) == 0")
 ]
 
 // What each kind draws from. What stands more than once comes more often.
 const of_bits: [Makes] = [
   .both, .either, .one_of, .not_second, .down, .down, .up_down, .below, .below, .below_too, .set, .set, .clear, .clear,
-  .flip, .flip, .lone, .lone, .lone, .lone, .without_lowest, .lowest, .up_to_lowest, .sum, .difference, .turned, .least,
-  .chosen
+  .flip, .flip, .low_sum, .low_sum, .low_difference, .low_product, .low_up, .lone, .lone, .lone, .lone, .without_lowest,
+  .lowest, .up_to_lowest, .sum, .difference, .turned, .least, .chosen
 ]
 const of_pressed: [Makes] = [
   .both, .either, .one_of, .one_of, .down, .down, .up, .up, .up_down, .below, .below, .below_too, .below_too, .clear,
@@ -143,8 +160,8 @@ const of_checked: [Makes] = [
   .difference, .product, .down, .one_of, .both, .least, .most, .chosen
 ]
 const asked_of_bits: [Makes] = [
-  .is_set, .is_set, .is_clear, .is_clear, .meets, .meets, .misses, .handed, .handed, .is_single, .less, .same, .same,
-  .other, .other, .more, .at_most, .at_least
+  .low_misses, .low_misses, .low_meets, .low_meets, .low_same, .low_none, .is_set, .is_set, .is_clear, .is_clear,
+  .meets, .meets, .misses, .handed, .handed, .is_single, .less, .same, .same, .other, .other, .more, .at_most, .at_least
 ]
 // What reads a bit that is shared.
 const of_shared: [Makes] = [.either, .not_second, .one_of, .both, .chosen, .chosen]
@@ -161,6 +178,7 @@ export struct Value {
   asked: u32 = 0
   counts: Counts = .fixed
   k: u32 = 0
+  low: u32 in 0..=32 = 0  // How many of its lowest bits stay.
   text: [u8] = ""         // How it is spelled where it is read.
   is_named: bool = false
   is_gone: bool = false   // Whether its name has no meaning any more.
@@ -177,6 +195,7 @@ export enum Does: u8 {
   begun = 7        // The loop begins.
   again = 8        // Goes on at `to` if the loop has another turn.
   leave = 9        // Ends the function if the answer `a` is yes.
+  stored = 10      // A place in memory takes what the value `a` makes of it, where that reads x.
 }
 export struct Step { does: Does = .work a: u32 = 0 to: u32 = 0 }
 
@@ -197,6 +216,8 @@ export struct Program {
   turns: u32                        // How often the loop around the step that is drawn runs, or 0.
   result: Result
   state: &[u32]
+  is_stored: bool                   // Whether the function that is drawn has rows in memory.
+  rows: [u32; 64]                   // Four numbers of a row, and four that are members in one.
   has_left: bool
   h: u32
   number: u32                       // Of the function that is drawn, and whether it calls the one beside it.
@@ -274,6 +295,7 @@ positional fn draw_function(p: &Program, number: u32) {
   p.turns = 0
   p.number = number
   p.is_handed = false
+  p.is_stored = p.kind == .bits and p.drawn.is_so(40)
   p.is_far = not p.drawn.is_so(25)
   for name in stack(["x", "y", "z"]) {
     let _ = put_value(&p, Value(text = name, is_named = true))
@@ -296,9 +318,20 @@ positional fn draw_function(p: &Program, number: u32) {
     WideNumbers.write_name(&p.sheet, ", bit: ", p.type)
     p.sheet.put(") -> bool { return x & bit != 0 }\n")
   }
+  if p.is_stored {
+    p.sheet.count("struct Own", number)
+    WideNumbers.write_name(&p.sheet, " { flag: u32 word: ", p.type)
+    p.sheet.put(" }\n")
+  }
   write_head(&p, "fn f", number, false)
   p.sheet.put(" {\n  var z = x\n  var h: u32 = 0\n")
+  if p.is_stored {
+    WideNumbers.write_name(&p.sheet, "  let row = stack([", p.type)
+    p.sheet.count("; 4])\n  let own = stack([Own", number)
+    p.sheet.put("; 4])\n  for i in 0..4 {\n    row[i] = x\n    own[i].word = y\n  }\n")
+  }
   p.sheet.put(p.body.text.used())
+  if p.is_stored { p.sheet.put("  for i in 0..4 { z = wrap(z * 3 + (row[i] ^ own[i].word)) }\n") }
   write_result(&p, "  return ", &p.sheet.text)
   p.sheet.put("\n}\n")
   if p.is_far { write_far(&p, number) }
@@ -402,6 +435,29 @@ positional fn draw_counts(p: &Program, one: &Value) {
       else .turn
 }
 
+// Whether only the lowest bits of what it makes stay, or are asked for.
+positional fn is_cut(makes: Makes) -> bool {
+  return makes == .low_sum
+      or makes == .low_difference
+      or makes == .low_product
+      or makes == .low_up
+      or makes == .low_misses
+      or makes == .low_meets
+      or makes == .low_same
+      or makes == .low_none
+}
+
+// Draws to how many bits a value is cut. One of 8 bits is not.
+positional fn draw_low(p: &Program, one: &Value) {
+  if not is_cut(one.makes) { return }
+  let q = p.drawn.below(4)
+  if p.type.bits <= 8 {
+    one.makes = if is_asked(one.makes) then .meets else .sum
+    return
+  }
+  one.low = if p.type.bits == 16 or q == 3 then 8 else if p.type.bits == 32 or q == 2 then 16 else 32
+}
+
 // Puts a value among the others, with a step that makes it, and a name if it is [named] or long.
 positional fn place(p: &Program, one: Value, named: bool, level: u32) -> u32 {
   let own = p.values.count
@@ -448,6 +504,8 @@ positional fn spell(p: &Program, one: Value, to: &Sheets.Sheet) {
       to.count("", one.k)
     } else if c == 'L' {
       to.count("", sat(p.type.bits - one.k))
+    } else if c == 'U' {
+      to.count("u", one.low)
     } else if c == 'T' {
       WideNumbers.write_name(&to, "", p.type)
     } else if c == 'C' {
@@ -513,6 +571,7 @@ positional fn draw_asked(p: &Program, level: u32) -> u32 {
     one.b = p.bit
   }
   if one.makes == .is_set or one.makes == .is_clear { draw_counts(&p, &one) }
+  draw_low(&p, &one)
   if one.makes == .handed { p.is_handed = true }
   return asked_again(&p, place(&p, one, p.drawn.is_so(20), level), level)
 }
@@ -541,6 +600,7 @@ positional fn draw_value(p: &Program, level: u32, named: bool) -> u32 {
     one.b = p.bit
   }
   draw_counts(&p, &one)
+  draw_low(&p, &one)
   if one.makes == .chosen {
     one.asked = draw_question(&p, level)
     one.b = pick(&p, true)
@@ -589,7 +649,40 @@ positional fn draw_block(p: &Program, count: u32, level: u32 in 0..=2) depth 8 b
   }
 }
 
+const stored_makes: [Makes] = [
+  .low_sum, .low_sum, .low_difference, .low_product, .low_up, .sum, .difference, .one_of, .both, .either
+]
+// A place in memory, by the index in it.
+const places: [[u8]] = ["row[1]", "row[n & 3]", "own[2].word", "own[m & 3].word"]
+
+// Draws a change of a place in memory that reads what lies there.
+positional fn draw_stored(p: &Program, level: u32) {
+  let at = p.drawn.below(clamp(length(places), 1, 8))
+  let one = stack(Value(makes = stored_makes[p.drawn.below(clamp(length(stored_makes), 1, 64))]))
+  one.b = pick(&p, true)
+  draw_counts(&p, &one)
+  draw_low(&p, &one)
+  // The place stands for the first number: the model puts it there.
+  let own = put_value(&p, Value(text = places[at], is_gone = true))
+  one.a = own
+  let text = stack(Sheets.Sheet)
+  text.begin(p.room)
+  spell(&p, one, &text)
+  one.is_gone = true
+  let made = put_value(&p, one)
+  indent(&p, level)
+  p.body.put(places[at])
+  p.body.put(" = ")
+  p.body.put(text.text.used())
+  p.body.put("\n")
+  p.room.push(&p.steps, Step(does = .stored, a = made, to = at))
+}
+
 positional fn draw_statement(p: &Program, level: u32 in 0..=2) depth 8 bound 4096 {
+  if p.is_stored and p.drawn.is_so(30) {
+    draw_stored(&p, level)
+    return
+  }
   let q = p.drawn.below(10)
   if q < 5 {
     let own = draw_values(&p, level)
@@ -743,6 +836,14 @@ positional fn draw_call(p: &Program, number: u32) {
   keep(&p, given_x)
   keep(&p, given_z)
   if p.drawn.is_so(85) { draw_number(&p) }
+  if p.kind == .bits and p.drawn.is_so(20) {
+    // The bits of x above a cut, which the two then share, and none below.
+    let low = 8u32 << p.drawn.below(3)
+    for i in 0..words { p.desk.to[i] = state_word(&p, given_x, i) }
+    p.desk.to[0] = if low >= 32 then 0 else p.desk.to[0] & (greatest(u32) << low)
+    go_on(&p)
+    p.desk.work(.first, p.type)
+  }
   keep(&p, given_y)
   let n = draw_count(&p)
   let m = draw_count(&p)
@@ -786,12 +887,16 @@ positional fn draw_count(p: &Program) -> u32 {
 // The model: does the steps with what [draw_call] put in their state.
 positional fn run(p: &Program, n: u32, m: u32) {
   p.h = 0
+  for i in 0..32 {
+    p.rows[i] = state_word(&p, given_x, i % words)
+    p.rows[32 + i] = state_word(&p, given_y, i % words)
+  }
   var turn: u32 = 0
   var at: u32 = 0
   while at < p.steps.count bound 100000 {
     let one = p.steps.get(at) else { return }
     at = at + 1
-    let is_so = one.does != .work and one.does != .again and state_word(&p, one.a, 0) != 0
+    let is_so = one.does != .work and one.does != .again and one.does != .stored and state_word(&p, one.a, 0) != 0
     if one.does == .work {
       work(&p, one.a, n, m, turn)
     } else if one.does == .set {
@@ -813,9 +918,34 @@ positional fn run(p: &Program, n: u32, m: u32) {
     } else if one.does == .again {
       turn = sat(turn + 1)
       if turn < one.a { at = one.to }
+    } else if one.does == .stored {
+      let place = if one.to == 0 then 1 else if one.to == 1 then n & 3 else if one.to == 2 then 6 else 4 + (m & 3)
+      let made = p.values.get(one.a) else Value()
+      for i in 0..words { put_state(&p, made.a, i, p.rows[(place & 7) * 8 + i]) }
+      work(&p, one.a, n, m, turn)
+      for i in 0..words { p.rows[(place & 7) * 8 + i] = state_word(&p, one.a, i) }
     } else if is_so {
       return
     }
+  }
+  if not p.is_stored { return }
+  let wide = p.type
+  for k in 0..4 {
+    for i in 0..words {
+      p.desk.a[i] = state_word(&p, given_z, i)
+      p.desk.b[i] = if i == 0 then 3 else 0
+    }
+    p.desk.work(.product, wide)
+    keep(&p, given_z)
+    for i in 0..words {
+      p.desk.a[i] = p.rows[k * 8 + i]
+      p.desk.b[i] = p.rows[32 + k * 8 + i]
+    }
+    p.desk.work(.one_of, wide)
+    go_on(&p)
+    for i in 0..words { p.desk.b[i] = state_word(&p, given_z, i) }
+    p.desk.work(.sum, wide)
+    keep(&p, given_z)
   }
 }
 
@@ -927,6 +1057,18 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
         p.desk.work(.first, p.type)
       }
     }
+    low_sum, low_difference, low_product, low_up {
+      if one.makes == .low_up {
+        p.desk.up(by, p.type)
+      } else {
+        p.desk.work(
+          if one.makes == .low_sum then .sum else if one.makes == .low_difference then .difference else .product,
+          p.type,
+        )
+      }
+      go_on(&p)
+      p.desk.work(.first, WideNumbers.Type(bits = one.low))
+    }
     lone {
       put_bit(&p, by)
       for i in 0..words { p.desk.a[i] = 0 }
@@ -934,6 +1076,7 @@ positional fn work(p: &Program, own: u32, n: u32, m: u32, turn: u32) {
     }
     given, known, less, same, other, more, at_most, at_least, is_set, is_clear, is_single, is_turn, all, any { return }
     meets, misses, handed, is_no, is_yes, agrees, differs, is_not, denied { return }
+    low_misses, low_meets, low_same, low_none { return }
   }
   keep(&p, own)
 }
@@ -969,6 +1112,14 @@ positional fn is_so(p: &Program, one: Value, by: u32, turn: u32) -> bool {
   if one.makes == .meets or one.makes == .misses or one.makes == .handed {
     let meets = any(for i in 0..words { state_word(&p, one.a, i) & state_word(&p, one.b, i) != 0 })
     return meets == (one.makes != .misses)
+  }
+  if is_cut(one.makes) {
+    // The bits below the cut all lie in the first word.
+    let mask = greatest(u32) >> (32 - max(one.low, 1))
+    let a = state_word(&p, one.a, 0)
+    let b = state_word(&p, one.b, 0)
+    let left = (if one.makes == .low_same then a ^ b else if one.makes == .low_none then a | b else a & b) & mask
+    return (left == 0) != (one.makes == .low_meets)
   }
   if one.makes == .is_set or one.makes == .is_clear {
     let is_set = (state_word(&p, one.a, by / 32) >> (by % 32)) & 1 == 1
