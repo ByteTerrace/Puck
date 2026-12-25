@@ -75,3 +75,27 @@ property(k: u32 in 0..7, w: u32 in 0..6, a: u64, b: u64, c: u64, which: u32 in 0
   let z = near(which = which >> 4, a = c)
   in_words(k = k, w = w, a = x, b = y, c = z) == in_words_model(k = k, w = w, a = x, b = y, c = z)
 }
+
+// Of what no type of 128 bits holds an `else` around has room for more. A way far below that is not cut to the type of the
+// operands, in which it would be missing.
+fn far_apart(k: u32, a: u64, b: u32, c: u32) -> i32 {
+  return a + (match k { 0 { a * (a - c) } 1 { c - 100 } else { b / k } }) else 77
+}
+fn far_apart_as_ways(k: u32, a: u64, b: u32, c: u32) -> i32 {
+  return a + (if k == 0 then a * (a - c) else if k == 1 then c - 100 else b / k) else 77
+}
+fn least_of(k: u32, a: u32, b: u64, v: [u32; 7]) -> i64 {
+  return min(match k { 0 { a * 5 } else { b * (b - a) } }, a) + v[k] else 77
+}
+property(k: u32 in 0..4, a: u64, b: u32, c: u32, which: u32 in 0..64) {
+  let x = near(which = which & 3, a = a)
+  let z = u32(near(which = (which >> 2) & 3, a = c)) else c
+  let whole: i256 = if k == 0 then wrap(i256(x) * (i256(x) - z)) else if k == 1 then i256(z) - 100 else b / max(k, 1)
+  let all = i32(wrap(whole + x)) else 77
+  far_apart(k = k, a = x, b = b, c = z) == all
+  far_apart_as_ways(k = k, a = x, b = b, c = z) == all
+}
+example {
+  far_apart(k = 1, a = 4, b = 5, c = 7) == -89
+  least_of(k = 5, a = 0, b = greatest(u64) - 3, v = stack([4u32, 0, 9, 0, 0, 2, 3])) == 2
+}

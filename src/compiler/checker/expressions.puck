@@ -2668,7 +2668,8 @@ positional fn type_of_ways(c: &Checking.Checking, node: u32) -> Checking.Said {
 //
 // Where [want] is exact its numbers are so too, and only the whole has to fit. If an `else` is around that, whatever else
 // fails in a way leads there: then each way gives a value that may be none, as right in front of the `else`.
-positional fn choosing(c: &Checking.Checking, node: u32, want: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
+positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, cut: Kinds.Kind) -> Checking.Found {
+  var want = asked
   let may_fail = c.fails and c.function != nowhere and not c.in_constant() and c.lane == 0
   if not may_fail { return worked_out(&c, node, want, cut) }
   let mark = Looks.mark(&c)
@@ -2683,11 +2684,22 @@ positional fn choosing(c: &Checking.Checking, node: u32, want: Checking.Want, cu
   Looks.undo(&c, mark)
   c.cuts = cuts
   c.steady.truncate(steady)
-  let own = if want.exact then exact_look(&c, node, want) else Checking.Found(kind = cut)
+  var own = if want.exact then exact_look(&c, node, want) else Checking.Found(kind = cut)
+  if want.exact and own.kind == .none and not want.is_wide {
+    // An `else` has room for more than the operators around do ([Elses.within]).
+    var wide = want
+    wide.is_wide = true
+    own = exact_look(&c, node, wide)
+    if own.kind != .none { want = wide }
+  }
   let to = if own.kind != .none then Records.said(&c, c.plain(own.kind)) else type_of_ways(&c, node)
-  // What cannot be missing, or is too long for any type, has its message from where it is worked out.
-  let is_long = own.said != .none and own.kind == .none
-  if is_long or not Optionals.is_one(&c, covered_type(&c, to).type) { return worked_out(&c, node, want, cut) }
+  // Numbers that no type holds have none in which a way could say that its own is missing: in that of the operands a number
+  // would be missing that the whole goes on with.
+  if want.exact and own.kind == .none and (own.said != .none or to.kind.is_integer()) {
+    return too_long(&c, node, want)
+  }
+  // What cannot be missing has its message from where it is worked out.
+  if not Optionals.is_one(&c, covered_type(&c, to).type) { return worked_out(&c, node, want, cut) }
   let kind = if to.kind != .none then to.kind else c.row(to.type).is.kind
   if kind == .fixed64 or kind == .unit64 {
     let all = formulas_of(&c, node, kind, want)
@@ -2698,6 +2710,15 @@ positional fn choosing(c: &Checking.Checking, node: u32, want: Checking.Want, cu
   }
   let nothing = stack(Checking.Counted())
   return like_operands(&c, if_there(&c, from_ways(&c, node, to, want, cut, &nothing)), own)
+}
+
+// Stops the checker at what is too long for any type in the choice [node], which [want] asks exactly.
+positional fn too_long(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  let outer = Elses.hush(&c)
+  let found = worked_out(&c, node, want, .none)
+  Elses.speak(&c, outer)
+  if c.goes_on() { c.stop(.more_than_256_bits, node) }
+  return found
 }
 
 // What the formulas of [kind] are that the ways of the choice [node] give, of which no code is kept.
