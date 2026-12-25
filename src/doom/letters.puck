@@ -6,7 +6,7 @@ import Pictures
 import Wads
 
 /// The patch called [name] with the number [n] behind it in [digits] digits.
-export positional fn numbered(of: &Wads.Files, name: [u8], n: u32, digits: u32 in 0..=3) -> [u8] {
+export positional fn numbered(of: &Wads.Files, name: [u8], n: u32, digits: u32 in 0..=5) -> [u8] {
   let own = stack([u8; 8])
   let long = min(length(name), 8)
   for i in 0..long { own[i] = name[i] }

@@ -1,0 +1,372 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Saved games, byte for byte as the program of the time wrote them. Each part is said once for both ways: a [Tape]
+/// that writes gives back what it is handed, and one that reads gives what stands there.
+module Saves
+import Actors
+import Chains
+import Games
+import Letters
+import Reach
+import Rounds
+import States
+import Wads
+
+/// The bytes of the name of a saved game, with a zero at least behind it.
+export const name_bytes: u32 = 24
+const version: [u8] = "version 109"
+
+/// A row of bytes, how far it was read or written, and which of both is done.
+export struct Tape { bytes: &[u8] at: u32 = 0 reads: bool = false }
+
+positional fn byte(t: &Tape, n: i32) -> i32 {
+  let at = t.at
+  wrap(t.at += 1)
+  if t.reads { return t.bytes[at] else 0 }
+  t.bytes[at] = wrap(n) else { return n }
+  return n
+}
+positional fn half(t: &Tape, n: i32) -> i32 {
+  let low = byte(&t, n & 255)
+  let high = byte(&t, (n >> 8) & 255)
+  return wrap(i16(wrap(low | (high << 8))))
+}
+positional fn word(t: &Tape, n: i32) -> i32 {
+  var out: i32 = 0
+  for i in 0..4 { out = out | (byte(&t, (n >> (i * 8)) & 255) << (i * 8)) }
+  return out
+}
+positional fn truth(t: &Tape, is: bool) -> bool { return word(&t, if is then 1 else 0) != 0 }
+// An address stands here, which says nothing in another run.
+positional fn address(t: &Tape, there: bool) -> bool { return truth(&t, there) }
+positional fn align(t: &Tape) { while t.at & 3 != 0 bound 4 else { return } { let _ = byte(&t, 0) } }
+positional fn head_of(t: &Tape, runs: bool) -> bool {
+  let _ = address(&t, false)
+  let _ = address(&t, false)
+  return address(&t, runs)
+}
+
+positional fn spot(t: &Tape, s: Games.Spot) -> Games.Spot {
+  let x = half(&t, s.x)
+  let y = half(&t, s.y)
+  let angle = half(&t, s.angle)
+  let type = half(&t, s.type)
+  let options = half(&t, s.options)
+  return Games.Spot(x = wrap(x), y = wrap(y), angle = wrap(angle), type = wrap(type), options = wrap(options))
+}
+
+positional fn thing(t: &Tape, mo: &Games.Thing) {
+  let _ = head_of(&t, true)
+  mo.x = word(&t, mo.x)
+  mo.y = word(&t, mo.y)
+  mo.z = word(&t, mo.z)
+  let _ = address(&t, false)
+  let _ = address(&t, false)
+  mo.angle = wrap(word(&t, wrap(mo.angle)))
+  mo.sprite = clamp(word(&t, mo.sprite), 0, States.sprite_count - 1)
+  mo.frame = wrap(word(&t, mo.frame))
+  for i in 0..3 { let _ = address(&t, false) }
+  mo.floor_z = word(&t, mo.floor_z)
+  mo.ceiling_z = word(&t, mo.ceiling_z)
+  mo.radius = word(&t, mo.radius)
+  mo.height = word(&t, mo.height)
+  mo.mom_x = word(&t, mo.mom_x)
+  mo.mom_y = word(&t, mo.mom_y)
+  mo.mom_z = word(&t, mo.mom_z)
+  let _ = word(&t, 0)
+  mo.type = clamp(word(&t, mo.type), 0, States.kind_count - 1)
+  let _ = address(&t, false)
+  mo.tics = word(&t, mo.tics)
+  mo.state = clamp(word(&t, mo.state), 0, States.count - 1)
+  mo.flags = wrap(word(&t, wrap(mo.flags)))
+  mo.health = word(&t, mo.health)
+  mo.move_dir = clamp(word(&t, mo.move_dir), 0, 8)
+  mo.move_count = word(&t, mo.move_count)
+  let _ = address(&t, mo.target != 0)
+  mo.reaction_time = word(&t, mo.reaction_time)
+  mo.threshold = word(&t, mo.threshold)
+  mo.player = clamp(word(&t, mo.player), 0, 4)
+  mo.last_look = word(&t, mo.last_look)
+  mo.spawn = spot(&t, mo.spawn)
+  let _ = address(&t, mo.tracer != 0)
+}
+
+positional fn player(t: &Tape, p: &Games.Player) {
+  let _ = address(&t, true)
+  let living = word(&t, i32(u8(p.living)))
+  p.living = if living == 1 then .dead else if living == 2 then .reborn else .live
+  p.cmd.forward = wrap(byte(&t, p.cmd.forward))
+  p.cmd.side = wrap(byte(&t, p.cmd.side))
+  p.cmd.turn = wrap(half(&t, p.cmd.turn))
+  p.cmd.consistency = wrap(half(&t, p.cmd.consistency))
+  p.cmd.chat = wrap(byte(&t, p.cmd.chat))
+  p.cmd.buttons = wrap(byte(&t, p.cmd.buttons))
+  p.view_z = word(&t, p.view_z)
+  p.view_height = word(&t, p.view_height)
+  p.delta_view = word(&t, p.delta_view)
+  p.bob = word(&t, p.bob)
+  p.health = word(&t, p.health)
+  p.armor = word(&t, p.armor)
+  p.armor_type = word(&t, p.armor_type)
+  for i in 0..6 { p.powers[i] = word(&t, p.powers[i]) }
+  for i in 0..6 { p.cards[i] = truth(&t, p.cards[i]) }
+  p.backpack = truth(&t, p.backpack)
+  for i in 0..4 { p.frags[i] = word(&t, p.frags[i]) }
+  p.ready = clamp(word(&t, wrap(p.ready)), 0, 8)
+  p.pending = clamp(word(&t, wrap(p.pending)), 0, Games.WP_NOCHANGE)
+  for i in 0..9 { p.owned[i] = truth(&t, p.owned[i]) }
+  for i in 0..4 { p.ammo[i] = word(&t, p.ammo[i]) }
+  for i in 0..4 { p.ammo_most[i] = word(&t, p.ammo_most[i]) }
+  p.attack_down = truth(&t, p.attack_down)
+  p.use_down = truth(&t, p.use_down)
+  p.cheats = wrap(word(&t, wrap(p.cheats)))
+  p.refire = word(&t, p.refire)
+  p.kills = word(&t, p.kills)
+  p.items = word(&t, p.items)
+  p.secrets = word(&t, p.secrets)
+  let _ = address(&t, false)
+  p.damage_count = word(&t, p.damage_count)
+  p.bonus_count = word(&t, p.bonus_count)
+  let _ = address(&t, false)
+  p.extra_light = word(&t, p.extra_light)
+  p.fixed_colormap = word(&t, p.fixed_colormap)
+  p.colormap = word(&t, p.colormap)
+  for i in 0..2 {
+    let o = &p.overlays[i]
+    o.state = clamp(word(&t, o.state), 0, States.count - 1)
+    o.tics = word(&t, o.tics)
+    o.x = word(&t, o.x)
+    o.y = word(&t, o.y)
+  }
+  p.did_secret = truth(&t, p.did_secret)
+}
+
+positional fn world(t: &Tape, g: &Games.Game) {
+  for i in 0..g.sector_count {
+    let s = &g.sectors[i]
+    s.floor = half(&t, s.floor >> 16) << 16
+    s.ceiling = half(&t, s.ceiling >> 16) << 16
+    s.floor_flat = wrap(half(&t, s.floor_flat))
+    s.ceiling_flat = wrap(half(&t, s.ceiling_flat))
+    s.light = wrap(half(&t, s.light))
+    s.special = wrap(half(&t, s.special))
+    s.tag = wrap(half(&t, s.tag))
+    if t.reads {
+      s.mover = 0
+      s.sound_target = 0
+    }
+  }
+  for i in 0..g.line_count {
+    let l = &g.lines[i]
+    l.flags = wrap(half(&t, l.flags))
+    l.special = wrap(half(&t, l.special))
+    l.tag = wrap(half(&t, l.tag))
+    for k in 0..2 {
+      let s = &g.sides[l.side[k]] else { continue }
+      s.across = half(&t, s.across >> 16) << 16
+      s.down = half(&t, s.down >> 16) << 16
+      s.upper = wrap(half(&t, s.upper))
+      s.lower = wrap(half(&t, s.lower))
+      s.middle = wrap(half(&t, s.middle))
+    }
+  }
+}
+
+// What the source writes before each mover, by what it moves. A light that flickers has none, and is lost.
+const no_kind: i32 = 7
+positional fn kind_of(m: Games.Moves) -> i32 {
+  return match m { ceiling { 0 } door { 1 } floor { 2 } plat { 3 } flash { 4 } strobe { 5 } glow { 6 } else { no_kind } }
+}
+
+positional fn sector(t: &Tape, m: &Games.Mover) { m.sector = clamp(word(&t, m.sector), 0, Games.sectors_most - 1) }
+
+positional fn mover(t: &Tape, m: &Games.Mover) {
+  m.halted = not head_of(&t, not m.halted)
+  match m.moves {
+    ceiling {
+      m.type = wrap(word(&t, m.type))
+      sector(&t, &m)
+      m.low = word(&t, m.low)
+      m.high = word(&t, m.high)
+      m.speed = word(&t, m.speed)
+      m.crush = wrap(word(&t, m.crush))
+      m.direction = word(&t, m.direction)
+      m.tag = word(&t, m.tag)
+      m.old_direction = word(&t, m.old_direction)
+    }
+    door {
+      m.type = wrap(word(&t, m.type))
+      sector(&t, &m)
+      m.high = word(&t, m.high)
+      m.speed = word(&t, m.speed)
+      m.direction = word(&t, m.direction)
+      m.wait = word(&t, m.wait)
+      m.count = word(&t, m.count)
+    }
+    floor {
+      m.type = wrap(word(&t, m.type))
+      m.crush = wrap(word(&t, m.crush))
+      sector(&t, &m)
+      m.direction = word(&t, m.direction)
+      m.new_special = word(&t, m.new_special)
+      m.texture = wrap(half(&t, m.texture))
+      m.high = word(&t, m.high)
+      m.speed = word(&t, m.speed)
+    }
+    plat {
+      sector(&t, &m)
+      m.speed = word(&t, m.speed)
+      m.low = word(&t, m.low)
+      m.high = word(&t, m.high)
+      m.wait = word(&t, m.wait)
+      m.count = word(&t, m.count)
+      m.status = wrap(word(&t, m.status))
+      m.old_status = wrap(word(&t, m.old_status))
+      m.crush = wrap(word(&t, m.crush))
+      m.tag = word(&t, m.tag)
+      m.type = wrap(word(&t, m.type))
+    }
+    flash {
+      sector(&t, &m)
+      m.count = word(&t, m.count)
+      m.high = word(&t, m.high)
+      m.low = word(&t, m.low)
+      let _ = word(&t, 64)
+      let _ = word(&t, 7)
+    }
+    strobe {
+      sector(&t, &m)
+      m.count = word(&t, m.count)
+      m.low = word(&t, m.low)
+      m.high = word(&t, m.high)
+      m.dark_time = word(&t, m.dark_time)
+      m.bright_time = word(&t, m.bright_time)
+    }
+    else {
+      sector(&t, &m)
+      m.low = word(&t, m.low)
+      m.high = word(&t, m.high)
+      m.direction = word(&t, m.direction)
+    }
+  }
+}
+
+/// Writes the game to [to] under the name [name]. Returns how many bytes it has, or 0 if it does not fit.
+export positional fn write(g: &Games.Game, to: &[u8], name: [u8]) -> u32 {
+  let t = stack(Tape(bytes = &to))
+  for i in 0..name_bytes { let _ = byte(&t, if i < name_bytes - 1 then i32(name[i] else 0) else 0) }
+  for i in 0..16 { let _ = byte(&t, version[i] else 0) }
+  let _ = byte(&t, g.skill)
+  let _ = byte(&t, g.episode & 255)
+  let _ = byte(&t, g.map & 255)
+  for p in 0..4 { let _ = byte(&t, if g.playing[p] then 1 else 0) }
+  for i in 0..3 { let _ = byte(&t, (g.level_time >> (16 - i * 8)) & 255) }
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    align(&t)
+    player(&t, &g.players[p])
+  }
+  world(&t, &g)
+  var at: u32 in 0..Games.things_most = Chains.next_thing(&g, 0)
+  for turn in 0..Games.things_most {
+    if at == 0 { break }
+    let _ = byte(&t, 1)
+    align(&t)
+    thing(&t, &g.things[at])
+    at = Chains.next_thing(&g, at)
+  }
+  let _ = byte(&t, 0)
+  var k: u32 in 0..Games.thinkers_most = g.next[0]
+  for turn in 0..Games.thinkers_most {
+    if k == 0 { break }
+    let own = k % Games.things_most % Games.movers_most
+    if k >= Games.things_most and not g.movers[own].gone and kind_of(g.movers[own].moves) != no_kind {
+      let _ = byte(&t, kind_of(g.movers[own].moves))
+      align(&t)
+      mover(&t, &g.movers[own])
+    }
+    k = g.next[k]
+  }
+  let _ = byte(&t, no_kind)
+  let _ = byte(&t, 0x1D)
+  return if t.at <= length(to) then t.at else 0
+}
+
+/// The name of the saved game [from], or `none` if this is none.
+export positional fn name_of(from: [u8]) -> [u8]? {
+  let head = from[0..name_bytes + 16] else { return none }
+  if head[name_bytes..name_bytes + 11] != version[0..11] { return none }
+  return Letters.until_zero(head[0..name_bytes])
+}
+
+/// Goes on with the saved game [from]. Returns `false` if it is none, and then changes nothing.
+export positional fn read(g: &Games.Game, of: &Wads.Files, from: &[u8]) -> bool {
+  let _ = name_of(from) else { return false }
+  let t = stack(Tape(bytes = &from, reads = true))
+  t.at = name_bytes + 16
+  let skill: u32 = clamp(byte(&t, 0), 0, 4)
+  let episode = byte(&t, 0)
+  let map = byte(&t, 0)
+  for p in 0..4 { g.playing[p] = byte(&t, 0) != 0 }
+  var time: i32 = 0
+  for i in 0..3 { time = (time << 8) | byte(&t, 0) }
+  if not Rounds.begin_game(&g, &of, skill, episode, map) { return false }
+  g.level_time = time
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    align(&t)
+    player(&t, &g.players[p])
+    g.players[p].thing = 0
+    g.players[p].message = 0
+    g.players[p].attacker = 0
+  }
+  world(&t, &g)
+  // All that the level began with goes, and what was saved comes in its place.
+  var at: u32 in 0..Games.things_most = Chains.next_thing(&g, 0)
+  for turn in 0..Games.things_most {
+    if at == 0 { break }
+    let next = Chains.next_thing(&g, at)
+    Actors.remove(&g, &g.things[at])
+    at = next
+  }
+  Chains.clear(&g)
+  for turn in 0..Games.things_most {
+    if byte(&t, 0) != 1 { break }
+    align(&t)
+    let new = Chains.take_thing(&g)
+    let mo = &g.things[new]
+    thing(&t, &mo)
+    if new == 0 { return false }
+    Reach.put(&g, &mo)
+    mo.floor_z = g.sectors[mo.sector].floor
+    mo.ceiling_z = g.sectors[mo.sector].ceiling
+    if mo.player != 0 { g.players[(wrap(u32(mo.player) + 3)) & 3].thing = new }
+  }
+  g.plats = 0
+  g.ceilings = 0
+  let kinds: [Games.Moves] = [.ceiling, .door, .floor, .plat, .flash, .strobe, .glow]
+  for turn in 0..Games.movers_most {
+    let kind = kinds[byte(&t, 0)] else { break }
+    align(&t)
+    let new = Chains.take_mover(&g)
+    let m = &g.movers[new]
+    m.moves = kind
+    mover(&t, &m)
+    if new == 0 { return false }
+    let holds = kind == .ceiling or kind == .door or kind == .floor or kind == .plat
+    if holds { g.sectors[m.sector].mover = new } else { m.halted = false }
+    if kind == .ceiling { if let free = first(for i in 0..30 where g.ceilings[i] == 0) { g.ceilings[free] = new } }
+    if kind == .plat { if let free = first(for i in 0..128 where g.plats[i] == 0) { g.plats[free] = new } }
+  }
+  return byte(&t, 0) == 0x1D
+}
+
+example {
+  let room = stack([u8; 16])
+  let out = stack(Tape(bytes = room))
+  word(&out, -2) == -2 and half(&out, 700) == 700
+  align(&out)
+  out.at == 8
+  let back = stack(Tape(bytes = room, reads = true))
+  word(&back, 0) == -2 and half(&back, 0) == 700
+}

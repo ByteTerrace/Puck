@@ -317,6 +317,7 @@ export struct Game {
   mode: Mode = .shareware
   ultimate: bool = false       /// whether it plays by the rules of the program with four episodes
   final: bool = false          /// or by those of the last one, for two more games of the second kind
+  plutonia: bool = false       /// which of these two
   has_secrets: bool = false    /// whether the second game has its two hidden maps
   skill: u8 in 0..=4 = 2
   episode: i32 = 1
@@ -403,6 +404,7 @@ export struct Game {
   scrolling_count: u32 in 0..=1024 = 0
   view_begins: bool = false    /// set when the player at this machine begins, for what stands around the view
   automap: bool = false
+  new_picture: bool = false    /// whether the next picture comes in as that of another stage does
   timer: i32 = -1              /// the tics until a level with a limit ends, or -1
   brain_targets: [u16 in 0..things_most; 32]
   brain_target_count: u32 in 0..=32 = 0
@@ -455,6 +457,16 @@ export struct Game {
   look_x: i32 = 0
   look_y: i32 = 0
   on_ground: bool = false
+
+  // ---- what was asked for, and is done at the next tic
+  next_skill: u32 in 0..=4 = 0
+  next_episode: i32 = 1
+  next_map: i32 = 1
+  slot: u32 in 0..8 = 0        /// the saved game that is meant
+  send_save: bool = false      /// whether to write it, and to pause: both go the way of the commands, as all have to
+  send_pause: bool = false
+  to_title: bool = false
+  over: bool = false           /// whether the player wants to leave
 
   // ---- what is heard
   voices: [Voice; voices_most]

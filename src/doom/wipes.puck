@@ -1,0 +1,53 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// Lets one picture run down before another, in columns that begin at different times.
+module Wipes
+import Fixeds
+import Pictures
+
+export struct Wipe {
+  goes: bool = false
+  from: [u8; 64000]
+  to: [u8; 64000]
+  rows: [i32; 320]
+}
+
+/// Keeps [screen] as the picture that goes.
+export positional fn begin(w: &Wipe, screen: [u8; Pictures.frame_bytes]) { for i in 0..64000 { w.from[i] = screen[i] } }
+
+/// Takes [screen] as the picture that comes, and puts the old one there again.
+export positional fn set_end(w: &Wipe, screen: &[u8; Pictures.frame_bytes], dice: &Fixeds.Dice) {
+  for i in 0..64000 {
+    w.to[i] = screen[i]
+    screen[i] = w.from[i]
+  }
+  w.rows[0] = -(Fixeds.draw(&dice) % 16)
+  for i in 1..320 {
+    let next: i32 = wrap(w.rows[i - 1] + Fixeds.draw(&dice) % 3 - 1)
+    w.rows[i] = if next > 0 then 0 else if next == -16 then -15 else next
+  }
+  w.goes = true
+}
+
+/// Goes one tic further in [screen], and stops once the new picture is all there.
+export positional fn turn(w: &Wipe, screen: &[u8; Pictures.frame_bytes]) {
+  var done = true
+  // Two columns go together, so half of the numbers are never used.
+  for i in 0..160 {
+    let row = w.rows[i]
+    if row < 0 {
+      w.rows[i] = row + 1
+      done = false
+      continue
+    }
+    if row >= 200 { continue }
+    done = false
+    let next = min(if row < 16 then row * 2 + 1 else row + 8, 200)
+    for x in i * 2..i * 2 + 2 {
+      for y in u32(row)..u32(next) { screen[y * 320 + x] = w.to[y * 320 + x] }
+      for y in 0..200 - u32(next) { screen[(y + u32(next)) * 320 + x] = w.from[y * 320 + x] }
+    }
+    w.rows[i] = next
+  }
+  if done { w.goes = false }
+}

@@ -1,0 +1,215 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// The end of an episode: its story, letter by letter, and a picture, or for the second game all who played in it.
+module Finales
+import Fixeds
+import Games
+import Letters
+import Noises
+import Pictures
+import Sayings
+import Sounds
+import States
+import Wads
+
+export enum Shows: u8 { text = 0 picture = 1 cast = 2 }
+export struct Finale {
+  shows: Shows = .text
+  count: i32 = 0
+  text: u16 = 0
+  stage: i32 = 0               // of the letters behind the last picture of the third episode
+  // Who is seen, in which state, and what comes next.
+  who: u32 in 0..17 = 0
+  state: u16 in 0..States.count = 0
+  tics: i32 = 0
+  frames: i32 = 0
+  dies: bool = false
+  attacks: bool = false
+  by_hand: bool = false
+}
+
+const flats: [[u8]; 10] = [
+  "FLOOR4_8", "SFLR6_1", "MFLR8_4", "MFLR8_3", "SLIME16", "RROCK14", "RROCK07", "RROCK17", "RROCK13", "RROCK19"
+]
+// Which text there is behind a level: 0 to 3 for the episodes, and the others for the second game.
+positional fn text_at(g: &Games.Game) -> u32 in 0..10 {
+  if g.mode != .commercial { return u32(clamp(g.episode, 1, 4) - 1) }
+  match g.map { 6 { return 4 } 11 { return 5 } 20 { return 6 } 30 { return 7 } 15 { return 8 } else { return 9 } }
+}
+
+/// Begins the end. [plutonia] says which of the two last games this is, if it is one of them.
+export positional fn begin(g: &Games.Game, f: &Finale, plutonia: bool) {
+  g.action = .nothing
+  g.stage = .finale
+  g.automap = false
+  Sounds.play(&g, if g.mode == .commercial then Noises.mus_read_m else Noises.mus_victor, true)
+  f = Finale()
+  let at = text_at(&g)
+  f.text = if at < 4 then Sayings.E1TEXT + at
+      else if not g.final then Sayings.C1TEXT + (at - 4)
+      else if plutonia then Sayings.P1TEXT + (at - 4) else Sayings.T1TEXT + (at - 4)
+}
+
+const cast_names: [u16; 17] = [
+  Sayings.CC_ZOMBIE, Sayings.CC_SHOTGUN, Sayings.CC_HEAVY, Sayings.CC_IMP, Sayings.CC_DEMON, Sayings.CC_LOST,
+  Sayings.CC_CACO, Sayings.CC_HELL, Sayings.CC_BARON, Sayings.CC_ARACH, Sayings.CC_PAIN, Sayings.CC_REVEN,
+  Sayings.CC_MANCU, Sayings.CC_ARCH, Sayings.CC_SPIDER, Sayings.CC_CYBER, Sayings.CC_HERO
+]
+const cast_kinds: [u8 in 0..States.kind_count; 17] = [
+  States.MT_POSSESSED, States.MT_SHOTGUY, States.MT_CHAINGUY, States.MT_TROOP, States.MT_SERGEANT, States.MT_SKULL,
+  States.MT_HEAD, States.MT_KNIGHT, States.MT_BRUISER, States.MT_BABY, States.MT_PAIN, States.MT_UNDEAD,
+  States.MT_FATSO, States.MT_VILE, States.MT_SPIDER, States.MT_CYBORG, States.MT_PLAYER
+]
+
+positional fn begin_cast(g: &Games.Game, f: &Finale) {
+  g.new_picture = true
+  f.shows = .cast
+  f.who = 0
+  f.state = States.kinds[cast_kinds[0]].see_state
+  f.tics = States.states[f.state].tics
+  f.dies = false
+  f.frames = 0
+  f.by_hand = false
+  f.attacks = false
+  Sounds.play(&g, Noises.mus_evil, true)
+}
+
+// The sound with which a state begins, as nobody is there who would make it.
+positional fn noise_of(state: u32) -> u32 in 0..Noises.count {
+  match state {
+    States.S_PLAY_ATK1 { return Noises.sfx_dshtgn }
+    States.S_POSS_ATK2 { return Noises.sfx_pistol }
+    States.S_SPOS_ATK2, States.S_CPOS_ATK2, States.S_CPOS_ATK3, States.S_CPOS_ATK4, States.S_SPID_ATK2, States.S_SPID_ATK3 {
+      return Noises.sfx_shotgn
+    }
+    States.S_VILE_ATK2 { return Noises.sfx_vilatk }
+    States.S_SKEL_FIST2 { return Noises.sfx_skeswg }
+    States.S_SKEL_FIST4 { return Noises.sfx_skepch }
+    States.S_SKEL_MISS2 { return Noises.sfx_skeatk }
+    States.S_FATT_ATK8, States.S_FATT_ATK5, States.S_FATT_ATK2, States.S_BOSS_ATK2, States.S_BOS2_ATK2, States.S_HEAD_ATK2 {
+      return Noises.sfx_firsht
+    }
+    States.S_TROO_ATK3 { return Noises.sfx_claw }
+    States.S_SARG_ATK2 { return Noises.sfx_sgtatk }
+    States.S_SKULL_ATK2, States.S_PAIN_ATK3 { return Noises.sfx_sklatk }
+    States.S_BSPI_ATK2 { return Noises.sfx_plasma }
+    States.S_CYBER_ATK2, States.S_CYBER_ATK4, States.S_CYBER_ATK6 { return Noises.sfx_rlaunc }
+    else { return 0 }
+  }
+}
+positional fn hear(g: &Games.Game, noise: u32 in 0..Noises.count) { if noise != 0 { Sounds.start(&g, 0, noise) } }
+
+positional fn turn_cast(g: &Games.Game, f: &Finale) {
+  wrap(f.tics -= 1)
+  if f.tics > 0 { return }
+  var kind = States.kinds[cast_kinds[f.who]]
+  let now = States.states[f.state]
+  var stops = false
+  if now.tics == -1 or now.next == 0 {
+    f.who = (f.who + 1) % 17
+    f.dies = false
+    kind = States.kinds[cast_kinds[f.who]]
+    hear(&g, kind.see_sound)
+    f.state = kind.see_state
+    f.frames = 0
+  } else if f.state == States.S_PLAY_ATK1 {
+    stops = true
+  } else {
+    f.state = now.next
+    wrap(f.frames += 1)
+    hear(&g, noise_of(f.state))
+  }
+  if not stops and f.frames == 12 {
+    f.attacks = true
+    f.state = if f.by_hand then kind.melee_state else kind.missile_state
+    f.by_hand = not f.by_hand
+    if f.state == 0 { f.state = if f.by_hand then kind.melee_state else kind.missile_state }
+  }
+  if stops or (f.attacks and (f.frames == 24 or f.state == kind.see_state)) {
+    f.attacks = false
+    f.frames = 0
+    f.state = kind.see_state
+  }
+  f.tics = States.states[f.state].tics
+  if f.tics == -1 { f.tics = 15 }
+}
+
+/// Takes a key: whoever is seen dies. Returns whether it was for the end.
+export positional fn respond(g: &Games.Game, f: &Finale) -> bool {
+  if f.shows != .cast { return false }
+  if f.dies { return true }
+  let kind = States.kinds[cast_kinds[f.who]]
+  f.dies = true
+  f.state = kind.death_state
+  f.tics = States.states[f.state].tics
+  f.frames = 0
+  f.attacks = false
+  hear(&g, kind.death_sound)
+  return true
+}
+
+/// Gives the end its tic. Returns `true` once the next level is to begin.
+export positional fn turn(g: &Games.Game, f: &Finale) -> bool {
+  let second = g.mode == .commercial
+  if second and f.count > 50 and any(for i in 0..4 where g.players[i].cmd.buttons != 0) {
+    if g.map != 30 { return true }
+    if f.shows != .cast { begin_cast(&g, &f) }
+  }
+  wrap(f.count += 1)
+  if f.shows == .cast {
+    turn_cast(&g, &f)
+    return false
+  }
+  let long = length(Sayings.texts[f.text] else "")
+  if not second and f.shows == .text and f.count > i64(long) * 3 + 250 {
+    f.count = 0
+    f.shows = .picture
+    g.new_picture = true
+    if g.episode == 3 { Sounds.play(&g, Noises.mus_bunny, false) }
+  }
+  if f.shows == .picture and g.episode == 3 and f.count >= 1180 {
+    let stage = min((f.count - 1180) / 5, 6)
+    if stage > f.stage {
+      Sounds.start(&g, 0, Noises.sfx_pistol)
+      f.stage = stage
+    }
+  }
+  return false
+}
+
+positional fn draw_columns(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, scrolled: i32 in 0..=320) {
+  // Two pictures beside each other, of which 320 columns are seen.
+  Pictures.draw(&to, -scrolled, 0, Wads.lump_named(&of, "PFUB2"))
+  Pictures.draw(&to, 320 - scrolled, 0, Wads.lump_named(&of, "PFUB1"))
+}
+
+/// Draws the end.
+export positional fn draw(g: &Games.Game, f: &Finale, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  match f.shows {
+    text {
+      Pictures.tile(&to, Wads.lump_named(&of, flats[text_at(&g)]), 0, 200)
+      let text = Sayings.texts[f.text] else ""
+      let count = u64(max(wrap(f.count - 10) / 3, 0))
+      let _ = Letters.write(&to, &of, 10, 10, 11, text[0..min(count, length(text))])
+    }
+    picture {
+      if g.episode == 3 {
+        draw_columns(&to, &of, clamp(320 - wrap(f.count - 230) / 2, 0, 320))
+        if f.count < 1130 { return }
+        Pictures.draw(&to, 108, 68, Letters.numbered(&of, "END", u32(clamp(f.stage, 0, 6)), 1))
+        return
+      }
+      let name = match g.episode { 1 { if g.ultimate then "CREDIT" else "HELP2" } 2 { "VICTORY2" } 4 { "ENDPIC" } else { "" } }
+      if name != "" { Pictures.draw_named(&to, &of, 0, 0, name) }
+    }
+    cast {
+      Pictures.draw_named(&to, &of, 0, 0, "BOSSBACK")
+      let name = Sayings.texts[cast_names[f.who]]
+      let _ = Letters.write(&to, &of, 160 - Letters.width(&of, name) / 2, 180, 0, name)
+      let state = States.states[f.state]
+      let frame = &g.catalog.frames[u32(g.catalog.sprites[state.sprite].first) + (state.frame & 0x7FFF)] else { return }
+      let patch = Wads.lump(&of, frame.lumps[0])
+      if frame.flips & 1 != 0 { Pictures.draw_flipped(&to, 160, 170, patch) } else { Pictures.draw(&to, 160, 170, patch) }
+    }
+  }
+}

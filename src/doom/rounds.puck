@@ -25,7 +25,8 @@ export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
   for i in 0..4 { has[i] = Wads.find(&of, Wads.name(marks[i])) != Wads.none }
   g.mode = if has[0] then .commercial else if has[1] then .retail else if has[2] then .registered else .shareware
   if not has[0] and not has[3] { return false }
-  g.final = Wads.find(&of, Wads.name("REDTNT2")) != Wads.none or Wads.find(&of, Wads.name("CAMO1")) != Wads.none
+  g.plutonia = Wads.find(&of, Wads.name("CAMO1")) != Wads.none
+  g.final = has[0] and (g.plutonia or Wads.find(&of, Wads.name("REDTNT2")) != Wads.none)
   // The program with the fourth episode has other rules for a skull that hits the floor and for the last map.
   g.ultimate = g.mode == .retail or g.final
   g.has_secrets = Wads.find(&of, Wads.name("MAP31")) != Wads.none
@@ -37,6 +38,7 @@ export positional fn open(g: &Games.Game, of: &Wads.Files) -> bool {
 export positional fn begin_level(g: &Games.Game, of: &Wads.Files) -> bool {
   let at = Wads.find(&of, Levels.name_of(g.mode, g.episode, g.map))
   g.level_start_tic = g.tic
+  if g.stage == .level { g.new_picture = true }
   g.stage = .level
   g.action = .nothing
   for p in 0..4 {

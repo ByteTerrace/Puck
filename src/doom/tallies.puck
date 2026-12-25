@@ -1,0 +1,456 @@
+// Ported from the Doom source of id Software, Inc. (linuxdoom-1.10), which is under the GNU General Public License,
+// version 2 or later. So is this file: see README.md in this folder.
+/// What stands between two levels: what was done in the last one, counted up, and where the next one lies.
+module Tallies
+import Fixeds
+import Games
+import Letters
+import Noises
+import Pictures
+import Sounds
+import Wads
+
+const second: i32 = 35
+export enum Shows: u8 { counts = 0 next = 1 nothing = 2 }
+export struct Tally {
+  shows: Shows = .counts
+  hurry: bool = false
+  step: i32 = 0                /// how much was counted: odd numbers wait, and even ones count
+  pause: i32 = 0
+  left: i32 = 0
+  tics: i32 = 0
+  arrow: bool = false
+  with_frags: bool = false
+  kills: [i32; 4]
+  items: [i32; 4]
+  secrets: [i32; 4]
+  frags: [i32; 4]
+  each: [[i32; 4]; 4]
+  time: i32 = 0
+  par: i32 = 0
+  pictures: [i32; 10]          // of the animated pictures of the map which one is seen, or -1
+  when: [i32; 10]              // and when the next one comes
+}
+
+const places: [[[i32; 2]; 9]; 3] = [
+  [[185, 164], [148, 143], [69, 122], [209, 102], [116, 89], [166, 55], [71, 56], [135, 29], [71, 24]],
+  [[254, 25], [97, 50], [188, 64], [128, 78], [214, 92], [133, 130], [208, 136], [148, 140], [235, 158]],
+  [[156, 168], [48, 154], [174, 95], [265, 75], [130, 48], [279, 23], [198, 48], [140, 25], [281, 136]]
+]
+// What moves on the map of an episode: where it is, how many pictures it has, how long each is seen, and for the
+// second episode the level before which it comes.
+const moving: [[[i32; 5]; 10]; 3] = [
+  [
+    [224, 104, 3, 11, 0], [184, 160, 3, 11, 0], [112, 136, 3, 11, 0], [72, 112, 3, 11, 0], [88, 96, 3, 11, 0],
+    [64, 48, 3, 11, 0], [192, 40, 3, 11, 0], [136, 16, 3, 11, 0], [80, 16, 3, 11, 0], [64, 24, 3, 11, 0]
+  ],
+  [
+    [128, 136, 1, 11, 1], [128, 136, 1, 11, 2], [128, 136, 1, 11, 3], [128, 136, 1, 11, 4], [128, 136, 1, 11, 5],
+    [128, 136, 1, 11, 6], [128, 136, 1, 11, 7], [192, 144, 3, 11, 8], [128, 136, 1, 11, 8], [0, 0, 0, 1, 0]
+  ],
+  [
+    [104, 168, 3, 11, 0], [40, 136, 3, 11, 0], [160, 96, 3, 11, 0], [104, 80, 3, 11, 0], [120, 32, 3, 11, 0],
+    [40, 0, 3, 8, 0], [0, 0, 0, 1, 0], [0, 0, 0, 1, 0], [0, 0, 0, 1, 0], [0, 0, 0, 1, 0]
+  ]
+]
+
+// The episode whose map is shown, or `none` where there is only a picture.
+positional fn episode_of(g: &Games.Game) -> u32 in 0..3? {
+  if g.mode == .commercial or g.outcome.episode < 0 or g.outcome.episode > 2 { return none }
+  return u32(g.outcome.episode)
+}
+
+positional fn begin_pictures(g: &Games.Game, t: &Tally) {
+  let e = episode_of(&g) else { return }
+  for i in 0..10 {
+    let m = moving[e][i][..]
+    t.pictures[i] = -1
+    if m[2] == 0 { continue }
+    t.when[i] = wrap(t.tics + 1 + (if m[4] == 0 then Fixeds.draw(&g.other_dice) % max(m[3], 1) else 0))
+  }
+}
+
+positional fn turn_pictures(g: &Games.Game, t: &Tally) {
+  let e = episode_of(&g) else { return }
+  for i in 0..10 {
+    let m = moving[e][i][..]
+    if m[2] == 0 or t.tics != t.when[i] { continue }
+    if m[4] == 0 {
+      wrap(t.pictures[i] += 1)
+      if t.pictures[i] >= m[2] { t.pictures[i] = 0 }
+      t.when[i] = wrap(t.tics + m[3])
+    } else if not (t.shows == .counts and i == 7) and g.outcome.next == m[4] {
+      t.pictures[i] = min(wrap(t.pictures[i] + 1), wrap(m[2] - 1))
+      t.when[i] = wrap(t.tics + m[3])
+    }
+  }
+}
+
+positional fn frags_of(g: &Games.Game, p: u32 in 0..4) -> i32 {
+  var all: i32 = 0
+  for i in 0..4 { if g.playing[i] and i != p { all = wrap(all + g.outcome.players[p].frags[i]) } }
+  return wrap(all - g.outcome.players[p].frags[p])
+}
+
+/// Begins to count what [Games.Game.outcome] says.
+export positional fn begin(g: &Games.Game, t: &Tally) {
+  let o = &g.outcome
+  o.kills = max(o.kills, 1)
+  o.items = max(o.items, 1)
+  o.secrets = max(o.secrets, 1)
+  if g.mode != .retail and o.episode > 2 { o.episode = wrap(o.episode - 3) }
+  t = Tally()
+  t.step = 1
+  t.pause = second
+  let alone = g.deathmatch == 0 and not g.net_game
+  t.time = -1
+  t.par = -1
+  for p in 0..4 {
+    let first = if alone then -1 else 0
+    t.kills[p] = first
+    t.items[p] = first
+    t.secrets[p] = first
+    if g.playing[p] and g.net_game and frags_of(&g, p) != 0 { t.with_frags = true }
+  }
+  begin_pictures(&g, &t)
+}
+
+positional fn begin_nothing(t: &Tally) {
+  t.shows = .nothing
+  t.hurry = false
+  t.left = 10
+}
+// Goes on once all is counted and somebody wants to.
+positional fn go_on(g: &Games.Game, t: &Tally, noise: u32 in 1..Noises.count) {
+  Sounds.start(&g, 0, noise)
+  if g.mode == .commercial {
+    begin_nothing(&t)
+    return
+  }
+  t.shows = .next
+  t.hurry = false
+  t.left = 4 * second
+  begin_pictures(&g, &t)
+}
+
+positional fn percent(n: i32, of: i32) -> i32 { return wrap(n * 100) / max(of, 1) }
+
+// Counts one number up by [by], and says whether it is still under [to].
+positional fn count_up(to: &[i32; 4], p: u32 in 0..4, by: i32, end: i32) -> bool {
+  let next: i32 = wrap(to[p] + by)
+  to[p] = min(next, end)
+  return next < end
+}
+
+positional fn done(g: &Games.Game, t: &Tally, noise: u32 in 1..Noises.count) {
+  Sounds.start(&g, 0, noise)
+  wrap(t.step += 1)
+}
+
+positional fn wait(t: &Tally) {
+  wrap(t.pause -= 1)
+  if t.pause == 0 {
+    wrap(t.step += 1)
+    t.pause = second
+  }
+}
+
+// For one player or several who play together.
+positional fn count_together(g: &Games.Game, t: &Tally) {
+  let o = &g.outcome
+  let alone = not g.net_game
+  let own = if alone then o.own else 0
+  let time = o.players[o.own].time / second
+  let par = o.par / second
+  if t.hurry and t.step != 10 {
+    t.hurry = false
+    for p in 0..4 {
+      let q = if alone then o.own else p
+      if not g.playing[q] { continue }
+      t.kills[p] = percent(o.players[q].kills, o.kills)
+      t.items[p] = percent(o.players[q].items, o.items)
+      t.secrets[p] = percent(o.players[q].secrets, o.secrets)
+      if t.with_frags { t.frags[p] = frags_of(&g, p) }
+    }
+    t.time = time
+    t.par = par
+    Sounds.start(&g, 0, Noises.sfx_barexp)
+    t.step = 10
+  }
+  if t.step == 10 {
+    if t.hurry { go_on(&g, &t, Noises.sfx_sgcock) }
+    return
+  }
+  if t.step & 1 != 0 {
+    wait(&t)
+    return
+  }
+  if t.tics & 3 == 0 { Sounds.start(&g, 0, Noises.sfx_pistol) }
+  if t.step == 8 and alone {
+    t.time = min(wrap(t.time + 3), time)
+    t.par = min(wrap(t.par + 3), par)
+    if t.par >= par and t.time >= time { done(&g, &t, Noises.sfx_barexp) }
+    return
+  }
+  var more = false
+  for p in 0..4 {
+    let q = if alone then own else p
+    if not g.playing[q] or (alone and p != 0) { continue }
+    let who = &o.players[q]
+    let counts = match t.step {
+      2 { count_up(&t.kills, p, 2, percent(who.kills, o.kills)) }
+      4 { count_up(&t.items, p, 2, percent(who.items, o.items)) }
+      6 { count_up(&t.secrets, p, 2, percent(who.secrets, o.secrets)) }
+      else { count_up(&t.frags, p, 1, frags_of(&g, p)) }
+    }
+    if counts { more = true }
+  }
+  if more { return }
+  if t.step == 8 {
+    done(&g, &t, Noises.sfx_pldeth)
+    return
+  }
+  let last = t.step == 6
+  done(&g, &t, Noises.sfx_barexp)
+  if last and not alone and not t.with_frags { wrap(t.step += 2) }
+}
+
+// For players against each other.
+positional fn count_fight(g: &Games.Game, t: &Tally) {
+  let o = &g.outcome
+  if t.hurry and t.step != 4 {
+    t.hurry = false
+    for p in 0..4 {
+      for q in 0..4 { t.each[p][q] = o.players[p].frags[q] }
+      t.frags[p] = frags_of(&g, p)
+    }
+    Sounds.start(&g, 0, Noises.sfx_barexp)
+    t.step = 4
+  }
+  if t.step == 4 {
+    if t.hurry { go_on(&g, &t, Noises.sfx_slop) }
+    return
+  }
+  if t.step & 1 != 0 {
+    wait(&t)
+    return
+  }
+  if t.tics & 3 == 0 { Sounds.start(&g, 0, Noises.sfx_pistol) }
+  var more = false
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    for q in 0..4 {
+      let end = clamp(o.players[p].frags[q], -99, 99)
+      let now = t.each[p][q]
+      if not g.playing[q] or now == end { continue }
+      t.each[p][q] = if end < 0 then wrap(now - 1) else wrap(now + 1)
+      more = true
+    }
+    t.frags[p] = clamp(frags_of(&g, p), -99, 99)
+  }
+  if not more { done(&g, &t, Noises.sfx_barexp) }
+}
+
+/// Gives the counting its tic. Returns `true` once the next level is to begin.
+export positional fn turn(g: &Games.Game, t: &Tally) -> bool {
+  wrap(t.tics += 1)
+  if t.tics == 1 { Sounds.play(&g, if g.mode == .commercial then Noises.mus_dm2int else Noises.mus_inter, true) }
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    let own = &g.players[p]
+    let fires = own.cmd.buttons & Games.BT_ATTACK != 0
+    let uses = own.cmd.buttons & Games.BT_USE != 0
+    if (fires and not own.attack_down) or (uses and not own.use_down) { t.hurry = true }
+    own.attack_down = fires
+    own.use_down = uses
+  }
+  turn_pictures(&g, &t)
+  match t.shows {
+    counts { if g.deathmatch != 0 { count_fight(&g, &t) } else { count_together(&g, &t) } }
+    next {
+      wrap(t.left -= 1)
+      if t.left == 0 or t.hurry { begin_nothing(&t) } else { t.arrow = t.left & 31 < 20 }
+    }
+    nothing {
+      wrap(t.left -= 1)
+      return t.left == 0
+    }
+  }
+  return false
+}
+
+// ---- Drawing
+
+positional fn draw_mid(to: &[u8; Pictures.frame_bytes], y: i32, patch: [u8]) {
+  Pictures.draw(&to, (320 - Pictures.width_of(patch)) / 2, y, patch)
+}
+positional fn name_of(g: &Games.Game, of: &Wads.Files, map: i32) -> [u8] {
+  let n = u32(clamp(map, 0, 99))
+  if g.mode == .commercial { return Letters.numbered(&of, "CWILV", n, 2) }
+  return Letters.numbered(&of, "WILV", u32(clamp(g.outcome.episode, 0, 9)) * 10 + min(n, 9), 2)
+}
+
+// Draws [n] with its end at [x] in [digits] digits, or as many as it takes for 0, and returns where it begins.
+positional fn number(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, x: i32, y: i32, n: i32, digits: u32 in 0..=4) -> i32 {
+  let wide = Pictures.width_of(Letters.numbered(&of, "WINUM", 0, 1))
+  var left = u32(abs(i64(n)))
+  var at = x
+  for i in 0..10 {
+    if (digits != 0 and i >= digits) or (digits == 0 and left == 0 and i != 0) { break }
+    at = wrap(at - wide)
+    Pictures.draw(&to, at, y, Letters.numbered(&of, "WINUM", left % 10, 1))
+    left = left / 10
+  }
+  if n < 0 {
+    at = wrap(at - 8)
+    Pictures.draw_named(&to, &of, at, y, "WIMINUS")
+  }
+  return at
+}
+positional fn percents(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, x: i32, y: i32, n: i32) {
+  if n < 0 { return }
+  Pictures.draw_named(&to, &of, x, y, "WIPCNT")
+  let _ = number(&to, &of, x, y, n, 0)
+}
+positional fn time(to: &[u8; Pictures.frame_bytes], of: &Wads.Files, x: i32, y: i32, t: i32) {
+  if t < 0 { return }
+  if t > 61 * 59 {
+    let patch = Wads.lump_named(&of, "WISUCKS")
+    Pictures.draw(&to, wrap(x - Pictures.width_of(patch)), y, patch)
+    return
+  }
+  let colon = Wads.lump_named(&of, "WICOLON")
+  let minutes = wrap(number(&to, &of, x, y, t % 60, 2) - Pictures.width_of(colon))
+  Pictures.draw(&to, minutes, y, colon)
+  if t >= 60 { let _ = number(&to, &of, minutes, y, t / 60 % 60, 2) }
+}
+
+positional fn on_place(g: &Games.Game, to: &[u8; Pictures.frame_bytes], place: i32, first: [u8], other: [u8]) {
+  let e = episode_of(&g) else { return }
+  let at = places[e][clamp(place, 0, 8)][..]
+  for i in 0..2 {
+    let patch = if i == 0 then first else other
+    if patch == "" { return }
+    let left: i32 = wrap(at[0] - Pictures.left_of(patch))
+    let top: i32 = wrap(at[1] - Pictures.top_of(patch))
+    if left < 0 or i64(left) + Pictures.width_of(patch) >= 320 or top < 0 or i64(top) + Pictures.height_of(patch) >= 200 { continue }
+    Pictures.draw(&to, at[0], at[1], patch)
+    return
+  }
+}
+
+positional fn draw_back(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  let plain = g.mode == .commercial or (g.mode == .retail and g.outcome.episode == 3)
+  Pictures.draw(&to, 0, 0, if plain then Wads.lump_named(&of, "INTERPIC") else Letters.numbered(&of, "WIMAP", u32(clamp(g.outcome.episode, 0, 9)), 1))
+  let e = episode_of(&g) else { return }
+  for i in 0..10 {
+    let m = moving[e][i][..]
+    if m[2] == 0 or t.pictures[i] < 0 { continue }
+    // The picture of the last level but one of the second episode is that of the one before.
+    let own = if e == 1 and i == 8 then Letters.numbered(&of, "WIA104", 0, 2)
+        else Letters.numbered(&of, "WIA", e * 10000 + i * 100 + u32(t.pictures[i]), 5)
+    Pictures.draw(&to, m[0], m[1], own)
+  }
+}
+
+positional fn draw_next(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  let o = &g.outcome
+  if let e = episode_of(&g) {
+    let splat = Wads.lump_named(&of, "WISPLAT")
+    let last = if o.last == 8 then wrap(o.next - 1) else o.last
+    for i in 0..=clamp(last, -1, 8) { on_place(&g, &to, i, splat, "") }
+    if o.did_secret { on_place(&g, &to, 8, splat, "") }
+    if t.arrow or t.shows == .nothing {
+      on_place(&g, &to, o.next, Wads.lump_named(&of, "WIURH0"), Wads.lump_named(&of, "WIURH1"))
+    }
+    let _ = e
+  }
+  if g.mode == .commercial and o.next == 30 { return }
+  let name = name_of(&g, &of, o.next)
+  draw_mid(&to, 2, Wads.lump_named(&of, "WIENTER"))
+  draw_mid(&to, 2 + 5 * Pictures.height_of(name) / 4, name)
+}
+
+/// Draws the counting.
+export positional fn draw(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  draw_back(&g, &t, &of, &to)
+  if t.shows != .counts {
+    draw_next(&g, &t, &of, &to)
+    return
+  }
+  let o = &g.outcome
+  let name = name_of(&g, &of, o.last)
+  draw_mid(&to, 2, name)
+  draw_mid(&to, 2 + 5 * Pictures.height_of(name) / 4, Wads.lump_named(&of, "WIF"))
+  if g.deathmatch != 0 {
+    draw_fight(&g, &t, &of, &to)
+  } else if g.net_game {
+    draw_several(&g, &t, &of, &to)
+  } else {
+    let row = 3 * Pictures.height_of(Letters.numbered(&of, "WINUM", 0, 1)) / 2
+    Pictures.draw_named(&to, &of, 50, 50, "WIOSTK")
+    percents(&to, &of, 270, 50, t.kills[0])
+    Pictures.draw_named(&to, &of, 50, 50 + row, "WIOSTI")
+    percents(&to, &of, 270, 50 + row, t.items[0])
+    Pictures.draw_named(&to, &of, 50, 50 + 2 * row, "WISCRT2")
+    percents(&to, &of, 270, 50 + 2 * row, t.secrets[0])
+    Pictures.draw_named(&to, &of, 16, 168, "WITIME")
+    time(&to, &of, 144, 168, t.time)
+    if o.episode < 3 {
+      Pictures.draw_named(&to, &of, 176, 168, "WIPAR")
+      time(&to, &of, 304, 168, t.par)
+    }
+  }
+}
+
+positional fn draw_to_left(to: &[u8; Pictures.frame_bytes], x: i32, y: i32, patch: [u8]) {
+  Pictures.draw(&to, wrap(x - Pictures.width_of(patch)), y, patch)
+}
+
+positional fn draw_several(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  let star = Wads.lump_named(&of, "STFST01")
+  let x: i32 = 32 + Pictures.width_of(star) / 2 + (if t.with_frags then 0 else 32)
+  let kills = Wads.lump_named(&of, "WIOSTK")
+  draw_to_left(&to, x + 64, 50, kills)
+  draw_to_left(&to, x + 128, 50, Wads.lump_named(&of, "WIOSTI"))
+  draw_to_left(&to, x + 192, 50, Wads.lump_named(&of, "WIOSTS"))
+  if t.with_frags { draw_to_left(&to, x + 256, 50, Wads.lump_named(&of, "WIFRGS")) }
+  let wide = Pictures.width_of(Wads.lump_named(&of, "WIPCNT"))
+  var y: i32 = 50 + Pictures.height_of(kills)
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    let own = Letters.numbered(&of, "STPB", p, 1)
+    draw_to_left(&to, x, y, own)
+    if p == g.outcome.own { Pictures.draw(&to, wrap(x - Pictures.width_of(own)), y, star) }
+    percents(&to, &of, x + 64 - wide, wrap(y + 10), t.kills[p])
+    percents(&to, &of, x + 128 - wide, wrap(y + 10), t.items[p])
+    percents(&to, &of, x + 192 - wide, wrap(y + 10), t.secrets[p])
+    if t.with_frags { let _ = number(&to, &of, x + 256, wrap(y + 10), t.frags[p], 0) }
+    y = wrap(y + 33)
+  }
+}
+
+positional fn draw_fight(g: &Games.Game, t: &Tally, of: &Wads.Files, to: &[u8; Pictures.frame_bytes]) {
+  let total = Wads.lump_named(&of, "WIMSTT")
+  Pictures.draw(&to, 269 - Pictures.width_of(total) / 2, 45, total)
+  Pictures.draw_named(&to, &of, 10, 100, "WIKILRS")
+  Pictures.draw_named(&to, &of, 5, 50, "WIVCTMS")
+  let wide = Pictures.width_of(Letters.numbered(&of, "WINUM", 0, 1))
+  for p in 0..4 {
+    if not g.playing[p] { continue }
+    let x: i32 = 82 + i32(p) * 40
+    let y: i32 = 68 + i32(p) * 33
+    let own = Letters.numbered(&of, "STPB", p, 1)
+    let half = Pictures.width_of(own) / 2
+    Pictures.draw(&to, x - half, 35, own)
+    Pictures.draw(&to, 42 - half, y, own)
+    if p == g.outcome.own {
+      Pictures.draw_named(&to, &of, x - half, 35, "STFDEAD0")
+      Pictures.draw_named(&to, &of, 42 - half, y, "STFST01")
+    }
+    for q in 0..4 {
+      if g.playing[q] { let _ = number(&to, &of, 82 + i32(q) * 40 + wide, y + 10, t.each[p][q], 2) }
+    }
+    let _ = number(&to, &of, 269 + wide, y + 10, t.frags[p], 2)
+  }
+}
