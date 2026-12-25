@@ -25,6 +25,11 @@ export fn lowest(of: [T], less: fn(a: T, b: T) -> bool = none, from: u32) -> u32
 
 fn is_lower(a: T, b: T, less: fn(a: T, b: T) -> bool) -> bool where T in any { return less(a = a, b = b) }
 
+/// Hands the rule on, by the name that it has from there.
+export fn is_behind(a: T, b: T, less: fn(a: T, b: T) -> bool = none) -> bool where T in any {
+  if let rule = less { return is_lower(a = b, b = a, less = rule) } else { return is_before(a = b, b = a) }
+}
+
 /// Which way the function went, whose second part stands behind the first one.
 export fn way(a: T, less: fn(a: T, b: T) -> bool = none) -> u64 where T in any {
   if let rule = less { return if rule(a = a, b = a) then 1 else 2 }
@@ -67,6 +72,8 @@ example {
   let card = Card(suit = .red, rank = 5)
   Orders.is_before(a = card, b = Card(suit = .blue, rank = 9), less = (a, b) { a.rank < b.rank })
   not Orders.is_before(a = 1u32, b = 2u32, less = (a, b) { a > b })
+  Orders.is_behind(a = 2u32, b = 1u32)
+  Orders.is_behind(a = 1u32, b = 2u32, less = (a, b) { a > b })
 }
 
 fn is_far(a: i32, b: i32) -> bool { return abs(a) > abs(b) }

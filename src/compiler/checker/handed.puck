@@ -228,7 +228,7 @@ export positional fn begin(c: &Checking.Checking, nth: u32) -> u32 {
   let own = c.functions.get(c.function) else { return nowhere }
   var one = Checking.Block(call = give.call, nth = give.nth, first = c.draft.code.values.count)
   if Leads.given(&c, give.node) != 0 {
-    let name = c.name(c.word(give.node, 0))
+    let name = Leads.given_as(&c, give.node)
     let params = c.params_of(own.params)
     for k in 0..length(params) { if params[k].name == name { one.on = wrap(u32(k)) } }
   } else {
