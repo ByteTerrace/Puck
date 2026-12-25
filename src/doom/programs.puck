@@ -100,6 +100,8 @@ export struct Program {
   report: Report = Report()
   recorded: [u8; demo_bytes]
   recorded_count: u32 = 0
+  /// Whether a demo is done that nobody took yet.
+  has_recorded: bool = false
   // Of each player's command, a number from the tic that it was made for, by which others find out if they differ.
   checks: [[i16; Nets.kept]; 4]
   net: Nets.Net
@@ -318,6 +320,7 @@ positional fn record_command(p: &Program, cmd: &Games.Command) {
 }
 positional fn end_record(p: &Program, g: &Games.Game) {
   record(&p, 0x80)
+  p.has_recorded = true
   g.demo_recording = false
   begin_title(&p, &g)
 }
@@ -1080,6 +1083,14 @@ positional fn turn_with_others(
     Sounds.follow(&g)
   }
   draw(&p, &g, &of, &to, &colors)
+}
+
+/// Copies a demo that was recorded to [to] once it is done, also by leaving.
+export positional fn give_demo(p: &Program, g: &Games.Game, to: &[u8; demo_bytes]) {
+  if g.over and g.demo_recording { end_record(&p, &g) }
+  if not p.has_recorded { return }
+  p.has_recorded = false
+  to = p.recorded
 }
 
 /// Whether the player has left, and the others know.

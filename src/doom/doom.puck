@@ -26,6 +26,7 @@ export state {
   mouse: bool = false  // Whether the player steers with the mouse, so that no pointer is to be seen.
   over: bool = false
   mail: Mails.Box
+  demo: [u8; Programs.demo_bytes]  // The last one that was recorded.
   mixer: Mixers.Mixer
   sound: [i16x2; Mixers.tick]
 }
@@ -44,6 +45,7 @@ tick {
       &sound,
     )
   }
+  Programs.give_demo(&program, &game, &demo)
   mouse = Programs.steers(&program, &game)
   over = Programs.is_over(&program, &game)
 }
@@ -57,9 +59,28 @@ fn light_at(color: u32) -> float32x3 {
   return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
 }
 
-// A frame is as large as a whole number of points of the window for each of its columns allows. The screens of the time
-// showed its 200 rows as high as 240, so a row is a fifth higher than a column is wide, and where one ends in the middle
-// of a point of the window that point has something of both.
+// The whole number at or below [x].
+fn down(x: float32) -> float32 {
+  let whole: i32 = sat(floor(x))
+  return float32(clamp(whole, -65536, 65536))
+}
+
+// The part of a point of the window from [at] on, as wide as [width] points of the frame, that lies in the point of the
+// frame which has its end. The rest lies in the one before.
+fn part_of(at: float32, width: float32) -> float32 {
+  let last = down(x = at + width)
+  return if last <= at then 1 else min((at + width - last) / width, 1)
+}
+
+// The number of a point of the frame of [most] in a row or a column.
+fn place_of(at: float32, most: i32 in 1..=320) -> i32 in 0..320 {
+  let whole: i32 = sat(floor(at))
+  return clamp(whole, 0, most - 1)
+}
+
+// The screens of the time showed the 200 rows of the frame as high as 240, so a row is a fifth higher than a column is
+// wide. The frame is as large as a whole number of points for each column allows, unless that leaves much of the window
+// unused. Where a point of the window has parts of several of the frame, it has something of each of them.
 pass picture: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> (position, at: float32x2) {
     let p = (float32((i & 1) * 4) - 1, float32((i & 2) * 2) - 1)
@@ -67,24 +88,29 @@ pass picture: graphics(screen, clear = (0, 0, 0, 1)) {
   }
   fragment(at: float32x2) -> color0 {
     let fits = min(screen_size.x / 320, screen_size.y / 240)
-    let whole: i32 = sat(floor(fits))
-    let scale = if whole < 1 then fits else float32(clamp(whole, 1, 64))
-    let from_x: i32 = sat(floor((screen_size.x - 320 * scale) * 0.5))
-    let from_y: i32 = sat(floor((screen_size.y - 240 * scale) * 0.5))
-    let x = (at.x - float32(clamp(from_x, 0, 65535))) / scale
-    let row = (at.y - float32(clamp(from_y, 0, 65535))) / scale * 0.833333333
-    if x < 0 or x >= 320 or row < 0 or row >= 200 { discard }
-    let half = 0.416666666 / scale
-    let above: i32 = sat(floor(row - half))
-    let below: i32 = sat(floor(row + half))
-    let top = clamp(above, 0, 199)
-    let bottom = clamp(below, 0, 199)
-    let part = if bottom > top then clamp((row + half - float32(bottom)) / (2 * half), 0, 1) else 0.0
-    let left: i32 = sat(floor(x))
-    let column = clamp(left, 0, 319)
-    let a = light_at(color = latest(colors[latest(points[top * 320 + column])]))
-    let b = light_at(color = latest(colors[latest(points[bottom * 320 + column])]))
-    (a * (1 - part) + b * part, 1)
+    let whole = down(x = fits)
+    let scale = max(if whole < fits * 0.85 then fits else whole, 0.01)
+    let from_x = down(x = (screen_size.x - 320 * scale) * 0.5)
+    let from_y = down(x = (screen_size.y - 240 * scale) * 0.5)
+    // The upper left corner of this point in the frame, and how much of the frame it covers.
+    let wide = 1 / scale
+    let tall = 0.833333333 / scale
+    let x = (at.x - 0.5 - from_x) * wide
+    let y = (at.y - 0.5 - from_y) * tall
+    if x + wide * 0.5 < 0 or x + wide * 0.5 >= 320 or y + tall * 0.5 < 0 or y + tall * 0.5 >= 200 { discard }
+    let left = place_of(at = x, most = 320)
+    let right = place_of(at = x + wide * 0.999, most = 320)
+    let top = place_of(at = y, most = 200)
+    let bottom = place_of(at = y + tall * 0.999, most = 200)
+    let across = part_of(at = x, width = wide)
+    let along = part_of(at = y, width = tall)
+    let a = light_at(color = latest(colors[latest(points[clamp(top, 0, 199) * 320 + left])]))
+    let b = light_at(color = latest(colors[latest(points[clamp(top, 0, 199) * 320 + right])]))
+    let c = light_at(color = latest(colors[latest(points[clamp(bottom, 0, 199) * 320 + left])]))
+    let d = light_at(color = latest(colors[latest(points[clamp(bottom, 0, 199) * 320 + right])]))
+    let upper: float32x3 = a * (1 - across) + b * across
+    let lower: float32x3 = c * (1 - across) + d * across
+    (upper * (1 - along) + lower * along, 1)
   }
   draw 3
 }
@@ -99,6 +125,7 @@ world doom {
   Doom(desk = desk, post = post, wad = wad, pwad = pwad, words = words)
   export sound = Doom.sound
   export mail = Doom.mail
+  export demo = Doom.demo
   export mouse = Doom.mouse
   export over = Doom.over
   budget { cpu 64 MiB, gpu 4 MiB }

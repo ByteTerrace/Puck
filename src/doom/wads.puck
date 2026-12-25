@@ -92,9 +92,12 @@ export positional fn is_wad(file: [u8], main: bool) -> bool {
   return length(file) >= 12 and (kind == 0x44415749 or (not main and kind == 0x44415750))
 }
 
+/// The name of a file that is no data file, and so a lump by itself, such as a demo.
+export const single: [u8] = "DEMO"
+
 /// How many lumps [file] has.
 export positional fn count_in(file: [u8]) -> u32 {
-  if not is_wad(file, false) { return 0 }
+  if not is_wad(file, false) { return if file == "" then 0 else 1 }
   let room = (length(file) - 12) / entry_bytes
   return min(u32_at(file, 4), min(room, 65535))
 }
@@ -110,6 +113,7 @@ export positional fn lump(of: &Files, nth: u32) -> [u8] {
   let file = if nth < first then of.main else of.extra
   let own = if nth < first then nth else nth - first
   if own >= count_in(file) { return "" }
+  if not is_wad(file, false) { return file }
   let at = u64(u32_at(file, 8)) + u64(own) * entry_bytes
   let from = u64(u32_at(file, at))
   return file[from..from + u32_at(file, at + 4)] else ""
@@ -120,6 +124,7 @@ export positional fn name_of(of: &Files, nth: u32) -> u64 {
   let first = count_in(of.main)
   let file = if nth < first then of.main else of.extra
   let own = if nth < first then nth else nth - first
+  if own < count_in(file) and not is_wad(file, false) { return name(single) }
   return if own < count_in(file) then name_at(file, u64(u32_at(file, 8)) + u64(own) * entry_bytes + 8) else 0
 }
 
@@ -146,6 +151,11 @@ export positional fn find(of: &Files, named: u64) -> u32 {
 export positional fn lump_named(of: &Files, named: [u8]) -> [u8] { return lump(&of, find(&of, name(named))) }
 
 const small: [u8] = "PWAD\u{2}\0\0\0\u{F}\0\0\0abc\u{C}\0\0\0\u{2}\0\0\0ONE\0\0\0\0\0\u{E}\0\0\0\u{1}\0\0\0TWO\0\0\0\0\0"
+example {
+  let of = stack(Files(main = small, extra = "a demo"))
+  count(&of) == 3 and lump_named(&of, "demo") == "a demo" and name_of(&of, 2) == name(single)
+}
+
 example {
   let of = stack(Files(main = small, extra = small))
   count(&of) == 4
