@@ -176,11 +176,12 @@ positional fn say(
   return 0
 }
 
-struct Change { line: u32 by: i64 is_longest: bool }
+struct Change { line: u32 by: i64 is_longest: bool is_marked: bool }
 
 // Puts behind [p] which lines of [now] are different from those of [stored], which [name] tells, by more than [share]
 // percent: those that rose and those that fell, each with how many they are, and those where only the longest time is
-// another one. Behind them stands how many are different at all.
+// another one. The lines whose usual time was counted come first, and then those of which either time is marked. Behind
+// them stands how many are different at all.
 positional fn say_changes(
   m: &Shell.Shell,
   p: &Excerpts.Page,
@@ -192,39 +193,48 @@ positional fn say_changes(
 ) {
   let width = sat(max(Boards.width(now), Boards.width(stored)) + 2)
   let changes = stack(Lists.List(Change))
-  var slower: u32 = 0
-  var faster: u32 = 0
-  var longer: u32 = 0
+  // By whether they are marked: those that rose, that fell, and that changed only at the longest.
+  let moved = stack([u32x3; 2])
   var both: u32 = 0
+  var remarked: u32 = 0
   for k in 0..length(now) {
     let one = now[k]
     let at = Boards.find(stored, one.name) else { continue }
     let was = stored[at] else { continue }
     sat(both += 1)
+    if one.mark != was.mark { sat(remarked += 1) }
+    let is_marked = one.mark != .counted or was.mark != .counted
     let is_longest = CallTimes.rounded(one.usual) == CallTimes.rounded(was.usual)
     let time = CallTimes.rounded(if is_longest then one.longest else one.usual)
     let before = CallTimes.rounded(if is_longest then was.longest else was.usual)
     if time == before { continue }
     let by = Boards.dearer(time, before)
-    if is_longest { sat(longer += 1) } else if by > 0 { sat(slower += 1) } else if by < 0 { sat(faster += 1) }
-    m.room.push(&changes, Change(line = sat(u32(k)), by = by, is_longest = is_longest))
+    let own = moved[if is_marked then 1 else 0]
+    moved[if is_marked then 1 else 0] = if is_longest then (own.x, own.y, sat(own.z + 1))
+        else if by > 0 then (sat(own.x + 1), own.y, own.z)
+        else if by < 0 then (own.x, sat(own.y + 1), own.z)
+        else own
+    m.room.push(&changes, Change(line = sat(u32(k)), by = by, is_longest = is_longest, is_marked = is_marked))
   }
   let order = &changes.used()[0..changes.count] else { return }
   m.room.sort(items = &order, less = (a, b) {
     a.by > b.by
   })
   let least = i128(share) * 10000
-  for part: u32 in 0..3 {
-    let count = count(for one in changes.used() where is_in(one, part, least))
-    if part == 2 and count == 0 { continue }
+  for nth: u32 in 0..6 {
+    let is_marked = nth >= 3
+    let part = nth % 3
+    let count = count(for one in changes.used() where one.is_marked == is_marked and is_in(one, part, least))
+    if (part == 2 or is_marked) and count == 0 { continue }
     if p.text.count > 0 and count > 0 { p.write("\n") }
     p.write_number(count)
+    if is_marked { p.write(if count == 1 then " marked line" else " marked lines") }
     p.write(if part == 0 then " rose" else if part == 1 then " fell" else " changed only at the longest")
     p.write(" by more than ")
     p.write_number(share)
     p.write(if count == 0 then " %\n" else " %:\n")
     for one in changes.used() {
-      if not is_in(one, part, least) { continue }
+      if one.is_marked != is_marked or not is_in(one, part, least) { continue }
       let line = now[one.line] else { continue }
       let at = Boards.find(stored, line.name) else { continue }
       let was = stored[at] else { continue }
@@ -261,12 +271,23 @@ positional fn say_changes(
   p.write(" lines that ")
   p.write(name)
   p.write(" has too ")
-  p.write_number(slower)
-  p.write(" rose and ")
-  p.write_number(faster)
-  p.write(" fell at all; ")
-  p.write_number(longer)
-  p.write(" changed only at the longest")
+  write_moved(&p, moved[0])
+  p.write("; of the marked ones ")
+  write_moved(&p, moved[1])
+  if remarked > 0 {
+    p.write("; ")
+    p.write_number(remarked)
+    p.write(" with another mark")
+  }
+  p.write("; marked now: ")
+  var is_first = true
+  for mark in stack([CallTimes.Mark.guess, .depth, .stale]) {
+    if not is_first { p.write(", ") }
+    is_first = false
+    p.write_number(count(for one in now where one.mark == mark))
+    p.write(" ")
+    p.write(Boards.word_of(mark))
+  }
   for k in 0..3 {
     let some = if k == 0 then new else if k == 1 then removed else carried
     if some == 0 { continue }
@@ -275,6 +296,15 @@ positional fn say_changes(
     p.write(if k == 0 then " new" else if k == 1 then " removed" else " withdrawn, kept from there")
   }
   p.write("\n")
+}
+
+positional fn write_moved(p: &Excerpts.Page, moved: u32x3) {
+  p.write_number(moved.x)
+  p.write(" rose and ")
+  p.write_number(moved.y)
+  p.write(" fell at all, ")
+  p.write_number(moved.z)
+  p.write(" only at the longest")
 }
 
 // Whether [one] is by more than [least] millionths, and rose (0), fell (1), or changed only at the longest (2).
@@ -308,10 +338,13 @@ positional fn price_alone(
   if is_open and b.make(&s.system()[0], &own, roots, false) {
     if counted {
       to.usual = CallTimes.whole(b.counted(symbol, false, 0))
+      to.mark = b.mark()
+      if to.mark == .depth { to.usual = CallTimes.deep }
     } else {
       let price = b.price(symbol)
       to.usual = price.usual
       to.longest = price.longest
+      to.mark = price.mark
     }
   } else {
     let said = stack(Lists.List(u8))
@@ -353,7 +386,7 @@ positional fn price_module(
     for row in rows.used() {
       if not row.is_plain or row.symbol == 0 { continue }
       let price = b.price(row.symbol)
-      m.room.push(&to, Boards.Line(name = row.line, usual = price.usual, longest = price.longest))
+      m.room.push(&to, Boards.Line(name = row.line, usual = price.usual, longest = price.longest, mark = price.mark))
     }
     b.close()
   }
@@ -407,12 +440,15 @@ positional fn price_worlds(
     line.name = text_of(&m, [row.line, " by the worlds"])
     let whole = stack(Pir.Module)
     whole = s.merge.to
-    if price_alone(&s, &whole, row.symbol, true, &line) != "" { continue }
+    // Without its record it has the price of any call.
+    let is_stale = pools.is_stale(&m.room, &whole, row.symbol)
+    if price_alone(&s, &whole, row.symbol, not is_stale, &line) != "" { continue }
+    if is_stale { line.mark = .stale }
     line.longest = longest_of(&to, row.line, mark, end)
     p.text.count = 0
     Workloads.put_ratio(&p.room, &p.text, pool.calls, pool.ticks, 2)
     p.write(" a tick")
-    if pool.written != "" { write_written(&m, &s, &p, &pool, row.symbol) }
+    if pool.written != "" and not is_stale { write_written(&m, &s, &p, &pool, row.symbol) }
     let said = stack(Lists.List(u8))
     m.room.push_all(&said, p.text.used())
     line.said = said.used()
@@ -529,6 +565,7 @@ positional fn price_workloads(
     let open = text_of(&m, [module, ".", one.function, " for u32"])
     line.usual = one.usual
     line.longest = one.longest
+    line.mark = one.mark
     line.said = one.shares
     // The cases say what a caller usually gives and not how long the longest call takes: a function over a view keeps
     // its own longest time, so much for each element.

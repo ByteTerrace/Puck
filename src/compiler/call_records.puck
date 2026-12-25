@@ -51,6 +51,7 @@ export struct Pools {
   pools: Lists.List(Pool)
   counts: Lists.List(Count)
   worlds: u32
+  stale: Lists.List(u32)   /// The functions that the last [apply] left without their record ([fits]).
 }
 
 /// Opens [p], which has no records yet. Returns `false` if the system gives no memory.
@@ -292,10 +293,44 @@ export positional fn mean_of(count: Count) -> fixed64 {
   return mean + 1
 }
 
+// Whether the code whose places are [all] has just the branches, loops and quotients that the record [pool] names, at the
+// same bytes and as many. Else the record is of other code, and says nothing of this one.
+positional fn fits(p: &Pools, pool: u32, all: [Site]) -> bool {
+  let own = &p.pools.used()[pool] else { return false }
+  var named: u64 = 0
+  for one in own.places.used() {
+    if count(for x in all where x.what == one.what and x.at == one.at) != one.each.count { return false }
+    sat(named += one.each.count)
+  }
+  return named == length(all)
+}
+
+/// Whether the function [symbol] of [m], or one that it calls, is among [Pools.stale].
+export positional fn is_stale(p: &Pools, r: &Supplies.Supply, m: &Pir.Module, symbol: u32) -> bool {
+  if p.stale.count == 0 { return false }
+  let open = stack(Lists.List(u32))
+  r.push(&open, symbol)
+  var at: u32 = 0
+  while at < open.count bound 1 << 20 {
+    let name = open.get(at) else { break }
+    sat(at += 1)
+    if any(for x in p.stale.used() { x == name }) { return true }
+    let f = Pir.function(of = &m, symbol = name) else { continue }
+    for k in 0..f.steps.count {
+      let step = m.steps.get(wrap(f.steps.at + k)) else { break }
+      if step.op != .call or any(for x in open.used() { x == step.symbol }) { continue }
+      r.push(&open, step.symbol)
+    }
+  }
+  return false
+}
+
 /// Says in the code of [Sessions.Session.merge], that of the module [root] and what it calls, how often each branch
-/// held and each loop turned. A function that the worlds call and that has no record of its own never ran.
+/// held and each loop turned. A function that the worlds call and that has no record of its own never ran, and one
+/// whose record is of other code is left as it is, and among the [Pools.stale] ones.
 export positional fn apply(p: &Pools, s: &Sessions.Session, root: [u8]) {
   let m = &s.merge.to
+  p.stale.count = 0
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     let name = Pir.text(of = &m, symbol = f.name)
@@ -309,6 +344,10 @@ export positional fn apply(p: &Pools, s: &Sessions.Session, root: [u8]) {
     }
     let all = stack(Lists.List(Site))
     let _ = sites(&s, f, &all)
+    if not fits(&p, pool, all.used()) {
+      p.room.push(&p.stale, f.name)
+      continue
+    }
     for site in all.used() {
       let same = count(for x in all.used() where x.what == site.what and x.at == site.at)
       let one = count_at(&p, pool, site, same) else { continue }

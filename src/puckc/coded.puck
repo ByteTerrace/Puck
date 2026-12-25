@@ -401,7 +401,7 @@ positional fn say_worlds(w: &Worker, a: &Shared, one: &Wanted, symbol: u32, room
       Estimates.write_ratio(&page, pool.calls, pool.ticks, 2)
     }
     page.write(" per tick")
-    if time != greatest(u64) {
+    if time != greatest(u64) and b.mark() != .depth {
       page.write(", ")
       CallTimes.write_number(&page, time)
       page.write(" ns/call")

@@ -259,7 +259,15 @@ export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
       w.op(.i32_or)
       w.set(w.slot_of(v, 0))
     }
-    lanes_least { if nth_size(kind) == 3 { least_long(&w, a, kind, v) } else { least_packed(&w, a, kind, v) } }
+    lanes_least {
+      if nth_size(kind) == 3 { least_long(&w, a, kind, v) } else { in_one(&w, a, kind, code_for(.least, false, kind), v) }
+    }
+    lanes_and { in_one(&w, a, kind, .v128_and, v) }
+    lanes_or { in_one(&w, a, kind, .v128_or, v) }
+    lanes_xor { in_one(&w, a, kind, .v128_xor, v) }
+    lanes_upper { for half in 0..2 { upper_halves(&w, a, w.operand(step, 1), kind, half, v) } }
+    lanes_zeros { for half in 0..2 { zeros_above(&w, a, half, v) } }
+    lanes_roots { roots(&w, a, v) }
     lanes_pairs { for half in 0..2 { pairs(&w, a, w.operand(step, 1), kind, half, v) } }
     else { sums(&w, a, if step.op == .lanes_ones then 0 else nth_size(kind), step.op == .lanes_ones, v) }
   }
@@ -278,10 +286,9 @@ positional fn least_long(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
   w.set(w.slot_of(v, 0))
 }
 
-// The least of both halves of [a], and then of its own halves, until one lane is left.
-positional fn least_packed(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
+// What the instruction [code] gives of both halves of [a], and then of the halves of that, until one lane is left.
+positional fn in_one(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, code: WasmRules.Op, v: u32) {
   let held = w.scratch(.v128)
-  let code = code_for(.least, false, kind)
   w.get(w.slot_of(a, 0))
   w.get(w.slot_of(a, 1))
   w.op(code)
@@ -298,10 +305,69 @@ positional fn least_packed(w: &WasmDesk.Work, a: u32, kind: Kinds.Kind, v: u32) 
     by /= 2
   }
   w.get(held)
-  w.op(.i32x4_extract_lane)
+  let is_long = nth_size(kind) == 3
+  w.op(if is_long then .i64x2_extract_lane else .i32x4_extract_lane)
   w.byte(0)
-  w.trim(kind)
+  if not is_long { w.trim(kind) }
   w.set(w.slot_of(v, 0))
+}
+
+// The upper halves of the products of each two lanes of 2 or 4 bytes: those of the first and of the last lanes, of which
+// a shuffle takes every second part.
+positional fn upper_halves(w: &WasmDesk.Work, a: u32, b: u32, kind: Kinds.Kind, half: u32, v: u32) {
+  let signed = kind.has_sign()
+  let is_short = nth_size(kind) == 1
+  for is_first in stack([true, false]) {
+    get_half(&w, a, half)
+    get_half(&w, b, half)
+    w.op(if is_short and is_first then (if signed then .i32x4_extmul_low_i16x8_s else .i32x4_extmul_low_i16x8_u)
+        else if is_short then (if signed then .i32x4_extmul_high_i16x8_s else .i32x4_extmul_high_i16x8_u)
+        else if is_first then (if signed then .i64x2_extmul_low_i32x4_s else .i64x2_extmul_low_i32x4_u)
+        else if signed then .i64x2_extmul_high_i32x4_s
+        else .i64x2_extmul_high_i32x4_u)
+  }
+  let each: u32 = if is_short then 2 else 4
+  w.op(.i8x16_shuffle)
+  for i: u32 in 0..16 { w.byte(u8(2 * each * (i / each) + each + i % each)) }
+  w.set(w.slot_of(v, half))
+}
+
+// The zero bits from the top of each `u32`: the bits that are not at or below the highest one.
+positional fn zeros_above(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
+  let to = w.slot_of(v, half)
+  get_half(&w, a, half)
+  w.set(to)
+  for by in stack([i32(1), 2, 4, 8, 16]) {
+    w.get(to)
+    w.get(to)
+    w.word(by)
+    w.op(.i32x4_shr_u)
+    w.op(.v128_or)
+    w.set(to)
+  }
+  w.get(to)
+  w.op(.v128_not)
+  w.op(.i8x16_popcnt)
+  w.op(.i16x8_extadd_pairwise_i8x16_u)
+  w.op(.i32x4_extadd_pairwise_i16x8_u)
+  w.set(to)
+}
+
+// The square roots of the lanes, rounded down, one after the other.
+positional fn roots(w: &WasmDesk.Work, a: u32, v: u32) {
+  let type = w.value_type(v)
+  let is_long = nth_size(type.kind) == 3
+  let made: &[WasmDesk.Slot] = w.room.zeros(type.lanes)
+  for k in 0..length(made) { made[k] = w.scratch(WasmDesk.type_of(type.kind)) }
+  for k in 0..length(made) {
+    w.get(w.any_lane(a, k).low)
+    if not is_long { w.widen(false) }
+    w.long(0)
+    w.help("isqrt")
+    if not is_long { w.op(.i32_wrap_i64) }
+    w.set(made[k])
+  }
+  pack(&w, v, made)
 }
 
 // The products of the lanes of [a] and [b] in one half, with each two beside each other added.
