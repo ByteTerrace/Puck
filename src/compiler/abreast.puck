@@ -551,6 +551,82 @@ positional fn rotated(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32, by
   return two(&c, &b, .bits_or, high, two(&c, &b, .shift_right, value, if up then other else one))
 }
 
+// The lanes [value] with the order of their bytes turned: a look-up whose table is the lanes themselves.
+positional fn bytes_turned(c: &Edited.Code, b: &Block, value: u32) -> u32 {
+  let bytes = clamp(b.bytes, 1, 8)
+  if bytes == 1 { return value }
+  let numbers = Spans.Span(at = c.numbers.count, count = b.width)
+  for k in 0..b.width {
+    // Each byte of a lane names one of the 16 at its side.
+    var which: u128 = 0
+    for j in 0..bytes { which = which | (u128((k * bytes) % 16 + (bytes - 1 - j)) << (8 * j)) }
+    c.room.push(&c.numbers, which)
+  }
+  let order = put(&c, &b, Pir.Step(op = .constant, extra = numbers), c.no_values(), b.all)
+  return put(&c, &b, Pir.Step(op = .lanes_lookup), [value, order], b.all)
+}
+
+// What [value] has with its blocks of [bits] bits, each two neighbours, in each other's places, or [Pir.nowhere]:
+// `((v & m) << bits) | ((v >> bits) & m)`, where `m` has the lower block of each two.
+positional fn blocks_swapped(c: &Edited.Code, value: u32, bits: u32 in 1..=4) -> u32 {
+  let at = maker_past(&c, value)
+  let kind = c.type(value).kind
+  if c.step(at).op != .bits_or or not is_whole(c.type(value)) { return nowhere }
+  let mask = Evaluator.bits(
+    kind,
+    if bits == 1 then 0x5555555555555555 else if bits == 2 then 0x3333333333333333 else 0x0F0F0F0F0F0F0F0F,
+  )
+  for turned in stack([false, true]) {
+    let up = maker_past(&c, c.read_at(at, if turned then 1 else 0))
+    let down = maker_past(&c, c.read_at(at, if turned then 0 else 1))
+    if c.step(up).op != .shift_left or c.step(down).op != .bits_and { continue }
+    let low = maker_past(&c, c.read_at(up, 0))
+    let high = maker_past(&c, c.read_at(down, 0))
+    if c.step(low).op != .bits_and or c.step(high).op != .shift_right { continue }
+    let of = c.read_at(low, 0)
+    let fits = c.read_at(high, 0) == of
+        and (Facts.constant(&c, c.read_at(up, 1)) else 0) == bits
+        and (Facts.constant(&c, c.read_at(high, 1)) else 0) == bits
+        and (Facts.constant(&c, c.read_at(low, 1)) else 0) == mask
+        and (Facts.constant(&c, c.read_at(down, 1)) else 0) == mask
+    if fits { return of }
+  }
+  return nowhere
+}
+
+// The number whose bits [value] has the other way round in each byte, or [Pir.nowhere].
+positional fn bits_turned_of(c: &Edited.Code, value: u32) -> u32 {
+  var v = value
+  for bits in stack([4u32, 2, 1]) {
+    v = blocks_swapped(&c, v, clamp(bits, 1, 4))
+    if v == nowhere { return nowhere }
+  }
+  return v
+}
+
+// The lanes [value] with the bits of each byte the other way round, a half at a time out of a table of 16.
+positional fn bits_turned(c: &Edited.Code, b: &Block, value: u32) -> u32 {
+  let tables = stack([nowhere, nowhere])
+  for upper in 0..2 {
+    let numbers = Spans.Span(at = c.numbers.count, count = b.width)
+    for k in 0..b.width {
+      var lane: u128 = 0
+      for j in 0..clamp(b.bytes, 1, 8) {
+        let half = (k * clamp(b.bytes, 1, 8) + j) % 16
+        let turned = ((half & 1) << 3) | ((half & 2) << 1) | ((half >> 1) & 2) | (half >> 3)
+        lane = lane | (u128(if upper == 0 then (turned & 15) << 4 else turned & 15) << (8 * j))
+      }
+      c.room.push(&c.numbers, lane)
+    }
+    tables[upper] = put(&c, &b, Pir.Step(op = .constant, extra = numbers), c.no_values(), b.all)
+  }
+  let halves = all(&c, &b, Evaluator.bits(b.lane.kind, 0x0F0F0F0F0F0F0F0F))
+  let low = two(&c, &b, .bits_and, value, halves)
+  let high = two(&c, &b, .bits_and, two(&c, &b, .shift_right, value, number(&c, &b, b.lane, 4)), halves)
+  let one = put(&c, &b, Pir.Step(op = .lanes_lookup), [tables[0], low], b.all)
+  return two(&c, &b, .bits_or, one, put(&c, &b, Pir.Step(op = .lanes_lookup), [tables[1], high], b.all))
+}
+
 // Half of the sum [value] of two numbers that lanes hold, rounded down, or up where the sum has one more, though lanes do
 // not hold the sum: the bits that both have, and half of those that one has. Anything else is [Pir.nowhere].
 positional fn mean_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> u32 {
@@ -643,6 +719,10 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   if op == .count_ones and b.upper and b.bytes == 8 and c.type(x) == b.lane {
     return put(&c, &b, Pir.Step(op = .lanes_ones), [low(&c, &l, &b, x)], b.all)
   }
+  if whole and op == .bits_or {
+    let turned = bits_turned_of(&c, value)
+    if turned != nowhere { return bits_turned(&c, &b, exact(&c, &l, &b, turned)) }
+  }
   if op.within(.least, .bits_xor) { return two(&c, &b, op, exact(&c, &l, &b, x), exact(&c, &l, &b, y)) }
   if whole and (op.within(.add, .multiply) or op == .shift_left) {
     if step.mode != .saturate { return low(&c, &l, &b, value) }
@@ -651,6 +731,7 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
     }
   }
   if whole and op == .complement { return low(&c, &l, &b, value) }
+  if whole and op == .swap_bytes { return bytes_turned(&c, &b, exact(&c, &l, &b, x)) }
   if not whole and op.within(.add, .multiply) and step.mode != .saturate {
     // Of a number that a lane holds the low bits are all.
     let range = l.facts.range(&c, value)
@@ -760,6 +841,10 @@ positional fn low_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -> 
   if plain and op == .add and whole {
     let sum = pair_sum(&c, &l, &b, x, y)
     if sum != nowhere { return sum }
+  }
+  if whole and op == .bits_or and type == b.lane {
+    let turned = bits_turned_of(&c, value)
+    if turned != nowhere { return bits_turned(&c, &b, low(&c, &l, &b, turned)) }
   }
   if op.within(.bits_and, .bits_xor)
       or (plain and (op == .add or op == .subtract or (op == .multiply and multiplies))) {

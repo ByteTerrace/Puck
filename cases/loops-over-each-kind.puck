@@ -8,6 +8,7 @@
 /// a sign taken for a bit shows only with such numbers. They have their turn too where memory ends right behind them,
 /// or begins, as in `LoopsWhereMemoryEnds`.
 raw module LoopsOverEachKind
+import Bits
 
 const most: u32 = 200
 
@@ -814,3 +815,48 @@ property(up: bool, n: u32 in 0..=most) { means(up = up, n = n, like = 0u8) }
 property(up: bool, n: u32 in 0..=most) { means(up = up, n = n, like = 0u16) }
 property(up: bool, n: u32 in 0..=most) { means(up = up, n = n, like = 0u32) }
 property(n: u32 in 0..=most) { shifts_signed(n = n) }
+
+// ---- Bytes and bits the other way round
+
+fn swap_each(to: &[T]) where T in u16, u32, u64 { for i in 0..length(to) { to[i] = bswap(to[i]) } }
+
+fn swaps(n: u32 in 0..=most, like: T) -> bool where T in u16, u32, u64 {
+  let a = stack([T; most])
+  let to = stack([T; most])
+  draw(to = a[0..n], seed = n)
+  put_back(own = to[0..n], was = a[0..n])
+  swap_each(to = to[0..n])
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    for j in 0..size(T) {
+      let one = (u128(a[at]) / two_to(by = 8 * j)) % 256
+      let other = (u128(to[at]) / two_to(by = 8 * (size(T) - 1 - j))) % 256
+      if one != other { return false }
+    }
+  }
+  return true
+}
+
+property(n: u32 in 0..=most) { swaps(n = n, like = 0u16) }
+property(n: u32 in 0..=most) { swaps(n = n, like = 0u32) }
+property(n: u32 in 0..=most) { swaps(n = n, like = 0u64) }
+
+fn turn_bits(to: &[u64]) { for i in 0..length(to) { to[i] = Bits.reverse(x = to[i]) } }
+
+property(n: u32 in 0..=most) {
+  let a = stack([u64; most])
+  let to = stack([u64; most])
+  draw(to = a[0..n], seed = n)
+  put_back(own = to[0..n], was = a[0..n])
+  turn_bits(to = to[0..n])
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    var left = a[at]
+    var made: u64 = 0
+    for _ in 0..64 {
+      made = wrap(made * 2 + left % 2)
+      left = left / 2
+    }
+    if to[at] != made { return false }
+  }
+}
