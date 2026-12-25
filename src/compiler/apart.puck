@@ -88,6 +88,13 @@ export struct Summary {
 /// Two spans that must not overlap over all turns.
 export struct Meeting { a: Span b: Span }
 
+/// Two accesses to one buffer of which [up] goes on with each turn as [down] goes back. They must not pass each other.
+export struct Crossing { up: Line down: Line bytes: u32 }
+
+/// Two rows that must not overlap over all turns, of which one goes back or begins at a place that is only known in
+/// front of the loop.
+export struct Rows { a: Line b: Line bytes: u32 }
+
 /// What is known of the loop [at].
 export struct Loop {
   terms: Lists.List(Term)
@@ -98,6 +105,9 @@ export struct Loop {
   accesses: Lists.List(Access)
   carries: Lists.List(Carry)
   meetings: Lists.List(Meeting)
+  crossings: Lists.List(Crossing)
+  rows: Lists.List(Rows)
+  crosses: bool                    /// Whether who asks takes [crossings]. Else such accesses may meet.
   leaves: bool                     /// Whether a turn may end the loop for another reason than the count of turns.
   counting: Lists.List(u32)        /// Comparisons that hold at every turn but the last.
   last: Line                       /// The number of the last turn, by values that are known before the loop,
@@ -123,6 +133,9 @@ export positional fn forget(l: &Loop) {
   Edited.empty(&l.accesses, false)
   Edited.empty(&l.carries, false)
   Edited.empty(&l.meetings, false)
+  Edited.empty(&l.crossings, false)
+  Edited.empty(&l.rows, false)
+  l.crosses = false
   Edited.empty(&l.counting, false)
   Edited.empty(&l.summing, false)
   Edited.empty(&l.facts.about, false)
@@ -765,7 +778,7 @@ export positional fn along(l: &Loop, c: &Edited.Code, value: u32, turn: i64) -> 
 
 // ---- Whether two turns meet
 
-enum Relation { apart open meet }
+enum Relation { apart open meet cross }
 
 // A buffer of the frame lies apart from every other one, from what a caller gave, and from a pointer out of memory
 // unless its own address went there.
@@ -822,6 +835,16 @@ positional fn relate(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> Relatio
     Bounds.result(.multiply, Bounds.between(0, turns), other),
   )
   if turns == 0 or clear(past, all, w.long, a.long) { return .apart }
+  if l.crosses
+      and not l.wide
+      and w.near.known
+      and a.near.known
+      and w.near.base == a.near.base
+      and w.bytes == a.bytes
+      and sat(w.near.turn + a.near.turn) == 0
+      and (w.near.turn == w.bytes or a.near.turn == w.bytes) {
+    return .cross
+  }
   if mine != other or w.whole.turn == 0 { return .meet }
   let ahead = Bounds.result(.multiply, Bounds.between(1, turns), mine)
   let behind = Bounds.result(.subtract, Bounds.Range(), ahead)
@@ -854,6 +877,18 @@ positional fn is_read_first(c: &Edited.Code, l: &Loop, w: Access, a: Access) -> 
 positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others: i256) -> bool {
   let by = Bounds.result(.add, past, more)
   return by.low.near() >= others or by.high.near() <= sat(0 - bytes)
+}
+
+// Whether each turn goes on or back in both by one number of one size, and at least in one of them otherwise than from a
+// known place on.
+positional fn are_rows(a: Access, b: Access) -> bool {
+  if not a.near.known or not b.near.known or a.bytes != b.bytes { return false }
+  let bytes: i64 = a.bytes
+  let is_one = a.near.turn == bytes or a.near.turn == -bytes
+  let is_other = b.near.turn == bytes or b.near.turn == -bytes
+  return is_one
+      and is_other
+      and (a.near.turn < 0 or b.near.turn < 0 or a.near.terms.count != 0 or b.near.terms.count != 0)
 }
 
 // The bytes of an access from a pointer that is known before the loop, or `none` if they have no end.
@@ -895,6 +930,8 @@ export positional fn ask(l: &Loop, c: &Edited.Code, at: u32) -> bool {
   l.accesses.count = 0
   l.carries.count = 0
   l.meetings.count = 0
+  l.crossings.count = 0
+  l.rows.count = 0
   l.summing.count = 0
   learn_around(&c, &l)
   let slots = stack(Lists.List(Edited.Slot))
@@ -1008,6 +1045,21 @@ positional fn reach_at(
     if not (writes or other.writes) or is_table { continue }
     let found = if writes then relate(&c, &l, made, other) else relate(&c, &l, other, made)
     if found == .meet { return false }
+    if found == .cross {
+      let up = if made.near.turn > 0 then made else other
+      let down = if made.near.turn > 0 then other else made
+      let is_there = any(for one in l.crossings.used() {
+        is_same(&c, &l, one.up, up.near) and is_same(&c, &l, one.down, down.near)
+      })
+      if not is_there { c.room.push(&l.crossings, Crossing(up = up.near, down = down.near, bytes = bytes)) }
+    }
+    if found == .open and l.crosses and not l.wide and are_rows(made, other) {
+      let is_there = any(for one in l.rows.used() {
+        is_same(&c, &l, one.a, made.near) and is_same(&c, &l, one.b, other.near)
+      })
+      if not is_there { c.room.push(&l.rows, Rows(a = made.near, b = other.near, bytes = bytes)) }
+      continue
+    }
     if found == .open {
       let x = spanned(&c, &l, made) else { return false }
       let y = spanned(&c, &l, other) else { return false }

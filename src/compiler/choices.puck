@@ -1366,6 +1366,7 @@ positional fn packed(w: &Writer.Work) {
     to_doubles { .whole_doubles }
     roots_of_words { .whole_roots_of_words }
     less_if_over { .whole_less_if_over }
+    halves_turned { .whole_halves_turned }
     else { .none }
   }
   if named != .none {
@@ -1467,6 +1468,7 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
     roots { w.run(.broad_roots) }
     roots_of_words { w.run(.broad_roots_of_words) }
     less_if_over { w.run(.broad_less_if_over) }
+    bits_turned { w.run(.broad_bits_turned) }
     complement { w.run(.broad_complement) }
     sums { w.run(.broad_sums_bytes) }
     ones { w.run(.broad_counts) }

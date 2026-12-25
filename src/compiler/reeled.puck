@@ -33,6 +33,7 @@ export positional fn run(c: &Edited.Code, l: &Apart.Loop, copies: &Lists.List(u3
     if c.step(at).op != .loop or Ahead.is_left(&c, copies.used(), at) or not stores_several(&c, at) { continue }
     Ahead.meet(&c, &l)
     l.packs = false
+    l.crosses = false
     // A turn goes on by more than each number has.
     l.wide = true
     let is_known = l.ask(&c, at)

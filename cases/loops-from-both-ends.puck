@@ -1,0 +1,153 @@
+/// Loops that go through one row forwards and through another one, or the same, backwards, and loops that move the
+/// elements that stay together into a row of their own. Each is held against one turn after the other. The rows lie in
+/// one buffer up to some elements apart, and their addresses come from a drawn place of a table, so that nobody but the
+/// question in front of the loop sees that.
+raw module LoopsFromBothEnds
+import Views
+
+const most: u32 = 140
+
+fn draw(to: &[T], seed: u64) where T in u8, u16, u32, u64 {
+  for i in 0..length(to) { to[i] = wrap(T(rotl(wrap((seed ^ i) * 0x9E3779B97F4A7C15), 29))) }
+}
+
+fn mirror(to: &[T], a: [T]) where T in u8, u16, u32, u64 {
+  let n = min(length(to), length(a))
+  for i in 0..n { to[i] = a[n - 1 - i] }
+}
+fn mirror_down(to: &[T], a: [T]) where T in u8, u16, u32, u64 {
+  let n = min(length(to), length(a))
+  for i in 0..n { to[n - 1 - i] = wrap(a[i] + 1) }
+}
+fn fold(to: &[T], a: [T]) where T in u8, u16, u32, u64 {
+  let n = min(length(to), length(a))
+  for i in 0..n { to[i] = wrap(to[i] + a[n - 1 - i]) }
+}
+fn trade(to: &[T], a: &[T]) where T in u8, u16, u32, u64 {
+  let n = min(length(to), length(a))
+  for i in 0..n {
+    let it = to[i]
+    to[i] = a[n - 1 - i]
+    a[n - 1 - i] = it
+  }
+}
+fn keep(to: &[T], a: [T], x: T) -> u64 where T in u8, u16, u32, u64 where length(a) <= length(to) {
+  var m: u64 = 0
+  for i in 0..length(a) {
+    if a[i] < x {
+      to[m] = a[i]
+      m += 1
+    }
+  }
+  return m
+}
+fn keep_always(to: &[T], a: [T], x: T) -> u64 where T in u8, u16, u32, u64 where length(a) <= length(to) {
+  var m: u64 = 0
+  for i in 0..length(a) {
+    to[m] = a[i]
+    m += if a[i] < x then 1 else 0
+  }
+  return m
+}
+
+// The same one turn after the other, by numbers from the start of the buffer.
+fn by_turns(how: u32 in 0..6, all: &[T; 3 * most], to: u32 in 0..=most, from: u32 in 0..=most, n: u32 in 0..=most, x: T) -> u64
+    where T in u8, u16, u32, u64 {
+  var m: u32 in 0..=most = 0
+  for i in 0..n {
+    match how {
+      0 { all[to + i] = all[from + n - 1 - i] }
+      1 { all[to + n - 1 - i] = wrap(all[from + i] + 1) }
+      2 { all[to + i] = wrap(all[to + i] + all[from + n - 1 - i]) }
+      3 {
+        let it = all[to + i]
+        all[to + i] = all[from + n - 1 - i]
+        all[from + n - 1 - i] = it
+      }
+      4 {
+        if all[from + i] < x {
+          all[to + m] = all[from + i]
+          m = min(m + 1, most)
+        }
+      }
+      5 {
+        // What a turn reads behind its store is what it stored, where both are one place.
+        all[to + m] = all[from + i]
+        if all[from + i] < x { m = min(m + 1, most) }
+      }
+    }
+  }
+  return m
+}
+
+fn is_same(
+  how: u32 in 0..6,
+  n: u32 in 0..=most,
+  past: u32 in 0..=most,
+  up: bool,
+  turned: bool,
+  seed: u64,
+  x: T,
+) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; 3 * most])
+  let b = stack([T; 3 * most])
+  draw(to = a, seed = seed)
+  draw(to = b, seed = seed)
+  let to = if up != turned then past else 0
+  let from = if up != turned then 0 else past
+  let want = by_turns(how = how, all = &a, to = to, from = from, n = n, x = x)
+  let first = address(b[0]) + (if up then past else 0) * size(T)
+  let second = address(b[0]) + (if up then 0 else past) * size(T)
+  let places = stack([first, second, first])
+  let which: u32 = if turned then 1 else 0
+  let y = view_from_pointer(&[T], places[which], n)
+  let z = view_from_pointer(&[T], places[which + 1], n)
+  let made = match how {
+    0 {
+      mirror(to = y, a = z)
+      0
+    }
+    1 {
+      mirror_down(to = y, a = z)
+      0
+    }
+    2 {
+      fold(to = y, a = z)
+      0
+    }
+    3 {
+      trade(to = y, a = z)
+      0
+    }
+    4 { keep(to = y, a = z, x = x) }
+    5 { keep_always(to = y, a = z, x = x) }
+  }
+  return made == want and all(for i in 0..3 * most { a[i] == b[i] })
+}
+
+property(how: u32 in 0..6, n: u32 in 0..=most, near: u32 in 0..=9, far: bool, up: bool, turned: bool, seed: u64, x: u64) {
+  let past = if far then most else near
+  is_same(how = how, n = n, past = past, up = up, turned = turned, seed = seed, x = wrap(u8(x)))
+  is_same(how = how, n = n, past = past, up = up, turned = turned, seed = seed, x = wrap(u16(x)))
+  is_same(how = how, n = n, past = past, up = up, turned = turned, seed = seed, x = wrap(u32(x)))
+  is_same(how = how, n = n, past = past, up = up, turned = turned, seed = seed, x = x)
+}
+
+// One row alone, whose ends change places, or whose first half becomes the second.
+fn turns_around(n: u32 in 0..=most, whole: bool, seed: u64, like: T) -> bool where T in u8, u16, u32, u64 {
+  let a = stack([T; most])
+  let was = stack([T; most])
+  draw(to = a, seed = seed ^ like)
+  for i in 0..most { was[i] = a[i] }
+  let own = &a[0..n]
+  if whole { for i in 0..n { own[i] = own[n - 1 - i] } } else { Views.reverse(items = own) }
+  return all(for i in 0..most {
+    a[i] == (if i >= n then was[i] else if whole and i >= n / 2 then was[i] else was[n - 1 - i])
+  })
+}
+property(n: u32 in 0..=most, whole: bool, seed: u64) {
+  turns_around(n = n, whole = whole, seed = seed, like = 0u8)
+  turns_around(n = n, whole = whole, seed = seed, like = 0u16)
+  turns_around(n = n, whole = whole, seed = seed, like = 0u32)
+  turns_around(n = n, whole = whole, seed = seed, like = 0u64)
+}

@@ -147,6 +147,18 @@ export fn evaluate(
       out[k] = bits(type.kind, x)
       continue
     }
+    if op == .lanes_reversed {
+      out[k] = a.bits_at(length(out) - 1 - k)
+      continue
+    }
+    if op == .lanes_bits_turned {
+      var turned: u128 = 0
+      for bit: u32 in 0..clamp(width(type.kind), 0, 64) {
+        if (a.bits_at(k) >> bit) & 1 != 0 { turned = turned | (1 << (bit ^ 7)) }
+      }
+      out[k] = turned
+      continue
+    }
     if op == .lanes_roots {
       out[k] = root(i256(a.bits_at(k)), 1)
       continue
