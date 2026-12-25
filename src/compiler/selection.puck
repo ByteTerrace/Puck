@@ -1976,7 +1976,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if (not gives and not from.is_broad() and not from.is_mask()) or op.within(.call, .leave) { return false }
   if s.note(value).unmade { return true }
   // The lanes that it works on.
-  let gathers = op.within(.lanes_sum, .lanes_total)
+  let gathers = op.within(.lanes_sum, .lanes_total) or op.within(.lanes_and, .lanes_xor)
   let own = if gives and type.is_broad() and not gathers then type
       else if from.is_broad() then from
       else Pir.vector(
@@ -2117,6 +2117,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
   if op == .lanes_ones { s.give_broad(value, .u64, .ones, 0, [s.one(a)]) }
   if op == .lanes_least { s.give_broad(value, kind, .least_lane, 0, [s.one(a)]) }
   if op == .lanes_total { s.give_broad(value, .u64, .total, 0, [s.one(a)]) }
+  if op.within(.lanes_and, .lanes_xor) { s.join_lanes(step) }
   if op == .lanes_first { s.give_broad(value, kind, .first_lanes, 0, [s.one(a)]) }
   if op == .lanes_which { s.give_broad(value, kind, .which, 0, [s.one(a)]) }
   if op == .lanes_pack { s.give_broad(value, kind, .pack, 0, [s.one(b), s.one(a)]) }
@@ -2139,6 +2140,7 @@ positional fn select_broad(s: &Work, step: Pir.Step) -> bool {
       or op.within(.lanes_sum, .lanes_ones)
       or op.within(.lanes_least, .lanes_pack)
       or op == .lanes_lookup
+      or op.within(.lanes_and, .lanes_xor)
       or op.within(.load, .store_lanes)
   if not is_known { s.fault = .kind }
   return true
@@ -2261,6 +2263,10 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     s.set(value, [s.pack(held(from), .lookup, 0, [s.one(a), s.one(b)])])
     return true
   }
+  if op.within(.lanes_and, .lanes_xor) {
+    s.join_lanes(step)
+    return true
+  }
   if op == .bytes_pack {
     s.pack_bytes(value, a, b)
     return true
@@ -2380,6 +2386,28 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     return true
   }
   return false
+}
+
+// What all lanes of a vector give together by [Pir.Op.lanes_and] and the two behind it: first its words, and then the
+// lanes in the last one.
+positional fn join_lanes(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let a = s.read_at(step, 0)
+  let from = s.type_of(a)
+  let op: Pir.Op = if step.op == .lanes_and then .bits_and else if step.op == .lanes_or then .bits_or else .bits_xor
+  let how: Operations.Vector = if step.op == .lanes_and then .words_and
+      else if step.op == .lanes_or then .words_or
+      else .words_xor
+  let word = s.new(.u64)
+  let traits: Operations.Trait = if from.is_broad() then .broad else .none
+  s.add(Operations.Operation(traits = traits, code = .packed, kind = .u64, vector = how), [word], [s.one(a)])
+  var all = word
+  for by in stack([32u32, 16, 8]) {
+    if by < 8 * u32(from.kind.bytes()) { continue }
+    all = s.word(op, .u64, all, s.word(.shift_right, .u64, all, number(by)))
+  }
+  if from.kind.bytes() < 8 { all = s.converted(.wrap, .u64, from.kind, all) }
+  s.set(value, [all])
 }
 
 // The sum of the lanes in each word of [x], a vector of [type] with lanes of 2 or 4 bytes: that of two neighbours in twice

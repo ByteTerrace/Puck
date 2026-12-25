@@ -145,6 +145,10 @@ export enum Vector: u8 {
   shift_right_each = 68
   shift_right_each_signed = 69
   rotate_each = 70     /// Up, for 64 bytes alone.
+  // The word that all words of a vector give together, in a general register.
+  words_and = 71
+  words_or = 72
+  words_xor = 73
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.

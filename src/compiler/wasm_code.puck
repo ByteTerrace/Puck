@@ -1702,6 +1702,29 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     w.op(&room, 0x74)
     w.op(&room, 0x72)
     w.set(&room, w.slot_of(v, 0))
+  } else if op.within(.lanes_and, .lanes_xor) {
+    let code: u8 = if op == .lanes_and then 0x4E else if op == .lanes_or then 0x50 else 0x51
+    let held = w.scratch(&room, .v128)
+    w.get(&room, w.slot_of(a, 0))
+    w.get(&room, w.slot_of(a, 1))
+    w.on_vectors(&room, code)
+    w.set(&room, held)
+    var by: u32 = 8
+    while by >= kind.bytes() and by > 0 bound 4 {
+      w.get(&room, held)
+      w.get(&room, held)
+      w.get(&room, held)
+      w.on_vectors(&room, 0x0D)
+      for k in 0..16 { w.op(&room, u8(wrap(k + by) & 15)) }
+      w.on_vectors(&room, code)
+      w.set(&room, held)
+      by /= 2
+    }
+    w.get(&room, held)
+    w.on_vectors(&room, if size == 3 then 0x1D else 0x1B)
+    w.op(&room, 0)
+    if size != 3 { w.trim(&room, kind) }
+    w.set(&room, w.slot_of(v, 0))
   } else if op == .lanes_least {
     if size == 3 {
       let least = w.scratch(&room, .i64)
@@ -2199,7 +2222,9 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.is_apart(&room, step)
   } else if op == .direction {
     w.direct(&room, step)
-  } else if op.within(.lanes_equal, .lanes_least) or op.within(.lanes_above, .lanes_squeeze) {
+  } else if op.within(.lanes_equal, .lanes_least)
+      or op.within(.lanes_above, .lanes_squeeze)
+      or op.within(.lanes_and, .lanes_xor) {
     w.across(&room, step)
   } else if op == .vector or op == .insert {
     w.assemble(&room, step)

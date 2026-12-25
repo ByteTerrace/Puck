@@ -69,7 +69,8 @@ to the effect limits in §4.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
   eight-byte group into `u64x4` or `u64x8`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
-  byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane.
+  byte into `u32`. `lanes.marks` packs the top bit of each lane. `lanes.least` returns the smallest lane,
+  and `lanes.and`, `lanes.or` and `lanes.xor` return what all lanes give together.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the

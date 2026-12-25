@@ -860,3 +860,47 @@ property(n: u32 in 0..=most) {
     if to[at] != made { return false }
   }
 }
+
+// ---- What the bits of all numbers give together
+
+fn common_bits(v: [T]) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = ~T(0)
+  for it in v { all = all & it }
+  return all
+}
+fn any_bits(v: [T], but: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = 0
+  for it in v { all = all | (it & ~but) }
+  return all
+}
+fn odd_bits(v: [T], but: T) -> T where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  var all: T = but
+  for it in v { if it != but { all = all ^ it } }
+  return all
+}
+
+fn gives_bits(n: u32 in 0..=1100, like: T) -> bool where T in u8, i8, u16, i16, u32, i32, u64, i64 {
+  let a = stack([T; 1100])
+  let sparse = stack([T; 1100])
+  draw(to = a[0..n], seed = n)
+  // Most bits stand in all numbers, and in few of the numbers one is missing.
+  for i in 0..n { sparse[i] = if i % 37 == n % 37 then ~wrap(T(1u64 << ((i + n) % bits(T)))) else ~T(0) }
+  let but = a[n / 2] else 0
+  var common: u64 = greatest(u64)
+  var any: u64 = 0
+  var odd: u64 = wrap(u64(but))
+  for k in 0..n {
+    let at = beside(k = k, n = n)
+    common = common & wrap(u64(sparse[at]))
+    any = any | (wrap(u64(a[at])) & ~wrap(u64(but)))
+    if a[at] != but { odd = odd ^ wrap(u64(a[at])) }
+  }
+  return common_bits(v = sparse[0..n]) == cut(x = wrap(i128(common)), like = like)
+      and any_bits(v = a[0..n], but = but) == cut(x = wrap(i128(any)), like = like)
+      and odd_bits(v = a[0..n], but = but) == cut(x = wrap(i128(odd)), like = like)
+}
+
+property(n: u32 in 0..=1100) { gives_bits(n = n, like = 0u8) and gives_bits(n = n, like = 0i8) }
+property(n: u32 in 0..=1100) { gives_bits(n = n, like = 0u16) and gives_bits(n = n, like = 0i16) }
+property(n: u32 in 0..=700) { gives_bits(n = n, like = 0u32) and gives_bits(n = n, like = 0i32) }
+property(n: u32 in 0..=700) { gives_bits(n = n, like = 0u64) and gives_bits(n = n, like = 0i64) }

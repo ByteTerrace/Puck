@@ -1349,6 +1349,12 @@ positional fn packed(w: &Writer.Work) {
         else .word_pack)
     return
   }
+  if vector == .words_and or vector == .words_or or vector == .words_xor {
+    w.run(if vector == .words_and then .whole_words_and
+        else if vector == .words_or then .whole_words_or
+        else .whole_words_xor)
+    return
+  }
   if vector == .shift_left_each or vector == .shift_right_each or vector == .shift_right_each_signed {
     w.lane = sat(lanes - 2)
     w.run(if vector == .shift_left_each then .whole_shift_left_each
@@ -1414,6 +1420,9 @@ positional fn broad(w: &Writer.Work, lanes: u8 in 0..=3) {
           else if o.vector == .shift_right_each then .broad_shift_right_each
           else .broad_shift_right_each_signed)
     }
+    words_and { w.run(.broad_words_and) }
+    words_or { w.run(.broad_words_or) }
+    words_xor { w.run(.broad_words_xor) }
     rotate_each {
       w.lane = sat(lanes - 2)
       w.run(.broad_rotate_each)

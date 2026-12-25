@@ -52,6 +52,7 @@ const sorts: [Sort] = [
   (.lanes_marks, "gatherlanes", .nothing, false),
   (.lanes_lookup, "lookuplanes", .nothing, false),
   (.bytes_pack, "pack", .nothing, false),
+  (.lanes_xor, "gatherlanes", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
@@ -176,6 +177,7 @@ const refusals: [Refusal] = [
     "expects a vector of 32 bytes and a `u32` and gives such a vector, found `({a}, {b}) -> {r}`"
   ),
   (.bytes_pack, .bytes_pack, "ab", "expects a `u64` and a `u32` and gives a `u64`, found `({a}, {b}) -> {r}`"),
+  (.lanes_and, .lanes_xor, "a", "expects a vector of 32 or 64 bytes and gives `{g}`, found `({a}) -> {r}`"),
   (.disjoint, .disjoint, "abcd", "expects `(ptr, u64, ptr, u64) -> bool`, found `({a}, {b}, {c}, {d}) -> {r}`"),
   (.checksum, .checksum, "ab", "expects `(u32, u64) -> u32`, found `({a}, {b}) -> {r}`"),
   (.negate, .complement, "a", "does not support `{a}`"),
