@@ -17,6 +17,7 @@
 /// ([Json.word_of]), and a `match` goes to the member that has it, which then compares the name itself.
 module Derived
 import Bounds
+import ByteBlocks
 import Checking
 import Decimals
 import Edges
@@ -870,14 +871,6 @@ positional fn read_struct(w: &Work, c: &Checking.Checking, job: Job) {
     put(&w, &c, [") else { return r.stop(.promise, from) }\n"])
   }
   put(&w, &c, ["return r.out_of(at)\n}\n"])
-  if is.marks & .positional != .none { return }
-  put(&w, &c, ["const ", function(&w, &c, job), "_fronts: [[u8]] = [\n"])
-  for one in all {
-    // What nobody wrote never stands there.
-    let front = if is_hidden(&c, one) then "\0" else c.kept.joined([named(&c, called(&c, one)), ":"])
-    put(&w, &c, [quoted(&c, front), ",\n"])
-  }
-  put(&w, &c, ["]\n"])
 }
 
 positional fn read_by_order(w: &Work, c: &Checking.Checking, all: [Types.Part], places: [[u8]]) {
@@ -900,37 +893,34 @@ positional fn read_by_order(w: &Work, c: &Checking.Checking, all: [Types.Part], 
   put(&w, &c, ["if not r.is_end(at) { return r.outside(from, \"\", \"fewer elements\") }\n"])
 }
 
+// Most texts have the members in the order of the declaration. So the code for them stands in that order too, each behind
+// a comparison with its name, and a member that comes where it is expected takes no more than that. One that does not is
+// looked up by its name, which gives `nth` its number, and the loop comes to its code from the start: so each member has
+// its code once.
 positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Types.Part], places: [[u8]]) {
   let count = u32(min(length(all), greatest(u16)))
   let many = number(&c, count)
-  put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar guess: u32 in 0..", many, " = 0\n"])
+  put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar before = at\n"])
+  put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", many, "\n"])
   for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
-  // Most texts have the members in the order of the declaration, so one comparison finds the next one.
-  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\nlet before = at\nvar own: [u8] = \"\"\n"])
-  put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = guess\nat = r.past_front(at, "])
-  put(&w, &c, [function(&w, &c, job), "_fronts[guess])\nif at == 0 {\nlet name = r.read_name(before)\n"])
-  put(&w, &c, ["if name.end == 0 { return 0 }\nat = name.end\nown = name.text\nnth = ", many])
-  put(&w, &c, ["\nmatch name.word {\n"])
-  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
-  if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
-  put(
-    &w,
-    &c,
-    ["else { }\n}\n}\nif nth < ", many, " { guess = if nth + 1 < ", many, " then nth + 1 else 0 }\nmatch nth {\n"],
-  )
+  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
   let names = stack(Lists.List(u8))
   for k in 0..count {
     if is_hidden(&c, all[k]) { continue }
+    let name = called(&c, all[k])
     if names.count != 0 { c.kept.push(&names, ' ') }
-    c.kept.push_all(&names, called(&c, all[k]))
+    c.kept.push_all(&names, name)
     let seen = c.kept.joined(["seen", number(&c, k / 64)])
     let bit = number(&c, 1u64 << (k % 64))
-    put(&w, &c, [number(&c, k), " {\nif ", seen, " & ", bit, " != 0 and r.allows & .repeated_names == .none "])
+    let v = fresh(&w, &c, "v")
+    put(&w, &c, ["let ", v, " = if nth == ", many, " then ", front_of(&c, name), " else if nth == ", number(&c, k)])
     put(
       &w,
       &c,
-      ["{ return r.again(", quoted(&c, called(&c, all[k])), ", before) }\n", seen, " = ", seen, " | ", bit, "\n"],
+      [" then at else 0\nif ", v, " != 0 {\nif ", seen, " & ", bit, " != 0 and r.allows & .repeated_names == .none "],
     )
+    put(&w, &c, ["{ return r.again(", quoted(&c, name), ", before) }\n", seen, " = ", seen, " | ", bit, "\nat = ", v])
+    put(&w, &c, ["\nnth = ", many, "\n"])
     // Where a text or a list may be left out, `null` says that there is none.
     let is_view = c.row(all[k].type).is.form == .view and all[k].start != 0
     let place = places[k] else ""
@@ -938,12 +928,17 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
       let empty = if text_type(&c, c.row(all[k].type).is.of) then "\"\"" else "[]"
       put(&w, &c, ["if r.is_null(at) {\n", place, " = ", empty, "\nat = sat(at + 4)\n} else {\n"])
     }
-    read_into(&w, &c, place, all[k].type, called(&c, all[k])) else { c.stop(.deep_types, 0) }
-    put(&w, &c, [if is_view then "}\n}\n" else "}\n"])
+    read_into(&w, &c, place, all[k].type, name) else { c.stop(.deep_types, 0) }
+    put(&w, &c, [if is_view then "}\n" else "", "at = r.next_member(at)\nif at == 0 { return 0 }\nbefore = at\n}\n"])
   }
-  if job.tag != 0 { put(&w, &c, [number(&c, count + 1), " { at = r.pass(at) }\n"]) }
-  put(&w, &c, ["else { at = r.unknown(own, before, at, ", quoted(&c, names.used()), ") }\n}\n"])
-  put(&w, &c, ["if at == 0 { return 0 }\nat = r.next_member(at)\nif at == 0 { return 0 }\n}\n"])
+  put(&w, &c, ["if r.is_end(at) { break }\nlet name = r.read_name(at)\nif name.end == 0 { return 0 }\nbefore = at\n"])
+  put(&w, &c, ["at = name.end\nmatch name.word {\n"])
+  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
+  if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
+  put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\nat = "])
+  if job.tag != 0 { put(&w, &c, ["if nth != ", many, " then r.pass(at) else "]) }
+  put(&w, &c, ["r.unknown(name.text, before, at, ", quoted(&c, names.used()), ")\nif at == 0 { return 0 }\n"])
+  put(&w, &c, ["at = r.next_member(at)\nif at == 0 { return 0 }\nnth = ", many, "\nbefore = at\n}\n}\n"])
   for word in 0..(count + 63) / 64 {
     var needs: u64 = 0
     let missing = stack(Lists.List(u8))
@@ -959,6 +954,20 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
     put(&w, &c, ["if ", seen, " & ", bits, " != ", bits, " { return r.lacks(at, ~", seen, " & ", bits, ", "])
     put(&w, &c, [quoted(&c, missing.used()), ") }\n"])
   }
+}
+
+// The call that goes past the member [name] to its value, if that stands at `at`: with its bytes as one word, as two, or
+// as many as it takes.
+positional fn front_of(c: &Checking.Checking, name: [u8]) -> [u8] {
+  let front = c.kept.joined([named(&c, name), ":"])
+  let n = length(front)
+  let first = number(&c, ByteBlocks.first_word(front[0..min(n, 8)]))
+  if n <= 8 { return c.kept.joined(["r.past_word(at, ", first, ", ", number(&c, n), ")"]) }
+  if n <= 16 {
+    let last = number(&c, ByteBlocks.first_word(front[n - 8..]))
+    return c.kept.joined(["r.past_words(at, ", first, ", ", last, ", ", number(&c, n), ")"])
+  }
+  return c.kept.joined(["r.past_long(at, ", first, ", ", quoted(&c, front), ")"])
 }
 
 // The arm that gives the member [name] its number.

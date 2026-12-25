@@ -244,7 +244,16 @@ export positional fn next_member(r: &Reader, at: u64) -> u64 {
     if two[0] == ',' and two[1] == '"' { return at + 1 }
     if two[0] == '}' { return at }
   }
-  return next_apart(&r, at, '}')
+  let next = in_next_line(r.text, at)
+  return if byte(&r, next) == '"' then next else next_apart(&r, at, '}')
+}
+
+// The place of what follows the comma at [at] behind less than 32 blanks, as in a text that is written in lines, or 0.
+positional fn in_next_line(text: [u8], at: u64) -> u64 {
+  let block = text[at..][0..33] else { return 0 }
+  if block[0] != ',' { return 0 }
+  let others = positions(for b in block[1..33] where look_up(blanks, b & 15) != b)
+  return if others == 0 then 0 else sat(at + 1 + tzcnt(others))
 }
 
 // The same for what stands apart from the value before it, or is wrong, in what [closes] ends.
@@ -276,6 +285,9 @@ export positional fn next_element(r: &Reader, at: u64) -> u64 {
     if two[0] == ',' and two[1] > ' ' and two[1] != '/' and two[1] != ']' { return at + 1 }
     if two[0] == ']' { return at }
   }
+  let next = in_next_line(r.text, at)
+  let c = byte(&r, next)
+  if c > ' ' and c != '/' and c != ']' and next != 0 { return next }
   return next_apart(&r, at, ']')
 }
 
@@ -511,12 +523,36 @@ positional fn stops_in(word: u64) -> u64 {
       | (word & ByteBlocks.eight_times(128))
 }
 
-/// Goes on to the value behind [front], a name in its quotes with its colon, if that stands at [at] just like this, or
-/// returns 0. So a member that comes where it is expected is found by one comparison.
-export positional fn past_front(r: &Reader, at: u64, front: [u8]) -> u64 {
-  let there = r.text[at..at + length(front)] else { return 0 }
-  if there != front { return 0 }
-  let value = past_blanks(&r, sat(at + length(front)))
+/// Goes on to the value of the member whose name stands at [at], if that is the one asked for with its quotes and its
+/// colon just like this, or returns 0. So a member that comes where it is expected is found by a comparison. The name
+/// with all that has [n] bytes, which are those of [word].
+export positional fn past_word(r: &Reader, at: u64, word: u64, n: u32 in 1..=8) -> u64 {
+  let eight = r.text[at..][0..8] else { return 0 }
+  if (load(u64, eight) ^ word) << (64 - 8 * n) != 0 { return 0 }
+  return behind_colon(&r, sat(at + n))
+}
+
+/// Does that for one of up to 16 bytes, which begins with [first] and ends with [last].
+export positional fn past_words(r: &Reader, at: u64, first: u64, last: u64, n: u32 in 9..=16) -> u64 {
+  let all = r.text[at..][0..16] else { return 0 }
+  if load(u64, all) != first or load(u64, all[n - 8..]) != last { return 0 }
+  return behind_colon(&r, sat(at + n))
+}
+
+/// Does that for one of any length, which begins with [first].
+export positional fn past_long(r: &Reader, at: u64, first: u64, front: [u8]) -> u64 {
+  let eight = r.text[at..][0..8] else { return 0 }
+  if load(u64, eight) != first or (r.text[at..at + length(front)] else "") != front { return 0 }
+  return behind_colon(&r, sat(at + length(front)))
+}
+
+positional fn behind_colon(r: &Reader, at: u64) -> u64 {
+  // Mostly there is no blank or one.
+  if let two = r.text[at..][0..2] {
+    if two[0] > ' ' and two[0] != '/' { return at }
+    if two[0] == ' ' and two[1] > ' ' and two[1] != '/' { return at + 1 }
+  }
+  let value = past_blanks(&r, at)
   return if value >= length(r.text) then 0 else value
 }
 
@@ -539,6 +575,17 @@ export positional fn read_whole(r: &Reader, at: u64) -> Whole {
   let text = r.text
   let is_negative = byte(&r, at) == '-'
   let first = sat(at + (if is_negative then 1 else 0))
+  // Up to seven digits are one word, whatever their number is.
+  if let eight = text[first..][0..8] {
+    let word = load(u64, eight)
+    let n = ByteBlocks.place_of(~ByteBlocks.marks_of_digits(word) & ByteBlocks.eight_times(128))
+    let c = byte(&r, sat(first + n))
+    let is_plain = c != '.' and c | 0x20 != 'e' and (n == 1 or eight[0] != '0')
+    if n > 0 and n < 8 and is_plain {
+      let size = ByteBlocks.eight_digits(ByteBlocks.behind_zeros(word, n)) else 0
+      return Whole(size = size, is_negative = is_negative, end = sat(first + n))
+    }
+  }
   var size: u64 = 0
   var end = first
   while end < length(text) bound Views.most {

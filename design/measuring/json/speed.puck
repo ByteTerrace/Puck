@@ -1,0 +1,353 @@
+/// Times Json on the documents of a folder, `twitter.json`, `canada.json` and `citm_catalog.json`, and on small ones:
+///
+///     puckc link design/measuring/json src/puckc/shell.puck src/std src/stub --platform linux --out speed
+///     ./speed out/json/bench
+///
+/// Each line has the least time of many turns, by document and by way: how many megabytes in a second, and for the
+/// small ones the nanoseconds of one.
+raw module Speed takes Arenas, Boots, Bytes, Cas, Cpu, Faults, Gates, Installs, Memory, Os, Pages, Root, Shell, Terminal
+import Arenas
+import Documents
+import Json
+import JsonRooms
+import JsonTrees
+import Shell
+import Supplies
+import Texts
+import Views
+
+// ---- Small documents
+
+struct Item { id: u32 name: [u8] price: u32 in 0..=100 on: bool }
+struct Size { x: fixed64 y: fixed64 }
+struct Seller { name: [u8] city: [u8] since: u32 }
+struct Full {
+  id: u32 name: [u8] price: u32 in 0..=100 on: bool tags: [[u8]] size: Size seller: Seller note: [u8] = ""
+}
+struct Many { items: [Full] }
+
+const item: [u8] = "{\"id\":1234,\"name\":\"saw\",\"price\":5,\"on\":true}"
+const full: [u8] = "{\"id\":1234,\"name\":\"a long saw\",\"price\":5,\"on\":true,\"tags\":[\"wood\",\"metal\",\"tool\"],\"size\":{\"x\":12.5,\"y\":3},\"seller\":{\"name\":\"Ann Example\",\"city\":\"Somewhere\",\"since\":2019},\"note\":\"sold as it is, no returns\"}"
+const one_of_many: [u8] = "{\"id\":1037,\"name\":\"thing number 1\",\"price\":7,\"on\":false,\"tags\":[\"a1\",\"wood\"],\"size\":{\"x\":1.5,\"y\":3},\"seller\":{\"name\":\"Ann\",\"city\":\"Somewhere\",\"since\":2001}}"
+
+// What somebody writes by hand who needs only [Item]: byte by byte, without an escape in a text.
+struct Hand { text: [u8] at: u64 = 0 }
+
+fn after_blanks(h: &Hand) -> u8 {
+  let text = h.text
+  var at = h.at
+  while at < length(text) bound Views.most {
+    let c = text[at]
+    if c != ' ' and c != '\n' and c != '\t' and c != '\r' {
+      h.at = at
+      return c
+    }
+    at += 1
+  }
+  h.at = at
+  return 0
+}
+
+fn eat(h: &Hand, c: u8) -> bool {
+  if after_blanks(h = &h) != c { return false }
+  h.at = sat(h.at + 1)
+  return true
+}
+
+fn hand_text(h: &Hand) -> [u8]? {
+  if not eat(h = &h, c = '"') { return none }
+  let text = h.text
+  var at = h.at
+  while at < length(text) bound Views.most {
+    let c = text[at]
+    if c == '"' {
+      let own = h.text[h.at..at] else { return none }
+      h.at = at + 1
+      return own
+    }
+    if c == '\\' or c < ' ' { return none }
+    at += 1
+  }
+  return none
+}
+
+fn hand_number(h: &Hand) -> u32? {
+  let _ = after_blanks(h = &h)
+  let text = h.text
+  var at = h.at
+  var n: u32 = 0
+  while at < length(text) bound Views.most {
+    let digit: u8 = wrap(text[at] - '0')
+    if digit > 9 { break }
+    n = n * 10 + digit else { return none }
+    at += 1
+  }
+  if h.at == at { return none }
+  h.at = at
+  return n
+}
+
+fn hand_truth(h: &Hand) -> bool? {
+  let _ = after_blanks(h = &h)
+  if (h.text[h.at..][0..4] else "") == "true" {
+    h.at = sat(h.at + 4)
+    return true
+  }
+  if (h.text[h.at..][0..5] else "") == "false" {
+    h.at = sat(h.at + 5)
+    return false
+  }
+  return none
+}
+
+fn by_hand(text: [u8], to: &Item) -> bool {
+  let h = stack(Hand(text = text))
+  if not eat(h = &h, c = '{') { return false }
+  var seen: u32 = 0
+  while true bound 16 {
+    let name = hand_text(h = &h) else { return false }
+    if not eat(h = &h, c = ':') { return false }
+    if name == "id" {
+      to.id = hand_number(h = &h) else { return false }
+      seen = seen | 1
+    } else if name == "name" {
+      to.name = hand_text(h = &h) else { return false }
+      seen = seen | 2
+    } else if name == "price" {
+      let price = hand_number(h = &h) else { return false }
+      if price > 100 { return false }
+      to.price = price
+      seen = seen | 4
+    } else if name == "on" {
+      to.on = hand_truth(h = &h) else { return false }
+      seen = seen | 8
+    } else {
+      return false
+    }
+    if eat(h = &h, c = '}') { return seen == 15 and after_blanks(h = &h) == 0 }
+    if not eat(h = &h, c = ',') { return false }
+  }
+  return false
+}
+
+// ---- Times
+
+positional fn tenths(n: u64, to: &[u8; Texts.longest_number]) -> [u8] { return Texts.decimal_steps(n, 1, &to) }
+
+struct Work { shell: Shell.Shell arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 }
+
+const small_turns: u32 = 1000
+
+// Says how fast [work] goes over [bytes], in `turns` turns beside each other for a small text.
+fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
+  let turns: u32 = if bytes < 10000 then small_turns else 1
+  var best: u64 = greatest(u64)
+  var is_right = true
+  // What writes says how much that was.
+  w.bytes = bytes
+  let start = Shell.now()
+  while sat(Shell.now() - start) < 400000000 unbounded {
+    let from = Shell.now()
+    for _ in 0..turns { is_right = work() and is_right }
+    best = min(best, sat(Shell.now() - from))
+  }
+  let l = stack(Texts.Writer(to = stack([u8; 200])))
+  l.write(document)
+  while l.used < 14 bound 14 { l.write(" ") }
+  l.write(way)
+  while l.used < 30 bound 30 { l.write(" ") }
+  if not is_right { l.write("WRONG ") }
+  let speed = tenths(sat(sat(w.bytes * turns) * 10000) / max(best, 1), stack([u8; Texts.longest_number]))
+  for _ in length(speed)..9 { l.write(" ") }
+  l.write(speed)
+  l.write(" MB/s")
+  if turns != 1 {
+    let each = tenths(sat(best * 10) / turns, stack([u8; Texts.longest_number]))
+    for _ in length(each)..9 { l.write(" ") }
+    l.write(each)
+    l.write(" ns")
+  }
+  l.write("\n")
+  Shell.say(l.shortened())
+}
+
+fn again(w: &Work) {
+  w.arena.reset(0)
+  w.more.open(&w.arena.source)
+}
+
+// The ways that need no type.
+fn any(w: &Work, name: [u8], text: [u8]) {
+  let n = length(text)
+  time(w = &w, document = name, way = "scan", bytes = n, work = () { Json.past_value(text, 0) + 1 >= n })
+  time(w = &w, document = name, way = "check", bytes = n, work = () { stack(Json.Reader(text = text)).check() })
+  time(w = &w, document = name, way = "tree", bytes = n, work = () {
+    again(w = &w)
+    let t = stack(JsonTrees.Tree)
+    t.read(&stack(Json.Reader(text = text)), &w.more)
+  })
+  again(w = &w)
+  let t = stack(JsonTrees.Tree)
+  let _ = t.read(&stack(Json.Reader(text = text)), &w.more)
+  let mark = w.arena.mark()
+  time(w = &w, document = name, way = "write tree", bytes = n, work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = t.write(0, &to, &w.more)
+    w.bytes = to.used
+    is_written
+  })
+  w.arena.reset(mark)
+}
+
+fn small(w: &Work) {
+  let one = stack(Item(id = 0, name = "", price = 0, on = false))
+  time(w = &w, document = "44 bytes", way = "by hand", bytes = length(item), work = () {
+    by_hand(text = item, to = &one)
+  })
+  time(w = &w, document = "44 bytes", way = "read", bytes = length(item), work = () {
+    stack(Json.Reader(text = item)).read(&one)
+  })
+  time(w = &w, document = "44 bytes", way = "write", bytes = length(item), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(one)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "44 bytes", text = item)
+  time(w = &w, document = "205 bytes", way = "read", bytes = length(full), work = () {
+    again(w = &w)
+    let more = stack(Full(
+      id = 0,
+      name = "",
+      price = 0,
+      on = false,
+      tags = [],
+      size = Size(x = 0, y = 0),
+      seller = Seller(name = "", city = "", since = 0),
+    ))
+    JsonRooms.read_in(r = &stack(Json.Reader(text = full)), to = &more, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Full(
+    id = 0,
+    name = "",
+    price = 0,
+    on = false,
+    tags = [],
+    size = Size(x = 0, y = 0),
+    seller = Seller(name = "", city = "", since = 0),
+  ))
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = full)), to = &kept, more = &w.more)
+  time(w = &w, document = "205 bytes", way = "write", bytes = length(full), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "205 bytes", text = full)
+  many(w = &w)
+}
+
+fn many(w: &Work) {
+  let t = stack(Texts.Writer(to = w.shell.room.zeros(3000)))
+  t.write("{\"items\":[")
+  for k in 0..12 {
+    if k != 0 { t.write(",") }
+    t.write(one_of_many)
+  }
+  t.write("]}")
+  let text = t.shortened()
+  time(w = &w, document = "2 KB", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Many(items = []))
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Many(items = []))
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "2 KB", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "2 KB", text = text)
+}
+
+fn twitter(w: &Work, text: [u8]) {
+  time(w = &w, document = "twitter", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Documents.Twitter)
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Documents.Twitter)
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "twitter", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  // The name of whoever wrote the last message, and two numbers of it.
+  time(w = &w, document = "twitter", way = "three fields", bytes = length(text), work = () {
+    let one = Json.look(text).member("statuses").element(99)
+    let user = one.member("user")
+    user.member("screen_name").is_there()
+        and user.member("followers_count").whole() != none
+        and one.member("retweet_count").whole() != none
+  })
+  any(w = &w, name = "twitter", text = text)
+}
+
+fn canada(w: &Work, text: [u8]) {
+  time(w = &w, document = "canada", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Documents.Canada(type = "", features = []))
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Documents.Canada(type = "", features = []))
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "canada", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "canada", text = text)
+}
+
+fn citm(w: &Work, text: [u8]) {
+  time(w = &w, document = "citm", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Documents.Citm)
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Documents.Citm)
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "citm", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "citm", text = text)
+}
+
+fn command(start: ptr) -> u32 {
+  let w = stack(Work)
+  let m = &w.shell
+  if not m.open(start = start) or not w.arena.open(by = &m.system, first = 1 << 30) { return 1 }
+  w.to = m.room.zeros(4 << 20)
+  let all = m.arguments() else { return 2 }
+  let folder = (all[0] else Shell.Path()).text
+  small(w = &w)
+  if let text = m.read(m.room.joined([folder, "/twitter.json"])) { twitter(w = &w, text = text) }
+  if let text = m.read(m.room.joined([folder, "/canada.json"])) { canada(w = &w, text = text) }
+  if let text = m.read(m.room.joined([folder, "/citm_catalog.json"])) { citm(w = &w, text = text) }
+  return 0
+}
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
