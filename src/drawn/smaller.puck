@@ -1,0 +1,148 @@
+/// Makes a drawn program smaller that the compiler fails on. It knows nothing of what the program is: it leaves out
+/// groups of its [Decisions] and makes others 0, draws the program again, and keeps what fails in the same way. Since
+/// the model runs again each time, what the smaller program expects is right too.
+///
+/// This is the way of Hypothesis (MacIver and Donaldson, 2020).
+module Smaller
+import Arenas
+import Decisions
+import Lists
+import Supplies
+
+/// The smallest program so far.
+export struct Best {
+  room: Supplies.Supply
+  given: Lists.List(u32)              /// The decisions that make it.
+  groups: Lists.List(Decisions.Group)
+  next: Lists.List(u32)               /// The ones to try.
+  size: u64                           // The bytes of its text,
+  others: u32                         // how many decisions are not 0,
+  sum: u64                            // and what all come to.
+  tries: u32
+}
+
+/// Begins with the decisions in [d], which make a program of [size] bytes. What [b] keeps lies in [room], which lasts
+/// longer than the memory of a program.
+export positional fn begin(b: &Best, room: Supplies.Supply, d: &Decisions.Decisions, size: u64) {
+  b.room = room
+  b.given = Lists.List(memory = [])
+  b.groups = Lists.List(memory = [])
+  b.next = Lists.List(memory = [])
+  b.tries = 0
+  keep(&b, &d, size)
+}
+
+positional fn keep(b: &Best, d: &Decisions.Decisions, size: u64) {
+  b.given.clear()
+  b.room.push_all(&b.given, d.taken.used())
+  b.groups.clear()
+  b.room.push_all(&b.groups, d.groups.used())
+  b.size = size
+  b.others = others_in(d.taken.used())
+  b.sum = sum_of(d.taken.used())
+}
+
+positional fn others_in(all: [u32]) -> u32 { return clamp(count(for it in all where it != 0)) }
+
+positional fn sum_of(all: [u32]) -> u64 {
+  var sum: u64 = 0
+  for it in all { sum = sat(sum + it) }
+  return sum
+}
+
+/// Whether the program of [d], which has [size] bytes, is smaller than the best one. If it is not, nobody needs to try
+/// it.
+export positional fn is_smaller(b: &Best, d: &Decisions.Decisions, size: u64) -> bool {
+  let others = others_in(d.taken.used())
+  if size != b.size { return size < b.size }
+  if others != b.others { return others < b.others }
+  if d.taken.count != b.given.count { return d.taken.count < b.given.count }
+  return sum_of(d.taken.used()) < b.sum
+}
+
+/// Makes the program smaller until nothing helps or [most] programs were tried. [fails] draws the program that hangs on
+/// [Best.next] into [d], and returns how many bytes it has, or 0 if it is not smaller or does not fail in the same way.
+export positional fn run(b: &Best, d: &Decisions.Decisions, most: u32, fails: fn() -> u64) {
+  for _ in 0..16 {
+    var is_better = false
+    // The first groups are the largest. Where one was left out, the next one stands in its place.
+    for mends in 0..2 {
+      var at: u32 = 0
+      while at < b.groups.count and b.tries < most bound greatest(u32) {
+        let group = b.groups.get(at) else { break }
+        if mends == 0 { without(&b, group) } else { with(&b, group.first, group.end, 0) }
+        b.tries = sat(b.tries + 1)
+        let size = fails()
+        if size != 0 {
+          keep(&b, &d, size)
+          is_better = true
+          if mends == 0 { continue }
+        }
+        at = sat(at + 1)
+      }
+    }
+    var at: u32 = 0
+    while at < b.given.count and b.tries < most bound greatest(u32) {
+      let number = b.given.get(at) else { break }
+      for way in 0..3 {
+        let less = if way == 0 then 0 else if way == 1 then number / 2 else sat(number - 1)
+        if less >= number or b.tries >= most { continue }
+        with(&b, at, sat(at + 1), less)
+        b.tries = sat(b.tries + 1)
+        let size = fails()
+        if size != 0 {
+          keep(&b, &d, size)
+          is_better = true
+          break
+        }
+      }
+      at = sat(at + 1)
+    }
+    if not is_better or b.tries >= most { return }
+  }
+}
+
+// Leaves [group] out.
+positional fn without(b: &Best, group: Decisions.Group) {
+  b.next.clear()
+  b.room.push_all(&b.next, b.given.used()[0..group.first] else [])
+  b.room.push_all(&b.next, b.given.used()[group.end..] else [])
+}
+
+// Makes the decisions from [first] up to [end] the number [less].
+positional fn with(b: &Best, first: u32, end: u32, less: u32) {
+  b.next.clear()
+  b.room.push_all(&b.next, b.given.used())
+  for i in first..end { b.next.used()[i] = less else { break } }
+}
+
+// Of ten decisions two matter: that one is at least 5, and that one behind it is not 0.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Decisions.Decisions)
+  let best = stack(Best)
+  d.begin_again(room, [9, 9, 9, 9, 9, 9, 9, 9, 9, 9])
+  for _ in 0..10 {
+    let group = d.open()
+    let _ = d.word()
+    d.close(group)
+  }
+  best.begin(room, &d, 10)
+  best.run(&d, 1000, () {
+    let given = best.next.used()
+    let at = first_position(for it in given where it >= 5) else length(given)
+    d.begin_again(room, given)
+    for _ in 0..length(given) {
+      let group = d.open()
+      let _ = d.word()
+      d.close(group)
+    }
+    let rest = given[at..] else []
+    let is_found = count(for it in rest where it != 0) >= 2
+    if is_found and best.is_smaller(&d, length(given)) then length(given) else 0
+  })
+  best.given.count == 2 and best.given.get(0) == 5 and best.given.get(1) == 1 and not room.short
+}
