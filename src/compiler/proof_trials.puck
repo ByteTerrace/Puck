@@ -683,14 +683,24 @@ positional fn with_long(d: &Draft, kind: Kinds.Kind) {
   let _ = d.put("wrap $k, $0", [made], kind, kind)
 }
 
-// Sums and differences of two numbers of up to four words, with what one word carries into the next.
+// Sums and differences of two numbers of up to four words, with what one word carries into the next, or the product of
+// two words and whether it is past an end of their type.
 positional fn carry(d: &Draft) {
+  let kind: Kinds.Kind = if d.below(3) == 0 then .i64 else .u64
+  if d.below(4) == 0 {
+    let own = d.next
+    wrap(d.next += 2)
+    d.say("  $0, $1 = mul.carry $2, $3\n", [own, wrap(own + 1), d.main_one(kind), d.any(kind, false)], kind, 0)
+    d.give(own, kind)
+    d.give(wrap(own + 1), .bool)
+    return
+  }
   let count = 2 + d.below(3)
   let first = stack([u32; 4])
   let second = stack([u32; 4])
   for k in 0..min(count, 4) {
-    first[k] = if k == 0 then d.main_one(.u64) else d.any(.u64, false)
-    second[k] = d.any(.u64, false)
+    first[k] = if k == 0 then d.main_one(kind) else d.any(kind, false)
+    second[k] = d.any(kind, false)
   }
   let comes_back = d.below(3) == 0
   for turn in 0..(if comes_back then 2u32 else 1) {
@@ -701,8 +711,8 @@ positional fn carry(d: &Draft) {
       wrap(d.next += 2)
       let form = if is_sum then "  $0, $1 = add.carry $2, $3, $4\n" else "  $0, $1 = sub.borrow $2, $3, $4\n"
       let after = wrap(own + 1)
-      d.say(form, [own, after, first[k], second[k], carries], .u64, 0)
-      if turn == 1 or not comes_back { d.give(own, .u64) }
+      d.say(form, [own, after, first[k], second[k], carries], kind, 0)
+      if turn == 1 or not comes_back { d.give(own, kind) }
       first[k] = own
       carries = after
     }

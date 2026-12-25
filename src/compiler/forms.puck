@@ -199,7 +199,7 @@ export enum Form: u8 {
   // Words of more.
   carry_set = 161
   carry_in = 162
-  carry_out = 163
+  past_end = 163
   product = 164
   product_signed = 165
   square_signed = 166
@@ -281,10 +281,12 @@ export enum Form: u8 {
   stamp = 237
   stamp_counter = 238
   stamp_event = 239
+  // A product of two words, and whether it needs another one.
+  product_word = 240
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 240
+export const named: u32 = 241
 
 positional struct Named { form: Form text: [u8] }
 
@@ -498,7 +500,7 @@ const texts: [Named] = [
   (.enabled_state, "xor.4 rcx rcx; xgetbv.4; shl rdx 32; or rax rdx; mov d rax"),
   (.carry_set, "stc.4"),
   (.carry_in, "bt !c 0"),
-  (.carry_out, "setb.1 e; movzx.1 e e"),
+  (.past_end, "seto?.1 e; movzx.1 e e"),
   (.product, "mov rdx a; mulx e d b"),
   (.product_signed, "mov rax a; imul b"),
   (.square_signed, "mov rax a; imul rax"),
@@ -602,7 +604,8 @@ const texts: [Named] = [
   // Nothing before the read is still under way when it is made, and nothing behind it has begun.
   (.stamp, "lfence.4; rdtsc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
   (.stamp_counter, "mov.4 rcx n; lfence.4; rdpru.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
-  (.stamp_event, "mov.4 rcx n; lfence.4; rdpmc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax")
+  (.stamp_event, "mov.4 rcx n; lfence.4; rdpmc.4; lfence.4; shl rdx 32; or rax rdx; mov.8 a rax; mov d rax"),
+  (.product_word, "mov rdx a; mulx t d b; test t t")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

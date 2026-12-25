@@ -41,7 +41,7 @@ const sorts: [Sort] = [
   (.constant, "const", .nothing, false),
   (.rotate_right, "binary", .nothing, false),
   (.multiply_carryless, "multiplywide", .nothing, false),
-  (.subtract_borrow, "carry", .nothing, false),
+  (.multiply_carry, "carry", .nothing, false),
   (.gather, "deposit", .nothing, false),
   (.table, "ternary", .nothing, false),
   (.lanes_equal, "matchlanes", .nothing, false),
@@ -124,8 +124,9 @@ const refusals: [Refusal] = [
     .add_carry,
     .subtract_borrow,
     "abc",
-    "expects `(u64, u64, bool) -> (u64, bool)`. Input types are `{a}`, `{b}` and `{c}`."
+    "expects two `u64` or two `i64` and a `bool`. Input types are `{a}`, `{b}` and `{c}`."
   ),
+  (.multiply_carry, .multiply_carry, "ab", "expects two `u64` or two `i64`. Input types are `{a}` and `{b}`."),
   (.deposit, .gather, "ab", "expects one `u32` or `u64` type for bits, mask and result, found `({a}, {b}) -> {r}`"),
   (.deposit, .gather, "n", "cannot deposit or extract bits in `gpu` code"),
   (.lanes_equal, .lanes_equal, "ab", "expects two vectors of 32 bytes and gives one, found `({a}, {b}) -> {r}`"),

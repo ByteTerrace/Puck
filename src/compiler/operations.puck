@@ -41,7 +41,8 @@ export enum Code: u8 {
   checksum = 23
   deposit = 24
   extract = 25
-  /// Adds or subtracts with a carry and gives a carry, both as values or in the flag ([Trait.by_flag]).
+  /// Adds or subtracts with a carry, or multiplies, and gives whether that is past an end of [Operation.kind], both as
+  /// values or in the flag ([Trait.by_flag]).
   carry = 26
   packed = 27          /// Does [Operation.vector].
   enabled_state = 28   /// Reads the register XCR0.

@@ -1123,7 +1123,12 @@ positional fn deposit(w: &Writer.Work) {
 
 positional fn carry(w: &Writer.Work) {
   let o = w.o
-  w.left = .below
+  w.left = if spread(o.kind) then .overflow else if o.op == .multiply then .unequal else .below
+  if o.op == .multiply {
+    product_or_past(&w)
+    give_past(&w)
+    return
+  }
   let adds = o.op == .add
   var carried = o.traits & .by_flag != .none
   if not carried and not is_zero(&w, 2) {
@@ -1135,7 +1140,26 @@ positional fn carry(w: &Writer.Work) {
       else if carried then with_borrow
       else subtract_member
   w.run(if adds then .over else .difference)
-  if o.defines > 1 { w.run(.carry_out) }
+  give_past(&w)
+}
+
+positional fn give_past(w: &Writer.Work) {
+  w.how = u8(w.left)
+  if w.o.defines > 1 { w.run(.past_end) }
+}
+
+// Has the flags say whether the product of two words is past an end of their type.
+positional fn product_or_past(w: &Writer.Work) {
+  w.size = 8
+  if is_number(&w, 0) { w.swap(0, 1) }
+  if not spread(w.o.kind) {
+    w.run(.product_word)
+  } else if is_number(&w, 1) and Notes.is_small(number(&w, 1)) {
+    w.n = wrap(number(&w, 1))
+    w.run(.times_number)
+  } else {
+    w.run(.times)
+  }
 }
 
 positional fn pair_arithmetic(w: &Writer.Work) {

@@ -1,0 +1,184 @@
+/// Sums, differences and products of words that have an `else` for one that does not fit. The operator gives what
+/// numbers without an end would, in a type of twice the width, and [Elses.within] compares that with the ends of the
+/// type that takes it. What is known of numbers is known of that sum. When the function is whole, [all] has the word
+/// itself worked out with whether it is past an end, which the processor says anyway:
+///
+///     fn both(a: u128, b: u128) -> u128? { return a + b else none }
+///
+///     %word, %carry = add.carry %t, %t.2, %c              // the low words
+///     %word.2, %carry.2 = add.carry %t.3, %t.4, %carry    // and the high ones
+///     %test = eq %carry.2, %c
+///     %t.5 = if %test -> (..) { .. } else { .. }
+module Carries
+import Bounds
+import Checking
+import Draft
+import Kinds
+import Numerals
+import Pir
+
+const nowhere: u32 = Pir.nowhere
+
+// The types that this is done for: words, and numbers of two.
+const kinds: [Kinds.Kind] = [.u64, .i64, .u128, .i128]
+
+// How many proofs and conversions around an operand are looked through.
+const most_around: u32 = 4
+
+/// Notes that whoever goes on asked whether [value] lies in [ends]: by [low] whether it is below them and by [high]
+/// whether it is above, where it may be. If either says no, the same is done.
+export positional fn note(c: &Checking.Checking, value: u32, ends: Bounds.Range, low: u32, high: u32) {
+  let code = &c.draft.code
+  let step = code.step(code.maker(value))
+  let kind = first(for one in kinds where Bounds.full(one) == ends) else { return }
+  if step.mode != .proved or not is_one(step.op) or code.type(value).kind.bytes() <= kind.bytes() { return }
+  if step.op == .multiply and kind.bytes() > 8 { return }
+  code.room.push(&c.draft.overs, Draft.Over(value = value, kind = kind, low = low, high = high))
+}
+
+positional fn is_one(op: Pir.Op) -> bool { return op == .add or op == .subtract or op == .multiply }
+
+/// Works out what was noted without the wider number, where nothing else reads that.
+export positional fn all(c: &Checking.Checking) {
+  let d = &c.draft
+  if d.overs.count == 0 { return }
+  // By value the row of [Draft.Draft.overs] that it is the wide number of, and 1.
+  let by: &[u32] = c.kept.zeros(d.code.values.count)
+  for k in 0..d.overs.count {
+    let one = d.overs.get(k) else { return }
+    if d.code.stand(one.value) == one.value and one.value < length(by) { by[one.value] = k + 1 }
+  }
+  each(&c, (region) { find(&c, &by, region) })
+  for k in 0..d.overs.count { if let one = &d.overs.used()[k] { if one.is_read and not one.is_kept { put(&c, &one) } } }
+  each(&c, (region) { take(&c, by, region) })
+}
+
+positional fn each(c: &Checking.Checking, does: fn(region: u32)) {
+  does(region = 0)
+  for k in 0..c.blocks.count {
+    let region = (c.blocks.get(k) else Checking.Block()).region
+    if region != nowhere { does(region = region) }
+  }
+}
+
+// Notes of each wide number that a step in [region] reads whether that is one of the comparisons, or takes the word.
+positional fn find(c: &Checking.Checking, by: &[u32], region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let done = walk.done
+    walk = code.next(walk)
+    let step = code.step(at)
+    if done and step.region != 0 { continue }
+    for nth in 0..step.operands.count {
+      let which = by[code.stand(code.read_at(at, nth))] else 0
+      if which == 0 { continue }
+      let one = &c.draft.overs.used()[which - 1] else { continue }
+      let made = code.result(at)
+      if step.op == .prove {
+        if made < length(by) { by[made] = which }
+      } else if made == one.low or made == one.high or (step.op == .wrap and code.type(made).kind == one.kind) {
+        one.is_read = true
+      } else {
+        one.is_kept = true
+      }
+    }
+  }
+}
+
+// The value of [kind] that the operand [value] is, which was made wider for the operator, or [nowhere].
+positional fn part(c: &Checking.Checking, value: u32, kind: Kinds.Kind) -> u32 {
+  let code = &c.draft.code
+  var from = code.stand(value)
+  for _ in 0..most_around {
+    let at = code.maker(from)
+    let op = code.step(at).op
+    let one = code.stand(code.read_at(at, 0))
+    if op == .constant {
+      let range = c.draft.known(from)[0].range
+      return if range.is_one() and range.within(Bounds.full(kind)) then Numerals.constant(&c, kind, range.low.near())
+          else nowhere
+    }
+    if op == .convert {
+      let own = code.type(one).kind
+      if own == kind { return one }
+      if not own.is_integer() or not Bounds.full(own).within(Bounds.full(kind)) { return nowhere }
+      return Numerals.turned(&c, one, kind, .convert)
+    }
+    if op != .prove { return nowhere }
+    from = one
+  }
+  return nowhere
+}
+
+// The words of [value], the low one first, and the top one with the sign that [value] has.
+positional fn words(c: &Checking.Checking, value: u32) -> u32x2 {
+  let own = Numerals.kind(&c, value)
+  if own.bytes() == 8 { return (value, nowhere) }
+  let high = Numerals.with(&c, .shift_right, value, 64)
+  return (Numerals.cast(&c, value, .u64), Numerals.cast(&c, high, if own.is_signed() then .i64 else .u64))
+}
+
+// Puts the word or the two of [one] in front of the step that made the wide number.
+positional fn put(c: &Checking.Checking, one: &Draft.Over) {
+  let code = &c.draft.code
+  let at = code.maker(one.value)
+  let op = code.step(at).op
+  c.draft.put_before(at)
+  let a = part(&c, code.read_at(at, 0), one.kind)
+  let b = part(&c, code.read_at(at, 1), one.kind)
+  if a == nowhere or b == nowhere { return }
+  let no = Numerals.constant(&c, .bool, 0)
+  var past = nowhere
+  if op == .multiply {
+    one.word = Numerals.made(&c, one.kind, "word")
+    past = Numerals.made(&c, .bool, "carry")
+    Numerals.put(&c, Pir.Step(op = .multiply_carry), [a, b], [one.word, past])
+  } else {
+    let x = words(&c, a)
+    let y = words(&c, b)
+    let low = Numerals.carried(&c, op == .subtract, x.x, y.x, no)
+    one.word = low.word
+    past = low.next
+    if x.y != nowhere {
+      let high = Numerals.carried(&c, op == .subtract, x.y, y.y, low.next)
+      one.word = Numerals.pair(&c, low.word, high.word, one.kind)
+      past = high.next
+    }
+  }
+  // The first comparison asks for both ends, and what stands behind it runs only if it holds.
+  let fits = Numerals.test(&c, .equal, past, no)
+  code.replace(if one.low != nowhere then one.low else one.high, fits)
+  if one.low != nowhere and one.high != nowhere { code.replace(one.high, Numerals.constant(&c, .bool, 1)) }
+}
+
+// Takes out the steps in [region] that worked with the wide numbers.
+positional fn take(c: &Checking.Checking, by: [u32], region: u32) {
+  let code = &c.draft.code
+  var walk = code.walk(region)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let done = walk.done
+    walk = code.next(walk)
+    let step = code.step(at)
+    if step.region != 0 or not done { continue }
+    let made = code.result(at)
+    let of = by[made] else 0
+    let read = by[code.stand(code.read_at(at, 0))] else 0
+    let which = if of != 0 then of else read
+    let one = c.draft.overs.get(which - 1) else { continue }
+    if one.word == nowhere { continue }
+    if of == 0 and step.op == .wrap {
+      // It is known to lie where the wide number did.
+      let range = c.draft.known(made)[0].range
+      c.draft.put_before(at)
+      code.replace(
+        made,
+        if range.is_empty() or Bounds.full(one.kind).within(range) then one.word
+            else Numerals.proved(&c, one.word, range, "word"),
+      )
+    }
+    code.remove(at)
+  }
+}

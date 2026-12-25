@@ -1432,11 +1432,17 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
   } else if op == .add_carry or op == .subtract_borrow {
     let is_sum = op == .add_carry
     let more = Circuits.at(&c, d, 0)
-    let x = Circuits.wide(&c, a, wide + 1, false)
-    let y = Circuits.wide(&c, b, wide + 1, false)
+    let has_sign = type.kind.is_signed()
+    let x = Circuits.wide(&c, a, wide + 1, has_sign)
+    let y = Circuits.wide(&c, b, wide + 1, has_sign)
     let all = if is_sum then Circuits.sum(&c, x, y, more) else Circuits.sum(&c, x, Circuits.opposite(&c, y), more ^ 1)
     set(&w, &f, result, Circuits.part(all, 0, wide))
-    set(&w, &f, wrap(result + 1), Circuits.part(all, wide, 1))
+    // A number with a sign fits if the bit above it is that sign.
+    let past = Circuits.at(&c, all, wide)
+    let is_past = if has_sign then Circuits.differ(&c, past, Circuits.at(&c, all, sat(wide - 1))) else past
+    let from = c.bits.count
+    c.room.push(&c.bits, is_past)
+    set(&w, &f, wrap(result + 1), Spans.Span(at = from, count = 1))
     return true
   } else if step.results.count != 1
       or op.within(.lanes_sum, .checksum)

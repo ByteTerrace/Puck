@@ -88,7 +88,9 @@ export positional fn run(r: &Revisions.Revision) {
     var next = i + 1
     while next < n and keeps(r.at(next)) bound greatest(u32) { sat(next += 1) }
     let other = r.at(next)
-    if next < n and other.code == .carry and r.use(other, 2).value == carry and carry >= 0 {
+    // The flag of the carry is one of words without a sign.
+    let is_sum = o.kind == .u64 and o.op != .multiply
+    if is_sum and next < n and other.code == .carry and r.use(other, 2).value == carry and carry >= 0 {
       for k in i + 1..next {
         var between = r.at(k)
         between.traits = between.traits | .keeps_carry
@@ -195,6 +197,7 @@ positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
     let o = r.at(at)
     if o.code == .jump_unless { break }
     if o.code == .carry {
+      if o.kind != .u64 or o.op == .multiply { return none }
       if l.first == 0 { l.first = at } else if o.traits & .by_flag == .none { return none }
       l.last = at
     } else if not keeps(o) and not (o.code == .arithmetic and o.op == .add and Revisions.is(r.use(o, 1), 1)) {
