@@ -54,9 +54,6 @@ export struct Counted {
 // How often a statement calls a function.
 export struct Called { callee: [u8] = "" runs: u64 = 0 next: u32 = 0 }
 
-/// How often the node and what it calls called a function of the library.
-export struct Outside { name: [u8] = "" runs: u64 = 0 }
-
 export struct Tally { nodes: &[Counted] }
 
 /// What all worlds did together.
@@ -67,7 +64,6 @@ export struct Counts {
   called: Lists.List(Called)
   worlds: Lists.List([u8])         /// Those that played.
   silent: Lists.List([u8])         /// Why others did not.
-  outside: Lists.List(Outside)
   turn: u32
   keeps: bool                      /// Whether [histories] is wanted. Set it before [open].
   /// The address of the [Replays.History] of each of the last [worlds]. Each needs the session of its program. Whoever
@@ -117,11 +113,9 @@ export positional fn play_program(c: &Counts, m: &Shell.Shell, t: &Symbols.Table
   return true
 }
 
-/// Settles [t] once all its programs have played, and reads what the node called for the worlds.
+/// Settles [t] once all its programs have played.
 export positional fn finish(c: &Counts, m: &Shell.Shell, t: &Symbols.Table) {
   t.settle(links = false)
-  let root = Workspace.home(&m)
-  if root != "" { read_records(&c, &m, m.room.joined([root, "/spec/records"])) }
 }
 
 // Zeros for something that is too large for the stack.
@@ -306,54 +300,6 @@ positional fn add_call(c: &Counts, at: &Counted, callee: [u8], runs: u64) {
   at.first = c.called.count
 }
 
-// ---- What the node called
-
-// Takes from the records of the worlds that played what the node called of the library while it ran them.
-positional fn read_records(c: &Counts, m: &Shell.Shell, folder: [u8]) {
-  let files = stack(Lists.List(Shell.Path))
-  m.list(folder, false, &files)
-  for file in files.used() {
-    let lines = stack(Texts.Cursor(rest = m.read(file.text) else ""))
-    var is_ours = false
-    var is_node = false
-    var each: u64 = 0
-    while lines.rest != "" bound nowhere {
-      let line = lines.read_part('\n')
-      let words = stack(Texts.Cursor(rest = line))
-      let first = words.read_until(' ') else { continue }
-      if first == "world" {
-        let name = words.read_until(',') else { continue }
-        is_ours = any(for x in c.worlds.used() { x == name })
-      } else if first == "by" {
-        is_node = (words.rest[0..9] else "") == "NodeHost,"
-        each = number_before(line, " ticks")
-      } else if is_ours and is_node and first != "" and first != "#" {
-        let runs = scaled(number_before(line, " calls"), each)
-        if runs != 0 { add_outside(&c, Symbols.written(first), runs) }
-      }
-    }
-  }
-}
-
-// The number that stands before the first [word] of [line], or 0.
-positional fn number_before(line: [u8], word: [u8]) -> u64 {
-  let end = Texts.find(text = line, part = word) else { return 0 }
-  var from = end
-  while from > 0 and Texts.is_digit(c = line[from - 1]) bound 20 else { return 0 } { from -= 1 }
-  return Texts.parse_u64(text = line[from..end]) else 0
-}
-
-positional fn add_outside(c: &Counts, name: [u8], runs: u64) {
-  for k in 0..c.outside.count {
-    let one = &c.outside.used()[k] else { break }
-    if one.name == name {
-      one.runs = sat(one.runs + runs)
-      return
-    }
-  }
-  c.room.push(&c.outside, Outside(name = name, runs = runs))
-}
-
 // ---- Asking
 
 // The innermost statement around the byte `at` in `item` that made code, and whether that stands in the block of it.
@@ -450,10 +396,6 @@ export positional fn say_how(c: &Counts, a: &Answers.Answer, ranked: [u8], unkno
       a.say(worlds[k])
     }
     a.say(").\n")
-  }
-  if c.outside.count > 0 {
-    a.say("\"the node\" is what the node, and the library for it, called of the library while it ran them, by ")
-    a.say("`spec/records`. What those functions did inside is not in it.\n")
   }
   for why in c.silent.used() {
     a.say("Did not play: ")

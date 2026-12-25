@@ -6,12 +6,14 @@ import Boards
 import CallTimes
 import Grains
 import Lists
+import Measured
 import Often
 import Pages
 import Pir
 import Priced
 import Replays
 import Shell
+import Slices
 import Stores
 import Supplies
 import Texts
@@ -21,11 +23,26 @@ import Workspace
 // The ticks that each world plays: ten seconds of those with sixty in one.
 const ticks: u64 = 600
 
+/// The line of the function [full], `Module.function` with the types of its version, as the code of a world has it.
+export struct Name { full: [u8] line: [u8] }
+
+// What the worlds did with the function of a line: the ticks of those that call it, and the picoseconds of all calls.
+struct Called {
+  line: [u8] = ""
+  calls: u64 = 0
+  ticks: u64 = 0
+  time: u128 = 0
+  longest: u64 = 0
+  mark: CallTimes.Mark = .counted
+  world: u32 = 0     // The last world whose ticks count here.
+}
+
 /// Puts a line for each world behind [to], and behind [silent] those that cannot be played, with why. [stored] are the
 /// lines that the list had.
 export positional fn run(
   m: &Shell.Shell,
   stored: [Boards.Line],
+  names: [Name],
   to: &Lists.List(Boards.Line),
   silent: &Lists.List(Boards.Line),
 ) {
@@ -41,6 +58,8 @@ export positional fn run(
   c.keeps = true
   c.until = ticks
   let had = to.count
+  let called = stack(Lists.List(Called))
+  var world: u32 = 0
   var is_whole = a.open(&m, words.used()) and Often.open(&c, &m, &a.table)
   for program in 0..a.table.programs.count {
     is_whole = is_whole and Often.play_program(&c, &m, &a.table, program)
@@ -55,6 +74,8 @@ export positional fn run(
       shared.name = m.room.joined([line.name, " on 4 cores"])
       if price(&m.room, &m.system, &h, 0, &line) { m.room.push(&to, line) }
       if price(&m.room, &m.system, &h, 4, &shared) { m.room.push(&to, shared) }
+      sat(world += 1)
+      price_called(&m.room, &m.system, &h, names, world, &called)
       h.close()
     }
     c.histories.count = 0
@@ -69,6 +90,21 @@ export positional fn run(
       m.room.push(&silent, Boards.Line(name = m.room.joined(["world ", one[0..end]]), said = why))
     }
   }
+  let own = to.count
+  for one in called.used() {
+    if one.calls == 0 { continue }
+    let line = stack(Boards.Line)
+    line.name = m.room.joined([one.line, " by the worlds"])
+    line.mark = one.mark
+    line.usual = if one.mark == .depth then CallTimes.deep else CallTimes.whole(wrap(u64(one.time / one.calls)))
+    // Not every version has a line of its own.
+    line.longest = CallTimes.whole(max(one.longest, wrap(u64(one.time / one.calls))))
+    for k in 0..had { if let plain = to.get(k) { if plain.name == one.line { line.longest = plain.longest } } }
+    let rate = stack(Lists.List(u8))
+    Workloads.put_ratio(&m.room, &rate, one.calls, one.ticks, 2)
+    line.said = m.room.joined([rate.used(), " a tick"])
+    m.room.push(&to, line)
+  }
   // What one program says is of no use if another cannot be checked.
   if not is_whole { to.truncate(had) }
   for one in stored {
@@ -77,6 +113,62 @@ export positional fn run(
     let shares = length(one.name) > 6 and one.name[length(one.name) - 6..] == " cores"
     let why: [u8] = if shares then "no loop is shared by several cores in this code" else "no such world played"
     m.room.push(&silent, Boards.Line(name = one.name, said = why))
+  }
+}
+
+// Adds what the world in [h] did with the functions [names]: each is priced as its calls went there.
+positional fn price_called(
+  r: &Supplies.Supply,
+  by: &Pages.System,
+  h: &Replays.History,
+  names: [Name],
+  world: u32,
+  to: &Lists.List(Called),
+) {
+  for k in 0..h.count {
+    let code = &h.codes[k] else { break }
+    let from = &code.merge.to
+    let unit = &h.units[code.part] else { continue }
+    let home = unit.name
+    let lines = stack(Lists.List([u8]))
+    let roots = stack(Lists.List(u32))
+    let times = stack(Lists.List(u64))
+    for n in 0..from.functions.count {
+      let calls = code.run.calls[n] else 0
+      let f = from.functions.get(n) else { break }
+      if calls == 0 { continue }
+      let full = Measured.full(&r, Pir.text(of = &from, symbol = f.name), home)
+      let line = first(for x in names where x.full == full { x.line }) else { continue }
+      r.push(&lines, line)
+      r.push(&roots, f.name)
+      r.push(&times, calls)
+    }
+    if roots.count == 0 { continue }
+    let own = stack(Pir.Module)
+    let passed = Workloads.passes(&from, &r, code.run.seen, code.run.led, [], 0)
+    Workloads.put_noted(&r, &from, code.run.seen, &own)
+    let b = stack(Priced.Bench)
+    let is_open = b.open(&by, false)
+    if is_open { b.work_out(&own) }
+    if is_open and b.make(&by, &own, roots.used(), false) {
+      b.cost.tell(passed)
+      for n in 0..roots.count {
+        let time = b.counted(roots.get(n) else 0, false, 0)
+        let calls = times.get(n) else 0
+        let line = lines.get(n) else ""
+        let at = first(for x in 0..to.count where (to.get(x) else Called()).line == line)
+            else r.put(&to, Called(line = line))
+        let one = &to.used()[at] else { break }
+        one.calls = sat(one.calls + calls)
+        one.time = sat(one.time + u128(time) * calls)
+        one.mark = max_mark(one.mark, b.mark())
+        one.longest = max(one.longest, b.counted(roots.get(n) else 0, true, 0))
+        // Several modules of one world can call a function: its ticks count once.
+        if one.world != world { one.ticks = sat(one.ticks + ticks) }
+        one.world = world
+      }
+    }
+    b.close()
   }
 }
 

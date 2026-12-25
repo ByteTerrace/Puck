@@ -1,6 +1,6 @@
 /// Finds the functions whose machine code somebody asks for, and writes instructions with what they cost.
 raw module Codes
-import CallRecords
+import Boards
 import Columns
 import Cores
 import Excerpts
@@ -10,11 +10,12 @@ import Indexes
 import Instructions
 import Interfaces
 import KeptModules
+import Kinds
 import Linker
 import Listing
 import Lists
 import Literals
-import Kinds
+import Measured
 import Pir
 import Priced
 import Sessions
@@ -37,7 +38,7 @@ export positional fn function(s: &Sessions.Session, part: u32, name: [u8]) -> u3
   let rows = stack(Lists.List(Priced.Row))
   let module = (s.parts.get(part) else Sessions.Part()).name
   if Priced.list(&s, part, &rows) {
-    let line = CallRecords.full(&s.room, module, name)
+    let line = Measured.full(&s.room, name, module)
     for row in rows.used() { if row.name == name and row.symbol != 0 { return row.symbol } }
     for row in rows.used() {
       let is_it = (row.line[0..length(line)] else "") == line and (row.line[length(line)] else ' ') == ' '
@@ -47,22 +48,23 @@ export positional fn function(s: &Sessions.Session, part: u32, name: [u8]) -> u3
   return Priced.alone(&s, part, name)
 }
 
-/// Puts the texts of the records of the checkout behind [to].
-export positional fn record_texts(m: &Shell.Shell, to: &Lists.List([u8])) {
-  let root = Workspace.home(&m)
-  if root == "" { return }
-  let other = m.variable("PUCK_RECORDS")
-  let files = stack(Lists.List(Shell.Path))
-  m.list_all(if other != "" then other else m.room.joined([root, "/spec/records"]), ".txt", &files)
-  for one in files.used() { m.room.push(&to, m.read(one.text) else "") }
+/// The name of the line of `spec/prices.txt` that says how often the worlds call the function [name] of the module at
+/// [part] and what that takes, or nothing.
+export positional fn worlds_line(s: &Sessions.Session, part: u32, name: [u8]) -> [u8] {
+  let rows = stack(Lists.List(Priced.Row))
+  if not Priced.rows(&s, part, &rows) { return "" }
+  let own = first(for row in rows.used() where row.name == name { row.line }) else { return "" }
+  return s.room.joined([own, " by the worlds"])
 }
 
-/// The records of the checkout, all read into [to].
-export positional fn read_records(m: &Shell.Shell, to: &CallRecords.Pools) {
-  let texts = stack(Lists.List([u8]))
-  record_texts(&m, &texts)
-  for text in texts.used() { to.add(text) }
+/// The text of `spec/prices.txt`, or nothing.
+export positional fn board_text(m: &Shell.Shell) -> [u8] {
+  let root = Workspace.home(&m)
+  return if root == "" then "" else (m.read(m.room.joined([root, "/spec/prices.txt"])) else "")
 }
+
+/// Its lines.
+export positional fn board(m: &Shell.Shell, to: &Lists.List(Boards.Line)) { Boards.read(&m.room, board_text(&m), &to) }
 
 /// Where the source of [function] lies, which the module at [part] has: a version of a function of another module is
 /// written there.
@@ -250,7 +252,7 @@ positional fn add(s: &Sessions.Session, there: &Home, item: Item, home: u32, par
   if number == impossible { return }
   let module = (s.parts.get(home) else Sessions.Part()).name
   let said = stack(Lists.List(u8))
-  s.room.push_all(&said, if home == part then item.name else CallRecords.full(&s.room, module, item.name))
+  s.room.push_all(&said, if home == part then item.name else Measured.full(&s.room, item.name, module))
   let how = formula(&s, &s.file_of(home)[0].tree, item.node)
   if how != "" {
     s.room.push_all(&said, " = ")

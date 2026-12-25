@@ -355,7 +355,7 @@ const lines: [Line] = [
   (
     "ask",
     false,
-    "                                          that a number in it is, and recorded world call rates. Without a path the function is"
+    "                                          that a number in it is, and how often the worlds call it. Without a path the function is"
   ),
   (
     "ask",
@@ -557,7 +557,7 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "                                          time nobody counted has a mark behind its times (guess, depth or stale), and"
+    "                                          time nobody counted has a mark behind its times (guess or depth), and"
   ),
   ("prices", true, "                                          those come behind the others."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),

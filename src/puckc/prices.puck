@@ -2,18 +2,19 @@
 /// took when `spec/prices.txt` was written last.
 raw module Prices
 import Boards
-import CallRecords
 import CallTimes
 import Codes
 import Columns
 import Excerpts
 import Lists
+import Measured
 import Messages
 import Pir
 import Priced
 import Sessions
 import Shell
 import Shelves
+import Symbols
 import Texts
 import Ticked
 import Usage
@@ -126,20 +127,21 @@ positional fn say(
 ) -> u32 {
   let lines = stack(Lists.List(Boards.Line))
   let refusals = stack(Lists.List([u8]))
-  let pools = stack(CallRecords.Pools)
-  if not pools.open(&m.system) { return 1 }
-  Codes.read_records(&m, &pools)
+  let names = stack(Lists.List(Ticked.Name))
+  // The lines of functions with a `workload`, whose price without one nobody needs.
+  let said = stack(Lists.List([u8]))
   for at in 0..s.parts.count {
     let part = s.parts.get(at) else { break }
     if part.sort != .module or part.made == 0 { continue }
-    let refused = price_module(&m, &s, &pools, &lines, at, part.name)
+    let refused = price_module(&m, &s, &lines, &names, &said, at, part.name)
     if refused != "" { m.room.push(&refusals, refused) }
   }
   let stored = stack(Lists.List(Boards.Line))
   Boards.read(&m.room, m.read(m.room.joined([home, board])) else "", &stored)
   Boards.sort(&m.room, &stored)
   let silent = stack(Lists.List(Boards.Line))
-  Ticked.run(&m, stored.used(), &lines, &silent)
+  Ticked.run(&m, stored.used(), names.used(), &lines, &silent)
+  leave_out(&lines, said.used())
   // What cannot be played alone keeps the line that it had: it has not gone.
   var carried: u32 = 0
   for one in silent.used() {
@@ -176,6 +178,20 @@ positional fn say(
   return 0
 }
 
+// Takes the lines [said] out of [lines]. One of a version for another type stays where its code says how long it takes, for
+// the `workload` is of one version.
+positional fn leave_out(lines: &Lists.List(Boards.Line), said: [[u8]]) {
+  var kept: u32 = 0
+  for k in 0..lines.count {
+    let one = lines.get(k) else { break }
+    let is_version = first_position(for c in one.name where c == ' ') != none
+    if any(for x in said { x == one.name }) and not (is_version and one.mark == .counted) { continue }
+    let _ = lines.set(index = kept, item = one)
+    kept = min(kept + 1, k + 1)
+  }
+  lines.truncate(kept)
+}
+
 struct Change { line: u32 by: i64 is_longest: bool is_marked: bool }
 
 // Puts behind [p] which lines of [now] are different from those of [stored], which [name] tells, by more than [share]
@@ -203,8 +219,9 @@ positional fn say_changes(
     let was = stored[at] else { continue }
     sat(both += 1)
     if one.mark != was.mark { sat(remarked += 1) }
-    let is_marked = one.mark != .counted or was.mark != .counted
     let is_longest = CallTimes.rounded(one.usual) == CallTimes.rounded(was.usual)
+    let is_marked = if is_longest then CallTimes.is_guess(one.longest) or CallTimes.is_guess(was.longest)
+        else one.mark != .counted or was.mark != .counted
     let time = CallTimes.rounded(if is_longest then one.longest else one.usual)
     let before = CallTimes.rounded(if is_longest then was.longest else was.usual)
     if time == before { continue }
@@ -281,7 +298,7 @@ positional fn say_changes(
   }
   p.write("; marked now: ")
   var is_first = true
-  for mark in stack([CallTimes.Mark.guess, .depth, .stale]) {
+  for mark in stack([CallTimes.Mark.guess, .depth]) {
     if not is_first { p.write(", ") }
     is_first = false
     p.write_number(count(for one in now where one.mark == mark))
@@ -359,8 +376,9 @@ positional fn price_alone(
 positional fn price_module(
   m: &Shell.Shell,
   s: &Sessions.Session,
-  pools: &CallRecords.Pools,
   to: &Lists.List(Boards.Line),
+  names: &Lists.List(Ticked.Name),
+  said: &Lists.List([u8]),
   at: u32,
   name: [u8],
 ) -> [u8] {
@@ -399,8 +417,11 @@ positional fn price_module(
     m.room.push(&to, line)
   }
   let end = to.count
-  price_worlds(&m, &s, &pools, &to, name, rows.used(), mark, end)
-  return price_workloads(&m, &s, &to, at, name, rows.used(), mark, end)
+  for row in rows.used() {
+    if row.symbol == 0 { continue }
+    m.room.push(&names, Ticked.Name(full = Measured.full(&m.room, row.name, name), line = row.line))
+  }
+  return price_workloads(&m, &s, &to, &said, at, name, rows.used(), mark, end)
 }
 
 // The longest time of the line [name] among those from [mark] to [end].
@@ -410,121 +431,6 @@ positional fn longest_of(to: &Lists.List(Boards.Line), name: [u8], mark: u32, en
     if one.name == name { return one.longest }
   }
   return CallTimes.Time()
-}
-
-// ---- Calls of the worlds
-
-positional fn price_worlds(
-  m: &Shell.Shell,
-  s: &Sessions.Session,
-  pools: &CallRecords.Pools,
-  to: &Lists.List(Boards.Line),
-  module: [u8],
-  rows: [Priced.Row],
-  mark: u32,
-  end: u32,
-) {
-  let is_called = any(for row in rows {
-    row.symbol != 0 and pools.find(CallRecords.full(&m.room, module, row.name)) != none
-  })
-  if not is_called { return }
-  pools.apply(&s, module)
-  let p = stack(Excerpts.Page)
-  if not p.open(&m.system) { return }
-  for row in rows {
-    if row.symbol == 0 { continue }
-    let at = pools.find(CallRecords.full(&m.room, module, row.name)) else { continue }
-    let pool = &pools.pools.used()[at] else { break }
-    if pool.calls == 0 or pool.ticks == 0 { continue }
-    let line = stack(Boards.Line)
-    line.name = text_of(&m, [row.line, " by the worlds"])
-    let whole = stack(Pir.Module)
-    whole = s.merge.to
-    // Without its record it has the price of any call.
-    let is_stale = pools.is_stale(&m.room, &whole, row.symbol)
-    if price_alone(&s, &whole, row.symbol, not is_stale, &line) != "" { continue }
-    if is_stale { line.mark = .stale }
-    line.longest = longest_of(&to, row.line, mark, end)
-    p.text.count = 0
-    Workloads.put_ratio(&p.room, &p.text, pool.calls, pool.ticks, 2)
-    p.write(" a tick")
-    if pool.written != "" and not is_stale { write_written(&m, &s, &p, &pool, row.symbol) }
-    let said = stack(Lists.List(u8))
-    m.room.push_all(&said, p.text.used())
-    line.said = said.used()
-    m.room.push(&to, line)
-  }
-  p.arena.close()
-}
-
-// The parts of [text] between commas.
-positional fn parts_of(m: &Shell.Shell, text: [u8], to: &Lists.List([u8])) {
-  let rest = stack([[u8]; 1])
-  rest[0] = text
-  while rest[0] != "" bound 4096 { m.room.push(&to, CallRecords.cut(&rest, ", ")) }
-}
-
-// What a call takes with the constants that every caller writes, by how often it was called with each of them.
-positional fn write_written(
-  m: &Shell.Shell,
-  s: &Sessions.Session,
-  p: &Excerpts.Page,
-  pool: &CallRecords.Pool,
-  symbol: u32,
-) {
-  let names = stack(Lists.List([u8]))
-  parts_of(&m, pool.names, &names)
-  let written = stack(Lists.List([u8]))
-  parts_of(&m, pool.written, &written)
-  let whole = &s.merge.to
-  let met = stack(Lists.List(CallRecords.Tuple))
-  for tuple in pool.tuples.used() {
-    let values = stack(Lists.List([u8]))
-    parts_of(&m, tuple.values, &values)
-    let own = stack(Lists.List(u8))
-    for n in 0..names.count {
-      let name = names.used()[n] else { break }
-      if not any(for x in written.used() { x == name }) { continue }
-      if own.count > 0 { m.room.push_all(&own, ", ") }
-      m.room.push_all(&own, values.used()[n] else "0")
-    }
-    var is_there = false
-    for k in 0..met.count {
-      let had = &met.used()[k] else { break }
-      if had.values != own.used() { continue }
-      had.count = sat(had.count + tuple.count)
-      is_there = true
-    }
-    if not is_there { m.room.push(&met, CallRecords.Tuple(values = own.used(), count = tuple.count)) }
-  }
-  let given = stack(Lists.List([u8]))
-  for name in names.used() { if any(for x in written.used() { x == name }) { m.room.push(&given, name) } }
-  var sum: u128 = 0
-  var weight: u128 = 0
-  for one in met.used() {
-    let values = stack(Lists.List([u8]))
-    parts_of(&m, one.values, &values)
-    let with = Priced.put_with(&s.merge.room, &whole, symbol, given.used(), values.used()) else { return }
-    let from = stack(Pir.Module)
-    from = whole
-    let line = stack(Boards.Line)
-    if price_alone(&s, &from, with, true, &line) != "" or line.usual.sort != .whole { return }
-    sum = sat(sum + u128(line.usual.call) * one.count)
-    weight = sat(weight + one.count)
-  }
-  if weight == 0 { return }
-  p.write(", ")
-  CallTimes.write_number(&p, wrap(u64(sum / weight)))
-  p.write(" with ")
-  var is_first = true
-  for name in given.used() {
-    if not Priced.has_parameter(&s.room, &whole, symbol, name) { continue }
-    p.write(if is_first then "`" else ", `")
-    p.write(name)
-    p.write("`")
-    is_first = false
-  }
-  p.write(" written in")
 }
 
 // ---- Blocks of `workload`
@@ -550,6 +456,7 @@ positional fn price_workloads(
   m: &Shell.Shell,
   s: &Sessions.Session,
   to: &Lists.List(Boards.Line),
+  said: &Lists.List([u8]),
   at: u32,
   module: [u8],
   rows: [Priced.Row],
@@ -574,6 +481,7 @@ positional fn price_workloads(
       let own = longest_of(&to, row.line, mark, end)
       if own.sort != .whole { line.longest = own }
     }
+    for row in rows { if Symbols.written(row.name) == one.function { m.room.push(&said, row.line) } }
     m.room.push(&to, line)
   }
   return ""
