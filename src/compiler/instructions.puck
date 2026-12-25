@@ -15,7 +15,7 @@ import Views
 //   for a whole vector, `X` and `Y` for 16 and 32 bytes of one in every form, and `b`, `h`, `s` and `d` for its low 1, 2,
 //   4 and 8 bytes.
 // - The code is a prefix with a dot, the opcode with its map as the manual writes it, and `/` with a number for the reg
-//   field.
+//   field. A second digit is the r/m field of an instruction that has no operand there.
 // - The forms: `l` without VEX, which is left out where it is alone, `x` and `y` with VEX and vectors of 16 and 32
 //   bytes, `e` with EVEX, `v` with VEX on general registers, `z` with the VEX prefix of two bytes, and `W` for REX.W,
 //   VEX.W or EVEX.W where no width says it. `E` is `e` with EVEX.W, where the other forms go without. A row that has other
@@ -121,6 +121,10 @@ const lines = [
   "nop m2 66.0F1F/0 >",
   "cpuid - 0FA2 >*",
   "xgetbv - 0F01/2 >*",
+  "rdpru - 0F01/75 >ad",
+  "rdtsc - 0F31 >ad",
+  "rdpmc - 0F33 >ad",
+  "lfence - 0FAE/5 >",
   "stmxcsr m4 0FAE/3 >",
   "ldmxcsr m4 0FAE/2 >",
   "movss rs,ms F3.0F10 lx",
@@ -293,6 +297,7 @@ export struct Row {
   members: u8          /// How many instructions it stands for: 1, or the size of its family.
   apart: u8            /// How far the opcodes of those lie apart, or 0.
   extension: u8        /// What stands in the reg field, or [by_member] or [no_extension].
+  rest: u8             /// What stands in the r/m field where no operand does.
   number: u8           /// The bytes of the number or the distance at its end, or 0.
   size: u8             /// The width of the operand that can be memory, or of the one in the opcode.
   forms: Forms
@@ -394,6 +399,7 @@ positional fn row(line: [u8]) -> Row {
     members = 1,
     apart = 0,
     extension = no_extension,
+    rest = 0,
     number = 0,
     size = 0,
     forms = .none,
@@ -434,6 +440,7 @@ positional fn row(line: [u8]) -> Row {
       code = 0
     } else if c == '/' {
       r.extension = if next == '+' then by_member else sat(next - '0')
+      r.rest = sat((coded[i + 2] else '0') - '0') & 7
       r.forms = r.forms | .fields
       break
     } else if c == '+' {
@@ -824,7 +831,8 @@ export positional fn read(code: [u8], at: u32) -> Step? {
     if own.prefix == i.prefix
         and own.forms & form != .none
         and (either or i.wide == own.is_wide(i.evex))
-        and (own.extension >= by_member or own.extension == (modrm >> 3) & 7) {
+        and (own.extension >= by_member or own.extension == (modrm >> 3) & 7)
+        and (own.extension >= by_member or own.taken.rm != 3 or (modrm >= 0xC0 and modrm & 7 == own.rest)) {
       found = true
       break
     }

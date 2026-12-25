@@ -706,6 +706,65 @@ positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_thr
 /// of a world asks ([Faults.run_tick]).
 export fn thread_id() -> u64 { return sys_pthread_self() }
 
+/// Keeps this thread on the processor that it runs on now, so that what it counts there is of one core. Returns the
+/// number of that processor, or -1 where the system does not let it.
+export fn pin_thread() -> i32 {
+  let place = stack(8)
+  if sys_syscall(309, place, place + 4, null) != 0 { return -1 }   // getcpu
+  let number = load(u32, place)
+  if number >= most_threads { return -1 }
+  let own = stack([u64; most_threads / 64])
+  own[number / 64] = 1 << (number % 64)
+  if sys_syscall(203, 0, most_threads / 8, address(own)) != 0 { return -1 }   // sched_setaffinity
+  return number
+}
+
+/// Asks the system to run this thread before others, as far as it lets a program without a privilege: a niceness of
+/// -10, which Linux grants only where `RLIMIT_NICE` allows it. Returns `false` where it does not.
+export fn prefer_thread() -> bool { return sys_syscall(141, 0, 0, i64(-10)) == 0 }   // setpriority
+
+/// The cycles of the time-stamp counter that this thread ran by the count of the system, without those of interrupts,
+/// or 0 where the system counts none, as on Linux.
+export fn thread_cycles() -> u64 { return 0 }
+
+/// How often the system took this thread off its processor or mended a page for it (`getrusage` with `RUSAGE_THREAD`),
+/// or 0 where it does not count that for a thread.
+export fn thread_moves() -> u64 {
+  let usage = stack(144)
+  Bytes.fill(to = usage, value = 0, count = 144)
+  let _ = sys_syscall(98, 1, usage)
+  // ru_minflt, ru_majflt, ru_nvcsw and ru_nivcsw.
+  let faults = wrap(load(u64, usage + 64) + load(u64, usage + 72))
+  return wrap(faults + wrap(load(u64, usage + 128) + load(u64, usage + 136)))
+}
+
+/// Has the processor count an event for this thread, in its own code and not in that of the system. [kind] and [event]
+/// are those of `perf_event_open`: 0 with the number of an event that the kernel knows, or 4 with the code that the
+/// processor has for one. Returns the address of what [counter_number] reads, or null where the system does not let it.
+/// It counts until the process ends.
+export fn open_counter(kind: u32, event: u64) -> ptr {
+  let asked = stack(64)
+  Bytes.fill(to = asked, value = 0, count = 64)
+  store(u32, asked, kind)
+  store(u32, asked + 4, 64)
+  store(u64, asked + 8, event)
+  // Pinned: no other event takes turns with it. Without what the kernel and a hypervisor do.
+  store(u64, asked + 40, 0x64)
+  let file = sys_syscall(298, asked, 0, -1, -1, 8)
+  if file < 0 { return null }
+  let page = sys_mmap(address = null, length = 4096, protection = 1, flags = 1, fd = wrap(i32(file)), offset = 0)
+  // The page keeps the event.
+  sys_close(fd = wrap(i32(file)))
+  return if u64(page) == greatest(u64) then null else page
+}
+
+/// The number that `rdpmc` reads the counter of [page] by, from 1, or 0 while nobody may read it. It can change when
+/// the system takes the thread off its processor.
+export fn counter_number(page: ptr) -> u32 {
+  if page == null or load(u64, page + 40) & 4 == 0 { return 0 }
+  return load(u32, page + 12)
+}
+
 /// Ends the call of [Faults] at [call] if it is behind the step that ended its loop when its thread hears of it
 /// (SIGUSR1). Otherwise the thread goes on, and the caller may ask again.
 export fn stop(call: ptr) {

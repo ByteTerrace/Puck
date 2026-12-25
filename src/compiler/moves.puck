@@ -67,9 +67,9 @@ positional fn written_later(w: &Work) -> u32 {
 }
 
 // A register of the kind `kind` for the move that is being made: a free one, or one that later moves only write, or one
-// whose value waits in the frame.
+// whose value waits in the frame. A free one that a value of a ring waits in is not free until the last move has read it.
 positional fn through(w: &Work, n: &Notes.Notes, kind: u32) -> u8 {
-  let free = lowest(w.spare.free & kind & ~w.named & ~frame)
+  let free = lowest(w.spare.free & kind & ~w.named & ~frame & ~w.read_later() & ~mentions(w.now))
   if free != none_such { return free }
   let vector = kind != general
   let had = if vector then min(w.borrowed_vector, w.lent_vector) else min(w.borrowed, w.lent)
@@ -77,7 +77,8 @@ positional fn through(w: &Work, n: &Notes.Notes, kind: u32) -> u8 {
   let aside = kind & ~frame & ~(if w.making then mentions(w.now) else 0)
   let dead = lowest(aside & w.written_later() & ~w.read_later())
   if dead != none_such { return dead }
-  let unnamed = lowest(aside & ~w.named)
+  // No move names the register that a value of a ring waits in, but one to come reads it: it is not taken until then.
+  let unnamed = lowest(aside & ~w.named & ~w.read_later())
   let done = if unnamed != none_such then unnamed else lowest(aside & ~w.written_later() & ~w.read_later())
   let taken = if done != none_such then done else lowest(aside)
   if vector {
@@ -150,7 +151,9 @@ export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dea
     let first = moves[0] else { break }
     let held = first.to
     let vector = Notes.is_vector(held) or held.at == .pair or held.at == .whole
-    let free = lowest(w.spare.free & (if vector then ~general else general) & ~w.named & ~frame)
+    // The register that the value of an earlier ring waited in is free again, since that ring's last move has read it.
+    let kind = if vector then ~general else general
+    let free = lowest(w.spare.free & kind & ~w.named & ~frame & ~w.read_later())
     if free == none_such and Notes.is_general(held) and Notes.is_general(first.from) {
       // The two change places, and whatever reads one now reads the other.
       n.exchange(first.from.register, held.register)
@@ -170,7 +173,6 @@ export positional fn make_all(n: &Notes.Notes, moves: &[Move], spare: Spare, dea
         else if vector then w.room_at(at_held_vector, words)
         else w.room_at(at_held, 1)
     w.make(&n, Move(to = hold, from = held), false)
-    w.named = w.named | bit(hold)
     for i in 0..length(moves) {
       if i >= w.count { break }
       if Notes.same(moves[i].from, held) { moves[i].from = hold }
@@ -190,8 +192,8 @@ positional fn word(register: u8) -> u32 { return register & 15 }
 positional fn word_at(disp: i32) -> u32 { return 16 + (u32(clamp(sat(-disp), 0, 255)) >> 3) }
 
 // Whether each of eight places gets what the one that three bits of `drawn` name held, if one more says so, and nothing
-// else is another afterwards. The registers in `free` can be used.
-positional fn arrives(drawn: u32, free: u32) -> bool {
+// else is another afterwards. The registers in `free` can be used, and room in the frame only if it is `parked`.
+positional fn arrives(drawn: u32, free: u32, parked: bool) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
   let n = stack(Notes.Notes)
@@ -205,7 +207,7 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
     }
   }
   let fits = n.supply.run(from = &arena.source, work = () {
-    make_all(&n, &moves[0..count], Spare(free = free, parked = true, disp = -200), false)
+    make_all(&n, &moves[0..count], Spare(free = free, parked = parked, disp = if parked then -200 else 0), false)
   })
 
   // What each register and each slot holds, told by the number of the one that had it first.
@@ -226,9 +228,25 @@ positional fn arrives(drawn: u32, free: u32) -> bool {
     let wanted = if k < 8 and own & 8 != 0 then (if from < 4 then from else 13 + from) else at
     if holds[at] != wanted and (k < 8 or (free >> k) & 1 == 0) { return false }
   }
-  return fits
+  // The registers that are no place: rsp and rbp, and two more that keep what they had unless they are free.
+  for r: u32 in 4..8 { if holds[r] != r and (r < 6 or (free >> r) & 1 == 0) { return false } }
+  // Without room in the frame its offset is 0, and what would wait there lies on the saved rbp and the return address.
+  return fits and holds[16] == 16
 }
-property(drawn: u32, free: u32) { arrives(drawn, free & 0x0300) }
+property(drawn: u32, free: u32) { arrives(drawn, free & 0x03C0, true) }
+
+// Without room in the frame two free registers serve any moves, as `Registers.loosen` counts: one takes a value from
+// slot to slot, and one keeps the first value of a ring, ring after ring.
+property(drawn: u32) { arrives(drawn, 0x0300, false) }
 
 // Two slots change places with one register that is free: the one that a value waits in serves no other move.
-example { arrives(0xCD << 16, 1 << 8) }
+example { arrives(0xCD << 16, 1 << 8, true) }
+
+// Two rings of a register and a slot each, one free register and no room in the frame: the register that the first
+// ring's value waited in serves the second one. It stayed taken once, and the second value went to the return address.
+example { arrives(0x9800DC, 1 << 8, false) }
+
+// A ring of four registers, then two slots that change places, with room in the frame and one free register, which is
+// the lowest that no move names. The first slot's value waits in it while the other one goes from slot to slot, and
+// that move must not take it as the register it goes through: it did once, and the second slot got its own value back.
+example { arrives(0xCD8BA9, 1 << 6, true) }

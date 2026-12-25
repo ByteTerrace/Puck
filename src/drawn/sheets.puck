@@ -1,0 +1,31 @@
+/// Text that grows piece by piece.
+module Sheets
+import Lists
+import Supplies
+import Texts
+
+/// A text and where its memory comes from.
+export struct Sheet { room: Supplies.Supply text: Lists.List(u8) }
+
+/// Begins an empty text in [room].
+export positional fn begin(s: &Sheet, room: Supplies.Supply) {
+  s.room = room
+  s.text = Lists.List(memory = [])
+}
+
+/// Puts [text] at the end.
+export positional fn put(s: &Sheet, text: [u8]) { s.room.push_all(&s.text, text) }
+
+/// Puts [before] and the digits of [number] at the end.
+export positional fn count(s: &Sheet, before: [u8], number: u32) {
+  s.put(before)
+  s.put(Texts.decimal(number, stack([u8; Texts.longest_number])))
+}
+
+/// Puts [number] at the end in [digits] hexadecimal digits.
+export positional fn hex(s: &Sheet, number: u32, digits: u32 in 0..=8) {
+  for k in 0..digits {
+    let nibble = (number >> (4 * (digits - 1 - k))) & 15
+    s.room.push(&s.text, "0123456789ABCDEF"[nibble])
+  }
+}

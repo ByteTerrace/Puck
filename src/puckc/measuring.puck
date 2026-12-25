@@ -1,0 +1,1598 @@
+/// `puckc measure`: times the calls that `workload` blocks stand for on this processor, beside what the price model
+/// says of them, and tells which of two functions, or of the two sides of a line with `=>`, takes fewer cycles.
+///
+/// A function is timed in two loops of machine code ([Probes]): one in which no call waits for another, and one in
+/// which each call waits for the answer of the one before. A sample is two loops, one of n calls and one of 2n, and
+/// what the longer one takes more is what n calls take: so the reads of the counters, the way into the loop and what
+/// its first turns do not yet know count for nothing. The cases are drawn once, 4096 of them, and each loop takes them
+/// in an order that is drawn anew, since a processor learns a few hundred jumps by heart that come again.
+///
+/// The thread stays on one processor, and counts the cycles of the core where that says them (`rdpru`), which time does
+/// not: the core changes its frequency. A sample is thrown away if the system says that the thread did not run all the
+/// time, if the core changed its frequency in it, or if a loop of calls that do nothing took longer beside it than at
+/// its calmest: then the other thread of the core worked, which no counter of this one shows. Each round takes every
+/// loop twice, in an order that is drawn, so that the two passes say how far the same code is from itself, and two
+/// functions are held against each other with the same cases.
+raw module Measuring
+import Bytes
+import Chance
+import Checking
+import Excerpts
+import KeptModules
+import KeptProofs
+import Lists
+import Messages
+import Os
+import Pir
+import Probes
+import Runs
+import Samples
+import Sessions
+import Shell
+import Shelves
+import Supplies
+import Swaps
+import Texts
+import TrialCode
+import Usage
+import Views
+import Weighed
+import Workloads
+import Workspace
+
+const nowhere: u32 = Pir.nowhere
+// In the place of a sample that was thrown away, and of a price that nobody knows.
+const nothing: i64 = least(i64)
+// How many cases a function is timed with, of at most twice as many draws.
+const pool: u32 = 4096
+// The bytes of the records of one sample, which the second cache of a core holds.
+const room_bytes: u64 = 384 << 10
+// The cycles that the longer loop of a sample is to take, about 200 microseconds, and the fewest calls of the shorter.
+const aim: u64 = 900000
+const least_batch: u64 = 32
+// How many rounds a row takes at most, and after how many it may end before its time is over.
+const most_rounds: u32 = 2000
+const least_rounds: u32 = 50
+// The nanoseconds that the core works before the first sample, so that its frequency has settled.
+const spin: u64 = 300000000
+// How many calls the loop of empty calls makes that stands before and behind each sample.
+const witness_calls: u64 = 2000
+// The least difference that is told, in thousandths of a cycle: 0.9 cycles, and no less than a hundredth.
+const least_cycles: i64 = 900
+
+// What the processor counts beside the cycles, where the system lets a program read that: what `perf_event_open` calls
+// it on every processor, or for the last two the code that Zen has for it, and how it is told.
+struct Event { kind: u32 code: u64 name: [u8] key: [u8] }
+const told_events: [Event; Probes.most_events] = [
+  Event(kind = 0, code = 1, name = "instructions", key = "instructions"),
+  Event(kind = 0, code = 4, name = "jumps", key = "jumps"),
+  Event(kind = 0, code = 5, name = "guessed wrong", key = "wrong"),
+  // Lines that a load or store waited for, from wherever they came (PMCx043).
+  Event(kind = 4, code = 0x5B43, name = "cache fills", key = "fills"),
+  // Loads that a store before them held up, as it had only some of their bytes (PMCx024).
+  Event(kind = 4, code = 0x0224, name = "held up", key = "held")
+]
+// `rdpmc` gives so many bits.
+const event_bits: u64 = (1 << 48) - 1
+
+foreign puck { fn timed(frame: ptr) -> u32 }
+
+// Why a sample was thrown away.
+enum Why: u8 {
+  none = 0
+  moved = 1            // The system took the thread off its processor, or mended a page for it.
+  interrupted = 2      // The thread did not run for all of the time.
+  frequency = 3        // The core changed its frequency.
+  backwards = 4        // Twice the calls took no longer.
+  shared = 5           // The core did other work beside it.
+}
+
+// A number for each event. A function can give this back, which it cannot do with an array.
+struct Events { four: i64x4 = i64x4(0) last: i64 = 0 }
+
+positional fn event(of: Events, k: u32 in 0..Probes.most_events) -> i64 { return if k < 4 then of.four[k] else of.last }
+
+// What one loop counted: cycles of the core, the time-stamp counter in the loop, the time in which the core was not
+// halted, and around the call the time-stamp counter beside what the system says that the thread ran of it.
+struct Run {
+  cycles: u64 = 0
+  ticks: u64 = 0
+  other: u64 = 0
+  whole: u64 = 0
+  own: u64 = 0
+  is_counted: bool = false
+  moves: u64 = 0
+  events: Events = Events()
+}
+
+// A loop that is timed: the side that it is around, whether its calls wait for each other, whether it takes the
+// longest cases, its block and the address of its code.
+struct Probe { side: u32 = 0 chains: bool = false longest: bool = false block: u32 = 0 code: u64 = 0 }
+
+// What is told of a loop: how many samples were left, the least and the middle one, and how far the middles of the two
+// passes are apart, in millionths.
+struct Loop {
+  count: u32 = 0
+  least: i64 = 0
+  middle: i64 = 0
+  least_ticks: i64 = 0
+  ticks: i64 = 0
+  apart: i64 = 0
+  events: Events = Events()  // By event how many a call had, in thousandths, or [nothing].
+}
+
+// A function that was timed, with the prices of the model in thousandths of a cycle.
+struct Side {
+  name: [u8] = ""
+  alone: Loop = Loop()
+  chained: Loop = Loop()
+  longest: Loop = Loop()
+  has_chain: bool = false
+  usual: i64 = 0
+  chains: i64 = 0
+  long: i64 = 0
+  bytes: u32 = 0
+}
+
+// The second function less the first, sample by sample: the middle, the interval of that, the same of the first
+// function against itself, and the second by the first in millionths, of what is left of both without the empty loop.
+struct Compared {
+  is_there: bool = false
+  pairs: u32 = 0
+  middle: i64 = 0
+  low: i64 = 0
+  high: i64 = 0
+  same_pairs: u32 = 0
+  same: i64 = 0
+  same_low: i64 = 0
+  same_high: i64 = 0
+  ratio: i64 = 0
+  ratio_low: i64 = 0
+  ratio_high: i64 = 0
+}
+
+// What is told of a `workload`, or of a line.
+struct Row {
+  name: [u8] = ""
+  why: [u8] = ""       // Why it was not timed.
+  is_left_out: bool = false  // Whether it is a line that `when` never lets this version use, of which nobody is told.
+  cases: u32 = 0
+  longest: u32 = 0     // How many of them take the most steps.
+  batch: u64 = 0
+  rounds: u32 = 0
+  first: Side = Side()
+  second: Side = Side()
+  has_second: bool = false
+  empty: Loop = Loop()
+  link: Loop = Loop()
+  alone: Compared = Compared()
+  chained: Compared = Compared()
+}
+
+// What the command works with.
+struct Work {
+  host: TrialCode.Host
+  // The addresses of the frame of the loops that are timed now, of a frame for the reads of the time around a loop,
+  // and of the code that reads it. They are numbers here, so that nobody takes them for views of what holds them.
+  frame: u64
+  bench: u64           // The address of the bench, which lies in memory of the system.
+  clock: u64
+  now: u64
+  isa: u32             // Which target their code is for, as [TrialCode.isa] says it,
+  upper: bool          // whether the model is that of the upper processor,
+  cycles: u32          // and how many of its cycles
+  picoseconds: u32     // are so many picoseconds.
+  seed: u64
+  budget: u64          // The nanoseconds of a row.
+  baseline: bool
+  counts: bool         // Whether the core says its own cycles.
+  json: bool
+  board: bool          // Whether each row is one line.
+  core: i32            // The processor that the thread stays on, or -1.
+  is_preferred: bool
+  // By event the address of what says its counter, and the number of that from 1 on, or 0 for one that nobody counts.
+  pages: [u64; Probes.most_events]
+  numbers: [u64; Probes.most_events]
+  hertz: u64           // What the time-stamp counter counts in a second.
+  drawn: u64
+  tried: u64           // The samples,
+  dropped: [u64; 6]    // and those thrown away, by [Why].
+  // The address of a loop of calls that do nothing, and the fewest cycles that it took: in this row, and in all.
+  witness: u64
+  calm: u64
+  calmest: u64
+  rows: u32
+  far: u32             // How many rows are far from the model in both loops.
+  aparts: Lists.List(i64)
+}
+
+// What somebody asked for: a function of a module, all of a module, or all of a path.
+struct Ask { module: [u8] = "" function: [u8] = "" path: [u8] = "" }
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let w = stack(Work)
+  w.budget = 2000000000
+  w.calmest = greatest(u64)
+  var against: [u8] = ""
+  var lines = false
+  var plain_time = false
+  let named = stack(Lists.List(Shell.Path))
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let one = words[at].text
+    at += 1
+    if one == "--against" or one == "--seed" or one == "--budget" {
+      let next = (words[at] else Shell.Path()).text
+      at += 1
+      if one == "--against" {
+        if next == "" { return Usage.unknown(command = "measure", option = one) }
+        against = next
+        continue
+      }
+      let number = Texts.parse_u64(text = next) else { return Usage.unknown(command = "measure", option = one) }
+      if one == "--seed" {
+        w.seed = number
+      } else if number == 0 or number > 3600 {
+        return Usage.unknown(command = "measure", option = one)
+      } else {
+        w.budget = number * 1000000000
+      }
+    } else if one == "--lines" {
+      lines = true
+    } else if one == "--baseline" {
+      w.baseline = true
+    } else if one == "--tsc" {
+      plain_time = true
+    } else if one == "--json" {
+      w.json = true
+    } else if (one[0..2] else "") == "--" {
+      return Usage.unknown(command = "measure", option = one)
+    } else {
+      m.room.push(&named, Shell.Path(text = one))
+    }
+  }
+  if named.count == 0 or (against != "" and lines) { return Usage.tell("measure") }
+  // What is asked for, and the files that have it.
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let paths = stack(Lists.List(Shell.Path))
+  let asks = stack(Lists.List(Ask))
+  for one in named.used() {
+    let whole = m.whole(one.text)
+    if Shell.is_file(whole) or Shell.is_folder(whole) {
+      m.room.push(&paths, one)
+      m.room.push(&asks, Ask(path = one.text))
+      continue
+    }
+    let dot = first_position(for it in one.text where it == '.') else length(one.text)
+    let module = one.text[0..dot] else one.text
+    for volume in library.volumes.used() {
+      if volume.name == module { m.room.push(&paths, Shell.Path(text = volume.path)) }
+    }
+    m.room.push(&asks, Ask(module = module, function = one.text[dot + 1..] else ""))
+  }
+  // Beside the name of a function or of a module, a path only says where the program is.
+  let is_named = any(for one in asks.used() { one.module != "" })
+  let functions = count(for one in asks.used() where one.function != "")
+  if (against != "" or lines) and functions != 1 { return Usage.tell("measure") }
+  w.board = any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
+  if paths.count == 0 {
+    return Workspace.refuse(
+      first = "no module found for `",
+      second = (named.get(0) else Shell.Path()).text,
+      third = "`. Name `Module.function` or a module of the standard library, or give the paths of a program.",
+    )
+  }
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  s.asked = .signatures
+  if not Shelves.check_here(&m, &s, false) {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  if Messages.say(&m, &s) { return 1 }
+  if not Runs.host(to = &w.host, stack = Shell.stack_bytes) {
+    return Workspace.refuse(
+      first = "this system does not let puckc run code that it has just made",
+      second = "",
+      third = "",
+    )
+  }
+  w.counts = not plain_time and has_cycles()
+  w.core = Os.pin_thread()
+  w.is_preferred = Os.prefer_thread()
+  let is_zen = is_zen()
+  for k in 0..Probes.most_events {
+    if told_events[k].kind == 0 or is_zen {
+      w.pages[k] = opened(told_events[k].kind, told_events[k].code)
+    }
+  }
+  let clock: &[u8] = m.room.zeros(Probes.frame_bytes)
+  w.clock = u64(address(clock))
+  w.bench = reserved(size(Probes.Bench))
+  if w.bench == 0 {
+    return Workspace.refuse(first = "the system gives no memory for the code", second = "", third = "")
+  }
+  let p = stack(Excerpts.Page)
+  if not p.open(&m.system) { return 1 }
+  var found: u32 = 0
+  for ask in asks.used() {
+    if ask.module != "" {
+      let part = s.find(ask.module) else {
+        let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
+        continue
+      }
+      found = sat(found + w.rows_of(&m, &s, &p, part, ask.function, against, lines))
+      continue
+    }
+    if is_named { continue }
+    let files = stack(Lists.List(Shell.Path))
+    let _ = Workspace.list(&m, stack([Shell.Path(text = ask.path)]), &files)
+    for k in 0..s.parts.count {
+      let part = s.parts.get(k) else { break }
+      let from = s.sources.get(part.source) else { continue }
+      if part.sort != .module or not any(for file in files.used() { m.shown(file.text) == from.path }) { continue }
+      found = sat(found + w.rows_of(&m, &s, &p, k, "", "", false))
+    }
+  }
+  if found == 0 {
+    return Workspace.refuse(
+      first = if lines then "there is no line with `=>` that holds behind what `"
+          else "there is no `workload` behind what `",
+      second = (named.get(0) else Shell.Path()).text,
+      third = "` names",
+    )
+  }
+  if not w.json { w.say_end(&p) }
+  Shell.say(p.text.used())
+  s.close()
+  // Something was asked for, and nothing of it has a time.
+  return if w.rows == 0 then 1 else 0
+}
+
+// Whether the processor reads the cycles of its core for a program: `rdpru`, CPUID 8000_0008h, EBX bit 4.
+fn has_cycles() -> bool {
+  if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000008 { return false }
+  return cpuid(leaf = 0x80000008, subleaf = 0).y & 0x10 != 0
+}
+
+// Whether the processor is an AMD one of the families 17h or 19h, Zen to Zen 4.
+fn is_zen() -> bool {
+  let maker = cpuid(leaf = 0, subleaf = 0)
+  if (maker.y, maker.w, maker.z) != (0x68747541, 0x69746E65, 0x444D4163) { return false }      // "AuthenticAMD"
+  let family = (cpuid(leaf = 1, subleaf = 0).x >> 20) & 0xFF
+  return family == 8 or family == 10
+}
+
+// The name that the processor gives itself.
+positional fn brand(r: &Supplies.Supply) -> [u8] {
+  if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000004 { return "a processor without a name" }
+  let text: &[u8] = r.zeros(48)
+  for k in 0..3u32 {
+    let words = cpuid(leaf = 0x80000002 + k, subleaf = 0)
+    Views.write_number(&text, 16 * k, 4, words.x)
+    Views.write_number(&text, 16 * k + 4, 4, words.y)
+    Views.write_number(&text, 16 * k + 8, 4, words.z)
+    Views.write_number(&text, 16 * k + 12, 4, words.w)
+  }
+  let end = first_position(for it in text where it == 0) else length(text)
+  return Texts.trimmed(text[0..end] else "")
+}
+
+// [name] without what says which version of a function it is.
+positional fn plain(name: [u8]) -> [u8] {
+  let end = first_position(for it in name where it == '\'') else length(name)
+  return name[0..end] else name
+}
+
+positional fn row_of(m: &Pir.Module, name: [u8]) -> u32? {
+  let symbol = Pir.find(of = &m, name = name) else { return none }
+  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
+  return none
+}
+
+// ---- What is timed
+
+// Times what was asked for of the module at [at]: the `workload` blocks of [function], or of all its functions, or
+// with [lines] the lines with `=>` behind [function]. Returns how many rows that were.
+positional fn rows_of(
+  w: &Work,
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  p: &Excerpts.Page,
+  at: u32,
+  function: [u8],
+  against: [u8],
+  lines: bool,
+) -> u32 {
+  let part = s.parts.get(at) else { return 0 }
+  let from = s.sources.get(part.source) else Sessions.Source()
+  var rows: u32 = 0
+  if lines {
+    if part.made == 0 { return 0 }
+    let facts = stack(Lists.List(KeptProofs.Fact))
+    KeptProofs.read_facts(&m.room, KeptModules.made_at(part.made)[0].facts, &facts)
+    for fact in facts.used() {
+      if plain(fact.name) != plain(function) { continue }
+      let row = stack(Row)
+      let line = Excerpts.position(from.text, fact.start).line
+      row.name = m.room.joined([part.name, ".", fact.name, " at ", from.path, ":", m.room.decimal(line)])
+      row.first.name = "its left side"
+      row.second.name = "its right side"
+      w.time_line(&m, &s, at, fact.name, &row)
+      if row.is_left_out { continue }
+      w.say_row(&m, &p, &row)
+      rows = sat(rows + 1)
+    }
+    return rows
+  }
+  if not s.has_block(at, .Example) { return 0 }
+  let place = s.examined(at)
+  if place == 0 { return 0 }
+  let made = &Sessions.checked_at(place)[0]
+  if made.why != "" { return 0 }
+  let c = &made.checking
+  let sign: [u8] = "'workload."
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    if test.sort != .workload { continue }
+    let of = c.names.text(test.of)
+    if function != "" and of != plain(function) { continue }
+    let own = c.functions.get(test.function) else { continue }
+    let name = c.names.text(own.name)
+    var block: [u8] = ""
+    for n in 0..length(name) {
+      if (name[n..n + length(sign)] else "") == sign { block = name[n + length(sign)..] else "" }
+    }
+    let row = stack(Row)
+    row.name = m.room.joined([part.name, ".", of, " usual", if block == "" then "" else " ", block])
+    row.first.name = row.name
+    if against != "" {
+      let dot = first_position(for it in against where it == '.') else length(against)
+      if (against[0..dot] else "") != part.name {
+        row.why = "`--against` takes a function of the same module"
+      } else {
+        row.first.name = m.room.joined([part.name, ".", of])
+        row.second.name = against
+        w.time_workload(&m, &s, at, &c, test, against[dot + 1..] else "", &row)
+      }
+    } else {
+      w.time_workload(&m, &s, at, &c, test, "", &row)
+    }
+    w.say_row(&m, &p, &row)
+    rows = sat(rows + 1)
+  }
+  return rows
+}
+
+// Times the call of the `workload` [test] of the module at [at], and with [against] the same call of that function of
+// the module beside it.
+positional fn time_workload(
+  w: &Work,
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  at: u32,
+  c: &Checking.Checking,
+  test: Checking.Test,
+  against: [u8],
+  row: &Row,
+) {
+  s.trial_arena.reset(0)
+  let r = &s.trial
+  r.open(&s.trial_arena.source)
+  let own = c.functions.get(test.function) else { return }
+  let name = r.joined([c.names.text(own.name)])
+  let call = r.joined([name, "'call"])
+  let of = r.joined([c.names.text(test.of)])
+  let roots = stack(Lists.List([u8]))
+  r.push(&roots, name)
+  s.merge.stages = true
+  if s.link_into(at, &c.module, roots.used(), true, &s.merge, &s.code, &s.made) == 0 {
+    row.why = "its code cannot be put together"
+    return
+  }
+  let names = stack(Lists.List([u8]))
+  r.push(&names, call)
+  if against != "" {
+    let found = Probes.version_in(&s.merge.to, call, of) else {
+      row.why = "the `workload` does not call its function by itself"
+      return
+    }
+    // The program is put together again below, and the name lies in the one that goes.
+    let version = r.joined([found])
+    let other = r.joined([against, version])
+    r.push(&roots, other)
+    if s.link_into(at, &c.module, roots.used(), true, &s.merge, &s.code, &s.made) == 0 {
+      row.why = "its code cannot be put together"
+      return
+    }
+    let told = stack(Texts.Writer(to = r.zeros(512)))
+    if Probes.put_other(&s.merge.room, &s.merge.to, call, r.joined([of, version]), other, &told) == 0 {
+      let why = told.shortened()
+      row.why = m.room.joined([if why == "" then "there is no copy of the call for the other function" else why])
+      return
+    }
+    r.push(&names, r.joined([call, "'against"]))
+  }
+  let whole = stack(Pir.Module)
+  whole = s.merge.to
+  let f = row_of(&whole, name) else { return }
+  let copy = row_of(&whole, call) else { return }
+  let cases = stack(Workloads.Cases)
+  if not Workloads.gather(&c, &whole, &r, test, f, copy, name, pool, w.seed, &cases) {
+    row.why = "the system gives no memory to draw the cases"
+    return
+  }
+  if cases.stacks.count < Workloads.cases {
+    row.why = m.room.joined([
+      "only ",
+      m.room.decimal(cases.stacks.count),
+      " of ",
+      m.room.decimal(cases.drawn),
+      " draws reached the call"
+    ])
+    return
+  }
+  w.time(&m, &s, names.used(), &cases, &row)
+}
+
+// Times the two sides of the line whose code the function [name] of the module at [at] has, with inputs that meet what
+// stands behind its `when`.
+positional fn time_line(w: &Work, m: &Shell.Shell, s: &Sessions.Session, at: u32, name: [u8], row: &Row) {
+  s.trial_arena.reset(0)
+  let r = &s.trial
+  r.open(&s.trial_arena.source)
+  let part = s.parts.get(at) else { return }
+  let roots = stack([[u8]; 1])
+  roots[0] = name
+  s.merge.stages = true
+  if s.link_into(at, &KeptModules.made_at(part.made)[0].module, roots, true, &s.merge, &s.code, &s.made) == 0 {
+    row.why = "its code cannot be put together"
+    return
+  }
+  // No line may help a side of another, as where the two are weighed ([Weighed]).
+  for k in 0..s.merge.to.functions.count { if let one = &s.merge.to.functions.used()[k] { one.holds = false } }
+  let whole = stack(Pir.Module)
+  whole = s.merge.to
+  let line = row_of(&whole, name) else { return }
+  if Swaps.is_left_out(&r, &whole, line) {
+    row.is_left_out = true
+    return
+  }
+  let left = stack(Lists.List(u32))
+  let right = stack(Lists.List(u32))
+  if not Swaps.sides_in(&r, &whole, line, &left, &right) {
+    row.why = "its two sides are not each one step that can take the place of the other"
+    return
+  }
+  let found = stack(Weighed.Cases)
+  let sides = Weighed.put_sides(&s.merge.room, &s.merge.to, line, left.used(), right.used(), pool, w.seed, &found)
+  if sides.left == 0 or sides.right == 0 {
+    row.why = "no code could be made of its two sides"
+    return
+  }
+  if found.count < Weighed.enough_cases {
+    row.why = m.room.joined(["only ", m.room.decimal(found.count), " inputs were found that meet its condition"])
+    return
+  }
+  let cases = stack(Workloads.Cases)
+  cases.given = found.lanes
+  cases.count = found.each
+  for _ in 0..found.count { r.push(&cases.stacks, "") }
+  let names = stack(Lists.List([u8]))
+  r.push(&names, r.joined([Pir.text(of = &s.merge.to, symbol = sides.left)]))
+  r.push(&names, r.joined([Pir.text(of = &s.merge.to, symbol = sides.right)]))
+  w.time(&m, &s, names.used(), &cases, &row)
+}
+
+// Times the functions [names] of the program that [s] has put together with the [cases], and says in [row] what came
+// of it.
+positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]], cases: &Workloads.Cases, row: &Row) {
+  let r = &s.trial
+  cleared(w.bench, size(Probes.Bench))
+  let b = &bench_at(w.bench)[0]
+  if not b.open(host = w.host, by = &m.system) {
+    row.why = "the system gives no memory for the code"
+    return
+  }
+  let told = stack(Texts.Writer(to = r.zeros(1024)))
+  let took: &[u64] = r.zeros(cases.stacks.count)
+  for k in 0..Probes.most_events {
+    w.numbers[k] = counter_at(w.pages[k])
+    b.events[k] = if w.numbers[k] == 0 then 0 else wrap(u32(w.numbers[k] + 2))
+  }
+  let is_made = b.begin(&s.merge.to, names, &cases, w.counts, &told)
+      and b.make(&m.system, &cases, &took, w.baseline, &told)
+      and b.lay_out(&cases, &told)
+  if is_made { w.rounds(&b, &r, took, &row, &told) }
+  let why = told.shortened()
+  if why != "" { row.why = m.room.joined([why]) }
+  if not is_made and why == "" { row.why = "the system gives no memory for the loops and the cases" }
+  b.close()
+}
+
+positional fn find(probes: &Lists.List(Probe), side: u32, chains: bool, longest: bool) -> u32 {
+  for k in 0..probes.count {
+    let one = probes.get(k) else { break }
+    if one.side == side and one.chains == chains and one.longest == longest { return k }
+  }
+  return nowhere
+}
+
+// Runs the loops of the bench round after round, and says in [row] what they took. [took] has the steps of each case.
+positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64], row: &Row, told: &Texts.Writer) {
+  let image = b.image
+  b.code.take_frame(Probes.frame_bytes)
+  w.frame = u64(address(b.code.frame))
+  w.isa = b.code.isa(image)
+  w.upper = b.core.upper
+  w.cycles = b.core.cycles
+  w.picoseconds = b.core.picoseconds
+  w.now = u64(b.code.address_of(image, sat(b.now - 1)))
+  w.witness = u64(b.code.address_of(image, sat(b.witness - 1)))
+  w.calm = greatest(u64)
+  // The cases that take the most steps are the longest.
+  var most: u64 = 0
+  for one in took { most = max(most, one) }
+  let longest = stack(Lists.List(u32))
+  for k in 0..length(took) { if took[k] == most { r.push(&longest, wrap(u32(k))) } }
+  let apart = longest.count < b.cases
+  row.cases = b.cases
+  row.longest = longest.count
+  let probes = stack(Lists.List(Probe))
+  for k in 0..b.sides.count {
+    let side = b.sides.get(k) else { break }
+    if side.flood != 0 { r.push(&probes, Probe(side = k, block = side.flood)) }
+    if side.flood != 0 and apart and k < b.asked {
+      r.push(&probes, Probe(side = k, longest = true, block = side.flood))
+    }
+    if side.chain != 0 { r.push(&probes, Probe(side = k, chains = true, block = side.chain)) }
+  }
+  for k in 0..probes.count {
+    let one = &probes.used()[k] else { break }
+    one.code = u64(b.code.address_of(image, sat(one.block - 1)))
+    if one.code == 0 or w.now == 0 or w.witness == 0 {
+      told.write("this thread has too little stack for the code")
+      return
+    }
+  }
+  // Room for the records of a sample, and for those of the longest cases.
+  let stride = max(u64(b.stride), 1)
+  let fits = max(room_bytes / stride, 3 * least_batch)
+  let bytes = sat(sat(fits * stride) + 64)
+  if bytes > 1 << 30 {
+    told.write("a case has more buffers than a sample has room for")
+    return
+  }
+  let memory = reserved(sat(2 * bytes))
+  if memory == 0 {
+    told.write("the system gives no memory for the cases")
+    return
+  }
+  let usual = bytes_at(memory, bytes)
+  let other = bytes_at(sat(memory + bytes), bytes)
+  let order: &[u32] = r.zeros(fits)
+  let long_order: &[u32] = r.zeros(fits)
+  // Each case once in each loop, in a call that a fault only ends.
+  var at: u32 = 0
+  while at < b.cases bound nowhere {
+    let count = min(u64(sat(b.cases - at)), fits)
+    for i in 0..count { order[i] = wrap(u32(at + i)) else { break } }
+    for k in 0..probes.count {
+      let one = probes.get(k) else { break }
+      b.fill(order[0..count] else [], &usual)
+      begun(w.frame, u64(address(usual)), count)
+      b.code.run(image, sat(one.block - 1))
+      if b.code.ended.way != .returned {
+        told.write("a call of the machine code did not come back: ")
+        told.write(b.code.ended.text[0..b.code.ended.count] else "")
+        released(memory)
+        return
+      }
+    }
+    at = sat(at + wrap(u32(count)))
+  }
+  if w.hertz == 0 { w.hertz = spun(w.now, w.clock) }
+  // How many calls a loop has: the slowest one takes about [aim] cycles for twice as many.
+  var slow: u64 = 1
+  let few = min(u64(b.cases), fits / 3)
+  for k in 0..probes.count {
+    let one = probes.get(k) else { break }
+    if one.side >= b.asked { continue }
+    b.fill(order[0..few] else [], &usual)
+    let run = clocked(w.now, w.clock, w.frame, one.code, u64(address(usual)), few, w.counts)
+    slow = max(slow, run.cycles / max(few, 1))
+  }
+  let n = max(min(aim / 2 / max(slow, 1), fits / 3), least_batch)
+  row.batch = n
+  // What a call took in each loop, for each pass of each round: a row for each pass, a column for each loop.
+  let columns = probes.count
+  let slots = sat(2 * u64(most_rounds + 1) * columns)
+  // Behind the cycles is the same for each event.
+  let cycles: &[i64] = r.zeros(slots * (1 + Probes.most_events))
+  let ticks: &[i64] = r.zeros(slots)
+  let beside: &[u64] = r.zeros(slots)
+  let lows: &[u64x4] = r.zeros(columns)
+  for k in 0..columns { lows[k] = u64x4(greatest(u64)) else { break } }
+  let turn: &[u32] = r.zeros(columns)
+  let began = Os.now_ns()
+  // The round before the first one is for the processor alone.
+  for nth in 0..most_rounds + 1 {
+    for pass in 0..2u32 {
+      for i in 0..sat(3 * n) {
+        order[i] = wrap(u32(w.draw() % max(b.cases, 1))) else { break }
+        if apart { long_order[i] = (longest.get(wrap(w.draw() % max(longest.count, 1))) else 0) else { break } }
+      }
+      if not b.changes() {
+        b.fill(order[0..sat(3 * n)] else [], &usual)
+        if apart { b.fill(long_order[0..sat(3 * n)] else [], &other) }
+      }
+      for k in 0..columns { turn[k] = k else { break } }
+      Chance.shuffle(items = &turn, seed = (wrap(u32(w.draw())), wrap(u32(w.draw()))))
+      for k in turn {
+        let one = probes.get(k) else { continue }
+        let call = if one.longest then w.sample(&b, one.code, long_order, &other, n)
+            else w.sample(&b, one.code, order, &usual, n)
+        let slot = sat(sat(u64(2 * nth + pass) * columns) + k)
+        cycles[slot] = call.cycles else { continue }
+        ticks[slot] = call.ticks else { continue }
+        beside[slot] = call.beside else { continue }
+        for e in 0..Probes.most_events { cycles[(e + 1) * slots + slot] = event(call.events, e) else { break } }
+        if nth == 0 or call.cycles == nothing { continue }
+        let was = lows[k] else { continue }
+        let now = call.loops
+        lows[k] = (min(was.x, now.x), min(was.y, now.y), min(was.z, now.z), min(was.w, now.w)) else { continue }
+      }
+    }
+    if nth == 0 { continue }
+    row.rounds = nth
+    if sat(Os.now_ns() - began) > w.budget { break }
+    if nth < least_rounds or nth % 25 != 0 { continue }
+    w.sift(&cycles, &ticks, &beside)
+    let so_far = Taken(cycles = cycles, ticks = ticks, lows = lows, columns = columns, rounds = nth, batch = n)
+    if w.is_narrow(&r, so_far, &probes, b.asked > 1) { break }
+  }
+  released(memory)
+  w.sift(&cycles, &ticks, &beside)
+  w.calmest = min(w.calmest, w.calm)
+  // What came of it.
+  let all = Taken(cycles = cycles, ticks = ticks, lows = lows, columns = columns, rounds = row.rounds, batch = n)
+  let empty = find(&probes, b.asked, false, false)
+  let link = find(&probes, sat(b.asked + 1), true, false)
+  if empty != nowhere { row.empty = loop_of(&r, all, empty) }
+  if link != nowhere { row.link = loop_of(&r, all, link) }
+  w.put_side(&b, &r, all, &probes, 0, &row.first)
+  if b.asked < 2 { return }
+  row.has_second = true
+  w.put_side(&b, &r, all, &probes, 1, &row.second)
+  let one = find(&probes, 0, false, false)
+  let two = find(&probes, 1, false, false)
+  if one != nowhere and two != nowhere { row.alone = w.compared(&r, all, one, two, row.empty.middle) }
+  let first = find(&probes, 0, true, false)
+  let second = find(&probes, 1, true, false)
+  if first != nowhere and second != nowhere { row.chained = w.compared(&r, all, first, second, row.link.middle) }
+}
+
+positional fn draw(w: &Work) -> u64 {
+  w.drawn = wrap(w.drawn + 1)
+  return Chance.splitmix64(seed = w.seed, index = w.drawn)
+}
+
+// ---- Addresses
+//
+// What follows takes and gives addresses as numbers alone. A function that handles an address counts as keeping all
+// that it is handed, so none of these is handed a view.
+
+// The bench at the address [at]. It lies in memory of the system, as the system and the code keep addresses of it.
+positional fn bench_at(at: u64) -> &[Probes.Bench] where length(result) == 1 {
+  return view_from_pointer(&[Probes.Bench], ptr(at), 1)
+}
+
+positional fn bytes_at(at: u64, count: u64 in 0..=1 << 30) -> &[u8] {
+  return view_from_pointer(&[u8], ptr(at), count)
+}
+
+// The address of so many bytes of zeros from the system, or 0.
+positional fn reserved(bytes: u64) -> u64 { return u64(Os.reserve(bytes = bytes)) }
+
+positional fn released(at: u64) { Os.release(at = ptr(at)) }
+
+positional fn cleared(at: u64, bytes: u64) { Bytes.fill(to = ptr(at), value = 0, count = bytes) }
+
+// What says the counter of an event ([Os.open_counter]), and the number of that.
+positional fn opened(kind: u32, code: u64) -> u64 { return u64(Os.open_counter(kind = kind, event = code)) }
+
+positional fn counter_at(page: u64) -> u64 { return Os.counter_number(page = ptr(page)) }
+
+// Says in the frame at [frame] which records the next loop takes.
+positional fn begun(frame: u64, records: u64, count: u64) {
+  let to = ptr(frame)
+  store(u64, to + Probes.cases_at, records)
+  store(u64, to + Probes.count_at, count)
+  store(u64, to + Probes.mask_at, 0)
+}
+
+// Has the core work until its frequency has settled, with the code at [now] that reads the time into the frame at
+// [clock]. Returns what the time-stamp counter counts in a second.
+positional fn spun(now: u64, clock: u64) -> u64 {
+  let frame = ptr(clock)
+  let from = Os.now_ns()
+  let _ = timed(at = ptr(now), frame = frame)
+  let first = load(u64, frame + (Probes.before_at + 16))
+  var last = from
+  while sat(last - from) < spin unbounded {
+    for _ in 0..1000 { let _ = timed(at = ptr(now), frame = frame) }
+    last = Os.now_ns()
+  }
+  let ticks = wrap(load(u64, frame + (Probes.before_at + 16)) - first)
+  return max(wrap(u64(u128(ticks) * 1000000000 / max(sat(last - from), 1))), 1)
+}
+
+// How many of the event [k] the loop had that wrote into the frame at [frame].
+positional fn counted(frame: u64, k: u32 in 0..Probes.most_events) -> i64 {
+  let from = ptr(frame) + 8 * k
+  return wrap(i64(wrap(load(u64, from + Probes.events_after_at) - load(u64, from + Probes.events_before_at))
+      & event_bits))
+}
+
+// Runs the loop at [code] with the frame at [frame] over [count] records from [records] on, and reads what it
+// counted. The code at [now] reads the time around it into the frame at [clock]. With [counts] the loop read the
+// cycles of the core.
+positional fn clocked(now: u64, clock: u64, frame: u64, code: u64, records: u64, count: u64, counts: bool) -> Run {
+  let to = ptr(frame)
+  let around = ptr(clock)
+  begun(frame, records, count)
+  let ran = Os.thread_cycles()
+  let moved = Os.thread_moves()
+  let _ = timed(at = ptr(now), frame = around)
+  let began = load(u64, around + (Probes.before_at + 16))
+  let _ = timed(at = ptr(code), frame = to)
+  let _ = timed(at = ptr(now), frame = around)
+  let ended = load(u64, around + (Probes.before_at + 16))
+  let own = wrap(Os.thread_cycles() - ran)
+  let moves = wrap(Os.thread_moves() - moved)
+  let ticks: u64 = wrap(load(u64, to + Probes.after_at) - load(u64, to + (Probes.before_at + 16)))
+  let cycles: u64 = wrap(load(u64, to + (Probes.after_at + 8)) - load(u64, to + (Probes.before_at + 8)))
+  let other: u64 = wrap(load(u64, to + (Probes.after_at + 16)) - load(u64, to + Probes.before_at))
+  let events = Events(
+    four = (counted(frame, 0), counted(frame, 1), counted(frame, 2), counted(frame, 3)),
+    last = counted(frame, 4),
+  )
+  return Run(
+    cycles = if counts then cycles else ticks,
+    ticks = ticks,
+    other = if counts then other else 0,
+    whole = wrap(ended - began),
+    own = own,
+    is_counted = ran != 0,
+    moves = moves,
+    events = events,
+  )
+}
+
+// ---- Samples
+
+// Why the loop that counted [run] says nothing, if so.
+positional fn judged(run: Run) -> Why {
+  if run.moves != 0 { return .moved }
+  // The system counts what the thread ran from before the first read of the time to after the last one.
+  if run.is_counted and run.whole > run.own { return .interrupted }
+  return .none
+}
+
+// What a cycle of the core was of one of the time in which it was not halted, in millionths, or 0 where the core
+// counts neither.
+positional fn pace(run: Run) -> u64 {
+  if run.other == 0 { return 0 }
+  return wrap(u64(min(u128(run.cycles) * 1000000 / run.other, 1 << 40)))
+}
+
+// What a call took in a sample, in thousandths of a cycle and of a tick, or [nothing] twice, and what its two loops
+// took: the cycles of the shorter and of the longer one, and the ticks of both.
+struct Call {
+  cycles: i64 = nothing
+  ticks: i64 = nothing
+  loops: u64x4 = u64x4(0)
+  beside: u64 = 0      // The more cycles of the loops of empty calls before and after it, or 0 where both said nothing.
+  events: Events = Events()  // By event how many a call had, in thousandths, or [nothing].
+}
+
+// Runs the loop of calls that do nothing, and gives its cycles, or 0 where the system got in its way. The same loop
+// takes the same on a core that does nothing else, and more where the other thread of the core works: then both
+// share what the core has, which no counter of the thread shows.
+positional fn watched(w: &Work) -> u64 {
+  let run = clocked(w.now, w.clock, w.frame, w.witness, 0, witness_calls, w.counts)
+  if judged(run) != .none or run.cycles == 0 { return 0 }
+  w.calm = min(w.calm, run.cycles)
+  return run.cycles
+}
+
+// Throws away the samples beside which the core did other work: those whose loop of empty calls took a thirty-second
+// more than the calmest one of the row, and all of a row whose calmest one took an eighth more than that of all rows.
+positional fn sift(w: &Work, cycles: &[i64], ticks: &[i64], beside: &[u64]) {
+  if w.calm == greatest(u64) { return }
+  let quiet = min(w.calmest, w.calm)
+  let most = if w.calm > sat(quiet + quiet / 8) then 0 else sat(w.calm + w.calm / 32)
+  for k in 0..length(beside) {
+    if beside[k] <= most { continue }
+    beside[k] = 0
+    if (cycles[k] else nothing) == nothing { continue }
+    cycles[k] = nothing else { continue }
+    ticks[k] = nothing else { continue }
+    for e in 0..Probes.most_events { cycles[(e + 1) * length(beside) + k] = nothing else { break } }
+    w.dropped[5] = sat(w.dropped[5] + 1)
+  }
+}
+
+// How many of the event [k] a call had, in thousandths, by the loops [one] of [n] calls and [two] of twice as many, or
+// [nothing].
+positional fn more_of(w: &Work, one: Run, two: Run, n: u64, k: u32 in 0..Probes.most_events) -> i64 {
+  // The system can have given the event another counter.
+  if w.numbers[k] == 0 or counter_at(w.pages[k]) != w.numbers[k] { return nothing }
+  return wrap(i64(clamp(i128(event(two.events, k)) - event(one.events, k), -(1 << 48), 1 << 48) * 1000 / max(n, 1)))
+}
+
+// Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room].
+positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: &[u8], n: u64) -> Call {
+  let stride = u64(b.stride)
+  let small = &room[0..sat(n * stride)] else { return Call() }
+  let large = &room[sat(n * stride)..sat(sat(3 * n) * stride)] else { return Call() }
+  let before = w.watched()
+  if b.changes() { b.fill(order[0..n] else [], &small) }
+  let one = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
+  if b.changes() { b.fill(order[n..sat(3 * n)] else [], &large) }
+  let two = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
+  let after = w.watched()
+  var why = judged(one)
+  if why == .none { why = judged(two) }
+  // A core that changed its frequency within the sample took the two loops at another pace.
+  let first = pace(one)
+  let second = pace(two)
+  let far = if first > second then first - second else second - first
+  // The two counters are read one after the other, which a short loop notices: some 40 cycles are no change.
+  if why == .none and far > sat(2000 + 40000000 / max(one.other, 1)) { why = .frequency }
+  if why == .none and (two.cycles <= one.cycles or two.ticks <= one.ticks) { why = .backwards }
+  w.tried = sat(w.tried + 1)
+  if why != .none {
+    let at = u8(why)
+    if at < 6 { w.dropped[at] = sat(w.dropped[at] + 1) }
+    return Call()
+  }
+  let more = Events(
+    four = (w.more_of(one, two, n, 0), w.more_of(one, two, n, 1), w.more_of(one, two, n, 2), w.more_of(one, two, n, 3)),
+    last = w.more_of(one, two, n, 4),
+  )
+  return Call(
+    cycles = wrap(i64(min(u128(sat(two.cycles - one.cycles)) * 1000 / max(n, 1), 1 << 62))),
+    ticks = wrap(i64(min(u128(sat(two.ticks - one.ticks)) * 1000 / max(n, 1), 1 << 62))),
+    loops = (one.cycles, two.cycles, one.ticks, two.ticks),
+    beside = max(before, after),
+    events = more,
+  )
+}
+
+// ---- What the samples say
+
+// What each loop took: a row for each pass of each round from 0 on, of which the first round does not count, and a
+// column for each loop. Behind its cycles [cycles] has as many for each event. [lows] has for each loop the least that its shorter and its longer loop took, as [Call.loops]
+// has them, and [batch] is how many calls the shorter one has.
+struct Taken { cycles: [i64] ticks: [i64] lows: [u64x4] columns: u32 rounds: u32 batch: u64 }
+
+// The sample of the loop [k] in the pass [pass] of the round [round].
+positional fn at(of: [i64], t: Taken, k: u32, round: u32, pass: u32) -> i64 {
+  return of[sat(sat((2 * u64(round) + pass) * t.columns) + k)] else nothing
+}
+
+// The samples of the loop [k] in [of] that were kept, going up: those of the pass [pass], or of both for 2.
+positional fn kept(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, pass: u32) -> &[i64] {
+  let all = stack(Lists.List(i64))
+  for round in 1..=t.rounds {
+    for q in 0..2u32 {
+      let one = at(of, t, k, round, q)
+      if one != nothing and (pass == 2 or q == pass) { r.push(&all, one) }
+    }
+  }
+  let made = &all.used()
+  r.sort(items = &made, less = (a, b) { a < b })
+  return made
+}
+
+// The middle one of how many of the event [e] a call had in the samples of the loop [k], or [nothing].
+positional fn event_of(r: &Supplies.Supply, t: Taken, k: u32, e: u32 in 0..Probes.most_events) -> i64 {
+  let all = kept(&r, t.cycles[(e + 1) * length(t.ticks)..] else [], t, k, 2)
+  return if length(all) == 0 then nothing else Samples.middle(sorted = all)
+}
+
+positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32) -> Loop {
+  let all = kept(&r, t.cycles, t, k, 2)
+  let ticks = kept(&r, t.ticks, t, k, 2)
+  let middle = Samples.middle(sorted = all)
+  let one = Samples.middle(sorted = kept(&r, t.cycles, t, k, 0))
+  let two = Samples.middle(sorted = kept(&r, t.cycles, t, k, 1))
+  let far = if one > two then sat(one - two) else sat(two - one)
+  // The least that a call took is what the least longer loop took more than the least shorter one: something else on
+  // the core only makes a loop longer.
+  let low = t.lows[k] else u64x4(0)
+  let events = Events(
+    four = (event_of(&r, t, k, 0), event_of(&r, t, k, 1), event_of(&r, t, k, 2), event_of(&r, t, k, 3)),
+    last = event_of(&r, t, k, 4),
+  )
+  return Loop(
+    count = wrap(u32(length(all))),
+    least = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62))),
+    middle = middle,
+    least_ticks = wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))),
+    ticks = Samples.middle(sorted = ticks),
+    apart = if middle > 0 then wrap(i64(i128(far) * 1000000 / middle)) else 0,
+    events = events,
+  )
+}
+
+// The price [time] of the model in picoseconds, in thousandths of a cycle of its processor.
+positional fn cycles_of(w: &Work, time: u64) -> i64 {
+  if time == greatest(u64) { return nothing }
+  return wrap(i64(min(u128(time) * w.cycles * 1000 / max(w.picoseconds, 1), 1 << 62)))
+}
+
+positional fn put_side(
+  w: &Work,
+  b: &Probes.Bench,
+  r: &Supplies.Supply,
+  t: Taken,
+  probes: &Lists.List(Probe),
+  k: u32,
+  to: &Side,
+) {
+  let model = b.sides.get(k) else Probes.Side()
+  to.usual = w.cycles_of(model.usual)
+  to.chains = w.cycles_of(model.chained)
+  to.long = w.cycles_of(model.longest)
+  to.bytes = model.bytes
+  let alone = find(&probes, k, false, false)
+  if alone != nowhere { to.alone = loop_of(&r, t, alone) }
+  to.longest = to.alone
+  let long = find(&probes, k, false, true)
+  if long != nowhere { to.longest = loop_of(&r, t, long) }
+  let waiting = find(&probes, k, true, false)
+  if waiting != nowhere {
+    to.chained = loop_of(&r, t, waiting)
+    to.has_chain = true
+  }
+}
+
+// Holds the loop [b] against the loop [a], sample by sample: both took the same cases in the same pass. [empty] is
+// what the loop around nothing takes.
+positional fn compared(w: &Work, r: &Supplies.Supply, t: Taken, a: u32, b: u32, empty: i64) -> Compared {
+  let apart = stack(Lists.List(i64))
+  let ratios = stack(Lists.List(i64))
+  let same = stack(Lists.List(i64))
+  for round in 1..=t.rounds {
+    for pass in 0..2u32 {
+      let x = at(t.cycles, t, a, round, pass)
+      let y = at(t.cycles, t, b, round, pass)
+      if x == nothing or y == nothing { continue }
+      r.push(&apart, sat(y - x))
+      let left: i64 = sat(x - empty)
+      // Of less than a quarter of a cycle on either side there is no quotient to tell.
+      if left >= 250 and sat(y - empty) >= 250 {
+        r.push(&ratios, wrap(i64(sat(i128(y) - empty) * 1000000 / left)))
+      }
+    }
+    let x = at(t.cycles, t, a, round, 0)
+    let y = at(t.cycles, t, a, round, 1)
+    if x != nothing and y != nothing { r.push(&same, sat(y - x)) }
+  }
+  var made = Compared(is_there = true, pairs = apart.count, same_pairs = same.count)
+  let work: &[u32] = r.zeros(sat(2 * u64(max(apart.count, same.count))))
+  let far = &apart.used()
+  r.sort(items = &far, less = (x, y) { x < y })
+  made.middle = Samples.middle(sorted = far)
+  let between = Samples.interval(sorted = far, seed = wrap(w.seed + 1), work = &work)
+  made.low = between.low
+  made.high = between.high
+  let own = &same.used()
+  r.sort(items = &own, less = (x, y) { x < y })
+  made.same = Samples.middle(sorted = own)
+  let itself = Samples.interval(sorted = own, seed = wrap(w.seed + 2), work = &work)
+  made.same_low = itself.low
+  made.same_high = itself.high
+  if ratios.count >= 8 and 2 * u64(ratios.count) >= apart.count {
+    let parts = &ratios.used()
+    r.sort(items = &parts, less = (x, y) { x < y })
+    made.ratio = Samples.middle(sorted = parts)
+    let of = Samples.interval(sorted = parts, seed = wrap(w.seed + 3), work = &work)
+    made.ratio_low = of.low
+    made.ratio_high = of.high
+  }
+  return made
+}
+
+// Whether the samples say enough: of one function the two passes lie near each other, and of two the interval of
+// their difference is narrow, in both loops.
+positional fn is_narrow(w: &Work, r: &Supplies.Supply, t: Taken, probes: &Lists.List(Probe), two: bool) -> bool {
+  for chains in stack([false, true]) {
+    let first = find(&probes, 0, chains, false)
+    let second = find(&probes, if two then 1 else 0, chains, false)
+    if first == nowhere or second == nowhere { continue }
+    let said = w.compared(&r, t, first, second, 0)
+    // A tenth of a cycle is narrow, and so is a part in 500 of the slower of the two.
+    let middle = max(
+      Samples.middle(sorted = kept(&r, t.cycles, t, first, 2)),
+      Samples.middle(sorted = kept(&r, t.cycles, t, second, 2)),
+    )
+    let wide = if two then sat(said.high - said.low) else sat(said.same_high - said.same_low)
+    let pairs = if two then said.pairs else said.same_pairs
+    if pairs < 100 or wide > max(100, middle / 500) { return false }
+  }
+  return true
+}
+
+// What is said of the second function beside the first: which takes less, or why nobody can tell.
+positional fn verdict(c: Compared, first: i64) -> [u8] {
+  let size = if c.middle < 0 then sat(0 - c.middle) else c.middle
+  if c.pairs < 8 { return "cannot tell: too few pairs of samples were left" }
+  if c.low <= 0 and c.high >= 0 { return "cannot tell: the interval holds no difference" }
+  if size <= sat(c.same_high - c.same_low) { return "cannot tell: the first is as far from itself" }
+  if size < max(least_cycles, first / 100) { return "cannot tell: under 0.9 cycles or a hundredth" }
+  return if c.middle < 0 then "B takes less" else "A takes less"
+}
+
+// ---- What is said
+
+// [thousandths] with two digits behind the point.
+positional fn hundredths(r: &Supplies.Supply, thousandths: i64) -> [u8] {
+  if thousandths == nothing { return "-" }
+  let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
+  let all = sat(size + 5) / 10
+  return r.joined([
+    if thousandths < 0 and all != 0 then "-" else "",
+    r.decimal(all / 100),
+    ".",
+    r.decimal(all / 10 % 10),
+    r.decimal(all % 10)
+  ])
+}
+
+// [part] by [whole] with two digits behind the point, or a dash where one of them is not there.
+positional fn ratio_of(r: &Supplies.Supply, part: i64, whole: i64) -> [u8] {
+  if part == nothing or whole == nothing or whole <= 0 or part < 0 { return "-" }
+  return hundredths(&r, wrap(i64(min(i128(part) * 1000 / whole, 1 << 40))))
+}
+
+// So many thousandths of a tick of the time-stamp counter in thousandths of a nanosecond.
+positional fn time_of(w: &Work, ticks: i64) -> i64 {
+  if ticks <= 0 { return 0 }
+  return wrap(i64(min(i128(ticks) * 1000000000 / max(w.hertz, 1), 1 << 62)))
+}
+
+// [text] at the right end of [width] columns.
+positional fn cell(p: &Excerpts.Page, text: [u8], width: u64) {
+  for _ in 0..clamp(sat(width - length(text)), 1, 64) { p.write(" ") }
+  p.write(text)
+}
+
+// [text] at the left end of them.
+positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
+  p.write(text)
+  for _ in 0..min(sat(width - length(text)), 64) { p.write(" ") }
+}
+
+// Whether what is left of [loop] without [empty] is more than a quarter from [model].
+positional fn is_far(loop: Loop, empty: i64, model: i64) -> bool {
+  if loop.count == 0 or model == nothing or model <= 0 { return false }
+  let left = sat(loop.middle - empty)
+  return 4 * i128(left) > 5 * i128(model) or 4 * i128(left) < 3 * i128(model)
+}
+
+// What stands above the first row.
+positional fn say_machine(w: &Work, p: &Excerpts.Page) {
+  let r = &p.room
+  p.write("Measured on ")
+  p.write(brand(&r))
+  if w.core >= 0 {
+    p.write(", on its processor ")
+    p.write_number(wrap(u64(w.core)))
+  } else {
+    p.write(", on whichever processor the system gives")
+  }
+  p.write(if w.counts then ",\nin cycles of the core (APERF, read by `rdpru`)."
+      else ",\nin cycles of the time-stamp counter, which are time and not the core's own.")
+  p.write(" The time-stamp counter counts ")
+  p.write(hundredths(&r, wrap(i64(w.hertz / 1000000))))
+  p.write(" GHz.")
+  if not w.is_preferred { p.write(" The system did not let the thread run before others.") }
+  let isa = w.isa
+  p.write(if isa == 2 then "\nThe code is that of the upper target"
+      else if isa == 1 then "\nThe code is that of the baseline target"
+      else "\nThe code is the same for both targets")
+  p.write(", and the model is that of ")
+  p.write(if w.upper then "Zen 4 (the Steam Machine)" else "Zen 2 (the Steam Deck)")
+  p.write(".\nA call takes what a loop of 2n calls takes more than one of n. `empty` is the same loop around a ")
+  p.write("function that does\nnothing, and for calls that wait around one that gives its first argument back. ")
+  p.write("`net` is a call without\nthat, and `ratio` is `net` by the price of the model.\n")
+  if not counts_any(&w) { return }
+  p.write("The events are those of the code alone, without the empty loop: `guessed wrong` are jumps, `cache fills` lines ")
+  p.write("that a\nload or a store waited for, and `held up` loads that needed a store before them which had only a part ")
+  p.write("of their bytes.\n")
+}
+
+positional fn say_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empty: i64, model: i64) {
+  let r = &p.room
+  label(&p, name, 18)
+  if loop.count == 0 {
+    p.write("  no sample was left\n")
+    return
+  }
+  let net = sat(loop.middle - empty)
+  cell(&p, hundredths(&r, loop.least), 9)
+  cell(&p, hundredths(&r, loop.middle), 9)
+  cell(&p, hundredths(&r, empty), 9)
+  cell(&p, hundredths(&r, net), 9)
+  cell(&p, hundredths(&r, model), 9)
+  cell(&p, ratio_of(&r, net, model), 7)
+  cell(&p, hundredths(&r, w.time_of(loop.least_ticks)), 11)
+  cell(&p, hundredths(&r, w.time_of(loop.ticks)), 9)
+  p.write("\n")
+}
+
+// How many of the event [e] a call of [loop] had without those of the [empty] loop, in thousandths, or [nothing].
+positional fn net_event(loop: Loop, empty: Loop, e: u32 in 0..Probes.most_events) -> i64 {
+  let all = event(loop.events, e)
+  let own = event(empty.events, e)
+  return if all == nothing or own == nothing then nothing else sat(all - own)
+}
+
+positional fn counts_any(w: &Work) -> bool { return any(for one in w.numbers { one != 0 }) }
+
+// What the processor counted beside the cycles in the calls of [side].
+positional fn say_events(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
+  let r = &p.room
+  if not counts_any(&w) { return }
+  label(&p, "events a call", 18)
+  for one in told_events { cell(&p, one.name, 14) }
+  p.write("\n")
+  label(&p, "alone", 18)
+  for e in 0..Probes.most_events { cell(&p, hundredths(&r, net_event(side.alone, row.empty, e)), 14) }
+  p.write("\n")
+  if side.has_chain {
+    label(&p, "waiting", 18)
+    for e in 0..Probes.most_events { cell(&p, hundredths(&r, net_event(side.chained, row.link, e)), 14) }
+    p.write("\n")
+  }
+}
+
+positional fn say_side(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
+  w.say_loop(&p, "alone", side.alone, row.empty.middle, side.usual)
+  if side.has_chain { w.say_loop(&p, "waiting", side.chained, row.link.middle, side.chains) }
+  w.say_loop(&p, "longest cases", side.longest, row.empty.middle, side.long)
+  w.say_events(&p, &row, &side)
+}
+
+// A number of millionths as hundredths of a hundredth: "0.12 %".
+positional fn percent(r: &Supplies.Supply, millionths: i64) -> [u8] {
+  return r.joined([hundredths(&r, millionths / 10), " %"])
+}
+
+positional fn say_compared(p: &Excerpts.Page, name: [u8], c: Compared, first: i64) {
+  let r = &p.room
+  if not c.is_there { return }
+  p.write("B less A, ")
+  p.write(name)
+  p.write(": ")
+  p.write(hundredths(&r, c.middle))
+  p.write(" cycles (")
+  p.write(hundredths(&r, c.low))
+  p.write(" to ")
+  p.write(hundredths(&r, c.high))
+  p.write(") in ")
+  p.write_number(c.pairs)
+  p.write(" pairs: ")
+  p.write(verdict(c, first))
+  p.write(".\n  A less A ")
+  p.write(hundredths(&r, c.same))
+  p.write(" (")
+  p.write(hundredths(&r, c.same_low))
+  p.write(" to ")
+  p.write(hundredths(&r, c.same_high))
+  p.write(")")
+  if c.ratio != 0 {
+    p.write("; without the empty loop B is ")
+    p.write(hundredths(&r, c.ratio / 1000))
+    p.write(" of A (")
+    p.write(hundredths(&r, c.ratio_low / 1000))
+    p.write(" to ")
+    p.write(hundredths(&r, c.ratio_high / 1000))
+    p.write(")")
+  }
+  p.write(".\n")
+}
+
+// Says what came of [row]: a table, or one line where there are many rows.
+positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
+  let r = &p.room
+  if w.json {
+    w.say_json(&p, &row)
+    Shell.say(p.text.used())
+    p.text.count = 0
+    return
+  }
+  if w.rows == 0 and row.why == "" {
+    w.say_machine(&p)
+    if w.board {
+      p.write("\n")
+      label(&p, "cycles a call", 44)
+      p.write("   empty     net   model  ratio   empty     net   model  ratio     net   model  ratio  passes\n")
+      label(&p, "", 44)
+      p.write("   alone                           waiting                       longest cases\n")
+    }
+  }
+  if row.why != "" {
+    p.write(row.name)
+    p.write(": not timed: ")
+    p.write(row.why)
+    p.write("\n")
+    Shell.say(p.text.used())
+    p.text.count = 0
+    return
+  }
+  w.rows = sat(w.rows + 1)
+  let first = &row.first
+  let is_far = is_far(first.alone, row.empty.middle, first.usual)
+      and (not first.has_chain or is_far(first.chained, row.link.middle, first.chains))
+  if is_far { w.far = sat(w.far + 1) }
+  m.room.push(&w.aparts, first.alone.apart)
+  if w.board {
+    label(&p, row.name, 44)
+    let alone = sat(first.alone.middle - row.empty.middle)
+    cell(&p, hundredths(&r, row.empty.middle), 8)
+    cell(&p, hundredths(&r, alone), 8)
+    cell(&p, hundredths(&r, first.usual), 8)
+    cell(&p, ratio_of(&r, alone, first.usual), 7)
+    let waiting = sat(first.chained.middle - row.link.middle)
+    cell(&p, if first.has_chain then hundredths(&r, row.link.middle) else "-", 8)
+    cell(&p, if first.has_chain then hundredths(&r, waiting) else "-", 8)
+    cell(&p, hundredths(&r, first.chains), 8)
+    cell(&p, if first.has_chain then ratio_of(&r, waiting, first.chains) else "-", 7)
+    let long = sat(first.longest.middle - row.empty.middle)
+    cell(&p, hundredths(&r, long), 8)
+    cell(&p, hundredths(&r, first.long), 8)
+    cell(&p, ratio_of(&r, long, first.long), 7)
+    cell(&p, percent(&r, first.alone.apart), 8)
+    p.write(if is_far then " *\n" else "\n")
+    if is_far and counts_any(&w) {
+      p.write("  a call alone:")
+      for e in 0..Probes.most_events {
+        p.write(if e == 0 then " " else ", ")
+        p.write(told_events[e].name)
+        p.write(" ")
+        p.write(hundredths(&r, net_event(first.alone, row.empty, e)))
+      }
+      p.write("\n")
+    }
+    Shell.say(p.text.used())
+    p.text.count = 0
+    return
+  }
+  p.write("\n")
+  p.write(row.name)
+  p.write(": ")
+  p.write_number(row.cases)
+  p.write(" cases")
+  if row.longest < row.cases {
+    p.write(", of which ")
+    p.write_number(row.longest)
+    p.write(" are the longest")
+  }
+  p.write("; ")
+  p.write_number(first.alone.count)
+  p.write(" samples of ")
+  p.write_number(row.batch)
+  p.write(" and ")
+  p.write_number(sat(2 * row.batch))
+  p.write(" calls\n")
+  label(&p, "cycles a call", 18)
+  p.write("    least   middle    empty      net    model  ratio   ns: least   middle\n")
+  if row.has_second {
+    p.write("A: ")
+    p.write(first.name)
+    p.write(", ")
+    p.write_number(first.bytes)
+    p.write(" bytes\n")
+  }
+  w.say_side(&p, &row, &first)
+  if row.has_second {
+    p.write("B: ")
+    p.write(row.second.name)
+    p.write(", ")
+    p.write_number(row.second.bytes)
+    p.write(" bytes\n")
+    w.say_side(&p, &row, &row.second)
+    say_compared(&p, "alone", row.alone, first.alone.middle)
+    say_compared(&p, "waiting", row.chained, first.chained.middle)
+  }
+  p.write("Two passes differ by ")
+  p.write(percent(&r, first.alone.apart))
+  p.write(" alone")
+  if first.has_chain {
+    p.write(" and by ")
+    p.write(percent(&r, first.chained.apart))
+    p.write(" waiting")
+  }
+  p.write(if is_far then ". The model is more than a quarter off in both loops.\n" else ".\n")
+  Shell.say(p.text.used())
+  p.text.count = 0
+}
+
+// What stands below the last row.
+positional fn say_end(w: &Work, p: &Excerpts.Page) {
+  let r = &p.room
+  if w.rows == 0 { return }
+  if w.board {
+    let all = &w.aparts.used()
+    r.sort(items = &all, less = (a, b) { a < b })
+    p.write("\n")
+    p.write_number(w.rows)
+    p.write(" rows. Two passes of a row differ by ")
+    p.write(percent(&r, Samples.middle(sorted = all)))
+    p.write(" in the middle row and by ")
+    p.write(percent(&r, all[sat(length(all) - 1)] else 0))
+    p.write(" at most. ")
+    p.write_number(w.far)
+    p.write(" are more than a quarter from the model in both loops (*).\n")
+  }
+  let gone = sat(sat(sat(w.dropped[1] + w.dropped[2]) + sat(w.dropped[3] + w.dropped[4])) + w.dropped[5])
+  p.write("Of ")
+  p.write_number(w.tried)
+  p.write(" samples ")
+  p.write_number(gone)
+  p.write(" were thrown away: ")
+  p.write_number(w.dropped[2])
+  p.write(" in which the thread did not run all the time,\n")
+  p.write_number(w.dropped[1])
+  p.write(" in which the system moved it or mended a page, ")
+  p.write_number(w.dropped[3])
+  p.write(" in which the core changed its frequency, ")
+  p.write_number(w.dropped[4])
+  p.write(" in which twice the calls took no longer,\nand ")
+  p.write_number(w.dropped[5])
+  p.write(" beside which the core did other work: a loop of empty calls took longer there.\n")
+}
+
+// ---- The same as JSON
+
+positional fn put_text(p: &Excerpts.Page, name: [u8], text: [u8]) {
+  p.write("\"")
+  p.write(name)
+  p.write("\":\"")
+  for k in 0..length(text) {
+    let c = text[k]
+    if c == '"' or c == '\\' { p.write("\\") }
+    p.write(if c < 32 then " " else text[k..k + 1])
+  }
+  p.write("\"")
+}
+
+// A number of thousandths with three digits behind the point, or `null`.
+positional fn put_number(p: &Excerpts.Page, name: [u8], thousandths: i64) {
+  let r = &p.room
+  p.write("\"")
+  p.write(name)
+  p.write("\":")
+  if thousandths == nothing {
+    p.write("null")
+    return
+  }
+  let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
+  if thousandths < 0 { p.write("-") }
+  p.write_number(size / 1000)
+  p.write(".")
+  p.write(r.decimal(size / 100 % 10))
+  p.write(r.decimal(size / 10 % 10))
+  p.write(r.decimal(size % 10))
+}
+
+positional fn put_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, around: Loop, model: i64) {
+  p.write("\"")
+  p.write(name)
+  p.write("\":{\"samples\":")
+  p.write_number(loop.count)
+  p.write(",")
+  put_number(&p, "least", loop.least)
+  p.write(",")
+  put_number(&p, "middle", loop.middle)
+  p.write(",")
+  put_number(&p, "empty", around.middle)
+  p.write(",")
+  put_number(&p, "model", model)
+  p.write(",")
+  put_number(&p, "ns", w.time_of(loop.ticks))
+  p.write(",")
+  put_number(&p, "passes", loop.apart / 1000)
+  // Without those of the empty loop.
+  p.write(",\"events\":{")
+  for e in 0..Probes.most_events {
+    if e != 0 { p.write(",") }
+    put_number(&p, told_events[e].key, net_event(loop, around, e))
+  }
+  p.write("}}")
+}
+
+positional fn put_side_json(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
+  p.write("{")
+  put_text(&p, "name", side.name)
+  p.write(",\"bytes\":")
+  p.write_number(side.bytes)
+  p.write(",")
+  w.put_loop(&p, "alone", side.alone, row.empty, side.usual)
+  p.write(",")
+  if side.has_chain {
+    w.put_loop(&p, "waiting", side.chained, row.link, side.chains)
+    p.write(",")
+  }
+  w.put_loop(&p, "longest", side.longest, row.empty, side.long)
+  p.write("}")
+}
+
+positional fn put_compared(p: &Excerpts.Page, name: [u8], c: Compared, first: i64) {
+  p.write("\"")
+  p.write(name)
+  p.write("\":{\"pairs\":")
+  p.write_number(c.pairs)
+  p.write(",")
+  put_number(&p, "middle", c.middle)
+  p.write(",")
+  put_number(&p, "low", c.low)
+  p.write(",")
+  put_number(&p, "high", c.high)
+  p.write(",")
+  put_number(&p, "same_low", c.same_low)
+  p.write(",")
+  put_number(&p, "same_high", c.same_high)
+  p.write(",")
+  put_number(&p, "ratio", if c.ratio == 0 then nothing else c.ratio / 1000)
+  p.write(",")
+  put_text(&p, "verdict", verdict(c, first))
+  p.write("}")
+}
+
+// One line for [row].
+positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
+  p.write("{")
+  put_text(&p, "name", row.name)
+  if row.why != "" {
+    p.write(",")
+    put_text(&p, "why", row.why)
+    p.write("}\n")
+    return
+  }
+  w.rows = sat(w.rows + 1)
+  p.write(",\"cycles\":\"")
+  p.write(if w.counts then "core" else "time")
+  p.write("\",\"cases\":")
+  p.write_number(row.cases)
+  p.write(",\"longest\":")
+  p.write_number(row.longest)
+  p.write(",\"calls\":")
+  p.write_number(row.batch)
+  p.write(",\"rounds\":")
+  p.write_number(row.rounds)
+  p.write(",\"sides\":[")
+  w.put_side_json(&p, &row, &row.first)
+  if row.has_second {
+    p.write(",")
+    w.put_side_json(&p, &row, &row.second)
+  }
+  p.write("]")
+  if row.has_second {
+    p.write(",")
+    put_compared(&p, "alone", row.alone, row.first.alone.middle)
+    if row.chained.is_there {
+      p.write(",")
+      put_compared(&p, "waiting", row.chained, row.first.chained.middle)
+    }
+  }
+  p.write("}\n")
+}
