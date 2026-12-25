@@ -1,0 +1,30 @@
+// The `else` behind a `match` is for the last value of each arm. What an arm does before that stands by itself, and so
+// does an arm with no `else` behind the `match`.
+module InFrontOfAValue
+fn in_a_let(op: u32, a: u32) -> u32 {
+  return match op {
+    0 {
+      let more: u32 = a + 1  // says R001 placeholder "Cannot prove that `a + 1` fits `u32`"
+      more ^ 3
+    }
+    else { a - 1 }
+  }
+      else 0
+}
+fn in_a_store(op: u32, a: u32, to: &[u32; 1]) -> u32 {
+  let one = match op {
+    0 {
+      to[0] = a * 2  // says R001 placeholder "Cannot prove that `a * 2` fits `u32`"
+      a
+    }
+    else { a - 1 }
+  } else { return 0 }
+  return one
+}
+fn without(op: u32, a: u32) -> u32 {
+  return match op { 0 { a + 1 } else { a } }  // says R001 placeholder "Cannot prove that `a + 1` fits `u32`"
+}
+// Here it stands behind the sum, in which the value of the `match` is one of two numbers.
+fn in_a_sum(op: u32, a: u32) -> u32 {
+  return a + (match op { 0 { a + 1 } else { a } }) else 0  // says R001 placeholder "Cannot prove that `a + 1` fits `u32`"
+}

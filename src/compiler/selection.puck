@@ -154,6 +154,7 @@ struct Shuffled { vector: Operations.Vector number: i32 a: u32 b: u32 }
 export struct Work {
   arena: Arenas.Arena
   room: Supplies.Supply
+  upper: bool              /// Whether the processor has what the upper target has.
   executable: bool         /// Whether `c` functions are called as the platform does, not through slots of the image.
   platform: Pir.Convention
   names: [Entry]           /// What each symbol of the module is ([index]).
@@ -1689,12 +1690,19 @@ positional fn whole(s: &Work, value: u32, kind: Kinds.Kind, lanes: u8) -> Operat
   return made
 }
 
-// A vector of the constant [lanes]. One that is not zero lies in memory, and is read once, in a loop before the outermost
-// one.
+// A vector of the constant [lanes]. One that is not zero lies in memory. It is there once, in a loop before the outermost
+// one, and so are 32 bytes of zeros: to make them takes no unit, but one of the few places of a cycle.
 positional fn vector_constant(s: &Work, kind: Kinds.Kind, lanes: [u64]) -> Operations.Operand {
   let bytes = clamp(kind.bytes(), 1, 8)
   let mask: u64 = greatest(u64) >> (64 - 8 * bytes)
-  if all(for l in lanes { l & mask == 0 }) { return s.pack(kind, .constant, 0, []) }
+  if all(for l in lanes { l & mask == 0 }) {
+    if s.preheader == 0 or kind == .u32 { return s.pack(kind, .constant, 0, []) }
+    let zero = Operations.Operand(value = Operations.constant)
+    for one in s.constants.used() { if one.scalar == zero { return one.whole } }
+    let made = s.pack(kind, .constant, 0, [])
+    s.ahead(Spread(kind = kind, scalar = zero, whole = made))
+    return made
+  }
   // The type and the lanes, which are the name of no table.
   let name = stack(Lists.List(u8))
   s.room.push_all(&name, Kinds.name(of = kind))
@@ -1731,10 +1739,15 @@ positional fn vector_constant(s: &Work, kind: Kinds.Kind, lanes: [u64]) -> Opera
     s.room.push(&s.spread, spread)
     return made
   }
-  s.room.push(&s.constants, spread)
-  let moved = s.operations.pop() else { return made }
-  s.room.push(&s.early, Early(marker = sat(s.preheader - 1), operation = moved))
+  s.ahead(spread)
   return made
+}
+
+// Has the last operation, which makes [one], stand before the outermost loop.
+positional fn ahead(s: &Work, one: Spread) {
+  s.room.push(&s.constants, one)
+  let moved = s.operations.pop() else { return }
+  s.room.push(&s.early, Early(marker = sat(s.preheader - 1), operation = moved))
 }
 
 // The form of [op] for vectors, for lanes that go by [kind].
@@ -1840,6 +1853,16 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
   }
   if op == .lanes_blend {
     s.set(value, [s.pack(kind, .blend, 0, [s.one(a), s.one(b), s.one(c)])])
+    return true
+  }
+  if op == .lanes_ones {
+    if s.upper {
+      s.set(value, [s.pack(.u64, .ones, 0, [s.one(a)])])
+      return true
+    }
+    let words = stack(Lists.List(Operations.Operand))
+    for k in 0..4 { s.room.push(&words, s.lane_of(.u64, s.one(a), k)) }
+    s.by_lane(value, Operations.Operation(code = .unary, kind = .u64, op = .count_ones), words.used(), [])
     return true
   }
   if op == .lanes_sum or op == .lanes_bits or op == .lanes_least {

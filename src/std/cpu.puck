@@ -54,7 +54,8 @@ const needs: [Need] = [
   ("AVX-512 VBMI", 2, .seven_ecx, 1 << 1),
   ("AVX-512 VBMI2", 2, .seven_ecx, 1 << 6),
   ("GFNI", 2, .seven_ecx, 1 << 8),
-  ("VPCLMULQDQ", 2, .seven_ecx, 1 << 10)
+  ("VPCLMULQDQ", 2, .seven_ecx, 1 << 10),
+  ("AVX-512 VPOPCNTDQ", 2, .seven_ecx, 1 << 14)
 ]
 
 // The bit of `.seven_ebx` for [Features.sha].

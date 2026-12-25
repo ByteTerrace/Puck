@@ -65,7 +65,8 @@ Which of two neighbours to take:
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.
-- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
+  changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
 - [Sorts](collections/sorts.puck) for a stable order. Use `sort` up to 4,096 elements or give `sort_with_scratch`
   two scratch numbers per element. If the checker cannot prove they fit, the call needs an `else`.
   With a supply, its `sort` takes the scratch memory and remembers a shortage.

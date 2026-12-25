@@ -66,7 +66,7 @@ to the effect limits in §4.
 - `lanes.eq` gives all ones for equal lanes and zero otherwise.
   `lanes.blend` selects the first data lane for all ones and the second
   for zero. Mixed mask bits fail with `PIR07`. `lanes.sum` sums each
-  eight-byte group into `u64x4`. `lanes.bits` packs the top bit of each
+  eight-byte group into `u64x4`, and `lanes.ones` counts the set bits of each. `lanes.bits` packs the top bit of each
   byte into `u32`. `lanes.least` returns the smallest lane.
 - `disjoint` tests byte ranges given as two address and `u64` size pairs.
 - For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
@@ -206,7 +206,7 @@ See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault r
 
 [Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
 All four support `const load store add.wrap sub.wrap min max and or xor`
-and the five `lanes.` operations above. The following limits apply to the
+and the six `lanes.` operations above. The following limits apply to the
 additional operations Abreast emits directly. Shifts take a constant
 from zero up to but excluding the lane width in bits.
 

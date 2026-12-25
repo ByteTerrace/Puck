@@ -3,6 +3,7 @@ raw module Formats
 import Excerpts
 import Files
 import Lists
+import Said
 import Shell
 import Usage
 import Workspace
@@ -48,7 +49,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
           path = shown,
           source = text,
           said = said,
-          edits = file.edits,
+          edits = edits_of(&m, &p, text, &file, said),
           words = file.words,
           remark = false,
         ))
@@ -68,4 +69,27 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     file.arena.close()
   }
   return if is_wrong or (is_other and not writes) then 1 else 0
+}
+
+// The edits of [file] as they are shown with [said]: where the parser would not take [text] with those of that, nobody is
+// told them.
+positional fn edits_of(
+  m: &Shell.Shell,
+  p: &Excerpts.Page,
+  text: [u8],
+  file: &Files.File,
+  said: Said.Mistake,
+) -> [Said.Edit] {
+  let mends = Excerpts.mends(&p.room, said, file.edits)
+  if length(mends) == 0 or Excerpts.trust(mends) == .placeholder { return file.edits }
+  var first = greatest(u32)
+  for one in mends { first = min(first, one.start) }
+  let mended = Excerpts.mended(&p.room, text, mends, file.words)
+  if Files.takes(&file, mended, first, &m.system) { return file.edits }
+  let all: &[Said.Edit] = p.room.zeros(length(file.edits))
+  for k in 0..length(all) {
+    all[k] = file.edits[k] else { break }
+    if all[k].trust != .place { all[k].trust = .placeholder }
+  }
+  return all
 }
