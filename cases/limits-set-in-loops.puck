@@ -69,3 +69,29 @@ property(a: u64, turns: u32 in 0..=100) {
   ways(all = all, turns = turns) <= 25755 and at_times(all = all, turns = turns) <= 25500
   walk(all = all) == sum(for k in 0u32..100 { u32(all[k % 8]) }) + all[4]
 }
+
+// A number that comes round lies anywhere, also where only a trial of the turn says so: `i + 1` is no `u64` then.
+fn comes_round(from: u64 in 0..=3) -> u64 {
+  var i = from
+  while i + 1 < 1000 bound 9 { i = wrap(i - 1) }
+  return i
+}
+fn turns_round(from: u32 in 0..=3) -> u32 {
+  var i = from
+  var most: u32 = 0
+  for _ in 0..3 {
+    if i > 3 { most = i }
+    i = wrap(2 - i)
+  }
+  return most
+}
+fn stops(from: u32 in 0..=3) -> u32 {
+  var i = from
+  for _ in 0..9 { i = sat(i * 100000) }
+  return i
+}
+property(from: u32 in 0..=3) {
+  comes_round(from = from) == greatest(u64)
+  turns_round(from = from) == (if from == 3 then greatest(u32) else 0)
+  stops(from = from) == (if from == 0 then 0 else greatest(u32))
+}

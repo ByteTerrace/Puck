@@ -1,0 +1,182 @@
+/// Loops that make numbers of 64 bits from a row of 32 bits, or spread bits, where an index, a length or what a step
+/// asks for is at an end of its type: indexes of 8 and 16 bits that come round or stop short of it, rows that begin so
+/// far behind their address that the distance needs 30 bits, bits of a wide product that no lane has, and masks beside
+/// the one that spreads. The model takes each element by itself and spreads one bit after the other.
+raw module RowsHalfAsWide
+import Bits
+
+const most: u32 = 300
+const behind: u32 = 268435440    // Four times that is 64 less than two to the 30th.
+const evens: u64 = 0x5555555555555555
+const ones: u64 = 0xFFFFFFFFFFFFFFFF
+const forms: u32 = 18
+
+fn draw(to: &[T], seed: u64) where T in u32, u64 {
+  for i in 0..length(to) { to[i] = wrap(T(wrap(u64(hash(i, seed))))) }
+}
+
+fn run(
+  how: u32 in 0..forms,
+  to: &[u64; most],
+  a: [u32; most],
+  b: [u64; most],
+  n: u32 in 0..=most,
+  deep: u32 in 0..2,
+) depth deep + 1 {
+  if deep > 0 {
+    run(how = how, to = &to, a = a, b = b, n = n, deep = deep - 1)
+    return
+  }
+  match how {
+    // An index of 8 bits comes round behind 256 turns, and one of 16 bits begins near its end.
+    0 {
+      var at: u8 = 0
+      for i in 0..n {
+        to[i] = u64(a[at])
+        wrap(at += 1)
+      }
+    }
+    1 {
+      var at: u8 = 200
+      for i in 0..min(n, 56) {
+        to[i] = u64(a[at]) + 1
+        wrap(at += 1)
+      }
+    }
+    2 {
+      var at: u8 = 200
+      for i in 0..min(n, 57) {
+        to[i] = u64(a[at]) + 1
+        wrap(at += 1)
+      }
+    }
+    3 {
+      var at: u16 = 65500
+      for i in 0..n {
+        to[i] = u64(a[wrap(u8(at))]) ^ 1
+        wrap(at += 1)
+      }
+    }
+    4 {
+      var at: u32 = 0xFFFFFFFB
+      for i in 0..n {
+        let k = wrap(at + 5)
+        if k < most { to[i] = u64(a[k]) }
+        wrap(at += 1)
+      }
+    }
+    5 { for i in 5..n { to[i] = u64(a[wrap(i - 5)]) } }
+    6 { for i in 5..n { to[i - 5] = Bits.spread2(x = a[i]) } }
+    7 { for i in 0..n { to[i] = u64(a[i]) + (u64(a[n - 1 - i]) << 32) } }
+    8 {
+      var at: u8 = 255
+      for i in 0..min(n, 256) {
+        to[i] = u64(a[at])
+        wrap(at -= 1)
+      }
+    }
+    // What stands in the upper half of a word is not spread.
+    9 { for i in 0..n { to[i] = deposit(b[i], evens) } }
+    10 { for i in 0..n { to[i] = deposit(b[i], evens) | (deposit(b[i] >> 32, evens) << 1) } }
+    11 { for i in 0..n { to[i] = deposit(b[i], evens << 1) } }
+    12 { for i in 0..n { to[i] = deposit(b[i], 0x55555555) } }
+    13 { for i in 0..n { to[i] = deposit(u64(a[i]), 0x5555555555555554) } }
+    // Of the product by all ones only the lower half is the parity of the bits up to each.
+    14 { for i in 0..n { to[i] = wrap(clmul(b[i], ones) >> 3) } }
+    15 { for i in 0..n { to[i] = wrap(clmul(b[i], ones) >> 64) } }
+    16 { for i in 0..n { to[i] = wrap(clmul(b[i], ones >> 1)) } }
+    17 { for i in 0..n { to[i] = Bits.prefix_xor(marks = b[i]) ^ (Bits.prefix_xor(marks = u64(a[i])) >> 1) } }
+  }
+}
+
+positional fn product(x: u64, y: u64) -> u128 {
+  var all: u128 = 0
+  for k: u32 in 0..64 { if (y >> k) & 1 != 0 { all = all ^ (u128(x) << k) } }
+  return all
+}
+positional fn placed(x: u64, mask: u64) -> u64 {
+  var all: u64 = 0
+  var from: u32 = 0
+  for k: u32 in 0..64 {
+    if (mask >> k) & 1 == 0 { continue }
+    if from < 64 { all = all | (((x >> from) & 1) << k) }
+    sat(from += 1)
+  }
+  return all
+}
+
+// What the element [i] becomes, or [was].
+fn one_of(
+  how: u32 in 0..forms,
+  i: u32 in 0..most,
+  a: [u32; most],
+  b: [u64; most],
+  n: u32 in 0..=most,
+  was: u64,
+) -> u64 {
+  if i >= n { return was }
+  let x = a[i]
+  let y = b[i]
+  return match how {
+    0 { u64(a[i % 256]) }
+    1 { if i < 56 then u64(a[(200 + i) % 256]) + 1 else was }
+    2 { if i < 57 then u64(a[(200 + i) % 256]) + 1 else was }
+    3 { u64(a[(65500 + i) % 256]) ^ 1 }
+    4 { u64(x) }
+    5 { if i >= 5 then u64(a[i - 5]) else was }
+    6 { if i + 5 < n and i + 5 < most then placed(u64(a[i + 5]), evens) else was }
+    7 { u64(x) + (u64(a[sat(sat(n - 1) - i)]) << 32) }
+    8 { if i < 256 then u64(a[255 - i]) else was }
+    9 { placed(y, evens) }
+    10 { placed(y, evens) | (placed(y >> 32, evens) << 1) }
+    11 { placed(y, evens << 1) }
+    12 { placed(y, 0x55555555) }
+    13 { placed(u64(x), 0x5555555555555554) }
+    14 { wrap(product(y, ones) >> 3) }
+    15 { wrap(product(y, ones) >> 64) }
+    16 { wrap(product(y, ones >> 1)) }
+    17 { wrap(u64(product(y, ones))) ^ (wrap(u64(product(u64(x), ones))) >> 1) }
+  }
+}
+
+property(how: u32 in 0..forms, n: u32 in 0..=most, seed: u64) {
+  let a = stack([u32; most])
+  let b = stack([u64; most])
+  let to = stack([u64; most])
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = ~seed)
+  for i in 0..most { to[i] = i }
+  run(how = how, to = &to, a = a, b = b, n = n, deep = 1)
+  all(for i in 0..most { to[i] == one_of(how = how, i = i, a = a, b = b, n = n, was = i) })
+}
+
+// The first element lies 64 bytes less than 1 GiB behind the address of the row, which leads to nothing.
+fn from_afar(to: &[u64; most], a: [u32], n: u32 in 0..=most, deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    from_afar(to = &to, a = a, n = n, deep = deep - 1)
+    return
+  }
+  if length(a) < behind + most { return }
+  for i in 0..n { to[i] = u64(a[behind + i]) | 0x700000000 }
+}
+property(n: u32 in 0..=most, seed: u64) {
+  let a = stack([u32; most])
+  let to = stack([u64; most])
+  draw(to = &a, seed = seed)
+  from_afar(to = &to, a = view_from_pointer([u32], address(a[0]) - 4 * u64(behind), behind + most), n = n, deep = 1)
+  all(for i in 0..most { to[i] == (if i < n then u64(a[i]) | 0x700000000 else 0) })
+}
+
+// The row of 32 bits ends where memory does, or begins there.
+fn widen(to: &[u64], a: [u32]) { for i in 0..min(length(to), length(a)) { to[i] = u64(a[i]) } }
+fn spread(to: &[u64], a: [u32]) { for i in 0..min(length(to), length(a)) { to[i] = Bits.spread2(x = a[i]) } }
+fn widens(own: [u32]) -> bool {
+  let to = stack([u64; 136])
+  widen(to = to, a = own)
+  if not all(for i in 0..min(length(to), length(own)) { to[i] == u64(own[i]) }) { return false }
+  spread(to = to, a = own)
+  return all(for i in 0..min(length(to), length(own)) { to[i] == placed(u64(own[i]), evens) })
+}
+property(v: [u32; 136], n: u32 in 0..=136, ends: bool) {
+  widens(own = if ends then v[136 - n..136] else v[0..n])
+}
