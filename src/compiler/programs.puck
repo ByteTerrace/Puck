@@ -33,12 +33,13 @@ import Supplied
 import Swaps
 import Texts
 import Verifier
+import Wasm
 import Weighed
 
 const nowhere: u32 = Pir.nowhere
 
 /// The system that starts the program.
-export enum System: u8 { windows = 0 linux = 1 }
+export enum System: u8 { windows = 0 linux = 1 web = 2 }
 
 /// What was just done on the way to a program.
 export enum Phase: u32 {
@@ -99,6 +100,8 @@ export positional fn join(w: &Work, name: [u8]) { Merged.link(&w.merge, name) }
 // The functions of the system that ends a program, which the start of a program calls.
 positional fn put_exit(w: &Work) {
   let m = &w.merge.to
+  // The page calls `entry` itself, and hears what that returns.
+  if w.system == .web { return }
   let windows = w.system == .windows
   let text: [u8] = if windows then "ExitProcess" else "exit"
   let name = Merged.symbol_in(&w.merge.room, &m, text)
@@ -251,7 +254,9 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
     return none
   }
   let roots = stack(Lists.List(u32))
-  w.merge.room.push(&roots, Merged.symbol_in(&w.merge.room, &m, "entry"))
+  let main = Merged.symbol_in(&w.merge.room, &m, "entry")
+  w.merge.room.push(&roots, main)
+  if w.system == .web { return w.write_web(main, &by, &told) }
   for one in m.externals.used() { if Linker.is_exit(&m, one) { w.merge.room.push(&roots, one.name) } }
   if not weave_told(&w.code, &w.made, &m, roots.used(), [], &w.linker, &store, &told, w.watch) {
     return none
@@ -280,6 +285,34 @@ export fn write(w: &Work, who: &Resources.Identity, window: bool, store: &Stores
   }
   image.constants = tables
   return w.write_image(&image, window, &who, &told)
+}
+
+// Makes the module of WebAssembly. What a store has is code for another processor, so it takes none.
+positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Writer) -> &[u8]? {
+  let m = &w.merge.to
+  let roots = stack([u32; 1])
+  roots[0] = main
+  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(Stores.Store), &told, w.watch) { return none }
+  tell(w.watch, .verified)
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 26) {
+    told.write("the system gives no memory for the code")
+    return none
+  }
+  let exports = stack([Wasm.Export; 1])
+  exports[0] = Wasm.Export(name = "entry", symbol = main)
+  let made = stack(Wasm.Made)
+  let is_made = Wasm.write(&w.linker.room, &work, &m, exports, &told, &made)
+  work.close()
+  if not is_made { return none }
+  tell(w.watch, .linked)
+  let file = made.bytes
+  if OwnCode.waits(&m) {
+    let whole = w.linker.room.copy(file)
+    let constants = &file[made.constants_at..] else { return none }
+    if not OwnCode.fill_program(&m, made.tables_at, &constants, whole) { return none }
+  }
+  return file
 }
 
 positional fn write_image(

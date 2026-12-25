@@ -35,7 +35,7 @@ import Workspace
 
 entry(start: ptr) -> u32 {
   let missing = Cpu.missing_baseline_feature()
-  if length(missing) != 0 {
+  if length(missing) != 0 and Shell.system != "web" {
     Shell.warn("puckc needs ")
     Shell.warn(missing)
     Shell.warn(" to run.\n")

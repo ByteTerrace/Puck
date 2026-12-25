@@ -46,7 +46,7 @@ export struct Shell {
 export fn open(m: &Shell, start: ptr) -> bool {
   let from = stack([ptr; 4])
   Os.memory_functions(to = &from)
-  if Os.system == "win" {
+  if Os.system != "linux" {
     m.system.windows(virtual_alloc = from[0], virtual_free = from[1])
   } else {
     m.system.linux(map = from[0], protect = from[1], advise = from[2], unmap = from[3])

@@ -111,7 +111,7 @@ positional fn launcher(m: &Shell.Shell, l: &Workspace.Library, home: [u8], out: 
   let b = stack(Builds.Build)
   var file: [u8] = ""
   if b.open(&m, out, "") {
-    file = Linking.program(&m, &s, &b, "the launcher", Linking.entry_of(&s), Shell.system == "win", false, &who)
+    file = Linking.program(&m, &s, &b, "the launcher", Linking.entry_of(&s), if Shell.system == "win" then .windows else .linux, false, &who)
   }
   b.close()
   s.close()

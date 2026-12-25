@@ -1,4 +1,4 @@
-/// `puckc link`: an entry module and all that it imports as a program for Windows or Linux.
+/// `puckc link`: an entry module and all that it imports as a program for Windows, Linux or a page of the web.
 raw module Linking
 import Builds
 import Checkout
@@ -63,9 +63,10 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
       return 2
     }
   }
-  if paths.count == 0 or (platform != "windows" and platform != "linux") {
+  let system = system_of(platform) else .web
+  if paths.count == 0 or (system == .web and platform != "web") {
     let _ = Workspace.refuse(
-      first = "link takes a path and --platform windows or --platform linux",
+      first = "link takes a path and --platform windows, --platform linux or --platform web",
       second = "",
       third = "",
     )
@@ -76,7 +77,14 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
   // What is kept goes by the name of the program too, so that comes first.
-  if out == "" { out = name_of_entry(&m, &library, files.used(), platform == "windows") }
+  if out == "" {
+    out = name_of_entry(
+      &m,
+      &library,
+      files.used(),
+      if platform == "windows" then ".exe" else if platform == "web" then ".wasm" else "",
+    )
+  }
   let folder = Paths.folder_of(out)
   let b = stack(Builds.Build)
   if not b.open(&m, folder, "") {
@@ -134,7 +142,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if who.text == "" { who.text = who.version }
   // The sources say what the checker remarks on them, and who takes the program from there does not hear it.
   let is_quiet = s.messages.count == 0
-  let file = program(&m, &s, &b, name, main, platform == "windows", window, &who)
+  let file = program(&m, &s, &b, name, main, system, window, &who)
   if file == "" { return 1 }
   if kept != "" and kept != file {
     return Workspace.refuse(
@@ -152,7 +160,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
 
 // The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
 // there is none or another one, which [entry_of] says.
-positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shell.Path], windows: bool) -> [u8] {
+positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shell.Path], suffix: [u8]) -> [u8] {
   var name: [u8] = ""
   for path in files {
     let text = Workspace.text_at(&m, &l, path.text) else ""
@@ -167,7 +175,7 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
     while at < end bound greatest(u32) {
       if tree.kind(at) == .Module and tree.child(at, .Entry) != Grammar.nowhere {
         has_other = name != ""
-        name = m.room.joined([tree.own_name(at, 1), if windows then ".exe" else ""])
+        name = m.room.joined([tree.own_name(at, 1), suffix])
       }
       if has_other { break }
       at = tree.node(at).next
@@ -176,6 +184,13 @@ positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shel
     if has_other { return "" }
   }
   return name
+}
+
+/// The system that `--platform` names with [word], or `none`.
+export positional fn system_of(word: [u8]) -> Programs.System? {
+  if word == "windows" { return .windows }
+  if word == "linux" { return .linux }
+  return if word == "web" then .web else none
 }
 
 // Writes the program [file] to [out], and says so. Returns the exit code.
@@ -298,7 +313,7 @@ export positional fn program(
   b: &Builds.Build,
   name: [u8],
   main: u32,
-  windows: bool,
+  system: Programs.System,
   window: bool,
   who: &Resources.Identity,
 ) -> [u8] {
@@ -318,7 +333,7 @@ export positional fn program(
     return ""
   }
   let w = stack(Programs.Work)
-  if not w.open(system = if windows then .windows else .linux, by = &m.system) {
+  if not w.open(system = system, by = &m.system) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }

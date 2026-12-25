@@ -1,0 +1,386 @@
+/// The arithmetic that WebAssembly lacks: numbers of 128 bits, results that stop at the ends of their type, fixed-point
+/// numbers, roots, and the bits that x86 has instructions for. [WasmCode] calls these by name, and [Wasm] puts all of
+/// them behind the functions of each module.
+///
+/// A helper begins with a line `fn name takes gives locals`, which have a letter for each value: `i` for an `i32`, `l`
+/// for an `i64` and `f` for an `f32`, or `_` for none. The words behind it are instructions on the stack:
+///
+///     g0 s0 t0        gets, sets or tees the local 0, of which the parameters are the first
+///     5 0xff -1       an `i64`, and `5w` an `i32`
+///     + - * <s &      an instruction on `i64`, and `+w` that on `i32`
+///     @name           calls another helper
+///     b0 ?b0          goes to the block 0, always or if what is on the stack holds
+///
+/// A number of 128 bits is two words, the low one first. Chrome 159 has the instructions of the wide arithmetic
+/// proposal behind a flag, and Firefox has them since 155. Once all have them, `add_128`, `sub_128`, `mul_wide` and
+/// `mul_wide_s` are one instruction each, and nothing else has to change.
+module WasmHelps
+import Lists
+import Supplies
+import Texts
+import WasmBytes
+
+/// A helper: its name, the letters of what it takes, gives and works with, and its lines.
+export struct Help { name: [u8] takes: [u8] gives: [u8] locals: [u8] first: u32 end: u32 }
+
+const helps: [[u8]] = [
+  // words
+  "fn min_u ll l _",
+  "g0 g1 g0 g1 <u ?",
+  "fn min_s ll l _",
+  "g0 g1 g0 g1 <s ?",
+  "fn max_s ll l _",
+  "g0 g1 g0 g1 >s ?",
+  "fn clamp_s lll l _",
+  "g0 g1 @max_s g2 @min_s",
+  "fn mul_wide ll ll lllll",
+  "g0 0xffffffff & s2 g1 0xffffffff & s3",
+  "g2 g3 * 32 >>u s5",
+  "g0 32 >>u g3 * g5 + s4 g4 32 >>u s5",
+  "g2 g1 32 >>u * g4 0xffffffff & + s6",
+  "g0 g1 *",
+  "g0 32 >>u g1 32 >>u * g5 + g6 32 >>u +",
+  "fn mul_wide_s ll ll ll",
+  "g0 g1 @mul_wide s3 s2",
+  "g2 g3 g0 63 >>s g1 & - g1 63 >>s g0 & -",
+  // Quotient and rest of hi:lo by d, where hi < d (Warren, Hacker's Delight, 9-4).
+  "fn div_wide lll ll llllllllll",
+  "g0 eqz if g1 g2 /u g1 g2 %u return end",
+  "g2 clz s3",
+  "g2 g3 << t2 32 >>u s4 g2 0xffffffff & s5",
+  "g0 g3 << g1 1 >>u 63 g3 - >>u | s6",
+  "g1 g3 << t7 0xffffffff & s8 g7 32 >>u s7",
+  "g6 g4 /u s9 g6 g9 g4 * - s10",
+  "block loop",
+  "g9 0x100000000 >=u g9 g5 * g10 32 << g7 | >u |w eqzw ?b1",
+  "g9 1 - s9 g10 g4 + t10 0x100000000 <u ?b0",
+  "end end",
+  "g6 32 << g7 + g9 g2 * - s11",
+  "g11 g4 /u s12 g11 g12 g4 * - s10",
+  "block loop",
+  "g12 0x100000000 >=u g12 g5 * g10 32 << g8 | >u |w eqzw ?b1",
+  "g12 1 - s12 g10 g4 + t10 0x100000000 <u ?b0",
+  "end end",
+  "g9 32 << g12 +",
+  "g11 32 << g8 + g12 g2 * - g3 >>u",
+  // 64 bits that stop at the ends
+  "fn end_of l l _",
+  "g0 63 >>s 0x7fffffffffffffff ^",
+  "fn add_s ll l l",
+  "g0 @end_of g0 g1 + t2 g2 g0 ^ g2 g1 ^ & 0 <s ?",
+  "fn sub_s ll l l",
+  "g0 @end_of g0 g1 - t2 g2 g0 ^ g0 g1 ^ & 0 <s ?",
+  "fn add_u ll l l",
+  "-1 g0 g1 + t2 g2 g0 <u ?",
+  "fn sub_u ll l _",
+  "0 g0 g1 - g0 g1 <u ?",
+  // A number of 128 bits as one of 64, by the signs of the two types.
+  "fn fit_ss ll l _",
+  "g0 g1 @end_of g1 g0 63 >>s = ?",
+  "fn fit_uu ll l _",
+  "g0 -1 g1 eqz ?",
+  "fn fit_us ll l _",
+  "g0 0x7fffffffffffffff g1 eqz g0 0 >=s &w ?",
+  "fn fit_su ll l _",
+  "0 g0 g1 @fit_uu g1 0 <s ?",
+  "fn mul_s ll l _",
+  "g0 g1 @mul_wide_s @fit_ss",
+  "fn mul_u ll l _",
+  "g0 g1 @mul_wide @fit_uu",
+  "fn add_carry_u lli li ll",
+  "g0 g1 + t3 g2 wide + t4 g3 g0 <u g4 g3 <u |w",
+  "fn add_carry_s lli li l",
+  "g0 g1 + g2 wide + t3 g0 g3 ^ g1 g3 ^ & 0 <s",
+  "fn sub_borrow_u lli li l",
+  "g0 g1 - t3 g2 wide - g0 g1 <u g3 g2 wide <u |w",
+  "fn sub_borrow_s lli li l",
+  "g0 g1 - g2 wide - t3 g0 g3 ^ g0 g1 ^ & 0 <s",
+  "fn mul_carry_u ll li _",
+  "g0 g1 @mul_wide 0 !=",
+  "fn mul_carry_s ll li ll",
+  "g0 g1 @mul_wide_s s2 t3 g2 g3 63 >>s !=",
+  // 128 bits
+  "fn add_128 llll ll l",
+  "g0 g2 + t4 g1 g3 + g4 g0 <u wide +",
+  "fn sub_128 llll ll _",
+  "g0 g2 - g1 g3 - g0 g2 <u wide -",
+  "fn mul_128 llll ll ll",
+  "g0 g2 @mul_wide s5 s4 g4 g5 g0 g3 * + g1 g2 * +",
+  "fn less_u128 llll i _",
+  "g1 g3 <u g1 g3 = g0 g2 <u &w |w",
+  "fn less_s128 llll i _",
+  "g1 g3 <s g1 g3 = g0 g2 <u &w |w",
+  "fn neg_128 ll ll _",
+  "0 g0 - 0 g1 - g0 0 != wide -",
+  "fn abs_128 ll ll _",
+  "g1 0 <s if g0 g1 @neg_128 return end g0 g1",
+  "fn shl_128 lll ll _",
+  "g2 64 >=u if 0 g0 g2 64 - << return end",
+  "g0 g2 << g1 g2 << g0 1 >>u 63 g2 - >>u |",
+  "fn shr_u128 lll ll _",
+  "g2 64 >=u if g1 g2 64 - >>u 0 return end",
+  "g0 g2 >>u g1 1 << 63 g2 - << | g1 g2 >>u",
+  "fn shr_s128 lll ll _",
+  "g2 64 >=u if g1 g2 64 - >>s g1 63 >>s return end",
+  "g0 g2 >>u g1 1 << 63 g2 - << | g1 g2 >>s",
+  // The quotient, and behind it the rest.
+  "fn div_u128 llll llll lll",
+  "g3 eqz if",
+  "g1 g2 /u s5 g1 g2 %u g0 g2 @div_wide s6 s4 g4 g5 g6 0 return end",
+  "g0 g1 g2 g3 @less_u128 if 0 0 g0 g1 return end",
+  "g3 clz g1 clz - s6 g2 g3 g6 @shl_128 s3 s2",
+  "loop",
+  "g4 1 << s4",
+  "g0 g1 g2 g3 @less_u128 eqzw if",
+  "g0 g1 g2 g3 @sub_128 s1 s0 g4 1 | s4 end",
+  "g2 1 >>u g3 63 << | s2 g3 1 >>u s3",
+  "g6 1 - t6 0 >=s ?b0 end",
+  "g4 0 g0 g1",
+  "fn div_s128 llll llll llll",
+  "g0 g1 @abs_128 g2 g3 @abs_128 @div_u128 s7 s6 s5 s4",
+  "g1 g3 ^ 0 <s if g4 g5 @neg_128 s5 s4 end",
+  "g1 0 <s if g6 g7 @neg_128 s7 s6 end",
+  "g4 g5 g6 g7",
+  "fn add_stop_u128 llll ll ll",
+  "g0 g1 g2 g3 @add_128 s5 s4 g4 g5 g0 g1 @less_u128 if -1 -1 return end g4 g5",
+  "fn sub_stop_u128 llll ll _",
+  "g0 g1 g2 g3 @less_u128 if 0 0 return end g0 g1 g2 g3 @sub_128",
+  "fn add_stop_s128 llll ll ll",
+  "g0 g1 g2 g3 @add_128 s5 s4",
+  "g1 g5 ^ g3 g5 ^ & 0 <s if g1 63 >>s -1 ^ g1 @end_of return end g4 g5",
+  "fn sub_stop_s128 llll ll ll",
+  "g0 g1 g2 g3 @sub_128 s5 s4",
+  "g1 g5 ^ g1 g3 ^ & 0 <s if g1 63 >>s -1 ^ g1 @end_of return end g4 g5",
+  "fn mul_stop_u128 llll ll llllll",
+  "g0 g2 @mul_wide s5 s4 g1 g2 @mul_wide s7 s6 g0 g3 @mul_wide s9 s8",
+  "g1 0 != g3 0 != &w g7 g9 | 0 != |w",
+  "g5 g6 + t6 g5 <u |w g6 g8 + t8 g6 <u |w",
+  "if -1 -1 return end g4 g8",
+  "fn mul_stop_s128 llll ll ll",
+  "g0 g1 @abs_128 g2 g3 @abs_128 @mul_stop_u128 s5 s4",
+  "g1 g3 ^ 0 <s if g5 0 <s if 0 0x8000000000000000 return end g4 g5 @neg_128 return end",
+  "g5 0 <s if -1 0x7fffffffffffffff return end g4 g5",
+  "fn stop_us128 ll ll _",
+  "g1 0 <s if -1 0x7fffffffffffffff return end g0 g1",
+  "fn stop_su128 ll ll _",
+  "g1 0 <s if 0 0 return end g0 g1",
+  // Fixed-point numbers. Half less one and the last bit that stays are added before the lowest bits go, so that the
+  // middle goes to the even number.
+  "fn mul_round lll l lll",
+  "g0 0x80000000 + 0x100000000 <u g1 0x80000000 + 0x100000000 <u &w if",
+  "g0 g1 * t3 1 g2 1 - << 1 - + g3 g2 >>u 1 & + g2 >>s return end",
+  "g0 g1 @mul_wide_s s4 s3",
+  "1 g2 1 - << 1 - g3 g2 >>u 1 & + g3 + s5",
+  "g4 g5 g3 <u wide + s4",
+  "g5 g2 >>u g4 64 g2 - << | g4 g2 >>s @fit_ss",
+  "fn div_round lll l lllllll",
+  "g1 g1 63 >>s t3 ^ g3 - s3",
+  "g0 g0 63 >>s t4 ^ g4 - s5",
+  "g5 64 g2 - >>u s4 g5 g2 << s5",
+  "0x8000000000000000 0x7fffffffffffffff g0 g1 ^ 0 <s ? s8",
+  "g4 g3 >=u if g8 s6 else",
+  "g4 g5 g3 @div_wide s7 s6 g3 g7 - s9",
+  "g6 g8 @min_u g6 1 & g7 g9 >u wide g7 g9 = ? + g8 @min_u s6 end",
+  "0 g6 - g6 g0 g1 ^ 0 <s ?",
+  "fn near ll l l",
+  "g0 g1 >>s t2 g0 1 g1 << 1 - & 1 g1 1 - << 1 - + g2 1 & + g1 >>u +",
+  "fn raise_s ll l l",
+  "g0 g1 << t2 g0 @end_of g2 g1 >>s g0 = ?",
+  "fn raise_u ll l _",
+  "0x7fffffffffffffff g0 g1 << g0 0x7fffffffffffffff g1 >>u >u ?",
+  // The number of steps of 2^-16 that a normal number of 16 bits stands for.
+  "fn unfold l l l",
+  "g0 -32767 @max_s t0 g0 63 >>s t1 ^ g1 - 65536 * 16383 + 32767 /u g1 ^ g1 -",
+  // Roots
+  "fn isqrt ll l lllll",
+  "g1 eqz if g0 root 0xffffffff @min_u s2",
+  "block loop g2 g2 * g0 <=u ?b1 g2 1 - s2 b0 end end",
+  "block loop g2 0xffffffff >=u ?b1 g2 1 + t3 g3 * g0 >u ?b1 g3 s2 b0 end end",
+  "g2 return end",
+  "0x8000000000000000 s3",
+  "loop",
+  "g2 g3 | t4 g4 @mul_wide s5 s6",
+  "g0 g1 g6 g5 @less_u128 eqzw if g4 s2 end",
+  "g3 1 >>u t3 0 != ?b0 end",
+  "g2",
+  "fn near_root ll l lll",
+  "g0 g1 @isqrt s2",
+  "g0 g1 g2 g2 @mul_wide @sub_128 s4 s3",
+  "g2 g2 0 g3 g4 @less_u128 wide + 0x7fffffffffffffff @min_u",
+  // What a lane is of a vector of length 1, by the sum of the squares of all lanes.
+  "fn way lll l llllllll",
+  "g0 eqz if 0 return end",
+  "g0 63 >>s t3 g0 ^ g3 - s3",
+  "g3 g3 @mul_wide s5 s4",
+  "g4 g1 = g5 g2 = &w if 0xc000000000000000 0x4000000000000000 g0 0 <s ? return end",
+  "124 s8",
+  "loop",
+  "g5 63 >>u s10",
+  "g5 1 << g4 63 >>u | s5 g4 1 << s4",
+  "g7 1 << g6 63 >>u | s7 g6 1 << s6",
+  "g10 0 != g4 g5 g1 g2 @less_u128 eqzw |w if",
+  "g4 g5 g1 g2 @sub_128 s5 s4 g6 1 | s6 end",
+  "g8 1 - t8 0 != ?b0 end",
+  "g6 g7 @isqrt s9",
+  "g6 g7 g9 g9 @mul_wide @sub_128 s7 s6",
+  "g6 g9 >u g6 g9 = g1 g2 2 @shr_u128 g4 g5 @less_u128 &w |w wide g9 + s9",
+  "0 g9 - g9 g0 0 <s ?",
+  // Bits
+  "fn turn_bytes l l _",
+  "g0 0x00ff00ff00ff00ff & 8 << g0 8 >>u 0x00ff00ff00ff00ff & | s0",
+  "g0 0x0000ffff0000ffff & 16 << g0 16 >>u 0x0000ffff0000ffff & | 32 rotl",
+  "fn clmul ll ll lll",
+  "block loop g1 eqz ?b1",
+  "g1 ctz s4 g2 g0 g4 << ^ s2 g3 g0 1 >>u 63 g4 - >>u ^ s3",
+  "g1 g1 1 - & s1 b0 end end g2 g3",
+  "fn deposit ll l l",
+  "block loop g1 eqz ?b1",
+  "g0 1 & 0 != if g2 g1 0 g1 - & | s2 end g0 1 >>u s0",
+  "g1 g1 1 - & s1 b0 end end g2",
+  "fn gather ll l ll",
+  "block loop g1 eqz ?b1",
+  "g0 g1 0 g1 - & & 0 != if g2 1 g3 << | s2 end g3 1 + s3",
+  "g1 g1 1 - & s1 b0 end end g2",
+  // Eight tables of 1024 bytes each lie at the start of the constants ([Wasm]).
+  "fn crc32 il i ll",
+  "g0 wide g1 ^ s2 base s3",
+  "g2 255 & 2 << g3 + load7168",
+  "g2 8 >>u 255 & 2 << g3 + load6144 ^w",
+  "g2 16 >>u 255 & 2 << g3 + load5120 ^w",
+  "g2 24 >>u 255 & 2 << g3 + load4096 ^w",
+  "g2 32 >>u 255 & 2 << g3 + load3072 ^w",
+  "g2 40 >>u 255 & 2 << g3 + load2048 ^w",
+  "g2 48 >>u 255 & 2 << g3 + load1024 ^w",
+  "g2 56 >>u 2 << g3 + load0 ^w",
+  // Floating point
+  "fn float_u128 ll f _",
+  "g1 eqz if g0 float return end",
+  "g1 32 >>u eqz if g1 32 << g0 32 >>u | g0 0xffffffff & 0 != wide | float 0x4f800000w real *f return end",
+  "g1 g0 0 != wide | float 0x5f800000w real *f",
+  "fn float_s128 ll f _",
+  "g1 0 <s if g0 g1 @neg_128 @float_u128 -f return end g0 g1 @float_u128",
+]
+
+positional struct Word { text: [u8] code: u8 }
+
+// The instructions by the words for them.
+const words: [Word] = [
+  ("+", 0x7C), ("-", 0x7D), ("*", 0x7E), ("/s", 0x7F), ("/u", 0x80), ("%s", 0x81), ("%u", 0x82), ("&", 0x83),
+  ("|", 0x84), ("^", 0x85), ("<<", 0x86), (">>s", 0x87), (">>u", 0x88), ("rotl", 0x89), ("rotr", 0x8A), ("clz", 0x79),
+  ("ctz", 0x7A), ("eqz", 0x50), ("=", 0x51), ("!=", 0x52), ("<s", 0x53), ("<u", 0x54), (">s", 0x55), (">u", 0x56),
+  ("<=s", 0x57), ("<=u", 0x58), (">=s", 0x59), (">=u", 0x5A), ("+w", 0x6A), ("-w", 0x6B), ("*w", 0x6C), ("&w", 0x71),
+  ("|w", 0x72), ("^w", 0x73), ("<<w", 0x74), (">>uw", 0x76), ("eqzw", 0x45), ("wide", 0xAD), ("low", 0xA7), ("?", 0x1B),
+  ("return", 0x0F), ("end", 0x0B), ("else", 0x05), ("float", 0xB5), ("real", 0xBE), ("*f", 0x94), ("-f", 0x8C)
+]
+
+/// Finds the helpers, in memory of [room].
+export positional fn list(room: &Supplies.Supply) -> [Help] {
+  let all = stack(Lists.List(Help))
+  for k in 0..length(helps) {
+    let line = helps[k]
+    if (line[0..3] else "") != "fn " { continue }
+    if let last = &all.used()[all.count - 1] { last.end = k }
+    let one = Help(
+      name = Texts.nth_part(line, ' ', 1),
+      takes = plain(Texts.nth_part(line, ' ', 2)),
+      gives = plain(Texts.nth_part(line, ' ', 3)),
+      locals = plain(Texts.nth_part(line, ' ', 4)),
+      first = k + 1,
+      end = length(helps),
+    )
+    room.push(&all, one)
+  }
+  return all.used()
+}
+
+positional fn plain(letters: [u8]) -> [u8] { return if letters == "_" then "" else letters }
+
+/// The place of the helper [name] in [all], or a number past the last.
+export positional fn place(all: [Help], name: [u8]) -> u32 {
+  return first_position(for one in all where one.name == name) else greatest(u32)
+}
+
+/// Puts the body of number [nth] of the helpers [all] behind [to], whose functions have the numbers from [first] on.
+export positional fn write(room: &Supplies.Supply, to: &Lists.List(u8), all: [Help], nth: u32, first: u32) {
+  let one = all[nth] else { return }
+  let code = stack(Lists.List(u8))
+  let own = one.locals
+  WasmBytes.number(&room, &code, length(own))
+  for letter in own {
+    room.push(&code, 1)
+    room.push(&code, WasmBytes.type_of(letter))
+  }
+  for k in one.first..min(one.end, length(helps)) {
+    let rest = stack(Texts.Cursor(rest = helps[k]))
+    while length(rest.rest) > 0 bound 4096 {
+      let word = rest.read_part(' ')
+      if word != "" { put(&room, &code, word, all, first) }
+    }
+  }
+  room.push(&code, 0x0B)
+  WasmBytes.number(&room, &to, code.count)
+  room.push_all(&to, code.used())
+}
+
+// The number that stands in [text] behind [from] bytes.
+positional fn number_in(text: [u8], from: u64) -> u32 {
+  return clamp(Texts.parse_u64(text = text[from..] else "") else 0)
+}
+
+positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), word: [u8], all: [Help], first: u32) {
+  for one in words {
+    if one.text != word { continue }
+    room.push(&to, one.code)
+    return
+  }
+  let head = word[0] else { return }
+  if word == "block" or word == "loop" or word == "if" {
+    room.push(&to, if word == "block" then 0x02 else if word == "loop" then 0x03 else 0x04)
+    room.push(&to, 0x40)
+  } else if word == "root" {
+    // The nearest root of 53 digits, cut to a whole number.
+    room.push_all(&to, [0xBA, 0x9F, 0xFC, 0x07])
+  } else if word == "base" {
+    room.push_all(&to, [0x23, WasmBytes.global_base])
+  } else if Texts.starts_with(text = word, front = "load") {
+    room.push_all(&to, [0x28, 0x00])
+    WasmBytes.number(&room, &to, number_in(word, 4))
+  } else if head == '@' {
+    room.push(&to, 0x10)
+    WasmBytes.number(&room, &to, u64(first) + place(all, word[1..]))
+  } else if head == 'g' or head == 's' or head == 't' {
+    room.push(&to, if head == 'g' then 0x20 else if head == 's' then 0x21 else 0x22)
+    WasmBytes.number(&room, &to, number_in(word, 1))
+  } else if head == 'b' {
+    room.push(&to, 0x0C)
+    WasmBytes.number(&room, &to, number_in(word, 1))
+  } else if head == '?' {
+    room.push(&to, 0x0D)
+    WasmBytes.number(&room, &to, number_in(word, 2))
+  } else {
+    let is_half = word[sat(length(word) - 1)] == 'w'
+    let value = value_of(if is_half then word[0..sat(length(word) - 1)] else word)
+    room.push(&to, if is_half then 0x41 else 0x42)
+    WasmBytes.signed(&room, &to, if is_half then i64(wrap(i32(value))) else value)
+  }
+}
+
+positional fn value_of(text: [u8]) -> i64 {
+  if (text[0] else '0') == '-' { return wrap(0 - digits_of(text[1..] else "")) }
+  return digits_of(text)
+}
+
+positional fn digits_of(text: [u8]) -> i64 {
+  if (text[0..2] else "") != "0x" { return wrap(Texts.parse_u64(text = text) else 0) }
+  var made: u64 = 0
+  let rest = text[2..] else ""
+  for c in rest {
+    let digit: u64 = if c >= '0' and c <= '9' then c - '0' else if c >= 'a' and c <= 'f' then c - 'a' + 10 else 0
+    made = wrap(made << 4) | digit
+  }
+  return wrap(made)
+}
+
+example {
+  value_of("-32767") == -32767 and value_of("0xff") == 255 and value_of("0x8000000000000000") == least(i64)
+}
