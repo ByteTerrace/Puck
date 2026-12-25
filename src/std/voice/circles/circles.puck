@@ -364,6 +364,9 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
       let own = &c.groups[g]
       own.fetches = false
       if q.is_bad { return }
+      // A host that has less than this device has seen was set back, or somebody lied about the numbers before. It goes on
+      // from what there is: nothing old can be opened twice.
+      if own.after > last { own.after = last }
       if own.after < last and sent > 0 and own.after >= sent {
         fetch(&c, g)
       } else if own.after < last and own.after < sent {

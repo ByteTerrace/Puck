@@ -60,6 +60,7 @@ can send in the name of a session. A frame is at most 1,100 bytes. With 48 kb/s 
 
 A device looks for a lost host again after 1 s, 2 s and so on up to 30 s, and at once while somebody looks at the
 program. It says again what has no answer yet. An entry that comes twice counts once.
+If a host has less than a device has seen, the device goes on from what there is: nothing old can be opened twice.
 
 ### Limits
 

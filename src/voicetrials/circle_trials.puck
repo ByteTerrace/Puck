@@ -11,6 +11,7 @@ import Circles
 import Hpke
 import Invitations
 import Native
+import NoiseLinks
 import Os
 import Pages
 import Relays
@@ -189,6 +190,9 @@ entry(start: ptr) -> u32 {
   // begin where the last one ended, and the host says no once it has as much as it may keep.
   files(&own)
 
+  // A host that means harm says what it likes to a device, and a device to the host. Neither may stop or believe it.
+  harm(&own)
+
   // The host has seen all of it, and none of it.
   let seen: [u8] = own.seen[0..own.seen_count] else { return 1 }
   holds(Texts.find(text = seen, part = "a word that nobody") == none, "the host read words ")
@@ -315,6 +319,78 @@ positional fn is_same_story(a: Circles.Circle, b: Circles.Circle) -> bool {
     k = min(k + 1, Circles.lines_most)
   }
   return true
+}
+
+// ---- Whoever means harm
+
+// Fills [to] with what looks like a message for a while: its first byte is one that there is, and numbers are often small,
+// so that it comes as far as it can.
+positional fn make_up(to: &[u8]) -> u64 {
+  let count = min(u64(1 + chance() % (if chance() % 8 == 0 then 4000 else 200)), length(to))
+  for i in 0..count { to[i] = u8(if chance() % 3 == 0 then chance() % 4 else chance() % 256) }
+  to[0] = u8(1 + chance() % 18) else { return 0 }
+  return count
+}
+
+positional fn harm(own: &Room) {
+  let d = &own.all[1]
+  let lines = d.lines_count
+  let keys = stack([u8; 32])
+  keys = d.groups[0].group.authenticator
+  let plain = stack([u8; 5000])
+  let sealed = stack([u8; 5100])
+  var ends: u32 = 0
+  // From the host to a device, with the key of their connection.
+  for n in 0..20000 {
+    if d.way != .inside or not own.is_met[1] {
+      // It hung up, which is a good answer. Then it calls again.
+      ends = sat(ends + 1)
+      lose(&own, 1)
+      meet(&own, 1)
+      run(&own)
+    }
+    let s = own.session[1] & 31
+    let count = make_up(&plain)
+    if count > 17 and chance() % 2 == 0 { for i in 0..16 { plain[1 + i] = d.groups[0].id[i] } }
+    let made = NoiseLinks.seal(&own.relay.sessions[s].link, plain[0..count] else "", &sealed) else { break }
+    let front = stack([u8((made >> 8) & 255), u8(made & 255)])
+    Circles.feed(&d, front)
+    Circles.feed(&d, sealed[0..made] else "")
+  }
+  holds(d.lines_count == lines, "a device believed words that nobody said ")
+  holds(d.groups[0].is_there and d.groups[0].group.authenticator == keys, "a device lost its keys to the host ")
+  // And from a member to the host.
+  let c = &own.all[2]
+  for n in 0..20000 {
+    let s = own.session[2] & 31
+    if not own.is_met[2] or own.relay.sessions[s].step != .known or c.way != .inside {
+      ends = sat(ends + 1)
+      lose(&own, 2)
+      meet(&own, 2)
+      run(&own)
+      continue
+    }
+    let count = make_up(&plain)
+    // What it may do anyway, such as going or saying that somebody is out, is no harm by accident.
+    if plain[0] == 4 or plain[0] == 5 or plain[0] == 9 { continue }
+    let made = NoiseLinks.seal(&c.link, plain[0..count] else "", &sealed) else { break }
+    let front = stack([u8((made >> 8) & 255), u8(made & 255)])
+    Relays.feed(&own.relay, s, front, Os.now_ns(), Os.unix_seconds())
+    Relays.feed(&own.relay, s, sealed[0..made] else "", Os.now_ns(), Os.unix_seconds())
+  }
+  told("connections that ended by harm ", ends)
+  // Everybody comes back, and it goes on.
+  for i in 0..devices {
+    if i == 3 { continue }
+    lose(&own, i)
+    meet(&own, i)
+  }
+  run(&own)
+  let _ = Circles.write(&own.all[0], 0, 1, 0, "still here", "")
+  run(&own)
+  for i in 0..devices {
+    if i != 3 { holds(count_of(own.all[i], "still here") == 1, "the circle did not get over it ") }
+  }
 }
 
 // ---- Files
