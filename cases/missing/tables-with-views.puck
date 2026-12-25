@@ -1,0 +1,28 @@
+// Missing: functions of a table that take views and give parts of them.
+module Parts
+
+fn front(of: [u8], count: u64) -> [u8] { return of[0..min(count, length(of))] }
+fn back(of: [u8], count: u64) -> [u8] { return of[length(of) - min(count, length(of))..] }
+fn whole(of: [u8], count: u64) -> [u8] {
+  let _ = count
+  return of
+}
+// says T045
+const cuts: [fn(of: [u8], count: u64) -> [u8]; 3] = [front, back, whole]
+
+fn fill(to: &[u8], with: u8) { for i in 0..length(to) { to[i] = with } }
+fn raise(to: &[u8], with: u8) { for i in 0..length(to) { to[i] = wrap(to[i] + with) } }
+// says T045
+const changes: [fn(to: &[u8], with: u8); 2] = [fill, raise]
+
+example {
+  let text: [u8] = "hello"
+  cuts[0](of = text, count = 2) == "he"
+  cuts[1](of = text, count = 2) == "lo"
+  var all: u64 = 0
+  for i in 0..3 { sat(all += length(cuts[i](of = text, count = 9))) }
+  all == 15
+  let room = stack([u8; 3])
+  for i in 0..2 { changes[i](to = room, with = 4) }
+  room[0] == 8 and room[2] == 8
+}
