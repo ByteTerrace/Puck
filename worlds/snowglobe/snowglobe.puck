@@ -1,0 +1,314 @@
+// A snow globe. In it stand the three holiday firs that the old Gallery set on its level 0 "for the owner to judge":
+// the lit one, the tall one with more bulbs, and the one of glass fibres. Every 20 seconds the globe turns head over
+// heels, as a hand would turn it, and the snow falls again. A button turns it at once, and the left stick is a draught.
+//
+// The snow is simulation: the same flakes lie in the same places on every machine after any number of ticks. What
+// the lights and the fibres look like is presentation.
+module Globe
+import Gamepads
+
+const count: u32 = 384           // flakes in the glass
+const columns: u32 = 64          // heaps of snow across the floor
+const lamps: u32 = 24            // bulbs: 9 on the lit fir, 15 on the tall one
+const calm: u32 = 1200           // ticks from one turn of the globe to the next: 20 seconds
+const turning: u32 = 150         // ticks of a turn: over in 45, held for 60, back upright in 45
+const glass: fixed64 = 0.9       // radius of the glass
+const floor_at: fixed64 = -0.62  // where snow comes to rest
+const layer: fixed64 = 0.006     // how much a flake raises its heap
+// Sine and cosine of the four degrees that the globe turns in a tick: 45 ticks are half a turn.
+const step_sin: fixed64 = 0.0697564737
+const step_cos: fixed64 = 0.9975640503
+
+// A flake never leaves the glass: its type says so, and the checker holds every assignment to it.
+struct Flake { pos: fixed64x2 in -0.9..=0.9 way: fixed64x2 in -0.05..=0.05 rests: bool }
+
+input shake: Gamepads.Gamepad
+random sky
+state {
+  flakes: [Flake; count]
+  heap: [u8; columns]
+  glow: [u8; lamps]
+  want: [u8; lamps]
+  // Sine and cosine of the angle at which the globe stands: (0, 1) is upright.
+  lean: fixed64x2 in -1..=1 = (0, 1)
+  spin: u32 in 0..=turning = 0
+  age: u32 = 0
+  beat: u32 in 0..360 = 0
+}
+
+fn drawn(word: u32) -> fixed64 in -1..=1 { return clamp(fixed64(word >> 15) / 65536 - 1, -1, 1) }
+fn column(x: fixed64 in -0.9..=0.9) -> u32 in 0..columns { return u32(clamp(floor((x + 1) * 32), 0, 63)) }
+// A wave of three corners between -1 and 1 that takes 256 ticks, so that no two flakes sway alike.
+fn sway(at: u32) -> fixed64 in -1..=1 {
+  let phase = fixed64(at & 255)
+  return clamp(abs(phase - 128) / 64 - 1, -1, 1)
+}
+
+// Flake `i` takes words `2 * i` and `2 * i + 1`; lamp `n` takes word `2 * count + n`.
+begin {
+  for i in 0..count {
+    flakes[i].pos = (drawn(word = random_at(sky, 2 * i)) * 0.6, drawn(word = random_at(sky, 2 * i + 1)) * 0.6)
+  }
+}
+
+tick {
+  age = wrap(age + 1)
+  beat = (beat + 1) % 360
+  // The globe turns: once round in two halves, with a rest on its head between them.
+  let starts = spin == 0 and (age % calm == 0 or shake.buttons != 0)
+  if starts { spin = turning }
+  if spin > 0 {
+    if spin > 105 or spin <= 45 {
+      lean = clamp((lean.x * step_cos + lean.y * step_sin, lean.y * step_cos - lean.x * step_sin), -1, 1)
+    }
+    spin = spin - 1
+    // Upright again, and exactly so: 90 steps of four degrees leave a few last bits behind.
+    if spin == 0 { lean = (0, 1) }
+  }
+  let upright = spin == 0
+  // Down, as the snow feels it inside the glass.
+  let fall = (lean.x * -0.00006, lean.y * -0.00006)
+  let push = shake.left_stick * 0.004
+  for c in 0..columns { heap[c] = 0 }
+  if upright {
+    for i in 0..count {
+      if flakes[i].rests { sat(heap[column(x = flakes[i].pos.x)] += 1) }
+    }
+  }
+  for i in 0..count {
+    if flakes[i].rests and upright { continue }
+    var way = flakes[i].way
+    if starts {
+      // The water goes round with the glass and takes the snow along, each flake a little its own way.
+      way = (
+        flakes[i].pos.y * -0.03 + drawn(word = random_at(sky, 2 * i)) * 0.035,
+        flakes[i].pos.x * 0.03 + drawn(word = random_at(sky, 2 * i + 1)) * 0.035
+      )
+    }
+    way = way * 0.97 + push + fall
+    way.x = way.x + sway(at = wrap(age + i * 37)) * 0.0001
+    var at = flakes[i].pos + way
+    // The glass turns a flake back.
+    let far = sqrt(at.x * at.x + at.y * at.y)
+    if far > glass {
+      at = at * (glass / far)
+      way = way * -0.3
+    }
+    let c = column(x = clamp(at.x, -0.9, 0.9))
+    let top = floor_at + fixed64(heap[c]) * layer
+    let lands = upright and at.y <= top and way.y <= 0
+    if lands {
+      at.y = top
+      way = (0, 0)
+      sat(heap[c] += 1)
+    }
+    flakes[i].rests = lands
+    flakes[i].way = clamp(way, -0.05, 0.05)
+    flakes[i].pos = clamp(at, -0.9, 0.9)
+  }
+  // Every bulb takes a new brightness now and then and eases toward it.
+  for n in 0..lamps {
+    if wrap(age + n * 17) % 48 == 0 { want[n] = u8(random_at(sky, 2 * count + n) >> 24) }
+    let has = u32(glow[n])
+    let aim = u32(want[n])
+    glow[n] = u8(if has < aim then min(has + 6, aim) else if has > aim + 6 then has - 6 else aim)
+  }
+}
+
+// The triangle of `corner`, moved and stretched so that it holds the square from -1 to 1.
+fn square(at: float32x2) -> float32x2 { return (at.x * 4, at.y * 4 + 1) }
+// Where a place of the globe is on the screen: turned as the globe stands, round in a window of any shape, and up is up.
+fn seen(p: float32x2, lean: float32x2, size: float32x2) -> float32x2 {
+  let fits = min(size.x, size.y) / size
+  return ((p.x * lean.y + p.y * lean.x) * fits.x, (p.x * lean.x - p.y * lean.y) * fits.y)
+}
+fn hue(turns: float32) -> float32x3 {
+  return (0.55, 0.55, 0.55) + (0.45, 0.45, 0.45) * cos_turns((turns, turns + 0.67, turns + 0.33))
+}
+// How far `p` is from the nearest of three lines through the middle, 60 degrees apart: the six arms of a flake.
+fn arms(p: float32x2) -> float32 {
+  return min(abs(p.y), min(abs(p.x * 0.866 - p.y * 0.5), abs(p.x * 0.866 + p.y * 0.5)))
+}
+fn turned(p: float32x2, turns: float32) -> float32x2 {
+  let c = cos_turns(turns)
+  let s = sin_turns(turns)
+  return (p.x * c - p.y * s, p.x * s + p.y * c)
+}
+// The firs stand in a row, the tall one in the middle. A place on a fir is given from its foot.
+fn on_fir(fir: float32, from_foot: float32x2) -> float32x2 {
+  let size: float32 = if fir == 1 then 1 else 0.66
+  return (from_foot.x * size + (fir - 1) * 0.46, from_foot.y * size - 0.56)
+}
+// Tier `tier` of a fir at `along` from -1 to 1 across it and `up` from 0 at its hem to 1 at its tip.
+fn on_tier(tier: float32, along: float32, up: float32) -> float32x2 {
+  return (along * (0.31 - tier * 0.075) * (1 - up), tier * 0.2 + up * (0.34 - tier * 0.04))
+}
+
+// The night inside the glass, and the snow that lies on its floor.
+pass night: graphics(screen, clear = (0.004, 0.004, 0.012, 1)) {
+  vertex(i: vertex_index) -> (position, place: float32x2) {
+    let q = square(at = corner(i))
+    return ((seen(p = q * 0.9, lean = shown(lean), size = screen_size), 0, 1), q)
+  }
+  fragment(place: float32x2) -> color0 {
+    if place.x * place.x + place.y * place.y > 1 { discard }
+    if place.y * 0.9 < -0.62 { return (0.7, 0.76, 0.88, 1) }
+    return ((0.006, 0.014, 0.06) + (0.01, 0.03, 0.08) * (1 - place.y) * 0.5, 1)
+  }
+  draw 3
+}
+
+// Three firs of three tiers each. A tier is the triangle of `corner` as it is. The fir of fibres is the darkest.
+pass firs: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x2, dark: float32) {
+    let at = corner(i)
+    let fir = float32(n / 3)
+    let p = on_fir(
+      fir = fir,
+      from_foot = on_tier(tier = float32(n % 3), along = at.x * 2, up = 0)
+          + (0, (at.y + 0.5) * (0.34 - float32(n % 3) * 0.04)),
+    )
+    return ((seen(p = p, lean = shown(lean), size = screen_size), 0, 1), at, if fir == 2 then 0.45 else 1)
+  }
+  fragment(place: float32x2, dark: float32) -> color0 {
+    ((0.012, 0.11, 0.045) * dark * (0.75 + place.y * 0.5 + abs(place.x) * 0.5), 1)
+  }
+  draw 3, instances = 9
+}
+
+pass trunks: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x2) {
+    let q = square(at = corner(i))
+    let p = on_fir(fir = float32(n), from_foot = (q.x * 0.035, q.y * 0.04 - 0.03))
+    return ((seen(p = p, lean = shown(lean), size = screen_size), 0, 1), q)
+  }
+  fragment(place: float32x2) -> color0 {
+    if abs(place.x) > 1 or abs(place.y) > 1 { discard }
+    return (0.08, 0.04, 0.02, 1)
+  }
+  draw 3, instances = 3
+}
+
+// The stand under the glass, narrower at its top, with a plate of brass.
+pass stand: graphics(screen) {
+  vertex(i: vertex_index) -> (position, place: float32x2) {
+    let q = square(at = corner(i))
+    return ((seen(p = (q.x * 0.62, q.y * 0.11 - 0.85), lean = shown(lean), size = screen_size), 0, 1), q)
+  }
+  fragment(place: float32x2) -> color0 {
+    if abs(place.y) > 1 or abs(place.x) > 0.88 + place.y * 0.12 { discard }
+    if abs(place.x) < 0.3 and abs(place.y + 0.1) < 0.4 { return (0.55, 0.38, 0.1, 1) }
+    return ((0.1, 0.045, 0.02) * (0.8 + place.y * 0.3), 1)
+  }
+  draw 3
+}
+
+// The bulbs: nine warm ones on the lit fir and fifteen of all colours on the tall one. The four largest hang lowest
+// on the tall fir, one for each machine that built this compiler.
+pass bulbs: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x2, ink: float32x3) {
+    let q = square(at = corner(i))
+    let tall = n >= 9
+    let hung = if tall then n - 9 else n
+    let row = if tall then 5 else 3
+    let nth = float32(hung % row)
+    let along = (nth + 0.5) / float32(row) * 2 - 1
+    let up = 0.08 + 0.22 * float32(hung % 2)
+    let middle = on_fir(
+      fir = if tall then 1 else 0,
+      from_foot = on_tier(tier = float32(hung / row), along = along * 0.85, up = up),
+    )
+    let size: float32 = if tall and hung < 4 then 0.05 else if tall then 0.036 else 0.028
+    let bright = 0.2 + 0.8 * float32(shown(glow[n])) / 255
+    let ink: float32x3 = if tall then hue(turns = float32(n) * 0.21) else (1, 0.62, 0.22)
+    return ((seen(p = q * size + middle, lean = shown(lean), size = screen_size), 0, 1), q, ink * bright)
+  }
+  fragment(place: float32x2, ink: float32x3) -> color0 {
+    let far = place.x * place.x + place.y * place.y
+    if far > 1 { discard }
+    return (ink * (1 - far) * (1 - far), 0)
+  }
+  draw 3, instances = lamps
+}
+
+// The fir of fibres: thirty tips whose colour runs along them once in six seconds.
+pass fibres: graphics(screen, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x2, ink: float32x3) {
+    let q = square(at = corner(i))
+    let nth = float32(n % 10)
+    let up = fract(nth * 0.37) * 0.75
+    let middle = on_fir(fir = 2, from_foot = on_tier(tier = float32(n / 10), along = (nth + 0.5) / 5 - 1, up = up))
+    let ink = hue(turns = float32(n) * 0.031 + float32(shown(beat)) / 360)
+    return ((seen(p = q * 0.014 + middle, lean = shown(lean), size = screen_size), 0, 1), q, ink)
+  }
+  fragment(place: float32x2, ink: float32x3) -> color0 {
+    let far = place.x * place.x + place.y * place.y
+    if far > 1 { discard }
+    return (ink * (1 - far), 0)
+  }
+  draw 3, instances = 30
+}
+
+// The star on the tall fir beats once in six seconds.
+pass star: graphics(screen, blend = add) {
+  vertex(i: vertex_index) -> (position, place: float32x2, beats: float32) {
+    let q = square(at = corner(i))
+    return (
+      (seen(p = q * 0.1 + (0, 0.15), lean = shown(lean), size = screen_size), 0, 1),
+      q,
+      float32(shown(beat)) / 360
+    )
+  }
+  fragment(place: float32x2, beats: float32) -> color0 {
+    let far = place.x * place.x + place.y * place.y
+    if far > 1 { discard }
+    let ray = arms(p = turned(p = place, turns = 0.25))
+    let shine = (1 - far) * (0.25 + 0.75 * (1 - smoothstep(0, 0.16, ray)))
+    return ((1, 0.74, 0.2) * shine * (0.75 + 0.25 * cos_turns(beats)), 0)
+  }
+  draw 3
+}
+
+// Each flake has six arms and its own size and turn.
+pass snow: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, place: float32x2, turn: float32) {
+    let q = square(at = corner(i))
+    let size = 0.012 + float32(n & 7) * 0.002
+    return (
+      (seen(p = q * size + shown(flakes[n].pos), lean = shown(lean), size = screen_size), 0, 1),
+      q,
+      float32(n & 31) / 192
+    )
+  }
+  fragment(place: float32x2, turn: float32) -> color0 {
+    let far = place.x * place.x + place.y * place.y
+    if far > 1 { discard }
+    if far > 0.08 and arms(p = turned(p = place, turns = turn)) > 0.14 { discard }
+    return (0.8, 0.85, 0.94, 0.94)
+  }
+  draw 3, instances = count
+}
+
+// The glass itself: a rim, and the light of a window on its upper left, which stays where the room is.
+pass shine: graphics(screen, blend = add) {
+  vertex(i: vertex_index) -> (position, place: float32x2) {
+    let q = square(at = corner(i))
+    return ((seen(p = q * 0.9, lean = (0, 1), size = screen_size), 0, 1), q)
+  }
+  fragment(place: float32x2) -> color0 {
+    let far = place.x * place.x + place.y * place.y
+    if far > 1 { discard }
+    let rim = smoothstep(0.88, 1, far) * 0.06
+    let off = (place.x + 0.5, place.y - 0.55)
+    let window = exp(-(off.x * off.x + off.y * off.y) * 40) * 0.07
+    return ((0.8, 0.9, 1) * (rim + window), 0)
+  }
+  draw 3
+}
+
+world snowglobe {
+  rate 60
+  seat pad
+  Globe(shake = pad)
+  budget { cpu 256 KiB, gpu 1 MiB }
+}
