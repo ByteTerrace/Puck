@@ -153,6 +153,13 @@ export positional fn operate(
     let _ = TellTypes.together(&c, node, a, b)
     return Checking.Found()
   }
+  if c.fails and want.mode == .proved and (own.checks or own.divides) {
+    // What does not fit is what the `else` around is for, also inside of what works in the type of its operands, as in
+    // `(a + b) ^ c else 0`.
+    let all = whole(&c, op, a, b, Checking.Want(exact = true, is_wide = true, is_sum = true), node)
+    let to = Checking.Said(type = c.plain(a.kind), kind = a.kind, limits = Bounds.full(a.kind))
+    return placed(&c, all, to, node)
+  }
   return whole(&c, op, a, b, want, node)
 }
 

@@ -6,6 +6,7 @@ import Bounds
 import Builtins
 import Checking
 import Edges
+import Elses
 import Fixed
 import Kinds
 import Numbers
@@ -279,12 +280,18 @@ export positional fn absolute(
     let neg = Numbers.operate(&c, .subtract, c.number(x.kind, 0, x.after), x, Checking.Want(mode = .wrap), node)
     return marked(&c, Numbers.extreme(&c, .greatest, x, neg, node), a.is_cut)
   }
-  if want.exact and a.kind.is_integer() and c.range(a).low == Bounds.full(a.kind).low {
+  let range = c.range(a)
+  let has_least = a.kind.is_integer() and range.low == Bounds.full(a.kind).low
+  if has_least and want.exact {
     // The least number of a type has its opposite in the next one.
-    let range = c.range(a)
     let kind = Numbers.wider(true, range.join(Bounds.only(range.low.turned())), want.is_wide)
-    if kind == .none { return never(&c, .abs_in_a_wider_type, node) }
-    return marked(&c, Numbers.absolute(&c, Operators.into(&c, a, kind), node), a.is_cut)
+    if kind != .none { return marked(&c, Numbers.absolute(&c, Operators.into(&c, a, kind), node), a.is_cut) }
+    if not c.fails { return never(&c, .abs_in_a_wider_type, node) }
+  }
+  if has_least and c.fails and a.gives == .value and c.draft.code.type(a.value).lanes == 1 {
+    // Where that is none, or no place for it, that number takes the `else` around.
+    let ends = Bounds.Range(low = range.low.plus(Edges.of(1)), high = range.high)
+    return marked(&c, Numbers.absolute(&c, Elses.within(&c, a, ends), node), a.is_cut)
   }
   return marked(&c, Numbers.absolute(&c, a, node), a.is_cut)
 }
