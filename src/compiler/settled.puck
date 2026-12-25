@@ -33,7 +33,6 @@ import Texts
 import TrialCode
 import Tried
 import Values
-import Views
 import Weighed
 
 const nowhere: u32 = Pir.nowhere
@@ -198,7 +197,7 @@ positional fn settle(
       room.push(&sides, Side(at = test.line, of = test.function))
     }
     if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) { continue }
-    let both = weigh(&m, &room, &t, &i, terms, &by, row - 1)
+    let both = weigh(&m, &room, terms, &by, row - 1)
     if both.is_wrong {
       Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
       continue
@@ -234,12 +233,12 @@ positional fn put_fact(
   KeptProofs.put_fact(&room, &facts, &fact)
 }
 
-// What both sides of the line in the row [row] of [m] cost, for the inputs that a trial of it draws.
+// What both sides of the line in the row [row] of [m] cost where it is written. Nothing is taken as known of its
+// parameters, and the cases are drawn as they are where a line is used ([Weighed]). What a trial draws leans to the
+// ends and to the numbers of the code: that finds a mistake, and is not what is usual.
 positional fn weigh(
   m: &Pir.Module,
   room: &Supplies.Supply,
-  t: &Tried.Trial,
-  i: &Drawn.Inputs,
   terms: &[Rules.Term],
   by: &Pages.System,
   row: u32,
@@ -247,28 +246,7 @@ positional fn weigh(
   let left = stack(Lists.List(u32))
   let right = stack(Lists.List(u32))
   if not Swaps.sides_in(&room, &m, row, &left, &right) { return Weighed.Both() }
-  let tries = stack(Weighed.Cases)
-  let frame: &[u8] = room.zeros(i.bytes)
-  let few = if i.items.count == 0 then 1 else Drawn.whole(&i, Weighed.most_cases)
-  let now = stack(Drawn.Input)
-  for place in 0..u32(min(if few != 0 then few else Weighed.most_draws, Weighed.most_draws)) {
-    if any(for leaf in i.leaves.used() { leaf.points }) or room.short { break }
-    let is_made = i.items.count == 0
-        or (if few != 0 then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now))
-    if not is_made { continue }
-    Drawn.write(&i, &now, &frame)
-    let from = tries.lanes.count
-    for leaf in i.leaves.used() {
-      let bytes = leaf.type.kind.bytes()
-      for lane in 0..u32(leaf.type.lanes) {
-        room.push(&tries.lanes, Views.read_number(frame, sat(leaf.at + lane * bytes), bytes, 0u128))
-      }
-    }
-    tries.each = wrap(tries.lanes.count - from)
-    sat(tries.count += 1)
-  }
-  tries.is_whole = few != 0
-  return Weighed.weigh(&by, terms, &m, row, left.used(), right.used(), [], &tries)
+  return Weighed.weigh(&by, terms, &m, row, left.used(), right.used(), [])
 }
 
 // What is said of a line whose sides [Weighed] could not make code of to weigh them.
