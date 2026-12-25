@@ -286,7 +286,8 @@ positional fn type(
   let is_zeroed = it.form == .zeroed or it.form == .zeroed_and_compared
   if it.form == .open or it.form == .data or is_compared or is_zeroed {
     let marks: Types.Marks = (if it.form == .data then .data else .none)
-        | (if is_compared then .compared else .none) | (if is_zeroed then .zeroed else .none)
+        | (if is_compared then .compared else .none)
+        | (if is_zeroed then .zeroed else .none)
     return Checking.Known(
       type = c.entered(Types.Type(form = .open, count = it.count, name = c.run(it.name), marks = marks)),
     )

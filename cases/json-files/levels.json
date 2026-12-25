@@ -1,0 +1,4 @@
+[
+  { "name": "meadow", "size": [8, 6], "guards": [{ "sort": "tool" }, { "sort": { "food": 3 }, "at": -1.5 }] },
+  { "name": "h\u00f6hle", "size": [4, 4], "guards": [], "seed": 18446744073709551615 }
+]

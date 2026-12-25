@@ -191,7 +191,12 @@ export positional fn state(c: &Checking.Checking, rows: &Lists.List(u32)) -> [In
   let fields = members(&c, &f, c.row(c.state).is.parts)
   let bare: &[Interfaces.Member] = c.kept.zeros(length(fields))
   for k in 0..min(length(bare), length(fields)) {
-    bare[k] = Interfaces.Member(name = fields[k].name, type = fields[k].type, was = fields[k].was, called = fields[k].called)
+    bare[k] = Interfaces.Member(
+      name = fields[k].name,
+      type = fields[k].type,
+      was = fields[k].was,
+      called = fields[k].called,
+    )
   }
   made.members = bare
   made.gone = Lineages.names(&c, c.row(c.state).is.retired)
@@ -416,8 +421,7 @@ positional fn nested_crosses(c: &Checking.Checking, type: u32) -> bool depth Che
   let row = c.row(type)
   if row.is.form == .plain { return row.is.kind != .float16 }
   if row.is.form == .record {
-    return row.traits & .in_place == .none
-        and not any(for one in c.members(type) { not crosses(&c, one.type) })
+    return row.traits & .in_place == .none and not any(for one in c.members(type) { not crosses(&c, one.type) })
   }
   if row.is.form == .maybe { return crosses(&c, row.is.of) }
   return row.is.form == .none

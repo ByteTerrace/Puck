@@ -85,6 +85,9 @@ export struct Source {
   is_taken: bool = false  // Whether the next session has its file, and those of its modules.
 }
 
+/// A file that a constant of the source [source] names as [name], and what it holds.
+export struct Neighbour { source: u32 name: [u8] = "" text: [u8] = "" is_there: bool = false }
+
 /// What stands at the top of a file.
 export enum Sort: u8 { module = 0 interface = 1 platform = 2 world = 3 node = 4 }
 
@@ -202,6 +205,8 @@ export struct Session {
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
   sources: Lists.List(Source)
+  /// The files that constants name ([name_file]).
+  files: Lists.List(Neighbour)
   parts: Lists.List(Part)
   names: Indexes.Index                  // The places in [parts] of the modules and interfaces, by their names.
   /// What code can name in front of a dot: these but for those that implement an interface, and those in [beyond].
@@ -452,6 +457,13 @@ export fn name_source(s: &Session, path: [u8], text: [u8], standard: bool, named
     }
   }
   s.room.push(&s.sources, made)
+}
+
+/// Adds what the file holds that a constant names as [name] in the source that was added last, or says that there is
+/// none. Both texts have to stay.
+export fn name_file(s: &Session, name: [u8], text: [u8], is_there: bool) {
+  let source = s.sources.count - 1 else { return }
+  s.room.push(&s.files, Neighbour(source = source, name = name, text = text, is_there = is_there))
 }
 
 /// Adds a source that is read: [file] is the address of its [Files.File], which has to stay as long as [s].
@@ -995,12 +1007,12 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     let parsed = stack(Grammar.Parsed)
     if last != 0 {
       let was = &checked_at(last)[0]
-      let is_new = length(was.derives.functions) != 0
+      let is_new = was.derives.text != ""
       with_derived(&own_tree, if is_new then &was.derives else &was.takes, &made.takes, &parsed, &room)
       hand_back(&s, last)
       last = 0
     }
-    let tree = if length(made.takes.functions) != 0 then &parsed.tree else &own_tree
+    let tree = if made.takes.text != "" then &parsed.tree else &own_tree
     let shown = s.seen_by(at, &room)
     let faces = &made.checking.faces_room
     faces.open(&s.faces.source)
@@ -1033,6 +1045,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       by = &s.system()[0],
       before = one.before,
       derived = made.takes,
+      files = s.files_of(one.source, &room),
     )
     if c.hands_on {
       c.hands_on = false
@@ -1047,7 +1060,7 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
       close_at(place)
       return 0
     }
-    let has_more = length(made.derives.functions) != 0
+    let has_more = made.derives.text != ""
     if (made.asks == "" or is_lent) and not has_more { return place }
     if turn + 1 == most_turns { return place }
     wrap(s.again += 1)
@@ -1061,6 +1074,17 @@ positional fn ask_of(s: &Session, file: u64, at: u32, asked: Checker.Asked, give
     s.lent = names.used()
   }
   return 0
+}
+
+// The files that constants of the source [source] name, in a list of [room].
+positional fn files_of(s: &Session, source: u32, room: &Supplies.Supply) -> [Checking.Neighbour] {
+  let all = stack(Lists.List(Checking.Neighbour))
+  for one in s.files.used() {
+    if one.source == source {
+      room.push(&all, Checking.Neighbour(name = one.name, text = one.text, is_there = one.is_there))
+    }
+  }
+  return all.used()
 }
 
 // How often a module is checked at most, with what the check before asked for.
@@ -1081,7 +1105,7 @@ positional fn with_derived(
     let one = of.functions[k] else { break }
     own[k] = Checking.Derived(name = room.copy(one.name), type = one.type, made = room.copy(one.made))
   }
-  if length(own) == 0 { return }
+  if of.text == "" { return }
   let source = tree.tokens.source
   let end = tree.tokens.token(sat(tree.node(tree.child(0, .Module)).end - 1)).end
   let front = source[0..end] else source
@@ -1505,6 +1529,19 @@ positional fn sees_uncalled(s: &Session, at: u32, sees: [u8]) -> bool {
   return true
 }
 
+// Whether constants of the source [source] name files that hold what those of [other] held in the session [was].
+positional fn has_same_files(s: &Session, source: u32, was: &Session, other: u32) -> bool {
+  for one in s.files.used() {
+    if one.source != source { continue }
+    if not any(for before in was.files.used() {
+      before.source == other and before.name == one.name and before.is_there == one.is_there and before.text == one.text
+    }) {
+      return false
+    }
+  }
+  return true
+}
+
 // Takes what the session before made of the module or interface at [at], if it would come out the same, and returns
 // where that lies, or 0.
 positional fn take(s: &Session, at: u32) -> u64 {
@@ -1516,7 +1553,7 @@ positional fn take(s: &Session, at: u32) -> u64 {
   let place_there = s.part_before(at) else { return 0 }
   let there = &was.parts.used()[place_there] else { return 0 }
   if from.before == nowhere or there.source != from.before or there.node != one.node { return 0 }
-  if there.is_cut { return 0 }
+  if there.is_cut or not s.has_same_files(one.source, &was, there.source) { return 0 }
   if there.before != "" or one.before != "" or there.is_settled != one.is_settled or was.asked != s.asked { return 0 }
   let made = &KeptModules.made_at(there.made)[0]
   var are_alike = true
@@ -1589,6 +1626,12 @@ positional fn put_key(
   let _ = p.byte(u8(one.sort))
   let _ = p.flag(one.is_settled)
   let _ = p.digest(s.digest(source))
+  for near in s.files.used() {
+    if near.source != one.source { continue }
+    let _ = p.string(near.name)
+    let _ = p.flag(near.is_there)
+    let _ = p.digest(s.digest(near.text))
+  }
   let r = stack(Texts.Cursor(rest = made.sees))
   while r.rest != "" bound nowhere {
     let said = r.read_part('\n')
@@ -2728,11 +2771,21 @@ positional fn text_part(s: &Session, at: u32) -> KeptWholes.Part {
     name = one.name,
     sort = u8(one.sort),
     implements = one.implements,
-    text = if one.file == 0 then "" else s.digest(file_at(one.file)[0].tree.tokens.source),
+    text = if one.file == 0 then "" else s.digest(s.text_with_files(one)),
     leads = leads.used(),
     is_settled = one.is_settled,
     is_whole = one.state == .checked and not one.is_broken and not one.is_cut and one.before == "",
   )
+}
+
+// The text of the source of [one], with what the files hold that its constants name.
+positional fn text_with_files(s: &Session, one: Part) -> [u8] {
+  let source = file_at(one.file)[0].tree.tokens.source
+  if not any(for near in s.files.used() { near.source == one.source }) { return source }
+  let all = stack(Lists.List(u8))
+  s.room.push_all(&all, source)
+  for near in s.files.used() { if near.source == one.source { s.room.push_all(&all, s.digest(near.text)) } }
+  return all.used()
 }
 
 // Whether all that was read of others for the trial of the module at [at] is of parts with [marks]: the interfaces that

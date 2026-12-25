@@ -68,6 +68,7 @@ import Derived
 import Dispatches
 import Draws
 import Edited
+import Embedded
 import Endings
 import Entries
 import Escapes
@@ -190,6 +191,7 @@ export fn check(
   by: &Pages.System,
   before: [u8],
   derived: Derived.Made,
+  files: [Checking.Neighbour],
 ) -> bool {
   let c = &of.checking
   if not c.draft.take_memory(&by, first_drafted) { return false }
@@ -213,6 +215,7 @@ export fn check(
   c.before = before
   c.derived = derived.functions
   c.derived_at = derived.at
+  c.files = files
   c.is_settled = asked & .settled != .none
   c.chosen = nowhere
   c.span = Checking.Span()
@@ -234,7 +237,7 @@ export fn check(
     if asked & .waits != .none and goes_on and of.asks == "" { write_waits(&c, &of.waits) }
     if asked & .starts != .none and goes_on and of.asks == "" { write_starts(&c, &of.starts) }
     if asked & .passes != .none and goes_on and of.asks == "" { write_passes(&c, &of.passes) }
-    if of.asks == "" { of.derives = Derived.write(&c) }
+    if of.asks == "" { of.derives = Embedded.write(&c) }
     write_let_go(&c, &of.let_go)
     TellNames.flush_deferred(&c)
     TellTypes.untold(&c)
@@ -796,6 +799,11 @@ positional fn declare(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   // Tests come last, that the module is raw is known, and what it `takes` is asked where a program is put together.
   if kind == .Example or kind == .Raw or kind == .Takes { return }
+  if Embedded.is_one(&c, node) {
+    // What was written for it stands behind the other items by now.
+    if c.derived_at != 0 { return }
+    c.wants_constants = true
+  }
   if kind == .Import and is_new(&c, node, c.word(node, 1)) { Imports.declare(&c, node) }
   if kind == .Import { return }
   if kind == .Cell {
@@ -946,6 +954,12 @@ positional fn is_new(c: &Checking.Checking, node: u32, text: [u8]) -> bool {
 positional fn settled(c: &Checking.Checking, at: u32, w: &Workings.Work, lent: [u8], to: &Edited.Written) {
   let own = c.constants.get(at) else { return }
   if c.meaning(own.name).means != .constant { return }
+  if Embedded.is_one(&c, own.node) {
+    // The next check knows it, or its text is told as wrong, and then its uses say nothing more.
+    c.stop(.fault, own.node)
+    let _ = c.is_done(own.name, true)
+    return
+  }
   constant(&c, at)
   if not c.goes_on() and not c.is_unproved() {
     // These temporary functions run in the checker itself, without a witness.

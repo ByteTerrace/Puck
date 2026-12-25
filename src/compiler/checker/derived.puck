@@ -18,6 +18,7 @@
 module Derived
 import Bounds
 import Checking
+import Decimals
 import Edges
 import Json
 import Kinds
@@ -36,7 +37,7 @@ import Views
 const nowhere: u32 = Pir.nowhere
 
 // What a function of the library with an open `data` does.
-enum Does { nothing read read_next write write_canonical read_in read_next_in text_of canonical_of }
+export enum Does { nothing read read_next write write_canonical read_in read_next_in text_of canonical_of }
 
 struct Named { module: [u8] name: [u8] does: Does }
 const functions: [Named] = [
@@ -75,6 +76,10 @@ export positional fn stand_in(c: &Checking.Checking, at: u32, node: u32) -> u32 
   for one in c.derived { if one.name == name and one.type == type { return c.meaning(c.name(one.made)).at } }
   let asks = stack(Work)
   asks.does = does_of(name)
+  if asks.does == .nothing {
+    TellTypes.no_data(&c, node, type, "`Json.constant` is the whole value of a constant that says its type")
+    return nowhere
+  }
   let is_struct = c.row(led(&c, type)).is.form == .record
   let why = if reads(asks.does) and not is_struct then "it is no struct: read one that has it as a member"
       else asks.why_not(&c, type)
@@ -97,7 +102,7 @@ positional fn does_of(name: [u8]) -> Does {
 // ---- Which types are data
 
 // What is made, and of what by now. [types] are those with a name in the source, and [jobs] the functions for them.
-struct Work {
+export struct Work {
   does: Does = .nothing
   types: Lists.List(u32)
   jobs: Lists.List(Job)
@@ -109,10 +114,10 @@ struct Work {
 // The function number [nth] of those for [type]: it reads or writes a value. With a [tag], the run of a name, it is a
 // struct that lies in the object of an enum, whose member of that name says the variant.
 // For writing, [says] is the name of the variant.
-struct Job { type: u32 tag: u32 = 0 says: u32 = 0 }
+export struct Job { type: u32 tag: u32 = 0 says: u32 = 0 }
 
 // How a type looks in JSON.
-enum Shape {
+export enum Shape {
   nothing whole wide fixed unit float truth vector word flags variant optional text list grown object entries map any
   crowd own
 }
@@ -150,7 +155,7 @@ positional fn own_function(c: &Checking.Checking, type: u32, name: [u8], of: u32
   return if is_so and length(params) == 3 then word else ""
 }
 
-positional fn shape_of(w: &Work, c: &Checking.Checking, type: u32) -> Shape {
+export positional fn shape_of(w: &Work, c: &Checking.Checking, type: u32) -> Shape {
   let row = c.row(type)
   let is = row.is
   if own_function(&c, type, own_name(w.does), 0) != "" { return .own }
@@ -256,7 +261,7 @@ positional fn nested_why(
   }
 }
 
-positional fn inner(c: &Checking.Checking, type: u32) -> u32 {
+export positional fn inner(c: &Checking.Checking, type: u32) -> u32 {
   let is = c.row(type).is
   if is.form == .maybe { return is.of }
   return first(for one in c.variants(type) where one.type != 0 { one.type }) else 0
@@ -269,13 +274,13 @@ positional fn is_hidden(c: &Checking.Checking, one: Types.Part) -> bool {
 }
 
 // The name of a member or a variant in JSON.
-positional fn called(c: &Checking.Checking, one: Types.Part) -> [u8] {
+export positional fn called(c: &Checking.Checking, one: Types.Part) -> [u8] {
   return c.text(if one.called != 0 then one.called else one.name)
 }
 
 // ---- Writing source
 
-positional fn put(w: &Work, c: &Checking.Checking, parts: [[u8]]) {
+export positional fn put(w: &Work, c: &Checking.Checking, parts: [[u8]]) {
   for part in parts { c.kept.push_all(&w.text, part) }
 }
 
@@ -288,7 +293,7 @@ positional fn fresh(w: &Work, c: &Checking.Checking, first: [u8]) -> [u8] {
 }
 
 // The name of [type] in the source.
-positional fn type_name(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+export positional fn type_name(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
   let at = first_position(for one in w.types.used() where one == type) else w.types.count
   if at == w.types.count { c.kept.push(&w.types, type) }
   return c.kept.joined(["json__type_", number(&c, at + 1)])
@@ -311,7 +316,7 @@ positional fn prefix(does: Does) -> [u8] {
 }
 
 // [text] as a string of Puck, in its quotes.
-positional fn quoted(c: &Checking.Checking, text: [u8]) -> [u8] {
+export positional fn quoted(c: &Checking.Checking, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   c.kept.push(&to, '"')
   for b in text {
@@ -336,7 +341,7 @@ positional fn named(c: &Checking.Checking, name: [u8]) -> [u8] {
 }
 
 // What may stand for a [type], as a message says it.
-positional fn wanted(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
+export positional fn wanted(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
   let it = led(&c, type)
   let is = c.row(it).is
   return match shape_of(&w, &c, it) {
@@ -465,7 +470,7 @@ positional fn nested_value(
 }
 
 // Whether a text can leave the member [one] out.
-positional fn may_lack(c: &Checking.Checking, one: Types.Part) -> bool {
+export positional fn may_lack(c: &Checking.Checking, one: Types.Part) -> bool {
   return one.start != 0 or c.row(one.type).traits & .begins != .none
 }
 
@@ -1207,11 +1212,9 @@ export positional fn name_type(c: &Checking.Checking, nth: u64, type: u32) {
   c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = type)))
 }
 
-/// Writes the source of all functions that the module asked for, those of the check before and those that this one
-/// noted. All lies in memory of the checker.
-export positional fn write(c: &Checking.Checking) -> Made {
-  if c.wants.count == 0 { return Made() }
-  let w = stack(Work)
+/// Writes the source of all functions that the module asked for into [w], those of the check before and those that this
+/// one noted, and returns which stands for which. All lies in memory of the checker.
+export positional fn write(w: &Work, c: &Checking.Checking) -> [Checking.Derived] {
   let all = stack(Lists.List(Checking.Derived))
   c.kept.push_all(&all, c.derived)
   c.kept.push_all(&all, c.wants.used())
@@ -1239,7 +1242,35 @@ export positional fn write(c: &Checking.Checking) -> Made {
       if reads(does) { read_struct(&w, &c, job) } else { write_struct(&w, &c, job) }
     }
   }
-  return Made(text = w.text.used(), functions = all.used(), types = w.types.used())
+  return all.used()
+}
+
+/// The names of the members or variants of [type] in JSON, with a blank between them.
+export positional fn names_of(c: &Checking.Checking, type: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for one in if c.row(type).is.form == .choice then c.variants(type) else c.members(type) {
+    if to.count != 0 { c.kept.push(&to, ' ') }
+    c.kept.push_all(&to, called(&c, one))
+  }
+  return to.used()
+}
+
+/// The number [of] in decimal digits without an exponent, as the source of Puck has it.
+export positional fn plain_decimal(w: &Work, c: &Checking.Checking, of: Decimals.Shortest, is_negative: bool) -> [u8] {
+  let _ = w
+  let digits = c.kept.decimal(of.digits)
+  let to = stack(Lists.List(u8))
+  if is_negative { c.kept.push(&to, '-') }
+  let front = i64(length(digits)) + of.power
+  if front <= 0 { c.kept.push_all(&to, "0.") }
+  for _ in 0..clamp(-front, 0, 400) { c.kept.push(&to, '0') }
+  for k in 0..length(digits) {
+    if k != 0 and i64(k) == front { c.kept.push(&to, '.') }
+    c.kept.push(&to, digits[k])
+  }
+  for _ in 0..clamp(of.power, 0, 400) { c.kept.push(&to, '0') }
+  if of.power >= 0 { c.kept.push_all(&to, ".0") }
+  return to.used()
 }
 
 // Writes the function that is called, which does [own] with a value of the type of [one].

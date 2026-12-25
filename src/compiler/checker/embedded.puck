@@ -1,0 +1,491 @@
+/// Constants whose value stands in a file beside the source, or in a text of JSON:
+///
+///     const page: [u8] = file("page.html")
+///     const levels: [Level] = Json.constant(file("levels.json"))
+///
+/// Both are written only as the whole value of a constant that says its type. The first check of a module meets them
+/// ([is_one]) and stops at each. Then [write] makes the same declaration with the value as a list, a struct or a text
+/// of Puck, and the next check has that in the place of the author's. So such a constant is one like any other: it lies
+/// in the program as it is, and nothing is read while that runs.
+///
+/// What a type says of its values is asked here, so that a message names the file, the line and the member, in the
+/// words that [Json.message] has for a program that reads the same.
+module Embedded
+import Bounds
+import Checking
+import Decimals
+import Derived
+import Edges
+import Expressions
+import Json
+import Kinds
+import Lists
+import Pir
+import Tables
+import TellTypes
+import Texts
+import Types
+import Utf8
+
+const nowhere: u32 = Pir.nowhere
+
+/// Whether the item [node] is a constant whose value comes from such a text.
+export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Constant or c.count(node) != 2 { return false }
+  return is_file(&c, c.part(node, 1)) or is_json(&c, c.part(node, 1))
+}
+
+positional fn is_file(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Invoke and c.word(node, 0) == "file" and c.word(node, 1) == "("
+}
+
+positional fn is_json(c: &Checking.Checking, node: u32) -> bool {
+  return c.kind(node) == .Invoke
+      and c.word(node, 0) == "Json"
+      and c.word(node, 1) == "."
+      and c.word(node, 2) == "constant"
+}
+
+/// The text that the call [node] of `file` or the text [node] is, or `none` once it is told why there is none. [name]
+/// gets the name of the file.
+positional fn text_of(c: &Checking.Checking, node: u32, name: &Named) -> [u8]? {
+  if c.kind(node) == .Text { return c.tree.tokens.value(c.tree.node(node).first) }
+  let first = c.first(c.first(c.part(node, 1)))
+  if not is_file(&c, node) or c.count(c.part(node, 1)) != 1 or c.kind(first) != .Text {
+    TellTypes.no_file(&c, node, "it takes one text, such as `file(\"levels.json\")`")
+    return none
+  }
+  name.text = c.tree.tokens.value(c.tree.node(first).first)
+  for one in c.files {
+    if one.name != name.text { continue }
+    if one.text == "" and not one.is_there {
+      TellTypes.no_file(&c, first, "no file of this name lies beside the source")
+      return none
+    }
+    if not Utf8.valid(bytes = one.text) {
+      TellTypes.no_file(&c, first, "it is no text in UTF-8")
+      return none
+    }
+    return one.text
+  }
+  TellTypes.no_file(&c, first, "the name goes from the folder of the source down, with `/` between its parts")
+  return none
+}
+
+struct Named { text: [u8] = "" }
+
+/// Writes all that a module asked for: the code for its types ([Derived]) and its constants of this sort. All lies in
+/// memory of the checker.
+export positional fn write(c: &Checking.Checking) -> Derived.Made {
+  if c.wants.count == 0 and not c.wants_constants { return Derived.Made() }
+  let w = stack(Derived.Work)
+  let functions = Derived.write(&w, &c)
+  let module = c.child(0, .Module)
+  var at = c.first(module)
+  var are_right = true
+  while at != nowhere bound nowhere {
+    if is_one(&c, at) { constant(&w, &c, at) }
+    // What is told is told of this check, so there is no other one.
+    if not c.is_done(0, false) { are_right = false }
+    at = c.after(module, at)
+  }
+  if not are_right { return Derived.Made() }
+  return Derived.Made(text = w.text.used(), functions = functions, types = w.types.used())
+}
+
+positional fn constant(w: &Derived.Work, c: &Checking.Checking, node: u32) {
+  let value = c.part(node, 1)
+  let head = c.tree.tokens.source[c.start(node)..c.start(value)] else ""
+  let name = stack(Named)
+  if is_file(&c, value) {
+    let text = text_of(&c, value, &name) else { return }
+    w.put(&c, [head, Derived.quoted(&c, text), "\n"])
+    return
+  }
+  let inner = c.first(c.first(c.part(value, 1)))
+  let text = text_of(&c, inner, &name) else { return }
+  let r = stack(Json.Reader(text = text))
+  let own = stack(Json.Reader(text = text))
+  let from = w.text.count
+  w.put(&c, [head])
+  if r.check() {
+    // A text that is right has a value.
+    let at = own.begin() else { return }
+    let _ = listed(&w, &c, &own, at, c.part(node, 0), "")
+  } else {
+    own = r
+  }
+  w.put(&c, ["\n"])
+  if own.fault == .none { return }
+  w.text.truncate(from)
+  let front = if name.text == "" then "" else c.kept.joined([name.text, ":"])
+  let room: &[u8] = c.kept.zeros(400)
+  TellTypes.no_constant(&c, inner, c.kept.joined([front, own.message(&room)]))
+}
+
+// Writes the value at [at] as one of the type that [node] says, which can be that of a table. Returns the place behind it,
+// or 0 once [r] says what is wrong.
+positional fn listed(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  node: u32,
+  name: [u8],
+) -> u64 depth 64 bound 1048576 {
+  let kind = c.kind(node)
+  let of = c.part(node, 0)
+  let inner = c.kind(of)
+  if kind != .ArrayType and kind != .ViewType {
+    let type = Expressions.said(&c, node).type
+    return if c.goes_on() then value(&w, &c, &r, at, type, name) else 0
+  }
+  let is_rows = inner == .ArrayType or inner == .ViewType
+  if not is_rows {
+    let each = Expressions.said(&c, of).type
+    if not c.goes_on() { return 0 }
+    if kind == .ViewType and each == c.plain(.u8) { return text(&w, &c, &r, at, name) }
+  }
+  let size = if kind == .ArrayType then Expressions.size_of(&c, c.part(node, 1), Tables.most) else Expressions.Sized()
+  if not c.goes_on() { return 0 }
+  if size.by != 0 { return by_names(&w, &c, &r, at, of, size.by, name) }
+  var here = r.into_list(at)
+  if here == 0 { return r.stop_in(name, "a list") }
+  w.put(&c, ["["])
+  var many: u32 = 0
+  while not r.is_end(here) bound greatest(u32) {
+    if many != 0 { w.put(&c, [", "]) }
+    many = sat(many + 1)
+    here = listed(&w, &c, &r, here, of, name) else { return r.stop(.deep, here) }
+    if here == 0 { return 0 }
+    here = r.next_element(here)
+    if here == 0 { return 0 }
+  }
+  if size.count != 0 and many != size.count {
+    return r.outside(at, name, c.kept.joined(["a list of ", c.kept.decimal(size.count), " elements"]))
+  }
+  w.put(&c, ["]"])
+  return r.out_of(here)
+}
+
+// Writes the object at [at] as a table with an element for each variant of [by].
+positional fn by_names(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  of: u32,
+  by: u32,
+  name: [u8],
+) -> u64 {
+  let all = c.variants(by)
+  let seen: &[bool] = c.kept.zeros(length(all))
+  var here = r.into_object(at)
+  if here == 0 { return r.stop_in(name, "an object") }
+  w.put(&c, ["["])
+  var is_first = true
+  while not r.is_end(here) bound greatest(u32) {
+    let own = read_name(&c, &r, here)
+    if own.end == 0 { return 0 }
+    let nth = first_position(for one in all where Derived.called(&c, one) == own.text) else {
+      return r.unknown(own.text, here, own.end, Derived.names_of(&c, by))
+    }
+    let is_seen = seen[nth] else true
+    if is_seen { return r.again(own.text, here) }
+    seen[nth] = true else { return 0 }
+    w.put(&c, [if is_first then "" else ", ", c.text(all[nth].name), " = "])
+    is_first = false
+    here = listed(&w, &c, &r, own.end, of, own.text) else { return r.stop(.deep, here) }
+    if here == 0 { return 0 }
+    here = r.next_member(here)
+    if here == 0 { return 0 }
+  }
+  if let nth = first_position(for one in seen where not one) {
+    let _ = r.stop(.missing, here)
+    return r.stop_in(Derived.called(&c, all[nth] else Types.Part()), "")
+  }
+  w.put(&c, ["]"])
+  return r.out_of(here)
+}
+
+positional fn read_name(c: &Checking.Checking, r: &Json.Reader, at: u64) -> Json.Name {
+  r.room = c.kept.zeros(sat(Json.past_value(r.text, at) - at))
+  r.used = 0
+  return r.read_name(at)
+}
+
+positional fn text(w: &Derived.Work, c: &Checking.Checking, r: &Json.Reader, at: u64, name: [u8]) -> u64 {
+  r.room = c.kept.zeros(sat(Json.past_value(r.text, at) - at))
+  r.used = 0
+  let own = r.read_text(at)
+  if own.end == 0 { return r.stop_in(name, "a text") }
+  w.put(&c, [Derived.quoted(&c, own.text)])
+  return own.end
+}
+
+// Writes the value at [at] as one of [type]. Returns the place behind it, or 0.
+positional fn value(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  name: [u8],
+) -> u64 depth 64 bound 1048576 {
+  let is = c.row(type).is
+  let wants = w.wanted(&c, type)
+  match w.shape_of(&c, type) {
+    whole, wide, fixed, unit, float { return number(&w, &c, &r, at, type, name, wants) }
+    truth {
+      let own = r.read_truth(at)
+      if own.end == 0 { return r.stop_in(name, wants) }
+      w.put(&c, [if own.is_so then "true" else "false"])
+      return own.end
+    }
+    vector {
+      let one = c.entered(Types.Type(form = .plain, kind = is.kind, lanes = 1, low = is.low, high = is.high))
+      return some(&w, &c, &r, at, one, is.lanes, "(", ")", name, wants)
+    }
+    text { return text(&w, &c, &r, at, name) }
+    word {
+      let own = r.read_text(at)
+      if own.end == 0 { return r.stop_in(name, wants) }
+      let one = first(for one in c.variants(type) where Derived.called(&c, one) == own.text) else {
+        return r.outside(at, name, wants)
+      }
+      w.put(&c, [".", c.text(one.name)])
+      return own.end
+    }
+    flags {
+      var here = r.into_list(at)
+      if here == 0 { return r.stop_in(name, wants) }
+      w.put(&c, [w.type_name(&c, type), "("])
+      var bits: u64 = 0
+      while not r.is_end(here) bound greatest(u32) {
+        let own = r.read_text(here)
+        if own.end == 0 { return r.stop_in(name, wants) }
+        let one = first(for one in c.variants(type) where Derived.called(&c, one) == own.text) else {
+          return r.outside(here, name, wants)
+        }
+        bits = bits | wrap(u64(c.limit_of(one.number)))
+        here = r.next_element(own.end)
+        if here == 0 { return 0 }
+      }
+      w.put(&c, [c.kept.decimal(bits), ")"])
+      return r.out_of(here)
+    }
+    optional {
+      if r.is_null(at) {
+        w.put(&c, ["none"])
+        return at + 4 else 0
+      }
+      return value(&w, &c, &r, at, Derived.inner(&c, type), name)
+    }
+    variant { return variant(&w, &c, &r, at, type, name, wants) }
+    grown, list { return some(&w, &c, &r, at, is.of, if is.form == .array then is.count else 0, "[", "]", name, wants) }
+    object { return struct_of(&w, &c, &r, at, type, 0, name, wants) }
+    nothing, entries, map, any, crowd, own {
+      let _ = r.stop(.kind, at)
+      return r.stop_in(
+        name,
+        c.kept.joined(["a value that no constant of the type `", TellTypes.name(&c, type), "` can hold"]),
+      )
+    }
+  }
+}
+
+// Writes the elements of the list at [at], as many as [count] says if that is not 0.
+positional fn some(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  of: u32,
+  count: u32,
+  opens: [u8],
+  closes: [u8],
+  name: [u8],
+  wants: [u8],
+) -> u64 {
+  var here = r.into_list(at)
+  if here == 0 { return r.stop_in(name, wants) }
+  w.put(&c, [opens])
+  var many: u32 = 0
+  while not r.is_end(here) bound greatest(u32) {
+    if many != 0 { w.put(&c, [", "]) }
+    many = sat(many + 1)
+    if count != 0 and many > count { return r.outside(at, name, wants) }
+    here = value(&w, &c, &r, here, of, name) else { return r.stop(.deep, here) }
+    if here == 0 { return 0 }
+    here = r.next_element(here)
+    if here == 0 { return 0 }
+  }
+  if count != 0 and many != count { return r.outside(at, name, wants) }
+  w.put(&c, [closes])
+  return r.out_of(here)
+}
+
+positional fn number(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  name: [u8],
+  wants: [u8],
+) -> u64 {
+  let is = c.row(type).is
+  let own = r.read_decimal(at)
+  if own.end == 0 { return r.stop_in(name, wants) }
+  let limits = c.limits(type).meet(Bounds.full(is.kind))
+  if is.kind.is_integer() {
+    let size = Decimals.whole_of(r.text, own) else { return r.outside(at, name, wants) }
+    let digits = c.kept.joined([if own.is_negative and size != 0 then "-" else "", c.kept.decimal(size)])
+    let end = Edges.parsed(digits) else { return r.outside(at, name, wants) }
+    if not Bounds.only(end).within(limits) { return r.outside(at, name, wants) }
+    w.put(&c, [digits])
+    return own.end
+  }
+  let to = stack([u8; Texts.longest_number])
+  if is.kind == .float32 {
+    let bits = Decimals.bits_of(r.text, own, Decimals.single) else { return r.outside(at, name, wants) }
+    w.put(&c, [w.plain_decimal(&c, Decimals.shortest_of(bits, Decimals.single), own.is_negative)])
+    return own.end
+  }
+  if is.kind == .fixed64 {
+    let x = Decimals.fixed64_of(r.text, own) else { return r.outside(at, name, wants) }
+    if not Bounds.exactly(raw(x)).within(limits) { return r.outside(at, name, wants) }
+    w.put(&c, [Texts.decimal_fixed64(x, &to)])
+  } else {
+    let x = Decimals.unit64_of(r.text, own) else { return r.outside(at, name, wants) }
+    if not Bounds.exactly(raw(x)).within(limits) { return r.outside(at, name, wants) }
+    w.put(&c, [Texts.decimal_unit64(x, &to)])
+  }
+  return own.end
+}
+
+// Writes the struct at [at], whose object may have the member [tag] beside its own.
+positional fn struct_of(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  tag: u32,
+  name: [u8],
+  wants: [u8],
+) -> u64 depth 64 bound 1048576 {
+  let is = c.row(type).is
+  let all = c.members(type)
+  let by_order = is.marks & .positional != .none
+  if by_order {
+    var here = r.into_list(at)
+    if here == 0 { return r.stop_in(name, wants) }
+    w.put(&c, [w.type_name(&c, type), "("])
+    for k in 0..length(all) {
+      if r.is_end(here) {
+        if any(for i in k..length(all) { not Derived.may_lack(&c, all[i]) }) {
+          return r.outside(at, name, "more elements")
+        }
+        break
+      }
+      if k != 0 { w.put(&c, [", "]) }
+      here = value(&w, &c, &r, here, all[k].type, c.text(all[k].name)) else { return r.stop(.deep, here) }
+      if here == 0 { return 0 }
+      here = r.next_element(here)
+      if here == 0 { return 0 }
+    }
+    if not r.is_end(here) { return r.outside(at, name, "fewer elements") }
+    w.put(&c, [")"])
+    return r.out_of(here)
+  }
+  // The members stand in the order of the declaration in the source, whatever that of the text is.
+  let places: &[u64] = c.kept.zeros(length(all))
+  let has: &[bool] = c.kept.zeros(length(all))
+  var here = r.into_object(at)
+  if here == 0 { return r.stop_in(name, wants) }
+  while not r.is_end(here) bound greatest(u32) {
+    let own = read_name(&c, &r, here)
+    if own.end == 0 { return 0 }
+    if tag == 0 or own.text != c.text(tag) {
+      let nth = first_position(for one in all where Derived.called(&c, one) == own.text) else {
+        return r.unknown(own.text, here, own.end, Derived.names_of(&c, type))
+      }
+      let is_seen = has[nth] else true
+      if is_seen { return r.again(own.text, here) }
+      has[nth] = true else { return 0 }
+      places[nth] = own.end else { return 0 }
+    }
+    here = r.pass(own.end)
+    if here == 0 { return 0 }
+    here = r.next_member(here)
+    if here == 0 { return 0 }
+  }
+  let end = r.out_of(here)
+  w.put(&c, [w.type_name(&c, type), "("])
+  var is_first = true
+  for k in 0..length(all) {
+    let own = Derived.called(&c, all[k])
+    let is_there = has[k] else false
+    if not is_there {
+      if Derived.may_lack(&c, all[k]) { continue }
+      let _ = r.stop(.missing, here)
+      return r.stop_in(own, "a value")
+    }
+    w.put(&c, [if is_first then "" else ", ", c.text(all[k].name), " = "])
+    is_first = false
+    let done = value(&w, &c, &r, places[k] else 0, all[k].type, own) else { return r.stop(.deep, at) }
+    if done == 0 { return 0 }
+  }
+  w.put(&c, [")"])
+  return end
+}
+
+positional fn variant(
+  w: &Derived.Work,
+  c: &Checking.Checking,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  name: [u8],
+  wants: [u8],
+) -> u64 {
+  let all = c.variants(type)
+  let tag = c.row(type).is.called
+  if tag != 0 {
+    let own = r.tag_of(at, c.text(tag))
+    if own.end == 0 { return r.stop_in(name, wants) }
+    let one = first(for one in all where Derived.called(&c, one) == own.text) else { return r.outside(at, name, wants) }
+    w.put(&c, [".", c.text(one.name)])
+    if one.type == 0 { return r.only_tag(at, c.text(tag)) }
+    w.put(&c, ["("])
+    let end = struct_of(&w, &c, &r, at, one.type, tag, name, wants) else { return r.stop(.deep, at) }
+    w.put(&c, [")"])
+    return end
+  }
+  if (r.text[at] else 0) == '"' {
+    let own = r.read_text(at)
+    if own.end == 0 { return r.stop_in(name, wants) }
+    let one = first(for one in all where one.type == 0 and Derived.called(&c, one) == own.text) else {
+      return r.outside(at, name, wants)
+    }
+    w.put(&c, [".", c.text(one.name)])
+    return own.end
+  }
+  var here = r.into_object(at)
+  if here == 0 { return r.stop_in(name, wants) }
+  if r.is_end(here) { return r.outside(at, name, wants) }
+  let own = read_name(&c, &r, here)
+  if own.end == 0 { return 0 }
+  let one = first(for one in all where one.type != 0 and Derived.called(&c, one) == own.text) else {
+    return r.outside(at, name, wants)
+  }
+  w.put(&c, [".", c.text(one.name), "("])
+  here = value(&w, &c, &r, own.end, one.type, own.text) else { return r.stop(.deep, here) }
+  if here == 0 { return 0 }
+  here = r.next_member(here)
+  if here == 0 { return 0 }
+  if not r.is_end(here) { return r.outside(at, name, wants) }
+  w.put(&c, [")"])
+  return r.out_of(here)
+}

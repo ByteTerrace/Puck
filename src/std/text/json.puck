@@ -66,6 +66,12 @@ export fn write(w: &Writer, value: T) -> bool where T in data { }
 /// made. Returns `false` for a number that is not the same with 64 bits and a floating point, such as one past 2^53.
 export fn write_canonical(w: &Writer, value: T) -> bool where T in data { }
 
+/// Returns the value that [text] is, for a constant, which it is all of. The text is one in quotes or a file beside the
+/// source. It is read while the program is made, and what is wrong with it is told then:
+///
+///     const levels: [Level] = Json.constant(file("levels.json"))
+export fn constant(text: [u8]) -> T where T in data { }
+
 // ---- What a text may be
 
 /// What a text may have beside what RFC 8259 allows, and what of a value may be passed by.
