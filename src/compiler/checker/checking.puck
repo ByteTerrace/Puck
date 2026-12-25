@@ -216,10 +216,15 @@ export struct End {
   value: u32 = nowhere
   of: u32 = nowhere      /// The local, where a loop on trial notes what was done to one.
   range: Bounds.Range = Bounds.Range()
-  steady: bool = false   /// Whether all that a loop does with it is to add to it.
+  steady: bool = false   /// Whether all that a loop does with it is to add to it,
+  can_lie: bool = false  /// or whether it is a number that the loop sets otherwise, of which a trial can say where,
+  is_given: bool = false  /// and whether something in the loop does more than move it: then the trial is worth it.
   /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
   gain: Gains.Gain? = none
 }
+
+/// What the assignment [node] of a loop on trial added to a variable. The walk whose code stays asks whether it does.
+export struct Move { node: u32 range: Bounds.Range holds: bool = true }
 
 /// A local, or a value that stays what it is.
 export struct Side { at: u32 = nowhere is_local: bool = false }
@@ -236,6 +241,9 @@ export struct Turn {
   pairs: Spans.Span = Spans.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
   is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
+  checks: bool = false    /// Whether its code stays, so that what trials found has to hold where it ends.
+  strays: bool = false    /// Whether some of that did not.
+  told: u32 = 0           /// How many mistakes were told when it began.
 }
 
 /// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.
@@ -1274,6 +1282,7 @@ export struct Checking {
   owns: Lists.List(Function)     /// The function as it was known where walks began of which nothing is kept ([Looks]).
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
+  moves: Lists.List(Move)        /// What the loops that are walked now took for the steps of their variables.
   gained: Lists.List(End)        /// The values that a loop on trial gave its variables, each with what is known of it.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn

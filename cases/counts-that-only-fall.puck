@@ -1,0 +1,52 @@
+/// A count that only falls stays at most at what it was, and one that only rises at least there.
+module CountsThatOnlyFall
+
+fn met(v: &[u32], w: [u32], from: u32, end: u32, k: u32, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  if deep > 0 { return met(v = &v, w = w, from = from, end = end, k = k, deep = deep - 1) }
+  if end >= length(v) or end >= length(w) { return 0 }
+  var i = from
+  var j = end
+  var sum: u32 = 0
+  while wrap(i + 4) < j bound 1000 {
+    v[j] = wrap((w[j] | k) + u32(1))
+    wrap(sum += (w[j] & w[j]) & u32(1))
+    wrap(i += 1)
+    sat(j -= 1)
+  }
+  return wrap(i * 31 + j * 7 + sum)
+}
+
+// No sum comes round where the question before it keeps that away.
+fn asked(v: [u32], end: u32) -> u32 {
+  if end >= length(v) { return 0 }
+  var j = end
+  var sum: u32 = 0
+  while j > 0 bound 1000 {
+    sum = wrap(sum * 3 + v[j])
+    wrap(j -= 1)
+  }
+  return sum
+}
+
+fn up(row: [u32; 65], from: u32 in 9..) -> u32 {
+  var d = from
+  var sum: u32 = 0
+  while d <= 72 bound 1000 {
+    sum = wrap(sum * 3 + row[72 - d])
+    wrap(d += 1)
+  }
+  return sum
+}
+
+example {
+  let v = stack([u32; 12])
+  let w: [u32] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8]
+  met(v = &v, w = w, from = 0, end = 11, k = 2, deep = 1) == 4 * 31 + 7 * 7 + 3
+  v[11] == 11 and v[8] == 8 and v[7] == 0
+  met(v = &v, w = w, from = 0, end = 12, k = 2, deep = 1) == 0
+  asked(v = w, end = 3) == 1 * 9 + 4 * 3 + 1
+  let row = stack([u32; 65])
+  row[63] = 5
+  row[0] = 1
+  up(row = row, from = 71) == 1 and up(row = row, from = 72) == 1 and up(row = row, from = 80) == 0
+}

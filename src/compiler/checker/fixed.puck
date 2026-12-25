@@ -953,7 +953,8 @@ export positional fn limited(
   if not c.goes_on() { return value }
   let low = if from.kind.is_fixed() then from else lifted(&c, from, value.kind, node)
   let high = if to.kind.is_fixed() then to else lifted(&c, to, value.kind, node)
-  if low.kind != value.kind or high.kind != value.kind { c.stop(.clamp_of_other_types, node) }
+  if low.kind != value.kind { return TellTypes.together(&c, node, value, low) }
+  if high.kind != value.kind { return TellTypes.together(&c, node, value, high) }
   let f = plan_of(&c, value, node)
   let a = plan_of(&c, low, node)
   let b = plan_of(&c, high, node)
