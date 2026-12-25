@@ -1,6 +1,7 @@
 /// Runs code that the compiler has just made, in this very process ([TrialCode.Host]). Each call is one of [Faults], so
 /// a fault ends the call and not `puckc`. Another thread looks at what runs, and ends a call that does not end.
 raw module Runs
+import Answered
 import Bytes
 import Cpu
 import Faults
@@ -51,10 +52,29 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     upper = Cpu.isa_level() == 2,
     sha = Cpu.features() & .sha != .none,
     windows = Os.system == "win",
-    maker = cpuid(leaf = 0, subleaf = 0),
-    model = cpuid(leaf = 1, subleaf = 0).x,
+    answers = Answered.told(asked()),
   )
   return true
+}
+
+/// Has [to] run code as if this processor had neither ISA 2 nor SHA instructions.
+export fn lessen(to: &TrialCode.Host) {
+  to.upper = false
+  to.sha = false
+  to.answers = Answered.least(to.answers)
+}
+
+// Asks for all that [Answered.Answers] has. The leaves 0 and 1 are on every processor with ISA 1, and so is XCR0.
+fn asked() -> Answered.Answers {
+  var all = Answered.Answers(
+    first = cpuid(leaf = 0, subleaf = 0),
+    one = cpuid(leaf = 1, subleaf = 0),
+    extended = cpuid(leaf = 0x80000000, subleaf = 0),
+    saved = xcr0(),
+  )
+  if all.first.x >= 7 { all.seven = cpuid(leaf = 7, subleaf = 0) }
+  if all.extended.x >= 0x80000001 { all.more = cpuid(leaf = 0x80000001, subleaf = 0) }
+  return all
 }
 
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {

@@ -1,0 +1,205 @@
+/// What a processor answers, for code that is only tried. Code asks it with `cpuid` and `xcr0`, and mostly once, for a
+/// cell that keeps what came of that. What such code does follows from the answers, so whoever keeps results of it
+/// ([KeptTrials]) has them in the key.
+///
+/// The code gets them from there too: [tell] puts the answers in the place of the steps that ask. So a trial knows
+/// nothing of the processor that its key does not have, whichever core it runs on, and nobody has to believe that the
+/// processor says the same twice. A trial can also be told of a processor that has less than this one ([least]).
+///
+/// A step is told only what it names by constants, and only a leaf of [Answers]. Any other one stays and asks
+/// ([has_open]).
+module Answered
+import Arenas
+import Lists
+import PirText
+import Pir
+import Spans
+import Supplies
+import Texts
+
+/// What CPUID says of a leaf with the subleaf 0, as EAX, EBX, ECX and EDX, and the register XCR0. These are the leaves
+/// that `Cpu` asks for. One that the processor does not have is zeros.
+export struct Answers {
+  first: u32x4 = u32x4(0)     /// The leaf 0: who made the processor.
+  one: u32x4 = u32x4(0)       /// The leaf 1, of which [told] is all that a trial gets.
+  seven: u32x4 = u32x4(0)     /// The leaf 7.
+  extended: u32x4 = u32x4(0)  /// The leaf 0x80000000,
+  more: u32x4 = u32x4(0)      /// and the one behind it.
+  saved: u64 = 0              /// XCR0: the registers that the system saves.
+}
+
+/// [answers] without the number of the core that gave them, which lies in the highest byte of EBX of the leaf 1 (Intel
+/// SDM, Volume 2, CPUID). It is another one each time that the system moves the thread.
+export positional fn told(answers: Answers) -> Answers {
+  var made = answers
+  made.one = (answers.one.x, answers.one.y & 0xFFFFFF, answers.one.z, answers.one.w)
+  return made
+}
+
+// The bits of EBX of the leaf 7 that ISA 1 asks for, BMI1, AVX2 and BMI2, and the states of XCR0 that it needs with
+// that of the x87 unit (`spec/abi.md` §1).
+const least_seven: u32 = (1 << 3) | (1 << 5) | (1 << 8)
+const least_saved: u64 = (1 << 0) | (1 << 1) | (1 << 2)
+
+/// What a processor of the same maker and model would answer that has of the leaf 7 only what ISA 1 asks for: neither
+/// ISA 2 nor SHA instructions.
+export positional fn least(answers: Answers) -> Answers {
+  var made = answers
+  made.seven = (0, answers.seven.y & least_seven, 0, 0)
+  made.saved = answers.saved & least_saved
+  return made
+}
+
+/// Puts all of [answers] behind [to], for a key.
+export positional fn put(answers: Answers, room: &Supplies.Supply, to: &Lists.List(u32)) {
+  for leaf in stack([answers.first, answers.one, answers.seven, answers.extended, answers.more]) {
+    room.push_all(&to, [leaf.x, leaf.y, leaf.z, leaf.w])
+  }
+  room.push_all(&to, [wrap(u32(answers.saved)), wrap(u32(answers.saved >> 32))])
+}
+
+// The number that [value] of [body] is, if a constant says it.
+positional fn number_of(body: &Pir.Body, value: u32) -> u32? {
+  let step = body.steps[(body.values[value] else Pir.Value(step = Pir.nowhere)).step] else { return none }
+  if step.op != .constant { return none }
+  let lane = step.extra.each(body.numbers)[0] else { return none }
+  return u32(lane) else none
+}
+
+// What [step] of [body] is told, which has as many lanes as it gives, or nothing for one that asks for something else.
+positional fn answer(answers: Answers, body: &Pir.Body, step: Pir.Step, to: &[u128; 4]) -> [u128] {
+  if step.op == .enabled_state {
+    to[0] = answers.saved
+    return to[0..1]
+  }
+  if step.op != .processor { return to[0..0] }
+  let reads = Pir.reads(of = &body, step = step)
+  let leaf = number_of(&body, reads[0] else Pir.nowhere) else { return to[0..0] }
+  let below = number_of(&body, reads[1] else Pir.nowhere) else { return to[0..0] }
+  if below != 0 { return to[0..0] }
+  let found = match leaf {
+    0 { answers.first }
+    1 { answers.one }
+    7 { answers.seven }
+    0x80000000 { answers.extended }
+    0x80000001 { answers.more }
+    else { return to[0..0] }
+  }
+  to[0] = found.x
+  to[1] = found.y
+  to[2] = found.z
+  to[3] = found.w
+  return to
+}
+
+positional fn asks(op: Pir.Op) -> bool { return op == .processor or op == .enabled_state }
+
+/// Whether [m] has a step that asks for something that [tell] does not know: another leaf, or one that is worked out,
+/// or the time.
+export positional fn has_open(m: &Pir.Module) -> bool {
+  let body = stack(Pir.Body)
+  let lanes = stack([u128; 4])
+  for f in m.functions.used() {
+    let steps = f.steps.each(m.steps.used())
+    if any(for one in steps { one.op == .stamp }) { return true }
+    if not any(for one in steps { asks(one.op) }) { continue }
+    if not Pir.show(of = &m, function = f, to = &body) { return true }
+    for step in body.steps {
+      if asks(step.op) and length(answer(Answers(), &body, step, &lanes)) == 0 { return true }
+    }
+  }
+  return false
+}
+
+/// Has the steps of [m] that ask for one of [answers] be constants with that. The rows of [m] are its own, and new ones
+/// are from [room].
+export positional fn tell(m: &Pir.Module, answers: Answers, room: &Supplies.Supply) {
+  let body = stack(Pir.Body)
+  let lanes = stack([u128; 4])
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if not any(for one in f.steps.each(m.steps.used()) { asks(one.op) }) { continue }
+    if not Pir.show(of = &m, function = f, to = &body) { continue }
+    // The numbers of a function lie side by side, so all of them go where there is room for more.
+    let numbers = stack(Lists.List(u128))
+    room.push_all(&numbers, body.numbers)
+    for at in 0..f.steps.count {
+      let step = body.steps[at] else { break }
+      let said = answer(answers, &body, step, &lanes)
+      if length(said) == 0 { continue }
+      let made = Pir.Step(
+        op = .constant,
+        results = step.results,
+        extra = room.put_all(&numbers, said),
+        mark = step.mark,
+      )
+      m.steps.used()[u64(f.steps.at) + at] = made else { break }
+    }
+    let own = room.put_all(&m.numbers, numbers.used())
+    if let one = &m.functions.used()[k] {
+      one.numbers = own
+      one.sound = .new
+    }
+  }
+}
+
+const sample: [u8] = """
+module m
+
+fn @asks(%n: u32) -> (u32) effect node {
+  %a = const u32 7
+  %b = const u32 0
+  %c = cpuid %a, %b
+  %d = xcr0
+  %e = cpuid %b, %b
+  %f = extract %c, 1
+  return %f
+}
+
+fn @other(%n: u32) -> (u32) effect node {
+  %b = const u32 0
+  %c = cpuid %n, %b
+  %f = extract %c, 1
+  return %f
+}
+
+"""
+
+// Whether the step [at] of [body] is a constant of [lanes].
+positional fn says(body: &Pir.Body, at: u32, lanes: [u128]) -> bool {
+  let step = body.steps[at] else { return false }
+  return step.op == .constant and step.extra.each(body.numbers) == lanes
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  let why = stack(Texts.Writer(to = stack([u8; 256])))
+  PirText.read(source = sample, to = &m, told = &why, from = &room.from)
+  // The second function works out which leaf it asks for.
+  has_open(&m)
+  let answers = Answers(first = (1, 2, 3, 4), seven = (5, 6, 7, 8), saved = 9)
+  tell(&m, answers, &room)
+  let body = stack(Pir.Body)
+  Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body)
+  not any(for step in body.steps { asks(step.op) })
+  says(&body, 2, [5, 6, 7, 8]) and says(&body, 3, [9]) and says(&body, 4, [1, 2, 3, 4])
+  // What asks for something that nobody knows stays.
+  Pir.show(of = &m, function = m.functions.get(1) else Pir.Function(), to = &body)
+  any(for step in body.steps { asks(step.op) }) and has_open(&m)
+  m.functions.truncate(1)
+  not has_open(&m)
+}
+
+example {
+  let all = ~0u32
+  let full = Answers(one = u32x4(all), seven = u32x4(all), saved = 0xFF)
+  let less = least(full)
+  less.one == full.one and less.seven == (0, 0x128, 0, 0) and less.saved == 7
+  // Only the number of the core goes.
+  let here = told(full)
+  here.one == (all, 0xFFFFFF, all, all) and here.seven == full.seven and here.saved == full.saved
+}

@@ -96,6 +96,7 @@ export struct State {
   kept: [Place; 64]
   jumps: u32 = 0             // How many there are
   jumped: [u32; 256] = 0     // of the places of taken jumps, each once, the last one first. 0 is one that nobody knows.
+  again: u32 = 0             // How often the last one was taken without another one between.
   words: [Word; 128]  // By the low bits of their place.
   limits: [Limit; 32]
 }
@@ -734,11 +735,33 @@ export positional fn line(s: &State) {
 /// What waits in front of the units hides that until it is used up.
 export positional fn goes(m: &Machine, s: &State, at: u32) {
   let core = &m.core
+  let jump: u32 = wrap(at + 1)
+  let is_again = s.jumps > 0 and s.jumped[0] == jump
+  if not is_again and s.again >= many { leaves(&m, &s) }
+  s.again = if is_again then sat(s.again + 1) else 1
   if s.pieces != 0 { line(&s) }
   s.arrives = max(wrap(s.arrives + max(s.lines, 1)), wrap(s.now - core.ahead))
   s.lines = 0
   held(&s, s.arrives, 0)
-  s.arrives = wrap(s.arrives + Cores.jump_after(&core, since(&s, wrap(at + 1))))
+  s.arrives = wrap(s.arrives + Cores.jump_after(&core, since(&s, jump)))
+  held(&s, s.arrives, 0)
+}
+
+// So often a jump goes one way before it costs something that it goes the other one.
+const many: u32 = 3
+
+/// The jump at the place [at] was not taken.
+export positional fn falls(m: &Machine, s: &State, at: u32) {
+  if s.jumps > 0 and s.jumped[0] == wrap(at + 1) and s.again >= many { leaves(&m, &s) }
+}
+
+/// A loop of more than a few turns ends. The processor first goes on with it, even where it knows how many turns there
+/// are, and the right code arrives later.
+export positional fn leaves(m: &Machine, s: &State) {
+  if s.pieces != 0 { line(&s) }
+  s.arrives = wrap(max(wrap(s.arrives + s.lines), wrap(s.now - m.core.ahead)) + m.core.leaves)
+  s.lines = 0
+  s.again = 0
   held(&s, s.arrives, 0)
 }
 
@@ -862,6 +885,9 @@ export positional fn join(m: &Machine, a: &State, b: &State) {
   } else {
     for k in 0..all_ready { a.ready[k] = max(a.ready[k], 0) }
   }
+  // Where they went different ways the last jump did not come again and again for both. A loop whose turns can go either
+  // way would else pay in each of them for the end of a loop.
+  a.again = min(a.again, b.again)
   meet(&m, &a, &b)
 }
 
@@ -966,4 +992,51 @@ example {
       and each_piece(64, 0, 0) == 20
       and each_piece(200, 0, 0) == 30
       and each_piece(512, 0, 0) == 40
+}
+
+// The cycles that a loop takes of [turns] turns with two instructions and a jump back, run again and again.
+positional fn each_run(turns: u32 in 1..=64) -> u64 {
+  let m = stack(Machine)
+  let s = stack(State)
+  begin(&s, 0, false)
+  let step = stack(Instructions.Step)
+  // `nop dword ptr [rax]`, and `jb`.
+  let code: [u8] = [0x0F, 0x1F, 0x40, 0x00, 0x72, 0xF6]
+  var half: u64 = 0
+  for run_ in 0..16 {
+    if run_ == 8 { half = cycles(&s) }
+    for turn in 0..turns {
+      for k in 0..3 {
+        step = Instructions.read(code, if k < 2 then 0 else 4) else { return 0 }
+        step.at = 4 * k
+        let price = Cores.timing(&m.core, &step) else { return 0 }
+        run(&m, &s, &step, price)
+      }
+      if turn + 1 < turns { goes(&m, &s, 8) } else { falls(&m, &s, 8) }
+    }
+  }
+  return sat(cycles(&s) - half) / 8
+}
+
+// Such loops around `add` and `cmp`, timed on a Steam Deck on 2026-12-25 with a loop of 8 runs around them: 3.8 cycles
+// for 2 turns, 11.5 to 12.5 for 8, 21.5 to 23.2 for 16 and 41.4 to 45.7 for 32.
+example {
+  each_run(2) >= 2 and each_run(2) <= 4
+  each_run(8) >= 11 and each_run(8) <= 14
+  each_run(16) >= 19 and each_run(16) <= 24
+  each_run(32) >= 35 and each_run(32) <= 46
+}
+
+// Of two ways that join only one took its last jump again and again. What comes behind them does not leave a loop.
+example {
+  let m = stack(Machine)
+  let once = stack(State)
+  let often = stack(State)
+  begin(&once, 0, false)
+  begin(&often, 0, false)
+  for _ in 0..=many { goes(&m, &often, 8) }
+  goes(&m, &once, 8)
+  often.again > many
+  join(&m, &often, &once)
+  often.again == 1
 }

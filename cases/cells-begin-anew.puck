@@ -1,0 +1,21 @@
+/// Counts how often it is called.
+raw module CountedCalls
+
+cell calls
+
+/// How often it was called before.
+export fn next() -> u32 { return atomic_add(u32, address(calls), 1) }
+
+/// Each block begins with cells that are zeros, so what one leaves there no other one sees.
+raw module CellsBeginAnew
+import CountedCalls
+
+fn next() -> u32 { return CountedCalls.next() }
+
+example { next() == 0 and next() == 1 }
+example { next() == 0 }
+
+// All inputs of a block count on from one another.
+property(n: u32) { next() < 1 << 20 }
+
+example { next() == 0 }

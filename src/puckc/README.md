@@ -135,6 +135,25 @@ Compiler and node estimates reuse one time for calls with the same arguments
 across callers. The build cache keeps estimates until the function or a
 callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
+## The price board
+
+`puckc prices` makes [spec/prices.txt](../../spec/prices.txt) anew and says which lines rose and which fell by more
+than `--by` percent (1), the most first, with how many they are. `puckc prices --between <older> <newer>` says the
+same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
+are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
+
+A line can move though its code is not slower:
+
+- `each` is a turn of the dearest loop, and not one thing that a caller gives. A loop that takes four words a turn where
+  it took one has a dearer turn and is faster.
+- A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %. Loops within
+  others, and those that settle in one of several rhythms, can differ by up to a tenth.
+- A function without a `workload` has the time of its dearer way. Where a choice becomes a jump, the ways are priced
+  apart, and the cheaper one does not show.
+- The plain functions of a module share a program. A function that another one calls too can go into its callers or
+  stay apart by what else the module has.
+- A line for `by the worlds` and one for `usual` also follow the recorded calls and the cases of the block.
+
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
@@ -215,8 +234,8 @@ Another process takes the modules from [files](shelves.puck) in `<out>/c`, or in
 wherever they run. The file of a module is
 [the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the text and
 all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
-that `check` was asked for is still checked once more with them, `check --each` keeps only what the
-cases import, and `seed` takes nothing.
+that `check` was asked for is checked once more with them, unless its [texts are known](#what-a-check-does-again).
+`check --each` keeps only what the cases import, and `seed` takes nothing.
 
 That a line with `=>` holds is kept by itself, in the file `lines` for all modules and commands. Its
 [key](../compiler/kept_proofs.puck) covers all that this follows from: the code of both sides, of `when`
@@ -227,11 +246,29 @@ It stays with the module for `PUCK_KEPT=prove`, which checks it again. What the 
 its own, which covers the code generator too, so a change there prices all lines again and proves none. Whether that is
 too much is not kept: each check judges the price that it finds.
 
-That the blocks of a module passed is kept the same way, in the file `trials`, with the counts that the last line of
-`check` needs. A module whose [key](../compiler/kept_trials.puck) is there is not tried again: the last line is the
+### What a check does again
+
+That the blocks of a module passed is kept the same way, with the counts that the last line of `check` needs. It is kept
+twice. `check` looks into the file `wholes` first, by [the texts](../compiler/kept_wholes.puck) of the module and of all
+that it leads to: what these import, what the language calls by itself, whose code they call, and who implements an
+interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
+is found there is not checked with its blocks, not put together with what it calls, and not tried. Only one that passed
+without a remark is there, so nothing that a full run says is lost. The names of the functions that the memory check
+does not follow come with the module itself, which every command has in any case. So `link`, `prices` and the lines with
+`=>` find the same modules as before, and `check --reference`, whose pages need what the checker made of the blocks,
+takes nothing from `wholes`.
+
+An edit of any text below a module, a comment too, or one module more in the program asks the second file, `trials`.
+For its key the module is checked with its blocks and put together with all that it calls, and it is tried only if that
+is something else. A module whose [key](../compiler/kept_trials.puck) is there is not tried again: the last line is the
 one of a run that tries all. The key covers the text of the module, all code that its blocks reach, their inputs, the
-code of puckc that tries them, and the processor. A block that fails is never kept. A module whose blocks reach a cell,
-or a step that asks for the processor or the time, has no key and is tried each time, and so are cases.
+code of puckc that tries them, and the processor. A block that fails is never kept. A module whose blocks reach a step
+that asks for the time, or for something of the processor that the key does not have, has no key and is tried each time,
+and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
+there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
+
+With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
+kept apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
 that each reaches into the program. So a new puckc proves and tries again only what the change can matter for. `link`
@@ -248,7 +285,7 @@ and `check --each` does not start. What it links knows itself.
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines` and `trials` hold [32768 results](../compiler/kept_results.puck) each. With more, those go that no command has
+`lines`, `trials` and `wholes` hold [32768 results](../compiler/kept_results.puck) each. With more, those go that no command has
 used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
 that end together write one after the other and lose nothing of each other. A file that is damaged counts as empty.
 
@@ -289,8 +326,8 @@ rest, and `ask --code` shows it.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
 keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
-how many lines with `=>` were settled and priced and how, each version of a function for itself, of how many modules the
-blocks were tried, known or without a key, and why, and how long the parts
+how many lines with `=>` were settled and priced and how, each version of a function for itself, how many modules were
+known by their texts, checked with their blocks, known by their code, tried or without a key, and why, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
 it says how long each phase took. With `check --each` it says how many files of each kind there are and how many
 seconds their processes took for them, how many processes it started and how many files one ended, and how many
@@ -302,8 +339,9 @@ hangs on how many there are.
 `PUCK_KEPT=prove` checks every module, proves and prices every line, tries every block and makes every program, image,
 function and shader again that was kept, and stops at the first that differs: then a key leaves something out. A result
 that differs goes from its file. `PUCK_GUARD=1` and `PUCK_PROOFS` try every block too. `PUCK_KEPT=doubt` shows that the
-comparison works: it does what `prove` does and changes one word of the first result that it takes, of a trial with
-`check` and of a line with `link`, so it has to stop, and says so too if there was none to change. Neither can find
+comparison works: it does what `prove` does and changes one word of the first result that it takes, of a trial by its
+code and of one by its texts with `check` and of a line with `link`, so it has to stop, and says so too if there was none
+to change. Neither can find
 anything in a folder with nothing in it. `puckc edits` makes edits of [20 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
 A module that was kept has no types and no shown interfaces any more: take what a later

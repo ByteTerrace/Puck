@@ -429,21 +429,80 @@ export positional fn is_done(c: &Checking.Checking, node: u32) -> bool {
   return own.node == node and own.into != nowhere
 }
 
+/// What the expression around a `match` asks of it, for which [Statements] tries that out.
+export struct Asks {
+  type: u32 = 0          /// The type for what has none, or 0.
+  exact: bool = false    /// Whether numbers are worked out exactly.
+  low: Kinds.Kind = .none  /// The type of which only the low bits count, or none.
+  fails: bool = false    /// Whether an `else` is around.
+  /// Whether it was only asked which type it has, before anything else. Of its arms it says that they are looked at for
+  /// an expression around.
+  weighs: bool = false
+  is_last: bool = false  /// Whether no other arm says the type for one that says none.
+}
+
+/// What [inside] noted of the `match` [own], which stands in the place for a value that is not there yet.
+export positional fn asked(own: Checking.Valued) -> Asks {
+  let found = own.found
+  return Asks(
+    type = found.type,
+    exact = found.is_formula,
+    low = found.kind,
+    fails = found.writes,
+    weighs = found.fresh,
+    is_last = found.is_shown_tag,
+  )
+}
+
+/// The `match` [node] of which [asks] says what is asked.
+export positional fn asking(node: u32, asks: Asks) -> Checking.Valued {
+  return Checking.Valued(
+    node = node,
+    found = Checking.Found(
+      fresh = asks.weighs,
+      is_shown_tag = asks.is_last,
+      kind = asks.low,
+      type = asks.type,
+      is_formula = asks.exact,
+      writes = asks.fails,
+    ),
+  )
+}
+
 /// The value of the `match` [node] in the middle of an expression, of which some arm does more than say one. So its
-/// statements ran before all of that. [Statements] tries the expression out first, and gets the type that is asked for
-/// here. Then it runs the arms, and comes back.
+/// statements ran before all of that. [Statements] tries the expression out first, and gets what is asked for here.
+/// Then it runs the arms, and comes back. Who only asks for the type of a number gets any one of that type, once
+/// [Checking.Valued.there] says it.
 export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
+  if c.weighs {
+    if let one = c.valued.get(c.valued.count - 1) {
+      let is_other = one.into == nowhere or one.type.kind != one.there.kind
+      if one.node == node and one.there.kind.is_integer() and is_other { return any_of(&c, one.there.kind) }
+    }
+  }
   if is_done(&c, node) { return given(&c) }
   if c.in_constant() { return TellEffects.query(&c, node) }
   if let own = &c.valued.used()[c.valued.count - 1] {
     if own.node == node {
       own.type = if want.type != 0 then Records.said(&c, want.type) else Checking.Said()
+      // Right in front of an `else` each arm goes to the place by itself.
+      let is_exact = want.exact and not is_covered(&c, node)
+      let low = if want.exact then .none else want.low
+      let fails = c.fails or (c.weighs and c.tries)
+      let asks = Asks(type = want.type, exact = is_exact, low = low, fails = fails, weighs = c.weighs)
+      own.found = asking(node, asks).found
       c.stop(.match_in_an_expression, node)
       return Checking.Found()
     }
   }
   refuse(&c, node)
   return Checking.Found()
+}
+
+// Any number of the type [kind].
+positional fn any_of(c: &Checking.Checking, kind: Kinds.Kind) -> Checking.Found {
+  let value = c.draft.value(Pir.single(kind = kind), Bounds.full(kind), c.labels.t)
+  return c.value(value, c.plain(kind), c.draft.here())
 }
 
 /// Tells of the first arm of the `match` [node] that does more than say a value, or gives none, where something else of
@@ -490,6 +549,8 @@ export positional fn first_inside(c: &Checking.Checking, node: u32) -> u32 {
     let is_op = what == .Unary
         or what == .Instead
         or what == .Element
+        or what == .Part
+        or what == .Between
         or what == .Select
         or (what == .Binary and c.own(at) != "and" and c.own(at) != "or")
     if at != to and not is_op and what != .Invoke and what != .Group and what != .Arguments and what != .Argument {
@@ -505,6 +566,8 @@ positional fn is_still(c: &Checking.Checking, part: u32, is_called: bool) -> boo
     let kind = c.kind(at)
     let holds = kind == .Argument
         or kind == .Group
+        or kind == .Between
+        or kind == .RangedType
         or kind == .Bindings
         or (is_called and at == part and kind == .Select)
     let names = kind == .Name or kind == .Number or kind == .Text or kind == .NamedType

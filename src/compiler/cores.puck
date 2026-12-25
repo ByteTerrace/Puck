@@ -122,6 +122,7 @@ export struct Core {
   one_after: u32       /// Behind a jump code arrives a cycle later where so many others were taken since,
   two_after: u32       /// two cycles where so many,
   three_after: u32     /// and three.
+  leaves: u32          /// It arrives so many cycles later where the jump before went another way three times and more.
   upper: bool          /// Which of the two it is.
   /// Whether an operation that several units can run goes to the one of them that worked the least, so that those that
   /// only few can run find theirs. The times of the Steam Deck came out without it, and nobody asked it there.
@@ -151,8 +152,9 @@ export const units: u32 = 24
 /// in part took 14 cycles behind one store and 20 to 21 behind two to eight, one such load after the other. The code
 /// behind a taken jump came a cycle after it where fewer than some 24 others were taken since that one was, 2 cycles
 /// where fewer than 160 were, and 3 or 4 from there on (2026-12-24). 16 loads and 8 stores took 8 cycles, and 11.8
-/// where the stores had an index, and a vector that had just been loaded was stored 3 cycles later than a number
-/// (2026-12-25).
+/// where the stores had an index, a vector that had just been loaded was stored 3 cycles later than a number, and the
+/// end of a loop of one cycle a turn took 3 to 5 more from the fourth turn on, up to 12 at 32 turns, also where it
+/// always came after as many (2026-12-25).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -196,6 +198,7 @@ export const low: Core = Core(
   one_after = 24,
   two_after = 160,
   three_after = 256,
+  leaves = 3,
   upper = false,
   levels = false,
 )
@@ -248,6 +251,7 @@ export const high: Core = Core(
   one_after = greatest(u32),
   two_after = greatest(u32),
   three_after = greatest(u32),
+  leaves = 0,
   upper = true,
   levels = true,
 )

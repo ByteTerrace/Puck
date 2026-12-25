@@ -554,9 +554,10 @@ Text, `bool` and fixed-point numbers have no arms (`T030`).
 
 `match` yields the chosen arm's last expression. It can stand wherever
 `if ... then ... else` can: as an [operand, an argument, a condition or a
-member](../cases/match-in-an-expression.puck). It runs where it stands and works
-out once what it asks. The place says its type, or else the first arm.
-Constants and the numbers of a type exclude it (`E002`).
+member](../cases/match-in-an-expression.puck), and means the same there. It runs
+where it stands and works out once what it asks. The place says its type. If it
+says none, whole numbers have the widest type of the arms, and all else has that
+of the first arm that names one. Constants and the numbers of a type exclude it (`E002`).
 
 An arm can end with another `match`, or with an `if` that has an `else`. Their
 arms end in the same way, to [any depth](../cases/matches-in-arms.puck).
@@ -567,7 +568,8 @@ those run before all of it. So only names and numbers may stand in front of the
 statements neither change a variable nor leave (`T022`). When the `match` supplies
 the whole statement value, also with an `else` behind it, they may do all of that,
 and an arm may `return`, `break` or `continue` instead of giving a value.
-What an [`else` behind the `match`](#failure) covers is the value that each arm ends in.
+Where such an arm gives a fixed-point number, it is rounded there.
+What an [`else`](#failure) around the `match` covers is the value that each arm ends in.
 
 ```puck
 let price = match kind { worker { 3 } spear { 5 } bow { 9 } }
@@ -608,7 +610,7 @@ Comparisons do not chain. Parenthesize `and` inside `or` and mixed bitwise/arith
 
 **Exact width.** In comparisons, indices, slice ends, before `else` and
 when filling a destination, scalar integer expressions evaluate exactly
-through `+ - * / % & >>`, negation, `sum`, `min`, `max`, `clamp`, `abs` and `if`.
+through `+ - * / % & >>`, negation, `sum`, `min`, `max`, `clamp`, `abs`, `if` and `match`.
 The limit is 128 bits, or 256 with a [256-bit](#integers-of-256-bits)
 operand or destination. Comparisons and `else` bounds can use up to
 512 bits for sums, differences and products, even across signedness (`R001` beyond).
@@ -1060,9 +1062,10 @@ Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck
 operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
 Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
 
-An `else` behind a `match` or an `if ... then ... else` stands behind the value that each arm or way ends in,
-[to any depth](../cases/else-behind-a-match.puck): what fails there gives the fallback. That holds for what a `T?`
-can hold. In a view, a reference or a floating-point number each arm needs its own proof.
+If a `match` or an `if ... then ... else` stands before `else`, as all of the value or
+[as a part of it](../cases/else-behind-a-match.puck), the `else` is for the value that each arm or way ends in, to any
+depth. A number there is exact until the whole value has to fit, and whatever else fails there gives the fallback. That
+holds for what a `T?` can hold. In a view, a reference or a floating-point number each arm needs its own proof.
 
 ```puck
 let next: u32 = match op {
@@ -1074,11 +1077,10 @@ let next: u32 = match op {
     half * 3
   }
 } else 0
+let rest: u32 = count - (match op { 0 { by + 1 } else { v[by] } }) else 0
 ```
 
-Only that last value is covered. Statements before it must hold or have an `else` of their own. So must the
-arms of a `match` that is only a part of what stands in front of the `else`, as in `a + (match ...) else 0`.
-Where no place says a type, whole numbers have the widest type that an arm ends in.
+Only that last value is covered. Statements before it must hold or have an `else` of their own.
 An `else` behind what cannot fail is refused (`T032`), but not in a
 function for several types or lane counts, where [another of them](../cases/else-for-some-types.puck) can need it.
 
