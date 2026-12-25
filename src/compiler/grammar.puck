@@ -1105,7 +1105,7 @@ positional fn climb(p: &Parser, least: u32 in 1..=tightest + 1) -> Operator dept
 // would say so. The formatter writes a space behind such a sign, and does not begin a line with a `.`.
 positional fn tell_joined(p: &Parser) {
   let next = wrap(p.at + 1)
-  let is_word = p.next == .Name or p.next == .Number
+  let is_word = (p.next == .Name or p.next == .Number) and p.token(next).start == p.end
   p.report(
     .S010,
     p.start,

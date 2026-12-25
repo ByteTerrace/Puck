@@ -130,6 +130,7 @@ export struct Part {
   /// Whether something it imports had a mistake when it was checked. What was made of it then is not what a check with
   /// that import whole makes, so no later session takes it over.
   is_cut: bool = false
+  is_bare: bool = false  // Whether only what it declares was looked at ([Session.is_early]).
   is_alike: bool = false  /// Whether it shows what it showed there, though it may be made anew.
 }
 
@@ -161,7 +162,12 @@ export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.
 
 /// What the blocks of tests of a module add to what is kept of it: what the names in them and in the rest of the module
 /// stand for, and the modules that only they look into, a name on each line.
-export struct Tested { is_there: bool names: [u8] sees: [u8] }
+export struct Tested {
+  is_there: bool
+  names: [u8]
+  sees: [u8]
+  book: u64  // The address of the [Checker.Checked] whose mistakes count for the module, or 0.
+}
 
 /// Whom to ask for what else was kept of a module: the address of a `fn(given: ptr, part: u32, nth: u32) -> u32`, or 0
 /// for nobody, and what it gets as `given`. It does [offer] for the module or interface at `part` with the one of the
@@ -198,6 +204,10 @@ export struct Session {
   shelf: Shelf                          /// Who has more for [offer] while it checks.
   wanted: Watches.Watch                 /// Whom to ask whether the check goes on.
   first: [u8]                           /// The module that somebody waits for: it is checked as soon as it can be.
+  /// Whether to check no more than [first] needs for a [look_at]: the modules that it imports, and of those that nobody
+  /// kept just what they declare. Nothing of that is right for anybody else, or for [lasting].
+  is_early: bool
+  is_bare: bool                         // Whether [check_one] is content with what a module declares.
   tries: Grammar.Span                   /// The bytes of the only blocks that [test] tries, or an empty span for all.
   watch: Watch                          /// Who measures how long that takes.
   proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
@@ -1228,9 +1238,10 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
   made.let_go = room.copy(from.let_go.used())
   made.layout = room.copy(from.layout)
   let c = &from.checking
-  made.mistakes = room.copy(c.told.book.mistakes.used())
-  made.edits = room.copy(c.told.book.edits.used())
-  made.words = room.copy(c.told.book.words.used())
+  let book = if s.tested.book == 0 then &c.told.book else &checked_at(s.tested.book)[0].checking.told.book
+  made.mistakes = room.copy(book.mistakes.used())
+  made.edits = room.copy(book.edits.used())
+  made.words = room.copy(book.words.used())
   let sees = stack(Lists.List(u8))
   put_seen(&room, &sees, &c)
   room.push_all(&sees, s.tested.sees)
@@ -1292,7 +1303,9 @@ positional fn look_at_tests(s: &Session, at: u32, checked: u64) -> bool {
   s.tested.is_there = true
   s.tested.names = s.room.copy(References.write(&with))
   s.tested.sees = new_lines(&s.room, own.used(), seen.used())
-  hand_back(&s, place)
+  // Beside a mistake of the grammar or in what it imports nobody looks at the blocks, as in [test].
+  let one = s.parts.get(at) else Part()
+  if one.is_cut or one.is_broken { hand_back(&s, place) } else { s.tested.book = place }
   return true
 }
 
@@ -1736,6 +1749,22 @@ positional fn pass(s: &Session, at: u32, moment: Moment) {
   let _ = tell_moment(at = ptr(s.watch.call), given = ptr(s.watch.given), part = at, moment = u32(moment))
 }
 
+// Checks what the part at [at] declares, without the blocks of its items. Returns 0 if that is not enough, as with a
+// constant that a function of the module works out.
+positional fn declared_only(s: &Session, at: u32) -> u64 {
+  // No item stands in these bytes.
+  let nothing = stack(Grammar.Span(greatest(u32), greatest(u32)))
+  s.walks = nothing
+  let checked = s.ask(at, .none)
+  let all = stack(Grammar.Span(0, 0))
+  s.walks = all
+  if checked == 0 { return 0 }
+  let c = &checked_at(checked)[0].checking
+  if checked_at(checked)[0].why == "" and c.stops.count == 0 and c.told.book.mistakes.count == 0 { return checked }
+  hand_back(&s, checked)
+  return 0
+}
+
 // Checks the module or interface at [at], whose imports are checked.
 positional fn check_one(s: &Session, at: u32) -> bool {
   let one = &s.parts.used()[at] else { return false }
@@ -1760,7 +1789,18 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   var is_done = true
   if place == 0 {
     s.pass(at, .begins)
-    let checked = s.ask(at, asked_of(&s, one.sort))
+    var checked: u64 = 0
+    if s.is_bare {
+      checked = s.declared_only(at)
+      if checked == 0 {
+        // [check_early] goes on with it.
+        one.state = .waiting
+        return true
+      }
+      one.is_bare = true
+    } else {
+      checked = s.ask(at, asked_of(&s, one.sort))
+    }
     wrap(s.anew += 1)
     if checked == 0 { return false }
     let from = &checked_at(checked)[0]
@@ -1775,9 +1815,14 @@ positional fn check_one(s: &Session, at: u32) -> bool {
     }
     if not is_wrong and has_stopped and not cut and not one.is_broken { put_stop(&s, at, &from) }
     is_done = not is_wrong and not has_stopped
-    if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }
-    let settles = is_done and not cut and not one.is_broken
-    place = s.taken(at, checked, is_done, settles, s.keeps, s.proofs_before(at), false) else { return false }
+    if is_done and one.sort == .module and not s.is_bare and not s.look_at_tests(at, checked) { return false }
+    let settles = is_done and not cut and not one.is_broken and not s.is_early
+    let taken = s.taken(at, checked, is_done, settles, s.keeps, s.proofs_before(at), false) else {
+      s.drop_book()
+      return false
+    }
+    s.drop_book()
+    place = taken
     s.pass(at, .ends)
     if place == 0 { return true }
   }
@@ -2365,6 +2410,93 @@ positional fn number(
 /// so that [accept] can say what they run before their modules are checked.
 export positional fn list(s: &Session) { if s.parts.count == 0 { s.list_parts() } }
 
+positional fn drop_book(s: &Session) {
+  if s.tested.book != 0 { hand_back(&s, s.tested.book) }
+  s.tested.book = 0
+}
+
+// Whether the byte [at] of [tree] stands in a block of tests.
+positional fn is_in_test(tree: &Grammar.Tree, at: u32) -> bool {
+  return any(for k in 1..max(1, tree.node(0).next) where tree.kind(k) == .Example or tree.kind(k) == .Identity {
+    tree.span(k).start <= at and at < tree.span(k).end
+  })
+}
+
+// Checks what [Session.first] needs, and of that only what it declares, but for the functions that constants run: their
+// modules have to be there as a whole.
+positional fn check_early(s: &Session) -> bool {
+  let last = find(&s, s.first) else { return false }
+  for at in s.order.used() {
+    let is_last = at == last
+    var is_there = is_declared_early(&s, at, is_last)
+    if not is_there and s.lent != "" {
+      let _ = s.complete(s.room.copy(s.lent)) else { return false }
+      is_there = is_declared_early(&s, at, is_last)
+    }
+    if s.wanted.is_over or s.room.short { return false }
+    if is_last { return true }
+    if not is_there and not s.check_next(at) { return false }
+  }
+  return false
+}
+
+// Whether what the part at [at] declares was found without the blocks of its functions. The one that somebody waits for
+// stays as it is.
+positional fn is_declared_early(s: &Session, at: u32, only_asks: bool) -> bool {
+  s.is_bare = true
+  let is_there = if only_asks then stands_alone(&s, at) else s.check_next(at) and is_past(&s, at)
+  s.is_bare = false
+  return is_there
+}
+
+positional fn is_past(s: &Session, at: u32) -> bool { return (s.parts.get(at) else Part()).state != .waiting }
+
+// Whether what the part at [at] declares needs no function to run.
+positional fn stands_alone(s: &Session, at: u32) -> bool {
+  let checked = s.declared_only(at)
+  if checked != 0 { hand_back(&s, checked) }
+  return checked != 0
+}
+
+// Checks the modules of the functions [names], a name such as `Primes.next` on each line, and of all that these call,
+// where only the declarations are known. Returns how many these were, or `none` if somebody ended it or there is no
+// memory.
+positional fn complete(s: &Session, names: [u8]) -> u32? {
+  let all = stack(Lists.List(u32))
+  let rest = stack(Texts.Cursor(rest = names))
+  while rest.rest != "" bound nowhere {
+    let line = rest.read_part('\n')
+    let dot = first_position(for it in line where it == '.') else { continue }
+    let first = find(&s, line[0..dot]) else { continue }
+    if not any(for k in all.used() { k == first }) { s.room.push(&all, first) }
+  }
+  var count: u32 = 0
+  var next: u32 = 0
+  while next < all.count bound nowhere {
+    let at = all.used()[next] else { break }
+    next += 1
+    if let one = &s.parts.used()[at] {
+      if one.is_bare {
+        close_made(one.made)
+        one.made = 0
+        one.is_bare = false
+        one.state = .waiting
+        count += 1
+        if not s.check_next(at) { return none }
+      }
+    }
+    let one = s.parts.get(at) else { break }
+    if one.made == 0 { continue }
+    let m = &KeptModules.made_at(one.made)[0].module
+    for e in m.externals.used() {
+      if e.convention != .puck { continue }
+      let other = find(&s, Pir.text(of = &m, symbol = e.library)) else { continue }
+      if not any(for k in all.used() { k == other }) { s.room.push(&all, other) }
+    }
+  }
+  return if s.room.short then none else count
+}
+
 /// Reads what the sources hold and checks it. Returns `false` if the system gives no memory, or if [Session.wanted]
 /// ended it. Then only what was checked by then is there, for [lasting].
 export fn check(s: &Session) -> bool {
@@ -2376,6 +2508,7 @@ export fn check(s: &Session) -> bool {
     if (sort == .interface or sort == .platform) and not s.check_next(k) { return false }
   }
   s.put_in_order()
+  if s.is_early { return s.check_early() }
   for at in s.order.used() { if not s.check_next(at) { return false } }
   s.take_versions()
   s.before = 0
@@ -2894,8 +3027,16 @@ export positional fn look_at(
     is_whole = one.made != 0
     s.room.push(&to, one)
     if is_whole and is_told {
+      // Beside a mistake of the grammar or in what it imports nobody looks at the blocks of tests ([test]).
+      let has_tests = not now.is_broken and all(for link in now.imports.each(s.links.used()) {
+            (s.parts.get(find(&s, link.name) else nowhere) else Part()).state == .checked
+          })
       let book = &checked_at(one.made)[0].checking.told.book
-      s.tell_found(k, book.mistakes.used(), book.edits.used(), book.words.used())
+      for x in book.mistakes.used() {
+        if has_tests or not is_in_test(&tree, x.start) {
+          s.tell_found(k, stack([x]), book.edits.used(), book.words.used())
+        }
+      }
     }
     let _ = s.parts.set(index = k, item = was)
     s.links.truncate(links)

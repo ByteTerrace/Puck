@@ -122,6 +122,7 @@ export struct Held {
   entries: Lists.List(Entry)        /// By the numbers of [Sessions.Session.sources].
   number: u64                       /// The how manieth check of all it was.
   named: u32                        /// How many of them the program names, which are the first.
+  is_early: bool                    /// Whether only what one text needs was looked at, before the first check of all.
 }
 
 /// The files that are checked together.
@@ -166,6 +167,7 @@ export struct Desk {
   shows_progress: bool              /// Whether the editor wants to know.
   disk_is_capital: bool             // How the editor writes a disk of Windows: `C` or `c`,
   disk_is_plain: bool               // and `:` or `%3A` behind that ([learn_disk]).
+  parked: Letters.Box               /// Questions that only the check of a whole program answers.
   office: u64                       /// The address of whoever does long work beside this.
   tries_saved: bool                 /// Whether the blocks of a text are tried once it is saved.
   is_done: bool                     /// Whether the editor said that it needs no more.
@@ -187,6 +189,7 @@ export positional fn open(d: &Desk, m: &Shell.Shell) -> bool {
   }
   d.room.open(&d.arena.source)
   Letters.open(&d.box, &m.system)
+  Letters.open(&d.parked, &m.system)
   d.waited = nowhere
   // Those that hold lists of others may not move while somebody goes over them.
   d.room.reserve(&d.programs, 256)
@@ -481,6 +484,16 @@ export positional fn held(d: &Desk, at: u32) -> &[Held] where length(result) <= 
   return held_of((d.programs.get(at) else Program()).held)
 }
 
+/// Whether the program at [at] of [Desk.programs] is still to be checked as a whole for the first time.
+export positional fn is_unknown(d: &Desk, at: u32) -> bool {
+  if any(for own in held(&d, at) { not own.is_early }) { return false }
+  for k in 0..d.documents.count {
+    let one = &document(&d, k)[0] else { break }
+    if one.is_open and one.program == at { return true }
+  }
+  return false
+}
+
 // Gives back the check at [at].
 positional fn drop_held(d: &Desk, at: u64) {
   if at == 0 { return }
@@ -495,6 +508,18 @@ positional fn module_in(at: u64) -> [u8] {
   let tree = &file_at(at)[0].tree
   for k in 1..max(1, tree.node(0).next) { if tree.kind(k) == .Module { return tree.own_name(k, 1) } }
   return ""
+}
+
+// Whether the file at [at] has modules and nothing else, and no mistake of the grammar.
+positional fn has_only_modules(at: u64) -> bool {
+  if at == 0 or length(file_at(at)[0].mistakes) > 0 { return false }
+  let tree = &file_at(at)[0].tree
+  var k: u32 = 1
+  while k < tree.node(0).next bound nowhere {
+    if tree.kind(k) != .Module { return false }
+    k = tree.node(k).next
+  }
+  return module_in(at) != ""
 }
 
 struct Unread { text: [u8] by: u64 file: u64 = 0 }
@@ -545,7 +570,9 @@ foreign puck { fn wants(given: ptr) -> u32 }
 /// Checks the program [at] with the texts that count, and has it be the last whole check. Returns `false` if somebody
 /// ended that, or if there is no memory: then the last one stays.
 export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
-  let p = &d.programs.used()[at] else { return false }
+  let from = d.programs.get(at) else { return false }
+  // What changes while the check runs makes it stale again.
+  if let one = &d.programs.used()[at] { one.is_stale = false }
   let m = &shell(&d)[0]
   let mark = m.arena.mark()
   d.doing = .holding
@@ -558,12 +585,15 @@ export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
   if made != 0 {
     let own = &view_from_pointer(&[Held], ptr(made), 1)[0]
     own.room.open(&own.arena.source)
-    is_done = fill(&d, p, &own, first)
+    is_done = fill(&d, from, &own, first)
     // What was checked by then is there the next time.
-    if own.session.own != "" { Shelves.put(&m, &own.session, d.out) }
+    if own.session.own != "" and not own.is_early { Shelves.put(&m, &own.session, d.out) }
   }
   tell_progress(&d, true)
   d.doing = .nothing
+  // A text that was opened meanwhile can have added a program, which moves them all.
+  let p = &d.programs.used()[at] else { return false }
+  if not is_done and d.is_ended { p.is_stale = true }
   if not is_done and not d.is_ended {
     // There is no memory, or a path leads nowhere. Another text may help.
     begin(&d)
@@ -583,7 +613,11 @@ export positional fn hold(d: &Desk, at: u32, first: u32) -> bool {
   if is_done {
     let was = p.held
     p.held = made
-    p.is_stale = false
+    // All the rest follows at once.
+    if any(for own in held_of(made) { own.is_early }) {
+      p.is_stale = true
+      p.since = 0
+    }
     drop_held(&d, was)
   } else {
     drop_held(&d, made)
@@ -624,7 +658,12 @@ positional fn fill(d: &Desk, p: Program, to: &Held, first: u32) -> bool {
   }
   Workspace.give_others(&m, &l, &s, files.used(), count)
   s.asked = .names
-  if let own = &document(&d, first)[0] { s.first = module_in(own.file) }
+  if let own = &document(&d, first)[0] {
+    s.first = module_in(own.file)
+    // Whoever opens a text wants to know of that one, and what it imports is enough for that.
+    to.is_early = p.held == 0 and has_only_modules(own.file)
+    s.is_early = to.is_early
+  }
   s.wanted = Watches.Watch(call = u64(address(is_wanted)), given = u64(address(d)))
   d.is_ended = false
   if not Shelves.check(&m, &s, d.out) or s.wanted.is_over {
@@ -632,8 +671,10 @@ positional fn fill(d: &Desk, p: Program, to: &Held, first: u32) -> bool {
     return false
   }
   s.wanted = Watches.Watch()
-  if not s.check_comments() { return false }
-  s.settle_texts()
+  if not to.is_early {
+    if not s.check_comments() { return false }
+    s.settle_texts()
+  }
   // The memory of the shell goes back now, and the session stays.
   s.own = to.room.copy(s.own)
   s.front = to.room.copy(s.front)
@@ -719,17 +760,6 @@ positional fn is_in_world(file: u64, at: u32) -> bool {
     let span = tree.span(k)
     if at >= span.start and at <= span.end { return kind == .World or kind == .Node }
     k = tree.node(k).next
-  }
-  return false
-}
-
-// Whether the byte [at] of [tree] lies in a block of tests.
-positional fn is_in_test(tree: &Grammar.Tree, at: u32) -> bool {
-  for k in 1..max(1, tree.node(0).next) {
-    let kind = tree.kind(k)
-    if kind != .Example and kind != .Identity { continue }
-    let span = tree.span(k)
-    if span.start <= at and at < span.end { return true }
   }
   return false
 }
@@ -919,13 +949,7 @@ positional fn walk(d: &Desk, s: &Sessions.Session, source: u32, file: u64, only:
     to.file = file
     to.only = only
     put_grammar(&to, file)
-    // Beside a mistake of the grammar nobody looks at the tests, but what they name counts for the module.
-    let is_broken = length(file_at(file)[0].mistakes) > 0
-    let tree = &file_at(file)[0].tree
-    for one in s.messages.used() {
-      let counts = not is_broken or one.said.code == .N013 or not is_in_test(&tree, one.said.start)
-      if counts { put_remark(&to, .look, one) }
-    }
+    for one in s.messages.used() { put_remark(&to, .look, one) }
     put_comments(&d, &to, &s, source, file)
     let names = stack(Lists.List(u8))
     let worths = stack(Lists.List(u8))
@@ -995,7 +1019,8 @@ export positional fn take_whole(d: &Desk, at: u32) {
   let own = held(&d, at)
   let from = &own[0] else { return }
   let s = &from.session
-  for source in 0..min(from.named, from.entries.count) {
+  let named = if from.is_early then 0 else min(from.named, from.entries.count)
+  for source in 0..named {
     let entry = from.entries.get(source) else { break }
     let is_said = any(for one in s.messages.used() { one.source == source })
     var k = nowhere

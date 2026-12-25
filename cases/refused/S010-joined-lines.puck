@@ -73,3 +73,12 @@ fn f(a: i32, b: i32) -> i64 {
     // says S010 "Write `- x`"
     -(i64(a) + b)
 }
+
+// The message has the sign alone where the next word stands on another line.
+module Apart
+fn f(a: u32) -> u32 {
+  return a
+    // says S010 "`.` at the start of a line can be read in two ways"
+    .
+    b
+}

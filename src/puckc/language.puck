@@ -54,7 +54,8 @@ export positional fn language(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 positional fn serve(d: &Desks.Desk) -> u32 {
   let m = &d.shell()[0]
   while true unbounded {
-    let at = Letters.take(&d.box)
+    var at = Letters.take(&d.box)
+    if at == 0 and not any(for k in 0..d.programs.count { d.is_unknown(k) }) { at = Letters.take(&d.parked) }
     if at == 0 {
       let wait = d.go_on()
       if wait != 0 { Letters.wait(&d.box, wait) }
@@ -149,6 +150,10 @@ positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
     notice(&d, &j, method, given)
     return nowhere
   }
+  if method == "textDocument/references" and is_early(&d, &j, given) {
+    Letters.post(&d.parked, .message, body)
+    return nowhere
+  }
   if later(&d, &j, method, j.written(id), given) { return nowhere }
   d.begin()
   d.write("\"id\":")
@@ -163,6 +168,16 @@ positional fn answer(d: &Desks.Desk, sort: Letters.Sort, body: [u8]) -> u32 {
   }
   d.send()
   return nowhere
+}
+
+// Whether the uses that [given] asks for can lie in a text that nobody has looked at yet.
+positional fn is_early(d: &Desks.Desk, j: &Jsons.Document, given: u32) -> bool {
+  let at = document_of(&d, &j, given)
+  let own = &d.document(at)[0] else { return false }
+  if not own.is_open or not d.is_unknown(own.program) { return false }
+  let goal = stack(Goals.Goal)
+  Goals.find(&d, at, byte_of(&d, &j, at, given), &goal)
+  return not goal.is_local
 }
 
 // Has another thread answer the request [method], if it is one that takes long. Returns `false` for all others, and
@@ -322,11 +337,30 @@ positional fn add_program(d: &Desks.Desk, line: [u8]) {
   if words.count > 0 { let _ = d.add_program(words.used()) }
 }
 
+// Tells whoever waits for an answer that its text is another one now.
+positional fn refuse_parked(d: &Desks.Desk) {
+  let r = &d.shell()[0].room
+  while true unbounded {
+    let at = Letters.take(&d.parked)
+    if at == 0 { break }
+    let j = stack(Jsons.Document)
+    if Jsons.read(&j, Letters.read(at)[0].body, &r) {
+      d.begin()
+      d.write("\"id\":")
+      d.write(j.written(j.member(0, "id")))
+      d.write(",\"error\":{\"code\":-32801,\"message\":\"The text changed meanwhile.\"}")
+      d.send()
+    }
+    Letters.drop(at)
+  }
+}
+
 positional fn notice(d: &Desks.Desk, j: &Jsons.Document, method: [u8], given: u32) {
   let m = &d.shell()[0]
   let r = &m.room
   let uri = j.text_of(j.at(given, ["textDocument", "uri"]), &r)
   let version = j.written(j.at(given, ["textDocument", "version"]))
+  if method == "textDocument/didChange" or method == "textDocument/didClose" { refuse_parked(&d) }
   if method == "textDocument/didOpen" {
     var path = d.path_of(uri)
     // A text that no file has yet is a program by itself.

@@ -166,6 +166,9 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
     let sign = c.tree.tokens.text(token)
     let compares = sign == "==" or sign == "!="
     if not compares and c.tree.tokens.token(token).kind != .Name { continue }
+    // What stands behind the dot of a module or of a value is no name of this module, but for a call such as
+    // `text.write(...)`.
+    if not compares and is_member(&c, token) { continue }
     let what = if compares then Alike.equality(&c) else meaning(&c, token, own.end)
     let by_type = not compares and is_of_type(&c, token, own.end)
     // In a constant with functions their names call nothing, and the constant does not wait for them.
@@ -201,6 +204,13 @@ export positional fn next(c: &Checking.Checking, w: &Work) -> Next {
 positional fn meet_all(c: &Checking.Checking, w: &Work, at: u32) {
   let all = c.versions_of(at)
   for k in 0..all.count { meet(&c, &w, Next(task = .write, at = wrap(all.at + k))) }
+}
+
+// Whether the name [token] is that of something in what stands in front of its dot.
+positional fn is_member(c: &Checking.Checking, token: u32) -> bool {
+  let all = &c.tree.tokens
+  if token < 2 or all.text(token - 1) != "." or all.token(token - 2).kind != .Name { return false }
+  return all.text(wrap(token + 1)) != "(" or c.meaning(c.name(all.text(token - 2))).means == .module
 }
 
 // Whether the name [token] is that of a call such as `text.write(...)`. The module that declares the type of `text` has

@@ -227,3 +227,23 @@ test('a text with the line ends of Windows is right, and keeps its places', asyn
   ends.put('fuor ==', 'four ==');
   await ends.right();
 });
+
+test('what the first look cannot know waits for the check of all', async () => {
+  const other = new Editor();
+  try {
+    await other.ready;
+    new Text(other, 'first/user.puck', 'module User\nimport Used\n\nfn all() -> u32 { return Used.five }\n\nexample { all() == Used.five }\n');
+    const used = new Text(other, 'first/used.puck', '/// Used.\nmodule Used\n\n/// Five.\nexport const five: u32 = 5\n').open();
+    const context = { includeDeclaration: true };
+    assert.equal((await used.ask('textDocument/references', { position: used.at('five'), context })).length, 3);
+    // A mistake that only a block of a file has which nobody opened.
+    used.put('five: u32', 'fvie: u32');
+    const user = other.uriOf(path.join(folder, 'first/user.puck'));
+    await other.until('both mistakes there', () => other.problems.get(user)?.diagnostics.length === 1);
+    used.put('fvie: u32', 'five: u32');
+    await other.until('none there', () => other.problems.get(user)?.diagnostics.length === 0);
+  } finally {
+    other.child.stdin.end();
+    await other.ended;
+  }
+});

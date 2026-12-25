@@ -215,7 +215,7 @@ class Session {
     fs.mkdirSync(copy);
     const texts = this.now();
     for (const [name, text] of texts) fs.writeFileSync(path.join(copy, name), text);
-    // Not `spawnSync`: with that Node can lose the end of a write to the server, and sends it nothing more.
+    // Not `spawnSync`, which would hold up what the server says meanwhile.
     const run = await new Promise(done => execFile(puckc, ['check', '--json', copy], { cwd: this.folder, env: { ...process.env, PUCK_KEPT_AT: this.kept }, timeout: 60000, maxBuffer: 1 << 26 }, (_, stdout, stderr) => done({ stdout, stderr })));
     const all = new Map([...texts.keys()].map(name => [name, []]));
     for (const line of (run.stdout + run.stderr).split(/\r?\n/)) {

@@ -1,0 +1,12 @@
+// Sessions of drawn.js that went wrong once, by their seeds.
+const { execFile } = require('node:child_process');
+const path = require('node:path');
+const { test } = require('node:test');
+
+const seeds = [20003, 22039, 30001, 30026, 32018, 32035, 33030, 50043, 50048];
+
+for (const seed of seeds) {
+  test(`session ${seed}`, () => new Promise((done, fail) => {
+    execFile(process.execPath, [path.join(__dirname, 'drawn.js'), seed, 1, 40], (error, said) => (error ? fail(new Error(said)) : done()));
+  }));
+}
