@@ -181,10 +181,11 @@ positional fn moves(o: Operations.Operation) -> bool {
 positional fn compared(o: Operations.Operation) -> u32 { return if o.from == .i128 or o.from == .u128 then 4 else 2 }
 
 // Whether two selects stand behind each other that compare the same, so that the flags of the first serve both where
-// they still tell of it behind it.
+// they still tell of it behind it. One that takes what an earlier operation left there compares nothing: it only looks
+// like one that compares two zeros.
 positional fn together(f: &Operations.Function, a: Operations.Operation, b: Operations.Operation) -> bool {
   if a.code != .select or b.code != .select or a.op != b.op or a.from != b.from { return false }
-  if (a.traits ^ b.traits) & (.tests | .bit) != .none { return false }
+  if (a.traits ^ b.traits) & (.tests | .bit | .by_flag) != .none { return false }
   let first = Operations.used(a, &f)
   let second = Operations.used(b, &f)
   for k in 0..compared(a) {
