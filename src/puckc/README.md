@@ -82,7 +82,7 @@ time](../compiler/sessions.puck), each once all that it needs is checked, and se
 side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more takes memory for the
 modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four and 710 MB on eight,
 and a check of the library with nothing kept 110, 230 and 380 MB. A check of the compiler with all its blocks takes
-1.1 GB on one core, 1.9 GB on four and 2.5 GB on eight. With more agents than a quarter of the cores, give each
+0.7, 1.1 and 1.5 GB, and with `--web` 1.1, 1.9 and 2.6 GB. With more agents than a quarter of the cores, give each
 `PUCK_CORES=1`, or `--cores 1` for one command. `check --each` keeps all its cores at work all the time: it has a
 process for each, four unless a number is said, and over the cases of this checkout one of them held 120 MB at most.
 The ticks of `run` take every core that they get, so agents who play worlds side by side should set it to their share
