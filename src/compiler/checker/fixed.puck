@@ -229,17 +229,6 @@ export positional fn under_of(text: [u8]) -> [u8] {
   return text[slash + 1..]
 }
 
-/// The digits of [found], a fraction without a type, as a decimal, or nothing where it has no end or is a formula.
-export positional fn as_decimal(c: &Checking.Checking, found: Checking.Found) -> [u8] {
-  let text = c.text(found.digits)
-  if found.plan != 0 or not is_quotient(text) { return if found.plan != 0 then "" else text }
-  let over = Texts.parse_digits(text = over_of(text)) else { return "" }
-  let under = Texts.parse_digits(text = under_of(text)) else { return "" }
-  let w = stack(Texts.Writer(to = stack([u8; Literals.longest])))
-  if under == 0 or not Literals.write_quotient(&w, over, under) or w.missed > 0 { return "" }
-  return c.kept.copy(w.shortened())
-}
-
 positional fn decimal(text: [u8]) -> Decimal {
   var own = Decimal()
   var is_behind = false
