@@ -12,7 +12,7 @@ export const about: [u8] = "puck.voice.v1"
 export enum Ask: u8 {
   /// name[16], row package, proof[32]: a stranger with an invitation, or a member who lost its keys
   enter = 1
-  invite = 2               /// name[16], u64 ends: an invitation is out
+  invite = 2               /// name[16], u64 ends, note[32]: an invitation is out, with what only its words open
   uninvite = 3             /// name[16]
   begin = 4                /// group[16], row keys: a new group
   post = 5                 /// u32 number, group[16], u8 changes, row keys if it does, row message
@@ -27,6 +27,7 @@ export enum Ask: u8 {
   store = 14               /// name[16], u64 at, u64 total, row bytes: a part of a file, which is encrypted
   load = 15                /// name[16], u64 at, u32 count
   ping = 16                /// u64 of the sender's own
+  look = 17                /// name[16]: a stranger with an invitation wants its note
 }
 
 /// What a host says.
@@ -45,6 +46,7 @@ export enum Tell: u8 {
   part = 12                /// name[16], u64 at, u64 total, row bytes
   pong = 13                /// u64 as it came
   refused = 14             /// u8 [Verdict]
+  note = 15                /// row note, empty if there is none
 }
 
 /// What a host makes of a request.

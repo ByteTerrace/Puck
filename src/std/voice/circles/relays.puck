@@ -37,7 +37,7 @@ export struct Known {
 
 export struct Circle { is_there: bool = false id: [u8; 16] epoch: u64 = 0 members: u64 = 0 last: u64 = 0 size: u64 = 0 }
 
-export struct Invited { is_there: bool = false name: [u8; 16] ends: u64 = 0 }
+export struct Invited { is_there: bool = false name: [u8; 16] ends: u64 = 0 note: [u8; 32] }
 
 export struct Stranger {
   is_there: bool = false
@@ -149,6 +149,7 @@ positional fn save(r: &Relay) -> bool {
     w.put8(3)
     w.put(r.invited[i].name)
     w.put64(r.invited[i].ends)
+    w.put(r.invited[i].note)
   }
   w.put8(4)
   w.put64(r.files)
@@ -191,11 +192,13 @@ positional fn load(r: &Relay) -> bool {
       3 {
         let name = all.take(16)
         let ends = all.take64()
+        let note = all.take(32)
         for i in 0..CircleWire.invitations_most {
           if r.invited[i].is_there { continue }
           r.invited[i].is_there = true
           r.invited[i].ends = ends
           copy(&r.invited[i].name, name)
+          copy(&r.invited[i].note, note)
           break
         }
       }
@@ -421,13 +424,14 @@ positional fn take(r: &Relay, s: u32 in 0..CircleWire.sessions_most, count: u32,
     own.step = .free
     return
   }
-  if own.step == .stranger and what != .enter and what != .ping {
+  if own.step == .stranger and what != .enter and what != .look and what != .ping {
     refuse(&r, s, .stranger)
     return
   }
   match what {
     enter { enter(&r, s, &q, seconds) }
     invite { invite(&r, s, &q) }
+    look { show_note(&r, s, &q) }
     uninvite {
       let name = q.take(16)
       for i in 0..CircleWire.invitations_most { if r.invited[i].name[0..16] == name { r.invited[i].is_there = false } }
@@ -649,6 +653,7 @@ positional fn add_known(r: &Relay, key: [u8]) -> u32? {
 positional fn invite(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWires.Reader) {
   let name = q.take(16)
   let ends = q.take64()
+  let note = q.take(32)
   if q.is_bad { return }
   // The one that ends first makes room if all are taken.
   var place: u32 in 0..CircleWire.invitations_most = 0
@@ -663,7 +668,22 @@ positional fn invite(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWi
   r.invited[place].is_there = true
   r.invited[place].ends = ends
   copy(&r.invited[place].name, name)
+  copy(&r.invited[place].note, note)
   let _ = save(&r)
+}
+
+// Gives the note of an invitation to who knows its name, which only follows from its words.
+positional fn show_note(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWires.Reader) {
+  let name = stack([u8; 16])
+  copy(&name, q.take(16))
+  if q.is_bad { return }
+  let w = stack(begin_saying(&r, .note))
+  var note: [u8] = ""
+  for i in 0..CircleWire.invitations_most {
+    if r.invited[i].is_there and r.invited[i].name == name { note = r.invited[i].note }
+  }
+  w.put_row(note)
+  say(&r, s, w)
 }
 
 // ---- Groups
@@ -922,10 +942,23 @@ positional fn fetch(r: &Relay, s: u32 in 0..CircleWire.sessions_most, q: &MlsWir
   w.put64(sent)
   w.put64(r.groups[g].last)
   say(&r, s, w)
+  // Who has just come in did not know yet whom the names meant that it heard at the door.
+  if sent == r.groups[g].last {
+    let all = stack(who_is_there(&r, g))
+    say(&r, s, all)
+  }
 }
 
 positional fn tell_present(r: &Relay, g: u32 in 0..64) {
-  let w = stack(MlsWires.Writer(to = stack([u8; 2048])))
+  let w = stack(who_is_there(&r, g))
+  for i in 0..CircleWire.sessions_most {
+    if r.sessions[i].step == .known and is_in(r, g, r.sessions[i].who) { say(&r, i, w) }
+  }
+}
+
+// In `room`, for [say] writes what it seals into `more`.
+positional fn who_is_there(r: &Relay, g: u32 in 0..64) -> MlsWires.Writer {
+  let w = stack(MlsWires.Writer(to = r.room))
   w.put8(u8(CircleWire.Tell.present))
   w.put(r.groups[g].id)
   let row = w.at
@@ -935,9 +968,7 @@ positional fn tell_present(r: &Relay, g: u32 in 0..64) {
     w.put16(if r.sessions[i].group == g then r.sessions[i].room else CircleWire.nowhere)
   }
   w.end_row(row)
-  for i in 0..CircleWire.sessions_most {
-    if r.sessions[i].step == .known and is_in(r, g, r.sessions[i].who) { say(&r, i, w) }
-  }
+  return w
 }
 
 // ---- For one device

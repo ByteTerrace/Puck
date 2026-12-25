@@ -10,6 +10,7 @@
 /// that the members and the invited one have ([key_of]).
 module Invitations
 import Hkdf
+import Surroundings
 import Texts
 
 export const secret_bytes: u32 = 12
@@ -145,6 +146,32 @@ export positional fn name_of(secret: [u8; secret_bytes], to: &[u8; 16]) -> bool 
 export positional fn key_of(secret: [u8; secret_bytes], answers: bool, to: &[u8; 32]) -> bool {
   let key = stack([u8; 32])
   return Hkdf.extract("puck invitation 1", secret, &key) and Hkdf.expand(key, if answers then "answer" else "ask", &to)
+}
+
+/// The bytes of a note.
+export const note_bytes: u32 = 32
+
+/// Seals whose device the invitation is for, or 16 zeros if it is for a friend, so that whoever has the words knows it
+/// and the one who carries the messages cannot tell the two apart. An invitation has one note, and its key seals
+/// nothing else.
+export positional fn write_note(secret: [u8; secret_bytes], who: [u8; 16], to: &[u8; note_bytes]) -> bool {
+  let key = stack([u8; 32])
+  let own = stack([u8; 32])
+  let nonce = stack([u8; 12])
+  if not Hkdf.extract("puck invitation 1", secret, &key) or not Hkdf.expand(key, "note", &own) { return false }
+  let count = Surroundings.seal(false, own, nonce, "", who, &to) else { return false }
+  return count == note_bytes
+}
+
+/// Opens a note. `false` says that it is none that belongs to these words.
+export positional fn read_note(secret: [u8; secret_bytes], note: [u8], who: &[u8; 16]) -> bool {
+  let key = stack([u8; 32])
+  let own = stack([u8; 32])
+  let nonce = stack([u8; 12])
+  if length(note) != note_bytes { return false }
+  if not Hkdf.extract("puck invitation 1", secret, &key) or not Hkdf.expand(key, "note", &own) { return false }
+  let count = Surroundings.seal(true, own, nonce, "", note, &who) else { return false }
+  return count == 16
 }
 
 example {

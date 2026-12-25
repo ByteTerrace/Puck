@@ -92,13 +92,22 @@ entry(start: ptr) -> u32 {
     holds(one.way == .inside and people_of(one) == i + 1, "somebody did not come in ")
   }
   let other = &own.all[5]
-  if not Circles.begin(&other, names[5], 10, c.who) or not Circles.invite(&c, true, 1, &other.secret) { return 1 }
+  // It has nothing but the words, as when somebody types them.
+  if not Circles.begin(&other, names[5], 10, "") or not Circles.invite(&c, true, 1, &other.secret) { return 1 }
   run(&own)
   other.has_invitation = true
   meet(&own, 5)
   run(&own)
   holds(other.way == .inside and other.who == c.who, "the second device did not come in ")
   for i in 0..devices { holds(people_of(own.all[i]) == devices and has_names(own.all[i]), "not everybody is known ") }
+
+  // Everybody knows of everybody who is there, also who has come in last.
+  for i in 0..devices {
+    holds(
+      count(for k in 0..Circles.people_most where own.all[i].people[k].is_on) == devices,
+      "somebody seems to be away ",
+    )
+  }
 
   // Nobody comes in without the words, and nobody as somebody else.
   strangers(&own, &arena)

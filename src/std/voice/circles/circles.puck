@@ -30,6 +30,7 @@ export const text_most: u32 = 8000
 const words_most: u32 = 8 << 20
 const out_most: u32 = 262144
 export const outbox_most: u32 = 32
+export const views_most: u32 = 512
 const packages_most: u32 = 4
 const doors_most: u32 = 4
 
@@ -140,6 +141,9 @@ export struct Circle {
   signer: Hpke.Pair
   who: [u8; 16]
   name: Name
+  /// What the devices of this person share of their picture, whatever a program puts there.
+  views: [u8; views_most]
+  views_count: u32 in 0..=views_most = 0
   hue: u8 = 0
   package: MlsGroups.Package         /// The one that this device can be let in by.
   secret: [u8; Invitations.secret_bytes]          /// The invitation by which it comes in.
@@ -410,6 +414,7 @@ positional fn take(c: &Circle, size: u32 in 0..=65537) {
       c.part.is_there = true
     }
     pong { }
+    note { take_note(&c, &q) }
   }
 }
 
@@ -483,7 +488,24 @@ positional fn here(c: &Circle, q: &MlsWires.Reader) {
     return
   }
   c.way = .outside
-  if c.has_invitation { enter(&c) } else { c.way = .refused }
+  if not c.has_invitation {
+    c.way = .refused
+    return
+  }
+  // Whose device this is to be stands in the note of the invitation.
+  let tag = stack([u8; 16])
+  if not Invitations.name_of(c.secret, &tag) { return }
+  let w = stack(ask(&c, .look))
+  w.put(tag)
+  say(&c, w)
+}
+
+positional fn take_note(c: &Circle, q: &MlsWires.Reader) {
+  let note = q.take_row()
+  if q.is_bad or c.way != .outside or not c.has_invitation { return }
+  let who = stack([u8; 16])
+  if Invitations.read_note(c.secret, note, &who) and who != nobody[0..16] { c.who = who }
+  enter(&c)
 }
 
 // The clock of the machine, or that of the host if it has none.
@@ -578,6 +600,7 @@ export enum Say: u8 {
   uninvite = 7             // secret[12]
   all = 8                  // everything that somebody new has to know: rows of the above
   read = 9                 // u16 room, u64 entry: for the other devices of the one who read
+  views = 10               // row bytes: how this person wants to have its picture, for its other devices
 }
 
 positional fn send(c: &Circle, g: u32 in 0..groups_most, bytes: [u8]) {
@@ -846,6 +869,12 @@ positional fn do_say(
       }
     }
     all { take_all(&c, &q) }
+    views {
+      let bytes = q.take_row()
+      if q.is_bad or g != 0 or who != c.who or length(bytes) > views_most { return }
+      for i in 0..length(bytes) { c.views[i] = bytes[i] }
+      c.views_count = u32(length(bytes))
+    }
     read {
       let room = q.take16()
       let entry = q.take64()
@@ -1421,6 +1450,16 @@ export positional fn write(
   return true
 }
 
+/// Tells the other devices of this person how it wants to have its picture. Only those take it, but it is no secret
+/// from the circle.
+export positional fn say_views(c: &Circle, bytes: [u8]) {
+  if length(bytes) > views_most { return }
+  let w = stack(MlsWires.Writer(to = stack([u8; views_most + 8])))
+  w.put8(u8(Say.views))
+  w.put_row(bytes)
+  if not w.is_full { send(&c, 0, w.written()) }
+}
+
 /// Takes back what this one said.
 export positional fn unsay(c: &Circle, g: u32 in 0..groups_most, entry: u64) {
   let w = stack(MlsWires.Writer(to = stack([u8; 16])))
@@ -1475,6 +1514,11 @@ export positional fn invite(c: &Circle, is_own: bool, hours: u32, to: &[u8; Invi
   let a = stack(ask(&c, .invite))
   a.put(name)
   a.put64(ends)
+  let note = stack([u8; Invitations.note_bytes])
+  let whose = stack([u8; 16])
+  if is_own { whose = c.who }
+  if not Invitations.write_note(to, whose, &note) { return false }
+  a.put(note)
   say(&c, a)
   return true
 }
