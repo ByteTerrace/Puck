@@ -1,0 +1,8 @@
+/// A function that stands behind one for fixed-point numbers and has the numbers of shaders can be tried, if it asks for
+/// nothing that only a shader has.
+module FloatsThatAreTried
+
+export fn halves(x: fixed64) -> fixed64 in 0.. { return abs(x) / 2 }
+export fn halves(x: float32) -> float32 { return abs(x) / 2 }
+
+property(x: i16) { float32(halves(x = fixed64(x))) == halves(x = float32(x)) }
