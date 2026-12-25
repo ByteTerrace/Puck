@@ -146,6 +146,21 @@ const lines: [Line] = [
     false,
     "puckc build <path>... [--out <dir>]       Store images, interfaces, layouts and shaders by digest under <dir>/o."
   ),
+  (
+    "links",
+    false,
+    "puckc links [<path>...]                   Check that each link of the documents, and of the comments of"
+  ),
+  (
+    "links",
+    false,
+    "                                          sources, leads to a file and a heading that are there. Without a path"
+  ),
+  (
+    "links",
+    false,
+    "                                          it takes the documents of the checkout. It asks nothing of the web."
+  ),
   ("compose", false, "puckc compose <path>... [--out <dir>] [--platform web]"),
   (
     "compose",

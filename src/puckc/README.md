@@ -15,6 +15,10 @@ that file fails with the code of the process and the line of the fault, the othe
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
 
+`puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
+or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for
+`out` and what is hidden.
+
 The compiler itself runs at ISA 1. Before starting a command it checks that baseline
 and names the first missing feature on stderr.
 
