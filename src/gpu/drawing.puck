@@ -340,7 +340,14 @@ struct States {
 }
 
 // A graphics pipeline: vertex-bufferless triangle list, dynamic viewport/scissor, no culling, 1 sample.
-fn make_drawing(d: &Device.Block, pass: &FramePrograms.Pass, deep: bool, layout: u64, modules: [u64; 2], out: ptr) -> bool {
+fn make_drawing(
+  d: &Device.Block,
+  pass: &FramePrograms.Pass,
+  deep: bool,
+  layout: u64,
+  modules: [u64; 2],
+  out: ptr,
+) -> bool {
   let a = stack(States)
   a.stages[0] = stage_of(.vertex, modules[0])
   a.stages[1] = stage_of(.fragment, modules[1])
@@ -652,7 +659,14 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
 struct Call { pushed: FramePrograms.Pushed base: u64 half: u64 layout: u64 }
 
 // Binds the pipeline of a pass and pushes its constants.
-fn take_up(d: &Device.Block, commands: ptr, point: Vk.PipelineBindPoint, pass: &FramePrograms.Pass, pipeline: u64, a: &Call) {
+fn take_up(
+  d: &Device.Block,
+  commands: ptr,
+  point: Vk.PipelineBindPoint,
+  pass: &FramePrograms.Pass,
+  pipeline: u64,
+  a: &Call,
+) {
   if pass.shown != FramePrograms.nothing {
     let now = wrap(a.base + pass.shown)
     a.pushed.now = wrap(now / 4)

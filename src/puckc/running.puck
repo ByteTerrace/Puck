@@ -761,8 +761,8 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   return code
 }
 
-/// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where that
-/// is, or `none` once it said why there is none.
+/// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where
+/// that is, or `none` once it said why there is none.
 export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: Programs.System) -> [u8]? {
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
@@ -1044,7 +1044,13 @@ positional fn play_in(
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
-  if p.process == 0 { return Workspace.refuse(first = "cannot start `", second = Bytes.borrow_c_string(p = address(p.launcher)), third = "`") }
+  if p.process == 0 {
+    return Workspace.refuse(
+      first = "cannot start `",
+      second = Bytes.borrow_c_string(p = address(p.launcher)),
+      third = "`",
+    )
+  }
   if p.code != 0 and is_hard {
     Shell.warn("puckc: ended at once, as asked; the last save of the worlds may be the one before\n")
     return ended_hard

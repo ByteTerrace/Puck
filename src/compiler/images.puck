@@ -80,8 +80,8 @@ positional fn lap(w: &Work) -> u64 {
   return spent
 }
 
-/// Whether the code goes through WebAssembly and back before it becomes machine code, for whoever wants to see what that
-/// comes to without a browser: in the form that each browser takes, or in the one for wide arithmetic.
+/// Whether the code goes through WebAssembly and back before it becomes machine code, for whoever wants to see what
+/// that comes to without a browser: in the form that each browser takes, or in the one for wide arithmetic.
 export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
 
 /// Opens [w] for images. Returns `false` if the system gives no memory.

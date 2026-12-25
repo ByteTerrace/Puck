@@ -187,16 +187,7 @@ positional fn hold_pad(h: &Hands, one: Heard, ring: &Devices.Ring) {
 }
 
 // Tells what is new of a device. One that does nothing yet is not told of, unless it [comes] by itself.
-positional fn set(
-  d: &Device,
-  number: u32,
-  x: i32,
-  y: i32,
-  buttons: u32,
-  comes: bool,
-  ring: &Devices.Ring,
-  time: u32,
-) {
+positional fn set(d: &Device, number: u32, x: i32, y: i32, buttons: u32, comes: bool, ring: &Devices.Ring, time: u32) {
   if not d.is_there {
     if not comes and x == 0 and y == 0 and buttons == 0 { return }
     let _ = ring.put(kind = .pad, code = 0, device = number, value = 1, time = time)

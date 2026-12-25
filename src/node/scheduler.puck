@@ -3703,7 +3703,8 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   }
   let own = stack(Plans.Plan)
   let room = Plans.room(length = length(bytes))
-  let why = if room > 65536 then Refusals.Why.room else own.open(bytes = bytes, memory = stack(65536), target = u32(Frames.target))
+  let why = if room > 65536 then Refusals.Why.room
+      else own.open(bytes = bytes, memory = stack(65536), target = u32(Frames.target))
   if why != .none or own.kind != .node {
     return "PLN03 the node's own plan is not a node plan this node reads; recompose it"
   }

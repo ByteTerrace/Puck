@@ -117,7 +117,11 @@ const lines: [Line] = [
     "                                          own (--cores, else 4): a file on which puckc itself stops fails, and the"
   ),
   ("check", false, "                                          others are checked all the same."),
-  ("check", false, "                                          --web tries the blocks as WebAssembly too, as before a merge."),
+  (
+    "check",
+    false,
+    "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
   ("check", false, "                                          --say writes into each file what the check says of it."),
   (
     "explain",

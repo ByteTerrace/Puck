@@ -27,16 +27,35 @@ const nodes_with_windows: [u8] = "src/node src/os src/gpu"
 // By their numbers in [Programs.System].
 const all: [System; Programs.System] = [
   windows = (
-    "windows", "win", ".exe", "Windows", "Win()", "src/os/win/node.puck", nodes_with_windows,
-    "src/stub/* !src/stub/root.puck src/stub/win src/stub/test-root", "src/stub/win"
+    "windows",
+    "win",
+    ".exe",
+    "Windows",
+    "Win()",
+    "src/os/win/node.puck",
+    nodes_with_windows,
+    "src/stub/* !src/stub/root.puck src/stub/win src/stub/test-root",
+    "src/stub/win"
   ),
   linux = (
-    "linux", "linux", "", "Linux", "Linux()", "src/os/linux/node.puck", nodes_with_windows,
-    "src/stub/* !src/stub/root.puck src/stub/linux src/stub/test-root", "src/stub/linux"
+    "linux",
+    "linux",
+    "",
+    "Linux",
+    "Linux()",
+    "src/os/linux/node.puck",
+    nodes_with_windows,
+    "src/stub/* !src/stub/root.puck src/stub/linux src/stub/test-root",
+    "src/stub/linux"
   ),
   // A page has a map of images and frames of its own.
   web = (
-    "web", "web", ".wasm", "Page", "", "src/page/node.puck",
+    "web",
+    "web",
+    ".wasm",
+    "Page",
+    "",
+    "src/page/node.puck",
     "src/node/* !src/node/frames.puck src/page src/os/os.puck",
     "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
     "src/stub/web/os.puck"
