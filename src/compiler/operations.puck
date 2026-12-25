@@ -140,6 +140,11 @@ export enum Vector: u8 {
   squeeze = 65         /// Does what [pack] does, for 32 bytes.
   /// The bytes of the word that its last operand is, put side by side as the entry of a table at the first says.
   pack_word = 66
+  // Each lane of the first operand by as many bits as the lane of the second one says, which is less than its own.
+  shift_left_each = 67
+  shift_right_each = 68
+  shift_right_each_signed = 69
+  rotate_each = 70     /// Up, for 64 bytes alone.
 }
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
@@ -191,6 +196,7 @@ export flags Trait: u16 {
   bit = 128            /// It compares with zero the bit of the first operand whose number the second one is.
   asked = 256          /// Something behind it takes the truth value that it gives from the flags.
   broad = 512          /// Its vectors have 64 bytes.
+  around = 1024        /// It stands around the part of the function that calls ([Splits]).
 }
 
 /// An operand. The numbers are those of the values, and below 0 [constant] to [outside].
@@ -259,7 +265,6 @@ export struct Function {
   buffers: [u32]       /// The bytes of each buffer, a multiple of 16.
   labels: u32          /// Its labels have the numbers below this one.
   outgoing: u32        /// The most slots that a call takes for its operands.
-  framed: bool         /// Whether it has a frame even if it keeps nothing there.
   ordered: bool        /// Whether other threads see the order of its reads.
   outside: bool        /// Whether code of others calls it.
 }
@@ -308,3 +313,8 @@ export positional fn named(o: Operand) -> u32 { return wrap(o.number >> 32) }
 export positional fn base(o: Operand) -> u8 { return wrap(o.number >> 40) }
 export positional fn index(o: Operand) -> u8 { return wrap(o.number >> 48) }
 export positional fn scale(o: Operand) -> u8 { return wrap(o.number >> 32) }
+
+/// Whether [o], which uses [uses], names a buffer: memory of the frame.
+export positional fn takes_buffer(o: Operation, uses: [Operand]) -> bool {
+  return o.code == .buffer or any(for u in uses { u.value == buffer })
+}

@@ -432,11 +432,11 @@ export positional fn work(r: &Map, w: &Programs.Work) {
   r.list("Linker.Linker.upper_at", &l.upper_at)
   for one in l.low.used() {
     r.table("Linker.Piece.bytes", one.bytes)
-    r.table("Linker.Piece.unwind", one.unwind)
+    r.table("Linker.Piece.steps", one.steps)
+    r.table("Linker.Piece.changes", one.changes)
     r.table("Linker.Piece.fixups", one.fixups)
     r.table("Linker.Piece.constants", one.constants)
     r.table("Linker.Piece.told", one.told)
-    r.table("Linker.Piece.leaves", one.leaves)
   }
   r.linked(&w.linked)
   let b = &l.bench
