@@ -92,8 +92,10 @@ const hundreds_mask: u64 = half_ones * (top - 1)
 const tens_mask: u64 = quarter_ones * nibble_mask
 const short_tens_mask: u32 = short_quarter_ones * (sixteen - 1)
 
-// How long the texts of the properties are at most.
-const longest: u32 = 200
+// How many whole blocks the texts of the properties have at most. This is a choice, and at least two, so that one of them
+// has another in front of it. A word follows them, so that the longest texts end inside a block.
+const blocks: u32 = 3
+const longest: u32 = blocks * size_of_block + word_bytes
 
 // The least number that brings a byte to its highest bit from [from] on.
 fn reaches(from: u8 in 1..top) -> u64 { return ones * (top - from) }
@@ -113,13 +115,14 @@ export positional fn block_at(
   return room
 }
 
-property(text: [u8; longest], n: u32 in 0..=longest, from: u32 in 0..=longest + ten, pad: u8) {
+// Blocks that begin anywhere in a text, and up to a word behind its end.
+property(text: [u8; longest], n: u32 in 0..=longest, from: u32 in 0..=longest + word_bytes, pad: u8) {
   let block = block_at(text[0..n], from, pad, stack([u8; size_of_block]))
   all(for i in 0..size_of_block { block[i] == (if from + i < n then text[from + i] else pad) })
 }
 
 // Every length at every start, and each block of it with the ones that begin behind its end.
-property(start: u32 in 0..word_bytes, n: u32 in 0..=longest, nth: u32 in 0..=longest / size_of_block) {
+property(start: u32 in 0..word_bytes, n: u32 in 0..=longest, nth: u32 in 0..=blocks) {
   let text = stack([u8; longest + word_bytes])
   for i in 0..longest + word_bytes { text[i] = u8(i) }
   let own = text[start..start + n]
