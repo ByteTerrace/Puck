@@ -40,6 +40,7 @@ export positional fn run(r: &Revisions.Revision) -> bool {
   for back in 0..n {
     let i: u32 = n - 1 - back
     if r.is_gone(i) { continue }
+    ask_mask(&r, i)
     ask_itself(&r, i)
     ask_each(&r, i)
     test_bits(&r, i)
@@ -333,6 +334,27 @@ positional fn ask_itself(r: &Revisions.Revision, i: u32) {
     r.drop(at)
     r.set(i, made)
   }
+}
+
+// What asks whether the word is zero that has the bits of a mask asks the mask, if nothing else reads the word.
+positional fn ask_mask(r: &Revisions.Revision, i: u32) {
+  let o = r.at(i)
+  if (o.code != .jump_unless and o.code != .select and o.code != .compare)
+      or o.traits & (.tests | .bit) != .none
+      or (o.op != .equal and o.op != .unequal)
+      or Operations.compares(o) != .u64
+      or not Revisions.is(r.use(o, 1), 0) {
+    return
+  }
+  let at = giver(&r, i, r.use(o, 0)) else { return }
+  let own = r.at(at)
+  let mask = r.use(own, 0)
+  if own.code != .packed or own.vector != .which or is_written(&r, at, i, mask) { return }
+  var made = r.with(o, [mask, Revisions.number(0), r.use(o, 2), r.use(o, 3)])
+  made.uses = o.uses
+  if o.code == .select { made.from = .bool } else { made.kind = .bool }
+  r.drop(at)
+  r.set(i, made)
 }
 
 // `o`, which asks whether the truth value of the comparison `own` holds or not, as one that makes the comparison itself.
@@ -1501,7 +1523,10 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
         or how == .least
         or how == .greatest
     if how == .ones { return first }
-    if how == .subtract or how == .subtract_held or (how == .compare and (o.number & 16 == 0 or o.number & Operations.shared != 0)) or how == .choose {
+    if how == .subtract
+        or how == .subtract_held
+        or (how == .compare and (o.number & 16 == 0 or o.number & Operations.shared != 0))
+        or how == .choose {
       return second
     }
     return if turns or how == .add_held then second | first | swapped else 0

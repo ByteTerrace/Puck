@@ -8,6 +8,7 @@ import Arenas
 import Assembler
 import Machine
 import Notes
+import Registers
 import Views
 
 /// One of the moves.
@@ -272,6 +273,17 @@ example { arrives(0x9800DC, 0, true) and not arrives(0x9800DC, 0, false) }
 // the lowest that no move names. The first slot's value waits in it while the other one goes from slot to slot, and
 // that move must not take it as the register it goes through: it did once, and the second slot got its own value back.
 example { arrives(0xCD8BA9, 1 << 6, true) }
+
+// The room that [Registers] keeps ends where the value of a ring does.
+example {
+  let n = stack(Notes.Notes)
+  for broad in stack([false, true]) {
+    n.vexed = true
+    n.broad = broad
+    if at_held_vector(&n) + 8 * i32(words_of(&n)) != 8 * i64(Registers.park_slots(broad)) { return false }
+  }
+  true
+}
 
 // What the places of a property hold: vectors of 32 bytes, in a function where no other has more or where one has, those
 // of 64 bytes, or masks.

@@ -1003,16 +1003,8 @@ positional fn find_shuffles(s: &Work) {
   }
 }
 
-// Notes that [step] asks whether all lanes of one vector are zero, if it does, or whether a mask has none.
+// Notes that [step] asks whether all lanes of one vector are zero, if it does.
 positional fn find_test(s: &Work, step: Pir.Step) {
-  let asked = s.read_at(step, 0)
-  let which = s.maker(asked)
-  if which.op == .lanes_which {
-    if s.note(asked).uses != 1 { return }
-    if let note = &s.notes[result(step)] { note.tested = s.read_at(which, 0) }
-    if let note = &s.notes[asked] { note.unmade = true }
-    return
-  }
   let open = stack(Lists.List(u32))
   let joins = stack(Lists.List(u32))
   let lanes = stack(Lists.List(u32))

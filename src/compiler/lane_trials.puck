@@ -137,28 +137,28 @@ const loops: [Loop] = [
     bytes = 4,
     takes = "%v: ptr 4 by %n, %w: ptr, %n: u64",
     body = """
-    %far = const u32 1000000
-    %none = const u32 0
-    %i.3, %out = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u64 = %zero) -> (u64, u64) {
-      %p = index %v, %i, 4
-      %q = index %w, %i, 4
-      %x = load u32, %p + 0
-      %t = lt %far, %x
-      %y = if %t -> (u32) {
-        %z = load u32, %q + 600
-        yield %z
-      } else {
-        yield %none
-      }
-      %a = xor %x, %y
-      %b = convert u64, %a
-      %r.2 = add.wrap %r, %b
-      %i.2 = add %i, %one
-      %more = lt %i.2, %n
-      next %i.2, %r.2 while %more
-    }
+        %far = const u32 1000000
+        %none = const u32 0
+        %i.3, %out = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u64 = %zero) -> (u64, u64) {
+          %p = index %v, %i, 4
+          %q = index %w, %i, 4
+          %x = load u32, %p + 0
+          %t = lt %far, %x
+          %y = if %t -> (u32) {
+            %z = load u32, %q + 600
+            yield %z
+          } else {
+            yield %none
+          }
+          %a = xor %x, %y
+          %b = convert u64, %a
+          %r.2 = add.wrap %r, %b
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
 
-"""
+    """,
   ),
   // Those that are not less than one stay, one behind the other.
   Loop(
@@ -262,7 +262,9 @@ positional fn plays(nth: u32 in 0..length(loops)) -> bool {
       let small = i % own.bytes != 0 and (i * 7 + n) % 5 != 0
       let place = if i >= had then (i - had) % max(own.bytes * n, 1) else i
       let bits: u32 = wrap(wrap((place / own.bytes + n) * 0x9E3779B1) >> 13)
-      one[i] = if small or i % own.bytes > 1 then 0 else if nth == 3 and (i + n) % 97 != 0 then u8(place & 255) else u8(bits % 7)
+      one[i] = if small or i % own.bytes > 1 then 0
+          else if nth == 3 and (i + n) % 97 != 0 then u8(place & 255)
+          else u8(bits % 7)
       two[i] = one[i]
     }
     let first = played(&m, &one, own.bytes, n, &kept)
