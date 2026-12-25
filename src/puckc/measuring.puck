@@ -947,9 +947,6 @@ struct Call {
   events: Events = no_events  // By event how many a call had, in thousandths, or [nothing].
 }
 
-// A sample that was thrown away says nothing of the events, which is not that there were none.
-example { all(for e in 0..Probes.most_events { event(Call().events, e) == nothing }) }
-
 // Runs the loop of calls that do nothing, and gives its cycles, or 0 where the system got in its way. The same loop
 // takes the same on a core that does nothing else, and more where the other thread of the core works: then both
 // share what the core has, which no counter of the thread shows.
@@ -1040,6 +1037,9 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
   )
 }
 
+// A sample that was thrown away says nothing of the events, which is not that there were none.
+example { all(for e in 0..Probes.most_events { event(Call().events, e) == nothing }) }
+
 // ---- What the samples say
 
 // What each loop took: a row for each pass of each round from 0 on, of which the first round does not count, and a
@@ -1091,7 +1091,8 @@ example {
   let cycles: [i64] = [1, 1, nothing, 5, 6, nothing]
   let loops: [u64x4] = [(1, 1, 1, 1), (1, 1, 1, 1), (2, 2, 2, 2), (30, 70, 31, 71), (40, 60, 41, 61), (3, 3, 3, 3)]
   let t = Taken(cycles = cycles, ticks = cycles, loops = loops, columns = 1, rounds = 2, batch = 1)
-  lows_of(t, 0) == u64x4(30, 60, 31, 61)
+  let least: u64x4 = (30, 60, 31, 61)
+  lows_of(t, 0) == least
 }
 
 // Whether twice the calls did not take twice as long, so that nobody knows what a call takes: the [middle] sample is
