@@ -165,6 +165,8 @@ export enum Vector: u8 {
   roots_of_words = 81
   halves_turned = 83   /// The two halves of 32 bytes in each other's places.
   widened = 85         /// Each `u32` of 16 bytes as a `u64`.
+  words_turned = 86    /// The four words of 32 bytes from the last to the first, on the upper target,
+  named_lanes = 87     /// or of each number in the first operand the lane of the second one that it names.
   bits_turned = 84     /// The bits of each byte from the last to the first, by the matrix that the second operand is.
   less_if_over = 82    /// Each word of the second, less one if its square is more than the word of the first.
 }

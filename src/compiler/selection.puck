@@ -2541,6 +2541,18 @@ positional fn lanes_turned(s: &Work, step: Pir.Step) {
   let x = s.whole(s.read_at(step, 0), held(from), from.lanes)
   let size: u64 = clamp(from.kind.bytes(), 1, 8)
   let order = stack([u64; 4])
+  if s.upper {
+    // One instruction takes a lane from anywhere there, and Zen 2 takes two for it.
+    if size == 8 {
+      s.set(result(step), [s.pack(.u64, .words_turned, 0, [x])])
+      return
+    }
+    for at: u64 in 0..32 {
+      if at % size == 0 { order[at / 8] = order[at / 8] | (((31 - at) / size) << (8 * (at % 8))) }
+    }
+    s.set(result(step), [s.pack(held(from), .named_lanes, 0, [s.vector_constant(.u64, order), x])])
+    return
+  }
   for k: u64 in 0..32 {
     let at = k % 16
     // Each lane is a power of two.
