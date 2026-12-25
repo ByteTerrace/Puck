@@ -384,8 +384,12 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 
 The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
 them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or
-slower, whichever keeps some 8 ms waiting when the next tick comes. Without samples there is silence. Runs of a counted
-number of ticks and nodes without a window play nothing. What is heard never comes back into a tick.
+slower. It goes by what is left in the ring once the device has all that it has room for, however much that takes at
+once: 8 to 16 ms are to be left just before the next tick. The device has another 25 ms ahead on Windows, 30 on Linux and
+80 in a page. If a tick is late, that shrinks before anything is heard: a tick can be about 15 ms late, or 8 for a device
+that takes 21 ms at once, and more in a page. From a tick to the loudspeaker a sample takes 45 to 60 ms, or 100 to 110
+in a page, and what the system adds. Without samples there is silence. Runs of a counted number of ticks and nodes
+without a window play nothing. What is heard never comes back into a tick.
 
 ## 9. Letters between machines
 

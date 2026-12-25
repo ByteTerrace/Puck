@@ -1078,19 +1078,20 @@ export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
   let count = min(hungry, 960)
   var done: i64 = 0
   if count != 0 {
-    s.take(way = &own.way, to = &own.samples[0..count])
-    done = snd_pcm_writei(
-      at = alsa(host, "snd_pcm_writei"),
-      pcm = own.pcm,
-      samples = address(own.samples),
-      count = count,
-    )
+    let waits = sat(own.buffer - u64(room))
+    let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
+    if some != 0 {
+      done = snd_pcm_writei(
+        at = alsa(host, "snd_pcm_writei"),
+        pcm = own.pcm,
+        samples = address(own.samples),
+        count = some,
+      )
+    }
   }
   // `snd_pcm_set_params` has a stream begin by itself once its buffer is almost full, which it never is here. So it is
   // begun once it has all that it is to have ahead, at first and after each [snd_pcm_recover].
-  if done >= 0
-      and u64(done) == hungry
-      and snd_pcm_state(at = alsa(host, "snd_pcm_state"), pcm = own.pcm) == prepared {
+  if done >= 0 and u64(done) == hungry and snd_pcm_state(at = alsa(host, "snd_pcm_state"), pcm = own.pcm) == prepared {
     let _ = snd_pcm_start(at = alsa(host, "snd_pcm_start"), pcm = own.pcm)
   }
   let _ = host.wait(word = address(s.bell), expected = atomic_add(u32, address(s.bell), 0), timeout = 5000000)
@@ -1142,7 +1143,7 @@ positional fn open_speaker(host: Host, own: &Speaker, rate: u32) -> bool {
     return false
   }
   own.buffer = sizes[0]
-  own.way = Stages.Way(part = 0, begun = false, least = 0, left = 0)
+  own.way = Stages.Way()
   return true
 }
 
