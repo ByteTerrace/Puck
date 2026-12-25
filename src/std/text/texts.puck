@@ -24,6 +24,35 @@ import Chance
 import Utf8
 import Views
 
+// ---- What the tests try
+
+// The longest text that goes word by word, which is what most names and fields are.
+const most_in_words: u32 = ByteWords.least_in_blocks - 1
+
+// The part of a block that stands behind the whole ones in the longest texts: too short for lanes, and of several words.
+const part_of_block: u32 = ByteWords.least_in_blocks - ByteWords.size_of_word
+
+// How long the texts of a property are at most: a whole block, which fills the lanes of every processor, and a part. All
+// shorter ones are tried too, so with them each length at which a function here takes another way.
+const tried: u32 = Views.size_of_block + part_of_block
+
+// The same where a place is searched from a place that was found, and where ends of line are. The numbers of whole blocks
+// are choices: two for a search that goes on in another block, and three so that one of them is neither the first nor
+// the last.
+const searched: u32 = 2 * Views.size_of_block + part_of_block
+const lined: u32 = 3 * Views.size_of_block + part_of_block
+
+// How many letters there are from `a` to `z`.
+const alphabet: u32 = 'z' - 'a' + 1
+
+// Texts that are looked at byte by byte, as one word and as two that overlap by half of one, and parts up to one that is
+// longer than half a word.
+const most_letters: u32 = ByteWords.size_of_word + ByteWords.size_of_half
+const most_part: u32 = ByteWords.size_of_half + 1
+
+// The ends of short parts.
+const xyz: [u8] = "xyz"
+
 // ---- Reading
 
 /// A place in a text. [rest] is what has not been read yet, so a cursor is made with `Texts.Cursor(rest = text)`, and
@@ -53,23 +82,23 @@ export positional fn end_of_part(text: [u8], delimiter: u8) -> u64 in 0..=length
   return n - 8 + ByteWords.place_of(ByteWords.marks_of(load(u64, text[n - 8..]), delimiter))
 }
 
-property(text: [u8; 70], n: u32 in 0..=70, at: u32 in 0..70, delimiter: u8) {
-  let own = stack([u8; 70])
-  for i in 0..70 { own[i] = if i == at then delimiter else text[i] }
+property(text: [u8; tried], n: u32 in 0..=tried, at: u32 in 0..tried, delimiter: u8) {
+  let own = stack([u8; tried])
+  for i in 0..tried { own[i] = if i == at then delimiter else text[i] }
   end_of_part(own[0..n], delimiter) == (first(for i in 0..n where own[i] == delimiter) else n)
 }
 
 // A field of a line.
-workload line(n: u32 in 1..=31) {
+workload line(n: u32 in 1..=most_in_words) {
   let text = stack([u8; 80])
   text[n] = ','
   end_of_part(text, ',')
 }
 
 // A field that is all of its text.
-workload short(n: u32 in 1..=31) {
-  let text = stack([u8; 31])
-  for i in 0..31 { text[i] = 'a' }
+workload short(n: u32 in 1..=most_in_words) {
+  let text = stack([u8; most_in_words])
+  for i in 0..most_in_words { text[i] = 'a' }
   end_of_part(text[0..n], ',')
 }
 
@@ -109,7 +138,8 @@ export fn read_part(r: &Cursor, delimiter: u8) -> [u8] {
   return text[0..end]
 }
 
-property(text: [u8], at: u32 in 0..20) {
+// The delimiter is a byte of the text, at each place up to where blocks begin, or none where the text is shorter.
+property(text: [u8], at: u32 in 0..ByteWords.least_in_blocks) {
   let delimiter = text[at] else 0
   let r = stack(Cursor(rest = text))
   let part = r.read_until(delimiter) else {
@@ -124,10 +154,10 @@ property(text: [u8], at: u32 in 0..20) {
   other.read_part(delimiter) == part and other.rest == r.rest
 }
 
-// The delimiter at each place of a text of one or two vectors, and behind it.
-property(n: u32 in 0..=70, at: u32 in 0..=70) {
-  let text = stack([u8; 71])
-  for i in 0..71 { text[i] = 'a' }
+// The delimiter at each place of a text of every length, and behind it.
+property(n: u32 in 0..=tried, at: u32 in 0..=tried) {
+  let text = stack([u8; tried + 1])
+  for i in 0..tried + 1 { text[i] = 'a' }
   text[at] = '\n'
   let r = stack(Cursor(rest = text[0..n]))
   length(r.read_part('\n')) == min(at, n)
@@ -135,7 +165,7 @@ property(n: u32 in 0..=70, at: u32 in 0..=70) {
 }
 
 // A field of a line.
-workload line(n: u32 in 1..=31) {
+workload line(n: u32 in 1..=most_in_words) {
   let text = stack([u8; 80])
   text[n] = ','
   let r = stack(Cursor(rest = text))
@@ -143,9 +173,9 @@ workload line(n: u32 in 1..=31) {
 }
 
 // A field that is all of its text.
-workload short(n: u32 in 1..=31) {
-  let text = stack([u8; 31])
-  for i in 0..31 { text[i] = 'a' }
+workload short(n: u32 in 1..=most_in_words) {
+  let text = stack([u8; most_in_words])
+  for i in 0..most_in_words { text[i] = 'a' }
   let r = stack(Cursor(rest = text[0..n]))
   read_part(r = &r, delimiter = ',')
 }
@@ -236,20 +266,20 @@ export fn shared_prefix_length(a: [u8], b: [u8]) -> u64 {
   return n - 8 + ByteWords.place_of(load(u64, a[n - 8..]) ^ load(u64, b[n - 8..]))
 }
 
-// The two are the same but for one byte, and long enough to be compared 32 bytes at a time.
-property(n: u32 in 0..=80, m: u32 in 0..=80, at: u32 in 0..=80) {
-  let x = stack([u8; 80])
-  let y = stack([u8; 80])
-  for i in 0..80 {
+// The two are the same but for one byte, which has no other value of theirs.
+property(n: u32 in 0..=tried, m: u32 in 0..=tried, at: u32 in 0..=tried) {
+  let x = stack([u8; tried])
+  let y = stack([u8; tried])
+  for i in 0..tried {
     x[i] = u8(i)
-    y[i] = if i == at then 255 else u8(i)
+    y[i] = if i == at then greatest(u8) else u8(i)
   }
   shared_prefix_length(a = x[0..n], b = y[0..m]) == min(at, min(n, m))
 }
 
 // Two short names, of which one goes on.
-workload(n: u32 in 1..=31, m: u32 in 1..=31) {
-  shared_prefix_length(a = stack([u8; 31])[0..n], b = stack([u8; 31])[0..m])
+workload(n: u32 in 1..=most_in_words, m: u32 in 1..=most_in_words) {
+  shared_prefix_length(a = stack([u8; most_in_words])[0..n], b = stack([u8; most_in_words])[0..m])
 }
 
 // Whether [part], of which the first and the middle byte were found, stands at [at].
@@ -330,12 +360,18 @@ export fn find(text: [u8], part: [u8]) -> u64? where result + length(part) <= le
 }
 
 // The same against the first place where all bytes are the same, in texts of every length around those of blocks. Few
-// letters have the ends of the part stand in many places.
-property(seed: u64, n: u32 in 0..=140, m: u32 in 0..=40, from: u32 in 0..140, letters: u32 in 1..=3) {
-  let text = stack([u8; 140])
-  let part = stack([u8; 40])
-  for i in 0..140 { text[i] = 'a' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % letters) }
-  for i in 0..40 { part[i] = text[from + i] else 'b' }
+// letters have the ends of the part stand in many places, and a part can be a word longer than what lanes compare.
+property(
+  seed: u64,
+  n: u32 in 0..=searched,
+  m: u32 in 0..=ByteWords.least_in_blocks + ByteWords.size_of_word,
+  from: u32 in 0..searched,
+  letters: u32 in 1..=3,
+) {
+  let text = stack([u8; searched])
+  let part = stack([u8; ByteWords.least_in_blocks + ByteWords.size_of_word])
+  for i in 0..searched { text[i] = 'a' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % letters) }
+  for i in 0..length(part) { part[i] = text[from + i] else 'b' }
   let all = text[0..n]
   let own = part[0..m]
   let want = first(for k in 0..=n where k + m <= n and all(for i in 0..m { all[k + i] == part[i] })) else {
@@ -344,12 +380,19 @@ property(seed: u64, n: u32 in 0..=140, m: u32 in 0..=40, from: u32 in 0..140, le
   find(text = all, part = own) == u64(want)
 }
 
-// Every text and part of a few letters, against the first place where all letters are the same.
-property(letters: u32, n: u32 in 0..=12, from: u32 in 0..=12, m: u32 in 0..=5, other: bool) {
-  let text = stack([u8; 24])
-  for i in 0..24 { text[i] = 'a' + ((letters >> i) & 1) }
+// Every text and part of a few letters, against the first place where all letters are the same. The part comes from the
+// text or from as many letters behind it.
+property(
+  letters: u32,
+  n: u32 in 0..=most_letters,
+  from: u32 in 0..=most_letters,
+  m: u32 in 0..=most_part,
+  other: bool,
+) {
+  let text = stack([u8; 2 * most_letters])
+  for i in 0..2 * most_letters { text[i] = 'a' + ((letters >> i) & 1) }
   let all = text[0..n]
-  let start = if other then 12 + from / 2 else min(from, n)
+  let start = if other then most_letters + from / 2 else min(from, n)
   let part = text[start..start + m]
   let want = first(for k in 0..=n where k + length(part) <= n
       and all(for i in 0..length(part) { all[k + i] == part[i] })) else { return find(text = all, part = part) == none }
@@ -357,12 +400,13 @@ property(letters: u32, n: u32 in 0..=12, from: u32 in 0..=12, m: u32 in 0..=5, o
 }
 
 // A part of up to three bytes at each place of a longer text, whose first and last byte stand elsewhere too, and what
-// lies behind the text.
-property(at: u32 in 0..150, n: u32 in 0..=150, m: u32 in 1..=3) {
-  let text = stack([u8; 156])
-  for i in 0..156 { text[i] = if i % 7 == 2 then 'x' else if i % 11 == 3 then 'z' else '-' }
-  for i in 0..m { text[at + i] = "xyz"[3 - m + i] }
-  let part = "xyz"[3 - m..] else { return false }
+// lies behind the text. The two stand 7 and 11 bytes apart, a choice: numbers that have no factor in common with each
+// other or with the width of any lanes, so that both come to stand at every place of one.
+property(at: u32 in 0..searched, n: u32 in 0..=searched, m: u32 in 1..=length(xyz)) {
+  let text = stack([u8; searched + length(xyz)])
+  for i in 0..length(text) { text[i] = if i % 7 == 2 then 'x' else if i % 11 == 3 then 'z' else '-' }
+  let part = xyz[length(xyz) - m..] else { return false }
+  for i in 0..length(part) { text[at + i] = part[i] }
   let all = text[0..n]
   let want = first(for k in 0..n where k + u64(m) <= n
       and all(for i in 0..length(part) { text[k + i] == part[i] })) else {
@@ -442,9 +486,14 @@ export positional fn trimmed(text: [u8]) -> [u8] {
 // The blanks, and what somebody could take for one.
 const near_blanks: [u8; 8] = [' ', '\t', '\r', '\n', 0x0B, 0, 'a', 0xA0]
 
-property(which: u32, n: u32 in 0..=7) {
-  let text = stack([u8; 7])
-  for i in 0..7 { text[i] = near_blanks[(which >> (3 * i)) & 7] }
+const near_bits = tzcnt(length(near_blanks))
+
+// How long the texts of them are at most, a choice: at least five, for a blank at both ends and one between two letters.
+const most_near: u32 = 7
+
+property(which: u32, n: u32 in 0..=most_near) {
+  let text = stack([u8; most_near])
+  for i in 0..most_near { text[i] = near_blanks[(which >> (near_bits * i)) & (length(near_blanks) - 1)] }
   let all = text[0..n]
   let part = trimmed(all)
   let stays = count(for c in all where not is_blank(c = c))
@@ -483,11 +532,13 @@ export fn is_same_word(a: [u8], b: [u8]) -> bool {
 }
 
 // Of every length, with one byte that is another, or the same letter written large.
-property(text: [u8; 70], n: u32 in 0..=70, at: u32 in 0..70, large: u64, c: u8) {
-  let own = stack([u8; 70])
-  for i in 0..70 {
+property(text: [u8; tried], n: u32 in 0..=tried, at: u32 in 0..tried, large: u64, c: u8) {
+  let own = stack([u8; tried])
+  for i in 0..tried {
     let is_letter = is_letter(c = text[i])
-    own[i] = if i == at then c else if is_letter and (large >> (i & 63)) & 1 == 1 then text[i] ^ 0x20 else text[i]
+    own[i] = if i == at then c
+        else if is_letter and (large >> (i % bits(u64))) & 1 == 1 then text[i] ^ 0x20
+        else text[i]
   }
   is_same_word(a = text[0..n], b = own[0..n]) == all(for i in 0..n { lowercase(c = text[i]) == lowercase(c = own[i]) })
 }
@@ -504,12 +555,12 @@ example {
 }
 
 // Two spellings of one name, such as those of headers and libraries.
-workload(n: u32 in 1..=31) {
-  let a = stack([u8; 31])
-  let b = stack([u8; 31])
-  for i in 0..31 {
-    a[i] = 'a' + u8(i % 26)
-    b[i] = if i % 8 == 0 then 'A' + u8(i % 26) else 'a' + u8(i % 26)
+workload(n: u32 in 1..=most_in_words) {
+  let a = stack([u8; most_in_words])
+  let b = stack([u8; most_in_words])
+  for i in 0..most_in_words {
+    a[i] = 'a' + u8(i % alphabet)
+    b[i] = if i % 8 == 0 then 'A' + u8(i % alphabet) else 'a' + u8(i % alphabet)
   }
   is_same_word(a = a[0..n], b = b[0..n])
 }
@@ -543,11 +594,11 @@ export fn is_word_before(a: [u8], b: [u8]) -> bool {
 }
 
 // Two names that begin alike.
-workload(n: u32 in 1..=31, same: u32 in 0..=31) {
-  let a = stack([u8; 31])
-  let b = stack([u8; 31])
-  for i in 0..31 {
-    a[i] = 'a' + u8(i % 26)
+workload(n: u32 in 1..=most_in_words, same: u32 in 0..=most_in_words) {
+  let a = stack([u8; most_in_words])
+  let b = stack([u8; most_in_words])
+  for i in 0..most_in_words {
+    a[i] = 'a' + u8(i % alphabet)
     b[i] = if i < same then a[i] else 'z'
   }
   is_word_before(a = a[0..n], b = b[0..n])
@@ -563,13 +614,21 @@ fn is_front_before(a: u64, b: u64) -> bool? {
   return x < y
 }
 
-// Beside the order of the two texts with their capitals made small.
-property(a: [u8; 6], b: [u8; 6], n: u32 in 0..=6, m: u32 in 0..=6, same: u32 in 0..=6) {
-  let x = stack([u8; 6])
-  let y = stack([u8; 6])
-  let small_x = stack([u8; 6])
-  let small_y = stack([u8; 6])
-  for i in 0..6 {
+// Beside the order of the two texts with their capitals made small, of all lengths that do not fill a word.
+const most_in_one: u32 = ByteWords.size_of_word - 1
+
+property(
+  a: [u8; most_in_one],
+  b: [u8; most_in_one],
+  n: u32 in 0..=most_in_one,
+  m: u32 in 0..=most_in_one,
+  same: u32 in 0..=most_in_one,
+) {
+  let x = stack([u8; most_in_one])
+  let y = stack([u8; most_in_one])
+  let small_x = stack([u8; most_in_one])
+  let small_y = stack([u8; most_in_one])
+  for i in 0..most_in_one {
     x[i] = a[i]
     // The front of the second is that of the first in other capitals, so that the order is found further in.
     y[i] = if i < same then a[i] ^ (if (a[i] | 32) >= 'a' and (a[i] | 32) <= 'z' then 32 else 0) else b[i]
@@ -579,13 +638,13 @@ property(a: [u8; 6], b: [u8; 6], n: u32 in 0..=6, m: u32 in 0..=6, same: u32 in 
   is_word_before(a = x[0..n], b = y[0..m]) == Views.is_less(a = small_x[0..n], b = small_y[0..m])
 }
 
-// The same of long texts, which are compared 32 bytes at a time. One has a capital, and the other may have another byte.
-property(n: u32 in 0..=80, m: u32 in 0..=80, capital: u32 in 0..80, at: u32 in 0..80, c: u8) {
-  let x = stack([u8; 80])
-  let y = stack([u8; 80])
-  let small = stack([u8; 80])
-  for i in 0..80 {
-    small[i] = 'a' + u8(i % 26)
+// The same of texts of every length. One has a capital, and the other may have another byte.
+property(n: u32 in 0..=tried, m: u32 in 0..=tried, capital: u32 in 0..tried, at: u32 in 0..tried, c: u8) {
+  let x = stack([u8; tried])
+  let y = stack([u8; tried])
+  let small = stack([u8; tried])
+  for i in 0..tried {
+    small[i] = 'a' + u8(i % alphabet)
     x[i] = if i == capital then small[i] - 32 else small[i]
     y[i] = if i == at then lowercase(c = c) else small[i]
   }
@@ -632,12 +691,14 @@ export positional fn line_starts(text: [u8], to: &[u32]) {
   }
 }
 
-// Texts of a few blocks with ends of line anywhere, in room for all lines and for fewer.
-property(seed: u64, n: u32 in 0..=200, many: u32 in 1..=40, most: u32 in 0..=201) {
-  let text = stack([u8; 200])
-  for i in 0..200 { text[i] = if (Chance.splitmix64(seed = seed, index = i) >> 32) % many == 0 then '\n' else 'a' }
-  let starts = stack([u32; 202])
-  for i in 0..202 { starts[i] = 1000 }
+// Texts of a few blocks with ends of line anywhere, from every byte to about one in a block, so that some blocks have
+// none. The room is for all lines, or for fewer. A text has at most one more than it has bytes, and behind that is room
+// for one that must not come.
+property(seed: u64, n: u32 in 0..=lined, many: u32 in 1..=Views.size_of_block, most: u32 in 0..=lined + 1) {
+  let text = stack([u8; lined])
+  for i in 0..lined { text[i] = if (Chance.splitmix64(seed = seed, index = i) >> 32) % many == 0 then '\n' else 'a' }
+  let starts = stack([u32; lined + 2])
+  for i in 0..lined + 2 { starts[i] = greatest(u32) }
   line_starts(text[0..n], &starts[0..most])
   var line: u32 = 0
   for k in 0..=n {
@@ -645,7 +706,7 @@ property(seed: u64, n: u32 in 0..=200, many: u32 in 1..=40, most: u32 in 0..=201
     if line < most { starts[line] == k }
     line += 1
   }
-  for i in min(line, most)..202 { starts[i] == 1000 }
+  for i in min(line, most)..lined + 2 { starts[i] == greatest(u32) }
 }
 
 // A source file of up to 4 KB with lines of 20 to 120 bytes.
@@ -827,7 +888,7 @@ export fn parse_grouped(text: [u8]) -> u256? {
 identity(n: u128) { parse_grouped(text = decimal(n, stack([u8; longest_number]))) == u256(n) }
 
 property(low: u8) {
-  let w = stack(Writer(to = stack([u8; 4])))
+  let w = stack(Writer(to = stack([u8; length("0xff")])))
   w.write("0x")
   w.write_hex([low])
   parse_grouped(text = w.written() else "") == u256(low)
@@ -835,6 +896,10 @@ property(low: u8) {
 
 // Whether [text] begins with a 0 that a number is not written with.
 fn has_zeros(text: [u8]) -> bool { return length(text) > 1 and text[0] == '0' }
+
+// The digits of the greatest `u128`, and as many more as go at a time: a number that is too large by any of them, or fits
+// behind zeros.
+const most_digits: u32 = most_places + 1 + ByteWords.size_of_word
 
 // The number that the digits of [text] are, with any zeros in front, or `none` if it has another byte or none at all, or
 // `T` does not hold the number. [zero] is the 0 of `T`.
@@ -863,9 +928,9 @@ fn digits_of(text: [u8], zero: T) -> T? where T in u64, u128 {
 }
 
 // Any digits, one of which may be another byte, against one digit after the other.
-property(seed: u64, count: u32 in 0..=45, at: u32 in 0..45, c: u8, zeros: u32 in 0..=45) {
-  let text = stack([u8; 45])
-  for i in 0..45 {
+property(seed: u64, count: u32 in 0..=most_digits, at: u32 in 0..most_digits, c: u8, zeros: u32 in 0..=most_digits) {
+  let text = stack([u8; most_digits])
+  for i in 0..most_digits {
     text[i] = if i < zeros then '0' else '0' + u8((Chance.splitmix64(seed = seed, index = i) >> 32) % 10)
   }
   if seed & 1 == 1 { text[at] = c }
@@ -899,14 +964,18 @@ export fn parse_hexadecimal(text: [u8]) -> u128? {
   return n
 }
 
-// The tests try all texts of up to [most_marks] bytes out of [marks]. One number names a text, with [mark_bits] for each
-// byte.
+// The tests try all texts of up to [most_marks] bytes out of [marks]. That is a choice: at least four, for a sign, a digit,
+// a point and a digit, and with five one of them can stand there twice. One number names a text, with [mark_bits] for
+// each byte.
 const most_marks = 5
 const mark_bits = tzcnt(length(marks))
 const in_mark = (1 << mark_bits) - 1
 
 // Two digits, what lies beside the digits, the signs, a point, and a digit with its high bit.
 const marks: [u8; 8] = ['0', '1', '/', ':', '-', '+', '.', 0xB0]
+
+// The greatest number that a text of them is: a 1 at each place.
+const most_ones: u32 = (tens[most_marks] - 1) / 9
 
 fn marked(which: u32, to: &[u8; most_marks]) {
   for i in 0..most_marks { to[i] = marks[(which >> (mark_bits * i)) & in_mark] }
@@ -920,7 +989,7 @@ property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_
   let digits = if count > 0 and text[0] == '-' then text[1..] else text
   let is_number = digits != "" and all(for c in digits { c == '0' or c == '1' })
   let is_plain = is_number and ((digits[0] else 0) != '0' or length(digits) == 1)
-  var size: u32 in 0..=11111 = 0
+  var size: u32 in 0..=most_ones = 0
   if is_number { for c in digits { size = clamp(size * 10 + (c & 1)) } }
   let signed = length(digits) != count
   if is_plain and not signed {
@@ -1005,22 +1074,26 @@ fn nibble(c: u8) -> u8 in 0..16? {
   return none
 }
 
-property(bytes: [u8; 40], n: u32 in 0..=40, at: u32 in 0..80, wrong: u8) {
-  let w = stack(Writer(to = stack([u8; 80])))
+// How many bytes are written in hexadecimal at most: ten times the four that go at a time. Ten is a choice, and at least
+// two, for four behind others. The shorter ones leave any rest of four.
+const most_bytes: u32 = 10 * ByteWords.size_of_half
+
+property(bytes: [u8; most_bytes], n: u32 in 0..=most_bytes, at: u32 in 0..2 * most_bytes, wrong: u8) {
+  let w = stack(Writer(to = stack([u8; 2 * most_bytes])))
   w.write_hex(bytes[0..n])
   let text = w.written() else { return false }
-  let back = stack([u8; 41])
+  let back = stack([u8; most_bytes + 1])
   read_hex(text = text, to = &back[0..n])
-  for i in 0..41 { back[i] == (if i < n then bytes[i] else 0) }
+  for i in 0..most_bytes + 1 { back[i] == (if i < n then bytes[i] else 0) }
   not read_hex(text = text, to = &back[0..n + 1])
   n == 0 or not read_hex(text = text, to = &back[0..n - 1])
   // With one wrong byte, all before its pair is read.
   let is_right = at >= 2 * n or is_digit(c = wrong) or (wrong >= 'a' and wrong <= 'f')
-  let bad = stack([u8; 80])
-  for i in 0..80 { bad[i] = if i == at then wrong else (text[i] else 0) }
-  let some = stack([u8; 40])
+  let bad = stack([u8; 2 * most_bytes])
+  for i in 0..2 * most_bytes { bad[i] = if i == at then wrong else (text[i] else 0) }
+  let some = stack([u8; most_bytes])
   read_hex(text = bad[0..2 * n], to = &some[0..n]) == is_right
-  for i in 0..40 { is_right or some[i] == (if i < at / 2 then bytes[i] else 0) }
+  for i in 0..most_bytes { is_right or some[i] == (if i < at / 2 then bytes[i] else 0) }
 }
 
 // ---- Numbers as text
@@ -1144,7 +1217,7 @@ example {
   decimal(least(i8) + 0i8, stack([u8; longest_number])) == "-128" and decimal(0u8, stack([u8; longest_number])) == "0"
   padded(-7i32, 3, stack([u8; longest_number])) == "-007" and padded(1234u64, 3, stack([u8; longest_number])) == "1234"
   padded(0u128, 2, stack([u8; longest_number])) == "00"
-  length(padded(low, 77, stack([u8; longest_number]))) == 78
+  length(padded(low, longest_number - 1, stack([u8; longest_number]))) == longest_number
 }
 
 /// The most places that [decimal_steps] writes: as many digits as each `u128` can have behind its first.
@@ -1184,7 +1257,11 @@ example {
   decimal_steps(1234u32, 2, stack([u8; longest_number])) == "12.34"
   decimal_steps(-5i64, 2, stack([u8; longest_number])) == "-0.05"
   decimal_steps(1234u64, 0, stack([u8; longest_number])) == "1234"
-  decimal_steps(u128(greatest(u128)), 38, stack([u8; longest_number])) == "3.40282366920938463463374607431768211455"
+  decimal_steps(
+    u128(greatest(u128)),
+    most_places,
+    stack([u8; longest_number]),
+  ) == "3.40282366920938463463374607431768211455"
 }
 
 /// Returns the number [text] without the zeros at its end behind a point, and without a point that nothing follows:
@@ -1202,11 +1279,14 @@ example {
   without_zeros("100") == "100" and without_zeros("10.01") == "10.01" and without_zeros("") == ""
 }
 
+/// The most digits that [hexadecimal] writes, which are those of the greatest `u256`: one for four bits.
+export const longest_hexadecimal: u32 = bits(u256) / 4
+
 /// Returns [value] in hexadecimal digits, with zeros in front where it has fewer than [least], and in capitals if you
 /// want them. The digits stand in [to], as those of [decimal] do, and it cannot fail either.
 export fn hexadecimal(
   value: T,
-  least: u32 in 1..=64,
+  least: u32 in 1..=longest_hexadecimal,
   capitals: bool,
   to: &[u8; longest_number],
 ) -> [u8] where T in unsigned {
@@ -1222,7 +1302,7 @@ export fn hexadecimal(
   return to[at..]
 }
 
-property(value: T, least: u32 in 1..=64) {
+property(value: T, least: u32 in 1..=longest_hexadecimal) {
   let text = hexadecimal(value = value, least = least, capitals = false, to = stack([u8; longest_number]))
   var weight: T = 0
   for c in text { weight = (weight << 4) | T(nibble(c = c) else 0) }
@@ -1236,7 +1316,7 @@ example {
   let to = stack([u8; longest_number])
   hexadecimal(value = 0u32, least = 1, capitals = false, to = &to) == "0"
   hexadecimal(value = 0xAB0Fu16, least = 6, capitals = true, to = &to) == "00AB0F"
-  length(hexadecimal(value = 1u8, least = 64, capitals = false, to = &to)) == 64
+  length(hexadecimal(value = 1u8, least = longest_hexadecimal, capitals = false, to = &to)) == longest_hexadecimal
 }
 
 // ---- Writing
@@ -1305,6 +1385,12 @@ export fn clear(w: &Writer) {
 // The pieces of a sealed input, for the usual block after [write].
 const sealed: [u64] = [8, 1, 0, 2, 2, 2, 2, 2, 2]
 
+// What the tests of it write: some text, room that is longer than the lanes that a copy could take, here by a word, and
+// letters of each length in UTF-8 with some behind them.
+const piece: [u8] = "a text of 20 letters"
+const overlapped: u32 = ByteWords.least_in_blocks + ByteWords.size_of_word
+const spelled: [u8] = "aé日😀bcdef"
+
 /// Writes [text], or as much of it as fits.
 export fn write(w: &Writer, text: [u8]) {
   let own = w
@@ -1314,43 +1400,46 @@ export fn write(w: &Writer, text: [u8]) {
   w = Writer(to = own.to, used = own.used + n, missed = sat(own.missed + (length(text) - n)))
 }
 
-property(used: u32 in 0..=20, n: u32 in 0..=20, behind: u32 in 0..=3) {
-  let text = "a text of 20 letters"
-  let to = stack([u8; 22])
-  let w = stack(Writer(to = &to[0..20], used = used))
-  w.write(text[0..n])
-  w.write("xyz"[0..behind])
+// Into room for all of [piece], some of which is used, and with a part of [xyz] behind. That would show behind the room
+// if it were written there.
+property(used: u32 in 0..=length(piece), n: u32 in 0..=length(piece), behind: u32 in 0..=length(xyz)) {
+  let to = stack([u8; length(piece) + length(xyz)])
+  let w = stack(Writer(to = &to[0..length(piece)], used = used))
+  w.write(piece[0..n])
+  w.write(xyz[0..behind])
   // The beginning of all that was written, as much as there is room for.
   let whole = used + n + behind
-  w.used == min(whole, 20) and w.used + w.missed == whole
-  for i in 0..22u32 {
+  w.used == min(whole, length(piece)) and w.used + w.missed == whole
+  for i in 0..u32(length(to)) {
     let nth = i - used
-    let want = if i >= min(whole, 20) or nth < 0 then 0 else if nth < n then text[nth] else 'x' + u8(nth - n)
+    let want = if i >= min(whole, length(piece)) or nth < 0 then 0
+        else if nth < n then piece[nth]
+        else 'x' + u8(nth - n)
     to[i] == want
   }
-  (w.written() == none) == (whole > 20)
-  whole > 20 or w.written() == to[0..whole]
+  (w.written() == none) == (whole > length(piece))
+  whole > length(piece) or w.written() == to[0..whole]
 }
 
 // What is written may lie in the room, also where it goes to: it comes out as if byte after byte.
-property(bytes: [u8; 40], used: u32 in 0..=40, from: u32 in 0..=40, n: u32 in 0..=40) {
-  let to = stack([u8; 40])
-  let want = stack([u8; 40])
-  for i in 0..40 {
+property(bytes: [u8; overlapped], used: u32 in 0..=overlapped, from: u32 in 0..=overlapped, n: u32 in 0..=overlapped) {
+  let to = stack([u8; overlapped])
+  let want = stack([u8; overlapped])
+  for i in 0..overlapped {
     to[i] = bytes[i]
     want[i] = bytes[i]
   }
-  let count = min(n, 40 - from)
-  for i in 0..count { if used + i < 40 { want[used + i] = want[from + i] } }
+  let count = min(n, overlapped - from)
+  for i in 0..count { if used + i < overlapped { want[used + i] = want[from + i] } }
   let w = stack(Writer(to = to, used = used))
   w.write(to[from..from + count])
   to == want
 }
 
-// Long pieces, pieces of letters that take more than a byte, and rooms of all small sizes.
-property(room: u32 in 0..=12, at: u32 in 0..=12, taken: u32 in 0..=14) {
-  let text = "aé日😀bcdef"
-  let w = stack(Writer(to = stack([u8; 12])[0..room]))
+// Two pieces of [spelled], which are cut anywhere, in rooms of all sizes up to one that has all of it.
+property(room: u32 in 0..=length(spelled), at: u32 in 0..=length(spelled), taken: u32 in 0..=length(spelled)) {
+  let text = spelled
+  let w = stack(Writer(to = stack([u8; length(spelled)])[0..room]))
   w.write(text[0..at])
   w.write(text[at..taken] else "")
   let whole = max(at, taken)
@@ -1427,6 +1516,10 @@ export positional fn write_steps(
   w.write(decimal_steps(steps, places, stack([u8; longest_number])))
 }
 
+// The bytes that the digits `12345678` are, and how many digits those are.
+const cut: [u8] = [0x12, 0x34, 0x56, 0x78]
+const cut_digits: u32 = 2 * length(cut)
+
 /// Writes two lowercase hexadecimal digits for each of [bytes], or as many as fit. [read_hex] reads them. For the
 /// digits of a number see [hexadecimal].
 export fn write_hex(w: &Writer, bytes: [u8]) {
@@ -1472,13 +1565,13 @@ example {
   w.missed == 6 and w.used == 40 and w.shortened() == "12345-6eaabc\0\u{1}\u{2}\u{3}\u{4}0075075636b2f5075636..."
 }
 
-// A cut goes through a pair of digits too.
-property(room: u32 in 0..=9) {
-  let to = stack([u8; 10])
+// A cut goes through a pair of digits too. The room is up to one byte longer than they need, and nothing comes behind it.
+property(room: u32 in 0..=cut_digits + 1) {
+  let to = stack([u8; cut_digits + 2])
   let w = stack(Writer(to = &to[0..room]))
-  w.write_hex([0x12, 0x34, 0x56, 0x78])
-  w.used == min(room, 8) and w.used + w.missed == 8
-  for i in 0..10u32 { to[i] == (if i < min(room, 8) then '1' + u8(i) else 0) }
+  w.write_hex(cut)
+  w.used == min(room, cut_digits) and w.used + w.missed == cut_digits
+  for i in 0..cut_digits + 2 { to[i] == (if i < min(room, cut_digits) then '1' + u8(i) else 0) }
 }
 
 // One to 32 bytes.
@@ -1672,7 +1765,7 @@ export fn write_fixed64(w: &Writer, value: fixed64) {
 
 property(value: fixed64) {
   let text = decimal_fixed64(value, stack([u8; longest_number]))
-  let w = stack(Writer(to = stack([u8; 24])))
+  let w = stack(Writer(to = stack([u8; longest_number])))
   w.write_fixed64(value)
   w.written() == text
 }
@@ -1771,9 +1864,10 @@ property(which: u32 in 0..1 << (most_marks * mark_bits), count: u32 in 0..=most_
   (parse_fixed64(text = text[0..count]) != none) == (part == 2 or part == 3 or part == 5)
 }
 
-// As many fractional digits as are written, with either sign, are rounded as the language rounds a literal.
-property(whole: u32 in 0..=1000000, part: u32 in 0..shortest_parts, negative: bool) {
-  let w = stack(Writer(to = stack([u8; 24])))
+// As many fractional digits as are written, with either sign, are rounded as the language rounds a literal, in front of
+// all whole numbers that a `fixed64` has.
+property(whole: u64 in 0..1 << (bits(i64) - 1 - raw_bits), part: u32 in 0..shortest_parts, negative: bool) {
+  let w = stack(Writer(to = stack([u8; longest_number])))
   if negative { w.write("-") }
   w.write_number(whole)
   w.write(".")
@@ -1829,7 +1923,7 @@ export fn parse_unit64(text: [u8]) -> unit64? {
 // Each decimal of 19 digits is read as the step that lies nearest to it. Only for the greatest one that is 2, which is
 // none.
 property(part: u64 in 0..unit_tens[most_unit], whole: bool, negative: bool) {
-  let w = stack(Writer(to = stack([u8; 24])))
+  let w = stack(Writer(to = stack([u8; longest_number])))
   w.write(if negative then "-" else "")
   w.write(if whole then "1." else "0.")
   w.write_padded(value = part, least = most_unit)
