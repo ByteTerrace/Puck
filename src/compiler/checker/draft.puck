@@ -40,6 +40,7 @@ export struct Known {
   asks: bool = false    /// Whether its step only runs where somebody asks for it, by what an operator is worth.
   is_cut: bool = false  /// Whether it is a constant that a `wrap` or a `sat` gave.
   width_node: u32 = nowhere  /// The operation whose width matters if a later use widens this value.
+  is_bare: bool = false  /// Whether it is a choice between numbers without a type.
   is_free: bool = false  /// Whether it is a sum that a `wrap` asks nothing of, also where it is known to fit.
   placed: bool = false  /// Whether it went to a place with a type, which says how wide it is.
   words: u32 = 0        /// How many words `Longs` gave it, if its type does not hold it,
@@ -74,9 +75,13 @@ export struct Over {
   kind: Kinds.Kind
   low: u32                  /// Whether it is not below that, or [nowhere] if nobody had to ask,
   high: u32                 /// and whether it is not above.
+  is_parted: bool = false   /// Whether each part of it that can leave [kind] was asked before it.
   is_read: bool = false     /// Whether a step takes it as a number of [kind] or asks one of these,
-  is_kept: bool = false     /// or does something else with it.
-  word: u32 = nowhere       /// The number of [kind] that `Carries` has instead.
+  is_kept: bool = false     /// or does something else with it,
+  is_asked: bool = false    /// whether its first comparison was passed on the way through the code,
+  is_early: bool = false    /// and whether one does that where the first comparison was not asked yet.
+  word: u32 = nowhere       /// The number of [kind] that `Carries` has instead,
+  past: u32 = nowhere       /// and whether that is another one, as the number leaves [kind].
 }
 
 /// A region that [finish] walks in, and how many constants there were before it.

@@ -21,6 +21,7 @@ import Pir
 import Regions
 import Rooms
 import Rules
+import Searches
 import Selection
 import Spans
 import StructCopies
@@ -160,6 +161,7 @@ positional fn pass(
   Regions.thread(&c)
   Guards.lift(&c)
   Regions.choose(&c)
+  Searches.settle(&c)
   if any(for step in body.steps { step.op == .deposit or step.op == .gather }) {
     b.differs = true
     if not upper { Deposits.lower(&c, .shortest) }

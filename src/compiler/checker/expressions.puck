@@ -2860,6 +2860,7 @@ positional fn nested_ending(
 ) -> Checking.Found depth Checking.most_nested bound Views.most {
   let type = Optionals.type_of(&c, to.type)
   let from = c.checks.count
+  if counts.kind == .none and cut == .none and is_past(&c, node, to) { return Optionals.nothing(&c, type) }
   var found = if counts.kind != .none then way_counted(&c, node, to, want, &counts)
       else if cut == .none then failing(&c, node, to)
       else failing_low(&c, node, cut)
@@ -2883,6 +2884,16 @@ positional fn nested_ending(
   Records.add(&c, made.value)
   c.kept.push(&c.parts, made.there)
   return Records.made(&c, type, parts)
+}
+
+// Whether [node] is a whole number without a type that is none of the type [to], as `255` in a way for an `i8`. It goes
+// on exactly as other numbers of a way do, so the `else` is for it.
+positional fn is_past(c: &Checking.Checking, node: u32, to: Checking.Said) -> bool {
+  if not to.kind.is_integer() or not is_untyped(&c, node) or is_choice(&c, ungrouped(&c, node)) { return false }
+  let found = widest(&c, node)
+  // What stops it is told where it is worked out.
+  if not c.goes_on() { c.retry() }
+  return found.gives == .whole and not found.range.within(Bounds.full(to.kind))
 }
 
 // The low bits of what [node] gives, where an `else` is for what fails in it.
@@ -3109,6 +3120,25 @@ export positional fn choice(
 
 // The same. It is [learnt] if what stands in front of it knows on each way how [ask] ends.
 positional fn choice_of(
+  c: &Checking.Checking,
+  ask: Checking.Found,
+  one: Checking.Found,
+  two: Checking.Found,
+  yes: u32,
+  no: u32,
+  want: Checking.Want,
+  node: u32,
+  learnt: bool,
+) -> Checking.Found {
+  let is_bare = Numbers.is_choice_of_bare(&c, one) and Numbers.is_choice_of_bare(&c, two)
+  let made = choice_between(&c, ask, one, two, yes, no, want, node, learnt)
+  if is_bare and made.gives == .value {
+    if let known = &c.draft.about.used()[made.value] { known.is_bare = true }
+  }
+  return made
+}
+
+positional fn choice_between(
   c: &Checking.Checking,
   ask: Checking.Found,
   one: Checking.Found,

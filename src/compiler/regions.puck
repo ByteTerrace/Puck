@@ -344,10 +344,13 @@ positional fn cost_always(c: &Edited.Code, region: u32) -> u32? {
   return cost
 }
 
-positional fn is_plain(c: &Edited.Code, value: u32) -> bool { return c.is_word(value) or c.type(value).kind == .bool }
+/// Whether [value] is one number of at most 64 bits or a truth value.
+export positional fn is_plain(c: &Edited.Code, value: u32) -> bool {
+  return c.is_word(value) or c.type(value).kind == .bool
+}
 
-// Whether the step [at] of a side can run where nothing is known of the condition.
-positional fn can_always(c: &Edited.Code, at: u32) -> bool {
+/// Whether the step [at] of a side can run where nothing is known of the condition: it stops for no numbers.
+export positional fn can_always(c: &Edited.Code, at: u32) -> bool {
   let step = c.step(at)
   let op = step.op
   if any(for v in c.gives(at) { not is_plain(&c, v) }) { return false }
