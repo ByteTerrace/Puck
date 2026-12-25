@@ -2362,7 +2362,7 @@ positional fn among(
 }
 
 // Two ways behind one question, of which each gives values that stand at its end: [first_way] begins the one where
-// [ask] holds, [second_way] the other, and [met] says what both give where [want] is asked of them.
+// [ask] holds, [second_way] the other, and [met] says what both give where its `want` is asked of them.
 struct Ways {
   ask: Checking.Found
   begun: u32

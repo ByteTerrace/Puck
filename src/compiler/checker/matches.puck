@@ -472,7 +472,7 @@ export positional fn asking(node: u32, asks: Asks) -> Checking.Valued {
 /// The value of the `match` [node] in the middle of an expression, of which some arm does more than say one. So its
 /// statements ran before all of that. [Statements] tries the expression out first, and gets what is asked for here.
 /// Then it runs the arms, and comes back. Who only asks for the type of a number gets any one of that type, once
-/// [Valued.there] says it.
+/// [Checking.Valued.there] says it.
 export positional fn inside(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   if c.weighs {
     if let one = c.valued.get(c.valued.count - 1) {
