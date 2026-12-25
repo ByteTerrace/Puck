@@ -53,8 +53,8 @@ Which of two neighbours to take:
   from `used()`, without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
-- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, and what is
-  reached from some of them.
+- [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
+  reached from some of them, and the shortest way from one to another.
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies and joined texts.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each.
