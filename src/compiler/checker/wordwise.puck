@@ -28,23 +28,14 @@ export positional fn checksum(c: &Checking.Checking, state_: Checking.Found, wor
   return Operators.work(&c, free(.checksum, Bounds.full(.u32)), state_, word)
 }
 
-// Whether [a] and [b] are both of the type `u32`, or both of `u64`. If not, that is told of [node], which [turns] bits
-// or takes them apart.
-positional fn are_words(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, turns: bool, node: u32) -> bool {
-  if not c.goes_on() { return false }
-  if (a.kind != .u32 and a.kind != .u64) or b.kind != a.kind { TellTypes.words(&c, node, a, b, turns) }
-  return c.goes_on()
-}
-
-/// [a] with its bits turned by [by], to the left or to the right as [op] says.
+/// [a] with its bits turned by [by], to the left or to the right as [op] says. Both are `u32` or both `u64`.
 export positional fn turned(
   c: &Checking.Checking,
   op: Pir.Op,
   a: Checking.Found,
   by: Checking.Found,
-  node: u32,
 ) -> Checking.Found {
-  if not are_words(&c, a, by, true, node) { return a }
+  if not c.goes_on() { return a }
   if a.gives == .number and by.gives == .number {
     let bits = wrap(u64(Bounds.bits(a.kind, a.range.low.at)))
     let count = wrap(u64(Bounds.bits(by.kind, by.range.low.at)))
@@ -73,15 +64,14 @@ export positional fn swapped(c: &Checking.Checking, a: Checking.Found, node: u32
   return Operators.work(&c, free(.swap_bytes, range), a, Checking.Found())
 }
 
-/// The bits of [a] at the set bits of [mask], or the other way, as [op] says.
+/// The bits of [a] at the set bits of [mask], or the other way, as [op] says. Both are `u32` or both `u64`.
 export positional fn spread(
   c: &Checking.Checking,
   op: Pir.Op,
   a: Checking.Found,
   mask: Checking.Found,
-  node: u32,
 ) -> Checking.Found {
-  if not are_words(&c, a, mask, false, node) { return a }
+  if not c.goes_on() { return a }
   let gathers = op == .gather
   let from = c.range(a)
   let to = c.range(mask)
@@ -101,19 +91,15 @@ export positional fn spread(
 // The number of [count] one bits.
 positional fn ones(count: u64) -> u64 { return if count >= 64 then greatest(u64) else (1u64 << (count & 63)) - 1 }
 
-/// The product of [a] and [b] in a type of twice the width.
-export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found, node: u32) -> Checking.Found {
+/// The product of [a] and [b] in a type of twice the width. Both have one type, of 64 or of 128 bits.
+export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> Checking.Found {
   if not c.goes_on() { return a }
-  if (a.kind == .u128 or a.kind == .i128) and b.kind == a.kind {
+  if a.kind == .u128 or a.kind == .i128 {
     // PIR doubles only words of 64 bits. The ordinary product in four words holds all of this one.
     let kind = if a.kind == .u128 then Kinds.Kind.u256 else Kinds.Kind.i256
     let range = Bounds.result(.multiply, c.range(a), c.range(b))
     c.outside("arithmetic past 128 bits in the function body")
     return Operators.work(&c, free(.multiply, range), Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
-  }
-  if (a.kind != .u64 and a.kind != .i64) or b.kind != a.kind {
-    TellTypes.stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers of one type\nplaceholder: 0")
-    return a
   }
   let range = Bounds.result(.multiply, c.range(a), c.range(b))
   if a.gives == .number and b.gives == .number {

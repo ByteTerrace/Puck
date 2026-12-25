@@ -386,15 +386,41 @@ export positional fn of_words(
   node: u32,
 ) -> Checking.Found {
   if not c.goes_on() { return b }
-  if a.kind == .bool or b.kind == .bool {
-    TellTypes.no_number(&c, node, if a.kind == .bool then a else b)
+  if a.gives == .nothing or b.gives == .nothing {
+    TellTypes.nothing(&c, node)
     return Checking.Found()
   }
-  let first = if Numbers.is_bare(b) then Numbers.settled(&c, a, settles(of, word), node) else a
+  if is_no_number(a) or is_no_number(b) {
+    TellTypes.no_number(&c, node, if is_no_number(a) then a else b)
+    return Checking.Found()
+  }
+  // A number without a type gets that of the other only where [of] takes it. Of any other type the reader would hear
+  // the limits, or that the number is what is wrong.
+  let first = Numbers.settled(&c, a, if takes(of, b.kind) then b.kind else settles(of, word), node)
+  if not c.goes_on() { return first }
+  if not takes(of, first.kind) or not (Numbers.is_bare(b) or b.kind == first.kind) {
+    if of.does == .product {
+      TellTypes.no_product(&c, node)
+    } else {
+      TellTypes.words(&c, node, first, b, of.does == .turn)
+    }
+    return Checking.Found()
+  }
   let both = pair(&c, first, b, false, node)
-  if of.does == .turn { return Wordwise.turned(&c, of.op, both.a, both.b, node) }
-  if of.does == .spread { return Wordwise.spread(&c, of.op, both.a, both.b, node) }
-  return Wordwise.product(&c, both.a, both.b, node)
+  if of.does == .turn { return Wordwise.turned(&c, of.op, both.a, both.b) }
+  if of.does == .spread { return Wordwise.spread(&c, of.op, both.a, both.b) }
+  return Wordwise.product(&c, both.a, both.b)
+}
+
+// Whether [found] is neither a number nor something that [TellTypes.words] has a name for.
+positional fn is_no_number(found: Checking.Found) -> bool {
+  return found.kind == .bool or found.kind == .ptr or (found.kind == .none and not Numbers.is_bare(found))
+}
+
+// Whether [of], which takes two words of one type, takes those of [kind].
+positional fn takes(of: Builtins.BuiltIn, kind: Kinds.Kind) -> bool {
+  if of.does == .product { return kind == .u64 or kind == .i64 or kind == .u128 or kind == .i128 }
+  return kind == .u32 or kind == .u64
 }
 
 // The kind of a word that nothing gives one.

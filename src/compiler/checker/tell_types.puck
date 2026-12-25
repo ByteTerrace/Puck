@@ -402,6 +402,10 @@ export positional fn words(c: &Checking.Checking, node: u32, a: Checking.Found, 
   book.more(at.start, at.end, "\nplaceholder: 0")
 }
 
+export positional fn no_product(c: &Checking.Checking, node: u32) {
+  stop(&c, node, .T001, "`mul_wide` needs two 64-bit or two 128-bit integers of one type\nplaceholder: 0")
+}
+
 /// Tells `T001` where the built-in [node] counts the bits of [a], which is no whole number.
 export positional fn no_bits(c: &Checking.Checking, node: u32, a: Checking.Found) {
   if not start(&c, node) { return }
@@ -1631,8 +1635,8 @@ export positional fn no_stand(c: &Checking.Checking, node: u32) {
   )
 }
 
-// The expression [node] needs a number of a call that gives nothing.
-positional fn nothing(c: &Checking.Checking, node: u32) {
+/// Tells that the expression [node] needs a number of a call that gives nothing.
+export positional fn nothing(c: &Checking.Checking, node: u32) {
   let kind = c.kind(node)
   let words = "A number is needed here, but the call gives no value\nhelp: Give the function a result, or call it on a line of its own.\nplaceholder: 0"
   stop(

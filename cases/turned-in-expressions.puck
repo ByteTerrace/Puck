@@ -44,8 +44,10 @@ property(seed: u32) {
 export fn by_byte(x: u32, n: u8) -> u32 { return rotl(x, u32(n)) }
 export fn by_signed(x: u32, n: i32) -> u32 { return rotl(x, wrap(u32(n))) }
 export fn by_long(x: u32, n: u64) -> u32 { return rotr(x, wrap(u32(n))) }
+export fn bit_at(n: u8) -> u32 { return rotl(1, u32(n)) }
 
 property(x: u32, n: u8, m: u64) {
+  bit_at(n = n) == moved(1, 32, n)
   by_byte(x = x, n = n) == moved(x, 32, n)
   by_signed(x = x, n = -i32(n)) == rotr(x, u32(n))
   by_long(x = x, n = m) == moved(x, 32, 32 - u32(m % 32))
@@ -56,11 +58,13 @@ export fn of_byte(x: u8) -> u8 { return (x << 3) | (x >> (bits(u8) - 3)) }
 export fn of_short(x: u16) -> u16 { return (x >> 3) | (x << (bits(u16) - 3)) }
 export fn of_two_words(x: u128) -> u128 { return (x << 3) | (x >> (bits(u128) - 3)) }
 export fn of_steps(x: fixed64) -> u64 { return rotl(wrap(u64(raw(x))), 3) }
+export fn of_unit(x: unit64) -> u64 { return rotl(wrap(u64(raw(x))), 3) }
 
-property(x: u8, y: u16, z: u128, w: fixed64) {
+property(x: u8, y: u16, z: u128, w: fixed64, v: unit64) {
   of_byte(x = x) == moved(x, 8, 3)
   of_short(x = y) == moved(y, 16, 13)
   of_two_words(x = z) == wrap(z * 8) + z / (1u128 << 125)
   of_steps(x = w) == moved(wrap(u64(raw(w))), 64, 3)
+  of_unit(x = v) == moved(wrap(u64(raw(v))), 64, 3)
 }
 example { of_short(x = 0x8001) == 0x3000 }

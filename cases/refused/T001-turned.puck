@@ -21,6 +21,21 @@ fn h(x: u32, n: u8) -> u32 { return rotl(x, n) }
 fn i(x: u64, n: i32) -> u64 { return rotr(x, n) }
 // says T001 placeholder "as in `wrap(u32(n))`"
 fn j(x: u32, n: u64) -> u32 { return wrap(rotl(x, n)) }
+// The type that is wrong is that of the count, or of the value, also where the other one has none.
+// says T001 placeholder "not `u32` and `u8`" "as in `u32(n)`"
+fn by_byte(n: u8) -> u32 { return rotl(1, n) }
+// says T001 placeholder "not `u64` and `u8`" "as in `u64(n)`"
+fn by_byte_in_long(n: u8) -> u64 { return rotr(1, n) }
+// says T001 placeholder "not `u32` and `i32`" "as in `wrap(u32(n))`"
+fn by_signed(n: i32) -> u32 { return rotl(300, n) }
+// says T001 placeholder "not `u32` and `fixed64`"
+fn by_steps(n: fixed64) -> u32 { return rotl(1, n) }
+// says T001 placeholder "not `unit64`" "wrap(u64(raw(x)))"
+fn of_unit(x: unit64) -> u64 { return rotl(x, 3) }
+// says T001 placeholder "not `i8`" "`wrap(u8(x))` has the same bits"
+fn by_many(x: i8) -> i8 { return rotl(x, 200) }
+// says T001 placeholder "not `u8`" "by two shifts"
+fn by_less_than_none(x: u8) -> u8 { return rotl(x, -1) }
 fn k(to: &[u16], from: [u16]) {
   // says T001 placeholder "not `u16`"
   for i in 0..min(length(to), length(from)) { to[i] = rotl(from[i], 7) >> 9 }
@@ -37,7 +52,18 @@ fn n(x: i32) -> i32 { return bswap(x) }
 fn o(x: fixed64) -> u32 { return popcount(x) }
 // says T001 placeholder "integers of one type"
 fn p(x: u64, y: i64) -> u128 { return mul_wide(x, y) }
+// says T001 placeholder "integers of one type"
+fn of_byte(y: u8) -> u128 { return mul_wide(300, y) }
+// says T001 placeholder "integers of one type"
+fn of_units(x: unit64) -> u128 { return mul_wide(x, 3) }
+// says T001 placeholder "not `unit64`"
+fn spread_unit(x: unit64) -> u64 { return deposit(x, 3) }
+// says T001 placeholder "not `u32` and `u8`" "as in `u32(n)`"
+fn spread_by_byte(m: u8) -> u32 { return deposit(300, m) }
 // says T006 placeholder "an operand has type `bool`"
 fn q(x: u32) -> u32 { return rotl(true, 3) ^ x }
 // says T006 placeholder "an operand has type `bool`"
 fn r(x: u32) -> u32 { return rotl(x, true) }
+fn idle() { }
+// says T006 placeholder "the call gives no value"
+fn s(x: u32) -> u32 { return rotl(x, idle()) }
