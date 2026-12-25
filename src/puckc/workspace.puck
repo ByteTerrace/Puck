@@ -9,9 +9,11 @@ import Indexes
 import Lists
 import Mentions
 import Paths
+import Programs
 import Shell
 import Sessions
 import Supplies
+import Systems
 import Texts
 import Words
 
@@ -84,6 +86,12 @@ export struct Library {
   files: Lists.List(Shell.Path)  // All that it has.
   is_old: bool    // Whether [volumes] is what another command found ([follow_library]),
   is_stale: bool  // and whether a file has other modules since.
+  sources: [u8]                 // The folder whose modules are found too ([reach_out]), or nothing,
+  near: [u8]                    // for whom, and for which system, if that is known by now,
+  system: Programs.System?
+  undecided: Lists.List(Shell.Path)  // the names of modules that wait for that,
+  others: Lists.List(Volume)    // and what it has, once somebody asked.
+  is_searched: bool
 }
 
 /// What the file at [path] holds.
@@ -157,6 +165,69 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
   return text
 }
 
+/// Has [gather] find the modules under the folder [sources] too that something imports and neither its paths nor the
+/// library have. Where several files have a module of the name, the one for the system of the program counts, which a
+/// folder in the path [near] or of a module that is there for one system alone says, or else for the one that puckc
+/// runs on, and of these one from a folder that the program has something of, or the one that lies nearest to [near].
+export positional fn reach_out(l: &Library, sources: [u8], near: [u8]) {
+  l.sources = sources
+  l.near = near
+  l.system = Systems.of_path(near)
+}
+
+// Puts the file that has the module [name] under [Library.sources] behind [files]. Where it hangs on a system that
+// nobody knows yet it waits, unless this [is_last].
+positional fn find_other(m: &Shell.Shell, l: &Library, files: &Lists.List(Shell.Path), name: [u8], is_last: bool) {
+  if not l.is_searched {
+    l.is_searched = true
+    let all = stack(Lists.List(Shell.Path))
+    m.list_all(l.sources, ".puck", &all)
+    for file in all.used() { list_modules(&m, file.text, text_at(&m, &l, file.text) else "", &l.others) }
+  }
+  let system = l.system else Systems.own
+  var best = ""
+  var most: u64 = 0
+  var systems: u32 = 0
+  for one in l.others.used() {
+    if one.name != name { continue }
+    if let of = Systems.of_path(one.path) { systems = systems | (1u32 << (u8(of) & 31)) }
+    // A folder that the program has something of already goes before others.
+    let folder = Paths.folder_of(one.path)
+    let is_used = any(for file in files.used() { Paths.folder_of(file.text) == folder })
+    let own = nearness(one.path, l.near, system) + (if is_used then 1 << 16 else 0)
+    if own <= most { continue }
+    most = own
+    best = one.path
+  }
+  if popcount(systems) > 1 and l.system == none and not is_last {
+    m.room.push(&l.undecided, Shell.Path(text = name))
+    return
+  }
+  if best == "" or any(for file in files.used() { file.text == best }) { return }
+  if l.system == none { l.system = Systems.of_path(best) }
+  m.room.push(&files, Shell.Path(text = best))
+}
+
+// How well a module at [path] suits a program at [near] for [system]: more for a longer way that they share, and above
+// that for a folder of the system. A folder of another system comes last.
+positional fn nearness(path: [u8], near: [u8], system: Programs.System) -> u64 in 0..1 << 20 {
+  let length_of = u32(min(length(path), 0xFFFF))
+  let shared = u64(first(for k in 0..length_of where path[k] != (near[k] else 0) { k }) else length_of)
+  let own = Systems.of_path(path) else { return shared + (1 << 17) }
+  return if own == system then shared + (2 << 17) else 1 + shared
+}
+
+example {
+  let near = "/c/src/net/web/a.puck"
+  let all = nearness("/c/src/os/os.puck", near, .web)
+  nearness("/c/src/stub/web/os.puck", near, .web) > all and nearness("/c/src/net/linux/os.puck", near, .web) < all
+  nearness("/c/src/trials/stands.puck", "/c/src/trials/b", .web) > nearness(
+        "/c/src/run/stands.puck",
+        "/c/src/trials/b",
+        .web,
+      )
+}
+
 /// Puts the files of [paths] behind [files], and those of the standard library whose modules they import or name. A
 /// name that is something else there, such as a type of the module, can bring a file that nobody needs. Returns how
 /// many of the first are, or `none` once it said which path names nothing.
@@ -183,11 +254,12 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
   let own = stack(Lists.List(Volume))
   for file in files.used() { list_modules(&m, file.text, text_at(&m, &l, file.text) else "", &own) }
   // What code uses without an import.
-  for name in Sessions.uncalled { ask_for(&m, &l, own.used(), &files, name) }
+  for name in Sessions.uncalled { let _ = ask_for(&m, &l, own.used(), &files, name) }
   // Whoever gives the whole library asks for none of it.
   let is_whole = all(for one in l.volumes.used() { any(for other in own.used() { other.name == one.name }) })
+  let follows = not is_whole or l.sources != ""
   let work = stack(Arenas.Arena)
-  if not is_whole and not work.open(by = &m.system, first = 1 << 26) {
+  if follows and not work.open(by = &m.system, first = 1 << 26) {
     let _ = refuse(first = "the system gives no memory to read the program", second = "", third = "")
     return none
   }
@@ -195,7 +267,11 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
   if not is_whole { for one in l.volumes.used() { known.add(one.name, &m.room) } }
   let asked: &[bool] = m.room.zeros(known.names.count)
   var next: u32 = 0
-  while next < files.count bound greatest(u32) {
+  while next < files.count or l.undecided.count != 0 bound greatest(u32) {
+    if next >= files.count {
+      if let one = l.undecided.pop() { find_other(&m, &l, &files, one.text, true) }
+      continue
+    }
     let path = (files.used()[next] else Shell.Path()).text
     next += 1
     let text = text_at(&m, &l, path) else {
@@ -203,7 +279,7 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
       work.close()
       return none
     }
-    if is_whole { continue }
+    if not follows { continue }
     work.reset(0)
     let read = stack(Words.Scanned)
     if not Words.scan(source = text, to = &read, from = &work.source) {
@@ -216,7 +292,8 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
       if tokens.text(k) != "import" or not tokens.begins_line(k) or (tokens.kinds[k + 1] else .End) != .Name {
         continue
       }
-      ask_for(&m, &l, own.used(), &files, tokens.text(wrap(k + 1)))
+      let name = tokens.text(wrap(k + 1))
+      if not ask_for(&m, &l, own.used(), &files, name) and l.sources != "" { find_other(&m, &l, &files, name, false) }
     }
     let end = u32(length(tokens.kinds))
     var at = Mentions.next(&tokens, 0, end)
@@ -227,7 +304,7 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
       let is_asked = asked[place] else true
       if is_asked { continue }
       asked[place] = true else { continue }
-      ask_for(&m, &l, own.used(), &files, name)
+      let _ = ask_for(&m, &l, own.used(), &files, name)
     }
   }
   work.close()
@@ -237,7 +314,7 @@ positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], file
 /// Puts the file that has the module [name] of the standard library behind [files], which has what [gather] found, if
 /// it is not there. That module imports nothing.
 export positional fn add(m: &Shell.Shell, l: &Library, files: &Lists.List(Shell.Path), name: [u8]) {
-  ask_for(&m, &l, [], &files, name)
+  let _ = ask_for(&m, &l, [], &files, name)
 }
 
 /// Whether the file at [path] is of the standard library.
@@ -344,8 +421,8 @@ positional fn top_of(m: &Shell.Shell, l: &Library, one: Volume) -> Comments.Top 
 }
 
 // Puts the file that has the module [name] of the standard library behind [files], if it is not there.
-positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists.List(Shell.Path), name: [u8]) {
-  if name == "" or any(for one in own { one.name == name }) { return }
+positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists.List(Shell.Path), name: [u8]) -> bool {
+  if name == "" or any(for one in own { one.name == name }) { return true }
   var is_there = false
   for one in l.volumes.used() {
     if one.name != name { continue }
@@ -359,6 +436,7 @@ positional fn ask_for(m: &Shell.Shell, l: &Library, own: [Volume], files: &Lists
     m.room.push(&files, Shell.Path(text = one.path))
   }
   if not is_there and l.is_old { l.is_stale = true }
+  return is_there
 }
 
 /// The same, also for a file that is not there.

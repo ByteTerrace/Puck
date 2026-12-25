@@ -98,4 +98,4 @@ class Text {
   right() { return this.editor.until(`no mistake in ${this.file}`, () => this.problems()?.length === 0); }
 }
 
-module.exports = { Editor, Text, asCode, folder };
+module.exports = { root, Editor, Text, asCode, folder };

@@ -156,7 +156,7 @@ positional fn say(e: &Errand, text: [u8]) { e.heard.room.push_all(&e.heard.text,
 positional fn try_blocks(m: &Shell.Shell, e: &Errand) {
   let l = stack(Workspace.Library)
   for one in e.texts.used() { m.room.push(&l.texts, one) }
-  Workspace.open_library(&m, &l)
+  Desks.open_sources(&m, &l, e.words)
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, e.words) {
     say(&e, "The program cannot be read.")

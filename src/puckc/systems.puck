@@ -8,6 +8,8 @@ import Programs
 import Shell
 import Texts
 
+const nowhere: u32 = greatest(u32)
+
 // What a system is called, and its programs. Each of these is a line for [paths].
 positional struct System {
   word: [u8]           // For who names one, as in `--platform windows`,
@@ -69,6 +71,16 @@ export const own: Programs.System = (named(Os.system) else .linux)
 export positional fn named(word: [u8]) -> Programs.System? {
   for system in stack([Programs.System.windows, .linux, .web]) {
     if all[system].word == word or all[system].name == word { return system }
+  }
+  return none
+}
+
+/// The system whose name one of the folders of [path] has, or `none`.
+export positional fn of_path(path: [u8]) -> Programs.System? {
+  let rest = stack(Texts.Cursor(rest = path))
+  while rest.rest != "" bound nowhere {
+    let word = rest.read_part('/')
+    for system in stack([Programs.System.windows, .linux, .web]) { if all[system].name == word { return system } }
   }
   return none
 }

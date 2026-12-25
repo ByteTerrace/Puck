@@ -5,6 +5,7 @@ import Checker
 import Commands
 import Lists
 import Messages
+import Paths
 import Sessions
 import Shell
 import Shelves
@@ -16,17 +17,8 @@ import Workspace
 // The selector, by its files.
 const selector: [u8] = "src/selector src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/http.puck src/stub/installs.puck src/stub/terminal.puck src/stub/win"
 
-// How many programs [put_program] knows, and how many of them, the first ones, a command without paths reads.
-const programs: u32 = 11
-const read_alone: u32 = 7
-
-// Those that only say something of the others.
-const beside: [[u8]] = [
-  "src/drawn src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux",
-  "src/pages src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux",
-  "src/bindings src/compiler src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/win",
-  "src/channel src/compiler src/std src/puckc/shell.puck src/node/plans.puck src/node/refusals.puck src/stub/cas.puck src/stub/faults.puck src/stub/gates.puck src/stub/http.puck src/stub/release.puck src/stub/win",
-]
+// How many programs [put_program] knows.
+const programs: u32 = 7
 
 // Puts the paths of the program [nth] of the checkout at [root] behind [to]. The nodes of Windows and Linux lie
 // together. The compiler has a library of its own among its paths.
@@ -38,8 +30,7 @@ positional fn put_program(m: &Shell.Shell, root: [u8], nth: u32, to: &Lists.List
   if nth == 4 { Systems.launcher(&m, root, .web, &to) }
   if nth == 5 { Systems.paths(&m, root, selector, &to) }
   if nth == 6 { Systems.compiler(&m, root, .windows, &to) }
-  if nth >= read_alone { Systems.paths(&m, root, beside[nth - read_alone] else "", &to) }
-  if nth != 6 and nth < read_alone { m.room.push(&to, library_of(&m, root)) }
+  if nth != 6 { m.room.push(&to, library_of(&m, root)) }
 }
 
 positional fn library_of(m: &Shell.Shell, root: [u8]) -> Shell.Path {
@@ -47,8 +38,8 @@ positional fn library_of(m: &Shell.Shell, root: [u8]) -> Shell.Path {
 }
 
 /// Puts the paths of the program of the checkout at [root] that [path] belongs to behind [to]: of a world its folder,
-/// of the library that alone, and else the first of the programs that have it. Returns `false` if it is in none of
-/// them.
+/// of the library that alone, and else the first of the programs that have it. Any other source has its own folder, and
+/// what that imports is found by [Workspace.reach_out]. Returns `false` if it is no source of the checkout.
 export positional fn put_program_of(m: &Shell.Shell, root: [u8], path: [u8], to: &Lists.List(Shell.Path)) -> bool {
   let rest = path[length(root)..] else ""
   if root == "" or not Texts.starts_with(text = path, front = root) or (rest[0] else 0) != '/' { return false }
@@ -71,7 +62,9 @@ export positional fn put_program_of(m: &Shell.Shell, root: [u8], path: [u8], to:
     m.room.push_all(&to, paths.used())
     return true
   }
-  return false
+  if not Texts.starts_with(text = rest, front = "/src/") { return false }
+  m.room.push(&to, Shell.Path(text = Paths.folder_of(path)))
+  return true
 }
 
 /// The files of a program.
@@ -144,7 +137,7 @@ export positional fn list(
     return false
   }
   if Shell.is_folder(m.room.joined([root, "/src/node"])) {
-    for nth in 0..read_alone {
+    for nth in 0..programs {
       let paths = stack(Lists.List(Shell.Path))
       put_program(&m, root, nth, &paths)
       if not add(&m, &l, paths.used(), &to) { return false }

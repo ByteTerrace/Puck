@@ -642,6 +642,15 @@ positional fn counted(d: &Desk, path: [u8]) -> u64 {
   return newest(&d, path)
 }
 
+/// Opens the library [l] for the program [words], which finds what it imports in all sources of the checkout if it is
+/// of these itself. The world of a game does not.
+export positional fn open_sources(m: &Shell.Shell, l: &Workspace.Library, words: [Shell.Path]) {
+  Workspace.open_library(&m, &l)
+  let near = (words[0] else Shell.Path()).text
+  let sources = m.room.joined([Workspace.home(&m), "/src"])
+  if is_under(near, sources) { Workspace.reach_out(&l, sources, near) }
+}
+
 positional fn fill(d: &Desk, p: Program, to: &Held, first: u32) -> bool {
   let m = &shell(&d)[0]
   let l = stack(Workspace.Library)
@@ -649,7 +658,7 @@ positional fn fill(d: &Desk, p: Program, to: &Held, first: u32) -> bool {
     if one.is_old { continue }
     m.room.push(&l.texts, Workspace.Text(path = one.path, text = text_at(counted(&d, one.path))))
   }
-  Workspace.open_library(&m, &l)
+  open_sources(&m, &l, p.words)
   let files = stack(Lists.List(Shell.Path))
   let count = Workspace.gather(&m, &l, p.words, &files) else { return false }
   let s = &to.session
