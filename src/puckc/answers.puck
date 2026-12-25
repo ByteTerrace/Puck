@@ -123,8 +123,8 @@ export positional fn line(a: &Answer, source: u32, at: u32) -> u32 {
   return a.line_seen(source, at)
 }
 
-/// Does what [line] does and notes nothing of the source: for whoever gives back what [Answer.table] takes meanwhile, or
-/// answers beside others. It is as quick once somebody asked for a line of the source before ([read_all]).
+/// Does what [line] does and notes nothing of the source: for whoever gives back what [Answer.table] takes meanwhile,
+/// or answers beside others. It is as quick once somebody asked for a line of the source before ([read_all]).
 export positional fn line_seen(a: &Answer, source: u32, at: u32) -> u32 {
   let own = a.lines[source] else { return 0 }
   let starts = own.starts
