@@ -39,14 +39,14 @@
 ///
 /// What may lead to several places leads to each of them: one with members is known by the place in it, as a
 /// [Sort.part], and an element by a number that is not known may be each one of its row. The rows that this row lies in
-/// stay known, the two outermost of them ([loose]): a view in a row of the struct at `all[1]` is none of the struct at
-/// `all[0]`, also for a function that is handed the one struct. So what the members of a struct say of such an element
-/// they say of each. What the function found in the row is over at each element but one at which it has put another
-/// view, and what was put there by such a number at each but one at which it has put another view since that ended
-/// ([Cell.is_clear]). What the view of such an element showed may be what each other one of the row showed, whether the
-/// number of that is known or not: what lies in the one lies in the other ([Thing.twins]), and it is over where one of
-/// them is. A choice hangs on what it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked
-/// again it is known which way it went, until a loop turns.
+/// stay known ([loose]): a view in a row of the struct at `all[1]` is none of the struct at `all[0]`, also for a
+/// function that is handed the one struct. So what the members of a struct say of such an element they say of each.
+/// What the function found in the row is over at each element but one at which it has put another view, and what was
+/// put there by such a number at each but one at which it has put another view since that ended ([Cell.is_clear]). What
+/// the view of such an element showed may be what each other one of the row showed, whether the number of that is known
+/// or not: what lies in the one lies in the other ([Thing.twins]), and it is over where one of them is. A choice hangs
+/// on what it asked, and so does what ends by it or in one arm ([Hang]). Where that is asked again it is known which
+/// way it went, until a loop turns.
 ///
 /// A set of places is one number however many they are ([PlaceSets]). Where something is not followed to its end, that
 /// is a [Checking.Gap], and `puckc check` names the function: nothing is let go without a word.
@@ -69,15 +69,16 @@ import Views
 const nowhere: u32 = Pir.nowhere
 
 /// The mark of a distance that is this far and by any number of elements further, in each row that lies on the way to
-/// it. The two marks above it say that the outermost row is the element that the distance names, or the two outermost.
-export const loose: u32 = 1 << 30
+/// it. The marks above it say of how many of the outermost rows the distance names the element ([known_rows]). So a
+/// distance has 28 bits.
+export const loose: u32 = 1 << 28
 /// The [Checking.Flow.by] of a flow that only [Escapes] asks for: it says of all that a call is given what may lead
 /// where.
 export const unasked: u32 = nowhere - 1
 // A distance that is not known.
 const anywhere: u32 = loose - 1
 // Of how many rows a mark can say that they are known.
-const most_known: u32 = 2
+const most_known: u32 = 14
 
 /// The number of the value [leaf] of the parameter [param].
 export positional fn key(param: u32, leaf: u32) -> u32 {
@@ -274,11 +275,11 @@ positional fn is_loose(at: u32) -> bool { return at >= loose }
 
 // How many of the rows on the way to the distance [at], which has a mark, are the elements that it names: the
 // outermost ones.
-positional fn known_rows(at: u32) -> u32 { return (at >> 30) - 1 else 0 }
+positional fn known_rows(at: u32) -> u32 { return (at >> 28) - 1 else 0 }
 
 // The distance [far] with the mark that the outermost [rows] rows on the way to it are known, and no more.
 positional fn loosely(far: u32, rows: u32) -> u32 {
-  return (far & (loose - 1)) | ((min(rows, most_known) + 1) << 30)
+  return (far & (loose - 1)) | ((min(rows, most_known) + 1) << 28)
 }
 
 // The distance [at], of which [rows] more rows are known if it has a mark: those that lie around what it was said of.

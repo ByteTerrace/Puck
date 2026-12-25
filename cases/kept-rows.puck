@@ -267,6 +267,22 @@ example {
   other_stall(&m, 1) == 5
 }
 
+struct Block { booths: [[[Booth; 2]; 2]; 2] }
+
+// The same three rows deep: the arena of the struct beside it is reset.
+export positional fn other_in_a_block(b: &Block) -> u8 {
+  stock(&b.booths[1][0][1], 1)
+  b.booths[1][0][0].a.reset(0)
+  return b.booths[1][0][1].texts[1][0] else 0
+}
+
+example {
+  let b = stack(Block)
+  b.booths[1][0][0].a.over(stack([u8; 64]))
+  b.booths[1][0][1].a.over(stack([u8; 64]))
+  other_in_a_block(&b) == 5
+}
+
 struct Sheet { a: Arenas.Arena rows: [[[u8]; 3]; 2] }
 
 // One row of a row of rows takes memory by a number that is not known: the other row stays good.

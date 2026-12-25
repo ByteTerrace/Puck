@@ -1100,11 +1100,11 @@ in `if c then &p.a else &p.b` or `all[k]`, counts as each of them until the
 same condition is asked again. So what a function puts at `all[k]` lies at
 each element for the functions that call it, beside what the row held, and
 `all[1] = x` then makes that one element another view. Once each element was
-written again, a loop over the row finds nothing of what it held. Of the rows
-that such a row lies in, the two outermost stay known: `slots[1].texts[k]` is
-no element of `slots[0].texts`. The message names the use, the place that
-ended the memory and the function that said so. Copy what is still needed
-first, or take the view again:
+written again, a loop over the row finds nothing of what it held. The rows
+that such a row lies in stay known: `slots[1].texts[k]` is no element of
+`slots[0].texts`. The message names the use, the place that ended the memory
+and the function that said so. Copy what is still needed first, or take the
+view again:
 
 ```puck
 let first = room([u8; 16], &arena.source) else { return 0 }
