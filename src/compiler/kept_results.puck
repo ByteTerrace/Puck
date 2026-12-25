@@ -296,7 +296,7 @@ example {
   put_at(&s, 2, 21)
   has(&s, 1, 10) and has(&s, 2, 20) and not has(&s, 3, 0) and s.has_news()
   let looked = s.look(key_at(2, stack([u8; Pens.digest_bytes]))) else { return false }
-  looked == [20] and s.look("") == none
+  length(looked) == 1 and looked[0] == 20 and s.look("") == none
   let first = s.write("", &room)
   // As long as no file has it, it is news.
   s.has_news()

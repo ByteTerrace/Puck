@@ -1448,7 +1448,9 @@ positional fn put_all_called(s: &Session, all: &Lists.List(u32)) -> bool {
     let at = all.used()[next] else nowhere
     let one = s.parts.get(at) else { return false }
     next += 1
-    if not s.is_there(at) or one.made == 0 or not s.put_called(&KeptModules.made_at(one.made)[0].module, &all) { return false }
+    if not s.is_there(at) or one.made == 0 or not s.put_called(&KeptModules.made_at(one.made)[0].module, &all) {
+      return false
+    }
   }
   return true
 }
@@ -1748,7 +1750,7 @@ struct Check {
   is_ended: bool
 }
 
-// Checks the module or interface at [x.at], whose imports are checked, on this thread.
+// Checks the module or interface at [at], whose imports are checked, on this thread.
 positional fn check_one(s: &Session, at: u32) -> bool {
   let x = stack(Check)
   x.at = at
@@ -1757,7 +1759,8 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   if x.taking.open.count != 0 {
     let b = stack(Settled.Bench)
     if not b.open_bench(&s.system()[0]) { return false }
-    let is_whole = b.take_module(&s.merge.to) and all(for k in 0..x.taking.open.count { s.settle_line(&x.taking, &b, k) })
+    let is_whole = b.take_module(&s.merge.to)
+        and all(for k in 0..x.taking.open.count { s.settle_line(&x.taking, &b, k) })
     let is_ended = is_whole and s.end_check(&x)
     if is_ended { s.note_lines(at, &x.lines.used()) }
     b.close_bench()
@@ -1768,7 +1771,7 @@ positional fn check_one(s: &Session, at: u32) -> bool {
   return true
 }
 
-// Checks it up to where its lines are settled: those in [x.taking] that are open. Returns `false` if the system gives no
+// Checks that of [x] up to where its lines are settled: those in [Check.taking] that are open. Returns `false` if the system gives no
 // memory.
 positional fn begin_check(s: &Session, x: &Check) -> bool {
   let at = x.at
@@ -1981,8 +1984,8 @@ positional fn check_modules(s: &Session) -> bool {
   return is_done
 }
 
-// What each module of [order] needs: what it imports or names, and those before it that the language calls without that
-// ([uncalled]). One that stands behind it closes a circle.
+// Lists for each module of [w] what it needs: what it imports or names, and those before it that the language calls
+// without that ([uncalled]). One that stands behind it closes a circle.
 positional fn list_needs(s: &Session, room: &Supplies.Supply, w: &Checks) {
   let places: &[u32] = room.zeros(s.parts.count)
   for k in 0..length(w.order) { places[w.order[k]] = wrap(u32(k + 1)) else { break } }
@@ -2007,7 +2010,7 @@ positional fn list_needs(s: &Session, room: &Supplies.Supply, w: &Checks) {
   w.needed = needed.used()
 }
 
-// The numbers of all modules, those first on which the most text waits: that of the module and of the longest way from
+// The numbers of all modules of [w], those first on which the most text waits: that of the module and of the longest way from
 // it to one that nobody needs.
 positional fn by_weight(s: &Session, room: &Supplies.Supply, w: &Checks) -> [u32] {
   let weights: &[u64] = room.zeros(length(w.order))
@@ -3061,19 +3064,27 @@ export positional fn weight(s: &Session, x: &Exam) -> u64 {
 
 /// Opens [count] sessions that can look at modules of [s] at the same time, and returns their addresses: [s] is the
 /// first one itself, and there may be fewer of the others if the system gives no memory. What the checker works out in
-/// one of those lies in memory of its own, the numbers of types too. They have the parts of [s], and each may change the
-/// one that it is at. They lie in [arena], and [close_desks] gives back what they took.
+/// one of those lies in memory of its own, the numbers of types too. They have the parts of [s], and each may change
+/// the one that it is at. They lie in [arena], and [close_desks] gives back what they took.
 export positional fn open_desks(s: &Session, count: u32, arena: &Arenas.Arena, room: &Supplies.Supply) -> [u64] {
   let all = stack(Lists.List(u64))
   room.push(&all, u64(address(s)))
   // Whoever finds that out changes a part, and it hangs only on those that this one calls.
   if count > 1 { for k in 0..s.parts.count { let _ = travels(&s, k) } }
   for _ in 1..max(count, 1) {
-    let at = arena.take(size(Session))
-    if at == null or not view_from_pointer(&[Session], at, 1)[0].open_desk(&s) { break }
-    room.push(&all, u64(at))
+    let at = new_desk(u64(address(s)), &arena)
+    if at == 0 { break }
+    room.push(&all, at)
   }
   return all.used()
+}
+
+// Another one for the session at [own], or 0 if the system gives no memory.
+positional fn new_desk(own: u64, arena: &Arenas.Arena) -> u64 {
+  let s = &session_at(own)[0] else { return 0 }
+  let at = u64(arena.take(size(Session)))
+  let desk = &session_at(at)[0] else { return 0 }
+  return if desk.open_desk(&s) then at else 0
 }
 
 /// Gives back what [open_desks] took, and what was made there.
