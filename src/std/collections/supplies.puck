@@ -104,6 +104,18 @@ export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where
   if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_short() }
 }
 
+// Pieces of a text, half of them of up to 4 bytes, into room that is there.
+workload(n: u32 in 1..=23, part: u32 in 1..=4, had: u32 in 0..=64, short: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.reserve(&text, 128)
+  desk.push_all(&text, stack([u8; 64])[0..had])
+  desk.push_all(&text, stack([u8; 23])[0..if short then part else n])
+}
+
 /// The place that [put] returns where there was no memory.
 export const nowhere: u32 = greatest(u32)
 
@@ -121,6 +133,17 @@ export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spa
   let at = to.count
   of.push_all(&to, items)
   return Spans.since(at = at, end = to.count)
+}
+
+workload(n: u32 in 1..=8, had: u32 in 0..=16) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let list = stack(Lists.List(u32))
+  desk.reserve(&list, 32)
+  desk.push_all(&list, stack([u32; 16])[0..had])
+  desk.put_all(&list, stack([u32; 8])[0..n])
 }
 
 /// Gives [list] room for at least [least] elements, so that it does not move until it has more.
@@ -172,6 +195,15 @@ export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
   return made
 }
 
+// Names and short texts.
+workload(n: u32 in 1..=64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.copy(stack([u8; 64])[0..n])
+}
+
 /// Returns the texts of [parts] as one text, one right behind the other, or an empty one if there is no memory.
 export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
   var count: u64 = 0
@@ -186,9 +218,33 @@ export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
   return all
 }
 
+// Two to five parts of a path or a sentence.
+workload(count: u32 in 2..=5, n: u32 in 1..=31, m: u32 in 1..=8) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let long = stack([u8; 31])
+  let short = stack([u8; 8])
+  let parts = stack([[u8]; 5])
+  for k in 0..5 { parts[k] = if k % 2 == 0 then long[0..n] else short[0..m] }
+  desk.joined(parts[0..count])
+}
+
 /// Puts [number] in decimal digits at the end of [to].
 export positional fn push_number(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
   of.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
+}
+
+// Numbers of 1 to 10 digits.
+workload(value: u32, shift: u32 in 0..32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  let text = stack(Lists.List(u8))
+  desk.reserve(&text, 64)
+  desk.push_number(&text, value >> shift)
 }
 
 /// Returns [number] in decimal digits, or an empty text if there is no memory.
@@ -196,11 +252,29 @@ export positional fn decimal(of: &Supply, number: T) -> [u8] where T in integer 
   return of.copy(Texts.decimal(number, stack([u8; Texts.longest_number])))
 }
 
+// Numbers of 1 to 10 digits.
+workload(value: u32, shift: u32 in 0..32) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.decimal(value >> shift)
+}
+
 /// Returns [bytes] in lowercase hexadecimal digits, two for each, or an empty text if there is no memory.
 export positional fn hex(of: &Supply, bytes: [u8]) -> [u8] {
   let made = stack(Texts.Writer(to = of.zeros(sat(2 * length(bytes)))))
   made.write_hex(bytes)
   return made.written() else ""
+}
+
+// The first bytes of a digest, or all of it.
+workload(whole: bool) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let desk = stack(Supply)
+  desk.open(&arena.source)
+  desk.hex(stack([u8; 32])[0..if whole then 32 else 8])
 }
 
 /// Returns where each line of [text] begins, or nothing if there is no memory. The number of the line of the byte `at`,
