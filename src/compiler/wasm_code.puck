@@ -106,8 +106,10 @@ export positional fn parts(kind: Kinds.Kind) -> u32 in 1..=2 { return if kind.by
 
 /// Whether a value of [type] is two `v128`, the one with the first lanes first.
 export positional fn is_packed(type: Pir.Type) -> bool {
-  let kind = type.kind
-  return (kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64) and type.lanes * kind.bytes() == 32
+  let sort = type.kind.sort()
+  let bytes = type.kind.bytes()
+  let is_lane = (sort == .unsigned and bytes <= 8) or (sort == .signed and bytes < 8)
+  return is_lane and type.lanes * bytes == 32
 }
 
 /// How many numbers a value of [type] is.
@@ -402,7 +404,10 @@ positional fn shares(w: &Work, step: Pir.Step) -> bool {
   if op == .extract { return not is_packed(w.value_type(w.operand(step, 0))) }
   if step.results.count != 1 or step.operands.count != 1 { return false }
   let from = w.value_type(w.operand(step, 0))
-  if is_packed(from) or is_packed(to) { return from == to and is_same(op, from.kind, to.kind) }
+  if is_packed(from) or is_packed(to) {
+    // With a sign or without one the bits are the same.
+    return is_packed(from) and is_packed(to) and from.lanes == to.lanes and op.within(.convert, .raw)
+  }
   return is_same(op, from.kind, to.kind)
 }
 
@@ -1438,13 +1443,20 @@ positional fn each_lane(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
 // Puts together the vector [v] of its lanes.
 positional fn pack(w: &Work, room: &Supplies.Supply, v: u32, lanes: [Slot]) {
   let kind = w.value_type(v).kind
+  let is_short = kind.bytes() < 4
   let each: u32 = max(8 / max(kind.bytes(), 1), 1)
   for half in 0..2 {
     for word in 0..2 {
       let first = (half * 2 + word) * each
       if word == 1 { w.get(&room, w.slot_of(v, half)) }
       for i in 0..each {
-        w.get_long(&room, lanes[u64(first) + i] else Slot(), kind)
+        // Without its sign, which would lie over the lanes behind it.
+        w.get(&room, lanes[u64(first) + i] else Slot())
+        if is_short {
+          w.word(&room, if kind.bytes() == 1 then 255 else 65535)
+          w.op(&room, 0x71)
+        }
+        if type_of(kind) == .i32 { w.widen(&room, false) }
         if i > 0 {
           w.long(&room, i64(i * kind.bytes() * 8))
           w.op(&room, 0x86)
@@ -1477,28 +1489,32 @@ positional fn nth_size(kind: Kinds.Kind) -> u8 in 0..=3 {
 }
 
 const no_code: u8 = 255
-// By the size of a lane, the instructions that give each lane by itself.
-positional struct Sizes { op: Pir.Op stops: bool codes: [u8] }
+// By the size of a lane, the instructions that give each lane by itself, and those for lanes with a sign where they are
+// others.
+struct Sizes { op: Pir.Op stops: bool = false codes: [u8] signed: [u8] = "" }
 const by_size: [Sizes] = [
-  (.add, false, [0x6E, 0x8E, 0xAE, 0xCE]),
-  (.add, true, [0x70, 0x90, no_code, no_code]),
-  (.subtract, false, [0x71, 0x91, 0xB1, 0xD1]),
-  (.subtract, true, [0x73, 0x93, no_code, no_code]),
-  (.multiply, false, [no_code, 0x95, 0xB5, 0xD5]),
-  (.least, false, [0x77, 0x97, 0xB7, no_code]),
-  (.greatest, false, [0x79, 0x99, 0xB9, no_code]),
-  (.bits_and, false, [0x4E, 0x4E, 0x4E, 0x4E]),
-  (.bits_or, false, [0x50, 0x50, 0x50, 0x50]),
-  (.bits_xor, false, [0x51, 0x51, 0x51, 0x51]),
-  (.shift_left, false, [0x6B, 0x8B, 0xAB, 0xCB]),
-  (.shift_right, false, [0x6D, 0x8D, 0xAD, 0xCD]),
-  (.lanes_equal, false, [0x23, 0x2D, 0x37, 0xD6])
+  Sizes(op = .add, codes = [0x6E, 0x8E, 0xAE, 0xCE]),
+  Sizes(op = .add, stops = true, codes = [0x70, 0x90, no_code, no_code], signed = [0x6F, 0x8F, no_code, no_code]),
+  Sizes(op = .subtract, codes = [0x71, 0x91, 0xB1, 0xD1]),
+  Sizes(op = .subtract, stops = true, codes = [0x73, 0x93, no_code, no_code], signed = [0x72, 0x92, no_code, no_code]),
+  Sizes(op = .multiply, codes = [no_code, 0x95, 0xB5, 0xD5]),
+  Sizes(op = .least, codes = [0x77, 0x97, 0xB7, no_code], signed = [0x76, 0x96, 0xB6, no_code]),
+  Sizes(op = .greatest, codes = [0x79, 0x99, 0xB9, no_code], signed = [0x78, 0x98, 0xB8, no_code]),
+  Sizes(op = .bits_and, codes = [0x4E, 0x4E, 0x4E, 0x4E]),
+  Sizes(op = .bits_or, codes = [0x50, 0x50, 0x50, 0x50]),
+  Sizes(op = .bits_xor, codes = [0x51, 0x51, 0x51, 0x51]),
+  Sizes(op = .shift_left, codes = [0x6B, 0x8B, 0xAB, 0xCB]),
+  Sizes(op = .shift_right, codes = [0x6D, 0x8D, 0xAD, 0xCD], signed = [0x6C, 0x8C, 0xAC, no_code]),
+  Sizes(op = .lanes_equal, codes = [0x23, 0x2D, 0x37, 0xD6]),
+  Sizes(op = .lanes_above, codes = [0x27, 0x31, 0x3B, 0xDA])
 ]
 
-// The instruction for [op] on lanes of the size [nth], or [no_code].
-positional fn code_for(op: Pir.Op, stops: bool, nth: u8 in 0..=3) -> u8 {
+// The instruction for [op] on lanes of [kind], or [no_code].
+positional fn code_for(op: Pir.Op, stops: bool, kind: Kinds.Kind) -> u8 {
   let row = first_position(for it in by_size where it.op == op and it.stops == stops) else { return no_code }
-  return by_size[row].codes[nth]
+  let one = by_size[row]
+  let codes = if has_sign(kind) and one.signed != "" then one.signed else one.codes
+  return codes[nth_size(kind)] else no_code
 }
 
 // The number that all lanes of [v] have, if that is known.
@@ -1545,9 +1561,9 @@ positional fn on_halves(w: &Work, room: &Supplies.Supply, step: Pir.Step) -> boo
     for half in 0..2 {
       w.get_half(&room, a, half)
       w.get_half(&room, b, half)
-      w.on_vectors(&room, code_for(.greatest, false, size))
+      w.on_vectors(&room, code_for(.greatest, false, kind))
       w.get_half(&room, c, half)
-      w.on_vectors(&room, code_for(.least, false, size))
+      w.on_vectors(&room, code_for(.least, false, kind))
       w.set(&room, w.slot_of(v, half))
     }
     return true
@@ -1557,16 +1573,16 @@ positional fn on_halves(w: &Work, room: &Supplies.Supply, step: Pir.Step) -> boo
     for half in 0..2 {
       w.get_half(&room, a, half)
       w.word(&room, i32(by & 63))
-      w.on_vectors(&room, code_for(op, false, size))
+      w.on_vectors(&room, code_for(op, false, kind))
       w.set(&room, w.slot_of(v, half))
     }
     return true
   }
   let stops = op.within(.add, .multiply) and step.mode == .saturate
-  let code = code_for(op, stops, size)
+  let code = code_for(op, stops, kind)
   if code == no_code {
     // Only the sum and the difference of 32 bits that stop at the ends are made of two steps.
-    if size != 2 or not stops or op == .multiply { return false }
+    if size != 2 or has_sign(kind) or not stops or op == .multiply { return false }
     for half in 0..2 {
       w.get_half(&room, a, half)
       if op == .add {
@@ -1616,14 +1632,14 @@ positional fn assemble(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   w.pack(&room, v, lanes)
 }
 
-// What the six steps on 32 bytes give where these are packed.
+// What the steps on 32 bytes give where these are packed.
 positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let op = step.op
   let a = w.operand(step, 0)
   let kind = w.value_type(a).kind
   let size = nth_size(kind)
   let v = step.results.at
-  if op == .lanes_equal {
+  if op == .lanes_equal or op == .lanes_above {
     let _ = w.on_halves(&room, step)
   } else if op == .lanes_blend {
     for half in 0..2 {
@@ -1659,7 +1675,7 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     }
     // The least of both halves, and then of its own halves, until one lane is left.
     let held = w.scratch(&room, .v128)
-    let code = code_for(.least, false, size)
+    let code = code_for(.least, false, kind)
     w.get(&room, w.slot_of(a, 0))
     w.get(&room, w.slot_of(a, 1))
     w.on_vectors(&room, code)
@@ -1680,6 +1696,35 @@ positional fn across_packed(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
     w.op(&room, 0)
     w.trim(&room, kind)
     w.set(&room, w.slot_of(v, 0))
+  } else if op == .lanes_pairs {
+    let b = w.operand(step, 1)
+    let first: u8 = if has_sign(kind) then 0xDC else 0xDE
+    for half in 0..2 {
+      if size == 1 {
+        w.get_half(&room, a, half)
+        w.get_half(&room, b, half)
+        w.on_vectors(&room, 0xBA)
+        w.set(&room, w.slot_of(v, half))
+        continue
+      }
+      // The products of the first two lanes and of the last two, and then of each two the sum.
+      let low = w.scratch(&room, .v128)
+      let high = w.scratch(&room, .v128)
+      for k in 0..2 {
+        w.get_half(&room, a, half)
+        w.get_half(&room, b, half)
+        w.on_vectors(&room, first + u8(k))
+        w.set(&room, if k == 0 then low else high)
+      }
+      for k in 0..2 {
+        w.get(&room, low)
+        w.get(&room, high)
+        w.on_vectors(&room, 0x0D)
+        for i in 0..16 { w.op(&room, u8(8 * k + i + (if i >= 8 then 8 else 0))) }
+      }
+      w.on_vectors(&room, 0xCE)
+      w.set(&room, w.slot_of(v, half))
+    }
   } else {
     // The sums of ever longer lanes, up to eight bytes.
     let counts = op == .lanes_ones
@@ -1793,11 +1838,17 @@ positional fn direct(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   }
 }
 
-// What the six steps on 32 bytes give, lane by lane.
+positional fn op_is_packed_only(op: Pir.Op) -> bool { return op == .lanes_above or op == .lanes_pairs }
+
+// What the other steps on lanes give, lane by lane.
 positional fn across(w: &Work, room: &Supplies.Supply, step: Pir.Step) {
   let a = w.operand(step, 0)
   if is_packed(w.value_type(a)) {
     w.across_packed(&room, step)
+    return
+  }
+  if op_is_packed_only(step.op) {
+    w.refuse("takes a step on lanes for other vectors than those of 32 bytes")
     return
   }
   let from = w.value_type(a)
@@ -2033,7 +2084,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, step: Pir.Step, k: u32) {
     w.is_apart(&room, step)
   } else if op == .direction {
     w.direct(&room, step)
-  } else if op.within(.lanes_equal, .lanes_least) {
+  } else if op.within(.lanes_equal, .lanes_least) or op == .lanes_above or op == .lanes_pairs {
     w.across(&room, step)
   } else if op == .vector or op == .insert {
     w.assemble(&room, step)

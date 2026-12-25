@@ -168,4 +168,73 @@ fn v125 ll ll _
 g0 0x00ff00ff00ff00ff & g0 8 >>u 0x00ff00ff00ff00ff & + g1 0x00ff00ff00ff00ff & g1 8 >>u 0x00ff00ff00ff00ff & +
 fn v127 ll ll _
 g0 0x0000ffff0000ffff & g0 16 >>u 0x0000ffff0000ffff & + g1 0x0000ffff0000ffff & g1 16 >>u 0x0000ffff0000ffff & +
+// Lanes with a sign: which are greater, the smaller and the greater, and sums and differences that stop at the ends
+fn lane_above llll l _
+g1 g2 ^ g0 g2 ^ g2 g3 @lane_less
+fn lane_lower llll l l
+g0 g1 g2 g3 @lane_above s4 g1 g4 & g0 g4 -1 ^ & |
+fn lane_upper llll l l
+g0 g1 g2 g3 @lane_above s4 g0 g4 & g1 g4 -1 ^ & |
+fn lane_stop lllll l l
+g2 g3 & g4 >>u g4 1 + @lane_full s5 g3 -1 ^ g0 g3 & g4 >>u + g5 & g1 g5 -1 ^ & |
+fn lane_add_signed llll l l
+g0 g1 g2 @lane_add s4 g0 g4 g0 g4 ^ g1 g4 ^ & g2 g3 @lane_stop
+fn lane_sub_signed llll l l
+g0 g1 g2 @lane_sub s4 g0 g4 g0 g1 ^ g0 g4 ^ & g2 g3 @lane_stop
+fn lane_down_signed lllll l _
+g0 g4 ^ g1 g2 g3 @lane_down g4 g1 >>u g4 @lane_sub
+fn v39 llll ll _
+g0 g2 0x8080808080808080 7 @lane_above g1 g3 0x8080808080808080 7 @lane_above
+fn v49 llll ll _
+g0 g2 0x8000800080008000 15 @lane_above g1 g3 0x8000800080008000 15 @lane_above
+fn v59 llll ll _
+g0 g2 0x8000000080000000 31 @lane_above g1 g3 0x8000000080000000 31 @lane_above
+fn v118 llll ll _
+g0 g2 0x8080808080808080 7 @lane_lower g1 g3 0x8080808080808080 7 @lane_lower
+fn v150 llll ll _
+g0 g2 0x8000800080008000 15 @lane_lower g1 g3 0x8000800080008000 15 @lane_lower
+fn v182 llll ll _
+g0 g2 0x8000000080000000 31 @lane_lower g1 g3 0x8000000080000000 31 @lane_lower
+fn v120 llll ll _
+g0 g2 0x8080808080808080 7 @lane_upper g1 g3 0x8080808080808080 7 @lane_upper
+fn v152 llll ll _
+g0 g2 0x8000800080008000 15 @lane_upper g1 g3 0x8000800080008000 15 @lane_upper
+fn v184 llll ll _
+g0 g2 0x8000000080000000 31 @lane_upper g1 g3 0x8000000080000000 31 @lane_upper
+fn v111 llll ll _
+g0 g2 0x8080808080808080 7 @lane_add_signed g1 g3 0x8080808080808080 7 @lane_add_signed
+fn v143 llll ll _
+g0 g2 0x8000800080008000 15 @lane_add_signed g1 g3 0x8000800080008000 15 @lane_add_signed
+fn v114 llll ll _
+g0 g2 0x8080808080808080 7 @lane_sub_signed g1 g3 0x8080808080808080 7 @lane_sub_signed
+fn v146 llll ll _
+g0 g2 0x8000800080008000 15 @lane_sub_signed g1 g3 0x8000800080008000 15 @lane_sub_signed
+fn v108 lli ll l
+g2 wide 7 & s3 g0 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed g1 g3 255 0x0101010101010101 0x8080808080808080 @lane_down_signed
+fn v140 lli ll l
+g2 wide 15 & s3 g0 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed g1 g3 65535 0x0001000100010001 0x8000800080008000 @lane_down_signed
+fn v172 lli ll l
+g2 wide 31 & s3 g0 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed g1 g3 0xffffffff 0x0000000100000001 0x8000000080000000 @lane_down_signed
+fn v218 llll ll _
+0 g0 g2 >s wide - 0 g1 g3 >s wide -
+// Products of lanes in twice the width
+fn short_at ll l _
+g0 48 g1 - << 48 >>s
+fn short_dot ll l _
+g0 0 @short_at g1 0 @short_at * g0 16 @short_at g1 16 @short_at * + 0xffffffff &
+g0 32 @short_at g1 32 @short_at * g0 48 @short_at g1 48 @short_at * + 32 << |
+fn v186 llll ll _
+g0 g2 @short_dot g1 g3 @short_dot
+fn long_products ll ll _
+g0 32 << 32 >>s g1 32 << 32 >>s * g0 32 >>s g1 32 >>s *
+fn wide_products ll ll _
+g0 0xffffffff & g1 0xffffffff & * g0 32 >>u g1 32 >>u *
+fn v220 llll ll _
+g0 g2 @long_products
+fn v221 llll ll _
+g1 g3 @long_products
+fn v222 llll ll _
+g0 g2 @wide_products
+fn v223 llll ll _
+g1 g3 @wide_products
 """
