@@ -4,6 +4,7 @@ import Builds
 import Cases
 import Checkout
 import Coverage
+import Each
 import Linking
 import Lists
 import Messages
@@ -17,7 +18,8 @@ import Tried
 import Usage
 import Workspace
 
-struct Options { fix: bool json: bool each: bool say: bool pages: [u8] }
+// [worker] is the file for the records of a process that `--each` started ([Each.work]), which nobody else asks for.
+struct Options { fix: bool json: bool each: bool say: bool pages: [u8] worker: [u8] }
 
 const most_rounds: u32 = 20
 
@@ -77,13 +79,19 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   let options = stack(Options)
   var is_folder = false
+  var is_worker = false
   for one in words {
     let word = one.text
     if is_folder {
       options.pages = word
       is_folder = false
+    } else if is_worker {
+      options.worker = word
+      is_worker = false
     } else if word == "--reference" {
       is_folder = true
+    } else if word == "--worker" {
+      is_worker = true
     } else if word == "--fix" {
       options.fix = true
     } else if word == "--json" {
@@ -98,14 +106,23 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&paths, one)
     }
   }
+  // A worker has its files from the run that started it.
+  if options.worker != "" and options.each and paths.count == 0 and not is_folder and not options.say {
+    return Each.work(&m, options.worker, options.json)
+  }
   // The programs of `--each` can have modules of one name, and their pages would lie in the place of each other.
-  if paths.count == 0 or is_folder or (options.pages != "" and (options.each or options.say)) {
+  if paths.count == 0
+      or is_folder
+      or is_worker
+      or options.worker != ""
+      or (options.pages != "" and (options.each or options.say)) {
     return Usage.tell("check")
   }
+  // The workers read the library, each for itself.
+  if options.each and not options.say { return Each.check(&m, paths.used(), options.json) }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   if options.say { return Cases.say_each(&m, &library, paths.used(), options.json) }
-  if options.each { return Cases.check_each(&m, &library, paths.used(), options.json) }
   if options.fix and not fix_all(&m, &library, options, paths.used()) { return 2 }
   return check_together(&m, &library, options, paths.used())
 }
@@ -175,7 +192,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     if not Workspace.give(&m, &l, &plain, paths) { return 2 }
   }
   Linking.tell(&m, &s, "reading")
-  if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text) {
+  if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text, "out/before") {
     return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
   }
   let told = stack(Tried.Told)
