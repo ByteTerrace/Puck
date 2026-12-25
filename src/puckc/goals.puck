@@ -1,17 +1,19 @@
 /// What the name at a place of a text stands for, and where else that is named, for an editor.
 ///
 /// The last look at the text wrote down what its names mean ([References.write]). The text may have changed since, so
-/// places go back and forth between the two ([OpenTexts.Change]).
+/// places go back and forth between the two ([TextChanges.Change]).
 raw module Goals
 import Comments
 import Grammar
 import KeptModules
 import Lists
 import OpenTexts
+import Remarks
 import Sessions
 import Shell
 import Supplies
 import Symbols
+import TextChanges
 import Texts
 
 const nowhere: u32 = greatest(u32)
@@ -65,12 +67,12 @@ export positional fn names_of(d: &OpenTexts.Desk, at: u32) -> [u8] {
 }
 
 /// How one comes from the text of that look to the newest.
-export positional fn since(d: &OpenTexts.Desk, at: u32) -> OpenTexts.Change {
-  let own = &d.document(at)[0] else { return OpenTexts.Change() }
+export positional fn since(d: &OpenTexts.Desk, at: u32) -> TextChanges.Change {
+  let own = &d.document(at)[0] else { return TextChanges.Change() }
   if own.facts.file == 0 or own.facts.file == own.file {
-    return OpenTexts.Change(start = nowhere, end = nowhere, now_end = nowhere)
+    return TextChanges.Change(start = nowhere, end = nowhere, now_end = nowhere)
   }
-  return OpenTexts.change_of(OpenTexts.text_at(own.facts.file), OpenTexts.text_at(own.file))
+  return TextChanges.change_of(OpenTexts.text_at(own.facts.file), OpenTexts.text_at(own.file))
 }
 
 /// The token of [tree] that has the byte [at], or that ends there if it is a name, or [nowhere].
@@ -344,7 +346,7 @@ positional fn noted_at(d: &OpenTexts.Desk, of: u32, here: Goal, token: u32) -> G
   let own = &d.document(of)[0] else { return Goal() }
   let place = OpenTexts.file_at(own.file)[0].tree.tokens.token(token)
   let since = since(&d, of)
-  let had = OpenTexts.place_before(since, place.start, place.end)
+  let had = TextChanges.place_before(since, place.start, place.end)
   let rest = stack(Texts.Cursor(rest = names_of(&d, of)))
   let one = stack(Named)
   while next(&rest, &one) bound nowhere {
@@ -374,10 +376,18 @@ positional fn guessed_at(d: &OpenTexts.Desk, program: u32, here: Goal, token: u3
   return if here.top != 0 then item(here, text, "") else Goal()
 }
 
+/// Where the variable that the line [one] of names is about is declared now, unless what changed since holds that
+/// place.
+export positional fn declared(one: Named, by: TextChanges.Change) -> u32? {
+  let start = number(one.name)
+  let end = sat(start + sat(u32(length(one.member))))
+  return if TextChanges.is_touched(by, start, end) then none else TextChanges.moved_start(by, start, end)
+}
+
 // The variable that the line [one] of the names of the document [of] is about.
-positional fn local(d: &OpenTexts.Desk, of: u32, one: Named, by: OpenTexts.Change) -> Goal {
+positional fn local(d: &OpenTexts.Desk, of: u32, one: Named, by: TextChanges.Change) -> Goal {
   let own = &d.document(of)[0] else { return Goal() }
-  let start = OpenTexts.moved_start(by, number(one.name), nowhere)
+  let start = declared(one, by) else { return Goal() }
   return Goal(
     is_there = true,
     is_local = true,
@@ -572,7 +582,7 @@ positional fn in_comment(d: &OpenTexts.Desk, of: u32, at: u32) -> Goal {
   let from = &d.held(own.program)[0] else { return Goal() }
   let s = &from.session
   let r = &d.shell()[0].room
-  let tops = OpenTexts.tops_of(&r, &s, from.source_in(own.path), own.file)
+  let tops = Remarks.tops_of(&r, &s, from.source_in(own.path), own.file)
   for one in Comments.links(room = &r, file = own.file, tops = tops) {
     if at < one.start or at > one.end { continue }
     let tree = &OpenTexts.file_at(one.file)[0].tree
@@ -662,7 +672,7 @@ positional fn uses_everywhere(d: &OpenTexts.Desk, goal: &Goal, room: &Supplies.S
   let all = stack(Lists.List(Known))
   put_known(&d, "", &room, &all)
   for known in all.used() {
-    let by = OpenTexts.change_of(OpenTexts.text_at(known.was), OpenTexts.text_at(known.file))
+    let by = TextChanges.change_of(OpenTexts.text_at(known.was), OpenTexts.text_at(known.file))
     let had = to.count
     put_uses(&room, &to, known.names, known.part, &goal, Use(path = known.path, file = known.file), by)
     if goal.name == "" { put_naming(&room, &to, known, goal.home) } else { put_guessed(&d, known, &goal, &room, &to) }
@@ -714,21 +724,22 @@ positional fn put_arguments(room: &Supplies.Supply, to: &Lists.List(Use), calls:
 
 // Puts the places of [known] that name the variable [goal] behind [to].
 positional fn put_locals(room: &Supplies.Supply, to: &Lists.List(Use), known: Known, goal: &Goal) {
-  let by = if known.was == known.file then OpenTexts.Change(start = nowhere, end = nowhere, now_end = nowhere)
-      else OpenTexts.change_of(OpenTexts.text_at(known.was), OpenTexts.text_at(known.file))
+  let by = if known.was == known.file then TextChanges.Change(start = nowhere, end = nowhere, now_end = nowhere)
+      else TextChanges.change_of(OpenTexts.text_at(known.was), OpenTexts.text_at(known.file))
   let rest = stack(Texts.Cursor(rest = known.names))
   let one = stack(Named)
   while next(&rest, &one) bound nowhere {
     if one.home != "local" or one.member != goal.member { continue }
-    if OpenTexts.moved_start(by, number(one.name), nowhere) != goal.start { continue }
-    if OpenTexts.is_touched(by, one.start, one.end) { continue }
+    if TextChanges.is_touched(by, one.start, one.end) { continue }
+    let start = declared(one, by) else { continue }
+    if start != goal.start { continue }
     room.push(
       &to,
       Use(
         path = known.path,
         file = known.file,
-        start = OpenTexts.moved_start(by, one.start, one.end),
-        end = OpenTexts.moved(by, one.end),
+        start = TextChanges.moved_start(by, one.start, one.end),
+        end = TextChanges.moved(by, one.end),
         use = one.use,
       ),
     )
@@ -748,7 +759,7 @@ positional fn put_guessed(d: &OpenTexts.Desk, known: Known, goal: &Goal, room: &
   let here = beside(Goal(path = known.path, file = known.file), known.part, false)
   if not here.is_there { return }
   let tree = &OpenTexts.file_at(known.file)[0].tree
-  let by = OpenTexts.change_of(OpenTexts.text_at(known.was), OpenTexts.text_at(known.file))
+  let by = TextChanges.change_of(OpenTexts.text_at(known.was), OpenTexts.text_at(known.file))
   let rest = stack(Texts.Cursor(rest = known.names))
   let one = stack(Named)
   var noted: u32 = 0
@@ -762,8 +773,8 @@ positional fn put_guessed(d: &OpenTexts.Desk, known: Known, goal: &Goal, room: &
     if place.start == goal.start and known.file == goal.file { continue }
     // Both stand in the order of the text.
     while noted < place.start and next(&rest, &one) bound nowhere {
-      noted = OpenTexts.moved_start(by, one.start, one.end)
-      if OpenTexts.is_touched(by, one.start, one.end) { noted = 0 }
+      noted = TextChanges.moved_start(by, one.start, one.end)
+      if TextChanges.is_touched(by, one.start, one.end) { noted = 0 }
     }
     if noted == place.start and noted != 0 {
       // The state of a script is a member that nobody wrote.
@@ -812,7 +823,7 @@ positional fn put_uses(
   part: [u8],
   goal: &Goal,
   as: Use,
-  by: OpenTexts.Change,
+  by: TextChanges.Change,
 ) {
   let rest = stack(Texts.Cursor(rest = names))
   let one = stack(Named)
@@ -825,9 +836,9 @@ positional fn put_uses(
     // A use of the module itself has no name behind it.
     if goal.name == "" and one.name != "" { continue }
     var made = as
-    if OpenTexts.is_touched(by, one.start, one.end) { continue }
-    made.start = OpenTexts.moved_start(by, one.start, one.end)
-    made.end = OpenTexts.moved(by, one.end)
+    if TextChanges.is_touched(by, one.start, one.end) { continue }
+    made.start = TextChanges.moved_start(by, one.start, one.end)
+    made.end = TextChanges.moved(by, one.end)
     made.use = one.use
     let is_known = any(for had in to.used() { had.start == made.start and had.path == made.path })
     if not is_known { room.push(&to, made) }
@@ -902,7 +913,7 @@ export positional fn arguments_in(
 export positional fn links_to(d: &OpenTexts.Desk, of: u32, goal: &Goal, room: &Supplies.Supply, to: &Lists.List(Use)) {
   let own = &d.document(of)[0] else { return }
   let from = &d.held(own.program)[0] else { return }
-  let tops = OpenTexts.tops_of(&room, &from.session, from.source_in(own.path), own.file)
+  let tops = Remarks.tops_of(&room, &from.session, from.source_in(own.path), own.file)
   for one in Comments.links(room = &room, file = own.file, tops = tops) {
     if one.file != goal.file or one.item != goal.node { continue }
     room.push(&to, Use(path = own.path, file = own.file, start = one.start, end = one.end))

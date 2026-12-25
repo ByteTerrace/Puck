@@ -1,0 +1,20 @@
+// What moves needs something that stays, and that needs what moves: the command says what ties them.
+// puckc move Field.halved Scale fails "uses `Field.most`, which stays"
+module Field
+import Scale
+
+/// The most there is.
+export const most: u32 = 100
+
+/// Half of [n].
+export positional fn halved(n: u32) -> u32 { return min(n, most) / 2 }
+
+/// A quarter of [n], and what a scale has.
+export positional fn quartered(n: u32) -> u32 { return halved(n) / 2 + Scale.least }
+
+example { quartered(8) == 3 }
+
+module Scale
+
+/// The least there is.
+export const least: u32 = 1

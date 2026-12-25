@@ -467,7 +467,8 @@ Prefix a directory named in hex with `./` to distinguish it from a seed.
 the edit. A rename or move must preserve function PIR,
 pass output and save compatibility up to names. This comparison excludes
 stop messages, links, test blocks and machine code. `change` deliberately
-rewrites calls and requires only a successful check. Review references
+rewrites calls and requires only a successful check. A move that would
+close a cycle of imports says which uses tie the modules. Review references
 outside `.puck` files separately.
 
 ## Editing
@@ -479,7 +480,8 @@ speaks the protocol can.
 [OpenTexts](opentexts.puck) keeps the last whole check of each program. While somebody types, only the modules of that text are
 checked, against what that check found of the others, and in a large text at first only the item that changed. Once
 nobody has typed for 0.3 seconds and the text is right, the program is checked as a whole, from what `out/editor` keeps.
-So a mistake in the text shows at once, and what it does to other files a moment later.
+So a mistake in the text shows at once, and what it does to other files a moment later. [Remarks](remarks.puck) has what
+each check said, and [TextChanges](textchanges.puck) finds its place in the newest text.
 
 While one thread checks a program, another answers all letters and looks at each new text, so nobody waits for a check.
 A check whose text is old gives way: [Watches](../compiler/watches.puck) has the checker ask between two functions. Only

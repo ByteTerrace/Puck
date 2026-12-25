@@ -13,6 +13,7 @@ import Texts
 import Usage
 
 const nowhere: u32 = Pir.nowhere
+const most_ties: u32 = 8
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -42,8 +43,14 @@ export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 positional fn page(w: &Refactors.Work, at: u32) -> Symbols.Page { return w.table.pages.get(at) else Symbols.Page() }
 
-// The names that move, from the page [from] to the page [to].
-struct Move { from: u32 to: u32 names: Lists.List(Alterations.Text) spans: Lists.List(Grammar.Span) }
+// The names that move, from the page [from] to the page [to]. [ties] says what of them still names something that stays.
+struct Move {
+  from: u32
+  to: u32
+  names: Lists.List(Alterations.Text)
+  spans: Lists.List(Grammar.Span)
+  ties: Lists.List(Shell.Path)
+}
 
 // A module that a page has to import.
 struct Need { page: u32 = 0 name: [u8] = "" }
@@ -333,6 +340,8 @@ positional fn moved(w: &Refactors.Work, m: &Shell.Shell, asked: [Shell.Path], in
   let _ = w.finish(&m)
   if not w.recheck(&m) {
     Refactors.say("Refused (no files written): ", what, "")
+    // Mostly this is what ties the two modules to each other.
+    for k in 0..min(v.ties.count, most_ties) { Refactors.say("  ", (v.ties.get(k) else Shell.Path()).text, "") }
     return 1
   }
   let names = stack(Alterations.Names)
@@ -423,6 +432,8 @@ positional fn put_own(w: &Refactors.Work, v: &Move, led: [Led], needs: &Lists.Li
         continue
       }
       if is_led(led, r) { continue }
+      let tie = w.table.room.joined([w.line(v.from, r.start), ": uses `", from, ".", r.name, "`, which stays"])
+      w.table.room.push(&v.ties, Shell.Path(text = tie))
       w.put(v.from, r.start, r.start, w.table.room.joined([from, "."]))
       need(&w, &needs, v.to, from)
     } else if r.to == v.to {

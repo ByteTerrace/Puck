@@ -121,6 +121,23 @@ test('a question about what is known does not end the look at a long text', asyn
   } finally { await gone(editor); }
 });
 
+test('beside a look, a name whose declaration has just changed leads to no other', async () => {
+  const { editor, top } = await opened(1, 1, `/// Long.\nmodule Top\n${work('step', 1500)}`);
+  try {
+    await hears(editor, `${all}: done`);
+    await editor.until('the first look', () => traces(editor).at(-1) === `${look}: done`);
+    const begun = traces(editor).length;
+    // In front of all uses, which so stay what they were.
+    top.put('step0(a: u32 in 0..=1000', 'step0(a: u32 in 0..=1001');
+    await editor.until('the look at the rest', () => traces(editor).slice(begun).filter(x => x === `${look}: begins`).length === 2);
+    // What is known is of the text before, where `a` was declared in what changes now.
+    const at = top.at('a * b', 0);
+    top.put('step0(a: u32', 'step0(other: u32');
+    const uses = await top.ask('textDocument/references', { position: at, context: { includeDeclaration: true } });
+    assert.deepEqual((uses ?? []).filter(x => x.range.end.character - x.range.start.character !== 1 || top.text.split('\n')[x.range.start.line][x.range.start.character] !== 'a'), []);
+  } finally { await gone(editor); }
+});
+
 test('what one server checked is there for the next one', async () => {
   const { editor } = await opened(24, 60, small);
   await hears(editor, `${all}: done`);

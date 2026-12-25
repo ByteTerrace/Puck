@@ -2,6 +2,7 @@
 raw module Fixes
 import Lists
 import OpenTexts
+import Remarks
 import Supplies
 import Texts
 
@@ -29,11 +30,11 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
       d.reply.write(",\"kind\":\"quickfix\"")
       if one.trust == .fix { d.reply.write(",\"isPreferred\":true") }
       d.reply.write(",\"diagnostics\":[")
-      d.write_remark(text, all[k..])
+      Remarks.write_remark(&d.reply, &d.shell()[0].room, text, all[k..])
       d.reply.write("],\"edit\":{\"changes\":{")
       d.reply.write_text(own.uri)
       d.reply.write(":[")
-      d.write_edits(text, one.edits)
+      Remarks.write_edits(&d.reply, text, one.edits)
       d.reply.write("]}}}")
     }
   }
@@ -41,7 +42,7 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
     d.reply.write("]")
     return true
   }
-  let sure = stack(Lists.List(OpenTexts.Edit))
+  let sure = stack(Lists.List(Remarks.Edit))
   for one in all {
     if one.trust != .fix or length(one.edits) == 0 { continue }
     let is_free = not any(for had in sure.used() { meets(had, one.edits) })
@@ -52,7 +53,7 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
     d.reply.write("{\"title\":\"Make all sure fixes\",\"kind\":\"source.fixAll.puck\",\"edit\":{\"changes\":{")
     d.reply.write_text(own.uri)
     d.reply.write(":[")
-    d.write_edits(text, sure.used())
+    Remarks.write_edits(&d.reply, text, sure.used())
     d.reply.write("]}}}")
   }
   d.reply.write("]")
@@ -60,13 +61,13 @@ export positional fn actions(d: &OpenTexts.Desk, of: u32, start: u32, end: u32, 
 }
 
 // Whether [one] and any of [others] change the same bytes.
-positional fn meets(one: OpenTexts.Edit, others: [OpenTexts.Edit]) -> bool {
+positional fn meets(one: Remarks.Edit, others: [Remarks.Edit]) -> bool {
   for other in others { if one.start <= other.end and other.start <= one.end { return true } }
   return false
 }
 
 // What the fix of [one] does, in a line.
-positional fn title(r: &Supplies.Supply, text: [u8], one: OpenTexts.Remark) -> [u8] {
+positional fn title(r: &Supplies.Supply, text: [u8], one: Remarks.Remark) -> [u8] {
   let made = stack(Lists.List(u8))
   let help = first_line(one.help)
   // An edit that only shows where something is missing leaves the rest to the author.
@@ -75,7 +76,7 @@ positional fn title(r: &Supplies.Supply, text: [u8], one: OpenTexts.Remark) -> [
     r.push_all(&made, if Texts.ends_with(text = help, end = ".") then help[0..sat(length(help) - 1)] else help)
     return made.used()
   }
-  let edit = one.edits[0] else OpenTexts.Edit()
+  let edit = one.edits[0] else Remarks.Edit()
   let was = first_line(text[edit.start..edit.end] else "")
   let now = first_line(Texts.trimmed(edit.text))
   if was == "" {

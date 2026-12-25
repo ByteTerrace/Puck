@@ -1,0 +1,219 @@
+/// What was said of a text: by a look at it alone, by the check of its program, or by a trial of its blocks. Each has
+/// memory of its own, since one goes while the others stay. And how the protocol has it.
+raw module Remarks
+import Arenas
+import Comments
+import Excerpts
+import Files
+import Grammar
+import Lists
+import Replies
+import Said
+import Sessions
+import Supplies
+import TextChanges
+import Texts
+
+/// Which check said something: that of the text alone, that of its program, or the trial of its blocks.
+export enum By: u8 { look = 0 whole = 1 trial = 2 }
+
+/// An edit that mends something, in bytes of the text.
+export struct Edit { start: u32 = 0 end: u32 = 0 text: [u8] = "" }
+
+/// Something that was said of a text.
+export struct Remark {
+  by: By = .look
+  code: [u8] = ""
+  start: u32 = 0
+  end: u32 = 0
+  problem: [u8] = ""
+  note: [u8] = ""
+  help: [u8] = ""
+  is_remark: bool = false
+  trust: Said.Trust = .placeholder
+  edits: [Edit] = []
+}
+
+/// What the check of a text found, in memory of its own that goes with the next one.
+export struct Facts {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  file: u64                         /// The text that it was, which is [OpenTexts.use]d here.
+  by: u64                           /// The number of the [OpenTexts.Held] that it was checked against.
+  names: [u8]                       /// What names stand for, as [References.write] has it,
+  worths: [u8]                      /// and what expressions are, as [Worths.write] does.
+  remarks: Lists.List(Remark)
+  is_right: bool                    /// Whether nothing is wrong.
+  only: Grammar.Span                /// Where the only item that was walked stands, or an empty place at 0.
+}
+
+/// Has the remarks of [f] go with a change of their text. Those in what changed go.
+export positional fn shift(f: &Facts, was: [u8], now: [u8]) {
+  let by = TextChanges.change_of(was, now)
+  let _ = f.remarks.remove_where(predicate = (it) { it.start < by.end and it.end > by.start })
+  for k in 0..f.remarks.count {
+    let one = &f.remarks.used()[k] else { break }
+    one.start = TextChanges.moved_start(by, one.start, one.end)
+    one.end = TextChanges.moved(by, one.end)
+  }
+}
+
+// The words of [run] in [words].
+positional fn part(words: [u8], run: Said.Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
+/// Puts [one] behind the remarks of [f], in memory of that.
+export positional fn put_remark(f: &Facts, by: By, one: Sessions.Message) {
+  let said = one.said
+  let r = &f.room
+  for had in f.remarks.used() {
+    if had.start == said.start and had.code == Said.name_of(said.code) { return }
+  }
+  let made = stack(Remark)
+  made.by = by
+  made.code = Said.name_of(said.code)
+  made.start = said.start
+  made.end = said.end
+  made.problem = r.copy(part(one.words, said.problem))
+  made.note = r.copy(part(one.words, said.note))
+  made.help = r.copy(part(one.words, said.help))
+  made.is_remark = one.remark
+  let mends = Excerpts.mends(&r, said, one.edits)
+  made.trust = Excerpts.trust(mends)
+  let edits = stack(Lists.List(Edit))
+  for e in mends { r.push(&edits, Edit(start = e.start, end = e.end, text = r.copy(part(one.words, e.text)))) }
+  made.edits = edits.used()
+  r.push(&f.remarks, made)
+}
+
+/// Puts what [s] said of its source [source] behind [f].
+export positional fn take_messages(f: &Facts, by: By, s: &Sessions.Session, source: u32) {
+  for one in s.messages.used() { if one.source == source { put_remark(&f, by, one) } }
+}
+
+/// Puts what the parser says of the text [own] behind [f].
+export positional fn put_grammar(f: &Facts, own: &Files.File) {
+  for x in own.mistakes {
+    put_remark(&f, .look, Sessions.Message(source = 0, said = x, words = own.words, edits = own.edits, remark = false))
+  }
+}
+
+/// Whether the byte [at] of [tree] lies in a world or a node, which only the check of the program looks at.
+export positional fn is_in_world(tree: &Grammar.Tree, at: u32) -> bool {
+  var k: u32 = 1
+  while k < tree.node(0).next bound greatest(u32) {
+    let kind = tree.kind(k)
+    let span = tree.span(k)
+    if at >= span.start and at <= span.end { return kind == .World or kind == .Node }
+    k = tree.node(k).next
+  }
+  return false
+}
+
+/// Puts what is wrong with the comments of the text [file] behind [f].
+export positional fn put_comments(room: &Supplies.Supply, f: &Facts, s: &Sessions.Session, source: u32, file: u64) {
+  let tops = tops_of(&room, &s, source, file)
+  let book = stack(Said.Book)
+  Comments.check(room = &room, file = file, tops = tops, book = &book)
+  if room.short { return }
+  for x in book.mistakes.used() {
+    let is_remark = x.code == .D001
+    put_remark(
+      &f,
+      .look,
+      Sessions.Message(
+        source = source,
+        said = x,
+        words = book.words.used(),
+        edits = book.edits.used(),
+        remark = is_remark,
+      ),
+    )
+  }
+}
+
+/// The modules and interfaces that a link in a comment of the source [source] can name, whose text is [file].
+export positional fn tops_of(room: &Supplies.Supply, s: &Sessions.Session, source: u32, file: u64) -> [Comments.Top] {
+  let all = stack(Lists.List(Comments.Top))
+  for one in s.parts.used() {
+    if u8(one.sort) > u8(Sessions.Sort.platform) { continue }
+    if one.source == source {
+      room.push(&all, Comments.Top(name = one.name, file = file, node = Comments.node_of(file, one.name)))
+    } else {
+      room.push(
+        &all,
+        Comments.Top(name = one.name, file = (s.sources.get(one.source) else Sessions.Source()).file, node = one.node),
+      )
+    }
+  }
+  for one in s.beyond.used() { room.push(&all, one) }
+  return all.used()
+}
+
+/// Writes all of [all], which were said of [text].
+export positional fn write_remarks(r: &Replies.Reply, room: &Supplies.Supply, text: [u8], all: [Remark]) {
+  var is_first = true
+  for k in 0..length(all) {
+    if not is_first { r.write(",") }
+    is_first = false
+    write_remark(&r, &room, text, all[k..])
+  }
+}
+
+/// Writes the first of [all], which was said of [text], as the protocol has it.
+export positional fn write_remark(r: &Replies.Reply, room: &Supplies.Supply, text: [u8], all: [Remark]) {
+  let one = all[0] else { return }
+  r.write("{\"range\":")
+  r.write_range(text, one.start, max(one.start, one.end))
+  r.write(",\"severity\":")
+  r.write(if one.is_remark then "3" else "1")
+  r.write(",\"source\":\"puck\",\"code\":")
+  r.write_text(one.code)
+  // What nothing uses is shown pale.
+  if one.code == "E018" { r.write(",\"tags\":[1]") }
+  r.write(",\"message\":")
+  let whole = stack(Lists.List(u8))
+  room.push_all(&whole, one.problem)
+  if one.note != "" {
+    room.push_all(&whole, "\nnote: ")
+    room.push_all(&whole, one.note)
+  }
+  if one.help != "" {
+    room.push_all(&whole, "\nhelp: ")
+    room.push_all(&whole, one.help)
+  }
+  r.write_text(whole.used())
+  r.write("}")
+}
+
+/// Writes [edits] of [text] as the protocol has them.
+export positional fn write_edits(r: &Replies.Reply, text: [u8], edits: [Edit]) {
+  for k in 0..length(edits) {
+    let one = edits[k]
+    r.write(if k == 0 then "{\"range\":" else ",{\"range\":")
+    r.write_range(text, one.start, one.end)
+    r.write(",\"newText\":")
+    r.write_text(one.text)
+    r.write("}")
+  }
+}
+
+export positional fn put_moved(room: &Supplies.Supply, to: &Lists.List(Remark), one: Remark, by: TextChanges.Change) {
+  var made = one
+  made.start = TextChanges.moved_start(by, one.start, one.end)
+  made.end = TextChanges.moved(by, one.end)
+  // An edit of what has changed since is none any more.
+  let edits = stack(Lists.List(Edit))
+  var is_whole = true
+  for x in one.edits {
+    if x.start < by.end and x.end > by.start { is_whole = false }
+    room.push(
+      &edits,
+      Edit(start = TextChanges.moved_start(by, x.start, x.end), end = TextChanges.moved(by, x.end), text = x.text),
+    )
+  }
+  made.edits = if is_whole then edits.used() else []
+  room.push(&to, made)
+}

@@ -8,8 +8,10 @@ import Goals
 import Grammar
 import Lists
 import OpenTexts
+import Remarks
 import Supplies
 import Symbols
+import TextChanges
 import Texts
 import Vocabulary
 
@@ -33,7 +35,7 @@ export positional fn next(from: &Texts.Cursor, to: &Worth) -> bool {
 positional fn worth_around(d: &OpenTexts.Desk, of: u32, start: u32, end: u32) -> Worth {
   let own = &d.document(of)[0] else { return Worth() }
   let by = Goals.since(&d, of)
-  let had = OpenTexts.place_before(by, start, end)
+  let had = TextChanges.place_before(by, start, end)
   let rest = stack(Texts.Cursor(rest = own.facts.worths))
   let one = stack(Worth)
   var best = Worth()
@@ -72,7 +74,7 @@ export positional fn hover(d: &OpenTexts.Desk, of: u32, at: u32) -> bool {
     r.push_all(&whole, "```puck\n")
     r.push_all(&whole, goal.member)
     r.push_all(&whole, ": ")
-    let is_here = worth.end != 0 and OpenTexts.moved(Goals.since(&d, of), worth.end) == place.end
+    let is_here = worth.end != 0 and TextChanges.moved(Goals.since(&d, of), worth.end) == place.end
     put_worth(&r, &whole, if is_here and place.start != goal.start then worth else first_worth(&d, of, &goal))
     r.push_all(&whole, "\n```")
   } else if goal.is_there {
@@ -184,17 +186,17 @@ positional fn first_worth(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal) -> Wor
     let last = last_part(&tree, node)
     let span = tree.span(last)
     let worth = worth_around(&d, of, span.start, span.end)
-    let is_whole = OpenTexts.moved_start(since, worth.start, worth.end) == span.start
-        and OpenTexts.moved(since, worth.end) == span.end
+    let is_whole = TextChanges.moved_start(since, worth.start, worth.end) == span.start
+        and TextChanges.moved(since, worth.end) == span.end
     if worth.end != 0 and is_whole and kind == .Let { return worth }
   }
   let rest = stack(Texts.Cursor(rest = Goals.names_of(&d, of)))
   let one = stack(Goals.Named)
   while Goals.next(&rest, &one) bound nowhere {
     if one.home != "local" or one.name != goal.name or one.member != goal.member { continue }
-    let start = OpenTexts.moved_start(since, one.start, one.end)
+    let start = TextChanges.moved_start(since, one.start, one.end)
     if start == goal.start { continue }
-    let end = OpenTexts.moved(since, one.end)
+    let end = TextChanges.moved(since, one.end)
     let worth = worth_around(&d, of, start, end)
     if worth.end == one.end and worth.start == one.start { return Worth(end = 1, type = worth.type) }
   }
@@ -463,10 +465,10 @@ positional fn rename_part(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, now: [
   for k in 0..all.count {
     let one = all.get(k) else { break }
     if any(for had in 0..k { (all.get(had) else Goals.Use()).path == one.path }) { continue }
-    let edits = stack(Lists.List(OpenTexts.Edit))
+    let edits = stack(Lists.List(Remarks.Edit))
     for use in all.used() {
       if use.path != one.path or any(for had in edits.used() { had.start == use.start }) { continue }
-      r.push(&edits, OpenTexts.Edit(start = use.start, end = use.end, text = now))
+      r.push(&edits, Remarks.Edit(start = use.start, end = use.end, text = now))
     }
     // What a save has of it is found by the name that it had.
     if one.path == goal.path and lasts(&d, of, &goal) {
@@ -475,7 +477,7 @@ positional fn rename_part(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, now: [
       let was = OpenTexts.text_at(goal.file)[goal.start..goal.end] else ""
       r.push(
         &edits,
-        OpenTexts.Edit(start = end, end = end, text = r.joined([if there == nowhere then " from " else ", ", was])),
+        Remarks.Edit(start = end, end = end, text = r.joined([if there == nowhere then " from " else ", ", was])),
       )
     }
     if k > 0 { d.reply.write(",") }
@@ -483,7 +485,7 @@ positional fn rename_part(d: &OpenTexts.Desk, of: u32, goal: &Goals.Goal, now: [
     if let known = &d.document(d.find_path(one.path))[0] { uri = known.uri }
     d.reply.write_text(uri)
     d.reply.write(":[")
-    d.write_edits(OpenTexts.text_at(one.file), edits.used())
+    Remarks.write_edits(&d.reply, OpenTexts.text_at(one.file), edits.used())
     d.reply.write("]")
   }
   d.reply.write("}}")
@@ -505,15 +507,15 @@ export positional fn rename(d: &OpenTexts.Desk, of: u32, at: u32, now: [u8]) -> 
     r.push(&all, Goals.Use(start = goal.start, end = goal.end))
     Goals.links_to(&d, of, &goal, &r, &all)
   }
-  let edits = stack(Lists.List(OpenTexts.Edit))
+  let edits = stack(Lists.List(Remarks.Edit))
   for one in all.used() {
     if any(for had in edits.used() { had.start == one.start }) { continue }
-    r.push(&edits, OpenTexts.Edit(start = one.start, end = one.end, text = now))
+    r.push(&edits, Remarks.Edit(start = one.start, end = one.end, text = now))
   }
   d.reply.write(",\"result\":{\"changes\":{")
   d.reply.write_text(own.uri)
   d.reply.write(":[")
-  d.write_edits(OpenTexts.text_at(own.file), edits.used())
+  Remarks.write_edits(&d.reply, OpenTexts.text_at(own.file), edits.used())
   d.reply.write("]}}")
   return true
 }

@@ -61,6 +61,18 @@ test('the name that a call gives a value is the parameter', async () => {
   await counts.right();
 });
 
+test('a name whose declaration has just changed leads to no other', async () => {
+  counts.put('twice(n: u32', 'twice(k: u32');
+  // Nobody has looked at this text yet, or just now. Either way `k` is not what `n` means.
+  const at = counts.at('next(n)', 5);
+  const context = { includeDeclaration: true };
+  const [uses, to] = await Promise.all([counts.ask('textDocument/references', { position: at, context }), counts.ask('textDocument/definition', { position: at })]);
+  assert.deepEqual((uses ?? []).filter(one => one.range.start.line !== at.line), []);
+  assert.equal(to, null);
+  counts.put('twice(k: u32', 'twice(n: u32');
+  await counts.right();
+});
+
 test('the words of the language say what they mean', async () => {
   counts.put('  return more', '  let _ = max(more, 3)\n  return more');
   await counts.right();

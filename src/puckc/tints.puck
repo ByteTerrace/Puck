@@ -6,6 +6,7 @@ import Grammar
 import Lists
 import OpenTexts
 import Replies
+import TextChanges
 import Texts
 
 const nowhere: u32 = greatest(u32)
@@ -140,7 +141,7 @@ positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
   var token: u32 = 0
   while Goals.next(&rest, &one) bound nowhere {
     if one.start < since.end and one.end > since.start and since.start != nowhere { continue }
-    let start = OpenTexts.moved(since, one.start)
+    let start = TextChanges.moved(since, one.start)
     if token > 0 and tree.tokens.token(token).start > start { token = 0 }
     while u64(token) < length(to) and tree.tokens.token(token).start < start bound nowhere { token = sat(token + 1) }
     if tree.tokens.token(token).start != start { continue }
@@ -149,7 +150,8 @@ positional fn named(d: &OpenTexts.Desk, of: u32, to: &[Tint]) {
     var made = Tint(nothing, 0)
     if one.home == "local" {
       made = Tint(is_variable, 0)
-      let first = Goals.token_at(&tree, OpenTexts.moved(since, Goals.number(one.name)))
+      let at = Goals.declared(one, since) else nowhere
+      let first = Goals.token_at(&tree, at)
       if first != nowhere {
         if first == token {
           made = Tint(if had.sort == is_parameter then is_parameter else is_variable, declares)

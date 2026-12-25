@@ -11,6 +11,7 @@ import Lists
 import OpenTexts
 import Os
 import Refactors
+import Remarks
 import Renaming
 import Runs
 import Sessions
@@ -19,6 +20,7 @@ import Shelves
 import Shifts
 import Supplies
 import Symbols
+import TextChanges
 import Texts
 import TrialCrews
 import Tried
@@ -50,7 +52,7 @@ export struct Errand {
   texts: Lists.List(Workspace.Text)  // What the open documents hold.
   heard: Shell.Heard                // What the work said.
   is_right: bool
-  facts: OpenTexts.Facts                // What is wrong,
+  facts: Remarks.Facts                // What is wrong,
   changed: Lists.List(Changed)      // and what gets another text.
 }
 
@@ -197,7 +199,7 @@ positional fn tried(m: &Shell.Shell, e: &Errand, s: &Sessions.Session, told: &Tr
     say(&e, "Another module of the program has a mistake, so this one was not tried.")
   }
   e.facts.room.open(&e.arena.source)
-  OpenTexts.take_messages(&e.facts, .trial, &s, source)
+  Remarks.take_messages(&e.facts, .trial, &s, source)
   if is_wrong {
     let is_failed = any(for one in e.facts.remarks.used() { one.code == "X004" })
     say(&e, if is_failed then "A block failed." else "The check finds mistakes in this text.")
@@ -258,7 +260,7 @@ positional fn give_tried(d: &OpenTexts.Desk, e: &Errand) {
   d.reply.write(if e.is_right then ",\"passed\":true,\"said\":" else ",\"passed\":false,\"said\":")
   d.reply.write_text(Texts.trimmed(e.heard.text.used()))
   d.reply.write(",\"failures\":[")
-  d.write_remarks(e.was, e.facts.remarks.used())
+  Remarks.write_remarks(&d.reply, &d.shell()[0].room, e.was, e.facts.remarks.used())
   d.reply.write("]}")
   d.reply.send()
 }
@@ -312,7 +314,7 @@ positional fn write_changes(d: &OpenTexts.Desk, one: Changed) {
   let r = &d.shell()[0].room
   let was = r.line_starts(one.was)
   let now = r.line_starts(one.now)
-  let edits = stack(Lists.List(OpenTexts.Edit))
+  let edits = stack(Lists.List(Remarks.Edit))
   if length(was) == length(now) {
     for k in 0..length(was) {
       let start = was[k]
@@ -320,10 +322,10 @@ positional fn write_changes(d: &OpenTexts.Desk, one: Changed) {
       let old_line = one.was[start..end] else ""
       let new_line = one.now[now[k]..(now[k + 1] else length(one.now))] else ""
       if old_line == new_line { continue }
-      let by = OpenTexts.change_of(old_line, new_line)
+      let by = TextChanges.change_of(old_line, new_line)
       r.push(
         &edits,
-        OpenTexts.Edit(
+        Remarks.Edit(
           start = sat(start + by.start),
           end = sat(start + by.end),
           text = new_line[by.start..by.now_end] else "",
@@ -331,8 +333,8 @@ positional fn write_changes(d: &OpenTexts.Desk, one: Changed) {
       )
     }
   } else {
-    let by = OpenTexts.change_of(one.was, one.now)
-    r.push(&edits, OpenTexts.Edit(start = by.start, end = by.end, text = one.now[by.start..by.now_end] else ""))
+    let by = TextChanges.change_of(one.was, one.now)
+    r.push(&edits, Remarks.Edit(start = by.start, end = by.end, text = one.now[by.start..by.now_end] else ""))
   }
-  d.write_edits(one.was, edits.used())
+  Remarks.write_edits(&d.reply, one.was, edits.used())
 }

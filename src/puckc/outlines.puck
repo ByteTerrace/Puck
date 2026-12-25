@@ -8,6 +8,7 @@ import Lists
 import OpenTexts
 import Replies
 import Symbols
+import TextChanges
 import Texts
 
 const nowhere: u32 = greatest(u32)
@@ -327,7 +328,7 @@ export positional fn format(d: &OpenTexts.Desk, at: u32) -> bool {
 
 // Writes the edits that make [now] of [was], line by line.
 positional fn put_edits(d: &OpenTexts.Desk, was: [u8], now: [u8]) {
-  let by = OpenTexts.change_of(was, now)
+  let by = TextChanges.change_of(was, now)
   d.reply.write("{\"range\":")
   d.reply.write_range(was, by.start, by.end)
   d.reply.write(",\"newText\":")
