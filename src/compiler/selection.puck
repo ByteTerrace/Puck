@@ -2763,9 +2763,18 @@ positional fn select_conversion(s: &Work, step: Pir.Step) {
   if low != nowhere {
     let works = s.step_of(low)
     s.define(value)
-    let x = s.low_operand(s.read_at(works, 0), to)
+    let of = s.read_at(works, 0)
+    let x = s.low_operand(of, to)
     let y = s.low_operand(s.read_at(works, 1), to)
-    s.add(Operations.Operation(code = .arithmetic, kind = to, op = works.op, mode = .wrap), [s.one(value)], [x, y])
+    // Its operands are words, and where `to` is one of 32 bits it reads their low halves alone.
+    let row = Operations.Operation(
+      code = .arithmetic,
+      kind = to,
+      from = part(s.kind_of(of)),
+      op = works.op,
+      mode = .wrap,
+    )
+    s.add(row, [s.one(value)], [x, y])
     return
   }
   let cut = s.note(a).cut

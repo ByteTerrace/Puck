@@ -18,6 +18,7 @@ import Edited
 import Equations
 import Folders
 import KeptProofs
+import KeptResults
 import Lists
 import Merged
 import OperatorRules
@@ -65,12 +66,13 @@ example {
 /// code with that of all it calls, as far as others may take that, and without anything left open. [code] and [made]
 /// are room to work in. [room] keeps what the lines leave, such as what [failures] shows. What it takes to settle one
 /// goes back to the system before the next: the proof of a single line can have hundreds of megabytes. [by] gives that,
-/// and what a proof needs until it is done. The interpreter alone tries the inputs, with what the source says.
+/// and what a proof needs until it is done. The interpreter alone tries the inputs, with what the source says. [terms]
+/// gets the rules of the operators once a line needs them, in memory of [keeps].
 ///
-/// What [known] has of a line is taken as it is, and gets what is found out here, in memory of [keeps]. With [proves]
-/// all of it is found out again: what there is of a proof in [proofs] is checked, and a difference noted. [facts] gets
-/// what is known of each version of a line that holds ([KeptProofs.put_fact]). Returns `false` if the system gives no
-/// memory.
+/// What [held] has of a line is taken as it is, and gets what is found out here. With [proves] all of it is found out
+/// again: what there is of a proof in [proofs] is checked, and what differs is dropped and noted. [known] counts how
+/// the lines came out. [facts] gets what is known of each version of a line that holds ([KeptProofs.put_fact]). Returns
+/// `false` if the system gives no memory.
 export positional fn run(
   c: &Checking.Checking,
   own: &Pir.Module,
@@ -78,10 +80,11 @@ export positional fn run(
   room: &Supplies.Supply,
   code: &Edited.Code,
   made: &Edited.Written,
-  terms: &[Rules.Term],
+  terms: &Lists.List(Rules.Term),
   by: &Pages.System,
   proves: bool,
-  known: &KeptProofs.Known,
+  held: &KeptResults.Results,
+  known: &KeptProofs.Lines,
   keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
   facts: &Lists.List(u32),
@@ -101,11 +104,12 @@ export positional fn run(
     &room,
     &code,
     &made,
-    terms,
+    &terms,
     &desk,
     &line,
     &by,
     proves,
+    &held,
     &known,
     &keeps,
     &proofs,
@@ -136,12 +140,13 @@ positional fn settle(
   room: &Supplies.Supply,
   code: &Edited.Code,
   made: &Edited.Written,
-  terms: &[Rules.Term],
+  terms: &Lists.List(Rules.Term),
   desk: &Arenas.Arena,
   line: &Reserves.Reserve,
   by: &Pages.System,
   proves: bool,
-  known: &KeptProofs.Known,
+  held: &KeptResults.Results,
+  known: &KeptProofs.Lines,
   keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
   facts: &Lists.List(u32),
@@ -165,10 +170,11 @@ positional fn settle(
       &room,
       &code,
       &made,
-      terms,
+      &terms,
       &desk,
       &by,
       proves,
+      &held,
       &known,
       &keeps,
       &proofs,
@@ -204,11 +210,12 @@ positional fn settle_one(
   stays: &Supplies.Supply,
   code: &Edited.Code,
   made: &Edited.Written,
-  terms: &[Rules.Term],
+  terms: &Lists.List(Rules.Term),
   desk: &Arenas.Arena,
   by: &Pages.System,
   proves: bool,
-  known: &KeptProofs.Known,
+  held: &KeptResults.Results,
+  known: &KeptProofs.Lines,
   keeps: &Supplies.Supply,
   proofs: &KeptProofs.Proofs,
   facts: &Lists.List(u32),
@@ -222,20 +229,181 @@ positional fn settle_one(
   let i = stack(Drawn.Inputs)
   Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, rows, row))
   let key = proofs.key_of(&m, (m.functions.get(row) else Pir.Function()).name, &i, &room)
-  let is_known = known.holds(key)
+  let price = proofs.price_key(key, &room)
+  // What was known of it, and what is now.
+  let was = stack(KeptProofs.Fact)
+  let is_known = KeptProofs.holds(&held, key, &was)
+  let is_priced = is_known and KeptProofs.has_price(&held, price, &was)
+  let fact = stack(KeptProofs.Fact)
+  let proof = proofs.find(key)
   if is_known and not proves {
     wrap(known.found += 1)
-    proofs.put(key, proofs.find(key), &stays)
+    proofs.put(key, proof, &stays)
     stays.push(&sides, Side(at = test.line, of = test.function))
-    let fact = stack(KeptProofs.Fact)
-    known.costs_of(key, &fact)
-    put_fact(&c, &stays, test, name, &fact, &facts)
-    let _ = say_holds(&own, name)
+    fact.is_proved = was.is_proved
+  } else {
+    let log = stack(Lists.List(u32))
+    let comes = decide(
+      &c,
+      &m,
+      &room,
+      &stays,
+      &code,
+      &made,
+      &terms,
+      &keeps,
+      &desk,
+      rows,
+      row,
+      &i,
+      test,
+      proof,
+      &log,
+      &sides,
+      &failures,
+    )
+    if comes.is_short { return false }
+    if known.folder.is_there() { tell_questions(&m, &room, &desk, rows, row, &i, log.used(), known.folder) }
+    desk.reset(0)
+    if comes.is_spared { wrap(known.replayed += 1) } else { wrap(known.anew += 1) }
+    // What was known has to come out again, and with the proof from before if there is one.
+    let is_same = comes.holds and comes.is_proved == was.is_proved and (comes.is_spared or length(proof) == 0)
+    if is_known and not is_same {
+      held.drop(key)
+      known.differs = true
+    }
+    if not comes.holds { return true }
+    fact.is_proved = comes.is_proved
+    KeptProofs.put_holds(&held, key, &fact)
+    proofs.put(key, log.used(), &stays)
+  }
+  let worth = price_of(
+    &held,
+    price,
+    was.both,
+    is_priced,
+    proves,
+    &known,
+    &room,
+    &fact,
+    () { weigh(&m, &room, &terms, &keeps, &by, row) },
+  )
+  if worth == .wrong {
+    Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
     return true
   }
-  let t = stack(Tried.Trial)
-  if not Tried.open(&room, &m, &t) { return false }
-  let proof = proofs.find(key)
+  if worth == .dear {
+    Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), fact.both))
+    return true
+  }
+  put_fact(&c, &stays, test, name, &fact, &facts)
+  let _ = say_holds(&own, name)
+  return true
+}
+
+// What a price says of a line: that it may cost that, that the code of its sides is not right, or that the right side
+// costs too much.
+enum Worth { fine wrong dear }
+
+// Has [fact] have what the two sides of a line cost: [was], which [held] has under [key] if the price [is_priced], or
+// else what [weighs] gives. With [proves] that is asked in any case and compared.
+//
+// How much worse a right side may be is not part of what [weigh] reaches, so the key does not have it. A price that was
+// known is judged here like a new one: another compiler that found it good may have allowed more.
+positional fn price_of(
+  held: &KeptResults.Results,
+  key: [u8],
+  was: Weighed.Both,
+  is_priced: bool,
+  proves: bool,
+  known: &KeptProofs.Lines,
+  room: &Supplies.Supply,
+  fact: &KeptProofs.Fact,
+  weighs: fn() -> Weighed.Both,
+) -> Worth {
+  let is_taken = is_priced and not proves
+  fact.both = if is_taken then was else weighs()
+  if not is_taken {
+    wrap(known.priced += 1)
+    if is_priced and fact.both != was {
+      held.drop(key)
+      known.differs = true
+    }
+  }
+  if fact.both.is_wrong { return .wrong }
+  if Weighed.is_dear(fact.both) { return .dear }
+  if not is_taken { KeptProofs.put_priced(&held, key, &fact, &room) }
+  return .fine
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let held = stack(KeptResults.Results)
+  held.room.open(&arena.source)
+  held.is_open = true
+  let known = stack(KeptProofs.Lines)
+  let key: [u8] = "a digest of thirty-two bytes, or"
+  let left = Weighed.Weight(usual = 900, longest = 900, bytes = 20)
+  let good = Weighed.Both(left = left, right = left, is_known = true)
+  let dear = Weighed.Both(
+    left = left,
+    right = Weighed.Weight(usual = 9000, longest = 9000, bytes = 20),
+    is_known = true,
+  )
+  let was = stack(KeptProofs.Fact)
+  let fact = stack(KeptProofs.Fact)
+  // What costs too much is not kept, and what is good is.
+  price_of(&held, key, was.both, false, false, &known, &room, &fact, () { dear }) == .dear
+  not KeptProofs.has_price(&held, key, &was)
+  price_of(&held, key, was.both, false, false, &known, &room, &fact, () { good }) == .fine
+  KeptProofs.has_price(&held, key, &was) and was.both == good and known.priced == 2
+  // Then nobody weighs again, unless all is to be compared.
+  price_of(&held, key, was.both, true, false, &known, &room, &fact, () { dear }) == .fine
+  known.priced == 2 and fact.both == good and not known.differs
+  price_of(&held, key, was.both, true, true, &known, &room, &fact, () { dear }) == .dear
+  known.priced == 3 and known.differs and not KeptProofs.has_price(&held, key, &was)
+  // A price that a compiler kept which allowed more is refused all the same, and stays what it is.
+  known.differs = false
+  fact.both = dear
+  KeptProofs.put_priced(&held, key, &fact, &room)
+  KeptProofs.has_price(&held, key, &was) and was.both == dear
+  price_of(&held, key, was.both, true, false, &known, &room, &fact, () { good }) == .dear
+  known.priced == 3 and fact.both == dear and not known.differs and KeptProofs.has_price(&held, key, &was)
+}
+
+// What [decide] came to: whether the line holds, whether that was proved or every input was tried, and whether the
+// proof from before spared the search for one. It is short where the system gave too little memory.
+struct Comes { holds: bool = false is_proved: bool = false is_spared: bool = false is_short: bool = false }
+
+// Finds out whether the line of [test] in the function in row [row] of [m] holds for every input. [i] has its inputs,
+// and [proof] the proof from before, if there is one. [log] gets that of now. [sides] gets where the line is proved or
+// open, in memory of [stays], and [failures] what is wrong with it.
+//
+// This function and all that it reaches is the prover, whose digest the key of each proof has ([OwnCode.proof]). So
+// whatever the answer follows from is worked out here, or comes with [m], [row] and [i], which the key has too.
+positional fn decide(
+  c: &Checking.Checking,
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  stays: &Supplies.Supply,
+  code: &Edited.Code,
+  made: &Edited.Written,
+  terms: &Lists.List(Rules.Term),
+  keeps: &Supplies.Supply,
+  desk: &Arenas.Arena,
+  rows: &[u32],
+  row: u32,
+  i: &Drawn.Inputs,
+  test: Checking.Test,
+  proof: [u32],
+  log: &Lists.List(u32),
+  sides: &Lists.List(Side),
+  failures: &Lists.List(Tried.Failure),
+) -> Comes {
+  read_rules(&terms, &keeps)
   let asked = stack(Asked)
   Swaps.judge(&room, &m, row, &asked.verdicts)
   let limits = stack(Lists.List(BitProofs.Limit))
@@ -243,7 +411,6 @@ positional fn settle_one(
   let work = stack(Supplies.Supply)
   desk.reset(0)
   work.open(&desk.source)
-  let log = stack(Lists.List(u32))
   let is_spared = Proofs.ask(
     &code,
     &made,
@@ -251,7 +418,7 @@ positional fn settle_one(
     &m,
     rows,
     row,
-    terms,
+    terms.used(),
     limits.used(),
     proof,
     &room,
@@ -259,25 +426,22 @@ positional fn settle_one(
     &asked.numbers,
     &log,
   )
-  if work.short or room.short or code.room.short { return false }
+  if work.short or room.short or code.room.short { return Comes(is_short = true) }
+  // The gates are of no use any more.
+  desk.reset(0)
   if code.endless.is_so {
     let told = stack(Texts.Writer(to = stack([u8; 2048])))
     told.write("The rules of the operators do not come to an end: ")
     Values.say_endless(&code.endless, OperatorRules.table, &told)
     Tried.put_failure(&c, &room, &failures, .unproved, test.line, room.copy(told.shortened()))
-    return true
+    return Comes(is_spared = is_spared)
   }
-  if known.folder.is_there() { tell_questions(&m, &room, &desk, rows, row, limits.used(), log.used(), known.folder) }
-  // The gates are of no use any more.
-  desk.reset(0)
-  if is_spared { wrap(known.replayed += 1) } else { wrap(known.anew += 1) }
-  // What was known has to come out again.
-  let differs = known.differs
-  if is_known { known.differs = true }
   let before = failures.count
   tell_unused(&c, &m, &room, test, asked.verdicts.used(), &failures)
   if any(for nth in 0..asked.verdicts.count { is_open(&asked, nth) }) {
-    if refutes(&c, &m, &room, &t, &i, test, row, &asked, &failures) { return true }
+    let t = stack(Tried.Trial)
+    if not Tried.open(&room, &m, &t) { return Comes(is_short = true) }
+    if refutes(&c, &m, &room, &t, &i, test, row, &asked, &failures) { return Comes(is_spared = is_spared) }
     let wrong = stack(Drawn.Input)
     let whole = Tried.try_every(&room, &t, &i, row, &wrong)
     if whole == .fails {
@@ -288,27 +452,16 @@ positional fn settle_one(
   } else {
     stays.push(&sides, Side(at = test.line, of = test.function))
   }
-  if failures.count != before or any(for one in sides.used() { one.of == test.function and one.is_open }) {
-    return true
-  }
-  let both = weigh(&m, &room, terms, &by, row)
-  if both.is_wrong {
-    Tried.put_failure(&c, &room, &failures, .unproved, test.line, wrong_sides)
-    return true
-  }
-  if Weighed.is_dear(both) {
-    Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), both))
-    return true
-  }
-  let fact = stack(KeptProofs.Fact)
-  fact.is_proved = all(for one in asked.lines.used() { one.outcome == .proved })
-  fact.both = both
-  put_fact(&c, &stays, test, name, &fact, &facts)
-  let _ = say_holds(&own, name)
-  known.add(key, &fact, &keeps)
-  proofs.put(key, log.used(), &stays)
-  if is_known and (is_spared or length(proof) == 0) { known.differs = differs }
-  return true
+  return Comes(
+    holds = failures.count == before and not any(for one in sides.used() { one.of == test.function and one.is_open }),
+    is_proved = all(for one in asked.lines.used() { one.outcome == .proved }),
+    is_spared = is_spared,
+  )
+}
+
+// Has [terms] have the rules of the operators, in memory of [keeps].
+positional fn read_rules(terms: &Lists.List(Rules.Term), keeps: &Supplies.Supply) {
+  if terms.count == 0 { let _ = Rules.read(text = OperatorRules.table, to = &terms, from = &keeps.from) }
 }
 
 // Puts what [fact] says behind [facts], for the version of the line of [test] with the function [name].
@@ -329,17 +482,22 @@ positional fn put_fact(
 // What both sides of the line in the row [row] of [m] cost where it is written. Nothing is taken as known of its
 // parameters, and the cases are drawn as they are where a line is used ([Weighed]). What a trial draws leans to the
 // ends and to the numbers of the code: that finds a mistake, and is not what is usual.
+//
+// This function and all that it reaches makes the price, and the key of each price has its digest ([OwnCode.price]).
+// Whether a line may cost that is asked each time ([price_of]).
 positional fn weigh(
   m: &Pir.Module,
   room: &Supplies.Supply,
-  terms: &[Rules.Term],
+  terms: &Lists.List(Rules.Term),
+  keeps: &Supplies.Supply,
   by: &Pages.System,
   row: u32,
 ) -> Weighed.Both {
+  read_rules(&terms, &keeps)
   let left = stack(Lists.List(u32))
   let right = stack(Lists.List(u32))
   if not Swaps.sides_in(&room, &m, row, &left, &right) { return Weighed.Both() }
-  return Weighed.weigh(&by, terms, &m, row, left.used(), right.used(), [])
+  return Weighed.weigh(&by, terms.used(), &m, row, left.used(), right.used(), [])
 }
 
 // What is said of a line whose sides [Weighed] could not make code of to weigh them.
@@ -379,10 +537,12 @@ positional fn tell_questions(
   desk: &Arenas.Arena,
   rows: &[u32],
   row: u32,
-  limits: [BitProofs.Limit],
+  i: &Drawn.Inputs,
   log: [u32],
   folder: Folders.Folder,
 ) {
+  let limits = stack(Lists.List(BitProofs.Limit))
+  list_limits(&i, &room, &limits, stack(Lists.List(u32)))
   let called = room.copy(Pir.text(of = &m, symbol = (m.functions.get(row) else Pir.Function()).name))
   for k in 0..length(called) { if called[k] == '\'' or called[k] == '"' { called[k] = '-' } }
   let work = stack(Supplies.Supply)
@@ -390,7 +550,7 @@ positional fn tell_questions(
   work.open(&desk.source)
   let lines = stack(Lists.List(BitProofs.Line))
   let files = stack(Lists.List(Questions.File))
-  let own = BitProofs.told(&work, &m, rows, row, limits, BitProofs.Most(), log, &lines, called, &files)
+  let own = BitProofs.told(&work, &m, rows, row, limits.used(), BitProofs.Most(), log, &lines, called, &files)
   let count = files.count / 2
   let is_proved = (lines.get(0) else BitProofs.Line()).outcome == .proved
   let whole = room.joined([called, ".", room.decimal(own), ".cnf asks whether the two sides can differ. "])

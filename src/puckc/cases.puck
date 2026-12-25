@@ -206,11 +206,13 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
   if not Shelves.check_here(&m, &s, alone) { return false }
   let is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
   if not is_wrong { let _ = Runs.host(to = &s.host, stack = Shell.stack_bytes) }
+  if not alone and not is_wrong { Shelves.hold(&m, &s) }
   for k in s.order.used() {
     let part = s.parts.get(k) else { continue }
     let from = s.sources.get(part.source) else { continue }
     if from.named and not s.test(k, not is_wrong, &told) { return false }
   }
+  if s.trials != 0 { Shelves.give_held(&m, &s) }
   if not s.check_comments() { return false }
   s.settle()
   return true

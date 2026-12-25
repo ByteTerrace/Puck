@@ -571,20 +571,6 @@ positional fn give_up(r: &Run) {
   }
 }
 
-// Adds what [more] counts to [to].
-positional fn add(to: &Tried.Told, more: Tried.Told) {
-  to.examples = sat(to.examples + more.examples)
-  to.properties = sat(to.properties + more.properties)
-  to.identities = sat(to.identities + more.identities)
-  to.whole = sat(to.whole + more.whole)
-  to.inputs = sat(to.inputs + more.inputs)
-  to.cut = sat(to.cut + more.cut)
-  to.cut_inputs = sat(to.cut_inputs + more.cut_inputs)
-  to.no_sha = sat(to.no_sha + more.no_sha)
-  to.coded = sat(to.coded + more.coded)
-  to.upper = to.upper or more.upper
-}
-
 // Says what the run found, in the order of the files, as one process says it that checks them one after another.
 // Returns the exit code.
 positional fn say(r: &Run, m: &Shell.Shell) -> u32 {
@@ -595,7 +581,7 @@ positional fn say(r: &Run, m: &Shell.Shell) -> u32 {
   for n in 0..length(files) {
     let one = r.all[n] else { break }
     let it = one.found
-    add(&totals, it.told)
+    Tried.add(&totals, it.told)
     if it.let_go != "" {
       if let_go.count > 0 { m.room.push_all(&let_go, ", ") }
       m.room.push_all(&let_go, it.let_go)

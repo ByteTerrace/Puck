@@ -1,8 +1,9 @@
-/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work. The
-/// module is raw because threads take and give addresses.
+/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, what it keeps for the next one, and
+/// threads that share its work. The module is raw because threads take and give addresses.
 raw module Commands
 import Crews
 import KeptDigests
+import KeptResults
 import Os
 import Pages
 import Pens
@@ -10,18 +11,33 @@ import Shell
 
 foreign puck { fn work(start: ptr) -> u32 }
 
-/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
-export positional fn own_digest(m: &Shell.Shell) -> [u8] {
-  if not m.knows_own {
-    let mark = m.arena.mark()
-    let bytes = m.read(m.own_path()) else { return "" }
-    let to = &m.own[0..Pens.digest_bytes] else { return "" }
-    KeptDigests.hash(bytes, to)
-    m.arena.reset(mark)
-    m.knows_own = true
-  }
-  return m.own
+/// What a command has from its start to its end beside its [Shell], which knows where this is ([begin]).
+export struct Kept {
+  own: [u8]                    // What [own_digest] gives.
+  lines: KeptResults.Results   /// What is kept of lines with `=>`, and of the blocks of modules. Each is read once for
+  trials: KeptResults.Results  /// the folder that a command keeps things in ([Shelves]).
 }
+
+/// Has [m] know of [kept], which is empty and stays where it is as long as the command lives. The program is read once,
+/// and before the command does anything: later another file can lie at its path.
+export positional fn begin(m: &Shell.Shell, kept: &Kept) {
+  m.kept = address(kept)
+  let to: &[u8] = m.room.zeros(Pens.digest_bytes)
+  let out = &to[0..Pens.digest_bytes] else { return }
+  let mark = m.arena.mark()
+  let bytes = m.read(m.own_path()) else { return }
+  KeptDigests.hash(bytes, out)
+  m.arena.reset(mark)
+  kept.own = to
+}
+
+/// What [begin] gave [m].
+export positional fn kept_of(m: &Shell.Shell) -> &[Kept] where length(result) == 1 {
+  return view_from_pointer(&[Kept], m.kept, 1)
+}
+
+/// The digest of the program that runs, which says which compiler this is, or nothing if its file cannot be read.
+export positional fn own_digest(m: &Shell.Shell) -> [u8] { return kept_of(&m)[0].own }
 
 // ---- Threads
 

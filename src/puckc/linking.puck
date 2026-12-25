@@ -357,6 +357,7 @@ export positional fn program(
     if m.tells_kept {
       let l = &w.linker
       Shell.warn(m.room.joined(["made ", m.room.decimal(l.made), " functions, kept ", m.room.decimal(l.kept), "\n"]))
+      Shell.warn(w.own_code.used())
     }
   } else {
     let _ = Workspace.refuse(first = if m.lacks() then no_memory else told.shortened(), second = "", third = "")

@@ -44,6 +44,9 @@ export enum Of: u32 {
   told = 2        /// A function told what all calls hand over.
   blocks = 3      /// A function that hands large values on by their addresses.
   line = 4        /// Whether the lines with `=>` of an `identity` hold.
+  price = 5       /// What the two sides of such a line cost.
+  trial = 6       /// What came of the blocks of a module that were tried.
+  maker = 7       /// The code of the compiler that makes one of these ([OwnCode]).
 }
 
 /// What is known of a function: the digest of its text, or nothing as long as nobody asked, and the symbols that it

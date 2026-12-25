@@ -24,7 +24,7 @@ enum Sort: u8 {
   other = 0   // Not of these commands.
   own = 1     // It says which compiler made it ([KeptDigests.put_front]).
   object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
-  proved = 3  // The keys of the lines with `=>` that hold ([Shelves]), and those of the rules ([Proving]).
+  proved = 3  // The lines with `=>` that hold and the blocks that passed ([Shelves]), and the rules ([Proving]).
   draft = 4   // What a command began to write.
 }
 
@@ -54,15 +54,16 @@ positional fn sort_of(name: [u8]) -> Sort {
 }
 
 positional fn named(name: [u8]) -> Sort {
-  if name == "arrows" or name == "rules" { return .proved }
+  if name == "lines" or name == "trials" or name == "rules" or name == "lock" { return .proved }
   if length(name) != name_bytes or not is_hex(name) { return .other }
   // The other digest is half as long, with zeros behind it.
   return if all(for c in name[name_bytes / 2..] { c == '0' }) then .own else .object
 }
 
 example {
-  sort_of("arrows") == .proved and sort_of("rules") == .proved
-  sort_of("arrows.123.new") == .draft
+  sort_of("lines") == .proved and sort_of("trials") == .proved
+  sort_of("rules") == .proved and sort_of("lock") == .proved
+  sort_of("lines.123.new") == .draft and sort_of("trials.5.new") == .draft
   sort_of("notes.txt") == .other
       and sort_of("a.12.new") == .other
       and sort_of("") == .other
@@ -221,7 +222,7 @@ positional fn say_rows(m: &Shell.Shell, rows: [Row]) {
   for row in rows {
     let what = if row.sort == .own then compiler_name(&m, row.compiler, own)
         else if row.sort == .object then "images, shaders, layouts and plans"
-        else if row.sort == .proved then "lines with `=>` and rules that are proved"
+        else if row.sort == .proved then "lines with `=>` and rules that are proved, and blocks that passed"
         else "drafts of files that nobody ended"
     say_line(&m, row.all, m.room.joined([what, ", ", day_name(&m, row.last / day)]))
   }
