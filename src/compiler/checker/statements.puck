@@ -950,9 +950,27 @@ positional fn answer_of(c: &Checking.Checking, node: u32) -> Checking.Found {
 // Does the statement [node], or the first part of it, and returns what is left.
 positional fn statement(c: &Checking.Checking, node: u32) -> Rest {
   let outer = Looks.begin(&c, node)
-  let rest = first_part(&c, node)
+  let rest = if c.turn.is_tried and not c.tries then passed_part(&c, node) else first_part(&c, node)
   Looks.end(&c, outer)
   return rest
+}
+
+// The same while the pairs of a loop are on trial. That knows less than the code that is written later, where the loops
+// within have pairs of their own. So what [node] cannot prove here is no reason for any pair to fall: it is done once
+// more as in a trial that passes over it, and what it leaves unknown stands for anything.
+positional fn passed_part(c: &Checking.Checking, node: u32) -> Rest {
+  let mark = Looks.mark(&c)
+  let rest = first_part(&c, node)
+  if c.goes_on() or not c.is_unproved() {
+    Looks.keep(&c, mark)
+    return rest
+  }
+  c.retry()
+  Looks.undo(&c, mark)
+  c.tries = true
+  let again = first_part(&c, node)
+  c.tries = false
+  return again
 }
 
 positional fn first_part(c: &Checking.Checking, node: u32) -> Rest {
