@@ -8,6 +8,7 @@ module Backend
 import Abreast
 import Apart
 import Arenas
+import Contents
 import Counters
 import Deposits
 import Edited
@@ -173,8 +174,14 @@ positional fn pass(
   given.tables = b.tables.used()
   Values.number(&c, &given, &found, &b.loop.facts)
   Unused.remove(&c)
+  // Places are compared by their addresses, so equal ones have one name before this. What it leaves of buffers and of
+  // structs is for the two behind it. Other threads may look at what code of a node writes, one word after the other.
+  if Contents.run(&c, body.params, is_shared) {
+    // Values that memory hid are numbers and equal ones now.
+    Values.number(&c, &given, &found, &b.loop.facts)
+    Unused.remove(&c)
+  }
   let _ = Rooms.run(&c)
-  // Other threads may look at what code of a node writes, one word after the other.
   if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
   Regions.group(&c)
   Packed.widen(&c)
