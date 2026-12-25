@@ -834,27 +834,8 @@ Sha256.update 8.07 a tick, 4842 calls (data.length, h[0], h[4], h[8], h[12], h[1
   ask 0: 2420 / 4842
   ask 139: 4235 / 4842, 1813 / 4235
   ask 190: 2422 / 4235
-Sorts.settle'u64.u32'collect_questions'block1 1.00 a tick, 600 calls (of.length)
-  0 × 375
-  ask 71: 0 / 600
-  ask 143: 0 / 0, 0 / 0, 0 / 0, 0 / 0
-  ask 231: 0 / 0
-  loop 71: 0 / 0
-  loop 143: 0 / 0
 Sorts.sort'u64.u32'collect_questions'block1 1.00 a tick, 600 calls (items.length)
   0 × 375
-Sorts.sort_with_scratch'u64.u32'collect_questions'block1 1.00 a tick, 600 calls (items.length, scratch.length)
-  0, 0 × 375
-  ask 0: 0 / 600, 0 / 0, 0 / 0, 0 / 0
-  ask 139: 600 / 600
-  ask 215: 0 / 0
-  ask 265: 0 / 0
-  ask 320: 0 / 0
-  ask 352: 0 / 0, 0 / 0
-  ask 414: 0 / 0
-  ask 442: 0 / 0
-  loop 320: 0 / 0
-  loop 352: 0 / 0
 Texts.digits 0.01 a tick, 3 calls (to.length, value, least)
   20, 600, 1 × 1
   ask 0: 0 / 3
