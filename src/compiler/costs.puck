@@ -863,7 +863,10 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     let within = max(c.turns_within(which, loops, own, to), 65536)
     let once = min(part_of(part_of(leaves, here, 31), within, 16), always)
     let part = min(part_of(once, max(loop.usual, 65536), 16), always)
-    missed = sat(missed + part_of(missed_of(b.wrong), max(loop.usual, 65536), 16))
+    // What leaves a loop within this one as well is guessed there, in each of its runs.
+    if c.turns_within(which, loops, own, to) == 0 {
+      missed = sat(missed + part_of(missed_of(b.wrong), max(loop.usual, 65536), 16))
+    }
     shares[at] = sat(shares[at] + part)
     said = sat(said + part)
   }
@@ -941,7 +944,13 @@ positional fn walk(
       let ended = c.loops.get(b.loop - 1) else Loop()
       // Of several places where it can end the usual one is gone on from, or the others where they are asked for.
       let parts = ended.number != 0 and not c.longest and c.parts_at(exit, ended.mostly)
-      if parts { c.add(c.met, ended.number) }
+      // Where the usual way stays in the loop around it and the others leave that too, they are the end of that loop,
+      // which its turns tell, and no other way for one of these.
+      let ends_both = parts
+          and within != 0
+          and loop.usual != Operations.unknown
+          and c.leaves_with(loop, exit, ended.mostly)
+      if parts and not ends_both { c.add(c.met, ended.number) }
       let is_usual = not c.is_flipped(ended.number)
       while exit != 0 bound nowhere {
         let one = c.exits.get(exit) else { break }
@@ -1040,6 +1049,18 @@ positional fn walk(
     }
   }
   return made
+}
+
+// Whether [to] lies in [loop] and all other places to which the ways from [first] on lead do not.
+positional fn leaves_with(c: &Cost, loop: Loop, first: u32, to: u32) -> bool {
+  if to == nowhere or not c.is_inside(loop, to) { return false }
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    if one.to != to and one.to != nowhere and c.is_inside(loop, one.to) { return false }
+  }
+  return true
 }
 
 positional fn go(c: &Cost, made: &Walked, within: u32, loop: Loop, to: u32, way: u32) {
