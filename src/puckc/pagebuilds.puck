@@ -24,7 +24,7 @@ import Pens
 import Referring
 import Sessions
 import Shell
-import Stores
+import KeptStores
 import Supplies
 import Symbols
 import Usage
@@ -42,7 +42,7 @@ export struct Run {
   is_open: bool                     // Whether the rest is.
   a: Answers.Answer
   j: Referring.Job
-  store: Stores.Store
+  store: KeptStores.Store
   pack: [u8]
 }
 

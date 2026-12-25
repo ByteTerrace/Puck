@@ -86,16 +86,15 @@ export positional fn list(
   }
   let library = Shell.Path(text = m.whole(m.room.joined([root, "/src/std"])))
   if Shell.is_folder(m.room.joined([root, "/src/node"])) {
-    // The nodes of Windows and Linux lie together. The last one is the compiler.
-    for nth in 0..7 {
+    // The nodes of all systems lie together. The last one is the compiler.
+    for nth in 0..6 {
       let paths = stack(Lists.List(Shell.Path))
-      if nth == 0 { Systems.node(&m, root, .windows, &paths) }
-      if nth == 1 { Systems.node(&m, root, .web, &paths) }
-      if nth == 2 { Systems.launcher(&m, root, .windows, &paths) }
-      if nth == 3 { Systems.launcher(&m, root, .linux, &paths) }
-      if nth == 4 { Systems.launcher(&m, root, .web, &paths) }
-      if nth == 5 { Systems.paths(&m, root, selector, &paths) }
-      if nth == 6 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
+      if nth == 0 { Systems.node(&m, root, &paths) }
+      if nth == 1 { Systems.launcher(&m, root, .windows, &paths) }
+      if nth == 2 { Systems.launcher(&m, root, .linux, &paths) }
+      if nth == 3 { Systems.launcher(&m, root, .web, &paths) }
+      if nth == 4 { Systems.paths(&m, root, selector, &paths) }
+      if nth == 5 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
       if not add(&m, &l, paths.used(), &to) { return false }
     }
   } else if not add(&m, &l, stack([library]), &to) {

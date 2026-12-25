@@ -20,7 +20,7 @@
 /// keys, so the same ones are the same bytes whichever command came first. In a fuller one they stand in the order in
 /// which they were used.
 ///
-/// In a [Stores.Store] a pack has only what its last build asked for. Here nothing goes since one command had no use
+/// In a [KeptStores.Store] a pack has only what its last build asked for. Here nothing goes since one command had no use
 /// for it.
 module KeptResults
 import Arenas

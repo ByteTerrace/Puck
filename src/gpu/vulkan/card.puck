@@ -1,31 +1,34 @@
-/// Orchestrates Vulkan initialization, frame pacing, image acquisition, presentation, and shutdown (`spec/frame.md`
+/// A card by Vulkan: its initialization, frame pacing, image acquisition, presentation, and shutdown (`spec/frame.md`
 /// §5). Subsystems live in [Device], [Swapchains], [Pacer], [Drawing], and generated [Vk]. The frame thread allocates
-/// or destroys nothing and bounds every wait by [frame_bound_ns].
-raw module Gpu
+/// or destroys nothing and bounds every wait by [longest].
+raw module VulkanCard implements Cards
 import Device
 import Drawing
+import FramePrograms
+import FrameTimes
 import Os
 import Pacer
+import Refusals
 import Swapchains
+import Texts
 import Vk
 
 const none: u32 = greatest(u32)
 
-/// Lifecycle state of the current frame slot.
+// Lifecycle state of the current frame slot.
 // A submit returning VK_ERROR_DEVICE_LOST counts as submitted so shutdown does not resubmit it.
-export enum SlotState { submitted acquired reset }
+enum SlotState { submitted acquired reset }
 
-/// Per-frame-in-flight command buffer and synchronization objects.
-export struct Slot {
+// Per-frame-in-flight command buffer and synchronization objects.
+struct Slot {
   commands: ptr
   acquired: u64                      // Semaphore signaled by vkAcquireNextImageKHR.
   done: u64                          // Fence signaled when queue submission completes.
   through: u64                       // Present ID proven complete once done signals.
 }
 
-/// Complete GPU subsystem state (zero-fill before calling [open]).
-// After open, the frame thread owns all fields below drawing; log reports read counters.
-export struct Block {
+// What the card keeps. After [open] the frame thread owns all fields below drawing.
+struct Block {
   device: Device.Block
   swapchains: Swapchains.Block
   pacer: Pacer.Block
@@ -37,7 +40,8 @@ export struct Block {
   image: u32                         // Acquired swapchain image index until submit succeeds.
   view: Drawing.View                 // Render target view populated by begin_frame.
   part_began: u64                    // Start timestamp of the stage currently being timed, ns.
-  frames: u64                        // Total frames presented.
+  which: u32                         // The program that the last frame drew.
+  times: FrameTimes.Block
   skipped: u32                       // Frames skipped due to gate timeout or failed acquire.
   handovers: u32                     // Swapchain worker handovers performed.
   suboptimal_acquires: u32           // Suboptimal results returned by acquire.
@@ -47,18 +51,22 @@ export struct Block {
 
 // Initialization and teardown (window thread only).
 
-/// Opens Vulkan on platform window [os] and builds the initial swapchain unless the window is zero-sized or the surface
-/// is lost. Returns [Device.Opened.ready] on success, or the failed initialization stage after cleaning up. With
-/// [free], frames wait neither for the display nor for a present before them.
-export fn open(host: Host, g: &Block, os: &[u8; 65536], free: bool) -> Device.Opened {
+export fn target() -> u32 { return u32(FramePrograms.Target.vulkan) }
+
+export fn room() -> u32 in 0..=1 << 30 { return size(Block) }
+
+// Opens Vulkan and builds the first swapchain, unless the window has no size or the surface is lost. With free, frames
+// wait neither for the display nor for a present before them.
+export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
+  let g = &Block(card)
   let opened = Device.open(host = host, d = &g.device, os = os, free = free)
-  if opened != .ready {
+  if opened != .none {
     g.device.close()
-    return opened
+    return u32(opened)
   }
   if not g.frame_objects(&g.device) {
     g.destroy()
-    return .no_objects
+    return u32(Refusals.Why.gpu_refused)
   }
   g.drawing.times.open(host = host, d = &g.device)
   g.pacer.waits = g.device.waits
@@ -67,14 +75,27 @@ export fn open(host: Host, g: &Block, os: &[u8; 65536], free: bool) -> Device.Op
   let k = Swapchains.build(d = &g.device, s = &g.swapchains, before = none, forced = true)
   if k == none and g.swapchains.rebuild == .nothing and g.device.surface != 0 {
     g.destroy()
-    return .no_swapchain
+    return u32(Refusals.Why.no_swapchain)
   }
   g.swapchains.replacing = k == none
   g.swapchains.current = k
   g.swapchains.turn = .frame
   g.pacer.switch_to()
-  return .ready
+  return 0
 }
+
+export fn draws(card: ptr) -> bool { return true }
+
+export fn lost(card: ptr) -> bool { return Block(card).device.health == .lost }
+
+export fn resized(card: ptr) { Block(card).swapchains.resized() }
+
+// No wait for a display is longer than a timeout.
+export fn stop(card: ptr) { }
+
+// 100 ms for the destruction gate, and 17 timeouts: four for pacing, one each for fence, acquire and present-wait, and ten
+// for a handover.
+export fn longest() -> u64 { return 100000000 + 17 * Pacer.timeout }
 
 // Creates the command pool and two frame slots (each with a command buffer, acquire semaphore, and signaled fence).
 fn frame_objects(g: &Block, d: &Device.Block) -> bool {
@@ -96,9 +117,9 @@ fn frame_objects(g: &Block, d: &Device.Block) -> bool {
   return true
 }
 
-/// Drains the GPU and destroys all Vulkan resources after helper threads exit. Returns `false` if draining fails (other
-/// than device loss); keep resources and retry later.
-export fn close(g: &Block) -> bool {
+// Drains the GPU first. If that fails, other than by device loss, all resources stay.
+export fn close(host: Host, card: ptr) -> bool {
+  let g = &Block(card)
   if g.device.vk.handle == null { return true }
   if not g.drained() { return false }
   g.destroy()
@@ -135,7 +156,33 @@ fn drained(g: &Block) -> bool {
   return idle == .success or idle == .error_device_lost
 }
 
-// Frame loop: pace, begin_frame, Drawing.execute, present.
+// The swapchain thread.
+
+// The frame thread asks for a swapchain by a word of its own, so nobody waits for [asks]: a turn takes 2 ms at most.
+export fn work(host: Host, card: ptr, asks: ptr, seen: u32) {
+  let g = &Block(card)
+  Swapchains.work(host = host, d = &g.device, s = &g.swapchains)
+}
+
+export fn make(host: Host, card: ptr, which: u32, program: ptr, count: u64, fields: u32, schema: [u8; 32]) -> bool {
+  let g = &Block(card)
+  let made = Drawing.prepare(
+    host = host,
+    d = &g.device,
+    w = &g.drawing,
+    which = which,
+    program = program,
+    length = count,
+    present = fields,
+    schema = address(schema),
+  )
+  let own = &g.drawing.programs[which & 1]
+  if made == .ready and (not own.depth or Swapchains.give_depth(d = &g.device, s = &g.swapchains)) { return true }
+  own.program = null                 // Also if only the depth has no memory.
+  return false
+}
+
+// The frame thread: next, begin, draw, show.
 
 // Ends a timed frame stage and returns elapsed nanoseconds.
 fn spent(g: &Block, host: Host) -> u32 {
@@ -145,8 +192,9 @@ fn spent(g: &Block, host: Host) -> u32 {
   return took
 }
 
-/// Sleeps until the next target frame start timestamp (ns) and returns it, polling present completions while waiting.
-export fn pace(host: Host, g: &Block) -> u64 {
+// Polls present completions while it waits.
+export fn next(host: Host, card: ptr) -> u64 {
+  let g = &Block(card)
   let said = stack([u64; 3])
   let known = g.device.mode == .fifo
       and Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 65536), out = said)
@@ -189,8 +237,9 @@ fn wait_seen(g: &Block, host: Host, id: u64, ns: u64) -> Vk.Result {
   return said
 }
 
-/// Acquires a swapchain image and begins recording into [Block.view]. Returns `false` if the frame must be skipped.
-export fn begin_frame(host: Host, g: &Block) -> bool {
+// Acquires a swapchain image and begins recording into [Block.view].
+export fn begin(host: Host, card: ptr) -> bool {
+  let g = &Block(card)
   let began = host.now_ns()
   g.part_began = began
   g.pacer.begin_record(began)
@@ -202,6 +251,11 @@ export fn begin_frame(host: Host, g: &Block) -> bool {
   }
   if entered { Swapchains.open_gate(host = host, s = &g.swapchains) } else { wrap(g.skipped += 1) }
   g.pacer.no_image(began = began, now = host.now_ns())
+  // Wait briefly when a minimized window yields no image and the display cycle is unknown. Retry the first miss
+  // immediately, because a swapchain replaced for a new size has images then.
+  if g.pacer.next.tries > 1 and g.pacer.display.cycle == 0 {
+    let _ = host.wait(word = address(g.pacer.quiet), expected = 0, timeout = 16000000)
+  }
   return false
 }
 
@@ -275,7 +329,6 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
     depth_view = c.depth.view,
     width = c.width,
     height = c.height,
-    shown = 0,
   )
   Drawing.transition(
     d = &g.device,
@@ -295,21 +348,63 @@ fn hand_over(g: &Block, host: Host, required: bool) {
   wrap(g.handovers += 1)
 }
 
-/// Ends recording, submits, presents [Block.view], and waits on an earlier present to bound queue depth. Then hands the
-/// swapchain to the worker if a rebuild was requested. Returns `true` if [Vk.queuePresentKHR] succeeded or returned
-/// suboptimal.
-export fn present(host: Host, g: &Block) -> bool {
-  let r = &g.pacer.records[wrap(g.pacer.presented + 1) & 63]
-  let shown = g.finish_frame(host = host, r = &r, c = &g.swapchains.chains[g.swapchains.current & 3])
-  Swapchains.open_gate(host = host, s = &g.swapchains)
-  g.pacer.end_record(host.now_ns())
-  return shown
+export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
+  let g = &Block(card)
+  if which != g.which { g.drawing.times.forget() }
+  g.which = which
+  return Drawing.execute(
+    host = host,
+    d = &g.device,
+    w = &g.drawing,
+    v = &g.view,
+    which = which,
+    region = region,
+    at = at,
+  )
 }
 
-fn finish_frame(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain) -> bool {
+// Submits and presents. A present that is out of date was submitted too, and counts. A failed submit does not: the older
+// frames stay in flight.
+export fn show(host: Host, card: ptr) -> bool {
+  let g = &Block(card)
+  let before = g.pacer.presented
+  g.finish_frame(
+    host = host,
+    r = &g.pacer.records[wrap(before + 1) & 63],
+    c = &g.swapchains.chains[g.swapchains.current & 3],
+  )
+  Swapchains.open_gate(host = host, s = &g.swapchains)
+  g.pacer.end_record(host.now_ns())
+  if g.pacer.presented == before { return false }
+  g.times.count(&g.pacer)
+  return true
+}
+
+// Logs a line about the display and the swapchain, and one about the passes, which `puckc run --frames` reads.
+export fn tell(host: Host, card: ptr, which: u32) {
+  let g = &Block(card)
+  let line = stack(Texts.Writer(to = stack([u8; 1024])))
+  let k = g.swapchains.current & 3
+  line.write("the display: extent ")
+  line.write_number(g.swapchains.chains[k].width)
+  line.write("x")
+  line.write_number(g.swapchains.chains[k].height)
+  line.write(" builds ")
+  line.write_number(g.swapchains.builds)
+  line.write("; ")
+  g.times.report(w = &line, p = &g.pacer)
+  host.log(text = address(line.shortened()), length = length(line.shortened()))
+  line.clear()
+  if g.drawing.times.report(w = &line, schema = g.drawing.programs[which & 1].schema) {
+    host.log(text = address(line.shortened()), length = length(line.shortened()))
+  }
+}
+
+// Ends recording, submits, presents [Block.view], and waits on an earlier present to bound queue depth. Then hands the
+// swapchain to the worker if a rebuild was requested.
+fn finish_frame(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain) {
   let id = wrap(g.pacer.presented + 1)
   r.record = g.spent(host)
-  r.world = g.view.shown
   Drawing.transition(
     d = &g.device,
     commands = g.view.commands,
@@ -318,7 +413,7 @@ fn finish_frame(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain) -
     after = .present,
   )
   let s = &g.slots[g.slot & 1]
-  if g.device.vk.endCommandBuffer(g.view.commands) != .success or not g.submit(c = &c, s = &s) { return false }
+  if g.device.vk.endCommandBuffer(g.view.commands) != .success or not g.submit(c = &c, s = &s) { return }
   g.state = .submitted
   r.submit = g.spent(host)
   let shown = g.present_image(host = host, r = &r, c = &c, id = id)
@@ -334,7 +429,6 @@ fn finish_frame(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain) -
     r.handover = g.spent(host)
   }
   g.slot = wrap(g.slot + 1) & 1
-  return shown
 }
 
 // Submits the frame's commands: after its acquire, before its present.
@@ -381,9 +475,8 @@ fn present_image(g: &Block, host: Host, r: &Pacer.Record, c: &Swapchains.Chain, 
   return g.presented(g.device.observed(said))
 }
 
-// Updates frame and present counters and rebuild state for result said; returns true if accepted or suboptimal.
+// Updates present counters and rebuild state for result said; returns true if accepted or suboptimal.
 fn presented(g: &Block, said: Vk.Result) -> bool {
-  wrap(g.frames += 1)
   let shown = said == .success or said == .suboptimal_khr
   if said == .suboptimal_khr {
     wrap(g.suboptimal_presents += 1)
@@ -405,8 +498,3 @@ fn block(g: &Block, said: Vk.Result) {
     Swapchains.rebuild(s = &g.swapchains)
   }
 }
-
-/// Returns the worst-case wait budget (ns) for one frame from [pace] through [present]: 100 ms for the destruction gate
-/// plus 17 [Pacer.timeout] intervals (four for pacing, one each for fence, acquire, and present-wait, and ten for a
-/// handover).
-export fn frame_bound_ns() -> u64 { return 100000000 + 17 * Pacer.timeout }

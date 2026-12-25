@@ -7,7 +7,7 @@ import Linker
 import Lists
 import Names
 import Pir
-import Stores
+import KeptStores
 import Supplies
 
 // A function whose code is wanted, the key for it, and once it is made what the store gets.
@@ -44,7 +44,7 @@ fn make_some(given: ptr) -> u32 {
 /// Makes the code of the functions of [m] that [l] will ask for and [store] does not have, if the crew of [l] has
 /// threads and there is enough for them to do. Whatever cannot be made here [Linker.link] makes, and says what is
 /// wrong.
-export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &Stores.Store) {
+export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &KeptStores.Store) {
   let crew = l.crew
   if crew.call == 0 or crew.cores <= 1 or not store.is_open or store.proves { return }
   Linker.prepare(&l, &m)

@@ -30,7 +30,7 @@ import Lists
 import Pir
 import Regions
 import Spans
-import Stores
+import KeptStores
 import StructCopies
 import Unused
 
@@ -154,7 +154,7 @@ export positional fn run(
   w: &Work,
   t: &Inliner.Work,
   keys: &KeptSteps.Keys,
-  store: &Stores.Store,
+  store: &KeptStores.Store,
 ) {
   w.all = c.rows.zeros(m.symbols.count)
   for f in m.functions.used() {

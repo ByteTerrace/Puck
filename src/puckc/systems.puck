@@ -16,13 +16,13 @@ positional struct System {
   node: [u8]           // The name of its node,
   windows: [u8]        // and what stands there for its windows, or nothing where a run says whether it draws.
   declared: [u8]       // The file that declares that node.
-  nodes: [u8]
   launcher: [u8]
   compiler: [u8]
 }
 
 const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck"
-const nodes_with_windows: [u8] = "src/node src/os src/gpu"
+// A node takes of these what its declaration names, so the files of all systems lie among those of each.
+const node_everywhere: [u8] = "src/node src/os src/gpu"
 
 // By their numbers in [Programs.System].
 const all: [System; Programs.System] = [
@@ -33,7 +33,6 @@ const all: [System; Programs.System] = [
     "Windows",
     "Win()",
     "src/os/win/node.puck",
-    nodes_with_windows,
     "src/stub/* !src/stub/root.puck src/stub/win src/stub/test-root",
     "src/stub/win"
   ),
@@ -44,19 +43,17 @@ const all: [System; Programs.System] = [
     "Linux",
     "Linux()",
     "src/os/linux/node.puck",
-    nodes_with_windows,
     "src/stub/* !src/stub/root.puck src/stub/linux src/stub/test-root",
     "src/stub/linux"
   ),
-  // A page has a map of images and frames of its own.
+  // A page has a map of images of its own.
   web = (
     "web",
     "web",
     ".wasm",
     "Page",
     "",
-    "src/page/node.puck",
-    "src/node/* !src/node/frames.puck src/page src/os/os.puck src/os/posts.puck",
+    "src/os/web/node.puck",
     "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
     "src/stub/web/os.puck"
   )
@@ -92,9 +89,9 @@ export positional fn launcher(m: &Shell.Shell, root: [u8], system: Programs.Syst
   paths(&m, root, all[system].launcher, &to)
 }
 
-/// The same for its node. Where the files of several nodes lie together, those of all are among them.
-export positional fn node(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
-  paths(&m, root, all[system].nodes, &to)
+/// The same for a node, of which each system has one: that of every system is among them.
+export positional fn node(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Path)) {
+  paths(&m, root, node_everywhere, &to)
 }
 
 /// And for the compiler.

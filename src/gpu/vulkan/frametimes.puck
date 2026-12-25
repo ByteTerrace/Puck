@@ -1,0 +1,78 @@
+/// Tells how the frames of a display came, and where the time of the longest one went, by the records of the [Pacer].
+/// Only the frame thread calls this.
+raw module FrameTimes
+import Pacer
+import Texts
+
+/// The frames since the last report. Zeros begin one.
+export struct Block {
+  refreshes: u64             // How often a display with a fixed cycle refreshed meanwhile: more than frames repeats some.
+  longest: u64               // The longest time from the start of one to that of the next, in nanoseconds,
+  before: Pacer.Record       // and the frames at both ends of it.
+  after: Pacer.Record
+}
+
+/// Counts the last frame that was presented.
+export fn count(t: &Block, p: &Pacer.Block) {
+  let last = &p.records[wrap(p.presented - 1) & 63]
+  let mine = &p.records[p.presented & 63]
+  if last.id == 0 or wrap(last.id + 1) != mine.id { return }
+  let gap = sat(mine.began - last.began)
+  if gap > t.longest {
+    t.longest = gap
+    t.before = last
+    t.after = mine
+  }
+  let cycle = p.display.cycle
+  if cycle != 0 and p.display.varies == 0 {
+    wrap(t.refreshes += min(wrap(sat(mine.refresh - last.refresh) + cycle / 2) / cycle, 1000))
+  }
+}
+
+/// Writes what the display did meanwhile, and the parts of the longest frame. What no part has stands under
+/// `elsewhere`. Begins anew.
+export fn report(t: &Block, w: &Texts.Writer, p: &Pacer.Block) {
+  let cycle = p.display.cycle
+  w.write(if cycle == 0 then "unknown " else if p.display.varies != 0 then "variable " else "fixed ")
+  w.write_number(cycle / 1000)
+  w.write(" us, ")
+  w.write_number(t.refreshes)
+  w.write(" refreshes, started ")
+  w.write_number(p.lead / 1000)
+  w.write(" us before one; longest after present ")
+  write_longest(w = &w, longest = t.longest, r = &t.before, next = &t.after)
+  t.refreshes = 0
+  t.longest = 0
+}
+
+fn write_longest(w: &Texts.Writer, longest: u64, r: &Pacer.Record, next: &Pacer.Record) {
+  w.write_number(r.id)
+  part(w = &w, name = ": gate ", ns = r.gate)
+  part(w = &w, name = " slot ", ns = r.slot)
+  part(w = &w, name = " acquire ", ns = r.acquire)
+  part(w = &w, name = " record ", ns = r.record)
+  part(w = &w, name = " submit ", ns = r.submit)
+  part(w = &w, name = " present ", ns = r.present)
+  part(w = &w, name = " wait ", ns = r.wait)
+  part(w = &w, name = " release ", ns = r.release)
+  part(w = &w, name = " handover ", ns = r.handover)
+  let parts = r.gate + r.slot + r.acquire + r.record + r.submit + r.present + r.wait + r.release + r.handover
+  w.write(" us, then ")
+  w.write_number(next.between / 1000)
+  w.write(" waiting for ")
+  let starts: u64 = next.tries + 1
+  w.write_number(starts)
+  w.write(" starts, ")
+  w.write_number(next.lost / 1000)
+  w.write(" in ")
+  w.write_number(next.tries)
+  w.write(" tries with no image, ")
+  let elsewhere: u64 = sat(longest - wrap(parts + next.between + next.lost)) / 1000
+  w.write_number(elsewhere)
+  w.write(" elsewhere")
+}
+
+fn part(w: &Texts.Writer, name: [u8], ns: u32) {
+  w.write(name)
+  w.write_number(u64(ns) / 1000)
+}

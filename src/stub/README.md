@@ -8,8 +8,9 @@ The [selector](../selector/selector.puck) and stub share the
 Match `--selected` to a marked trial before recording its start. `tried`
 can survive rollback. Keep file I/O off the thread calling `ready`.
 
-A page of the web takes its [map](web/launcher/map.puck) for the one here, and files that
-[page.js](web/page.js) has in memory for those of a disk ([Web](../../spec/web.md)).
+A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
+for those of a disk ([Web](../../spec/web.md)). Its launcher takes a [map](web/launcher/map.puck) of its own for the one
+here, since code there is placed in a table and not in memory.
 
 ## Quit
 
