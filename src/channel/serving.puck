@@ -4,8 +4,8 @@
 raw module Serving
 import Bytes
 import Cas
-import Connections
-import Http
+import ChannelDownloads
+import HttpConnections
 import Lists
 import Os
 import P384
@@ -37,13 +37,13 @@ export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0
   let own = &Server(address(server))
   own.start = start
   own.root = root
-  let door = Connections.listen(ipv4, port) else { return none }
+  let door = HttpConnections.listen(ipv4, port) else { return none }
   own.door = door.socket
   return door.port
 }
 
 /// Answers all who come to the door that [open] made. It does not return.
-export fn serve() { Connections.answer_all((&Server(address(server))).door, address(converse), 1 << 21) }
+export fn serve() { HttpConnections.serve_connections((&Server(address(server))).door, address(converse), 1 << 21) }
 
 fn lock() {
   let at = address(server)
@@ -66,8 +66,8 @@ fn tell_news() {
 
 // Answers what comes over the socket [given] until the other end or this one is done.
 fn converse(given: ptr) -> u32 {
-  let c = stack(Connections.Connection)
-  c.take(u64(given))
+  let c = stack(HttpConnections.Connection)
+  c.use_socket(u64(given))
   var stays = true
   while stays unbounded {
     let m = stack(Shell.Shell)
@@ -75,7 +75,7 @@ fn converse(given: ptr) -> u32 {
     stays = answer(&c, &m)
     m.arena.close()
   }
-  if c.socket != 0 { c.finish() }
+  if c.socket != 0 { c.close_gracefully() }
   return 0
 }
 
@@ -110,12 +110,12 @@ positional fn quoted(m: &Shell.Shell, name: [u8; 32]) -> [u8] {
 
 // Sends the first line, the headers that wait, and the length of the body unless that is none.
 positional fn send_head(w: &Work, status: u32, bytes: u64?) -> bool {
-  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
-  return c.send_head(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], status, w.headers.used(), bytes)
+  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
+  return c.send_response_head(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], status, w.headers.used(), bytes)
 }
 
 positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
-  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
   return w.send_head(status, length(body)) and c.send(body)
 }
 
@@ -136,7 +136,7 @@ positional fn route(target: [u8], to: &Asked) -> Route {
   let r = stack(Texts.Cursor(rest = target))
   if r.consume_prefix("/c/") {
     to.key = r.read_until('/') else { return .nothing }
-    return if Http.is_channel(text = to.key) and r.rest == "head" then .head else .nothing
+    return if ChannelDownloads.is_channel_name(text = to.key) and r.rest == "head" then .head else .nothing
   }
   if r.consume_prefix("/o/") { return if Texts.read_hex(text = r.rest, to = to.name) then .object else .nothing }
   if r.consume_prefix("/d/") { return if Texts.read_hex(text = r.rest, to = to.name) then .build else .nothing }
@@ -151,9 +151,9 @@ positional fn route(target: [u8], to: &Asked) -> Route {
     to.key = channel
     to.number = r.rest
     let number = Texts.parse_u64(text = r.rest) else 0
-    return if Http.is_channel(text = channel) and number > 0 then .one else .nothing
+    return if ChannelDownloads.is_channel_name(text = channel) and number > 0 then .one else .nothing
   }
-  return if Http.is_channel(text = to.key) then .reports else .nothing
+  return if ChannelDownloads.is_channel_name(text = to.key) then .reports else .nothing
 }
 
 // Which methods a path takes.
@@ -177,13 +177,13 @@ positional fn is_among(words: [u8], word: [u8]) -> bool {
 }
 
 // Reads a request and answers it. Returns whether the connection stays open.
-positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
+positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   let w = stack(Work)
   w.c = address(c)
   w.m = address(m)
-  let h = stack(Connections.Head)
+  let h = stack(HttpConnections.Head)
   let fault = c.read_head(&m, &h)
-  if fault == .closed or fault == .cut {
+  if fault == .closed or fault == .incomplete {
     c.close()
     return false
   }
@@ -191,40 +191,40 @@ positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
     // Where this message ends is unknown, so nothing after it can be read.
     w.put(closing)
     let _ = match fault {
-      long { w.say(431, "CHN07 the head has more than 8192 bytes", "", "") }
-      length {
+      too_long { w.say(431, "CHN07 the head has more than 8192 bytes", "", "") }
+      body_length {
         let status: u32 = if h.header("Transfer-Encoding") != none then 501 else 411
         w.say(status, "CHN04 a body needs a decimal `Content-Length` and no `Transfer-Encoding`", "", "")
       }
-      line { w.say(400, "CHN03 a header line is malformed", "", "") }
-      none, closed, cut, start { w.say(400, "CHN02 the first line is malformed", "", "") }
+      field_line { w.say(400, "CHN03 a header line is malformed", "", "") }
+      none, closed, incomplete, first_line { w.say(400, "CHN02 the first line is malformed", "", "") }
     }
     return false
   }
-  if not h.is_request {
+  if h.method == "" {
     w.put(closing)
     let _ = w.say(400, "expected a request", "", "")
     return false
   }
-  let stays = not h.says("Connection", "close")
+  let stays = not h.header_is("Connection", "close")
   let a = stack(Asked)
-  a.route = route(h.second, &a)
+  a.route = route(h.target, &a)
   let count = h.length else 0
-  if a.route == .nothing or not is_among(methods(&a), h.first) {
-    if not c.pass(count) { return false }
-    if a.route == .nothing { return w.say(404, "CHN05 unknown path `", h.second, "`") and stays }
+  if a.route == .nothing or not is_among(methods(&a), h.method) {
+    if not c.skip_body(count) { return false }
+    if a.route == .nothing { return w.say(404, "CHN05 unknown path `", h.target, "`") and stays }
     w.put("Allow: ")
     w.put(methods(&a))
     w.put("\r\n")
-    return w.say(405, "CHN06 the method `", h.first, "` is not for this path") and stays
+    return w.say(405, "CHN06 the method `", h.method, "` is not for this path") and stays
   }
-  let goes_on = if h.first == "GET" or h.first == "HEAD" then c.pass(count) and w.give(&a, &h)
+  let goes_on = if h.method == "GET" or h.method == "HEAD" then c.skip_body(count) and w.give(&a, &h)
       else if a.route == .object then w.take_object(a.name, count)
       else w.take_text(&a, &h, count)
   return goes_on and stays
 }
 
-positional fn give(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
+positional fn give(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
   return match a.route {
     nothing { false }
@@ -266,7 +266,7 @@ positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> bool {
 }
 
 // The seconds of `Prefer: wait=N`, at most [most_wait].
-positional fn wait_of(h: &Connections.Head) -> u64 in 0..=most_wait {
+positional fn wait_of(h: &HttpConnections.Head) -> u64 in 0..=most_wait {
   let r = stack(Texts.Cursor(rest = h.header("Prefer") else ""))
   while length(r.rest) > 0 bound 8192 {
     if r.consume_prefix("wait=") {
@@ -297,7 +297,7 @@ positional fn put_waited(w: &Work, seconds: u64) {
   w.put("\r\n")
 }
 
-positional fn give_head(w: &Work, channel: [u8], h: &Connections.Head) -> bool {
+positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
   let until = sat(Os.now_ns() + seconds * 1000000000)
   let known = h.header("If-None-Match") else ""
@@ -358,10 +358,10 @@ positional fn number_of(digits: [u8]) -> u64 {
   return n
 }
 
-positional fn give_object(w: &Work, name: [u8; 32], h: &Connections.Head) -> bool {
+positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) -> bool {
   let file = Os.open_read(path = Cas.path_of(after = "/objects/", name = name, out = stack([u8; 1024])))
   if file == 0 {
-    if h.first == "HEAD" { return w.reply(404, "") }
+    if h.method == "HEAD" { return w.reply(404, "") }
     return w.say(404, "the store has no object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
   }
   let is_sent = w.send_file(name, file, &h)
@@ -369,9 +369,9 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &Connections.Head) -> boo
   return is_sent
 }
 
-positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &Connections.Head) -> bool {
+positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections.Head) -> bool {
   let bytes = Os.file_size(file = file) else { return false }
-  if h.first == "HEAD" {
+  if h.method == "HEAD" {
     w.put(octets)
     return w.send_head(200, bytes)
   }
@@ -400,7 +400,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &Connections.Hea
   w.put_tag(name)
   w.put(lasting)
   if not w.send_head(status, left) { return false }
-  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
   let buffer = stack([u8; 65536])
   while left > 0 unbounded {
     let to = &buffer[0..min(left, length(buffer))]
@@ -412,7 +412,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &Connections.Hea
 }
 
 positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
-  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
   if count > most_object {
     w.put(closing)
     let _ = w.say(413, "the object has more than 4294967295 bytes", "", "")
@@ -423,7 +423,7 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
   if not to.begin() { return w.fail() }
   var left = count
   while left > 0 unbounded {
-    let part = c.next(left) else {
+    let part = c.read_body_part(left) else {
       to.abandon()
       c.close()
       return false
@@ -453,13 +453,13 @@ positional fn fail(w: &Work) -> bool {
 
 // ---- What changes records
 
-positional fn take_text(w: &Work, a: &Asked, h: &Connections.Head, count: u64) -> bool {
+positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u64) -> bool {
   if count > most_text {
     w.put(closing)
     let _ = w.say(413, "the text has more than 1048576 bytes", "", "")
     return false
   }
-  let c = &view_from_pointer(&[Connections.Connection], w.c, 1)[0]
+  let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
   let body = c.read_body(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], count) else { return false }
   lock()
   let goes_on = match a.route {
@@ -530,7 +530,7 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
   )
 }
 
-positional fn take_head(w: &Work, channel: [u8], h: &Connections.Head, body: [u8]) -> bool {
+positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body: [u8]) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
   let next = stack(Release.Manifest)
   let parsed = Release.manifest(text = body, m = &next)
@@ -575,7 +575,7 @@ positional fn take_head(w: &Work, channel: [u8], h: &Connections.Head, body: [u8
   return w.reply(if has_last then 200 else 201, "")
 }
 
-positional fn take_build(w: &Work, key: [u8; 32], h: &Connections.Head, body: [u8]) -> bool {
+positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body: [u8]) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
   if (h.header("If-None-Match") else "") != "*" { return w.say(428, "a build needs `If-None-Match: *`", "", "") }
   let b = stack(Release.Association)
@@ -633,7 +633,7 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   return w.reply(201, "")
 }
 
-positional fn give_reports(w: &Work, a: &Asked, h: &Connections.Head) -> bool {
+positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
   let until = sat(Os.now_ns() + seconds * 1000000000)
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]

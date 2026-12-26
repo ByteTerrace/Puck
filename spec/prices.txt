@@ -517,6 +517,22 @@ HitTests.on_pane                                      103.8               167.5 
 HitTests.on_surface                                   113.7               188.1               -
 HostTables.digest                                     3215.3 + 473.4 each  3215.3 + 473.4 each  turn by 64/guess
 HostTables.type_name                                  0.86                0.86                -
+Http.close                                            11.4 + 0.01 each    11.4 + 0.01 each    guess by 32/guess
+Http.describe                                         8.86                8.86                -
+Http.finish_response                                  14.2 + 0.01 each    14.2 + 0.01 each    guess by 32/guess
+Http.header                                           2142.2 at 100 each  2142.2 at 100 each  guess by 64/guess
+Http.initialize                                       9.71                9.71                -
+Http.read_body                                        627591.5 at 100 each  627591.5 at 100 each  turn by 128/guess
+Http.read_response_head                               5376890.7 at 100 each  5376890.7 at 100 each  turn by 128/guess
+Http.send_request                                     1677426.2 at 100 each  1677426.2 at 100 each  turn by 128/guess
+HttpRequests.fail_with_status                         27884.3 + 13.8 each  27884.3 + 13.8 each  turn by 128/guess
+HttpRequests.header                                   2142.3 at 100 each  2142.3 at 100 each  guess by 64/guess
+HttpRequests.host_of                                  130.5 + 4.98 each   130.5 + 4.98 each   turn by 128/guess
+HttpRequests.is_retryable                             2.80                2.80                -
+HttpRequests.retry_after                              6923.8 at 100 each  6924.0 at 100 each  turn by 128/guess
+HttpRequests.send                                     no limit known      no limit known      turn by 128
+HttpRequests.send_once                                70706007.0 at 100 each  70706007.0 at 100 each  turn by 128/guess
+HttpRequests.wait_to_retry                            6944.8 at 100 each  6945.0 at 100 each  turn by 128/guess
 Identities.family                                     16.3                16.3                guess
 Identities.init_checkpoint                            3.43                3.43                -
 Identities.init_recording                             3.43                3.43                -
@@ -565,7 +581,7 @@ Jobs.close                                            279980.7 at 100 each  2799
 Jobs.close_base                                       113266.6 at 100 each  113266.6 at 100 each  turn by 32/guess
 Jobs.code                                             1.20                1.20                -
 Jobs.fail                                             14474.5 at 100 each  14474.5 at 100 each  guess/guess
-Jobs.fail_wire                                        21.4 + 4.17 each    21.4 + 4.17 each    guess/guess
+Jobs.fail_connection                                  21.4 + 4.17 each    21.4 + 4.17 each    guess/guess
 Jobs.file                                             43.4 + 4.59 each    43.4 + 4.59 each    turn by 64/guess
 Jobs.left                                             6.57                6.57                -
 Jobs.limit                                            5.43                5.43                -

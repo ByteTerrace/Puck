@@ -11,7 +11,8 @@ import BlobStand
 import Credentials
 import Entra
 import EntraStand
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import Judges
 import Jwts
@@ -28,7 +29,6 @@ import Surroundings
 import Texts
 import TrialRuns
 import Urls
-import Wires
 
 const vault_scope: [u8] = "https://vault.azure.net/.default"
 
@@ -378,10 +378,10 @@ fn go(given: ptr) -> u32 {
   let b = &view_from_pointer(&[Jobs.Base], ptr(own[0]), 1)[0]
   let url: [u8] = view_from_pointer([u8], ptr(own[1]), min(own[2], 1 << 20))
   if let j = &Jobs.open(&b)[0] {
-    let first = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = url)))
-    let reply = stack(Exchanges.Reply)
-    if Exchanges.send(&j, &first, &reply) {
-      let next = j.room.copy(Exchanges.header(&reply, "Location"))
+    let first = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+    let response = stack(HttpRequests.Response)
+    if HttpRequests.send(&j, &first, &response) {
+      let next = j.room.copy(HttpRequests.header(&response, "Location"))
       // Somebody else knocks first, as another page in the browser could.
       let false_url = j.room.joined([
         Texts.nth_part(next, '/', 0),
@@ -389,10 +389,10 @@ fn go(given: ptr) -> u32 {
         Texts.nth_part(Texts.nth_part(next, '/', 2), '?', 0),
         "/other"
       ])
-      let knock = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = false_url)))
-      let _ = Exchanges.send(&j, &knock, &reply)
-      let second = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = next)))
-      let _ = Exchanges.send(&j, &second, &reply)
+      let knock = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = false_url)))
+      let _ = HttpRequests.send(&j, &knock, &response)
+      let second = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = next)))
+      let _ = HttpRequests.send(&j, &second, &response)
     }
     j.close()
   }
@@ -466,10 +466,10 @@ positional fn code_flow(r: &TrialRuns.Run, j: &Jobs.Job) {
     challenge,
     "&state=01234567890123456789012345678901&nonce=01234567890123456789012345678901"
   ])
-  let reply = stack(Exchanges.Reply)
-  let ask = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = url)))
-  if not Exchanges.send(&own, &ask, &reply) { return }
-  let pairs = Texts.nth_part(Exchanges.header(&reply, "Location"), '?', 1)
+  let response = stack(HttpRequests.Response)
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+  if not HttpRequests.send(&own, &request, &response) { return }
+  let pairs = Texts.nth_part(HttpRequests.header(&response, "Location"), '?', 1)
   let code = own.room.copy(Urls.value_of(pairs = pairs, name = "code") else "")
   let is_in = Entra.authorization_code(&j, &who, &app, code, verifier, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "an authorization code with its verifier", is_in)
@@ -876,20 +876,23 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     user = "88888888-8888-4888-8888-888888888888",
   ))
   let link = AzureBlobs.delegated_link(&j, &box, &terms)
-  let reply = stack(Exchanges.Reply)
-  let ask = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = link)))
-  let is_read = link != "" and Exchanges.send(&j, &ask, &reply) and reply.status == 200 and length(reply.body) == 5
+  let response = stack(HttpRequests.Response)
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = link)))
+  let is_read = link != ""
+      and HttpRequests.send(&j, &request, &response)
+      and response.status == 200
+      and length(response.body) == 5
   let has_all = all(for part in stack(["saoid=7777", "sduoid=8888", "scid=6666", "sip=127.0.0.1-127.0.0.9", "skoid="]) {
     Texts.find(text = link, part = part) != none
   })
   TrialRuns.works(&r, &j, "a link with an address range, an agent, a user and a correlation", is_read and has_all)
   let far = stack(terms)
   far.addresses = "198.51.100.10"
-  let ask_far = stack(Exchanges.Ask(
-    request = Wires.Request(method = "GET", url = AzureBlobs.delegated_link(&j, &box, &far)),
+  let request_far = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = AzureBlobs.delegated_link(&j, &box, &far)),
   ))
-  let _ = Exchanges.send(&j, &ask_far, &reply)
-  TrialRuns.hold(&r, "which is good from there alone", reply.status == 403, "")
+  let _ = HttpRequests.send(&j, &request_far, &response)
+  TrialRuns.hold(&r, "which is good from there alone", response.status == 403, "")
   // A principal whose role has a condition for one container.
   TrialRuns.teach(&r, "limited", "mine")
   let before = TrialRuns.count(&r, "kept out")
@@ -948,34 +951,48 @@ positional fn vaults(r: &TrialRuns.Run) {
 positional fn refusals(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "what it does not do")
   let j = &TrialRuns.new_job(&r)[0] else { return }
-  let ask = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = "http://example.com/")))
-  let reply = stack(Exchanges.Reply)
-  TrialRuns.fails(&r, &j, "a request without TLS to another machine", Exchanges.send(&j, &ask, &reply), .wrong, "TLS")
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = "http://example.com/")))
+  let response = stack(HttpRequests.Response)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a request without TLS to another machine",
+    HttpRequests.send(&j, &request, &response),
+    .wrong,
+    "TLS",
+  )
   let app = stack(Entra.App)
   let who = stack(Credentials.Credential)
   Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
   let _ = Entra.application(&j, &who, &app, &stack(Entra.Options))
-  let elsewhere = stack(Exchanges.Ask(
-    request = Wires.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .cloud), "/"])),
+  let elsewhere = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .cloud), "/"])),
   ))
   let want = stack(Credentials.Want(scope = AzureBlobs.scope, origin = TrialRuns.origin(&r, .blobs)))
-  let is_sent = Credentials.send(&j, &who, &want, &elsewhere, &reply)
+  let is_sent = Credentials.send(&j, &who, &want, &elsewhere, &response)
   TrialRuns.fails(&r, &j, "a token for one service to another one", is_sent, .wrong, "")
-  let line = stack(Exchanges.Ask(
-    request = Wires.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .blobs), "/"])),
-    headers = j.room.copy(stack([Wires.Header(name = "x-made-up", value = "a\r\nAuthorization: b")])),
+  let line = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .blobs), "/"])),
+    headers = j.room.copy(stack([Http.Header(name = "x-made-up", value = "a\r\nAuthorization: b")])),
   ))
-  TrialRuns.fails(&r, &j, "a header with the end of a line in it", Exchanges.send(&j, &line, &reply), .wrong, "header")
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a header with the end of a line in it",
+    HttpRequests.send(&j, &line, &response),
+    .wrong,
+    "header",
+  )
   // A service that takes the connection and says nothing.
   let port = stack([u32; 1])
   let door = Surroundings.listen(0, port)
   if door != 0 {
-    let silent = stack(Exchanges.Ask(
-      request = Wires.Request(method = "GET", url = j.room.joined(["http://127.0.0.1:", j.room.decimal(port[0]), "/"])),
+    let silent = stack(HttpRequests.Request(
+      message = Http.Request(method = "GET", url = j.room.joined(["http://127.0.0.1:", j.room.decimal(port[0]), "/"])),
     ))
     let from = Surroundings.now()
     j.limit(2)
-    let is_answered = Exchanges.send(&j, &silent, &reply)
+    let is_answered = HttpRequests.send(&j, &silent, &response)
     let took = sat(Surroundings.now() - from) / 1000000
     TrialRuns.fails(&r, &j, "a service that never answers", is_answered, .late, "")
     TrialRuns.hold(&r, "ends after the 2 seconds that the job has", took >= 1500 and took < 4000, j.room.decimal(took))

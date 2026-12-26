@@ -1,7 +1,8 @@
 /// What the trials have in common: where the stand-ins are, how a trial says what it found, and a job of its own for
 /// each.
 raw module TrialRuns
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import Lists
 import SplitMix64
@@ -10,7 +11,6 @@ import Surroundings
 import Texts
 import Urls
 import Uuids
-import Wires
 
 /// A run of trials.
 export struct Run {
@@ -150,12 +150,12 @@ export positional fn set(j: &Jobs.Job, name: [u8], value: [u8]) { Jobs.set(&j.ba
 /// Asks a stand-in for `/stand/`[what], and returns the text that it answers.
 export positional fn tell(r: &Run, door: Stands.Door, what: [u8]) -> [u8] {
   let j = &side(&r)[0]
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(method = "GET", url = j.room.joined([origin(&r, door), "/stand/", what])),
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([origin(&r, door), "/stand/", what])),
   ))
-  let reply = stack(Exchanges.Reply)
-  if not Exchanges.send(&j, &ask, &reply) { return "" }
-  return reply.body
+  let response = stack(HttpRequests.Response)
+  if not HttpRequests.send(&j, &request, &response) { return "" }
+  return response.body
 }
 
 positional fn encoded(r: &Run, text: [u8]) -> [u8] {
