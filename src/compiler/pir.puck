@@ -573,6 +573,11 @@ export struct External {
   version: u32 = 0  /// The version of the symbol, in [Module.symbols].
   takes: Spans.Span = Spans.Span()  /// The types of its parameters, in [Module.types].
   gives: Spans.Span = Spans.Span()  /// The types of its results, in [Module.types].
+  /// What the interface of its module says of secrets, if it says anything: a row of [Module.params] for each of
+  /// [takes] and one of [Module.outcomes] for each of [gives]. Without rows all that it takes and gives is public.
+  /// [Param.times] counts among [takes].
+  params: Spans.Span = Spans.Span()
+  outcomes: Spans.Span = Spans.Span()
 }
 
 /// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Equal

@@ -587,7 +587,25 @@ positional fn closed(type: Pir.Type) -> Pir.Type {
   return Pir.Type(kind = .u32, lanes = type.lanes)
 }
 
-// Puts a function behind those of [m] that calls [f] with `u32` for each type that it leaves open. Returns its name.
+// The shape [number] of [m] with `u32` for each type that it leaves open.
+positional fn closed_shape(r: &Supplies.Supply, m: &Pir.Module, number: u32) -> u32 depth 64 bound 1 << 20 {
+  let like = m.shapes.get(number) else { return 0 }
+  if number == 0 or (like.type.kind != .none and like.type.kind != .open) { return number }
+  var made = if like.type.kind == .open then Pir.Shape(type = Pir.single(kind = .u32)) else like
+  made.each = closed_shape(&r, &m, like.each)
+  let parts = stack(Lists.List(u32))
+  for k in 0..like.parts.count {
+    let part = like.parts.each(m.parts.used())[k] else { break }
+    let one = closed_shape(&r, &m, part)
+    r.push(&parts, one)
+  }
+  if let there = Pir.shape(of = &m, like = made, parts = parts.used(), from = &r.from) { return there }
+  r.mark_short()
+  return 0
+}
+
+// Puts a function behind those of [m] that calls [f] with `u32` for each type that it leaves open. Returns its name. It
+// takes and gives the secrets of [f] as secrets (`spec/secrets.md`): it stands for a caller that a source could have.
 positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -> [u8] {
   let text = stack(Lists.List(u8))
   r.push_all(&text, Pir.text(of = &m, symbol = f.name))
@@ -614,14 +632,18 @@ positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -
       top = param.top,
       second_top = param.second_top,
       ends = param.ends,
+      secret = param.secret,
+      hides = closed_shape(&r, &m, param.hides),
+      reads = param.reads,
     )
     r.push(&m.params, says)
   }
   for k in 0..f.gives.count {
-    let type = closed((gives[k] else Pir.Outcome()).type)
+    let one = gives[k] else Pir.Outcome()
+    let type = closed(one.type)
     put_value(&r, &m, &own, wrap(count + k), type, 0)
     r.push(&m.operands, wrap(count + k))
-    r.push(&m.outcomes, Pir.Outcome(type = type))
+    r.push(&m.outcomes, Pir.Outcome(type = type, secret = one.secret, hides = closed_shape(&r, &m, one.hides)))
   }
   own.params.count = count
   own.gives.count = f.gives.count
@@ -779,6 +801,30 @@ example {
   length(m.functions.memory) > 1 and (m.functions.memory[1] else Pir.Function(name = 1)).name == 0
   length(m.steps.memory) > 1 and (m.steps.memory[1] else Pir.Step(op = .call)).op != .call
 }
+
+// A caller of a function with secrets says of each number and each place what that says, and the shape of a struct with
+// an open type is that of the version which it calls.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  PirText.read(source = keeper, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &room.from)
+  put_caller(&room, &m, m.functions.get(0) else Pir.Function()) == "f'priced"
+  let made = stack(Lists.List(u8))
+  PirText.write(to = &made, of = &m, from = &room.from)
+  Texts.find(text = made.used(), part = called_keeper) != none and not room.short
+}
+
+const keeper: [u8] = """
+module m
+
+fn @f(%k: secret u32, %p: ptr of {open0, [secret u8, 8]} hides {open0, [secret u8, 8]} read) -> (secret u32) effect sim takes type @f'T {
+  return %k
+}
+"""
+const called_keeper: [u8] = "fn @f'priced(%v0: secret u32, %v1: ptr 12 hides {u32, [secret u8, 8]} read) -> (secret u32) effect sim"
 
 positional fn module_of(s: &Sessions.Session, at: u32) -> &[Pir.Module] where length(result) == 1 {
   let made = &CachedModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0]

@@ -72,7 +72,9 @@ only whose time is the same for all operands. Before each `ret` it writes zeros 
 held a secret. Registers and the words of the frame where the compiler put a number aside are not cleared.
 Two routines of the compiler are calls in such code: `wide reveal` gives back in `rax` what it gets in `rdi`, and marks
 the place where a secret becomes public. `wide erase` writes zeros over the `rsi` bytes at `rdi`.
-No secret goes to a function of another image, of the system or of a host.
+A secret goes to a function of another image only where the [interface](plan.md#1-products-and-their-keys) of its module
+says that this takes one, and what it gives as a secret is one for its caller. The slot of such a call is bound by the
+digest of that interface ([mapping](image.md#5-the-two-phase-map-hostmap)). No secret goes to the system or to a host.
 
 ### Entry points
 

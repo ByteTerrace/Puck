@@ -787,7 +787,7 @@ positional fn put_order(w: &Walk) {
 
 /// Writes the digest of all that counts to [out]. Returns `false` if there was too little memory.
 export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update(tag)
   w.put_number(w.instances.count)
   for one in w.instances.used() {
@@ -934,6 +934,17 @@ const pairs: [Pair] = [
     "module Game\nstate { a: u32 = 0 }\ntick { a = up(a) }\npositional fn up(a: TxN) -> TxN where T in integer, N in 1..=4 { return T(1) }\n",
     "module Game\nstate { a: u32 = 0 }\ntick { a = up(a) }\npositional fn up(a: KxM) -> KxM where K in integer, M in 1..=4 { return K(1) }\n",
     true
+  ),
+  // One that can be a secret, in all places where that is said.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { a = up(a) }\npositional fn up(a: B) -> secret_as(B, u32) where B in u8, secret u8 {\nlet s = stack([B; 4])\nstore(secret_as(B, u32), s, 1)\nreturn 1\n}\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { a = up(a) }\npositional fn up(a: E) -> secret_as(E, u32) where E in u8, secret u8 {\nlet s = stack([E; 4])\nstore(secret_as(E, u32), s, 1)\nreturn 1\n}\n",
+    true
+  ),
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { a = up(a) }\npositional fn up(a: B) -> u32 where B in u8, secret u8 { return 1 }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { a = up(a) }\npositional fn up(a: B) -> u32 where B in u8, u8 { return 1 }\n",
+    false
   ),
   // Loops, lanes, payloads and blocks.
   (

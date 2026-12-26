@@ -20,6 +20,7 @@ import Limbs
 import Lists
 import Opens
 import Pir
+import Places
 import Records
 import Secrecy
 import Spans
@@ -237,6 +238,31 @@ export positional fn check(c: &Checking.Checking, own: Checking.Function) {
   let site = site_of(&c, own, first.at, first.nth)
   let node = if least == nowhere - 1 then own.node else least
   TellSecrets.late(&c, node, first.why, asker(&c, if site == 0 then own.node else site))
+}
+
+/// Has [row], the external for the function [own] of another module, say what the types in the interface of that say of
+/// secrets, if they say anything. Where the code of the two is in two images, nothing else tells whoever calls it.
+export positional fn sign_outside(c: &Checking.Checking, own: Checking.Function, row: &Pir.External) {
+  let m = &c.module
+  if not tells(&c, own.gives.type) and not any(for param in c.params_of(own.params) { tells(&c, param.type.type) }) {
+    return
+  }
+  let first = m.params.count
+  let outcomes = m.outcomes.count
+  for param in c.params_of(own.params) {
+    let is = c.row(param.type.type).is
+    let all = Records.leaves(&c, param.type.type)
+    for nth in 0..all.count {
+      let length = sat(sat(m.params.count - first) + 1)
+      c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, length) else Pir.Param())
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
+    }
+  }
+  for type in row.gives.each(m.types.used()) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
+  row.params = Spans.since(at = first, end = m.params.count)
+  row.outcomes = Spans.since(at = outcomes, end = m.outcomes.count)
+  sign(&c, own, first, outcomes)
 }
 
 /// Writes into the rows of the module what the types of [own] say of secrets: the parameters from [params] on and the

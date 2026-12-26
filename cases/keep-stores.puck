@@ -57,7 +57,7 @@ fn written_over(turned: u64, deep: u32 in 0..2) depth deep + 1 {
   keep_stores(own)
 }
 
-// A buffer that something secret went through, and what is left of that behind [Secrets.erase].
+// A buffer that something secret went through, and what is left of that behind `erase`.
 fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
   if deep > 0 {
     erased(turned = turned, deep = deep - 1)
@@ -70,7 +70,7 @@ fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
   own[2] = x
   own[3] = x
   keep_stores(address(own))
-  Secrets.erase(own)
+  erase(&own)
 }
 
 const word: u64 = 0x1234567890ABCDEF

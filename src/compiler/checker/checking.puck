@@ -1139,7 +1139,7 @@ export struct Checking {
   faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
   faces_room: Supplies.Supply    /// Where that lies.
   notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
-  referred: &[u32]              /// By token what [References.referents] tells of it, or 0.
+  referred: &[u32]               /// By token what [References.referents] tells of it, or 0.
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
   implements: u32                /// The name in [shown] of the interface that the module implements, or 0,

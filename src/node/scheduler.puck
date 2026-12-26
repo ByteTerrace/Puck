@@ -1021,7 +1021,7 @@ positional fn is_started(w: &World) -> bool {
 positional fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged }
 
 positional fn chain_first(w: &World, g: &Generation) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.chain.genesis.v2\0")
   h.update(w.id)
   h.update(g.rules)
@@ -1033,7 +1033,7 @@ positional fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   store(u32, words, w.epoch)
   store(u64, words[4..], t)
   store(u32, words[12..], u32(length(input)))
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.chain.v2\0")
   h.update(w.chain)
   h.update(w.id)

@@ -218,6 +218,10 @@ positional fn holds(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, b
     if step.op == .stack and step.shape != 0 { return true }
     if step.op != .call { continue }
     let entry = names[step.symbol] else Selection.Entry()
+    if entry.what == .external {
+      if Hidden.is_signed_outside(m.externals.get(entry.row) else Pir.External()) { return true }
+      continue
+    }
     if entry.what != .function { continue }
     if Hidden.is_signed(&m, m.functions.used()[entry.row] else Pir.Function()) { return true }
   }
@@ -289,7 +293,13 @@ positional fn pass(
   b.is_broken = false
   b.broke = ""
   if b.hides and not b.unguarded {
-    for one in names { c.room.push(&b.rows, if one.what == .function then sat(one.row + 1) else 0) }
+    // By symbols, as [Secrecy] asks for them: functions, and behind these what comes from other images.
+    for one in names {
+      let row: u32 = if one.what == .function then sat(one.row + 1)
+          else if one.what == .external then sat(sat(m.functions.count + one.row) + 1)
+          else 0
+      c.room.push(&b.rows, row)
+    }
   }
   b.watch(&m, body.params, gives, "")
   Regions.carry(&c)

@@ -2,15 +2,15 @@
 /// and a body that goes in pieces with a signature each.
 ///
 /// What is signed is written by functions without a secret: [canonical_request], [string_to_sign] and [piece_to_sign].
-/// The key goes to the library of the system alone ([Surroundings.hmac]). The published suite of signed requests stands
-/// in the trials of this folder.
+/// The key goes to [Hmac] alone, whose time says nothing of it, and the key of a day that is made of it is a secret as
+/// it is: `[secret u8]`, in a buffer that says so. The published suite of signed requests stands in the trials of this
+/// folder.
 module Signatures4
 import Http
+import Hmac
 import Lists
 import Jobs
-import Secrets
 import Sha256
-import Surroundings
 import Texts
 import Urls
 import Views
@@ -202,39 +202,76 @@ export positional fn trailer_to_sign(j: &Jobs.Job, time: [u8], scope: [u8], befo
   return j.room.joined(["AWS4-HMAC-SHA256-TRAILER\n", time, "\n", scope, "\n", before, "\n", digest(&j, trailer)])
 }
 
-/// Writes the key of a day, a region and a service to [to], made of the [secret] key. Returns `false` if the system has
-/// no HMAC.
+/// Writes the key of a day, a region and a service to [to], made of the [secret] key. It signs for that service until
+/// the day is over, so it is a secret too: a buffer of a frame that takes it says `secret`, and is zeros when its
+/// function returns.
 export positional fn signing_key(
-  j: &Jobs.Job,
-  secret: [u8],
+  secret: [secret u8],
   time: [u8],
   region: [u8],
   service: [u8],
-  to: &[u8; 32],
-) -> bool {
-  let key = stack([u8; 32])
-  // The key of a step is erased on every way out, also where a later step fails.
-  var is_made = Surroundings.hmac(j.room.joined(["AWS4", secret]), time[0..8] else "", &key)
+  to: &[secret u8; Hmac.mac_bytes],
+) {
+  // The key of each step is the MAC of a name under the key of the step before. The first key is the secret behind
+  // `AWS4`, which [Hmac.begin_joined] takes in two parts, so that the two lie together in no memory of this module.
+  let h = stack(Hmac.Hasher)
+  h.begin_joined("AWS4", secret)
+  h.update(time[0..8] else "")
+  let _ = h.finish(&to)
+  // The key of the step before, of which the keys of all services of the region are made for the day.
+  let key = stack([secret u8; Hmac.mac_bytes])
   for part in stack([region, service, "aws4_request"]) {
-    if not is_made { break }
-    is_made = Surroundings.hmac(key, part, &to)
-    if is_made { for i in 0..32 { key[i] = to[i] } }
+    key = to
+    Hmac.mac(key, part, &to)
   }
-  Secrets.erase_bytes(key)
-  return is_made
 }
 
-/// Returns the signature of [text] in hexadecimal digits, or an empty text if the system has no HMAC.
-export positional fn signature(j: &Jobs.Job, key: [u8; 32], text: [u8]) -> [u8] {
-  let mac = stack([u8; 32])
-  return if Surroundings.hmac(key, text, &mac) then j.room.hex(mac) else ""
+// The key of a day is the MAC of `aws4_request` under the key of the service, which is that of its name under the key
+// of the region, and so on down to the day under `AWS4` and the secret key in a row.
+property(seed: u64, count: u32 in 0..=60) {
+  let secret = stack([secret u8; 60])
+  let joined = stack([secret u8; 64])
+  for i in 0..60 { secret[i] = u8(wrap(seed * (i + 1)) >> 56) }
+  Views.copy(to = joined, from = "AWS4")
+  Views.copy(to = joined[4..], from = secret[0..count])
+  let one = stack([secret u8; Hmac.mac_bytes])
+  let other = stack([secret u8; Hmac.mac_bytes])
+  Hmac.mac(joined[0..4 + count], "20120215", one)
+  Hmac.mac(one, "us-east-1", other)
+  Hmac.mac(other, "iam", one)
+  Hmac.mac(one, "aws4_request", other)
+  let key = stack([secret u8; Hmac.mac_bytes])
+  signing_key(secret[0..count], "20120215T000000Z", "us-east-1", "iam", key)
+  reveal(key == other)
+}
+
+// The example of "Examples of how to derive a signing key for Signature Version 4" in the documents of AWS.
+const example_key: [u8] = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+const of_example: [u8; Hmac.mac_bytes] = [
+  0xf4, 0x78, 0x0e, 0x2d, 0x9f, 0x65, 0xfa, 0x89, 0x5f, 0x9c, 0x67, 0xb3, 0x2c, 0xe1, 0xba, 0xf0, 0xb0, 0xd8, 0xa4,
+  0x35, 0x05, 0xa0, 0x00, 0xa1, 0xa9, 0xe0, 0x90, 0xd4, 0x14, 0xdb, 0x40, 0x4d
+]
+
+example {
+  let secret = stack([secret u8; length(example_key)])
+  let key = stack([secret u8; Hmac.mac_bytes])
+  Views.copy(to = secret, from = example_key)
+  signing_key(secret, "20120215T000000Z", "us-east-1", "iam", key)
+  of_example == reveal(key)
+}
+
+/// Returns the signature of [text] under [key] in hexadecimal digits. It goes with the request, for all to read.
+export positional fn signature(j: &Jobs.Job, key: [secret u8; Hmac.mac_bytes], text: [u8]) -> [u8] {
+  let mac = stack([u8; Hmac.mac_bytes])
+  Hmac.mac_revealed(key, text, &mac)
+  return j.room.hex(mac)
 }
 
 /// Returns [body] in pieces of [size] bytes, each with its signature, and behind them the [trailer], a line
 /// `name:value` or an empty text. [seed] is the signature of the head of the request.
 export positional fn in_pieces(
   j: &Jobs.Job,
-  key: [u8; 32],
+  key: [secret u8; Hmac.mac_bytes],
   time: [u8],
   scope: [u8],
   seed: [u8],
@@ -250,7 +287,6 @@ export positional fn in_pieces(
     let piece = rest[0..min(length(rest), size)]
     rest = rest[length(piece)..]
     before = signature(&j, key, piece_to_sign(&j, time, scope, before, piece))
-    if before == "" { return "" }
     let count = Texts.hexadecimal(
       value = length(piece),
       least = 1,
@@ -265,7 +301,6 @@ export positional fn in_pieces(
   }
   if trailer != "" {
     let last = signature(&j, key, trailer_to_sign(&j, time, scope, before, j.room.joined([trailer, "\n"])))
-    if last == "" { return "" }
     for text in stack([trailer, "\r\nx-amz-trailer-signature:", last, "\r\n"]) { j.room.push_all(&all, text) }
   }
   j.room.push_all(&all, "\r\n")

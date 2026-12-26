@@ -56,6 +56,7 @@ export struct Own {
   gives: u32 = 0         // The bytes that it writes where its caller says, or 0.
   parts: Spans.Span = Spans.Span()
   touches: bool = false  // It has blocks.
+  secret: bool = false   // It takes or gives a secret, as one of another module can too.
 }
 
 // A block, or a place in another one that it was made in.
@@ -165,12 +166,14 @@ export positional fn run(
     }
   }
   for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } } }
+  for e in m.externals.used() { if let own = &w.all[e.name] { own.secret = Hidden.is_signed_outside(e) } }
   var any_changes = false
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     let own = &w.all[f.name] else { return }
     let is_split = own.touches
     own.touches = false
+    own.secret = Hidden.is_signed(&m, f)
     own.row = k + 1
     if is_split or (stays[f.name] else true) or f.stage != .none or f.effect == .gpu or f.inbound != .puck { continue }
     if not Pir.show(of = &m, function = f, to = &w.body) { return }
@@ -322,7 +325,7 @@ positional fn put_read(keys: &CachedSteps.Keys, w: &Work, m: &Pir.Module, own: O
 }
 
 positional fn put_own(keys: &CachedSteps.Keys, w: &Work, own: Own) {
-  keys.put(stack([if own.changes then 1 else 0]))
+  keys.put(stack([(if own.changes then 1u32 else 0) | (if own.secret then 2 else 0)]))
   if not own.changes { return }
   keys.put(stack([own.gives, own.parts.count]))
   for part in own.parts.each(w.parts.used()) { keys.put(stack([part.count, part.bytes])) }
@@ -346,7 +349,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
   let params = (w.body.regions[0] else Pir.Region()).params
   let at = w.parts.count
   // What takes or gives a secret says so of each number by itself (`spec/secrets.md`): it stays as it is.
-  let signed = Hidden.is_signed(&m, f)
+  let signed = own.secret
   var k: u32 = 0
   while k < params.count bound nowhere {
     let first = (w.body.values[wrap(params.at + k)] else Pir.Value()).type
@@ -401,12 +404,6 @@ positional fn raise(w: &Work, m: &Pir.Module, keys: &CachedSteps.Keys) {
 
 // ---- One function
 
-// The function that [symbol] names, or one that takes and gives nothing where it is of another module.
-positional fn callee(w: &Work, m: &Pir.Module, symbol: u32) -> Pir.Function {
-  let row = (w.all[symbol] else Own()).row
-  return m.functions.get(i64(row) - 1) else Pir.Function()
-}
-
 positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own) {
   c.renew(&to)
   c.read(&w.body)
@@ -414,7 +411,7 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   Regions.thread(&c)
   // A choice by a secret has no jump, so one that holds a secret keeps its choices as they are.
   let hides = any(for s in w.body.steps {
-    (s.op == .stack and s.shape != 0) or (s.op == .call and Hidden.is_signed(&m, callee(&w, &m, s.symbol)))
+    (s.op == .stack and s.shape != 0) or (s.op == .call and (w.all[s.symbol] else Own()).secret)
   })
   if not hides { Regions.choose(&c) }
   Unused.remove(&c)

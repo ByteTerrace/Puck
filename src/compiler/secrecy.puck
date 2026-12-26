@@ -39,13 +39,23 @@ export enum Why: u8 {
 /// One step that is wrong, and which of its operands shows it.
 export struct Found { at: u32 why: Why nth: u32 = 0 }
 
-// What a call is told of the function that it calls: its parameters and its results, or none for one that is not
-// known, as a function outside of the module.
+// What a call is told of the function that it calls: its parameters and its results, or none for one that says nothing
+// of secrets, as a function of the system. That takes none.
 struct Callee { params: [Pir.Param] = [] outcomes: [Pir.Outcome] = [] is_known: bool = false }
 
-// The function that [symbol] names, by [rows]: for each symbol the row of its function in [m], from 1, or 0.
+// The function that [symbol] names, by [rows]: for each symbol the row of its function in [m], from 1, the row of its
+// external behind those of all functions, or 0.
 positional fn callee(m: &Pir.Module, rows: [u32], symbol: u32) -> Callee {
   let row = rows[symbol] else 0
+  if row > m.functions.count {
+    // The code of this one is in another image. What it takes and gives stands in the interface of its module.
+    let one = m.externals.get(i64(row) - m.functions.count - 1) else { return Callee() }
+    return Callee(
+      params = one.params.each(m.params.used()),
+      outcomes = one.outcomes.each(m.outcomes.used()),
+      is_known = true,
+    )
+  }
   let own = m.functions.get(i64(row) - 1) else { return Callee() }
   return Callee(
     params = own.params.each(m.params.used()),
@@ -395,6 +405,10 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
       let to = f.known(&c, reads[k])
       if param.hides == 0 or param.reads or to.leads != .inside or f.strict { continue }
       let root = f.known(&c, to.root)
+      // Only a buffer of the frame is followed so. Of memory that the function was handed, the check of the bytes
+      // knows at each instruction what it holds, and this would call a number read before the call a secret too.
+      let maker = c.maker(to.root)
+      if maker == nowhere or c.step(maker).op != .stack { continue }
       if root.shape == 0 and not root.holds {
         var held = root
         held.holds = true
