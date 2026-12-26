@@ -355,6 +355,7 @@ positional fn weave_told(
   if order.side == .none and not order.is_noted and not order.by_limits and length(by) == 1 and not c.is_short() {
     let weighed = stack(Invited.Told)
     Invited.run(&c, &to, &m, &by[0], &together, &l, &store, &weighed)
+    l.left = weighed.left
     l.weighed = weighed.all.count
     l.priced = weighed.priced
     l.invited = wrap(u32(count(for one in weighed.all.used() where one.is_in)))

@@ -119,7 +119,8 @@ export struct Linker {
   keys: KeptCode.Keys
   made: u32                      /// How many functions of the module were made, once or for both targets,
   kept: u32                      /// and how many were there from another build.
-  weighed: u32                   /// How many calls the price model was asked of ([Invited]), of how many of them it had
+  left: u32                      /// How many calls the limits of the inliner left that could go in,
+  weighed: u32                   /// how many of these the price model was asked of ([Invited]), of how many it had
   priced: u32                    /// to find the price now, and how many of them have the code of the callee in their
   invited: u32                   /// place.
   clock: Clocks.Clock

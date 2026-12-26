@@ -74,6 +74,7 @@ export struct Weighed {
 export struct Told {
   all: Lists.List(Weighed)
   size: u64        // The sizes of all functions that run.
+  left: u32        /// How many calls could go in, of which [all] has those that were weighed.
   priced: u32      /// How many were priced now, and not in an earlier build.
 }
 
@@ -171,6 +172,7 @@ positional fn note(
 // Leaves those calls of [told] that may be weighed, in their order.
 positional fn limit(c: &Edited.Code, told: &Told) {
   let all = &told.all.used()
+  told.left = told.all.count
   let order: &[u32] = c.rows.zeros(length(all))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   c.rows.sort(items = &order, less = (a, b) {

@@ -190,8 +190,8 @@ steps together, and at least 64, so its price can differ a little from the board
 
 The list is of the limits alone. In a program the model then [puts more in](../../spec/plan.md#functions-inside-of-others),
 which every other price and `measure` have too, but not `measure` with `--inside`, `--apart` or `--decisions`. With
-`PUCK_KEPT=1` a `link` says how many calls it weighed, how many of these prices it did not have from the last link, and
-how many calls got a copy.
+`PUCK_KEPT=1` a `link` and a `build` say how many calls the limits left, how many of these were weighed, and how many
+got a copy.
 
 ## Measuring
 

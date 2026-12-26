@@ -132,6 +132,10 @@ export struct Build {
   is_lean: bool        /// Whether to keep nothing for the next command.
   counts: Counts
   spent: Images.Spent  // On the images, in nanoseconds, if [tells] asks.
+  // How many calls in images the limits of the inliner left, and how many the price model weighed and put in.
+  left: u32
+  weighed: u32
+  invited: u32
   lists: bool          /// Whether to keep in [codes] what was made of each function:
   codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
   tells: bool          // Whether to say what was made and what was kept,
@@ -544,6 +548,13 @@ export positional fn say_counts(b: &Build, s: &Sessions.Session) {
     b.room.push_number(&all, times[k] / 1000000)
     b.room.push_all(&all, names[k])
   }
+  b.room.push_all(&all, "of ")
+  b.room.push_number(&all, b.left)
+  b.room.push_all(&all, " calls that the limits left weighed ")
+  b.room.push_number(&all, b.weighed)
+  b.room.push_all(&all, ", and put ")
+  b.room.push_number(&all, b.invited)
+  b.room.push_all(&all, " in\n")
   Shell.warn(all.used())
 }
 
@@ -884,6 +895,9 @@ positional fn end_image(b: &Build, o: &Open) -> bool {
   wrap(b.spent.inlining += w.spent.inlining)
   wrap(b.spent.coding += w.spent.coding)
   wrap(b.spent.laying += w.spent.laying)
+  sat(b.left += w.linker.left)
+  sat(b.weighed += w.linker.weighed)
+  sat(b.invited += w.linker.invited)
   b.close_open(&o)
   if not is_done or not o.is_sound or b.is_lean { return is_done }
   let sheet = &o.made.sheet
