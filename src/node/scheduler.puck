@@ -152,6 +152,7 @@ struct World {
   sealing: u64     // Nanoseconds that it took to seal the last input, and to run the last tick with all around it.
   took: u64
   unwhole: bool    // A required local save file was missing or failed digest verification.
+  wanted: [u8; 32]  // The plan that the host was asked for last, by its digest, to prepare this world ([told]).
   refused: bool    // Startup failed for a reason other than a missing or corrupt save.
   lost: bool       // No valid save exists for this world, independent of the current release.
   until: u64       // Host deadline (ns) while retrying transient startup failures.
@@ -234,6 +235,7 @@ state {
   control: Control = .run
   unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
   unplayed: Refusals.Why = .none  // The same for a replay in bytes whose world was refused, unless something else came.
+  unplayable: bool = false  // The node does not start for want of what a replay in text needs, which the player can give.
   ended: u32 = 0   // How many of the worker, platform, save and sound threads have exited or failed to start.
   saver: Saver
   agreed: bool = false  // The resumed worlds are known to be of one instant; no world ticks before that.
@@ -557,13 +559,17 @@ positional fn explained(why: Refusals.Why, room: &[u8]) -> [u8] {
   return line.shortened()
 }
 
-// Writes what [explained] does, and which data is missing ([find_data]).
-positional fn told(w: &World, why: Refusals.Why, room: &[u8]) -> [u8] {
+// Writes what [explained] does, and which data is missing ([find_data]). The line that this belongs to names [plan]. A
+// replay, a save or a migration can need another one, and what is wrong with that one is told with its name.
+positional fn told(w: &World, why: Refusals.Why, plan: [u8; 32], room: &[u8]) -> [u8] {
   let line = stack(Texts.Writer(to = room))
   Refusals.explain(w = &line, why = why)
   if why == .data_missing {
     line.write(": ")
     line.write(w.candidate.reason[0..min(w.candidate.reason_length, 256)])
+  }
+  if w.wanted != plan and not Views.is_zero(of = w.wanted) {
+    fill(&line, ": this is of the plan %", 0, 0, w.wanted, "", "")
   }
   return line.shortened()
 }
@@ -711,6 +717,7 @@ positional fn vouched(host: Host, w: &World, name: [u8; 32], table: &[u8; 32]) -
     plan = address(name),
     table = address(table),
   )
+  w.wanted = name
   return if answer == 5 then .unvouched else refusal(answer)
 }
 
@@ -3726,7 +3733,7 @@ positional fn consider(host: Host, node: &State, w: &World) -> bool {
 }
 
 positional fn refuse_prepare(host: Host, w: &World, plan: [u8; 32], why: Refusals.Why) {
-  report(host, &w, plan, "refused prepare $", 0, w.told(why, stack([u8; 512])))
+  report(host, &w, plan, "refused prepare $", 0, w.told(why, plan, stack([u8; 512])))
 }
 
 // Returns true while as many plans as the node allows wait for frames to release them. The worlds of an edit do not count
@@ -3748,6 +3755,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
   // The first save of a world has no older one. Before it was genesis.
   let resumes = not Views.is_zero(of = checkpoint)
   w.unwhole = false
+  Views.clear(of = w.wanted)
   if why == .none { why = started(host, &node, &w, resumes, checkpoint) }
   if why == .none {
     if wakes and resumes and w.older == 0 and w.last_time() >= node.after {
@@ -3771,7 +3779,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
     ring_ticks(host, &node)
     return
   }
-  let text = w.told(why, stack([u8; 512]))
+  let text = w.told(why, w.offer.plan, stack([u8; 512]))
   let now = host.now_ns()
   // Retry transient errors (busy files, or network/memory/page failures while restoring a checkpoint).
   let passing = why == .busy or (resumes and why.passes())
@@ -4214,11 +4222,16 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   node.spans[u32(Pool.scratch)].end = wrap(pools.scratch.at + pools.scratch.bytes)
   Devices.open(ring = &Devices.Ring(events()), now = host.now_ns())
   bind_wake(host)
-  let unread = open_replay(host = host)
-  if unread != "" { return unread }
-  // In a play a world sees that something is not given, and the replay of that says so. A text names no data itself.
-  let unknown = open_all_data(host, said)
-  if replays() and unknown != "" { return unknown }
+  var unplayed = open_replay(host = host)
+  if unplayed == "" {
+    // In a play a world sees that something is not given, and the replay of that says so. A text names no data itself.
+    let unknown = open_all_data(host, said)
+    if replays() { unplayed = unknown }
+  }
+  if unplayed != "" {
+    node.unplayable = true
+    return unplayed
+  }
   if places != worlds_most or boot.worlds > worlds_most {
     return "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table"
   }
@@ -4328,7 +4341,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   let bad = begin(host, &node, stack([u8; 512]))
   if length(bad) != 0 {
     log(host, bad)
-    return 5
+    return if node.unplayable then 4 else 5
   }
   // Sample node.bell before reading quit; the host increments and wakes node.bell after setting quit so waits cannot
   // miss a shutdown signal (`spec/abi.md` §5).
