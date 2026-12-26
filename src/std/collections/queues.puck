@@ -23,8 +23,8 @@
 /// keeps the saved one. Equal sequences can then differ in their bytes until [clear] resets every slot.
 module Queues
 
-/// The largest capacity. It bounds the elements that a single [pop] moves. Longer lines belong in a population,
-/// or in [Rings] outside saved state.
+/// The largest capacity. It bounds the elements that a single [pop] moves. Longer lines belong in a population, or in
+/// [Rings] outside saved state.
 export const most: u32 = 256
 
 struct Order { unit: u32 = 7 weight: u32 in 3..=9 = 5 }
