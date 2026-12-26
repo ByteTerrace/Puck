@@ -1,0 +1,35 @@
+/// A world for [trials.mjs](../trials.mjs): at port 18741 of this machine it sends each datagram that comes back to
+/// where it came from. The words `wide` and `near` have it take datagrams from other machines too, and from this
+/// machine alone again, and `over` ends it.
+module Echo
+import Datagrams
+input received: Datagrams.Batch
+export const port: u16 = 18741
+export state { sent: Datagrams.Batch is_wide: bool = false is_over: bool = false echoed: u32 = 0 }
+
+tick {
+  sent = Datagrams.Batch(port = port, loopback = not is_wide)
+  for i in 0..received.count {
+    let text = Datagrams.text(datagram = received.datagrams[i])
+    if text == "wide" {
+      is_wide = true
+    } else if text == "near" {
+      is_wide = false
+    } else if text == "over" {
+      is_over = true
+    } else {
+      sent.add(address = received.datagrams[i].address, port = received.datagrams[i].port, bytes = text)
+      echoed = sat(echoed + 1)
+    }
+  }
+  sent.loopback = not is_wide
+}
+
+world echo {
+  rate 60
+  seat received
+  Echo(received = received)
+  export datagrams = Echo.sent
+  export over = Echo.is_over
+  budget { cpu 1 MiB, gpu 0 }
+}
