@@ -457,6 +457,9 @@ export struct Param {
   /// of it is public. The leaves that [Shape.secret] says are the secret ones. Where the address leads further than the
   /// shape is long, as that of a view does, the shape is that of each element.
   hides: u32 = 0
+  /// Of an address, whether the function only reads what lies behind it. Then it leaves no secret there, so public
+  /// bytes that it was handed as secret ones are public still when it returns.
+  reads: bool = false
 }
 
 /// A result of a function. [secret] and [hides] say of it what those of a [Param] say.

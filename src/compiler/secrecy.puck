@@ -62,6 +62,7 @@ export struct Info {
   secret: bool = false
   given: bool = false          // Whether somebody said that it is a secret ([hide]): no step takes that back.
   shown: bool = false          // Whether somebody said where it leads ([show]).
+  reads: bool = false          // Of a root: a parameter of which the function only reads what lies behind it.
   leads: Leads = .nowhere
   exact: bool = false          // Whether [at] is how far into the memory of [root] it leads.
   holds: bool = false          // Of a buffer without a shape: a secret was stored there.
@@ -111,6 +112,7 @@ positional fn note(f: &Flow, value: u32, now: Info) {
   var made = now
   made.given = own.given
   made.shown = own.shown
+  made.reads = now.reads or own.reads
   made.secret = now.secret or own.secret or own.given
   made.holds = now.holds or own.holds
   if made.shape == 0 { made.shape = own.shape }
@@ -385,12 +387,13 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
     }
   }
   if op == .call {
-    // A buffer that is handed to a function which may write secrets there holds some from then on.
+    // A buffer that is handed to a function which may write secrets there holds some from then on. One that only
+    // reads it leaves it as it was.
     let own = callee(&m, rows, step.symbol)
     for k in 0..length(reads) {
       let param = own.params[k] else Pir.Param()
       let to = f.known(&c, reads[k])
-      if param.hides == 0 or to.leads != .inside or f.strict { continue }
+      if param.hides == 0 or param.reads or to.leads != .inside or f.strict { continue }
       let root = f.known(&c, to.root)
       if root.shape == 0 and not root.holds {
         var held = root
@@ -416,6 +419,7 @@ export positional fn follow(f: &Flow, c: &Edited.Code, m: &Pir.Module, params: [
       made.exact = true
       made.root = given[k]
       made.shape = own.hides
+      made.reads = own.reads
     }
     f.note(given[k], made)
   }
@@ -533,6 +537,10 @@ export positional fn find(
         c.room.push(&found, Found(at = at, why = .address, nth = 2))
       }
       if op != .load and op != .load_lanes {
+        // What a parameter shows for reading only is not written: its caller counts on that.
+        if to.leads == .inside and f.known(&c, to.root).reads {
+          c.room.push(&found, Found(at = at, why = .stored, nth = nth))
+        }
         let from: u32 = if is_store then 0 else 1
         let stored = reads[from] else nowhere
         let fits = f.takes(&c, &m, to, wrap(to.at + step.number), size_of(c.type(stored)))

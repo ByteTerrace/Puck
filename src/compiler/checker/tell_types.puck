@@ -89,6 +89,7 @@ positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth
   if is.form == .entry {
     c.kept.push_all(&to, "fn")
   } else if is.form == .plain {
+    if is.marks & .secret != .none { c.kept.push_all(&to, "secret ") }
     c.kept.push_all(&to, is.kind.name())
     if is.lanes > 1 {
       c.kept.push(&to, 'x')

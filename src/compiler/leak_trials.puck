@@ -160,3 +160,91 @@ property(upper: bool) {
   let kept = PassTrials.watched(guarded, 1, .unerased, false, upper, "")
   kept.read and kept.leaks > 0 and kept.leak == .kept and kept.bytes == 0
 }
+
+// Bytes that are read and turned around, and bytes that are turned around and stored. `movbe` does each in one
+// instruction and stands on no list of those that take the same time for all operands, so a function with secrets has
+// `mov` and `bswap` for it.
+const turned: [u8] = """
+module turned
+
+fn @loads(%a: ptr 8 hides secret u64) -> (secret u64) effect sim {
+  %x = load u64, %a + 0
+  %y = bswap %x
+  return %y
+}
+
+fn @stores(%k: secret u64, %to: ptr 8 hides secret u64) -> () effect sim {
+  %y = bswap %k
+  store %y, %to + 0
+  return
+}
+"""
+
+property(upper: bool) {
+  let loads = PassTrials.watched(turned, 0, .none, false, upper, "")
+  loads.read and not loads.is_broken and loads.leaks == 0 and loads.bytes > 0
+  let stores = PassTrials.watched(turned, 1, .none, false, upper, "")
+  not stores.is_broken and stores.leaks == 0 and stores.bytes > 0
+}
+
+// Public bytes that a function hands on as secret ones. If the one that takes them only reads them (`read`), they are
+// public still when it returns, and go on to a function that takes public bytes. If it may write there, they may hold
+// a secret from then on, and the same call behind it is refused: by the back end, and by the check of the bytes alone.
+const handed: [u8] = """
+module handed
+
+fn @sum(%a: ptr 16 hides [secret u8, 16] read) -> (secret u8) effect sim {
+  %b = load u8, %a + 0
+  return %b
+}
+
+fn @fill(%a: ptr 16 hides [secret u8, 16], %k: secret u8) -> () effect sim {
+  store %k, %a + 0
+  return
+}
+
+fn @first(%a: ptr 16) -> (u8) effect sim {
+  %b = load u8, %a + 0
+  return %b
+}
+
+fn @reads(%a: ptr 16) -> (secret u8) effect sim {
+  %s = call @sum(%a) -> (u8)
+  %b = call @first(%a) -> (u8)
+  %all = xor %s, %b
+  return %all
+}
+
+fn @writes(%a: ptr 16, %k: secret u8) -> (u8) effect sim {
+  call @fill(%a, %k)
+  %b = call @first(%a) -> (u8)
+  return %b
+}
+"""
+
+property(upper: bool) {
+  let reads = PassTrials.watched(handed, 3, .none, false, upper, "")
+  reads.read and not reads.is_broken and reads.leaks == 0 and reads.bytes > 0
+  let writes = PassTrials.watched(handed, 4, .none, false, upper, "")
+  writes.is_broken and writes.why == .handed and writes.bytes == 0
+  let alone = PassTrials.watched(handed, 4, .unguarded, false, upper, "")
+  not alone.is_broken and alone.leaks > 0 and alone.leak == .handed and alone.bytes == 0
+}
+
+// A function that says of a parameter that it only reads there, and writes all the same: its caller would take the
+// bytes for public ones afterwards.
+const promised: [u8] = """
+module promised
+
+fn @spoils(%a: ptr 16 hides [secret u8, 16] read, %k: secret u8) -> () effect sim {
+  store %k, %a + 0
+  return
+}
+"""
+
+property(upper: bool) {
+  let both = PassTrials.watched(promised, 0, .none, false, upper, "")
+  both.read and both.is_broken and both.named and both.why == .stored and both.bytes == 0
+  let alone = PassTrials.watched(promised, 0, .unguarded, false, upper, "")
+  not alone.is_broken and alone.leaks > 0 and alone.leak == .stored and alone.bytes == 0
+}

@@ -1329,6 +1329,7 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
   let w = &k.w
   w.f = f
   w.notes.broad = Registers.is_broad(f.shapes)
+  w.notes.hides = f.hides
   // Instructions of old SSE behind vectors of 32 bytes make some processors of Intel stop for more than a hundred
   // nanoseconds, so all functions have VEX. Those for SHA-256 and SHA-1 have no form with it. A function with these clears the upper
   // halves where it begins, and has VEX only if it has such vectors itself.
