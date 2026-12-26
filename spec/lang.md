@@ -803,6 +803,12 @@ fn by_chain(op: u8, x: u32) -> u32 {
   through, and a search in front only if nobody else reads what it gives. Otherwise both stay comparisons.
 - A choice that only gives one of a few numbers has no jump at all.
 
+- In a loop each arm that goes on with the next turn has the jump to the next arm for itself, as the loop of an interpreter
+  is written by hand elsewhere: a processor guesses it by the arm that it stands in. The code grows by what stands between
+  the end of the loop and the jump, once for each arm. A Zen 2 learns a guest's loop of up to about
+  [a thousand instructions](../spec/guestloops.puck) so. Of a longer one it guesses many jumps wrong, and there
+  comparisons would take less.
+
 Shaders have comparisons alone.
 
 ### A match as a value

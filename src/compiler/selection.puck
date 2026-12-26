@@ -4448,6 +4448,7 @@ positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
     ways = ways,
     arms = arms.count,
     by_bytes = Crossroads.is_by_bytes(count, arms.count, s.asked),
+    is_single = s.asked == .single,
   )
   let at = s.room.put(&s.tables, table)
   let row = Operations.Operation(number = wrap(i32(at)), bits = step.wrong, code = .choose, kind = .u64)

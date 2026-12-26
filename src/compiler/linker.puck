@@ -332,6 +332,7 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
         or one.mark == .often
         or one.mark == .missed
         or one.mark == .by_bytes
+        or one.mark == .again
     if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width or is_place {
       l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
     }

@@ -226,7 +226,7 @@ with inputs that meet its condition.
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/emulated.puck](../../spec/emulated.puck) has the loop of an emulator with 256 instructions.
 [spec/guestloops.puck](../../spec/guestloops.puck) has one whose program comes again after 8 to 2,048 instructions, to see
-up to which length a processor learns where a jump through a table goes.
+up to which length a processor learns where a jump through a table goes, and one that goes through many short loops.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
@@ -309,7 +309,8 @@ time is that of a processor that knows them.
 
 `--ways flat`, `--ways bytes` and `--ways search` time [jumps that go one of many ways](../../spec/lang.md#many-ways-from-one-number)
 as somebody asks for them: through a table with a distance for each number, as is usual, through one with bytes in front of
-the distances where there are more than 256 numbers, or by comparisons alone. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
+the distances where there are more than 256 numbers, or by comparisons alone. `--ways single` has one jump in a loop to which
+all arms go back, where [each arm has its own](../compiler/threadedjumps.puck) else. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
 and reads and writes the memory of a guest.
 
 `--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
