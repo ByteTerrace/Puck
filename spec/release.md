@@ -390,7 +390,7 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
-4. [Follow `before`](../src/channel/lineages.puck) from each world plan, itself included, to the first that the server has with
+4. [Follow `before`](../src/channel/reachablesaves.puck) from each world plan, itself included, to the first that the server has with
    its layouts, its [code table](plan.md#the-code-table) and the images of that. Do so for each processor that the plan has a
    table for, from table to table as [a launcher does](#which-plans-a-machine-takes). Refuse the release if the server lacks a plan on the
    way or its code (`REL36`), since a save from before it could not go on, or if one cannot be read. Upload nothing before
