@@ -543,7 +543,7 @@ positional fn read_into(
     }
     any {
       let end = fresh(&w, &c, "end")
-      put(&w, &c, [place, " = Json.Value(text = r.text, at = at)\nlet ", end, " = r.pass(at)\n"])
+      put(&w, &c, [place, " = Json.Value(text = r.text, at = at)\nlet ", end, " = ", passed(w.does), "\n"])
       put(&w, &c, ["if ", end, " == 0 { return 0 }\nat = ", end, "\n"])
     }
     truth {
@@ -648,6 +648,11 @@ positional fn read_into(
       put(&w, &c, ["at = ", own, "(&r, &", place, ", at", behind(w.does), ")\nif at == 0 ", fails])
     }
   }
+}
+
+// The call that goes past the value at `at`.
+positional fn passed(does: Does) -> [u8] {
+  return if takes_room(does) then "JsonRooms.pass(&r, at, &more)" else "r.pass(at)"
 }
 
 positional fn behind(does: Does) -> [u8] { return if takes_room(does) then ", &more" else "" }
@@ -938,7 +943,7 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar before = at\n"])
   put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", many, "\n"])
   for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
-  put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
+  put(&w, &c, ["var has_others = false\nwhile not r.is_end(at) bound 4294967295 {\n"])
   let names = stack(Lists.List(u8))
   for k in 0..count {
     if is_hidden(&c, all[k]) { continue }
@@ -971,10 +976,15 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   put(&w, &c, ["at = name.end\nmatch name.word {\n"])
   for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
   if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
-  put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\nat = "])
-  if job.tag != 0 { put(&w, &c, ["if nth != ", many, " then r.pass(at) else "]) }
-  put(&w, &c, ["r.unknown(name.text, before, at, ", quoted(&c, names.used()), ")\nif at == 0 { return 0 }\n"])
+  put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\n"])
+  if job.tag != 0 { put(&w, &c, ["if nth != ", many, " { at = ", passed(w.does), " } else {\n"]) }
+  put(&w, &c, ["at = ", if takes_room(w.does) then "JsonRooms.unknown(&r, " else "r.unknown("])
+  put(&w, &c, ["name.text, before, at, ", quoted(&c, names.used()), behind(w.does), ")\nhas_others = true\n"])
+  put(&w, &c, [if job.tag != 0 then "}\n" else "", "if at == 0 { return 0 }\n"])
   put(&w, &c, ["at = r.next_member(at)\nif at == 0 { return 0 }\nnth = ", many, "\nbefore = at\n}\n}\n"])
+  // Those that the type has are counted above. Of others only the text says whether one is there twice.
+  let differ = if takes_room(w.does) then "JsonRooms.names_differ(&r, from, &more)" else "r.names_differ(from)"
+  put(&w, &c, ["if has_others and not ", differ, " { return 0 }\n"])
   for word in 0..(count + 63) / 64 {
     var needs: u64 = 0
     let missing = stack(Lists.List(u8))

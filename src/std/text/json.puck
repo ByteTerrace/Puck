@@ -31,6 +31,7 @@ module Json
 import AsciiWords
 import ByteWords
 import Decimals
+import Sorts
 import Spellings
 import SplitMix64
 import Texts
@@ -81,8 +82,8 @@ export flags Allows: u32 {
   none = 0
   comments = 1          /// Remarks behind `//` and between `/*` and `*/`, as people write them in their settings.
   trailing_commas = 2   /// A comma behind the last member or element.
-  /// A name that an object has twice. The last one counts. Otherwise that is wrong, since two programs could each take
-  /// another one.
+  /// A name that an object has twice. The last one counts, as if those before it were not there. Otherwise that is
+  /// wrong, wherever it stands, since two programs could each take another one.
   repeated_names = 4
   unknown_names = 8     /// Members that the type has not. Their values are checked and passed by.
   /// Half of a pair of surrogates, such as `"\\ud83d"`, which becomes U+FFFD. Editors and pages write one for a text
@@ -115,6 +116,7 @@ export enum Fault: u8 {
   repeated = 20      /// A member or a key is there twice.
   room = 21          /// There is no room for what stands there.
   promise = 22       /// Members do not lie to each other as the `where` of the struct says.
+  many = 23          /// More names are open at once than [Reader.names] has room to compare.
 }
 
 // What a message says of each, by its number.
@@ -142,6 +144,7 @@ const said: [[u8]; Fault] = [
   repeated = "is there twice",
   room = "There is no room for this",
   promise = "do not lie to each other as they have to",
+  many = "Too many names are open at once to compare them without more memory",
 ]
 
 /// How deep values can stand in each other at most, whatever a reader allows.
@@ -157,6 +160,9 @@ export struct Reader {
   /// Room for the texts that have escapes in them. All others are shown where they lie in [text].
   room: &[u8] = []
   used: u64 = 0               /// How many bytes of [room] are taken.
+  /// Room to compare the names of objects, two words for each name and for each object that is open at once. While it
+  /// is empty that can be [most_names] of them. JsonRooms gives as much as it takes.
+  names: &[u64] = []
   deep: u32 = 0               /// How many lists and objects are open at [at].
   fault: Fault = .none        /// What is wrong, if something is,
   fault_at: u64 = 0           /// and where.
@@ -667,7 +673,12 @@ positional fn behind_colon(r: &Reader, at: u64) -> u64 {
 export positional fn word_of(name: [u8]) -> u64 {
   let n = length(name)
   if n <= 8 { return ByteWords.first_word(name) }
-  return rotl(load(u64, name), 5) ^ wrap(load(u64, name[n - 8..]) * 0x9E3779B97F4A7C15) ^ n
+  return word_of_ends(load(u64, name), load(u64, name[n - 8..]), n)
+}
+
+// That of a name of [n] bytes, more than eight, from the first eight and the last.
+positional fn word_of_ends(first: u64, last: u64, n: u64) -> u64 {
+  return rotl(first, 5) ^ wrap(last * 0x9E3779B97F4A7C15) ^ n
 }
 
 // ---- Numbers
@@ -790,10 +801,16 @@ positional fn has_word(r: &Reader, at: u64, word: [u8]) -> bool {
 const open_words: u32 = deepest / 64 + 1
 
 /// Goes past the value that begins at [at], which is no blank, and returns the place behind it. All of it is checked,
-/// so it is JSON as [Reader.allows] has it. Names that an object has twice are not told, since nobody asks for them.
+/// so it is JSON as [Reader.allows] has it, and no object in it has a name twice unless that is allowed.
 export positional fn pass(r: &Reader, at: u64) -> u64 {
   let own = byte(&r, at)
-  return if own | 0x20 == '{' then pass_nested(&r, at) else pass_single(&r, at, own)
+  if own | 0x20 != '{' { return pass_single(&r, at, own) }
+  if r.allows & .repeated_names != .none { return pass_nested(&r, at, []) }
+  if length(r.names) != 0 { return pass_nested(&r, at, r.names) }
+  let end = pass_nested(&r, at, stack([u64; 2 * few_names]))
+  if r.fault != .many { return end }
+  r.fault = .none
+  return pass_many(&r, at)
 }
 
 workload(n: u32 in 0..=20, seed: u64) {
@@ -802,7 +819,12 @@ workload(n: u32 in 0..=20, seed: u64) {
   pass(&stack(Reader(text = own)), 0)
 }
 
-positional fn pass_nested(r: &Reader, at: u64) -> u64 {
+// Does that from the start where there are more names than most values have, in a frame that no other value pays for.
+positional fn pass_many(r: &Reader, at: u64) -> u64 { return pass_nested(&r, at, stack([u64; 2 * most_names])) }
+
+// Does it for an object or a list, and compares the names in [memory], or not at all if that is empty.
+positional fn pass_nested(r: &Reader, at: u64, memory: &[u64]) -> u64 {
+  let names = stack(names_in(memory))
   let text = r.text
   let words = stack([u64; open_words])
   let first = r.deep
@@ -820,7 +842,8 @@ positional fn pass_nested(r: &Reader, at: u64) -> u64 {
       here = past_blanks(&r, here + 1)
       let next = byte(&r, here)
       if c == '{' and next == '"' {
-        here = to_value(&r, here)
+        if not begin_object(&r, &names, here) { return 0 }
+        here = to_value(&r, &names, here)
         if here == 0 { return 0 }
         continue
       }
@@ -828,6 +851,8 @@ positional fn pass_nested(r: &Reader, at: u64) -> u64 {
         if c == '[' and next != 0 and next != '}' { continue }
         return stop(&r, if here >= length(text) then .ended else if c == '{' then .name else .no_value, here)
       }
+      // One without members ends at once, and its end is that of an object with names.
+      if c == '{' and not begin_object(&r, &names, here) { return 0 }
     } else {
       here = pass_single(&r, here, c)
       if here == 0 { return 0 }
@@ -836,6 +861,7 @@ positional fn pass_nested(r: &Reader, at: u64) -> u64 {
     }
     // What is open may end, and then perhaps what is around it too.
     while is_end(&r, here) bound deepest + 1 {
+      if kinds & 1 == 1 and not end_object(&r, &names) { return 0 }
       here = sat(here + 1)
       deep = sat(deep - 1)
       if deep <= first { return here }
@@ -844,17 +870,25 @@ positional fn pass_nested(r: &Reader, at: u64) -> u64 {
       if here == 0 { return 0 }
     }
     if kinds & 1 == 1 {
-      here = to_value(&r, here)
+      here = to_value(&r, &names, here)
       if here == 0 { return 0 }
     }
   }
   return stop(&r, .ended, length(r.text))
 }
 
-// Goes past the name at [at] to its value.
-positional fn to_value(r: &Reader, at: u64) -> u64 {
-  let end = pass_text(&r, at)
-  return if end == 0 then 0 else value_behind(&r, end)
+// Goes past the name at [at], which [names] gets, to its value.
+positional fn to_value(r: &Reader, names: &Names, at: u64) -> u64 {
+  let short = short_text(r.text, at)
+  let end = if short != 0 then short + 1 else pass_long(&r, at)
+  if end == 0 { return 0 }
+  if length(names.all) != 0 {
+    let raw = r.text[at + 1..end - 1] else ""
+    // A short text has no escapes.
+    let word = if short != 0 then word_of(raw) else word_said(raw, r.allows)
+    if not names.hold(marked(word, wrap(u32(at)))) { return stop(&r, .many, at) }
+  }
+  return value_behind(&r, end)
 }
 
 // Goes past the text at [at] without a copy of it.
@@ -926,6 +960,263 @@ positional fn past_digits(text: [u8], from: u64) -> u64 where from <= result {
   }
   while at < length(text) and Texts.is_digit(c = text[at]) bound Views.most { at += 1 }
   return at
+}
+
+// ---- Names that are there twice
+
+/// How many names and objects can be open at once where [Reader.names] is empty. An object is open from its beginning
+/// to its end, and its names are as long as it is.
+export const most_names: u32 = 2 * deepest
+
+// As many as most values have, which take little room.
+const few_names: u32 = 32
+
+const high_half: u64 = u64(greatest(u32)) << 32
+
+/// Returns a word for [name], which has the number [number] among others, as [each_twice] takes it. Its high half is
+/// made of the name, so few that differ have the same one, and the low half is the number.
+export positional fn numbered(name: [u8], number: u32) -> u64 { return marked(word_of(name), number) }
+
+positional fn marked(word: u64, number: u32) -> u64 { return (wrap(word * 0x9E3779B97F4A7C15) & high_half) | number }
+
+/// Calls [twice] with the numbers of each two of [all] that are the same name and have no other one of it between them,
+/// the lower one first. [all] has a word of [numbered] for each name, in any order, and is in no order of use then.
+/// [is_before] says which of two names with these numbers comes first in some order.
+///
+/// It sorts the names. So whoever chooses them, for n of them it takes no more than n log2 n comparisons, which no
+/// table that is entered by a hash promises: names with the same hash can be made for any that is as fast.
+export fn each_twice(
+  all: &[u64],
+  room: &[u64],
+  is_before: fn(a: u32, b: u32) -> bool,
+  twice: fn(a: u32, b: u32),
+) where length(all) <= length(room) {
+  Sorts.sort(items = all, room = room)
+  var from: u64 = 0
+  while from < length(all) bound Views.most {
+    let top = all[from] & high_half
+    var end = from + 1
+    while end < length(all) and all[end] & high_half == top bound Views.most { end += 1 }
+    if end - from > 1 {
+      let own = &all[from..end]
+      // Those that are the same stay in the order of their numbers.
+      Sorts.sort(items = own, room = &room[from..end], less = (a, b) { is_before(a = wrap(u32(a)), b = wrap(u32(b))) })
+      for i in 1..length(own) {
+        let a: u32 = wrap(u32(own[i - 1]))
+        let b: u32 = wrap(u32(own[i]))
+        if not is_before(a = a, b = b) { twice(a = a, b = b) }
+      }
+    }
+    from = end
+  }
+}
+
+example {
+  // The names `b`, `a`, `b`, `c` and `b`, all with the same high half.
+  let all = stack([0u64, 1, 2, 3, 4])
+  let names = "babcb"
+  var told: u32 = 0
+  each_twice(
+    all = all,
+    room = stack([u64; 5]),
+    is_before = (a, b) { (names[a] else 0) < (names[b] else 0) },
+    twice = (a, b) { told = wrap(told * 100 + a * 10 + b) },
+  )
+  told == 224
+}
+
+// The names of the objects that a way through a text is in: of each the number of the one around it, and behind that a
+// word for each name with the place of its `"`. [object] is where the innermost one begins.
+struct Names { all: &[u64] room: &[u64] count: u32 = 0 object: u32 = 0 }
+
+positional fn names_in(memory: &[u64]) -> Names {
+  let half = length(memory) / 2
+  return Names(all = &memory[0..half], room = &memory[half..2 * half])
+}
+
+positional fn hold(names: &Names, word: u64) -> bool {
+  names.all[names.count] = word else { return false }
+  names.count = sat(names.count + 1)
+  return true
+}
+
+positional fn begin_object(r: &Reader, names: &Names, at: u64) -> bool {
+  if length(names.all) == 0 { return true }
+  let begins = names.count
+  if not names.hold(names.object) {
+    let _ = stop(&r, .many, at)
+    return false
+  }
+  names.object = begins
+  return true
+}
+
+// Ends the innermost object, and returns whether no name was there twice. The first one that was is told.
+positional fn end_object(r: &Reader, names: &Names) -> bool {
+  let begins = names.object
+  let own = &names.all[u64(begins) + 1..names.count] else { return true }
+  let around = names.all[begins]
+  names.object = wrap(u32(around))
+  names.count = begins
+  if length(own) < 2 { return true }
+  let room = &names.room[0..length(own)] else { return true }
+  let nowhere = greatest(u32)
+  var first = nowhere
+  each_twice(
+    all = own,
+    room = room,
+    is_before = (a, b) { is_said_before(name_at(r.text, a), name_at(r.text, b), r.allows) },
+    twice = (_, b) { first = min(first, b) },
+  )
+  if first == nowhere { return true }
+  let _ = again(&r, name_at(r.text, first), first)
+  return false
+}
+
+// The name whose `"` stands at [at], as it is written.
+positional fn name_at(text: [u8], at: u32) -> [u8] {
+  let from = u64(at) + 1
+  return text[from..text_end(text, from)] else ""
+}
+
+/// Returns whether all names of the object that begins at [from] differ, and notes the first one that is there twice.
+/// All of it was read before. Where a name twice is allowed they need not differ.
+export positional fn names_differ(r: &Reader, from: u64) -> bool {
+  if r.allows & .repeated_names != .none { return true }
+  if length(r.names) != 0 { return differ_in(&r, from, r.names) }
+  let is_so = differ_in(&r, from, stack([u64; 2 * few_names]))
+  if r.fault != .many { return is_so }
+  r.fault = .none
+  return many_differ(&r, from)
+}
+
+positional fn many_differ(r: &Reader, from: u64) -> bool { return differ_in(&r, from, stack([u64; 2 * most_names])) }
+
+positional fn differ_in(r: &Reader, from: u64, memory: &[u64]) -> bool {
+  let names = stack(names_in(memory))
+  let own = stack(over_again(&r))
+  if not begin_object(&r, &names, from) { return false }
+  var at = into_object(&own, from)
+  while at != 0 and not is_end(&own, at) bound Views.most {
+    let value = to_value(&own, &names, at)
+    if value == 0 { break }
+    at = next_member(&own, past_known(&own, value))
+  }
+  if own.fault != .none {
+    let _ = stop(&r, own.fault, own.fault_at)
+    return false
+  }
+  return end_object(&r, &names)
+}
+
+// A reader for a second way through a part of the text, where no names are compared.
+positional fn over_again(r: &Reader) -> Reader {
+  return Reader(text = r.text, allows = r.allows | .repeated_names, most_deep = r.most_deep)
+}
+
+// Goes past a value that is checked by whoever reads it. Only remarks can have quotes and brackets that do not count.
+positional fn past_known(r: &Reader, at: u64) -> u64 {
+  return if r.allows & .comments == .none then past_value(r.text, at) else pass(&r, at)
+}
+
+// Goes over the bytes that a name says, of which [r] has what stands between its quotes.
+struct Saying { r: Reader at: u64 = 0 bytes: Utf8.Encoded = Utf8.Encoded(bytes = 0, length = 1) done: u32 = 1 }
+
+positional fn saying(raw: [u8], allows: Allows) -> Saying { return Saying(r = Reader(text = raw, allows = allows)) }
+
+positional fn next_byte(of: &Saying) -> u8? {
+  if of.done < of.bytes.length {
+    let one = Utf8.byte(of.bytes, of.done) else { return none }
+    of.done = sat(of.done + 1)
+    return one
+  }
+  let c = of.r.text[of.at] else { return none }
+  if c != '\\' {
+    of.at = sat(of.at + 1)
+    return c
+  }
+  let one = of.r.escape(of.at)
+  if one.end == 0 { return none }
+  of.at = one.end
+  of.bytes = Utf8.encode(scalar = one.scalar)
+  of.done = 1
+  return Utf8.byte(of.bytes, 0)
+}
+
+positional fn has_escape(raw: [u8]) -> bool { return first_position(for c in raw where c == '\\') != none }
+
+// What [word_of] is for the name that [raw] says.
+positional fn word_said(raw: [u8], allows: Allows) -> u64 {
+  if not has_escape(raw) { return word_of(raw) }
+  let own = stack(saying(raw, allows))
+  var n: u64 = 0
+  var first: u64 = 0
+  var last: u64 = 0
+  while true bound Views.most {
+    let c = own.next_byte() else { break }
+    if n < 8 { first = first | (u64(c) << (8 * n)) }
+    last = (last >> 8) | (u64(c) << 56)
+    n += 1
+  }
+  return if n <= 8 then first else word_of_ends(first, last, n)
+}
+
+// Whether the name that [a] says comes before the one that [b] says, in the order of their bytes.
+positional fn is_said_before(a: [u8], b: [u8], allows: Allows) -> bool {
+  if not has_escape(a) and not has_escape(b) {
+    let at = Texts.shared_prefix_length(a = a, b = b)
+    let y = b[at] else { return false }
+    let x = a[at] else { return true }
+    return x < y
+  }
+  let one = stack(saying(a, allows))
+  let other = stack(saying(b, allows))
+  while true bound Views.most {
+    let y = other.next_byte() else { return false }
+    let x = one.next_byte() else { return true }
+    if x != y { return x < y }
+  }
+  return false
+}
+
+// A name with escapes and one without say the same if a reader makes the same of them.
+property(text: [u8], other: [u8], seed: u64) {
+  let a = stack([u8; 700])
+  let b = stack([u8; 700])
+  let x = spelled(text, seed, &a)
+  let from = if seed % 3 == 0 then other else if seed % 3 == 1 then text else text[0..length(text) / 2]
+  let y = spelled(from, seed >> 7, &b)
+  let one = stack(Reader(text = x, room = stack([u8; 400])))
+  let two = stack(Reader(text = y, room = stack([u8; 400])))
+  let own = one.read_text(0)
+  let its = two.read_text(0)
+  own.end == length(x) and its.end == length(y)
+  let raw = x[1..length(x) - 1] else ""
+  let its_raw = y[1..length(y) - 1] else ""
+  let is_same = own.text == its.text
+  word_said(raw, .none) == word_of(own.text)
+  is_same == (not is_said_before(raw, its_raw, .none) and not is_said_before(its_raw, raw, .none))
+}
+
+// Writes a character for each byte of [of] in quotes, ASCII or one of two bytes, and some by their numbers.
+positional fn spelled(of: [u8], seed: u64, to: &[u8; 700]) -> [u8] {
+  let w = stack(Writer(to = to))
+  w.used = w.put(0, "\"")
+  for i in 0..min(length(of), 100) {
+    let c: u32 = if of[i] < 128 then of[i] else 256 + u32(of[i])
+    if c < ' ' or c == '"' or c == '\\' or (seed >> (i % 60)) & 3 == 0 {
+      w.used = w.put(w.used, "\\u")
+      w.used = w.put(
+        w.used,
+        Texts.hexadecimal(value = c, least = 4, capitals = seed & 1 == 0, to = stack([u8; Texts.longest_number])),
+      )
+    } else {
+      let bytes = Utf8.encode(scalar = c)
+      w.used = w.put_word(w.used, bytes.bytes, bytes.length)
+    }
+  }
+  w.used = w.put(w.used, "\"")
+  return w.written() else ""
 }
 
 // ---- The whole text
@@ -2003,7 +2294,8 @@ export positional fn outside(r: &Reader, at: u64, name: [u8], wants: [u8]) -> u6
 /// Notes that the member or the key [name] before [at] is there twice, and returns 0.
 export positional fn again(r: &Reader, name: [u8], at: u64) -> u64 {
   let _ = stop(&r, .repeated, at)
-  return stop_in(&r, name, "")
+  // One without a name would leave its place to the member around it.
+  return stop_in(&r, if name == "" then "\"\"" else name, "")
 }
 
 /// Goes past the value at [at] of the member [name], which begins at [from] and which the type has not, and returns the

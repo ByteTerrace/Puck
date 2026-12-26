@@ -1,0 +1,172 @@
+/// A name that an object of JSON has twice, for each thing that a text is read into: refused, unless the reader allows
+/// it, and then the last one counts and nothing of those before it stays.
+module JsonRepeated
+import Arenas
+import Json
+import JsonRooms
+import SplitMix64
+import Supplies
+import Texts
+
+struct Point { x: u32 = 0 y: u32 = 0 }
+struct Held { a: u32 = 0 p: Point = Point() raw: Json.Value = Json.Value() }
+
+struct Tried { arena: Arenas.Arena more: Supplies.Supply room: &[u8] = [] }
+
+positional fn begin(t: &Tried, room: &[u8]) {
+  t.arena.over(&room)
+  t.more.open(&t.arena.source)
+}
+
+// What is said of [text], which is read by the type with and without a supply, and has to end the same for both.
+positional fn said_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let own = stack(Held)
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let is_right = r.read(&own)
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let other = stack(Held)
+  let s = stack(Json.Reader(text = text, allows = allows))
+  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
+  if own.a != other.a or own.p != other.p or r.fault != s.fault or r.fault_at != s.fault_at {
+    return "with a supply it is another"
+  }
+  return if is_right then "right" else r.message(&to)
+}
+
+// Values that stay as they stand there, that are passed by, and members that the type has not.
+example {
+  let to = stack([u8; 200])
+  said_of("{\"raw\":{\"b\":1,\"b\":2}}", .none, &to) == "1:15: /raw: `b` is there twice"
+  said_of(
+    "{\"raw\":[1,{\"c\":{\"b\":1,\"d\":[],\"\\u0062\":2}}]}",
+    .none,
+    &to,
+  ) == "1:30: /raw/1/c: `\\u0062` is there twice"
+  said_of("{\"raw\":{\"b\":{\"b\":{}},\"c\":[{\"b\":1},{\"b\":1}],\"d\":\"b\"}}", .none, &to) == "right"
+  said_of("{\"z\":{\"b\":1,\"b\":2}}", .unknown_names, &to) == "1:13: /z: `b` is there twice"
+  said_of("{\"z\":1,\"a\":2,\"z\":3}", .unknown_names, &to) == "1:14: `z` is there twice"
+  said_of("{\"z\":1,\"a\":2,\"\\u007A\":3}", .unknown_names, &to) == "1:14: `\\u007A` is there twice"
+  said_of("{\"p\":{\"z\":\"]\", \"\":{\"z\":1}, \"\":3}}", .unknown_names, &to) == "1:28: /p: `\"\"` is there twice"
+  said_of("{\"z\":1,\"y\":{\"z\":1,\"y\":2},\"a\":3}", .unknown_names, &to) == "right"
+  let all = Json.Allows.unknown_names | .repeated_names
+  said_of("{\"z\":1,\"z\":{\"b\":1,\"b\":2},\"raw\":[{\"b\":1,\"b\":2}],\"a\":3}", all, &to) == "right"
+  // A remark between them can hold what looks like a name or an end.
+  said_of("{\"z\":[1/*]*/],/*\"y\":1*/\"y\":2,\"z\":3}", .unknown_names | .comments, &to) == "1:30: `z` is there twice"
+}
+
+// The check alone, and halves of characters, which all say the same.
+example {
+  let twice = "[{\"a\":1,\"b\":2,\"a\":3}]"
+  let r = stack(Json.Reader(text = twice))
+  not r.check() and r.fault == .repeated and r.fault_at == 14
+  stack(Json.Reader(text = twice, allows = .repeated_names)).check()
+  let halves = "{\"x\\ud83d\":1,\"x\\ud83e\":2}"
+  let one = stack(Json.Reader(text = halves, allows = .halves))
+  not one.check() and one.fault == .repeated
+  let pairs = stack(Json.Reader(text = "{\"\\ud83d\\ude00\":1,\"\u{1F600}\":2}"))
+  not pairs.check() and pairs.fault == .repeated
+}
+
+// Writes an object of [n] names. All have the same length and the same eight bytes at both ends, from which alone the
+// hash of a name is made. If [again] is one of them, its name comes once more at the end.
+positional fn put_many(to: &[u8], n: u32, again: u32) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  w.write("{")
+  for i in 0..n {
+    w.write(if i == 0 then "\"beginning" else ",\"beginning")
+    w.write_number(100000 + u64(i))
+    w.write("the ending\":0")
+  }
+  if again < n {
+    w.write(",\"beginning")
+    w.write_number(100000 + u64(again))
+    w.write("the ending\":0")
+  }
+  w.write("}")
+  return w.written() else ""
+}
+
+// Without memory there is a limit, and with it none but that.
+example {
+  let room = stack([u8; 320000])
+  let few = put_many(&room, Json.most_names - 1, greatest(u32))
+  stack(Json.Reader(text = few)).check()
+  let some = stack(Json.Reader(text = put_many(&room, Json.most_names - 2, 7)))
+  not some.check() and some.fault == .repeated
+  let text = put_many(&room, 9000, greatest(u32))
+  let r = stack(Json.Reader(text = text))
+  not r.check()
+      and r.message(stack([u8; 200])) == "1:61412: Too many names are open at once to compare them without more memory"
+  let t = stack(Tried)
+  let memory = stack([u8; 1000000])
+  begin(&t, memory)
+  JsonRooms.check(&stack(Json.Reader(text = text)), &t.more)
+  begin(&t, memory)
+  let twice = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
+  not JsonRooms.check(&twice, &t.more) and twice.fault == .repeated
+  begin(&t, stack([u8; 1000]))
+  let short = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
+  not JsonRooms.check(&short, &t.more) and short.fault == .room
+  // Whoever reads without a supply can give the memory too.
+  stack(Json.Reader(text = put_many(&room, 9000, greatest(u32)), names = stack([u64; 20000]))).check()
+}
+
+// ---- Objects that are drawn
+
+const names: [[u8]; 8] = ["a", "\\u0061", "b", "\\u0062", "a long name\\n", "a long\\u0020name\\u000A", "", "\\u00e9"]
+
+// Writes lists and objects in each other, and returns whether one of these has a name twice.
+positional fn put_drawn(w: &Texts.Writer, seed: u64) -> bool {
+  // Which names each open object has, by what they say, and the names before it.
+  let has = stack([u8; 9])
+  let objects = stack([bool; 9])
+  let counts = stack([u32; 9])
+  var deep: u32 in 0..=8 = 0
+  var is_twice = false
+  w.write("[")
+  for i in 0..24u32 {
+    let draw = SplitMix64.at(seed = seed, index = i)
+    if draw & 3 == 0 and deep > 0 {
+      w.write(if objects[deep] then "}" else "]")
+      deep = sat(deep - 1)
+      continue
+    }
+    if counts[deep] != 0 { w.write(", ") }
+    counts[deep] = sat(counts[deep] + 1)
+    if objects[deep] {
+      let name: u32 in 0..8 = wrap(u32(draw >> 8)) & 7
+      let bit = 1u8 << (name / 2 + (if name == 7 then 1 else 0))
+      is_twice = is_twice or has[deep] & bit != 0
+      has[deep] = has[deep] | bit
+      w.write("\"")
+      w.write(names[name])
+      w.write("\":")
+    }
+    if draw & 12 == 0 or deep == 8 {
+      w.write("\"a\"")
+      continue
+    }
+    deep = sat(deep + 1)
+    objects[deep] = draw & 16 != 0
+    counts[deep] = 0
+    has[deep] = 0
+    w.write(if objects[deep] then "{" else "[")
+  }
+  while deep > 0 bound 8 {
+    w.write(if objects[deep] then "}" else "]")
+    deep -= 1
+  }
+  w.write("]")
+  return is_twice
+}
+
+property(seed: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 1000])))
+  let is_twice = put_drawn(&w, seed)
+  let text = w.written() else { return false }
+  let r = stack(Json.Reader(text = text))
+  r.check() != is_twice
+  r.fault == (if is_twice then .repeated else .none)
+  stack(Json.Reader(text = text, allows = .repeated_names)).check()
+}
