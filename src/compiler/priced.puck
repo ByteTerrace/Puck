@@ -10,6 +10,7 @@
 /// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on Zen
 /// 4.
 raw module Priced
+import Closed
 import Arenas
 import Backend
 import CallTimes
@@ -597,7 +598,11 @@ positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -
   for k in 0..count {
     put_value(&r, &m, &own, k, closed((body.values[k] else Pir.Value()).type), nowhere)
     r.push(&m.operands, k)
-    r.push(&m.params, Pir.Param())
+    // Whoever measures it brings what lies behind its parameters.
+    let param = body.params[k] else Pir.Param()
+    let behind = Closed.measure_with(&m, param.behind, Closed.Extent(bytes = 4, align = 4)).bytes
+    let holds = if param.behind == 0 then param.holds else u32(min(behind, greatest(u32)))
+    r.push(&m.params, Pir.Param(holds = holds, times = param.times))
   }
   for k in 0..f.gives.count {
     let type = closed((gives[k] else Pir.Outcome()).type)

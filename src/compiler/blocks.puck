@@ -568,7 +568,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   if own.gives != 0 {
     let value = c.fresh(pointer, nowhere, "given", 0)
     c.room.push(&params, value)
-    c.room.push(&rows, Pir.Param())
+    c.room.push(&rows, Pir.Param(holds = own.gives))
     w.out = add_block(&c, &w, Block(pointer = value, bytes = own.gives, given = true))
   }
   // Where each parameter that is left stands now.
@@ -985,12 +985,15 @@ positional fn holding(c: &Edited.Code, w: &Work, values: [u32], at: u32) -> Foun
 
 positional fn call(c: &Edited.Code, w: &Work, at: u32) {
   let own = w.all[c.step(at).symbol] else Own()
+  let values = c.room.copy(c.reads(at))
   if not own.changes {
     read_all(&c, &w, at)
+    count_again(&c, &w, at, values, c.room.copy(c.reads(at)))
     return
   }
-  let values = c.room.copy(c.reads(at))
   let reads = stack(Lists.List(u32))
+  // What each value is now that goes along by itself.
+  let nows: &[u32] = c.room.zeros(length(values))
   let region = c.place(at).region
   if own.gives != 0 {
     let gives = c.room.copy(c.gives(at))
@@ -1003,14 +1006,51 @@ positional fn call(c: &Edited.Code, w: &Work, at: u32) {
   let parts = own.parts.of(w.parts.used()) else []
   for part in parts {
     if part.count == 1 {
-      c.room.push(&reads, read(&c, &w, values[k] else nowhere, at, w.calls))
+      let now = read(&c, &w, values[k] else nowhere, at, w.calls)
+      nows[k] = now else { return }
+      c.room.push(&reads, now)
     } else {
+      for i in k..wrap(k + part.count) { nows[i] = nowhere else { return } }
       let found = holding(&c, &w, values[k..][0..part.count] else [], at)
       c.room.push(&reads, address(&c, &w, found.block, found.at, at))
     }
     wrap(k += part.count)
   }
   c.set_reads(at, reads.used())
+  count_again(&c, &w, at, values, nows)
+}
+
+// Says of the pointers that the call [at] takes what is known to lie behind them, where that is counted by a number that
+// was read before another call and is read again for this one. The call took [values], which are [nows] now.
+positional fn count_again(c: &Edited.Code, w: &Work, at: u32, values: [u32], nows: [u32]) {
+  for now in nows {
+    let step = c.step(c.maker(now))
+    if now == nowhere or step.op != .offset or step.holds == 0 or step.operands.count != 2 { continue }
+    let was = c.read_at(c.maker(now), 1)
+    if any(for one in nows { one == was }) { continue }
+    var counted = nowhere
+    for k in 0..length(values) {
+      if is_read_of(&w, was, values[k]) { counted = nows[k] else nowhere }
+    }
+    if counted == nowhere { continue }
+    let made = c.fresh(c.type(now), now, "'n", wrap(w.reads.count + 1))
+    let _ = c.add(Pir.Step(op = .offset, holds = step.holds, mark = c.step(at).mark), [now, counted], [made], at)
+    for k in 0..c.step(at).operands.count {
+      let place = u64(c.step(at).operands.at) + k
+      if c.read_at(at, k) == now { c.operands.used()[place] = made else { return } }
+    }
+  }
+}
+
+// Whether [one] was read of the value [of].
+positional fn is_read_of(w: &Work, one: u32, of: u32) -> bool {
+  var row = w.heads[of] else 0
+  while row != 0 bound nowhere {
+    let read = w.reads.get(wrap(row - 1)) else { break }
+    if read.value == one { return true }
+    row = read.before
+  }
+  return false
 }
 
 // How many of [values], from the first on, a step takes by one address: a call as a struct, the end of the function as
@@ -1688,6 +1728,8 @@ positional fn settle(c: &Edited.Code, w: &Work) {
     c.operands.used()[place] = if root.pointer == nowhere then w.area else root.pointer else { return }
     let row = &c.steps.used()[spot.step] else { return }
     row.number = i64(wrap(root.at + found.at + spot.at))
+    // Nobody sees how much lies behind an address that a branch chose.
+    if root.flows != 0 and row.op == .offset { row.holds = sat(root.bytes - wrap(found.at + spot.at)) }
   }
 }
 

@@ -34,7 +34,7 @@ Optional clauses follow in order, `stage` (with `local` for compute),
 `push`, `inbound`, `depth` with `calls`, and `takes`.
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
-A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-how-their-parameters-lie) (`PIR10`).
+A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).
 
 - `%own: ptr 777` gives known backing bytes; `%of: ptr 8 by %n` gives `8 × %n` bytes (`%n: u64 < 2^32`). `%q = offset %p + 0 holds 8 by %n` and `load ptr 777, %c + 8` propagate sizes. In `split` bodies, `load ptr 777 buffer 2, %c + 8` marks disjoint numbered buffers.
 - Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
@@ -161,7 +161,7 @@ bias when sizing fixed products before scaling.
 The front end and interpreter check `neg`, `abs`, `round`, `floor` and the
 order of `clamp` bounds (`FIX04` or `FIX06`).
 
-#### Functions that rest on how their parameters lie
+#### Functions that rest on what they say of their parameters
 
 ```
 fn @same(%a: ptr 1 by %n, %n: u64 at most %m, %b: ptr 1 by %m, %m: u64 at most %n) -> (bool) effect sim { … }
@@ -182,12 +182,25 @@ The function may rest on it because **the verifier asks each call for it** (`PIR
 It draws no conclusion from two of these: whoever calls says what was found, with a `prove`. A pass that moves a call or
 its arguments keeps that `prove`. A call of a function in another module is asked when the two come together.
 
+It asks for the bytes behind a pointer too (`ptr 1 by %n`): the passes read ahead by them. For these it takes
+
+- a buffer of the frame, a table, a parameter, a loaded pointer or an `offset` that says how many there are, less what
+  `offset` and `index` go past the beginning, by the highest number that is known of an index,
+- the same number for each that the caller has, if no more of them go along,
+- both sides of an `if` or a `select` that show it, each for the number that this side gives, or
+- a number of none.
+
+For all else the checker puts `offset %p + 0 holds 1 by %n` in front of the call, from the type that the source gives the
+argument ([Vouched](../src/compiler/checker/vouched.puck)). Where that has a type left open, `holds of {open0, u32}`
+stands there until [Closed](../src/compiler/closed.puck) knows its size, and only then is the call asked for it.
+
 Where nobody asks, nothing is said:
 
 | Who calls | Why the function rests on nothing |
 |---|---|
 | a system, a host or a page | `Programs.free_roots` takes it from every function that an image or a program gives out |
-| foreign code, a pointer to the function | the checker takes no function with a `where`, and the verifier refuses the address of one (`PIR14`) |
+| foreign code, a pointer to the function, a test | the checker takes no function with a `where`, and the verifier refuses the address of one (`PIR14`). The bytes behind its pointers the function claims itself, where it begins |
+| another module, for the `State` of the owner | it does not know the size: the function claims that itself |
 | the cores of a `split`, a filler, a stage of a shader, an `inbound` function | the verifier refuses one (`PIR14`) |
 
 The loops of `puckc measure` claim it with a `prove`: they give what a `workload` gave, whose call was proved.

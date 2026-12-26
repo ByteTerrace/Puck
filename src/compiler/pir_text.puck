@@ -715,8 +715,12 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
         }
       }
       times {
-        if s.has(" holds ", step.holds > 0) {
-          step.holds = s.number(step.holds)
+        if s.has(" holds ", step.holds > 0 or step.shape != 0) {
+          if s.has("of ", step.shape != 0) {
+            step.shape = s.shape(step.shape) else 0
+          } else {
+            step.holds = s.number(step.holds)
+          }
           if s.has(" by ", left > 0) { s.use() }
         }
       }
