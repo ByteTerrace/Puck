@@ -178,7 +178,7 @@ A line can move though its code is not slower:
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
 that it runs on, beside what the [price model](../compiler/costs.puck) says of the same machine code. Name
 `Module.function` for its blocks, a module or a path for all of theirs. `--against Module.other` times the same
-calls of a second function of that module, and `--lines` the two sides of each line with `=>` behind the function,
+calls of a second function of that module, and `--lines` the two sides of each line with `=>` behind what is named,
 with inputs that meet its condition.
 
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
