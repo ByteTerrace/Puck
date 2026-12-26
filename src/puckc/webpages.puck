@@ -99,24 +99,15 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   }
   // The worlds are apart, as the page shows them before anybody needs the rest.
   let worlds = stack(Lists.List(u8))
-  if not add_folder(&m, home, "/worlds", ".puck", &worlds) or not add_folder(&m, home, "/worlds", ".replay", &worlds) {
-    return 1
-  }
+  if not add_worlds(&m, m.room.joined([home, "/worlds"]), "/worlds", &worlds) { return 1 }
   for folder in more {
-    let own = stack(Lists.List(Shell.Path))
-    m.list_all(folder.text, ".puck", &own)
-    m.list_all(folder.text, ".replay", &own)
-    let name = m.room.joined(["/worlds/", Paths.name_of(folder.text)])
-    for one in own.used() {
-      let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
-      let rest = one.text[length(folder.text)..] else ""
-      add(&m.room, &worlds, m.room.joined([name, rest]), text)
-    }
+    if not add_worlds(&m, folder.text, m.room.joined(["/worlds/", Paths.name_of(folder.text)]), &worlds) { return 1 }
   }
   if not put(&m, m.room.joined([out, "/worlds"]), worlds.used()) { return 1 }
   // The sources for an author: the library, what `explain` and `check` read, and the node, which no page makes itself.
   let all = stack(Lists.List(u8))
-  if not add_folder(&m, home, "/src/std", ".puck", &all) or not add_folder(&m, home, "/explain", "", &all) { return 1 }
+  if not add_folder(&m, m.room.joined([home, "/src/std"]), "/src/std", ".puck", &all) { return 1 }
+  if not add_folder(&m, m.room.joined([home, "/explain"]), "/explain", "", &all) { return 1 }
   // [Shelves] looks for them there.
   add(&m.room, &all, "/bootstrap/seed/lines", known)
   let objects = m.room.joined([work, "/node"])
@@ -182,17 +173,44 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
   return if put(&m, m.room.joined([out, "/plays"]), plays.used()) then 0 else 1
 }
 
-// Puts the files of [folder] in the checkout [home] whose names end in [end] behind [to]. Returns `false`, and says so,
-// if one cannot be read.
-positional fn add_folder(m: &Shell.Shell, home: [u8], folder: [u8], end: [u8], to: &Lists.List(u8)) -> bool {
+// Puts what the worlds in [folder] are made of behind [to], as the files of the folder [name]: their sources, the files
+// that constants of these name, and their replays. Returns `false`, and says so, if one cannot be read.
+positional fn add_worlds(m: &Shell.Shell, folder: [u8], name: [u8], to: &Lists.List(u8)) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  m.list_all(m.room.joined([home, folder]), end, &files)
+  m.list_all(folder, ".puck", &files)
+  let beside = stack(Lists.List(Shell.Path))
   for one in files.used() {
+    let r = stack(Texts.Cursor(rest = m.read(one.text) else ""))
+    while true bound greatest(u32) {
+      let named = Workspace.next_beside(&r) else { break }
+      let file = m.room.joined([Paths.folder_of(one.text), "/", named])
+      // The check tells of one that is not there.
+      if Shell.is_file(file) and not any(for it in beside.used() { it.text == file }) {
+        m.room.push(&beside, Shell.Path(text = file))
+      }
+    }
+  }
+  return add_folder(&m, folder, name, ".puck", &to)
+      and add_files(&m, beside.used(), folder, name, &to)
+      and add_folder(&m, folder, name, ".replay", &to)
+}
+
+// Puts the files of [folder] whose names end in [end] behind [to], as those of the folder [name]. Returns `false`, and
+// says so, if one cannot be read.
+positional fn add_folder(m: &Shell.Shell, folder: [u8], name: [u8], end: [u8], to: &Lists.List(u8)) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(folder, end, &files)
+  return add_files(&m, files.used(), folder, name, &to)
+}
+
+positional fn add_files(m: &Shell.Shell, files: [Shell.Path], folder: [u8], name: [u8], to: &Lists.List(u8)) -> bool {
+  for one in files {
     let text = m.read(one.text) else {
       let _ = Workspace.cannot(&m, "read", one.text)
       return false
     }
-    add(&m.room, &to, one.text[length(home)..] else one.text, text)
+    let rest = one.text[length(folder)..] else ""
+    add(&m.room, &to, m.room.joined([name, rest]), text)
   }
   return true
 }
