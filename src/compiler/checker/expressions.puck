@@ -6878,7 +6878,7 @@ positional fn sampled(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Chec
       is_said = true,
       effect = .node,
       outside = "",
-      claims = Claims.asked_of(&c, to.claims, copy.drawn, settled),
+      claims = Claims.asked_of(&c, to.claims, copy.drawn, settled, to.with),
     ),
   )
   c.kept.push(&c.tests, copy)
