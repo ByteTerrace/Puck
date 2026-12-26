@@ -1,5 +1,5 @@
 /// Manages the local content-addressed store (`spec/channel.md` §4, `spec/abi.md` §5). Published artifacts live under
-/// objects/, and local saves and recordings live under saves/ (never fetched from the network), each named by its
+/// objects/, and local saves and replays live under saves/ (never fetched from the network), each named by its
 /// lowercase hex SHA-256 content digest. Writers write and flush files under tmp/ before renaming them into place so
 /// readers never observe partial bytes.
 ///
@@ -13,7 +13,7 @@ import SystemErrors
 import Sha256
 import Texts
 
-/// Store subdirectory: published artifacts ([objects]) or machine-local saves and recordings ([saves]).
+/// Store subdirectory: published artifacts ([objects]) or machine-local saves and replays ([saves]).
 export enum Folder { objects saves }
 
 /// Outcome of reading or writing a store file. On [refused], [failure] returns the OS error description.

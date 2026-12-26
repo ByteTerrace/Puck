@@ -19,6 +19,7 @@ raw module Jobs
 import Arenas
 import Admissions
 import Heaps
+import Http
 import Lists
 import Surroundings
 import Pages
@@ -26,7 +27,6 @@ import Secrets
 import Supplies
 import Texts
 import Uuids
-import Wires
 
 /// Why something did not work, as far as a caller can do something about it.
 export enum Why {
@@ -75,8 +75,8 @@ export struct Job {
   system: Pages.System
   arena: Arenas.Arena
   room: Supplies.Supply              /// The memory of what is under way.
-  lasting: Arenas.Arena              // The room of [wire], which [begin] leaves alone.
-  wire: Wires.Wire                   /// Its connection, which stays for the next request.
+  lasting: Arenas.Arena              // The room of [connection], which [begin] leaves alone.
+  connection: Http.Connection        /// That to the server, which stays for the next request.
   until: u64                         /// The nanosecond of [Surroundings.now] at which the work has to be done, or 0.
   why: Why                           /// Why the last call did not work.
   status: u32                        /// The status that the service answered then, or 0.
@@ -230,15 +230,15 @@ positional fn start(j: &Job, b: &Base) -> bool {
     return false
   }
   j.room.open(&j.arena.source)
-  let room = room([u8; Wires.wire_bytes], &j.lasting.source) else { return false }
-  j.wire.open(&room)
+  let room = room([u8; Http.buffer_bytes], &j.lasting.source) else { return false }
+  j.connection.initialize(&room)
   clear(&j)
   return true
 }
 
 /// Wipes and frees all that the calls since the last [begin] returned, and forgets why something did not work.
 export positional fn begin(j: &Job) {
-  j.wire.headers = Lists.List(memory = [])
+  j.connection.headers = Lists.List(memory = [])
   j.arena.reset(0)
   j.room.open(&j.arena.source)
   clear(&j)
@@ -246,7 +246,7 @@ export positional fn begin(j: &Job) {
 
 /// Ends the connection of [j], wipes its memory and gives it back.
 export positional fn close(j: &Job) {
-  j.wire.close()
+  j.connection.close()
   j.arena.reset_keeping(to = 0, spare = greatest(u32))
   j.arena.close()
   j.lasting.close()
@@ -432,15 +432,15 @@ export positional fn new_uuid(j: &Job) -> [u8] {
 }
 
 /// Notes why the connection of [j] did not work with [host].
-export positional fn fail_wire(j: &Job, host: [u8]) -> bool {
-  let trouble = j.wire.trouble
-  let why = match trouble {
-    late { Why.late }
-    bad_address, not_allowed, bad_header { .wrong }
-    no_tls { .unsupported }
-    no_memory { .no_memory }
-    malformed, long_head { .failed }
+export positional fn fail_connection(j: &Job, host: [u8]) -> bool {
+  let error = j.connection.error
+  let why = match error {
+    timed_out { Why.late }
+    bad_url, tls_required, bad_header { .wrong }
+    tls_unavailable { .unsupported }
+    out_of_memory { .no_memory }
+    malformed_response, head_too_long { .failed }
     else { .unreachable }
   }
-  return fail(&j, why, [host, ": ", Wires.words_of(trouble)])
+  return fail(&j, why, [host, ": ", Http.describe(error)])
 }

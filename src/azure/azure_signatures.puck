@@ -9,7 +9,8 @@ raw module AzureSignatures
 import Base64
 import Credentials
 import Dates
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import Lists
 import Secrets
@@ -17,17 +18,11 @@ import Surroundings
 import Texts
 import Urls
 import Views
-import Wires
 
 /// The version of the storage services that everything here speaks (`x-ms-version`).
 export const version: [u8] = "2025-07-05"
 
 struct Pair { name: [u8] = "" value: [u8] = "" }
-
-positional fn header_of(headers: [Wires.Header], name: [u8]) -> [u8] {
-  for one in headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
-  return ""
-}
 
 /// Returns what Shared Key signs of a request to the Blob service. The [account] is the name of the account, and [size]
 /// the bytes of the body.
@@ -36,7 +31,7 @@ export positional fn string_to_sign(
   account: [u8],
   method: [u8],
   url: &Urls.Url,
-  headers: [Wires.Header],
+  headers: [Http.Header],
   size: u64,
 ) -> [u8] {
   let all = stack(Lists.List(u8))
@@ -56,7 +51,7 @@ export positional fn string_to_sign(
   ]) {
     let value = if name == "" then method
         else if name == "Content-Length" then (if size == 0 then "" else j.room.decimal(size))
-        else header_of(headers, name)
+        else Http.header_of(headers, name)
     j.room.push_all(&all, value)
     j.room.push(&all, '\n')
   }
@@ -164,21 +159,21 @@ export positional fn key_of(who: &Credentials.Credential, key: &Secrets.Secret) 
   return own.name
 }
 
-fn apply_key(job: ptr, own: ptr, want: ptr, ask: ptr, grant: ptr) -> u32 {
+fn apply_key(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
-  let asked = &view_from_pointer(&[Exchanges.Ask], ask, 1)[0]
+  let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
   let account = &account_at(own)[0]
   let wanted = &Credentials.want_at(want)[0]
   let now = if wanted.moment != 0 then wanted.moment else j.now()
   let date = j.room.copy(Dates.http(seconds = min(now, Dates.seconds_end - 1), to = &stack([u8; Dates.longest])))
   Credentials.put_header(&j, &asked, "x-ms-date", date)
   let url = stack(Urls.Url)
-  if not Urls.read(text = asked.request.url, to = &url) {
+  if not Urls.read(text = asked.message.url, to = &url) {
     let _ = j.fail(.wrong, ["shared key: the address is none"])
     return 0
   }
-  let request = &asked.request
-  let text = string_to_sign(&j, account.name, request.method, &url, request.headers, length(request.body))
+  let message = &asked.message
+  let text = string_to_sign(&j, account.name, message.method, &url, message.headers, length(message.body))
   let signature = sign(&j, Secrets.reveal(Credentials.grant_at(grant)[0].value), text)
   if signature == "" {
     let _ = j.fail(.unsupported, ["shared key: the system has no HMAC"])
@@ -215,14 +210,14 @@ fn give_signature(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   return 1
 }
 
-fn apply_signature(job: ptr, own: ptr, want: ptr, ask: ptr, grant: ptr) -> u32 {
+fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
-  let asked = &view_from_pointer(&[Exchanges.Ask], ask, 1)[0]
+  let asked = &view_from_pointer(&[HttpRequests.Request], request, 1)[0]
   let text = Secrets.reveal(account_at(own)[0].key)
   // A second try finds it there already.
-  if Texts.find(text = asked.request.url, part = text) != none { return 1 }
-  let sign = if Texts.find(text = asked.request.url, part = "?") == none then "?" else "&"
-  asked.request.url = j.room.joined([asked.request.url, sign, text])
+  if Texts.find(text = asked.message.url, part = text) != none { return 1 }
+  let sign = if Texts.find(text = asked.message.url, part = "?") == none then "?" else "&"
+  asked.message.url = j.room.joined([asked.message.url, sign, text])
   return if j.room.short then 0 else 1
 }
 

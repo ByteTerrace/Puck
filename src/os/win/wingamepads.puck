@@ -10,7 +10,6 @@ import GamepadModels
 import Haptics
 import Gamepads
 import GamepadReports
-import ScriptedDevices
 import SteamInputs
 import Texts
 import Uuids
@@ -25,7 +24,6 @@ foreign c {
   fn read_file(handle: ptr, to: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
   fn write_file(handle: ptr, from: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
   fn result(handle: ptr, overlapped: ptr, done: ptr, waits: i32) -> i32
-  fn cancel(handle: ptr) -> i32
   fn last_error() -> u32
   fn variable(name: ptr, to: ptr, count: u32) -> u32
   fn hid_ids(handle: ptr, to: ptr) -> u8
@@ -137,14 +135,10 @@ export struct State {
   looks: bool                // The system said that something came or went (`WM_DEVICECHANGE`).
   said: SteamInputs.Said
   // A text plays all devices, or nobody has any.
-  is_played: bool
-  script: ScriptedDevices.Script
-  text_count: u32
   // GameInput, or null.
   input: ptr
   next_match: u64
   entries: Entries
-  text: [u8; 16384]
   stand: [u16; 128]          // The name of a pipe that stands for a device, instead of all others.
   stand_count: u32 in 0..=127
   /// What is to be said in the log, one line behind the other.
@@ -155,17 +149,9 @@ export struct State {
 /// The bytes of [State].
 export fn room() -> u64 { return size(State) }
 
-/// Begins, once [State.entries] are there. `PUCK_INPUT` names a file that plays all devices ([ScriptedDevices]), or
-/// `none` for a window that nobody at this machine plays in.
+/// Begins, once [State.entries] are there.
 export fn open(s: &State, now: u64) {
   let path = stack([u16; 512])
-  let count = variable(at = s.entries.variable, name = "PUCK_INPUT", to = address(path), count = 1024)
-  if count != 0 and count < 1024 {
-    s.is_played = true
-    read_text(s = &s, path = address(path))
-    s.script.begin(now)
-    return
-  }
   let pipe = variable(at = s.entries.variable, name = "PUCK_DEVICES", to = address(path), count = 127)
   if pipe != 0 and pipe < 127 {
     let name = view_from_pointer([u8], address(path), pipe)
@@ -189,45 +175,12 @@ export fn open(s: &State, now: u64) {
   s.looks = true
 }
 
-fn read_text(s: &State, path: ptr) {
-  let file = create_file(
-    at = s.entries.open_file,
-    path = path,
-    access = generic_read,
-    share = share_both,
-    security = null,
-    how = 3,          // OPEN_EXISTING
-    flags = 0,
-    like = null,
-  )
-  if u64(file) == nowhere { return }
-  let done = stack([u32; 1])
-  if read_file(
-    at = s.entries.read,
-    handle = file,
-    to = address(s.text),
-    count = 16384,
-    done = address(done),
-    overlapped = null,
-  ) != 0 {
-    s.text_count = min(done[0], 16384)
-  }
-  let _ = close_handle(at = s.entries.close, handle = file)
-}
-
-/// Whether a text plays, so that what somebody does at this machine is not heard.
-export fn is_played(s: &State) -> bool { return s.is_played }
-
 /// Notes that a device came or went.
 export fn look(s: &State) { s.looks = true }
 
 /// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
 export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
   let to = &Devices.Ring(ring)
-  if s.is_played {
-    s.script.play(s.text[0..min(s.text_count, 16384)], &to, now)
-    return
-  }
   if s.looks or now >= s.next_scan {
     s.looks = false
     s.next_scan = wrap(now + 3000000000)
@@ -242,7 +195,6 @@ export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
 
 /// Lets go of all gamepads, so that each does what it did before.
 export fn close(s: &State) {
-  if s.is_played { return }
   for k in 0..most { drop(&s, &s.hids[k], true) }
   let rest = stack([u16; 2])
   for i in 0..4 {

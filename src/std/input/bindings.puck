@@ -267,7 +267,7 @@ export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
   let control = u32(change.control)
   let x = i32(Controls.lower(change.value))
   let y = i32(Controls.upper(change.value))
-  if control >= Controls.mouse and control <= Controls.left_pad {
+  if control >= Controls.mouse and control <= Controls.left_touchpad {
     let to = &r.moved[(control - Controls.mouse) & 3]
     sat(to[0] += x)
     sat(to[1] += y)

@@ -147,7 +147,8 @@ Which of two neighbours to take:
   [Controls](input/controls.puck) has the names of all that a player can touch, [GamepadModels](input/gamepadmodels.puck)
   the kinds of devices, [Motion](input/motion.puck) how somebody holds a gamepad, [InputRequests](input/inputrequests.puck)
   what a window asks of the system, and [Focus](input/focus.puck) which of several programs has the focus.
-  [ScriptedDevices](input/scripteddevices.puck) plays devices that nobody holds.
+  [ReplayFiles](input/replayfiles.puck) reads a [replay](../../spec/input.md#10-replays) that people write, and
+  [ReplayedDevices](input/replayeddevices.puck) does what its players do, with devices that nobody holds.
 - [Drivers](input/drivers.puck) reads the reports of gamepads for whoever has a device open. Behind it are
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
@@ -162,14 +163,16 @@ Which of two neighbours to take:
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
-- For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,
+- For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
   [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
   [AWS](../aws/README.md) have sections of their own.
-  Behind them are [Wires](net/wires.puck), which speaks HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
-  be missing. Who writes a credential fills a [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and
-  has [Pkce](net/pkce.puck) and [Jwts](net/jwts.puck) for a sign-in.
+  Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
+  be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
+  any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
+  [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
+  [Jwts](net/jwts.puck) for a sign-in.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
   [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
   [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

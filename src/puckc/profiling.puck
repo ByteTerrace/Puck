@@ -47,6 +47,8 @@ const usual_seconds: u64 = 10
 // The most lines of a table.
 const most_functions: u32 = 12
 const most_lines: u32 = 24
+// With fewer samples than this most of what the tables say is chance.
+const few_samples: u64 = 100
 // How often it is looked at most what memory of the process holds code (ns).
 const between_finds: u64 = 100000000
 
@@ -739,6 +741,9 @@ positional fn tell(w: &Work) {
   // Windows holds a thread only once that comes to run.
   if looks * 3000000 < sat(l.ended - l.began) {
     p.write("That is far less than once a millisecond: other work keeps this computer busy.\n")
+  }
+  if total < few_samples {
+    p.write("That is too few to believe the shares. A longer run has more, and so has a replay of more ticks.\n")
   }
   p.write("\n")
   Columns.put(&p.room, &p.text, "Threads", 28)

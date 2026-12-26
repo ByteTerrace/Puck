@@ -128,7 +128,8 @@ export fn rotate_vector(q: float32x4, v: float32x3) -> float32x3 {
 // At a half turn any perpendicular axis works. This is the cross product of [u] with x or y, whichever is less aligned
 // with it. That one is at least 45 degrees from [u], so the product is not zero.
 fn opposite(u: unit64x3) -> unit64x4 {
-  let a = abs(u)
+  // No lane of a direction is above 1, so nothing stops at 2.
+  let a: unit64x3 = abs(u)
   let axis: unit64x3 = if a.x <= a.y then (0, u.z, -u.y) else (-u.z, 0, u.x)
   return normalized(q = (axis, 0))
 }
@@ -147,11 +148,11 @@ export fn from_to(a: fixed64x3, b: fixed64x3) -> unit64x4? {
   let dot = Vectors.dot(a = u, b = v)
   if dot >= 0 { return normalized(q = (Vectors.cross3(a = u, b = v), 1 + dot)) }
   // Near a half turn `1 + dot` loses its precision. The bisector still yields an axis, and half the projection of the
-  // sum onto it is the cosine of the half angle.
-  let both = u + v
+  // sum onto it is the cosine of the half angle. The sum of the two is shorter than 1.5, so nothing here stops at 2.
+  let both: unit64x3 = u + v
   let mid = Vectors.unit(v = both) else { return opposite(u = u) }
   let axis = Vectors.unit(v = Vectors.cross3(a = u, b = mid)) else { return opposite(u = u) }
-  let c = sum(mid * both) * 0.5
+  let c: unit64 = sum(mid * both) * 0.5
   // The half angle is above 45 degrees, so `c * c` stays near or below 1/2 and `max` changes nothing.
   let s = sqrt(max(1 - c * c, 0))
   return normalized(q = (axis * s, c))

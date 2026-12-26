@@ -2,6 +2,7 @@
 /// threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value. This module is
 /// `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
+import ChannelDownloads
 import Os
 import Cas
 import Map
@@ -12,7 +13,6 @@ import Cpu
 import Boots
 import Bytes
 import Faults
-import Http
 import Gates
 import HostTables
 import Identities
@@ -146,7 +146,9 @@ export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   for i in 0..plan.codes {
     Plan.next_code(r = &codes, isa = Cpu.isa_level(), code = &code)
     let name = code.image[0..32] else { return refused }
-    if Http.open(name = name, most = Http.object_most, to = &bytes) != .got { return refused }
+    if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &bytes) != .got {
+      return refused
+    }
     Cas.drop(file = bytes.rest)
   }
   return Map.map(file = file, plan = &plan, out = out)
@@ -209,12 +211,16 @@ fn object(digest: ptr, length: ptr) -> ptr {
 // or 4 if the store cannot read or keep it.
 fn fetch(digest: ptr) -> u32 {
   let bytes = stack(Texts.Cursor)
-  let code = Http.open(name = digest_at(digest), most = Http.object_most, to = &bytes)
+  let code = ChannelDownloads.open_or_download(
+    name = digest_at(digest),
+    most = ChannelDownloads.object_most,
+    to = &bytes,
+  )
   if code == .got { Cas.drop(file = bytes.rest) }
   return if code == .got then 0
-      else if code == .absent then 1
-      else if code == .wrong then 2
-      else if code == .store then 4
+      else if code == .not_found then 1
+      else if code == .wrong_digest then 2
+      else if code == .store_failed then 4
       else 3
 }
 
@@ -232,7 +238,11 @@ fn release(view: ptr) { Os.release(at = view) }
 // Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
 fn map(plan: ptr, handle: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
-  if Http.open(name = digest_at(plan), most = Http.object_most, to = &opened) != .got {
+  if ChannelDownloads.open_or_download(
+    name = digest_at(plan),
+    most = ChannelDownloads.object_most,
+    to = &opened,
+  ) != .got {
     return u32(Pkm.Refusal.unverified)
   }
   let read = stack(Plan.Plan)
@@ -484,7 +494,7 @@ fn save(worlds: ptr, count: u32, wanted: ptr) {
   Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
 }
 
-// saved: opens a local save or recording without network access. Sets *view and *length until release().
+// saved: opens a local save or replay without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   let opened = stack(Texts.Cursor)

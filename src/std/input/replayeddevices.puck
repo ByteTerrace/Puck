@@ -1,19 +1,11 @@
-/// Devices that nobody holds: a text says what a player does and when, and this makes the reports of a real device of
-/// it, byte by byte, which take the way of all others. So a world, a driver and the whole of a node can be tried on a
-/// machine where nothing is plugged in, the same way each time (`spec/input.md` §7, `PUCK_INPUT`).
+/// The devices of a replay that people read ([ReplayFiles]): what its players do goes into the stream of events in
+/// which all devices are heard, so a world, a driver and the whole of a node can be tried on a machine where nothing is
+/// plugged in (`spec/input.md` §10).
 ///
-///     # milliseconds, and what happens then
-///     0    size 1280 800
-///     0    gamepad 1 deck
-///     100  stick 1 left 0 -1
-///     400  press 1 south
-///     450  release 1 south
-///     500  turn 1 0 0.25 0
-///     900  key w down
-///     950  mouse 30 -4
-///     1000 text Hello
-///     1200 leave 1
-module ScriptedDevices
+/// A tick has its events, and no clock says when. Each has a time all the same, that of a player whose ticks take
+/// exactly as long as the world says, so each machine and each run hears the same. A gamepad of a model makes the
+/// reports of a real one, byte by byte, which its real driver reads. One without a model is heard as it is.
+module ReplayedDevices
 import Controls
 import Crcs
 import PlayerDevices
@@ -22,286 +14,227 @@ import Drivers
 import Gamepads
 import GamepadModels
 import GamepadReports
+import ReplayFiles
 import SplitMix64
-import Texts
 import Utf8
-import Views
-
-/// How many gamepads a text can have.
-export const gamepads_most: u32 = 4
 
 /// A gamepad that is played.
 export struct Played {
   is_there: bool = false
+  is_plain: bool = false       /// Whether no driver reads it.
   device: GamepadReports.Device
   now: GamepadReports.Report = GamepadReports.Report()  /// What it is made to do,
   rate: fixed64x3 = fixed64x3(0)              /// how fast it turns around each axis, in turns per second,
   pull: fixed64x3 = fixed64x3(0)              /// and what it feels, in g.
-  told: GamepadReports.Report = GamepadReports.Report()
-  owes: u32 = 0                /// How long ago the next report should have come, in microseconds.
   packet: u32 = 0
+  sent: u64 = 0                    /// When the last report came, in microseconds of the replay.
   micros: u32 = 0                  /// The clock of the device.
 }
 
-/// A text and how far it is. Zeros and [begin] begin with it.
-export struct Script {
-  gamepads: [Played; gamepads_most]
-  read: u64                    // The bytes that are done,
-  began: u64                   // and when it began, in nanoseconds of the system.
-  last: u64
-  wrong: u32                   /// The first line that nobody understands, from 1 on, or 0.
-  line: u32
+/// A replay and how far it is. Zeros and [begin] begin with it.
+export struct Replay {
+  reader: ReplayFiles.Reader
+  head: ReplayFiles.Head
+  gamepads: [Played; ReplayFiles.gamepads_most]
+  step: ReplayFiles.Step                       // The line that comes next, if [waits].
+  waits: bool
+  /// What the lines of the last tick say that is not for a device: `seat`, `holds` and `end`.
+  beside: [ReplayFiles.Step; ReplayFiles.beside_most]
+  count: u32 in 0..=ReplayFiles.beside_most
 }
 
-/// Begins at [now].
-export positional fn begin(r: &Script, now: u64) {
-  r.began = now
-  r.last = now
+/// Begins with [text]. Returns `false` if it is no replay ([ReplayFiles.Reader.wrong] says why).
+export positional fn begin(r: &Replay, text: [u8]) -> bool {
+  let whole = stack(ReplayFiles.Reader)
+  if not whole.check(text, stack(ReplayFiles.Head)) {
+    r.reader = whole
+    return false
+  }
+  r.reader = ReplayFiles.Reader()
+  r.reader.open(text)
+  let good = r.reader.read_head(&r.head)
+  r.waits = r.reader.read_step(&r.step)
+  return good
 }
 
-/// Whether the text is over.
-export positional fn is_over(r: &Script, text: [u8]) -> bool { return r.read >= length(text) }
+/// When [tick] is over in microseconds of the replay, whose ticks begin with 1, at [rate] in a second.
+export positional fn end_of(tick: u64, rate: u32) -> u64 {
+  let own = max(rate, 1)
+  let count = min(tick, ReplayFiles.tick_most)
+  return count / own * 1000000 + count % own * 1000000 / own
+}
 
-/// Does all that is to be done until [now], and lets each gamepad send its report.
-export positional fn play(r: &Script, text: [u8], ring: &Devices.Ring, now: u64) {
-  let time = Devices.time_at(ring = &ring, now = now)
-  let passed = wrap(now - r.began) / 1000000
-  for turn in 0..4096 {
-    let rest = text[r.read..] else ""
-    if length(rest) == 0 { break }
-    let end = Texts.end_of_part(rest, '\n')
-    let line = Texts.trimmed(rest[0..Texts.end_of_part(rest[0..end], '#')])
-    if length(line) != 0 {
-      let words = stack(Texts.Cursor(rest = line))
-      let when: u64? = Texts.parse_u64(text = next(&words))
-      if let due = when {
-        if due > passed { break }
-        if not does(&r, &words, &ring, time) and r.wrong == 0 { r.wrong = sat(r.line + 1) }
-        // What a hand does comes in a report of its own, also if the next line comes at the same time.
-        for k in 0..gamepads_most {
-          let one = &r.gamepads[k]
-          if one.is_there and one.now != one.told {
-            sends(&one, &ring, 0, time, now)
-            one.told = one.now
-          }
-        }
-      } else if r.wrong == 0 {
-        r.wrong = sat(r.line + 1)
+/// Puts into [ring] all that happens up to the end of [tick], which is one more than the last time, or later. What is
+/// not for a device then stands in [Replay.beside].
+export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32) {
+  let ends = end_of(tick, rate)
+  r.count = 0
+  while r.waits and r.step.tick <= tick bound greatest(u32) {
+    let s = r.step
+    // A replay can say more microseconds than a tick has. They are its end.
+    let at = min(sat(end_of(sat(s.tick - 1), rate) + s.after), end_of(s.tick, rate))
+    if s.act == .seat or s.act == .holds or s.act == .end {
+      if r.count < ReplayFiles.beside_most and s.tick == tick {
+        r.beside[r.count] = s
+        r.count += 1
       }
-    }
-    r.line = sat(r.line + 1)
-    r.read = min(wrap(r.read + end + 1), length(text))
-  }
-  let step = u32(min(wrap(now - r.last) / 1000, 1000000))
-  r.last = now
-  for k in 0..gamepads_most {
-    let one = &r.gamepads[k]
-    if not one.is_there { continue }
-    // It tells its state all the time, as often as such a device does.
-    let period: u32 = match one.device.family { switch_pro { 15000 } steam { 9000 } else { 4000 } }
-    one.owes = min(sat(one.owes + step), 1000000)
-    while one.owes >= period bound 256 else { return } {
-      one.owes = sat(one.owes - period)
-      wrap(one.packet += 1)
-      sends(&one, &ring, period, wrap(time - one.owes), now)
-    }
-  }
-}
-
-positional fn next(words: &Texts.Cursor) -> [u8] {
-  let word = words.read_part(' ')
-  words.rest = Texts.trimmed(words.rest)
-  return word
-}
-positional fn fraction(words: &Texts.Cursor) -> fixed64? { return Texts.parse_fixed64(text = next(&words)) }
-positional fn whole(words: &Texts.Cursor) -> i32? {
-  let word = next(&words)
-  let value = Texts.parse_i128(text = word) else { return none }
-  return i32(value) else none
-}
-
-// The mouse and the keyboard are the device 0.
-positional fn put(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i32, time: u32) -> bool {
-  return ring.put(kind = kind, code = code, device = 0, value = value, time = time)
-}
-
-// Does what one line says. Returns `false` if it says nothing that is known.
-positional fn does(r: &Script, words: &Texts.Cursor, ring: &Devices.Ring, time: u32) -> bool {
-  let what = next(&words)
-  if what == "text" or what == "compose" {
-    let kind: Devices.Kind = if what == "text" then .text else .composing
-    if kind == .composing { let _ = put(&ring, .composing, 0, i32(min(length(words.rest), 255)), time) }
-    var at: u32 = 0
-    while at < length(words.rest) bound 4096 else { return false } {
-      let one = Utf8.decode(bytes = words.rest, at = at)
-      if one.valid and one.scalar < Utf8.scalar_end {
-        let _ = ring.put_scalar(kind = kind, scalar = one.scalar, time = time)
-      }
-      at = sat(at + max(one.length, 1))
-    }
-    return true
-  }
-  if what == "key" {
-    let word = next(&words)
-    let place = Texts.parse_u64(text = word) else Controls.number(name = word)
-    let how = next(&words)
-    if place == 0 or place > 255 { return false }
-    if how != "up" { let _ = put(&ring, .key, u16(place), 1, time) }
-    if how != "down" { let _ = put(&ring, .key, u16(place), 0, time) }
-    return true
-  }
-  if what == "close" { return put(&ring, .window, u16(Devices.Told.close), 0, time) }
-  if what == "blur" { return put(&ring, .window, u16(Devices.Told.blur), 0, time) }
-  if what == "click" {
-    let word = next(&words)
-    let how = next(&words)
-    let nth: u16 = if word == "left" then 1 else if word == "right" then 2 else if word == "middle" then 3 else 0
-    if nth == 0 { return false }
-    if how != "up" { let _ = put(&ring, .pointer_button, nth, 1, time) }
-    if how != "down" { let _ = put(&ring, .pointer_button, nth, 0, time) }
-    return true
-  }
-  if what == "touch" or what == "pen" {
-    let id = whole(&words) else { return false }
-    let how = next(&words)
-    let phase: Devices.Phase = if how == "down" then .begin else if how == "up" then .end else .move
-    let x = whole(&words) else 0
-    let y = whole(&words) else 0
-    let sort: PlayerDevices.Sort = if what == "pen" then .pen else .finger
-    let code = Devices.contact_code(sort = sort, id = u32(clamp(id, 0, 63)), phase = phase)
-    if let force = fraction(&words) {
-      let _ = put(&ring, .force, code, i32(clamp(floor(force * 65535), 0, 65535)), time)
-    }
-    return put(&ring, .contact, code, Controls.pair(x, y), time)
-  }
-  if what == "size" or what == "mouse" or what == "point" or what == "wheel" {
-    let x = whole(&words) else { return false }
-    let y = whole(&words) else 0
-    if what == "size" { return put(&ring, .window, u16(Devices.Told.size), Controls.pair(y, x), time) }
-    if what == "wheel" { return put(&ring, .pointer, u16(Devices.Pointer.wheel), sat(x * 120), time) }
-    let sort: Devices.Pointer = if what == "mouse" then .motion else .place
-    return put(&ring, .pointer, u16(sort), Controls.pair(x, y), time)
-  }
-  let number = whole(&words) else { return false }
-  let k = number - 1
-  if k < 0 or k >= i32(gamepads_most) { return false }
-  let one = &r.gamepads[k]
-  if what == "gamepad" {
-    let family = named(word = next(&words)) else { return false }
-    one = Played()
-    one.is_there = true
-    Drivers.begin(&one.device, family.vendor, family.product, next(&words) == "air", .all, u32(number))
-    one.pull = (0, 1, 0)
-    one.now.left = 0
-    return true
-  }
-  if not one.is_there { return false }
-  if what == "leave" {
-    one.is_there = false
-    return Drivers.leave(&one.device, &ring, time)
-  }
-  if what == "press" or what == "release" {
-    while length(words.rest) != 0 bound 33 else { return false } {
-      let button = button_named(word = next(&words)) else { return false }
-      if what == "press" {
-        one.now.buttons = one.now.buttons | button
-      } else {
-        one.now.buttons = one.now.buttons & ~button
-      }
-      let far: u16 in 0..=32767 = if what == "press" then 32767 else 0
-      if button == .left_trigger { one.now.left_trigger = far }
-      if button == .right_trigger { one.now.right_trigger = far }
-    }
-    return true
-  }
-  if what == "stick" or what == "trigger" or what == "finger" {
-    let side = next(&words)
-    if side != "left" and side != "right" { return false }
-    if side == "right" and next_is(&words, "up") {
-      one.now.touch = GamepadReports.Touch()
-      return what == "finger"
-    }
-    if side == "left" and next_is(&words, "up") {
-      one.now.touch_left = GamepadReports.Touch()
-      return what == "finger"
-    }
-    let first = fraction(&words) else { return false }
-    let x = clamp(first, -1, 1)
-    let y = clamp(fraction(&words) else 0, -1, 1)
-    if what == "stick" {
-      let to = Controls.pair(i32(round(x * 32767)), i32(round(y * 32767)))
-      if side == "left" { one.now.left = to } else { one.now.right = to }
-    } else if what == "trigger" {
-      let to = u16(clamp(round(x * 32767), 0, 32767))
-      if side == "left" { one.now.left_trigger = to } else { one.now.right_trigger = to }
     } else {
-      let to = GamepadReports.Touch(
-        is_down = true,
-        x = u16(clamp(round(x * 65535), 0, 65535)),
-        y = u16(clamp(round(y * 65535), 0, 65535)),
+      r.report(&ring, at)
+      r.does(&ring, s, at)
+    }
+    r.waits = r.reader.read_step(&r.step)
+  }
+  r.report(&ring, ends)
+}
+
+// Lets each gamepad send the reports that come until [at], as often as such a device does.
+positional fn report(r: &Replay, ring: &Devices.Ring, at: u64) {
+  for k in 0..ReplayFiles.gamepads_most {
+    let one = &r.gamepads[k]
+    if not one.is_there or one.is_plain { continue }
+    let period: u64 = match one.device.family { switch_pro { 15000 } steam { 9000 } else { 4000 } }
+    while sat(at - one.sent) >= period bound greatest(u32) { one.sends(&ring, sat(one.sent + period)) }
+  }
+}
+
+positional fn put(ring: &Devices.Ring, kind: Devices.Kind, code: u16, value: i32, at: u64) -> bool {
+  // The mouse and the keyboard are the device 0.
+  return ring.put(kind = kind, code = code, device = 0, value = value, time = wrap(u32(at)))
+}
+
+positional fn does(r: &Replay, ring: &Devices.Ring, s: ReplayFiles.Step, at: u64) {
+  let x = i32(clamp(floor(s.at.x), -32768, 32767))
+  let y = i32(clamp(floor(s.at.y), -32768, 32767))
+  match s.act {
+    key {
+      if s.down { let _ = put(&ring, .key, u16(min(s.number, 255)), 1, at) }
+      if s.up { let _ = put(&ring, .key, u16(min(s.number, 255)), 0, at) }
+    }
+    click {
+      if s.down { let _ = put(&ring, .pointer_button, u16(min(s.number, 16)), 1, at) }
+      if s.up { let _ = put(&ring, .pointer_button, u16(min(s.number, 16)), 0, at) }
+    }
+    mouse { let _ = put(&ring, .pointer, u16(Devices.Pointer.motion), Controls.pair(x, y), at) }
+    point { let _ = put(&ring, .pointer, u16(Devices.Pointer.place), Controls.pair(x, y), at) }
+    wheel {
+      let up = i32(clamp(round(s.at.x * 120), -32767, 32767))
+      let across = i32(clamp(round(s.at.y * 120), -32767, 32767))
+      if up != 0 { let _ = put(&ring, .pointer, u16(Devices.Pointer.wheel), up, at) }
+      if across != 0 { let _ = put(&ring, .pointer, u16(Devices.Pointer.wheel_across), across, at) }
+    }
+    touch, pen {
+      let phase: Devices.Phase = if s.down then .begin else if s.up then .end else .move
+      let sort: PlayerDevices.Sort = if s.act == .pen then .pen else .finger
+      let code = Devices.contact_code(sort = sort, id = min(s.number, 63), phase = phase)
+      if s.force != 1 { let _ = put(&ring, .force, code, i32(clamp(floor(s.force * 65535), 0, 65535)), at) }
+      let _ = put(&ring, .contact, code, Controls.pair(x, y), at)
+    }
+    size { let _ = put(&ring, .window, u16(Devices.Told.size), Controls.pair(y, x), at) }
+    blur { let _ = put(&ring, .window, u16(Devices.Told.blur), 0, at) }
+    text { put_text(&ring, .text, s.words, at) }
+    compose {
+      let _ = put(&ring, .composing, 0, i32(min(length(s.words), 255)), at)
+      put_text(&ring, .composing, s.words, at)
+    }
+    gamepad, leave, press, release, stick, trigger, finger, turn, pull {
+      let one = &r.gamepads[s.player]
+      if s.act == .leave {
+        one.is_there = false
+        let _ = Drivers.leave(&one.device, &ring, wrap(u32(at)))
+        return
+      }
+      if s.act == .gamepad { one.takes(s, at) }
+      one.change(s)
+      one.sends(&ring, at)
+    }
+    none, seat, holds, end { }
+  }
+}
+
+positional fn put_text(ring: &Devices.Ring, kind: Devices.Kind, words: [u8], time: u64) {
+  var at: u32 = 0
+  while at < length(words) bound 4096 else { return } {
+    let one = Utf8.decode(bytes = words, at = at)
+    if one.valid and one.scalar < Utf8.scalar_end {
+      let _ = ring.put_scalar(kind = kind, scalar = one.scalar, time = wrap(u32(time)))
+    }
+    at = sat(at + max(one.length, 1))
+  }
+}
+
+positional struct Ids { vendor: u16 product: u16 }
+positional fn ids_of(model: ReplayFiles.Model) -> Ids {
+  return match model {
+    plain { Ids(0, 0) }
+    deck { Ids(GamepadModels.valve, 0x1205) }
+    dualsense { Ids(GamepadModels.sony, 0x0CE6) }
+    edge { Ids(GamepadModels.sony, GamepadModels.edge) }
+    switch_pro { Ids(GamepadModels.nintendo, 0x2009) }
+    steam { Ids(GamepadModels.valve, 0x1102) }
+    triton { Ids(GamepadModels.valve, 0x1302) }
+  }
+}
+
+positional fn takes(p: &Played, s: ReplayFiles.Step, at: u64) {
+  let ids = ids_of(s.model)
+  p = Played()
+  p.is_there = true
+  p.is_plain = s.model == .plain
+  // The stream knows it by the number of its player.
+  Drivers.begin(&p.device, ids.vendor, ids.product, s.air, .all, s.player + 1)
+  if p.is_plain { p.device.teller.family = .gamepad }
+  p.pull = (0, 1, 0)
+  p.sent = at
+}
+
+// Has the gamepad do from now on what a line says.
+positional fn change(p: &Played, s: ReplayFiles.Step) {
+  let far: u16 in 0..=32767 = clamp(round(clamp(s.at.x, 0, 1) * 32767), 0, 32767)
+  match s.act {
+    press, release {
+      let is_down = s.act == .press
+      p.now.buttons = if is_down then p.now.buttons | s.buttons else p.now.buttons & ~s.buttons
+      let pulled: u16 in 0..=32767 = if is_down then 32767 else 0
+      if s.buttons & .left_trigger != .none { p.now.left_trigger = pulled }
+      if s.buttons & .right_trigger != .none { p.now.right_trigger = pulled }
+    }
+    stick {
+      let to = Controls.pair(
+        i32(clamp(round(s.at.x * 32767), -32767, 32767)),
+        i32(clamp(round(s.at.y * 32767), -32767, 32767)),
       )
-      if side == "left" { one.now.touch_left = to } else { one.now.touch = to }
+      if s.right { p.now.right = to } else { p.now.left = to }
     }
-    return true
-  }
-  if what == "turn" or what == "pull" {
-    let first = fraction(&words) else { return false }
-    let x = clamp(first, -5, 5)
-    let y = clamp(fraction(&words) else 0, -5, 5)
-    let z = clamp(fraction(&words) else 0, -5, 5)
-    if what == "turn" { one.rate = (x, y, z) } else { one.pull = (x, y, z) }
-    return true
-  }
-  // A report as it is, in hexadecimal digits.
-  if what == "report" {
-    let bytes = stack([u8; 128])
-    var count: u64 in 0..=128 = 0
-    while length(words.rest) != 0 bound 129 else { return false } {
-      let byte = Texts.parse_hexadecimal(text = next(&words)) else { return false }
-      if byte > 255 or count >= 128 { return false }
-      bytes[count] = u8(byte)
-      count += 1
+    trigger { if s.right { p.now.right_trigger = far } else { p.now.left_trigger = far } }
+    finger {
+      let to = if s.down
+          then GamepadReports.Touch(
+            is_down = true,
+            x = u16(clamp(round(s.at.x * 65535), 0, 65535)),
+            y = u16(clamp(round(s.at.y * 65535), 0, 65535)),
+          )
+          else GamepadReports.Touch()
+      if s.right { p.now.touch = to } else { p.now.touch_left = to }
     }
-    Drivers.hear(&one.device, &ring, bytes[0..count], time, wrap(ring.opened + u64(time) * 1000))
-    return true
+    turn { p.rate = (clamp(s.at.x, -5, 5), clamp(s.at.y, -5, 5), clamp(s.z, -5, 5)) }
+    pull { p.pull = (clamp(s.at.x, -5, 5), clamp(s.at.y, -5, 5), clamp(s.z, -5, 5)) }
+    else { }
   }
-  return false
-}
-
-// Takes [word] if it is the next one.
-positional fn next_is(words: &Texts.Cursor, word: [u8]) -> bool {
-  if not Views.equal(a = words.rest, b = word) { return false }
-  words.rest = ""
-  return true
-}
-
-positional struct Named { word: [u8] vendor: u16 product: u16 }
-const families: [Named] = [
-  ("dualsense", GamepadModels.sony, 0x0CE6), ("edge", GamepadModels.sony, GamepadModels.edge),
-  ("switch", GamepadModels.nintendo, 0x2009), ("steam", GamepadModels.valve, 0x1102),
-  ("triton", GamepadModels.valve, 0x1302), ("deck", GamepadModels.valve, 0x1205)
-]
-struct Ids { vendor: u16 = 0 product: u16 = 0 }
-fn named(word: [u8]) -> Ids? {
-  return first(for it in families where Views.equal(a = it.word, b = word) {
-    Ids(vendor = it.vendor, product = it.product)
-  })
-}
-
-// A button by the name that a file of bindings has for it, without the front of that.
-fn button_named(word: [u8]) -> Gamepads.Buttons? {
-  for nth in 0u32..32 {
-    let name = Controls.name(Controls.first_button + nth)
-    if Views.equal(a = name[8..] else "", b = word) { return Gamepads.Buttons(1u32 << nth) }
-  }
-  return none
 }
 
 // ---- The reports, made anew and not by what reads them
 
-// Lets a gamepad send one report, [step] microseconds after the last one.
-positional fn sends(p: &Played, ring: &Devices.Ring, step: u32, time: u32, now: u64) {
-  wrap(p.micros += step)
+// Lets a gamepad tell what it does [at] these microseconds of the replay, by a report if it has a driver.
+positional fn sends(p: &Played, ring: &Devices.Ring, at: u64) {
+  let time = wrap(u32(at))
+  let now = wrap(at * 1000)
+  wrap(p.micros += u32(sat(at - p.sent)))
+  p.sent = at
+  if p.is_plain {
+    p.device.teller.tell(&ring, p.now, time)
+    return
+  }
+  wrap(p.packet += 1)
   let out = stack([u8; 128])
   let count = compose(p = &p, out = &out)
   Drivers.hear(&p.device, &ring, out[0..count], time, now)
@@ -337,7 +270,7 @@ positional fn byte_of(axis: i16) -> u8 {
   return u8(clamp(far + 128, 0, 255))
 }
 positional fn trigger_of(value: u16, low: u32 in 0..=65535, high: u32 in 0..=65535) -> u32 {
-  return if value == 0 then 0 else min(low + u64(value) * sat(high - low) / 32767, 65535)
+  return if value == 0 then 0 else min(low + (u64(value) * sat(high - low) + 16383) / 32767, 65535)
 }
 
 positional fn compose_dualsense(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
@@ -475,7 +408,7 @@ positional fn put_two(out: &[u8; 128], at: u32 in 0..=100, x: i16, y: i16) {
   store(i16, &out[at..][0..2], x)
   store(i16, &out[at + 2..][0..2], y)
 }
-positional fn put_pad(out: &[u8; 128], at: u32 in 0..=100, touch: GamepadReports.Touch) {
+positional fn put_touchpad(out: &[u8; 128], at: u32 in 0..=100, touch: GamepadReports.Touch) {
   if touch.is_down { put_two(&out, at, i16(i32(touch.x) - 32768), i16(32767 - i32(touch.y))) }
 }
 positional fn put_sensors(p: &Played, out: &[u8; 128], at: u32 in 0..=90, turns_back: bool) {
@@ -498,11 +431,11 @@ positional fn compose_first(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   out[11] = u8(min(trigger_of(r.left_trigger, 8, 202), 255))
   out[12] = u8(min(trigger_of(r.right_trigger, 8, 202), 255))
   if r.touch_left.is_down {
-    put_pad(&out, 16, r.touch_left)
+    put_touchpad(&out, 16, r.touch_left)
   } else {
     put_two(&out, 16, Controls.lower(r.left), up(r.left))
   }
-  put_pad(&out, 20, r.touch)
+  put_touchpad(&out, 20, r.touch)
   put_sensors(&p, &out, 28, true)
   return 64
 }
@@ -546,9 +479,9 @@ positional fn compose_second(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   store(u16, &out[8..10], u16(min(trigger_of(r.right_trigger, 256, 32768), 65535)))
   put_two(&out, 10, Controls.lower(r.left), up(r.left))
   put_two(&out, 14, Controls.lower(r.right), up(r.right))
-  put_pad(&out, 18, r.touch_left)
+  put_touchpad(&out, 18, r.touch_left)
   store(u16, &out[22..24], r.touch_left.force / 2)
-  put_pad(&out, 24, r.touch)
+  put_touchpad(&out, 24, r.touch)
   store(u16, &out[28..30], r.touch.force / 2)
   store(u32, &out[30..34], p.micros)
   put_sensors(&p, &out, 34, false)
@@ -569,8 +502,8 @@ positional fn compose_deck(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
       | bit(has(&p, .right_stick_touch), 47)
       | bit(has(&p, .quick), 50)
   store(u64, &out[8..16], raw)
-  put_pad(&out, 16, r.touch_left)
-  put_pad(&out, 20, r.touch)
+  put_touchpad(&out, 16, r.touch_left)
+  put_touchpad(&out, 20, r.touch)
   put_sensors(&p, &out, 24, false)
   store(u16, &out[44..46], u16(min(trigger_of(r.left_trigger, 256, 32768), 65535)))
   store(u16, &out[46..48], u16(min(trigger_of(r.right_trigger, 256, 32768), 65535)))
@@ -587,15 +520,15 @@ struct Trial { ring: Devices.Ring state: Devices.Connected played: Played now: u
 
 fn begins(t: &Trial, vendor: u16, product: u16, is_bluetooth: bool) {
   t.ring.open(0)
-  t.now = 1000000000
+  t.now = 1000000
   Drivers.begin(&t.played.device, vendor, product, is_bluetooth, .all, 1)
   t.played.pull = (0, 1, 0)
+  t.played.sent = t.now
 }
 // Goes on by 4 ms.
 positional fn step(t: &Trial) {
-  wrap(t.now += 4000000)
-  wrap(t.played.packet += 1)
-  sends(&t.played, &t.ring, 4000, t.ring.time_at(t.now), t.now)
+  wrap(t.now += 4000)
+  t.played.sends(&t.ring, t.now)
   let _ = t.ring.take(&t.state)
 }
 
@@ -721,33 +654,47 @@ fn last_turning(slot: &Devices.Slot) -> i32 {
   return sum
 }
 
-// A text plays a world: the first line comes at once, and each other one in its time.
+// What two players do, and what comes of it in each tick. The same text gives the same stream, whoever asks how often.
+struct Stand { ring: Devices.Ring state: Devices.Connected replay: Replay }
+const two_players: [u8] = """
+world any
+seed 1
+1  size 1280 800
+1  gamepad 1 deck          # A remark.
+1  gamepad 2
+2  press 1 south left_shoulder
+2+8000 release 1 south
+3  stick 1 left 0.5 -1
+3  stick 2 left -1 0
+3  key w down
+4  mouse 3 -4
+4  text hi
+4  seat any 0 00ff
+5  leave 1
+5  end
+"""
+positional fn plays(t: &Stand, tick: u64) {
+  t.replay.play(&t.ring, tick, 60)
+  let _ = t.ring.take(&t.state)
+}
 example {
-  let r = stack(Script)
-  let ring = stack(Devices.Ring)
-  let state = stack(Devices.Connected)
-  let text = """
-  0  size 1280 800
-  0  gamepad 1 deck          # A remark.
-  8  press 1 south left_shoulder
-  12 release 1 south
-  16 stick 1 left 0.5 -1
-  16 key w down
-  20 mouse 3 -4
-  20 text hi
-  40 leave 1
-  44 nonsense
-  """
-  ring.open(0)
-  r.begin(0)
-  for ms in 0u64..5 { r.play(text, &ring, ms * 4000000) }
-  let _ = ring.take(&state)
-  let slot = &state.entries[0]
+  let t = stack(Stand)
+  t.ring.open(0)
+  t.replay.begin(two_players)
+  for k in 0u32..4 { t.state.entries[k].device = k + 1 }
+  for tick in 1u64..4 { t.plays(tick) }
+  let slot = &t.state.entries[0]
+  let other = &t.state.entries[1]
   slot.is_here and slot.family == .deck and slot.pressed == .south | .left_shoulder and slot.buttons == .left_shoulder
-  is_near(a = slot.sticks[0], b = Controls.pair(16384, -32767), by = 2) and state.width == 1280 and state.height == 800
-  PlayerDevices.is_down(devices = state.devices_of(player = 0, now = 16000, moves = false), key = 17)
-  not r.is_over(text)
-  for ms in 5u64..12 { r.play(text, &ring, ms * 4000000) }
-  let _ = ring.take(&state)
-  not slot.is_here and state.keys.moved[0] == 3 and state.keys.typed == 2 and r.is_over(text) and r.wrong == 10
+  is_near(a = slot.sticks[0], b = Controls.pair(16384, -32767), by = 2)
+      and t.state.width == 1280
+      and t.state.height == 800
+  other.is_here and other.family == .gamepad and other.sticks[0] == Controls.pair(-32767, 0)
+  PlayerDevices.is_down(devices = t.state.devices_of(player = 0, now = 50000, moves = false), key = 17)
+  t.replay.count == 0
+  t.plays(4)
+  t.replay.count == 1 and t.replay.beside[0].act == .seat and t.replay.beside[0].words == "00ff"
+  t.plays(5)
+  not slot.is_here and other.is_here and t.state.keys.moved[0] == 3 and t.state.keys.typed == 2
+  t.replay.count == 1 and t.replay.beside[0].act == .end and not t.replay.waits
 }

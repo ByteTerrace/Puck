@@ -3040,7 +3040,7 @@ export positional fn cut(c: &Checking.Checking, node: u32) -> Checking.Found {
       then "`wrap` needs integers or `unit64`\nhelp: Remove `wrap` or convert the operands."
       else if c.kind(inner) == .Binary and c.own(inner) == "/"
       then "Division cannot saturate\nhelp: Remove `sat` from this division."
-      else "`sat` needs integer arithmetic\nhelp: Use `clamp` for fixed-point bounds."
+      else "`sat` needs integers or `unit64`\nhelp: Use `clamp` for fixed-point bounds."
   b.tell(.T019, at.start, at.end, words, c.tree.text_of(inner), "")
   b.more(at.start, at.end, if c.tree.adds(argument) then "\nplaceholder: {a}" else "\nplaceholder: ({a})")
   return Checking.Found()

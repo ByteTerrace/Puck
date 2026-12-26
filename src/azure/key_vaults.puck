@@ -12,7 +12,8 @@
 raw module KeyVaults
 import Credentials
 import Entra
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import JsonRooms
 import JsonTrees
@@ -23,7 +24,6 @@ import Surroundings
 import Texts
 import Trusted
 import Urls
-import Wires
 
 const api: [u8] = "api-version=7.4"
 
@@ -49,16 +49,22 @@ positional fn reach(j: &Jobs.Job, vault: [u8], to: &Reach) -> bool {
     to = Reach(scope = Texts.nth_part(kept, '|', 0), tenant = Texts.nth_part(kept, '|', 1))
     return true
   }
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(method = "GET", url = j.room.joined([vault, "/secrets?maxresults=1&", api])),
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([vault, "/secrets?maxresults=1&", api])),
   ))
-  let reply = stack(Exchanges.Reply)
-  if not Exchanges.send(&j, &ask, &reply) { return false }
-  if reply.status != 401 {
-    return Exchanges.refuse(&j, &reply, "asking a vault what lets one in", "", "it should have named its tenant")
+  let response = stack(HttpRequests.Response)
+  if not HttpRequests.send(&j, &request, &response) { return false }
+  if response.status != 401 {
+    return HttpRequests.fail_with_status(
+      &j,
+      &response,
+      "asking a vault what lets one in",
+      "",
+      "it should have named its tenant",
+    )
   }
-  var resource = Credentials.challenge(&reply, "Bearer", "resource")
-  if resource == "" { resource = Credentials.challenge(&reply, "Bearer", "scope") }
+  var resource = Credentials.challenge(&response, "Bearer", "resource")
+  if resource == "" { resource = Credentials.challenge(&response, "Bearer", "scope") }
   let bare = ManagedIdentities.resource_of(resource)
   let at = stack(Urls.Url)
   let own = stack(Urls.Url)
@@ -72,7 +78,7 @@ positional fn reach(j: &Jobs.Job, vault: [u8], to: &Reach) -> bool {
       ["the vault wants a token for `", at.host, "`, which is not the domain that it lies in, so it gets none"],
     )
   }
-  to = Reach(scope = j.room.joined([bare, "/.default"]), tenant = Entra.challenged_tenant(&reply))
+  to = Reach(scope = j.room.joined([bare, "/.default"]), tenant = Entra.challenged_tenant(&response))
   let b = &j.base_of()[0]
   b.lock()
   Jobs.set(&b, known, j.room.joined([to.scope, "|", to.tenant]))
@@ -103,21 +109,27 @@ positional fn call(
   }
   let own = stack(Reach(scope = "", tenant = ""))
   if not reach(&j, vault, &own) { return false }
-  let headers: [Wires.Header] = j.room.copy(stack([
-    Wires.Header(name = "Accept", value = "application/json"),
-    Wires.Header(name = "Content-Type", value = "application/json")
+  let headers: [Http.Header] = j.room.copy(stack([
+    Http.Header(name = "Accept", value = "application/json"),
+    Http.Header(name = "Content-Type", value = "application/json")
   ]))
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(method = method, url = url, body = body),
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = method, url = url, body = body),
     headers = headers[0..if length(body) > 0 then 2 else 1] else [],
   ))
-  let reply = stack(Exchanges.Reply)
+  let response = stack(HttpRequests.Response)
   let want = stack(Credentials.Want(scope = own.scope, origin = vault, tenant = own.tenant))
-  if not Credentials.send(&j, &who, &want, &ask, &reply) { return false }
-  let is_read = d.read_from(reply.body, &j.room)
-  if reply.status >= 300 {
+  if not Credentials.send(&j, &who, &want, &request, &response) { return false }
+  let is_read = d.read_from(response.body, &j.room)
+  if response.status >= 300 {
     let mistake = d.member(0, "error")
-    return Exchanges.refuse(&j, &reply, what, d.text(d.member(mistake, "code")), d.text(d.member(mistake, "message")))
+    return HttpRequests.fail_with_status(
+      &j,
+      &response,
+      what,
+      d.text(d.member(mistake, "code")),
+      d.text(d.member(mistake, "message")),
+    )
   }
   return is_read or j.fail(.failed, [what, ": the answer cannot be read"])
 }

@@ -10,7 +10,8 @@ raw module ManagedIdentities
 import Admissions
 import Credentials
 import Dates
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import JsonTrees
 import Lists
@@ -18,7 +19,6 @@ import Secrets
 import Surroundings
 import Texts
 import Urls
-import Wires
 
 /// By what a user-assigned identity is named.
 export enum Kind { system client object resource }
@@ -72,10 +72,10 @@ example {
   resource_of("https://a.example//.default") == "https://a.example/"
 }
 
-fn hear(job: ptr, own: ptr, want: ptr, reply: ptr) -> u32 {
+fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   // An identity has one tenant, and a claims challenge is answered with a new token.
   let wanted = &Credentials.want_at(want)[0]
-  let answer = &view_from_pointer(&[Exchanges.Reply], reply, 1)[0]
+  let answer = &view_from_pointer(&[HttpRequests.Response], response, 1)[0]
   if answer.status != 401 or wanted.is_new or Credentials.challenge(&answer, "Bearer", "claims") == "" { return 0 }
   wanted.is_new = true
   return 1
@@ -151,45 +151,45 @@ positional fn id_name(kind: Kind, resource_name: [u8]) -> [u8] {
 }
 
 // Sends one request to the endpoint of a host. What is the matter with an answer is for [take] to say.
-positional fn ask(
+positional fn send_request(
   j: &Jobs.Job,
   method: [u8],
   url: [u8],
   body: [u8],
-  headers: [Wires.Header],
-  connecting: u32,
+  headers: [Http.Header],
+  connect_timeout: u32,
   tries: u32,
   pin: [u8],
-  reply: &Exchanges.Reply,
+  response: &HttpRequests.Response,
 ) -> bool {
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(
       method = method,
       url = url,
       body = body,
-      is_empty = method == "POST",
-      patience = 30000,
-      connecting = connecting,
+      sends_zero_length = method == "POST",
+      idle_timeout = 30000,
+      connect_timeout = connect_timeout,
       pin = pin,
     ),
     headers = j.room.copy(headers),
     most = 1 << 20,
     tries = tries,
   ))
-  return Exchanges.send(&j, &ask, &reply)
+  return HttpRequests.send(&j, &request, &response)
 }
 
-// Reads the token of [reply]. The answers of all hosts have the same members.
-positional fn take(j: &Jobs.Job, host: [u8], reply: &Exchanges.Reply, to: &Admissions.Grant) -> bool {
+// Reads the token of [response]. The answers of all hosts have the same members.
+positional fn take(j: &Jobs.Job, host: [u8], response: &HttpRequests.Response, to: &Admissions.Grant) -> bool {
   let d = stack(JsonTrees.Tree)
-  let is_read = d.read_from(reply.body, &j.room)
-  if reply.status != 200 {
+  let is_read = d.read_from(response.body, &j.room)
+  if response.status != 200 {
     var code = d.text_of("error")
     var message = d.text_of("error_description")
     if message == "" { message = d.text_of("message") }
     if code == "" { code = d.text(d.member(d.member(0, "error"), "code")) }
     if message == "" { message = d.text(d.member(d.member(0, "error"), "message")) }
-    return Exchanges.refuse(&j, &reply, j.room.joined(["managed identity of ", host]), code, message)
+    return HttpRequests.fail_with_status(&j, &response, j.room.joined(["managed identity of ", host]), code, message)
   }
   let token = d.text_of("access_token")
   if not is_read or token == "" {
@@ -222,9 +222,9 @@ positional fn by_app_service(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admis
     j.variable("IDENTITY_ENDPOINT"),
     ["api-version", "2019-08-01", "resource", resource, id_name(s.kind, "mi_res_id"), s.id],
   )
-  let headers = stack([Wires.Header(name = "X-IDENTITY-HEADER", value = j.variable("IDENTITY_HEADER"))])
-  let reply = stack(Exchanges.Reply)
-  return ask(&j, "GET", url, "", headers, 10000, 4, "", &reply) and take(&j, "the app", &reply, &to)
+  let headers = stack([Http.Header(name = "X-IDENTITY-HEADER", value = j.variable("IDENTITY_HEADER"))])
+  let response = stack(HttpRequests.Response)
+  return send_request(&j, "GET", url, "", headers, 10000, 4, "", &response) and take(&j, "the app", &response, &to)
 }
 
 // The endpoint has a certificate that the cluster made. Its thumbprint is in a variable, and no other one will do.
@@ -247,10 +247,10 @@ positional fn by_service_fabric(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Ad
     j.variable("IDENTITY_ENDPOINT"),
     ["api-version", "2020-05-01", "resource", resource, if s.kind == .object then "principalId" else "", s.id],
   )
-  let headers = stack([Wires.Header(name = "secret", value = j.variable("IDENTITY_HEADER"))])
-  let reply = stack(Exchanges.Reply)
-  return ask(&j, "GET", url, "", headers, 10000, 4, pin[0..if is_secret then 20 else 0] else "", &reply)
-      and take(&j, "Service Fabric", &reply, &to)
+  let headers = stack([Http.Header(name = "secret", value = j.variable("IDENTITY_HEADER"))])
+  let response = stack(HttpRequests.Response)
+  return send_request(&j, "GET", url, "", headers, 10000, 4, pin[0..if is_secret then 20 else 0] else "", &response)
+      and take(&j, "Service Fabric", &response, &to)
 }
 
 positional fn by_machine_learning(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Grant) -> bool {
@@ -264,11 +264,12 @@ positional fn by_machine_learning(j: &Jobs.Job, s: &Setup, resource: [u8], to: &
     ["api-version", "2017-09-01", "resource", resource, if id == "" then "" else "clientid", id],
   )
   let headers = stack([
-    Wires.Header(name = "Metadata", value = "true"),
-    Wires.Header(name = "secret", value = j.variable("MSI_SECRET"))
+    Http.Header(name = "Metadata", value = "true"),
+    Http.Header(name = "secret", value = j.variable("MSI_SECRET"))
   ])
-  let reply = stack(Exchanges.Reply)
-  return ask(&j, "GET", url, "", headers, 10000, 4, "", &reply) and take(&j, "Machine Learning", &reply, &to)
+  let response = stack(HttpRequests.Response)
+  return send_request(&j, "GET", url, "", headers, 10000, 4, "", &response)
+      and take(&j, "Machine Learning", &response, &to)
 }
 
 positional fn by_cloud_shell(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Grant) -> bool {
@@ -277,12 +278,12 @@ positional fn by_cloud_shell(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admis
   }
   let body = address_of(&j, "", ["resource", resource])
   let headers = stack([
-    Wires.Header(name = "Metadata", value = "true"),
-    Wires.Header(name = "Content-Type", value = "application/x-www-form-urlencoded")
+    Http.Header(name = "Metadata", value = "true"),
+    Http.Header(name = "Content-Type", value = "application/x-www-form-urlencoded")
   ])
-  let reply = stack(Exchanges.Reply)
-  return ask(&j, "POST", j.variable("MSI_ENDPOINT"), body[1..] else "", headers, 10000, 4, "", &reply)
-      and take(&j, "Cloud Shell", &reply, &to)
+  let response = stack(HttpRequests.Response)
+  return send_request(&j, "POST", j.variable("MSI_ENDPOINT"), body[1..] else "", headers, 10000, 4, "", &response)
+      and take(&j, "Cloud Shell", &response, &to)
 }
 
 // Whether [path] is a key that the agent of Arc writes: a `.key` in its own folder. Whoever could name another file in the
@@ -310,11 +311,11 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
     endpoint,
     ["api-version", "2020-06-01", "resource", resource, id_name(s.kind, "msi_res_id"), s.id],
   )
-  let metadata = Wires.Header(name = "Metadata", value = "true")
-  let reply = stack(Exchanges.Reply)
-  if not ask(&j, "GET", url, "", stack([metadata]), 10000, 4, "", &reply) { return false }
-  if reply.status == 401 {
-    let path = j.room.copy(Credentials.challenge(&reply, "Basic", "realm"))
+  let metadata = Http.Header(name = "Metadata", value = "true")
+  let response = stack(HttpRequests.Response)
+  if not send_request(&j, "GET", url, "", stack([metadata]), 10000, 4, "", &response) { return false }
+  if response.status == 401 {
+    let path = j.room.copy(Credentials.challenge(&response, "Basic", "realm"))
     if not is_agent_key(&j, path) {
       return j.fail(
         .failed,
@@ -329,14 +330,14 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
         ],
       )
     }
-    let authorization = Wires.Header(name = "Authorization", value = j.room.joined(["Basic ", key]))
-    if not ask(&j, "GET", url, "", stack([metadata, authorization]), 10000, 4, "", &reply) { return false }
+    let authorization = Http.Header(name = "Authorization", value = j.room.joined(["Basic ", key]))
+    if not send_request(&j, "GET", url, "", stack([metadata, authorization]), 10000, 4, "", &response) { return false }
   }
-  if not take(&j, "Azure Arc", &reply, &to) { return false }
+  if not take(&j, "Azure Arc", &response, &to) { return false }
   if s.kind == .system { return true }
   // An agent that knows no user-assigned identities gives the token of the machine, and says so.
   let d = stack(JsonTrees.Tree)
-  let _ = d.read_from(reply.body, &j.room)
+  let _ = d.read_from(response.body, &j.room)
   var told = match s.kind {
     system { "" }
     client { d.text_of("client_id") }
@@ -362,34 +363,38 @@ positional fn by_machine(j: &Jobs.Job, s: &Setup, resource: [u8], is_chained: bo
     j.room.joined([base, "/metadata/identity/oauth2/token"]),
     ["api-version", "2018-02-01", "resource", resource, id_name(s.kind, "msi_res_id"), s.id],
   )
-  let reply = stack(Exchanges.Reply)
+  let response = stack(HttpRequests.Response)
   if is_chained {
     // Without the header the endpoint says 400 at once. So a machine that has none costs a second, and not the tries of a
     // real request.
-    if not ask(&j, "GET", url, "", [], 1000, 1, "", &reply) {
+    if not send_request(&j, "GET", url, "", [], 1000, 1, "", &response) {
       return j.fail(.unavailable, ["managed identity: no endpoint for identities answers here"])
     }
   }
-  let headers = stack([Wires.Header(name = "Metadata", value = "true")])
+  let headers = stack([Http.Header(name = "Metadata", value = "true")])
   // 404 and 410 pass as well here: the endpoint is being updated, for 70 seconds at most.
   for turn in 0..6 {
-    let is_answered = ask(&j, "GET", url, "", headers, if is_chained then 1000 else 3000, 1, "", &reply)
+    let is_answered = send_request(&j, "GET", url, "", headers, if is_chained then 1000 else 3000, 1, "", &response)
     if not is_answered {
       if turn >= 2 or is_chained {
         return j.fail(.unavailable, ["managed identity: no endpoint for identities answers here"])
       }
     } else {
-      if reply.status == 200 { return take(&j, "the machine", &reply, &to) }
-      let _ = take(&j, "the machine", &reply, &to)
-      if reply.status == 400 or reply.status == 403 {
+      if response.status == 200 { return take(&j, "the machine", &response, &to) }
+      let _ = take(&j, "the machine", &response, &to)
+      if response.status == 400 or response.status == 403 {
         // No identity was assigned, or a proxy answers in its place.
         j.why = .unavailable
         return false
       }
-      if not Exchanges.may_pass(reply.status, .nothing) and reply.status != 404 and reply.status != 410 { return false }
+      if not HttpRequests.is_retryable(response.status, .nothing)
+          and response.status != 404
+          and response.status != 410 {
+        return false
+      }
     }
     // Two seconds, then twice as long each time; three seconds to begin with behind a 410.
-    let pause = (if reply.status == 410 then 3000u32 else 2000) << turn
+    let pause = (if response.status == 410 then 3000u32 else 2000) << turn
     if turn == 5 or j.left(greatest(u32)) <= pause { break }
     Surroundings.sleep(pause)
   }

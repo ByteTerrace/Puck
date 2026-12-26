@@ -1,0 +1,38 @@
+# Everything that a player can hold: keys, the mouse, a finger, words, and a DualSense that turns, whose reports take the
+# way of a real one. A second player has any gamepad, and one more comes over the air and leaves.
+world gloves
+seed 7
+
+1    size 1280 720
+1    gamepad 1 dualsense
+10   press 1 south left_shoulder
+10+4000 press 1 east
+12   release 1 south left_shoulder east
+20   stick 1 left 0.5 -0.25
+24   stick 1 right -1 1
+30   trigger 1 left 0.5
+40   turn 1 0 0.25 0
+70   turn 1 0 0 0
+80   finger 1 right 0.25 0.5
+90   finger 1 right up
+100  gamepad 2
+102  press 2 start
+104  release 2 start
+110  gamepad 3 switch air
+140  stick 3 left 1 0
+160  leave 3
+180  key w down
+184  key left_shift down
+186  key left_shift up
+190  key w up
+200  mouse 30 -4
+202  wheel -2
+204  click right
+210  touch 1 down 640 360
+216  touch 1 move 700 340
+220  touch 1 up 700 340
+230  key tab
+240  text Hello, # 1!
+260  holds gloves 85605be35bb277b15e52757138bf4f64
+300  holds gloves 2fefe98efc9f72fa96a5edb2a2a76fd5
+300  end

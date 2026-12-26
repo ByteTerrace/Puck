@@ -36,6 +36,8 @@ import States
 import Texts
 import Views
 import InputRequests
+import ReplayedDevices
+import ReplayFiles
 import WorldSets
 import Xxh128
 
@@ -94,13 +96,13 @@ struct Mapping { plan: [u8; 32] handle: u64 users: u32 }
 // A plan or a layout of the store, open for all worlds that read it.
 struct Object { name: [u8; 32] piece: Piece users: u32 }
 
-// Seat-command recording accumulated from tick 1 in the worlds pool (`spec/input.md` §2).
+// The replay of a world as it is recorded from tick 1 on, in the worlds pool (`spec/input.md` §2).
 struct Kept {
   memory: Piece
-  length: u64      // Bytes recorded so far; 0 when recording is disabled.
+  length: u64      // Bytes recorded so far; 0 when nothing is recorded.
   ticks: u64
   last: u64        // Offset of the record of the last tick.
-  full: bool       // The next tick did not fit; recording stopped before it.
+  full: bool       // The next tick did not fit, so the replay ends before it.
 }
 
 struct World {
@@ -123,7 +125,7 @@ struct World {
   current: u32 in 0..3     // Index of the generation whose arena is the world's state.
   tick: u64 chain: [u8; 32] hash: [u8; 16]
   origin: u64      // The time of the game (ns) for tick 0 at the rate that frames show; single word for atomic reads.
-  recording: [u8; 32] played: u64
+  replay: [u8; 32] played: u64
   generations: [Generation; 3]
   around: [Around; 2]
   candidate: Candidate
@@ -150,10 +152,10 @@ struct World {
   refused: bool    // Startup failed for a reason other than a missing or corrupt save.
   lost: bool       // No valid save exists for this world, independent of the current release.
   until: u64       // Host deadline (ns) while retrying transient startup failures.
-  tape: Piece      // The recording that it plays, or nothing if it plays from devices.
+  tape: Piece      // The replay that it plays alone, or nothing if it plays with the others.
   input: Piece     // The sealed input of its next tick ([seal_world]).
   asks: bool       // The state after the last tick has an open question.
-  fails: bool      // The recording says that this tick failed.
+  fails: bool      // The replay says that this tick failed.
   fault: u32 in 0..=fault_text  // Length of the text in failure if this tick failed, or 0.
   kept: Kept
   save_room: u64   // Bytes of the saves pool committed for this world's copy, or 0 while its arena does not fit.
@@ -265,7 +267,7 @@ struct Shared {
   boot: ptr        // The boot record.
   wake: ptr        // The host's [wake], for [watch].
   data: [Object; Boots.given_most]     // What data is given, by digest. It is open as long as the node runs.
-  scratch: Piece   // The pool. It begins with the ring of device events, the [Stages.Stage] and the window's `Frames.Area`.
+  scratch: Piece   // The pool. It begins with the ring of device events, the [Replaying], the [Stages.Stage] and the window's `Frames.Area`.
   saves: Piece     // The pool.
 }
 cell shared
@@ -273,6 +275,9 @@ cell shared
 fn boot() -> ptr { return Shared(address(shared)).boot }
 fn follows() -> bool { return Boots.follow(boot = &Boots.Boot(boot())) }
 fn stands_beside() -> bool { return Boots.Boot(boot()).flags & Boots.beside != 0 }
+fn is_apart() -> bool { return Boots.Boot(boot()).flags & Boots.apart != 0 }
+// Whether a replay plays all worlds, so that nobody at this machine does.
+fn replays() -> bool { return not Views.is_zero(of = Boots.Boot(boot()).replay) }
 fn networked() -> bool { return Boots.Boot(boot()).flags & Boots.networked != 0 }
 fn counted() -> u64 { return Boots.Boot(boot()).ticks }
 
@@ -308,11 +313,11 @@ const worlds_most: u32 = Boots.worlds_most
 const maps_most: u32 = 2048
 // Plans and layouts that worlds share. Past that each world opens its own.
 const objects_most: u32 = 4096
-// Three generations, what two of them run with, and a recording for each world.
+// Three generations, what two of them run with, and a replay that is recorded for each world.
 const spans_most: u32 = 6 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
 const fault_text = 256
-const kept_most: u64 = 16777216      // 16 MiB recording cap: 23 B/tick idle, 51 B/tick with stick (>1.5 h at 60 Hz).
+const kept_most: u64 = 16777216      // 16 MiB for what is recorded: 23 B/tick idle, 51 B/tick with stick (>1.5 h at 60 Hz).
 // Startup retry window and poll interval (`spec/input.md` §4). Exceeds Microsoft Defender's 10 s cloud-check hold
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
 const start_patience: u64 = 15000000000
@@ -377,7 +382,22 @@ positional fn hand(node: &State, w: &World, state: CandidateState) {
   node.switching.put(i = w.index, on = state == .made or state == .ready or state == .moved)
   w.candidate.state = state
 }
-fn stage() -> ptr { return events() + size(Devices.Ring) }
+// The replay that plays all worlds, and what its players do.
+struct Replaying {
+  ring: Devices.Ring
+  requests: InputRequests.Requests     // What the worlds want of devices that nobody holds.
+  replay: ReplayedDevices.Replay
+  rate: u32        // Of its ticks: that of the world in which players begin, as it was at the first instant.
+  began: u64       // The time of the game then.
+  tick: u64        // The last tick that was played,
+  is_new: bool     // whether that was for the instant under way,
+  now: u32         // and the time of that in the stream.
+}
+const replaying_bytes: u64 = (size(Replaying) + 63) / 64 * 64
+fn replaying() -> &[Replaying] where length(result) == 1 {
+  return view_from_pointer(&[Replaying], events() + size(Devices.Ring), 1)
+}
+fn stage() -> ptr { return events() + (size(Devices.Ring) + replaying_bytes) }
 fn window_area() -> ptr { return stage() + size(Stages.Stage) }
 
 // What belongs to a generation.
@@ -542,7 +562,7 @@ positional fn log_notes(host: Host, w: &World, notes: [u8]) {
 
 // Plan preparation on the worker thread (`spec/input.md` §6).
 
-// Returns the recording that w plays, or nothing if it plays from devices.
+// Returns the replay that w plays alone, or nothing if it plays with the others.
 positional fn tape(w: &World) -> [u8] { return w.tape.bytes_in() }
 
 // Opens the object [name] of the store, which all worlds share, or returns none if it is not here and whole. The caller
@@ -625,7 +645,7 @@ positional fn fetched(host: Host, node: &State, name: [u8]) -> Refusals.Why {
       else .network
 }
 
-// Opens a local checkpoint, snapshot, or recording without querying the network; sets unwhole on missing/corrupt data.
+// Opens a local checkpoint, snapshot, or replay without querying the network; sets unwhole on missing/corrupt data.
 positional fn saved(host: Host, w: &World, name: [u8; 32], to: &Piece) -> Refusals.Why {
   let view = stack(8)
   let count = stack(8)
@@ -672,7 +692,7 @@ positional fn prepare(
     release(host, &node, &g)
     if not goes_on { return why }
   }
-  if next == name and Views.is_zero(of = w.recording) { saves_room(host, &node, &w, g.arena) }
+  if next == name and Views.is_zero(of = w.replay) { saves_room(host, &node, &w, g.arena) }
   g.state = .made
   return .none
 }
@@ -732,8 +752,8 @@ positional fn assemble(
   if why != .none { return why }
   let k = &view_from_pointer(&[Kit], kit(&g), 1)[0]
   let p = &k.plan
-  // Only the plan that w is to play on needs its devices, and neither a recording nor a headless run of so many ticks has any.
-  if g.plan == w.offer.plan and Views.is_zero(of = w.recording) and counted() == 0 {
+  // Only the plan that w is to play on needs its devices, and neither a replay nor a headless run of so many ticks has any.
+  if g.plan == w.offer.plan and Views.is_zero(of = w.replay) and counted() == 0 {
     why = Seats.reaches(p = &p)
     if why != .none { return why }
   }
@@ -955,12 +975,12 @@ positional fn has_state(w: &World) -> bool { return w.state.is_there() }
 // Returns true if w ticks when its time comes.
 positional fn runs(w: &World) -> bool { return w.state == .active and not w.done }
 
-// Returns true if a question of another world started w, which ends with the answer. A recording is played by itself.
+// Returns true if a question of another world started w, which ends with the answer. In a replay of its own it plays alone.
 positional fn is_started(w: &World) -> bool {
-  return w.identity.is_started() and Views.is_zero(of = w.recording)
+  return w.identity.is_started() and Views.is_zero(of = w.replay)
 }
 
-// Returns true if w ticks no more, whatever the author changes: its recording is played, or its state is lost.
+// Returns true if w ticks no more, whatever the author changes: its replay is over, or its state is lost.
 positional fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged }
 
 positional fn chain_first(w: &World, g: &Generation) {
@@ -1165,7 +1185,7 @@ positional fn find_patterns(node: &State) {
     for k in 0..length(asks) bound 65535 {
       if not asks[k].begins() { continue }
       let named = node.world_of(asks[k].source) else { continue }
-      if Views.is_zero(of = node.worlds[named].recording) { node.worlds[named].sleeps = true }
+      if Views.is_zero(of = node.worlds[named].replay) { node.worlds[named].sleeps = true }
     }
   }
 }
@@ -1301,10 +1321,10 @@ positional fn show_first(node: &State) {
   node.front = node.shown_by(way)
 }
 
-// Returns true if the players of this machine can have places in w. A world that plays a recording has the players of its
-// recording, whatever their marks say.
+// Returns true if the players of this machine can have places in w. A world that plays a replay of its own has
+// the players of that, whatever their marks say.
 positional fn has_devices(w: &World) -> bool {
-  return w.has_state() and w.state != .pattern and Views.is_zero(of = w.recording)
+  return w.has_state() and w.state != .pattern and Views.is_zero(of = w.replay)
 }
 
 // Returns true if the state of a world gives a player the place that the table has.
@@ -1335,7 +1355,8 @@ positional fn seat_players(node: &State, w: &World, way: u32 in 0..Players.ways)
     if node.players.places[player].mark != 0 or node.connected.focus.world_of(k) != way { continue }
     // Whoever sits in front of the window has a keyboard, before the first key. So the mouse can be given to the world.
     let has_device = node.connected.has(k)
-    let is_here = k == 0 and Os.windows() and counted() == 0
+    // So has the first one of a replay, with a window or without.
+    let is_here = k == 0 and (replays() or (Os.windows() and counted() == 0))
     if not has_device and not is_here { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
       let seat = &w.seats_of()[s] else { break }
@@ -1913,7 +1934,7 @@ positional fn put_answers(line: &Texts.Writer, node: &State, w: &World) {
 
 // Tick execution on the tick thread (`spec/plan.md` §4).
 
-// Seals the input of the next tick of the world at place i of node.ticking (from its recording, or from devices and the
+// Seals the input of the next tick of the world at place i of node.ticking (from its own replay, or from devices and the
 // other worlds), beside those of other worlds ([host.each]). It reads their states and changes that world alone. Leaves
 // the input empty if it does not fit the plan.
 positional fn seal_world(host: Host, node: &State, i: u32) {
@@ -1946,6 +1967,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
     let received = &Stages.Stage(stage()).received
     let has_received = networked()
         and w.index == node.front
+        and not replays()
         and DatagramSockets.receive(host = host, socket = &Stages.Stage(stage()).socket, batch = address(received))
     Seats.commands(
       w = &line,
@@ -1957,7 +1979,9 @@ positional fn seal(host: Host, node: &State, w: &World) {
       p = &p,
       state = state,
       datagrams = if has_received then view_from_pointer([u8], address(received), size(Datagrams.Batch)) else "",
-      now = Devices.Ring(events()).time_at(host.now_ns()),
+      name = w.family(),
+      lines = lines_now(),
+      now = if replays() then replaying()[0].now else Devices.Ring(events()).time_at(host.now_ns()),
     )
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.has(w.index) then k.waiting(node.instants) else k.picks[0..0]
@@ -1975,7 +1999,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
   }
 }
 
-// Appends tick t's lists (without switch digest) to the recording buffer; sets r.full if out of space.
+// Appends tick t's lists (without switch digest) to what is recorded; sets r.full if out of space.
 positional fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   // A tick that failed and is tried again replaces its record.
   let from = if r.ticks == t then r.last else r.length
@@ -1995,37 +2019,41 @@ positional fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   r.last = from
 }
 
-// Marks the last tick of the recording as one that failed, if it is tick t. A replay stops there too.
+// Marks the last tick that was recorded as one that failed, if it is tick t. A replay stops there too.
 positional fn keep_failed(r: &Kept, t: u64) {
   if r.length == 0 or r.ticks != t { return }
   Inputs.mark_failed(record = view_from_pointer(&[u8], ptr(r.memory.at) + r.last, Inputs.head))
 }
 
-// Allocates and commits the 16 MiB recording buffer for a fresh live-device world before tick 1. Without memory, or
+// Allocates and commits the 16 MiB for the replay of a fresh live-device world before tick 1. Without memory, or
 // after a checkpoint, the world runs unrecorded and logs why.
 positional fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) {
   if resumed {
-    log_world(host, &w, "its seats are not recorded: it resumes after a checkpoint, and a recording starts at tick 1")
+    log_world(host, &w, "it is not recorded: it resumes after a checkpoint, and a replay starts at tick 1")
     return
   }
   if not take(host, &node, .worlds, &w.kept.memory, kept_most) {
-    log_world(host, &w, "its seats are not recorded: the worlds pool has no room for a recording")
+    log_world(host, &w, "it is not recorded: the worlds pool has no room for a replay")
     return
   }
-  Identities.init_recording(to = &Identities.RecordingHeader(ptr(w.kept.memory.at)), of = &w.identity)
+  Identities.init_replay(
+    to = &Identities.ReplayHead(ptr(w.kept.memory.at)),
+    of = &w.identity,
+    plan = w.generations[w.current].plan,
+  )
   w.kept.length = Inputs.first
 }
 
-// Stores the completed recording on shutdown and logs its digest for replay.
-positional fn keep_recording(host: Host, w: &World) {
+// Stores the replay that was recorded once the world ends, and logs its digest.
+positional fn keep_replay(host: Host, w: &World) {
   if w.kept.ticks == 0 { return }
   let name = stack([u8; 32])
   if host.store(bytes = ptr(w.kept.memory.at), length = w.kept.length, digest = address(name)) != 0 {
-    log_world(host, &w, "its recording could not be stored")
+    log_world(host, &w, "its replay could not be stored")
     return
   }
   let failed = if w.state == .stopped and w.kept.ticks > w.tick then ", and the last one failed" else ""
-  let full = if w.kept.full then ", as many as a recording holds" else ""
+  let full = if w.kept.full then ", as many as a replay holds" else ""
   say(host, &w, "recorded # ticks as %$$", w.kept.ticks, 0, name, failed, full)
 }
 
@@ -2093,7 +2121,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
     text = address(w.failure),
   )
   if length != 0 { return min(length, fault_text) }
-  // A recording that ends with a tick that failed fails here too, whatever the code does.
+  // A replay that ends with a tick that failed fails here too, whatever the code does.
   if w.fails {
     return fault(&w, "it failed when it was recorded, and completes here. The fault depends on the machine")
   }
@@ -2124,13 +2152,13 @@ positional fn fault(w: &World, text: [u8]) -> u32 in 0..=fault_text {
   return u32(length(to))
 }
 
-// Returns true if w, whose next tick is due, has none, as its recording is played.
+// Returns true if w, whose next tick is due, has none, as its replay is over.
 positional fn is_played(host: Host, node: &State, w: &World) -> bool {
   let play = length(tape(&w))
   if play == 0 or w.played < play { return false }
   node.become(&w, .dormant)
   call_worker(host, &node, &w)
-  log_world(host, &w, "its recording is played, and it is dormant")
+  log_world(host, &w, "its replay is over, and it is dormant")
   return true
 }
 
@@ -2158,7 +2186,7 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   node.finished(&w)
   if i == node.front { stage_of(host, &node, &w) }
   request_of(host, &node, &w)
-  // A replay says what each tick came to (`spec/input.md` §3).
+  // A world that replays alone says what each tick came to (`spec/input.md` §3).
   if length(tape(&w)) != 0 { say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "") }
   if w.candidate.state == .moved {
     leave_plan(host, &node, &w)
@@ -2170,9 +2198,11 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
 // Hands on what the world in the window asks of the machine beside its picture (`spec/input.md` §8). A counted run has
 // nobody who hears it.
 positional fn stage_of(host: Host, node: &State, w: &World) {
-  if counted() != 0 { return }
+  if counted() != 0 and not replays() { return }
   let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
   let state = w.state_of()
+  if Seats.says(p = &p, state = state, name = "over") { stop(host = host, node = &node) }
+  if counted() != 0 { return }
   let to = &Stages.Stage(stage())
   let sound = Seats.exported(p = &p, state = state, name = "sound")
   if sound != "" {
@@ -2180,10 +2210,9 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
     ring_stage(host)
   }
   let datagrams = Seats.exported(p = &p, state = state, name = "datagrams")
-  if networked() and length(datagrams) == size(Datagrams.Batch) {
+  if networked() and not replays() and length(datagrams) == size(Datagrams.Batch) {
     DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams))
   }
-  if Seats.says(p = &p, state = state, name = "over") { stop(host = host, node = &node) }
 }
 
 // The world where the first player is on the way [way], or would be.
@@ -2194,14 +2223,15 @@ positional fn shown_by(node: &State, way: u32 in 0..Players.ways) -> u32 in 0..w
 
 // Hands on what w asks of the devices of its players.
 positional fn request_of(host: Host, node: &State, w: &World) {
-  if counted() != 0 { return }
+  // What a world asks for decides what comes to it, so a replay without a window asks too.
+  if counted() != 0 and not replays() { return }
   // Whoever sits nowhere yet has the focus on the world where a place will be.
   let is_front = any(for way in 0u32..Players.ways where node.connected.focus.world_of(0) == way {
     w.index == node.shown_by(way)
   })
   if not is_front and not any(for one in node.players.places where one.mark != 0 and one.world == w.index) { return }
   Seats.request(
-    requests = &Stages.Stage(stage()).requests,
+    requests = if replays() then &replaying()[0].requests else &Stages.Stage(stage()).requests,
     devices = &node.connected,
     players = &node.players,
     world = w.index,
@@ -2216,6 +2246,107 @@ positional fn ring_stage(host: Host) {
   let bell = address(Stages.Stage(stage()).bell)
   let _ = atomic_add(u32, bell, 1)
   host.wake(word = bell, count = 1)
+}
+
+// A replay that plays all worlds (`spec/input.md` §10).
+
+// Opens the replay of the boot record, if it names one. Returns why it cannot, or nothing.
+fn open_replay(host: Host) -> [u8] {
+  if not replays() { return "" }
+  let view = stack(8)
+  let count = stack(8)
+  if host.saved(digest = address(Boots.Boot(boot()).replay), view = view, length = count) != 0 {
+    return "NOD36 the replay is not in the store, or damaged; give its file again"
+  }
+  let text = view_from_pointer([u8], load(ptr, view), min(load(u64, count), ReplayFiles.bytes_most))
+  let p = &replaying()[0]
+  p.ring.open(0)
+  if p.replay.begin(text) { return "" }
+  return "NOD36 the replay has a line that nobody understands; `puckc replay` says which"
+}
+
+// What the replay says for the instant under way that is not for a device.
+fn lines_now() -> [ReplayFiles.Step] {
+  let p = &replaying()[0]
+  return if replays() and p.is_new then p.replay.beside[0..p.replay.count] else p.replay.beside[0..0]
+}
+
+// Has the players of the replay do what it says up to the instant at [time] of the game. The time of its stream begins
+// one tick before the first instant, and depends on nothing but the ticks.
+positional fn hear_replay(host: Host, node: &State, time: u64) {
+  let p = &replaying()[0]
+  if p.rate == 0 {
+    p.rate = max(node.worlds[node.homes[0]].rate_of(), 1)
+    p.began = time
+    // Each gamepad goes to the player whose number it has, whichever comes first.
+    for k in 0u32..Players.people { node.connected.entries[k].device = k + 1 }
+  }
+  // Times are cut to whole nanoseconds, so the sum of two can lack one.
+  let passed = min(sat(time - p.began), 1 << 60)
+  let tick = u64((u128(passed) + 1) * p.rate / 1000000000) + 1
+  p.is_new = tick > p.tick
+  if p.is_new {
+    p.tick = tick
+    p.replay.play(&p.ring, tick, p.rate)
+    let _ = p.ring.take(&node.connected)
+  }
+  let start = ReplayedDevices.end_of(sat(tick - 1), p.rate)
+  p.now = wrap(u32(ReplayedDevices.end_of(tick, p.rate) + sat(passed / 1000 - start)))
+  node.hear_people(p.now)
+  for one in lines_now() {
+    if one.act != .seat { continue }
+    let i = node.called_so(one.world) else { continue }
+    let w = &node.worlds[i]
+    if let seat = &w.seats_of()[one.number] { if length(one.words) == seat.layout.bytes * 2 { continue } }
+    say(host, &w, "the replay has bytes at tick # that do not fit seat # of its plan", tick, one.number, "", "", "")
+    stop(host = host, node = &node)
+  }
+}
+
+// The world called [name] that runs by itself.
+positional fn called_so(node: &State, name: [u8]) -> u32 in 0..worlds_most? {
+  let all = stack(WorldSets.Walk)
+  while node.lasting.next(&all) bound worlds_most {
+    let w = &node.worlds[all.at]
+    if w.state != .none and w.family() == name { return all.at }
+  }
+  return none
+}
+
+// Compares the states of the worlds with what the replay says of them after the tick that just ended. Returns whether
+// that was its last one. `puckc` reads these lines.
+positional fn holds_replay(host: Host, node: &State) -> bool {
+  var ends = false
+  let tick = replaying()[0].tick
+  for one in lines_now() {
+    if one.act == .end { ends = true }
+    if one.act != .holds { continue }
+    let i = node.called_so(one.world) else {
+      log(host, "the replay says what a world holds that is not there")
+      continue
+    }
+    let w = &node.worlds[i]
+    let out = stack([u8; 16])
+    let no_code = stack([u8; 32])
+    if not w.has_state() { continue }
+    Fingerprints.of_state(world = w.id, t = w.tick, simulation = no_code, arena = w.state_of(), out = out)
+    let digits = stack(Texts.Writer(to = stack([u8; 32])))
+    digits.write_hex(out)
+    let is_same = digits.shortened() == one.words
+    say(
+      host,
+      &w,
+      if is_same then "after tick # of the replay it holds %, as that says"
+          else if one.words == "" then "after tick # of the replay it holds %, and that does not say what"
+          else "after tick # of the replay it holds %, and not $",
+      tick,
+      0,
+      out,
+      one.words,
+      "",
+    )
+  }
+  return ends
 }
 
 // Lets w tick no more once it has given its answer, or once it [rests].
@@ -2366,13 +2497,13 @@ positional fn waits_for_edit(w: &World) -> bool { return w.state == .stopped and
 
 // Decides whether the node ends without being asked to, also after a world has stopped. Nothing else decides this.
 //
-// - A run of a fixed number of ticks ends once no world is left to take them.
+// - A run of a fixed number of ticks, or of a replay, ends once no world is left to take them.
 // - An author who runs the worlds (`puckc run`) edits them: the node waits for the edit of a stopped world, even if no
 //   other world ticks.
 // - A player cannot go on without the world in the window: the node saves every world and ends with a message.
 // - A server has no window: its other worlds go on.
 positional fn ends_by_itself(node: &State) -> bool {
-  if counted() != 0 { return not node.plays() }
+  if counted() != 0 or replays() { return not node.plays() }
   if follows() {
     if node.plays() { return false }
     let all = stack(WorldSets.Walk)
@@ -2803,13 +2934,13 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
     let asking = stack(WorldSets.Walk)
     while node.starting.next(&asking) bound worlds_most {
       let x = &node.worlds[asking.at]
-      let good = x.runs() and not x.absent and Views.is_zero(of = x.recording)
+      let good = x.runs() and not x.absent and Views.is_zero(of = x.replay)
       if not good or begin_asked(host, &node, &x, now) {
         node.starting.drop(asking.at)
       }
     }
   }
-  if counted() == 0 { return true }
+  if counted() == 0 and not replays() { return true }
   let going = stack(WorldSets.Walk)
   while node.going.next(&going) bound worlds_most {
     let w = &node.worlds[going.at]
@@ -2823,7 +2954,7 @@ positional fn attend(host: Host, node: &State, now: u64) -> bool {
 }
 
 // Puts the worlds to sleep of whose family ports start worlds now, and wakes the others. Frames show the first world that
-// runs by itself and does not sleep, until a player has a place. One that plays a recording is the last choice.
+// runs by itself and does not sleep, until a player has a place. One that plays a replay of its own is the last choice.
 positional fn settle_patterns(host: Host, node: &State) {
   let homes = stack([u32 in 0..worlds_most; Players.ways])
   var count: u32 in 0..=Players.ways = 0
@@ -2955,7 +3086,7 @@ positional fn begin_world(
   identity: &Identities.Identity,
 ) -> u32 in 0..worlds_most? {
   let of = &node.worlds[named]
-  if node.full and counted() == 0 {
+  if node.full and counted() == 0 and not replays() {
     node.retry = sat(host.now_ns() + weigh_every)
     keep_waiting(host, &node, &x, "the worlds of this node need all of its time")
     return none
@@ -3051,10 +3182,10 @@ positional fn has_started(node: &State, w: &World) -> bool {
   return false
 }
 
-// Gives back all memory of w and stores its recording. Runs on the worker thread.
+// Gives back all memory of w and stores its replay. Runs on the worker thread.
 positional fn clear_out(host: Host, node: &State, w: &World) {
   if not copied(host, &node) { return }
-  keep_recording(host, &w)
+  keep_replay(host, &w)
   vacate(host, &node, .worlds, &w.kept.memory)
   Bytes.fill(to = address(w.kept), value = 0, count = size(Kept))
   for k in 0..3 { release(host, &node, &w.generations[k]) }
@@ -3159,6 +3290,7 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     }
     node.link()
     sat(node.instants += 1)
+    if replays() { hear_replay(host, &node, next) }
     node.find_players()
     node.collect_questions(t, homes)
     run_instant(host, &node, count)
@@ -3171,11 +3303,12 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       end_tick(host, &node, &w)
       if ticks != 0 and wrap(w.tick - w.resumed) >= ticks and not w.is_started() { ended = true }
     }
+    if replays() and holds_replay(host, &node) { ended = true }
     let took = sat(host.now_ns() - began)
     if ticks == 0 { node.weigh(now, took) }
     sat(node.spent += took)
     if ended {
-      tell_times(host, &node)
+      if ticks != 0 { tell_times(host, &node) }
       stop(host = host, node = &node)
       return 0
     }
@@ -3211,7 +3344,7 @@ positional fn tell_times(host: Host, node: &State) {
 }
 
 // Returns true if the next tick of w must wait for a switch of the boot schedule: the first tick of this run, and any of a
-// recording, because the plan before would come to other states.
+// replay, because the plan before would come to other states.
 positional fn waits(w: &World) -> bool {
   return w.scheduled != 0 and w.offer.at == wrap(w.tick + 1) and (w.tick == w.resumed or length(tape(&w)) != 0)
 }
@@ -3414,7 +3547,7 @@ positional fn consider(host: Host, node: &State, w: &World) -> bool {
     return true
   }
   w.release = w.offer.release
-  // What a recording comes to is known only once it is there, so each of its switches is prepared then ([catch_up]).
+  // What a replay comes to is known only once it is there, so each of its switches is prepared then ([catch_up]).
   if w.scheduled != 0 and length(tape(&w)) != 0 and w.tick < w.offer.at and not w.waits() { return false }
   let busy = w.reserved or node.crowded()
   let late = w.tick >= w.offer.at or (busy and w.offer.at == wrap(w.resumed + 1) and length(tape(&w)) == 0)
@@ -3555,16 +3688,16 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   let t = held.tick
   let g = &w.generations[0]
   var why = prepare(host, &node, &w, &g, held.plan, none)
-  let played = not Views.is_zero(of = w.recording)
+  let played = not Views.is_zero(of = w.replay)
   let switches = w.switches_of()
   if why == .none and played {
-    why = saved(host, &w, w.recording, &w.tape)
+    why = saved(host, &w, w.replay, &w.tape)
     if why == .none {
       // The records from the next scheduled switch on fit its plan, and each is checked as it is sealed.
       let p = &view_from_pointer(&[Kit], kit(&g), 1)[0].plan
       var until = never
       for n in 0..length(switches) { if switches[n].at > t { until = min(until, switches[n].at) } }
-      why = Inputs.recorded(tape = tape(&w), world = w.id, p = &p, after = t, until = until)
+      why = Inputs.replayed(tape = tape(&w), world = w.id, p = &p, after = t, until = until)
     }
   }
   if why == .none {
@@ -3901,7 +4034,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   let deepest = own.deepest
   let table = own.worlds
   close(host, &node, bytes)
-  let first = size(Devices.Ring) + size(Stages.Stage) + Frames.room()      // Of the scratch pool.
+  let first = size(Devices.Ring) + replaying_bytes + size(Stages.Stage) + Frames.room()      // Of the scratch pool.
   if worlds.at == 0 or pools.scratch.at == 0 or pools.scratch.bytes < first {
     return "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget"
   }
@@ -3912,6 +4045,8 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   node.spans[u32(Pool.scratch)].end = wrap(pools.scratch.at + pools.scratch.bytes)
   Devices.open(ring = &Devices.Ring(events()), now = host.now_ns())
   bind_wake(host)
+  let unread = open_replay(host = host)
+  if unread != "" { return unread }
   if table != worlds_most or boot.worlds > worlds_most {
     return "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table"
   }
@@ -3924,7 +4059,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
     w.boot_saves[1] = entry.older
     w.offer.plan = entry.plan
     w.identity = entry.identity
-    w.recording = entry.recording
+    w.replay = entry.replay
     w.release = boot.manifest
     node.seat(&w, i)
     node.called.add(i)
@@ -4004,6 +4139,7 @@ positional fn hear_people(node: &State, now: u32) {
   for k in 0u32..Players.people { let _ = node.connected.mine_of(player = k, now = now) }
   if node.connected.focus.turn_of(0) == node.focus { return }
   node.focus = node.connected.focus.turn_of(0)
+  if replays() { return }
   InputRequests.request(
     &Stages.Stage(stage()).requests,
     if node.connected.focus.count > 1 then InputRequests.keys else 0,
@@ -4035,12 +4171,12 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       break
     }
     let now = host.now_ns()
-    if Devices.take(ring = &Devices.Ring(events()), state = &node.connected) {
+    let ring = &Devices.Ring(events())
+    if (if replays() then ring.pass_by() else ring.take(&node.connected)) {
       stop(host = host, node = &node)
       break
     }
-    let ring = &Devices.Ring(events())
-    node.hear_people(ring.time_at(now))
+    if not replays() { node.hear_people(ring.time_at(now)) }
     if ring.leaves {
       ring.leaves = false
       node.saver.at = 0
@@ -4093,7 +4229,7 @@ positional fn save_last(host: Host, node: &State) {
   while node.used.next(&all) bound worlds_most {
     let w = &node.worlds[all.at]
     if node.is_over(&w) { continue }
-    keep_recording(host, &w)
+    keep_replay(host, &w)
     if not w.has_state() or w.damaged or w.tick <= w.resumed { continue }
     if w.tick == w.saved {
       log_checkpoint(host, &w, w.from, "")
@@ -4155,6 +4291,7 @@ positional fn is_awaited_in_save(node: &State, w: &World) -> bool {
 positional fn queue_save(node: &State, i: u32 in 0..worlds_most, state: ptr) {
   let one = &node.saver.saves[node.saver.count] else { return }
   add_save(&node.worlds[i], i, state, &one)
+  if is_apart() { one.loose = true }
   node.saver.count = min(node.saver.count + 1, worlds_most)
 }
 
@@ -4165,7 +4302,7 @@ positional fn add_save(w: &World, i: u32 in 0..worlds_most, state: ptr, one: &Id
   one.state = u64(state)
   one.bytes = if state == null then 0 else u64(w.generations[w.current].arena)
   one.place = i
-  one.loose = not Views.is_zero(of = w.recording)
+  one.loose = not Views.is_zero(of = w.replay)
   one.asleep = w.is_asleep()
   one.answer = .asked
 }
@@ -4176,7 +4313,7 @@ example {
   w.tick = 19
   w.ahead = 3
   w.from[1] = 7
-  w.recording[0] = 1
+  w.replay[0] = 1
   w.generations[0].arena = 12
   let memory = stack([u8; 12])
   w.add_save(2, address(memory), &one)
@@ -4184,7 +4321,7 @@ example {
   one.body.tick == 19 and one.body.moment == 22
   one.bytes == 12 and one.state == u64(address(memory))
   // Reuse the slot for a world that leaves the index.
-  w.recording[0] = 0
+  w.replay[0] = 0
   one.answer = .kept
   w.add_save(7, null, &one)
   one.place == 7 and not one.loose and one.answer == .asked
@@ -4249,7 +4386,8 @@ positional fn savable(w: &World) -> bool {
       and not w.damaged
       and not w.unsaved
       and (w.tick > max(w.resumed, w.saved) or (w.is_asleep() and not w.filed))
-      and Views.is_zero(of = w.recording)
+      and Views.is_zero(of = w.replay)
+      and not is_apart()
       and Snapshots.room(bytes = w.generations[w.current].arena) <= w.save_room
 }
 
@@ -4484,7 +4622,7 @@ positional fn is_behind(node: &State, w: &World) -> bool {
 
 // Returns true if w plays from devices, so that it takes edits.
 positional fn live_world(w: &World) -> bool {
-  return w.has_state() and w.scheduled == 0 and Views.is_zero(of = w.recording)
+  return w.has_state() and w.scheduled == 0 and Views.is_zero(of = w.replay)
 }
 
 // Stores the digest of the plan that a line "<family> <plan>" of the edit names for w in out. Returns false without one.

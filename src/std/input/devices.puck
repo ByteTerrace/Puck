@@ -242,6 +242,19 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
   return closing
 }
 
+/// Lets all that waits in [ring] go by unheard, but for what the window tells of itself, for whoever has other players
+/// than those at this machine. Returns `true` if the window is to be closed.
+export fn pass_by(ring: &Ring) -> bool {
+  var closing = false
+  while ring.read != ring.written bound events_most else { return closing } {
+    let event = &ring.events[ring.read % events_most]
+    if event.kind == .window and event.code == u16(Told.close) { closing = true }
+    if event.kind == .window and event.code == u16(Told.leave) { ring.leaves = true }
+    wrap(ring.read += 1)
+  }
+  return closing
+}
+
 // Begins anew for each player whose focus went over to another part.
 positional fn renew(state: &Connected) {
   for k in 0u32..4 {
@@ -482,7 +495,7 @@ positional fn changed(s: &Slot, event: &Event) {
       let one = &s.contacts.all[at]
       if one.ended or one.began { return }
       // The way of a finger on a touchpad moves things as a mouse does.
-      let to = if one.sort == .left_pad then Controls.left_pad else Controls.right_pad
+      let to = if one.sort == .left_touchpad then Controls.left_touchpad else Controls.right_touchpad
       s.note(to, Controls.pair(sat(one.x - one.from_x), sat(one.y - one.from_y)), time)
       one.from_x = one.x
       one.from_y = one.y

@@ -8,6 +8,7 @@
 /// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`.
 raw module Stands
 import Base64
+import Http
 import Jobs
 import JsonRooms
 import JsonTrees
@@ -18,7 +19,6 @@ import Supplies
 import Surroundings
 import Texts
 import Urls
-import Wires
 import Xml
 
 /// The services, each with an address of its own. The number of the door is what is added to the first port.
@@ -57,7 +57,7 @@ export struct Thing {
   etag: [u8]
   kind: [u8]
   modified: u64
-  metadata: [Wires.Header]
+  metadata: [Http.Header]
   sum: [u8]
   is_there: bool
 }
@@ -91,11 +91,11 @@ export struct Talk {
   target: [u8]
   path: [u8]
   query: [u8]
-  headers: [Wires.Header]
+  headers: [Http.Header]
   body: [u8]
   status: u32
   out: Lists.List(u8)
-  heads: Lists.List(Wires.Header)
+  heads: Lists.List(Http.Header)
 }
 
 struct Visitor { stand: ptr door: Door link: u64 }
@@ -150,7 +150,7 @@ export positional fn now(t: &Talk) -> u64 { return job_of(&t)[0].now() }
 
 /// Puts a header on the answer.
 export positional fn put_header(t: &Talk, name: [u8], value: [u8]) {
-  job_of(&t)[0].room.push(&t.heads, Wires.Header(name = name, value = value))
+  job_of(&t)[0].room.push(&t.heads, Http.Header(name = name, value = value))
 }
 
 /// Puts [parts] behind the body of the answer.
@@ -452,12 +452,12 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   ))
   t.path = Texts.nth_part(t.target, '?', 0)
   t.query = t.target[length(t.path) + 1..] else ""
-  let headers = stack(Lists.List(Wires.Header))
+  let headers = stack(Lists.List(Http.Header))
   while lines.rest != "" bound 1000 {
     let line = Texts.trimmed(lines.read_part('\n'))
     if line == "" { continue }
     let name = Texts.nth_part(line, ':', 0)
-    j.room.push(&headers, Wires.Header(name = name, value = Texts.trimmed(line[length(name)..][1..] else "")))
+    j.room.push(&headers, Http.Header(name = name, value = Texts.trimmed(line[length(name)..][1..] else "")))
   }
   t.headers = headers.used()
   let size = Texts.parse_u64(text = header(&t, "Content-Length")) else 0

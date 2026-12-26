@@ -6,23 +6,24 @@
 ///
 ///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
 ///       [--end low] [--owner <bond>]
-///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+///       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
-/// many, taken as fast as they come. --cores limits the cores that a tick uses. --play replays a family from a
-/// recording with optional scheduled switches and checkpoint resume. --owner has the worlds saved and the run ended
-/// when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher digest)
-/// and --trial for staged trial runs.
+/// many, taken as fast as they come. --cores limits the cores that a tick uses. --replay plays a replay
+/// (`spec/input.md` §10): a text plays all of its worlds, and one in bytes a world alone, with optional scheduled
+/// switches and checkpoint resume. A replay in the store can go by its digest. --owner has the worlds saved and the run
+/// ended when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher
+/// digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, ChannelDownloads, Cpu, Faults, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+import ChannelDownloads
 import Os
 import Bytes
 import Cas
 import Cpu
-import Http
 import Plan
 import Map
 import Host
@@ -50,6 +51,7 @@ enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfi
 struct Asked {
   server: [u8; 64] selected: [u8; 32] flags: u32 ticks: u64 frames: u64 cores: u32 owner: u64
   played: u32 in 0..=16 plays: [Replays.Play; 16]
+  replay: [u8; 32]     // The digest of a text that plays all worlds.
 }
 
 // The flag of an Asked that --trial sets, beside those of [Boots].
@@ -83,7 +85,7 @@ fn usage() -> u32 {
     text = """
     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
       [--end low] [--owner <bond>]
-      [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+      [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
   )
@@ -95,12 +97,14 @@ fn first_install() -> u32 {
   let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
   let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
   let own = stack([u8; 32])
-  if not Http.is_server(text = server) or not Texts.read_hex(text = digest, to = own) { return usage() }
-  if not Http.is_channel(text = channel) {
+  if not ChannelDownloads.is_server_address(text = server) or not Texts.read_hex(text = digest, to = own) {
+    return usage()
+  }
+  if not ChannelDownloads.is_channel_name(text = channel) {
     Terminal.say(text = "refused REL05\n")
     return u32(Exit.refused)
   }
-  Http.set_server(at = address(server))
+  ChannelDownloads.set_server(at = address(server))
   let good = Terminal.enter(create = true, who = "the launcher's first install")
       and Updates.install(channel = channel, own = own)
   return u32(if good then Exit.good else Exit.refused)
@@ -116,7 +120,7 @@ fn read_asked(to: &Asked) -> bool {
     let word = Terminal.argument(index = i, to = words) else { return false }
     let at = i
     wrap(i += 1)
-    let flag = if word == "--record" then Boots.recording
+    let flag = if word == "--record" then Boots.records
         else if word == "--follow" then Boots.following
         else if word == "--network" then Boots.networked
         else if word == "--beside" then Boots.beside
@@ -127,19 +131,18 @@ fn read_asked(to: &Asked) -> bool {
       to.flags = to.flags | flag
       continue
     }
-    if at == 3 and Http.is_server(text = word) {
+    if at == 3 and ChannelDownloads.is_server_address(text = word) {
       Views.copy(to = to.server, from = word) else { return false }
       continue
     }
     let value = Terminal.argument(index = i, to = values) else { return false }
     wrap(i += 1)
-    let play = word == "--play"
-    if play or word == "--switch" {
+    if word == "--replay" {
+      if not add_play(path = value, to = &to) { return false }
+    } else if word == "--switch" {
       let name = Terminal.argument(index = i, to = names) else { return false }
       wrap(i += 1)
-      let good = if play then add_play(family = value, recording = name, to = &to)
-          else add_switch(tick = value, plan = name, to = &to)
-      if not good { return false }
+      if not add_switch(tick = value, plan = name, to = &to) { return false }
     } else if not set_option(word = word, value = value, to = &to) {
       return false
     }
@@ -147,17 +150,41 @@ fn read_asked(to: &Asked) -> bool {
   return to.flags & trying == 0 or not Views.is_zero(of = to.selected)
 }
 
-fn add_play(family: [u8], recording: [u8], to: &Asked) -> bool {
+fn add_play(path: [u8], to: &Asked) -> bool {
   let at = to.played
-  if at >= 16 or length(family) == 0 or length(family) > 64 { return false }
-  let play = &to.plays[at]
-  Views.copy(to = play.family, from = family)
-  if Replays.has_family(plays = &to.plays[0..at], family = play.family) { return false }
+  if at >= 16 or length(path) == 0 or length(path) > 1023 { return false }
+  Views.copy(to = to.plays[at].path, from = path)
   to.played = at + 1
-  return Texts.read_hex(text = recording, to = play.recording)
+  return true
 }
 
-// Adds a switch to the last --play. The ticks have to rise.
+// Reads the replays. Those in bytes stay in [asked.plays]. A text plays all worlds, so it is the only replay then.
+fn open_replays(asked: &Asked) -> bool {
+  for i in 0..asked.played {
+    let play = &asked.plays[i]
+    match play.open() {
+      none { return false }
+      bytes {
+        if not Replays.has_family(plays = &asked.plays[0..i], family = play.family) { continue }
+        Terminal.say(text = "refused: two replays are of worlds of one family\n")
+        return false
+      }
+      text {
+        if asked.played != 1 or play.switches != 0 or not Views.is_zero(of = play.from) {
+          Terminal.say(
+            text = "refused: a replay as a text plays all worlds from their first tick, so nothing goes beside it\n",
+          )
+          return false
+        }
+        asked.replay = play.replay
+      }
+    }
+  }
+  if not Views.is_zero(of = asked.replay) { asked.played = 0 }
+  return true
+}
+
+// Adds a switch to the last --replay. The ticks have to rise.
 fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   let play = &to.plays[wrap(to.played - 1)] else { return false }
   let k = play.switches
@@ -168,7 +195,7 @@ fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   return Texts.read_hex(text = plan, to = next.plan)
 }
 
-// Takes an option with one value. Each but --end is taken once, --from once for each --play.
+// Takes an option with one value. Each but --end is taken once, --from once for each --replay.
 fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
   if word == "--selected" { return Views.is_zero(of = to.selected) and read_name(text = value, to = to.selected) }
   if word == "--end" and value == "low" {
@@ -203,6 +230,7 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 // Launch parameters and world rows assembled for the boot record, in pages of its own.
 struct Launch {
   flags: u32 ticks: u64 frames: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
+  replay: [u8; 32]
   worlds: u32 in 0..=Boots.worlds_most rows: [Boots.Entry; Boots.worlds_most]
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
@@ -219,9 +247,9 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
-  Http.set_server(at = address(asked.server))
+  ChannelDownloads.set_server(at = address(asked.server))
   // A trial runs the release it was staged with rather than updating to a newer channel head.
-  if length(Http.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
+  if length(ChannelDownloads.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
     return u32(Exit.restart)
   }
   let found = r.read()
@@ -248,7 +276,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   Team.limit(cores = asked.cores)
   let accepted = stack(Texts.Cursor)
-  if Http.open(name = l.manifest, most = Http.text_most, to = &accepted) != .got {
+  if ChannelDownloads.open_or_download(name = l.manifest, most = ChannelDownloads.text_most, to = &accepted) != .got {
     return refused(
       text = "refused PKM20: the accepted manifest is not in the store, verified\n",
       plain = Terminal.no_files,
@@ -282,10 +310,28 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
     return .refused
   }
   // Validate replays before modifying the index.
+  let follows = asked.flags & Boots.following != 0
+  if not open_replays(asked = &asked) {
+    Terminal.explain(text = no_replay)
+    return .refused
+  }
+  l.replay = asked.replay
+  if not Views.is_zero(of = l.replay) and not follows {
+    // Somebody watches it. The worlds that are played here, and their saves, have nothing to do with it.
+    l.worlds = Replays.worlds(text = text, name = l.replay, to = &l.rows)
+    if l.worlds == 0 {
+      Terminal.explain(text = no_replay)
+      return .refused
+    }
+    l.flags = l.flags | Boots.apart
+    l.reason = if asked.flags & trying != 0 then 2 else 1
+    l.sort_rows()
+    return .good
+  }
   let plays = &asked.plays[0..asked.played]
   for i in 0..asked.played {
-    if not Replays.world(text = text, play = &asked.plays[i], to = &l.rows[i]) {
-      Terminal.explain(text = "That recording cannot be played here.\n")
+    if not Replays.world(text = text, play = &asked.plays[i], followed = follows, to = &l.rows[i]) {
+      Terminal.explain(text = no_replay)
       return .refused
     }
   }
@@ -299,12 +345,19 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
   if not l.take_saves(played = asked.played, text = text, plays = &plays) { return .refused }
   let resumes = any(for i in 0..l.worlds { not Views.is_zero(of = l.rows[i].newer) })
   l.reason = if asked.flags & trying != 0 or resumes then 2 else 1
+  l.sort_rows()
+  return .good
+}
+
+const no_replay: [u8] = "That replay cannot be played here.\n"
+
+// The boot record has its worlds by their names.
+fn sort_rows(l: &Launch) {
   for i in 0..l.worlds { l.order[i] = i }
   let spare = stack([u32 in 0..Boots.worlds_most; Boots.worlds_most])
   Sorts.sort(items = &l.order[0..l.worlds], room = spare, less = (a, b) {
     l.rows[a].identity.is_less(&l.rows[b].identity)
   })
-  return .good
 }
 
 // Appends a row for the world of, or logs that the node has no place for it.
@@ -436,6 +489,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.flags = l.flags
   b.ticks = l.ticks
   b.frames = l.frames
+  b.replay = l.replay
   for i in 0..count {
     let row = &l.rows[l.order[i]]
     let entry = &b.entries()[i] else { break }
@@ -558,7 +612,7 @@ fn explain_node(line: [u8]) {
 // Loads, validates, and maps the node plan named by l.node; returns null after logging any refusal.
 fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   let opened = stack(Texts.Cursor)
-  if Http.open(name = l.node, most = Http.object_most, to = &opened) != .got {
+  if ChannelDownloads.open_or_download(name = l.node, most = ChannelDownloads.object_most, to = &opened) != .got {
     Terminal.say_name(
       before = "refused PKM20: the node plan ",
       name = l.node,
