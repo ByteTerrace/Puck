@@ -1,0 +1,128 @@
+/// What `agy acp` sends, read into a [Readings.Reading]: the updates of a session of the [Agent Client
+/// Protocol](https://agentclientprotocol.com), with what Antigravity adds to them, and its answers to the requests of
+/// AgyTalks.
+module AgyEvents
+import Arenas
+import Json
+import Readings
+import Supplies
+
+/// Reads the line [v] into [to], with memory from [more] for what stays and from [spare] for the rest.
+export positional fn fold(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let method = Readings.text(v.member("method"), &spare)
+  if method == "" {
+    fold_answer(&to, v, &more, &spare)
+    return
+  }
+  if method != "session/update" { return }
+  let own = v.member("params")
+  let session = Readings.text(own.member("sessionId"), &spare)
+  // A session that is resumed is only named here.
+  if to.session.count == 0 { Readings.set(&to.session, session, &more) }
+  if session != to.session.used() { return }
+  let update = own.member("update")
+  let sort = Readings.text(update.member("sessionUpdate"), &spare)
+  if sort == "agent_message_chunk" {
+    to.go_on()
+    // A message without a number goes on until something else comes.
+    let number = Readings.text(update.member("messageId"), &spare)
+    let piece = if number == "" then "?" else number
+    if piece != to.piece.used() {
+      to.message.clear()
+      Readings.set(&to.piece, piece, &more)
+    }
+    more.push_all(&to.message, Readings.text(update.member("content").member("text"), &spare))
+    to.note("", to.message.used(), &more)
+  }
+  if sort == "agent_thought_chunk" {
+    to.go_on()
+    to.note("thinks", Readings.text(update.member("content").member("text"), &spare), &more)
+  }
+  if sort == "tool_call" {
+    to.go_on()
+    to.piece.clear()
+    to.note(Readings.text(update.member("kind"), &spare), Readings.text(update.member("title"), &spare), &more)
+  }
+  if sort == "tool_call_update" { to.go_on() }
+  if sort == "config_option_update" { take_model(&to, update.member("configOptions"), &more, &spare) }
+}
+
+positional fn take_model(to: &Readings.Reading, options: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let one = option_of(options, "model", &spare)
+  if one.is_there() { Readings.set(&to.model, Readings.text(one.member("currentValue"), &spare), &more) }
+}
+
+/// The option of a session whose `id` is [name], if it has that one.
+export positional fn option_of(options: Json.Value, name: [u8], spare: &Supplies.Supply) -> Json.Value {
+  let all = stack(options.items())
+  while all.next() bound 64 { if Readings.text(all.value.member("id"), &spare) == name { return all.value } }
+  return Json.Value()
+}
+
+positional fn fold_answer(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let error = v.member("error")
+  if error.kind() == .object {
+    to.fail(Readings.text(error.member("message"), &spare), &more, &spare)
+    return
+  }
+  let own = v.member("result")
+  if to.session.count == 0 { Readings.set(&to.session, Readings.text(own.member("sessionId"), &spare), &more) }
+  take_model(&to, own.member("configOptions"), &more, &spare)
+  let reason = Readings.text(own.member("stopReason"), &spare)
+  if reason == "" { return }
+  // Each prompt counts from where it began. One that steers a turn ends the one before it, which so counted the rest.
+  let usage = own.member("usage")
+  to.tokens.add(Readings.Tokens(
+    input = Readings.count(usage.member("inputTokens")),
+    cache_writes = Readings.count(usage.member("cachedWriteTokens")),
+    cache_reads = Readings.count(usage.member("cachedReadTokens")),
+    output = Readings.count(usage.member("outputTokens")),
+  ))
+  if reason != "end_turn" { to.fail(spare.joined(["the turn ended with ", reason]), &more, &spare) }
+  to.finish(reason == "end_turn")
+}
+
+// Reads [lines] anew into [t], and tells what they say.
+positional fn read(t: &Readings.Trial, lines: [[u8]]) -> Readings.Told {
+  t.begin()
+  for line in lines { fold(&t.reading, Json.look(line), &t.more, &t.more) }
+  return Readings.told(&t.reading)
+}
+
+const made: [u8] = "{\"jsonrpc\":\"2.0\",\"result\":{\"sessionId\":\"s-1\",\"configOptions\":[{\"id\":\"model\",\"currentValue\":\"m-1\"}]},\"id\":2}"
+const runs: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"c\",\"status\":\"in_progress\",\"kind\":\"execute\",\"title\":\"ls\"}}}"
+const says: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"pe\"},\"messageId\":\"step-1\"}}}"
+const says_more: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"ar\"},\"messageId\":\"step-1\"}}}"
+const says_other: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"fig\"},\"messageId\":\"step-3\"}}}"
+const ends: [u8] = "{\"jsonrpc\":\"2.0\",\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":100,\"outputTokens\":14,\"cachedReadTokens\":7,\"cachedWriteTokens\":0,\"thoughtTokens\":12,\"totalTokens\":121}},\"id\":4}"
+
+example {
+  let t = stack(Readings.Trial)
+  let a = read(&t, [made, runs])
+  a.session == "s-1" and a.model == "m-1" and a.activity == "execute: ls"
+  let b = read(&t, [made, says, says_more])
+  b.message == "pear" and not b.is_finished
+  let c = read(&t, [made, says, says_more, runs, says_other, ends])
+  c.message == "fig"
+      and c.is_good
+      and c.tokens == Readings.Tokens(input = 100, cache_writes = 0, cache_reads = 7, output = 14)
+  // A prompt that steers ends the one before it, and the turn goes on.
+  let d = read(&t, [made, runs, ends, says])
+  not d.is_finished
+  let e = read(&t, [made, runs, ends, says, ends])
+  e.is_good and e.tokens.input == 200
+  // A session that is resumed is named by its updates alone.
+  let f = read(&t, [says])
+  f.session == "s-1"
+}
+
+example {
+  let t = stack(Readings.Trial)
+  let a = read(&t, [made, "{\"jsonrpc\":\"2.0\",\"result\":{\"stopReason\":\"refusal\"},\"id\":4}"])
+  a.is_finished and not a.is_good and a.error == "the turn ended with refusal"
+  let b = read(
+    &t,
+    [made, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Quota limit reached\"},\"id\":4}"],
+  )
+  not b.is_good and b.refusal == "Quota limit reached"
+}

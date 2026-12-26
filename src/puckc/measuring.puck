@@ -335,6 +335,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       w.ways = if next == "flat" then .flat
           else if next == "bytes" then .bytes
           else if next == "search" then .search
+          else if next == "single" then .single
           else .usual
       if w.ways == .usual { return Usage.unknown(command = "measure", option = one) }
     } else if one == "--decisions" {

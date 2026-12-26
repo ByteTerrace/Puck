@@ -14,6 +14,7 @@ import Lists
 import Located
 import Messages
 import Os
+import Paths
 import Pens
 import PlanDigests
 import ReplayFiles
@@ -44,6 +45,7 @@ struct Options {
   tape: [u8]
   world: [u8]
   out: [u8]
+  given: Lists.List(Shell.Path)      // The words that give data to a replay for people, for [Running.recorded].
 }
 
 // A program as it is built and as it is explained. It is large, and lies in the room of the command.
@@ -149,10 +151,50 @@ positional fn open_history(
   identity: &Identities.Identity,
   until: u64,
   h: &Replays.History,
+  given: &[Replays.Given],
 ) -> bool {
+  h.given = given
   if h.open(&p.noted, p.part, &p.plan, p.layouts, &identity, until, &m.system) { return true }
   return refuse(&m, ["Cannot play `", p.plan.family, "`: ", h.trouble])
 }
+
+// ---- Data
+
+// The data that a world of [p] can get from the [ticks] of a replay, the first of which has the number [first], or has
+// by what its store says. The bytes lie in the store that has the file of the replay, in the one where a replay for people
+// was played for this, or in that of the run. What is not there is told once a tick needs it.
+positional fn data_of(m: &Shell.Shell, p: &Program, o: &Options, ticks: [u8], first: u64) -> &[Replays.Given] {
+  let root = store_of(&m, &p, o.out)
+  let stores = stack([
+    Paths.folder_of(Paths.folder_of(m.whole(o.tape))),
+    store_of(&m, &p, m.room.joined([o.out, "/why"])),
+    root
+  ])
+  let named = stack(Lists.List(Replays.Named))
+  Replays.list_data(ticks, first, &p.plan, &m.room, &named)
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, "/data"])) else ""))
+  while length(p.plan.data) > 0 and length(lines.rest) > 0 bound greatest(u32) {
+    let digest = stack([u8; 32])
+    if decode(Texts.nth_part(lines.read_part('\n'), ' ', 1), digest) {
+      m.room.push(&named, Replays.Named(nth = 0, digest = m.room.copy(digest)))
+    }
+  }
+  let all = stack(Lists.List(Replays.Given))
+  for one in named.used() {
+    let object = m.room.joined(["/objects/", m.room.hex(one.digest)])
+    for store in stores {
+      let bytes = m.read(m.room.joined([store, object])) else ""
+      let digest = stack([u8; 32])
+      Sha256.hash(data = bytes, out = digest)
+      if digest[..] != one.digest or any(for it in all.used() { it.digest == one.digest }) { continue }
+      m.room.push(&all, Replays.Given(digest = one.digest, bytes = bytes, at = 0))
+    }
+  }
+  return &all.used()
+}
+
+// The ticks of the replay [tape] in bytes.
+positional fn ticks_of(tape: [u8]) -> [u8] { return tape[size(Identities.ReplayHead)..] else "" }
 
 // ---- Identities
 
@@ -371,8 +413,12 @@ positional fn read_tape(m: &Shell.Shell, o: &Options, path: [u8], to: &Identitie
     let _ = Workspace.cannot(&m, "read", tape)
     return ""
   }
+  if not ReplayFiles.is_text(bytes) and o.given.count != 0 {
+    let _ = refuse(&m, ["A replay in bytes says which data it was given. Omit --data and --text."])
+    return ""
+  }
   if ReplayFiles.is_text(bytes) {
-    bytes = Running.recorded(&m, path, tape, o.world, m.room.joined([o.out, "/why"]), o.tick)
+    bytes = Running.recorded(&m, path, tape, o.world, m.room.joined([o.out, "/why"]), o.tick, o.given.used())
     if bytes == "" { return "" }
   }
   if not Identities.is_replay(bytes = bytes) {
@@ -434,6 +480,9 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
   }
   if tape == "" and not is_saved {
     identity_of(p.plan.family, if o.seed == "" then "0" else o.seed, &identity)
+    if length(p.plan.data) > 0 {
+      say(&m, ["Playing ", p.plan.family, " without data. A --replay has what it was given."])
+    }
     if length(p.plan.ports) > 0 or length(p.plan.asks) > 0 or length(p.plan.answers) > 0 {
       say(
         &m,
@@ -445,7 +494,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
     }
   }
   let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
-  if not open_history(&m, &p, &identity, o.tick, &h) { return false }
+  if not open_history(&m, &p, &identity, o.tick, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
   if tape != "" and not h.take_tape(tape, o.tick) { return refuse(&m, [h.trouble]) }
   if is_saved and not restore(&m, &p, root, &last, &h) { return refuse(&m, [h.trouble]) }
   let place = &view_from_pointer(&[Located.Found], large(&m, size(Located.Found)), 1)[0]
@@ -526,8 +575,8 @@ positional fn compare(
   }
   let second = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
   if by_seed {
-    if not open_history(&m, &p, &own, o.tick, &second) { return false }
-  } else if not open_history(&m, &other, &own, o.tick, &second) {
+    if not open_history(&m, &p, &own, o.tick, &second, data_of(&m, &p, &o, "", 1)) { return false }
+  } else if not open_history(&m, &other, &own, o.tick, &second, data_of(&m, &other, &o, ticks_of(tape), 1)) {
     return false
   }
   if tape != "" and not second.take_tape(tape, o.tick) { return refuse(&m, [second.trouble]) }
@@ -731,7 +780,7 @@ positional fn explain_stop(m: &Shell.Shell, p: &Program, h: &Replays.History, st
 }
 
 // Tells why the world of [p] stopped, whose store is [root].
-positional fn explain_run(m: &Shell.Shell, p: &Program, root: [u8], stop: Stopped) -> bool {
+positional fn explain_run(m: &Shell.Shell, p: &Program, o: &Options, root: [u8], stop: Stopped) -> bool {
   let entry = &Installs.World(large(&m, size(Installs.World)))
   let last = &Identities.Checkpoint(large(&m, size(Identities.Checkpoint)))
   var is_there = false
@@ -755,7 +804,9 @@ positional fn explain_run(m: &Shell.Shell, p: &Program, root: [u8], stop: Stoppe
     return refuse(&m, ["The input of the tick that failed is damaged."])
   }
   let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
-  if not open_history(&m, &p, &entry.identity, max(stop.tick, 1), &h) { return false }
+  if not open_history(&m, &p, &entry.identity, max(stop.tick, 1), &h, data_of(&m, &p, &o, bytes, sat(stop.tick + 1))) {
+    return false
+  }
   if not h.take_input(bytes) or (stop.tick != 0 and not restore(&m, &p, root, &last, &h)) {
     say_unplayed(&m, &p, stop)
     say(&m, ["  ", h.trouble])
@@ -781,7 +832,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
       return false
     }
     let h = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
-    if not open_history(&m, &p, &identity, 1, &h) { return false }
+    if not open_history(&m, &p, &identity, 1, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
     if not h.take_tape(tape, 0) { return refuse(&m, [h.trouble]) }
     let count = h.taped()
     if count == 0 or not h.ends_failed() {
@@ -846,7 +897,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
       ],
     )
   }
-  return explain_run(&m, &p, root, stop)
+  return explain_run(&m, &p, &o, root, stop)
 }
 
 // ---- The command
@@ -892,6 +943,9 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       o.world = next
     } else if word == "--out" and next != "" {
       o.out = next
+    } else if (word == "--data" or word == "--text") and next != "" {
+      m.room.push(&o.given, Shell.Path(text = word))
+      m.room.push(&o.given, Shell.Path(text = next))
     } else {
       let _ = refuse(&m, ["unknown or incomplete option `", word, "` for `why`"])
       return 2
@@ -900,6 +954,10 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let is_stop = paths.count == 1 and o.tick == 0 and o.seed == "" and o.against == "" and not o.deeper
   if not is_stop and (paths.count != 2 or o.tick == 0) {
     let _ = refuse(&m, [example_text])
+    return 2
+  }
+  if o.given.count != 0 and o.tape == "" {
+    let _ = refuse(&m, ["--data and --text go with a --replay for people, which is played with them"])
     return 2
   }
   let path = (paths.get(0) else Shell.Path()).text

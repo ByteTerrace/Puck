@@ -1,0 +1,89 @@
+// A type takes a number beside a type or without one, and an index below it is proved by the type alone.
+module Queues
+
+const most: u32 = 64
+
+// A queue with room for `N`.
+struct Queue { items: [T; N] head: u32 in 0..N = 0 count: u32 in 0..=N = 0 } where T in any, N in 1..=most
+
+fn push(to: &Queue(T, N), item: T) -> bool extra where T in any, N in 1..=most {
+  if to.count == N { return false }
+  let at = (to.head + to.count) % N
+  to.items[at] = item
+  to.count += 1
+  return true
+}
+
+fn pop(from: &Queue(T, N)) -> T? where T in any, N in 1..=most {
+  if from.count == 0 { return none }
+  let item = from.items[from.head]
+  from.head = (from.head + 1) % N
+  from.count -= 1
+  return item
+}
+
+fn room(of: &Queue(T, N)) -> u32 in 0..=N where T in any, N in 1..=most { return N - of.count }
+
+example {
+  let q = stack(Queue(u16, 3))
+  push(to = &q, item = 7) and push(to = &q, item = 8) and push(to = &q, item = 9) and not push(to = &q, item = 10)
+  pop(from = &q) == 7
+  push(to = &q, item = 11)
+  room(of = &q) == 0
+  pop(from = &q) == 8 and pop(from = &q) == 9 and pop(from = &q) == 11 and pop(from = &q) == none
+  room(of = &q) == 3 and size(Queue(u16, 3)) == 16
+}
+
+module NumberSets
+
+/// A set of numbers below `N`.
+export struct Set { words: [u64; (N + 63) / 64] } where N in 1..=65536
+
+/// Adds [number]. Returns whether it is new.
+export fn add(of: &Set(N), number: u32 in 0..N) -> bool extra where N in 1..=65536 {
+  let bit = 1u64 << (number % 64)
+  let was = of.words[number / 64]
+  of.words[number / 64] = was | bit
+  return was & bit == 0
+}
+
+export fn has(of: &Set(N), number: u32) -> bool where N in 1..=65536 {
+  if number >= N { return false }
+  return (of.words[number / 64] >> (number % 64)) & 1 != 0
+}
+
+example {
+  let s = stack(Set(70))
+  s.add(69) and not s.add(69) and s.has(69) and not s.has(68) and not s.has(70)
+  size(Set(70)) == 16 and size(Set(64)) == 8
+}
+
+/// What holds a type that takes a number: others, arrays, optional values and constants.
+module Holders
+import NumberSets
+
+struct Few { of: [u8; N] = 1 } where N in 1..=8
+struct Three { all: [NumberSets.Set(70); 3] few: [[Few(2); 2]; 2] last: Range(9)? }
+struct Range { low: u32 in 0..=N = 0 high: u32 in 0..=N = N } where N in 1..=99 where low <= high
+
+const whole: Range(9) = Range()
+const parts: [Range(4); 2] = [Range(low = 1, high = 2), Range(low = 4)]
+
+fn length_of(of: Range(N)) -> u32 in 0..=N where N in 1..=99 { return of.high - of.low }
+fn doubled(of: Range(N)) -> Range(2 * N) where N in 1..=40 { return Range(low = 2 * of.low, high = 2 * of.high) }
+
+example {
+  length_of(of = whole) == 9 and length_of(of = parts[0]) == 1 and length_of(of = parts[1]) == 0
+  let is = doubled(of = parts[0])
+  is.low == 2 and is.high == 4 and length_of(of = is) == 2
+  let all = stack(Three)
+  all.all[2].add(69) and all.all[1].add(69) and not all.all[2].add(69)
+  all.all[1] == all.all[2] and all.all[0] != all.all[2]
+  all.all[0] = all.all[2]
+  all.all[0].has(69)
+  all.all[0] = NumberSets.Set()
+  not all.all[0].has(69) and all.all[1].has(69)
+  all.last == none and all.few[1][1].of[1] == 1
+  all.last = whole
+  (all.last else Range(high = 0)).high == 9
+}

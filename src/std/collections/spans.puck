@@ -1,7 +1,8 @@
 /// Spans identify consecutive elements by position and length, even if the storage moves.
 ///
 /// Store many small groups in one list and give each group a [Span]. It can be saved and survives appends and
-/// relocation. Inserting or removing elements earlier in the list can change which elements it names.
+/// relocation. Inserting or removing elements earlier in the list can change which elements it names. If storage moves,
+/// use the same span with the new storage. Discard old views returned by [of], [each] or [writable_of].
 ///
 ///     struct Order { name: [u8] parts: Spans.Span }
 ///

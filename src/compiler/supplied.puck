@@ -7,6 +7,7 @@
 module Supplied
 import Closed
 import Edited
+import Emptied
 import Lists
 import Merged
 import Pir
@@ -129,7 +130,7 @@ positional fn ask(c: &Edited.Code, m: &Pir.Module, s: &Supplier, job: Job) {
 
 // The symbol of the name [first] with the names of what [given] says stands for behaviours.
 positional fn named_for(c: &Edited.Code, m: &Pir.Module, s: &Supplier, first: u32, given: Given) -> u32 {
-  Edited.empty(&s.text, true)
+  Emptied.empty(&s.text, true)
   c.rows.push_all(&s.text, Pir.text(of = &m, symbol = first))
   if given.into.count == 0 { c.rows.push_all(&s.text, "'") }
   for k in 0..given.into.count {
@@ -181,7 +182,7 @@ positional fn beside(
   beside: Spans.Span,
 ) -> u32 {
   if before.count + beside.count == 0 { return target }
-  Edited.empty(&s.text, true)
+  Emptied.empty(&s.text, true)
   c.rows.push_all(&s.text, Pir.text(of = &m, symbol = target))
   c.rows.push_all(&s.text, "'beside_")
   c.rows.push_number(&s.text, before.count)

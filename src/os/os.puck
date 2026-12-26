@@ -1,40 +1,70 @@
-/// Operating-system contract used by the node and GPU, implemented per platform under src/os/linux, src/os/win and
-/// src/os/web, and by src/os/headless.puck.
+/// Provides window, input, display timing and audio services to the node and its graphics backend. [Linux] and [Win]
+/// create native windows. [Web] uses the page's canvas. [Headless] lets servers and tests run without a display, input
+/// devices or audio output.
 ///
-/// Every call taking an os buffer shares the same caller-owned 65,536-byte buffer, zero-initialized before [open]. Only
-/// one thread calls these functions, except [surface] and [last_refresh].
+/// The platform thread opens the window, handles events and closes the window. Zero the caller-owned 65,536-byte `os`
+/// buffer before [open] and keep it at the same address through [close]. Use it for every call that takes `os`,
+/// including [surface] on the swapchain thread and [last_refresh] on the frame thread. Only the sound thread calls
+/// [sound] and [silence], which share a separate buffer.
 interface Os platform {
-  /// Returns the address of vkGetInstanceProcAddr, or null when Vulkan is unavailable.
+  /// Returns the address of `vkGetInstanceProcAddr`, or `null` if the Vulkan entry point is unavailable. The web and
+  /// headless implementations always return `null`.
   fn vulkan(host: Host) -> ptr
-  /// Returns the Vulkan surface extension name for this platform as a NUL-terminated ASCII string.
+  /// Returns the platform's Vulkan surface extension name as a NUL-terminated ASCII string. Enable this extension
+  /// alongside `VK_KHR_surface` when creating the instance for [surface]. The web and headless implementations return
+  /// an empty string.
   fn surface_extension() -> ptr
-  /// Returns true when the platform supports windows; otherwise the node runs worlds without rendering.
+  /// Returns `true` if the node should try to open a window or use a browser canvas. [open] can still fail. On `false`
+  /// the node runs worlds without rendering.
   fn windows() -> bool
-  /// Opens a window with a client area of [width] by [height] pixels and a [title] of at most 255 bytes, and
-  /// initializes gamepad input. Unless it is to be [shown] it stays hidden, where the platform draws to such a window.
-  /// Returns `false` if the platform cannot open the window.
+  /// Opens a window or connects to the page's canvas and returns `false` if setup fails. On Windows and Linux this also
+  /// initializes gamepad input. The platform may limit the requested client area of [width] by [height] pixels. Use
+  /// [size] to track changes. Keep [title] within 255 bytes, since a platform can refuse a longer one.
+  ///
+  /// Set [shown] to `false` to render to a hidden window. Linux still shows it under gamescope, which needs a visible
+  /// window to present frames. The web implementation ignores the requested size, title and visibility.
   fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool
-  /// Creates a Vulkan surface for the window using [instance] and [gipa] (vkGetInstanceProcAddr). Returns `none` if
-  /// surface creation fails.
+  /// Creates a Vulkan presentation surface for the open window, or returns `none` if creation fails or is unsupported.
+  /// Pass a live Vulkan [instance] and the `vkGetInstanceProcAddr` pointer from [vulkan] as [gipa]. The caller owns the
+  /// surface. Destroy its swapchains first, then call `vkDestroySurfaceKHR` before destroying the instance or closing
+  /// the window.
   fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64?
-  /// Appends pending window and device events to the [Devices.Ring] at [ring], returning true if any event was written.
-  /// The [InputRequests.Requests] at [requests], or null, say what the program in the window asks of the system, such
-  /// as to have the mouse for itself, and what the gamepads are to do.
+  /// Processes pending window and device events and appends them to the [Devices.Ring] at [ring] as space permits.
+  /// Initialize the ring with [Devices.open] before the first call. Pass the program's [InputRequests.Requests] at
+  /// [requests] for mouse capture, text input and gamepad vibration, or `null` if there are no requests.
+  ///
+  /// Windows and Linux return `true` if they appended an event. The web implementation returns `true` if it took any
+  /// events from the page, even if the ring was full. Use the result to decide whether to wake the reader.
   fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool
-  /// Waits as long as this system may be left alone between two calls of [pump]: until it says that something happened,
-  /// or some milliseconds where it has to be asked.
+  /// Pauses the platform thread between calls to [pump] so it can wait for input without spinning. The platform can
+  /// wake on an event, poll devices periodically or return immediately if more events may be ready.
   fn rest(host: Host, os: &[u8; 65536])
-  /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
+  /// Replaces the window's [title], for example to show the player what the game is waiting for. Keep it within 255
+  /// bytes, as in [open]. Call it only on the thread that calls [pump]. The web and headless implementations ignore it.
+  fn retitle(host: Host, os: &[u8; 65536], title: [u8])
+  /// Returns the last known client size in pixels, with width in the high 32 bits and height in the low 32 bits. Check
+  /// the size after [pump] to pick up resizes. On the web the size is in CSS pixels and stays 0 until the first canvas
+  /// size event.
   fn size(os: [u8; 65536]) -> u64
-  /// Closes the window and input devices. Call only after nothing renders to the window anymore.
+  /// Closes the native window and its input devices after rendering has stopped. Keep calling [pump] while waiting for
+  /// the rendering threads to finish, since presenting a frame can depend on window messages. Release the graphics
+  /// resources before calling [close]. The page keeps its canvas.
   fn close(host: Host, os: &[u8; 65536])
-  /// Writes the display's last refresh timestamp (ns), refresh cycle (ns), and variable-refresh flag (0 or 1) into
-  /// [out] without blocking, for the frame thread to query before each frame. Returns false when unavailable.
+  /// Queries the window's display timing without waiting for the next refresh and returns `false` if unavailable. The
+  /// frame thread can call this before each frame. On success, `out[0]` is the last refresh time on the host clock and
+  /// `out[1]` is the nominal refresh period, both in nanoseconds. `out[2]` is 1 if the system reports that variable
+  /// refresh is active and 0 if it is inactive or unknown.
+  ///
+  /// Windows estimates the timestamp from the current scan line. Linux uses the kernel's timestamp for the last
+  /// vertical blank, the interval between display scans. Ignore [out] on failure, including on the web and in headless
+  /// runs.
   fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool
-  /// Hands sound from the [Stages.Stage] at [stage] to the loudspeakers, waits until they take more, and returns true
-  /// if it is to be called again. Only the sound thread calls it, always with the same buffer, zeroed before the first
-  /// call.
+  /// Feeds stereo samples from the [Stages.Stage] at [stage] to the audio device and returns `true` to keep going. Zero
+  /// the 4,096-byte [out] buffer before the first call and reuse it on the sound thread through [silence]. A call can
+  /// wait for samples or device space. It can return `true` without playing anything, for example while retrying a
+  /// device that failed to open.
   fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool
-  /// Ends what [sound] began.
+  /// Releases the audio resources that [sound] keeps in [out]. Call once on the sound thread when its playback loop
+  /// ends, even if [sound] returned `false`.
   fn silence(host: Host, out: &[u8; 4096])
 }

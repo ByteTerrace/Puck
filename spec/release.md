@@ -37,6 +37,9 @@ signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
 ```
 
+The manifest leaves out the plans that a plan leads back to through [`before`](plan.md#7-migration-programs), which a
+node fetches on demand when a save has to pass them.
+
 `<processor>` is `x86-64`, `arm64` or `web` (`REL07`). `<for>` is one of these for what only the code for it takes, such as
 an image or a frame program, and `all` for the layouts, which every machine takes. A `code` line is refused if its plan is
 in no `node` or `world` line, and an object if it is in a line before (`REL06`). A processor that has no line for a plan
@@ -77,8 +80,7 @@ The [stub](../src/stub/heads.puck) checks a new head before launch.
    manifest and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure). The head's
    signature covers them by that chain. Do not check their signers: a certificate may have expired since it was used.
 4. Fetch every `world`, this platform's `stub` and `node`, the `code` for this processor, and each `object` for it or for
-   `all`. What is for another processor is never fetched. Check each hash and exact size (`PKM20`) before mapping. Note
-   which [code](#the-code-of-a-plan) belongs to which plan. Store the verified head and publish it atomically as active or on trial (§4).
+   `all`. What is for another processor is never fetched. Check each hash and exact size (`PKM20`) before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 
 Publishing alone cannot [switch a running world](input.md#6-prepare-switch-and-report).
 
@@ -127,19 +129,42 @@ Sleeping entries use `asleep-a` and `asleep-b` instead. Look them up
 individually [on wake](input.md#a-world-for-each-key). Treat an identity
 or sleep flag inconsistent with its path as damage.
 
-### The code of a plan
+### Which plans a machine takes
 
-A store has two kinds of files that lead from one name to another. Each has a digest in lowercase hex and LF:
+A plan is code, and a save, a replay, a switch or a question can name any. That an object lies in the store says nothing
+of who made it. So a plan is taken only if it is the one of the release that runs for its family, or if that one leads
+back to it by `before`. That is asked before anything of the plan is opened or fetched, and [one
+function](../src/stub/codes.puck) answers it for the launcher and for the node (`host.code`).
 
-| File | Leads to |
-|---|---|
-| `code/<processor>/<plan digest>` | the [code table](plan.md#the-code-table) of that plan |
-| `rules/<rules>` | the newest plan of this store with these [rules](plan.md#the-rules), for a replay |
+The [code tables](plan.md#the-code-table) show it. The signed manifest names the table of its plan for this processor, and
+each table names its plan and the table `before` it. The launcher goes back from one to the next until a table names the
+plan, and fetches those that it lacks, as for a release that this machine skipped. So all that it opens on the way was
+signed, and a save of another machine needs no more than the release.
 
-They are written when a head is accepted, and by `puckc` for what it makes. Nothing is trusted because such a file says it:
-the code table has to have that digest and name that plan and processor. Where the file is missing, as for a plan of a
-release that this machine skipped, the launcher goes from the code tables of its release to those `before` them, which it
-fetches, until one names the plan. So a save of another machine needs no more than the release.
+| Who names a plan | Asked by | If the release does not go back to it |
+|---|---|---|
+| a checkpoint, on launch or on waking | the node | `NOD37`: the world does not start from it, and its saves stay |
+| the rules of a replay | the launcher | the replay plays with the plan of the release, and the launcher says why |
+| `--switch` and `--from` | the launcher, then the node | the launch is refused |
+| a question that starts a world | the node | `NOD37`: the question waits |
+| the next plan of the node | the launcher | the launch ends (`PKM20`) |
+
+If a table on the way cannot be had, nobody knows, and the plan is not taken either. A world then waits as for a file.
+A save of a release that comes after the one that runs is refused too, as after a trial that did not hold. The world goes
+on from its [older save](#installed-worlds-and-replays), or waits for that release if it has none.
+
+**`--follow` is the one exception.** Whoever works on worlds has plans that nobody signed. `puckc run` passes it, and the
+launcher then takes each plan for which `puckc` left `code/<processor>/<plan digest>` in the store. The launcher refuses
+it (exit 1) where the install record or the command line has a server, and beside `--selected`. A first install always
+records a server, and the [selector](#selection-and-trial) always passes `--selected` and never `--follow`. So no
+installed program can be started that way.
+
+A store can lead from one name to another by a file that has a digest in lowercase hex and LF:
+
+| File | Leads to | Written by |
+|---|---|---|
+| `rules/<rules>` | the newest plan of this store with these [rules](plan.md#the-rules), for a replay. Only a hint: the plan is asked for like any other. | the launcher for its release, and `puckc` |
+| `code/<processor>/<plan digest>` | the code table of that plan, for `--follow` alone | `puckc` |
 
 The file `<store>/data` says what [data](lang.md#data) the worlds are given: a line for each, at most 16, with its
 name, a blank and the digest of the object that has the bytes, or nothing behind the blank if it has none.
@@ -166,6 +191,9 @@ beside existing world locks also stops launch because the index was lost.
 
 Keep checkpoints, snapshots and replays under `saves/` by SHA-256.
 Never request missing saves over the network. Channels can serve `objects/`.
+
+A store can also have `console`, which says where an open [console](console.md#5-the-endpoint) is, `sources` with the paths that
+`puckc run` was given, and the pictures in `captures/`. Nothing starts from them, and all can go once the worlds have ended.
 
 Hold `<store>/open` exclusively during object cleanup. Keep each indexed
 save's plan, including those of sleeping worlds, and all later plans that
@@ -229,6 +257,7 @@ The launcher reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
 `log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
+Once the [console](console.md) is open they also go to standard error in the place of standard output.
 Replace the store path with `<game>`. The log includes world and save hashes and the graphics card.
 
 ### Installed worlds and replays
@@ -313,7 +342,8 @@ identity of its world and what that was given. `--replay` takes a file, or the d
   one in bytes stays in the store without an entry.
 
 Check the federation, plans and any starting checkpoint and snapshot before
-launch. Take [a plan with the rules of the replay](input.md#what-a-replay-is-held-to) if the store has it.
+launch. Take [a plan with the rules of the replay](input.md#what-a-replay-is-held-to) if the store has it and the
+[release goes back to it](#which-plans-a-machine-takes).
 Allow up to 16 replays in bytes, one for a family, and 16 switches for each at strictly
 increasing positive ticks. See [resume](input.md#4-lease-and-checkpoint).
 
@@ -360,7 +390,15 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
-4. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
+4. [Follow `before`](../src/channel/reachablesaves.puck) from each world plan, itself included, to the first that the server has with
+   its layouts, its [code table](plan.md#the-code-table) and the images of that. Do so for each processor that the plan has a
+   table for, from table to table as [a launcher does](#which-plans-a-machine-takes). Refuse the release if the server lacks a plan on the
+   way or its code (`REL36`), since a save from before it could not go on, or if one cannot be read. Upload nothing before
+   that. Release what lies between first, or compose again from the plan that the server has. Nothing is missing on a
+   channel without a head, where `before` ends at zero without such a plan, as in the first release of a family, or before
+   a plan that the server has and that was never made for a processor. Follow at most 65,536 plans. A node plan has no saves
+   to bring over.
+5. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.

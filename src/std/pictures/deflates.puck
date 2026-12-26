@@ -1,0 +1,216 @@
+/// Makes a text of bytes shorter so that everybody can read it again: DEFLATE (RFC 1951) in the form of zlib (RFC
+/// 1950), as a PNG has it. It looks for what came before at the last place with the same three bytes, and writes with
+/// the codes that the RFC fixes, in one block. That is quick and does well for pictures with even areas. Something that
+/// is kept for long is worth a better search.
+module Deflates
+import Arenas
+import Lists
+import Supplies
+
+// The bytes of what is written, and the bits that do not fill one yet.
+struct Bits { to: Lists.List(u8) held: u64 = 0 count: u32 in 0..64 = 0 }
+
+positional fn put(r: &Supplies.Supply, b: &Bits, bits: u32, count: u32 in 0..=16) {
+  b.held = b.held | wrap(u64(bits) << b.count)
+  var left = b.count + count
+  while left >= 8 bound 10 {
+    r.push(&b.to, wrap(u8(b.held & 255)))
+    b.held = b.held >> 8
+    left -= 8
+  }
+  b.count = left % 64
+}
+
+// The codes stand in the bytes with their highest bit first.
+positional fn turned(bits: u32, count: u32 in 1..=9) -> u32 {
+  var all: u32 = 0
+  for k in 0..count { all = all | (((bits >> k) & 1) << (count - 1 - k)) }
+  return all
+}
+
+// The code of each letter or length (RFC 1951 §3.2.6), its bits as they are written, and how many.
+positional struct Code { bits: u16 count: u8 in 1..=9 }
+positional fn fixed(symbol: u32 in 0..288) -> Code {
+  if symbol < 144 { return Code(wrap(u16(turned(0x30 + symbol, 8))), 8) }
+  if symbol < 256 { return Code(wrap(u16(turned(0x190 + symbol - 144, 9))), 9) }
+  if symbol < 280 { return Code(wrap(u16(turned(symbol - 256, 7))), 7) }
+  return Code(wrap(u16(turned(0xC0 + symbol - 280, 8))), 8)
+}
+const code_bits: [u16; 288] = [for k in 0..288 { fixed(k).bits }]
+const code_counts: [u8; 288] = [for k in 0..288 { fixed(k).count }]
+const place_bits: [u8; 30] = [for k in 0..30 { wrap(u8(turned(k, 5))) }]
+
+// Where each group of lengths and of distances begins, and how many bits more say which one it is (§3.2.5).
+const length_starts: [u16; 29] = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+]
+const length_more: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+const place_starts: [u16; 30] = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+  8193, 12289, 16385, 24577
+]
+const place_more: [u8; 30] = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+]
+
+const longest: u32 = 258
+const farthest: u32 = 32768
+const slots: u32 = 1 << 15
+
+positional fn put_symbol(r: &Supplies.Supply, b: &Bits, symbol: u32 in 0..288) {
+  put(&r, &b, code_bits[symbol], code_counts[symbol] % 17)
+}
+
+// Writes that [count] bytes are those that stand [back] bytes before.
+positional fn put_copy(r: &Supplies.Supply, b: &Bits, count: u32 in 3..=longest, back: u32 in 1..=farthest) {
+  var k: u32 in 0..29 = 0
+  for i in 1..29 { if length_starts[i] <= count { k = i } }
+  put_symbol(&r, &b, 257 + k)
+  put(&r, &b, sat(count - length_starts[k]), length_more[k] % 17)
+  var d: u32 in 0..30 = 0
+  for i in 1..30 { if place_starts[i] <= back { d = i } }
+  put(&r, &b, place_bits[d], 5)
+  put(&r, &b, sat(back - place_starts[d]), place_more[d] % 17)
+}
+
+/// Returns [bytes] in the form of zlib, in room of [r], which notes a shortage.
+export positional fn zlib(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
+  let b = stack(Bits(to = Lists.List(memory = [])))
+  let last: &[u32] = r.zeros(slots)      // One more than where the same three bytes were last.
+  if length(last) != slots { return "" }
+  r.push_all(&b.to, stack([0x78u8, 0x01]))
+  put(&r, &b, 3, 3)      // The last block, with the fixed codes.
+  var at: u64 = 0
+  while at < length(bytes) bound greatest(u32) {
+    if let three = bytes[at..][0..4] {
+      let slot = wrap((load(u32, three) << 8) * 0x9E3779B1u32) >> 17
+      let before = u64(last[slot])
+      last[slot] = wrap(u32(at + 1))
+      if before != 0 and at + 1 - before <= farthest {
+        let count = shared(bytes, before - 1, at)
+        if let some: u32 in 3..=longest = count {
+          put_copy(&r, &b, some, clamp(sat(at + 1 - before)))
+          // The places that are passed can be found later too, as far as the first few.
+          for k in 1..min(some, 8) {
+            let next = bytes[at + k..][0..4] else { break }
+            last[wrap((load(u32, next) << 8) * 0x9E3779B1u32) >> 17] = wrap(u32(at + k + 1))
+          }
+          at = sat(at + some)
+          continue
+        }
+      }
+    }
+    put_symbol(&r, &b, bytes[at])
+    at += 1
+  }
+  put_symbol(&r, &b, 256)
+  put(&r, &b, 0, 7)      // Fills the last byte.
+  let sum = stack([u8; 4])
+  store(u32, sum, bswap(adler(bytes)))
+  r.push_all(&b.to, sum)
+  return b.to.used()
+}
+
+// How many bytes from [second] on are those from [first] on, up to the longest copy.
+positional fn shared(bytes: [u8], first: u64, second: u64) -> u32 {
+  var count: u32 = 0
+  while count < longest bound longest {
+    let a = bytes[first + count] else { break }
+    let b = bytes[second + count] else { break }
+    if a != b { break }
+    count += 1
+  }
+  return count
+}
+
+/// The checksum that ends a text of zlib (RFC 1950 §9).
+export positional fn adler(bytes: [u8]) -> u32 {
+  var a: u32 in 0..65521 = 1
+  var b: u32 in 0..65521 = 0
+  for one in bytes {
+    a = (a + one) % 65521
+    b = (b + a) % 65521
+  }
+  return (b << 16) | a
+}
+
+example { adler("Wikipedia") == 0x11E60398 }
+
+// ---- Reads it again
+
+struct Read { bytes: [u8] at: u64 = 0 }
+positional fn bit(f: &Read) -> u32 {
+  let one = f.bytes[f.at / 8] else 0
+  let own = (one >> (f.at % 8)) & 1
+  sat(f.at += 1)
+  return own
+}
+positional fn number(f: &Read, count: u32 in 0..=13) -> u32 {
+  var all: u32 = 0
+  for k in 0..count { all = all | (bit(&f) << k) }
+  return all
+}
+
+// The next letter or length by the table of the RFC, whose codes grow bit by bit.
+positional fn symbol(f: &Read) -> u32 {
+  var code: u32 = 0
+  for _ in 0..7 { code = wrap(code * 2) + bit(&f) else 0 }
+  if code < 24 { return 256 + code }
+  code = wrap(code * 2 + bit(&f))
+  if code < 0xC0 { return sat(code - 0x30) }
+  if code < 0xC8 { return 280 + code - 0xC0 }
+  code = wrap(code * 2 + bit(&f))
+  return wrap(code - 0x190 + 144)
+}
+
+positional fn inflated(bytes: [u8], to: &[u8]) -> u64? {
+  let f = stack(Read(bytes = bytes[2..] else ""))
+  if number(&f, 3) != 3 { return none }
+  var count: u64 = 0
+  while true bound 4096 else { return none } {
+    let s = symbol(&f)
+    if s < 256 {
+      to[count] = wrap(u8(s)) else { return none }
+      count += 1
+      continue
+    }
+    if s == 256 { return count }
+    let k = s - 257
+    if k >= 29 { return none }
+    let some = length_starts[k] + number(&f, length_more[k] % 14) % 32
+    var place: u32 = 0
+    for _ in 0..5 { place = wrap(place * 2 + bit(&f)) }
+    if place >= 30 { return none }
+    let back = place_starts[place] + number(&f, place_more[place] % 14) % 8192
+    for _ in 0..some {
+      let from = to[count - back] else { return none }
+      to[count] = from else { return none }
+      count += 1
+    }
+  }
+  return none
+}
+
+// What comes back is what went in, for bytes that repeat in many ways.
+property(seed: [u8], step: u32 in 1..=9, turns: u32 in 0..=40, back: u32 in 1..=300) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let from = stack([u8; 1024])
+  var n: u64 = 0
+  for k in 0..turns {
+    for one in seed {
+      if n >= 1024 { break }
+      from[n] = wrap(one / step * wrap(u8(k & 3)))
+      n += 1
+    }
+    if n < 1024 and n >= back { from[n] = from[n - back] }
+  }
+  n = min(n, 1024)
+  let made = zlib(&r, from[0..n])
+  let to = stack([u8; 1024])
+  let count = inflated(made, to) else { return false }
+  count == n and to[0..count] == from[0..n]
+  load(u32, made[length(made) - 4..] else stack([u8; 4])) == bswap(adler(from[0..n]))
+}

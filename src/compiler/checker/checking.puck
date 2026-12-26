@@ -55,6 +55,7 @@ export enum Means: u8 {
   computed = 17  /// A compute pass in [Checking.graphics].
   script = 18    /// A script of another module, in [Checking.functions]. Only an input that asks for it names it.
   lanes = 19     /// How many lanes the version of a function has that is being checked: the number itself.
+  capacity = 20  /// A number that a declaration leaves open ([Capacities]), in [Checking.types]. In code it is a local.
 }
 
 /// What a module has as its [Meaning.at] that the code names without an `import`. A variable can have its name.
@@ -212,6 +213,7 @@ export struct Local {
   is_named: bool = false  /// Whether the source gives it its name.
   own: u32 = 0           /// The name by which [Learned.Learned.strides] and [Learned.Spot.root] have it.
   root: u32 = 0          /// The same of the variable that it is a number of, if the source gives it a name.
+  amount: u32 = 0        /// The number left open that it is, as a type ([Capacities]), if it is one.
   /// The variable that this stands for since an assignment to it was refused, up to the next one, or [nowhere].
   refused: u32 = nowhere
 }
@@ -599,6 +601,9 @@ export struct Function {
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
+  /// Whether it leaves something open in another module that is raw: only a raw one can have a version of its code.
+  stays: bool = false
+  is_extra: bool = false  /// Whether it says that a caller may leave what it gives.
   is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
   is_said: bool = false    /// Whether [params] and [gives] are known,
   is_unsaid: bool = false  /// or something stopped the checker there.
@@ -1235,6 +1240,8 @@ export struct Checking {
   wants_constants: bool          /// Whether a constant waits for [Embedded] to write its value.
   files: [Neighbour]                /// The files that its constants name.
   params: Lists.List(Param)
+  /// In [locals] the numbers left open that the function which is checked has at its beginning.
+  amounts: Spans.Span
   opens: Lists.List(u32)         /// The open types of functions, each at its number from the first of its function on.
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
   closes: Lists.List(Closes)
@@ -1770,7 +1777,7 @@ export positional fn meaning(c: &Checking, name: u32) -> Meaning {
 /// What [node] names, which is a name by itself or one of a module that is imported, as `Lists.push`.
 export positional fn meant(c: &Checking, node: u32) -> Meaning {
   let what = c.looked_up(node)
-  let is_noted = what.means != .built_in and what.means != .kind and what.means != .lanes
+  let is_noted = what.means != .built_in and what.means != .kind and what.means != .lanes and what.means != .capacity
   if length(c.notes) != 0 and is_noted { c.note(node, what) }
   return what
 }
@@ -1817,7 +1824,7 @@ export positional fn note(c: &Checking, node: u32, what: Meaning) {
   } else if what.means == .function or what.means == .foreign or what.means == .script {
     if what.means == .function and (c.functions.get(what.at) else Function(outside = "")).is_test { return }
     made.use = if c.kind(node) == .NamedType then .types else .calls
-  } else if what.means != .built_in and what.means != .kind and what.means != .lanes {
+  } else if what.means != .built_in and what.means != .kind and what.means != .lanes and what.means != .capacity {
     return
   }
   let to = &c.notes[at] else { return }

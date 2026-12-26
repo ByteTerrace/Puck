@@ -37,6 +37,7 @@ foreign win64 {
   ) -> ptr
   fn show_window(window: ptr, how: i32)
   fn destroy_window(window: ptr)
+  fn set_title(window: ptr, text: ptr)
   fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
   fn get_dpi(window: ptr) -> u32
   fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
@@ -293,6 +294,8 @@ fn release_class(host: Host) {
   let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
 }
 
+/// Opens a Win32 window and initializes gamepad input, returning `false` on failure. The requested client area is
+/// capped at 65,535 pixels per dimension. A [title] longer than 255 UTF-8 bytes makes the call fail.
 export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let s = &Block(address(os))
   let create = user(host, "CreateWindowExW")
@@ -450,9 +453,18 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   return Devices.Ring(ring).written != before
 }
 
-// The window and its gamepads are asked, and a gamepad has room for so many of its reports.
+/// Requests a 4 ms wait between polls of the window and gamepads.
+// Poll regularly because gamepads can buffer only a limited number of reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
+export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) {
+  let set = user(host, "SetWindowTextW")
+  let text = stack([u16; 256])
+  if set == null or length(title) > 255 { return }
+  let _ = Utf16.from_utf8(text = title, to = &text[0..255])
+  set_title(at = set, window = Block(address(os)).window, text = address(text))
 }
 
 export fn size(os: [u8; 65536]) -> u64 {

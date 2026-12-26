@@ -4,7 +4,7 @@
 that are reserved and not committed. A view of `u8`, `u16`, `u32` or `u64` lies at the end of that
 page, and then at its start, with every length from 0 to 200. The [program](pagetrials.puck)
 searches, counts, compares, copies and moves there, by loops of its own and by `Views`, `Lists`
-and `BitSets`.
+and `BitWords`.
 
 A loop that does several turns at once reads whole blocks. One that reads past the end and takes
 no notice of what it found gives the right answer, so [`rows`](../../tools/fuzz/README.md) cannot see it. Here

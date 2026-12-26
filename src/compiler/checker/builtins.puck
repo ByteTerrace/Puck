@@ -151,6 +151,9 @@ export const rows: [Row] = [
   Row(text = "view_from_pointer", is = BuiltIn(does = .claim, takes = 3, is_raw = true)),
   Row(text = "atomic_exchange", is = BuiltIn(does = .share, op = .exchange, takes = 3, is_raw = true)),
   Row(text = "atomic_add", is = BuiltIn(does = .share, op = .exchange_add, takes = 3, is_raw = true)),
+  Row(text = "atomic_and", is = BuiltIn(does = .share, op = .exchange_and, takes = 3, is_raw = true)),
+  Row(text = "atomic_or", is = BuiltIn(does = .share, op = .exchange_or, takes = 3, is_raw = true)),
+  Row(text = "atomic_xor", is = BuiltIn(does = .share, op = .exchange_xor, takes = 3, is_raw = true)),
   Row(
     text = "atomic_compare_exchange",
     words = " at expected value",

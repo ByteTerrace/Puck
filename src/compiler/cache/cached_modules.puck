@@ -62,6 +62,8 @@ export struct Made {
   key: [u8; Pens.digest_bytes]
   /// The same without the values of constants of others that its text does not name.
   narrow: [u8; Pens.digest_bytes]
+  /// Whether it exports a function that leaves a type or a number open.
+  is_open: bool
   /// The one reading of [interface], in a session that makes code. Others need one only now and then, and all of them
   /// together take several times the room of the bytes.
   face: [Interfaces.Interface]

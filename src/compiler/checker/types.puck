@@ -44,6 +44,9 @@ export enum Form: u8 {
   /// A function in a constant, which takes `parts` and gives `of`: a number, of an entry while the constant is made and
   /// then of the element that is called. What code reads has as its `name` the function that chooses ([Dispatches]).
   entry = 15
+  /// A number that a type takes ([Capacities]), which is `count`. Or it is the greatest that the one can be which the
+  /// operation `lanes` makes of the two in `by`. It lies between `low` and `high`.
+  measure = 16
 }
 
 /// What a declaration says of a type beside its parts.
@@ -70,6 +73,8 @@ export flags Marks: u32 {
   secret = 131072
   /// Numbers that are secret if those of `of` are: `secret_as(B, u32)` while `B` is left open.
   follows = 262144
+  /// An open type that is a number, from `low` to `high`.
+  number = 524288
 }
 
 /// What follows for a type from what it is made of.
@@ -124,6 +129,10 @@ export struct Type {
   facts: u32 = 0
   /// Of an enum the member in which JSON has the name of the variant, beside those of what that holds, or 0.
   called: u32 = 0
+  /// The numbers left open by which it goes, as types: the length of an array, with `count` the greatest that it can
+  /// be, or the least and the greatest number of one with limits, of which `low` and `high` hold the furthest. One of
+  /// these that is known is 0.
+  by: u32 = 0
 }
 
 /// A member of a struct, a variant of an enum, or what a behaviour takes.
@@ -141,6 +150,8 @@ export struct Part {
   begins: u32 = 0
   /// What it is called in JSON, if that is not [name].
   called: u32 = 0
+  /// The number left open that it begins as, as a type, or 0. Then [start] is one that is not zero.
+  by: u32 = 0
 }
 
 /// A type, and what is known of it.
@@ -454,10 +465,15 @@ positional fn know(t: &Table, row: &Row) {
       t.know_plain(&row) | when(row.says(.secret), .hides) | when(row.says(.follows), of.traits & .open)
     }
     open {
-      t.leaf(.open, 1, wrap(u16(it.count)))
-      row.bytes = 1
-      when(row.says(.zeroed), startable) | .open
+      if row.says(.number) {
+        .open
+      } else {
+        t.leaf(.open, 1, wrap(u16(it.count)))
+        row.bytes = 1
+        when(row.says(.zeroed), startable) | .open
+      }
     }
+    measure { .none }
     array {
       row.take(array(of, it.count))
       (inherited & ~(.begins | .constant | .holds_address)) | .in_place | when(of.has(.addressed), .holds_address)
@@ -494,6 +510,7 @@ positional fn know(t: &Table, row: &Row) {
     record { t.know_record(&row) }
     choice { t.know_choice(&row) }
   }
+  for one in t.types(it.by) { row.traits = row.traits | (t.row(one).traits & .open) }
   let leaves = t.found.used()
   row.leaves = t.placed_run(view_from_pointer([u8], address(leaves), size(leaves)))
   if it.form != .record {
@@ -531,7 +548,7 @@ positional fn know(t: &Table, row: &Row) {
   let fits = if it.form == .population then of.has(.lodges) and not of.has(.peopled)
       else if it.form == .array then of.has(if of.is.form == .array then .fits else .lodges)
       else lodges
-  let is_value = it.form == .open
+  let is_value = (it.form == .open and not row.says(.number))
       or it.form == .plain
       or it.form == .record
       or (it.form == .choice and not row.says(.optional))
@@ -615,6 +632,7 @@ positional fn know_record(t: &Table, row: &Row) -> Traits {
     if let one = extent(part) { if fits { at = place.place(one) else too_large } }
     fits = at != too_large
     t.put(&t.offsets, at)
+    if p.by != 0 { some = some | (t.row(p.by).traits & .open) }
     for spot in t.types(part.spots) { t.put(&t.spots, sat(at + spot)) }
   }
   row.take(if fits then place.closed() else none)

@@ -18,7 +18,7 @@
 /// [Cost.elements] is how often such loops run.
 module Costs
 import Arenas
-import BitSets
+import BitWords
 import Cores
 import Instructions
 import Linker
@@ -42,6 +42,10 @@ export const few: u64 = 100
 export const many: u64 = 200
 /// The same where a turn of a loop takes several elements: so many that the last ones say little.
 export const wide: u64 = 25600
+
+/// The picoseconds past which loops in each other say only that they multiply: a function that takes longer for [few]
+/// elements, with a loop of which nobody knows how often it runs, has no limit that anybody knows.
+export const unlimited: u64 = 1000000000000
 
 // More turns than this and nobody knows how many there are: a count up to all that a number of 32 bits holds, or the
 // most elements of 4 KiB that a view can have.
@@ -207,6 +211,17 @@ export struct Call {
   c: i64x2
 }
 
+/// What of a time is asked for. Where the rest of the code can change nothing of that, its loops have no more turns
+/// than it takes to come to all of it. Loops in loops, each with the turns that say what one takes, are else more work
+/// for a number that nobody reads than all other prices together.
+export enum Asks: u8 {
+  time = 0      /// The time, whatever it is.
+  limit = 1     /// Whether there is a loop of which nobody knows how often it runs, and the time only if there is none.
+  /// The time for [few] elements, which is the greatest number past [unlimited] where there is such a loop.
+  few = 2
+  counted = 3   /// The time where every loop was counted or has a limit, and nothing if one has neither.
+}
+
 /// Where a loop is handed to several cores, and the function with its turns.
 export struct Split { next: u32 function: u32 }
 
@@ -284,8 +299,10 @@ export struct Cost {
   is_endless: bool
   /// or one that data ends, while the usual time was asked for.
   is_turned: bool
-  /// Whether nobody needs the time of code with such a loop ([is_unknown]), so that [time] is done once it met one.
-  is_probe: bool
+  /// What [time] is asked for,
+  asks: Asks
+  /// and whether the answer to that is there already, so that only what else is met still counts.
+  is_said: bool
   /// Whether there was an instruction without a price, or no more memory.
   is_wrong: bool
   /// The place in the code, from 1, of the first instruction without a price that was met, or 0.
@@ -296,7 +313,8 @@ export struct Cost {
   /// can be all of a compiler. [is_tired] says that one was, and its answer nothing.
   patience: u64
   is_tired: bool
-  ran: u64                             // The instructions that were run for the question.
+  ran: u64                             // The instructions that were run for the question,
+  ran_before: u64                      // and for all before it.
   /// Whether a call counts as the call alone, and not what the function takes that it calls.
   is_alone: bool
   /// Whether functions were met that call each other, or themselves, of whose calls nobody said how many there are
@@ -436,8 +454,16 @@ export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.is_limited = false
   c.is_enough = false
   c.is_tired = false
+  c.is_said = false
+  c.ran_before = sat(c.ran_before + c.ran)
   c.ran = 0
+  // Only the calls that were just forgotten, and the question before, had any of these.
+  c.sets.count = 0
+  c.flips.count = min(c.flips.count, 1)
 }
+
+/// How many instructions were run for all questions. That is what they cost, and the same on every computer.
+export fn ran_in_all(c: &Cost) -> u64 { return sat(c.ran_before + c.ran) }
 
 example {
   let c = stack(Cost)
@@ -471,16 +497,17 @@ positional fn jumps(c: &Cost, set: u32) -> &[u64] {
 }
 
 positional fn has(c: &Cost, set: u32, number: u32) -> bool {
-  return BitSets.contains(of = c.jumps(set), number = wrap(number - 1))
+  return BitWords.contains(of = c.jumps(set), number = wrap(number - 1))
 }
 
-// A jump that comes behind as many as a set has bits for stands in none, and [rarer] asks for none of these.
+// A jump that comes behind as many as a set has bits for stands in none, and [rarer] asks for none of these. Nor does one
+// stand in the set 0, which is there where nobody asks for the jumps.
 positional fn add(c: &Cost, set: u32, number: u32) {
-  let _ = BitSets.add(to = &c.jumps(set), number = wrap(number - 1)) else { return }
+  BitWords.add(to = &c.jumps(set), number = wrap(number - 1)) else { return }
 }
 
 positional fn add_all(c: &Cost, set: u32, more: u32) {
-  BitSets.union_with(to = &c.jumps(set), other = c.jumps(more)) else { return }
+  BitWords.union_with(to = &c.jumps(set), other = c.jumps(more)) else { return }
 }
 
 // A state that nobody uses, from 1. Where there is none left the last one is used twice, and without memory it is 0.
@@ -632,7 +659,7 @@ positional fn block(c: &Cost, at: u32) -> Block { return c.blocks.get(at) else B
 
 positional fn bit(c: &Cost, first: u32, base: u32, at: u32) -> bool {
   if at == nowhere or at < base { return false }
-  return BitSets.contains(of = c.bits.used()[first..] else [], number = at - base)
+  return BitWords.contains(of = c.bits.used()[first..] else [], number = at - base)
 }
 
 positional fn is_inside(c: &Cost, l: Loop, at: u32) -> bool { return c.bit(l.inside, l.base, at) }
@@ -640,7 +667,7 @@ positional fn is_inside(c: &Cost, l: Loop, at: u32) -> bool { return c.bit(l.ins
 // Without memory there is no word for it, which [graph] says.
 positional fn set_bit(c: &Cost, first: u32, base: u32, at: u32) {
   let bits = &c.bits.used()[first..] else { return }
-  let _ = BitSets.add(to = bits, number = sat(at - base)) else { return }
+  BitWords.add(to = bits, number = sat(at - base)) else { return }
 }
 
 struct Edge { from: u32 next: u32 }
@@ -753,6 +780,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
   let lines: &[u32] = c.work.zeros(u64(size) + 1)
   let tables: &[u64] = c.work.zeros(u64(size) + 1)
+  // Nearly no code has a copy.
+  var again: &[u32] = c.work.zeros(0)
   if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
@@ -766,6 +795,12 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     if one.mark == .guessed { guessed[one.at] = true else { continue } }
     if one.mark == .seldom { seldom[one.at] = true else { continue } }
     if one.mark == .width { widths[one.at] = number else { continue } }
+    if one.mark == .again {
+      if length(again) == 0 { again = c.work.zeros(u64(size) + 1) }
+      again[one.at] = sat(number + 1) else { continue }
+      starts[one.at] = true else { continue }
+      starts[number] = true else { continue }
+    }
     if one.mark == .missed { wrong[one.at] = number else { continue } }
     if one.mark == .ways {
       tables[one.at] = one.number else { continue }
@@ -815,9 +850,27 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let block_at: &[u32] = c.work.zeros(u64(size) + 1)
   if c.work.short or c.room.short { return Graph() }
   var from: u32 = 0
+  var stands_for: u32 = 0
   for k in 0..count {
     let row = &c.rows.used()[first_row + k] else { break }
     let step = &row.step
+    // A copy of what runs up to a jump through a table is no block of its own: the loop goes on where it stands for
+    // that. So a loop has one head, and a price as if there was one such jump, for no `jmp` to it. What the copies spare
+    // is what a processor guesses right by them, and nobody knows that of a jump.
+    if from == k {
+      stands_for = again[step.at - min(offset, step.at)] else 0
+      if stands_for != 0 {
+        let one = Block(first = first_row + k, jumps = stands_for - 1)
+        block_at[step.at - min(offset, step.at)] = sat(c.room.put(&c.blocks, one) + 1) else { break }
+      }
+    }
+    if stands_for != 0 {
+      if step.is_way() {
+        stands_for = 0
+        from = k + 1
+      }
+      continue
+    }
     let next_at: u32 = sat(step.next - offset)
     let ends = step.is_last() or step.is_jump() or step.is_way()
     let is_end = k + 1 == count or ends or (starts[next_at] else true)
@@ -1653,6 +1706,8 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   let spent = c.spent_of(way)
   let logs = c.logs
   let met = c.met
+  let sets = c.sets.count
+  let known = c.memo.count
   c.logs = false
   if met != 0 { c.met = c.new_set() }
   // Calls within each other have their own.
@@ -1675,6 +1730,8 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   }
   if met != 0 { c.add_all(met, c.met) }
   c.met = met
+  // The sets of the calls in it are of no use where none of these is known from now on.
+  if c.memo.count == known { c.sets.count = min(c.sets.count, sets) }
   return after
 }
 
@@ -1857,6 +1914,26 @@ positional fn loop_from(c: &Cost, g: Graph, number: u32, way: u32) -> u32 depth 
   return made.exits
 }
 
+// Whether a run of so many cycles from one place in a line of code has the mean of all of them past [unlimited], though
+// the others took nothing.
+positional fn is_unlimited(c: &Cost, cycles: u64) -> bool {
+  return c.machine.core.time(cycles) / max(c.machine.core.dispatch, 1) >= unlimited
+}
+
+// Whether nothing behind [way] can change the answer to what is asked ([Asks]). Time only grows, and both ways of a jump
+// that nobody can decide count as the later one. The rarer way of a jump counts in part, as does a run with every guess
+// wrong, so the time of these alone says nothing.
+positional fn is_answered(c: &Cost, way: u32) -> bool {
+  if c.is_said { return true }
+  let s = &c.state(way)[0] else { return false }
+  return match c.asks {
+    time { false }
+    limit { c.is_unknown }
+    few { c.is_unknown and c.flip == 0 and not s.fooled and c.is_unlimited(Pipelines.cycles(&s)) }
+    counted { c.is_endless }
+  }
+}
+
 // Ends the work of [rounds] in the lists that loops within each other share.
 positional fn end_rounds(c: &Cost, tests: u32, loose: u32, ends: u32) {
   c.tests.count = min(c.tests.count, tests)
@@ -1989,6 +2066,11 @@ positional fn rounds(
       } else if not c.longest and any(for k in tests..c.tests.count { c.is_open_end(k) }) {
         c.is_limited = true
       }
+    }
+    if turn < turns and c.is_answered(back) {
+      // The second turn says what is known of the loop, and the last one follows the ways out.
+      turns = min(turns, max(if made.dropped then turn + 1 else turn, 2))
+      share = 0
     }
     // The usual way through a turn can miss the jump that ends the loop, which then stands on a rarer one. The loop ends
     // with that turn all the same.
@@ -2432,6 +2514,7 @@ positional fn guessed(c: &Cost, place: u32, slot: u32, flip: u32, met: u32) -> u
   let right = c.took(place, slot, false)
   let less = c.weighed
   c.met = 0
+  if c.asks == .few and flip == 0 and c.is_unknown and c.is_unlimited(right) { c.is_said = true }
   let _ = c.took(place, slot, true)
   c.flip = 0
   let more: u64 = sat(c.weighed - less)
@@ -2494,7 +2577,10 @@ positional fn mean(c: &Cost, place: u32) -> u64 {
   let slots = max(c.machine.core.dispatch, 1)
   for slot in 0..slots {
     let one = c.once(place, slot)
-    if one == greatest(u64) or (c.is_probe and c.is_unknown) or c.is_tired { return one }
+    if one == greatest(u64) or c.is_tired { return one }
+    if c.is_said or (c.asks == .limit and c.is_unknown) or (c.asks == .counted and c.is_endless) {
+      return greatest(u64)
+    }
     wrap(sum += one)
   }
   return u64(min(sum / slots, greatest(u64)))
@@ -2921,6 +3007,56 @@ example {
     ]) > 12000
 }
 
+// A copy of what runs up to a jump through a table has the price of the place that it stands for, less a `jmp` to that.
+example {
+  // xor ecx, ecx; again: lea rax, [rip+table]; movzx edx, word [rax+2*rdi]; sub rax, rdx; jmp rax
+  let begins: [u8] = [0x31, 0xC9, 0x48, 0x8D, 0x05, 0, 0, 0, 0, 0x0F, 0xB7, 0x14, 0x78, 0x48, 0x29, 0xD0, 0xFF, 0xE0]
+  let multiply: [u8] = [0x48, 0x0F, 0xAF, 0xF6]
+  // add ecx, 1; cmp ecx, 4; and a jump
+  let turn: [u8] = [0x83, 0xC1, 0x01, 0x83, 0xF9, 0x04]
+  let times = stack([u64; 2])
+  for k in 0..2 {
+    let copied = k == 1
+    // imul rsi, rsi at 18, and behind it jmp end, or the copy: the turn, jae out, and all from `again` on.
+    let second: u32 = if copied then 46 else 24
+    let end = second + 4
+    let table = end + 9
+    let code = stack([u8; 63])
+    for i in 0..18 { code[i] = begins[i] }
+    code[5] = u8(table - 9)
+    for i in 0..4 {
+      code[18 + i] = multiply[i]
+      code[second + i] = multiply[i]
+    }
+    if copied {
+      for i in 0..6 { code[22 + i] = turn[i] }
+      code[28] = 0x73
+      code[29] = u8(end + 8 - 30)
+      for i in 0..16 { code[30 + i] = begins[2 + i] }
+      code[33] = u8(table - 37)
+    } else {
+      code[22] = 0xEB
+      code[23] = 4
+    }
+    for i in 0..6 { code[end + i] = turn[i] }
+    code[end + 6] = 0x72
+    code[end + 7] = u8(256 - (end + 6))
+    code[end + 8] = 0xC3
+    code[table] = u8(table - 18)
+    code[table + 2] = u8(table - second)
+    let ways = Notes.number_of(Notes.Ways(at = table, count = 2, each = 2))
+    let told = stack([
+      Linker.Told(at = 2, mark = .loop, number = 4),
+      Linker.Told(at = 16, mark = .ways, number = ways),
+      Linker.Told(at = table, mark = .data, number = 4),
+      Linker.Told(at = 44, mark = .ways, number = ways),
+      Linker.Told(at = 22, mark = .again, number = end)
+    ])
+    times[k] = alone(code[0..table + 4], 0, told[0..if copied then 5 else 3])
+  }
+  times[1] > 0 and times[1] <= times[0] and times[0] < 2 * times[1]
+}
+
 // Where nobody counted the ways of a table, one walk of the code prices all of them, however many such jumps come one after
 // the other. When each way was a case of its own beside those of the next jumps, the prices of a module did not end.
 example {
@@ -2973,3 +3109,50 @@ example {
   ran[0] > 0 and ran[1] <= 4 * ran[0]
 }
 const ways_there: u32 = 12
+
+// Loops in each other of which nobody knows how often they run. Where the answer is known the rest of them is walked a few
+// times and not for its time: with all turns that say what one takes, each loop more was 16 to 32 times the work, and the
+// prices of a module that sorts names in lists of lists did not end.
+example {
+  for asks in stack([Asks.limit, .few]) {
+    let ran = stack([u64; 2])
+    for which in 0..2 {
+      let depth: u32 = if which == 0 then 3 else 5
+      let code = stack([u8; 61])
+      for k in 0..depth {
+        // xor r8d, r8d; and behind the loops in it: add r8, 1; cmp r8, rcx; jb again; the next one with r9, and so on
+        let begins: [u8] = [0x45, 0x31, u8(0xC0 + 9 * k)]
+        for i in 0..3 { code[3 * k + i] = begins[i] else { return false } }
+        let from = 3 * depth + 9 * (depth - 1 - k)
+        let ends: [u8] = [
+          0x49,
+          0x83,
+          u8(0xC0 + k),
+          0x01,
+          0x49,
+          0x39,
+          u8(0xC8 + k),
+          0x72,
+          u8(256 - (from + 9 - 3 * (k + 1)))
+        ]
+        for i in 0..9 { code[from + i] = ends[i] else { return false } }
+      }
+      code[12 * depth] = 0xC3 else { return false }
+      let arena = stack(Arenas.Arena)
+      arena.over(stack([u8; 1048576]))
+      let c = stack(Cost)
+      c.work_arena.over(stack([u8; 65536]))
+      c.states[0] = stack([Pipelines.State; 48])
+      let placed = stack([Linker.Placed; 1])
+      placed[0].piece.bytes = code[0..=12 * depth]
+      placed[0].piece.line = 16
+      c.open_over(&arena, code, placed)
+      c.renew(elements = if asks == .few then 1 << 20 else 0, turns = 0)
+      c.asks = asks
+      let time = c.time(0, false)
+      ran[which] = c.ran
+      c.is_unknown and not c.is_wrong and time == greatest(u64)
+    }
+    ran[0] > 0 and ran[1] <= 16 * ran[0]
+  }
+}

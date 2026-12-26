@@ -32,7 +32,7 @@ export enum Call: u32 {
   log = 0 now_ns = 1 sym = 2 object = 3 fetch = 4 store = 5 release = 6 map = 7 unmap = 8 export = 9 reserve = 10
   seal = 11 commit = 12 decommit = 13 thread = 14 wait = 15 wake = 16 quiescent = 17 gate = 18 next = 19
   stage_stub = 20 spawn = 21 install = 22 cpu = 23 ready = 24 quit = 25 save = 26 saved = 27 edit = 28 team = 29
-  attempt = 30 each = 31 recall = 32 code = 33
+  attempt = 30 each = 31 recall = 32 code = 33 console = 34
 }
 
 /// The entries in their order.
@@ -70,7 +70,8 @@ export const entries: [Entry] = [
   Entry(.attempt, "attempt", "8ppp", "4", "plan target context text"),
   Entry(.each, "each", "48ppp", "", "count rest target host own"),
   Entry(.recall, "recall", "p4p", "4", "identity place saves"),
-  Entry(.code, "code", "pp", "4", "plan table")
+  Entry(.code, "code", "p8pp", "4", "family length plan table"),
+  Entry(.console, "console", "", "p", "")
 ]
 /// How many entries there are.
 export const count: u32 = length(entries)

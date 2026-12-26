@@ -75,6 +75,63 @@ positional fn sign_of(c: &Checking.Checking, node: u32) -> u32 {
   return if text == ".." or text == "..=" then before else one.end
 }
 
+/// Tells that [node] is not known to lie on the right side of [end], which hangs on a number left open: not below it if
+/// that is the [least], and else not above.
+export positional fn open_end(c: &Checking.Checking, node: u32, end: [u8], least: bool) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .R015,
+    at.start,
+    at.end,
+    if least then "Cannot prove that `{}` is at least `{a}`, where this place begins"
+        else "Cannot prove that `{}` is at most `{a}`, where this place ends",
+    end,
+    "",
+  )
+  c.told.book.more(0, 0, "\nhelp: Compare it first, or put an `else` behind the value.")
+}
+
+/// Tells that how many elements [node] says for each number left open is not always one of 1 to [most].
+export positional fn open_count(c: &Checking.Checking, node: u32, ends: Bounds.Range, most: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.number = most
+  b.tell(
+    .R008,
+    at.start,
+    at.end,
+    "`{}` goes from {a} to {b} for the numbers that the declaration allows, and here `1..={number}` can stand\nhelp: Change the `where` behind the declaration.",
+    show(&c, .i64, Bounds.only(ends.low)),
+    show(&c, .i64, Bounds.only(ends.high)),
+  )
+}
+
+/// Tells that the number [given] in [node] is none of [ends], which [name] goes through.
+export positional fn capacity_of(c: &Checking.Checking, node: u32, name: [u8], given: [u8], ends: Bounds.Range) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.c = given
+  b.d = show(&c, .u32, ends)
+  b.tell(.R015, at.start, at.end, "`{a}` cannot be {c}: its declaration allows {d}", name, "")
+}
+
+/// Tells that a member does not begin in its range for each number that the declaration of [node] allows.
+export positional fn open_start(c: &Checking.Checking, node: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .R015,
+    at.start,
+    at.end,
+    "This member may begin outside of its range for some of the numbers that the declaration allows\nhelp: Let it begin as an end of its range, as in `left: u32 in 0..=N = N`.",
+    "",
+    "",
+  )
+}
+
 /// A range with its upper bound below its lower bound.
 export positional fn empty(c: &Checking.Checking, node: u32, kind: Kinds.Kind, low: Edges.End, high: Edges.End) {
   // A signature has no body to replay. Its two constant ends are final here.

@@ -18,7 +18,8 @@ A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table]
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
 [fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
-it shows.
+it shows. The [console](contracts/consoles.puck) has its steps and outcomes, and its
+[messages](contracts/consolewires.puck) on the way.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
@@ -164,12 +165,13 @@ Which of two neighbours to take:
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
-  changed, or which places are taken, of which `first_absent` gives the first free one. They go over their numbers up
-  and down, take or ask many that follow each other, and unite, intersect, subtract and compare whole sets, several words
-  at a time. What would put a number where there is no word for it needs an `else`.
-- [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
-  walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
-  `first_absent` for the least number that is not in the set.
+  changed, or which places are taken, of which `first_absent` gives the first free one. `BitSets.Set(361)` lies in state
+  and takes a number of the type `u32 in 0..361` without a check. They go over their numbers up and down, take or ask
+  many that follow each other, and unite, intersect, subtract and compare whole sets, several words at a time.
+  [BitWords](collections/bitwords.puck) does the same with a view of `u64`, for a set whose size only the program knows.
+  There a number that may have no word needs an `else`.
+- [Atomic bit sets](collections/atomicbitsets.puck) for the same sets where several threads change and walk them without a
+  lock. `add` and `remove` tell which thread made the change.
 - [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
   the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
   `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
@@ -188,6 +190,8 @@ Which of two neighbours to take:
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
+- [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
+  for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
   [Xml](text/xml.puck). A key goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give
   `secret` bytes. [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and

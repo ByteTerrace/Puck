@@ -16,6 +16,7 @@ module Shares
 import Apart
 import Bounds
 import Edited
+import Emptied
 import Evaluator
 import Facts
 import Graphs
@@ -261,10 +262,10 @@ positional fn read(
   w.function = f.name
   w.params = body.params
   w.made = 0
-  Edited.empty(&w.buffers, true)
-  Edited.empty(&l.terms, true)
-  Edited.empty(&l.facts.about, true)
-  Edited.empty(&l.facts.known, true)
+  Emptied.empty(&w.buffers, true)
+  Emptied.empty(&l.terms, true)
+  Emptied.empty(&l.facts.about, true)
+  Emptied.empty(&l.facts.known, true)
   l.facts.tops = 0
   return not c.room.short
 }

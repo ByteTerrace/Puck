@@ -60,6 +60,46 @@ export struct Point { tick: u64 bytes: [u8] times: [u64] }
 // The input of a tick, without its head.
 export struct Record { tick: u64 is_failed: bool lists: [u8] }
 
+/// Data that a world may be given: the digest by which a tick names it, and its bytes.
+export struct Given {
+  digest: [u8]
+  bytes: [u8]
+  at: u32                        // Where in the memory of a history the bytes lie.
+}
+
+/// Data that a tick gives a world: its number in the plan, and the digest.
+export struct Named { nth: u64 digest: [u8] }
+
+/// Adds to [to] all data that [ticks] name, the first of which has the number [first], each digest once for its number.
+/// It ends at a tick that no node would take. [plan] is the one that plays them.
+export positional fn list_data(
+  ticks: [u8],
+  first: u64,
+  plan: &Blueprints.Plan,
+  room: &Supplies.Supply,
+  to: &Lists.List(Named),
+) {
+  let before = length(plan.ports) + length(plan.asks)
+  let r = stack(Readers.Reader)
+  r.rest = ticks
+  var t = first
+  while length(r.rest) > 0 bound nowhere {
+    let one = stack(Identities.Tick)
+    if Identities.next_tick(r = &r, t = t, to = &one) != .none { return }
+    wrap(t += 1)
+    let routes = stack(Readers.Reader)
+    routes.rest = one.lists
+    for _ in 0..routes.half() {
+      let index = routes.half()
+      let digest = routes.take(32)
+      let nth = index - before else { continue }
+      if nth >= length(plan.data) or Views.is_zero(of = digest) { continue }
+      if any(for it in to.used() { it.nth == nth and it.digest == digest }) { continue }
+      room.push(&to, Named(nth = nth, digest = digest))
+    }
+  }
+}
+
 /// A world that is played again. It is large and stays where it is while it is open.
 export struct History {
   arena: Arenas.Arena
@@ -78,6 +118,9 @@ export struct History {
   trouble: [u8]
   has_tape: bool
   counts: bool                   /// Whether each [Interpreter.Run] counts its calls and steps. Set it before [open].
+  /// The data that the ticks can name by their digests ([list_data]). Set it before [open].
+  given: &[Given]
+  views_at: u32                  // Where a view of each data of the plan lies, which the environments lead to.
   slice: Slices.Slice
 
   plan: Blueprints.Plan
@@ -285,7 +328,23 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
   h.question_at = sat(u32(end))
   var most: u32 = 0
   for a in answers { most = max(most, h.bytes_of(a.question)) }
-  h.memory = h.room.zeros(wrap(end + most + 16))
+  // Behind the room for a question lie a view for each data, and then the bytes of all that is given.
+  h.views_at = round_up(sat(h.question_at + most), 8)
+  end = u64(h.views_at) + view_bytes * length(h.plan.data)
+  for k in 0..length(h.given) {
+    let one = &h.given[k] else { break }
+    one.at = sat(u32(end))
+    end = u64(round_up(one.at, 16)) + length(one.bytes)
+    one.at = round_up(one.at, 16)
+    if end >= greatest(u32) { return h.refuse(["the data of the world is too large to be played here"]) }
+  }
+  h.memory = h.room.zeros(end)
+  for k in 0..length(h.given) {
+    let one = &h.given[k] else { break }
+    let to = one.at
+    let bytes = one.bytes
+    h.put(to, bytes)
+  }
   h.times = h.room.zeros(h.arena_bytes)
   if not h.genesis(0) { return false }
   // Such a code is too large to be handed on, so it only gets its room here.
@@ -318,9 +377,9 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
     for i in 0..length(b.inputs) {
       let from = TickEnvs.input_at(nth = wrap(i))
       let to = &place[from..from + 8] else { return false }
-      // Data is not at hand here, and counts as empty: the 16 bytes that no question lies in say so.
-      let is_data = any(for d in h.plan.data { d.offset == b.inputs[i] })
-      store(u64, to, Slices.base + (if is_data then h.question_at + most else b.inputs[i]))
+      // A module sees data by a view, as the node shows it ([show_data]).
+      let data = first_position(for d in h.plan.data where d.offset == b.inputs[i]) else nowhere
+      store(u64, to, Slices.base + (if data == nowhere then b.inputs[i] else view_of(&h, data)))
     }
     env = wrap(env + u32(env_bytes(b)))
     h.room.push(&h.seated, one)
@@ -400,13 +459,7 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
   let r = stack(Readers.Reader)
   r.rest = tape[size(Identities.ReplayHead)..] else ""
   while length(r.rest) > 0 bound nowhere {
-    let one = stack(Record)
-    if not h.take_record(&r, &one) { return false }
-    if one.tick != u64(h.records.count) + 1 {
-      return h.refuse(["Tick ", h.scratch.decimal(one.tick), " of the replay is out of sequence."])
-    }
-    if one.is_failed and length(r.rest) > 0 { return h.refuse(["A replay ends with a tick that failed."]) }
-    h.room.push(&h.records, one)
+    if not h.take_record(&r, u64(h.records.count) + 1) { return false }
   }
   h.has_tape = true
   if h.records.count < until {
@@ -420,24 +473,25 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
 export positional fn take_input(h: &History, bytes: [u8]) -> bool {
   let r = stack(Readers.Reader)
   r.rest = bytes
-  let one = stack(Record)
-  if not h.take_record(&r, &one) { return false }
+  if not h.take_record(&r, Views.read_number(bytes, 0, 8, 0u64)) { return false }
   if length(r.rest) > 0 { return h.refuse(["The stored input has more than one tick."]) }
-  h.room.push(&h.records, one)
   return true
 }
 
-positional fn take_record(h: &History, r: &Readers.Reader, to: &Record) -> bool {
-  to.tick = r.long()
-  let flags = r.byte()
-  to.is_failed = flags & Identities.tick_failed != 0
-  if flags & Identities.tick_switches != 0 {
-    return h.refuse(["The replay takes another plan at tick ", h.scratch.decimal(to.tick), "."])
+// Takes tick [t], and refuses what the node refuses.
+positional fn take_record(h: &History, r: &Readers.Reader, t: u64) -> bool {
+  let one = stack(Identities.Tick)
+  let found = Identities.next_tick(r = &r, t = t, to = &one)
+  let nth = h.scratch.decimal(t)
+  match found {
+    none { }
+    cut { return h.refuse(["The replay is cut off at tick ", nth, "."]) }
+    number { return h.refuse(["Tick ", nth, " of the replay is out of sequence."]) }
+    flags { return h.refuse(["Tick ", nth, " of the replay has flags that say nothing."]) }
+    switches { return h.refuse(["The replay takes another plan at tick ", nth, "."]) }
+    late { return h.refuse(["A replay ends with a tick that failed, and tick ", nth, " is not its last."]) }
   }
-  let from = r.rest
-  Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
-  if r.cut { return h.refuse(["The replay is cut off."]) }
-  to.lists = from[0..sat(length(from) - length(r.rest))]
+  h.room.push(&h.records, Record(tick = t, is_failed = one.failed, lists = one.lists))
   return true
 }
 
@@ -525,6 +579,43 @@ positional fn is_empty(h: &History, at: u32, bytes: u32) -> bool {
   return Views.is_zero(of = h.memory[at..u64(at) + bytes] else "")
 }
 
+const view_bytes: u32 = 16
+positional fn view_of(h: &History, nth: u64) -> u32 { return wrap(h.views_at + view_bytes * wrap(u32(nth))) }
+
+// Has the modules see the data whose digests the state has.
+positional fn show_data(h: &History) -> bool {
+  let all = h.plan.data
+  for nth in 0..length(all) {
+    let one = all[nth]
+    let digest = h.memory[one.offset..u64(one.offset) + 32] else { return false }
+    let view = view_of(&h, nth)
+    h.clear(view, view_bytes)
+    if Views.is_zero(of = digest) { continue }
+    var found = false
+    for k in 0..length(h.given) {
+      let it = &h.given[k] else { break }
+      if it.digest != digest { continue }
+      let bytes = length(it.bytes)
+      h.put_long(view, Slices.base + it.at)
+      h.put_long(wrap(view + 8), bytes)
+      found = true
+      break
+    }
+    if not found {
+      return h.refuse([
+        "Tick ",
+        h.scratch.decimal(h.now),
+        " has the data `",
+        one.key,
+        "` with the digest ",
+        h.scratch.hex(digest),
+        ", which is not in the store beside the replay."
+      ])
+    }
+  }
+  return true
+}
+
 positional fn place_of(ask: Blueprints.Ask, nth: u32) -> u32 { return wrap(ask.offset + record_at + ask.stride * nth) }
 positional fn row_of(answer: Blueprints.Answer, nth: u32) -> u32 { return wrap(answer.offset + answer.stride * nth) }
 
@@ -571,9 +662,15 @@ positional fn input(h: &History, s: &Slices.Slice, lists: [u8]) {
     let to = c.half()
     let world = c.take(32)
     if to >= length(ports) {
-      let ask = asks[to - length(ports)] else { return }
-      h.put(ask.offset, world)
-      h.receive(&s, ask.offset, 32, ["route to ", ask.source], false)
+      let past = to - length(ports)
+      if let ask = asks[past] {
+        h.put(ask.offset, world)
+        h.receive(&s, ask.offset, 32, ["route to ", ask.source], false)
+        continue
+      }
+      let one = h.plan.data[past - length(asks)] else { return }
+      h.put(one.offset, world)
+      h.receive(&s, one.offset, 32, ["data ", one.key], false)
       continue
     }
     let port = ports[to]
@@ -820,17 +917,9 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   // What was wrong with a tick before lies there.
   h.fault = ""
   h.trouble = ""
-  let previous = h.plan.previous
-  if length(previous) > 0 {
-    let was = h.memory[0..h.arena_bytes] else { return .broken }
-    let copies = h.scratch.copy(was)
-    for one in previous {
-      h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
-      h.stamp(one.to, one.bytes)
-    }
-  }
   let lists = h.input_of(h.now)
   if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(&s, lists) }
+  if not h.show_data() { return .broken }
   for one in h.seated.used() { h.put_long(sat(one.env + TickEnvs.tick_at()), h.now) }
   for one in h.seated.used() {
     if one.begin == nowhere or not (h.now == 1 or (one.is_new and h.now == h.start + 1)) { continue }

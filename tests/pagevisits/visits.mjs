@@ -3,14 +3,16 @@
 //
 //     node tests/pagevisits/visits.mjs <puckc> <folder of the page> [<chrome>]
 
-import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const [,, puckc, folder, given] = process.argv;
 const chrome = given ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : 'google-chrome');
-const port = 18600 + Math.floor(Math.random() * 400), home = `http://127.0.0.1:${port}/?world=caller`;
+const port = 18600 + Math.floor(Math.random() * 400), home = `http://127.0.0.1:${port}/?world=`;
 const sleep = time => new Promise(done => setTimeout(done, time));
 // For how long nothing may come of a step: the first edit has the compiler come.
 const most = 90000;
@@ -53,16 +55,29 @@ const connect = async () => {
   await until('the server', async () => (await fetch(home)).ok);
 };
 
-// What [code] gives in the page.
-const look = async code => (await command('Runtime.evaluate', { expression: code, returnByValue: true })).result.value;
+// What [code] gives in the page, or what comes of it later.
+const look = async code => (await command('Runtime.evaluate', { expression: code, returnByValue: true, awaitPromise: true })).result.value;
 const log = () => look(`document.getElementById('log').textContent`);
 const panel = () => look(`document.getElementById('panel').hidden ? '' : document.getElementById('panel').textContent`);
 const press = text => look(`[...document.querySelectorAll('#panel button')].find(one => one.textContent === '${text}').click()`);
 
-// Opens the page with [more] behind its address, and waits until it asks something or plays. Returns what it asks.
-const visit = async more => {
+// The files that the browser keeps for the page, each with its bytes as characters.
+const files_kept = async () => new Map(await look(`new Promise(done => {
+  const ask = indexedDB.open('puck', 1);
+  ask.onsuccess = () => {
+    const files = ask.result.transaction('files').objectStore('files'), names = files.getAllKeys(), all = files.getAll();
+    all.onsuccess = () => {
+      ask.result.close();
+      done(names.result.map((name, k) => [name, Array.from(all.result[k], one => String.fromCharCode(one)).join('')]));
+    };
+  };
+})`));
+
+// Opens the page of [world] with [more] behind its address, and waits until it asks something or plays. Returns what it
+// asks.
+const visit = async (more, world = 'caller') => {
   await look('window.was = true');
-  await command('Page.navigate', { url: home + more });
+  await command('Page.navigate', { url: home + world + more });
   sockets.length = 0;
   await until('the page', async () => await look(`!window.was && document.readyState === 'complete'`));
   await until('a question or a world', async () => await panel() || (await log()).includes(' accepted '));
@@ -115,6 +130,83 @@ const network = async () => {
   holds('it asks no second time', !again);
 };
 
+// ---- What the browser keeps
+
+// A step that the browser gives up, as where there is no room, loses no file for good: the next one has all of it.
+const steps = async () => {
+  await visit('');
+  const before = await played();
+  await look(`{
+    window.handed = new Map();
+    window.dropped = [];
+    const { put, delete: take } = IDBObjectStore.prototype, { commit } = IDBTransaction.prototype;
+    IDBObjectStore.prototype.put = function (bytes, path) { handed.set(path, bytes.length); return put.call(this, bytes, path); };
+    IDBObjectStore.prototype.delete = function (path) { handed.delete(path); return take.call(this, path); };
+    IDBTransaction.prototype.commit = function () {
+      if (dropped.length || ![...handed.keys()].some(path => path.includes('/saves/'))) return commit.call(this);
+      dropped = [...handed.keys()];
+      this.abort();
+    };
+    dispatchEvent(new Event('pagehide'));
+  }`);
+  const dropped = await until('a step with a save', async () => { const all = await look('dropped'); return all.length && all; });
+  await until('what the page says of it', async () => (await log()).includes('The browser kept no save'));
+  await sleep(500);
+  await look(`dispatchEvent(new Event('pagehide'))`);
+  await sleep(1500);
+  const kept = await files_kept(), handed = new Map(await look('[...handed]'));
+  const lost = [...handed].filter(([path, bytes]) => kept.get(path)?.length !== bytes).map(([path]) => path);
+  holds(`after a step of ${dropped.length} files that the browser gave up the next one has them${lost.length ? ', but for ' + lost : ''}`, !lost.length);
+  await visit('');
+  const after = await played();
+  holds('the save goes on after that', after.id === before.id && after.goes_on);
+};
+
+// ---- What a player gives
+
+const hex_of = bytes => createHash('sha256').update(bytes).digest('hex');
+// What the store of `puckc run` says of the data once the world got the file [bytes].
+const noted = bytes => {
+  const file = join(profile, 'given.bin'), out = join(profile, 'out');
+  writeFileSync(file, bytes);
+  const words = ['run', fileURLToPath(new URL('reader', import.meta.url)), '--fresh', '--headless', '--ticks', '2', '--out', out];
+  const { status } = spawnSync(puckc, [...words, '--data', `map=${file}`], { stdio: 'ignore' });
+  if (status !== 0) throw new Error(`\`puckc run\` ends with ${status}`);
+  return readFileSync(join(out, 'run', readdirSync(join(out, 'run'))[0], 'data'), 'utf8');
+};
+
+// The page and `puckc run` note the same of a file, also of one without a byte, which is as good as none.
+const data = async () => {
+  for (const [what, bytes] of [['a file without a byte', ''], ['a file', '#..#']]) {
+    const asked = await visit('', 'reader');
+    holds(`the page asks for data before ${what}`, asked.includes('reader takes these from you'));
+    if (!asked) return;
+    await look(`{
+      const files = new DataTransfer();
+      files.items.add(new File(['${bytes}'], 'given.bin'));
+      document.querySelector('#panel input[type=file]').files = files.files;
+    }`);
+    await press('Play');
+    await until('a world', async () => (await log()).includes(' accepted '));
+    await sleep(500);
+    const page = [...await files_kept()].find(([path]) => /^\/out\/run\/[^/]*reader[^/]*\/data$/.test(path))?.[1];
+    holds(`both note ${what} as ${JSON.stringify(page)}`, page === noted(bytes) && page === `map ${bytes && hex_of(bytes)}\n`);
+  }
+  holds('the page asks no second time for what it has', !await visit('', 'reader'));
+};
+
+// ---- What the page is made of
+
+// Files of the browser are known by the version, so it has to change with all that a compiler can read there.
+const version = () => {
+  const read = name => readFileSync(join(folder, name));
+  const greeting = readFileSync(new URL('reader/greeting.txt', import.meta.url), 'utf8');
+  const has = read('worlds').includes(`/worlds/reader/greeting.txt ${greeting.length}\n${greeting}`);
+  holds('the worlds of the page have the files that their constants name', has);
+  const whole = hex_of(Buffer.concat(['puckc.wasm', 'launcher.wasm', 'worlds', 'sources'].map(read)));
+  holds('the version is the digest of the compiler, the launcher, the worlds and the sources', read('version').toString() === whole);
+};
+
 // ---- What an author changes
 
 const edits = async () => {
@@ -140,6 +232,9 @@ try {
   await connect();
   await seeds();
   await network();
+  await steps();
+  await data();
+  version();
   await edits();
   code = failed ? 1 : 0;
 } catch (error) {

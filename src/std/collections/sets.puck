@@ -4,10 +4,13 @@
 ///     let is_new = Growable.add(to = &seen, key = cell, from = &arena.source) else { return none }
 ///     for cell in seen.used() { ... }
 ///
-/// A set works like a [Maps.Map] without values. Use keys that support `hash` and `==`. Supply storage for both keys
-/// and index slots or use [Growable]. Limit untrusted keys because collisions can force a scan of the entire set. See
-/// [Maps] for key types, ordering, removal options and storage requirements. A set contains views and cannot be stored
-/// in state.
+/// Use a hash set for sparse keys or records. For small nonnegative integers, [BitSets] offers compact storage and
+/// ascending traversal. For a value associated with each key, use [Maps.Map].
+///
+/// Keys must support `hash` and `==`. Supply storage for both keys and index slots or use [Growable]. Eight slots hold
+/// at most six keys, even with room for more in the list. See [Indexes.capacity] for sizing. Limit untrusted keys
+/// because collisions can force a scan of the entire set. See [Maps] for key types, ordering, removal options and
+/// storage requirements. A set contains views and cannot be stored in state.
 module Sets
 import Indexes
 import Lists

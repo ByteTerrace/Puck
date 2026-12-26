@@ -41,9 +41,6 @@ const several: [u8] = " at 100 each"
 export const endless: Time = Time(call = greatest(u64), sort = .endless)
 export const deep: Time = Time(call = greatest(u64), sort = .deep)
 
-// Past this time loops in each other say only that they multiply.
-const second: u64 = 1000000000000
-
 // The turns at which two times of loops that end by their data are compared.
 const compared: u64 = 10
 
@@ -56,7 +53,7 @@ export positional fn whole(picoseconds: u64) -> Time {
 /// [is_unknown].
 export positional fn assumed(picoseconds: u64, is_unknown: bool) -> Time {
   if not is_unknown { return whole(picoseconds) }
-  return if picoseconds < second then Time(call = picoseconds, sort = .nested) else endless
+  return if picoseconds < Costs.unlimited then Time(call = picoseconds, sort = .nested) else endless
 }
 
 /// The time by those with 100, 200 and 300 elements. With 100 of them it is just [few], by which boards are compared.

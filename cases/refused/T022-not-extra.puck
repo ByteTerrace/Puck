@@ -1,0 +1,13 @@
+// A `none` that nobody asks for stays refused, and so does a result that is not said to be extra.
+module Left
+fn new(of: &[u8]) -> bool extra {
+  of[0] = 1 else { return false }
+  return true
+}
+fn half(n: u32) -> u32 { return n / 2 }
+fn first(of: [u8]) -> u8? { return of[0] else none }
+fn all(of: &[u8]) {
+  new(of = &of)
+  half(n = 4) // says T022 suggestion
+  first(of = of) // says T032
+}

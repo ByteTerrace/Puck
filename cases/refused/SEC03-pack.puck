@@ -1,0 +1,3 @@
+// `pack` is a loop over the bits of the mask on ISA 1, and it says how many bits that has.
+module Fronts
+fn front(to: &[secret u8; 32], from: [secret u8; 32], chosen: u32) -> u32 { return pack(to, from, chosen) }  // says SEC03

@@ -33,7 +33,7 @@ import Answered
 import Backend
 import Bytes
 import Drawn
-import Edited
+import Emptied
 import Integers
 import Linker
 import Lists
@@ -810,7 +810,7 @@ export positional fn take_frame(c: &Code, bytes: u32) {
 export positional fn take_places(c: &Code, i: &Drawn.Inputs) -> bool {
   c.ended.is_first = true
   for k in 0..c.places.count { if let one = &c.places.used()[k] { one.is_taken = false } }
-  Edited.empty(&c.lent, true)
+  Emptied.empty(&c.lent, true)
   for k in 0..i.leaves.count {
     let leaf = i.leaves.get(k) else { break }
     if not leaf.points { continue }

@@ -16,7 +16,7 @@ module Drawn
 import Arenas
 import Checking
 import Claims
-import Edited
+import Emptied
 import Integers
 import Kinds
 import Lists
@@ -1030,9 +1030,9 @@ positional fn drawn(i: &Inputs, r: &Supplies.Supply, nth: u64, told: bool, to: &
 }
 
 positional fn draw_input(i: &Inputs, r: &Supplies.Supply, d: &Dice, nth: u64, is_first: bool, told: bool, to: &Input) {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
-  Edited.empty(&d.near, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
+  Emptied.empty(&d.near, true)
   let items = i.items.used()
   if length(items) == 1 and is_first and not told {
     let only = items[0]
@@ -1094,7 +1094,7 @@ export positional fn with_other_secrets(
     let way = if again == 0 then nth % other_ways else 0
     d.chance = SplitMix64.Stream(seed = wrap(nth + (u64(again) << 40)) | anew)
     d.last = 0
-    Edited.empty(&d.near, true)
+    Emptied.empty(&d.near, true)
     copy(&r, &from, &to)
     var differs = false
     var is_first = true
@@ -1268,8 +1268,8 @@ positional fn length_at(one: Item, level: u32) -> u32 {
 
 // Makes the corner [nth]. What a fact names is the nearest to that which it allows beside the others.
 positional fn corner(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   let all = corners_of(&i)
   let nth: u32 = wrap(u32(place))
   let is_full = nth >= levels and nth < all.same
@@ -1350,8 +1350,8 @@ positional fn named_of(i: &Inputs) -> Named {
 
 // Makes the input [place] of these. Its views have one element, are full, have two, or as many as the code names.
 positional fn named(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   let all = named_of(&i)
   let nth: u32 = wrap(u32(place))
   let how = nth % max(all.each, 1)
@@ -1389,8 +1389,8 @@ positional fn named(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> 
 /// Makes the input at [place] among all that there are ([whole]). The last number turns fastest, and those that facts
 /// name turn behind all others. Returns `false` where the facts do not allow that one.
 export positional fn nth(i: &Inputs, r: &Supplies.Supply, place: u64, to: &Input) -> bool {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   let own = i.own
   for k in 0..length(own) { own[k] = 0 }
   let left = put_ways(&i, nowhere, 0, place) else 0
@@ -1514,8 +1514,8 @@ export positional fn lent(i: &Inputs, leaf: Leaf, frame: [u8]) -> u32 {
 // ---- Smaller ones
 
 positional fn copy(r: &Supplies.Supply, from: &Input, to: &Input) {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   r.push_all(&to.numbers, from.numbers.used())
   r.push_all(&to.runs, from.runs.used())
 }
@@ -1603,8 +1603,8 @@ export struct Steps {
 }
 
 positional fn cut(r: &Supplies.Supply, now: &Input, item: u32, from: u32, count: u32, to: &Input) {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   for k in 0..now.runs.count {
     var run = now.runs.used()[k] else { break }
     if k == item { run.count = sat(run.count - count) }
@@ -1830,8 +1830,8 @@ example {
 
 /// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
 export positional fn read_back(i: &Inputs, r: &Supplies.Supply, frame: [u8], to: &Input) {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   // Whether something is there can hang on a number behind it, so all are read before.
   for one in i.items.used() {
     let at = to.numbers.count

@@ -13,6 +13,8 @@ import Borrows
 import Bounds
 import Builtins
 import Bulk
+import Amounts
+import Capacities
 import Checking
 import Heirs
 import TellRecursion
@@ -386,6 +388,8 @@ positional fn named(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return if want.exact then found else deferred(&c, local, found, node)
   }
   if what.means == .lanes { return c.number(.none, what.at, after) }
+  // In a declaration it is a number that types take, and nothing else goes by it but a member that begins as it.
+  if what.means == .capacity { return TellTypes.capacity_here(&c, node) }
   if what.means == .constant {
     let table = table(&c, node)
     if table != 0 {
@@ -812,7 +816,7 @@ positional fn maybe_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if Opens.is_open(&c, of) {
     var around = c.tree.parent(node)
     while is_type(c.kind(around)) bound Checking.most_nested { around = c.tree.parent(around) }
-    if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
+    if c.kind(around) != .Member { TellTypes.optional_open(&c, node, of) }
   }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
@@ -836,7 +840,8 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let whole = c.tree.node(named)
   let kind = if Asks.is_asker(&c, node) then .u32 else c.kind_named(named)
   let what = c.meant(named)
-  let has_none = what.means != .family and what.means != .nothing and what.means != .later
+  let is_open = what.means == .type and c.row((c.structs.get(what.at) else Checking.Struct()).type).is.given != 0
+  let has_none = what.means != .family and what.means != .nothing and what.means != .later and not is_open
   if has_none and c.word(named, 1) == "(" and c.count(named) == 1 and c.kind(c.first(named)) == .Number {
     TellCalls.no_lanes(&c, named)
     return Checking.Said()
@@ -866,7 +871,7 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
     if whole.next > named + 1 or (Opens.is_open(&c, type) and c.row(type).is.form != .open) {
       let given: &[u32] = c.kept.zeros(c.count(named))
       for k in 0..length(given) {
-        given[k] = given_type(&c, c.part(named, wrap(u32(k))))
+        given[k] = given_for(&c, c.part(named, wrap(u32(k))), type, wrap(u32(k)))
         // Where an import shows nothing, a type of it is not known, and that is told at the import.
         if given[k] == 0 and c.is_cut() { c.follow(.fault, node) }
         if given[k] == 0 { c.stop(.types_of_another_kind, node) }
@@ -992,11 +997,52 @@ positional fn beside_type(c: &Checking.Checking, node: u32, named: u32) -> Check
 positional fn plain_type(c: &Checking.Checking, node: u32, of: Pir.Type) -> Checking.Said {
   var own = Types.Type(form = .plain, kind = of.kind, lanes = of.lanes)
   if c.kind(node) == .RangedType {
+    if names_open(&c, node) { return open_range(&c, node, own) }
     let limits = ends(&c, node, of.kind)
     own.low = c.limit(limits.low.at)
     own.high = c.limit(limits.high.at)
   }
   return Records.said(&c, c.entered(own))
+}
+
+// The type [of] with the limits that [node] says, of which one at least hangs on a number left open: `u32 in 0..N`.
+positional fn open_range(c: &Checking.Checking, node: u32, of: Types.Type) -> Checking.Said {
+  let one = c.part(node, 1)
+  let is_open = c.count(node) == 2 and c.has(node, "..")
+  if of.lanes != 1 or not of.kind.is_integer() or c.count(node) != 3 or is_open {
+    TellTypes.stop(
+      &c,
+      node,
+      .R013,
+      "A range that goes by a number left open has two ends, and is one of whole numbers\nhelp: Write both, as in `u32 in 0..N`.",
+    )
+    return Checking.Said()
+  }
+  let low = nested_amount(&c, one) else 0
+  var high = nested_amount(&c, c.part(node, 2)) else 0
+  if not c.goes_on() { return Checking.Said() }
+  let is_inclusive = c.own(node) == "..=" or c.has(node, "..=")
+  if not is_inclusive { high = Capacities.worked(&c, .subtract, high, Capacities.number(&c, 1)) }
+  // For each number that the declaration allows there has to be something in it.
+  let from = Capacities.ends(&c, low)
+  let to = if high == 0 then Bounds.exactly(0) else Capacities.ends(&c, high)
+  if high == 0 or not from.high.is_within(to.low) {
+    TellTypes.stop(
+      &c,
+      node,
+      .R015,
+      "For some of the numbers that the declaration allows this range contains no values\nhelp: Let the number begin higher, as in `where N in 1..=64`, or use `..=`.",
+    )
+    return Checking.Said()
+  }
+  if not from.join(to).within(Bounds.full(of.kind)) {
+    TellTypes.stop(&c, node, .R015, "This range goes past the end of its type\nhelp: Use a wider type.")
+    return Checking.Said()
+  }
+  var own = of
+  own.low = c.limit(from.low.at)
+  own.high = c.limit(to.high.at)
+  return Records.said(&c, c.entered(Capacities.closed(&c, own, [low, high])))
 }
 
 // The type of views, arrays or references that [node] says. Only a parameter can be a reference, or a view that says
@@ -1035,7 +1081,9 @@ positional fn shown(c: &Checking.Checking, node: u32) -> Checking.Said {
       let most = count_of(&c, c.part(inner, 1), Measures.most_slots)
       return Checking.Said(type = Peopled.type_of(&c, of.type, most, node))
     }
-    own.count = count_of(&c, c.part(inner, 1), Records.most_elements(&c, of.type))
+    let said = counted_by(&c, c.part(inner, 1), Records.most_elements(&c, of.type))
+    if c.row(said).traits & .open != .none { own.by = Capacities.listed(&c, said) }
+    own.count = c.row(said).is.count
     if is_part {
       own.form = .array
       return Checking.Said(type = c.entered(own))
@@ -1175,6 +1223,94 @@ export positional fn count_of(c: &Checking.Checking, node: u32, most: u32) -> u3
     return 1
   }
   return u32(number)
+}
+
+/// The number of elements that [node] says, as [count_of] has it, or one that hangs on a number left open, as a type.
+export positional fn counted_by(c: &Checking.Checking, node: u32, most: u32) -> u32 {
+  let own = open_amount(&c, node)
+  if not c.goes_on() { return 0 }
+  if own == 0 { return Capacities.number(&c, count_of(&c, node, most)) }
+  let ends = Capacities.ends(&c, own)
+  if ends.low.near() < 1 or ends.high.near() > most { TellRanges.open_count(&c, node, ends, most) }
+  return own
+}
+
+/// The number that [node] makes of numbers left open, as `(N + 63) / 64`, as a type ([Capacities]), or 0 where it names
+/// none.
+export positional fn open_amount(c: &Checking.Checking, node: u32) -> u32 {
+  if not names_open(&c, node) { return 0 }
+  let own = nested_amount(&c, node) else {
+    c.stop(.deep_expressions, node)
+    return 0
+  }
+  return own
+}
+
+// Which number left open the name [node] stands for, or 0.
+positional fn open_number(c: &Checking.Checking, node: u32) -> u32 {
+  if c.kind(node) != .Name { return 0 }
+  let what = c.meaning(c.name(c.word(node, 0)))
+  return if what.means == .capacity then what.at else if what.means == .local then Capacities.named(&c, what.at) else 0
+}
+
+// Whether something in [node] is a number left open.
+positional fn names_open(c: &Checking.Checking, node: u32) -> bool {
+  return node != nowhere and any(for at in node..max(node, c.tree.node(node).next) { open_number(&c, at) != 0 })
+}
+
+positional fn nested_amount(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let inner = ungrouped(&c, node)
+  if not c.goes_on() { return 0 }
+  if not names_open(&c, inner) {
+    let count = constant_number(&c, inner)
+    if c.goes_on() and count < 0 { TellTypes.no_capacity(&c, node) }
+    return Capacities.number(&c, sat(u32(count)))
+  }
+  let own = open_number(&c, inner)
+  if own != 0 { return own }
+  let args = c.part(inner, 1)
+  let is_two = c.kind(inner) == .Invoke and c.count(args) == 2
+  let does = if is_two then c.built_in(inner) else Builtins.row(0)
+  var op: Pir.Op = if c.kind(inner) == .Binary then find(c.own(inner)) else does.op
+  if is_two and does.does != .extreme { op = .nothing }
+  let is_known = op == .add
+      or op == .subtract
+      or op == .multiply
+      or op == .divide
+      or op == .remainder
+      or op == .least
+      or op == .greatest
+  if not is_known {
+    TellTypes.no_capacity(&c, node)
+    return 0
+  }
+  let a = nested_amount(&c, if is_two then c.first(c.part(args, 0)) else c.part(inner, 0)) else 0
+  let b = nested_amount(&c, if is_two then c.first(c.part(args, 1)) else c.part(inner, 1)) else 0
+  if not c.goes_on() { return 0 }
+  let made = Capacities.worked(&c, op, a, b)
+  if made == 0 and c.goes_on() { TellTypes.no_capacity(&c, node) }
+  return made
+}
+
+/// The ends of the numbers that the declaration [node] leaves open, two for each, as [Opens.declare] takes them.
+export positional fn ends_of_amounts(c: &Checking.Checking, node: u32) -> [i64] {
+  let all = stack(Lists.List(i64))
+  var part = c.child(node, .Where)
+  while part != nowhere and c.goes_on() bound nowhere {
+    if c.kind(part) == .Where and Families.is_range(&c, part) and not Families.is_lanes(&c, node, part) {
+      for nth in 0..2 { c.kept.push(&all, constant_number(&c, c.part(part, nth))) }
+    }
+    part = c.after(node, part)
+  }
+  return all.used()
+}
+
+/// The whole number that the constant [node] is, up to the greatest `u32`, or -1 where it is none.
+export positional fn constant_number(c: &Checking.Checking, node: u32) -> i64 {
+  let found = expression(&c, node, Checking.Want(type = c.plain(.u32), kind = .u32))
+  let number = found.range.low.near()
+  let is_whole = (found.gives == .whole or found.gives == .number) and found.digits == 0 and found.kind != .bool
+  return if is_whole and number >= 0 and number <= greatest(u32) then clamp(number, 0, greatest(u32)) else -1
 }
 
 /// The type that [node] says a function gives.
@@ -5276,8 +5412,10 @@ positional fn rounded(found: Checking.Found) -> Checking.Found {
 export positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) == .ArrayType {
     let of = said(&c, c.part(node, 0))
-    let count = count_of(&c, c.part(node, 1), Records.most_elements(&c, of.type))
-    return if c.goes_on() then c.entered(Types.Type(form = .array, of = of.type, count = count)) else 0
+    let many = counted_by(&c, c.part(node, 1), Records.most_elements(&c, of.type))
+    if not c.goes_on() { return 0 }
+    let by = if c.row(many).traits & .open == .none then 0 else Capacities.listed(&c, many)
+    return c.entered(Types.Type(form = .array, of = of.type, count = c.row(many).is.count, by = by))
   }
   if c.kind(node) == .SecretType { return said(&c, node).type }
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
@@ -5345,6 +5483,9 @@ positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Fo
   }
   if found.gives != .place { return TellTypes.unplaced(&c, node, first, found) }
   Counts.drop(&c, from)
+  if Opens.is_open(&c, found.type) {
+    return Addresses.size(&c, c.number(.u64, 1, c.draft.here()), found.type)
+  }
   return c.number(.u64, c.row(found.type).bytes, c.draft.here())
 }
 
@@ -5996,6 +6137,9 @@ positional fn nested_says(
   if c.kind(x) == .Unary and c.word(x, 0) == "&" { x = ungrouped(&c, c.part(x, 0)) }
   if c.kind(x) == .List {
     var is_told = false
+    if by.is_open and by.type == 0 and lists == 0 and c.kind(c.first(x)) != .For {
+      Opens.reads_count(&c, Versions.type_at(&c, by.of, nth), c.count(x), node)
+    }
     var one = c.first(x)
     while one != nowhere and c.goes_on() bound nowhere {
       if says(&c, &by, nth, sat(lists + 1), one) { is_told = true }
@@ -6120,10 +6264,16 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
   }
   let open = type_in(&c, c.part(node, 0)) else 0
   if open == 0 or not Opens.is_open(&c, open) { return 0 }
+  // `Cell(value = 9u32)` gives members, and so does the bare number that a positional struct has first.
+  if c.tree.own_token(c.first(all)) != none { return 0 }
+  let is_by_order = c.row(open).is.marks & .positional == .positional
+  let takes = Opens.list(&c, c.row(open).is.given)
   let given: &[u32] = c.kept.zeros(c.count(all))
   for k in 0..length(given) {
     let one = c.part(c.part(all, wrap(u32(k))), 0)
-    given[k] = given_type(&c, one)
+    if is_by_order and c.kind(one) == .Number and not Capacities.is_one(&c, takes[k] else 0) { return 0 }
+    given[k] = given_for(&c, one, open, wrap(u32(k)))
+    if not c.goes_on() { return 0 }
     if given[k] != 0 { continue }
     // Of a module that shows nothing it may be a type, and that is told there.
     let from = if c.kind(one) == .Select then c.meant(c.part(one, 0)) else Checking.Meaning()
@@ -6131,6 +6281,30 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
     return 0
   }
   return Opens.filled(&c, open, given, node)
+}
+
+// What [node] gives the struct [type] for the [nth] of those that it leaves open: a type, or a number that types take.
+positional fn given_for(c: &Checking.Checking, node: u32, type: u32, nth: u32) -> u32 {
+  // One too many is told with how many there are.
+  let open = Opens.list(&c, c.row(type).is.given)[nth] else { return c.plain(.u32) }
+  if not Capacities.is_one(&c, open) {
+    let is_number = c.kind(node) == .Number or names_open(&c, node)
+    if is_number { TellCalls.other_kind(&c, node, open, Capacities.number(&c, 0)) }
+    return if is_number then 0 else given_type(&c, node)
+  }
+  let own = open_amount(&c, node)
+  if own != 0 or not c.goes_on() { return own }
+  let what = if c.kind(node) == .Name or c.kind(node) == .Select or c.kind(node) == .NamedType then c.meant(node)
+      else Checking.Meaning()
+  let names_type = what.means == .type or what.means == .kind or what.means == .family or c.kind(node) == .List
+  if names_type or is_type(c.kind(node)) {
+    TellCalls.other_kind(&c, node, open, c.plain(.u32))
+    return 0
+  }
+  let count = constant_number(&c, node)
+  // Not every constant has been worked out where a struct or a header names it.
+  if c.goes_on() and count < 0 { TellTypes.no_capacity(&c, node) }
+  return if c.goes_on() then Capacities.number(&c, sat(u32(count))) else 0
 }
 
 // The same for one that stands where a type does. What a struct leaves open has to be said there.
@@ -6280,6 +6454,8 @@ positional fn chosen(c: &Checking.Checking, of: u32, x: u32, want: Checking.Want
       let inner = ungrouped(&c, value)
       Versions.count_lanes(&c, &by, nth, if c.kind(inner) == .Group then c.count(inner) else 1)
       if c.kind(inner) != .Text { bare = bare | (1 << nth) }
+      let is_list = c.kind(inner) == .List and c.kind(c.first(inner)) != .For
+      if by.is_open and is_list { Opens.reads_count(&c, Versions.type_at(&c, at, nth), c.count(inner), node) }
     } else if Versions.tells(&c, at, nth) and waiting(&c, value) {
       waits = waits | (1 << nth)
     }
@@ -6702,7 +6878,7 @@ positional fn sampled(c: &Checking.Checking, at: u32, x: u32, node: u32) -> Chec
       is_said = true,
       effect = .node,
       outside = "",
-      claims = Claims.asked_of(&c, to.claims, copy.drawn, settled),
+      claims = Claims.asked_of(&c, to.claims, copy.drawn, settled, to.with),
     ),
   )
   c.kept.push(&c.tests, copy)
@@ -8191,7 +8367,8 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   let from = seen(&c, node)
   if not c.goes_on() { return from }
   let long = c.proved(from.length)
-  let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == is.count)
+  let is_as_long = if is.by != 0 then Amounts.are_same(&c, from.length, Amounts.many(&c, is, c.draft.here()))
+      else c.learned.is_idle or (long.is_one() and long.low.near() == is.count)
   // Public numbers go into an array of secrets of their type.
   let is_other = from.of != is.of
       and from.of != Checking.shown(&c, is.of)
@@ -8276,8 +8453,20 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     let asks = asking_type(&c, c.part(first, 0))
     let of = if asks != 0 then Records.said(&c, asks) else said(&c, c.part(first, 0))
     if not c.goes_on() { return Checking.Found() }
+    let is_apart = c.row(of.type).traits & .begins_apart != .none
     if Opens.is_open(&c, of.type) { return TellTypes.unsized_buffer(&c, first, of.type, node) }
     let size = Records.stride(&c, of.type)
+    if names_open(&c, c.part(first, 1)) {
+      let array = type_named(&c, first)
+      if not c.goes_on() { return Checking.Found() }
+      if is_apart { return TellTypes.open_start(&c, node) }
+      if not starts(&c, of.type, node) { return Checking.Found() }
+      let at = open_frame(&c, array, node)
+      if not c.goes_on() { return Checking.Found() }
+      let is = c.row(array).is
+      let type = c.entered(Types.Type(form = .view, marks = .sized | .writes, of = is.of, count = is.count, by = is.by))
+      return Places.view(&c, type, at, at, true)
+    }
     let here = c.draft.here()
     let long = strict_fitted(&c, c.part(first, 1), Records.said(&c, c.plain(.u64)))
     if long.gives == .value { return roomy(&c, long, of.type, node) }
@@ -8301,7 +8490,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   let written = type_in(&c, first) else 0
   var type = max(asking_type(&c, first), written)
   let is_type = type != 0
-  let constructed = initial_type(&c, first)
+  // `Queue(u32, 32)` names a type, and gives no struct its members.
+  let constructed = if written != 0 then 0 else initial_type(&c, first)
   if constructed != 0 { type = constructed }
   if not c.goes_on() { return Checking.Found() }
   if not is_type and constructed == 0 {
@@ -8320,7 +8510,22 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     type = like.type
   }
   if c.row(type).is.form != .record { return never(&c, .stack_of_other_values, node) }
-  if Opens.is_open(&c, type) { TellCalls.arity(&c, first, type, length(Opens.list(&c, c.row(type).is.given)), 0) }
+  if Opens.is_open(&c, type) {
+    if c.kind(first) != .Invoke {
+      TellCalls.arity(&c, first, type, length(Opens.list(&c, c.row(type).is.given)), 0)
+      return Checking.Found()
+    }
+    // How many bytes a type takes that a caller chooses nobody knows here, but how many elements an array may have.
+    if not Capacities.is_alone(&c, type) { return TellTypes.unsized_buffer(&c, first, type, node) }
+    if not is_type or c.row(type).traits & .begins_apart != .none { return TellTypes.open_start(&c, node) }
+    if not starts(&c, type, node) { return Checking.Found() }
+    let at = open_frame(&c, type, node)
+    if not c.goes_on() { return Checking.Found() }
+    c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
+    let parts = c.parts.count
+    c.kept.push(&c.parts, at)
+    return Records.made(&c, c.entered(Types.Type(form = .reference, of = type)), parts)
+  }
   if is_type and type == c.state { c.stop(.states_of_other_modules_in_tests, node) }
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
@@ -8524,6 +8729,21 @@ export positional fn frame(c: &Checking.Checking, effect: Pir.Effect, bytes: i64
   return at
 }
 
+// Zeroed room in the frame for one value of [type], whose size hangs on numbers left open.
+positional fn open_frame(c: &Checking.Checking, type: u32, node: u32) -> Checking.Found {
+  let most = c.row(type).bytes
+  if most > 1 << 20 { return TellResults.open_room(&c, node) }
+  let at = frame(&c, room_effect(&c, type), max(most, 1), c.draft.code.no_values())
+  let rows = &c.module.distances
+  let from = rows.count
+  c.kept.push(&rows, Pir.Distance(shape = Opens.shape(&c, type), nth = 1))
+  if let step = &c.draft.code.steps.used()[c.draft.code.maker(at.value)] {
+    step.extra = Spans.Span(at = sat(from - c.distances), count = 1)
+  }
+  Hides.framed(&c, at, type, 1)
+  return at
+}
+
 // Whether [node] has a `&` in front, or is one of several values that all do.
 positional fn has_signs(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound Views.most {
   let inner = ungrouped(&c, node)
@@ -8562,6 +8782,7 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
     if is_led { return TellTypes.mutable_list(&c, own) }
     if Shading.stage(&c) != .none { return TellTypes.list(&c, own, to.type) }
     let count = c.count(own)
+    if want.by != 0 { return TellTypes.open_list(&c, own) }
     if want.marks & .sized != .none and want.count != count {
       return TellRanges.size(&c, own, Bounds.exactly(count), want.count)
     }
@@ -8622,7 +8843,13 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   }
   if writes and not all.at.writes { return TellNames.cannot_pass_view(&c, node, to.type) }
   let long = c.proved(all.length)
-  let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == want.count)
+  if want.by != 0 {
+    let end = Amounts.many(&c, want, c.draft.here())
+    if c.goes_on() and not Amounts.are_same(&c, all.length, end) {
+      return TellTypes.other_length(&c, node, Capacities.text(&c, Capacities.by(&c, to.type)[0] else 0))
+    }
+  }
+  let is_as_long = c.learned.is_idle or want.by != 0 or (long.is_one() and long.low.near() == want.count)
   if want.marks & .sized != .none and not is_as_long {
     return TellRanges.size(&c, node, long, want.count)
   }

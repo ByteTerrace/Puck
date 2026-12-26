@@ -1,0 +1,214 @@
+/// What the console tells of the worlds that run (`spec/console.md` §1, `describe`): what each exports, with types and
+/// the first sentence of its comment, and which parts its state has. It is all taken from the sources, so whatever a
+/// world exports is told here without a word more. The module is raw because a session is known by its address.
+raw module Descriptions
+import Arenas
+import Askings
+import Consoles
+import Documents
+import Grammar
+import JsonRooms
+import Lists
+import Sessions
+import Shell
+import Supplies
+import Texts
+
+struct World { world: [u8] rate: u32 exports: [Export] state: [Part] }
+
+// What a world exports: a function that a line can ask for, as `form` shows it, or a value that it can read.
+// The types in that are those of [module], so a line writes `Meadow.Sheep(...)` for `Sheep`.
+struct Export { name: [u8] asks: bool module: [u8] form: [u8] says: [u8] = "" }
+
+// An instance of a module in a world, and the fields of its state.
+struct Part { name: [u8] module: [u8] says: [u8] = "" fields: [Field] }
+struct Field { form: [u8] says: [u8] = "" }
+
+/// Writes what [standings] are, or only the world [family] of them, as JSON behind [to]. [path] says of which sources
+/// they are ([Askings.sources]). Returns nothing, or why it cannot.
+export positional fn put(
+  m: &Shell.Shell,
+  path: [u8],
+  standings: [Consoles.Standing],
+  family: [u8],
+  to: &Lists.List(u8),
+) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  if not Askings.sources(&m, path, &paths) { return "nothing says of which sources these worlds are" }
+  let s = stack(Sessions.Session)
+  if not Askings.check(&m, &s, paths.used(), "", false) {
+    s.close()
+    return "the sources of the worlds cannot be read now"
+  }
+  let all = stack(Lists.List(World))
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.sort != .world or part.realm == 0 or (family != "" and part.name != family) { continue }
+    let rate = first(for one in standings where one.family == part.name { one.rate }) else { continue }
+    let realm = &Sessions.realm_at(part.realm)[0]
+    let exports = stack(Lists.List(Export))
+    for e in realm.work.world.exports.used() {
+      let known = realm.work.known[e.of.module] else { continue }
+      let asks = e.of.is == .function or e.of.is == .script
+      let name = Askings.name_of(&realm, e)
+      let one = stack(Export(name = m.room.copy(e.name), asks = asks, module = m.room.copy(known.name), form = ""))
+      let at = s.find(known.name) else { continue }
+      if asks {
+        put_function(&m.room, &s, at, name, &one)
+      } else {
+        put_value(&m.room, &s, at, &realm.work.tree, e.at, &one)
+      }
+      m.room.push(&exports, one)
+    }
+    let parts = stack(Lists.List(Part))
+    for i in realm.work.world.instances.used() {
+      let known = realm.work.known[i.module] else { continue }
+      let at = s.find(known.name) else { continue }
+      let one = stack(Part(name = m.room.copy(i.key), module = m.room.copy(known.name), fields = []))
+      put_state(&m.room, &s, at, &one)
+      m.room.push(&parts, one)
+    }
+    m.room.push(
+      &all,
+      World(world = m.room.copy(part.name), rate = rate, exports = exports.used(), state = parts.used()),
+    )
+  }
+  let text = JsonRooms.text_of(value = all.used(), indent = 0, more = &m.room) else ""
+  m.room.push_all(&to, text)
+  s.close()
+  return if text == "" then "the system gives no memory" else ""
+}
+
+positional fn first_sentence(r: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [u8] {
+  return JsonRooms.as_text(Documents.first(Documents.said(&r, &tree, item)), &r)
+}
+
+// The header of a function as whoever asks for it sees it: without the state and without the number of the asker, which
+// the node gives.
+positional fn put_function(r: &Supplies.Supply, s: &Sessions.Session, at: u32, name: [u8], to: &Export) {
+  let tree = &s.file_of(at)[0].tree
+  let end = u32(length(tree.kinds))
+  for node in 0..end bound greatest(u32) {
+    let kind = tree.kind(node)
+    if (kind != .Function and kind != .Script) or tree.declared(node) != name { continue }
+    let all = stack(Lists.List(u8))
+    r.push_all(&all, to.name)
+    r.push(&all, '(')
+    let given = tree.child(node, .Parameters)
+    var one = sat(given + 1)
+    let last = if given == Grammar.nowhere then 0 else tree.node(given).next
+    var is_first = true
+    while one < last bound 4096 {
+      let text = one_line(&r, tree.text_of(one))
+      one = max(tree.node(one).next, sat(one + 1))
+      if Texts.has_word(text, "asker") or Texts.find(text = text, part = ": &") != none { continue }
+      if not is_first { r.push_all(&all, ", ") }
+      is_first = false
+      r.push_all(&all, text)
+    }
+    r.push(&all, ')')
+    // What stands between the parameters and the block, but for a `where`.
+    let block = tree.child(node, .Block)
+    if given != Grammar.nowhere and block != Grammar.nowhere {
+      let rest = Texts.trimmed(tree.tokens.source[tree.span(given).end..tree.span(block).start] else "")
+      if rest != "" { r.push_all(&all, r.joined([" ", one_line(&r, rest)])) }
+    }
+    to.form = JsonRooms.as_text(all.used(), &r)
+    to.says = first_sentence(&r, &tree, node)
+    return
+  }
+}
+
+// A field of a state that a world exports.
+positional fn put_value(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  at: u32,
+  world: &Grammar.Tree,
+  item: u32,
+  to: &Export,
+) {
+  // `export level = Tide.water` names the field last, before a `from`.
+  let text = world.text_of(item)
+  let sign = first_position(for c in text where c == '=') else { return }
+  let behind = Texts.trimmed(text[sign + 1..])
+  let word = Texts.nth_part(behind, ' ', 0)
+  let field = Texts.nth_part(Texts.nth_part(word, '\n', 0), '.', 1)
+  let tree = &s.file_of(at)[0].tree
+  let state = state_of(&tree)
+  if state == Grammar.nowhere { return }
+  var one = sat(state + 1)
+  while one < tree.node(state).next bound 4096 {
+    if tree.kind(one) == .Field and field_name(tree.text_of(one)) == field {
+      to.form = r.joined([to.name, type_of(&r, tree.text_of(one))])
+      to.says = first_sentence(&r, &tree, one)
+      return
+    }
+    one = max(tree.node(one).next, sat(one + 1))
+  }
+}
+
+positional fn state_of(tree: &Grammar.Tree) -> u32 {
+  return first(for k in 0..u32(length(tree.kinds)) where tree.kind(k) == .State { k }) else Grammar.nowhere
+}
+
+positional fn put_state(r: &Supplies.Supply, s: &Sessions.Session, at: u32, to: &Part) {
+  let tree = &s.file_of(at)[0].tree
+  let module = tree.child(0, .Module)
+  if module != Grammar.nowhere { to.says = first_sentence(&r, &tree, module) }
+  let state = state_of(&tree)
+  if state == Grammar.nowhere { return }
+  let all = stack(Lists.List(Field))
+  var one = sat(state + 1)
+  while one < tree.node(state).next bound 4096 {
+    if tree.kind(one) == .Field {
+      let form = r.joined([field_name(tree.text_of(one)), type_of(&r, tree.text_of(one))])
+      r.push(&all, Field(form = JsonRooms.as_text(form, &r), says = first_sentence(&r, &tree, one)))
+    }
+    one = max(tree.node(one).next, sat(one + 1))
+  }
+  to.fields = all.used()
+}
+
+// The name of the field that [text] declares.
+positional fn field_name(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where c == ':') else { return "" }
+  return Texts.trimmed(text[0..end])
+}
+
+// `: [fixed64; count]` of a field that is declared by [text], without how it begins and what stood there before.
+positional fn type_of(r: &Supplies.Supply, text: [u8]) -> [u8] {
+  let from = first_position(for c in text where c == ':') else { return "" }
+  let rest = text[from..]
+  let end = Texts.find(text = rest, part = " = ") else length(rest)
+  let own = rest[0..end] else rest
+  let cut = Texts.find(text = own, part = " from ") else length(own)
+  return one_line(&r, own[0..cut] else own)
+}
+
+// [text] with one blank in the place of each run of them, and without remarks.
+positional fn one_line(r: &Supplies.Supply, text: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound 4096 {
+    let line = lines.read_part('\n')
+    let end = Texts.find(text = line, part = "//") else length(line)
+    let own = Texts.trimmed(line[0..end] else line)
+    if own == "" { continue }
+    if all.count != 0 and (all.last() else ' ') != '(' { r.push(&all, ' ') }
+    r.push_all(&all, own)
+  }
+  return all.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  type_of(&r, "height: [fixed64; count] = 0") == ": [fixed64; count]"
+  type_of(&r, "level: fixed64 = 0 from height") == ": fixed64"
+  type_of(&r, "at: Place") == ": Place"
+  field_name("at: Place") == "at" and field_name("at") == ""
+  one_line(&r, "a: u32,  // the first\n  b: u8") == "a: u32, b: u8"
+}

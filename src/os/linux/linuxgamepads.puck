@@ -135,7 +135,7 @@ positional fn variable_of(s: &State, name: ptr) -> [u8] {
 }
 
 /// Begins, once [State.entries] are there. `PUCK_DEVICES` names a folder that stands for `/` where devices are looked
-/// for, with files and pipes in the place of `/sys/class` and `/dev`.
+/// for, with files and pipes in the place of `/sys/class` and `/dev`. `none` is no such folder, so a window finds none.
 export fn open(s: &State, now: u64) {
   s.watch = none
   for k in 0..most { s.opened[k].file = none }

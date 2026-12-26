@@ -8,6 +8,7 @@
 module Slices
 import Arenas
 import Edited
+import Emptied
 import Grammar
 import Interfaces
 import Interpreter
@@ -192,23 +193,23 @@ export positional fn begin(
   s.failed_with = ""
   s.guard = 0
   s.ids = 0
-  Edited.empty(&s.causes, false)
-  Edited.empty(&s.links, false)
-  Edited.empty(&s.series, false)
-  Edited.empty(&s.places, false)
-  Edited.empty(&s.counts, false)
-  Edited.empty(&s.tests, false)
-  Edited.empty(&s.stacked, false)
-  Edited.empty(&s.frames, false)
-  Edited.empty(&s.scopes, false)
-  Edited.empty(&s.turns, false)
-  Edited.empty(&s.loops, false)
-  Edited.empty(&s.values, false)
-  Edited.empty(&s.said, false)
-  Edited.empty(&s.words, false)
-  Edited.empty(&s.wides, false)
-  Edited.empty(&s.compared, false)
-  Edited.empty(&s.given, false)
+  Emptied.empty(&s.causes, false)
+  Emptied.empty(&s.links, false)
+  Emptied.empty(&s.series, false)
+  Emptied.empty(&s.places, false)
+  Emptied.empty(&s.counts, false)
+  Emptied.empty(&s.tests, false)
+  Emptied.empty(&s.stacked, false)
+  Emptied.empty(&s.frames, false)
+  Emptied.empty(&s.scopes, false)
+  Emptied.empty(&s.turns, false)
+  Emptied.empty(&s.loops, false)
+  Emptied.empty(&s.values, false)
+  Emptied.empty(&s.said, false)
+  Emptied.empty(&s.words, false)
+  Emptied.empty(&s.wides, false)
+  Emptied.empty(&s.compared, false)
+  Emptied.empty(&s.given, false)
   s.writes = s.room.zeros(memory)
   s.placed = s.room.zeros(memory)
   // The number 0 of each says that there is none.
@@ -1056,17 +1057,17 @@ positional fn fact_line(unit: &Unit, name: [u8], said: [u8]) -> u32 {
 /// whose state is the area [area] of the map.
 export positional fn run(s: &Slice, c: &Code, area: u32, from: &Memory.Source) -> Interpreter.Stop {
   // Only the arena goes from one instance to the next.
-  Edited.empty(&s.stacked, true)
+  Emptied.empty(&s.stacked, true)
   if let rest = &s.writes[length(s.times)..] {
     for k in 0..length(rest) { if not s.cause(rest[k]).is_peer { rest[k] = 0 } }
   }
   s.area = area
   s.guard = 0
-  Edited.empty(&s.frames, true)
-  Edited.empty(&s.scopes, true)
-  Edited.empty(&s.loops, true)
-  Edited.empty(&s.values, true)
-  Edited.empty(&s.said, true)
+  Emptied.empty(&s.frames, true)
+  Emptied.empty(&s.scopes, true)
+  Emptied.empty(&s.loops, true)
+  Emptied.empty(&s.values, true)
+  Emptied.empty(&s.said, true)
   let nobody = Site(unit = 0, line = 0, function = "", op = .nothing)
   s.open_frame(&c, nobody)
   var stop = Interpreter.Stop.tired
@@ -1133,7 +1134,7 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     return
   }
   if op == .call or op == .split {
-    Edited.empty(&s.given, true)
+    Emptied.empty(&s.given, true)
     let reads = Pir.reads(of = &c.run.body, step = step)
     if op == .split { s.hand(s.cause_of(reads[0] else nowhere)) } else { for v in reads { s.hand(s.cause_of(v)) } }
     s.room.push(&s.scopes, Scope(frame = s.frame().id, guard = s.guard, at = at))
@@ -1146,7 +1147,7 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   }
   if op == .loop {
     s.room.push(&s.scopes, Scope(frame = s.frame().id, guard = s.guard, at = at))
-    Edited.empty(&s.given, true)
+    Emptied.empty(&s.given, true)
     for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
     let around = s.loops.get(s.loops.count - 1) else 0
     let made = stack(Turns)
@@ -1163,7 +1164,7 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
   if op == .next {
     let now = s.loops.get(s.loops.count - 1) else 0
     let was = s.turns_at(now).carried
-    Edited.empty(&s.given, true)
+    Emptied.empty(&s.given, true)
     let reads = Pir.reads(of = &c.run.body, step = step)
     for k in 0..min(length(reads), was.count) {
       let one = s.cause_of(reads[k])
@@ -1180,12 +1181,12 @@ positional fn before(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     return
   }
   if op == .yield {
-    Edited.empty(&s.given, true)
+    Emptied.empty(&s.given, true)
     for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.guarded(s.cause_of(v), s.guard)) }
     return
   }
   if op == .leave {
-    Edited.empty(&s.given, true)
+    Emptied.empty(&s.given, true)
     for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
   }
 }
@@ -1336,7 +1337,7 @@ positional fn after(s: &Slice, c: &Code, step: Pir.Step, at: u32) {
     s.select(&c, step)
     return
   }
-  Edited.empty(&s.given, true)
+  Emptied.empty(&s.given, true)
   for v in Pir.reads(of = &c.run.body, step = step) { s.hand(s.cause_of(v)) }
   let all = s.join(s.given.used())
   for k in 0..results.count { s.set(result_at(step, k), all) }
@@ -1402,7 +1403,7 @@ positional fn select(s: &Slice, c: &Code, step: Pir.Step) {
     s.set(to, s.cause_of(from))
     if digit(word(name, 5)) != wide_words - 1 { return }
     var number: u256 = 0
-    Edited.empty(&s.given, true)
+    Emptied.empty(&s.given, true)
     for k in 0..min(s.words.count, wide_words) {
       let value = s.words.get(k) else 0
       number = number | (u256(c.lane_at(value, 0)) << (64 * k))
@@ -1415,7 +1416,7 @@ positional fn select(s: &Slice, c: &Code, step: Pir.Step) {
     let text = s.room.joined([if called == "" then "= " else called, Lines.value(&s.room, wide, number)])
     let made = if is_return then s.note(&c, step, text, s.given.used()) else s.assigned(&c, step, text, s.given.used())
     for k in 0..s.words.count { s.set(s.words.get(k) else 0, made) }
-    Edited.empty(&s.words, true)
+    Emptied.empty(&s.words, true)
     return
   }
   let member = if is_script then s.room.joined([place, " = "])

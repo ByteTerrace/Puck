@@ -1,11 +1,34 @@
-/// Sends and receives the datagrams of a world (`spec/input.md` §9), implemented per platform under src/os/linux,
-/// src/os/win and src/os/web. It is apart from [Os] because a node without a window has datagrams too.
+/// Exchanges UDP datagrams for the world in the window. A node without a window can do the same for the world it would
+/// display, so this interface is separate from [Os]. [LinuxDatagramSockets] and [WinDatagramSockets] use local IPv4
+/// sockets. [WebDatagramSockets] uses a UDP socket on the page's server (`spec/web.md` §10).
+///
+/// Only the tick thread calls these functions. Reuse one caller-owned 64-byte `socket` buffer, zeroed before the first
+/// call. With `--network`, the node polls [receive] before a live tick and passes the world's `datagrams` export, if
+/// present, to [send] afterward. Replays skip both calls and use recorded input (`spec/input.md` §9).
+///
+/// Each datagram is a separate message. A [Datagrams.Batch] holds up to 16 messages of at most 120 bytes each. UDP can
+/// lose, duplicate or reorder messages. Treat the contents and the sender's address as untrusted.
 interface DatagramSockets platform {
-  /// Sends the datagrams of the [Datagrams.Batch] at [batch] over UDP, from the port and with the reach that it says,
-  /// where 0 is none. Only the tick thread calls this and [receive], always with the same [socket], zeroed before the
-  /// first call.
+  /// Requests a local UDP port and tries to send the first `count` entries of the [Datagrams.Batch] at [batch]. The
+  /// batch's `port` is the source port and the port for subsequent calls to [receive]. Each entry gives its own
+  /// destination address and port. Port 0 on the batch disables both sending and receiving.
+  ///
+  /// Set `near = true` to send and receive only on the same machine. This binds [socket] to the loopback address
+  /// `127.0.0.1`. To reach other machines, set `near = false`, which also allows reception on all local IPv4
+  /// interfaces. On the web, the local machine is the page's server.
+  ///
+  /// Even an empty batch configures [socket]. For example, to listen on `127.0.0.1:5029` without sending anything, set
+  /// `port = 5029`, `near = true` and `count = 0`.
+  ///
+  /// Changing the port or `near` can discard queued datagrams. The call borrows [batch] only until it returns and
+  /// reports neither binding failures nor individual send failures.
   fn send(host: Host, socket: &[u8; 64], batch: ptr)
-  /// Puts the datagrams that came since the last call into the [Datagrams.Batch] at [batch]. Returns `false` if there
-  /// are none.
+  /// Polls [socket] without waiting and returns `true` if it wrote any datagrams to the [Datagrams.Batch] at [batch].
+  /// Supply writable space for a whole batch. On success, read the first `count` entries in receive order. Each gives
+  /// the sender's IPv4 address and port. A zero-length payload counts as a datagram. Disregard the batch's own `port`
+  /// and `near` on input.
+  ///
+  /// Ignore [batch] on `false`. The socket may be closed, a read may have failed, or no usable datagram was available.
+  /// A call can leave more datagrams queued for the next tick.
   fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool
 }

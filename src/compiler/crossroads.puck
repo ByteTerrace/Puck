@@ -41,6 +41,7 @@ export enum Asked: u8 {
   search = 1           /// Compared jumps alone.
   flat = 2             /// One table with a distance for each number,
   bytes = 3            /// or one of bytes in front, which says for each number which of the distances it is.
+  single = 4           /// One table with one jump, to which all ways of a loop go back.
 }
 
 // How many stretches of numbers are told apart at most, and how many parts one question may have. Branches may stand in each

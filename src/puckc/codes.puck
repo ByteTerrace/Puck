@@ -328,11 +328,20 @@ export positional fn write_step(
 /// Puts the tables behind [p] through which the jumps of [piece] go: for each number the place in the code, or by which
 /// bytes behind them the place is found. Equal ones beside each other stand there once, with how many they are.
 export positional fn write_tables(p: &Excerpts.Page, piece: Linker.Piece) {
-  for one in piece.told {
-    if one.mark != .ways { continue }
+  for k in 0..length(piece.told) {
+    let one = piece.told[k]
+    // Several jumps can go through one table.
+    let is_known = any(for had in piece.told[0..k] { had.mark == .ways and had.number == one.number })
+    if one.mark != .ways or is_known { continue }
     let ways = Notes.ways_at(one.number)
-    p.write("\nTable of the jump at ")
+    let others = sum(for more in piece.told[k + 1..] where more.mark == .ways and more.number == one.number { 1u64 })
+    p.write(if others == 0 then "\nTable of the jump at " else "\nTable of the jumps at ")
     write_place(&p, one.at)
+    for more in piece.told[k + 1..] {
+      if more.mark != .ways or more.number != one.number { continue }
+      p.write(" ")
+      write_place(&p, more.at)
+    }
     p.write(", ")
     p.write_number(ways.count)
     p.write(if ways.each == 2 then " distances of 2 bytes, here as places:"

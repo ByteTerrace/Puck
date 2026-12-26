@@ -1,16 +1,26 @@
-/// Datagrams by the functions of the page, which has a WebSocket to its server for them.
+/// Implements [DatagramSockets] in a browser through a WebSocket to the page's UDP relay. Open the page with `?network`
+/// to request networking. With `near = true`, the relay sends and receives UDP datagrams only on the server's machine
+/// (`spec/web.md` §10).
 raw module WebDatagramSockets implements DatagramSockets
 import Datagrams
 
 foreign c {
   fn find(name: ptr) -> ptr
-  // Hands on the datagrams of a [Datagrams.Batch], or puts those that came into one, whose number it returns.
+  // Both page callbacks take a [Datagrams.Batch]. The sender returns a success flag and the receiver a count.
+  // Neither result is needed here. Sending is best effort and the batch already contains the receive count.
   fn move(batch: ptr) -> u32
 }
 
-// The functions of the page for datagrams, by their addresses.
+// Cache both function addresses here. The page owns the WebSocket and its queue.
 struct Socket { send: ptr receive: ptr }
 
+/// Passes the [Datagrams.Batch] at [batch] to the page to configure the relay and send any datagrams. Looks up both
+/// page callbacks until it finds the sender, then reuses the addresses in [socket]. Port 0 disconnects the relay.
+///
+/// If the WebSocket closes, the page automatically retries on the first [send] more than a second after the last
+/// connection attempt, provided the port is still nonzero. Changing the port or `near` takes effect immediately.
+/// Reconnecting or changing either setting clears the receive queue. Outgoing datagrams are lost while the sender is
+/// unavailable or the WebSocket is still connecting.
 export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   let own = &Socket(address(socket))
   if own.send == null {
@@ -22,13 +32,18 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   if own.send != null { let _ = move(at = own.send, batch = batch) }
 }
 
+/// Takes up to 16 queued datagrams from the page in arrival order and returns `true` if it took any. Until [send] finds
+/// the receive callback, this returns `false` without touching [batch]. Otherwise it clears the [Datagrams.Batch] at
+/// [batch] before asking the page to fill it. The page queues up to 256 datagrams and drops new arrivals while the
+/// queue is full.
 export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
   let own = &Socket(address(socket))
   if own.receive == null { return false }
   let came = &Datagrams.Batch(batch)
   came = Datagrams.Batch()
   let _ = move(at = own.receive, batch = batch)
-  // What came is of no use but as it should be.
+  // The page writes directly to memory, outside Puck's range checks. Restore the bounds on the count and
+  // every length, including those in unused slots, before handing the whole batch to the world.
   came.count = min(came.count, Datagrams.datagrams_most)
   for i in 0..Datagrams.datagrams_most {
     came.datagrams[i].length = min(came.datagrams[i].length, Datagrams.bytes_most)

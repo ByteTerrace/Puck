@@ -14,6 +14,7 @@ const lines: [Line] = [
     "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--beside]"
   ),
   ("run", false, "                                          [--record] [--replay <file>] [--keep name=file]"),
+  ("run", false, "                                          [--console] [--paused] [--json] [--no-gamepads]"),
   (
     "run",
     false,
@@ -65,6 +66,27 @@ const lines: [Line] = [
   ("run", false, "                                          and --end wide what one with wide arithmetic would."),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
+  (
+    "run",
+    false,
+    "                                          A line on standard input reads the state, as Boats.hold, asks a world, as"
+  ),
+  (
+    "run",
+    false,
+    "                                          tide.cast(size = 20), or tells the host to wait, pause, step or quit. See"
+  ),
+  (
+    "run",
+    false,
+    "                                          spec/console.md. --json answers in JSON. --console lets puckc mcp find these"
+  ),
+  (
+    "run",
+    false,
+    "                                          worlds. --paused holds them before the first tick. --no-gamepads"
+  ),
+  ("run", false, "                                          has a window take no gamepad of this machine."),
   (
     "run",
     false,
@@ -160,7 +182,7 @@ const lines: [Line] = [
   ),
   ("profile", false, "                                          played again and again until the seconds are over."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
-  ("why", false, "          [--replay <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "          [--replay <file> [--data <name>=<file>]] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--replay <file>] [--world <name>] [--out <dir>]"),
   (
     "why",
@@ -853,6 +875,23 @@ const lines: [Line] = [
     true,
     "                                          --longest finds the longest times too, which takes twice as long."
   ),
+  ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
+  (
+    "mcp",
+    false,
+    "                                          Serve worlds to a coding agent over standard input and output, by the Model"
+  ),
+  (
+    "mcp",
+    false,
+    "                                          Context Protocol: start and stop worlds of its own, say lines to them and see"
+  ),
+  (
+    "mcp",
+    false,
+    "                                          a picture. The agent starts this itself. --tool-timeout says for how long the"
+  ),
+  ("mcp", false, "                                          client waits for a tool."),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
   ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
@@ -928,7 +967,7 @@ const lines: [Line] = [
     false,
     "                                          Time it with the calls of one function in another inside, or apart."
   ),
-  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search"),
+  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search|single"),
   (
     "measure",
     false,
@@ -939,7 +978,12 @@ const lines: [Line] = [
     false,
     "                                          a distance for each number, through one of bytes in front of the"
   ),
-  ("measure", false, "                                          distances, or by compared jumps alone."),
+  (
+    "measure",
+    false,
+    "                                          distances, by compared jumps alone, or with one such jump in a loop"
+  ),
+  ("measure", false, "                                          and not one for each arm."),
   ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
   (
     "measure",

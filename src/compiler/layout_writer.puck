@@ -31,6 +31,9 @@ const nothing: u32 = Layouts.nothing
 // The first bytes, of version 2, and how many stand before the first type record.
 const magic: [u8] = "PUCKLAY\u{2}"
 const head: u32 = 32
+// Where the size of the block stands there, and the number of types.
+const bytes_at: u32 = 12
+const count_at: u32 = 20
 // Rule 1 is that of a state, and 2 that of a block for the graphics card.
 const state_rule: u32 = 1
 const gpu_rule: u32 = 2
@@ -577,6 +580,28 @@ export fn write(rule: u32, count: u32, draft: [u8], image: [u8], room: &Room, ou
 /// What [state] gives: the descriptor, or why there is none.
 export struct Written { text: [u8] = "" fault: Fault = .none }
 
+// Gives [desk] room for [count] types in [bytes] bytes, from [from].
+positional fn furnish(desk: &Room, count: u32, bytes: u64, from: &Memory.Source) -> bool {
+  let known = room([Known; count], &from) else { return false }
+  let index = room([u32; count], &from) else { return false }
+  let levels = room([Level; count], &from) else { return false }
+  // An index is full at three quarters, and a key takes 3 bytes or more.
+  let slots = room([u64; Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)], &from) else { return false }
+  let keys = room([u64; Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)], &from) else { return false }
+  let uses = room([u32; bytes / 4], &from) else { return false }
+  desk = Room(
+    known = known,
+    index = index,
+    levels = levels,
+    slots = slots,
+    keys = keys,
+    uses = uses,
+    fault = .none,
+    type = 0,
+  )
+  return true
+}
+
 /// Writes the descriptor of a state to [to] as [write] does, in memory from [from].
 export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], from: &Memory.Source) {
   let bytes = length(draft)
@@ -584,24 +609,9 @@ export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], f
   var most = bytes + 1024
   for _ in 0..2 {
     to = Written(fault = .room)
-    let known = room([Known; count], &from) else { return }
-    let index = room([u32; count], &from) else { return }
-    let levels = room([Level; count], &from) else { return }
-    // An index is full at three quarters, and a key takes 3 bytes or more.
-    let slots = room([u64; Bits.ceil_power_of_two(x = u64(count) * 4 / 3 + 1)], &from) else { return }
-    let keys = room([u64; Bits.ceil_power_of_two(x = bytes * 4 / 9 + 1)], &from) else { return }
-    let uses = room([u32; bytes / 4], &from) else { return }
+    let desk = stack(Room)
+    if not furnish(&desk, count, bytes, &from) { return }
     let out = room([u8; most], &from) else { return }
-    let desk = stack(Room(
-      known = known,
-      index = index,
-      levels = levels,
-      slots = slots,
-      keys = keys,
-      uses = uses,
-      fault = .none,
-      type = 0,
-    ))
     let size = write(rule = 1, count = count, draft = draft, image = image, room = &desk, out = &out) else {
       to.fault = desk.fault
       return
@@ -653,6 +663,21 @@ export fn check(text: [u8], image: &[u8], room: &Room, out: &[u8]) -> Fault {
   if s.written(0, s.used) != text { s.refuse(.form) }
   room = s.room
   return room.fault
+}
+
+/// Checks the descriptor [text] as [check] does, in memory from [from].
+export positional fn reread(text: [u8], from: &Memory.Source) -> Fault {
+  let front = text[0..head] else { return .cut }
+  let bytes = load(u32, front[bytes_at..])
+  let count = load(u32, front[count_at..])
+  // Before any room is asked for: a type takes 4 bytes or more.
+  if count > length(text) / 4 { return .cut }
+  if bytes > Measures.most { return .size }
+  let desk = stack(Room)
+  if not furnish(&desk, count, length(text), &from) { return .room }
+  let image = room([u8; bytes], &from) else { return .room }
+  let out = room([u8; length(text)], &from) else { return .room }
+  return check(text = text, image = &image, room = &desk, out = &out)
 }
 
 // Whether each type stands where the walk from the last one down leaves it first, so that none is without use.
@@ -778,4 +803,18 @@ example {
   let image = stack([u8; 16])
   check(text = described, image = image, room = &room, out = out) == .none
   image == begins
+}
+
+// What says more than it has is refused before any room is asked for.
+example {
+  let nowhere = stack(Memory.Source)
+  let text = stack([u8; 160])
+  reread("", &nowhere) == .cut
+  reread(described[0..head - 1], &nowhere) == .cut
+  Views.copy(to = text, from = described[0..head])
+  store(u32, text[count_at..], 41)
+  reread(text, &nowhere) == .cut
+  store(u32, text[count_at..], 40)
+  store(u32, text[bytes_at..], Measures.most + 1)
+  reread(text, &nowhere) == .size
 }

@@ -154,6 +154,10 @@ than `--by` percent (1), the most first, with how many they are. `puckc prices -
 same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
 are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
 
+Each module says on the error output when it is done, with its lines and how many instructions the price model ran for
+them. That number is the same on every computer. A question that runs a billion of them is given up: then the board names
+the line that has no price, and `--keep` keeps nothing.
+
 `each` is one element of what the caller gives, such as a byte of a text, also where a turn of the loop takes several:
 the model finds how many by what the loop counts and what it compares that with. Then the mark says so: `guess by 64`
 is a loop of 64 elements a turn, the most of any in the function. Its time comes from 25,600 elements and more, since a
@@ -226,7 +230,7 @@ with inputs that meet its condition.
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/emulated.puck](../../spec/emulated.puck) has the loop of an emulator with 256 instructions.
 [spec/guestloops.puck](../../spec/guestloops.puck) has one whose program comes again after 8 to 2,048 instructions, to see
-up to which length a processor learns where a jump through a table goes.
+up to which length a processor learns where a jump through a table goes, and one that goes through many short loops.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
@@ -309,7 +313,8 @@ time is that of a processor that knows them.
 
 `--ways flat`, `--ways bytes` and `--ways search` time [jumps that go one of many ways](../../spec/lang.md#many-ways-from-one-number)
 as somebody asks for them: through a table with a distance for each number, as is usual, through one with bytes in front of
-the distances where there are more than 256 numbers, or by comparisons alone. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
+the distances where there are more than 256 numbers, or by comparisons alone. `--ways single` has one jump in a loop to which
+all arms go back, where [each arm has its own](../compiler/threadedjumps.puck) else. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
 and reads and writes the memory of a guest.
 
 `--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
@@ -444,6 +449,54 @@ people read of the bytes:
 `--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-focus) of the
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
 their places.
+
+## Lines for worlds that run
+
+What comes on standard input of `puckc run` goes to the [console](../../spec/console.md) of its worlds: each line is a
+script of one or more [lines](../../spec/console.md#1-lines), and gets one answer on standard output, in their order.
+
+    printf 'at(600, tide.cast(size = 20)) Tide.fish\nquit\n' | puckc run worlds/harbor --headless --console
+
+The first line opens the console. From then on all else goes to standard error. `--console` opens it at once, so
+other programs find these worlds, and all but answers goes to standard error from the start. `--json` gives each answer as a
+line of JSON. `--paused` holds the worlds before their first tick until `resume` or `step`, for scripts that name ticks
+from 1 on. `--no-gamepads` keeps a window away from pads, and `quit` ends as Ctrl+C does. The end of the input ends nothing.
+With `--record` a recording has what the lines asked for, and a replay needs none of them.
+
+## Coding agents
+
+`puckc mcp` gives the same console to a coding agent, by the
+[Model Context Protocol](https://modelcontextprotocol.io) on standard input and output. It has seven tools, which never change:
+
+| Tool | Arguments | |
+|---|---|---|
+| `exec` | `lines`, `run`, `wait_ms` | Says a script. What a world exports is no tool of its own: it is a line. |
+| `wait` | `operation`, `cancel`, `wait_ms` | Gets what a pending operation came to, or ends it. |
+| `capture` | `tick`, `run`, `wait_ms` | Gives the picture of a tick. |
+| `worlds` | | Lists the runs that can be reached, their worlds and operations. |
+| `start` | `path`, `window`, `paused`, `seed`, `wait_ms` | Starts worlds for this session alone. |
+| `stop` | `run` | Ends a run that this session started. |
+| `describe` | `world`, `run` | Tells what there is to read and to ask for. |
+
+The [declarations](mcp.puck) of these are also what reads a call. A call that would outlast its client answers `pending` with
+an operation. How long a client waits is known for three of them. For another, or after a change of its setting,
+say it with `--tool-timeout <seconds>`.
+
+Runs that a session starts are headless unless it asks for a window, have no pads, and lie in `out/mcp/<session>`,
+which goes when the session does. It also reaches what somebody plays with `puckc run --console` in the checkout, but
+never stops it by `stop`.
+
+The program is the seed, so an agent has what the checkout has. Each client looks for a file of its own, at the root:
+
+| Client | File |
+|---|---|
+| Claude Code | [`.mcp.json`](../../.mcp.json). It asks once whether to use the server. |
+| Codex | [`.codex/config.toml`](../../.codex/config.toml), once the project is trusted |
+| Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) |
+
+[ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
+the library, [Shell](shell.puck), `src/stub/faults.puck`, `src/stub/gates.puck` and the folders `src/stub/<system>` and
+`src/stub/children/<system>`, and run it at the root.
 
 ## A page of the web
 
@@ -682,7 +735,8 @@ these while it is checked.
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
-watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It then asks whether a world is
+watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
+data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed and after an edit
 that is undone, other rules after an edit of what the world does, one chain and state after each tick whatever
@@ -699,7 +753,8 @@ Trace the sources that ran. A write counts even if it repeats a value.
 For loops, follow the last iteration that wrote the place. A save limits
 how far back the trace can go. Across migration keep the old sources and
 the switch tick. Without `--replay` seats are empty and peers send nothing. One that people read is played first, up to
-the tick that is asked about. A replay in bytes gives the question and delivery ticks but omits the remote
+the tick that is asked about, with what `--data` or `--text` gives it as for [a run](../../spec/input.md#data-of-a-replay).
+A replay in bytes names its data, which has to be in the store that has the file, or in that of the run. It gives the question and delivery ticks but omits the remote
 decision tick.
 
 | Target | Interpretation |

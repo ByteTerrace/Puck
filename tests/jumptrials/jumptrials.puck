@@ -160,6 +160,34 @@ fn by_kind(k: Kind, x: u32) -> u32 {
   }
 }
 
+// Each arm has the jump to the next one for itself ([ThreadedJumps](../../src/compiler/threadedjumps.puck)). The same
+// number an odd number of times leaves what one arm gives.
+fn by_loop(all: [Claimed], turns: u32, x: u32) -> u32 {
+  var made: u32 = 0
+  for n in 0..turns {
+    let k = all[n % 3] else { break }
+    match k.few {
+      0 { made = made ^ (x / 5) }
+      1 { made = made ^ (x / 6) }
+      2 { made = made ^ (x / 7) }
+      3 { made = made ^ (x / 9) }
+      4 { made = made ^ (x / 10) }
+      5 { made = made ^ (x / 11) }
+      6 { made = made ^ (x / 12) }
+      7 { made = made ^ (x / 13) }
+      8 { made = made ^ (x / 14) }
+      9 { made = made ^ (x / 15) }
+      10 { made = made ^ (x / 17) }
+      11 { made = made ^ (x / 19) }
+      12 { made = made ^ (x / 21) }
+      13 { made = made ^ (x / 22) }
+      14 { made = made ^ (x / 23) }
+      else { made = made ^ (x / 25) }
+    }
+  }
+  return made
+}
+
 entry(start: ptr) -> u32 {
   let word = stack([u8; 64])
   // No pass knows this number, which is 0 without an argument.
@@ -188,7 +216,7 @@ entry(start: ptr) -> u32 {
     1 << 63,
     greatest(u64)
   ])
-  let bytes = stack([u64; size(Claimed) / 8 + 1])
+  let bytes = stack([u64; 3 * size(Claimed) / 8 + 1])
   var wrong: u32 = 0
   for number in numbers {
     let own = wrap(number + none)
@@ -198,7 +226,9 @@ entry(start: ptr) -> u32 {
     store(u32, address(bytes) + 8, low)
     store(u64, address(bytes) + 16, own)
     store(u64, address(bytes) + 24, own)
+    for nth in 1..3 { store(u32, address(bytes) + nth * size(Claimed), low) }
     let k = view_from_pointer([Claimed], address(bytes), 1)[0]
+    let all = view_from_pointer([Claimed], address(bytes), 3)
     let kind = view_from_pointer([Kind], address(bytes), 1)[0]
     let x = wrap(low ^ 0x5A5A5A5A)
     let made = stack([
@@ -208,7 +238,8 @@ entry(start: ptr) -> u32 {
       by_half(k = k, x = x),
       by_wide(k = k, x = x),
       by_eight(k = k, x = x),
-      by_kind(k = kind, x = x)
+      by_kind(k = kind, x = x),
+      by_loop(all = all, turns = wrap(u32(none + 5)), x = x)
     ])
     for one in made { if not any(for by in divisors { one == x / by }) { wrong += 1 } }
   }

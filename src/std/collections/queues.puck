@@ -7,27 +7,27 @@
 ///       if is_done(next) { let _ = orders.pop() }
 ///     }
 ///
-/// The oldest element occupies the first slot of [Queue.items]. Each unused slot holds its initial value. With the same
-/// initial values, queues with identical contents have identical bytes and hashes regardless of their history. Saves
-/// contain no leftover items.
+/// The oldest element occupies the first slot of [Queue.items]. [pop] shifts the remaining elements forward, at most 31
+/// moves. Both [pop] and [clear] restore vacated slots to [Queue.empty].
 ///
-/// [pop] shifts the remaining elements forward, at most 31 moves. Every hash and save includes all 32 slots even when
-/// the queue is empty.
+/// Every hash and save includes all 32 slots. Start with all spare slots set to [Queue.empty] and let queue operations
+/// maintain them. Then queues with the same initial values and identical items in order have identical bytes and hashes
+/// regardless of their history. If a save contains other values in spare slots, those values persist until overwritten.
 ///
 /// Use a population for members that need stable names. Outside state, [Rings] supports other capacities without
 /// shifting elements on removal.
 module Queues
 import Philox
 
-/// The maximum number of elements in any queue. Puck types cannot take a numeric argument. For another size in state,
-/// use an array and a count with the operations below.
+/// The maximum number of elements in a [Queue] is 32. For another capacity in state, use an array and a count and adapt
+/// the operations below.
 export const capacity: u32 = 32
 
 /// A queue that stores its elements inline in service order. To preserve byte equality, leave [empty] and the slots
 /// starting at [count] unchanged.
 export struct Queue {
-  /// The first [count] slots hold queued elements, oldest first. Only queue operations should write the remaining
-  /// slots. They hold [empty] and participate in saves and hashes.
+  /// The first [count] slots hold queued elements, oldest first. Keep the remaining slots equal to [empty] because they
+  /// participate in saves and hashes.
   items: [T; capacity]
   /// The initial value restored to each vacated slot. Leave it unchanged. Generic code cannot construct a value for
   /// arbitrary `T`.

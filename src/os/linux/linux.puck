@@ -297,9 +297,11 @@ export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
 export fn windows() -> bool { return true }
 
-// Connects to the X server named by DISPLAY, makes a window, and opens gamepads. A window that is not mapped is drawn to as
-// fast as one that is (tried with RADV under Xwayland). gamescope lets each frame wait for the display and takes none from
-// a window that is not mapped, so there it is always shown.
+/// Opens a window on the X server named by `DISPLAY` and initializes gamepad input. This backend caps [width] and
+/// [height] at 16,384 pixels each when requesting the window. Under gamescope it shows the window even when [shown] is
+/// `false`.
+// With RADV under Xwayland, rendering was as fast with an unmapped window as with a mapped one. Gamescope waits
+// for the display on every frame and takes no frames from an unmapped window.
 export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
   let connect = xcb(host, "xcb_connect")
   if connect == null { return false }
@@ -379,8 +381,7 @@ fn make_window(host: Host, w: &Block) {
   )
 }
 
-// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
-fn describe_window(host: Host, w: &Block, title: [u8]) {
+fn set_title(host: Host, w: &Block, title: [u8]) {
   xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
@@ -392,6 +393,11 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
     length = wrap(length(title)),
     data = address(title),
   )
+}
+
+// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
+fn describe_window(host: Host, w: &Block, title: [u8]) {
+  set_title(host = host, w = &w, title = title)
   w.delete_atom = atom(host, &w, "WM_DELETE_WINDOW")
   set_number(host, &w, "WM_PROTOCOLS", .atom, w.delete_atom)
   set_number(host, &w, "_NET_WM_PID", .cardinal, wrap(u32(libc_getpid(at = libc(host, "getpid")))))
@@ -914,9 +920,16 @@ positional fn hear_touch(w: &Block, t: &Touched) {
   let _ = w.put(kind = .contact, code = code, device = 0, value = Controls.pair(t.x >> 16, t.y >> 16))
 }
 
-// The window and its gamepads are asked, and a gamepad has room for so many of its reports.
+/// Requests a 4 ms wait between polls of the window and gamepads.
+// Poll regularly because gamepads can buffer only a limited number of reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
+export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) {
+  let w = &Block(address(os))
+  set_title(host = host, w = &w, title = title)
+  xcb_flush(at = w.fn_flush, c = w.conn)
 }
 
 export fn size(os: [u8; 65536]) -> u64 {

@@ -1,0 +1,454 @@
+/// What a world holds, as a value: JSON by the layout alone, as [Json] writes a value by its type (`spec/json.md`), and
+/// any such value as lines for a person, each with the names that lead to it. `puckc run` says a state so, and the
+/// console all that it answers.
+///
+/// A population is an object with its members by their slots, and an ID an object with slot and generation, or `null`.
+/// In a line a slot and the place in a list stand in square brackets: `Meadow.flock[3].at = (1.5, 0, 2)`.
+module Valued
+import Arenas
+import Json
+import Layouts
+import Lists
+import Readers
+import Spellings
+import Supplies
+import Texts
+import Views
+
+// How deep a value can lie in others: as deep as a layout goes, with a level for each payload, and one for the lanes.
+const deepest: u32 = 40
+
+/// A type of an opened layout, and the bytes in which its value lies.
+export struct Held { types: [Layouts.Type] text: [u8] block: [u8] }
+
+/// Opens the descriptor [text] in room from [room], for the value [block]. Returns `false` if it is none.
+export positional fn open(room: &Supplies.Supply, text: [u8], block: [u8], to: &Held) -> bool {
+  let v = stack(Layouts.Layout)
+  let types: &[Layouts.Type] = room.zeros(length(text) / 4)
+  if v.open(types = &types, text = text) != .none { return false }
+  to = Held(types = v.types, text = text, block = block)
+  return true
+}
+
+/// The number of the type of the whole value.
+export positional fn root(h: Held) -> u32 { return wrap(u32(length(h.types)) - 1) }
+
+positional fn number_at(h: Held, at: u32, bytes: u32) -> u64 {
+  let whole = stack([u8; 8])
+  for k in 0..min(bytes, 8) { whole[k] = h.block[sat(at + k)] else 0 }
+  return load(u64, whole)
+}
+
+// The number whose lowest [bytes] bytes are [low], and whose sign is the highest bit of those.
+positional fn signed_of(low: u64, bytes: u32) -> i64 {
+  let shift: u32 in 0..=56 = clamp(64 - 8 * i64(bytes))
+  let high: i64 = wrap(low << shift)
+  return high >> shift
+}
+
+positional fn is_taken(h: Held, at: u32, slot: u32) -> bool {
+  return ((h.block[sat(at + slot / 8)] else 0) >> (slot & 7)) & 1 != 0
+}
+
+/// The variant of the enum [of] with the number [number], or one without a name.
+export positional fn variant_of(text: [u8], of: Layouts.Type, number: u64) -> Layouts.Variant {
+  let r = stack(Readers.Reader)
+  of.open_variants(text = text, r = &r)
+  let one = stack(Layouts.Variant)
+  for _ in 0..2 {
+    for _ in 0..r.entries() {
+      Layouts.next_variant(r = &r, form = of.form, to = &one)
+      if one.number == number { return one }
+    }
+  }
+  return Layouts.Variant()
+}
+
+positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { room.push_all(&to, text) }
+
+positional fn put_name(room: &Supplies.Supply, to: &Lists.List(u8), name: [u8]) {
+  room.push(&to, '"')
+  room.push_all(&to, name)      // Names of a layout have letters, digits and `_`.
+  room.push(&to, '"')
+}
+
+/// Writes the value of the type [type] at the byte [at] of [h] as JSON behind [to].
+export positional fn write(
+  room: &Supplies.Supply,
+  h: Held,
+  type: u32,
+  at: u32,
+  to: &Lists.List(u8),
+) depth deepest bound greatest(u32) {
+  let of = h.types[type] else {
+    put(&room, &to, "null")
+    return
+  }
+  let low = number_at(h, at, of.bytes)
+  let digits = stack([u8; Texts.longest_number])
+  match of.kind {
+    truth { put(&room, &to, if low != 0 then "true" else "false") }
+    n8, n16, n32, n64 { room.push_number(&to, low) }
+    s8, s16, s32, s64, snorm16 { room.push_number(&to, signed_of(low, of.bytes)) }
+    n128, s128, n256, s256 {
+      let whole = stack([u8; 32])
+      let bytes = min(of.bytes, 32)
+      if let from = h.block[at..u64(at) + bytes] { Views.copy(to = whole[0..length(from)], from = from) }
+      let is_negative = (of.kind == .s128 or of.kind == .s256) and bytes > 0 and whole[max(bytes, 1) - 1] >= 128
+      if is_negative { for k in bytes..32 { whole[k] = 255 } }
+      let number = load(u256, whole)
+      if is_negative { put(&room, &to, "-") }
+      room.push_number(&to, if is_negative then wrap(0 - number) else number)
+    }
+    fixed64, fixed32 { put(&room, &to, Texts.decimal_fixed64(from_raw(signed_of(low, of.bytes)), &digits)) }
+    unit64 { put(&room, &to, Texts.decimal_unit64(unit_from_raw(signed_of(low, of.bytes)), &digits)) }
+    vector, array {
+      let each = h.types[of.of] else { return }
+      let step = if of.kind == .array then each.stride() else each.bytes
+      put(&room, &to, "[")
+      for k in 0..of.count {
+        if k > 0 { put(&room, &to, ",") }
+        write(&room, h, of.of, sat(at + sat(k * step)), &to) else { return }
+      }
+      put(&room, &to, "]")
+    }
+    record {
+      let r = stack(Readers.Reader)
+      r.open(h.text[of.of..] else "")
+      let one = stack(Layouts.Field)
+      put(&room, &to, "{")
+      for k in 0..of.count {
+        Layouts.next_field(r = &r, to = &one)
+        if r.cut { break }
+        if k > 0 { put(&room, &to, ",") }
+        put_name(&room, &to, one.key)
+        put(&room, &to, ":")
+        write(&room, h, one.type, sat(at + one.offset), &to) else { return }
+      }
+      put(&room, &to, "}")
+    }
+    pool {
+      let each = h.types[of.of] else { return }
+      var is_first = true
+      put(&room, &to, "{")
+      for slot in 0..of.count {
+        if not is_taken(h, at, slot) { continue }
+        put(&room, &to, if is_first then "\"" else ",\"")
+        is_first = false
+        room.push_number(&to, slot)
+        put(&room, &to, "\":")
+        write(&room, h, of.of, sat(sat(at + of.room) + sat(slot * each.stride())), &to) else { return }
+      }
+      put(&room, &to, "}")
+    }
+    handle {
+      let generation = number_at(h, sat(at + 4), 4)
+      if generation == 0 {
+        put(&room, &to, "null")
+        return
+      }
+      put(&room, &to, "{\"slot\":")
+      room.push_number(&to, number_at(h, at, 4))
+      put(&room, &to, ",\"generation\":")
+      room.push_number(&to, generation)
+      put(&room, &to, "}")
+    }
+    named { write_named(&room, h, of, at, &to) else { return } }
+    none, float16, float32 { put(&room, &to, "null") }
+  }
+}
+
+positional fn write_named(
+  room: &Supplies.Supply,
+  h: Held,
+  of: Layouts.Type,
+  at: u32,
+  to: &Lists.List(u8),
+) depth deepest bound greatest(u32) {
+  let number = number_at(h, at, if of.held then 1 else of.bytes)
+  if of.form == .flags {
+    let r = stack(Readers.Reader)
+    of.open_variants(text = h.text, r = &r)
+    let one = stack(Layouts.Variant)
+    var is_first = true
+    put(&room, &to, "[")
+    for _ in 0..r.entries() {
+      Layouts.next_variant(r = &r, form = of.form, to = &one)
+      if one.number == 0 or number & one.number != one.number { continue }
+      if not is_first { put(&room, &to, ",") }
+      is_first = false
+      put_name(&room, &to, one.key)
+    }
+    put(&room, &to, "]")
+    return
+  }
+  let one = variant_of(h.text, of, number)
+  if of.form == .optional {
+    if one.type == Layouts.nothing {
+      put(&room, &to, "null")
+    } else {
+      write(&room, h, one.type, sat(at + of.room), &to) else { return }
+    }
+    return
+  }
+  if one.key == "" {
+    room.push_number(&to, number)
+    return
+  }
+  if one.type == Layouts.nothing {
+    put_name(&room, &to, one.key)
+    return
+  }
+  put(&room, &to, "{")
+  put_name(&room, &to, one.key)
+  put(&room, &to, ":")
+  write(&room, h, one.type, sat(at + of.room), &to) else { return }
+  put(&room, &to, "}")
+}
+
+/// Writes what a function answered, whose layout has it as [Held.block]: a `T?` that is there, in a member `value`
+/// unless it is a struct itself.
+export positional fn write_answer(room: &Supplies.Supply, h: Held, to: &Lists.List(u8)) {
+  var type = root(h)
+  var at: u32 = 0
+  let whole = h.types[type] else { return }
+  if whole.kind == .record and whole.count == 1 {
+    let one = field_of(h, whole, "value")
+    if one.key != "" {
+      type = one.type
+      at = one.offset
+    }
+  }
+  write(&room, h, type, at, &to)
+}
+
+// ---- Lines
+
+// How many numbers stand in one line at most, as those of a vector do.
+const most_beside: u32 = 4
+
+/// Writes the value [of], which is called [name], in lines behind [to]: one for each number, text or truth value in it,
+/// with the names that lead there.
+export positional fn put_lines(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  name: [u8],
+  of: Json.Value,
+) depth deepest bound greatest(u32) {
+  let kind = of.kind()
+  if (kind == .object or kind == .list) and not is_short(of) {
+    let all = stack(of.items())
+    var nth: u32 = 0
+    while all.next() bound greatest(u32) {
+      let key = if all.is_object then all.name else room.decimal(nth)
+      let is_place = kind == .list or all_digits(key)
+      let front = if name == "" then "" else if is_place then "[" else "."
+      let whole = room.joined([name, if name == "" and is_place then "[" else front, key, if is_place then "]" else ""])
+      sat(nth += 1)
+      put_lines(&room, &to, whole, all.value) else { return }
+    }
+    return
+  }
+  put(&room, &to, name)
+  put(&room, &to, if name == "" then "" else " = ")
+  put_plain(&room, &to, of)
+  put(&room, &to, "\n")
+}
+
+positional fn all_digits(text: [u8]) -> bool { return text != "" and all(for c in text { Texts.is_digit(c = c) }) }
+
+// Whether a list or an object has nothing in it, or a few numbers alone.
+positional fn is_short(of: Json.Value) -> bool {
+  let all = stack(of.items())
+  var count: u32 = 0
+  while all.next() bound most_beside + 1 else { return false } {
+    let kind = all.value.kind()
+    if all.is_object or (kind != .number and kind != .truth) { return false }
+    count += 1
+  }
+  return count <= most_beside
+}
+
+positional fn put_plain(room: &Supplies.Supply, to: &Lists.List(u8), of: Json.Value) {
+  match of.kind() {
+    text {
+      let bytes: &[u8] = room.zeros(length(of.written_as()))
+      let text = of.text_of(&bytes) else ""
+      put(&room, &to, text)
+    }
+    empty { put(&room, &to, "none") }
+    list {
+      let all = stack(of.items())
+      var is_first = true
+      put(&room, &to, "(")
+      while all.next() bound most_beside {
+        if not is_first { put(&room, &to, ", ") }
+        is_first = false
+        put(&room, &to, all.value.written_as())
+      }
+      put(&room, &to, ")")
+    }
+    object { put(&room, &to, "{}") }
+    nothing, truth, number { put(&room, &to, of.written_as()) }
+  }
+}
+
+// What a line is about: `Meadow.flock` of `Meadow.flock[3].at = 1`, and whether it is one of many.
+export struct About { field: [u8] is_many: bool }
+export positional fn about(line: [u8]) -> About {
+  let end = Texts.find(text = line, part = " = ") else length(line)
+  let name = line[0..end] else line
+  let first = first_position(for c in name where c == '.') else { return About(field = name, is_many = false) }
+  let rest = name[first + 1..]
+  let past = first_position(for c in rest where c == '.' or c == '[') else wrap(u32(length(rest)))
+  return About(field = name[0..first + 1 + past] else name, is_many = any(for c in name { c == '[' }))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  let text = "{\"pos\":[1.5,-2],\"flock\":{\"3\":{\"at\":7,\"of\":null}},\"gone\":{},\"kind\":\"shelf\",\"all\":[1,2,3,4,5]}"
+  put_lines(&room, &to, "Meadow", Json.look(text))
+  to.used() == """
+      Meadow.pos = (1.5, -2)
+      Meadow.flock[3].at = 7
+      Meadow.flock[3].of = none
+      Meadow.gone = {}
+      Meadow.kind = shelf
+      Meadow.all[0] = 1
+      Meadow.all[1] = 2
+      Meadow.all[2] = 3
+      Meadow.all[3] = 4
+      Meadow.all[4] = 5
+
+      """
+  about("Meadow.flock[3].at = 7") == About(field = "Meadow.flock", is_many = true)
+  about("Meadow.pos = (1, 2)") == About(field = "Meadow.pos", is_many = false)
+  to.clear()
+  put_lines(&room, &to, "", Json.look("20"))
+  to.used() == "20\n"
+}
+
+// ---- One value among others
+
+/// A step of the way to a value: a member or a variant by its [name], or without one the place [index] in a list or a
+/// population.
+export struct Part { name: [u8] = "" index: u32 = 0 }
+
+/// How far a way leads: the type and the bytes there, and how many of its parts that took. If it leads nowhere, [wrong]
+/// says why.
+export struct Reach { type: u32 = 0 at: u32 = 0 done: u32 = 0 wrong: [u8] = "" }
+
+/// Follows [parts] in [h] from where [from] stands. What lies in a population, in an enum with payloads or in a `T?` is
+/// there only for some states, so without the [Held.block] it stops there, and somebody has to go on with the bytes.
+export positional fn follow(room: &Supplies.Supply, h: Held, from: Reach, parts: [Part]) -> Reach {
+  var now = from
+  let looks = h.block != ""
+  while now.done < length(parts) bound 4096 else { return Reach(wrong = "this name has too many parts") } {
+    let part = parts[now.done]
+    let of = h.types[now.type] else { return Reach(wrong = "the layout of the state is damaged") }
+    if of.kind == .record and part.name != "" {
+      let one = field_of(h, of, part.name)
+      if one.key == "" {
+        return Reach(
+          wrong = room.joined(["there is no `", part.name, "` here", meant(&room, names_of(&room, h, of), part.name)]),
+        )
+      }
+      now.type = one.type
+      now.at = sat(now.at + one.offset)
+    } else if (of.kind == .array or of.kind == .vector or of.kind == .pool) and part.name == "" {
+      if part.index >= of.count {
+        return Reach(
+          wrong = room.joined([
+            "it has the places 0 to ",
+            room.decimal(sat(of.count - 1)),
+            ", not ",
+            room.decimal(part.index)
+          ]),
+        )
+      }
+      if of.kind == .pool {
+        if not looks { return now }
+        if not is_taken(h, now.at, part.index) {
+          return Reach(wrong = room.joined(["nobody is at place ", room.decimal(part.index), " now"]))
+        }
+      }
+      let each = h.types[of.of] else { return Reach(wrong = "the layout of the state is damaged") }
+      let step = if of.kind == .vector then each.bytes else each.stride()
+      now.type = of.of
+      now.at = sat(sat(now.at + (if of.kind == .pool then of.room else 0)) + sat(part.index * step))
+    } else if of.kind == .vector and length(part.name) == 1 and lane_of(part.name) < of.count {
+      let each = h.types[of.of] else { return Reach(wrong = "the layout of the state is damaged") }
+      now.type = of.of
+      now.at = sat(now.at + sat(lane_of(part.name) * each.bytes))
+    } else if of.kind == .named and of.held {
+      if not looks { return now }
+      let one = variant_of(h.text, of, number_at(h, now.at, 1))
+      if one.type == Layouts.nothing {
+        return Reach(
+          wrong = if of.form == .optional then "it is `none` now"
+              else room.joined(["it is `", one.key, "` now, which holds nothing"]),
+        )
+      }
+      now.type = one.type
+      now.at = sat(now.at + of.room)
+      // A `T?` is opened by itself, and a payload by the name of its variant.
+      if of.form == .optional { continue }
+      if part.name != one.key { return Reach(wrong = room.joined(["it is `", one.key, "` now"])) }
+    } else {
+      return Reach(
+        wrong = if part.name == "" then "it is no list and no population, so it has no places"
+            else room.joined(["it has no parts, so no `", part.name, "`"]),
+      )
+    }
+    now.done += 1
+  }
+  return now
+}
+
+positional fn lane_of(name: [u8]) -> u32 {
+  return first(for k: u32 in 0..4 where "xyzw"[k] == (name[0] else 0) { k }) else 4
+}
+
+positional fn field_of(h: Held, of: Layouts.Type, name: [u8]) -> Layouts.Field {
+  let r = stack(Readers.Reader)
+  r.open(h.text[of.of..] else "")
+  let one = stack(Layouts.Field)
+  for _ in 0..of.count {
+    Layouts.next_field(r = &r, to = &one)
+    if one.key == name { return one }
+  }
+  return Layouts.Field(key = "", name = "", type = 0, offset = 0, was = "")
+}
+
+/// The names of the members of the struct [of].
+export positional fn names_of(room: &Supplies.Supply, h: Held, of: Layouts.Type) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  let r = stack(Readers.Reader)
+  r.open(h.text[of.of..] else "")
+  let one = stack(Layouts.Field)
+  for _ in 0..of.count {
+    Layouts.next_field(r = &r, to = &one)
+    if not r.cut { room.push(&all, one.key) }
+  }
+  return all.used()
+}
+
+/// What to say behind a name that is none of [all]: the nearest one, or the first of them.
+export positional fn meant(room: &Supplies.Supply, all: [[u8]], name: [u8]) -> [u8] {
+  if length(all) == 0 { return "" }
+  let best = stack(Spellings.Closest(word = name))
+  for one in all { best.offer(one) }
+  if best.name != "" { return room.joined(["; is it `", best.name, "`?"]) }
+  let to = stack(Lists.List(u8))
+  room.push_all(&to, "; there are ")
+  for k in 0..min(length(all), 12) {
+    if k > 0 { room.push_all(&to, ", ") }
+    room.push_all(&to, room.joined(["`", all[k], "`"]))
+  }
+  if length(all) > 12 { room.push_all(&to, " and others") }
+  return to.used()
+}

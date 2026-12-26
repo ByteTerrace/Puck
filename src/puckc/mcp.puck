@@ -1,0 +1,572 @@
+/// The Model Context Protocol as `puckc mcp` speaks it: what a message of a client asks, the answers, and the list of
+/// tools (modelcontextprotocol.io). It is the revision 2026-07-28, in which each request says its version, and those
+/// before it that begin with a handshake, since that is how clients open today. Nothing here knows a world or a system
+/// ([McpServing]).
+///
+/// What a tool takes is declared once, in [tools_said]. The schema that a client is shown and the parser of its calls
+/// both come from there, so they cannot differ.
+module Mcp
+import Arenas
+import Json
+import JsonRooms
+import Lists
+import Supplies
+import Texts
+import Utf8
+import Valued
+
+/// The revision without a handshake,
+export const modern: [u8] = "2026-07-28"
+// and those with one, the newest first.
+const legacy: [[u8]] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+// How the server calls itself.
+const server: [u8] = "{\"name\":\"puck\",\"title\":\"Puck worlds\",\"version\":\"1\"}"
+
+// Codexes read the first 512 bytes, so these have to do alone.
+const instructions: [u8] = "Runs and asks Puck worlds. `start` a world of your own (headless, away from the user's devices), `describe` what it exports, `exec` lines at it, `capture` a picture, `stop` it. A line is Puck: `Boats.hold` reads a field, `tide.cast(size = 20)` calls an export, `wait 10`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `log(20)`. Send a sequence in one `exec`: its lines run on successive ticks. An answer `pending` has an `operation`: call `wait` with it, never send the lines again."
+
+/// What a message is.
+export enum Kind: u8 {
+  request = 0
+  notice = 1           /// It has no id and gets no answer.
+  wrong = 2            /// It is no message, and [Message.fault] is the answer to it.
+  nothing = 3          /// An answer to a request, of which this server makes none, or an empty line.
+}
+
+/// A message of a client.
+export struct Message {
+  kind: Kind = .nothing
+  id: [u8] = ""              /// Its id as it stands there, a text or a number.
+  method: [u8] = ""
+  params: Json.Value = Json.Value()
+  is_modern: bool = false    /// Whether it says its version itself, as every request does since 2026-07-28.
+  progress: [u8] = ""        /// The token for notifications of progress as it stands there, or nothing.
+  client: [u8] = ""          /// What the client calls itself, if it says so here.
+  fault: [u8] = ""
+}
+
+/// Reads the line [text] of a client. What it says borrows from that and from [r].
+export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
+  let m = stack(Message(id = "null"))
+  let line = Texts.trimmed(text)
+  if line == "" { return m }
+  m.kind = .wrong
+  if not Utf8.valid(bytes = line) {
+    m.fault = error(&r, "null", -32700, "the message is no UTF-8", "")
+    return m
+  }
+  let whole = stack(Json.Reader(text = line, allows = .repeated_names | .halves))
+  if not whole.check() {
+    let why = whole.message(stack([u8; 200]))
+    m.fault = error(&r, "null", -32700, r.joined(["the message is no JSON: ", why]), "")
+    return m
+  }
+  let all = Json.look(line)
+  let id = all.member("id")
+  let kind = id.kind()
+  let has_id = kind == .text or kind == .number
+  if has_id { m.id = id.written_as() }
+  if all.kind() != .object {
+    m.fault = error(&r, "null", -32600, "a message is one object of JSON on a line", "")
+    return m
+  }
+  let method: &[u8] = r.zeros(length(line))
+  let named = all.member("method").text_of(&method) else {
+    // What answers a request has a result or an error in the place of a method.
+    if all.member("result").is_there() or all.member("error").is_there() { m.kind = .nothing }
+    m.fault = error(&r, m.id, -32600, "the message has no method", "")
+    return m
+  }
+  if (all.member("jsonrpc").text_of(stack([u8; 8])) else "") != "2.0" or (id.is_there() and not has_id) {
+    m.fault = error(&r, m.id, -32600, "the message is not one of JSON-RPC 2.0", "")
+    return m
+  }
+  m.method = named
+  m.params = all.member("params")
+  m.kind = if has_id then .request else .notice
+  let about = m.params.member("_meta")
+  let token = about.member("progressToken")
+  if token.kind() == .text or token.kind() == .number { m.progress = token.written_as() }
+  let version = member_of(about, "io.modelcontextprotocol/protocolVersion")
+  m.is_modern = version.is_there()
+  let who = member_of(about, "io.modelcontextprotocol/clientInfo")
+  let speaker = if who.is_there() then who else m.params.member("clientInfo")
+  m.client = speaker.member("name").text_of(&r.zeros(64)) else ""
+  if m.is_modern and m.kind == .request {
+    let said = version.text_of(&r.zeros(64)) else ""
+    if said != modern {
+      m.kind = .wrong
+      m.fault = error(&r, m.id, -32022, "Unsupported protocol version", supported(&r, said))
+    }
+  }
+  return m
+}
+
+positional fn member_of(of: Json.Value, name: [u8]) -> Json.Value { return of.member(name) }
+
+positional fn supported(r: &Supplies.Supply, asked: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  r.push_all(&to, "{\"supported\":")
+  put_versions(&r, &to)
+  r.push_all(&to, ",\"requested\":")
+  JsonRooms.push_text(&to, asked, &r)
+  r.push(&to, '}')
+  return to.used()
+}
+
+positional fn put_versions(r: &Supplies.Supply, to: &Lists.List(u8)) {
+  r.push(&to, '[')
+  JsonRooms.push_text(&to, modern, &r)
+  for one in legacy {
+    r.push(&to, ',')
+    JsonRooms.push_text(&to, one, &r)
+  }
+  r.push(&to, ']')
+}
+
+// ---- Answers
+
+/// The answer to the request [id] that it cannot be served, with [data] as JSON or nothing.
+export positional fn error(r: &Supplies.Supply, id: [u8], code: i32, says: [u8], data: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  r.push_all(&to, r.joined(["{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"error\":{\"code\":"]))
+  r.push_number(&to, code)
+  r.push_all(&to, ",\"message\":")
+  JsonRooms.push_text(&to, JsonRooms.as_text(says, &r), &r)
+  if data != "" { r.push_all(&to, r.joined([",\"data\":", data])) }
+  r.push_all(&to, "}}")
+  return to.used()
+}
+
+// The answer with the members [holds], and [more] of them for a client that says its version with each request.
+positional fn result(r: &Supplies.Supply, m: Message, holds: [u8], more: [u8]) -> [u8] {
+  let front = if m.is_modern then "\"resultType\":\"complete\"," else ""
+  let behind = if m.is_modern then r.joined([more, ",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":", server, "}"])
+      else ""
+  return r.joined(["{\"jsonrpc\":\"2.0\",\"id\":", m.id, ",\"result\":{", front, holds, behind, "}}"])
+}
+
+const kept: [u8] = ",\"ttlMs\":3600000,\"cacheScope\":\"public\""
+
+/// The answer to a request that needs no world, or nothing if it is for a tool or for nobody.
+export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
+  if m.method == "tools/call" { return "" }
+  if m.method == "tools/list" { return result(&r, m, r.joined(["\"tools\":", tools(&r)]), kept) }
+  if m.method == "ping" { return r.joined(["{\"jsonrpc\":\"2.0\",\"id\":", m.id, ",\"result\":{}}"]) }
+  let own = stack(Lists.List(u8))
+  if m.method == "initialize" {
+    let asked = m.params.member("protocolVersion").text_of(stack([u8; 32])) else ""
+    // A client goes on with the version that it is told, or says that it cannot.
+    let version = first(for one in legacy where one == asked { one }) else legacy[0]
+    r.push_all(
+      &own,
+      r.joined(["\"protocolVersion\":\"", version, "\",\"capabilities\":{\"tools\":{}},\"serverInfo\":", server]),
+    )
+    r.push_all(&own, ",\"instructions\":")
+    JsonRooms.push_text(&own, instructions, &r)
+    return result(&r, m, own.used(), "")
+  }
+  if m.method == "server/discover" {
+    r.push_all(&own, "\"supportedVersions\":")
+    put_versions(&r, &own)
+    r.push_all(&own, ",\"capabilities\":{\"tools\":{}},\"instructions\":")
+    JsonRooms.push_text(&own, instructions, &r)
+    return result(&r, m, own.used(), kept)
+  }
+  return error(&r, m.id, -32601, r.joined(["this server has no method `", m.method, "`"]), "")
+}
+
+/// The answer to a call of a tool. [value] is an object of JSON. It stands there twice, as clients show their agent
+/// only one of the two. [picture] is a PNG in Base64, or nothing.
+export positional fn told(r: &Supplies.Supply, m: Message, value: [u8], picture: [u8], is_error: bool) -> [u8] {
+  let to = stack(Lists.List(u8))
+  r.push_all(&to, "\"content\":[{\"type\":\"text\",\"text\":")
+  JsonRooms.push_text(&to, value, &r)
+  r.push(&to, '}')
+  if picture != "" {
+    r.push_all(&to, ",{\"type\":\"image\",\"mimeType\":\"image/png\",\"data\":\"")
+    r.push_all(&to, picture)
+    r.push_all(&to, "\"}")
+  }
+  r.push_all(&to, r.joined(["],\"structuredContent\":", value, ",\"isError\":", if is_error then "true" else "false"]))
+  return result(&r, m, to.used(), "")
+}
+
+/// The notification that the call with the progress token [token] has gone on for [seconds].
+export positional fn progress(r: &Supplies.Supply, token: [u8], seconds: u64, says: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  r.push_all(
+    &to,
+    r.joined([
+      "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":",
+      token,
+      ",\"progress\":",
+      r.decimal(seconds),
+      ",\"message\":"
+    ]),
+  )
+  JsonRooms.push_text(&to, says, &r)
+  r.push_all(&to, "}}")
+  return to.used()
+}
+
+// ---- The tools
+
+/// The tools. The list is short and never changes: what a world exports is no tool, since that changes with each edit,
+/// and `describe` tells it.
+export enum Tool: u8 { exec = 0 wait = 1 capture = 2 worlds = 3 start = 4 stop = 5 describe = 6 }
+
+/// What the value of an argument is.
+export enum Takes: u8 { text = 0 number = 1 truth = 2 }
+
+positional struct Declared { tool: Tool name: [u8] title: [u8] reads: bool says: [u8] }
+positional struct Parameter { tool: Tool name: [u8] takes: Takes is_needed: bool says: [u8] }
+
+const run_says: [u8] = "Which run, by its number from `worlds` or `start`. Without it: the one that this session started last, else the only one that runs."
+const wait_says: [u8] = "The most milliseconds that this call waits, 0 to answer at once. The operation goes on."
+
+const tools_said: [Declared] = [
+  (
+    .exec,
+    "exec",
+    "Run lines",
+    false,
+    "Runs one or more lines of Puck at the worlds of a run, in order, each settled at a tick before the next. A line reads a field (`Boats.hold`, `Meadow.flock[3].at`, `tide.water`), calls what a world exports (`tide.cast(size = 20)`), or is a word of the host: `wait 10`, `wait(until = 600)`, `at(600, <line>)`, `pause`, `resume`, `step(3)`, `capture`, `log(20)`, `describe`, `worlds`, `quit`. A mistake is refused with the compiler's message before anything runs."
+  ),
+  (
+    .wait,
+    "wait",
+    "Wait for an operation",
+    true,
+    "Waits for an operation that answered `pending`, also one of an earlier session, and gives its answer. With `cancel` it ends the operation: what has not run is not run."
+  ),
+  (
+    .capture,
+    "capture",
+    "Take a picture",
+    false,
+    "Gives the picture of the world in the window as a PNG, exactly as one tick left it. Needs a run with a window: `start` with `window`."
+  ),
+  (
+    .worlds,
+    "worlds",
+    "List runs",
+    true,
+    "Lists the runs that this session can reach with their worlds and ticks, and the operations of each."
+  ),
+  (
+    .start,
+    "start",
+    "Start worlds",
+    false,
+    "Starts the worlds of some sources in a run of this session: headless, without the user's devices and saves. The first start builds the engine and can take a minute. It ends with this session or with `stop`."
+  ),
+  (
+    .stop,
+    "stop",
+    "Stop a run",
+    false,
+    "Ends a run that this session started, and removes what it kept. It cannot stop any other."
+  ),
+  (
+    .describe,
+    "describe",
+    "Describe worlds",
+    true,
+    "Tells what the worlds of a run export, with types and comments, and the fields of their states: what `exec` can read and call."
+  )
+]
+
+const parameters: [Parameter] = [
+  (.exec, "lines", .text, true, "One line, or several with newlines between them."),
+  (.exec, "run", .number, false, run_says),
+  (.exec, "wait_ms", .number, false, wait_says),
+  (.wait, "operation", .text, true, "The `operation` of a pending answer."),
+  (.wait, "cancel", .truth, false, "Whether to end the operation instead of waiting."),
+  (.wait, "wait_ms", .number, false, wait_says),
+  (.capture, "tick", .number, false, "The tick to show, which has to come yet. Without it: the last one."),
+  (.capture, "run", .number, false, run_says),
+  (.capture, "wait_ms", .number, false, wait_says),
+  (
+    .start,
+    "path",
+    .text,
+    true,
+    "A folder or file with worlds, such as `worlds/slice`. Several with newlines between them."
+  ),
+  (.start, "window", .truth, false, "Whether to open a window, for `capture`."),
+  (
+    .start,
+    "paused",
+    .truth,
+    false,
+    "Whether no world ticks before `resume` or `step`, for scripts that count from tick 1."
+  ),
+  (
+    .start,
+    "seed",
+    .text,
+    false,
+    "1 to 32 hexadecimal digits. The same seed and the same calls at the same ticks give the same states."
+  ),
+  (.start, "wait_ms", .number, false, wait_says),
+  (.stop, "run", .number, true, "The number that `start` gave."),
+  (.describe, "world", .text, false, "Only this world."),
+  (.describe, "run", .number, false, run_says)
+]
+
+struct Property { type: [u8] description: [u8] minimum: u32? = none }
+struct Schema {
+  type: [u8]
+  properties: [Json.Entry(Property)]
+  required: [[u8]] = []
+  is_open: bool as "additionalProperties"
+}
+struct Hints { reads: bool as "readOnlyHint" destroys: bool as "destructiveHint" opens: bool as "openWorldHint" }
+struct Shown { name: [u8] title: [u8] description: [u8] takes: Schema as "inputSchema" annotations: Hints }
+
+// The list of tools as JSON.
+positional fn tools(r: &Supplies.Supply) -> [u8] {
+  let all = stack(Lists.List(Shown))
+  for one in tools_said {
+    let properties = stack(Lists.List(Json.Entry(Property)))
+    let needed = stack(Lists.List([u8]))
+    for p in parameters {
+      if p.tool != one.tool { continue }
+      let type = match p.takes {
+        text { "string" }
+        number { "integer" }
+        truth { "boolean" }
+      }
+      let least: u32? = if p.takes == .number then 0 else none
+      r.push(
+        &properties,
+        Json.Entry(name = p.name, value = Property(type = type, description = p.says, minimum = least)),
+      )
+      if p.is_needed { r.push(&needed, p.name) }
+    }
+    r.push(
+      &all,
+      Shown(
+        name = one.name,
+        title = one.title,
+        description = one.says,
+        takes = Schema(type = "object", properties = properties.used(), required = needed.used(), is_open = false),
+        annotations = Hints(reads = one.reads, destroys = one.tool == .stop, opens = false),
+      ),
+    )
+  }
+  return JsonRooms.text_of(value = all.used(), indent = 0, more = &r) else "[]"
+}
+
+/// The tool that a call names, or none.
+export positional fn tool_of(r: &Supplies.Supply, m: Message) -> Tool? {
+  let name = m.params.member("name").text_of(&r.zeros(200)) else { return none }
+  return first(for one in tools_said where one.name == name { one.tool })
+}
+
+/// What to say to a call of a tool that is not there.
+export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
+  let name = m.params.member("name").text_of(&r.zeros(200)) else ""
+  let all = stack(Lists.List([u8]))
+  for one in tools_said { r.push(&all, one.name) }
+  return error(&r, m.id, -32602, r.joined(["Unknown tool: ", name, Valued.meant(&r, all.used(), name)]), "")
+}
+
+/// Looks whether the arguments of the call [m] are those that [tool] takes. Returns nothing, or what is wrong, with the
+/// nearest right one.
+export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> [u8] {
+  let given = m.params.member("arguments")
+  if given.is_there() and given.kind() != .object and given.kind() != .empty { return "the arguments are no object" }
+  let names = stack(Lists.List([u8]))
+  for p in parameters { if p.tool == tool { r.push(&names, p.name) } }
+  let all = stack(given.items())
+  while all.next() bound 256 else { return "there are too many arguments" } {
+    let own = first(for p in parameters where p.tool == tool and p.name == all.name { p.takes }) else {
+      if names.count == 0 { return r.joined(["there is no argument `", all.name, "`; this tool takes none"]) }
+      return r.joined(["there is no argument `", all.name, "`", Valued.meant(&r, names.used(), all.name)])
+    }
+    let kind = all.value.kind()
+    let is_good = kind == .empty or match own {
+          text { kind == .text }
+          number { kind == .number and number_in(all.value) != none }
+          truth { kind == .truth }
+        }
+    if is_good { continue }
+    let wants = match own {
+      text { "a text" }
+      number { "a whole number from 0 on" }
+      truth { "`true` or `false`" }
+    }
+    return r.joined(["`", all.name, "` takes ", wants, ", not ", all.value.written_as()])
+  }
+  for p in parameters {
+    if p.tool != tool or not p.is_needed { continue }
+    let one = given.member(p.name)
+    if not one.is_there() or one.kind() == .empty { return r.joined(["`", p.name, "` is missing: ", p.says]) }
+  }
+  return ""
+}
+
+positional fn number_in(of: Json.Value) -> u64? {
+  let all = of.whole() else { return none }
+  return u64(all) else none
+}
+
+/// The argument [name] of the call [m] as a text, a number or a truth value, or nothing, none and `false` without it.
+export positional fn text_given(r: &Supplies.Supply, m: Message, name: [u8]) -> [u8] {
+  let one = m.params.member("arguments").member(name)
+  return one.text_of(&r.zeros(length(one.written_as()))) else ""
+}
+export positional fn number_given(m: Message, name: [u8]) -> u64? {
+  return number_in(m.params.member("arguments").member(name))
+}
+export positional fn truth_given(m: Message, name: [u8]) -> bool {
+  return m.params.member("arguments").member(name).truth() else false
+}
+
+// ---- How long a call may take
+
+positional struct Client { name: [u8] seconds: u32 }
+// How long a client waits for a tool if nobody tells it otherwise: Claude Code for hours, but 30 minutes without a sign of
+// progress, Codex 60 seconds and Antigravity 180. What begins with one of these names is that client.
+const clients: [Client] = [("claude", 1800), ("codex", 60), ("antigravity", 180), ("agy", 180)]
+
+/// The milliseconds after which a call answers that its operation is pending, for a client that calls itself [name] and
+/// waits for [seconds], or 0 if nobody said for how long: a tenth before that, from 5 to 30 seconds.
+export positional fn window_of(name: [u8], seconds: u32) -> u64 {
+  let known = first(for one in clients where Texts.is_same_word(a = name[0..length(one.name)] else "", b = one.name) {
+    one.seconds
+  }) else 55
+  let own = u64(if seconds == 0 then known else seconds)
+  return sat(own - clamp(own / 10, 5, 30)) * 1000
+}
+
+example {
+  window_of("codex-mcp-client", 0) == 54000
+      and window_of("claude-code", 0) == 1770000
+      and window_of("other", 0) == 50000
+  window_of("Codex", 3600) == 3570000 and window_of("", 3) == 0
+}
+
+// ---- Trials
+
+struct Bench { arena: Arenas.Arena r: Supplies.Supply }
+
+positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+const listing: [u8] = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}"
+
+// A handshake of a client of today, and the same questions by the revision that has none.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let first = read(
+    &r,
+    "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"clientInfo\":{\"name\":\"codex-mcp-client\"}}}",
+  )
+  first.kind == .request and first.id == "\"a\"" and first.client == "codex-mcp-client" and not first.is_modern
+  let opened = answer(&r, first)
+  has(opened, "\"id\":\"a\",\"result\":{\"protocolVersion\":\"2025-06-18\"") and has(opened, "\"tools\":{}")
+  Json.check(&stack(Json.Reader(text = opened)))
+  // A version that nobody knows gets the newest of those with a handshake.
+  has(
+    answer(
+      &r,
+      read(
+        &r,
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2031-01-01\"}}",
+      ),
+    ),
+    "2025-11-25",
+  )
+  read(&r, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").kind == .notice
+  let own = read(&r, listing)
+  own.is_modern
+  let all = answer(&r, own)
+  has(all, "\"resultType\":\"complete\"") and has(all, "\"ttlMs\"") and has(all, "\"cacheScope\":\"public\"")
+  has(all, "\"required\":[\"lines\"]") and has(all, "\"additionalProperties\":false")
+  Json.check(&stack(Json.Reader(text = all)))
+  length(all) < 8000
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let other = read(
+    &r,
+    "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"1900-01-01\"}}}",
+  )
+  other.kind == .wrong and has(other.fault, "-32022") and has(other.fault, "\"requested\":\"1900-01-01\"")
+  read(&r, "[]").kind == .wrong and has(read(&r, "[]").fault, "-32600")
+  has(read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4}").fault, "\"id\":4,\"error\":{\"code\":-32600")
+  has(read(&r, "{\"id\":4,\"method\":\"ping\"}").fault, "-32600")
+  has(read(&r, "{nothing").fault, "-32700") and has(read(&r, [0xFF, 0xFE]).fault, "UTF-8")
+  read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}").kind == .nothing and read(&r, "  ").kind == .nothing
+  has(answer(&r, read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"resources/list\"}")), "-32601")
+  has(answer(&r, read(&r, "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"ping\"}")), "\"result\":{}")
+}
+
+positional fn call(r: &Supplies.Supply, name: [u8], given: [u8]) -> Message {
+  return read(
+    &r,
+    r.joined([
+      "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"", name, "\",\"arguments\":",
+      given, "}}"
+    ]),
+  )
+}
+
+// Each argument that is not declared, missing or of another kind is refused with what is right.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let good = call(&r, "exec", "{\"lines\":\"Boats.hold\\nwait 3\",\"run\":12}")
+  tool_of(&r, good) == .exec and wrong_with(&r, good, .exec) == ""
+  text_given(&r, good, "lines") == "Boats.hold\nwait 3" and number_given(good, "run") == 12
+  number_given(good, "wait_ms") == none
+  wrong_with(&r, call(&r, "exec", "{\"line\":\"a\"}"), .exec) == "there is no argument `line`; is it `lines`?"
+  has(wrong_with(&r, call(&r, "exec", "{}"), .exec), "`lines` is missing")
+  wrong_with(
+    &r,
+    call(&r, "exec", "{\"lines\":\"a\",\"run\":-1}"),
+    .exec,
+  ) == "`run` takes a whole number from 0 on, not -1"
+  wrong_with(
+    &r,
+    call(&r, "exec", "{\"lines\":\"a\",\"run\":1.5}"),
+    .exec,
+  ) == "`run` takes a whole number from 0 on, not 1.5"
+  has(wrong_with(&r, call(&r, "worlds", "{\"all\":true}"), .worlds), "takes none")
+  wrong_with(&r, call(&r, "worlds", "null"), .worlds) == ""
+  has(wrong_with(&r, call(&r, "start", "{\"path\":\"a\",\"window\":\"yes\"}"), .start), "`true` or `false`")
+  tool_of(&r, call(&r, "exce", "{}")) == none and has(no_tool(&r, call(&r, "exce", "{}")), "is it `exec`?")
+}
+
+// A message that ends anywhere is refused and never half done.
+property(cut: u32 in 0..=140) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let all = listing
+  if cut >= length(all) { return read(&r, all).kind == .request }
+  let kind = read(&r, all[0..cut]).kind
+  kind == .wrong or cut == 0
+}
+
+// Whatever comes gets an answer that is JSON, or none.
+property(text: [u8]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let one = read(&r, text)
+  one.kind != .request and (one.kind != .wrong or Json.check(&stack(Json.Reader(text = one.fault))))
+}

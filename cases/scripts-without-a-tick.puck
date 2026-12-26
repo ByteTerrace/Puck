@@ -1,4 +1,4 @@
-// puckc run --headless --fresh --out out/scripts-alone --replay cases/scripts-alone.replay
+// puckc run --headless --fresh --out out/own --replay cases/scripts-alone.replay
 /// Scripts go on in a module that has no `tick` block, as they do behind an empty one: those of the state, of an
 /// element and of a member of a population, which `begin` starts. The replay says what the world holds then, and it is
 /// the one of [the other program](scripts-behind-an-empty-tick.puck).

@@ -1027,6 +1027,9 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmR
     i32_store8 { w.store_as(&c, &n, .u8) }
     i32_store16 { w.store_as(&c, &n, .u16) }
     i32_atomic_rmw_add, i64_atomic_rmw_add { w.atomic(&c, &n, .exchange_add) }
+    i32_atomic_rmw_and, i64_atomic_rmw_and { w.atomic(&c, &n, .exchange_and) }
+    i32_atomic_rmw_or, i64_atomic_rmw_or { w.atomic(&c, &n, .exchange_or) }
+    i32_atomic_rmw_xor, i64_atomic_rmw_xor { w.atomic(&c, &n, .exchange_xor) }
     i32_atomic_rmw_xchg, i64_atomic_rmw_xchg { w.atomic(&c, &n, .exchange) }
     i32_atomic_rmw_cmpxchg, i64_atomic_rmw_cmpxchg { w.atomic(&c, &n, .exchange_if) }
     i32_const, i64_const, f32_const {

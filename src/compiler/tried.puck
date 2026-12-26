@@ -22,7 +22,7 @@ module Tried
 import Checking
 import Claimed
 import Drawn
-import Edited
+import Emptied
 import Equations
 import Grammar
 import Interpreter
@@ -441,7 +441,7 @@ export positional fn set_out(
 
 // Has the run of [t] reach only the report and what the input in its frame leads to.
 positional fn lend(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial) {
-  Edited.empty(&t.lent, true)
+  Emptied.empty(&t.lent, true)
   room.push(&t.lent, Spans.Span(at = 0, count = Drawn.report_bytes))
   for leaf in i.leaves.used() {
     if leaf.points { room.push(&t.lent, Spans.Span(at = leaf.at, count = Drawn.lent(&i, leaf, t.run.memory))) }
@@ -871,8 +871,8 @@ export positional fn try_block(
         if came.fails != nowhere {
           // The block fails for the input with the other secrets, which nobody has tried yet.
           image = came.fails
-          Edited.empty(&now.numbers, true)
-          Edited.empty(&now.runs, true)
+          Emptied.empty(&now.numbers, true)
+          Emptied.empty(&now.runs, true)
           room.push_all(&now.numbers, other.numbers.used())
           room.push_all(&now.runs, other.runs.used())
           failed = t.fails_with(&room, &i, &now, f)
@@ -1048,8 +1048,8 @@ positional fn tell_least(
   while is_quick and t.spent < most_smaller bound most_smaller {
     if not Drawn.smaller(&i, &room, &now, &steps, &next) { break }
     if not shows(&room, &t, &code, &i, &next, f, image) { continue }
-    Edited.empty(&now.numbers, true)
-    Edited.empty(&now.runs, true)
+    Emptied.empty(&now.numbers, true)
+    Emptied.empty(&now.runs, true)
     room.push_all(&now.numbers, next.numbers.used())
     room.push_all(&now.runs, next.runs.used())
     let size = steps.size

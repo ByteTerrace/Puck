@@ -233,7 +233,8 @@ rest on are not the same code: `Merged` and what is kept of a function take it a
 
 ### 3.4 Words that threads share
 
-`atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
+`atomic.exchange`, `atomic.add` (mod `2^w`), `atomic.and`, `atomic.or`, `atomic.xor` and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on x86-64).
+The three on bits are a `lock and`, `lock or` or `lock xor` where nothing reads the old value. No instruction of x86-64 gives it, so where something does they are a `lock cmpxchg` that begins anew if another thread wrote the word in between. In WebAssembly they are the `atomic.rmw.and`, `or` and `xor` of their width.
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
 
 Two more steps read and write a naturally aligned `u8`, `u16`, `u32` or `u64` and say which order counts:
@@ -349,6 +350,20 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 `open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, `rank`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
 Before [Supplied](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
+
+A number that is left open is one of these too, and a shape of its own kind:
+
+```
+fn @add(%of: ptr, %number: u32) -> (bool) effect sim takes number @add'of'N from 1 to 4096 {
+  %n = amount of open0
+  …
+}
+call @add(%s, %k) with type $256
+```
+
+`$64` is a known number, and `<div open0 $64>` one that `add sub mul div rem min max` makes of two others. It stands for
+the count of an array (`[u64, 512 as <div <add open0 $63> $64>]`, with the most behind the comma) and for the exact size
+of a `stack`, whose own number is the most then. `amount of` is the number as a `u64`, and a constant once Closed ran.
 
 ### 3.9 Steps on several cores
 
@@ -479,6 +494,10 @@ Bytes in front that say which distance it is would halve a large table for one l
 targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
 WebAssembly has `br_table` ([modules](web.md#4-modules)).
 
+In a loop each arm that goes back to such a jump has one for itself, with all that runs before it, in place of a `jmp`
+([ThreadedJumps](../src/compiler/threadedjumps.puck)). All of them read one table. Nothing of it is seen here: it is done
+with the instructions, behind all that joins equal ones.
+
 ## 4. Effects and the verifier
 
 Effects propagate transitively across imports and are stored in interfaces.
@@ -526,4 +545,5 @@ Device rounding applies to `+ - ×` and integer conversion to float.
 Division is within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`.
 Negation, absolute value, minimum, maximum and comparisons are exact.
 Subnormals may flush. Infinity and NaN results are unspecified.
+In WGSL `shade floor` and `shade nearest` of a NaN are unspecified too, since a browser may assume that there is none.
 Without `NoContraction`, devices may fuse or reassociate operations.

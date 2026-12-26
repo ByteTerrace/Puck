@@ -1,4 +1,4 @@
-/// Datagrams by Winsock (ws2_32.dll).
+/// Implements [DatagramSockets] on Windows with a nonblocking IPv4 UDP socket from Winsock (`ws2_32.dll`).
 raw module WinDatagramSockets implements DatagramSockets
 import Datagrams
 
@@ -13,15 +13,16 @@ foreign win64 {
   fn last_error() -> i32
 }
 
+// Only the port and address use network byte order. The family stays in host byte order.
 struct Place { family: u16 port: u16 address: u32 zero: u64 }       // sockaddr_in
 
-// A socket for datagrams: which one it is, the port that it was opened for, and whether Winsock has begun.
+// Winsock stays initialized across port changes. Each successful WSAStartup would require its own WSACleanup.
 struct Socket { socket: u64 port: u32 near: bool has_winsock: bool is_open: bool }
 
 positional fn sockets(host: Host, symbol: ptr) -> ptr { return host.sym(library = "ws2_32.dll", symbol = symbol) }
 
-// Closes what was opened for another port, and opens the one that is asked for. A port that is taken is asked for again
-// with the next tick.
+// Changing near also changes the bind address. Close first so the old socket releases the port for the new one.
+// Keep is_open false on failure so the next send retries even if the requested port is still the same.
 positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
   if b.port == port and b.near == near and (b.is_open or port == 0) { return }
   if b.is_open { close_socket(at = sockets(host, "closesocket"), s = b.socket) }
@@ -49,6 +50,9 @@ positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
   b.is_open = true
 }
 
+/// Opens or reuses [socket] and attempts each UDP send in batch order. The [Datagrams.Batch] at [batch] selects the
+/// local port. Port 0 closes the socket. If the port is busy, this call drops the batch and the next [send] tries
+/// again. A failed send does not skip later entries.
 export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   let b = &Socket(address(socket))
   let datagrams = &Datagrams.Batch(batch)
@@ -73,18 +77,23 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   }
 }
 
+/// Reads available UDP datagrams from [socket] and returns `true` if it stored any in [batch]. Clears the
+/// [Datagrams.Batch] at [batch] before polling, even if the socket is closed. Stops after 64 read attempts, including
+/// failures, or earlier if the batch fills or Winsock reports `WSAEWOULDBLOCK` (no data ready).
 export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
   let b = &Socket(address(socket))
   let came = &Datagrams.Batch(batch)
   came = Datagrams.Batch()
   if not b.is_open { return false }
   let from = sockets(host, "recvfrom")
-  // Windows tells with the next datagram that an earlier one found nobody, so a failure is not the end.
+  // recvfrom can report WSAECONNRESET for an earlier send to an unreachable port while data is still queued.
+  // Only WSAEWOULDBLOCK (10035) signals an empty queue. Cap attempts so persistent errors cannot stall the tick.
   for i in 0..64 {
     if came.count == Datagrams.datagrams_most { break }
     let place = stack(Place)
     let length = stack([16u32])
-    // One byte more than a datagram may have: what fills it is none, and [Datagrams.add] refuses it.
+    // [Datagrams.add] rejects a payload that fills the extra byte. For anything larger, recvfrom reports
+    // WSAEMSGSIZE and we discard the truncated data.
     let room = stack([u8; Datagrams.bytes_most + 1])
     let got = receive_datagram(
       at = from,

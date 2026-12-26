@@ -141,6 +141,7 @@ export struct State {
   entries: Entries
   stand: [u16; 128]          // The name of a pipe that stands for a device, instead of all others.
   stand_count: u32 in 0..=127
+  takes_none: bool        // Whether this window takes no gamepad of the machine ([open]).
   /// What is to be said in the log, one line behind the other.
   said_count: u32 in 0..=512
   says: [u8; 512]
@@ -149,12 +150,17 @@ export struct State {
 /// The bytes of [State].
 export fn room() -> u64 { return size(State) }
 
-/// Begins, once [State.entries] are there.
+/// Begins, once [State.entries] are there. `PUCK_DEVICES` names the front of pipes that stand for devices, or is `none`
+/// for a window that takes no gamepad of this machine.
 export fn open(s: &State, now: u64) {
   let path = stack([u16; 512])
   let pipe = variable(at = s.entries.variable, name = "PUCK_DEVICES", to = address(path), count = 127)
   if pipe != 0 and pipe < 127 {
     let name = view_from_pointer([u8], address(path), pipe)
+    if name == "none" {
+      s.takes_none = true
+      return
+    }
     for i in 0..pipe { s.stand[i] = name[i] }
     s.stand_count = pipe
   }
@@ -180,6 +186,7 @@ export fn look(s: &State) { s.looks = true }
 
 /// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
 export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
+  if s.takes_none { return }
   let to = &Devices.Ring(ring)
   if s.looks or now >= s.next_scan {
     s.looks = false

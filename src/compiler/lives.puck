@@ -4,7 +4,7 @@
 /// Walks from the last step to the first keep the set of the values that are still read, block by block, until the sets
 /// between blocks no longer change ([flow], after Aho et al., Compilers, §9.2.5). One more walk then notes the ranges.
 module Lives
-import BitSets
+import BitWords
 import Lists
 import Machine
 import Supplies
@@ -127,16 +127,23 @@ export positional fn behind(b: &Flow, steps: [Machine.Step], block: u32, live: &
 
 /// Whether `v` is still read where `block` begins.
 export positional fn is_read(b: &Flow, block: u32, v: u32) -> bool {
-  return BitSets.contains(of = b.before[block * b.words..] else [], number = v)
+  return BitWords.contains(of = b.before[block * b.words..] else [], number = v)
 }
 
 /// Takes `live` from what is read behind the step `s` to what is read before it.
 export positional fn step(live: &[u64], s: Machine.Step, f: &Machine.Function) {
-  for d in s.defined(&f) { let _ = BitSets.remove(from = live, number = d.value) }
-  for u in s.used(&f) {
-    if u.value != Machine.nothing { let _ = BitSets.add(to = live, number = u.value) else { return } }
-  }
+  for d in s.defined(&f) { BitWords.remove(from = live, number = d.value) }
+  for u in s.used(&f) { if u.value != Machine.nothing { hold(live, u.value) } }
 }
+
+/// Notes in `live`, which has a bit for each value of its function, that `v` is still read.
+export positional fn hold(live: &[u64], v: u32) {
+  BitWords.add(to = live, number = v) else { the_function_has_no_such_value() }
+}
+
+// Ends the program with a fault, which tells the name of this function. A set that lacks a value that is read would have
+// another one take its register.
+fn the_function_has_no_such_value() { while true bound 1 { } }
 
 /// Finds the blocks of `f` and what is read between them. Returns `false` if [supply] is short.
 export positional fn flow(b: &Flow, f: &Machine.Function, supply: &Supplies.Supply) -> bool {
@@ -152,7 +159,7 @@ export positional fn flow(b: &Flow, f: &Machine.Function, supply: &Supplies.Supp
   }
   b.count = b.starts.count
   supply.push(&b.starts, n)
-  b.words = BitSets.words_for(count = length(f.shapes))
+  b.words = BitWords.words_for(count = length(f.shapes))
   let before: &[u64] = supply.zeros((b.count + 1) * b.words)
   b.before = &before
   let live: &[u64] = supply.zeros(b.words)
@@ -211,22 +218,22 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
     let start = blocks.start(b)
     let end = blocks.start(b + 1)
     blocks.behind(steps, b, live)
-    BitSets.each(of = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end), &supply) })
+    BitWords.each(of = live, do = (v) { l.open(v, sat(2 * start), sat(2 * end), &supply) })
     for j in 0..sat(end - start) {
       let i: u32 = sat(end - 1 - j)
       let s = steps[i] else { return false }
       let weight = 1u64 << (3 * min(l.depth[i] else 0, deepest))
       for d in s.defined(&f) {
-        let _ = BitSets.remove(from = live, number = d.value)
+        BitWords.remove(from = live, number = d.value)
         l.begin(d.value, sat(2 * i + 1), weight, &supply)
       }
       if s.what == .call {
         let stacked = s.stacked(&f)
-        BitSets.each(of = live, do = (v) { l.cross(v, stacked) })
+        BitWords.each(of = live, do = (v) { l.cross(v, stacked) })
       }
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
-        let _ = BitSets.add(to = live, number = u.value) else { return false }
+        hold(live, u.value)
         l.read(u.value, sat(2 * start), sat(2 * i + 1), weight, &supply)
       }
     }

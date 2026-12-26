@@ -78,7 +78,7 @@ positional fn share(all: &[bool], type: u32) { all[type] = true else { return } 
 // Whether [Interfaces.Type.of] says something for a type of this form.
 positional fn leads(form: Interfaces.Form) -> bool {
   return match form {
-    none, number, ranged, special, owner, record, named, begun, asking, exact { false }
+    none, number, ranged, special, owner, record, named, begun, asking, exact, measure, amount { false }
     array, table, reference, view, optional, population, member, behaviour, entry, open, given { true }
     zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked { true }
   }

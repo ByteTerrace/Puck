@@ -6,6 +6,7 @@
 /// elements fit a view. Functions handed over come after this ([Supplied]): a version still leaves its behaviours open.
 module Closed
 import Edited
+import Emptied
 import Integers
 import Lists
 import Merged
@@ -100,13 +101,50 @@ export positional fn offset(m: &Pir.Module, number: u32, nth: u32) -> u64 {
   return end
 }
 
+/// The number that the shape [number] is, or `none` if it is none or hangs on what is left open.
+export positional fn number_of(m: &Pir.Module, number: u32) -> u32? {
+  let shape = m.shapes.get(number) else { return none }
+  return if shape.op == .constant then shape.count else none
+}
+
+/// What [op] makes of the numbers [a] and [b], or `none` where that is no `u32`.
+export positional fn work(op: Pir.Op, a: i64 in 0..=greatest(u32), b: i64 in 0..=greatest(u32)) -> u32? {
+  if op == .add { return a + b else none }
+  if op == .subtract { return a - b else none }
+  if op == .multiply { return a * b else none }
+  if op == .divide { return a / b else none }
+  if op == .remainder { return a % b else none }
+  if op == .least { return min(a, b) }
+  if op == .greatest { return max(a, b) }
+  return none
+}
+
+example {
+  work(.divide, 63 + 70, 64) == 2 and work(.divide, 1, 0) == none and work(.subtract, 1, 2) == none
+  work(.multiply, greatest(u32), 2) == none and work(.least, 3, 4) == 3 and work(.bits_and, 3, 4) == none
+}
+
+// The same of two shapes that are numbers.
+positional fn worked(m: &Pir.Module, op: Pir.Op, a: u32, b: u32) -> u32? {
+  let one = number_of(&m, a) else { return none }
+  let other = number_of(&m, b) else { return none }
+  return work(op, one, other)
+}
+
 // The shape [number] with the types of the version for those that it leaves open.
 positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) -> u32 depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return 0 }
   if shape.type.kind == .open { return s.given.each(s.types.used())[shape.type.open] else 0 }
-  if shape.type.kind != .none or number == 0 { return number }
+  if shape.type.kind != .none or number == 0 or shape.op == .constant { return number }
   var made = shape
   made.each = close(&c, &m, &s, shape.each)
+  if shape.many != 0 {
+    made.many = close(&c, &m, &s, shape.many)
+    if let count = number_of(&m, made.many) {
+      made.count = count
+      made.many = 0
+    }
+  }
   let start = s.shapes.count
   for k in 0..shape.parts.count {
     let part = shape.parts.each(m.parts.used())[k] else { break }
@@ -114,6 +152,17 @@ positional fn close(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) ->
     c.rows.push(&s.shapes, one)
   }
   let parts = Spans.each(span = Spans.Span(at = start, count = shape.parts.count), items = s.shapes.used())
+  if shape.op != .nothing {
+    let first = parts[0] else 0
+    let second = parts[1] else 0
+    if let count = worked(&m, shape.op, first, second) {
+      s.shapes.truncate(start)
+      let own = Pir.Shape(count = count, op = .constant)
+      if let there = Pir.shape(of = &m, like = own, parts = [], from = &c.rows.from) { return there }
+      c.rows.mark_short()
+      return 0
+    }
+  }
   let closed = Pir.shape(of = &m, like = made, parts = parts, from = &c.rows.from) else {
     c.rows.mark_short()
     return 0
@@ -144,6 +193,11 @@ positional fn gather(
 // Writes a name for the shape [number] that says what its values are and where they lie, whatever structs stand around
 // them: `u32.u8`.
 positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u32) {
+  if let count = number_of(&m, number) {
+    c.rows.push(&s.text, 'x')
+    c.rows.push_number(&s.text, count)
+    return
+  }
   let start = s.leaves.count
   gather(&c, &m, &s, number, 0)
   let whole = measure(&m, number)
@@ -174,7 +228,7 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
 
 // The name in this version of something that the function as written holds: a behaviour that it takes, or a block.
 positional fn inside(c: &Edited.Code, m: &Pir.Module, s: &Closer, called: u32) -> u32 {
-  Edited.empty(&s.text, true)
+  Emptied.empty(&s.text, true)
   c.rows.push_all(&s.text, Pir.text(of = &m, symbol = s.root))
   let name = Pir.text(of = &m, symbol = called)
   c.rows.push_all(&s.text, name[s.written..] else "")
@@ -267,10 +321,28 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   let row = c.step(at)
   let result = if row.results.count == 0 then nowhere else c.result(at)
   let opens = result != nowhere and c.type(result).kind == .open
-  if row.op == .stack and row.shape != 0 {
-    // How the secrets of a buffer lie is known once the types are.
+  if row.op == .stack and (row.shape != 0 or row.extra.count != 0) {
+    // How the secrets of a buffer lie is known once the types are, and so is how long one is.
+    let shape = if row.shape == 0 then 0 else close(&c, &m, &s, row.shape)
+    var bytes = row.number
+    if row.extra.count != 0 {
+      var whole = row
+      whole.number = 0
+      bytes = max(beyond(&c, &m, &s, &body, whole), 1)
+    }
+    if let step = &c.steps.used()[at] {
+      step.shape = shape
+      step.number = bytes
+      step.extra = Spans.Span()
+    }
+    return
+  }
+  if row.op == .amount {
     let shape = close(&c, &m, &s, row.shape)
-    if let step = &c.steps.used()[at] { step.shape = shape }
+    let count = number_of(&m, shape) else 0
+    let made = Pir.Step(op = .constant, extra = c.lanes_of(count, word), mark = row.mark)
+    let _ = c.add(made, [], [result], at)
+    c.remove(at)
     return
   }
   if row.op == .constant and opens {
@@ -636,7 +708,7 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
 
 // The name of the version of [of] for the shapes [given].
 positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given: Spans.Span) -> u32 {
-  Edited.empty(&s.text, true)
+  Emptied.empty(&s.text, true)
   c.rows.push_all(&s.text, Pir.text(of = &m, symbol = of))
   for k in 0..given.count {
     c.rows.push_all(&s.text, "'")
@@ -695,9 +767,9 @@ positional fn version(
   let behind: u64 = sat(length(Pir.text(of = &m, symbol = need.name)) - length(Pir.text(of = &m, symbol = need.root)))
   s.written = sat(own - behind)
   s.parts = c.room.zeros(c.values.count)
-  Edited.empty(&s.leaves, true)
-  Edited.empty(&s.own, true)
-  Edited.empty(&s.fillers, true)
+  Emptied.empty(&s.leaves, true)
+  Emptied.empty(&s.own, true)
+  Emptied.empty(&s.fillers, true)
   var floats = false
   for k in 0..need.types.count {
     let shape = need.types.each(s.types.used())[k] else { break }

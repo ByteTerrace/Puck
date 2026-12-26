@@ -12,6 +12,7 @@
 /// value like others: so what holds for a counter that ends at `length(v)` holds for `v[i]`.
 module Places
 import Bounds
+import Amounts
 import Checking
 import Edges
 import Kinds
@@ -45,14 +46,14 @@ export struct Seen {
 export positional fn seen(c: &Checking.Checking, found: Checking.Found) -> Seen {
   let row = c.row(found.type).is
   if found.gives == .place and row.form == .array {
-    let length = c.number(.u64, row.count, found.after)
-    return Seen(at = found, length = length, of = row.of, is_sized = true, is_array = true)
+    let length = Amounts.many(&c, row, found.after)
+    return Seen(at = found, length = length, of = row.of, is_sized = row.by == 0, is_array = true)
   }
   if found.gives != .parts or row.form != .view { return Seen() }
   var at = Records.leaf(&c, found, 0)
   at.writes = row.marks & .writes != .none
   if row.marks & .sized != .none {
-    return Seen(at = at, length = c.number(.u64, row.count, found.after), of = row.of, is_sized = true)
+    return Seen(at = at, length = Amounts.many(&c, row, found.after), of = row.of, is_sized = row.by == 0)
   }
   return Seen(at = at, length = Records.leaf(&c, found, 1), of = row.of)
 }
@@ -343,7 +344,7 @@ positional fn wander(c: &Checking.Checking, at: Checking.Found) depth Checking.m
       }
       return
     }
-    if form != .open and form != .view and form != .reference {
+    if form != .open and form != .view and form != .reference and form != .plain {
       c.stop(.type_whose_size_is_known, 0)
       return
     }
@@ -429,6 +430,7 @@ export positional fn read(c: &Checking.Checking, place_: Checking.Found, from: u
     var found = c.value(value, own.type, c.draft.code.maker(value))
     found.ease = .asked
     if own.kind == .ptr and is_bare { c.kept.push(&c.bares, value) }
+    Amounts.know(&c, value, own.type)
     c.kept.push(&c.parts, found)
   }
   if type.kind == .none {
@@ -460,6 +462,7 @@ export positional fn unread(c: &Checking.Checking, at: Checking.Found, own: Chec
     return c.value(held.value, at.type, nowhere)
   }
   let value = c.draft.value(c.held_as(own.kind, own.type), own.limits, c.labels.t)
+  Amounts.know(&c, value, own.type)
   let bytes = own.kind.bytes()
   let name = c.learned.new_name()
   c.learned.hold(
@@ -634,9 +637,9 @@ export positional fn behind(c: &Checking.Checking, is: Types.Type, length: u32) 
   if is.form == .reference and Opens.is_open(&c, is.of) { return Pir.Param(behind = Opens.shape(&c, is.of)) }
   if is.form == .reference { return Pir.Param(holds = c.row(is.of).bytes) }
   if is.form != .view { return Pir.Param() }
-  if Opens.is_open(&c, is.of) {
+  if Opens.is_open(&c, is.of) or is.by != 0 {
     let is_sized = is.marks & .sized != .none
-    let shape = Opens.row_of(&c, is.of, if is_sized then is.count else 1)
+    let shape = if is_sized then Opens.elements(&c, is) else Opens.row_of(&c, is.of, 1)
     return Pir.Param(times = if is_sized then nowhere else length, behind = shape)
   }
   let size = Records.stride(&c, is.of)

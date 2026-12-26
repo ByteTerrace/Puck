@@ -14,6 +14,7 @@ import Readers
 import Release
 import Replays
 import Cpu
+import Endpoint
 import Boots
 import Bytes
 import Faults
@@ -130,6 +131,7 @@ fn entry(call: HostTables.Call) -> ptr {
     each { address(each) }
     recall { address(recall) }
     code { address(code) }
+    console { address(console) }
   }
 }
 
@@ -201,6 +203,7 @@ fn map_images(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
 fn log(bytes: ptr, count: u64) {
+  Endpoint.note(view_from_pointer([u8], bytes, min(count, greatest(u32))))
   let last = State(address(state)).last
   store(u64, last, min(count, 1024))
   Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
@@ -262,10 +265,15 @@ fn fetch(digest: ptr) -> u32 {
     to = &bytes,
   )
   if code == .got { FileAccess.drop(file = bytes.rest) }
-  return if code == .got then 0
-      else if code == .not_found then 1
-      else if code == .wrong_digest then 2
-      else if code == .store_failed then 4
+  return answer(to = code)
+}
+
+// What [fetch] and [code] return for an outcome.
+fn answer(to: ChannelDownloads.Outcome) -> u32 {
+  return if to == .got then 0
+      else if to == .not_found then 1
+      else if to == .wrong_digest then 2
+      else if to == .store_failed then 4
       else 3
 }
 
@@ -293,10 +301,19 @@ fn map(table: ptr, handle: ptr) -> u32 {
   return u32(if refused == .none then map_code(plan = &read, out = handle) else refused)
 }
 
-// code: writes the digest of the code table that this machine runs of a plan to *table ([Codes.find]). Returns 0, or 1
-// if there is none.
-fn code(plan: ptr, table: ptr) -> u32 {
-  return if Codes.find(plan = digest_at(plan), to = view_from_pointer(&[u8], table, 32)) then 0 else 1
+// code: asks whether the release goes back to the plan of this family, or of the node without one, and writes the digest
+// of the code table that this machine runs of it to *table ([Codes.find]). Returns 0, 5 if the release does not, or why
+// that cannot be told, as [fetch] does.
+fn code(family: ptr, count: u64, plan: ptr, table: ptr) -> u32 {
+  let of = view_from_pointer([u8], family, count) else { return 5 }
+  let is_node = length(of) == 0
+  let found = Codes.find(
+    kind = if is_node then "node" else "world",
+    family = if is_node then Os.system else of,
+    plan = digest_at(plan),
+    to = view_from_pointer(&[[u8; 32]], table, 1)[0],
+  ) else { return 5 }
+  return answer(to = found)
 }
 
 // unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).
@@ -559,6 +576,10 @@ fn recall(identity: ptr, place: u32, saves: ptr) -> u32 {
     damaged, unreadable, other, conflict { 4 }
   }
 }
+
+// console: the desk at which channels ask the node ([Consoles.Desk]), or null as long as nobody has opened the console.
+// Whoever lays something there rings the bell of quit().
+fn console() -> ptr { return Endpoint.desk() }
 
 // edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.

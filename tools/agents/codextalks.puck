@@ -1,0 +1,135 @@
+/// How Codex is driven: `codex app-server`, which speaks JSON-RPC without its version over standard input and output. A
+/// thread is a session, `turn/start` begins a turn, and `turn/steer` hands a message to the one that runs. What Codex
+/// may do is what the user's configuration says. It can ask for more, and nobody is here to allow it.
+module CodexTalks
+import CodexEvents
+import Json
+import Readings
+import Supplies
+import Talks
+
+/// Begins the turn.
+export positional fn begin(t: &Talks.Talk, spare: &Supplies.Supply) {
+  t.request("", "initialize", "{\"clientInfo\":{\"name\":\"agents\",\"title\":\"agents\",\"version\":\"1\"}}", &spare)
+  t.step = initialize
+}
+
+const initialize: u32 = 1
+const thread: u32 = 2
+const running: u32 = 3
+
+positional fn thread_params(t: &Talks.Talk, spare: &Supplies.Supply) -> [u8] {
+  let o = t.order
+  return spare.joined([
+    "{\"cwd\":",
+    Talks.quoted(o.folder, &spare),
+    if o.model == "" then "" else spare.joined([",\"model\":", Talks.quoted(o.model, &spare)]),
+    // The turns that were are of no use here, and can be long.
+    if o.session == "" then ""
+        else spare.joined([",\"threadId\":", Talks.quoted(o.session, &spare), ",\"excludeTurns\":true"]),
+    "}"
+  ])
+}
+
+// A message as `turn/start` and `turn/steer` take it, with [rest] behind it.
+positional fn turn_params(t: &Talks.Talk, text: [u8], rest: [u8], spare: &Supplies.Supply) -> [u8] {
+  return spare.joined([
+    "{\"threadId\":",
+    Talks.quoted(t.reading.session.used(), &spare),
+    ",\"input\":[{\"type\":\"text\",\"text\":",
+    Talks.quoted(text, &spare),
+    "}]",
+    rest,
+    "}"
+  ])
+}
+
+/// Writes the message [number].
+export positional fn tell(t: &Talks.Talk, number: u32, text: [u8], spare: &Supplies.Supply) {
+  let turn = spare.joined([",\"expectedTurnId\":", Talks.quoted(t.reading.turn.used(), &spare)])
+  t.request("", "turn/steer", turn_params(&t, text, turn, &spare), &spare)
+  t.expect(number)
+}
+
+/// Takes the line [v] of Codex.
+export positional fn hear(t: &Talks.Talk, v: Json.Value, spare: &Supplies.Supply) {
+  CodexEvents.fold(&t.reading, v, &t.more, &spare)
+  let method = Readings.text(v.member("method"), &spare)
+  if method != "" {
+    if v.member("id").is_there() { t.answer("", v, refusal_of(method)) }
+    return
+  }
+  if Readings.count(v.member("id")) != t.serial { return }
+  let is_refused = not v.member("result").is_there()
+  if t.step == running {
+    if is_refused { t.refuse() } else { t.acknowledge() }
+    return
+  }
+  if is_refused {
+    t.gave_up = true
+    return
+  }
+  if t.step == initialize {
+    t.write(["{\"method\":\"initialized\"}\n"])
+    t.request("", if t.order.session == "" then "thread/start" else "thread/resume", thread_params(&t, &spare), &spare)
+    t.step = thread
+    return
+  }
+  let effort = if t.order.effort == "" then "" else spare.joined([",\"effort\":", Talks.quoted(t.order.effort, &spare)])
+  t.request("", "turn/start", turn_params(&t, t.order.prompt, effort, &spare), &spare)
+  t.step = running
+  t.expect(0)
+}
+
+// How Codex is told that nobody allows what it asks for, so that the agent hears that and goes on, or nothing for a
+// request that has no such answer.
+positional fn refusal_of(method: [u8]) -> [u8] {
+  if method == "item/commandExecution/requestApproval" or method == "item/fileChange/requestApproval" {
+    return "{\"decision\":\"decline\"}"
+  }
+  if method == "mcpServer/elicitation/request" { return "{\"action\":\"decline\"}" }
+  if method == "item/permissions/requestApproval" { return "{\"permissions\":{}}" }
+  if method == "item/tool/requestUserInput" { return "{\"answers\":{}}" }
+  return ""
+}
+
+const starts: [u8] = "{\"id\":3,\"result\":{\"turn\":{\"id\":\"u-1\"}}}"
+const ends: [u8] = "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t-1\",\"turn\":{\"id\":\"u-1\",\"status\":\"completed\"}}}"
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(prompt = "hi", folder = "/a", model = "m", effort = "low"))
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  t.said() != ""
+  hear(&talk, Json.look("{\"id\":1,\"result\":{}}"), &talk.more)
+  t.said() == "{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/a\",\"model\":\"m\"}}\n"
+  hear(&talk, Json.look("{\"id\":2,\"result\":{\"thread\":{\"id\":\"t-1\"}}}"), &talk.more)
+  t.said() == "{\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"t-1\",\"input\":[{\"type\":\"text\",\"text\":\"hi\"}],\"effort\":\"low\"}}\n"
+  not talk.takes_message()
+  hear(&talk, Json.look(starts), &talk.more)
+  talk.takes_message()
+  hear(&talk, Json.look("{\"id\":0,\"method\":\"item/fileChange/requestApproval\",\"params\":{}}"), &talk.more)
+  t.said() == "{\"id\":0,\"result\":{\"decision\":\"decline\"}}\n"
+  tell(&talk, 1, "more", &talk.more)
+  t.said() == "{\"id\":4,\"method\":\"turn/steer\",\"params\":{\"threadId\":\"t-1\",\"input\":[{\"type\":\"text\",\"text\":\"more\"}],\"expectedTurnId\":\"u-1\"}}\n"
+  hear(&talk, Json.look("{\"id\":4,\"result\":{\"turnId\":\"u-1\"}}"), &talk.more)
+  talk.taken.used() == stack([0u32, 1])
+  // One that comes too late stays for the next turn, and this one went well.
+  tell(&talk, 2, "late", &talk.more)
+  hear(&talk, Json.look(ends), &talk.more)
+  not talk.is_over()
+  hear(&talk, Json.look("{\"id\":5,\"error\":{\"code\":-32600,\"message\":\"no active turn to steer\"}}"), &talk.more)
+  talk.is_over() and talk.taken.count == 2 and talk.reading.is_good and not talk.more.short
+}
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(prompt = "hi", session = "t-1", folder = "/a"))
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  hear(&talk, Json.look("{\"id\":1,\"result\":{}}"), &talk.more)
+  t.said() != ""
+  hear(&talk, Json.look("{\"id\":2,\"error\":{\"code\":-32600,\"message\":\"no rollout found\"}}"), &talk.more)
+  talk.is_over() and not talk.reading.is_good and talk.reading.error.used() == "no rollout found"
+}

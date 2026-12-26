@@ -235,6 +235,9 @@ export const all: [Row] = [
   ("erase", .erase, " v, v", .nothing, "pw"),
   ("atomic.exchange", .exchange, " t, v + n, v", .said, "Wprr0"),
   ("atomic.add", .exchange_add, " t, v + n, v", .said, "Wprr0"),
+  ("atomic.and", .exchange_and, " t, v + n, v", .said, "Wprr0"),
+  ("atomic.or", .exchange_or, " t, v + n, v", .said, "Wprr0"),
+  ("atomic.xor", .exchange_xor, " t, v + n, v", .said, "Wprr0"),
   ("stamp", .stamp, " t, v + n, v", .said, "Wprr0"),
   ("load.acquire", .load_acquire, " t, v + n", .said, "sp0"),
   ("store.release", .store_release, " v + n, v", .nothing, "ps0"),
@@ -246,7 +249,7 @@ export const all: [Row] = [
   ("computed", .computed, " t, v", .said, ".."),
   ("lookup", .lookup, " t, @, v", .said, ".I"),
   ("address", .address, " @", .pointer, ""),
-  ("stack", .stack, " zoH", .pointer, "w1"),
+  ("stack", .stack, " zdoH", .pointer, "w1"),
   ("index", .index, " v, v, e", .pointer, "pI1"),
   ("call", .call, " @AFT", .listed, "."),
   ("callptr", .call_pointer, " C vAT", .listed, "pS"),
@@ -260,7 +263,8 @@ export const all: [Row] = [
   ("return", .leave, "S", .nothing, "."),
   ("rank", .rank, " v", .word, "H"),
   ("switch", .switch, " v, yT", .listed, "W"),
-  ("reveal", .reveal, " v", .first, ".")
+  ("reveal", .reveal, " v", .first, "."),
+  ("amount", .amount, " e", .word, "")
 ]
 
 // Whether each row of [all] stands at the place that its operation numbers, from 1.

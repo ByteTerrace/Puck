@@ -5,7 +5,7 @@
 ///     let grid = stack(Grids.Shape)
 ///     if not grid.lay_out(rectangle = map, memory = stack([u64; 64])) { return }
 ///     let group = stack([u64; 6])
-///     let _ = BitSets.add(to = group, number = map.cell(row = 3, column = 15)) else { return }
+///     BitWords.add(to = group, number = map.cell(row = 3, column = 15)) else { return }
 ///     grid.flood(cells = group, through = open)
 ///
 /// After [flood], `group` contains the start and every cell reachable through `open`. Operations with a `to` parameter
@@ -14,9 +14,11 @@
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.left)
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
 ///
-/// Use [BitSets] with one bit per cell number. Provide as many words as the shape's cell mask and set bits only for
-/// existing cells. A shorter destination silently omits the cells beyond its last word. Use [complement] instead of `~`
-/// to exclude holes and padding. A [Shape] describes cells and their neighbors and lives outside saved state.
+/// Sets of cells are views of words as in [BitWords], with one bit per cell number. A [BitSets.Set] lends its own, as
+/// in `cells = &group.words`. For a complete result, give each set as many words as the shape's cell mask. [shift] and
+/// [trace] skip destinations outside the output buffer. [expand] also requires enough words to copy the input. Set bits
+/// only for existing cells. Use [complement] instead of `~` to exclude holes and padding. A [Shape] describes cells and
+/// their neighbors and lives outside saved state.
 ///
 /// For grids that fit in a `u64` or `u128`, functions ending in `_small` take and return integers. For example, on an 8
 /// by 8 board, expand twice to reach cells within two steps.
@@ -30,7 +32,7 @@
 /// for union, intersection and counting. For rays from one cell on an 8 by 8 grid, [BitGrids] offers faster table
 /// lookups.
 module Grids
-import BitSets
+import BitWords
 import SplitMix64
 
 const word = bits(u64)
@@ -70,16 +72,22 @@ const most_crossings: u32 = 4
 
 /// A cell mask and shift tables describing at most one neighbor per cell in each direction. Use [lay_out] for
 /// rectangles. Most neighbors in a given direction have the same offset in bits. Wrapping across an edge can require
-/// additional offsets and therefore additional shifts.
+/// additional offsets and therefore additional shifts. Copies share both masks and shift tables, so [keep_only] affects
+/// every copy.
+///
+/// For a custom shape, each destination bit must identify an existing cell whose source also exists at the specified
+/// offset. Arrange straight paths so that repeated steps in one direction reach an edge or return to the starting cell.
+/// [trace] checks for a return to the start without tracking every visited cell and follows at most 2^30 steps per ray.
 export struct Shape {
   /// One set bit per existing cell. Use [keep_only] to remove cells and update the shift tables together.
   cells: &[u64]
-  /// Shift records grouped by direction. Each record has one word encoding a signed bit offset followed by a
-  /// destination mask as long as [cells].
+  /// Shift records in direction order. Each record starts with a word whose low 32 bits give the signed offset from
+  /// source to destination. The remaining words form a destination mask as long as [cells].
   shifts: &[u64]
   /// Number of directions, numbered from zero.
   directions: u32 = 0
-  /// Number of shift records per direction. An empty destination mask pads directions that need fewer records.
+  /// Number of shift records per direction, from 1 through 64. Pad shorter groups with records whose destination masks
+  /// are empty.
   shifts_each: u32 in 1..=most_shifts = 1
 }
 
@@ -142,14 +150,14 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
   let (rows, columns) = (rectangle.rows, rectangle.columns)
   let (joins_rows, joins_columns) = (rectangle.joins_rows, rectangle.joins_columns)
   let count = rows * columns
-  let words = BitSets.words_for(count = count)
+  let words = BitWords.words_for(count = count)
   let each: u32 in 1..=most_crossings = if not (joins_rows or joins_columns) then 1
       else (if joins_rows and joins_columns and rectangle.directions > sides then most_crossings else 2)
   let cells = &memory[0..words] else { return false }
   let shifts = &memory[words..words + rectangle.directions * each * (words + 1)] else { return false }
   for i in 0..words { cells[i] = 0 }
   for i in 0..length(shifts) { shifts[i] = 0 }
-  BitSets.add_range(to = cells, at = 0, count = count)
+  BitWords.add_range(to = cells, at = 0, count = count)
   for direction in 0..rectangle.directions {
     let (down_by, right_by) = (row_steps[direction], column_steps[direction])
     var start = direction * each * (words + 1)
@@ -167,7 +175,7 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
       for row in along.first..along.past {
         // These are cell numbers, so their words exist.
         let first = row * columns + across.first
-        BitSets.add_range(to = landings, at = first, count = sat(across.past - across.first)) else { return false }
+        BitWords.add_range(to = landings, at = first, count = sat(across.past - across.first)) else { return false }
       }
       start += words + 1
     }
@@ -182,7 +190,7 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
 /// Permanently removes cells outside [cells] from this shape and all destination masks. Remove those cells from
 /// existing input sets too.
 export fn keep_only(of: &Shape, cells: [u64]) {
-  BitSets.intersect_with(of = &of.cells, other = cells)
+  BitWords.intersect_with(of = &of.cells, other = cells)
   of.leave_out_landings()
 }
 
@@ -190,7 +198,7 @@ export fn keep_only(of: &Shape, cells: [u64]) {
 fn leave_out_landings(of: &Shape) {
   for number in 0..of.shift_count() {
     let shift = of.shift_at(number) else { return }
-    BitSets.intersect_with(of = shift.landings, other = of.cells)
+    BitWords.intersect_with(of = shift.landings, other = of.cells)
   }
 }
 
@@ -209,7 +217,7 @@ export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory
     // [radius].
     let first = if row < radius then radius - row else 0
     let past = if row > radius then side - (row - radius) else side
-    BitSets.add_range(to = cells, at = row * side + first, count = sat(past - first)) else { return false }
+    BitWords.add_range(to = cells, at = row * side + first, count = sat(past - first)) else { return false }
   }
   of.leave_out_landings()
   return true
@@ -227,7 +235,7 @@ property(radius: u32 in 0..=tried_radius, direction: u32 in 0..most_directions) 
     if max(max(abs(down_by), abs(right_by)), abs(down_by + right_by)) <= radius { set(to = near, cell = cell) }
   }
   for cell in 0..side * side {
-    BitSets.contains(of = hexagon.cells, number = cell) == is_set(of = near, cell = cell)
+    BitWords.contains(of = hexagon.cells, number = cell) == is_set(of = near, cell = cell)
     if is_set(of = near, cell = cell) {
       let next = hexagon.neighbor(cell = cell, direction = direction) else side * side
       let wanted = walk(on = rectangle, existing = near, cell = cell, direction = direction) else side * side
@@ -244,7 +252,7 @@ export fn neighbor(on: &Shape, cell: u32, direction: u32) -> u32? {
   for i in 0..on.shifts_each {
     let shift = on.shift_at(u64(direction) * on.shifts_each + i) else { return none }
     let next = i64(cell) + shift.distance
-    if next >= 0 and next <= greatest(u32) and BitSets.contains(of = shift.landings, number = next) { return next }
+    if next >= 0 and next <= greatest(u32) and BitWords.contains(of = shift.landings, number = next) { return next }
   }
   return none
 }
@@ -266,7 +274,7 @@ property(by: Drawn, direction: u32 in 0..=most_directions) {
 
 const tried_rows = 20
 const tried_columns = 70  // Wider than one word. Most tested row widths do not divide 64.
-const tried_words: u32 = BitSets.words_for(count = tried_rows * tried_columns)
+const tried_words: u32 = BitWords.words_for(count = tried_rows * tried_columns)
 const tried_memory = tried_words + most_directions * most_crossings * (tried_words + 1)
 // A radius of 16 needs a 33 by 33 bounding square, which fits in [tried_words].
 const tried_radius = 16
@@ -275,12 +283,12 @@ const tried_steps = 5
 // Go board used by the workloads.
 const board: Rectangle = Rectangle(rows = 19, columns = 19)
 const board_cells: u32 = 19 * 19
-const board_words: u32 = BitSets.words_for(count = board_cells)
+const board_words: u32 = BitWords.words_for(count = board_cells)
 // For the 19 by 19 board [lay_out] needs six cell words and four seven-word shifts, 34 words total.
 const board_memory: u32 = 64
 // Small-grid dimension limit and corresponding set size in words.
 const small_side: u32 = 22
-const small_words: u32 = BitSets.words_for(count = small_side * small_side)
+const small_words: u32 = BitWords.words_for(count = small_side * small_side)
 
 // Set roughly half the bits.
 fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) } }
@@ -464,10 +472,11 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   shift(on = &grid, to = stack([u64; small_words])[0..words], cells = cells[0..words], direction = direction)
 }
 
-/// Adds [cells] and all their immediate neighbors to [to], which needs at least as many words. The source and
-/// destination must not overlap.
+/// Adds [cells] and all their immediate neighbors to [to]. Keep the source and destination disjoint. If the checker
+/// cannot prove that [to] has at least as many words as [cells], handle the call with `else`. A shorter destination
+/// fails without changes. A destination that fits the input can still omit neighbors beyond its last word.
 export fn expand(on: &Shape, to: &[u64], cells: [u64]) where length(cells) <= length(to) {
-  BitSets.union_with(to = to, other = cells)
+  BitWords.union_with(to = to, other = cells)
   for number in 0..on.shift_count() {
     let shift = on.shift_at(number) else { return }
     let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)
@@ -514,13 +523,14 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
     let (tall, wide) = (abs(down_by), abs(right_by))
     let distance = if directions == sides then tall + wide
         else (if directions == most_directions then max(tall, wide) else max(max(tall, wide), abs(down_by + right_by)))
-    BitSets.contains(of = near[steps], number = cell) == (distance <= steps)
+    BitWords.contains(of = near[steps], number = cell) == (distance <= steps)
   }
 }
 
 /// Adds rays from [cells] in [direction] to [to], including the first cell in [taken] on each ray. A ray stops at a
-/// missing neighbor or after returning to its start, which it then includes. Use separate output storage so writes
-/// cannot change the sources or blockers. Work includes scanning the source words and following each ray step by step.
+/// missing neighbor or after returning to its start, which it then includes. Cells beyond a short destination are
+/// omitted, but the ray continues and can reach cells that fit. Keep the output separate from the sources and blockers.
+/// Work includes scanning the source words and following each ray step by step.
 export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) {
   var next: u32 = 0    // Next source word to load.
   var before: u64 = 0  // Cell number of the low bit in the current word.
@@ -539,8 +549,8 @@ export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u
     for _ in 0..most_cells {
       cell = on.neighbor(cell = cell, direction = direction) else { break }
       // Omit a cell beyond the destination, but follow the ray: later cells can still fit.
-      let _ = BitSets.add(to = to, number = cell) else false
-      if cell == start or BitSets.contains(of = taken, number = cell) { break }
+      BitWords.add(to = to, number = cell) else { }
+      if cell == start or BitWords.contains(of = taken, number = cell) { break }
     }
   }
 }
@@ -577,7 +587,7 @@ workload usual(
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let one = stack([u64; board_words])
-  let _ = BitSets.add(to = one, number = cell)
+  BitWords.add(to = one, number = cell)
   let x = taken & also
   let y = more & last
   trace(
@@ -602,12 +612,12 @@ workload short(
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
   let words = (rows * columns + word - 1) / word
   let one = stack([u64; small_words])
-  let _ = BitSets.add(to = one, number = cell % (rows * columns))
+  BitWords.add(to = one, number = cell % (rows * columns))
   let taken = stack([u64; small_words])
   fill_half(to = taken, seed = seed)
   let more = stack([u64; small_words])
   fill_half(to = more, seed = ~seed)
-  BitSets.intersect_with(of = taken, other = more)
+  BitWords.intersect_with(of = taken, other = more)
   trace(
     on = &grid,
     to = stack([u64; small_words])[0..words],
@@ -618,7 +628,8 @@ workload short(
 }
 
 /// Extends [cells] in place to every cell reachable through [through] in any direction. Starting cells remain even if
-/// excluded from [through]. Repeated passes stop when no new cells appear.
+/// excluded from [through]. Use full-sized sets because the search cannot cross a cell with no storage bit. Repeated
+/// passes stop when no new cells appear.
 export fn flood(on: &Shape, cells: &[u64], through: [u64]) {
   let shifts = on.shift_count()
   // Every nonfinal pass adds at least one cell, so the cell limit plus a final check suffices.
@@ -670,7 +681,7 @@ workload usual(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let group = stack([u64; board_words])
-  let _ = BitSets.add(to = group, number = cell)
+  BitWords.add(to = group, number = cell)
   flood(on = &grid, cells = group, through = [through.x, through.y, through.z, more.x, more.y, more.z])
 }
 
@@ -681,7 +692,7 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
   let words = (rows * columns + word - 1) / word
   let group = stack([u64; small_words])
-  let _ = BitSets.add(to = group, number = cell % (rows * columns))
+  BitWords.add(to = group, number = cell % (rows * columns))
   let through = stack([u64; small_words])
   fill_half(to = through, seed = seed)
   flood(on = &grid, cells = group[0..words], through = through[0..words])
@@ -845,12 +856,12 @@ example {
       board.cell(row = i, column = 0),
       board.cell(row = i, column = 18)
     ]
-    for cell in four { let _ = BitSets.add(to = edge, number = cell) else { return false } }
+    for cell in four { BitWords.add(to = edge, number = cell) else { return false } }
   }
   let group = stack([u64; board_words])
-  BitSets.add(to = group, number = 0)
+  BitWords.add(to = group, number = 0)
   grid.flood(cells = group, through = edge)
-  BitSets.count(of = group) == 72
+  BitWords.count(of = group) == 72
   grid.expand_small(1u64) == 1
   grid.lay_out(rectangle = hexagons, memory = stack([u64; 64]))
   let start: u128 = single_small(cell = hexagons.cell(row = 5, column = 5))

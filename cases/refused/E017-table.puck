@@ -1,0 +1,17 @@
+// The step that chooses a function of a table counts as a call, so a depth in parameters goes half as far through one.
+module Within
+fn stop(left: u32 in 0..=32767) -> u32 { return left }
+fn down(left: u32 in 0..=32767) -> u32 depth left + 1 {
+  if left == 0 { return 0 }
+  return ways[left % 2](left = left - 1)
+}
+const ways: [fn(left: u32 in 0..=32767) -> u32; 2] = [down, stop]
+
+module Beyond
+fn stop(left: u32 in 0..=32768) -> u32 { return left }
+// says E017 "Calls through a table count twice"
+fn down(left: u32 in 0..=32768) -> u32 depth left + 1 {
+  if left == 0 { return 0 }
+  return ways[left % 2](left = left - 1)
+}
+const ways: [fn(left: u32 in 0..=32768) -> u32; 2] = [down, stop]
