@@ -387,6 +387,7 @@ Fingerprints.begin                                    12.3                12.3  
 Fingerprints.of_state                                 204.5 at 100 each   204.5 at 100 each   guess by 4096/guess
 Fingerprints.page_count                               0.57                0.57                -
 Fingerprints.page_of                                  1.20                1.20                -
+Fits.fit                                              521518734.4 at 100 each  521711676.1 at 100 each  turn by 16/guess
 Flocks.add usual                                      3.14                3.14                -
 Flocks.agent usual                                    952.1               no limit known      -                   jumps 0.00 1.00 0.00 0.00 1.00 0.25 0.00 0.75 0.00 0.63 0.00 1.00 0.16 0.84 1.00 0.00 0.51 0.49 0.00 1.00 0.53 0.47 0.00 1.00 1.00 0.00 1.00 0.01 0.00 0.51 0.19 1.00 0.00 0.00 1.00 0.56 0.00 1.00 0.60 0.40 0.50 0.50 1.00 0.00 0.00 0.00 1.00 0.00 0.00 1.00 1.00 1.00 0.50 0.50 0.60 0.40 0.50 0.50 0.80 0.20 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 0.50 1.00 1.00 0.35 0.65 0.83 0.96 0.00 0.14 0.86 0.86 1.00 1.00 1.00 1.00 1.00 1.00, none 0.00, turns 16.0 3.0 3.0 1.0 0.0 1.1 1.0 32.0 1.0 6.2 16.0
 Flocks.blend by the worlds                            96.4                857.9               -                   43.09 a tick
@@ -1075,6 +1076,8 @@ Rotations.inverse for unit64 by the worlds            0.97                0.97  
 Rotations.rotate_vector                               21.9                22.5                -
 Rotations.rotate_vector by the worlds                 21.9                22.5                -                   1.07 a tick
 Rotations.rotate_vector'float                         6.74                6.74                -
+Samples.certain                                       4.47 + 1.52 each    4.47 + 1.52 each    guess/guess
+Samples.chance                                        1308.1 + 18.5 each  1348.0 + 35.8 each  guess/guess
 Samples.interval                                      0.03 + 6044.1 each  0.03 + 13777.4 each  guess/guess
 Samples.middle                                        5.43                5.43                -
 Scatters.cells                                        15.8                29.5                -
@@ -1084,7 +1087,7 @@ Scatters.spaced usual                                 4922.5              37.8 +
 ScriptedDevices.begin                                 0.57                0.57                -
 ScriptedDevices.compose                               89.8                90.5                -
 ScriptedDevices.is_over                               1.77                1.77                -
-ScriptedDevices.play                                  491069326.9 + 4001729.8 each  501459392.0 + 4001729.8 each  turn by 128/guess
+ScriptedDevices.play                                  491068507.6 + 4001729.8 each  501458572.8 + 4001729.8 each  turn by 128/guess
 Secrets.erase                                         2.63 + 0.09 each    2.63 + 0.09 each    guess by 4/guess
 Secrets.erase_bytes                                   7.94 + 0.04 each    7.94 + 0.04 each    guess by 32/guess
 Secrets.erase_halves                                  8.00 + 0.14 each    8.00 + 0.14 each    guess by 8/guess
@@ -1119,7 +1122,9 @@ Sha1.hash usual short                                 297.7               646.2 
 Sha1.hash usual usual                                 4932.9              646.2 + 3.91 each   -/guess             jumps 1.00 0.00 0.46 1.00 0.47 0.53 0.53 0.46 0.54 0.78 0.52 0.48 0.89 0.54 0.46 0.94 0.58 0.42 1.00 0.00 1.00 0.00 0.00, turns 16.0 64.0 80.0 0.0 18.3 0.0 1.1 5.0 0.0 0.0 0.0
 Sha256.begin                                          2.11                2.11                -
 Sha256.finish                                         874.7               874.7               -
-Sha256.hash                                           1344.8 + 3.13 each  1344.8 + 3.13 each  guess by 64/guess
+Sha256.hash usual long                                14141.1             1344.8 + 3.13 each  -/guess             jumps 0.71 0.00 0.00 1.00 0.00 1.00 0.47 1.00 0.51 0.49 0.49 0.53 0.47 0.73 0.51 0.49 0.86 0.64 0.36 0.91 0.54 0.46 1.00 0.00 0.97 0.00 1.00 0.50 1.00 0.45 0.55 0.55 0.53 0.47 0.76 0.56 0.44 0.87 0.37 0.63 0.95 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00, turns 29.7 16.0 48.0 16.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0
+Sha256.hash usual short                               384.5               1344.8 + 3.13 each  -/guess             jumps 0.37 0.00 0.00 1.00 0.00 1.00 0.67 1.00 0.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.00 1.00 0.31 1.00 0.43 0.57 0.57 0.32 0.68 0.86 0.00 1.00 1.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00, turns 1.0 16.0 48.0 16.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0
+Sha256.hash usual usual                               4397.3              1344.8 + 3.13 each  -/guess             jumps 0.71 0.00 0.00 1.00 0.00 1.00 0.46 1.00 0.47 0.53 0.53 0.46 0.54 0.78 0.52 0.48 0.89 0.54 0.46 0.94 0.58 0.42 1.00 0.00 0.98 0.00 1.00 0.52 1.00 0.44 0.56 0.56 0.48 0.52 0.79 0.49 0.51 0.90 0.24 0.76 0.97 0.00 1.00 0.00 1.00 1.00 0.00 1.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00 0.00 1.00 0.00, turns 9.2 16.0 48.0 16.0 0.0 0.0 1.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 8.0
 Sha256.hash_software                                  420.1 + 3.12 each   420.1 + 3.12 each   guess by 64/guess
 Sha256.update                                         476.2 + 3.13 each   476.2 + 3.13 each   guess by 64/guess
 Sha384.begin                                          2.40                2.40                -
