@@ -449,6 +449,22 @@ The pass itself notes this while it decides, if [asked](../puckc/arrows.puck), s
 With `--calls` each call has a line with its place and with what the pass knows there, such as
 "needs `(b & (b - 1)) == 0`, known: `b` in 1..=4096".
 
+`proofs --passes [<path>...]` asks something else: of each function in these sources, or in the library, whether what
+[the passes](../../spec/pir.md) leave gives the same as the code that the checker made, [for every
+input](../compiler/pass_proofs.puck) there is. It is for changes of a pass. Trials run a block for some inputs, and
+this one goes through both versions with bits that nobody knows. What a step claimed before the passes is known then.
+What a step claims behind them has to follow, as machine code trusts it. A mistake is told with an input that shows it,
+once the interpreter has run both with that, and makes the exit code 1:
+
+```
+puckc proofs --passes src/std/maths/bits.puck src/std/maths/morton.puck
+```
+
+Of most functions that work with numbers alone it knows the answer in milliseconds. It says nothing of code that
+reads or writes memory, nor of what the machine code makes of the steps, so it takes the place of no trial. A function
+that is open is counted by the reason, and nothing is wrong with it for that. `--say` lists each function. `--upper` asks
+for the code of the upper target, which other passes make. Nothing is kept: each run asks again.
+
 With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there what was asked about each and the
 proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
 that a checker that others wrote can judge both. The head of a file says how to read it, and the file names all

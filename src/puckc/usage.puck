@@ -368,6 +368,22 @@ const lines: [Line] = [
     true,
     "                                          of the line that came furthest is not known, or both prices."
   ),
+  ("proofs", true, "puckc proofs --passes [<path>...] [--upper] [--say]"),
+  (
+    "proofs",
+    true,
+    "                                          Ask of each function in these sources, or in the library, whether the passes leave what it gives"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          as it was, for every input there is, and count what is open by its reason. --upper asks this of"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          the code for Zen 4, --say tells what came of each. Exit 1 for one that an input tells apart."
+  ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
     "edits",
