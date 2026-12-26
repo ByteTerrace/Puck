@@ -10,6 +10,14 @@
 /// A block can only reach what its inputs lead to. The interpreter ends one that leaves a view, and so does the machine
 /// code: each input whose block gets something by an address runs twice there, once with all of that at the end of
 /// pages that nothing lies behind, and once at the beginning of them.
+///
+/// A `property` whose parameters have secrets (`secret u8`, an array or a view of such, a struct with one) says with
+/// them what a function may not tell. So its machine code runs twice more for each of its first inputs, one instruction
+/// at a time: once with the input, and once with the same input but for its secrets, which are drawn anew. The two runs
+/// have to be the same in all that somebody could see who measures time or watches memory ([TwoRuns]). The checks of
+/// the compiler prove that of all inputs, and this tries the checks: a difference is a fault of `puckc`. It takes a
+/// host that can stop behind each instruction ([TrialCode.Host.traces]), so neither the interpreter nor WebAssembly is
+/// tried this way, and [Told.twice] counts the blocks that were.
 module Tried
 import Checking
 import Claimed
@@ -29,6 +37,7 @@ import Supplies
 import Swaps
 import Texts
 import TrialCode
+import TwoRuns
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -60,6 +69,10 @@ const enough: u32 = 32
 // For how many the instructions of a block run one at a time, if they do. The same code runs for most of the others.
 const most_stepped: u64 = 4
 const most_drawn: u64 = 64 * Drawn.cases
+// How many inputs of a block that takes secrets run twice, with the secrets drawn anew for the second run. Each is
+// two calls for each instruction set, every instruction of which the system stops behind, so a few have to do: a
+// function that lets a bit of a secret decide shows it for half of them.
+const most_twice: u32 = 4
 
 // How many inputs met each condition of an `identity`, and which of them no input can meet.
 struct Met {
@@ -85,6 +98,9 @@ export struct Told {
   web: bool        /// and WebAssembly.
   stepped: bool    /// Whether instructions of it ran one at a time ([TrialCode.Host.steps]),
   long: u32        /// and how many blocks had more of them than did.
+  hidden: u32      /// How many of the blocks take secrets,
+  twice: u32       /// how many of these ran twice as machine code, with other secrets the second time ([TwoRuns]),
+  twice_cut: u32   /// and of how many of them a run had more instructions than were written down.
 }
 
 /// Adds what [more] counts to [to].
@@ -103,6 +119,9 @@ export positional fn add(to: &Told, more: Told) {
   to.web = to.web or more.web
   to.stepped = to.stepped or more.stepped
   to.long = sat(to.long + more.long)
+  to.hidden = sat(to.hidden + more.hidden)
+  to.twice = sat(to.twice + more.twice)
+  to.twice_cut = sat(to.twice_cut + more.twice_cut)
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -111,7 +130,8 @@ export positional fn add(to: &Told, more: Told) {
 /// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]), and
 /// [About.partly], where that is so only for some versions of a function, and [About.dear], where that would cost more
 /// ([Weighed]). A block is [About.scarce] if too few inputs were found that its types allow. Nothing is known of the
-/// blocks of a module that is [About.unmade], which `puckc` cannot make the machine code of.
+/// blocks of a module that is [About.unmade], which `puckc` cannot make the machine code of. One whose machine code
+/// runs differently for two secrets [About.differs] ([TwoRuns]).
 export enum About: u8 {
   example = 0
   property = 1
@@ -125,6 +145,7 @@ export enum About: u8 {
   scarce = 9
   unmade = 10
   dear = 11
+  differs = 12
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
@@ -147,6 +168,13 @@ export struct Trial {
   nth: u32
   lent: Lists.List(Spans.Span)  // For [Interpreter.Run.lent].
   is_long: bool                 // Whether some call had more instructions than run one at a time.
+  // Whether the block takes secrets and its machine code can run twice for them, on how many inputs it did, and
+  // whether a run had more instructions than were written down.
+  hides: bool
+  twice: u32
+  is_cut_twice: bool
+  first: &[u64]                 // Room for the instructions of the two runs ([TwoRuns.record_words] words each).
+  second: &[u64]
 }
 
 /// A block that is to be tried: its place in the tests of its module, that of its function in the code, and its number
@@ -227,8 +255,20 @@ export positional fn try_nth(
     // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
     t.nth = 0
   }
+  let hides = i.items.count != 0 and Drawn.hides(&c, &i)
+  if hides { sat(told.hidden += 1) }
+  t.hides = hides and t.nth != 0 and host.native and host.traces != 0
+  t.twice = 0
+  t.is_cut_twice = false
+  if t.hides and length(t.first) == 0 {
+    let words = min(host.traces, 1 << 20) * TwoRuns.record_words
+    t.first = room.zeros(words)
+    t.second = room.zeros(words)
+  }
   try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
   if t.is_long { sat(told.long += 1) }
+  if t.twice != 0 { sat(told.twice += 1) }
+  if t.is_cut_twice { sat(told.twice_cut += 1) }
 }
 
 /// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
@@ -672,7 +712,10 @@ export positional fn try_block(
   var is_cut = false
   // How many inputs the interpreter tried. The machine code goes on where that would take too long.
   var ran: u64 = 0
-  while place < count and not failed and image == nowhere bound greatest(u32) {
+  // Whether the machine code ran differently for two secrets, which is told already.
+  var differs = false
+  let other = stack(Drawn.Input)
+  while place < count and not failed and image == nowhere and not differs bound greatest(u32) {
     let is_made = if is_few then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now)
     sat(place += 1)
     if is_made {
@@ -686,6 +729,19 @@ export positional fn try_block(
       image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
       failed = t.failed
       if t.tired and t.nth == 0 { is_cut = true } else { sat(met.tried += 1) }
+      if t.hides and t.twice < most_twice and not failed and image == nowhere {
+        let came = try_twice(&c, &room, &t, &code, &i, &now, &other, test, &failures)
+        differs = came.differs
+        if came.fails != nowhere {
+          // The block fails for the input with the other secrets, which nobody has tried yet.
+          image = came.fails
+          Edited.empty(&now.numbers, true)
+          Edited.empty(&now.runs, true)
+          room.push_all(&now.numbers, other.numbers.used())
+          room.push_all(&now.runs, other.runs.used())
+          failed = t.fails_with(&room, &i, &now, f)
+        }
+      }
     } else if not is_few {
       is_missing = true
       if place == count and met.tried > 0 and met.tried < enough and count < most_drawn { sat(count += Drawn.cases) }
@@ -694,7 +750,7 @@ export positional fn try_block(
     if place == count and not is_few and count < most_drawn and met.is_lacking(enough) { sat(count += Drawn.cases) }
   }
   var is_all = is_few and not is_cut
-  if not failed and image == nowhere and not is_few and not is_cut {
+  if not failed and image == nowhere and not is_few and not is_cut and not differs {
     // All of them too where they are quick by what the drawn ones took. That counts steps, so every machine tries the
     // same.
     let each = t.spent / max(ran, 1)
@@ -738,6 +794,7 @@ export positional fn try_block(
   if is_identity { sat(told.identities += 1) } else { sat(told.properties += 1) }
   sat(told.inputs += tried)
   if is_all { sat(told.whole += 1) }
+  if differs { return }
   if failed { image = nowhere }
   if not failed and image == nowhere {
     if is_missing and tried < enough {
@@ -751,6 +808,84 @@ export positional fn try_block(
     return
   }
   tell_least(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures)
+}
+
+// What came of two runs of a block: whether they differ, which is told then, or the image in which the block fails
+// for the input with the other secrets, else [nowhere].
+struct Twice { differs: bool = false fails: u32 = nowhere }
+
+// Runs the machine code of the block twice in each image, one instruction at a time: with [now], for which it holds,
+// and with [other], which becomes [now] with its secrets drawn anew. The two runs have to be the same ([TwoRuns]).
+positional fn try_twice(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  other: &Drawn.Input,
+  test: Checking.Test,
+  failures: &Lists.List(Failure),
+) -> Twice {
+  // An input whose secrets cannot be others has nothing to compare.
+  if not Drawn.with_other_secrets(&c, &i, &room, &now, t.twice, &other) { return Twice() }
+  let nth = sat(t.nth - 1)
+  var is_tried = false
+  for image in 0..code.images.count {
+    if not has_code(&t, &code, image) or code.isa(image) == TrialCode.web_isa { continue }
+    let frame = &code.frame
+    Drawn.write(&i, &now, &frame)
+    code.lend(&i, .end)
+    let before = code.run_recorded(image, nth, &t.first)
+    // Where nothing is written down the host cannot do it, and what only fails one instruction at a time says nothing
+    // of the secrets.
+    if before == 0 or code.ended.line != 0 or code.ended.way != .returned { continue }
+    let is_cut = code.ended.is_cut
+    Drawn.write(&i, &other, &frame)
+    code.lend(&i, .end)
+    let after = code.run_recorded(image, nth, &t.second)
+    if code.ended.line != 0 or code.ended.way != .returned { return Twice(fails = image) }
+    is_tried = true
+    t.is_cut_twice = t.is_cut_twice or is_cut or code.ended.is_cut
+    let text = code.text_of(image)
+    let first = t.first[0..before * TwoRuns.record_words] else { continue }
+    let second = t.second[0..after * TwoRuns.record_words] else { continue }
+    let found = TwoRuns.compare(text, first, second)
+    if found.what == .nothing { continue }
+    tell_twice(&c, &room, &code, &now, &other, test, image, text, found, &failures)
+    t.twice = sat(t.twice + 1)
+    return Twice(differs = true)
+  }
+  if is_tried { t.twice = sat(t.twice + 1) }
+  return Twice()
+}
+
+// Tells that the machine code in [image] does not run the same for [now] and for [other], which has other secrets.
+positional fn tell_twice(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  code: &TrialCode.Code,
+  now: &Drawn.Input,
+  other: &Drawn.Input,
+  test: Checking.Test,
+  image: u32,
+  text: TwoRuns.Code,
+  found: TwoRuns.Found,
+  failures: &Lists.List(Failure),
+) {
+  let to = stack(Lists.List(u8))
+  room.push_all(&to, "First input: `")
+  Drawn.write_input(&c, &room, &to, &now, test.function)
+  room.push_all(&to, "`. Second input, with other secrets: `")
+  Drawn.write_input(&c, &room, &to, &other, test.function)
+  room.push_all(&to, "`. The machine code")
+  let isa = code.isa(image)
+  if isa != 0 { room.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
+  room.push_all(&to, " does not run the same for both: ")
+  let around = code.around(image, found.at)
+  TwoRuns.write(&room, &to, text, found, around.name, around.begins)
+  room.push(&to, '.')
+  room.push(&failures, failure(&c, .differs, c.child(test.node, .Parameters), to.used()))
 }
 
 // Tells that [now] fails, or a smaller one that fails too, which says more. One without an end takes too long to look
