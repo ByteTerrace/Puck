@@ -45,19 +45,57 @@ positional fn ground(seed: u32) -> Lattices.Lattice {
   return Lattices.Lattice(seed = seed, x = wide / hill - 1, y = wide / hill - 1)
 }
 
-// How high the land is at a place in hills: below 0 lies water.
-positional fn height(on: Lattices.Lattice, at: Tx2) -> T where T in fixed64, float32 {
-  let bent = Flows.bent(on = on, cell = (0, 0), at = at, by = T(1) / 4, of = Perlin.value)
-  let hills = Octaves.sum(on = on, cell = (0, 0), at = bent, count = 5, gain = T(1) / 2, of = Perlin.value)
-  let ranges = Octaves.sum(
-    on = Lattices.beside(of = on, k = 7),
+// The noises that make the height of the land: two that bend it, hills and ranges. Each has a grid of its own, and its
+// name says where the cells of that begin in [easts] and [norths].
+const bend_x = 0
+const bend_y = cells * cells
+const hills = 2 * cells * cells
+const ranges = hills + before(cells << hill_octaves)
+const all_cells = ranges + before(cells << range_octaves)
+
+const cells = wide / hill
+const hill_octaves = 5
+const range_octaves = 4
+// How many cells all octaves have before one of [across] cells in a row, each with four times as many as the last one.
+positional fn before(across: i32 in cells..=cells << hill_octaves) -> i32 in 0..=6000 {
+  return clamp((across * across - cells * cells) / 3)
+}
+
+positional fn grid_of(on: Lattices.Lattice, part: i32) -> Lattices.Lattice {
+  if part == hills { return on }
+  return Lattices.beside(of = on, k = if part == bend_x then 1 else if part == bend_y then 2 else 7)
+}
+
+// How high the land is at a place in hills: below 0 lies water. [of] is Perlin noise: a tick works out the grids where
+// it asks, and the picture has them in [easts] and [norths].
+positional fn height_by(
+  on: Lattices.Lattice,
+  at: Tx2,
+  of: fn(part: i32 in 0..all_cells, grid: Lattices.Lattice, at: Tx2) -> T,
+) -> T where T in fixed64, float32 {
+  let x = of(part = bend_x, grid = grid_of(on, bend_x), at = at)
+  let y = of(part = bend_y, grid = grid_of(on, bend_y), at = at)
+  let bent = (at.x + x * (T(1) / 4), at.y + y * (T(1) / 4))
+  let low = Octaves.sum(
+    on = on,
     cell = (0, 0),
     at = bent,
-    count = 4,
+    count = hill_octaves,
     gain = T(1) / 2,
-    of = (grid, base, p) { Octaves.ridge(Perlin.value(on = grid, cell = base, at = p)) },
+    of = (grid, _, p) { of(part = hills, grid = grid, at = p) },
   )
-  return hills + (ranges - T(5) / 8) / 2
+  let crests = Octaves.sum(
+    on = grid_of(on, ranges),
+    cell = (0, 0),
+    at = bent,
+    count = range_octaves,
+    gain = T(1) / 2,
+    of = (grid, _, p) { Octaves.ridge(of(part = ranges, grid = grid, at = p)) },
+  )
+  return low + (crests - T(5) / 8) / 2
+}
+positional fn height(on: Lattices.Lattice, at: fixed64x2) -> fixed64 {
+  return height_by(on, at, (_, grid, p) { Perlin.value(on = grid, cell = (0, 0), at = p) })
 }
 
 // How much of the ground is wooded, `0..1`: the drier hills have clearings, and neither shores nor peaks have trees.
@@ -113,6 +151,54 @@ tick {
   }
 }
 
+// ---- The grids of the picture
+
+// Which way the corners of each cell of the land go. That hangs on the seed alone, and each pixel asks for 22 cells.
+pass easts: compute(all_cells) {
+  kernel(i: element_index) -> float32x4 {
+    let cell = cell_of(ground(latest(seed)), i)
+    return Perlin.ways_of(on = cell.on, x = cell.x, y = cell.y).easts
+  }
+}
+pass norths: compute(all_cells) {
+  kernel(i: element_index) -> float32x4 {
+    let cell = cell_of(ground(latest(seed)), i)
+    return Perlin.ways_of(on = cell.on, x = cell.x, y = cell.y).norths
+  }
+}
+
+struct Cell { on: Lattices.Lattice x: i32 y: i32 }
+
+// The cell with number [i] in both of them.
+positional fn cell_of(on: Lattices.Lattice, i: i32 in 0..all_cells) -> Cell {
+  if i < bend_y { return cell_in(grid_of(on, bend_x), 0, i) }
+  if i < hills { return cell_in(grid_of(on, bend_y), 0, i - bend_y) }
+  let is_hill = i < ranges
+  let at = if is_hill then i - hills else i - ranges
+  var octave: u32 = 0
+  for k in 1..hill_octaves { if at >= before(cells << k) { octave = k } }
+  return cell_in(grid_of(on, if is_hill then hills else ranges), octave, at - before(cells << octave))
+}
+positional fn cell_in(on: Lattices.Lattice, octave: u32 in 0..hill_octaves, nth: i32) -> Cell {
+  let n = clamp(nth, 0, all_cells)
+  let across = cells << octave
+  return Cell(on = Lattices.octave(of = on, k = octave), x = n % across, y = n / across)
+}
+
+// The height for the picture. [ways] gives an element of [easts] and of [norths], which only a stage can read.
+positional fn height_seen(
+  on: Lattices.Lattice,
+  at: float32x2,
+  ways: fn(n: i32 in 0..all_cells) -> Perlin.Ways,
+) -> float32 {
+  return height_by(on, at, (part, grid, p) {
+    let (x, y) = (Lattices.whole(p.x) & grid.x, Lattices.whole(p.y) & grid.y)
+    let across = clamp(grid.x + 1, cells, cells << hill_octaves)
+    let n = clamp(part + before(across) + y * across + x, 0, all_cells - 1)
+    Perlin.value_between(ways = ways(n = n), at = (Lattices.part(p.x), Lattices.part(p.y)))
+  })
+}
+
 // ---- The picture
 
 // The map fills the left three fifths, and eight small pictures stand beside it in two columns.
@@ -123,10 +209,14 @@ positional fn hue(low: float32x3, high: float32x3, t: float32) -> float32x3 {
 }
 
 // The colour of the map at a height, lit from the north west.
-positional fn land_colour(on: Lattices.Lattice, at: float32x2) -> float32x3 {
-  let here = height(on, at)
-  let light = 1 + (here - height(on, at + (0.012, -0.012))) * 14
+positional fn land_colour(
+  on: Lattices.Lattice,
+  at: float32x2,
+  ways: fn(n: i32 in 0..all_cells) -> Perlin.Ways,
+) -> float32x3 {
+  let here = height_seen(on, at, ways)
   if here < 0 { return hue((0.16, 0.45, 0.6), (0.03, 0.12, 0.3), -here * 4) }
+  let light = 1 + (here - height_seen(on, at + (0.012, -0.012), ways)) * 14
   let green = hue((0.76, 0.7, 0.5), (0.25, 0.45, 0.2), here * 14)
   let rock = hue(green, (0.45, 0.42, 0.4), (here - 0.32) * 8)
   return hue(rock, (0.95, 0.97, 1), (here - 0.55) * 8) * clamp(light, 0.4, 1.5)
@@ -173,25 +263,33 @@ positional fn sample(on: Lattices.Lattice, nth: u32, at: float32x2) -> float32x3
   return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Octaves.terraced(height = worn * 1.2 + 0.5, count = 8))
 }
 
-pass pictures: graphics(screen, clear = (0.05, 0.05, 0.06, 1)) {
+// The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
+positional fn right_up(i: i32) -> float32x2 {
+  let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
+  return (float32(nth & 1), float32(nth >> 1))
+}
+
+// A pass of its own, so that its shader does not carry the code of the small pictures: with that it took a quarter more.
+pass map: graphics(screen, clear = (0.05, 0.05, 0.06, 1)) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let (right, up) = right_up(i)
+    return ((right * (split + 1) - 1, up * 2 - 1, 0, 1), (right, up) * float32(wide / hill))
+  }
+  fragment(at: float32x2) -> color0 {
+    (land_colour(ground(latest(seed)), at, (n) { Perlin.Ways(easts = easts[n], norths = norths[n]) }), 1)
+  }
+  draw 6
+}
+
+pass pictures: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, nth: u32, at: float32x2) {
-    // Two triangles, (0, 1, 2) and (2, 1, 3) of the corners.
-    let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
-    let (right, up) = (float32(nth & 1), float32(nth >> 1))
-    if n == 0 {
-      return ((right * (split + 1) - 1, up * 2 - 1, 0, 1), 0, (right, up) * float32(wide / hill))
-    }
-    let k = n - 1
-    let x = split + 0.01 + float32(k % 2) * (1 - split) * 0.5
-    let y = float32(k / 2) * 0.5 - 1
+    let (right, up) = right_up(i)
+    let x = split + 0.01 + float32(n % 2) * (1 - split) * 0.5
+    let y = float32(n / 2) * 0.5 - 1
     return ((x + right * ((1 - split) * 0.5 - 0.01), y + up * 0.49, 0, 1), n, (right * 8, up * 5.4))
   }
-  fragment(nth: u32, at: float32x2) -> color0 {
-    let seed_now = latest(seed)
-    if nth == 0 { return (land_colour(ground(seed_now), at), 1) }
-    return (sample(Lattices.Lattice(seed = seed_now), nth - 1, at), 1)
-  }
-  draw 6, instances = 9
+  fragment(nth: u32, at: float32x2) -> color0 { (sample(Lattices.Lattice(seed = latest(seed)), nth, at), 1) }
+  draw 6, instances = 8
 }
 
 positional fn on_map(at: float32x2) -> float32x2 {
