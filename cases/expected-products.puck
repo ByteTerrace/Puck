@@ -16,8 +16,10 @@ positional fn arm(w: unit64, a: fixed64, n: u32) -> fixed64 {
     else { (w * 0.5) / a }
   }) else 9
 }
-positional fn literal(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then 0.5 else w / u) else 9 }
-positional fn literal_last(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w / u else 0.5) else 9 }
+positional fn literal(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then 0.5 else sat(w / u)) else 9 }
+positional fn literal_last(w: unit64, u: unit64, c: bool) -> fixed64 {
+  return fixed64(if c then sat(w / u) else 0.5) else 9
+}
 
 example { quotient(1, 0.125, true) == 0.5 }
 example { quotient(1, 0.125, false) == 4 }

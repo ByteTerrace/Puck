@@ -284,6 +284,35 @@ export positional fn rounded(
   return like
 }
 
+/// Tells `R007` for [node], a root or a quotient of `unit64` that may lie past the end of the type.
+export positional fn past_unit(c: &Checking.Checking, node: u32, like: Checking.Found) -> Checking.Found {
+  if c.tries { return c.unproved(.none, like, node) }
+  if not c.fault(node) { return like }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  b.tell(.R007, at.start, at.end, "Cannot prove that {a} fits `unit64`", TellRanges.quote(&c, at, "this result"), "")
+  if c.kind(node) == .Binary {
+    let left = c.tree.span(c.part(node, 0))
+    let right = c.tree.span(c.part(node, 1))
+    b.c = c.tree.tokens.source[left.start..left.end] else ""
+    b.d = c.tree.tokens.source[right.start..right.end] else ""
+    b.more(
+      at.start,
+      at.end,
+      "\nhelp: For the whole quotient divide in the wider type, as in `fixed64({c}) / fixed64({d})`. `sat({})` stops at the ends of `unit64`.\nplaceholder: sat({})",
+    )
+  } else {
+    let input = c.tree.span(c.first(c.first(c.part(node, 1))))
+    b.c = c.tree.tokens.source[input.start..input.end] else ""
+    b.more(
+      at.start,
+      at.end,
+      "\nhelp: For the whole root take it in the wider type, as in `sqrt(fixed64({c}))`. `sat({})` stops at the end of `unit64`.\nplaceholder: sat({})",
+    )
+  }
+  return like
+}
+
 export positional fn root(
   c: &Checking.Checking,
   node: u32,

@@ -260,7 +260,7 @@ export positional fn rooted(
   node: u32,
 ) -> Checking.Found {
   let own = if want.kind.is_float() then Numbers.settled(&c, a, want.kind, node) else a
-  if own.kind.is_fixed() { return Fixed.root(&c, own, node) }
+  if own.kind.is_fixed() { return Fixed.root(&c, own, want.mode, node) }
   if Numbers.is_bare(own) { return TellTypes.fractional_argument(&c, node, false) }
   if not own.kind.is_float() { return TellTypes.root(&c, node) }
   return Reals.single(&c, .root, own, node)

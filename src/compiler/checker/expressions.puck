@@ -2800,8 +2800,12 @@ positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, c
   if kind == .fixed64 or kind == .unit64 {
     let all = formulas_of(&c, node, kind, want)
     if all.is_long { TellMath.wide(&c, node) }
-    // What stops it is told where it is worked out.
-    if all.stops { return worked_out(&c, node, want, cut) }
+    if all.stops {
+      // It is told where the ways are worked out, of which the `else` takes what it can.
+      let again = stack(Checking.Counted(kind = kind, looks = true))
+      let stopped = from_ways(&c, node, Records.said(&c, c.plain(.i64)), want, .none, &again)
+      return if c.goes_on() then worked_out(&c, node, want, cut) else stopped
+    }
     if all.rounds { return exact_choice(&c, node, to, all, want) }
   }
   let nothing = stack(Checking.Counted())
@@ -3135,6 +3139,13 @@ export positional fn type_beside(
   c.tries = tries
   if not c.goes_on() {
     c.retry()
+    if multiplies(&c, node) and (before.type != 0 or not asks.is_last) {
+      // It can hold beside a `fixed64` that another end gives: `sqrt(w * 9)`.
+      let _ = weighed(&c, node, .fixed64)
+      let hangs = c.goes_on()
+      if not hangs { c.retry() }
+      if hangs { return if before.type == 0 then Checking.Said(kind = .ptr) else before }
+    }
     return said_of(first_value(&c, node))
   }
   let one = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
@@ -5088,6 +5099,22 @@ positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.past(&c, at, 0, type)
 }
 
+// `sat(a / b)` of two `unit64`: the quotient, or the end of the type that it lies past. What the place expects says
+// nothing here, since that end is meant.
+positional fn saturated_quotient(c: &Checking.Checking, inner: u32, node: u32) -> Checking.Found {
+  let want = Checking.Want(mode = .saturate, several = true)
+  let plain = Checking.Want(several = true)
+  let one = laned(&c, c.part(inner, 0), facing(&c, plain, plain, c.part(inner, 0), c.part(inner, 1)))
+  let two = laned(&c, c.part(inner, 1), beside(&c, plain, one))
+  if not c.goes_on() { return one }
+  if Lanes.opened(&c, one).kind != .unit64 and Lanes.opened(&c, two).kind != .unit64 { return TellTypes.cut(&c, node) }
+  let made = if Lanes.is_one(&c, one) or Lanes.is_one(&c, two)
+      then Lanewise.operated(&c, .divide, one, two, want, inner)
+      else Natives.operated(&c, .divide, one, two, want, inner)
+  // By a constant it is still a formula, which has not stopped yet.
+  return if c.goes_on() then Lanes.closed(&c, rounded(Lanes.opened(&c, made))) else made
+}
+
 positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   var inner = ungrouped(&c, first)
   let does = if c.kind(inner) == .Invoke then c.built_in(inner) else Builtins.BuiltIn()
@@ -5106,9 +5133,8 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   }
   if c.kind(inner) == .Binary {
     let op = find(c.own(inner))
-    if op != .add and op != .subtract and op != .multiply {
-      return if op == .divide then TellTypes.cut(&c, node) else TellTypes.no_operation(&c, node)
-    }
+    if op == .divide { return saturated_quotient(&c, inner, node) }
+    if op != .add and op != .subtract and op != .multiply { return TellTypes.no_operation(&c, node) }
     let own = Checking.Want(type = want.type, kind = want.kind, several = true)
     var one = laned(&c, c.part(inner, 0), own)
     let two = laned(&c, c.part(inner, 1), beside(&c, own, one))
@@ -5129,6 +5155,13 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
       Checking.Want(type = want.type, kind = want.kind, mode = .saturate),
       inner,
     )
+  }
+  if c.kind(inner) == .Invoke and c.built_in(inner).does == .square {
+    let a = laned(&c, argument(&c, inner, 0), Checking.Want())
+    if not c.goes_on() { return a }
+    let from = Lanes.opened(&c, a)
+    if from.kind != .unit64 { return TellTypes.cut(&c, node) }
+    return Lanes.closed(&c, Natives.rooted(&c, from, Checking.Want(mode = .saturate), inner))
   }
   let is_less = c.kind(inner) == .Unary and c.word(inner, 0) == "-"
   if is_less or (c.kind(inner) == .Invoke and c.built_in(inner).does == .absolute) {

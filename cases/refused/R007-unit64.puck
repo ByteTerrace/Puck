@@ -1,0 +1,23 @@
+// edits mend it
+module Main
+// says R007 placeholder "Cannot prove that `w / u` fits `unit64`"
+fn quotient(a: fixed64, w: unit64, u: unit64 in 0.125..=1) -> fixed64 { return a * (w / u) }
+// By a number that can be next to 0 it can be any number, and the `else` is for 0 alone.
+// says R007 placeholder "Cannot prove that `w / u` fits `unit64`"
+fn by_any(w: unit64, u: unit64) -> fixed64 { return fixed64(w / u) else 9 }
+// says R007 placeholder "Cannot prove that `w / u` fits `unit64`"
+fn of_two(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then 0.5 else w / u) else 9 }
+// says R007 placeholder "Cannot prove that `w / u` fits `unit64`"
+fn returned(w: unit64, u: unit64 in 0.5..=1) -> unit64 { return w / u }
+// says R007 placeholder "Cannot prove that `sqrt((w + w) * (w + w + w))` fits `unit64`"
+fn root(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return a * sqrt((w + w) * (w + w + w)) }
+// Neither way is a `fixed64`, so that no product is one either.
+fn chosen(w: unit64 in 0..=1, n: u32) -> fixed64 {
+  // says R007 placeholder "Cannot prove that `sqrt(w * 9)` fits `unit64`"
+  let own = match n { 0 { w } else { sqrt(w * 9) } }
+  return own * 2
+}
+// says R007 placeholder "Cannot prove that `sqrt(sum(v * v))` fits `unit64`"
+fn long(v: unit64x2) -> unit64 { return sqrt(sum(v * v)) }
+// says R007 placeholder "Cannot prove that `v / u` fits `unit64`"
+fn lanes(v: unit64x2, u: unit64 in 0.125..=1) -> unit64x2 { return v / u }
