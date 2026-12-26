@@ -52,7 +52,7 @@ name appears in fault messages.
 Bodies travel into callers unless the module is raw, implements an interface, has a
 cell or calls code whose body cannot travel.
 
-[PUCKIFC v19](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v20](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters

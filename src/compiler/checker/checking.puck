@@ -927,6 +927,10 @@ export const has_given: u32 = 1 << 16
 export const by_blocks: u32 = nowhere
 /// The [Spot.within] of what is dropped as it was copied to another place: what its elements show stays.
 export const moved: u32 = 1
+
+/// [Fact.within] where the view at [Fact.to] shows the struct itself, [Fact.of] behind its start, as a source leads to
+/// its allocator. It is said of sources that do not say what they do with the old place of a block.
+export const itself: u32 = greatest(u32) - 1
 export struct Told {
   does: Does
   from: Spot = Spot()
