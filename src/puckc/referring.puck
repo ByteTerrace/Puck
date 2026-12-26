@@ -19,6 +19,8 @@ raw module Referring
 import Answers
 import Arenas
 import Arrows
+import CacheDigests
+import CachedModules
 import Coded
 import Codes
 import Crews
@@ -26,8 +28,6 @@ import Documents
 import Estimates
 import Grammar
 import Interfaces
-import KeptDigests
-import KeptModules
 import Kinds
 import Lists
 import Names
@@ -76,8 +76,8 @@ export struct Leaf {
   mark: [u8] = ""       // The digest of all that others show of it.
 }
 
-/// What was made of a page: its text, and what the index and the page of types show of it. Without a text it was kept,
-/// and [digest] is that of the file.
+/// What was made of a page: its text, and what the index and the page of types show of it. Without a text it was
+/// cached, and [digest] is that of the file.
 export struct Made {
   page: u32 = 0
   digest: [u8] = ""
@@ -285,7 +285,7 @@ export positional fn link_places(a: &Answers.Answer, j: &Job) {
     let p = stack(Pens.Pen)
     p.write(&a.table.room.from)
     let _ = p.strings([leaf.file, leaf.label, leaf.source])
-    leaf.mark = KeptDigests.digest(&a.table.room, p.text.used())
+    leaf.mark = CacheDigests.digest(&a.table.room, p.text.used())
     let page = a.table.pages.get(wrap(u32(k))) else { break }
     let tree = &tree_of(&a, wrap(u32(k)))[0]
     for n in leaf.first..sat(leaf.first + leaf.count) {
@@ -297,7 +297,7 @@ export positional fn link_places(a: &Answers.Answer, j: &Job) {
       let _ = q.flag(one.clash)
       let _ = q.string(kind_of(tree.kind(one.node)))
       let _ = q.word(if one.seen then 0 else a.line(page.source, tree.span(one.node).start))
-      one.mark = KeptDigests.digest(&a.table.room, q.text.used())
+      one.mark = CacheDigests.digest(&a.table.room, q.text.used())
     }
   }
 }
@@ -329,7 +329,7 @@ export positional fn key_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
   let _ = p.flag(source.standard)
   let _ = p.long_text(source.text)
   if own.made != 0 {
-    let made = &KeptModules.made_at(own.made)[0]
+    let made = &CachedModules.made_at(own.made)[0]
     let _ = p.long_text(made.interface)
     let _ = p.long_text(made.signatures)
     for word in made.facts { let _ = p.word(word) }
@@ -370,7 +370,7 @@ export positional fn key_of(a: &Answers.Answer, j: &Job, page: u32) -> [u8] {
   let _ = p.long_text(a.text.text.used()[text..] else "")
   a.text.text.truncate(text)
   let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(p.text.used(), digest)
+  CacheDigests.hash(p.text.used(), digest)
   let is_whole = p.is_whole() and not a.table.room.short
   a.table.arena.reset(mark)
   if not is_whole { return "" }
@@ -1549,7 +1549,7 @@ positional fn say_arrows(a: &Answers.Answer, j: &Job, page: u32, start: u32, end
   if own.made == 0 { return }
   let r = &a.table.room
   let rows = stack(Lists.List(Arrows.Row))
-  Arrows.list_of(&r, &KeptModules.made_at(own.made)[0], own.name, own.source, j.uses.used(), &rows)
+  Arrows.list_of(&r, &CachedModules.made_at(own.made)[0], own.name, own.source, j.uses.used(), &rows)
   var is_begun = false
   for k in 0..rows.count {
     let one = &rows.used()[k] else { break }
@@ -1815,7 +1815,7 @@ fn make_some(given: ptr) -> u32 {
     a.text.text.count = 0
     write_page(&a, &j, one.page)
     one.text = out.copy(a.text.text.used())
-    one.digest = KeptDigests.digest(&out, one.text)
+    one.digest = CacheDigests.digest(&out, one.text)
     let p = stack(Pens.Pen)
     p.write(&w.out.source)
     list_page(&a, &j, one.page, &p)

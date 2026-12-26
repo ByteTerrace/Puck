@@ -141,6 +141,7 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
   }
   for i in 0..count {
     if notes[i].what != .jump or (w.gone[i] else true) { continue }
+    // The ways of a table too go where a `jmp` behind them leads.
     if i >= w.first and notes[i].row != Notes.jump_near {
       let to = led(&w, notes, i)
       if to != notes[i].label {
@@ -165,6 +166,10 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
       continue
     }
     if own.what != .jump {
+      dead = not Notes.goes_on(own)
+      continue
+    }
+    if own.row == Notes.table_way {
       dead = not Notes.goes_on(own)
       continue
     }
@@ -467,7 +472,14 @@ positional fn assembled_and_copied(n: &Notes.Notes) -> bool {
   let placed = stack([Assembler.Placed; 64])
   let to = stack([u8; 512])
   let notes = n.body.used()
-  let made = Assembler.assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 8]))
+  let made = Assembler.assemble(
+    notes = notes,
+    vexed = false,
+    to = to,
+    placed = placed,
+    labels = stack([u32; 8]),
+    tables = [],
+  )
   return made.wrong == 0 and copy_ends(&n, 0, placed[0..length(notes)] else [])
 }
 

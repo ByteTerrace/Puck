@@ -63,6 +63,9 @@ positional fn is_wall(o: Operations.Operation) -> bool {
       or c == .jump
       or c == .jump_unless
       or c == .turn
+      or c == .choose
+      or c == .way
+      or c == .last_way
       or c == .leave
       or c == .fault
       or c == .call

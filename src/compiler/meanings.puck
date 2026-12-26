@@ -157,6 +157,9 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
     let q = y.params[k] else { return false }
     if p.holds != q.holds
         or p.times != q.times
+        or p.top != q.top
+        or p.second_top != q.second_top
+        or p.ends != q.ends
         or not same_binding(&m, p.binding, &n, q.binding)
         or not (same_shape(&m, p.behind, &n, q.behind) else false) {
       return false

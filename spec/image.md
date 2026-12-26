@@ -53,6 +53,8 @@ Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
 [frame](executables.md#1-the-image). A chained `UNWIND_INFO` holds RVAs too.
 Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
 are 4-aligned in const with at least four bytes per unwind header.
+The stub checks the rows and that each header has this room. What a header
+says is for the compiler to check, which reads the tables back.
 Linux uses frame pointers.
 
 When decoding an image, `host.map` returns the [stub's](../src/stub/pkm.puck)
@@ -95,10 +97,11 @@ slots and cells even when another names the same image. The same code can thus c
 
 ## 5. The two-phase map (`host.map`)
 
-Verify the plan digest and choose [one image per entry](abi.md#1-the-puck-abi).
+The node names a [code table](plan.md#the-code-table), and that names the plan. Verify both digests, and choose
+[one image per entry](abi.md#1-the-puck-abi).
 Check ISA, reject raw world images and match each import to a slot in order.
 Functions require a code entry and ordinal. Other kinds use the
-[sentinel targets](plan.md#the-sim-section-in-order).
+[sentinel targets](plan.md#the-code-table).
 
 1. Reserve page-aligned extents. Commit RW and copy text and constants.
 2. Check interface and signature before binding a function to its export
@@ -110,10 +113,10 @@ Functions require a code entry and ordinal. Other kinds use the
 
 ## 6. What the stub refuses
 
-`PKM20` means plan or image bytes could not be verified or obtained. `PKM21` covers invalid plans and slot or
-ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image
+`PKM20` means that the bytes of a plan, a code table or an image could not be verified or obtained. `PKM21` covers
+invalid plans, a code table for another plan or processor, and slot or ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image
 in a world plan. Status 100 means OS allocation, protection or registration failed, or the store refused a read.
-Status 101 means the code pool could not supply an extent (`BUD04`).
+Status 101 means the code pool could not supply an extent, or the system refused to commit it (`BUD04`).
 
 ## 7. Retirement
 

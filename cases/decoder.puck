@@ -50,6 +50,8 @@ fn decode(op: u8) -> Step {
   }
 }
 
+workload(op: u8) { decode(op = op) }
+
 // The same as one value, where the choice in a group is the end of its arm.
 fn decoded(op: u8) -> Step {
   let field = (op >> 3) & 7
@@ -86,6 +88,8 @@ fn decoded(op: u8) -> Step {
     }
   }
 }
+
+workload(op: u8) { decoded(op = op) }
 
 // The same by a table that says it for each byte: 16 rows of 16, the act in the high digit and the cycles in the low one.
 const table: [u8; 256] = [

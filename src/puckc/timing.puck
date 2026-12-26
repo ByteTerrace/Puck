@@ -1,6 +1,6 @@
-/// `puckc times`: how long the compiler takes for the standard library, the node and each world, with nothing kept from
-/// before and then with what the first build kept, beside the times in `spec/times.txt`. The least of several builds
-/// counts, as other work on the computer only makes one longer.
+/// `puckc times`: how long the compiler takes for the standard library, the node and each world, with an empty cache
+/// and then with what the first build cached, beside the times in `spec/times.txt`. The least of several builds counts,
+/// as other work on the computer only makes one longer.
 raw module Timing
 import Builds
 import Columns
@@ -11,9 +11,9 @@ import Measuring
 import Messages
 import Os
 import Paths
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Texts
 import Twice
@@ -95,7 +95,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "",
     )
   }
-  // A build with nothing kept from before begins with a folder that it clears.
+  // A build with an empty cache begins with a folder that it clears.
   m.shared = ""
   let file = m.room.joined([home, "/spec/times.txt"])
   let board = m.read(file) else ""
@@ -108,11 +108,11 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.room.push_all(&written, Measuring.brand(&m.room))
   m.room.push_all(&written, "\n# the least of ")
   m.room.push_number(&written, runs)
-  m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
+  m.room.push_all(&written, " builds with an empty cache, then with what that build cached\n")
   m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
   m.room.push_all(
     &written,
-    "# each edit-... is the program before the edit, then a save of it with what the session and the files kept\n",
+    "# each edit-... is the program before the edit, then a save of it with what the session and the cache have\n",
   )
   let jobs = stack(Lists.List(Job))
   if not list_jobs(&m, home, &jobs) { return 1 }
@@ -276,12 +276,12 @@ positional fn build(
   if not Workspace.give(&m, &l, &s, job.paths) { return false }
   let read = Shell.now()
   s.makes = true
-  if not Shelves.check(&m, &s, out) {
+  if not SessionCache.check(&m, &s, out) {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return false
   }
   let checked = Shell.now()
-  Shelves.put(&m, &s, out)
+  SessionCache.put(&m, &s, out)
   if Messages.say(&m, &s) { return false }
   var is_done = b.make_all(&s)
   let made = Shell.now()

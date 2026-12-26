@@ -16,18 +16,18 @@
 module Inliner
 import Arenas
 import Bounds
+import BuildCaches
+import CachedSteps
 import Edges
 import Edited
 import Evaluator
 import Facts
-import KeptSteps
 import Lists
 import Loops
 import Pir
 import PirText
 import Regions
 import Spans
-import KeptStores
 import Texts
 import Unused
 
@@ -135,20 +135,20 @@ export struct Own {
   was_leaf: bool = false
 }
 
-/// What the pass asked when it was at a function that was kept: the functions, and the bits of [answers].
+/// What the pass asked when it was at a function that was cached: the functions, and the bits of [answers].
 export struct Asked { symbols: [u32] = [] answers: [u32] = [] digest: [u8] = "" }
 
-/// What stays of the passes, so that the steps of a function that was kept can be made again.
+/// What stays of the passes, so that the steps of a function that was cached can be made again.
 export struct Work {
   all: &[Own]                  // By the symbols of the functions.
   given: Lists.List(Bounds.Range)
-  asked: &[Asked]              // The same, where something may have been kept.
+  asked: &[Asked]              // The same, where something may have been cached.
   places: &[u32]               // Where each function stands in the order of [make].
   answers: Lists.List(u32)     // Those of the key that is under way.
   again: bool                  // Whether [together] makes a function again, for which the answers are those of then.
   order: Order                 /// What somebody asked for, or nothing.
   /// By the symbols of the functions those that go into them beside what the limits say ([Invited]), and of those the
-  /// place in [Edited.Code.aside], from 1, of what others get of them, if [KeptSteps] has it nowhere.
+  /// place in [Edited.Code.aside], from 1, of what others get of them, if [CachedSteps] has it nowhere.
   invited: &[[u32]]
   guests: &[u32]
   turn: Lists.List(u32)        /// The functions, each behind those that it calls, once [gather] is done.
@@ -183,16 +183,16 @@ export positional fn run(
   m: &Pir.Module,
   says: [Says],
   w: &Work,
-  keys: &KeptSteps.Keys,
-  store: &KeptStores.Store,
+  keys: &CachedSteps.Keys,
+  cache: &BuildCaches.Cache,
 ) {
-  gather(&c, &to, &m, says, &w, &keys, &store)
-  finish(&c, &to, &m, &w, &keys, &store)
+  gather(&c, &to, &m, says, &w, &keys, &cache)
+  finish(&c, &to, &m, &w, &keys, &cache)
 }
 
 /// Puts the functions of [m] into each other, of which [says] says more. A function that changes gets new rows at the
-/// end of the tables. The others keep theirs. If [keys] was opened to keep what passes make, one that follows from the
-/// same as in an earlier build comes from [store]: [m] has only its head then, and [tell_again] makes its steps with
+/// end of the tables. The others keep theirs. If [keys] was opened to cache what passes make, one that follows from the
+/// same as in an earlier build comes from [cache]: [m] has only its head then, and [tell_again] makes its steps with
 /// what is in [w].
 export positional fn gather(
   c: &Edited.Code,
@@ -200,8 +200,8 @@ export positional fn gather(
   m: &Pir.Module,
   says: [Says],
   w: &Work,
-  keys: &KeptSteps.Keys,
-  store: &KeptStores.Store,
+  keys: &CachedSteps.Keys,
+  cache: &BuildCaches.Cache,
 ) {
   w.all = c.rows.zeros(m.symbols.count)
   let all = &w.all
@@ -237,7 +237,7 @@ export positional fn gather(
     }
   }
   for symbol in order.used() {
-    make(&c, &to, &m, &w, symbol, &keys, &store)
+    make(&c, &to, &m, &w, symbol, &keys, &cache)
     if c.is_short() { return }
     c.tidy(&m, false)
   }
@@ -250,11 +250,11 @@ export positional fn finish(
   to: &Edited.Written,
   m: &Pir.Module,
   w: &Work,
-  keys: &KeptSteps.Keys,
-  store: &KeptStores.Store,
+  keys: &CachedSteps.Keys,
+  cache: &BuildCaches.Cache,
 ) {
   if c.is_short() { return }
-  tell(&c, &to, &m, &w, w.turn.used(), &keys, &store)
+  tell(&c, &to, &m, &w, w.turn.used(), &keys, &cache)
 }
 
 /// What others get of the function [symbol] behind [gather], also where [m] has only its head. [bring] made that then.
@@ -263,7 +263,7 @@ export positional fn whole_of(
   m: &Pir.Module,
   w: &Work,
   symbol: u32,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
 ) -> Pir.Function {
   return steps_of(&c, &m, w.all[symbol] else Own(), symbol, &keys)
 }
@@ -276,7 +276,7 @@ positional fn list(
   all: &[Own],
   order: &Lists.List(u32),
   all_of_them: bool,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
 ) {
   order.count = 0
   for k in 0..length(all) { all[k].met = .new }
@@ -296,7 +296,7 @@ positional fn list(
       let f = m.functions.get(own.row - 1) else { break }
       // The last is done first.
       if keys.is_gone(symbol) {
-        let calls = (keys.codes[symbol] else KeptSteps.Code()).calls
+        let calls = (keys.codes[symbol] else CachedSteps.Code()).calls
         for i in 0..length(calls) {
           let call = calls[length(calls) - 1 - i]
           if call % 2 == 0 { open_one(&c, &all, call / 2, &open, all_of_them) }
@@ -394,13 +394,13 @@ positional fn hand(
   }
 }
 
-// Takes what was kept of [tell] for one function: its calls in their order, each with the place of what it calls and
+// Takes what was cached of [tell] for one function: its calls in their order, each with the place of what it calls and
 // the ranges that it hands over, if that is noted.
 positional fn hand_all(
   c: &Edited.Code,
   given: &Lists.List(Bounds.Range),
   all: &[Own],
-  k: &KeptSteps.Keys,
+  k: &CachedSteps.Keys,
   numbers: [u32],
 ) {
   let r = stack(Reader(words = numbers))
@@ -423,8 +423,8 @@ positional fn tell(
   m: &Pir.Module,
   w: &Work,
   order: [u32],
-  keys: &KeptSteps.Keys,
-  store: &KeptStores.Store,
+  keys: &CachedSteps.Keys,
+  cache: &BuildCaches.Cache,
 ) {
   let said = stack(Lists.List(u32))
   let all = &w.all
@@ -434,7 +434,7 @@ positional fn tell(
     if not own.runs and not own.kept { continue }
     c.tidy(&m, false)
     let row: u32 = wrap(own.row - 1)
-    if keys.keeps {
+    if keys.caches {
       let f = m.functions.get(row) else { return }
       keys.begin(.told)
       keys.put_code(&m, f)
@@ -451,9 +451,11 @@ positional fn tell(
       keys.put(stack([wrap(u32(length(guests)))]))
       for one in guests {
         keys.put_code(&m, m.functions.get(wrap((all[one] else Own()).row - 1)) else Pir.Function())
-        for met in (keys.codes[one] else KeptSteps.Code()).met { keys.put(stack([bit(is_told(all[met] else Own()))])) }
+        for met in (keys.codes[one] else CachedSteps.Code()).met {
+          keys.put(stack([bit(is_told(all[met] else Own()))]))
+        }
       }
-      if keys.take(&c, &store, &m, row, false, &said) {
+      if keys.take(&c, &cache, &m, row, false, &said) {
         hand_all(&c, &w.given, &all, &keys, said.used())
         continue
       }
@@ -462,12 +464,12 @@ positional fn tell(
     said.count = 0
     let changed = tell_one(&c, &to, &m, &w, symbol, row, &keys, &said, false)
     if c.is_short() { return }
-    keys.give(&store, &m, row, said.used(), changed)
+    keys.give(&cache, &m, row, said.used(), changed)
   }
 }
 
 /// Has the module have the function [symbol] in row [row] as [run] left it, if it has only the head: for a pass behind
-/// it that finds nothing kept.
+/// it that finds nothing cached.
 export positional fn tell_again(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -475,7 +477,7 @@ export positional fn tell_again(
   w: &Work,
   symbol: u32,
   row: u32,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
 ) {
   if not keys.is_gone(symbol) { return }
   bring_with_guests(&c, &to, &m, &w, &keys, symbol)
@@ -487,7 +489,7 @@ positional fn bring_with_guests(
   to: &Edited.Written,
   m: &Pir.Module,
   w: &Work,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
   symbol: u32,
 ) {
   bring(&c, &to, &m, &w, &keys, [symbol])
@@ -505,7 +507,7 @@ export positional fn with_guests(
   work: &Work,
   f: Pir.Function,
   guests: [u32],
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
 ) -> Pir.Function? {
   if not take_guests(&c, &to, &m, &work, f, guests, &keys) { return none }
   return written(&c, &to, &into)
@@ -518,7 +520,7 @@ positional fn take_guests(
   work: &Work,
   f: Pir.Function,
   guests: [u32],
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
 ) -> bool {
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) { return false }
@@ -540,7 +542,7 @@ positional fn take_guests(
 }
 
 // Tells the function [symbol] in row [row], or that which others get where the module has only its head. Puts what its
-// calls hand over behind [said], if [keys] keeps that. Where that was done before, [is_again] says so. Returns whether
+// calls hand over behind [said], if [keys] caches that. Where that was done before, [is_again] says so. Returns whether
 // the function is another one now.
 positional fn tell_one(
   c: &Edited.Code,
@@ -549,7 +551,7 @@ positional fn tell_one(
   w: &Work,
   symbol: u32,
   row: u32,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
   said: &Lists.List(u32),
   is_again: bool,
 ) -> bool {
@@ -602,7 +604,7 @@ positional fn tell_one(
     let called = &all[step.symbol] else { continue }
     called.runs = true
     let is_noted = is_told(called)
-    if keys.keeps {
+    if keys.caches {
       c.rows.push(&said, keys.place(step.symbol))
       c.rows.push(&said, if is_noted then step.operands.count else 0)
     }
@@ -612,7 +614,7 @@ positional fn tell_one(
     for k in 0..step.operands.count {
       let range = facts.range(&c, c.read_at(at, k))
       hand(&c, &w.given, called, k, is_first, range)
-      if keys.keeps { put_range(&c, &said, range) }
+      if keys.caches { put_range(&c, &said, range) }
     }
   }
   for at in c.order(0) {
@@ -663,7 +665,7 @@ const is_once: u32 = 32
 
 // Puts into the key all that [make] reads: the steps of the function [f], what it asks about those that are called there,
 // and the steps of those that may go in, whose calls are asked about in turn.
-positional fn put_read(c: &Edited.Code, k: &KeptSteps.Keys, m: &Pir.Module, w: &Work, own: Own, f: Pir.Function) {
+positional fn put_read(c: &Edited.Code, k: &CachedSteps.Keys, m: &Pir.Module, w: &Work, own: Own, f: Pir.Function) {
   k.begin(.together)
   k.put(stack([bit(own.kept), bit(own.apart), bit(own.wide)]))
   k.put_code(&m, f)
@@ -716,23 +718,23 @@ positional fn make(
   m: &Pir.Module,
   w: &Work,
   symbol: u32,
-  keys: &KeptSteps.Keys,
-  store: &KeptStores.Store,
+  keys: &CachedSteps.Keys,
+  cache: &BuildCaches.Cache,
 ) {
   let own = &w.all[symbol] else { return }
   let row: u32 = wrap(own.row - 1)
   let f = m.functions.get(row) else { return }
   own.is_made = true
-  if keys.keeps {
+  if keys.caches {
     own.is_made = false
     put_read(&c, &keys, &m, &w, own, f)
     own.is_made = true
     let numbers = stack(Lists.List(u32))
-    if keys.take(&c, &store, &m, row, true, &numbers) {
+    if keys.take(&c, &cache, &m, row, true, &numbers) {
       own.size = numbers.get(0) else 0
       own.leaf = numbers.get(1) == 1
       own.hands_on = numbers.get(2) == 1
-      let code = keys.codes[symbol] else KeptSteps.Code()
+      let code = keys.codes[symbol] else CachedSteps.Code()
       if numbers.get(3) == 1 { count_copies(&m, &w.all, own, Pir.Function(), code.calls) }
       let from = w.eager.count
       for k in 4..numbers.count {
@@ -760,15 +762,15 @@ positional fn make(
   if done.everywhere { count_copies(&m, &w.all, own, done.f, []) }
   if goes_in_any(own) { keys.keep_first(&c, done.f) }
   note_eager(&c, &m, &w, &own, done.f)
-  if not keys.keeps { return }
+  if not keys.caches { return }
   let numbers = stack(Lists.List(u32))
   c.rows.push_all(&numbers, stack([own.size, bit(own.leaf), bit(own.hands_on), bit(done.everywhere)]))
   for one in own.eager.each(w.eager.used()) { c.rows.push(&numbers, wrap(4 * keys.place(one / 4)) | (one % 4)) }
-  keys.give(&store, &m, row, numbers.used(), done.changed)
+  keys.give(&cache, &m, row, numbers.used(), done.changed)
 }
 
 // Has the steps of those that may go into the function of the last key be there.
-positional fn bring_asked(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, w: &Work, keys: &KeptSteps.Keys) {
+positional fn bring_asked(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, w: &Work, keys: &CachedSteps.Keys) {
   let wanted = stack(Lists.List(u32))
   for k in 0..w.answers.count {
     if (w.answers.used()[k] else 0) & may_go != 0 { c.rows.push(&wanted, keys.symbol_at(k + 1)) }
@@ -776,15 +778,14 @@ positional fn bring_asked(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, 
   bring(&c, &to, &m, &w, &keys, wanted.used())
 }
 
-/// Makes what others get of the functions [symbols] again, where it was kept without its steps, and before that the
-/// same
-// of those that went into them. The last key stays.
+/// Makes what others get of the functions [symbols] again, where it was cached without its steps, and before that the
+/// same of those that went into them. The last key stays.
 export positional fn bring(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   w: &Work,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
   symbols: [u32],
 ) {
   let wanted = stack(Lists.List(u32))
@@ -820,7 +821,7 @@ export positional fn bring(
   w.again = false
 }
 
-positional fn want(c: &Edited.Code, w: &Work, keys: &KeptSteps.Keys, to: &Lists.List(u32), symbol: u32) {
+positional fn want(c: &Edited.Code, w: &Work, keys: &CachedSteps.Keys, to: &Lists.List(u32), symbol: u32) {
   if not keys.is_gone(symbol) or keys.has_first(symbol) { return }
   let own = &w.all[symbol] else { return }
   if own.is_wanted { return }
@@ -836,7 +837,7 @@ positional fn together(
   work: &Work,
   own: Own,
   f: Pir.Function,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
 ) -> Done {
   let all = &work.all
   let body = stack(Pir.Body)
@@ -868,7 +869,7 @@ positional fn together(
 }
 
 // Looks at each step of the function that [c] has, also at those of the functions that go in.
-positional fn go_through(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, keys: &KeptSteps.Keys) {
+positional fn go_through(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, keys: &CachedSteps.Keys) {
   var walk = c.walk(0)
   while walk.at != nowhere and not c.room.short bound nowhere {
     let at = walk.at
@@ -939,7 +940,7 @@ positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> P
 // Puts a function without calls in the place of each call that needs only some of its results, where what gives those is
 // no larger than [small_part]: `c.step(at).op` reads one number then and does not copy the whole row. Returns whether there was
 // one.
-positional fn narrow(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, keys: &KeptSteps.Keys) -> bool {
+positional fn narrow(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, keys: &CachedSteps.Keys) -> bool {
   let all = &work.all
   let order = c.order(0)
   if not any(for at in order { c.step(at).op == .call and c.give_count(at) >= most_whole }) { return false }
@@ -1021,7 +1022,14 @@ positional fn size_for(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, needed:
 }
 
 // Looks at the step [at], and returns whether others stand in its place now.
-positional fn visit(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, at: u32, keys: &KeptSteps.Keys) -> bool {
+positional fn visit(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  work: &Work,
+  w: &Caller,
+  at: u32,
+  keys: &CachedSteps.Keys,
+) -> bool {
   let all = &work.all
   c.settle(at)
   let step = c.step(at)
@@ -1068,7 +1076,9 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, at
   }
   c.begin()
   c.work_out(at)
-  if c.known_at(c.result(at)).count != 0 {
+  // What a number is at most may be what a call asks, so such a proof stays, and [Edited.known] looks behind it.
+  let says_top = step.op == .prove and step.operands.count > 1
+  if c.known_at(c.result(at)).count != 0 and not says_top {
     for v in c.gives(at) { let _ = c.add(Pir.Step(op = .constant, extra = c.known_at(v)), c.no_values(), [v], at) }
     c.remove(at)
     return true
@@ -1302,13 +1312,26 @@ positional fn stays_aside(c: &Edited.Code, all: [Own], w: &Caller, at: u32) -> b
 }
 
 // What others get of the function [symbol] when it goes into them. It can be another one in the module by now, or gone.
-positional fn steps_of(c: &Edited.Code, m: &Pir.Module, own: Own, symbol: u32, keys: &KeptSteps.Keys) -> Pir.Function {
+positional fn steps_of(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  own: Own,
+  symbol: u32,
+  keys: &CachedSteps.Keys,
+) -> Pir.Function {
   if keys.has_first(symbol) { return keys.first_of(&c, symbol) }
   return m.functions.get(own.row - 1) else Pir.Function()
 }
 
 // Puts the function that the step [at] calls in its place.
-positional fn put_in(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at: u32, keys: &KeptSteps.Keys) -> bool {
+positional fn put_in(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  all: &[Own],
+  w: &Caller,
+  at: u32,
+  keys: &CachedSteps.Keys,
+) -> bool {
   let symbol = c.step(at).symbol
   let own = all[symbol] else { return false }
   let guest = w.guests[symbol] else 0
@@ -1413,21 +1436,21 @@ example {
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   PirText.read(source = twins, to = &m, told = &told, from = &arena.source)
-  let store = stack(KeptStores.Store)
-  store.arena.over(stack([u8; 65536]))
-  store.room.open(&store.arena.source)
-  store.is_open = true
-  store.begin("x")
-  let keys = stack(KeptSteps.Keys)
+  let cache = stack(BuildCaches.Cache)
+  cache.arena.over(stack([u8; 65536]))
+  cache.room.open(&cache.arena.source)
+  cache.is_open = true
+  cache.begin("x")
+  let keys = stack(CachedSteps.Keys)
   keys.room.open(&arena.source)
-  keys.open(&m, &store)
+  keys.open(&m, &cache)
   let c = stack(Edited.Code)
   c.arena.over(stack([u8; 1 << 19]))
   c.room.open(&c.arena.source)
   c.rows.open(&arena.source)
-  run(&c, stack(Edited.Written), &m, stack([.kept, .kept, .none, .none]), stack(Work), &keys, &store)
+  run(&c, stack(Edited.Written), &m, stack([.kept, .kept, .none, .none]), stack(Work), &keys, &cache)
   not c.is_short()
-  // Only the loop of the first is quiet, so what is kept of that is not for the second.
+  // Only the loop of the first is quiet, so what is cached of that is not for the second.
   let quiet = stack([bool; 2])
   for k in 0..2 {
     let f = m.functions.get(u32(k)) else Pir.Function()

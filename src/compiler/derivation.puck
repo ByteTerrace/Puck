@@ -27,7 +27,7 @@ import Views
 
 /// What was derived.
 export struct Derived {
-  /// The steps of the program (`spec/plan.md` §6), and how many.
+  /// The steps of the program (`spec/plan.md` §7), and how many.
   program: Lists.List(u8)
   steps: u32
   /// What the new plan has no place for, and the fields that a `migrate` has to give a value, each with its length in

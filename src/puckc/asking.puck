@@ -4,13 +4,13 @@
 raw module Asking
 import Alterations
 import Answers
+import CachedModules
 import Checkout
 import Comments
 import Documents
 import Estimates
 import Grammar
 import Graphs
-import KeptModules
 import Kinds
 import Lists
 import Mentions
@@ -58,6 +58,7 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let all = stack(Lists.List(Shell.Path))
     m.room.push(&all, Shell.Path(text = asked))
     m.room.push_all(&all, paths.used())
+    if is_called and Estimates.is_whole(asked) { return Estimates.called_all(&m, all.used(), is_upper) }
     let rule = stack(Lists.List(u8))
     let code = Estimates.listing(&m, all.used(), is_upper, is_called, &rule)
     return if code != 0 or rule.count == 0 then code else say_callers(&m, paths.used(), asked)
@@ -1140,7 +1141,7 @@ positional fn is_called(a: &Answers.Answer, of: u32, name: [u8]) -> bool {
   for k in 0..a.table.pages.count {
     let made = page(&a, k).made
     if made == 0 { continue }
-    let m = &KeptModules.made_at(made)[0].module
+    let m = &CachedModules.made_at(made)[0].module
     if k == of {
       let symbol = Pir.find(of = &m, name = name) else { continue }
       if any(for step in m.steps.used() { step.op == .call and step.symbol == symbol }) { return true }

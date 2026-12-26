@@ -5,10 +5,10 @@
 /// without these values, and beside them the values of those constants whose names stand anywhere in its text.
 module ShownConstants
 import Arenas
+import CacheDigests
 import Growable
 import Indexes
 import Interfaces
-import KeptDigests
 import Lists
 import Pens
 import Supplies
@@ -59,7 +59,7 @@ export positional fn apart(face: &Interfaces.Interface, room: &Supplies.Supply) 
       let _ = p.long(lane.high)
     }
     let _ = made.string(one.name)
-    let _ = made.digest(KeptDigests.digest(&room, p.text.used()))
+    let _ = made.digest(CacheDigests.digest(&room, p.text.used()))
     if not p.is_whole() { return "" }
     room.push(&constants, Interfaces.Constant(name = one.name, type = one.type, lanes = []))
   }
@@ -69,7 +69,7 @@ export positional fn apart(face: &Interfaces.Interface, room: &Supplies.Supply) 
   rest.write(&room.from)
   if not Interfaces.pass(&rest, &bare) or not made.is_whole() or room.short { return "" }
   let digest = &made.text.used()[0..Pens.digest_bytes] else { return "" }
-  KeptDigests.hash(rest.text.used(), digest)
+  CacheDigests.hash(rest.text.used(), digest)
   return made.text.used()
 }
 
