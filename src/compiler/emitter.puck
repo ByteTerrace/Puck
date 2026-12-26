@@ -915,10 +915,12 @@ positional fn hold(k: &Walk) {
   f = Machine.Function(steps = w.steps, operands = w.asked, shapes = w.f.shapes, labels = w.f.labels)
   let flow = stack(Lives.Flow)
   if not flow.flow(&f, &supply) { return }
-  let own: &[u64] = supply.zeros(flow.words)
-  if supply.short { return }
-  for v: u32 in 0..length(w.f.shapes) {
-    if need_of_home(&w.choice, v) != 0 { let _ = BitWords.add(to = own, number = v) else { return } }
+  let count = length(w.f.shapes)
+  let own: &[u64] = supply.zeros(BitWords.words_for(count = count))
+  // Without memory for all of them the supply is short, which whoever asked for the code sees.
+  if count > 64 * length(own) { return }
+  for v: u32 in 0..count {
+    if need_of_home(&w.choice, v) != 0 { BitWords.add(to = own, number = v) }
   }
   for b in 0..flow.count {
     let set = flow.before[b * flow.words..] else { return }

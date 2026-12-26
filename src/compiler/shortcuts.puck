@@ -600,9 +600,9 @@ positional fn drop_unread(r: &Revisions.Revision) -> bool {
         let kept = r.keep(i, (v) { BitWords.contains(of = live, number = wrap(u32(v))) })
         if kept == 0 { r.drop(i) }
         if kept != o.defines {
-          for d in r.defines(o) { let _ = BitWords.remove(from = live, number = wrap(u32(d.value))) }
+          for d in r.defines(o) { BitWords.remove(from = live, number = wrap(u32(d.value))) }
           for u in r.uses(r.at(i)) {
-            if u.value >= 0 { let _ = BitWords.add(to = live, number = wrap(u32(u.value))) else { return false } }
+            if u.value >= 0 { Lives.hold(live, wrap(u32(u.value))) }
           }
           continue
         }

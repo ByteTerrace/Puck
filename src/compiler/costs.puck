@@ -474,9 +474,10 @@ positional fn has(c: &Cost, set: u32, number: u32) -> bool {
   return BitWords.contains(of = c.jumps(set), number = wrap(number - 1))
 }
 
-// A jump that comes behind as many as a set has bits for stands in none, and [rarer] asks for none of these.
+// A jump that comes behind as many as a set has bits for stands in none, and [rarer] asks for none of these. Nor does one
+// stand in the set 0, which is there where nobody asks for the jumps.
 positional fn add(c: &Cost, set: u32, number: u32) {
-  let _ = BitWords.add(to = &c.jumps(set), number = wrap(number - 1)) else { return }
+  BitWords.add(to = &c.jumps(set), number = wrap(number - 1)) else { return }
 }
 
 positional fn add_all(c: &Cost, set: u32, more: u32) {
@@ -640,7 +641,7 @@ positional fn is_inside(c: &Cost, l: Loop, at: u32) -> bool { return c.bit(l.ins
 // Without memory there is no word for it, which [graph] says.
 positional fn set_bit(c: &Cost, first: u32, base: u32, at: u32) {
   let bits = &c.bits.used()[first..] else { return }
-  let _ = BitWords.add(to = bits, number = sat(at - base)) else { return }
+  BitWords.add(to = bits, number = sat(at - base)) else { return }
 }
 
 struct Edge { from: u32 next: u32 }

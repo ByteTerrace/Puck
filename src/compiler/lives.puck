@@ -132,11 +132,18 @@ export positional fn is_read(b: &Flow, block: u32, v: u32) -> bool {
 
 /// Takes `live` from what is read behind the step `s` to what is read before it.
 export positional fn step(live: &[u64], s: Machine.Step, f: &Machine.Function) {
-  for d in s.defined(&f) { let _ = BitWords.remove(from = live, number = d.value) }
-  for u in s.used(&f) {
-    if u.value != Machine.nothing { let _ = BitWords.add(to = live, number = u.value) else { return } }
-  }
+  for d in s.defined(&f) { BitWords.remove(from = live, number = d.value) }
+  for u in s.used(&f) { if u.value != Machine.nothing { hold(live, u.value) } }
 }
+
+/// Notes in `live`, which has a bit for each value of its function, that `v` is still read.
+export positional fn hold(live: &[u64], v: u32) {
+  BitWords.add(to = live, number = v) else { the_function_has_no_such_value() }
+}
+
+// Ends the program with a fault, which tells the name of this function. A set that lacks a value that is read would have
+// another one take its register.
+fn the_function_has_no_such_value() { while true bound 1 { } }
 
 /// Finds the blocks of `f` and what is read between them. Returns `false` if [supply] is short.
 export positional fn flow(b: &Flow, f: &Machine.Function, supply: &Supplies.Supply) -> bool {
@@ -217,7 +224,7 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
       let s = steps[i] else { return false }
       let weight = 1u64 << (3 * min(l.depth[i] else 0, deepest))
       for d in s.defined(&f) {
-        let _ = BitWords.remove(from = live, number = d.value)
+        BitWords.remove(from = live, number = d.value)
         l.begin(d.value, sat(2 * i + 1), weight, &supply)
       }
       if s.what == .call {
@@ -226,7 +233,7 @@ export positional fn gather(l: &Lives, f: &Machine.Function, more: u32, supply: 
       }
       for u in s.used(&f) {
         if u.value == Machine.nothing { continue }
-        let _ = BitWords.add(to = live, number = u.value) else { return false }
+        hold(live, u.value)
         l.read(u.value, sat(2 * start), sat(2 * i + 1), weight, &supply)
       }
     }
