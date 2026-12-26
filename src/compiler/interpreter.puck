@@ -985,6 +985,11 @@ positional fn plan(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pi
   row.first = top(a.kind)
   row.second = top(b.kind)
   if u8(op) >= u8(Pir.Op.vector) { return }
+  if op == .prove and step.operands.count > 1 {
+    // What a number is at most is asked on the long way.
+    row.op = .nothing
+    return
+  }
   let is_one = type.lanes == 1 and a.lanes == 1 and b.lanes == 1
   let is_each = type.lanes > 1
       and (a.lanes == type.lanes or a.lanes == 1)
@@ -1998,7 +2003,10 @@ positional fn works(r: &Run) -> Stop {
   r.known(step, 2, &c)
   let type = (r.body.values[step.results.at] else Pir.Value()).type
   let proved = step.extra.of(r.body.numbers) else []
-  if step.op == .prove { r.claim(&a) }
+  if step.op == .prove {
+    r.claim(&a)
+    if step.operands.count > 1 and not is_below(&a, step.number, &b) { return .refused }
+  }
   let row = &r.rows[r.now.at] else { return .unknown }
   // The carry of a sum is the value behind it.
   let out = &r.own()[row.to..u64(row.to) + type.lanes + (if step.op.has_carry() then 1 else 0)] else { return .full }
@@ -2036,6 +2044,11 @@ positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known
           or (op >= u8(Pir.Op.equal) and op <= u8(Pir.Op.at_least) and not kind.is_float())) {
     r.saw_condition(at, (out[0] else 0) != 0, false)
   }
+}
+
+// Whether [a] and [less] more are at most [b], each one whole number.
+positional fn is_below(a: &Evaluator.Known, less: i64, b: &Evaluator.Known) -> bool {
+  return Evaluator.number(a.type.kind, a.bits_at(0)) + i256(less) <= Evaluator.number(b.type.kind, b.bits_at(0))
 }
 
 positional fn claim(r: &Run, a: &Evaluator.Known) {

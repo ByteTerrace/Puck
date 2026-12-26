@@ -714,6 +714,8 @@ positional fn version(
         param.behind = 0
       }
       if param.times != nowhere { param.times = places[param.times] else nowhere }
+      param.top.of = places[param.top.of] else nowhere
+      param.second_top.of = places[param.second_top.of] else nowhere
       c.rows.push(&m.params, param)
     }
     made.params.count = wrap(m.params.count - made.params.at)

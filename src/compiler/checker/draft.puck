@@ -408,6 +408,15 @@ export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: b
   return d.code.result(d.put_after(after, row, [value], [d.value(type, range, known.label)]))
 }
 
+/// [value] with a step behind it that says that it and [less] more are at most [top].
+export positional fn prove_top(d: &Draft, value: u32, top: u32, less: i32) -> u32 {
+  let made = d.prove(value, d.known(value)[0].range, true, nowhere)
+  let at = d.code.maker(made)
+  d.code.set_reads(at, [value, top])
+  if let step = &d.code.steps.used()[at] { step.number = less }
+  return made
+}
+
 /// Puts the steps behind the mark [from] that only make an address of another, for one of [reads], behind the last step
 /// there that is a call, reads or writes memory, has regions or chooses by what a call says. So a call that reads them
 /// has its addresses made when all else that it is given is there.

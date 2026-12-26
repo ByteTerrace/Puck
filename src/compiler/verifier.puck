@@ -255,6 +255,7 @@ const refusals: [Refusal] = [
   ),
   (.convert, .raw, "n", "cannot convert `{a}` to `{r}`. See `spec/pir.md` §3 for supported conversions."),
   (.prove, .prove, "ar", "needs matching integer or fixed-point input and result types, found `{a}` and `{r}`"),
+  (.prove, .prove, "bn", "compares whole numbers of one lane and at most 64 bits with `at most`, found `{l}`"),
   (
     .vector,
     .vector,
@@ -671,6 +672,10 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
     let table = c.module.tables.get(named.table - 1) else { return false }
     return table.type == c.result()
   }
+  // The operand that a number is at most counts as much as a fact can be of ([Facts.is_word]).
+  if op == .prove and step.operands.count > 1 {
+    return step.operands.count == 2 and is_counted(c.operand(0)) and is_counted(c.operand(1))
+  }
   if op == .address {
     let function = c.module.functions.get(named.function - 1) else { return named.table != 0 or named.cell }
     return function.stage == .none and function.effect != .gpu
@@ -954,6 +959,92 @@ positional fn match_results(c: &Check) {
 
 // ---- calls
 
+// Whether [t] is one whole number of at most 64 bits.
+positional fn is_counted(t: Pir.Type) -> bool { return t.lanes == 1 and t.kind.is_integer() and t.kind.bytes() <= 8 }
+
+// The value that has the number of [number], behind what was proved of it and other types that hold it.
+positional fn plain(c: &Check, number: u32) -> u32 {
+  var here = number
+  for _ in 0..length(c.body.steps) {
+    let step = c.body.steps[c.value_of(here).step] else { break }
+    let next = Pir.reads(of = &c.body, step = step)[0] else { break }
+    if step.op != .prove and (step.op != .convert or not is_counted(c.type_of(next))) { break }
+    here = next
+  }
+  return here
+}
+
+// Between which numbers [number] lies, by its type and by what was proved of it on the way.
+positional fn between(c: &Check, number: u32) -> Known {
+  let first = c.type_of(number).kind
+  let bits = min(first.bytes(), 8) * 8
+  var all = Known(low = 0, high = (1i256 << bits) - 1, nonzero = false)
+  if first.is_signed() {
+    all = Known(low = -(1i256 << (max(bits, 1) - 1)), high = (1i256 << (max(bits, 1) - 1)) - 1, nonzero = false)
+  }
+  var here = number
+  for _ in 0..length(c.body.steps) {
+    let own = c.known(here)
+    all.low = max(all.low, own.low)
+    all.high = min(all.high, own.high)
+    let step = c.body.steps[c.value_of(here).step] else { break }
+    let next = Pir.reads(of = &c.body, step = step)[0] else { break }
+    if step.op != .prove and (step.op != .convert or not is_counted(c.type_of(next))) { break }
+    if not c.type_of(next).kind.is_signed() { all.low = max(all.low, 0) }
+    here = next
+  }
+  return all
+}
+
+// Whether the code says that the value [low] and [less] more are at most the value [high]: by their numbers, by a
+// `prove` that gives [low], or because its own function was called so.
+positional fn is_below(c: &Check, low: u32, less: i64, high: u32) -> bool {
+  let end = c.plain(high)
+  if c.between(low).high + less <= c.between(high).low { return true }
+  var here = low
+  for _ in 0..length(c.body.steps) {
+    if here == end { return less <= 0 }
+    let step = c.body.steps[c.value_of(here).step] else { break }
+    let reads = Pir.reads(of = &c.body, step = step)
+    if step.op == .prove and length(reads) == 2 and step.number >= less {
+      let top = reads[1]
+      if c.plain(top) == end or c.between(top).high <= c.between(high).low { return true }
+    }
+    if step.op != .prove and (step.op != .convert or not is_counted(c.type_of(reads[0] else Pir.nowhere))) { break }
+    here = reads[0] else { break }
+  }
+  if u64(here) >= length(c.body.params) or u64(end) >= length(c.body.params) { return false }
+  let own = c.body.params[here]
+  return (own.top.of == end and own.top.less >= less) or (own.second_top.of == end and own.second_top.less >= less)
+}
+
+// Whether the function says of a parameter that it is at most another one, so that whoever calls it has to prove that.
+positional fn asks(c: &Check, of: Pir.Function) -> bool {
+  return any(for one in of.params.each(c.module.params.used()) { one.top.of != Pir.nowhere })
+}
+
+// Holds the call to what the function [g] rests on of its parameters.
+positional fn check_tops(c: &Check, g: Pir.Function) {
+  let params = g.params.each(c.module.params.used())
+  for k in 0..g.params.count {
+    let one = params[k] else { break }
+    for top in stack([one.top, one.second_top]) {
+      if top.of == Pir.nowhere or c.told.used > 0 { continue }
+      let low = c.read(k)
+      let high = c.read(top.of)
+      if c.is_below(low, top.less, high) { continue }
+      c.x = top.less
+      c.tell("PIR14 Function @{f}: call to @{s} does not prove that `")
+      c.put_value(low)
+      c.tell("`")
+      if top.less != 0 { c.tell(" and {x} more") }
+      c.tell(" is at most `")
+      c.put_value(high)
+      c.tell("`. Give the call what `prove` says that of.")
+    }
+  }
+}
+
 positional fn check_call(c: &Check) {
   let step = c.step
   let place = c.place(step.symbol)
@@ -1001,6 +1092,7 @@ positional fn check_call(c: &Check) {
   c.match_lists("@{s}'s arguments")
   c.want_outcomes(g)
   c.match_results()
+  if c.told.used == 0 { c.check_tops(g) }
   c.x = step.extra.count
   c.y = g.takes.count
   c.must(c.x == c.y, "PIR09 Function @{f}: call gives @{s} {x} of the {y} things that it leaves open.")
@@ -1043,6 +1135,10 @@ positional fn check_filler(c: &Check, g: Pir.Function, asks: Pir.Opening, symbol
   c.name = g.name
   c.must(place.function != 0, "PIR09 Function @{f}: @{z}, given to @{s}, is not defined in this module.")
   let block = c.module.functions.get(place.function - 1) else Pir.Function()
+  c.must(
+    not c.asks(block),
+    "PIR14 Function @{f}: @{z} asks how its parameters lie to each other, and @{s} proves nothing of that.",
+  )
   let open = c.open_types(block)
   c.x = open
   c.y = c.types
@@ -1079,6 +1175,10 @@ positional fn check_split(c: &Check) {
   let place = c.place(c.step.symbol)
   c.must(place.function != 0, "PIR09 Function @{f}: `split` body @{s} is not defined in this module.")
   let steps = c.module.functions.get(place.function - 1) else Pir.Function()
+  c.must(
+    not c.asks(steps),
+    "PIR14 Function @{f}: `split` proves nothing of how the parameters of @{s} lie to each other.",
+  )
   c.what = PirText.effect_name(steps.effect)
   c.must(
     steps.stage == .none and steps.inbound == .puck and allows(c.effect, steps.effect),
@@ -1136,6 +1236,13 @@ positional fn check_effect(c: &Check) {
   if step.op == .push { c.check_push() }
   if step.op == .split { c.check_split() }
   if step.op == .call { c.check_call() }
+  if step.op == .address {
+    c.name = step.symbol
+    c.must(
+      not c.asks(c.module.functions.get(c.place(step.symbol).function - 1) else Pir.Function()),
+      "PIR14 Function @{f}: whoever has the address of @{s} can call it and prove nothing of how its parameters lie to each other.",
+    )
+  }
 }
 
 // The member of push block [block] that has the name [name], or `none`.
@@ -1451,6 +1558,20 @@ positional fn check_head(c: &Check) {
     c.must(
       not is_said or (c.fits('p', c.type_of(k)) and (by == Pir.nowhere or (by < count and c.fits('w', c.type_of(by))))),
       "PIR10 {F} the bytes behind its parameters do not match them. Give a number of bytes only to a `ptr`, and count them by a `u64` parameter.",
+    )
+  }
+  for k in 0..count {
+    let param = c.body.params[k] else { break }
+    for top in stack([param.top, param.second_top]) {
+      if top.of == Pir.nowhere { continue }
+      c.must(
+        param.top.of != Pir.nowhere and top.of < count and is_counted(c.type_of(k)) and is_counted(c.type_of(top.of)),
+        "PIR10 {F} `at most` compares two parameters that are whole numbers of one lane and at most 64 bits.",
+      )
+    }
+    c.must(
+      param.top.of == Pir.nowhere or (f.stage == .none and f.inbound == .puck),
+      "PIR14 {F} nobody proves how its parameters lie to each other, since it is not called from Puck.",
     )
   }
   for k in 0..count { c.check_type(c.type_of(k), "a parameter or result") }
@@ -1984,4 +2105,67 @@ example {
     let said = w.written() else ""
     wrong == 3 or (said[0..58] else "") == "PIR09 Functions of one call cycle state different limits: "
   }
+}
+
+// What a function rests on of how its parameters lie to each other, and what a call has to say of that.
+const rests: [u8] = """
+fn @g(%a: u64 at most %b, %b: u64 at most %a, %i: u32 at most %b less 1) -> (u64) effect pure {
+  return %a
+}
+"""
+
+// What [verify] says of a function that calls [rests] with [steps] in front, and nothing for one that is right. The
+// text of the module is the same once it was read and written.
+positional fn said_of(params: [u8], steps: [u8], w: &Texts.Writer) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let m = stack(Pir.Module)
+  w.clear()
+  let caller = room.joined(["module m\n\nfn @f(", params, ") -> (u64) effect node {\n", steps, "  return %r\n}\n"])
+  let source = room.joined([caller, "\n", rests, "\n"])
+  if not PirText.read(source = source, to = &m, told = &w, from = &arena.source) { return false }
+  let text = stack(Lists.List(u8))
+  return verify(of = &m, told = &w, from = &arena.source)
+      and PirText.write(to = &text, of = &m, from = &arena.source)
+      and text.used() == source
+}
+
+const three: [u8] = "%x: u64, %y: u64, %k: u32"
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  // The caller says all three, and the second of two that are equal by what it said of the first.
+  let most = "0, 18446744073709551615 at most"
+  let room = stack([u8; 1024])
+  let t = stack(Texts.Writer(to = room))
+  t.write("  %a = prove %x, ")
+  t.write(most)
+  t.write(" %y\n  %b = prove %y, ")
+  t.write(most)
+  t.write(" %a\n  %i = prove %k, 0, 4294967295 at most %y less 1\n  %r = call @g(%a, %b, %i) -> (u64)\n")
+  said_of(three, t.written() else "", &w)
+  // It was called with such numbers itself.
+  said_of(
+    "%x: u64 at most %y, %y: u64 at most %x, %k: u32 at most %y less 1",
+    "  %r = call @g(%x, %y, %k) -> (u64)\n",
+    &w,
+  )
+  // The numbers show it.
+  said_of("", "  %x = const u64 8\n  %k = const u32 7\n  %r = call @g(%x, %x, %k) -> (u64)\n", &w)
+  not said_of("", "  %x = const u64 8\n  %k = const u32 8\n  %r = call @g(%x, %x, %k) -> (u64)\n", &w)
+  w.written() == "PIR14 Function @f: call to @g does not prove that `%k` and 1 more is at most `%x`. Give the call what `prove` says that of."
+  not said_of(three, "  %r = call @g(%x, %y, %k) -> (u64)\n", &w)
+  w.written() == "PIR14 Function @f: call to @g does not prove that `%x` is at most `%y`. Give the call what `prove` says that of."
+  // Nobody asks who comes by its address, and a word of a vector is no number.
+  not said_of("%x: u64", "  %q = address @g\n  %r = const u64 0\n", &w)
+  Texts.starts_with(text = w.written() else "", front = "PIR14 Function @f: whoever has the address of @g can call it")
+  not said_of("%x: u32x4 at most %y, %y: u32", "  %r = const u64 0\n", &w)
+  Texts.starts_with(text = w.written() else "", front = "PIR10 ")
+  not said_of("%x: fixed64, %y: u64", "  %q = prove %x, 0, 1 at most %y\n  %r = const u64 0\n", &w)
+  Texts.starts_with(text = w.written() else "", front = "PIR04 ")
+  // One way round is not the other.
+  not said_of("%x: u64 at most %y, %y: u64, %k: u32", "  %r = call @g(%x, %y, %k) -> (u64)\n", &w)
+  w.written() == "PIR14 Function @f: call to @g does not prove that `%y` is at most `%x`. Give the call what `prove` says that of."
 }

@@ -39,6 +39,8 @@ export struct Fact { low: u32 high: u32 gap: i128 }
 
 export struct Facts {
   about: Lists.List(About)
+  always: Lists.List(Fact)  /// What holds everywhere, since whoever calls the function proved it.
+  tied: bool               /// Whether a [Pir.Op.prove] says how two values lie to each other ([tie]).
   known: Lists.List(Fact)  /// What holds here. One who learns it for a region takes it back behind that.
   tops: u32                // How many values have an [About.top].
   left: u32                // How many steps [turning] may still look at for one question.
@@ -161,6 +163,29 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Ran
 export positional fn term(f: &Facts, c: &Edited.Code, value: u32) -> Term {
   if let number = constant(&c, value) { return Term(plus = number) }
   return Term(of = f.class(value))
+}
+
+/// Learns what is said of how the [params] of the function lie to each other.
+export positional fn begin(f: &Facts, c: &Edited.Code, params: [Pir.Param]) {
+  let own = c.params(0)
+  for k in 0..length(params) {
+    for top in stack([params[k].top, params[k].second_top]) {
+      if top.of == nowhere { continue }
+      let low = f.term(&c, own[k] else nowhere)
+      let high = f.term(&c, own[top.of] else nowhere)
+      c.room.push(&f.always, Fact(low = low.of, high = high.of, gap = top.less))
+    }
+  }
+}
+
+/// Learns what a [Pir.Op.prove] at [at] says of how its operands lie to each other. That holds in its region behind it.
+export positional fn tie(f: &Facts, c: &Edited.Code, at: u32) {
+  let step = c.step(at)
+  if step.operands.count < 2 { return }
+  let low = f.term(&c, c.read_at(at, 0))
+  let high = f.term(&c, c.read_at(at, 1))
+  f.tied = true
+  c.room.push(&f.known, Fact(low = low.of, high = high.of, gap = wrap(low.plus + step.number - high.plus)))
 }
 
 /// Notes how the result of the step [at] lies to its operands.

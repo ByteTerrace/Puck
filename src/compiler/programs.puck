@@ -300,6 +300,22 @@ export positional fn weave_ordered(
   return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(KeptStores.Store), &told, Watch())
 }
 
+/// Has the functions [roots] of [m] rest on nothing that one who calls them would have to prove of their parameters.
+/// They are called from outside of the code: by a system, a host or a page, where no verifier looks.
+export positional fn free_roots(room: &Supplies.Supply, m: &Pir.Module, roots: [u32]) {
+  for k in 0..m.functions.count {
+    let f = &m.functions.used()[k] else { break }
+    let is_root = any(for one in roots { one == f.name })
+    if not is_root or not any(for one in f.params.each(m.params.used()) { one.top.of != Pir.nowhere }) { continue }
+    f.params = room.put_all(&m.params, f.params.each(m.params.used()))
+    for i in 0..f.params.count {
+      let one = &m.params.used()[f.params.at + i] else { break }
+      one.top = Pir.Top()
+      one.second_top = Pir.Top()
+    }
+  }
+}
+
 positional fn weave_told(
   c: &Edited.Code,
   to: &Edited.Written,

@@ -208,7 +208,9 @@ export enum Op: u8 {
   narrow = 89            /// Gives the nearest number of a smaller type.
   wrap = 90              /// Gives the low bits.
   raw = 91               /// Gives the same bits as another type.
-  prove = 92             /// Gives its operand, which lies between the two numbers at [Step.extra].
+  /// Gives its first operand, which lies between the two numbers at [Step.extra]. With a second operand, that one and
+  /// [Step.number] more are at most the second.
+  prove = 92
   vector = 93            /// Gives a vector of its operands.
   extract = 94           /// Gives lane [Step.number].
   insert = 95            /// Gives the first with the second in lane [Step.number].
@@ -394,12 +396,19 @@ export struct Binding {
   numbered: bool = false  /// Whether there is one.
 }
 
+/// That a whole number and [less] more are at most the parameter [of], or nothing for [nowhere].
+export struct Top { of: u32 = nowhere less: i32 = 0 }
+
 /// What is said of a parameter of a function, beside its value.
 export struct Param {
   binding: Binding = Binding()
   holds: u32 = 0  /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
   times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or [nowhere].
   behind: u32 = 0  /// The shape of what lies there, in [Module.shapes], where it hangs on a type left open, or 0.
+  /// What the number is at most. [Verifier] asks each call for it, so the function may rest on it. One that is called
+  /// from where nobody asks says nothing here.
+  top: Top = Top()
+  second_top: Top = Top()  /// Another one, if there is a [top].
 }
 
 /// A result of a function.

@@ -927,7 +927,9 @@ positional fn visit(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, at
   }
   c.begin()
   c.work_out(at)
-  if c.known_at(c.result(at)).count != 0 {
+  // What a number is at most may be what a call asks, so such a proof stays, and [Edited.known] looks behind it.
+  let says_top = step.op == .prove and step.operands.count > 1
+  if c.known_at(c.result(at)).count != 0 and not says_top {
     for v in c.gives(at) { let _ = c.add(Pir.Step(op = .constant, extra = c.known_at(v)), c.no_values(), [v], at) }
     c.remove(at)
     return true
