@@ -373,6 +373,9 @@ fn browse(url: ptr) -> u32 {
   return if length(own) == 3 and Surroundings.thread(address(go), address(own), 1 << 20) then 1 else 0
 }
 
+// A browser in front of which nobody sits.
+fn ignore(url: ptr) -> u32 { return 1 }
+
 fn go(given: ptr) -> u32 {
   let own = &view_from_pointer(&[u64], given, 3)
   let b = &view_from_pointer(&[Jobs.Base], ptr(own[0]), 1)[0]
@@ -436,6 +439,14 @@ positional fn users(r: &TrialRuns.Run) {
     Credentials.forget_all(&j)
   }
   TrialRuns.teach(&r, "user", "")
+  let _ = Surroundings.swap(.show, address(ignore))
+  let from = Surroundings.now()
+  j.limit(1)
+  let is_there = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let took = sat(Surroundings.now() - from) / 1000000
+  TrialRuns.fails(&r, &j, "a user who never comes back from the browser", is_there, .late, "nobody signed in")
+  TrialRuns.hold(&r, "ends after the second that the job has", took >= 900 and took < 8000, j.room.decimal(took))
+  j.limit(0)
   let _ = Surroundings.swap(.show, before)
   let is_device = Entra.device_code(&j, &who, &app, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "a code for another device", is_device)
@@ -564,6 +575,18 @@ positional fn stand_in(r: &TrialRuns.Run, name: [u8], prints: [u8]) -> [u8] {
   return j.room.joined(["sh \"", path, "\""])
 }
 
+// A tool that fails after two seconds, and writes an `x` to the file `slow.done` when it gets that far.
+positional fn slow_tool(r: &TrialRuns.Run) -> [u8] {
+  let j = &TrialRuns.side(&r)[0]
+  let _ = TrialRuns.write(&r, "slow.done", "")
+  if j.variable("SystemRoot") != "" {
+    let text = "@echo off\r\nping -n 3 127.0.0.1 >nul\r\necho x>>\"%~dp0slow.done\"\r\nexit 1\r\n"
+    return j.room.joined(["\"", TrialRuns.write(&r, "slow.cmd", text), "\""])
+  }
+  let text = j.room.joined(["sleep 2\necho x >> \"", r.folder, "/slow.done\"\nexit 1\n"])
+  return j.room.joined(["sh \"", TrialRuns.write(&r, "slow.sh", text), "\""])
+}
+
 positional fn asked(r: &TrialRuns.Run, name: [u8], part: [u8]) -> bool {
   let j = &TrialRuns.side(&r)[0]
   let text = j.file(j.room.joined([r.folder, "/", name, ".asked"]), 65536) else ""
@@ -634,6 +657,14 @@ positional fn tools(r: &TrialRuns.Run) {
     .wrong,
     "no tenant",
   )
+  // It is run a second time to hear why it failed, and that run has what the first one left.
+  let slow = stack(AzureTools.Options(program = slow_tool(&r)))
+  j.limit(3)
+  let is_slow = AzureTools.azure_cli(&j, &who, &slow) and gets_in(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "a tool that takes too long to fail twice", is_slow, .late, "")
+  let ends = own.file(own.room.joined([r.folder, "/slow.done"]), 1024) else ""
+  TrialRuns.hold(&r, "its second run is cut short", count(for c in ends where c == 'x') < 2, ends)
+  j.limit(0)
   TrialRuns.end_job(&j)
 }
 

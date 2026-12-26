@@ -152,11 +152,11 @@ export positional fn unlock(b: &Base) {
   if atomic_exchange(u32, address(b.word), 0) == 2 { Surroundings.wake(address(b.word)) }
 }
 
-/// Lets go of the lock, waits until another thread calls [tell], and takes the lock again.
-export positional fn wait_for_news(b: &Base) {
+/// Lets go of the lock, waits until another thread calls [tell], for [milliseconds] at most, and takes the lock again.
+export positional fn wait_for_news(b: &Base, milliseconds: u32) {
   let seen = atomic_add(u32, address(b.turns), 0)
   unlock(&b)
-  Surroundings.wait(address(b.turns), seen, 1000000000)
+  Surroundings.wait(address(b.turns), seen, u64(milliseconds) * 1000000)
   lock(&b)
 }
 
@@ -337,9 +337,11 @@ export positional fn clear(j: &Job) {
   j.claims_count = 0
 }
 
-/// Notes [why], and says it by [parts]. Returns `false`, so that a function can return it.
+/// Notes [why], or [Why.late] once the time of [limit] is over, and says it by [parts]. Returns `false`, so that a
+/// function can return it.
 export positional fn fail(j: &Job, why: Why, parts: [[u8]]) -> bool {
-  j.why = why
+  // Whoever gives up at the end of the time knows only what it waited for in vain.
+  j.why = if is_over(&j) then .late else why
   j.status = 0
   j.code_count = 0
   j.text_count = 0
