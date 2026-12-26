@@ -19,6 +19,7 @@ import Edited
 import Elf
 import Executables
 import Inliner
+import Invited
 import KeptSteps
 import Linker
 import Lists
@@ -348,8 +349,17 @@ positional fn weave_told(
     order.others = first.order.notes.used()
   }
   together.order = order
-  Inliner.run(&c, &to, &m, says, &together, &keys, &store)
+  Inliner.gather(&c, &to, &m, says, &together, &keys, &store)
   order = together.order
+  let by = Weighed.system_of(&c.arena)
+  if order.side == .none and not order.is_noted and not order.by_limits and length(by) == 1 and not c.is_short() {
+    let weighed = stack(Invited.Told)
+    Invited.run(&c, &to, &m, &by[0], &together, &l, &store, &weighed)
+    l.weighed = weighed.all.count
+    l.priced = weighed.priced
+    l.invited = wrap(u32(count(for one in weighed.all.used() where one.is_in)))
+  }
+  Inliner.finish(&c, &to, &m, &together, &keys, &store)
   // Many went into all of their callers.
   keys.keep(&c, &m, roots)
   if not is_sound(&c, &m, keys.calls(&m), "inlining", &told) {
@@ -372,6 +382,7 @@ positional fn weave_told(
   }
   let calls = keys.calls(&m)
   keys.done_with(&c, &m)
+  c.aside.count = 0
   c.holder = holder
   if keys.wrong != 0 {
     told.write("the steps of `")

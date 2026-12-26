@@ -188,6 +188,11 @@ large one has a copy for each caller. A decision has no price where the block ha
 asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
 steps together, and at least 64, so its price can differ a little from the board's.
 
+The list is of the limits alone. In a program the model then [puts more in](../../spec/plan.md#functions-inside-of-others),
+which every other price and `measure` have too, but not `measure` with `--inside`, `--apart` or `--decisions`. With
+`PUCK_KEPT=1` a `link` says how many calls it weighed, how many of these prices it did not have from the last link, and
+how many calls got a copy.
+
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor

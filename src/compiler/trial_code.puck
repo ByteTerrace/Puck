@@ -311,6 +311,9 @@ export positional fn is_short(c: &Code) -> bool {
 
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
+  // Nobody asks how fast a trial is, and to weigh its calls would take longer than to make it.
+  c.desk.order.by_limits = true
+  c.web.order.by_limits = true
   if c.host.native and not (c.weave([], &told) and c.link(&told)) { return false }
   return c.host.web == null or c.lay_web(&told)
 }

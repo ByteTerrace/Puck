@@ -48,6 +48,7 @@ export enum Of: u32 {
   trial = 6       /// What came of the blocks of a module that were tried.
   maker = 7       /// The code of the compiler that makes one of these ([OwnCode]).
   whole = 8       /// That a module passed, by the texts of all that it is made of ([KeptWholes]).
+  invited = 9     /// What a function takes with a call in it and with a copy of what that calls.
 }
 
 /// What is known of a function: the digest of its text, or nothing as long as nobody asked, and the symbols that it

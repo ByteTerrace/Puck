@@ -1,0 +1,622 @@
+/// Lets the price model put functions into those that call them, where the limits of the [Inliner] kept them apart.
+///
+/// The limits go by sizes and by how many calls there are. The model says what a call takes with the callee inside and
+/// with it apart. It only ever invites: what the limits put in stays there, since the model has too little of what goes
+/// on around a call to say that one is worth its price.
+///
+/// This comes behind the limits and before the functions are told what all calls hand over. So each function has all
+/// that goes in by the limits, and what is weighed is a call that is left. Such a function and its copy with the callee
+/// inside are made beside the callee in a small module of their own, in which all else that they call does nothing.
+/// Nobody counted how their branches and loops go. So the price is that of the dearer way, with [Costs.few] elements
+/// where nobody knows how many there are, and with every guess right ([Costs.about]).
+///
+/// A program has many such calls. Those are weighed first that take the least to weigh, up to a part of the whole
+/// program, and of those that are worth it the ones go in first that save the most, up to a part of its bytes.
+///
+/// The price is always that of the code for every processor on [Cores.low], so that both images of a module and all
+/// programs have the same functions. What it was for code that is the same is in a [KeptStores.Store].
+raw module Invited
+import Arenas
+import Backend
+import Blocks
+import CodeAhead
+import Cores
+import Costs
+import CostsAhead
+import Crews
+import Edited
+import Inliner
+import KeptCode
+import KeptSteps
+import KeptStores
+import Linker
+import Lists
+import Merged
+import Pages
+import Pir
+import Selection
+import Spans
+import Supplies
+import Texts
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// How much dearer the call has to be than the copy, in percent of that, and by how many picoseconds at least. The
+/// price is a tenth more or less, and nobody counted anything for it. In the standard library a clock found no call
+/// that it has so much dearer to be the better one.
+export const margin: u64 = 25
+const least: u64 = u64(Cores.low.picoseconds) / Cores.low.cycles
+// What may be weighed, in sizes of the [Inliner]: a part of all functions that run, and so much more. A call takes the
+// size of its caller twice and that of its callee, and those that take the least come first. So a large program does not
+// take much longer to make, and a small one has all of its calls weighed.
+const part: u64 = 16
+const some: u64 = 8192
+// How much of the code of all functions the copies may add, in thousandths.
+const growth: u64 = 10
+// The bytes of code that a function has for each part of its size, about.
+const bytes_each: u64 = 7
+
+/// A call that was weighed, by the symbols of both functions: the picoseconds of the caller with it and with a copy in
+/// its place, and how many bytes the copies add.
+export struct Weighed {
+  caller: u32 = 0
+  callee: u32 = 0
+  apart: u64 = 0
+  inside: u64 = 0
+  bytes: i64 = 0
+  size: u32 = 0      // What it takes to weigh it.
+  is_in: bool = false
+  key: [u8] = ""     // Of its price, or nothing.
+}
+
+/// What came of it.
+export struct Told {
+  all: Lists.List(Weighed)
+  size: u64        // The sizes of all functions that run.
+  priced: u32      /// How many were priced now, and not in an earlier build.
+}
+
+// What the small module is made and priced with.
+struct Bench {
+  arena: Arenas.Arena
+  code: Edited.Code
+  made: Edited.Written
+  linker: Linker.Linker
+  linked: Linker.Linked
+  store: KeptStores.Store
+  cost: Costs.Cost
+  has_cost: bool
+}
+
+const kept_bytes: u32 = 24
+
+/// Weighs the calls of [m] that [Inliner.gather] left, and says in [Inliner.Work.invited] which functions go in. [l]
+/// will link [m].
+export positional fn run(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  by: &Pages.System,
+  w: &Inliner.Work,
+  l: &Linker.Linker,
+  store: &KeptStores.Store,
+  told: &Told,
+) {
+  let keys = &l.keys.steps
+  find(&c, &m, &w, &keys, &told)
+  limit(&c, &told)
+  if told.all.count == 0 { return }
+  let what = if keys.keeps then Selection.index(&c.rows, &m) else []
+  let missing = stack(Lists.List(u32))
+  for k in 0..told.all.count {
+    let one = &told.all.used()[k] else { break }
+    if is_kept(&c, &m, &w, &keys, what, &store, &one) and not store.proves { continue }
+    c.rows.push(&missing, k)
+  }
+  if missing.count != 0 { price_all(&c, &to, &m, &by, &w, &l, &store, missing.used(), &told) }
+  if c.is_short() { return }
+  choose(&c, &m, &w, &keys, &told)
+}
+
+positional fn row_of(m: &Pir.Module, w: &Inliner.Work, symbol: u32) -> Pir.Function {
+  return m.functions.get(wrap((w.all[symbol] else Inliner.Own()).row - 1)) else Pir.Function()
+}
+
+// Notes the calls that are weighed: those of functions that something calls, once for each two functions.
+positional fn find(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &KeptSteps.Keys, told: &Told) {
+  let runs: &[bool] = c.rows.zeros(m.symbols.count)
+  let met: &[u32] = c.rows.zeros(m.symbols.count)
+  let order = w.turn.used()
+  for i in 0..length(order) {
+    let symbol = order[length(order) - 1 - i]
+    let own = w.all[symbol] else { continue }
+    let is_run = runs[symbol] else false
+    if own.row == 0 or not (own.kept or is_run) { continue }
+    told.size = sat(told.size + own.size)
+    if keys.is_gone(symbol) {
+      let calls = (keys.codes[symbol] else KeptSteps.Code()).calls
+      for call in calls { note(&c, &w, symbol, call / 2, call % 2 == 0, &runs, &met, &told) }
+      continue
+    }
+    for step in row_of(&m, &w, symbol).steps.each(m.steps.used()) {
+      if step.op == .call or step.op == .split {
+        note(&c, &w, symbol, step.symbol, step.op == .call, &runs, &met, &told)
+      }
+    }
+  }
+}
+
+positional fn note(
+  c: &Edited.Code,
+  w: &Inliner.Work,
+  caller: u32,
+  callee: u32,
+  is_call: bool,
+  runs: &[bool],
+  met: &[u32],
+  told: &Told,
+) {
+  runs[callee] = true else { return }
+  let had = met[callee] else caller
+  if had == caller { return }
+  met[callee] = caller else { return }
+  let from = w.all[caller] else { return }
+  let one = w.all[callee] else { return }
+  if not is_call or one.row == 0 or one.apart or one.wide or one.circles { return }
+  let size = sat(sat(from.size * 2) + one.size)
+  c.rows.push(&told.all, Weighed(caller = caller, callee = callee, size = size))
+}
+
+// Leaves those calls of [told] that may be weighed, in their order.
+positional fn limit(c: &Edited.Code, told: &Told) {
+  let all = &told.all.used()
+  let order: &[u32] = c.rows.zeros(length(all))
+  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  c.rows.sort(items = &order, less = (a, b) {
+    let one = (all[a] else Weighed()).size
+    let other = (all[b] else Weighed()).size
+    if one != other then one < other else a < b
+  })
+  let most = sat(told.size / part + some)
+  var used: u64 = 0
+  for k in order {
+    let one = &all[k] else { break }
+    used = sat(used + one.size)
+    if used > most { one.caller = 0 }
+  }
+  var kept: u32 = 0
+  for k in 0..length(all) {
+    let one = all[k]
+    if one.caller == 0 { continue }
+    all[kept] = one else { break }
+    kept = sat(kept + 1)
+  }
+  told.all.truncate(kept)
+}
+
+// Whether [store] has the price of [one], which gets it.
+positional fn is_kept(
+  c: &Edited.Code,
+  m: &Pir.Module,
+  w: &Inliner.Work,
+  keys: &KeptSteps.Keys,
+  what: [Selection.Entry],
+  store: &KeptStores.Store,
+  one: &Weighed,
+) -> bool {
+  if not keys.keeps { return false }
+  keys.begin(.invited)
+  keys.put_code(&m, row_of(&m, &w, one.caller))
+  // Two that it calls can have the same code.
+  keys.put(stack([keys.place(one.callee)]))
+  keys.put_code(&m, row_of(&m, &w, one.callee))
+  // The machine code of both also hangs on what they name, as [KeptCode.key_of] has it.
+  for symbol in keys.names.met.used() {
+    let there = what[symbol] else Selection.Entry()
+    if there.what != .function {
+      KeptCode.put_other(&keys, &m, symbol, there)
+      continue
+    }
+    let f = m.functions.get(there.row) else { return false }
+    keys.put(stack([u8(there.what), u8(f.effect), u8(f.inbound)]))
+  }
+  one.key = c.rows.copy(keys.done())
+  if one.key == "" { return false }
+  let there = store.find(one.key)
+  if length(there) != kept_bytes { return false }
+  one.apart = Views.read_number(there, 0, 8, 0u64)
+  one.inside = Views.read_number(there, 8, 8, 0u64)
+  one.bytes = wrap(i64(Views.read_number(there, 16, 8, 0u64)))
+  return true
+}
+
+// ---- The small module
+
+// By the symbols of the functions of the module the names that they have in the small one: with their code, or with
+// code that does nothing.
+struct Names { whole: &[u32] empty: &[u32] }
+
+// Puts the rows of the function [f] of [from] behind those of [to].
+positional fn copied(r: &Supplies.Supply, from: &Pir.Module, f: Pir.Function, to: &Pir.Module) -> Pir.Function {
+  let rows = stack(Pir.Function)
+  rows = Pir.begin(of = &to)
+  r.push_all(&to.steps, f.steps.each(from.steps.used()))
+  r.push_all(&to.values, f.values.each(from.values.used()))
+  r.push_all(&to.regions, f.regions.each(from.regions.used()))
+  r.push_all(&to.operands, f.operands.each(from.operands.used()))
+  r.push_all(&to.numbers, f.numbers.each(from.numbers.used()))
+  r.push_all(&to.distances, f.distances.each(from.distances.used()))
+  r.push_all(&to.fillers, f.fillers.each(from.fillers.used()))
+  r.push_all(&to.names, f.names.each(from.names.used()))
+  Pir.finish(of = &to, function = &rows)
+  let made = stack(Pir.Function)
+  made = f
+  Pir.take_code(function = &made, rows = rows)
+  made.distances = rows.distances
+  made.fillers = rows.fillers
+  return made
+}
+
+// The function [f] of [from] with its head alone: it gives zeros.
+positional fn emptied(r: &Supplies.Supply, from: &Pir.Module, f: Pir.Function, to: &Pir.Module) -> Pir.Function {
+  let rows = stack(Pir.Function)
+  rows = Pir.begin(of = &to)
+  r.push_all(&to.values, f.values.each(from.values.used())[0..f.params.count] else [])
+  r.push_all(&to.names, f.names.each(from.names.used()))
+  let gives = f.gives.each(from.outcomes.used())
+  for k in 0..length(gives) {
+    let type = gives[k].type
+    let at = wrap(to.numbers.count - rows.numbers.at)
+    for _ in 0..type.lanes { r.push(&to.numbers, 0) }
+    let value = wrap(to.values.count - rows.values.at)
+    r.push(&to.operands, value)
+    r.push(&to.values, Pir.Value(type = type, name = (from.values.get(f.values.at) else Pir.Value()).name, step = k))
+    r.push(
+      &to.steps,
+      Pir.Step(
+        op = .constant,
+        results = Spans.Span(at = value, count = 1),
+        extra = Spans.Span(at = at, count = type.lanes),
+      ),
+    )
+  }
+  let count = f.gives.count
+  r.push(&to.steps, Pir.Step(op = .leave, operands = Spans.Span(at = 0, count = count)))
+  r.push(
+    &to.regions,
+    Pir.Region(params = Spans.Span(at = 0, count = f.params.count), end = sat(count + 1), owner = nowhere),
+  )
+  Pir.finish(of = &to, function = &rows)
+  let made = stack(Pir.Function)
+  made = f
+  Pir.take_code(function = &made, rows = rows)
+  made.distances = rows.distances
+  made.fillers = rows.fillers
+  return made
+}
+
+positional fn name_of(r: &Supplies.Supply, to: &Pir.Module, tag: [u8], number: u32) -> u32 {
+  return Merged.symbol_in(&r, &to, r.joined([tag, r.decimal(number)]))
+}
+
+// Has the calls in [f], a function of the small module [to], lead to functions there: that of [callee] to its code, and
+// all others to functions that do nothing. Those are noted in [needed].
+positional fn lead(
+  r: &Supplies.Supply,
+  to: &Pir.Module,
+  f: Pir.Function,
+  callee: u32,
+  names: &Names,
+  needed: &Lists.List(u32),
+) {
+  for k in f.steps.at..sat(f.steps.at + f.steps.count) {
+    let step = &to.steps.used()[k] else { break }
+    if step.op != .call and step.op != .address { continue }
+    let was = step.symbol
+    if step.op == .call and was == callee {
+      step.symbol = names.whole[was] else 0
+      continue
+    }
+    // A function of a system stays one.
+    let there = names.empty[was] else { continue }
+    if there == nowhere { continue }
+    if there == 0 {
+      let own = name_of(&r, &to, "empty'", was)
+      names.empty[was] = own else { break }
+      r.push(&needed, was)
+    }
+    if let row = &to.steps.used()[k] { row.symbol = names.empty[was] else 0 }
+  }
+}
+
+positional fn has_split(m: &Pir.Module, f: Pir.Function) -> bool {
+  return any(for one in f.steps.each(m.steps.used()) { one.op == .split })
+}
+
+// Prices the calls [missing] of [told], and keeps that in [store].
+positional fn price_all(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  by: &Pages.System,
+  w: &Inliner.Work,
+  l: &Linker.Linker,
+  store: &KeptStores.Store,
+  missing: [u32],
+  told: &Told,
+) {
+  let keys = &l.keys.steps
+  let wanted = stack(Lists.List(u32))
+  for k in missing {
+    let one = told.all.get(k) else { break }
+    c.rows.push(&wanted, one.caller)
+    c.rows.push(&wanted, one.callee)
+  }
+  Inliner.bring(&c, &to, &m, &w, &keys, wanted.used())
+  if c.is_short() { return }
+  // Threads get the address of its model, so it lies in memory of the system.
+  let arena = stack(Arenas.Arena)
+  let place = if arena.open(by = &by, first = size(Bench)) then arena.take(size(Bench)) else null
+  if place == null {
+    c.rows.mark_short()
+    return
+  }
+  let b = &view_from_pointer(&[Bench], place, 1)[0]
+  if open(&b, &by, &l) {
+    price_in(&b, &c, &to, &m, &by, &w, &keys, missing, l.crew, &told)
+  } else {
+    c.rows.mark_short()
+  }
+  close(&b)
+  arena.close()
+  if c.is_short() { return }
+  for k in missing {
+    let one = told.all.get(k) else { break }
+    if one.key == "" { continue }
+    let bytes = stack([u8; kept_bytes])
+    Views.write_number(&bytes, 0, 8, one.apart)
+    Views.write_number(&bytes, 8, 8, one.inside)
+    let more: u64 = wrap(one.bytes)
+    Views.write_number(&bytes, 16, 8, more)
+    let there = store.find(one.key)
+    if there == "" { store.put(one.key, bytes) } else if there != bytes { keys.wrong = one.caller }
+  }
+}
+
+positional fn open(b: &Bench, by: &Pages.System, l: &Linker.Linker) -> bool {
+  if not b.arena.open(by = &by, first = 1 << 26) or not b.code.arena.open(by = &by, first = 1 << 24) { return false }
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&b.arena.source)
+  // Only so [CodeAhead] can hand over what its threads make.
+  if not b.store.open(by = &by) { return false }
+  let _ = b.store.begin("invited")
+  b.linker.rules = l.terms.used()
+  b.linker.crew = l.crew
+  return b.linker.open(target = Backend.Target(executable = false, platform = .win64, upper = false), by = &by)
+}
+
+positional fn close(b: &Bench) {
+  if b.has_cost { b.cost.close() }
+  b.linker.close()
+  b.store.close()
+  b.code.arena.close()
+  b.arena.close()
+}
+
+positional fn price_in(
+  b: &Bench,
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  by: &Pages.System,
+  w: &Inliner.Work,
+  keys: &KeptSteps.Keys,
+  missing: [u32],
+  crew: Crews.Crew,
+  told: &Told,
+) {
+  let r = &b.code.rows
+  let own = stack(Pir.Module)
+  own = m
+  own.functions = Lists.List(memory = [])
+  own.steps = Lists.List(memory = [])
+  own.values = Lists.List(memory = [])
+  own.regions = Lists.List(memory = [])
+  own.operands = Lists.List(memory = [])
+  own.numbers = Lists.List(memory = [])
+  own.distances = Lists.List(memory = [])
+  own.fillers = Lists.List(memory = [])
+  own.names = Lists.List(memory = [])
+  Edited.own_names(&r, &own)
+  let names = stack(Names(whole = r.zeros(m.symbols.count), empty = r.zeros(m.symbols.count)))
+  for one in m.externals.used() { names.empty[one.name] = nowhere else { continue } }
+  for one in m.tables.used() { names.empty[one.name] = nowhere else { continue } }
+  for one in m.cells.used() { names.empty[one] = nowhere else { continue } }
+  let needed = stack(Lists.List(u32))
+  let roots = stack(Lists.List(u32))
+  // The copies are made with the bench of the caller, and lie here, as their marks do.
+  let known = stack(Inliner.Work)
+  known.all = w.all
+  let base = stack(Pir.Module)
+  base = m
+  base.marks = Lists.List(memory = [])
+  r.push_all(&base.marks, m.marks.used())
+  let rows = c.rows
+  c.rows.open(&b.arena.source)
+  for k in missing {
+    let one = told.all.get(k) else { break }
+    let from = Inliner.whole_of(&c, &m, &w, one.caller, &keys)
+    let callee = Inliner.whole_of(&c, &m, &w, one.callee, &keys)
+    var first: u32 = 0
+    var second: u32 = 0
+    if from.steps.count != 0 and callee.steps.count != 0 and not has_split(&m, from) and not has_split(&m, callee) {
+      if let filled = Inliner.with_guests(&c, &to, &base, &own, &known, from, [one.callee], &keys) {
+        let there = names.whole[one.callee] else nowhere
+        if there == 0 {
+          var it = copied(&r, &m, callee, &own)
+          it.name = name_of(&r, &own, "whole'", one.callee)
+          names.whole[one.callee] = it.name else { break }
+          lead(&r, &own, it, nowhere, &names, &needed)
+          r.push(&own.functions, it)
+        }
+        var apart = copied(&r, &m, from, &own)
+        apart.name = name_of(&r, &own, "apart'", k)
+        lead(&r, &own, apart, one.callee, &names, &needed)
+        r.push(&own.functions, apart)
+        let inside = stack(Pir.Function)
+        inside = from
+        Pir.take_code(function = &inside, rows = filled)
+        inside.distances = filled.distances
+        inside.fillers = filled.fillers
+        inside.name = name_of(&r, &own, "inside'", k)
+        lead(&r, &own, inside, nowhere, &names, &needed)
+        r.push(&own.functions, inside)
+        first = apart.name
+        second = inside.name
+      }
+    }
+    r.push(&roots, first)
+    r.push(&roots, second)
+  }
+  c.rows = rows
+  own.marks = base.marks
+  for symbol in needed.used() {
+    var it = emptied(&r, &m, row_of(&m, &w, symbol), &own)
+    it.name = names.empty[symbol] else 0
+    r.push(&own.functions, it)
+  }
+  if r.short { c.rows.mark_short() }
+  let asked = stack(Lists.List(u32))
+  for one in roots.used() { if one != 0 { r.push(&asked, one) } }
+  if asked.count == 0 or r.short { return }
+  ask(&b, &own, &by, missing, asked.used(), roots.used(), crew, &told)
+}
+
+// Makes the code of [own], of which [asked] are the functions to price, and gives [told] the prices of its calls
+// [missing]: [roots] has two names for each, or 0.
+positional fn ask(
+  b: &Bench,
+  own: &Pir.Module,
+  by: &Pages.System,
+  missing: [u32],
+  asked: [u32],
+  roots: [u32],
+  crew: Crews.Crew,
+  told: &Told,
+) {
+  let r = &b.code.rows
+  // A struct of many words goes by its address here too.
+  let stays: &[bool] = r.zeros(own.symbols.count)
+  let store = stack(KeptStores.Store)
+  Blocks.run(&b.code, &b.made, &own, stays, &stack(Blocks.Work), &stack(Inliner.Work), &b.linker.keys.steps, &store)
+  let l = &b.linker
+  l.names = Selection.index(&l.room, &own)
+  CodeAhead.run(&l, &own, &b.store)
+  let why = stack(Texts.Writer(to = stack([u8; 512])))
+  if not Linker.link(&l, &own, asked, &b.linked, &b.store, &why) { return }
+  b.has_cost = b.cost.open(linked = &b.linked, m = &own, core = Cores.low, by = &by)
+  if not b.has_cost { return }
+  // Two for each call: the caller with the call, and with a copy in its place.
+  let places = stack(Lists.List(u32))
+  for name in roots { r.push(&places, b.cost.place_of(name) else nowhere) }
+  let times: &[u64] = r.zeros(places.count)
+  CostsAhead.run(&b.cost, crew, &r, places.used(), &times)
+  for i in 0..length(missing) {
+    let one = &told.all.used()[missing[i]] else { break }
+    let apart = places.get(2 * i) else nowhere
+    let inside = places.get(2 * i + 1) else nowhere
+    if apart == nowhere or inside == nowhere { continue }
+    one.apart = times[2 * i] else 0
+    one.inside = times[2 * i + 1] else 0
+    one.bytes = i64(size_at(&b, inside)) - size_at(&b, apart)
+    told.priced = sat(told.priced + 1)
+  }
+}
+
+positional fn size_at(b: &Bench, place: u32) -> u32 {
+  let one = b.linked.functions.get(place) else { return 0 }
+  return wrap(u32(min(length(one.piece.bytes), 1 << 30)))
+}
+
+// ---- What goes in
+
+/// Whether a call with the prices of [one] is worth a copy.
+export positional fn is_worth(one: Weighed) -> bool {
+  if one.apart == 0 or one.inside == 0 { return false }
+  return one.apart > sat(one.inside + max(sat(one.inside * margin) / 100, least))
+}
+
+example {
+  is_worth(Weighed(apart = 12600, inside = 10000)) and not is_worth(Weighed(apart = 12500, inside = 10000))
+  // Less than a cycle is nothing, and neither is a price that nobody has.
+  not is_worth(Weighed(apart = 300, inside = 200)) and not is_worth(Weighed(apart = 9000, inside = 0))
+}
+
+// Marks those of [all] that go in: what saves the most first, as long as the copies add no more than [most] bytes.
+positional fn pick(r: &Supplies.Supply, all: &[Weighed], most: u64) {
+  let order: &[u32] = r.zeros(length(all))
+  for k in 0..length(order) { order[k] = wrap(u32(k)) }
+  r.sort(items = &order, less = (a, b) { is_before(all, a, b) })
+  var used: u64 = 0
+  for k in order {
+    let one = &all[k] else { break }
+    if not is_worth(one) { continue }
+    let more = u64(max(one.bytes, 0))
+    if sat(used + more) > most { continue }
+    used = sat(used + more)
+    one.is_in = true
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let all = stack([
+    Weighed(apart = 4000, inside = 2000, bytes = 60),
+    Weighed(apart = 9000, inside = 2000, bytes = 70),
+    // It saves too little, and the next one makes the caller smaller.
+    Weighed(apart = 9000, inside = 8000, bytes = 1),
+    Weighed(apart = 3000, inside = 2000, bytes = -20)
+  ])
+  pick(&r, &all, 100)
+  not all[0].is_in and all[1].is_in and not all[2].is_in and all[3].is_in
+}
+
+// Has the calls that [pick] marks go in.
+positional fn choose(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &KeptSteps.Keys, told: &Told) {
+  let all = &told.all.used()
+  pick(&c.rows, &all, sat(sat(told.size * bytes_each) * growth) / 1000)
+  w.invited = c.rows.zeros(m.symbols.count)
+  w.guests = c.rows.zeros(m.symbols.count)
+  // Those of one caller stand behind each other.
+  let chosen: &[u32] = c.rows.zeros(told.all.count)
+  var at: u64 = 0
+  while at < length(all) bound nowhere {
+    let caller = all[at].caller
+    let first = at
+    var count: u64 = 0
+    while at < length(all) bound nowhere {
+      let one = all[at]
+      if one.caller != caller { break }
+      at += 1
+      if not one.is_in { continue }
+      chosen[first + count] = one.callee else { break }
+      count = sat(count + 1)
+      if keys.takes and (keys.is_gone(one.callee) or keys.has_first(one.callee)) { continue }
+      let had = w.guests[one.callee] else 1
+      if had == 0 { w.guests[one.callee] = c.rows.put(&c.aside, row_of(&m, &w, one.callee)) + 1 else { break } }
+    }
+    if count != 0 { w.invited[caller] = chosen[first..sat(first + count)] else [] else { break } }
+  }
+}
+
+positional fn is_before(all: [Weighed], a: u32, b: u32) -> bool {
+  let one = all[a] else Weighed()
+  let other = all[b] else Weighed()
+  let gain = sat(one.apart - one.inside)
+  let more = sat(other.apart - other.inside)
+  return if gain != more then gain > more else a < b
+}

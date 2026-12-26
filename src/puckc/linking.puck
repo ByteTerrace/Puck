@@ -380,6 +380,15 @@ export positional fn program(
     if m.tells_kept {
       let l = &w.linker
       Shell.warn(m.room.joined(["made ", m.room.decimal(l.made), " functions, kept ", m.room.decimal(l.kept), "\n"]))
+      Shell.warn(m.room.joined([
+        "weighed ",
+        m.room.decimal(l.weighed),
+        " calls that the limits kept, priced ",
+        m.room.decimal(l.priced),
+        ", put ",
+        m.room.decimal(l.invited),
+        " in\n"
+      ]))
       Shell.warn(w.own_code.used())
     }
   } else {

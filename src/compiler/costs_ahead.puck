@@ -1,0 +1,76 @@
+/// Asks the price model about many functions at the same time. Each answer is that of a model that was asked nothing
+/// before, so it is the same with any number of threads.
+raw module CostsAhead
+import Arenas
+import Costs
+import Crews
+import Lists
+import Supplies
+
+// What the threads share: the model, what it is asked, and where the answers go.
+struct Shared { cost: u64 crew: Crews.Crew places: u64 times: u64 count: u32 next: u32 }
+
+struct Asker { shared: ptr cost: Costs.Cost }
+
+const most: u32 = 1 << 24
+// A thread is worth starting for so many functions, which take some 0.2 ms each.
+const each: u32 = 8
+const patience: u64 = 1 << 12
+
+fn ask_some(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Asker], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], own.shared, 1)[0]
+  let of = &view_from_pointer(&[Costs.Cost], ptr(s.cost), 1)[0]
+  let count = min(s.count, most)
+  let places = view_from_pointer(&[u32], ptr(s.places), count)
+  let times = view_from_pointer(&[u64], ptr(s.times), count)
+  if own.cost.open_beside(of = &of, by = &Crews.system(s.crew)[0]) {
+    while true bound most {
+      let at = atomic_add(u32, address(s.next), 1)
+      let place = places[at] else { break }
+      times[at] = time_of(&own.cost, place) else { break }
+    }
+  }
+  own.cost.close()
+  return 0
+}
+
+/// The usual picoseconds of the function at [place] with [Costs.few] elements and turns where nobody knows how many
+/// there are, a tenth more or less ([Costs.about]), or 0 where the model has no price.
+export positional fn time_of(cost: &Costs.Cost, place: u32) -> u64 {
+  cost.renew(elements = Costs.few, turns = Costs.few)
+  cost.patience = patience
+  let time = cost.about(place)
+  return if cost.is_wrong or cost.is_tired or time == greatest(u64) then 0 else time
+}
+
+/// Puts [time_of] each of [places] into [times], on the threads of [crew]. [room] has memory for them.
+export positional fn run(cost: &Costs.Cost, crew: Crews.Crew, room: &Supplies.Supply, places: [u32], times: &[u64]) {
+  let count = u32(min(length(places), length(times), most))
+  let nobody = greatest(u64)
+  for k in 0..count { times[k] = nobody }
+  let threads = if crew.call == 0 then 0u32 else min(crew.cores, count / each)
+  let arena = stack(Arenas.Arena)
+  if threads > 1 and arena.open(by = &Crews.system(crew)[0], first = 1 << 20) {
+    let shared = arena.take(size(Shared))
+    if shared != null {
+      let s = &view_from_pointer(&[Shared], shared, 1)[0]
+      s.cost = u64(address(cost))
+      s.crew = crew
+      s.places = u64(address(places))
+      s.times = u64(address(times))
+      s.count = count
+      let all = stack(Lists.List(u64))
+      for _ in 0..threads {
+        let at = arena.take(size(Asker))
+        if at == null { break }
+        view_from_pointer(&[Asker], at, 1)[0].shared = shared
+        room.push(&all, u64(at))
+      }
+      Crews.try_run(crew, address(ask_some), all.used())
+    }
+    arena.close()
+  }
+  // What no thread had memory for, or all without any.
+  for k in 0..count { if times[k] == nobody { times[k] = time_of(&cost, places[k]) } }
+}
