@@ -556,13 +556,34 @@ export positional fn known(c: &Code, value: u32) -> [u128] {
 /// Where [known] has them in [Code.numbers].
 export positional fn known_at(c: &Code, value: u32) -> Spans.Span {
   let noted = c.note(value).known
-  var step = c.step(c.maker(value))
-  // A proof says less of a number than the number does, whatever it says, so all are looked through. It stays in the code
-  // where a call needs what it says of another value.
-  while step.op == .prove and noted.count == 0 bound nowhere {
-    step = c.step(c.maker(c.listed(step.operands)[0] else nowhere))
+  if noted.count != 0 or c.type(value).kind.is_float() { return noted }
+  let own = c.maker(value)
+  var at = own
+  // A proof says less of a number than the number does, so all are looked through. One stays in the code where a call
+  // needs what it says of another value.
+  while c.step(at).op == .prove bound nowhere { at = c.maker(c.read_at(at, 0)) }
+  let step = c.step(at)
+  if step.op != .constant { return noted }
+  // But a number that a proof excludes is not what it gives: no way leads there, and [settle_claim] has it give another.
+  at = own
+  while c.step(at).op == .prove bound nowhere {
+    if not c.allows(at, step.extra) { return noted }
+    at = c.maker(c.read_at(at, 0))
   }
-  return if noted.count == 0 and step.op == .constant and not c.type(value).kind.is_float() then step.extra else noted
+  return step.extra
+}
+
+// Whether each of the numbers [known] lies where the `Op.prove` at [at] claims it.
+positional fn allows(c: &Code, at: u32, known: Spans.Span) -> bool {
+  let least = c.claimed(at, 0)
+  let most = c.claimed(at, 1)
+  let nonzero = c.step(at).traits & .nonzero == .nonzero
+  let kind = c.type(c.read_at(at, 0)).kind
+  for bits in known.each(c.numbers.used()) {
+    let number = Evaluator.number(kind, bits)
+    if number < least or number > most or (number == 0 and nonzero) { return false }
+  }
+  return true
 }
 
 /// The least number that the `Op.prove` at [at] claims, for 0 as [nth], or the greatest, for 1.
@@ -588,11 +609,7 @@ export positional fn settle_claim(c: &Code, at: u32) {
   let nonzero = step.traits & .nonzero == .nonzero
   let from = c.read_at(at, 0)
   let kind = c.type(from).kind
-  var holds = true
-  for lane in c.known(from) {
-    let number = Evaluator.number(kind, lane)
-    if number < least or number > most or (number == 0 and nonzero) { holds = false }
-  }
+  var holds = c.allows(at, c.known_at(from))
   let before = c.maker(from)
   if c.step(before).op == .prove {
     let low = c.claimed(before, 0)
