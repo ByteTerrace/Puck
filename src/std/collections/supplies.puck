@@ -264,7 +264,9 @@ const eight: u64 = 100000000
 // much is no part of the list yet.
 positional fn write_number(to: &Lists.List(u8), number: u64) -> bool {
   let free = to.memory[to.count..to.count + 24] else { return false }
-  let first = if number < eight then number else if number < eight * eight then number / eight else number / (eight * eight)
+  let first = if number < eight then number
+      else if number < eight * eight then number / eight
+      else number / (eight * eight)
   let few: u32 in 0..100000000 = first else { return false }
   let digits = AsciiWords.digits_of(few)
   // Eight of them stand there. The zeros in front go, but not the last digit.

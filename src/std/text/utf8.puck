@@ -78,7 +78,10 @@ export fn past_ascii(bytes: [u8], from: u32) -> u32 {
   // Four words of 32 bytes at a time, which are asked as one.
   while at + 4 * size(u64x4) <= n bound greatest(u32) {
     let block = bytes[at..at + 4 * size(u64x4)]
-    let some = load(u64x4, block[0..32]) | load(u64x4, block[32..64]) | load(u64x4, block[64..96]) | load(u64x4, block[96..128])
+    let some = load(u64x4, block[0..32])
+        | load(u64x4, block[32..64])
+        | load(u64x4, block[64..96])
+        | load(u64x4, block[96..128])
     if some & u64x4(high) != 0 { break }
     at += 4 * size(u64x4)
   }

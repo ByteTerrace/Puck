@@ -60,7 +60,12 @@ const letters_per_turn: u64 = 32
 
 // The six bits of each of the next 32 letters, a byte for each, from the first 24 of [bytes].
 fn split(bytes: [u8; 26], to: &[u8; 32]) {
-  let four: u64x4 = (load(u64, bytes[0..8]), load(u64, bytes[6..14]), load(u64, bytes[12..20]), load(u64, bytes[18..26]))
+  let four: u64x4 = (
+    load(u64, bytes[0..8]),
+    load(u64, bytes[6..14]),
+    load(u64, bytes[12..20]),
+    load(u64, bytes[18..26])
+  )
   // Each half of a word gets three bytes, the first of them lowest, and then its four numbers a byte each.
   let x = (four & u64x4(0xFFFFFF)) | ((four << 8) & u64x4(0x00FFFFFF00000000))
   let first = (x >> 2) & u64x4(0x0000003F0000003F)
