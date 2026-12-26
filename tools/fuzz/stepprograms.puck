@@ -27,6 +27,7 @@ export enum Does: u8 {
   root = 12
   turned = 13    // A `unit64` as a `fixed64`.
   stored = 14    // A `unit64` that goes to a place by [Node.way] before the rest goes on with it.
+  taken = 15     // [Node.a] as a lane of the same formula of pairs: `.x`, `.y` or an index, as [Node.b] says.
 }
 
 // How a formula of `unit64` is stored. Those of which the type is written stop at its ends.
@@ -113,7 +114,8 @@ export struct Program {
   is_far: bool
   open_by: [u8]         // The code of what may lie past the end of a `unit64` in it, which a compiler refuses, or nothing.
   stored: u32           // The node that is [Does.stored], or [nowhere].
-  in_row: bool          // Whether names are elements of rows now.
+  in_row: bool          // Whether names are elements of rows now,
+  pair: u32 in 0..=2    // and whether they are the first or the second lane of a pair.
   given: [u64; params]
   held: [u32; most_nodes * 8]
   desk: WideNumbers.Desk
@@ -239,8 +241,45 @@ positional fn draw_divisor(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 
   return gives
 }
 
+// Whether the formula [at] is made of operators that a vector has as well. Of a pair one name at least has two lanes.
+positional fn can_take(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return false }
+  let one = node(&p, at)
+  match one.does {
+    name { return one.kind != .whole }
+    constant, choice, quotient, root, turned, stored, taken { return false }
+    opposite, size, over { return can_take(&p, one.a, level + 1) }
+    sum, difference, product, smaller, greater { }
+  }
+  let second = node(&p, one.b)
+  let is_plain = second.does == .constant or (second.does == .name and second.kind == .whole and one.does == .product)
+  if not can_take(&p, one.a, level + 1) { return false }
+  // A pair that is written beside another one has to be of its type, also as a factor.
+  return is_plain or (node(&p, one.a).kind == second.kind and can_take(&p, one.b, level + 1))
+}
+
+// The formula [at] as a lane of one of pairs, where it can be one.
+positional fn taken(p: &Program, at: u32) -> u32 {
+  if p.lanes != 1 or not can_take(&p, at, 0) { return at }
+  var one = node(&p, at)
+  one.does = .taken
+  one.a = at
+  one.b = p.drawn.below(4)
+  one.is_guard = false
+  return put(&p, one)
+}
+
 // A formula of [kind], which begins with one that is no constant.
-positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 20
+positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 21
+    - level
+    - level
+    - level
+    - level bound 100000 {
+  let one = drawn(&p, kind, level)
+  return if p.lanes == 1 and p.drawn.is_so(8) then taken(&p, one) else one
+}
+
+positional fn drawn(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 20
     - level
     - level
     - level
@@ -389,6 +428,7 @@ positional fn draw_stored(p: &Program) -> u32 {
   // What goes on with it has room for so much more than a `unit64` holds, and an `else` stands around the whole.
   let from = node(&p, own)
   if from.bits > from.frac + 60 or can_fail_in(&p, own, 0) { own = single(&p, .opposite, one) }
+  if p.drawn.is_so(40) { own = taken(&p, own) }
   let by = p.drawn.below(10)
   var way: Way = if by < 5 then .untyped
       else if by == 5 then .changing
@@ -403,7 +443,8 @@ positional fn draw_stored(p: &Program) -> u32 {
     if whole == start { way = .typed } else { own = whole }
   }
   let does = node(&p, own).does
-  if way == .cut and does != .sum and does != .difference and does != .product and does != .opposite { way = .typed }
+  let has_end = does == .sum or does == .difference or does == .product or does == .opposite or does == .taken
+  if way == .cut and not has_end { way = .typed }
   // One that its parts keep within the type is stored as it is, and a compiler that refuses it is wrong.
   let is_held = (way == .untyped or way == .changing) and p.drawn.is_so(20)
   if is_held { own = joined(&p, .smaller, single(&p, .size, own), put(&p, constant_node(.unit, 1 + p.drawn.below(3)))) }
@@ -449,7 +490,7 @@ positional fn divides(p: &Program, at: u32, own: u32, level: u32 in 0..=20) -> b
   match one.does {
     name, constant { return false }
     sum, difference, product, smaller, greater { }
-    opposite, size, root, turned, over, stored { return divides(&p, one.a, own, level + 1) }
+    opposite, size, root, turned, over, stored, taken { return divides(&p, one.a, own, level + 1) }
     quotient {
       let by = node(&p, one.b)
       if by.does == .name and by.a == own { return true }
@@ -466,7 +507,7 @@ positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool de
   match one.does {
     name, constant { return false }
     sum, difference, product, smaller, greater { }
-    opposite, size, root, turned, over, stored { return can_fail_in(&p, one.a, level + 1) }
+    opposite, size, root, turned, over, stored, taken { return can_fail_in(&p, one.a, level + 1) }
     quotient { if not node(&p, one.b).is_guard { return true } }
     choice { if can_fail_in(&p, one.c, level + 1) or can_fail_in(&p, one.d, level + 1) { return true } }
   }
@@ -474,7 +515,7 @@ positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool de
 }
 
 // [one] and a `unit64` that is a `fixed64` beside it, in either order.
-positional fn with_told(p: &Program, one: u32, level: u32 in 1..=4) -> u32 depth 22
+positional fn with_told(p: &Program, one: u32, level: u32 in 1..=4) -> u32 depth 23
     - level
     - level
     - level
@@ -489,7 +530,7 @@ positional fn with_told(p: &Program, one: u32, level: u32 in 1..=4) -> u32 depth
 }
 
 // A `unit64` that hangs on what its place expects: the product with a constant, the root of one, or two of them.
-positional fn scaled(p: &Program, level: u32 in 1..=4) -> u32 depth 21 - level - level - level - level bound 100000 {
+positional fn scaled(p: &Program, level: u32 in 1..=4) -> u32 depth 22 - level - level - level - level bound 100000 {
   let one = scaled_by(&p, draw(&p, .unit, level))
   return if p.drawn.is_so(25) then joined(&p, .product, one, scaled_by(&p, draw_name(&p, .unit))) else one
 }
@@ -520,6 +561,15 @@ positional fn retold(p: &Program, at: u32, level: u32 in 0..=20) -> u32 depth 21
   let a = retold(&p, one.a, level + 1)
   if a == nowhere { return nowhere }
   if one.does == .opposite or one.does == .size { return single(&p, one.does, a) }
+  if one.does == .taken {
+    if not can_take(&p, a, 0) { return nowhere }
+    var own = node(&p, a)
+    own.does = .taken
+    own.a = a
+    own.b = one.b
+    own.is_guard = false
+    return put(&p, own)
+  }
   if one.does == .over {
     let made = divided(&p, a, one.b)
     return if made == a then nowhere else made
@@ -574,6 +624,11 @@ positional fn named_square(p: &Program, kind: Kind) -> u32 {
 
 // ---- Writing
 
+positional fn spell_name(p: &Program, at: u32) {
+  p.sheet.put(names[at] else "a")
+  if p.in_row { p.sheet.put("[i]") }
+}
+
 positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level - level bound 100000 {
   if level == 20 { return }
   let one = node(&p, at)
@@ -581,8 +636,31 @@ positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level
   if one.is_cut { to.put("sat(") }
   match one.does {
     name {
-      to.put(names[one.a] else "a")
-      if p.in_row { to.put("[i]") }
+      // The other lane of a pair is another name of the same type.
+      let other: u32 = if one.a < 3 then (one.a + 1) % 3 else 7 - min(one.a, 7)
+      let is_pair = p.pair != 0 and one.kind != .whole
+      if is_pair { to.put("(") }
+      if is_pair and p.pair == 2 {
+        spell_name(&p, other)
+        to.put(", ")
+      }
+      spell_name(&p, one.a)
+      if is_pair and p.pair == 1 {
+        to.put(", ")
+        spell_name(&p, other)
+      }
+      if is_pair { to.put(")") }
+    }
+    taken {
+      p.pair = if one.b & 1 == 0 then 1 else 2
+      spell_part(&p, one.a, level + 1)
+      p.pair = 0
+      to.put(match one.b {
+        0 { ".x" }
+        1 { ".y" }
+        2 { "[at(k = 0)]" }
+        else { "[at(k = 1)]" }
+      })
     }
     constant { if let own = constants[one.a] { to.put(own.text) } }
     sum, difference, product {
@@ -648,6 +726,7 @@ positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - 
       or does == .root
       or does == .turned
       or does == .stored
+      or does == .taken
       or does == .smaller
       or does == .greater
   if not is_whole { p.sheet.put("(") }
@@ -944,6 +1023,7 @@ positional fn run_one(p: &Program, one: Node) -> bool {
       }
       p.desk.work(.product, exact)
     }
+    taken { load(&p, one.a, from) }
     opposite, size {
       load(&p, one.a, from)
       let is_under = WideNumbers.is_high(p.desk.to)
@@ -1109,6 +1189,7 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   let sort = p.drawn.below(20)
   p.is_far = not p.drawn.is_so(25)
   p.stored = nowhere
+  p.pair = 0
   p.open_by = ""
   let is_apart = p.kind == .fixed and sort < 12 and p.drawn.is_so(20)
   let is_open = is_apart and p.drawn.is_so(50)
@@ -1145,6 +1226,7 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
     to.put("\n")
   }
   to.put("/// Drawn by tools/fuzz.\nmodule Made\n\n")
+  to.put("fn at(k: u32 in 0..2) -> u32 in 0..2 { return k }\n")
   if p.stored != nowhere and node(&p, p.stored).way == .handed {
     to.put("fn kept(w: ")
     put_type(&p, .unit, false)

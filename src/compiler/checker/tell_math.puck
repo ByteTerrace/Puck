@@ -339,6 +339,14 @@ export positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range
   b.more(0, 0, "\nnote: The inferred range is {c}, and nobody wrote the type of what takes it.")
   var inner = node
   while c.kind(inner) == .Group bound Views.most { inner = c.first(inner) }
+  // Of a lane the parts of the vector become `fixed64`, and what takes the lane stays behind them.
+  var takes = ""
+  if c.kind(inner) == .Select or c.kind(inner) == .Element {
+    let whole = c.tree.span(inner)
+    inner = c.first(inner)
+    takes = b.source[c.tree.span(inner).end..whole.end] else ""
+    while c.kind(inner) == .Group and c.count(inner) == 1 bound Views.most { inner = c.first(inner) }
+  }
   let op = if c.kind(inner) == .Binary then c.own(inner) else ""
   let is_sum = op == "+" or op == "-"
   let name = binding_of(&c, node)
@@ -350,7 +358,8 @@ export positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range
     let one = b.source[left.start..left.end] else ""
     let two = b.source[right.start..right.end] else ""
     b.c = c.kept.joined([
-      "write `fixed64(", one, ") ", op, if is_sum then " fixed64(" else " ", two, if is_sum then ")`" else "`"
+      if takes == "" then "write `fixed64(" else "write `(fixed64(", one, ") ", op, if is_sum then " fixed64(" else " ",
+      two, if is_sum then ")" else "", if takes == "" then "`" else c.kept.joined([")", takes, "`"])
     ])
   }
   b.d = if name == Pir.nowhere then "`sat(...)` around it stops"

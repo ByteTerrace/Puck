@@ -45,10 +45,13 @@ must fit within ±(2^47 − 1). Integer subexpressions follow [§3](#3-integers)
 See [implicit conversions](lang.md#types-and-literals).
 
 Round at names (except [untyped constants](lang.md#types-and-literals)),
-state fields, members, extracted lanes, arguments, results and indices
+state fields, members, arguments, results and indices
 with RNE, then saturate. A `unit64` `wrap` keeps the low 64 bits instead.
 An integer and a place with a declared range [do not saturate](lang.md#ranges): there the checker proves that the
-number fits. A name without a type takes no formula of `unit64` that may lie outside of [−2, 2) (`R001`).
+number fits. A lane of a stored vector is what that holds. A lane that is taken of a formula, as in
+`(v * 3).x` or `(v * 3)[n]`, is [the formula of that lane](../cases/lanes-of-formulas.puck): it does not
+round, and `a * (v * 3).x` is `a * (v.x * 3)`. A name without a type takes no formula
+of `unit64` that may lie outside of [−2, 2) (`R001`).
 When porting code that rounds intermediate products separately, bind each
 intermediate with a typed `let` so it rounds before the surrounding expression.
 
@@ -64,7 +67,7 @@ intermediate with a typed `let` so it rounds before the surrounding expression.
   [−2, 2) (`R007`). `sat(...)` around one, or around a sum or a product of `unit64`, says that it saturates
   there, before the rest of the formula goes on: `a * sat(w / u)` is at most twice `a`. A `fixed64` result saturates without a word.
 
-A stored value is a name, member, element, lane or result of a call,
+A stored value is a name, member, element, a lane of one of these, or the result of a call,
 conversion, `sqrt` or variable division. A constant compared with it rounds
 to its type, so `x == 0.1` holds after `x = 0.1`. Against a formula the
 comparison is exact. `x * y < 0.1` compares with a tenth. An integer
