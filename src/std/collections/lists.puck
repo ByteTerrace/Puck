@@ -14,8 +14,8 @@
 module Lists
 import Philox
 
-/// A contiguous list whose capacity is the length of [memory]. The first [count] elements form the list. Like a C#
-/// List, C++ vector or Rust Vec, it supports appending at the end and removing at any index.
+/// A contiguous list whose capacity is the length of [memory]. The first [count] elements form the list. You can append
+/// while space remains and remove at any index.
 ///
 /// The list never allocates. When full, [push] returns `false` without changing anything. This keeps a tick within the
 /// same memory budget on every machine. To move to a larger array on the stack or in a pool, use `if

@@ -12,7 +12,7 @@ export struct Order {
 /// One unit.
 export struct Unit {
   at: fixed64x2 in -64..=64 = (0, 0)      /// where
-  orders: Queues.Queue(Order)             /// what it is to do, in turn
+  orders: Queues.Queue(Order, 8)          /// what it is to do, in turn
   stays: u32 in 0..=600 = 0               /// ticks until its next order
   leader: Side.units.Id                   /// whom it follows while it has nothing to do
   trail: [fixed64x2 in -64..=64; 8]       /// where it was, the last first
