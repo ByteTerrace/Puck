@@ -413,6 +413,8 @@ const rows: [Row] = [
   (1, 0xB9, 0xB9, .always, nothing, (0, 0), (0, 0)),
   (1, 0x01, 0x01, .always, cx_in | ax_out | dx_out, (40, alu, 40), (40, alu, 40)),
   (1, 0x31, 0x31, .always, ax_out | dx_out, (36, alu, 36), (36, alu, 36)),
+  // `rdpmc`, one every so many cycles (uops.info, 2026-12-25).
+  (1, 0x33, 0x33, .always, cx_in | ax_out | dx_out, (21, alu, 21), (22, alu, 22)),
   (1, 0xA2, 0xA2, .always, ax_in | cx_in | ax_out | bx_out | cx_out | dx_out, (126, alu, 126), (146, alu, 146)),
   (1, 0xAE, 0xAE, .always, nothing, (8, f0 | f1, 8), (8, f0 | f1, 8)),
   (1, 0xA4, 0xA4, .always, reg_in | rm_in | rm_out | sets, (3, two, 3, 10), (2, one | two, 3, 7)),
@@ -725,4 +727,13 @@ export positional fn fuses(on: &Core, i: &Instructions.Step) -> bool {
 export positional fn time(on: &Core, cycles: u64) -> u64 {
   let all = u128(cycles) * on.picoseconds / max(on.cycles, 1)
   return u64(min(all, greatest(u64)))
+}
+
+// The three ways to read a counter: `rdpru`, `rdtsc` and `rdpmc`, one of which is in every loop that a clock times.
+example {
+  let code: [u8] = [0x0F, 0x01, 0xFD, 0x0F, 0x31, 0x0F, 0x33]
+  let steps = stack([Instructions.Step; 3])
+  let on = stack([low, high])
+  Instructions.read_all(code = code, at = 0, end = 7, to = steps) == 3
+  all(for k in 0..3 { timing(&on[0], &steps[k]) != none and timing(&on[1], &steps[k]) != none })
 }
