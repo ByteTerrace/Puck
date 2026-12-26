@@ -1,7 +1,7 @@
 /// What a [Sessions.Session] takes from the build cache and puts there: what the checker made of each module, in a file
-/// under `<out>/c` for the next process. So a program that was checked before costs only the reading of its files, and
-/// after an edit the modules that see something else. A session that keeps all that the checker works out has none from
-/// there.
+/// under `<out>/cache` for the next process. So a program that was checked before costs only the reading of its files,
+/// and after an edit the modules that see something else. A session that keeps all that the checker works out has none
+/// from there.
 ///
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. Three files more
@@ -48,7 +48,7 @@ export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> 
   caches.lines.injects_fault = m.injects_cache_fault
   if not take(&m, &s, out, false) { return false }
   if caches.lines.injects_fault and not caches.lines.has_injected {
-    s.stop("PUCK_KEPT=doubt: no line with `=>` was there to doubt")
+    s.stop("--cache-fault: no line with `=>` was there to change")
   }
   return true
 }
@@ -120,8 +120,8 @@ struct Dear { part: u32 = 0 took: u64 = 0 }
 // When the check of each part began, and what it took then. Several are checked at the same time, each by one thread.
 struct Clock { begun: &[u64] took: &[u64] }
 
-// Checks [s], and says which modules took longest if `PUCK_KEPT` asks for that. What their lines with `=>` took does
-// not count: it hangs on which of them are known, and not on the module.
+// Checks [s], and says which modules took longest if `--cache-report` asks for that. What their lines with `=>` took
+// does not count: it hangs on which of them are known, and not on the module.
 positional fn check_all(m: &Shell.Shell, s: &Sessions.Session) -> bool {
   if not m.reports_cache { return s.check() }
   s.list()
@@ -435,21 +435,21 @@ positional fn take_blocks(m: &Shell.Shell, to: &ResultCaches.Cache, folder: [u8]
 }
 
 /// Puts what [s] found out of the blocks of its modules since [hold] where the next command finds it, and says how much
-/// that was if `PUCK_KEPT` asks for it.
+/// that was if `--cache-report` asks for it.
 export positional fn give_held(m: &Shell.Shell, s: &Sessions.Session) {
   let caches = &Commands.caches_of(&m)[0]
   give_results(&m, &caches.trials, "trials")
   give_results(&m, &caches.wholes, "wholes")
   if m.reports_cache { Shell.warn(m.room.joined([CachedTrials.said(&s.tried, &m.room), "\n"])) }
   if caches.trials.injects_fault and not caches.trials.has_injected {
-    s.stop("PUCK_KEPT=doubt: no result of a block was there to doubt")
+    s.stop("--cache-fault: no result of a block was there to change")
   }
   if caches.wholes.injects_fault and not caches.wholes.has_injected {
-    s.stop("PUCK_KEPT=doubt: no result of a module by its texts was there to doubt")
+    s.stop("--cache-fault: no result of a module by its texts was there to change")
   }
 }
 
-/// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.
+/// Says how many modules [s] checked and what it did for their lines with `=>`, if `--cache-report` asks for it.
 export positional fn say_counts(m: &Shell.Shell, s: &Sessions.Session) {
   if not m.reports_cache { return }
   let all = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))

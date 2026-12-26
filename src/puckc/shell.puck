@@ -58,10 +58,7 @@ export fn open(m: &Shell, start: ptr) -> bool {
   if guard == "1" and not Arenas.guard(by = &m.system) { return false }
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
-  let kept = Os.variable(name = "PUCK_KEPT", to = &word) else ""
-  m.injects_cache_fault = kept == "doubt"
-  m.verifies_cache = m.injects_cache_fault or kept == "prove"
-  m.reports_cache = m.verifies_cache or kept == "1"
+  m.use_cache(Os.variable(name = "PUCK_CACHE", to = &word) else "")
   let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
   m.lessens = processor == "least"
   m.last = now()
@@ -115,18 +112,35 @@ export positional fn hold(m: &Shell, number: [u8]) -> bool {
   return true
 }
 
-/// The arguments with which another `puckc` has the same cores and the same shared folder as this one, each with a NUL
-/// behind it.
+/// Has the command do with the cache what [word] says, behind `PUCK_CACHE=` or `--cache-`: `report`, `verify`, which
+/// reports too, or `fault`, which does both. Another word says nothing, and none takes back what one before it said.
+export positional fn use_cache(m: &Shell, word: [u8]) {
+  m.injects_cache_fault = m.injects_cache_fault or word == "fault"
+  m.verifies_cache = m.verifies_cache or m.injects_cache_fault or word == "verify"
+  m.reports_cache = m.reports_cache or m.verifies_cache or word == "report"
+}
+
+/// The arguments with which another `puckc` has the same cores as this one and does the same with the same cache, each
+/// with a NUL behind it.
 export positional fn held(m: &Shell) -> [u8] {
   let cores = if m.most == 0 then "" else m.room.joined(["--cores\0", m.room.decimal(m.most), "\0"])
-  return if m.shared == "" then cores else m.room.joined([cores, "--kept-at\0", m.shared, "\0"])
+  return m.room.joined([cores, m.held_cache()])
+}
+
+/// Those of them that are of the cache.
+export positional fn held_cache(m: &Shell) -> [u8] {
+  let does: [u8] = if m.injects_cache_fault then "--cache-fault\0"
+      else if m.verifies_cache then "--cache-verify\0"
+      else if m.reports_cache then "--cache-report\0"
+      else ""
+  return if m.shared == "" then does else m.room.joined([does, "--cache-at\0", m.shared, "\0"])
 }
 
 /// The folder of the build cache of a command that writes to the folder [out], or nothing if there is none: the shared
 /// one, or a folder of its own under [out].
 export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
   if m.shared != "" or out == "" { return m.shared }
-  return m.room.joined([out, "/c"])
+  return m.room.joined([out, "/cache"])
 }
 
 /// The value of the variable [name] of the environment, or nothing.
@@ -462,7 +476,7 @@ export positional fn warn(text: [u8]) { let _ = Os.warn(text = text) }
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 { return Os.now_ns() }
 
-/// Says how long the phase [name] took that ends now, if `PUCK_KEPT` asks for that.
+/// Says how long the phase [name] took that ends now, if `--cache-report` asks for that.
 export positional fn lap(m: &Shell, name: [u8]) {
   if not m.reports_cache { return }
   let time = now()

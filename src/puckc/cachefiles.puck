@@ -1,5 +1,5 @@
-/// `puckc kept`: what lies in the folder where commands keep what the next one can take ([Shell.cache_in]), whose it is
-/// and when a command took it last. No other command takes anything away there, and this one only if it is told to.
+/// `puckc cache`: what lies in the folder of the build cache ([Shell.cache_in]), whose it is and when a command took it
+/// last. No other command takes anything away there, and this one only if it is told to.
 ///
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
 raw module CacheFiles
@@ -85,7 +85,7 @@ example {
 struct Options { days: u64 has_days: bool removes: bool }
 
 /// Does the command with these arguments and returns its exit code.
-export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let o = stack(Options)
   var at: u64 = 0
   while at < length(words) bound 64 {
@@ -95,9 +95,9 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       o.removes = true
       continue
     }
-    if word != "--older" { return Usage.unknown(command = "kept", option = word) }
+    if word != "--older" { return Usage.unknown(command = "cache", option = word) }
     o.days = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else {
-      return Usage.unknown(command = "kept", option = word)
+      return Usage.unknown(command = "cache", option = word)
     }
     o.has_days = true
     at += 1
@@ -109,7 +109,7 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let home = Workspace.home(&m)
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or not Shell.is_folder(folder) {
-    return Workspace.refuse(first = "nothing is kept in `", second = folder, third = "`")
+    return Workspace.refuse(first = "there is no cache at `", second = folder, third = "`")
   }
   let files = stack(Lists.List(Shell.Path))
   m.list(folder, false, &files)

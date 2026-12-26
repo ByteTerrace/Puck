@@ -7,9 +7,9 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 | Script | Question |
 |---|---|
 | [times.sh](times.sh) | How long do a first link, a repeated link, a first check and a repeated check take, by each compiler? |
-| [cases.sh](cases.sh) | How long does `check --each cases` take, by the number of workers, with results kept and with none? |
+| [cases.sh](cases.sh) | How long does `check --each cases` take, by the number of workers, with a full cache and with an empty one? |
 | [lengths.js](lengths.js) | From how many elements on is a function faster than before, and what does it lose below that? |
-| [kept.sh](kept.sh) | Does a kept result notice an edit of what it follows from? |
+| [cache.sh](cache.sh) | Does a cached result notice an edit of what it follows from? |
 | [crash.ps1](crash.ps1) | What does a run say of a worker that is ended from outside? |
 | [memory](memory/README.md) | From what size on would a copy past the caches or a prefetch pay, and does anything here have so much? |
 | [sides.py](sides.py) | Which rows of `puckc measure` moved between two trees, by three processes a side in turns? |
@@ -36,7 +36,7 @@ The last two scripts read a listing, which [Program.cs](listing/Program.cs) make
 dotnet build design/measuring/listing/listing.csproj -c Release --artifacts-path out/measuring/listing
 out/measuring/listing/bin/listing/release/listing.exe bootstrap/seed/puckc.exe out/measuring/seed.json
 node design/measuring/listing/ends.js out/measuring/seed.json
-pwsh design/measuring/listing/sample.ps1 bootstrap/seed/puckc.exe "check src/std --kept-at out/measuring/none" -Out out/measuring/std.hits
+pwsh design/measuring/listing/sample.ps1 bootstrap/seed/puckc.exe "check src/std --cache-at out/measuring/none" -Out out/measuring/std.hits
 node design/measuring/listing/hot.js out/measuring/seed.json out/measuring/std.hits
 ```
 

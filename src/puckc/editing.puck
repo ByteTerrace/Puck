@@ -1,5 +1,5 @@
 /// `puckc edits`: makes many edits of a program as an author would ([Varied]), and saves each into a session that
-/// follows the one before, as `run` and `serve` do. Beside each save it builds the same program with nothing kept, and
+/// follows the one before, as `run` and `serve` do. Beside each save it builds the same program without a cache, and
 /// both have to come to the same bytes, or to the same messages. It says how much was checked and made for each edit,
 /// and how much of that came out as something else.
 raw module Editing

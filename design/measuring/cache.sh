@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# kept.sh <puckc>: whether what `check` keeps of blocks that passed notices edits of what they follow from. Three small
+# cache.sh <puckc>: whether what `check` caches of blocks that passed notices edits of what they follow from. Three small
 # modules pass; then each edit of one that the tests of another reach has to fail, and pass again once it is put back.
 set -u; cd "$(git rev-parse --show-toplevel)" || exit 1; [ $# = 1 ] || { sed -n 2,3p "$0"; exit 1; }
-puckc=$1; work=out/measuring/kept; rm -rf "$work"; mkdir -p "$work/now"; wrong=0
+puckc=$1; work=out/measuring/cache; rm -rf "$work"; mkdir -p "$work/now"; wrong=0
 cat > "$work/now/deep.puck" <<'P'
 module Deep
 export const step: u32 = 3
@@ -43,7 +43,7 @@ property(n: u32 in 0..50) { Mid.of(n = n) == 2 * n + 3 }
 example { Deep.many(n = 3) == 6 }
 P
 cp -r "$work/now" "$work/was"
-check(){ local want=$1; PUCK_KEPT=1 "$puckc" check "$work/now" --kept-at "$work/store" > "$work/said.txt" 2>&1; local code=$?
+check(){ local want=$1; "$puckc" check "$work/now" --cache-report --cache-at "$work/store" > "$work/said.txt" 2>&1; local code=$?
   local as="as it should"; [ $code = "$want" ] || { as="WRONG"; wrong=1; }; echo "$2: exit $code, $as. $(grep -m1 -oE '^blocks: .* tried' "$work/said.txt")"; }
 edit(){ sed -i "$2" "$work/now/deep.puck"; cmp -s "$work/now/deep.puck" "$work/was/deep.puck" && { echo "$3: nothing changed, WRONG"; wrong=1; }
   check "$1" "$3"; cp "$work/was/deep.puck" "$work/now/"; check 0 "  put back"; }

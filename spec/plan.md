@@ -215,7 +215,7 @@ the calling function dearer by more than 15 percent and by more than a cycle.
 - The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 4096
   steps more. A call in a loop counts as half the work, and so does one that hands over four arguments or more. So most
   calls of a world are weighed, and of a large program about one in twenty-five. A build says how many
-  with `PUCK_KEPT=1`.
+  with `--cache-report`.
 - A price is cached under the code of both functions, for all commands and beside what is known of the lines with `=>`.
   The [seed](../bootstrap/seed/README.md) has those of the library, the node, the launcher, the compiler and the worlds
   of the checkout.

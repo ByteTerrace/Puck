@@ -228,7 +228,7 @@ its own that a browser on this machine shows.
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
 `running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were at
 one moment, and the [saves](release.md) hold as on a disk. It keeps the edited sources under `/worlds` and what the
-compiler made under `/out/c`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
+compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
 a time: a second one that is open plays, but keeps no saves and no edits, and says so.
 
 ## 12. Browsers

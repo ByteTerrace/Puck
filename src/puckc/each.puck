@@ -10,7 +10,7 @@
 ///
 /// The records of a worker count only if it ended with 0 and is the compiler that started it. Of any other the run
 /// believes only that it began a file and did not end it: `puckc` stopped on that file. A file without a record that
-/// counts is open for the next round, and a round that ends no file fails those that are left. Nothing is kept for the
+/// counts is open for the next round, and a round that ends no file fails those that are left. Nothing is left for the
 /// next run. The folder goes with the run, unless `puckc` stopped on a file or what the run says of one names a file in
 /// there.
 raw module Each
@@ -438,10 +438,15 @@ positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
     w.own = m.room.joined([folder, "/w", m.room.decimal(k + 1)])
     w.program = r.program
     w.arguments = m.room.joined([
-      "check\0--each\0--worker\0", w.own, "\0--cores\0", "1\0", if r.json then "--json\0" else "",
-      if m.tries_web then "--web\0" else "", if m.scribbles then "--scribble\0" else "",
+      "check\0--each\0--worker\0",
+      w.own,
+      "\0--cores\0",
+      "1\0",
+      if r.json then "--json\0" else "",
+      if m.tries_web then "--web\0" else "",
+      if m.scribbles then "--scribble\0" else "",
       if m.invites then "--invited\0" else "",
-      if m.shared == "" then "" else m.room.joined(["--kept-at\0", m.shared, "\0"])
+      m.held_cache()
     ])
     w.log = Os.open_append(path = address(m.room.joined([w.own, ".txt\0"])))
     if w.log == 0 and r.why == "" {
@@ -595,8 +600,8 @@ positional fn seconds(room: &Supplies.Supply, ns: u64) -> [u8] {
   return room.copy(Texts.decimal_steps(ns / 1000000, 3, stack([u8; Texts.longest_number])))
 }
 
-// Says where the time of the run went and how much there was of what it hangs on, if `PUCK_KEPT` asks for that. The
-// seconds of a kind are those of the workers, which run side by side.
+// Says where the time of the run went and how much there was of what it hangs on, if `--cache-report` asks for that.
+// The seconds of a kind are those of the workers, which run side by side.
 positional fn tell(r: &Run, m: &Shell.Shell) {
   if not m.reports_cache { return }
   let counts = stack([u32; 6])

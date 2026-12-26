@@ -7,14 +7,14 @@
 ///     if not b.compose(&s, at, cuts, &world) { ... }
 ///     b.close()
 ///
-/// What was made of a module is cached in the folder `c` of the output under two keys, so that the next command finds
-/// it. The first is the digest of what each module means that it reaches ([meaning]): a comment, a name that no other
-/// module sees or a number that is written another way does not change that, and then no code is looked at. The second
-/// is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of them. An
-/// image that has to be made takes the functions that are the same from a pack of its last build ([CachedCode]). Only
-/// what is made of code is cached in files: a new session goes over all sources.
+/// What was made of a module is cached in the folder `cache` of the output under two keys, so that the next command
+/// finds it. The first is the digest of what each module means that it reaches ([meaning]): a comment, a name that no
+/// other module sees or a number that is written another way does not change that, and then no code is looked at. The
+/// second is of the code that goes into one image or one shader ([CodeKeys]), for a change that does not reach all of
+/// them. An image that has to be made takes the functions that are the same from a pack of its last build
+/// ([CachedCode]). Only what is made of code is cached in files: a new session goes over all sources.
 ///
-/// `PUCK_KEPT=1` says of each image and shader whether it was made, and `PUCK_KEPT=prove` makes again what was cached
+/// `--cache-report` says of each image and shader whether it was made, and `--cache-verify` makes again what was cached
 /// and stops where that is something else.
 raw module Builds
 import Arenas
@@ -507,7 +507,7 @@ positional fn tell(b: &Build, sort: [u8], name: [u8], is_cached: bool) {
   if b.tells { b.say(sort, name, if is_cached then ": cached" else ": made") }
 }
 
-/// Says how much was checked and made and how much was not, if `PUCK_KEPT` asks for it.
+/// Says how much was checked and made and how much was not, if `--cache-report` asks for it.
 export positional fn say_counts(b: &Build, s: &Sessions.Session) {
   if not b.tells { return }
   let c = b.counts
