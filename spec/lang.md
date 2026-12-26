@@ -653,10 +653,10 @@ A type can take whole numbers, beside types or without one. The `where` gives ea
 another, up to 4294967295:
 
 ```puck
-export const most: u32 = greatest(u8)
+export const most: u32 = 256
 
 export struct Queue {
-  count: u8 in 0..=N = 0
+  count: u32 in 0..=N = 0
   items: [T; N]
   empty: T
 } where T in any, N in 1..=most
@@ -673,7 +673,7 @@ state { orders: Queue(Order, 32) }
 ```
 
 - `Queue(Order, 32)` is an ordinary struct with an array of 32. It lies in state, in other structs, in arrays and in a
-  frame, and is saved and copied as one. `Queue(Order, 64)` is another type. Going from one to the other in a
+  frame, and is saved, copied and compared as one. `Queue(Order, 64)` is another type. Going from one to the other in a
   plan [changes the array length and the range of the count](layout.md#7-zeroing-and-what-migrations-derive).
 - In brackets stands a number, the name of a constant or, where a number is left open, a formula of these with
   `+ - * / %`, `min` and `max`: `Queue(T, 2 * N)`. It is worked out as the type is made, so nothing may come out below
