@@ -30,6 +30,7 @@ import Pir
 import Programs
 import Selection
 import Sha256
+import StackCounts
 import KeptStores
 import Supplied
 import Supplies
@@ -60,6 +61,7 @@ export struct Work {
   web: Wasm.Made       // The module of WebAssembly, for a page,
   wide: Wasm.Made      // and that for a browser with wide arithmetic, if it is another one ([is_two]).
   through: Through
+  counted: Lists.List(Composer.Function)  // What [counts] gives.
   is_two: bool         /// Whether the code for the upper instructions is another one.
   spent: Spent         /// How long each part of the work took, if [Linker.Linker.clock] of [linker] says the time.
   last: u64
@@ -153,6 +155,10 @@ export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Write
   let _ = lap(&w)
   Supplied.run(&w.code, &w.made, &m)
   let _ = Worked.run(&w.code, &w.made, &m, Worked.patience)
+  if not w.count_stack() {
+    told.write("the system gives no memory for the code")
+    return false
+  }
   w.spent.passes = lap(&w)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
@@ -176,6 +182,33 @@ export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Write
   w.spent.coding = l.spent
   w.spent.laying = sat(lap(&w) - l.spent)
   return true
+}
+
+// Counts the stack of the functions while they are still the same for each processor.
+positional fn count_stack(w: &Work) -> bool {
+  let m = &w.merge.to
+  let room = &w.linker.room
+  let d = stack(Depths.Work)
+  if not StackCounts.measure(&m, &d, &room.from) { return false }
+  for k in 0..m.functions.count {
+    let name = Pir.text(of = &m, symbol = (m.functions.get(k) else Pir.Function()).name)
+    let calls = calls_of(&m, (d.outside[k] else Spans.Span()).each(d.all_outside.used()), &room)
+    room.push(&w.counted, Composer.Function(name = room.copy(name), stack = d.stacks[k] else 0, calls = calls))
+  }
+  return not room.short
+}
+
+/// The functions of the image in the room [to], with the stack that each is counted with ([StackCounts]).
+export positional fn counts(w: &Work, to: &Supplies.Supply) -> [Composer.Function] {
+  let all = stack(Lists.List(Composer.Function))
+  for one in w.counted.used() {
+    let calls = stack(Lists.List(Composer.Call))
+    for call in one.calls {
+      to.push(&calls, Composer.Call(module = to.copy(call.module), name = to.copy(call.name), stack = call.stack))
+    }
+    to.push(&all, Composer.Function(name = to.copy(one.name), stack = one.stack, calls = calls.used()))
+  }
+  return all.used()
 }
 
 // Puts the functions into those that call them, for WebAssembly. What a store has is code for another processor, so it

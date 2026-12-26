@@ -4,10 +4,12 @@
 raw module Host
 import Os
 import Cas
+import Codes
 import Map
 import Plan
 import Pkm
 import Readers
+import Release
 import Cpu
 import Boots
 import Bytes
@@ -64,7 +66,7 @@ export fn table(directory: ptr) -> ptr {
   HostTables.digest(out = head.digest)
   head.version = HostTables.version
   head.platform = Os.platform
-  head.isa = 1
+  head.processor = u32(Release.processor)
   head.page_bytes = 4096
   head.capabilities = 1
   head.count = HostTables.count
@@ -123,6 +125,7 @@ fn entry(call: HostTables.Call) -> ptr {
     attempt { address(attempt) }
     each { address(each) }
     recall { address(recall) }
+    code { address(code) }
   }
 }
 
@@ -134,10 +137,46 @@ export fn prepare_calls() -> bool {
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
-/// Maps code images for [plan] ([Map.map]). On [Pkm.Refusal.unverified], fetches the missing or corrupt images from the
-/// channel and retries once.
-export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
-  let refused = Map.map(file = file, plan = &plan, out = out)
+/// Opens the code table [name] and the plan that it is of, and reads both into [plan]. Fetches from the channel what is
+/// missing or damaged. On [Pkm.Refusal.none] the files stay open for [map_code].
+export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> Pkm.Refusal {
+  let table = stack(Texts.Cursor)
+  if Http.open(name = name, most = Http.object_most, to = &table) != .got { return .unverified }
+  let file = stack(Texts.Cursor)
+  let digest = Codes.plan_of_table(table = table.rest)[0..32] else { return .slot }
+  if Http.open(name = digest, most = Http.object_most, to = &file) != .got {
+    Cas.drop(file = table.rest)
+    return .unverified
+  }
+  let read = Plan.read(
+    file = file.rest,
+    name = digest,
+    table = table.rest,
+    platform = Os.platform,
+    processor = Release.processor,
+    plan = &plan,
+  )
+  if read == .good { return .none }
+  drop_files(plan = &plan)
+  return .slot
+}
+
+/// Closes the files that [open_table] opened.
+export fn drop_files(plan: &Plan.Plan) {
+  Cas.drop(file = plan.file)
+  Cas.drop(file = plan.table)
+}
+
+/// Maps the images of [plan], which [open_table] opened ([Map.map]), and fetches once what is missing or damaged. On
+/// [Pkm.Refusal.none] the mapping has the files of the plan, and else they are closed.
+export fn map_code(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = map_images(plan = &plan, out = out)
+  if refused != .none { drop_files(plan = &plan) }
+  return refused
+}
+
+fn map_images(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = Map.map(plan = &plan, out = out)
   if refused != .unverified { return refused }
   let codes = stack(Readers.Reader)
   codes.rest = plan.code
@@ -149,7 +188,7 @@ export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
     if Http.open(name = name, most = Http.object_most, to = &bytes) != .got { return refused }
     Cas.drop(file = bytes.rest)
   }
-  return Map.map(file = file, plan = &plan, out = out)
+  return Map.map(plan = &plan, out = out)
 }
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
@@ -228,19 +267,19 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 // release: frees a view returned by object(), saved() or edit().
 fn release(view: ptr) { Os.release(at = view) }
 
-// map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
-// Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
-fn map(plan: ptr, handle: ptr) -> u32 {
-  let opened = stack(Texts.Cursor)
-  if Http.open(name = digest_at(plan), most = Http.object_most, to = &opened) != .got {
-    return u32(Pkm.Refusal.unverified)
-  }
+// map: maps the code table with this digest, and the plan that it names, and writes the handle to *handle. Retains the
+// views of both files on success. Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101
+// if the code pool is full.
+fn map(table: ptr, handle: ptr) -> u32 {
   let read = stack(Plan.Plan)
-  let refused = if Plan.read(file = opened.rest, platform = Os.platform, plan = &read) == .good
-      then map_code(file = opened.rest, plan = &read, out = handle)
-      else .slot
-  if refused != .none { Cas.drop(file = opened.rest) }
-  return u32(refused)
+  let refused = open_table(name = digest_at(table), plan = &read)
+  return u32(if refused == .none then map_code(plan = &read, out = handle) else refused)
+}
+
+// code: writes the digest of the code table that this machine runs of a plan to *table ([Codes.find]). Returns 0, or 1
+// if there is none.
+fn code(plan: ptr, table: ptr) -> u32 {
+  return if Codes.find(plan = digest_at(plan), to = view_from_pointer(&[u8], table, 32)) then 0 else 1
 }
 
 // unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).

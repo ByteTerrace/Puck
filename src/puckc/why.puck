@@ -197,11 +197,11 @@ positional fn restore(
   if last.plan == p.world.digest {
     if not h.restore(arena, last.tick, "") { return false }
     let id = stack([u8; 32])
-    let simulation = stack([u8; 32])
+    let rules = stack([u8; 32])
     let state = stack([u8; 16])
     last.identity.world_id(id)
-    PlanDigests.simulation(plan = p.world.plan, out = simulation)
-    Fingerprints.of_state(world = id, t = last.tick, simulation = simulation, arena = arena, out = state)
+    PlanDigests.rules(plan = p.world.plan, out = rules)
+    Fingerprints.of_state(world = id, t = last.tick, rules = rules, arena = arena, out = state)
     if state == last.state { return true }
     h.trouble = "The saved state does not match its checkpoint. Restore the save or use --seed."
     return false

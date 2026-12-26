@@ -17,10 +17,11 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Codes, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
 import Os
 import Bytes
 import Cas
+import Codes
 import Cpu
 import Http
 import Plan
@@ -203,6 +204,7 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 // Launch parameters and world rows assembled for the boot record, in pages of its own.
 struct Launch {
   flags: u32 ticks: u64 frames: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
+  code: [u8; 32]       // The digest of the code table of the node.
   worlds: u32 in 0..=Boots.worlds_most rows: [Boots.Entry; Boots.worlds_most]
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
@@ -253,6 +255,12 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
       text = "refused PKM20: the accepted manifest is not in the store, verified\n",
       plain = Terminal.no_files,
     )
+  }
+  if not Codes.note_release(text = accepted.rest, name = address(l.manifest)) {
+    Terminal.say_failure(text = "the store could not keep which code belongs to which plan", after = "\n")
+  }
+  if not Codes.note_release(text = accepted.rest, name = address(l.manifest)) {
+    Terminal.say_failure(text = "the store could not keep which code belongs to which plan", after = "\n")
   }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
   Cas.drop(file = accepted.rest)
@@ -555,33 +563,23 @@ fn explain_node(line: [u8]) {
 
 // Loads, validates, and maps the node plan named by l.node; returns null after logging any refusal.
 fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
-  let opened = stack(Texts.Cursor)
-  if Http.open(name = l.node, most = Http.object_most, to = &opened) != .got {
-    Terminal.say_name(
-      before = "refused PKM20: the node plan ",
-      name = l.node,
-      after = " is not in the store, verified\n",
-    )
+  if not Codes.find(plan = l.node, to = l.code) {
+    Terminal.say_name(before = "refused PKM20: no code table of the node plan ", name = l.node, after = " is here\n")
     Terminal.explain(text = Terminal.no_files)
     return null
   }
-  var read = Plan.read(file = opened.rest, platform = Os.platform, plan = &plan)
-  if read == .good and not plan.node { read = .elsewhere }
-  if read != .good {
-    Terminal.say_number(
-      before = "refused: the node plan is not one this platform runs (",
-      number = u32(read),
-      after = ")\n",
-    )
-    return null
-  }
-  // Reserve the process-wide code pool from the first node plan before mapping any images.
-  if plan.code_pool == 0 or not Pool.init(bytes = plan.code_pool) {
-    Terminal.say(text = "refused: the node plan declares no code pool, or the OS refused it\n")
-    return null
-  }
   let mapping = stack(8)
-  let refusal = Host.map_code(file = opened.rest, plan = &plan, out = mapping)
+  var refusal = Host.open_table(name = l.code, plan = &plan)
+  if refusal == .none {
+    // Reserve the process-wide code pool from the first node plan before mapping any images.
+    let has_pool = plan.node and plan.code_pool != 0 and Pool.init(bytes = plan.code_pool)
+    if not has_pool {
+      Terminal.say(text = "refused: the node plan is none, declares no code pool, or the OS refused it\n")
+      Host.drop_files(plan = &plan)
+      return null
+    }
+    refusal = Host.map_code(plan = &plan, out = mapping)
+  }
   let code = u32(refusal)
   if refusal == .none { return load(ptr, mapping) }
   if refusal == .pages {

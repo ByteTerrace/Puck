@@ -293,7 +293,8 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
   var env = envs
   for k in 0..length(blocks) {
     let b = blocks[k]
-    if b.code == Blueprints.none { continue }
+    // The first is that of the world itself, which no code belongs to.
+    if k == 0 { continue }
     let nth = instance(&realm, b.key)
     let part = part_of(&s, &realm, nth)
     let given = (realm.numbers.get(nth) else Sessions.Numbers(given = "")).given

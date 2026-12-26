@@ -51,7 +51,7 @@ struct State { rows: ptr last: u64 table: u64 }
 cell state
 
 // Header for a mapped plan stored in reserved memory, followed by a [Entry] for each code image.
-struct Mapping { plan: Plan.Plan file: [u8] slots: ptr memory: ptr }
+struct Mapping { plan: Plan.Plan file: [u8] table: [u8] slots: ptr memory: ptr }
 struct Entry { file: [u8] head: ModuleHeads.Head row: u32 placed: bool }
 
 positional fn header(mapping: ptr) -> &[Mapping] where length(result) == 1 {
@@ -81,16 +81,17 @@ positional fn room_of(head: ModuleHeads.Head) -> u64 in 0..=1 << 33 {
   return (u64(head.bytes) + (ModuleHeads.align - 1)) / ModuleHeads.align * ModuleHeads.align
 }
 
-/// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the [file],
-/// which [Cas.open_object] opened, until [unmap]. On failure it remains the caller's.
-export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+/// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the files of
+/// the plan and its code table, which [Cas.open_object] opened, until [unmap]. On failure they remain the caller's.
+export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
   let m = &header(pages)[0]
   m.plan = plan
   let refused = place(m = &m, entries = &entries_of(pages))
   if refused == .none {
-    m.file = file
+    m.file = plan.file
+    m.table = plan.table
     store(ptr, out, pages)
   } else {
     unmap(mapping = pages)
@@ -232,7 +233,7 @@ export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
   return header(mapping)[0].plan.pool_bytes(pool)
 }
 
-/// Takes the images away, and gives back their memory and the retained plan file.
+/// Takes the images away, and gives back their memory and the retained files of the plan.
 export fn unmap(mapping: ptr) {
   let m = &header(mapping)[0]
   let entries = entries_of(mapping)
@@ -254,5 +255,7 @@ export fn unmap(mapping: ptr) {
   if m.slots != null { Os.release(at = m.slots) }
   let file = m.file
   if length(file) > 0 { Cas.drop(file = file) }
+  let table = m.table
+  if length(table) > 0 { Cas.drop(file = table) }
   Os.release(at = mapping)
 }

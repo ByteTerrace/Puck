@@ -43,7 +43,7 @@ export enum Code: u8 {
   T031 = 144 T032 = 145 T033 = 146 T034 = 147 T036 = 148 T037 = 149 T038 = 150 T039 = 151
   T040 = 152 T041 = 153 T042 = 154 T043 = 155 T044 = 156 T045 = 157 T046 = 158 T047 = 159
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
-  X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174
+  X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -431,6 +431,7 @@ const code_names: [[u8]] = [
   "E019",
   "X012",
   "A014",
+  "BUD07",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -461,6 +462,7 @@ const rules: [[u8]; Code] = [
   A015 = "A number that an arm of a `match` names can come there, by the range of the value.",
   BUD01 = "What a world needs of the memory of the processor fits the `cpu` of its `budget`.",
   BUD02 = "What a world needs of the memory of the card fits the `gpu` of its `budget`.",
+  BUD07 = "The calls of a world take no more stack than any processor has for it.",
   D001 = "A `///` comment documents only a module, an export, an interface or a member; anywhere else, write `//`.",
   D002 = "A link in a comment, `[name]` or `[Module.name]`, leads to a declaration; what only shows code stands in backticks.",
   D003 = "A code name in a `///` comment is a link, or stands in backticks.",

@@ -228,7 +228,8 @@ A code table has what was made of one plan for one processor. Its digest is not 
 16      D     plan
 48      D     before: the code table of the plan before for the same processor, or zero
 80      u64   stack bytes: the deepest of its forms (spec/budget.md §2)
-88      u32 n codes        n mapped bindings (spec/image.md §4; acyclic, PLN06):
+88      u64   counted bytes: what the world is counted with, whatever the processor; 0 for a node
+96      u32 n codes        n mapped bindings (spec/image.md §4; acyclic, PLN06):
                              u32 k, {u32 isa, D image}[k]          ISA 1, then ISA 2 where its code differs; both share one
                                                                    interface and the slots below
                              u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, 0xFFFFFFFE/0

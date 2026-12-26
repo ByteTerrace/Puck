@@ -21,9 +21,10 @@ import Workspace
 
 const first_world: [u8] = "pinball"
 const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
-// What a launcher needs of a store to begin: the objects, which of them the release is, and the file that brings edits.
+// What a launcher needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
+// table, and the file that brings edits.
 // The rest is of the machine that made it.
-const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data"]
+const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data", "/code/", "/rules/"]
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -124,6 +125,8 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   let plan = Running.node(&m, &l, home, work, objects, false, .web)
   if plan == "" { return 1 }
   add(&m.room, &all, m.room.joined([Running.shipped, "/node"]), m.room.hex(plan))
+  let table = m.read(m.room.joined([work, "/code/web/", m.room.hex(plan)])) else ""
+  add(&m.room, &all, m.room.joined([Running.shipped, "/code"]), table)
   let made = stack(Lists.List(Shell.Path))
   m.list(objects, false, &made)
   for one in made.used() {

@@ -21,7 +21,7 @@ export fn digests_room(arena: u32) -> u64 in 0..=16777216 {
 export fn hash(
   world: [u8; 32],
   t: u64,
-  simulation: [u8; 32],
+  rules: [u8; 32],
   arena: [u8],
   last: &[u8],
   digests: &[u8],
@@ -31,7 +31,7 @@ export fn hash(
   let h = stack(Xxh128.Hasher)
   let part = stack([u8; Xxh128.digest_bytes])
   let count = Fingerprints.page_count(bytes = u32(min(length(arena), 4294967295)))
-  Fingerprints.begin(h = &h, world = world, t = t, simulation = simulation, count = count)
+  Fingerprints.begin(h = &h, world = world, t = t, rules = rules, count = count)
   for i in 0..count {
     let now = Fingerprints.page_of(all = arena, i = i)
     Xxh128.hash(data = now, out = part)

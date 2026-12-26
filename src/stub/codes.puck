@@ -1,0 +1,123 @@
+/// Which code table goes with a plan here (`spec/release.md` §4). A plan has no code in it, so a store has for each a
+/// file that names the table for this processor. Nothing is trusted because such a file says it: the table has to have
+/// that digest, and to name the plan and the processor itself ([Plan.read]).
+raw module Codes
+import Cas
+import Http
+import Os
+import PlanDigests
+import Release
+import Texts
+import Views
+
+struct State {
+  // The digest of the manifest of the release that runs, or null.
+  release: ptr
+}
+cell state
+
+// The folders of the store with the files that lead to a code table for this processor, and to a plan.
+fn of_code() -> [u8] { return if Os.system == "web" then "/code/web/" else "/code/x86-64/" }
+const of_rules = "/rules/"
+
+// Where in a code table its plan stands, then the table before it, and what comes behind that (`spec/plan.md` §3).
+const plan_at: u64 = 16
+const before_at: u64 = 48
+const after_names: u64 = 80
+
+/// Has the plans and code tables of the release [text], whose digest is at [name], be found by [find] from here on, and
+/// its worlds by their rules. Returns `false` after recording the error if the store cannot keep that. [name] stays.
+export fn note_release(text: [u8], name: ptr) -> bool {
+  State(address(state)).release = name
+  let lines = stack(Texts.Cursor(rest = text))
+  let line = stack(Release.Listed)
+  let plan = stack([u8; 32])
+  let made = stack([u8; 32])
+  while Release.next_listed(r = &lines, to = &line) bound 1048576 {
+    if line.kind == "world" and Texts.read_hex(text = line.digits, to = plan) {
+      if not note_rules(plan = plan) { return false }
+    }
+    if line.kind != "code" or line.name != Release.own_name() { continue }
+    if not Texts.read_hex(text = line.plan, to = plan) or not Texts.read_hex(text = line.digits, to = made) { continue }
+    if not note(folder = of_code(), from = plan, to = made) { return false }
+  }
+  return true
+}
+
+// Has the plan be found by its rules. One that is not here yet is not looked for by them either.
+fn note_rules(plan: [u8; 32]) -> bool {
+  let opened = stack(Texts.Cursor)
+  if Cas.open_object(folder = .objects, name = plan, to = &opened) != .good { return true }
+  let rules = stack([u8; 32])
+  PlanDigests.rules(plan = opened.rest, out = rules)
+  Cas.drop(file = opened.rest)
+  return note(folder = of_rules, from = rules, to = plan)
+}
+
+// Writes that [from] leads to [to], unless the file says so already.
+fn note(folder: [u8], from: [u8; 32], to: [u8; 32]) -> bool {
+  let there = stack([u8; 32])
+  if leads(folder = folder, from = from, to = there) and there == to { return true }
+  let path = Cas.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  let text = stack([u8; 65])
+  let w = stack(Texts.Writer(to = text))
+  w.write_hex(to)
+  w.write("\n")
+  let has_folder = if folder == of_rules then Cas.make_folder("/rules", "")
+      else Cas.make_folder("/code", "") and Cas.make_folder(folder[0..sat(length(folder) - 1)], "")
+  return has_folder and Cas.write_file(path = path, bytes = text, runs = false)
+}
+
+fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
+  let path = Cas.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  let file = stack(Texts.Cursor)
+  if Cas.read_file(path = path, most = 1024, to = &file) != .good { return false }
+  let good = Texts.read_hex(text = file.rest[0..64] else "", to = to)
+  Cas.drop(file = file.rest)
+  return good
+}
+
+/// Writes the digest of the last plan of this store with the [rules] to [plan]. Returns `false` if there is none.
+export fn plan_of(rules: [u8; 32], plan: &[u8; 32]) -> bool { return leads(folder = of_rules, from = rules, to = plan) }
+
+/// Writes the digest of the code table that this processor runs of [plan] to [to]. One that the store has no name for
+/// can be of a release that this machine never had: then each code table of the release that runs leads to the one
+/// before it. Returns `false` if there is none.
+export fn find(plan: [u8; 32], to: &[u8; 32]) -> bool {
+  if leads(folder = of_code(), from = plan, to = to) { return true }
+  let release = State(address(state)).release
+  if release == null { return false }
+  let manifest = stack(Texts.Cursor)
+  let name = view_from_pointer([u8], release, 32)
+  if Cas.open_object(folder = .objects, name = name, to = &manifest) != .good { return false }
+  let lines = stack(Texts.Cursor(rest = manifest.rest))
+  let line = stack(Release.Listed)
+  var found = false
+  while not found and Release.next_listed(r = &lines, to = &line) bound 1048576 {
+    if line.kind == "code" and line.name == Release.own_name() and Texts.read_hex(text = line.digits, to = to) {
+      found = walk(plan = plan, to = to)
+    }
+  }
+  Cas.drop(file = manifest.rest)
+  // It works without the file too, only slower.
+  if found { let _ = note(folder = of_code(), from = plan, to = to) }
+  return found
+}
+
+// Goes back from the table [to] until that is the one of [plan].
+fn walk(plan: [u8; 32], to: &[u8; 32]) -> bool {
+  let table = stack(Texts.Cursor)
+  for _ in 0..65536 {
+    if Views.is_zero(of = to) or Http.open(name = to, most = Http.object_most, to = &table) != .got { return false }
+    let is_it = plan_of_table(table = table.rest) == plan[..]
+    let before = table.rest[before_at..after_names] else ""
+    let goes_on = not is_it and length(before) == 32
+    if length(before) == 32 and goes_on { Views.copy(to = to, from = before) }
+    Cas.drop(file = table.rest)
+    if not goes_on { return is_it }
+  }
+  return false
+}
+
+/// The digest of the plan that a code table says it is of, or nothing.
+export fn plan_of_table(table: [u8]) -> [u8] { return table[plan_at..before_at] else "" }

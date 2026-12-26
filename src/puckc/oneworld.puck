@@ -3,16 +3,22 @@
 /// was once an edit is undone. `puckc states` asks this. Everything runs on this machine: the code of a page goes
 /// through WebAssembly and back ([Images.Through]).
 raw module OneWorld
+import Blueprints
 import Building
+import CodeTables
 import Lists
 import Os
 import Paths
+import Pens
+import PlanDigests
 import Running
 import Shell
 import Texts
 import Twice
 
-const systems: [[u8]] = ["windows", "linux", "web"]
+// By the words behind `--platform`, and the folder of a store with the code tables of each ([CodeTables.names]).
+positional struct System { word: [u8] processor: [u8] }
+const systems: [System] = [("windows", "x86-64"), ("linux", "x86-64"), ("web", "web")]
 
 // What the code of a world is made for: the word behind `--end`, or nothing, and how it is said.
 positional struct Form { word: [u8] said: [u8] }
@@ -38,6 +44,8 @@ const now = "frequency_hz = 0.9"
 export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
   let out = m.room.joined([home, "/out/states/one"])
   var is_good = same_plans(&m, home, out)
+  is_good = same_refusals(&m, home, out) and is_good
+  is_good = same_by_seed(&m, home, out) and is_good
   for name in played {
     if Os.times_asked() != 0 { return false }
     let mark = m.arena.mark()
@@ -56,27 +64,142 @@ positional fn say(m: &Shell.Shell, parts: [[u8]]) -> bool {
 
 positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   for system in systems {
-    let folder = m.room.joined([out, "/", system])
+    let folder = m.room.joined([out, "/", system.word])
     Twice.clear(&m, m.room.joined([folder, "/w"]))
     let words = stack([Shell.Path; 5])
-    let texts: [[u8]] = [m.room.joined([home, "/worlds"]), "--platform", system, "--out", folder]
+    let texts: [[u8]] = [m.room.joined([home, "/worlds"]), "--platform", system.word, "--out", folder]
     for k in 0..5 { words[k] = Shell.Path(text = texts[k]) }
-    if Building.compose(&m, words) != 0 { return say(&m, ["the worlds have no plan for ", system, "\n"]) }
+    if Building.compose(&m, words) != 0 { return say(&m, ["the worlds have no plan for ", system.word, "\n"]) }
   }
   let files = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([out, "/", systems[0], "/w"]), false, &files)
+  m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files)
   var differ: u32 = 0
   for file in files.used() {
     let name = Paths.name_of(file.text)
     let first = m.read(file.text) else ""
     for system in systems {
-      if (m.read(m.room.joined([out, "/", system, "/w/", name])) else "") == first { continue }
+      let folder = m.room.joined([out, "/", system.word])
+      if (m.read(m.room.joined([folder, "/w/", name])) else "") != first {
+        sat(differ += 1)
+        let _ = say(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
+        continue
+      }
+      // Whether it is admitted is decided by what it is counted with, which no code may pass.
+      let table = stack(CodeTables.Table)
+      let digits = first[0..64] else ""
+      let named = m.read(m.room.joined([folder, "/code/", system.processor, "/", digits])) else ""
+      let pen = stack(Pens.Pen)
+      pen.read(m.read(m.room.joined([folder, "/o/", (named[0..64] else "")])) else "", &m.room.from)
+      let is_read = CodeTables.pass(&pen, &table)
+      if is_read and table.stack <= table.counted { continue }
       sat(differ += 1)
-      let _ = say(&m, [name, " is another world for ", system, " than for ", systems[0], "\n"])
+      let _ = say(
+        &m,
+        [
+          name,
+          " takes ",
+          m.room.decimal(table.stack),
+          " bytes of stack for ",
+          system.word,
+          " and is counted with ",
+          m.room.decimal(table.counted),
+          "\n"
+        ],
+      )
     }
   }
   if differ != 0 or files.count == 0 { return false }
-  let _ = say(&m, [m.room.decimal(files.count), " worlds have one plan for Windows, for Linux and for a page\n"])
+  let _ = say(
+    &m,
+    [
+      m.room.decimal(files.count),
+      " worlds have one plan for Windows, for Linux and for a page, and no code is deeper than what is counted\n"
+    ],
+  )
+  return true
+}
+
+// A world that is too much for one processor is so for each, by the same code.
+positional fn same_refusals(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+  var is_good = true
+  for code in refusals {
+    for system in systems {
+      let said = m.room.joined([out, "/refused.txt"])
+      let path = m.room.joined([home, "/explain/", code, ".puck"])
+      let folder = m.room.joined([out, "/refused"])
+      let ended = run_program(&m, m.own_path(), ["compose", path, "--platform", system.word, "--out", folder], said)
+      let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
+      if ended == 1 and is_told { continue }
+      is_good = say(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
+    }
+  }
+  if is_good {
+    let _ = say(&m, ["what a budget refuses is refused for Windows, for Linux and for a page\n"])
+  }
+  return is_good
+}
+const refusals: [[u8]] = ["BUD01", "BUD02", "BUD07"]
+
+// Runs a program with [words], which says what it has to say to the file [said]. Returns its exit code.
+positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], said: [u8]) -> u32 {
+  let arguments = stack(Lists.List(u8))
+  for word in words { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
+  Shell.make_folders(said)
+  Shell.remove(said)
+  let log = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  if log == 0 { return 1 }
+  let process = stack([u32; 1])
+  let code = Os.run_program_told(
+    path = address(m.room.joined([program, "\0"])),
+    arguments = arguments.used(),
+    to = log,
+    started = address(process),
+  )
+      else 1
+  Os.close(file = log)
+  return code
+}
+
+// The rules of the plan that the file `w/<name>` of [folder] leads to, or nothing if this compiler cannot read it.
+positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
+  let digits = (m.read(m.room.joined([folder, "/w/", name])) else "")[0..64] else ""
+  let bytes = m.read(m.room.joined([folder, "/o/", digits])) else ""
+  let plan = stack(Blueprints.Plan)
+  let pen = stack(Pens.Pen)
+  pen.read(bytes, &m.room.from)
+  if not Blueprints.pass(&pen, &plan) { return "" }
+  let rules: &[u8] = m.room.zeros(Pens.digest_bytes)
+  if let to = &rules[0..Pens.digest_bytes] { PlanDigests.rules(plan = bytes, out = to) }
+  return rules
+}
+
+// Has the compiler of the seed make the plans too. That one is another than this program wherever the two are compared.
+positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+  let seed = m.room.joined([home, "/bootstrap/seed/puckc", Shell.suffix])
+  let folder = m.room.joined([out, "/seed"])
+  Twice.clear(&m, m.room.joined([folder, "/w"]))
+  let words: [[u8]] = ["compose", m.room.joined([home, "/worlds"]), "--out", folder]
+  let ended = run_program(&m, seed, words, m.room.joined([out, "/seed.txt"]))
+  let files = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([out, "/", systems[0].word, "/w"]), false, &files)
+  var differ: u32 = 0
+  for file in files.used() {
+    let name = Paths.name_of(file.text)
+    let own = rules_in(&m, m.room.joined([out, "/", systems[0].word]), name)
+    let theirs = rules_in(&m, folder, name)
+    if ended != 0 or theirs == "" {
+      let _ = say(
+        &m,
+        ["the seed makes no plans that this compiler reads, so nothing says whether both make one world\n"],
+      )
+      return true
+    }
+    if own == theirs { continue }
+    sat(differ += 1)
+    let _ = say(&m, [name, " has other rules by the compiler of the seed\n"])
+  }
+  if differ != 0 { return false }
+  let _ = say(&m, [m.room.decimal(files.count), " worlds have the same rules by the compiler of the seed\n"])
   return true
 }
 
@@ -119,28 +242,17 @@ positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Shell.Path] {
 
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state.
 positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Shell.Path]) -> [u8] {
-  let arguments = stack(Lists.List(u8))
-  for word in stack(["run", store, "--ticks", ticks]) { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
+  let words = stack(Lists.List([u8]))
+  for word in stack(["run", store, "--ticks", ticks]) { m.room.push(&words, word) }
   for k in 0..length(recorded) / 2 {
     let family = recorded[2 * k].text
     let digest = recorded[2 * k + 1].text
     let bytes = m.read(m.room.joined([from, "/saves/", digest])) else ""
     if not m.write(m.room.joined([store, "/saves/", digest]), bytes, false) { return "" }
-    for word in stack(["--play", family, digest]) { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
+    for word in stack(["--play", family, digest]) { m.room.push(&words, word) }
   }
   let said = m.room.joined([store, "/played.txt"])
-  Shell.remove(said)
-  let log = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  if log == 0 { return "" }
-  let process = stack([u32; 1])
-  let code = Os.run_program_told(
-    path = address(m.room.joined([store, Running.launcher_name, Shell.suffix, "\0"])),
-    arguments = arguments.used(),
-    to = log,
-    started = address(process),
-  )
-      else 1
-  Os.close(file = log)
+  let code = run_program(&m, m.room.joined([store, Running.launcher_name, Shell.suffix]), words.used(), said)
   if code != 0 { return "" }
   // The worlds of one instant say theirs in any order.
   let all = stack(Lists.List(Shell.Path))

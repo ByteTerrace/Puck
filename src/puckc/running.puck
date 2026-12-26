@@ -24,6 +24,7 @@ import Os
 import Paths
 import Pens
 import PlanDigests
+import Processors
 import Programs
 import Resources
 import Root
@@ -202,6 +203,16 @@ positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8
   }
   let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
   if not Texts.read_hex(text = plan, to = &digest) { return "" }
+  // Where its code table is ([Builds.table_of]).
+  let text = m.read(m.room.joined([home, shipped, "/code"])) else ""
+  let path = m.room.joined([
+    Paths.folder_of(objects),
+    "/code/",
+    Processors.names[u32(Processors.Processor.web)],
+    "/",
+    plan
+  ])
+  if not m.write(path, text, false) { return "" }
   return digest
 }
 
@@ -436,6 +447,11 @@ positional fn install(
     m.room.push_all(&all, one.name)
     put_listed(&m, &all, one.digest, length(one.plan))
   }
+  let codes = stack(Lists.List(Shell.Path))
+  put_code(&m, &codes, node, &b)
+  for one in worlds { put_code(&m, &codes, one.digest, &b) }
+  m.sort_paths(&codes.used())
+  for one in codes.used() { m.room.push_all(&all, one.text) }
   let manifest = b.put(all.used())
   let r = stack(Installs.Record)
   let found = Installs.read(to = &r)
@@ -453,6 +469,15 @@ positional fn install(
   if made == .changed or made == .kept { return true }
   Installs.refuse_change(consequence = "; nothing runs\n")
   return false
+}
+
+// Puts the line of a release behind [to] that has the code table of the plan [plan].
+positional fn put_code(m: &Shell.Shell, to: &Lists.List(Shell.Path), plan: [u8], b: &Builds.Build) {
+  let line = stack(Lists.List(u8))
+  let table = b.table_of(plan)
+  m.room.push_all(&line, m.room.joined(["code ", Processors.names[u32(b.processor())], " ", m.room.hex(plan)]))
+  put_listed(&m, &line, table, length(b.object(table)))
+  m.room.push(&to, Shell.Path(text = line.used()))
 }
 
 positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
@@ -688,6 +713,10 @@ positional fn edit(
               part = one.part,
               plan = "",
               digest = kept.copy(one.digest),
+              rules = "",
+              table = "",
+              stack = 0,
+              counted = 0,
               dropped = "",
             ),
           )
@@ -1067,6 +1096,10 @@ positional fn play_in(
         part = one.part,
         plan = "",
         digest = kept.copy(one.digest),
+        rules = "",
+        table = "",
+        stack = 0,
+        counted = 0,
         dropped = "",
       ),
     )
@@ -1327,9 +1360,9 @@ positional fn say_all(
     m.room.push_all(&told, m.room.hex(Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
     Shell.say(told.used()[from..] else "")
     m.room.push(&told, '\n')
-    let simulation = stack([u8; 32])
-    PlanDigests.simulation(plan = running.text, out = simulation)
-    let is_true = Holdings.fingerprint(&m, id, c.tick, simulation, arena) == c.state
+    let rules = stack([u8; 32])
+    PlanDigests.rules(plan = running.text, out = rules)
+    let is_true = Holdings.fingerprint(&m, id, c.tick, rules, arena) == c.state
     Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
     if not is_true { is_good = false }
     s.close()

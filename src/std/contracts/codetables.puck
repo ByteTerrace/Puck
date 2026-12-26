@@ -1,0 +1,110 @@
+/// The bytes of a code table (`spec/plan.md` §3): what was made of one plan for one processor. The plan has no code in
+/// it, so it is the same everywhere, and each machine takes the one table that it can run.
+///
+///     let pen = stack(Pens.Pen)
+///     pen.write(&arena.source)
+///     if not CodeTables.pass(&pen, &table) { return none }
+///     let bytes = pen.text.used()
+///
+/// Whether a table goes with its plan is not asked here.
+module CodeTables
+import Arenas
+import Pens
+import Processors
+import Sha256
+
+/// Something that was made for a kind of processor, by its digest: an image for an instruction set, or a frame program
+/// for a graphics card.
+export struct Made { target: u32 name: [u8] }
+/// What an import of an image is bound to: the function [ordinal] of the code [target], or for a [target] from [split]
+/// on what that says.
+export struct Slot { target: u32 ordinal: u32 }
+/// The images of a module, and what their imports are bound to.
+export struct Code { images: [Made] slots: [Slot] }
+/// In place of a code, a slot for loops that run on several cores, for the thunk of the platform, and for a cell.
+export const split: u32 = greatest(u32) - 2
+export const platform: u32 = greatest(u32) - 1
+export const cell: u32 = greatest(u32)
+/// In place of the number of a code, says that a block has none.
+export const none: u32 = greatest(u32)
+
+/// A code table, in the order of its bytes.
+export struct Table {
+  processor: Processors.Processor
+  plan: [u8]           /// The digest of the plan that it is for,
+  before: [u8]         /// and that of the table of the plan before, or nothing.
+  stack: u64           /// The most bytes of stack that a call takes, in the deepest of its forms.
+  counted: u64         /// The bytes that its world is counted with, whatever the processor (`spec/budget.md` §2).
+  codes: [Code]
+  blocks: [u32]        /// By block of the plan its code, or [none].
+  frames: [Made]
+}
+
+// "PUCKCOD" and the number of this order of bytes.
+const magic: [u8] = ['P', 'U', 'C', 'K', 'C', 'O', 'D', 1]
+
+positional fn made(p: &Pens.Pen, items: [Made]) -> [Made] {
+  return p.list(items = items, each = (it) { Made(target = p.word(it.target), name = p.digest(it.name)) })
+}
+
+/// Writes [it] whole, or reads it whole. Returns `false` if there is no room, or if what is read is no code table.
+export positional fn pass(p: &Pens.Pen, it: &Table) -> bool {
+  if p.raw_bytes(magic) != magic { return false }
+  it.processor = Processors.Processor(p.word(u32(it.processor))) else .none
+  let zero = p.word(0)
+  it.plan = p.digest(it.plan)
+  it.before = p.digest(it.before)
+  it.stack = p.long(it.stack)
+  it.counted = p.long(it.counted)
+  it.codes = p.list(items = it.codes, each = (c) {
+    Code(
+      images = made(&p, c.images),
+      slots = p.list(items = c.slots, each = (s) { Slot(target = p.word(s.target), ordinal = p.word(s.ordinal)) }),
+    )
+  })
+  it.blocks = p.list(items = it.blocks, each = (k) { p.word(k) })
+  it.frames = made(&p, it.frames)
+  return p.is_whole() and it.processor != .none and zero == 0 and p.bytes.rest == ""
+}
+
+// A list of [item] alone, in the room that [p] has.
+positional fn one(p: &Pens.Pen, item: T) -> [T] where T in zeroed {
+  let made = room([T; 1], &p.from) else { return [] }
+  made[0] = item
+  return made
+}
+
+// One thing of every kind goes there and back.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let p = stack(Pens.Pen)
+  p.write(&arena.source)
+  let name = "thirty-two bytes, as a digest is"
+  length(name) == Sha256.digest_bytes
+  let it = stack(Table)
+  it.processor = .arm64
+  it.plan = name
+  it.stack = 4384
+  it.codes = one(
+    &p,
+    Code(images = one(&p, Made(target = 1, name = name)), slots = one(&p, Slot(target = cell, ordinal = 0))),
+  )
+  it.blocks = one(&p, none)
+  it.frames = one(&p, Made(target = 1, name = name))
+  pass(&p, &it)
+  let text = p.text.used()
+  let back = stack(Pens.Pen)
+  let read = stack(Table)
+  back.read(text, &arena.source)
+  pass(&back, &read)
+  read.processor == .arm64 and read.plan == name and read.stack == 4384
+  all(for code in read.codes {
+    all(for image in code.images { image == Made(target = 1, name = name) }) and length(code.slots) == 1
+  })
+  length(read.codes) == 1 and read.blocks == it.blocks and length(read.frames) == 1
+  // What is cut off is no table.
+  if length(text) == 0 { return false }
+  back.read(text[0..length(text) - 1], &arena.source)
+  not pass(&back, &read)
+}

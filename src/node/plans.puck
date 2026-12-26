@@ -1,7 +1,8 @@
 /// Opens, validates, indexes, and executes world or node plans (`spec/plan.md`). Raw module because compiled ticks take
 /// raw addresses (`spec/abi.md` §1) and callers supply index memory.
 ///
-/// All indexed views reference the caller's plan bytes, which must remain valid for the lifetime of the [Plan].
+/// A plan is the same on every machine, and its code table is that of the processor here. All indexed views reference
+/// the caller's bytes of both, which must remain valid for the lifetime of the [Plan].
 raw module Plans
 import Bytes
 import Integers
@@ -9,6 +10,7 @@ import Layouts
 import Migrations
 import Origins
 import PlanDigests
+import Processors
 import Readers
 import Refusals
 import Sha256
@@ -24,6 +26,7 @@ export const none: u32 = 0xffffffff
 /// Opened plan index. Byte-offset fields (`u32`) are measured from the start of [bytes].
 export struct Plan {
   bytes: [u8]
+  table: [u8]          /// its code table
   kind: Kind
   rate: u32            /// tick rate in ticks per second
   arena: u32           /// arena size in bytes
@@ -53,7 +56,7 @@ export struct Shape {
 export struct Code {
   image: [u8]
   upper: [u8]          /// image for processors with instruction set 2, or empty where [image] serves them too
-  slots: u32 slot_count: u32
+  slots: u32 slot_count: u32       // The place in [Plan.table] of the first, and how many.
   sealed: u32
 }
 /// Arena block for either the world header ("_world") or a module instance. The input list stores arena byte offsets.
@@ -159,8 +162,9 @@ foreign puck {
   fn still(self: ptr, question: ptr, answer: ptr, asker: u32) -> bool
 }
 
-/// Returns the upper-bound index memory size (in bytes) required for a valid plan of [length] bytes. Each list's index
-/// entries fit within four times the wire bytes of the entries they describe (each [Step] pairs with a [Block]).
+/// Returns the upper-bound index memory size (in bytes) required for a valid plan and code table of [length] bytes.
+/// Each list's index entries fit within four times the wire bytes of the entries they describe (each [Step] pairs with
+/// a [Block]).
 export fn room(length: u64) -> u64 { return wrap(length * 4 + 64) }
 
 // Bump-allocates count bytes (8-byte aligned, zeroed) from p's index buffer.
@@ -198,6 +202,10 @@ fn from(p: &Plan, at: u32) -> [u8] {
 
 fn digest(r: &Readers.Reader) -> [u8] { return r.take(32) }
 
+fn slot(p: &Plan, code: &Code, i: u32) -> u32 {
+  return load(u32, p.table[u64(code.slots) + u64(i) * 8..]) else none
+}
+
 fn word(p: &Plan, list: u32, i: u32) -> u32 {
   return load(u32, p.bytes[u64(list) + u64(i) * 4..]) else none
 }
@@ -211,56 +219,72 @@ export fn text(p: &Plan, at: u32) -> [u8] {
 
 // Parsing and format validation.
 
-/// Parses [bytes] into [p] using [memory] (sized by [room]) and runs all self-contained `spec/plan.md` §8 checks.
-export fn open(p: &Plan, bytes: [u8], memory: ptr, target: u32) -> Refusals.Why {
+/// Parses the plan [bytes] with the digest [name] and its code table [table] for [processor] into [p] using [memory]
+/// (sized by [room] for both lengths together) and runs all self-contained `spec/plan.md` §8 checks.
+export fn open(
+  p: &Plan,
+  name: [u8],
+  bytes: [u8],
+  table: [u8],
+  memory: ptr,
+  processor: Processors.Processor,
+  target: u32,
+) -> Refusals.Why {
   p.bytes = bytes
+  p.table = table
   p.spare = memory
-  p.spare_bytes = room(length = length(bytes))
+  p.spare_bytes = room(length = sat(length(bytes) + length(table)))
   let r = stack(Readers.Reader)
   r.open(bytes)
-  if r.long() != 0x014e4c504b435550 { return .plan_magic }
+  if r.long() != 0x024e4c504b435550 { return .plan_magic }
   p.kind = Kind(r.word()) else .none
   if p.kind == .none { return .plan_kind }
   let os = r.word()
-  let simulated = r.word()
+  let ruled = r.word()
+  let passed = r.word()
   let presented = r.word()
   let budgeted = r.word()
-  let zero = r.word()
   if r.cut { return .plan_cut }
   if not ((p.kind == .world and os == 0) or (p.kind == .node and os >= 1 and os <= 3)) {
     return .plan_kind
   }
-  let rest = r.rest
-  let after = rest[simulated..] else { return .plan_cut }
-  if length(after) < presented { return .plan_cut }
-  if zero != 0 or length(after) != u64(presented) + u64(budgeted) { return .plan_rest }
-  var why = simulation(p = &p, r = &r)
+  let whole = u64(ruled) + u64(passed) + u64(presented) + u64(budgeted)
+  if length(r.rest) < whole { return .plan_cut }
+  if length(r.rest) != whole { return .plan_rest }
+  var left = length(r.rest)
+  var why = rules(p = &p, r = &r)
   if r.cut { return .plan_cut }
   if why != .none { return why }
-  if length(r.rest) != length(after) { return .plan_rest }
+  if left - length(r.rest) != u64(ruled) { return .plan_rest }
+  left = length(r.rest)
+  why = history(p = &p, r = &r)
+  if r.cut { return .plan_cut }
+  if why != .none { return why }
+  if left - length(r.rest) != u64(passed) { return .plan_rest }
   p.present = r.word()
   p.shown = r.take(u64(r.entries()) * 12)
-  // Sorted frame programs by GPU target. Only the one of this node is supported.
-  let frames = r.entries()
-  if frames > 1 or (frames == 1 and r.word() != target) { return .unsorted }
-  p.frame = r.take(u64(frames) * 32)
+  let shows = not Views.is_zero(of = digest(r = &r))
   if r.cut { return .plan_cut }
   if length(r.rest) != u64(budgeted) { return .plan_rest }
   why = p.budget(&r)
   if r.cut { return .plan_cut }
   if why != .none { return why }
   if length(r.rest) != 0 { return .plan_rest }
+  why = p.coded(name = name, processor = processor, target = target)
+  if why != .none { return why }
+  if shows != (length(p.frame) != 0) { return .code }
   return p.sound()
 }
 
-fn simulation(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
-  p.family = r.string()
-  p.rate = r.word()
-  if p.rate == 0 or 50400 % max(p.rate, 1) != 0 { return .rate }
-  p.arena = r.word()
-  p.entry = r.word()
-  p.run = r.word()
-
+// Indexes the code table. That of another plan, processor or number of blocks is none.
+fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> Refusals.Why {
+  let r = stack(Readers.Reader)
+  r.open(p.table)
+  if r.long() != 0x01444f434b435550 { return .plan_magic }
+  if r.word() != u32(processor) or r.word() != 0 or digest(r = &r) != name { return .code }
+  r.skip(32)
+  p.deepest = r.long()
+  r.skip(8)
   let code_count = u64(r.entries())
   let code_room = p.more(code_count * size(Code)) else { return .room }
   let codes = view_from_pointer(&[Code], code_room, code_count) else { return .room }
@@ -276,9 +300,36 @@ fn simulation(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
       codes[i].upper = digest(r = &r)
     }
     codes[i].slot_count = r.entries()
-    codes[i].slots = p.passed(r = &r, count = u64(codes[i].slot_count) * 8)
+    codes[i].slots = wrap(u32(length(p.table) - length(r.rest)))
+    r.skip(u64(codes[i].slot_count) * 8)
   }
+  let blocks = p.blocks
+  if r.entries() != length(blocks) { return .code }
+  for i in 0..length(blocks) { blocks[i].code = r.word() }
+  // Sorted frame programs by GPU target, of which this node draws with one.
+  var last: u32 = 0
+  let frames = r.entries()
+  for i in 0..frames {
+    let made_for = r.word()
+    let program = digest(r = &r)
+    if made_for <= last { return .unsorted }
+    last = made_for
+    if made_for == target { p.frame = program }
+  }
+  if r.cut { return .plan_cut }
+  return if length(r.rest) != 0 then .plan_rest else .none
+}
 
+fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
+  p.family = r.string()
+  p.rate = r.word()
+  if p.rate == 0 or 50400 % max(p.rate, 1) != 0 { return .rate }
+  p.arena = r.word()
+  p.entry = r.word()
+  p.run = r.word()
+
+  // The digest of the source, which only [PlanDigests] reads.
+  r.skip(32)
   let block_count = u64(r.entries())
   let block_room = p.more(block_count * size(Block)) else { return .room }
   let blocks = view_from_pointer(&[Block], block_room, block_count) else { return .room }
@@ -295,9 +346,9 @@ fn simulation(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
     block.layout.name = digest(r = &r)
     block.offset = r.word()
     block.bytes = r.word()
-    block.code = r.word()
+    block.code = none
     block.tick = r.word()
-    block.migrate = r.word()
+    block.migrate = none
     block.input_count = r.entries()
     block.inputs = p.passed(r = &r, count = u64(block.input_count) * 4)
   }
@@ -406,10 +457,21 @@ fn simulation(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
     data[i].key = r.string()
     data[i].offset = r.word()
   }
-  var last: [u8] = ""
-
   p.rest = r.word()
+  return .none
+}
+
+fn history(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
   p.before = digest(r = &r)
+  var carried: u32 = 0
+  for i in 0..r.entries() bound 1048576 {
+    let at = r.word()
+    let block = &p.blocks[at] else { return .block }
+    if at <= carried { return .unsorted }
+    carried = at
+    block.migrate = r.word()
+  }
+  var last: [u8] = ""
   p.program_count = r.entries()
   p.programs = r.rest
   for i in 0..p.program_count {
@@ -431,9 +493,7 @@ fn has_place(p: &Plan, act: Migrations.Act, block: u32) -> bool {
 }
 
 fn budget(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
-  r.skip(40)
-  p.deepest = r.long()
-  r.skip(8)
+  r.skip(48)
   var last: [u8] = ""
   for i in 0..Readers.entries(r = &r) {
     let profile = r.string()
@@ -530,7 +590,7 @@ fn sealable(p: &Plan) -> bool {
       if codes[i].sealed != 0 { continue }
       var ready = true
       for s in 0..codes[i].slot_count {
-        let target = p.word(list = codes[i].slots, i = wrap(s * 2))
+        let target = p.slot(code = &codes[i], i = s)
         if target >= 0xfffffffd { continue }  // The sentinels of a data cell, a platform thunk and split.
         let other = &codes[target] else { return false }
         if other.sealed == 0 { ready = false }
@@ -941,10 +1001,9 @@ export fn program(p: &Plan, origin: [u8]) -> [u8]? {
   return none
 }
 
-/// Computes the SHA-256 digests for [p]'s simulation section, presentation section, and arena layout (`spec/plan.md`
-/// §2, §3).
-export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
-  PlanDigests.simulation(plan = p.bytes, out = simulated)
+/// Computes the SHA-256 digests of [p]'s rules, of what it shows, and of its arena layout (`spec/plan.md` §2, §3).
+export fn digests(p: &Plan, rules: &[u8; 32], present: &[u8; 32], arena: &[u8; 32]) {
+  PlanDigests.rules(plan = p.bytes, out = rules)
   PlanDigests.presentation(plan = p.bytes, out = present)
   let blocks = p.blocks
   let h = stack(Sha256.Hasher)

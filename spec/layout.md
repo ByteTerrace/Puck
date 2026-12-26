@@ -230,7 +230,7 @@ of 4096 bytes. Hash only the bytes present in the last page.
 and the default secret. Encode each digest in big-endian order, high word first.
 
 ```
-state_t = XXH3-128(tag("puck.state.v3") ‖ world[32] ‖ u64 t ‖ rules[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
+state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ rules[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
 ```
 
 `rules` is the [digest of what the world does](plan.md#the-rules) in the plan that ran tick `t`. So the hash is the same for
