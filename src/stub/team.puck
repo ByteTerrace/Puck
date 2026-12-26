@@ -428,5 +428,8 @@ fn opened(word: ptr, last: u32, place: u32 in 0..places) -> u32 {
 }
 
 // Lets a few 10 ns pass without touching memory that others write. A thread beside this one on its core has all of it
-// meanwhile.
+// meanwhile: on a Steam Deck a loop of additions lost nothing beside `pause`, one of vectors 8 % and one of divisions
+// nothing. Beside a loop that only asks again they lost 28 %, 56 % and nothing, and beside one that divides between two
+// questions they took 2 to 31 times as long. A `pause` takes 65 cycles there. To try another way, put it here and link
+// `tools/teamclock` again, whose work of the caller behind a loop shows what helpers that look out hold back.
 fn rest() { pause() }

@@ -1148,6 +1148,10 @@ export fn shadows(list: [u8], state: [u8], world: &Layouts.Layout, to: &[u8]) ->
 
 /// Applies a list of (source offset, destination offset, byte count) little-endian `u32` copy triples from [source] to
 /// [to].
+///
+/// On a Steam Deck a world that shows 4 MiB of its state had 1.1 of the 1.4 ms of an instant go into the two copies of
+/// that. If one comes to show so much, first copy only the pages that changed since the slot was last written, which
+/// the hash of the state knows: in that world 64 of 1,024.
 export fn copies(list: [u8], source: [u8], to: &[u8]) {
   var rest = list
   while length(rest) >= 12 bound 4294967295 {
