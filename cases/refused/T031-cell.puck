@@ -1,0 +1,9 @@
+// A struct at a cell that has no room for it would share its last members with the cells behind it.
+raw module Wide
+struct Small { at: ptr count: [u64; 7] }
+struct Large { at: ptr count: [u64; 8] }
+cell own
+export fn small() -> u64 { return Small(address(own)).count[6] }
+export fn large() -> u64 {
+  return Large(address(own)).count[7] // says T031 no edit "longer than a cell"
+}

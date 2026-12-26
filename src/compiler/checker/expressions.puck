@@ -4986,10 +4986,18 @@ positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
     return Checking.Found()
   }
   if c.row(type).traits & .holds_view != .none { return TellTypes.raw_record(&c, node, type) }
+  if c.row(type).bytes > Raws.cell_bytes and is_cell(&c, first) { return TellTypes.past_cell(&c, node, type) }
   c.reaches()
   at = Operators.held(&c, at)
   at.writes = true
   return Places.past(&c, at, 0, type)
+}
+
+// Whether [node] is the address of a cell, `address(state)`.
+positional fn is_cell(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke or c.built_in(node).does != .address { return false }
+  let of = argument(&c, node, 0)
+  return c.kind(of) == .Name and c.meaning(c.name(c.word(of, 0))).means == .cell
 }
 
 positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {

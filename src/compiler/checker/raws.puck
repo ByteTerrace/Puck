@@ -177,6 +177,9 @@ export positional fn follows(c: &Checking.Checking, found: Checking.Found) -> bo
   return is.form == .plain and is.lanes == 1 and has(found.kind) and found.kind != .float32
 }
 
+/// The bytes of a cell (`spec/abi.md` §7). What lies behind them is the next cell, or nobody's.
+export const cell_bytes: u32 = 64
+
 /// The address of the cell [at].
 export positional fn cell(c: &Checking.Checking, at: u32) -> Checking.Found {
   c.reaches()

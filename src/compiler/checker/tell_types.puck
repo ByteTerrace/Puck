@@ -2297,6 +2297,21 @@ export positional fn raw_bits(c: &Checking.Checking, node: u32, type: u32) {
   b.more(at.start, at.end, if c.row(type).is.kind == .bool then "\nplaceholder: false" else "\nplaceholder: {a}(0)")
 }
 
+/// Tells `T031` where the struct [type] is read at a cell, which has no room for it.
+export positional fn past_cell(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .T031,
+    at.start,
+    at.end,
+    "`{a}` is longer than a cell, which has 64 bytes\nhelp: Keep the address of what is long in the cell, and the rest in memory of its own.",
+    name(&c, type),
+    "",
+  )
+  return Checking.Found()
+}
+
 export positional fn raw_record(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   if not start(&c, node) { return Checking.Found() }
   let at = c.tree.span(node)
