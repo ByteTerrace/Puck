@@ -177,6 +177,7 @@ export struct Status {
   message: [u8] = ""             /// The last message of the agent, whole.
   activity: [u8] = ""            /// Its latest step.
   error: [u8] = ""               /// Why the turn did not succeed.
+  note: [u8] = ""                /// What a turn that succeeded had to be ended for, or nothing.
   tokens: Readings.Tokens = Readings.Tokens()   /// What the turn used.
   cost: fixed64? = none as "session_cost_usd"
   waiting: u32 = 0               /// How many messages no turn has taken yet.

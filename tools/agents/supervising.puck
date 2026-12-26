@@ -303,6 +303,8 @@ positional fn run_turn(m: &Shell.Shell, w: &Work, end: &Records.End) {
   }
   hand_over_last(&m, &w)
   end.code = code
+  // The CLI had ended its turn. The code is that of being ended here, so what its turn said decides.
+  if end.detail == lingering { end.code = 0 }
   if end.reason == .timed_out {
     end.detail = m.room.joined(["it took longer than ", m.room.decimal(w.claim.minutes else 0), " minutes"])
   }

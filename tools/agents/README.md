@@ -33,7 +33,7 @@ To check it, give `check` the same paths.
 | State | When | `wait` ends with |
 |---|---|---|
 | `running` | Its summary is at most 90 seconds old, a process of it lives, or it was claimed in the last two minutes | 3, if its `--seconds` ran out |
-| `succeeded` | The CLI ended with 0, and said before that its turn went well | 0 |
+| `succeeded` | The CLI said that its turn went well, and then ended with 0 or was ended for lingering | 0 |
 | `failed` | It ended in any other way, or never began | 1 |
 | `exhausted` | It failed because the provider refused the account for a quota or a rate | 1 |
 | `timed-out` | Its `--timeout-minutes` were over | 1 |
@@ -41,8 +41,8 @@ To check it, give `check` the same paths.
 | `stopped` | Somebody asked for that | 6 |
 
 The end of a turn alone is no success, and neither is the exit code. A CLI that still runs a minute after the end of
-its turn, mostly for a server that the agent left behind, is ended, and that turn counts as failed: its message is there
-all the same.
+its turn, mostly for a server that the agent left behind, is ended with all that it started. What its turn said then
+decides: a turn that went well has `succeeded`, and its `note` says that the CLI was ended.
 
 ## The store
 

@@ -529,6 +529,7 @@ positional fn tell_state(m: &Shell.Shell, s: Records.Status) {
     ")\n"
   ]))
   line(&m, "error     ", [s.error])
+  line(&m, "note      ", [s.note])
   if s.state == .running { line(&m, "does      ", [s.activity]) }
   if s.waiting > 0 { line(&m, "messages  ", [m.room.decimal(s.waiting), " wait"]) }
   line(&m, "model     ", [s.model])

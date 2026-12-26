@@ -100,9 +100,7 @@ export positional fn place_of(m: &Shell.Shell, store: [u8], id: [u8]) -> Place {
 /// Whether a run can be called [name]: it is a folder on every system.
 export positional fn is_name(name: [u8]) -> bool {
   let first = name[0] else { return false }
-  return length(name) <= 64
-      and Texts.is_word_byte(c = first)
-      and all(for c in name {
+  return length(name) <= 64 and Texts.is_word_byte(c = first) and all(for c in name {
         (Texts.is_letter(c = c) and c == Texts.lowercase(c = c)) or Texts.is_digit(c = c) or c == '-'
       })
 }
@@ -361,6 +359,7 @@ positional fn look(m: &Shell.Shell, store: [u8], id: [u8], to: &Seen) -> bool {
     message = told.message,
     activity = told.activity,
     error = why(&m, state, told, to.end, errors),
+    note = if state == .succeeded then to.end.detail else "",
     tokens = told.tokens,
     cost = told.cost,
     waiting = left.count,

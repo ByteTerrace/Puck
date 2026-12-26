@@ -501,9 +501,10 @@ positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
   let slow = ask(&m, &b, "main", ["wait long --json"])
   expect(&m, &b, "a run with a limit is ended behind it", is_state(&m, slow, 1, "timed-out"), slow.text)
   let lingers = ask(&m, &b, "main", ["wait lingers --json"])
-  let is_ended = is_state(&m, lingers, 1, "failed")
+  let is_ended = is_state(&m, lingers, 0, "succeeded")
       and text_of(&m, lingers, "message") == "done"
-      and Texts.find(text = text_of(&m, lingers, "error"), part = "still ran") != none
+      and text_of(&m, lingers, "error") == ""
+      and Texts.find(text = text_of(&m, lingers, "note"), part = "still ran") != none
   expect(&m, &b, "a CLI that lingers behind its end is ended", is_ended, lingers.text)
   let rest = u32(Texts.parse_u64(text = m.read(m.room.joined([folder, "/lingers/child.txt"])) else "") else 0) else 0
   expect(&m, &b, "and so is what it started", rest != 0 and Children.started_at(rest) == none, "")
