@@ -80,6 +80,9 @@ export struct Answer {
   of: Question = Question()
   time: u64 = 0
   is_unknown: bool = false
+  /// The elements that a turn of such a loop takes, in 65536ths, and whether there is one of which nobody knows that.
+  taken: u64 = 0
+  is_unsized: bool = false
   is_turned: bool = false
   is_endless: bool = false
   is_limited: bool = false
@@ -92,6 +95,8 @@ export struct Price {
   usual: CallTimes.Time = CallTimes.Time()
   longest: CallTimes.Time = CallTimes.Time()
   mark: CallTimes.Mark = .counted   /// What is known of the usual time.
+  /// How many elements a turn takes of the loop that takes most of them, if that is known and more than one, or 0.
+  taken: u32 = 0
 }
 
 /// Opens [b] for the code of the baseline target, or with [upper] for that of the other. Returns `false` if the system
@@ -379,6 +384,8 @@ export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Sup
   to.of = of
   to.time = time
   to.is_unknown = cost.is_unknown
+  to.taken = cost.taken
+  to.is_unsized = cost.is_unsized
   to.is_turned = cost.is_turned
   to.is_endless = cost.is_endless
   to.is_limited = cost.is_limited
@@ -406,6 +413,10 @@ positional fn ask(b: &Bench, of: Question) -> Answer {
 }
 
 const elements: [u64] = [Costs.few, Costs.many, Costs.few + Costs.many]
+const wide: [u64] = [Costs.wide, 2 * Costs.wide, 3 * Costs.wide]
+
+// Whether a turn of a loop takes several elements, so that a hundred of them say little.
+positional fn is_wide(few: Answer) -> bool { return few.taken > 65536 }
 const turns: [u64] = [10, 20]
 
 /// Puts what [price] and [spent] still have to ask of the function at [place] behind [to], as far as the answers up to
@@ -418,7 +429,9 @@ export positional fn missing(b: &Bench, place: u32, room: &Supplies.Supply, to: 
     let few = b.known(Question(place = place, longest = longest, elements = Costs.few)) else Answer()
     // What takes endlessly long for a few takes as long for more.
     if few.time == greatest(u64) { continue }
-    if is_unknown {
+    if is_unknown and is_wide(few) {
+      for one in wide { b.put_missing(Question(place = place, longest = longest, elements = one), &room, &to) }
+    } else if is_unknown {
       for one in elements { b.put_missing(Question(place = place, longest = longest, elements = one), &room, &to) }
     } else if (b.known(first) else Answer()).is_turned {
       for one in turns { b.put_missing(Question(place = place, longest = longest, turns = one), &room, &to) }
@@ -438,8 +451,18 @@ positional fn line_question(place: u32) -> Question {
 positional fn time(b: &Bench, place: u32, longest: bool) -> CallTimes.Time {
   let once = b.ask(Question(place = place, longest = longest, alone = b.is_alone))
   if once.is_unknown {
-    let few = b.time_with(place, longest, Costs.few, 0)
+    let said = b.ask(Question(place = place, longest = longest, elements = Costs.few, alone = b.is_alone))
+    let few = said.time
     if few == greatest(u64) { return CallTimes.endless }
+    if is_wide(said) {
+      let one = b.time_with(place, longest, wide[0], 0)
+      return CallTimes.by_many(
+        few,
+        one,
+        b.time_with(place, longest, wide[1], 0),
+        b.time_with(place, longest, wide[2], 0),
+      )
+    }
     let many = b.time_with(place, longest, Costs.many, 0)
     return CallTimes.by_elements(few, many, b.time_with(place, longest, Costs.few + Costs.many, 0))
   }
@@ -469,13 +492,21 @@ export positional fn price(b: &Bench, symbol: u32) -> Price {
   }
   // What any of the questions met is in the time.
   var mark = CallTimes.Mark.counted
+  var taken: u64 = 0
   for one in b.answers.used() {
     if one.of.place != place or one.of.longest or one.of.lines { continue }
+    taken = max(taken, one.taken)
     if one.is_deep { mark = .depth }
+    if mark != .depth and one.is_unsized { mark = .turn }
     if mark == .counted and (one.is_unknown or one.is_turned or one.is_limited) { mark = .guess }
   }
   if mark == .depth { usual = CallTimes.deep }
-  return Price(usual = usual, longest = CallTimes.at_least(longest, usual), mark = mark)
+  return Price(
+    usual = usual,
+    longest = CallTimes.at_least(longest, usual),
+    mark = mark,
+    taken = if taken > 65536 then u32(min(taken >> 16, greatest(u32))) else 0,
+  )
 }
 
 /// Whether the function [symbol] has code of its own, and not a return alone, as one that stands only for what the

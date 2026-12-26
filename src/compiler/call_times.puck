@@ -2,7 +2,8 @@
 /// list of prices, the reference and every other list say it in these words:
 ///
 ///     3.14                   every loop has a limit, or a number of turns that was counted
-///     7.70 + 12.4 each       so much more for each element that the caller gives
+///     7.70 + 12.4 each       so much more for each element that the caller gives, also where a loop takes several of
+///                            them in a turn, and for each turn if the mark is `turn`
 ///     5.03 + 2.15 a turn     a loop ends by its data, as that of `Integers.gcd`
 ///     640.2 at 100 each      loops without a limit lie in each other, and each has 100 turns
 ///     no limit known
@@ -21,7 +22,9 @@ export enum Mark: u8 {
   counted = 0  /// How often its branches and loops go was counted, or its code says it.
   /// It has a loop that nobody counted, itself or in what it calls, which got 100 turns, 10 or all that it can have.
   guess = 1
-  depth = 2    /// It calls itself, or what it calls does so, and nobody counted how often.
+  /// The same as [guess], and nobody knows how many elements a turn of the loop takes: `each` is for a turn of it.
+  turn = 2
+  depth = 3    /// It calls itself, or what it calls does so, and nobody counted how often.
 }
 
 /// A time in picoseconds: the whole one, or without that of the loop that [each] is for.
@@ -67,6 +70,17 @@ export positional fn by_elements(few: u64, many: u64, more: u64) -> Time {
   if over > first / 10 and over > i128(few) / 20 { return assumed(few, true) }
   let each = min(sat(many - few), few) / Costs.few
   return Time(call = sat(few - sat(Costs.few * each)), each = each, sort = .elements)
+}
+
+/// The time by those with so many elements that the turns are many which take several of them: with [Costs.wide], twice
+/// and three times as many. With 100 of them it was [few].
+export positional fn by_many(few: u64, one: u64, two: u64, three: u64) -> Time {
+  if one == greatest(u64) or two == greatest(u64) or three == greatest(u64) { return assumed(few, true) }
+  let first = i128(two) - one
+  let over = i128(three) - two - first
+  if over > first / 10 and over > i128(one) / 20 { return assumed(few, true) }
+  let more = min(sat(two - one), one)
+  return Time(call = sat(one - more), each = sat(more + Costs.wide / 2) / Costs.wide, sort = .elements)
 }
 
 /// The time by those with 10 and with 20 turns.
