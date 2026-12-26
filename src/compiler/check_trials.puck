@@ -216,21 +216,36 @@ example {
   asked < sum
 }
 
-// Whether the checker takes the module [text] without a message, and the code that it writes for it is sound.
-positional fn takes(text: [u8]) -> bool {
+// What the checker says of a module: whether its text reads as one, how many messages the check has, and whether the
+// code that it wrote is sound.
+struct Answer { read: bool = false told: u32 = 0 sound: bool = false }
+
+positional fn answer(text: [u8]) -> Answer {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 262144]))
   let supply = stack(Supplies.Supply)
   supply.open(&kept.source)
   let parsed = stack(Grammar.Parsed)
   let is_read = Grammar.read(source = text, to = &parsed, from = &kept.source)
-  if not is_read or parsed.book.mistakes.count != 0 { return false }
+  if not is_read or parsed.book.mistakes.count != 0 { return Answer() }
   let desk = stack(Arenas.Arena)
   desk.over(stack([u8; 524288]))
   let buffer = stack([u8; parts * part_bytes])
   let table = stack([u8; 4 * table_bytes])
   let came = checked(&desk, &parsed.tree, &buffer, &table, 0, 0, &supply, true)
-  return came.fits and came.told == 0 and came.sound
+  return Answer(read = true, told = came.told, sound = came.fits and came.sound)
+}
+
+// Whether the checker takes the module [text] without a message, and the code that it writes for it is sound.
+positional fn takes(text: [u8]) -> bool {
+  let said = answer(text)
+  return said.read and said.told == 0 and said.sound
+}
+
+// Whether the checker has a message for the module [text], which reads as one.
+positional fn refuses(text: [u8]) -> bool {
+  let said = answer(text)
+  return said.read and said.told > 0
 }
 
 // A struct of secrets that goes to a function and comes back from one as a value: each of its numbers is handed over
@@ -251,3 +266,21 @@ export fn turned(words: &[secret u32; 2]) {
 """
 
 example { takes(handed) }
+
+// A number that `store` writes over several bytes of a view. The view says whether the memory keeps secrets, and the
+// type in the call only how wide the number is: a secret goes into bytes that are secrets, and into no others.
+const stored: [u8] = """
+module Stored
+
+export fn put(to: &[secret u8; 8], key: secret u64) { store(u64, to, key) }
+"""
+const shown: [u8] = """
+module Shown
+
+export fn put(to: &[u8; 8], key: secret u64) { store(u64, to, key) }
+"""
+
+example {
+  takes(stored)
+  refuses(shown)
+}
