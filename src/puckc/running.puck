@@ -804,11 +804,18 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
   let code = play_in(&m, words, &told, &s, &b, &kept)
-  // `puckc states` plays world after world.
+  // `puckc states` plays world after world, and some of them again.
   kept.close()
   b.close()
   s.close()
+  leave(&m)
   return code
+}
+
+// Lets other runs take the store that [make_store] took.
+positional fn leave(m: &Shell.Shell) {
+  if m.running != 0 { Os.close(file = m.running) }
+  m.running = 0
 }
 
 /// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where
@@ -827,6 +834,7 @@ export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: P
   let code = make_store(&m, &o, paths.used(), system, &l, &s, &b, &p, &worlds)
   b.close()
   s.close()
+  leave(&m)
   if code != 0 { return none }
   return p.root
 }
@@ -882,8 +890,8 @@ positional fn make_store(
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let running = ended(&m, m.room.joined([p.root, "/running"]))
-  let lock = Os.lock_file(path = running)
-  if lock == 0 {
+  m.running = Os.lock_file(path = running)
+  if m.running == 0 {
     if Os.in_use() { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
     let _ = Cas.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")

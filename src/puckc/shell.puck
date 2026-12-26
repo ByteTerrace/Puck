@@ -46,6 +46,7 @@ export struct Shell {
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
   kept: ptr       /// What the program has beside this as long as the command lives, or `null`.
+  running: u64          /// The file that keeps other runs from the store that this one plays, or 0 ([Running]).
 }
 
 /// Opens [m] for the process that began with [start].

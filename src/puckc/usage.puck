@@ -295,7 +295,7 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,"
+    "puckc states [--keep|--one]               Play every world of the checkout for ten minutes of its time, as fast as it computes,"
   ),
   (
     "states",
@@ -307,6 +307,12 @@ const lines: [Line] = [
     true,
     "                                          Then the same as both forms of WebAssembly, and saves into worlds that `run` plays."
   ),
+  (
+    "states",
+    true,
+    "                                          --one asks only whether each world is one for every system and processor, after an"
+  ),
+  ("states", true, "                                          edit that was undone, and for another compiler."),
   (
     "times",
     true,
