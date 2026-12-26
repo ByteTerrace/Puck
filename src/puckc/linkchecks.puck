@@ -62,7 +62,10 @@ export positional fn list_checkout(m: &Shell.Shell, home: [u8], end: [u8], to: &
   for one in here.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
   let folders = stack(Lists.List(Shell.Path))
   m.list(home, true, &folders)
-  m.room.push(&folders, Shell.Path(text = m.room.joined([home, "/.claude/skills"])))
+  let skills: [[u8]] = ["/.agents/skills", "/.claude/skills"]
+  for one in skills {
+    m.room.push(&folders, Shell.Path(text = m.room.joined([home, one])))
+  }
   for one in folders.used() {
     let name = Paths.name_of(one.text)
     if name == "out" or (name[0] else '.') == '.' { continue }
