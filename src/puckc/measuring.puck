@@ -1507,11 +1507,13 @@ positional fn put_side(
   }
 }
 
-// What each pass of the loop [b] took more than the same one of the loop [a] at [place], going up: both took the same
-// cases. With [itself] it is what the second pass of [a] took more than the first one of the same round. [empty] is what
-// the loop around nothing takes, and with [parts] each is what is left of [b] by what is left of [a], in millionths.
+// Which samples are held against each other: those of the loop [b] and of the loop [a] in the same pass, which took the
+// same cases, or with [itself] the second pass of [a] and the first one of the same round. With [parts] each pair gives
+// what is left of the later one without [empty], by what is left of the other, in millionths, and else how much more it
+// took.
 struct Pairs { a: u32 b: u32 itself: bool = false parts: bool = false empty: i64 = 0 }
 
+// What the pairs of samples at [place] give, going up.
 positional fn pairs_at(r: &Supplies.Supply, t: Taken, of: Pairs, place: Place) -> &[i64] {
   let all = stack(Lists.List(i64))
   for round in place.from..place.end {
