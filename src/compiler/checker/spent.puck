@@ -380,10 +380,12 @@ positional fn lifted(at: u32, rows: u32) -> u32 {
   return loosely(at, sat(known_rows(at) + rows))
 }
 
-// Whether the distances [a] and [b] in [one] may be the same.
+// Whether the distances [a] and [b] in [one] may be the same. Of a thing that has no type and no stride nobody knows
+// which distances are those of its elements, so there one of several may be any.
 positional fn meets(c: &Checking.Checking, one: Thing, a: u32, b: u32) -> bool {
   if a == b or a == anywhere or b == anywhere { return true }
   if not is_loose(a) and not is_loose(b) { return false }
+  if one.type == 0 and one.stride == 0 { return true }
   return first_like(&c, one, a) == first_like(&c, one, b) and same_rows(&c, one, a, b)
 }
 
@@ -2497,7 +2499,8 @@ positional fn add_to(c: &Checking.Checking, w: &Work, of: u32, at: u32, seen: Se
 }
 
 // Whether [seen] is what lay at the place [at] of the thing [of] before anything was put there. Whoever puts it back
-// undoes what was put there since. Of several elements nobody knows whether it is the same one, and it counts as that.
+// undoes what was put there since. Of several elements nobody knows whether it is the same one, so it is what another one
+// showed, as in `all[i] = all[k]`, but for what a call puts back in any case ([Work.only_back]).
 // A list that had to move holds in its new memory what it did in the old one.
 positional fn puts_back(w: &Work, of: u32, at: u32, seen: Seen) -> bool {
   if seen.set == 0 or seen.at != 0 or seen.over != 0 { return false }
@@ -2509,6 +2512,7 @@ positional fn puts_back(w: &Work, of: u32, at: u32, seen: Seen) -> bool {
       })
     }
   }
+  if is_row(at) and not w.only_back { return false }
   let first = seek(&w, Thing(sort = .behind, of = of, at = at))
   let later = seek(&w, Thing(sort = .later, of = of, at = at))
   if PlaceSets.alone(seen.set) {
@@ -4762,11 +4766,11 @@ positional fn take_for(c: &Checking.Checking, w: &Work, from: u64, one: Checking
   return Seen(set = set)
 }
 
-// Has the memory [k], which was taken, be a row of structs if a view of [type] shows such. Nothing lies there but what
-// somebody put there.
+// Has the memory [k], which was taken, be a row of structs or of views if a view of [type] shows such. Nothing lies
+// there but what somebody put there.
 positional fn let_be(c: &Checking.Checking, w: &Work, k: u32, type: u32) {
   let is = c.row(type).is
-  if is.form != .view or c.row(is.of).is.form != .record { return }
+  if is.form != .view or not Records.has_places(&c, is.of) { return }
   if let own = &w.things.used()[k] {
     if own.sort != .taken { return }
     own = shown_by_type(&c, own, type)
@@ -6123,7 +6127,17 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
     made {
       let is_known = one.by != nowhere
       let type = if is_known then one.by else 0
-      let own = Thing(sort = .own, of = one.from, type = type, holds = type, is_empty = is_known)
+      // A row of views is known by what one of them takes, and has no type.
+      let row = c.row(type).is
+      let is_row_of_views = row.form == .array and c.row(row.of).is.form != .record
+      let own = Thing(
+        sort = .own,
+        of = one.from,
+        type = if is_row_of_views then 0 else type,
+        holds = if is_row_of_views then row.of else type,
+        stride = if is_row_of_views then Records.stride(&c, row.of) else 0,
+        is_empty = is_known,
+      )
       let is_again = is_known and seek(&w, own) != nowhere
       let made = number(&c, &w, own)
       // In each turn of a loop it is a new one, and what shows the last one shows what is no more.
@@ -6843,7 +6857,9 @@ positional fn note_set(
       if from == into { continue }
     }
     if from.key == nowhere { continue }
-    if from == into and (not is_new or when != 0) { continue }
+    // In a row what another element showed counts too: `all[i] = all[k]` names the same place twice.
+    let is_one = not is_row(into.at) and not is_row(into.within)
+    if from == into and is_one and (not is_new or when != 0) { continue }
     note(&c, &w, Checking.Told(does = .shows, from = from, into = into, when = when, during = during, anew = anew))
   }
 }

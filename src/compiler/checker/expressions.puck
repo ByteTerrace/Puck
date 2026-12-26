@@ -7949,8 +7949,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
     let at = frame(&c, room_effect(&c, of.type), sat(i64(count) * size), c.draft.code.no_values())
-    // The memory check knows a row of structs by its type, as it knows one struct.
-    if c.row(of.type).is.form == .record {
+    // The memory check knows a row of structs or of views by its type, as it knows one struct.
+    if Records.has_places(&c, of.type) {
       let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
       c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = row))
     }
@@ -8430,6 +8430,10 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
     if not c.goes_on() { return Checking.Found() }
   }
   let room = frame(&c, if is_plain then .sim else .node, i64(bytes), c.draft.code.no_values())
+  if Records.has_places(&c, of.type) {
+    let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
+    c.kept.push(&c.roomed, Checking.Roomed(value = room.value, type = row))
+  }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {
