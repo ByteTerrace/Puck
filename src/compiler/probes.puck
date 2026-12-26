@@ -238,6 +238,30 @@ positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.
   return now
 }
 
+// Whether a loop can have each call of [f], which gives [gives], wait for the answer of the one before. The place that
+// the next call reads its arguments from hangs on that answer, so it is no secret (`spec/secrets.md`).
+positional fn is_waited_for(m: &Pir.Module, f: Pir.Function, gives: [Pir.Type]) -> bool {
+  return length(gives) > 0
+      and all(for one in gives { is_plain(one) })
+      and not any(for one in f.gives.each(m.outcomes.used()) { one.secret })
+}
+
+example {
+  let head = "module m\n\nfn @f(%k: secret u32) -> ("
+  let body = "u32) effect pure {\n  %n = const u32 1\n  return %n\n}\n"
+  for is_secret in stack([false, true]) {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 65536]))
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let m = stack(Pir.Module)
+    let text = room.joined([head, if is_secret then "secret " else "", body])
+    PirText.read(source = text, to = &m, told = stack(Texts.Writer(to = stack([u8; 256]))), from = &room.from)
+    let f = m.functions.get(0) else { return false }
+    is_waited_for(&m, f, [Pir.single(kind = .u32)]) != is_secret
+  }
+}
+
 // Puts the loop [name] around the function [callee], which has [params] and gives [gives], behind [t]. With [chains] each call waits
 // for the answer of the one before, and with [counts] the loop reads the counters of the core beside the time. A
 // [bare] callee takes nothing.
@@ -512,7 +536,7 @@ export positional fn begin(
     let f = Pir.function(of = &to, symbol = (b.sides.get(k) else Side()).name) else Pir.Function()
     let params = f.params.each(to.params.used())
     put_loop(&b, &t, room.joined(["flood", room.decimal(k)]), callee, params, own, false, counts, false)
-    if links and length(own) > 0 and all(for one in own { is_plain(one) }) {
+    if links and is_waited_for(&to, f, own) {
       put_loop(&b, &t, room.joined(["chain", room.decimal(k)]), callee, params, own, true, counts, false)
     }
   }
@@ -538,7 +562,8 @@ export positional fn begin(
     let own = (given.get(k) else Spans.Span()).each(gives.used())
     let flood = b.block(room.joined(["flood", room.decimal(k)]))
     var chain: u32 = 0
-    if links and length(own) > 0 and all(for one in own { is_plain(one) }) {
+    let f = Pir.function(of = &to, symbol = (b.sides.get(k) else Side()).name) else Pir.Function()
+    if links and is_waited_for(&to, f, own) {
       chain = b.block(room.joined(["chain", room.decimal(k)]))
     }
     if let side = &b.sides.used()[k] {

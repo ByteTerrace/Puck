@@ -40,21 +40,20 @@ export enum Task: u32 {
   fetched = 24
   fetch_read = 25
   fetch_end = 26
-  hmac = 27
-  sign = 28
-  certificates = 29
-  protect = 30
-  run = 31
-  show = 32
-  ask = 33
-  keep = 34
-  file_move = 35
-  say = 36
-  prompt = 37
-  memory = 38          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
+  sign = 27
+  certificates = 28
+  protect = 29
+  run = 30
+  show = 31
+  ask = 32
+  keep = 33
+  file_move = 34
+  say = 35
+  prompt = 36
+  memory = 37          /// Has a `Pages.System` take memory from the system, as `Os.open_memory` does.
 }
 
-const tasks: u32 = 39
+const tasks: u32 = 38
 
 /// The functions of a system. A text goes as an address and a count. A path and the name of a variable end with a NUL
 /// as well.
@@ -129,7 +128,6 @@ foreign puck {
   fn accepts(door: u64, until: u64) -> u64
   fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
   fn reads_fetched(number: u64, to: ptr, room: u64) -> i64
-  fn macs(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
   fn signs(how: u32, key: ptr, to: ptr, room: u64) -> i64
   fn lists(key: ptr, to: ptr, room: u64) -> i64
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
@@ -409,21 +407,6 @@ export positional fn fetch_end(number: u64) {
 }
 
 // ---- Ciphers
-
-/// Writes the HMAC-SHA-256 (RFC 2104) of [data] under [key] to [to]. The library of the system does it, in a time that
-/// says nothing of the key.
-export positional fn hmac(key: [u8], data: [u8], to: &[u8; 32]) -> bool {
-  let f = own(.hmac)
-  return f != null
-      and macs(
-        at = f,
-        key = address(key),
-        key_count = length(key),
-        data = address(data),
-        count = length(data),
-        to = address(to),
-      ) == 1
-}
 
 /// Signs the message of [key] and returns how many bytes of [to] the signature has. A page signs nothing: it holds no
 /// key.

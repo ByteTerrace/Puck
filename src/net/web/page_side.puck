@@ -1,5 +1,5 @@
-/// The table of [Surroundings] for a page of the web: `fetch` in place of connections, the ciphers of the browser
-/// (WebCrypto), and a window, a frame or the page itself for a sign-in. [net.js](net.js) has the functions behind it.
+/// The table of [Surroundings] for a page of the web: `fetch` in place of connections, and a window, a frame or the
+/// page itself for a sign-in. [net.js](net.js) has the functions behind it.
 ///
 ///     PageSide.begin()
 ///
@@ -16,7 +16,6 @@ foreign sysv "net" {
   fn answer_of(number: u64, to: ptr, room: u64) -> i64
   fn more_of(number: u64, to: ptr, room: u64) -> i64
   fn end_fetch(number: u64)
-  fn hmac_sha256(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
   fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
   fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
 }
@@ -52,7 +51,6 @@ export fn begin() {
   Surroundings.put(&t, .fetched, address(fetched))
   Surroundings.put(&t, .fetch_read, address(fetch_read))
   Surroundings.put(&t, .fetch_end, address(fetch_end))
-  Surroundings.put(&t, .hmac, address(hmac))
   Surroundings.put(&t, .ask, address(visit))
   Surroundings.put(&t, .keep, address(keep))
   Surroundings.put(&t, .say, address(say))
@@ -186,10 +184,6 @@ fn fetched(number: u64, to: ptr, space: u64) -> i64 { return answer_of(number = 
 fn fetch_read(number: u64, to: ptr, space: u64) -> i64 { return more_of(number = number, to = to, room = space) }
 
 fn fetch_end(number: u64) { end_fetch(number = number) }
-
-fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
-  return hmac_sha256(key = key, key_count = key_count, data = data, count = count, to = to)
-}
 
 fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64, patience: u32) -> i64 {
   return go(
