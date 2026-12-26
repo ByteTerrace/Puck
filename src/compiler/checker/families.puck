@@ -22,8 +22,51 @@ export const most: u32 = 4
 export positional fn is_one(c: &Checking.Checking, node: u32) -> bool {
   let part = c.child(node, .Where)
   if part == nowhere or c.kind(c.after(node, part)) == .Where { return false }
+  return is_range(&c, part) and is_lanes(&c, node, part)
+}
+
+/// Whether the clause [part] of a `where` says from which number to which something goes, and no types.
+export positional fn is_range(c: &Checking.Checking, part: u32) -> bool {
   let sign = c.tree.tokens.text(c.tree.node(c.part(part, 0)).end)
   return sign == ".." or sign == "..="
+}
+
+/// Whether the number of the clause [part] of the struct or the function [node] is one of lanes, and none that types
+/// take as `[T; N]` does ([Capacities]): something there has as many lanes, as `u32xN`, or is of a family, as `Box(N)`.
+/// A function has a version of its own for each of up to four numbers in any case, unless it leaves types open beside.
+export positional fn is_lanes(c: &Checking.Checking, node: u32, part: u32) -> bool {
+  return nested_lanes(&c, node, part) else false
+}
+
+positional fn nested_lanes(c: &Checking.Checking, node: u32, part: u32) -> bool depth 8 bound 4096 {
+  let word = c.word(part, 1)
+  let whole = c.tree.node(node)
+  if any(for at in whole.first..max(whole.first, whole.end) { has_lanes(c.tree.tokens.text(at), word) }) { return true }
+  if lanes(&c, c.part(part, 0)) < 1 or lanes(&c, c.part(part, 1)) > most { return false }
+  if c.kind(node) != .Struct {
+    return not any(for at in node..max(node, whole.next) {
+      c.kind(at) == .Where and at != part and not is_range(&c, at)
+    })
+  }
+  for at in node..max(node, whole.next) {
+    if c.kind(at) != .NamedType or c.count(at) != 1 or c.word(c.part(at, 0), 0) != word { continue }
+    // What an import shows is not known yet: with so few numbers it is a family as a rule.
+    if c.word(at, 1) == "." { return true }
+    var one = c.first(c.tree.parent(node))
+    while one != nowhere bound nowhere {
+      let own = c.child(one, .Where)
+      let is_it = c.kind(one) == .Struct and one != node and c.tree.declared(one) == c.word(at, 0)
+      if is_it and own != nowhere and is_range(&c, own) and (nested_lanes(&c, one, own) else false) { return true }
+      one = c.after(c.tree.parent(node), one)
+    }
+  }
+  return false
+}
+
+// Whether [text] is the type of vectors with as many lanes as the name [word] says, as `u32xN` is for `N`.
+positional fn has_lanes(text: [u8], word: [u8]) -> bool {
+  let from = length(text) - length(word) else { return false }
+  return from > 1 and text[from..] == word and text[from - 1] == 'x'
 }
 
 /// Declares the structs of the family [name] at [node].

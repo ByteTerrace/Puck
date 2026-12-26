@@ -254,7 +254,7 @@ positional fn made_by(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at
   let reads = c.reads(at)
   let value = c.give_at(at, nth)
   let first = f.known(&c, reads[0] else nowhere)
-  if op == .constant or op == .address or op == .processor or op == .enabled_state or op == .stamp {
+  if op == .constant or op == .amount or op == .address or op == .processor or op == .enabled_state or op == .stamp {
     return Info()
   }
   if op == .stack { return Info(leads = .inside, exact = true, root = value, shape = step.shape) }

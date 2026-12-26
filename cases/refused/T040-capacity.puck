@@ -1,0 +1,21 @@
+// What a type takes in brackets is a type or a constant number, whichever stands there in its `where`, and all of them.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+struct Pair { a: T b: [u8; N] } where T in any, N in 1..=9
+// says T040
+fn missing(r: &Rows) { }
+// says T040
+fn many(r: &Rows(3, 4)) { }
+// says T040
+fn one_of_two(r: &Pair(u8)) { }
+// says T040
+fn a_type(r: &Rows(u8)) { }
+// says T040
+fn a_number(r: &Pair(3, 3)) { }
+// says T040
+fn a_fraction(r: &Rows(2.5)) { }
+fn a_variable(n: u32 in 2..=9) -> u32 {
+  // says T040
+  let r = stack(Rows(n))
+  return r.of[0]
+}

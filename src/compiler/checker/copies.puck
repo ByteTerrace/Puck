@@ -25,8 +25,24 @@ export positional fn takes(c: &Checking.Checking, to: Checking.Found) -> bool {
   return to.gives == .place and is_whole and row.traits & .in_place != .none
 }
 
+// Stops the checker, and returns whether it did, if the array or the view [type] has a length that is left open.
+positional fn is_open(c: &Checking.Checking, type: u32, node: u32) -> bool {
+  var of = type
+  for _ in 0..Checking.most_nested {
+    let is = c.row(of).is
+    if is.form != .array and is.form != .view { return false }
+    if is.by != 0 {
+      TellTypes.open_copy(&c, node)
+      return true
+    }
+    of = is.of
+  }
+  return false
+}
+
 /// Copies what [node] names to the place [to]. If something had to hold for that, it was [found] by now.
 export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Checking.Found, node: u32) {
+  if is_open(&c, to.type, node) { return }
   let row = c.row(to.type)
   let is_array = row.is.form == .array
   let held = c.row(if is_array then Records.cells(&c, to.type).of else to.type)
@@ -63,6 +79,7 @@ export positional fn whole(c: &Checking.Checking, to: Checking.Found, found: Che
 
 /// Has every element of the array [to], also of the arrays in it, be what [node] gives.
 export positional fn each(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  if is_open(&c, to.type, node) { return }
   let is = Records.cells(&c, to.type)
   let bytes = c.row(to.type).bytes
   let into = Operators.held(&c, Places.address(&c, to))
@@ -108,6 +125,7 @@ export positional fn is_anew(c: &Checking.Checking, to: Checking.Found, node: u3
 /// Has the struct at [to], or each of the array there, begin again as its members say. The members that [node] gives
 /// were [found] by now where an `else` stands behind it.
 export positional fn anew(c: &Checking.Checking, to: Checking.Found, found: Checking.Found, node: u32) {
+  if is_open(&c, to.type, node) { return }
   let cells = Records.cells(&c, to.type)
   let type = cells.of
   let into = Operators.held(&c, Places.address(&c, to))
@@ -141,6 +159,7 @@ positional fn base_of(c: &Checking.Checking, at: Checking.Found) -> Pir.Op {
 /// Copies what [node] names to where the view [to] shows, which says how many elements it has and can be written. One
 /// value goes to each of them.
 export positional fn shown(c: &Checking.Checking, to: Checking.Found, node: u32) {
+  if is_open(&c, to.type, node) { return }
   let is = c.row(to.type).is
   let bytes = sat(i64(is.count) * Records.stride(&c, is.of))
   let of = c.row(is.of)

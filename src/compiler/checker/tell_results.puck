@@ -74,6 +74,22 @@ export positional fn room_for(c: &Checking.Checking, node: u32, most: i256) -> C
   return Checking.Found()
 }
 
+/// Tells that the room which [node] makes can take more than a frame has, for some number that the callers choose.
+export positional fn open_room(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    c.told.book.tell(
+      .R008,
+      at.start,
+      at.end,
+      "This can take more than 1048576 bytes for the greatest number that a caller can choose\nhelp: Lower that in the `where`, or use a buffer supplied by the caller.",
+      "",
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
 export positional fn view(c: &Checking.Checking, node: u32, value: u32, text: bool) {
   if not c.final_fault(value) { return }
   let at = c.tree.span(value)

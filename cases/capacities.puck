@@ -1,0 +1,102 @@
+// What goes by a number that a type takes: lengths, limits, `where`, loops, room in the frame, blocks and `depth`.
+module Capacities
+
+struct Few { of: [u8; N] = 1 } where N in 1..=4
+struct Ring { of: [i32; N] first: u32 count: u32 } where N in 1..=64 where count <= N and first < N
+struct Grid { cells: [[u8; W]; H] } where W in 1..=32, H in 1..=32
+struct Keys { used: u32 in 0..=N = 0 bytes: [secret u8; N] } where N in 1..=256
+
+fn total(of: [i32; N]) -> i64 where N in 1..=64 {
+  var all: i64 = 0
+  for i in 0..N { all = wrap(all + of[i]) }
+  return all
+}
+
+fn filled(to: &[u8; N], with: u8) where N in 5..=300 {
+  for i in 0..N { to[i] = with }
+}
+
+fn few(of: &Few(N)) -> u32 where N in 1..=4 { return sum(for x in of.of { u32(x) }) }
+
+fn put(to: &Ring(N), value: i32) -> bool where N in 1..=64 {
+  if to.count >= N { return false }
+  to.of[(to.first + to.count) % N] = value
+  to.count += 1
+  return true
+}
+
+fn cell(of: &Grid(W, H), x: u32 in 0..W, y: u32 in 0..H) -> u8 where W in 1..=32, H in 1..=32 {
+  return of.cells[y][x]
+}
+fn set(of: &Grid(W, H), x: u32 in 0..W, y: u32 in 0..H, to: u8) where W in 1..=32, H in 1..=32 {
+  of.cells[y][x] = to
+}
+fn alive(of: &Grid(W, H)) -> u64 where W in 1..=32, H in 1..=32 {
+  var all: u64 = 0
+  for y in 0..H { for c in of.cells[y] { all = wrap(all + (if c != 0 then 1 else 0)) } }
+  return all
+}
+
+fn sorted(of: &Ring(N)) -> i32 where N in 1..=64 {
+  let room = stack([i32; N])
+  let wide = stack([u64; (N + 63) / 64])
+  let copy = stack([i32; N + 1])
+  for i in 0..N {
+    room[i] = of.of[i]
+    copy[N - 1 - i] = of.of[i]
+  }
+  wide[0] = N
+  return wrap((max(for x in room { x }) else 0) + i32(wide[0]) * 1000 + copy[N])
+}
+
+fn take(of: &Keys(N), byte: secret u8) -> bool extra where N in 1..=256 {
+  if of.used == N { return false }
+  of.bytes[of.used] = byte
+  of.used += 1
+  return true
+}
+
+fn each(of: &Ring(N), do: fn(x: i32, at: u32 in 0..64)) where N in 1..=64 {
+  for i in 0..N { do(x = of.of[i], at = u32(i)) }
+}
+
+fn half(of: &Ring(N)) -> i64 where N in 1..=64 {
+  var all: i64 = 0
+  each(of = &of, do = (x, at) { if at < N / 2 { all = wrap(all + x) } })
+  return all
+}
+
+fn deep(of: &Ring(N), at: u32 in 0..N) -> i64 depth at + 1 where N in 1..=64 {
+  if at == 0 { return of.of[0] }
+  return wrap(of.of[at] + deep(of = &of, at = at - 1))
+}
+
+fn small(of: &Few(3)) -> u32 { return few(of = &of) }
+
+example {
+  total(of = [1, 2, 3]) == 6
+  let bytes = stack([u8; 7])
+  filled(to = &bytes, with = 9)
+  bytes[6] == 9
+  small(of = &stack(Few(3))) == 3
+  let r = stack(Ring(3))
+  put(to = &r, value = 4) and put(to = &r, value = 5) and put(to = &r, value = 6) and not put(to = &r, value = 7)
+  r.of == stack([4i32, 5, 6])
+  sorted(of = &r) == 3006
+  half(of = &r) == 4 and deep(of = &r, at = 2) == 15
+  let g = stack(Grid(5, 3))
+  set(of = &g, x = 4, y = 2, to = 8)
+  cell(of = &g, x = 4, y = 2) == 8 and alive(of = &g) == 1
+  g.cells[2][4] == 8 and size(Grid(5, 3)) == 15
+  let k = stack(Keys(2))
+  take(of = &k, byte = 1) and take(of = &k, byte = 1) and not take(of = &k, byte = 1)
+}
+
+fn again(of: &Ring(N)) -> bool where N in 1..=64 { return of.count == N }
+
+property(value: i32, at: u32 in 0..N) {
+  let r = stack(Ring(N))
+  r.first = at
+  put(to = &r, value = value)
+  r.of[at] == value and N == 64
+}

@@ -14,6 +14,8 @@
 /// value and the changed variables. Values that the block made have higher numbers than all around it.
 module Handed
 import Bounds
+import Amounts
+import Capacities
 import Checking
 import Counts
 import Claims
@@ -154,6 +156,7 @@ export positional fn renew(c: &Checking.Checking, changed: Spans.Span) {
     let local = &c.locals.used()[at] else { break }
     let type = c.draft.code.type(local.value)
     let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
+    Amounts.know(&c, value, local.type)
     c.kept.push(&c.args, value)
     if Counts.is_one(&c, at) { Counts.note(&c, at, value) } else { local.value = value }
   }
@@ -193,7 +196,7 @@ export positional fn call(
   if is_again { Rounds.pass(&c, body) }
   carry(&c, changed)
   let reads = Checking.args_of(&c, from, c.args.count)
-  let args = Claims.Of(claims = to.claims, params = to.params, from = from, end = c.args.count)
+  let args = Claims.Of(claims = to.claims, params = to.params, from = from, end = c.args.count, with = to.with)
   if to.claims.count > 0 { Claims.ask(&c, args, node) }
   if not c.goes_on() { return Checking.Found() }
   if to.claims.count > 0 { Claims.show(&c, args) }
@@ -215,6 +218,7 @@ export positional fn call(
   let step = c.draft.code.append(row, reads, all_made, c.draft.region)
   c.kept.push(&c.calling, Checking.Called(step = step, at = at, node = node))
   Hides.given(&c, shown.type, made)
+  known(&c, shown.type, made)
   if handed != nowhere { tie(&c, handed, step, changed) }
   var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, to.gives, made, step)
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }
@@ -224,6 +228,15 @@ export positional fn call(
   }
   c.args.truncate(from)
   return if is_flagged and c.goes_on() then Optionals.by_length(&c, found) else found
+}
+
+// Has the numbers [made] of a value of [type] be known to lie where that says it by a number left open.
+positional fn known(c: &Checking.Checking, type: u32, made: [u32]) {
+  if c.row(type).traits & .open == .none { return }
+  let all = Records.leaves(&c, type)
+  for nth in 0..min(all.count, length(made)) {
+    Amounts.know(&c, made[nth], (c.numbers.get(all.at + nth) else Checking.Said()).type)
+  }
 }
 
 // ---- The blocks
@@ -350,9 +363,7 @@ export positional fn fits(c: &Checking.Checking, from: u32, to: u32) -> bool {
   let a = c.row(from)
   let b = c.row(to)
   if a.is.form != .plain or b.is.form != .plain { return a.same == b.same }
-  return a.is.kind == b.is.kind
-      and a.is.lanes == b.is.lanes
-      and Records.said(&c, from).limits.within(Records.said(&c, to).limits)
+  return a.is.kind == b.is.kind and a.is.lanes == b.is.lanes and Capacities.is_narrower(&c, from, to)
 }
 
 /// Says of the block [at] that its code is in [region]. Its parameters stand in [Checking.Checking.block_values] as
@@ -560,7 +571,8 @@ export positional fn supply(c: &Checking.Checking, from: &Spare, row: Pir.Functi
       let all = step.extra.of(from.fillers) else { break }
       c.kept.push_all(&m.fillers, all)
       step.extra.at = at
-    } else if (step.op == .load or step.op == .store or step.op == .offset) and step.extra.count > 0 {
+    } else if (step.op == .load or step.op == .store or step.op == .offset or step.op == .stack)
+        and step.extra.count > 0 {
       let at = sat(m.distances.count - row.distances.at)
       let all = step.extra.of(from.distances) else { break }
       c.kept.push_all(&m.distances, all)
@@ -589,8 +601,9 @@ export positional fn write(c: &Checking.Checking, from: &Spare, to: &Edited.Writ
     row.name = one.name
     let name = c.name(Pir.text(of = &m, symbol = one.name))
     for k in 0..own.opens.count {
-      let open = c.row(c.opens.get(own.opens.at + k) else 0).is
-      c.kept.push(&m.openings, Pir.Opening(name = named(&c, name, "'of'", c.text(open.name)), is_type = true))
+      let type = c.opens.get(own.opens.at + k) else 0
+      let symbol = named(&c, name, "'of'", c.text(c.row(type).is.name))
+      c.kept.push(&m.openings, Capacities.opening(&c, type, symbol))
     }
     row.takes.count = own.opens.count
     for _ in params { c.kept.push(&m.params, Pir.Param()) }

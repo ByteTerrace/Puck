@@ -275,7 +275,9 @@ export enum Op: u8 {
   computed = 130          /// Reads an element of what a compute stage wrote.
   lookup = 131            /// Reads an element of the table [Step.symbol].
   address = 132           /// Gives the address of [Step.symbol].
-  /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
+  /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all. Where their
+  /// number hangs on what is left open, [Step.extra] in [Body.distances] says it, and [Step.number] is the most that it
+  /// can be.
   stack = 133
   index = 134             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
   call = 135              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
@@ -301,6 +303,9 @@ export enum Op: u8 {
   /// Gives its operand, which is a secret, as a value that all may know: the one step by which a secret stops being
   /// one. The back end makes a call of each, so that every place where a program does it stands in its code.
   reveal = 147
+  /// Gives the number that the shape [Step.shape] is ([Shape.op]): how many elements an array has, say, whose length is
+  /// left open. It is a constant once [Closed] knows it.
+  amount = 148
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.
@@ -459,7 +464,11 @@ export struct Filler {
 /// What a function leaves open: a function that it calls by [name], or a type.
 export struct Opening {
   name: u32 = 0  /// Its name, in [Module.symbols].
-  is_type: bool = false  /// Whether it is a type.
+  is_type: bool = false  /// Whether it is a type, or a number that types are made of.
+  /// Whether it is such a number, which lies between [least] and [greatest].
+  is_number: bool = false
+  least: u32 = 0
+  greatest: u32 = 0
   takes: Spans.Span = Spans.Span()  /// The types of the function's parameters, in [Module.types].
   gives: Spans.Span = Spans.Span()  /// The types of its results, in [Module.types].
 }
@@ -578,12 +587,18 @@ export struct External {
   gives: Spans.Span = Spans.Span()  /// The types of its results, in [Module.types].
 }
 
-/// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Equal
-/// shapes are one row, so two of them are the same if their numbers are.
+/// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Or it is a
+/// number that types are made of, such as how many elements there are: then [op] says so. Equal shapes are one row, so
+/// two of them are the same if their numbers are.
 export struct Shape {
   type: Type = Type()  /// The one value, or the kind `none`.
   each: u32 = 0  /// The shape of an element, or 0 where it has parts.
-  count: u32 = 0  /// How many elements.
+  count: u32 = 0  /// How many elements, or the number that it is.
+  /// The shape that is the number of elements where that hangs on what is left open, or 0. Then [count] is the most
+  /// that there can be.
+  many: u32 = 0
+  /// Of a number [Op.constant], or the operation that makes it of the numbers that its two parts are.
+  op: Op = .nothing
   parts: Spans.Span = Spans.Span()  /// The shapes of the parts, in [Module.parts].
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
   secret: bool = false  /// Whether the one value is a secret, where the shape says how secrets lie ([Param.hides]).
@@ -712,6 +727,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 positional fn shape_hash(like: Shape, parts: [u32], seed: u64) -> u64 {
   var hash = hash(like.each, hash(like.type, seed))
   hash = hash(like.align, hash(like.count, hash))
+  if like.many != 0 or like.op != .nothing { hash = hash(like.many, hash(like.op, hash)) }
   if like.secret { hash = hash(1u32, hash) }
   for i in 0..length(parts) { hash = hash(parts[i], hash) }
   return hash
@@ -733,6 +749,8 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
         other.type == like.type
             and other.each == like.each
             and other.count == like.count
+            and other.many == like.many
+            and other.op == like.op
             and other.align == like.align
             and other.secret == like.secret
             and (other.parts.of(of.parts.used()) else []) == parts

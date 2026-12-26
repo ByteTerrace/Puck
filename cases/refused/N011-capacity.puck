@@ -1,0 +1,5 @@
+// Whoever calls the function chose the number.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+// says N011
+fn assigned(r: &Rows(N)) where N in 2..=64 { N = 3 }

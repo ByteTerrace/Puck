@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 21]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 22]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -58,6 +58,9 @@ export enum Form: u32 {
   data = 24            /// an open one for which the compiler writes the code of the function
   ranked = 25          /// an open one whose own order is asked for
   zeroed_and_ranked = 26
+  /// a number that types take: [Type.count], or what the operation [Type.kind] makes of the two in [Type.given]
+  measure = 27
+  amount = 28          /// one that a declaration leaves open, from [Type.low] to [Type.high]
 }
 
 /// The mark of a record whose values are written by the order of its members, without their names.
@@ -95,8 +98,11 @@ export struct Lane { low: u64 high: u64 }
 /// Numbers in a value of a type: the byte at which the first lies, the bytes of each, and how many follow each other.
 export struct Part { at: u32 bytes: u32 lanes: u32 }
 
-/// A name in a [Fact]: the parameter or member [of] - 1, or the result for 0, the number [leaf] in it, what it is
-/// multiplied by, in decimals, and the lane + 1 of a vector, or 0.
+/// In a [Term] the first of the numbers that a declaration leaves open, with the others behind it.
+export const capacity: u32 = 128
+
+/// A name in a [Fact]: the parameter or member [of] - 1, or the result for 0, or from [capacity] on a number left open,
+/// the number [leaf] in it, what it is multiplied by, in decimals, and the lane + 1 of a vector, or 0.
 export struct Term { of: u32 leaf: u32 times: [u8] lane: u32 }
 /// What holds between numbers: the terms and [plus], in decimals, add up to at most 0. [said] is how its author wrote
 /// it.
@@ -112,6 +118,7 @@ export struct Member {
   begins: u32 = 0
   lanes: [Lane] = []   /// that value, or those values
   called: [u8] = ""    /// what JSON calls it, if not by its name
+  by: u32 = 0          /// 1 more than the number left open that it begins as, as a type, or 0
 }
 /// A variant of an enum, or a flag.
 export struct Variant {
@@ -151,7 +158,9 @@ export struct Type {
   facts: [Fact]
   variants: [Variant]
   retired: [Variant]
-  given: [u32]         /// what the open types of a record are, or the enum whose variants read a table
+  /// what the open types of a record are, or the enum whose variants read a table, or the numbers left open by which it
+  /// goes, as types: the length of an array or a view, both ends of a range, or what a [measure] is made of
+  given: [u32]
   called: [u8]         /// the member of a JSON object that names the variant of an enum, or nothing
 
   // What follows from the rest.
@@ -334,7 +343,7 @@ export positional fn is_same(types: [Type], a: u32, others: [Type], b: u32) -> b
   match one.form {
     array, table, reference, view, optional, population { return is_same(types, one.of, others, other.of) }
     none, number, special, record, named, begun, ranged, owner, exact, asking, member, behaviour, entry, open, given,
-        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked {
+        zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked, measure, amount {
       return true
     }
   }
@@ -386,7 +395,10 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
         number_text(&p, of.high, kind)
       }
     }
-    special, owner, open, zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked { say(&p, of.name) }
+    special, owner, open, zeroed, compared, zeroed_and_compared, data, ranked, zeroed_and_ranked, amount {
+      say(&p, of.name)
+    }
+    measure { say(&p, count) }
     record, begun, asking, given, named, member {
       if of.home != "" { say_two(&p, of.home, ".") }
       say(&p, of.name)
@@ -496,7 +508,7 @@ positional fn measure(p: &Pens.Pen, t: &Type, types: [Type]) {
   let makes = types[t.of].makes else false
   t.zero = true
   match t.form {
-    none, exact { return }
+    none, exact, measure, amount { return }
     table, behaviour {
       t.holds = .loose
       return
@@ -611,7 +623,10 @@ positional fn measure_record(p: &Pens.Pen, to: &Shape, t: &Type, types: [Type]) 
   var begins = true
   t.holds = if t.form == .asking then .place else .none
   // What it says of its members holds for zeros if that is what is added to them.
-  t.zero = all(for one in t.facts { one.plus == "0" or (one.plus[0] else 0) == '-' })
+  t.zero = all(for one in t.facts {
+    (one.plus == "0" or (one.plus[0] else 0) == '-')
+        and not any(for term in one.terms { term.of >= capacity and (term.times[0] else 0) != '-' })
+  })
   for m in t.members {
     let of = types[m.type] else { return }
     put(&p, &to, types, m.type)
@@ -676,7 +691,9 @@ positional fn some_members(p: &Pens.Pen, form: Form, it: [Member], types: [Type]
     let begins = if form == .begun then p.byte(m.begins) else 0
     let lanes = some_lanes(&p, default_lanes(types, type, begins), m.lanes)
     let called = if form == .behaviour or form == .entry then "" else p.string(m.called)
-    Member(name = name, type = type, was = was, begins = begins, lanes = lanes, called = called)
+    let by = if form == .begun then p.word(m.by) else 0
+    need(&p, by <= length(types))
+    Member(name = name, type = type, was = was, begins = begins, lanes = lanes, called = called, by = by)
   })
 }
 
@@ -717,6 +734,7 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
         let bytes = Measures.width(kind = it.kind)
         it.low = p.rows(count = bytes, items = it.low, each = (b) { wrap(p.byte(b)) })
         it.high = p.rows(count = bytes, items = it.high, each = (b) { wrap(p.byte(b)) })
+        it.given = some_of(&p, it.given, clamp(length(types)))
       }
     }
     special, owner { it.name = p.string(it.name) }
@@ -740,13 +758,25 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
     array, table {
       it.of = p.word(it.of)
       it.count = p.word(it.count)
-      if it.form == .table { it.given = some_of(&p, it.given, clamp(length(types))) }
+      it.given = some_of(&p, it.given, clamp(length(types)))
     }
     reference, optional { it.of = p.word(it.of) }
     view {
       it.of = p.word(it.of)
       it.marks = p.byte(it.marks)
       it.count = p.word(it.count)
+      it.given = some_of(&p, it.given, clamp(length(types)))
+    }
+    measure {
+      it.kind = p.byte(it.kind)
+      it.count = p.word(it.count)
+      it.given = some_of(&p, it.given, clamp(length(types)))
+    }
+    amount {
+      it.name = p.string(it.name)
+      it.count = p.word(it.count)
+      it.low = p.rows(count = 4, items = it.low, each = (b) { wrap(p.byte(b)) })
+      it.high = p.rows(count = 4, items = it.high, each = (b) { wrap(p.byte(b)) })
     }
     exact {
       it.home = p.string(it.home)

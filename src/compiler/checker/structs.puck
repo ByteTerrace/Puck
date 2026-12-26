@@ -2,6 +2,7 @@
 /// with its fields as members. Enums stand among them, and what they are says [Variants]. One that stands in another is
 /// known before it, in whatever order the source has them. What a value of such a type is stands in [Records].
 module Structs
+import Capacities
 import Carriers
 import Checking
 import Claims
@@ -32,6 +33,7 @@ import Variants
 import Views
 import Stated
 import TellInvariants
+import TellRanges
 
 const nowhere: u32 = Pir.nowhere
 
@@ -149,7 +151,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   if not c.goes_on() { return }
   let meanings = c.meanings.count
   let from = c.opens.count
-  let opens = Opens.declare(&c, own.node)
+  let opens = Opens.declare(&c, own.node, Expressions.ends_of_amounts(&c, own.node))
   let given = Opens.listed(&c, opens.of(c.opens.used()) else [])
   c.opens.truncate(from)
   var says: u32 = 0
@@ -217,7 +219,7 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member, if is_state then 0 else own.name)
   if not c.goes_on() { return }
   for open in Opens.list(&c, given) {
-    if not any(for one in parts { Opens.has(&c, one.type, open) }) {
+    if not any(for one in parts { Opens.has(&c, one.type, open) or (one.by != 0 and Opens.has(&c, one.by, open)) }) {
       TellCalls.unused_member(&c, own.node)
       // This does not prevent another declaration from naming the type and its arguments.
       let _ = c.is_done(own.name, false)
@@ -238,12 +240,14 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
     c.has_rows = true
     whole = all
   }
+  Opens.listed_again(&c, given)
   let claims = if says == 0 then Spans.Span()
       else Clauses.beside(&c, own.node, parts, if is_state then .fields else .members)
+  c.forget(meanings)
   // What the state says holds between the functions of the module, and what a struct says after each write.
   if clause != nowhere { Stated.declare(&c, clause, claims, parts) }
   let facts = if is_state then 0 else Tied.pack(&c, claims)
-  let begins = if is_state then Types.Marks.none else Tied.marks(&c, Claims.of(&c, claims), whole)
+  let begins = if is_state then Types.Marks.none else Tied.marks(&c, Claims.of(&c, claims), whole, given)
   if says != 0 and not is_state { c.is_tied = true }
   let types = &c.types[0] else { return }
   let type = c.entered(Types.Type(
@@ -317,6 +321,10 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
     own.start = c.run(zeros)
     return own
   }
+  let open = Expressions.open_amount(&c, value)
+  if open != 0 or not c.goes_on() {
+    return if c.goes_on() then begins_by(&c, value, own, open) else own
+  }
   let found = Expressions.fitted(&c, value, type)
   // An invalid initial value does not hide the field's type from the functions that write it.
   if c.why == .fault {
@@ -338,6 +346,27 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   own.start = Records.constant(&c, found)
   if own.start == 0 { c.stop(.worked_out_constants, node) }
   return own
+}
+
+// The member [own], which begins as the number [open] that its declaration leaves open and [value] says.
+positional fn begins_by(c: &Checking.Checking, value: u32, own: Types.Part, open: u32) -> Types.Part {
+  let type = own.type
+  let is = c.row(type).is
+  let highest = Capacities.by(&c, type)[1] else 0
+  let ends = Capacities.ends(&c, open)
+  let is_whole = is.form == .plain and is.lanes == 1 and is.kind.is_integer()
+  // It is the end of its type itself, or lies within whatever number is chosen.
+  let is_low = not ends.low.is_below(c.limits(type).low) and (Capacities.by(&c, type)[0] else 0) == 0
+  let is_high = highest == open
+      or ends.high.is_within(if highest == 0 then c.limits(type).high else Capacities.ends(&c, highest).low)
+  if not is_whole or not is_low or not is_high {
+    TellRanges.open_start(&c, value)
+    return own
+  }
+  var made = own
+  made.by = open
+  made.start = Records.constant(&c, c.number(is.kind, max(ends.high.near(), 1), c.draft.here()))
+  return made
 }
 
 // As what the member [node] begins, or [Pir.nowhere].

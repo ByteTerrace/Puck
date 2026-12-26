@@ -702,11 +702,11 @@ positional fn room_text(b: &Build, first: [u8], second: [u8]) -> [u8] {
 }
 
 // Puts the modules whose code that of [m] may take into its own behind [to], also those that such a module calls.
-positional fn put_lent(b: &Build, s: &Sessions.Session, m: &Pir.Module, to: &Lists.List(u32)) {
+positional fn put_lent(b: &Build, s: &Sessions.Session, m: &Pir.Module, to: &Lists.List(u32), raw: bool) {
   for e in m.externals.used() {
     if e.convention != .puck { continue }
     let other = s.find(Pir.text(of = &m, symbol = e.library)) else { continue }
-    if any(for x in to.used() { x == other }) or not s.travels(other) { continue }
+    if any(for x in to.used() { x == other }) or not s.travels(other, raw) { continue }
     b.room.push(&to, other)
   }
 }
@@ -771,12 +771,13 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
 // Puts the module at [at], whose code is [own], and all those behind [to] whose code its image may take.
 positional fn lend(b: &Build, s: &Sessions.Session, at: u32, own: &Pir.Module, to: &Lists.List(u32)) {
   b.room.push(&to, at)
-  b.put_lent(&s, &own, &to)
+  let raw = (s.parts.get(at) else Sessions.Part()).is_raw
+  b.put_lent(&s, &own, &to, raw)
   var next: u32 = 1
   while next < to.count bound nowhere {
     let k = to.used()[next] else { break }
     next += 1
-    b.put_lent(&s, &CachedModules.made_at(code_of(&s, k))[0].module, &to)
+    b.put_lent(&s, &CachedModules.made_at(code_of(&s, k))[0].module, &to, raw)
   }
 }
 

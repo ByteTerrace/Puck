@@ -6,6 +6,7 @@
 /// `==` makes two.
 module Clauses
 import Bounds
+import Capacities
 import Checking
 import Claims
 import Edges
@@ -438,6 +439,8 @@ positional fn place_of(c: &Checking.Checking, own: Checking.Function, name: [u8]
   for k in 0..min(length(params), Claims.result) {
     if c.names.text(params[k].name) == name { return wrap(u32(k)) }
   }
+  let what = c.meaning(c.name(name))
+  if what.means == .capacity { return Claims.capacity + (c.row(what.at).is.count & 63) }
   return if name == "result" and own.gives.type != 0 then Claims.result else nowhere
 }
 
@@ -501,13 +504,17 @@ positional fn add_name(c: &Checking.Checking, own: Checking.Function, sum: &Sum,
   if not c.goes_on() { return false }
   let of = place_of(&c, own, c.word(at, 0))
   if of == nowhere { TellInvariants.no_fact(&c, sum.ask) }
-  if of != nowhere and of != Claims.result {
+  let open = Claims.capacity_of(Checking.Claimed(of = of))
+  if of != nowhere and of != Claims.result and open == nowhere {
     c.note(
       at,
       if sum.whose == .fields then Checking.Meaning(means = .field, at = of) else Checking.Meaning(means = .local),
     )
   }
-  var type = if of != Claims.result then (c.params_of(own.params)[of] else Checking.Param()).type
+  let number = c.meaning(c.name(c.word(at, 0))).at
+  let limits = if open == nowhere then Bounds.any else Capacities.ends(&c, number)
+  var type = if open != nowhere then Checking.Said(type = c.plain(.u64), kind = .u64, limits = limits)
+      else if of != Claims.result then (c.params_of(own.params)[of] else Checking.Param()).type
       else if Optionals.is_one(&c, own.gives.type) then Optionals.inner(&c, own.gives.type)
       else own.gives
   if sum.whose == .members and c.row(type.type).is.form == .record { TellInvariants.inner_fact(&c, sum.ask) }

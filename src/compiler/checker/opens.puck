@@ -9,7 +9,9 @@
 /// The code of the call has the shape of each beside it, by which a version of the function is made after all modules
 /// are checked.
 module Opens
+import Capacities
 import Checking
+import Families
 import Kinds
 import Payloads
 import Pir
@@ -17,6 +19,7 @@ import Records
 import Spans
 import TellCalls
 import TellDeclared
+import TellRanges
 import TellSecrets
 import TellTypes
 import Types
@@ -53,13 +56,20 @@ export positional fn is_one(c: &Checking.Checking, one: u32, other: u32) -> bool
 // ---- Declaring
 
 /// Has the names of the types stand for them that the declaration [node] leaves open, and returns these behind
-/// [Checking.Checking.opens]. Whoever calls it forgets the names.
-export positional fn declare(c: &Checking.Checking, node: u32) -> Spans.Span {
+/// [Checking.Checking.opens]. Whoever calls it forgets the names. Of the numbers that types take, [ends] has the two
+/// ends of each, below zero for one that is no constant.
+export positional fn declare(c: &Checking.Checking, node: u32, ends: [i64]) -> Spans.Span {
   let from = c.opens.count
+  var nth: u64 = 0
   var part = c.first(node)
   while part != nowhere and c.goes_on() bound nowhere {
     if c.kind(part) == .Where and c.chosen == nowhere and c.span.name == 0 {
-      clause(&c, part, sat(c.opens.count - from))
+      if Families.is_range(&c, part) and not Families.is_lanes(&c, node, part) {
+        number(&c, part, sat(c.opens.count - from), ends[nth] else -1, ends[nth + 1] else -1)
+        sat(nth += 2)
+      } else {
+        clause(&c, part, sat(c.opens.count - from))
+      }
     }
     part = c.after(node, part)
   }
@@ -86,8 +96,43 @@ positional fn clause(c: &Checking.Checking, node: u32, number: u32) {
   call_it(&c, name, type)
 }
 
+// The same for a number that types take: `N in 1..=64`.
+positional fn number(c: &Checking.Checking, node: u32, number: u32, low: i64, last: i64) {
+  let text = c.word(node, 1)
+  let name = c.name(text)
+  if not c.is_unsaid(name) or c.meaning(name).means == .kind {
+    TellDeclared.duplicate_name(&c, node, c.names.text(name))
+  }
+  if number > 63 { c.stop(.more_than_64_open_types, node) }
+  let high = if c.tree.tokens.text(c.tree.node(c.part(node, 0)).end) == ".." then max(last, 0) - 1 else last
+  if not c.goes_on() { return }
+  if low < 0 or low > high or high > greatest(u32) {
+    TellCalls.choices(&c, node, .number)
+    return
+  }
+  let type = c.entered(Types.Type(
+    form = .open,
+    marks = .number,
+    count = number,
+    name = c.run(text),
+    low = c.limit(low),
+    high = c.limit(high),
+  ))
+  c.kept.push(&c.opens, type)
+  call_it(&c, name, type)
+}
+
 positional fn call_it(c: &Checking.Checking, name: u32, type: u32) {
+  if Capacities.is_one(&c, type) {
+    c.mean(name, .capacity, type)
+    return
+  }
   c.mean(name, .type, c.kept.put(&c.structs, Checking.Struct(name = name, type = type)))
+}
+
+/// Has the names stand again for the types that the run [number] lists.
+export positional fn listed_again(c: &Checking.Checking, number: u32) {
+  for type in list(&c, number) { call_it(&c, c.name(c.text(c.row(type).is.name)), type) }
 }
 
 /// Has the names stand for the types [opens] again.
@@ -110,6 +155,7 @@ positional fn nested_has(
 ) -> bool depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
   if type == open { return true }
+  if any(for one in Capacities.by(&c, type) where one != 0 { has(&c, one, open) }) { return true }
   if is.form == .record { return any(for one in list(&c, is.given) { has(&c, one, open) }) }
   if is.form == .choice { return any(for one in c.variants(type) { has(&c, one.type, open) }) }
   if is.form == .behaviour and any(for one in takes(&c, is) { has(&c, one.type, open) }) { return true }
@@ -253,6 +299,13 @@ positional fn nested_closed(
     if hides { is.marks = is.marks | .secret }
     is.of = 0
   }
+  if is.by != 0 {
+    let was = Capacities.by(&c, type)
+    let now = stack([u32; 2])
+    for k in 0..min(length(was), 2) { now[k] = if was[k] == 0 then 0 else closed(&c, was[k], with) }
+    is = Capacities.closed(&c, is, now[0..min(length(was), 2)])
+    if is.form == .measure { return c.entered(is) }
+  }
   if is.form == .maybe and Records.is_view(&c, is.of) and c.row(is.of).is.marks & .sized != .none {
     c.stop(.optional_views, 0)
   }
@@ -263,6 +316,13 @@ positional fn nested_closed(
     for k in 0..min(length(parts), length(was)) {
       parts[k] = was[k]
       parts[k].type = closed(&c, was[k].type, with)
+      if was[k].by != 0 {
+        parts[k].by = closed(&c, was[k].by, with)
+        if let count = Capacities.known(&c, parts[k].by) {
+          parts[k].by = 0
+          parts[k].start = Records.constant(&c, c.number(c.row(parts[k].type).is.kind, count, c.draft.here()))
+        }
+      }
       if is.form == .behaviour and is_flagged(&c, was[k].type, parts[k].type) { c.stop(.optional_views, 0) }
     }
     is.parts = types.enter_parts(parts)
@@ -305,6 +365,20 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   let marks = c.row(open).is.marks
   let traits = c.row(type).traits
   if not c.goes_on() { return false }
+  if marks & .number != .none or Capacities.is_one(&c, type) {
+    if marks & .number == .none or not Capacities.is_one(&c, type) {
+      TellCalls.other_kind(&c, node, open, type)
+    } else if not Capacities.ends(&c, type).within(Capacities.ends(&c, open)) {
+      TellRanges.capacity_of(
+        &c,
+        node,
+        c.text(c.row(open).is.name),
+        Capacities.told(&c, type),
+        Capacities.ends(&c, open),
+      )
+    }
+    return c.goes_on()
+  }
   if marks & .data != .none { return true }
   if traits & .stands == .none { TellTypes.no_member_of_open(&c, node, open, type) }
   if marks & .zeroed != .none and traits & (.hides | .leads) != .none {
@@ -331,6 +405,7 @@ export positional fn note(c: &Checking.Checking, type: u32, from: u32) {
 
 positional fn nested_note(c: &Checking.Checking, type: u32, from: u32) depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
+  for one in Capacities.by(&c, type) { if one != 0 { note(&c, one, from) } }
   if is.form == .open {
     while c.opens.count <= sat(from + is.count) and c.goes_on() bound nowhere { c.kept.push(&c.opens, 0) }
     let _ = c.opens.set(index = from + is.count, item = type)
@@ -367,13 +442,20 @@ positional fn nested_reads(
       &c.says,
       Checking.Says(open = a.count, type = if exactly then said else bare(&c, said), exactly = exactly),
     )
+  } else if a.form == .measure or b.form == .measure {
+    // What a sum came to does not say what it was made of.
+    return
   } else if a.form == .view and (b.form == .view or b.form == .array) {
+    if a.by != 0 { reads_length(&c, takes, said, node) }
     let of = if b.form == .array or b.marks & .writes != .none then b.of else Records.read_only(&c, b.of)
     reads(&c, a.of, of, true, node)
   } else if a.form == b.form and (a.form == .array or a.form == .reference) {
     reads(&c, a.of, b.of, true, node)
   } else if a.form == .reference {
     reads(&c, a.of, said, true, node)
+  } else if a.form == .record and b.form == .reference {
+    // The name of a struct that lies somewhere, which goes there as a value.
+    reads(&c, takes, b.of, exactly, node)
   } else if a.form == .record and is_one(&c, takes, said) {
     let one = list(&c, a.given)
     let other = list(&c, b.given)
@@ -387,6 +469,22 @@ positional fn nested_reads(
   }
 }
 
+/// Notes that a list of [count] elements goes where a view of the type [takes] is due, which can say how many it shows
+/// by a number that is left open.
+export positional fn reads_count(c: &Checking.Checking, takes: u32, count: u32, node: u32) {
+  let length = Capacities.by(&c, takes)[0] else { return }
+  if c.row(takes).is.form == .view { reads(&c, length, Capacities.number(&c, count), true, node) }
+}
+
+// Notes the length of the view or the array [said] as the number that [takes] leaves open where it says that alone.
+positional fn reads_length(c: &Checking.Checking, takes: u32, said: u32, node: u32) {
+  let b = c.row(said).is
+  let has = b.form == .array or b.marks & .sized != .none
+  if not has { return }
+  let given = if b.by != 0 then (Capacities.by(&c, said)[0] else 0) else Capacities.number(&c, b.count)
+  reads(&c, Capacities.by(&c, takes)[0] else 0, given, true, node)
+}
+
 /// [type] without limits, and a view of any length.
 export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
   var is = c.row(type).is
@@ -397,6 +495,7 @@ export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
   if is.form == .view and is.marks & .sized != .none {
     is.marks = is.marks & ~.sized
     is.count = 0
+    is.by = 0
     return c.entered(is)
   }
   return type
@@ -468,7 +567,8 @@ export positional fn shape(c: &Checking.Checking, type: u32) -> u32 {
 
 positional fn nested_shape(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
   let row = c.row(type)
-  if row.is.form == .array { return put(&c, Pir.Shape(each = shape(&c, row.is.of), count = row.is.count), []) }
+  if Capacities.is_one(&c, type) { return Capacities.shape(&c, type) }
+  if row.is.form == .array { return elements(&c, row.is) }
   if row.is.form == .record {
     let members = c.members(type)
     let parts: &[u32] = c.kept.zeros(length(members))
@@ -484,6 +584,12 @@ positional fn nested_shape(c: &Checking.Checking, type: u32) -> u32 depth Checki
   let parts: &[u32] = c.kept.zeros(length(leaves))
   for k in 0..min(length(parts), length(leaves)) { parts[k] = put(&c, Pir.Shape(type = leaves[k]), []) }
   return put(&c, Pir.Shape(align = if row.is.form == .choice then row.align else 1), parts)
+}
+
+/// The number of the shape of the elements of the array or the view [is], which says how many it has.
+export positional fn elements(c: &Checking.Checking, is: Types.Type) -> u32 {
+  let many = if is.by == 0 then 0 else Capacities.shape(&c, list(&c, is.by)[0] else 0)
+  return put(&c, Pir.Shape(each = shape(&c, is.of), count = is.count, many = many), [])
 }
 
 /// The number of the shape of [count] elements of [type] in a row.

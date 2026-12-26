@@ -375,7 +375,11 @@ positional fn types(s: &Scribe, span: Spans.Span) -> Spans.Span {
   return s.list(span = all, do = (at) { s.type_row(at) })
 }
 
-// Goes over a shape: `u32`, `[open0, 4]` or `{open0, u32}`, which may say its least alignment.
+// The words of the operations that make a number of two others.
+const works: [Pir.Op] = [.add, .subtract, .multiply, .divide, .remainder, .least, .greatest]
+
+// Goes over a shape: `u32`, `[open0, 4]` or `{open0, u32}`, which may say its least alignment. A number is `$4`, and one
+// that is made of others `<div open1 $64>`. An array says one in `[open0, 4 as open1]`, where 4 is the most.
 positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
   var made = if s.is_writing then (s.module.shapes.get(number) else Pir.Shape()) else Pir.Shape()
   let first = s.waiting.count
@@ -385,7 +389,29 @@ positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
       return 0
     }
     made.count = s.number_after(", ", made.count)
+    if s.has(" as ", made.many != 0) { made.many = s.shape(made.many) else 0 }
     s.says("]")
+  } else if s.has("$", made.op == .constant) {
+    made.op = .constant
+    made.count = s.number(made.count)
+  } else if s.has("<", made.op != .nothing) {
+    for op in works {
+      if s.has(Steps.word_of(op), made.op == op) {
+        made.op = op
+        break
+      }
+    }
+    if made.op == .nothing { s.miss(.word) }
+    for k in 0..2 {
+      s.says(" ")
+      let part = if s.is_writing then row(&s.module.parts, made.parts, k, 0) else 0
+      let own = s.shape(part) else {
+        s.miss(.type)
+        return 0
+      }
+      s.keep(&s.waiting, own)
+    }
+    s.says(">")
   } else if s.has("{", made.type.kind == .none) {
     if not s.has("}", made.parts.count == 0) {
       for k in 0..greatest(u32) {
@@ -1047,9 +1073,14 @@ positional fn function(s: &Scribe, at: u32) {
 // Goes over something that a function leaves open, whose row is [at].
 positional fn opening(s: &Scribe, at: u32) {
   var opening = s.module.openings.get(at) else Pir.Opening()
-  opening.is_type = s.has("type ", opening.is_type)
+  opening.is_number = s.has("number ", opening.is_number)
+  opening.is_type = opening.is_number or s.has("type ", opening.is_type)
   if not opening.is_type { s.says("call ") }
   opening.name = s.symbol(opening.name)
+  if opening.is_number {
+    opening.least = s.number_after(" from ", opening.least)
+    opening.greatest = s.number_after(" to ", opening.greatest)
+  }
   if not opening.is_type {
     s.says("(")
     opening.takes = s.types(opening.takes)
@@ -1287,4 +1318,35 @@ example {
   w.clear()
   not read(source = broken, to = stack(Pir.Module), told = &w, from = &arena.source)
   w.written() == "PIR03 Line 3: SSA value `%c` is not defined on any enclosing path. Define it before use in this or an enclosing region."
+}
+
+// Numbers that are left open, and what is made of them, go there and back too.
+example {
+  let text = """
+  module m
+
+  fn @add(%of: ptr, %number: u32) -> (u64) effect sim takes number @add'of'N from 1 to 4096 {
+    %n = amount of open0
+    %words = amount of <div <add open0 $63> $64>
+    %room = stack 512 past 1 of [u64, 64 as <div <add open0 $63> $64>]
+    %p = index %of, %number, of [u8, 4096 as open0]
+    %r = add.wrap %n, %words
+    return %r
+  }
+
+  fn @add'70(%of: ptr, %number: u32) -> (u64) effect sim {
+    %r = call @add(%of, %number) with type $70 carried() shared() -> (u64)
+    return %r
+  }
+
+  """
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let m = stack(Pir.Module)
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  let is_read = read(source = text, to = &m, told = &w, from = &arena.source)
+  is_read and w.written() == ""
+  let back = stack(Lists.List(u8))
+  write(to = &back, of = &m, from = &arena.source)
+  back.used() == text
 }

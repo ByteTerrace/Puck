@@ -13,6 +13,7 @@ import Assigned
 import Borrows
 import Bounds
 import Carriers
+import Amounts
 import Checking
 import Counts
 import Claims
@@ -3250,6 +3251,7 @@ positional fn revives(c: &Checking.Checking, node: u32, merged: Spans.Span, know
     let row = Pir.Step(op = .select)
     let range = local.limits.meet(Bounds.full(type.kind))
     let value = c.draft.put(row, [always, local.value, local.value], type, range, local.label)
+    Amounts.know(&c, value, local.type)
     if let own = &c.draft.about.used()[value] { own.partial = c.draft.known(local.value)[0].partial }
     set(&c, at, value)
   }
@@ -4053,6 +4055,7 @@ positional fn fresh(c: &Checking.Checking, merged: Spans.Span) {
     let local = c.locals.get(at) else { return }
     let type = c.draft.code.type(local.value)
     let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
+    Amounts.know(&c, value, local.type)
     if c.witness and (is_result(&c, at) or at == c.left) {
       // The unfilled return slots travel through a turn too. They are checked where they are filled.
       if let known = &c.draft.about.used()[value] { known.partial = true }

@@ -2,6 +2,7 @@
 /// written as bytes. The types come first, each once and behind those that it is made of, and all else names them by
 /// their places.
 module Faces
+import Capacities
 import Checking
 import Claims
 import Conforms
@@ -375,6 +376,8 @@ positional fn facts(c: &Checking.Checking, all: [Checking.Claim]) -> [Interfaces
 }
 
 positional fn place_of(name: Checking.Claimed) -> u32 {
+  let open = Claims.capacity_of(name)
+  if open != nowhere { return Interfaces.capacity + (open & 63) }
   return if name.of == Claims.result then 0 else wrap(name.of + 1)
 }
 
@@ -658,6 +661,21 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   if let known = place(&f, of) { return known }
   let row = c.row(of)
   let made = stack(Interfaces.Type)
+  if Capacities.is_one(&c, of) {
+    made.count = row.is.count
+    made.given = amounts(&c, &f, of)
+    if row.is.form == .open {
+      made.form = .amount
+      made.name = c.text(row.is.name)
+      made.low = c.text(row.is.low)[0..4] else ""
+      made.high = c.text(row.is.high)[0..4] else ""
+    } else {
+      made.form = .measure
+      made.kind = if row.is.by == 0 then 0 else row.is.lanes
+    }
+    return put(&c, &f, made, of)
+  }
+  if row.is.form == .plain or row.is.form == .array or row.is.form == .view { made.given = amounts(&c, &f, of) }
   if not f.is_private and Records.is_owned(&c, of) {
     made.form = .owner
     made.name = f.it.module
@@ -765,6 +783,18 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
   return put(&c, &f, made, of)
 }
 
+// The numbers left open by which the type [of] goes. The end of a range that is known stands there as that number.
+positional fn amounts(c: &Checking.Checking, f: &Face, of: u32) -> [u32] {
+  let these = Capacities.by(&c, of)
+  let all: &[u32] = c.kept.zeros(length(these))
+  for k in 0..min(length(all), length(these)) {
+    let limits = c.limits(of)
+    let end = clamp((if k == 0 then limits.low else limits.high).near(), 0, greatest(u32))
+    all[k] = type(&c, &f, if these[k] != 0 then these[k] else Capacities.number(&c, end))
+  }
+  return all
+}
+
 positional fn given(c: &Checking.Checking, f: &Face, run: u32) -> [u32] {
   let types = &c.types[0] else { return [] }
   let these = types.types(run)
@@ -815,6 +845,7 @@ positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.
       begins = begins(&c, parts[k]),
       lanes = lanes(&c, parts[k].start),
       called = c.text(parts[k].called),
+      by = if parts[k].by == 0 then 0 else wrap(type(&c, &f, parts[k].by) + 1),
     )
   }
   return all

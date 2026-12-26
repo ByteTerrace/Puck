@@ -2,6 +2,7 @@
 /// another type for the same expression.
 module TellTypes
 import Builtins
+import Capacities
 import Checking
 import Kinds
 import Lists
@@ -102,7 +103,11 @@ positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth
     write(&c, &to, is.of) else { c.kept.push_all(&to, "...") }
     if is.form == .array or is.marks & .sized != .none {
       c.kept.push_all(&to, "; ")
-      c.kept.push_number(&to, is.count)
+      if is.by == 0 {
+        c.kept.push_number(&to, is.count)
+      } else {
+        c.kept.push_all(&to, Capacities.text(&c, Capacities.by(&c, type)[0] else 0))
+      }
     }
     if list { c.kept.push(&to, ']') }
     if is.form == .maybe { c.kept.push(&to, '?') }
@@ -120,9 +125,66 @@ positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth
       c.kept.push(&to, '.')
     }
     c.kept.push_all(&to, c.text(is.name))
+    // Two of one name can differ in a number alone, which says then which of them each is.
+    let types = &c.types[0] else { return }
+    let given = types.types(if is.form == .record then is.given else 0)
+    if any(for one in given { Capacities.is_one(&c, one) }) {
+      for k in 0..length(given) {
+        c.kept.push_all(&to, if k == 0 then "(" else ", ")
+        write(&c, &to, given[k]) else { c.kept.push_all(&to, "...") }
+      }
+      c.kept.push(&to, ')')
+    }
+  } else if is.form == .measure {
+    c.kept.push_all(&to, Capacities.text(&c, type))
   } else {
     c.kept.push_all(&to, "value")
   }
+}
+
+// ---- Numbers that types take
+
+/// Tells that [node] is no number that a type can take.
+export positional fn no_capacity(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T040,
+    "`{}` is no constant whole number that a type can take\nhelp: Write a number or the name of a constant. Where one is left open, `+ - * / %`, `min` and `max` may go with it, as long as nothing comes out below zero.\nplaceholder: 1",
+  )
+}
+
+/// Tells that a number that types take stands where a declaration has another value.
+export positional fn capacity_here(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(
+    &c,
+    node,
+    .T040,
+    "`{}` is a number that only the types of this declaration take, and as which a member of whole numbers can begin\nplaceholder: 0",
+  )
+}
+
+/// Tells that a list stands where as many elements are due as a number left open says.
+export positional fn open_list(c: &Checking.Checking, node: u32) -> Checking.Found {
+  return wrong(&c, node, .T049, "How many elements belong here hangs on a number that each caller chooses")
+}
+
+/// Tells that the view [node] is not known to show [many] elements.
+export positional fn other_length(c: &Checking.Checking, node: u32, many: [u8]) -> Checking.Found {
+  if not start(&c, node) { return Checking.Found() }
+  let at = c.tree.span(node)
+  c.told.book.tell(.R011, at.start, at.end, "Cannot prove that `{}` has exactly `{a}` elements", many, "")
+  return Checking.Found()
+}
+
+/// Tells that an array whose length is left open is not written as a whole.
+export positional fn open_copy(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T049,
+    "An array whose length is left open is not copied, filled or compared as a whole\nhelp: Go over its elements, or hand it to `Views.copy` or `Views.fill` as a view.",
+  )
 }
 
 /// The type without the range, as it stands in a conversion.

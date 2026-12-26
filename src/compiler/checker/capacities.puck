@@ -1,0 +1,242 @@
+/// Numbers that a type takes, such as how many elements it has room for:
+///
+///     export struct Queue { items: [T; N] head: u32 in 0..N = 0 count: u32 in 0..=N = 0 } where T in any, N in 1..=4096
+///
+/// `Queue(u32, 32)` is a struct as any other, whose array has 32 elements. In the declaration and in a function for
+/// every `N` the number is left open as the type `T` is ([Opens]): it stands among those types, and so does what is
+/// made of it, as the `(N + 63) / 64` of `[u64; (N + 63) / 64]`. Each is a row of the types ([Types.Form.measure]), and
+/// an array or a number with limits says in [Types.Type.by] which of them it goes by.
+///
+/// What they are in the code of a function says [Amounts].
+module Capacities
+import Bounds
+import Checking
+import Closed
+import Edges
+import Lists
+import Pir
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+// ---- As types
+
+/// The type that the number [count] is.
+export positional fn number(c: &Checking.Checking, count: u32) -> u32 {
+  let end = c.limit(count)
+  return c.entered(Types.Type(form = .measure, count = count, low = end, high = end))
+}
+
+/// Whether [type] is a number, also one that is left open.
+export positional fn is_one(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .measure or (is.form == .open and is.marks & .number != .none)
+}
+
+/// Which number [type] is, or `none` where that hangs on one that is left open.
+export positional fn known(c: &Checking.Checking, type: u32) -> u32? {
+  let is = c.row(type).is
+  return if is.form == .measure and is.by == 0 then is.count else none
+}
+
+/// Between which numbers the number [type] lies.
+export positional fn ends(c: &Checking.Checking, type: u32) -> Bounds.Range {
+  let is = c.row(type).is
+  return Bounds.Range(low = Edges.of(c.limit_of(is.low)), high = Edges.of(c.limit_of(is.high)))
+}
+
+/// The types in the run [number].
+export positional fn listing(c: &Checking.Checking, number: u32) -> [u32] {
+  let types = &c.types[0] else { return [] }
+  return types.types(number)
+}
+
+// The run of [a] and [b].
+positional fn pair(c: &Checking.Checking, a: u32, b: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let number = types.enter_types([a, b])
+  if number == 0 { c.no_room() }
+  return number
+}
+
+/// The number that [op] makes of the numbers [a] and [b], or 0 if that may be none that a type can take: one below zero
+/// or past the greatest `u32`, or a quotient by zero.
+export positional fn worked(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let by = ends(&c, b)
+  let divides = op == .divide or op == .remainder
+  if divides and by.low.near() < 1 { return 0 }
+  if let one = known(&c, a) {
+    if let other = known(&c, b) {
+      let count = Closed.work(op, one, other) else { return 0 }
+      return number(&c, count)
+    }
+  }
+  let range = Bounds.result(op, ends(&c, a), by)
+  if not range.within(Bounds.full(.u32)) { return 0 }
+  return c.entered(Types.Type(
+    form = .measure,
+    lanes = u8(op),
+    count = clamp(range.high.near(), 0, greatest(u32)),
+    low = c.limit(range.low.at),
+    high = c.limit(range.high.at),
+    by = pair(&c, a, b),
+  ))
+}
+
+/// Which operation the number [is] is made by.
+export positional fn op_of(is: Types.Type) -> Pir.Op { return Pir.Op(wrap(u8(is.lanes))) else .nothing }
+
+/// The type [is] once what its [Types.Type.by] lists became [by]: a number that is known is one of its limits then, or
+/// how many elements it has.
+export positional fn closed(c: &Checking.Checking, is: Types.Type, by: [u32]) -> Types.Type {
+  var made = is
+  let first = by[0] else 0
+  let second = by[1] else 0
+  if is.form == .measure {
+    return c.row(worked(&c, op_of(is), first, second)).is
+  }
+  if is.form != .plain {
+    made.count = clamp(ends(&c, first).high.near(), 0, greatest(u32))
+    made.by = if known(&c, first) == none then listed(&c, first) else 0
+    return made
+  }
+  if first != 0 { made.low = c.limit(ends(&c, first).low.at) }
+  if second != 0 { made.high = c.limit(ends(&c, second).high.at) }
+  let low = if first == 0 or known(&c, first) != none then 0 else first
+  let high = if second == 0 or known(&c, second) != none then 0 else second
+  made.by = if low == 0 and high == 0 then 0 else pair(&c, low, high)
+  return made
+}
+
+/// The run of [one] alone, as [Types.Type.by] of an array and of a view that says how many it shows.
+export positional fn listed(c: &Checking.Checking, one: u32) -> u32 {
+  let types = &c.types[0] else { return 0 }
+  let number = types.enter_types([one])
+  if number == 0 { c.no_room() }
+  return number
+}
+
+/// The numbers by which the type [type] goes: of an array its length, and of a number its least and its greatest value,
+/// or 0 for one of these that is known.
+export positional fn by(c: &Checking.Checking, type: u32) -> [u32] { return listing(&c, c.row(type).is.by) }
+
+/// Whether all that [type] leaves open are numbers, so that it is known how long it can be at most.
+export positional fn is_alone(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  if is.form == .open { return is_one(&c, type) }
+  if is.form == .record {
+    return not any(for one in listing(&c, is.given) { c.row(one).traits & .open != .none and not is_one(&c, one) })
+  }
+  return c.row(is.of).traits & .open == .none or (nested_alone(&c, is.of) else false)
+}
+
+positional fn nested_alone(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form != .array and is.form != .view { return is.form == .record and is_alone_record(&c, is) }
+  return c.row(is.of).traits & .open == .none or (nested_alone(&c, is.of) else false)
+}
+
+positional fn is_alone_record(c: &Checking.Checking, is: Types.Type) -> bool {
+  return not any(for one in listing(&c, is.given) { c.row(one).traits & .open != .none and not is_one(&c, one) })
+}
+
+/// The number of the shape of the number [type] in the module.
+export positional fn shape(c: &Checking.Checking, type: u32) -> u32 { return nested_shape(&c, type) else 0 }
+
+positional fn nested_shape(c: &Checking.Checking, type: u32) -> u32 depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .open { return put(&c, Pir.Shape(type = Pir.Type(kind = .open, lanes = 1, open = wrap(is.count))), []) }
+  if let count = known(&c, type) { return put(&c, Pir.Shape(count = count, op = .constant), []) }
+  let of = listing(&c, is.by)
+  let parts = stack([u32; 2])
+  for k in 0..2 { parts[k] = nested_shape(&c, of[k] else 0) else 0 }
+  return put(&c, Pir.Shape(op = op_of(is)), parts)
+}
+
+positional fn put(c: &Checking.Checking, like: Pir.Shape, parts: [u32]) -> u32 {
+  if let made = Pir.shape(of = &c.module, like = like, parts = parts, from = &c.kept.from) { return made }
+  c.no_room()
+  return 0
+}
+
+/// The number [type] as a message tells it: which one it is, or between which it can lie.
+export positional fn told(c: &Checking.Checking, type: u32) -> [u8] {
+  if let count = known(&c, type) { return c.kept.decimal(count) }
+  let all = ends(&c, type)
+  let low = c.kept.decimal(clamp(all.low.near(), 0, greatest(u32)))
+  let high = c.kept.decimal(clamp(all.high.near(), 0, greatest(u32)))
+  return c.kept.joined(["`", text(&c, type), "`, which lies in `", low, "..=", high, "`"])
+}
+
+/// The number [type] as a source would write it.
+export positional fn text(c: &Checking.Checking, type: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  write(&c, &to, type, false) else { return "..." }
+  return to.used()
+}
+
+positional fn write(
+  c: &Checking.Checking,
+  to: &Lists.List(u8),
+  type: u32,
+  inside: bool,
+) depth Checking.most_nested bound Views.most {
+  let is = c.row(type).is
+  if is.form == .open {
+    c.kept.push_all(&to, c.text(is.name))
+    return
+  }
+  if let count = known(&c, type) {
+    c.kept.push_number(&to, count)
+    return
+  }
+  let op = op_of(is)
+  let of = listing(&c, is.by)
+  let is_named = op == .least or op == .greatest
+  let sign = if op == .add then " + "
+      else if op == .subtract then " - "
+      else if op == .multiply then " * "
+      else if op == .divide then " / "
+      else if op == .remainder then " % "
+      else ", "
+  if is_named { c.kept.push_all(&to, if op == .least then "min(" else "max(") } else if inside { c.kept.push(&to, '(') }
+  write(&c, &to, of[0] else 0, not is_named) else { c.kept.push_all(&to, "...") }
+  c.kept.push_all(&to, sign)
+  write(&c, &to, of[1] else 0, not is_named) else { c.kept.push_all(&to, "...") }
+  if is_named or inside { c.kept.push(&to, ')') }
+}
+
+/// What the code of a function says of the type or the number [type] that it leaves open, by the name [symbol].
+export positional fn opening(c: &Checking.Checking, type: u32, symbol: u32) -> Pir.Opening {
+  if not is_one(&c, type) { return Pir.Opening(name = symbol, is_type = true) }
+  let all = ends(&c, type)
+  return Pir.Opening(
+    name = symbol,
+    is_type = true,
+    is_number = true,
+    least = clamp(all.low.near(), 0, greatest(u32)),
+    greatest = clamp(all.high.near(), 0, greatest(u32)),
+  )
+}
+
+/// Whether every number of the type [type] is one of the type [to] whatever numbers are left open.
+export positional fn is_narrower(c: &Checking.Checking, type: u32, to: u32) -> bool {
+  let want = by(&c, to)
+  let is = by(&c, type)
+  if not c.limits(type).within(c.limits(to)) and length(want) == 0 { return false }
+  if length(want) != 2 { return true }
+  let own = c.limits(type)
+  let low = if length(is) == 2 and is[0] != 0 then is[0] else 0
+  let high = if length(is) == 2 and is[1] != 0 then is[1] else 0
+  let fits_low = (want[0] == 0 and not own.low.is_below(c.limits(to).low))
+      or (want[0] != 0 and (low == want[0] or ends(&c, want[0]).high.is_within(own.low)))
+  let fits_high = (want[1] == 0 and not c.limits(to).high.is_below(own.high))
+      or (want[1] != 0 and (high == want[1] or own.high.is_within(ends(&c, want[1]).low)))
+  return fits_low and fits_high
+}
+
+/// The number left open for which the local [at] stands, or 0.
+export positional fn named(c: &Checking.Checking, at: u32) -> u32 {
+  return (c.locals.get(at) else Checking.Local()).amount
+}

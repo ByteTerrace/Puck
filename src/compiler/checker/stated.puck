@@ -40,7 +40,7 @@ export positional fn declare(c: &Checking.Checking, node: u32, claims: Spans.Spa
     begun[k].start = c.starts.get(k) else 0
   }
   for one in all {
-    if Tied.is_broken(&c, begun, one) {
+    if Tied.is_broken(&c, begun, one, 0) {
       TellInvariants.state_begins(&c, node, one)
       return
     }

@@ -344,6 +344,20 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
 Before [Supplied](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
 
+A number that is left open is one of these too, and a shape of its own kind:
+
+```
+fn @add(%of: ptr, %number: u32) -> (bool) effect sim takes number @add'of'N from 1 to 4096 {
+  %n = amount of open0
+  …
+}
+call @add(%s, %k) with type $256
+```
+
+`$64` is a known number, and `<div open0 $64>` one that `add sub mul div rem min max` makes of two others. It stands for
+the count of an array (`[u64, 512 as <div <add open0 $63> $64>]`, with the most behind the comma) and for the exact size
+of a `stack`, whose own number is the most then. `amount of` is the number as a `u64`, and a constant once Closed ran.
+
 ### 3.9 Steps on several cores
 
 `%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) in ranges of `g ≥ 1` steps, and shorter ones at the end.

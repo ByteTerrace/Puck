@@ -493,8 +493,11 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
 
 Arguments and expected result determine `N` (arguments must agree); inside, `N` is a bare integer.
 A struct can take just a lane parameter, as in `Box(3)`.
+`N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
+and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
-Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions.
+Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions. A `raw` module
+exports [one that leaves something open](#a-type-left-open) to other raw modules.
 
 ### Behaviour handed to a function
 
@@ -638,7 +641,47 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   Only [facts](#facts) may accompany them. The body is checked once.
   A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
   share one version, including in shaders.
-- Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
+- Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`).
+- Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
+
+### A number that a type takes
+
+A type can take whole numbers, beside types or without one. The `where` gives each its range, from one constant to
+another, up to 4294967295:
+
+```puck
+export struct Queue {
+  items: [T; N]
+  head: u32 in 0..N = 0
+  count: u32 in 0..=N = 0
+} where T in any, N in 1..=4096
+
+export fn push(to: &Queue(T, N), item: T) -> bool extra where T in any, N in 1..=4096 {
+  if to.count == N { return false }
+  to.items[(to.head + to.count) % N] = item
+  to.count += 1
+  return true
+}
+
+state { orders: Queue(Order, 32) }
+```
+
+- `Queue(Order, 32)` is an ordinary struct with an array of 32. It lies in state, in other structs, in arrays and in a
+  frame, and is saved, copied and compared as one. `Queue(Order, 64)` is another type. Going from one to the other in a
+  plan is [a change of an array's length](layout.md#7-zeroing-and-what-migrations-derive).
+- In brackets stands a number, the name of a constant or, where a number is left open, a formula of these with
+  `+ - * / %`, `min` and `max`: `Queue(T, 2 * N)`. It is worked out as the type is made, so nothing may come out below
+  zero (`T040`).
+- The number can say how many elements an array has, a view shows or `stack` makes room for, where a range ends and how a
+  member begins: `words: [u64; (N + 63) / 64]`, `of: [u8; N]`, `stack([u32; N])`, `number: u32 in 0..N`,
+  `at: u32 in 0..N = N - 1`. In code and in facts `N` is a `u64` that nobody assigns.
+- The body is checked once, for every number of the range. What is so of all of them needs no proof: `items[head]`, and
+  `words[number / 64]` for a `number` below `N`. What fails for one is refused, as `items[1]` if `N` can be 1.
+- Arguments determine `N` by the lengths and limits in their types, then the expected result (`T041`). A number outside
+  its range is refused at the call (`R015`), also one that the caller has left open itself.
+- An array whose length is left open is written one element at a time (`T049`): no copy, no fill and no constructor.
+- A property stands for `N = 100`, or the nearest number that is allowed. Each number has [code of its
+  own](../src/compiler/closed.puck).
 
 ### Values as JSON
 

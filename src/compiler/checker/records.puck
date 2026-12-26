@@ -16,6 +16,8 @@
 /// [leaf] and [part] are the same. All that works on numbers one by one works on these too.
 module Records
 import Bounds
+import Amounts
+import Capacities
 import Checking
 import Counts
 import Edges
@@ -57,7 +59,10 @@ export positional fn leaves(c: &Checking.Checking, type: u32) -> Spans.Span {
 
 positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_nested bound Views.most {
   let is = c.row(type).is
-  if is.marks & .asks != .none {
+  if Capacities.is_one(&c, type) {
+    // A number that types take is no value.
+    return
+  } else if is.marks & .asks != .none {
     // It lies where the question is written, and a copy would ask nobody.
     c.stop(.values_in_memory, 0)
   } else if is.form == .record {
@@ -682,7 +687,13 @@ export positional fn run_bytes(c: &Checking.Checking, type: u32) -> u64 {
 export positional fn begun(c: &Checking.Checking, of: Types.Part) -> Checking.Found {
   let traits = c.row(of.type).traits
   if of.start == 0 and traits & .begins == .none { return Checking.Found() }
-  return started(&c, of.type, of.start)
+  return if of.by == 0 then started(&c, of.type, of.start) else begun_by(&c, of)
+}
+
+// The same for a number that hangs on one left open.
+positional fn begun_by(c: &Checking.Checking, of: Types.Part) -> Checking.Found {
+  let made = Operators.turn(&c, Amounts.value(&c, of.by), c.row(of.type).is.kind)
+  return if c.goes_on() then made else Checking.Found()
 }
 
 /// What a value of [type] begins with that is as the run [run] says, as [Types.Part.start] has it. Where that is 0 it
@@ -698,7 +709,9 @@ export positional fn started(c: &Checking.Checking, type: u32, run: u32) -> Chec
 // members say. Each goes behind all code that is there.
 positional fn start(c: &Checking.Checking, type: u32, run: u32) depth Checking.most_nested bound Views.most {
   if run == 0 and c.row(type).is.form == .record {
-    for one in c.members(type) { start(&c, one.type, one.start) }
+    for one in c.members(type) {
+      if one.by == 0 { start(&c, one.type, one.start) } else { c.kept.push(&c.parts, begun_by(&c, one)) }
+    }
     return
   }
   if run != 0 and c.row(type).is.form == .array { c.stop(.arrays_that_begin_with_values, 0) }

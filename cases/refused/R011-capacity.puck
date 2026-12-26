@@ -1,0 +1,10 @@
+// The least number that a caller may choose is the one that proves an index.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+fn second(r: &Rows(N)) -> u8 where N in 2..=64 { return r.of[1] }
+// says R011
+fn third(r: &Rows(N)) -> u8 where N in 2..=64 { return r.of[2] }
+// says R011
+fn any_of(r: &Rows(N), at: u32) -> u8 where N in 2..=64 { return r.of[at] }
+// says R011
+fn end(r: &Rows(N)) -> u8 where N in 2..=64 { return r.of[N] }

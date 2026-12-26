@@ -7,6 +7,7 @@
 /// same on every machine. An open type is `u32` in a test: code that only moves its values cannot tell one type from
 /// another.
 module Examples
+import Capacities
 import Checking
 import Graphs
 import Handed
@@ -226,7 +227,14 @@ export positional fn begin(c: &Checking.Checking, test: Checking.Test) {
   c.test = test
   for k in 0..test.opens.count {
     let type = c.opens.get(test.opens.at + k) else 0
-    c.mean(c.name(c.text(c.row(type).is.name)), .kind, Kinds.number(.u32))
+    let name = c.name(c.text(c.row(type).is.name))
+    if Capacities.is_one(&c, type) {
+      // No power of two, so that what is made of it is rounded, or the nearest that there is.
+      let ends = Capacities.ends(&c, type)
+      c.mean(name, .lanes, clamp(max(ends.low.near(), min(ends.high.near(), 100)), 0, greatest(u32)))
+      continue
+    }
+    c.mean(name, .kind, Kinds.number(.u32))
   }
   if test.sort == .example and test.asks.means != .nothing { c.mean(c.name("property"), test.asks.means, test.asks.at) }
 }

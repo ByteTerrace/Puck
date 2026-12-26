@@ -1,6 +1,7 @@
 /// The types a call can choose, and the arguments by which it chooses them.
 module TellCalls
 import Builtins
+import Capacities
 import Checking
 import Lists
 import Orders
@@ -21,12 +22,27 @@ export positional fn raw(c: &Checking.Checking, node: u32) {
       .T040,
       at.start,
       at.end,
-      "A `raw` module cannot export a function whose callers choose its types or lanes\nhelp: Keep it in this module or export a function with fixed types.\nplaceholder: ",
+      "A `raw` module cannot export a function that has a version for each of a list of types or lanes\nhelp: Keep it in this module or export a function with fixed types.\nplaceholder: ",
       "",
       "",
     )
     return
   }
+}
+
+/// Tells that a module which is not raw calls the function [name] of a raw one, which leaves something open: it would
+/// get a version of its code.
+export positional fn raw_body(c: &Checking.Checking, node: u32, name: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .T040,
+    at.start,
+    at.end,
+    "`{a}` leaves a type or a number open in a `raw` module, so only a `raw` module can call it\nnote: Whoever calls such a function gets a version of its code.\nhelp: Call it in a `raw` module that exports a function with fixed types.\nplaceholder: 0",
+    c.names.text(name),
+    "",
+  )
 }
 
 /// Each clause owns its leading `where` or comma. When the first of several goes, the next needs `where`.
@@ -57,7 +73,7 @@ export positional fn unused(c: &Checking.Checking, node: u32, fn_name: u32, word
   }
 }
 
-export enum Problem { list repeated group lanes types range same open }
+export enum Problem { list repeated group lanes types range same open number }
 
 /// Replaces only the choices, so the parameter keeps its name throughout the signature and the body.
 export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
@@ -79,6 +95,9 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
       "Two choices give the same parameter and result types\nhelp: Keep one choice or use the type directly in the signature."
     }
     open { "An open type must use `any` or `zeroed`" }
+    number {
+      "The numbers that a type takes go from a constant to one that is no less, at most 4294967295\nhelp: Write `1..=64`, or a constant for an end."
+    }
   }
   b.tell(.T040, at.start, at.end, words, c.tree.text_of(first), "")
   match why {
@@ -86,6 +105,7 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
     group, repeated { b.more(from.start, at.end, "\nplaceholder: {a}") }
     lanes, types { b.more(at.start, at.end, "\nplaceholder: ") }
     open { b.more(from.start, at.end, "\nplaceholder: any") }
+    number { b.more(from.start, at.end, "\nplaceholder: 1..=64") }
     same { b.more(from.start, at.end, "\nplaceholder: u32") }
     list { b.more(from.start, at.end, "\nplaceholder: u32") }
   }
@@ -122,6 +142,22 @@ export positional fn unused_member(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Tells that [node] gives a type for a number that types take, or such a number for a type: [given] for [open].
+export positional fn other_kind(c: &Checking.Checking, node: u32, open: u32, given: u32) {
+  if not TellTypes.start(&c, node) { return }
+  let at = c.tree.span(node)
+  let wants = Capacities.is_one(&c, open)
+  c.told.book.tell(
+    .T040,
+    at.start,
+    at.end,
+    if wants then "`{a}` is a number, and `{}` is a type" else "`{a}` is a type, and `{}` is a number",
+    c.text(c.row(open).is.name),
+    "",
+  )
+  c.told.book.more(at.start, at.end, if wants then "\nplaceholder: 1" else "\nplaceholder: u32")
+}
+
 /// Fill in missing type arguments and preserve the ones that were supplied.
 export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u64, given: u64) {
   if need == 0 or need > 64 { c.stop(.type_for_each_that_is_left_open, node) return }
@@ -130,7 +166,12 @@ export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u6
   let b = &c.told.book
   let title = TellTypes.name(&c, type)
   let how_many = c.kept.decimal(need)
-  let word = if need == 1 then "type" else "types"
+  let types = &c.types[0] else { return }
+  let opens = types.types(c.row(type).is.given)
+  let numbers = count(for one in opens where Capacities.is_one(&c, one))
+  let word = if numbers == 0 then (if need == 1 then "type" else "types")
+      else if numbers == need then (if need == 1 then "number" else "numbers")
+      else "types and numbers"
   b.c = c.kept.decimal(given)
   b.d = word
   if given == 0 {
@@ -149,7 +190,11 @@ export positional fn arity(c: &Checking.Checking, node: u32, type: u32, need: u6
   c.kept.push(&w, '(')
   for k in 0..need {
     if k > 0 { c.kept.push_all(&w, ", ") }
-    c.kept.push_all(&w, if k < given then c.tree.text_of(c.part(node, wrap(u32(k)))) else "u32")
+    let is_number = Capacities.is_one(&c, opens[k] else 0)
+    c.kept.push_all(
+      &w,
+      if k < given then c.tree.text_of(c.part(node, wrap(u32(k)))) else if is_number then "1" else "u32",
+    )
   }
   c.kept.push(&w, ')')
   b.c = w.used()
@@ -168,6 +213,17 @@ export positional fn no_place(c: &Checking.Checking, node: u32, open: u32, gives
   let t = c.text(c.row(open).is.name)
   let is = c.row(gives).is
   let parent = c.tree.parent(node)
+  if Capacities.is_one(&c, open) {
+    b.tell(
+      .T041,
+      at.start,
+      at.end,
+      "Nothing here says which number `{a}` is\nhelp: Hand over a value whose type says it, or give the place of the result such a type.\nplaceholder: 0",
+      t,
+      "",
+    )
+    return
+  }
   if c.row(gives).traits & .open == .none {
     b.tell(
       .T041,

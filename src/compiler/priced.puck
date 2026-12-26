@@ -626,7 +626,12 @@ positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -
   own.params.count = count
   own.gives.count = f.gives.count
   let shape = Pir.shape(of = &m, like = Pir.Shape(type = Pir.single(kind = .u32)), parts = [], from = &r.from) else 0
-  for _ in 0..length(openings) { r.push(&m.fillers, Pir.Filler(shape = shape)) }
+  for one in openings {
+    // Of a number that types are made of one of 1,024 is asked for, or the nearest that there is.
+    let like = Pir.Shape(count = max(one.least, min(one.greatest, 1024)), op = .constant)
+    let amount = if one.is_number then (Pir.shape(of = &m, like = like, parts = [], from = &r.from) else 0) else shape
+    r.push(&m.fillers, Pir.Filler(shape = amount))
+  }
   let results = Spans.Span(at = count, count = f.gives.count)
   let call = Pir.Step(
     op = .call,

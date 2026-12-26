@@ -1,0 +1,9 @@
+// An array whose length is left open is written one element at a time.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+// says T049
+fn copies(r: &Rows(N), s: &Rows(N)) where N in 2..=64 { r.of = s.of }
+// says T049
+fn fills(r: &Rows(N)) where N in 2..=64 { r.of = 0 }
+// says T049
+fn begins(r: &Rows(N)) where N in 2..=64 { r = Rows() }

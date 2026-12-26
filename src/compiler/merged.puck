@@ -237,6 +237,7 @@ positional fn types(g: &Merge, m: &Pir.Module, span: Spans.Span) -> Spans.Span {
 positional fn shape(g: &Merge, m: &Pir.Module, n: &Names, like: Pir.Shape) -> u32 {
   var made = like
   made.each = n.shapes[like.each] else 0
+  made.many = n.shapes[like.many] else 0
   Edited.empty(&g.parts, true)
   for part in like.parts.each(m.parts.used()) {
     g.room.push(&g.parts, n.shapes[part] else 0)
@@ -293,6 +294,9 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     let opening = Pir.Opening(
       name = name,
       is_type = one.is_type,
+      is_number = one.is_number,
+      least = one.least,
+      greatest = one.greatest,
       takes = g.types(&m, one.takes),
       gives = g.types(&m, one.gives),
     )

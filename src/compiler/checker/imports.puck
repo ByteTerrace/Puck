@@ -11,6 +11,7 @@
 /// Only who uses it is stopped.
 module Imports
 import Bounds
+import Capacities
 import Checking
 import Claims
 import Edges
@@ -172,7 +173,13 @@ positional fn enter(c: &Checking.Checking, one: Checking.Shown) {
     let family = Families.around(&c, name)
     if family != 0 and c.meaning(family).means == .nothing { c.mean(family, .family, 0) }
   }
-  for it in face.functions { function(&c, under(&c, home, it.name), it, types) }
+  for it in face.functions {
+    let name = under(&c, home, it.name)
+    function(&c, name, it, types)
+    let what = c.meaning(name)
+    if face.marks & Interfaces.raw == 0 or what.means != .function { continue }
+    if let own = &c.functions.used()[what.at] { own.stays = own.opens.count > 0 }
+  }
   for it in face.functions {
     let length = sat(length(it.name) - length(Checking.floating))
     if it.name[length..] != Checking.floating { continue }
@@ -278,6 +285,25 @@ positional fn type(
     }
     return Checking.Known(type = own)
   }
+  if it.form == .amount {
+    return Checking.Known(
+      type = c.entered(Types.Type(
+        form = .open,
+        marks = .number,
+        count = it.count,
+        name = c.run(it.name),
+        low = end(&c, .u32, it.low),
+        high = end(&c, .u32, it.high),
+      )),
+    )
+  }
+  if it.form == .measure {
+    if length(it.given) != 2 { return Checking.Known(type = Capacities.number(&c, it.count)) }
+    let a = before[it.given[0]] else Checking.Known()
+    let b = before[it.given[1]] else Checking.Known()
+    let op = Pir.Op(wrap(u8(it.kind))) else .nothing
+    return Checking.Known(type = Capacities.worked(&c, op, a.type, b.type))
+  }
   if it.form == .reference or it.form == .array or (it.form == .view and not is_read(it)) {
     return beside(&c, it, before)
   }
@@ -347,6 +373,7 @@ positional fn beside(c: &Checking.Checking, it: Interfaces.Type, before: [Checki
   let of = before[it.of] else Checking.Known()
   if of.why != .none { return of }
   var own = Types.Type(form = .reference, of = of.type)
+  if let one = it.given[0] { own.by = Capacities.listed(&c, (before[one] else Checking.Known()).type) }
   if it.form == .array {
     own.form = .array
     own.count = it.count
@@ -373,6 +400,12 @@ positional fn plain(c: &Checking.Checking, it: Interfaces.Type, before: [Checkin
   let lanes: u8 = clamp(count, 1, 32)
   let type = if it.form == .number then c.plain_of(Pir.vector(kind = kind, lanes = lanes))
       else limited(&c, kind, lanes, it.low, it.high)
+  if length(it.given) == 2 {
+    // A number that is known stands for none, since the limits say it.
+    let ends = stack([u32; 2])
+    for k in 0..2 { ends[k] = (before[it.given[k]] else Checking.Known()).type }
+    return Checking.Known(type = c.entered(Capacities.closed(&c, c.row(type).is, ends)))
+  }
   if it.marks & (Interfaces.is_secret | Interfaces.follows) == 0 { return Checking.Known(type = type) }
   // Its numbers are secrets, or they are if those of another type are.
   var is = c.row(type).is
@@ -419,6 +452,7 @@ positional fn record(
     let start = if one.begins == 0 then 0 else run(&c, one.lanes)
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, was = Lineages.listed(&c, one.was), start = start)
     if one.called != "" { parts[k].called = c.run(one.called) }
+    if one.by != 0 { parts[k].by = (before[one.by - 1] else Checking.Known()).type }
   }
   let given: &[u32] = c.kept.zeros(length(it.given))
   for k in 0..min(length(given), length(it.given)) {
@@ -431,12 +465,13 @@ positional fn record(
   if says.count != length(it.facts) { return Checking.Known(why = .where_of_other_sums) }
   if says.count != 0 { c.is_tied = true }
   let types = &c.types[0] else { return Checking.Known() }
-  let begins = Tied.marks(&c, Claims.of(&c, says), parts)
+  let run = if length(given) == 0 then 0 else types.enter_types(given)
+  let begins = Tied.marks(&c, Claims.of(&c, says), parts, run)
   return Checking.Known(
     type = c.entered(Types.Type(
       form = .record,
       facts = Tied.pack(&c, says),
-      given = if length(given) == 0 then 0 else types.enter_types(given),
+      given = run,
       marks = begins | (if it.marks & Interfaces.by_order != 0 then .positional else .none),
       name = c.run(it.name),
       home = c.run(it.home),
@@ -601,7 +636,9 @@ positional fn claims(c: &Checking.Checking, all: [Interfaces.Fact]) -> Spans.Spa
         &made,
         u32(min(k, Checking.most_claimed)),
         Checking.Claimed(
-          of = if name.of == 0 then Claims.result else name.of - 1,
+          of = if name.of == 0 then Claims.result
+              else if name.of >= Interfaces.capacity then Claims.capacity + ((name.of - Interfaces.capacity) & 63)
+              else name.of - 1,
           leaf = name.leaf,
           lane = name.lane,
           times = clamp(number_of(name.times)),
