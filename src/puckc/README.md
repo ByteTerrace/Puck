@@ -267,6 +267,10 @@ The pages that the system gives move a call too, and no address shows it: a load
 at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
 shows how much that is on a processor. A row whose places lie far apart is worth another run.
 
+Whether an instruction takes the same time whatever its operands are is another question, which the checker has to
+assume something of for code that handles secrets. [sametime](../../tools/sametime/sametime.puck) asks it of the
+processor that it runs on, for the instructions that the compiler makes and for the cryptography of the library.
+
 The thread stays on one processor. Where the system ranks the cores that is one of the highest rank: Windows tells the
 kinds, and Linux the ranking of the processor's driver, firmware or scheduler. `processor` and `rank` in JSON say which
 one it was, and the head line says the rank if there are lower ones. It counts the cycles of the core with `rdpru`, which a change of
