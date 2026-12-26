@@ -1,0 +1,19 @@
+// The function that only shaders can run stands in another module, which its `effect` says.
+module Cells
+export positional fn whole(x: fixed64) -> i32 { return wrap(floor(x)) }
+export positional fn whole(x: float32) -> i32 { return sat(floor(x)) }
+module Refused
+import Cells
+state { cell: i32 = 0 }
+fn plain(x: u32) -> u32 { return x }
+// says E003 "Cannot run `Cells.whole(0.5float32)`"
+example { Cells.whole(0.5float32) == 0 }
+example { Cells.whole(0.5fixed64) == 0 }
+// says E003 "Cannot run `Cells.whole(1.5float32)`"
+property(x: u32) { plain(x = x) == x and Cells.whole(1.5float32) == 1 }
+// says E003 "Cannot run `Cells.whole(2.5float32)`"
+identity(x: u32) { plain(x = x) == x + 0 * u32(clamp(Cells.whole(2.5float32), 0, 1)) }
+// says E003 "Cannot run `Cells.whole(3.5float32)`"
+workload(x: u32) { plain(x = u32(clamp(Cells.whole(3.5float32), 0, 9))) }
+// says E003 "Cannot run `Cells.whole(4.5float32)`"
+begin { cell = Cells.whole(4.5float32) }
