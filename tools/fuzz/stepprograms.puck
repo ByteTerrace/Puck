@@ -26,6 +26,17 @@ export enum Does: u8 {
   quotient = 11  // These three round.
   root = 12
   turned = 13    // A `unit64` as a `fixed64`.
+  stored = 14    // A `unit64` that goes to a place by [Node.way] before the rest goes on with it.
+}
+
+// How a formula of `unit64` is stored. Those of which the type is written stop at its ends.
+export enum Way: u8 {
+  typed = 0     // `let s: unit64 = ...`
+  cut = 1       // `let s = sat(...)`
+  handed = 2    // `kept(w = ...)`
+  added = 3     // `var s = w`, and then `s += ...` or `s -= ...`.
+  untyped = 4   // `let s = ...`
+  changing = 5  // `var s = ...`
 }
 
 export enum Kind: u8 { fixed = 0 unit = 1 whole = 2 }
@@ -47,6 +58,7 @@ export struct Node {
   is_cut: bool = false
   is_held: bool = false
   is_open: bool = false
+  way: Way = .typed
 }
 
 // A number as it is written: [k] of 1 / (2^[frac] * [over]).
@@ -99,7 +111,8 @@ export struct Program {
   compares: u32         // and how.
   can_fail: bool        // Whether a divisor can be 0.
   is_far: bool
-  is_open: bool         // Whether something in it may lie past the end of a `unit64`, which a compiler refuses to divide.
+  open_by: [u8]         // The code of what may lie past the end of a `unit64` in it, which a compiler refuses, or nothing.
+  stored: u32           // The node that is [Does.stored], or [nowhere].
   in_row: bool          // Whether names are elements of rows now.
   given: [u64; params]
   held: [u32; most_nodes * 8]
@@ -359,6 +372,58 @@ positional fn draw_open(p: &Program) -> u32 {
   return if p.drawn.is_so(40) then joined(&p, .sum, whole, draw_name(&p, .fixed)) else whole
 }
 
+// A formula of `unit64` that goes to a name or an argument, and a formula of `fixed64` that goes on with that. A place of
+// which the type is written stops at the ends. One without a type gives the whole number, or the compiler refuses it.
+positional fn draw_stored(p: &Program) -> u32 {
+  let one = draw_name(&p, .unit)
+  let q = p.drawn.below(6)
+  var own = one
+  if q == 0 { own = joined(&p, .sum, one, draw_name(&p, .unit)) }
+  if q == 1 {
+    own = joined(&p, .difference, one, joined(&p, .product, draw_name(&p, .unit), numbered(&p, .unit, true)))
+  }
+  if q == 2 { own = joined(&p, .product, joined(&p, .sum, one, draw_name(&p, .unit)), numbered(&p, .unit, false)) }
+  if q == 3 { own = joined(&p, .sum, named_square(&p, .unit), named_square(&p, .unit)) }
+  if q == 4 { own = draw(&p, .unit, 2) }
+  if q == 5 { own = joined(&p, .product, one, numbered(&p, .unit, false)) }
+  // What goes on with it has room for so much more than a `unit64` holds, and an `else` stands around the whole.
+  let from = node(&p, own)
+  if from.bits > from.frac + 60 or can_fail_in(&p, own, 0) { own = single(&p, .opposite, one) }
+  let by = p.drawn.below(10)
+  var way: Way = if by < 5 then .untyped
+      else if by == 5 then .changing
+      else if by == 6 then .typed
+      else if by == 7 then .cut
+      else if by == 8 then .handed
+      else .added
+  if way == .added {
+    let does: Does = if p.drawn.is_so(50) then .sum else .difference
+    let start = draw_name(&p, .unit)
+    let whole = joined(&p, does, start, own)
+    if whole == start { way = .typed } else { own = whole }
+  }
+  let does = node(&p, own).does
+  if way == .cut and does != .sum and does != .difference and does != .product and does != .opposite { way = .typed }
+  // One that its parts keep within the type is stored as it is, and a compiler that refuses it is wrong.
+  let is_held = (way == .untyped or way == .changing) and p.drawn.is_so(20)
+  if is_held { own = joined(&p, .smaller, single(&p, .size, own), put(&p, constant_node(.unit, 1 + p.drawn.below(3)))) }
+  let is_open = (way == .untyped or way == .changing) and node(&p, own).does != .smaller
+  let made = rounded(&p, .stored, .unit, own, own)
+  if let it = &p.nodes.used()[made] {
+    it.way = way
+    it.is_open = is_open
+    if is_open { it.bits = 126 }
+  }
+  p.stored = made
+  if is_open { p.open_by = "R001" }
+  let a = draw_name(&p, .fixed)
+  let to = p.drawn.below(3)
+  let whole = if to == 0 then rounded(&p, .turned, .fixed, made, 0)
+      else if to == 1 then joined(&p, .product, a, made)
+      else joined(&p, .product, made, a)
+  return if p.drawn.is_so(40) then joined(&p, .sum, whole, draw_name(&p, .fixed)) else whole
+}
+
 // The quotient of [a] and [by] as a [kind], or [nowhere] where it gets too large.
 positional fn over_name(p: &Program, kind: Kind, a: u32, by: u32) -> u32 {
   let from = node(&p, a)
@@ -384,7 +449,7 @@ positional fn divides(p: &Program, at: u32, own: u32, level: u32 in 0..=20) -> b
   match one.does {
     name, constant { return false }
     sum, difference, product, smaller, greater { }
-    opposite, size, root, turned, over { return divides(&p, one.a, own, level + 1) }
+    opposite, size, root, turned, over, stored { return divides(&p, one.a, own, level + 1) }
     quotient {
       let by = node(&p, one.b)
       if by.does == .name and by.a == own { return true }
@@ -401,7 +466,7 @@ positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool de
   match one.does {
     name, constant { return false }
     sum, difference, product, smaller, greater { }
-    opposite, size, root, turned, over { return can_fail_in(&p, one.a, level + 1) }
+    opposite, size, root, turned, over, stored { return can_fail_in(&p, one.a, level + 1) }
     quotient { if not node(&p, one.b).is_guard { return true } }
     choice { if can_fail_in(&p, one.c, level + 1) or can_fail_in(&p, one.d, level + 1) { return true } }
   }
@@ -449,7 +514,7 @@ positional fn retold(p: &Program, at: u32, level: u32 in 0..=20) -> u32 depth 21
   if level == 20 { return nowhere }
   let one = node(&p, at)
   // What stands in a conversion was told already, and so were the two sides of a condition.
-  if one.does == .name or one.does == .constant or one.does == .turned { return at }
+  if one.does == .name or one.does == .constant or one.does == .turned or one.does == .stored { return at }
   // `sat` means the end of a `unit64`, whatever the place expects.
   if one.is_cut { return at }
   let a = retold(&p, one.a, level + 1)
@@ -551,6 +616,15 @@ positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level
       to.put(" / ")
       spell_part(&p, one.b, level + 1)
     }
+    stored {
+      if one.way == .handed {
+        to.put("kept(w = ")
+        spell(&p, one.a, level + 1)
+        to.put(")")
+      } else {
+        to.put("s")
+      }
+    }
     choice {
       to.put("if ")
       spell_part(&p, if one.is_turned then one.d else one.c, level + 1)
@@ -573,6 +647,7 @@ positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - 
       or does == .size
       or does == .root
       or does == .turned
+      or does == .stored
       or does == .smaller
       or does == .greater
   if not is_whole { p.sheet.put("(") }
@@ -595,6 +670,40 @@ positional fn put_result(p: &Program) {
 positional fn is_whole(p: &Program) -> bool { return p.form == .nearest or p.form == .under or p.form == .steps }
 
 positional fn kind_of(at: u32) -> Kind { return if at < 3 then .fixed else if at < 5 then .unit else .whole }
+
+// Writes the statements that give the name `s` what it stands for, if the program has one, each behind [front].
+positional fn put_stored(p: &Program, front: [u8]) {
+  if p.stored == nowhere { return }
+  let to = &p.sheet
+  let one = node(&p, p.stored)
+  if one.way == .handed { return }
+  to.put(front)
+  match one.way {
+    typed {
+      to.put("let s: ")
+      put_type(&p, .unit, false)
+      to.put(" = ")
+      spell(&p, one.a, 0)
+    }
+    cut {
+      to.put("let s = sat(")
+      spell(&p, one.a, 0)
+      to.put(")")
+    }
+    added {
+      let own = node(&p, one.a)
+      to.put("var s = ")
+      spell(&p, own.a, 0)
+      to.put(front)
+      to.put(if own.does == .sum then "s += " else "s -= ")
+      spell(&p, own.b, 0)
+    }
+    untyped, changing, handed {
+      to.put(if one.way == .changing then "var s = " else "let s = ")
+      spell(&p, one.a, 0)
+    }
+  }
+}
 
 positional fn put_formula(p: &Program, whole: u32) {
   let to = &p.sheet
@@ -886,6 +995,11 @@ positional fn run_one(p: &Program, one: Node) -> bool {
       round_to(&p, from.frac, from.over, 1, false, 16, .nearest)
       spread(&p.desk.to, stopped(&p, .fixed))
     }
+    stored {
+      load(&p, one.a, from)
+      round_to(&p, from.frac, from.over, 1, false, 62, .nearest)
+      if not one.is_open { spread(&p.desk.to, stopped(&p, .unit)) }
+    }
     name, constant, choice { }
   }
   return true
@@ -994,14 +1108,18 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   p.lanes = if p.drawn.is_so(25) then 2 + p.drawn.below(3) else 1
   let sort = p.drawn.below(20)
   p.is_far = not p.drawn.is_so(25)
-  p.is_open = p.kind == .fixed and sort < 12 and p.drawn.is_so(10)
-  var whole = if p.is_open then draw_open(&p) else draw(&p, p.kind, 0)
+  p.stored = nowhere
+  p.open_by = ""
+  let is_apart = p.kind == .fixed and sort < 12 and p.drawn.is_so(20)
+  let is_open = is_apart and p.drawn.is_so(50)
+  if is_open { p.open_by = "R007" }
+  var whole = if is_open then draw_open(&p) else if is_apart then draw_stored(&p) else draw(&p, p.kind, 0)
   if sort >= 17 and p.lanes == 1 and p.drawn.is_so(25) {
     // Half of a number against another, which takes one bit more than a word.
     let half = put(&p, Node(does = .constant, kind = p.kind, a = 1, frac = 1, bits = 1))
     whole = joined(&p, .product, draw_name(&p, p.kind), half)
   }
-  if sort < 2 and not p.is_open {
+  if sort < 2 and not is_apart {
     // Squares added up, which at the ends of the type take more than 128 bits.
     whole = named_square(&p, p.kind)
     for _ in 0..1 + p.drawn.below(3) { whole = joined(&p, .sum, whole, named_square(&p, p.kind)) }
@@ -1021,12 +1139,26 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   }
   p.can_fail = can_fail_in(&p, whole, 0) or (p.form == .asked and can_fail_in(&p, p.other, 0))
   let to = &p.sheet
-  if p.is_open { to.put("// Right as well: R007\n") }
-  to.put("/// Drawn by tools/fuzz.\nmodule Made\n\nfn one")
+  if p.open_by != "" {
+    to.put("// Right as well: ")
+    to.put(p.open_by)
+    to.put("\n")
+  }
+  to.put("/// Drawn by tools/fuzz.\nmodule Made\n\n")
+  if p.stored != nowhere and node(&p, p.stored).way == .handed {
+    to.put("fn kept(w: ")
+    put_type(&p, .unit, false)
+    to.put(") -> ")
+    put_type(&p, .unit, false)
+    to.put(" { return w }\n")
+  }
+  to.put("fn one")
   put_params(&p, false)
   to.put(") -> ")
   put_result(&p)
-  to.put(" {\n  return ")
+  to.put(" {")
+  put_stored(&p, "\n  ")
+  to.put("\n  return ")
   put_formula(&p, whole)
   to.put("\n}\nfn far")
   put_params(&p, false)
@@ -1044,8 +1176,10 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
     put_result(&p)
     to.count("; ", calls)
     to.count("])\n  for i in 0..", calls)
-    to.put(" { all[i] = ")
     p.in_row = true
+    to.put(" {")
+    put_stored(&p, "\n    ")
+    to.put(if p.stored == nowhere then " all[i] = " else "\n    all[i] = ")
     put_formula(&p, whole)
     p.in_row = false
     to.count(" }\n  var wrong: u32 = 0\n  for i in 0..", calls)
