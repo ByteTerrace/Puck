@@ -269,7 +269,7 @@ export positional fn weave(
   cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, [], &stack(Inliner.Order), &l, &cache, &told, Watch())
+  return weave_told(&c, &to, &m, roots, [], &stack(Inliner.Order), &l, &cache, &told, Watch(), () { })
 }
 
 /// The same with the limits of the inliner alone, and nothing of what the price model would put in: for a price that is
@@ -285,7 +285,7 @@ export positional fn weave_by_limits(
 ) -> bool {
   let order = stack(Inliner.Order)
   order.by_limits = true
-  return weave_told(&c, &to, &m, roots, [], &order, &l, &cache, &told, Watch())
+  return weave_told(&c, &to, &m, roots, [], &order, &l, &cache, &told, Watch(), () { })
 }
 
 /// The same, where the functions [apart] stay what they are, whoever calls them: none of them goes into another. So a
@@ -300,7 +300,7 @@ export positional fn weave_apart(
   cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, apart, &stack(Inliner.Order), &l, &cache, &told, Watch())
+  return weave_told(&c, &to, &m, roots, apart, &stack(Inliner.Order), &l, &cache, &told, Watch(), () { })
 }
 
 /// The same with nothing cached, where the calls that [order] names go where it says, and all others where the limits
@@ -315,7 +315,7 @@ export positional fn weave_ordered(
   l: &Linker.Linker,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(BuildCaches.Cache), &told, Watch())
+  return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(BuildCaches.Cache), &told, Watch(), () { })
 }
 
 /// Has the functions [roots] of [m] say nothing that one who calls them would have to prove of their parameters. They
@@ -387,6 +387,8 @@ positional fn claim_params(c: &Edited.Code, params: [Pir.Param]) {
   for at in c.order(0) { if at < before { c.settle(at) } }
 }
 
+// Does what [weave] does. [passed] runs when many steps of [m] have gone: behind the versions, the inliner and the blocks.
+// Who has the only copy of [m] gives memory back there.
 positional fn weave_told(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -398,6 +400,7 @@ positional fn weave_told(
   cache: &BuildCaches.Cache,
   told: &Texts.Writer,
   watch: Watch,
+  passed: fn(),
 ) -> bool {
   // Another copy can lie where this one does, so nothing is held behind this that was not held before.
   let holder = c.holder
@@ -408,6 +411,7 @@ positional fn weave_told(
     let _ = is_sound(&c, &m, [], "making versions", &told)
     return false
   }
+  passed()
   if not is_sound(&c, &m, [], "making versions", &told) { return false }
   tell(watch, .versions)
   let stays: &[bool] = c.rows.zeros(m.symbols.count)
@@ -448,6 +452,7 @@ positional fn weave_told(
     l.invited = wrap(u32(count(for one in weighed.all.used() where one.is_in)))
   }
   Inliner.finish(&c, &to, &m, &together, &keys, &cache)
+  passed()
   // Many went into all of their callers.
   keys.keep(&c, &m, roots)
   if not is_sound(&c, &m, keys.calls(&m), "inlining", &told) {
@@ -468,6 +473,7 @@ positional fn weave_told(
       Blocks.again(&c, &to, &m, &blocks, &together, &keys, row)
     }
   }
+  passed()
   let calls = keys.calls(&m)
   keys.done_with(&c, &m)
   c.aside.count = 0
@@ -533,7 +539,19 @@ export fn write(
   let own: [u32] = stack([entry])
   let apart = own[0..if is_upper then 1 else 0]
   let order = stack(Inliner.Order)
-  if not weave_told(&w.code, &w.made, &m, roots.used(), apart, &order, &w.linker, &cache, &told, w.watch) {
+  if not weave_told(
+    &w.code,
+    &w.made,
+    &m,
+    roots.used(),
+    apart,
+    &order,
+    &w.linker,
+    &cache,
+    &told,
+    w.watch,
+    () { w.code.give_back(&w.merge.to) },
+  ) {
     return none
   }
   if is_upper { w.mark_plain(entry) }
@@ -570,7 +588,21 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   roots[0] = main
   let as_limits = stack(Inliner.Order)
   let nothing = stack(BuildCaches.Cache)
-  if not weave_told(&w.code, &w.made, &m, roots, [], &as_limits, &w.linker, &nothing, &told, w.watch) { return none }
+  if not weave_told(
+    &w.code,
+    &w.made,
+    &m,
+    roots,
+    [],
+    &as_limits,
+    &w.linker,
+    &nothing,
+    &told,
+    w.watch,
+    () { w.code.give_back(&w.merge.to) },
+  ) {
+    return none
+  }
   tell(w.watch, .verified)
   let exports = stack([Wasm.Export(name = "entry", symbol = main)])
   let made = stack(Wasm.Made)
