@@ -436,6 +436,11 @@ const lines: [Line] = [
     false,
     "                                          takes another one, or a block, has no code by itself: then it says who calls it."
   ),
+  (
+    "ask",
+    false,
+    "                                          With --called, a module, or `std` for the library, makes all that it exports."
+  ),
   ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
   (
     "rename",
