@@ -26,10 +26,10 @@
 ///     BitWords.union_with(to = seen.words, other = small.words)
 ///     grid.flood(cells = &group.words, through = open.words)
 ///
-/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them. This
-/// also concerns saved state. An edit from `Set(100)` to `Set(70)` keeps both words and the members in them. If there
-/// can be some from 70 on, clear them with `BitWords.remove_range(from = seen.words, at = 70, count = 58)` in a
-/// `migrate`.
+/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them. A
+/// saved state can bring such bits too. An edit from `Set(100)` to `Set(70)` keeps both words and the members in them.
+/// If a world can have some from 70 on, let its first tick after that call `seen.remove_range(at = 70, count = 58)`,
+/// which clears the rest of the last word.
 ///
 /// Two sets with the same members are equal under `==`. For sets that threads share, [AtomicBitSets] provides the same
 /// operations.
@@ -105,15 +105,15 @@ export fn each(of: Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
 // ---- From one number to another
 
 /// Returns the smallest member, or `none` if the set is empty.
-export fn first(of: Set(N)) -> u32 in 0..N? where N in 1..=most {
+export fn first(of: Set(N)) -> u32? where N in 1..=most where result < N {
   let number = BitWords.first(of = of.words) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 /// Returns the smallest member strictly greater than [after], or `none` if there is none.
-export fn next(of: Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
+export fn next(of: Set(N), after: u32) -> u32? where N in 1..=most where result < N {
   let number = BitWords.next(of = of.words, after = after) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 /// Returns the smallest member at or above [from], or `none` if there is none. A walk that can stop early or that
@@ -125,36 +125,36 @@ export fn next(of: Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
 ///       from = i + 1
 ///       ...
 ///     }
-export fn first_from(of: Set(N), from: u32) -> u32 in 0..N? where N in 1..=most {
+export fn first_from(of: Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   let number = BitWords.first_from(of = of.words, from = from) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 /// Returns the largest member, or `none` if the set is empty.
-export fn last(of: Set(N)) -> u32 in 0..N? where N in 1..=most {
+export fn last(of: Set(N)) -> u32? where N in 1..=most where result < N {
   let number = BitWords.last(of = of.words) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 /// Returns the largest member strictly less than [before], or `none` if there is none. [before] can be greater than
 /// `N`.
-export fn previous(of: Set(N), before: u32) -> u32 in 0..N? where N in 1..=most {
+export fn previous(of: Set(N), before: u32) -> u32? where N in 1..=most where result < N {
   let number = BitWords.previous(of = of.words, before = before) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 /// Returns the smallest number below `N` that is not a member, or `none` if all are members. In a set of occupied
 /// slots, this is the first free one.
-export fn first_absent(of: Set(N)) -> u32 in 0..N? where N in 1..=most {
+export fn first_absent(of: Set(N)) -> u32? where N in 1..=most where result < N {
   let number = BitWords.first_absent(of = of.words) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 /// Returns the smallest number below `N` that is strictly greater than [after] and not a member, or `none` if there is
 /// none. Starting at a member finds the exclusive end of its run unless the run reaches `N`.
-export fn next_absent(of: Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
+export fn next_absent(of: Set(N), after: u32) -> u32? where N in 1..=most where result < N {
   let number = BitWords.next_absent(of = of.words, after = after) else { return none }
-  return number else none
+  return if number < N then number else none
 }
 
 example {

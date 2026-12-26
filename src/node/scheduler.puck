@@ -1396,7 +1396,9 @@ positional fn find_players(node: &State) {
   }
   var next: u32 = 0
   for _ in 0..worlds_most {
-    let at = (if lost then node.used.first_from(next) else node.moving.first_from(next)) else { break }
+    let at: u32 in 0..worlds_most = (if lost then node.used.first_from(next) else node.moving.first_from(next)) else {
+      break
+    }
     next = at + 1
     let w = &node.worlds[at]
     if not w.has_devices() { continue }

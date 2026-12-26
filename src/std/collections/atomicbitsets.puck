@@ -218,7 +218,7 @@ export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
     if at >= (N + 63) / 64 { return }
     var left = word(of = &of, at = at)
     while left != 0 bound 64 {
-      let number = 64 * u64(at) + tzcnt(left)
+      let number: u32 = 64 * at + tzcnt(left)
       if number < N { do(number = number) }
       left = left & (left - 1)
     }
@@ -235,7 +235,7 @@ workload(seed: u64) {
 // ---- From one number to another
 
 /// Returns the smallest member, or `none` if a scan finds none.
-export fn first(of: &Set(N)) -> u32 in 0..N? where N in 1..=most { return first_from(of = &of, from = 0) }
+export fn first(of: &Set(N)) -> u32? where N in 1..=most where result < N { return first_from(of = &of, from = 0) }
 
 workload(seed: u64) {
   let set = stack(Set(usual))
@@ -244,7 +244,7 @@ workload(seed: u64) {
 }
 
 /// Returns the smallest member strictly greater than [after], or `none` if there is none.
-export fn next(of: &Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
+export fn next(of: &Set(N), after: u32) -> u32? where N in 1..=most where result < N {
   if after >= N { return none }
   return first_from(of = &of, from = after + 1)
 }
@@ -266,12 +266,15 @@ workload(seed: u64, after: u32 in 0..usual) {
 ///     }
 ///
 /// It never goes back. After it has found 70, it misses an added 65 and finds an added 75.
-export fn first_from(of: &Set(N), from: u32) -> u32 in 0..N? where N in 1..=most {
+export fn first_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   if from >= N { return none }
   var at: u32 in 0..=(N + 63) / 64 = from / 64
   var some = word(of = &of, at = from / 64) & from_bit(number = from)
   for _ in 0..(N + 63) / 64 {
-    if some != 0 { return 64 * u64(at) + tzcnt(some) else none }
+    if some != 0 {
+      let number: u32 = 64 * at + tzcnt(some)
+      return if number < N then number else none
+    }
     if at >= (N + 63) / 64 { return none }
     at = used_word(of = &of, from = at + 1)
     if at >= (N + 63) / 64 { return none }
@@ -288,7 +291,7 @@ workload(seed: u64, from: u32 in 0..usual) {
 
 /// Returns the largest member, or `none` if a scan finds none. This scan and that of [previous] read every word on the
 /// way down, without the summary.
-export fn last(of: &Set(N)) -> u32 in 0..N? where N in 1..=most { return previous(of = &of, before = N) }
+export fn last(of: &Set(N)) -> u32? where N in 1..=most where result < N { return previous(of = &of, before = N) }
 
 workload(seed: u64) {
   let set = stack(Set(usual))
@@ -298,14 +301,17 @@ workload(seed: u64) {
 
 /// Returns the largest member strictly less than [before], or `none` if there is none. [before] can be greater than
 /// `N`.
-export fn previous(of: &Set(N), before: u32) -> u32 in 0..N? where N in 1..=most {
+export fn previous(of: &Set(N), before: u32) -> u32? where N in 1..=most where result < N {
   if before == 0 { return none }
   let top: u32 = min(before, N) - 1
   let end = top / 64
   for down in 0..=end {
     let at = end - down
     let some = word(of = &of, at = at) & (if down == 0 then all_bits >> u64(63 - (top & 63)) else all_bits)
-    if some != 0 { return 64 * u64(at) + 63 - lzcnt(some) else none }
+    if some != 0 {
+      let number: u32 = 64 * at + 63 - lzcnt(some)
+      return if number < N then number else none
+    }
   }
   return none
 }
@@ -318,7 +324,9 @@ workload(seed: u64, before: u32 in 0..=usual) {
 
 /// Returns the smallest number below `N` that a scan finds absent, or `none`. This reserves nothing, so two threads can
 /// find the same one. To claim it, [add] it and search again if that returns `false`.
-export fn first_absent(of: &Set(N)) -> u32 in 0..N? where N in 1..=most { return absent_from(of = &of, from = 0) }
+export fn first_absent(of: &Set(N)) -> u32? where N in 1..=most where result < N {
+  return absent_from(of = &of, from = 0)
+}
 
 workload(count: u32 in 0..=usual) {
   let set = stack(Set(usual))
@@ -327,7 +335,7 @@ workload(count: u32 in 0..=usual) {
 }
 
 /// Returns the smallest number below `N` that is strictly greater than [after] and that a scan finds absent, or `none`.
-export fn next_absent(of: &Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
+export fn next_absent(of: &Set(N), after: u32) -> u32? where N in 1..=most where result < N {
   if after >= N { return none }
   return absent_from(of = &of, from = after + 1)
 }
@@ -338,11 +346,14 @@ workload(seed: u64, after: u32 in 0..usual) {
   next_absent(of = &set, after = after)
 }
 
-fn absent_from(of: &Set(N), from: u32) -> u32 in 0..N? where N in 1..=most {
+fn absent_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   if from >= N { return none }
   for at: u32 in from / 64..(N + 63) / 64 {
     let free = ~word(of = &of, at = at) & (if at == from / 64 then from_bit(number = from) else all_bits)
-    if free != 0 { return 64 * u64(at) + tzcnt(free) else none }
+    if free != 0 {
+      let number: u32 = 64 * at + tzcnt(free)
+      return if number < N then number else none
+    }
   }
   return none
 }
