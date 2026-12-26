@@ -1,28 +1,24 @@
-/// A world for [trials.mjs](../trials.mjs): at port 18741 of this machine it sends each datagram that comes back to
-/// where it came from. The words `wide` and `near` have it take datagrams from other machines too, and from this
-/// machine alone again, and `over` ends it.
+/// A loopback echo service for [trials.mjs](../trials.mjs). The reply to `move` must leave from the new port.
 module Echo
 import Datagrams
 input received: Datagrams.Batch
-export const port: u16 = 18741
-export state { sent: Datagrams.Batch is_wide: bool = false is_over: bool = false echoed: u32 = 0 }
+export state { sent: Datagrams.Batch port: u16 = 18741 is_over: bool = false echoed: u32 = 0 }
 
 tick {
-  sent = Datagrams.Batch(port = port, loopback = not is_wide)
+  sent = Datagrams.Batch(loopback = true)
   for i in 0..received.count {
     let text = Datagrams.text(datagram = received.datagrams[i])
-    if text == "wide" {
-      is_wide = true
-    } else if text == "near" {
-      is_wide = false
-    } else if text == "over" {
+    if text == "move" { port = 18742 }
+    if text == "over" {
       is_over = true
     } else {
-      sent.add(address = received.datagrams[i].address, port = received.datagrams[i].port, bytes = text)
+      let sender = received.datagrams[i].address
+      if text == "bad" { sent.add(address = sender, port = 0, bytes = text) }
+      sent.add(address = sender, port = received.datagrams[i].port, bytes = text)
       echoed = sat(echoed + 1)
     }
   }
-  sent.loopback = not is_wide
+  sent.port = port
 }
 
 world echo {

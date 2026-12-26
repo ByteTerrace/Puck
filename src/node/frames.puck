@@ -96,10 +96,11 @@ positional fn title_of(waits: Refusals.Why, gave_up: bool, unreached: Udp.Failur
 positional fn unreached_title(failure: Udp.Failure) -> [u8] {
   return match failure {
     none, closed { "puck" }
-    taken { "puck - another program has the network port of the game; close it" }
+    taken { "puck - the game's network port is in use or reserved" }
     refused { "puck - the system does not let the game have its network port" }
-    unavailable { "puck - the system gives the game no network" }
-    unreachable, full, other { "puck - the network port of the game cannot be opened" }
+    connecting { "puck - waiting for the datagram relay" }
+    unavailable { "puck - UDP is unavailable" }
+    unreachable, full, invalid_port, other { "puck - the network port of the game cannot be opened" }
   }
 }
 

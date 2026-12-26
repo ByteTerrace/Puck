@@ -1,121 +1,97 @@
-// Trials of the datagram sockets of a native node ([DatagramSockets](../../src/os/datagramsockets.puck)), on 127.0.0.1
-// alone. It plays the world [echo](echo/echo.puck) with `puckc run --network --headless` and is the program on the other
-// side. The README beside it has the commands. It takes nothing but node:
-//
-//     node tests/datagramtrials/trials.mjs <puckc>
-
-import { spawn } from 'node:child_process';
+// A native node, a linked Puck peer and a second program that holds the port. See README.md.
+import { spawn, spawnSync } from 'node:child_process';
 import { createSocket } from 'node:dgram';
+import { once } from 'node:events';
+import { setTimeout as sleep } from 'node:timers/promises';
+import assert from 'node:assert/strict';
 
-const [,, puckc] = process.argv;
-// The port of the world, as echo.puck says, and that of this side.
-const port = 18741, here = 18740, host = '127.0.0.1';
-const sleep = time => new Promise(done => setTimeout(done, time));
-// For how long a line of the log may not come: the first has the compiler make the node.
-const most = 120000;
-
-let failed = 0;
-const holds = (what, is_so) => {
-  console.log(`${is_so ? 'held' : 'FAIL'}  ${what}`);
-  if (!is_so) failed++;
+const [,, puckc, peer] = process.argv;
+assert(puckc && peer, 'give the paths of puckc and the linked peer');
+const host = '127.0.0.1', first = 18741, next = 18742;
+const run = ['run', 'tests/datagramtrials/echo', '--network', '--headless', '--fresh', '--seed', '7'];
+const bind = async port => {
+  const socket = createSocket('udp4');
+  socket.bind(port, host);
+  await once(socket, 'listening');
+  return socket;
+};
+const holds = (what, ok) => {
+  assert(ok, what);
+  console.log('held  ' + what);
 };
 
-// A socket at [at] of this machine, or the error of its bind.
-const bound = at => new Promise(done => {
-  const one = createSocket({ type: 'udp4', reuseAddr: false });
-  one.once('error', error => { one.close(); done(error); });
-  one.bind(at, host, () => done(one));
-});
-
-// ---- The node
-
-const lines = [];
-let ended = null;
-const node = spawn(puckc, ['run', 'tests/datagramtrials/echo', '--network', '--headless', '--fresh', '--seed', '7',
-  '--out', 'out/datagramtrials'], { stdio: ['ignore', 'pipe', 'pipe'] });
+// Bind before starting the node. A cache hit must not decide who gets the port first.
+const holder = await bind(first);
+const control = await bind(18740);
+const node = spawn(puckc, [...run, '--record', '--out', 'out/datagramtrials'], { stdio: ['ignore', 'pipe', 'pipe'] });
+let log = '', ended = false;
 for (const stream of [node.stdout, node.stderr]) {
-  let rest = '';
   stream.setEncoding('utf8');
-  stream.on('data', text => {
-    const all = (rest + text).split('\n');
-    rest = all.pop();
-    lines.push(...all);
-  });
+  stream.on('data', text => { log += text; });
 }
-node.on('exit', code => { ended = code ?? -1; });
-// Waits for a line of the log that has [part], after those that were seen. Returns whether one came.
-let seen = 0;
-const said = async (part, longest = most) => {
-  for (const end = Date.now() + longest; Date.now() < end; await sleep(20)) {
-    const at = lines.findIndex((line, k) => k >= seen && line.includes(part));
-    if (at >= 0) { seen = at + 1; return true; }
-    if (ended !== null) break;
-  }
-  console.log(`  no line with "${part}"`);
-  return false;
+node.on('close', () => { ended = true; });
+const wait = async (test, limit = 5000) => {
+  for (const end = Date.now() + limit; !test() && !ended && Date.now() < end; await sleep(10));
+  return test();
 };
-
-// ---- This side
-
 const came = [];
-const peer = await bound(here);
-peer.on('message', (bytes, from) => came.push({ bytes, from }));
-// Sends each of [all] to the world, waits until as many came back or a second went by, and returns what came.
-const echoed = async (...all) => {
-  came.length = 0;
-  for (const bytes of all) peer.send(bytes, port, host);
-  for (const end = Date.now() + 1000; Date.now() < end && came.length < all.length; await sleep(10));
-  await sleep(100);
-  return came.splice(0);
+control.on('message', (data, from) => came.push({ data, from }));
+const echo = async (word, port, reply = port) => {
+  control.send(word, port, host);
+  assert(await wait(() => came.length > 0), 'missing echo for ' + word);
+  const { data, from } = came.shift();
+  holds(word + ' came back from ' + reply, from.address === host && from.port === reply && data.equals(Buffer.from(word)));
 };
-const is_echo = (got, sent) => got.length === sent.length
-  && got.every((one, k) => one.bytes.equals(sent[k]) && one.from.address === host && one.from.port === port);
 
 try {
-  // Another program has the port first.
-  const holder = await bound(port);
-  holds('this side has the port of the world', !(holder instanceof Error));
-  holds('the node says that another program has it', await said(`datagrams: port ${port} cannot be opened: another program has it`));
+  const busy = 'datagrams: port 18741 cannot be opened: the port is in use or reserved';
+  holds('a busy port is reported', await wait(() => log.includes(busy), 120000));
   holder.close();
-  holds('and opens it once it is free', await said(`datagrams: port ${port} is open, for this machine alone`, 5000));
+  holds('the node retries and opens it', await wait(() => log.includes('datagrams: port 18741 is open, for this machine alone')));
+  const result = spawnSync(peer, [], { encoding: 'utf8', timeout: 15000 });
+  if (result.error) throw result.error;
+  console.log(result.stdout.trim());
+  assert.equal(result.status, 0, result.stderr);
+  holds('0, 120 and 121 bytes and a burst of 20', result.status === 0);
 
-  const nothing = Buffer.alloc(0), most_bytes = Buffer.alloc(120, 7), three = ['a', 'b', 'c'].map(one => Buffer.from(one));
-  holds('one of 0 bytes goes there and back', is_echo(await echoed(nothing), [nothing]));
-  holds('one of 120 bytes too', is_echo(await echoed(most_bytes), [most_bytes]));
-  holds('three come back in their order', is_echo(await echoed(...three), three));
-  const after = Buffer.from('after');
-  holds('one of 121 bytes is dropped, and the one behind it comes', is_echo(await echoed(Buffer.alloc(121, 1), after), [after]));
-  const many = Array.from({ length: 20 }, (_, k) => Buffer.from(`n${k}`));
-  const back = await echoed(...many);
-  holds('20 at once all come back, though a batch holds 16', back.length === 20
-    && many.every(one => back.some(got => got.bytes.equals(one))));
+  // The first send in this batch has destination port zero. The next one is the ordinary echo.
+  await echo('bad', first);
+  holds('a failed send is reported', await wait(() => log.includes('datagrams: sends fail')));
+  await sleep(150);
+  holds('empty ticks do not report recovery', !log.includes('datagrams: sends go out again'));
+  await echo('good', first);
+  holds('the next successful send reports recovery', await wait(() => log.includes('datagrams: sends go out again')));
 
-  // The world wants to be reached by other machines too.
-  peer.send(Buffer.from('wide'), port, host);
-  holds('another reach of the same port opens anew', await said(`datagrams: port ${port} is open, for other machines`, 5000));
-  const wide = Buffer.from('wide there');
-  holds('and 127.0.0.1 still reaches it', is_echo(await echoed(wide), [wide]));
-  const one_address = await bound(port);
-  // Windows says EACCES where a socket has its port for itself.
-  holds(`then one address of that port is taken for others: ${one_address.code ?? 'bound'}`,
-    one_address instanceof Error && ['EADDRINUSE', 'EACCES'].includes(one_address.code));
-  if (!(one_address instanceof Error)) one_address.close();
-  peer.send(Buffer.from('near'), port, host);
-  holds('and this machine alone again', await said(`datagrams: port ${port} is open, for this machine alone`, 5000));
+  await echo('move', first, next);
+  const old = await bind(first);
+  holds('the old port is free while the node runs', old.address().port === first);
+  old.close();
+  await echo('after', next);
+  control.send('over', next, host);
+  holds('the node ends', await wait(() => ended, 30000) && node.exitCode === 0);
+  holds('no unexpected socket errors', !log.includes('datagrams: receives fail') && !log.includes('socket failed'));
+  const freed = await bind(next);
+  holds('the final port is free', freed.address().port === next);
+  freed.close();
 
-  peer.send(Buffer.from('over'), port, host);
-  for (const end = Date.now() + 30000; Date.now() < end && ended === null; await sleep(50));
-  holds('the node ends with the world', ended === 0);
-  holds('no send or receive failed', !lines.some(line => line.includes('datagrams: sends fail') || line.includes('datagrams: receives fail')));
-  const freed = await bound(port);
-  holds('and its port is free again', !(freed instanceof Error));
-  if (!(freed instanceof Error)) freed.close();
+  const recording = log.match(/recorded (\d+) ticks of echo in ([^\r\n]+)/);
+  assert(recording, 'no recording');
+  const replay = spawnSync(puckc, [...run, '--replay', recording[2], '--out', 'out/datagramreplay'],
+    { encoding: 'utf8', timeout: 120000 });
+  const text = replay.stdout + replay.stderr;
+  if (replay.status !== 0) console.error(text.slice(-2000));
+  const final = log.match(/echo tick \d+, state [0-9a-f]{32}, holds [0-9a-f]{32}/)?.[0];
+  holds('the replay reaches the same state with no live datagrams',
+    replay.status === 0 && !text.includes('datagrams:') && final && text.includes(final));
+  const moon = spawnSync(puckc, ['run', 'worlds/moon', '--network', '--headless', '--fresh', '--seed', '7',
+    '--out', 'out/datagramtrials'], { encoding: 'utf8', input: 'wait 5\nquit\n', timeout: 120000 });
+  holds('a world without a datagrams export runs without opening a port',
+    moon.status === 0 && moon.stdout.includes('moon tick') && !(moon.stdout + moon.stderr).includes('datagrams:'));
+  console.log('All held.');
 } catch (error) {
-  holds(`the trials ran: ${error.message}`, false);
+  console.error(log.slice(-3000));
+  throw error;
 } finally {
-  peer.close();
-  if (ended === null) node.kill();
+  control.close();
+  if (!ended) node.kill();
 }
-if (failed) console.log(lines.join('\n'));
-console.log(failed ? `${failed} did not hold.` : 'All held.');
-process.exit(failed ? 1 : 0);

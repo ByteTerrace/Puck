@@ -26,13 +26,13 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
 /// Returns immediately, so a loop that calls [pump] and [wait_events] needs its own way to wait.
 export fn wait_events(host: Host, window: &[u8; 65536]) { }
 
-/// Does nothing. A node without a window reports what it waits for in its log alone.
+/// Leaves reporting to the log.
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
-/// Returns 0 to indicate that there is no drawable area.
+/// Returns `(0, 0)` because there is no drawable area.
 export fn size(window: [u8; 65536]) -> u32x2 { return (0, 0) }
 
-/// Safe to call with an unused window buffer when the node skips [open].
+/// Leaves the unused window buffer untouched.
 export fn close(host: Host, window: &[u8; 65536]) { }
 
 /// Returns `false` without writing to [timing] because there is no display clock.

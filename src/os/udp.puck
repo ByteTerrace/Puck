@@ -1,128 +1,197 @@
-/// What the systems that carry UDP datagrams for a node ([DatagramSockets]) have in common, and what the node does with
-/// them: why a call failed, an IPv4 address as the systems take it, which reads a poll makes, and when the node opens
-/// its port again ([Link]). Nothing of it reaches a world but the datagrams themselves, as recorded input
-/// (`spec/input.md` §9).
+/// Shared rules for IPv4 datagrams. The system supplies one send and one read. The node keeps a [Link] for the world in
+/// front. Only the datagrams themselves reach that world, as recorded input (`spec/input.md` §9).
 module Udp
 import Datagrams
 
-/// Why a call of [DatagramSockets] failed, which a call returns as a `u32`. Each system says which of its errors is
-/// which, and gives [other] for the rest.
+/// A result of [DatagramSockets], returned as a `u32` because an interface cannot name an enum.
 export enum Failure: u32 {
   none = 0
-  /// Another socket has the port (`EADDRINUSE`, `WSAEADDRINUSE`, and `WSAEACCES` from a bind). Windows says the last
-  /// where the other has the port for itself, or the system keeps it for its own. There a socket of the node has its
-  /// port for itself, so that another socket cannot have one address of it, as on Linux.
+  /// The bind conflicts with another socket. Windows gives the same error for some ports reserved by the system.
   taken = 1
-  /// The system does not let this program have the port or send there, such as a port below 1024 on Linux or a datagram
-  /// that a firewall stops (`EACCES`, `EPERM`, `WSAEACCES`).
+  /// The system denied permission to bind or send (`EACCES`, `EPERM`, `WSAEACCES`).
   refused = 2
-  /// The system has no UDP for this program now: no library, no socket, no network, or in a page no relay that carries
-  /// datagrams.
+  /// The library, socket, network or page relay is unavailable.
   unavailable = 3
   /// No route leads to the address of a datagram (`ENETUNREACH`, `EHOSTUNREACH`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`).
   unreachable = 4
-  /// The system had no room for a datagram now, which is lost (`EAGAIN` on a send, `ENOBUFS`, `WSAENOBUFS`).
+  /// The system ran out of buffer space (`EAGAIN` on a send, `ENOBUFS`, `WSAENOBUFS`).
   full = 5
   /// The socket is not open.
   closed = 6
-  /// The system said something that is none of these.
+  /// An error outside these classes.
   other = 7
+  /// A page is waiting for its relay to bind the socket.
+  connecting = 8
+  /// A destination port of zero is reserved. Winsock can accept it even when another system would fail the send.
+  invalid_port = 9
 }
 
-/// What [failure] is, for the log, as in "port 5029 cannot be opened: another program has it".
+/// A reason for the log.
 export fn said(failure: Failure) -> [u8] {
   return match failure {
     none { "nothing is wrong" }
-    taken { "another program has it" }
+    taken { "the port is in use or reserved" }
     refused { "the system does not allow it" }
-    unavailable { "the system has no UDP for the game" }
+    unavailable { "UDP or its relay is unavailable" }
     unreachable { "no route leads to the address" }
-    full { "the system has no room for them now" }
+    full { "no buffer space is available" }
     closed { "the socket is not open" }
-    other { "the system refused it" }
+    other { "the system reported another socket error" }
+    connecting { "waiting for the datagram relay" }
+    invalid_port { "destination port 0 is reserved" }
   }
 }
 
-/// An IPv4 address and a port as the systems take them (`sockaddr_in`). Only the port and the address are in network
-/// order, the highest byte first. The family stays in the order of the processor.
+/// Native IPv4 socket address (`sockaddr_in`). The family is in host order, the port and address in network order.
 export struct SocketAddress { family: u16 = 2 port: u16 = 0 address: u32 = 0 zero: u64 = 0 }
 
-/// The address of this machine that no other machine reaches, 127.0.0.1 (`INADDR_LOOPBACK`).
+/// IPv4 loopback, 127.0.0.1 (`INADDR_LOOPBACK`).
 export const loopback_address: u32 = 0x7F000001
 
-/// The [SocketAddress] of [address] and [port], both in the order of the processor, as a [Datagrams.Datagram] has them.
-/// Address 0 is each address of this machine.
+/// Converts [address] and [port] from host order, as stored in a [Datagrams.Datagram]. Binding to address 0 selects all
+/// local IPv4 addresses. Both native targets are little-endian.
 export fn socket_address(address: u32, port: u16) -> SocketAddress {
   return SocketAddress(port = bswap(port), address = bswap(address))
 }
 
-/// The most reads that one [DatagramSockets.receive] makes. A datagram that is longer than [Datagrams.bytes_most] is
-/// read and dropped, and counts as a read, so a flood of those cannot hold up the tick. Four times a batch leaves room
-/// for that, as `DatagramServing` reads 64 for a page between two looks at its WebSocket.
+/// The local address for a bind. Only the address changes when the same port switches to loopback.
+export positional fn local(port: u16, loopback: bool) -> SocketAddress {
+  return socket_address(address = if loopback then loopback_address else 0, port = port)
+}
+
+/// A flood of oversized datagrams must not hold up a tick. Allow four reads per batch slot, as the page server does
+/// between polls of its WebSocket.
 export const reads_most: u32 = 64
 
-/// Puts what a read gave behind the datagrams of [batch]: [length] is how long the datagram was, of which [room] holds
-/// the first bytes, and [from] where it came from. One that is longer than [Datagrams.bytes_most] is dropped, as one
-/// that comes when the batch is full.
-export positional fn add(batch: &Datagrams.Batch, from: SocketAddress, room: [u8], length: u64) {
-  if length > Datagrams.bytes_most { return }
-  let bytes = room[0..length] else { return }
+/// Sends each datagram even if an earlier one failed. Only the last failure is reported.
+export positional fn send_batch(
+  batch: &Datagrams.Batch,
+  send: fn(i: u32 in 0..Datagrams.datagrams_most, to: SocketAddress) -> Failure,
+) -> Failure {
+  var last = Failure.none
+  for i in 0..batch.count {
+    let one = &batch.datagrams[i]
+    if one.port == 0 {
+      last = .invalid_port
+      continue
+    }
+    let result = send(i = i, to = socket_address(address = one.address, port = one.port))
+    if result != .none { last = result }
+  }
+  return last
+}
+
+/// One attempt to read a datagram. An interrupted read or a discarded datagram costs one attempt.
+export enum Read { empty skip added failed(Failure) }
+
+/// Adds a datagram from a native socket. [from] is in network order. [length] is the original length, even if only a
+/// prefix fits.
+export positional fn add(batch: &Datagrams.Batch, from: SocketAddress, room: [u8], length: u64) -> Read {
+  if length > Datagrams.bytes_most or batch.count == Datagrams.datagrams_most { return .skip }
+  let bytes = room[0..length] else { return .skip }
   batch.add(address = bswap(from.address), port = bswap(from.port), bytes = bytes)
+  return .added
+}
+
+/// Calls [read] to add one datagram at a time to an empty batch. A failed read leaves earlier datagrams intact.
+export positional fn receive_batch(read: fn() -> Read) -> Failure {
+  var count: u32 = 0
+  for i in 0..reads_most {
+    match read() {
+      empty { break }
+      skip { continue }
+      failed(why) { return why }
+      added {
+        sat(count += 1)
+        if count == Datagrams.datagrams_most { break }
+      }
+    }
+  }
+  return .none
 }
 
 example {
-  let at = socket_address(address = loopback_address, port = 5029)
+  let at = local(5029, true)
+  let all = local(5029, false)
+  all.port == at.port and all.address == 0
   // On a processor that puts the lowest byte first, as x86-64 and ARM64 do, port 5029 is 0x13 0xA5 in memory.
   size(SocketAddress) == 16 and at.family == 2 and at.port == 0xA513 and at.address == 0x0100007F
   let batch = stack(Datagrams.Batch)
+  var calls: u32 = 0
   let room = stack([u8; Datagrams.bytes_most])
   room[0] = 'a'
-  add(&batch, at, room, 0)
-  add(&batch, at, room, 120)
-  add(&batch, at, room, 121)
-  add(&batch, at, room, 1)
+  let result = receive_batch(() {
+    sat(calls += 1)
+    match calls {
+      1 { add(&batch, at, room, 0) }
+      2 { add(&batch, at, room, 120) }
+      3 { add(&batch, at, room, 121) }
+      4 { add(&batch, at, room, 1) }
+      else { .failed(.unavailable) }
+    }
+  })
+  result == .unavailable and calls == 5
   batch.count == 3 and batch.datagrams[0].length == 0 and batch.datagrams[1].length == 120
   Datagrams.text(datagram = batch.datagrams[2]) == "a"
   batch.datagrams[2].address == loopback_address and batch.datagrams[2].port == 5029
 }
 
-// ---- What the node does with its socket
-
-/// The socket of a node as the node knows it: the port that the world in the window wants, whether it is open, and what
-/// the log was told last. All zeros is a node without a socket.
-export struct Link {
-  port: u16 = 0                   /// The port that the world wants, or 0 for none,
-  loopback: bool = false          /// and whether only this machine is to reach it.
-  is_open: bool = false
-  /// When a [DatagramSockets.open] that failed is tried again, on the clock of the host.
-  again_at: u64 = 0
-  opening: Failure = .none        /// What the last [DatagramSockets.open] said, which the title and the log have.
-  sending: Failure = .none        /// What the last [DatagramSockets.send] said, which the log has.
-  receiving: Failure = .none      /// And the last [DatagramSockets.receive].
+example {
+  let batch = stack(Datagrams.Batch)
+  var calls: u32 = 0
+  let dropped = receive_batch(() { sat(calls += 1) .skip })
+  dropped == .none and calls == 64 and batch.count == 0
+  let full = receive_batch(() { sat(calls += 1) add(&batch, SocketAddress(port = 1), "", 0) })
+  full == .none and calls == 80 and batch.count == 16
+  calls = 0
+  let sent = send_batch(&batch, (_, _) {
+    sat(calls += 1)
+    if calls == 1 then .full else if calls == 2 then .refused else .none
+  })
+  sent == .refused and calls == 16
+  receive_batch(() { .empty }) == .none
 }
 
-/// What the node does with its socket before it sends what a world asks for.
+// ---- What the node does with its socket
+
+/// The requested bind, retry state and last reported results. Zero initialization means no port.
+export struct Link {
+  port: u16 = 0
+  loopback: bool = false
+  is_open: bool = false
+  pending: bool = false          /// An asynchronous bind still needs polling.
+  /// Earliest retry on the host clock in nanoseconds.
+  again_at: u64 = 0
+  opening: Failure = .none        /// Last bind result reported to the player.
+  sending: Failure = .none
+  receiving: Failure = .none
+}
+
+/// What the node does before sending a batch.
 export enum Step {
-  keep          /// Nothing: it is as the world wants it, or a failed open waits to be tried again.
-  open          /// [DatagramSockets.open] at the [Link.port], which closes what was open, then [opened].
+  keep          /// The socket already matches the request or a retry is not due yet.
+  open          /// Call [DatagramSockets.open] for [Link.port] and pass the result to [opened].
   close         /// [DatagramSockets.close].
 }
 
-/// How long a port that could not be opened waits to be tried again: a second, in nanoseconds. A port that another
-/// program has is usually freed by a person, and an open each tick would cost a socket each time.
+/// Wait a second between failed binds. A player needs time to free a port, and opening a socket every tick would waste
+/// system resources.
 export const again_after: u64 = 1000000000
 
-/// Takes the [port] and the [loopback] that a world wants at [now], and returns what to do about it. A world that wants
-/// port 0, or exports no `datagrams`, wants none, and then the log and the title forget a failure.
+/// Decides whether to bind, keep or close the socket after a tick. A new request takes effect immediately, even during
+/// a retry delay. Pass port 0 when the world exports no datagrams.
 export positional fn follow(link: &Link, port: u16, loopback: bool, now: u64) -> Step {
   let is_same = port == link.port and loopback == link.loopback
+  let pending = link.pending
+  if not is_same { link.opening = .none }
   link.port = port
   link.loopback = loopback
   if port == 0 {
+    link.pending = false
     link.opening = .none
     link.sending = .none
     link.receiving = .none
-    if not link.is_open { return .keep }
+    if not link.is_open and not pending { return .keep }
     link.is_open = false
     return .close
   }
@@ -130,10 +199,13 @@ export positional fn follow(link: &Link, port: u16, loopback: bool, now: u64) ->
   return .open
 }
 
-/// Takes what [DatagramSockets.open] said at [now]. Returns whether that is news for the log.
+/// Records a bind result and returns whether to report it. Poll pending requests on the next tick.
 export positional fn opened(link: &Link, failure: Failure, now: u64) -> bool {
   link.is_open = failure == .none
-  link.again_at = if link.is_open then 0 else sat(now + again_after)
+  link.again_at = if link.is_open or failure == .connecting then 0 else sat(now + again_after)
+  link.pending = failure == .connecting
+  // Polling a retry is not a recovery. Report the next result only if it changes.
+  if link.pending and link.opening != .none { return false }
   let is_news = failure != link.opening or failure == .none
   link.opening = failure
   if link.is_open {
@@ -143,8 +215,7 @@ export positional fn opened(link: &Link, failure: Failure, now: u64) -> bool {
   return is_news
 }
 
-/// Takes what [DatagramSockets.send] said. Returns whether that is news for the log: a failure that another follows, or
-/// the first send that goes well after one.
+/// Records the result of a nonempty send. Returns whether the log needs a new line.
 export positional fn sent(link: &Link, failure: Failure) -> bool {
   let is_news = failure != link.sending
   link.sending = failure
@@ -158,7 +229,7 @@ export positional fn received(link: &Link, failure: Failure) -> bool {
   return is_news
 }
 
-// A world that wants a port gets it opened, and kept while it wants the same. Another port or another reach opens anew.
+// Changing either the port or the bind address requires a new socket.
 example {
   let link = stack(Link)
   follow(&link, 0, false, 0) == .keep
@@ -173,8 +244,7 @@ example {
   follow(&link, 0, false, 5) == .keep
 }
 
-// A port that another program has is tried again a second later, and the log hears of it once, and once more when it
-// is open.
+// Report a busy port once and retry once a second.
 example {
   let link = stack(Link)
   follow(&link, 5029, true, 100) == .open
@@ -186,18 +256,33 @@ example {
   opened(&link, .none, 100 + 2 * again_after) and link.opening == .none
 }
 
-// Another port is tried at once, also while a failed one waits. A world that wants none forgets the failure, and its
-// socket was not open, so nothing is closed.
+// Report a failure on a different port even if the reason is the same.
 example {
   let link = stack(Link)
   follow(&link, 5029, true, 0) == .open
   opened(&link, .refused, 0)
   follow(&link, 5030, true, 1) == .open
-  opened(&link, .refused, 1) == false
+  opened(&link, .refused, 1)
   follow(&link, 0, true, 2) == .keep and link.opening == .none
 }
 
-// Sends and receives are told when they begin to fail, when the reason changes and when they go well again.
+example {
+  let link = stack(Link)
+  follow(&link, 5029, true, 0) == .open
+  opened(&link, .connecting, 0)
+  follow(&link, 5029, true, 1) == .open
+  not opened(&link, .connecting, 1)
+  opened(&link, .unavailable, 1)
+  follow(&link, 5029, true, again_after + 1) == .open
+  not opened(&link, .connecting, again_after + 1)
+  follow(&link, 5029, true, again_after + 2) == .open
+  not opened(&link, .unavailable, again_after + 2)
+  follow(&link, 5029, true, 2 * again_after + 2) == .open
+  not opened(&link, .connecting, 2 * again_after + 2)
+  follow(&link, 0, true, 2 * again_after + 3) == .close
+}
+
+// Report each change of failure and the first success after a failure.
 example {
   let link = stack(Link)
   not sent(&link, .none)

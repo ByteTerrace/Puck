@@ -2820,7 +2820,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
     put_routes(&line, &node, &p, state)
     put_players(&line, &node, &w, &p, state)
     let received = &Stages.Stage(stage()).received
-    let has_received = networked() and w.index == node.front and not replays() and take_datagrams(host, &w)
+    let has_received = networked() and w.index == node.front and not replays() and received.count != 0
     Seats.commands(
       w = &line,
       devices = &node.connected,
@@ -3049,26 +3049,27 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
     to.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
-  if networked() and not replays() {
+  if networked() and not replays() and Views.is_zero(of = w.replay) {
     send_datagrams(host, &w, Seats.exported(p = &p, state = state, name = "datagrams"))
   }
 }
 
-// Opens, keeps or closes the socket as the [datagrams] that w, the world in the window, exports want it, and sends them
-// (`spec/input.md` §9). A world that exports none wants no port. The log hears what changes: that a port is open, or
-// why it is not, and when sends begin to fail or go well again.
+// Follow the export after each live tick, even when the batch is empty. Only an actual send can show recovery.
 positional fn send_datagrams(host: Host, w: &World, datagrams: [u8]) {
   let to = &Stages.Stage(stage())
-  let has = length(datagrams) == size(Datagrams.Batch)
+  to.owner = w.index
+  var sends = false
   var port: u16 = 0
   var loopback = false
-  if has {
+  if length(datagrams) == size(Datagrams.Batch) {
     let batch = &Datagrams.Batch(address(datagrams))
+    sends = batch.count != 0
     port = batch.port
     loopback = batch.loopback
   }
   let now = host.now_ns()
   let was = to.link.port
+  if port == 0 and was != 0 { atomic_exchange(u32, address(to.unreached), 0) }
   match Udp.follow(&to.link, port, loopback, now) {
     keep { }
     close {
@@ -3084,14 +3085,17 @@ positional fn send_datagrams(host: Host, w: &World, datagrams: [u8]) {
       ))
           else .other
       if to.link.opened(failure, now) {
+        atomic_exchange(u32, address(to.unreached), u32(failure))
         let reach = if loopback then "this machine alone" else "other machines"
         if failure == .none {
           say(host, &w, "datagrams: port # is open, for $", port, 0, reach, "", "")
+        } else if failure == .connecting {
+          say(host, &w, "datagrams: waiting for the relay to open port #", port, 0, "", "", "")
         } else {
           say(
             host,
             &w,
-            "datagrams: port # cannot be opened: $; it is tried again each second",
+            "datagrams: port # cannot be opened: $. Retrying in one second",
             port,
             0,
             failure.said(),
@@ -3102,40 +3106,55 @@ positional fn send_datagrams(host: Host, w: &World, datagrams: [u8]) {
       }
     }
   }
-  if not has or not to.link.is_open { return }
+  if not sends or not to.link.is_open { return }
   let failure = Udp.Failure(DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams)))
       else .other
+  if failure == .closed { lost_socket(host) }
   if not to.link.sent(failure) { return }
   if failure == .none {
     log_world(host, &w, "datagrams: sends go out again")
   } else {
-    say(host, &w, "datagrams: sends fail: $; those that fail are lost", 0, 0, failure.said(), "", "")
+    say(host, &w, "datagrams: sends fail: $. Failed datagrams are lost", 0, 0, failure.said(), "", "")
   }
 }
 
-// Moves what came to the socket into the batch of the stage, before a tick of w, the world in the window. Returns
-// whether something came. The log hears when a poll begins to fail, and when it goes well again.
-positional fn take_datagrams(host: Host, w: &World) -> bool {
+// A page can lose its relay after a successful bind. Release it before scheduling a retry.
+positional fn lost_socket(host: Host) {
   let to = &Stages.Stage(stage())
-  if not to.link.is_open { return false }
+  DatagramSockets.close(host = host, socket = &to.socket)
+  let _ = to.link.opened(.unavailable, host.now_ns())
+  atomic_exchange(u32, address(to.unreached), u32(Udp.Failure.unavailable))
+}
+
+// Poll on the tick thread. Workers sealing inputs have no access to a browser's WebSocket.
+positional fn take_datagrams(host: Host, w: &World) {
+  let to = &Stages.Stage(stage())
+  to.received.count = 0
+  if not to.link.is_open { return }
+  let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
+  if length(Seats.exported(p = &p, state = w.state_of(), name = "datagrams")) != size(Datagrams.Batch) {
+    close_datagrams(host)
+    return
+  }
   let failure = Udp.Failure(DatagramSockets.receive(host = host, socket = &to.socket, batch = address(to.received)))
       else .other
+  if failure == .closed { lost_socket(host) }
   if to.link.received(failure) {
     if failure == .none {
       log_world(host, &w, "datagrams: receives work again")
     } else {
-      say(host, &w, "datagrams: receives fail: $; what came may wait or be lost", 0, 0, failure.said(), "", "")
+      say(host, &w, "datagrams: receives fail: $. Datagrams may be delayed or lost", 0, 0, failure.said(), "", "")
     }
   }
-  return to.received.count != 0
 }
 
-// Closes the socket once the node ends, so that the port is free for others.
+// Discard the old world's queue before another world can receive any of it.
 positional fn close_datagrams(host: Host) {
   let to = &Stages.Stage(stage())
-  if not to.link.is_open { return }
+  if to.link.port == 0 { return }
   DatagramSockets.close(host = host, socket = &to.socket)
-  to.link.is_open = false
+  to.link = Udp.Link()
+  atomic_exchange(u32, address(to.unreached), 0)
 }
 
 // The world where the first player is on the way [way], or would be.
@@ -4203,11 +4222,16 @@ positional fn free_gone(host: Host, node: &State) {
 // by side where that is worth it by what each took last. The longest tick begins first: a thread that came to it last
 // would hold up all others.
 positional fn run_instant(host: Host, node: &State, count: u32 in 0..=worlds_most) {
+  let live = networked() and counted() == 0 and not replays()
+  if live and Stages.Stage(stage()).owner != node.front { close_datagrams(host) }
   var sealing: u64 = 0
   var ticks: u64 = 0
   var longest: u64 = 0
   for i in 0..count {
     let w = &node.worlds[node.ticking[i]]
+    if live and w.index == node.front {
+      if Views.is_zero(of = w.replay) { take_datagrams(host, &w) } else { close_datagrams(host) }
+    }
     let took = min(w.took, most_weighed)
     node.order[i] = (sat(most_weighed - took) * worlds_most) | i
     sat(sealing += w.sealing)
@@ -5119,6 +5143,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     let absent = atomic_add(u32, address(node.ended), 1)
   }
   if host.thread(ordinal = wrap(boot.ordinal + 6), argument = 0, stack = 524288) == 0 {
+    if not Os.headless() { log(host, "NOD11 no sound thread is available. The game will continue without audio") }
     let absent = atomic_add(u32, address(node.ended), 1)
   }
   // As many as the launcher sees fit. Without any, a tick runs its loops alone. The launcher has 16 places for threads that
@@ -5849,7 +5874,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
           ring = events(),
           requests = requests,
           waits = waits,
-          unreached = Stages.Stage(stage()).link.opening,
+          unreached = Udp.Failure(load_acquire(u32, address(Stages.Stage(stage()).unreached))) else .other,
           gave_up = node.gave_up,
         ) {
           ring_ticks(host, &node)
@@ -5949,7 +5974,12 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// Runs the thread that hands the sound of the world in the window to the loudspeakers. A machine without any plays on.
 export fn sound_thread(host: Host, node: &State, argument: u64) -> u32 {
   let out = stack([u8; 4096])
-  while node.control == .run unbounded { if not Os.play_audio(host = host, audio = &out, stage = stage()) { break } }
+  while node.control == .run unbounded {
+    if not Os.play_audio(host = host, audio = &out, stage = stage()) {
+      if not Os.headless() { log(host, "audio output is unavailable. The game will continue without it") }
+      break
+    }
+  }
   Os.close_audio(host = host, audio = &out)
   let done = atomic_add(u32, address(node.ended), 1)
   ring_ticks(host, &node)

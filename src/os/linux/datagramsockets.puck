@@ -14,14 +14,12 @@ foreign sysv {
 
 positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
-// What [open] found of libc for the calls that follow, which ask the host for nothing. File descriptor 0 is valid, so
-// the zeroed buffer needs a separate open flag.
+// Cache the calls used after the bind. File descriptor 0 is valid, so keep a separate open flag.
 struct Socket { sendto: ptr recvfrom: ptr close: ptr errno: ptr fd: i32 is_open: bool }
 
 // The error of the last call that failed on this thread.
 positional fn error(s: &Socket) -> i32 { return load(i32, libc_errno(at = s.errno)) }
 
-// Which failure the error [code] is.
 positional fn failure_of(code: i32) -> Udp.Failure {
   return match code {
     98 { .taken }                          // EADDRINUSE
@@ -33,10 +31,9 @@ positional fn failure_of(code: i32) -> Udp.Failure {
   }
 }
 
-// The socket fits the buffer that the caller keeps for it.
 example { size(Socket) <= 64 }
 
-/// Does what [DatagramSockets.open] says, with a socket that neither waits nor goes to a program that this one starts.
+/// Binds a nonblocking socket. SOCK_CLOEXEC keeps a child program from holding the port after the node exits.
 export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
   close(host = host, socket = &socket)
   let s = &Socket(address(socket))
@@ -51,10 +48,10 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
   }
   let fd = libc_socket(at = make, family = 2, kind = 0x80802, protocol = 17)      // SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
   if fd < 0 { return u32(Udp.Failure.unavailable) }
-  let place = stack(Udp.socket_address(address = if loopback then Udp.loopback_address else 0, port = port))
+  let place = stack(Udp.local(port, loopback))
   if libc_bind(at = bind, s = fd, place = address(place), length = 16) != 0 {
     let failure = failure_of(s.error())
-    let _ = libc_close(at = s.close, fd = fd)
+    if libc_close(at = s.close, fd = fd) != 0 { report_close(host) }
     return u32(failure)
   }
   s.fd = fd
@@ -62,15 +59,14 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
   return 0
 }
 
-/// Does what [DatagramSockets.send] says.
+/// Sends from the bound port, in batch order.
 export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let s = &Socket(address(socket))
   if not s.is_open { return u32(Udp.Failure.closed) }
   let datagrams = &Datagrams.Batch(batch)
-  var failure = Udp.Failure.none
-  for i in 0..datagrams.count {
+  return u32(Udp.send_batch(&datagrams, (i, to) {
     let one = &datagrams.datagrams[i]
-    let place = stack(Udp.socket_address(address = one.address, port = one.port))
+    let place = stack(to)
     let sent = libc_sendto(
       at = s.sendto,
       s = s.fd,
@@ -80,47 +76,51 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
       place = address(place),
       length = 16,
     )
-    if sent < 0 { failure = failure_of(s.error()) }
-  }
-  return u32(failure)
+    if sent < 0 then failure_of(s.error()) else .none
+  }))
 }
 
-/// Does what [DatagramSockets.receive] says. `MSG_TRUNC` has the system tell how long a datagram was that did not fit,
-/// so that one that is too long is dropped and not taken for its first 120 bytes.
+/// MSG_TRUNC reports the full length even when only the first 120 bytes fit.
 export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let came = &Datagrams.Batch(batch)
-  came = Datagrams.Batch()
   let s = &Socket(address(socket))
+  came = Datagrams.Batch()
   if not s.is_open { return u32(Udp.Failure.closed) }
-  for i in 0..Udp.reads_most {
-    if came.count == Datagrams.datagrams_most { break }
-    let place = stack(Udp.SocketAddress)
-    let length = stack([16u32])
+  return u32(Udp.receive_batch(() {
+    let from = stack(Udp.SocketAddress)
     let room = stack([u8; Datagrams.bytes_most])
+    let length = stack([16u32])
     let got = libc_recvfrom(
       at = s.recvfrom,
       s = s.fd,
       bytes = address(room),
       count = Datagrams.bytes_most,
       flags = 0x20,          // MSG_TRUNC
-      place = address(place),
+      place = address(from),
       length = address(length),
     )
     if got >= 0 {
-      Udp.add(&came, place, room, u64(got))
-      continue
+      Udp.add(&came, from, room, u64(got))
+    } else {
+      let code = s.error()
+      match code {
+        11 { .empty }          // EAGAIN
+        4 { .skip }            // EINTR
+        else { .failed(failure_of(code)) }
+      }
     }
-    let code = s.error()
-    if code == 11 { break }          // EAGAIN: none is left
-    if code != 4 { return u32(failure_of(code)) }       // EINTR: a signal came first, and the datagram waits
-  }
-  return 0
+  }))
 }
 
-/// Does what [DatagramSockets.close] says.
+/// Releases the descriptor once. Retrying close could close a new socket with the same number.
 export fn close(host: Host, socket: &[u8; 64]) {
   let s = &Socket(address(socket))
   if not s.is_open { return }
-  let _ = libc_close(at = s.close, fd = s.fd)
+  if libc_close(at = s.close, fd = s.fd) != 0 { report_close(host) }
   s.is_open = false
+}
+
+positional fn report_close(host: Host) {
+  let text: [u8] = "datagrams: close failed"
+  host.log(text = address(text), length = length(text))
 }

@@ -59,6 +59,9 @@ export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title:
   w.use_keys = find(at = all, name = "use_keys")
   w.write_at = find(at = all, name = "write_at")
   w.rumble = find(at = all, name = "rumble")
+  if w.take_events == null or w.use_keys == null or w.write_at == null or w.rumble == null {
+    return u32(Refusals.Why.no_window)
+  }
   w.tell_keys(0)
   return 0
 }
@@ -131,7 +134,7 @@ export fn wait_events(host: Host, window: &[u8; 65536]) {
   let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = 20000000)
 }
 
-// The page has a title of its own. Its files lie in memory, where no other program holds one.
+// The page owns its title. The node reports failures in the log.
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
 export fn size(window: [u8; 65536]) -> u32x2 { return Block(address(window)).size }
