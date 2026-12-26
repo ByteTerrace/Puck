@@ -129,7 +129,8 @@ struct Block {
   in_step: bool
   deep: u32                 // How many conditions that differ from lane to lane are around.
   open: u32
-  unfit: bool               // Whether the loop cannot be turned.
+  unfit: bool               // Whether the loop cannot be turned,
+  misplaced: bool           // and because of where it reads or stores, which lanes of no size change.
   over: i64                 // For [Apart.Carry.over] of the sum that is worked out.
   sure: Lists.List(u32)     // Places that every turn has reached.
   loaded: Lists.List(Lanes)  // What was loaded since the last store, from [since] on.
@@ -166,6 +167,12 @@ positional fn forget(b: &Block, count: u32) {
 positional fn refuse(b: &Block) -> u32 {
   b.unfit = true
   return nowhere
+}
+
+// Refuses the loop for its access [a]. Lanes of twice the size may have room for the neighbour that each turn passes by.
+positional fn misplace(b: &Block, a: Apart.Access) {
+  b.unfit = true
+  if a.near.turn != 2 * i64(a.bytes) { b.misplaced = true }
 }
 
 // ---- New steps
@@ -1841,7 +1848,7 @@ positional fn take(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
   }
   let certain = b.deep == 0 and not l.leaves
   if hidden or not is_plain(&c, &l, &b, a) or (not certain and not reaches(&c, &l, &b, a)) {
-    b.unfit = true
+    misplace(&b, a)
     return
   }
   if a.bytes != b.bytes and not is_narrow(&b, a) {
@@ -1974,7 +1981,7 @@ positional fn walk(c: &Edited.Code, l: &Apart.Loop, b: &Block, region: u32) dept
       let a = access_at(&l, at) else { return }
       // The turns behind one that leaves do not store, and the lanes would.
       if l.leaves or not is_plain(&c, &l, &b, a) {
-        b.unfit = true
+        misplace(&b, a)
       } else if b.masks {
         if b.deep == 0 { c.room.push(&b.sure, a.row) }
         give_lanes(&c, &l, &b, a, c.read_at(at, 0))
@@ -2045,7 +2052,7 @@ positional fn both(c: &Edited.Code, l: &Apart.Loop, b: &Block, at: u32) {
     let twice = count(for more in stores.used() where more.row == one.row and more.hidden == one.hidden) > 1
     let a = access_at(&l, one.at) else { return }
     if twice or ((first == nowhere or other == nowhere) and not reaches(&c, &l, &b, a)) {
-      b.unfit = true
+      misplace(&b, a)
       return
     }
     var stands = nowhere
@@ -3444,15 +3451,18 @@ export positional fn run(
       if is_done { any = true }
       if is_done or l.pack != nowhere { continue }
     }
+    b.unfit = false
+    b.misplaced = false
     if turns(&c, &l, &b) {
       any = true
       continue
     }
-    // Lanes of 8 bits have no product, and what goes past the numbers that are read needs lanes that are wider.
+    // Lanes of 8 bits have no product, and what goes past the numbers that are read needs lanes that are wider. They
+    // help only where a step found no lanes for what it makes, not where the turns or the places are the reason.
     let own = b.bytes
     var is_done = false
     for bytes in stack([2u32, 4]) {
-      if is_done or by_two or bytes <= own { continue }
+      if is_done or by_two or bytes <= own or not b.unfit or b.misplaced { continue }
       set_lane(&b, bytes)
       is_done = turns(&c, &l, &b)
     }
