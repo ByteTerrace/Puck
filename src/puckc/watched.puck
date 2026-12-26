@@ -93,6 +93,7 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   if before == "" { return "there is no store" }
   for k in 0..length(tries) {
     let one = tries[k]
+    if all[k] == "" { return m.room.joined(["there is nothing to play for the one called `", one.name, "`"]) }
     let file = m.room.joined([folder, one.name, ".replay"])
     if not m.write(file, all[k], false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
     let program = m.room.joined([store, Running.launcher_name, Systems.suffix_of(Systems.own), "\0"])
@@ -101,7 +102,8 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
       return "cannot start the launcher"
     }
     if Os.times_asked() != 0 { return "ended as asked" }
-    if (code == 0) != one.is_taken {
+    // The node ends with 4 if it does not play what it is given, and the launcher with another number.
+    if (code == 0) != one.is_taken or (code == 4) != (one.name == "unfit") {
       return m.room.joined(["the launcher ends with ", m.room.decimal(code), " for the one called `", one.name, "`"])
     }
     if held(&m, store) != before {
