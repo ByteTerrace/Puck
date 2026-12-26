@@ -157,6 +157,7 @@ positional fn private_function(c: &Checking.Checking, f: &Face, at: u32, to: &In
   to.gives = type(&c, &f, told(&c, of, of.gives.type))
   to.effect = u8(of.effect)
   to.positional = false
+  to.extra = false
   to.names = names
   to.outside = ""
   to.keeping = Interfaces.keeps_all
@@ -349,6 +350,7 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   }
   to.effect = u8(of.effect)
   to.positional = of.is_positional
+  to.extra = of.is_extra
   to.names = names
   to.outside = of.outside
   to.asker = of.asker

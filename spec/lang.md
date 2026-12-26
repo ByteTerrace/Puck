@@ -266,6 +266,22 @@ Module declarations are visible throughout the module. Names are distinct, excep
 Functions cannot read state fields or inputs by name and may reuse those names; ticks, migrations, and passes reserve them.
 
 - `let` binds once; `var` reassigns. Every path assigns before reading. `let (s, c) = pair` evaluates once and unpacks lanes/members (`_` skips). `let _ = f()` discards any result, including `T?`.
+- A result is used. A call alone on its line is refused (`T022`) if its function gives something, unless that says that
+  it is `extra`: information that a caller asks for or leaves.
+
+  ```puck
+  /// Adds [number]. Returns whether it is new.
+  export fn add(of: &[bool], number: u64) -> bool extra where number < length(of) {
+    let is_new = not of[number]
+    of[number] = true
+    return is_new
+  }
+  ```
+
+  So `add(of = &seen, number = 7)` stands alone, and `if add(of = &seen, number = 7) { ... }` asks. The word stands right
+  behind the result. A `T?` cannot have it, since a `none` that nobody asks for would hide what failed, and what a
+  `where` asks stays asked: `add(of = &seen, number = n) else { return }`. In a test a truth value alone on its line has
+  to hold, also that of such a call.
 - An untyped integer `let` without `else` can defer overflow for `+ - *` or negation
   on one type. It computes once, but each use chooses exact width or wrapping.
   With unsigned `n`, `let d = n - 9` can still satisfy `d < 0`.

@@ -1,0 +1,10 @@
+// edits mend it
+module Extra
+// says T022 fix "gives nothing"
+fn mark(of: &[u8]) extra { of[0] = 1 else { return } }
+// says T022 fix "may give `none`"
+fn take(of: [u8]) -> u8? extra { return of[0] else none }
+fn both(of: &[u8]) -> bool {
+  mark(of = &of)
+  return take(of = of) == 1
+}

@@ -86,6 +86,7 @@ import Lists
 import Locals
 import Pages
 import Opens
+import Optionals
 import Passes
 import Shading
 import SnapshotReads
@@ -1263,6 +1264,10 @@ positional fn signature(c: &Checking.Checking, at: u32) {
     part = c.after(own.node, part)
   }
   own.params.count = sat(c.params.count - own.params.at)
+  own.is_extra = c.kind(own.node) != .Script and c.tree.is_extra(own.node)
+  if own.is_extra and (own.gives.type == 0 or Optionals.is_one(&c, own.gives.type)) {
+    TellResults.no_extra(&c, own.node, own.gives.type == 0)
+  }
   // No more calls are open than there are.
   if own.total > 0 and own.depth == 0 {
     own.depth = own.total

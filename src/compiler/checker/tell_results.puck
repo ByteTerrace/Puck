@@ -293,6 +293,28 @@ export positional fn given(c: &Checking.Checking, value: u32) {
   )
 }
 
+/// Tells `T022` where the function [node] says `extra` and gives [nothing], or what may be none.
+export positional fn no_extra(c: &Checking.Checking, node: u32, nothing: bool) {
+  if not c.fault(node) { return }
+  let token = first(for at in c.tree.node(node).first..max(
+    c.tree.node(node).first,
+    c.tree.node(node).end,
+  ) where c.tree.tokens.text(at) == "extra") else { return }
+  let at = c.tree.tokens.token(token)
+  let before = c.tree.tokens.token(sat(token - 1)).end
+  let b = &c.told.book
+  b.tell(
+    .T022,
+    at.start,
+    at.end,
+    if nothing then "`{a}` gives nothing that a caller could leave\nhelp: Remove `extra`."
+        else "`{a}` may give `none`, which no caller may leave\nhelp: Remove `extra`.",
+    c.tree.declared(node),
+    "",
+  )
+  b.more(before, at.end, "\nfix: ")
+}
+
 export positional fn result(c: &Checking.Checking, node: u32) {
   if not c.final_fault(node) { return }
   let at = c.tree.span(node)

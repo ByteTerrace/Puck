@@ -77,6 +77,7 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `if (a) x = 1;` | `if a { x = 1 }`, always with braces and without semicolons |
 | `switch (op) { case 0: case 1: f(); break; default: g(); }` | `match op { 0, 1 { f() } 0x40..=0x7F { h() } else { g() } }`, where one arm runs |
 | `null`, `nil`, `Some(x)`, exceptions | `none` in a `T?`, and plain `x` |
+| `@discardableResult`, `(void)f()` | `-> bool extra` behind a result that callers may leave, and `let _ = f()` for any other |
 | `x!`, `x?.y`, `x ?? 0` | `x else 0`, `let y = x else { return }`, `if let y = x { ... }` |
 | `f(1, 2)` | `f(a = 1, b = 2)`, in the order of the declaration. The one before the dot and a last single one go without |
 | `struct S { a: u32, b: u32 }`, `S { a: 1 }` | members without commas, `S(a = 1, b = 2)` |

@@ -599,6 +599,7 @@ export struct Function {
   gives: Said = Said()
   is_exported: bool = false
   is_positional: bool = false
+  is_extra: bool = false  /// Whether it says that a caller may leave what it gives.
   is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
   is_said: bool = false    /// Whether [params] and [gives] are known,
   is_unsaid: bool = false  /// or something stopped the checker there.

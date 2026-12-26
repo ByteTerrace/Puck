@@ -537,6 +537,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     opens = Spans.Span(at = c.opens.count),
     gives = Records.said(&c, gives.type),
     is_positional = it.positional,
+    is_extra = it.extra,
     effect = effect,
     outside = it.outside,
     asker = it.asker,

@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 20]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 21]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -201,6 +201,7 @@ export struct Function {
   gives: u32
   effect: u32
   positional: bool     /// whether its arguments have no names
+  extra: bool = false  /// whether callers may leave what it gives
   names: [[u8]]        /// the names of its parameters
   outside: [u8]        /// why a shader cannot call it, if so
   facts: [Fact]
@@ -842,6 +843,7 @@ positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32)
     gives = one_of(&p, it.gives, count),
     effect = p.byte(it.effect),
     positional = p.flag(it.positional),
+    extra = p.flag(it.extra),
     names = names(&p, it.names),
     outside = p.string(it.outside),
     facts = some_facts(&p, it.facts),

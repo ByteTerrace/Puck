@@ -1,0 +1,58 @@
+/// A result that is only extra information: a caller asks for it or leaves it.
+module Seen
+
+/// Notes [number]. Returns whether it is new.
+export fn add(of: &[bool], number: u64) -> bool extra where number < length(of) {
+  let is_new = not of[number]
+  of[number] = true
+  return is_new
+}
+
+example {
+  let seen = stack([bool; 4])
+  add(of = &seen, number = 2)
+  not add(of = &seen, number = 2)
+  let _ = add(of = &seen, number = 3)
+  seen[2] and seen[3] and not seen[1]
+}
+
+// What the function asks stays asked.
+fn note(of: &[bool], number: u64) -> bool {
+  add(of = &of, number = number) else { return false }
+  return true
+}
+
+example {
+  let seen = stack([bool; 4])
+  note(of = &seen, number = 3) and seen[3] and not note(of = &seen, number = 4)
+}
+
+/// A number and whether it is even.
+export struct Step { at: u32 = 0 is_even: bool = true }
+
+/// Counts on. A struct can be left too, by its own dot and in a version for one type of several.
+export fn next(of: &Step, by: T in 1..=9) -> Step extra where T in u8, u32 {
+  of.at = wrap(of.at + by)
+  of.is_even = of.at % 2 == 0
+  return of
+}
+
+fn after_two(step: &Step) -> bool {
+  step.next(3u8)
+  return step.at == 3 and not step.is_even and step.next(5u32).is_even
+}
+
+example { after_two(step = &stack(Step())) }
+
+/// One that leaves a type open, with an open end of its range in front of the mark.
+export fn put(to: &[T], item: T) -> u32 in 1.. extra where T in any {
+  for i in 0..length(to) { to[i] = item }
+  return 1
+}
+
+fn sevens(to: &[u16; 3]) -> u16 {
+  put(to = to, item = 7)
+  return to[2]
+}
+
+example { sevens(to = &stack([u16; 3])) == 7 }
