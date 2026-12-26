@@ -220,6 +220,29 @@ const loops: [Loop] = [
         %out = sub %i.3, %zero
 
     """,
+  ),
+  // Each number changes by the one of the other row, and the greatest of them is asked for: the last turns are done again
+  // from what stood there before any of them.
+  Loop(
+    bytes = 2,
+    takes = "%v: ptr 2 by %n, %w: ptr 2 by %n, %n: u64",
+    body = """
+        %none = const u16 0
+        %i.3, %top = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: u16 = %none) -> (u64, u16) {
+          %p = index %v, %i, 2
+          %q = index %w, %i, 2
+          %x = load u16, %p + 0
+          %y = load u16, %q + 0
+          %z = add.wrap %x, %y
+          store %z, %p + 0
+          %r.2 = max %r, %z
+          %i.2 = add %i, %one
+          %more = lt %i.2, %n
+          next %i.2, %r.2 while %more
+        }
+        %out = convert u64, %top
+
+    """,
   )
 ]
 
@@ -271,7 +294,7 @@ positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
   let terms = stack(Lists.List(Rules.Term))
   if Rules.read(text = OperatorRules.table, to = &terms, from = &kept.source) != none { return false }
   let bench = stack(Backend.Bench)
-  bench.code.arena.over(stack([u8; 524288]))
+  bench.code.arena.over(stack([u8; 1048576]))
   bench.code.room.open(&bench.code.arena.source)
   let body = stack(Pir.Body)
   let f = m.functions.get(0) else { return false }
@@ -291,7 +314,8 @@ positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
   let distances: &[i64] = supply.zeros(made.steps.count)
   for k in 0..length(distances) {
     let row = &made.steps.used()[k] else { return false }
-    if (row.op == .load or row.op == .store) and row.number < 0 {
+    let reaches = row.op == .load or row.op == .store or row.op == .load_lanes or row.op == .store_lanes
+    if reaches and row.number < 0 {
       distances[k] = row.number
       row.number = 0
     }
@@ -301,7 +325,8 @@ positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
     let row = &made.steps.used()[k] else { return false }
     if distances[k] != 0 { row.number = distances[k] }
   }
-  if upper and not any(for step in body.steps { step.op == .load_lanes or step.op == .store_lanes }) { return false }
+  // Whatever its last turns take, the upper target has some block of 64 bytes.
+  if upper and not any(for v in body.values { v.type.kind.bytes() * u32(v.type.lanes) == 64 }) { return false }
 
   for n in 0..=most {
     let one = stack([u8; room])

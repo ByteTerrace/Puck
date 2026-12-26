@@ -1,7 +1,8 @@
 /// Loops that do several turns at once, each held against the same work done one element after the other by a function
 /// that calls itself, of which no pass makes lanes. Every length up to 200 comes, at each of eight places in a buffer:
-/// what lies on both sides of a view neither counts nor changes. Where a processor has masks the last turns are one
-/// block through a mask, so a mask of one lane too many or too few shows at once.
+/// what lies on both sides of a view neither counts nor changes. Where a processor has masks the last turns are a block
+/// that ends with the view and does some turns again, or one through a mask. So a block that begins one element too
+/// soon or too late, a turn that counts twice, and a mask of one lane too many or too few show at once.
 module LoopsWithMasks
 
 const most: u32 = 200
