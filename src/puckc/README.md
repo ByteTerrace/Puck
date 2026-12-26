@@ -549,7 +549,8 @@ that asks for the time, or for something of the processor that the key does not 
 and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
 there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
 
-With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
+With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
+asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
 cached apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
