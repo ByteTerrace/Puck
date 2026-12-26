@@ -3000,6 +3000,11 @@ export positional fn block_exit(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Whether the atomic step [name] works on a number, and on no enum that is stored in one.
+export positional fn counts(name: [u8]) -> bool {
+  return name == "atomic_add" or name == "atomic_and" or name == "atomic_or" or name == "atomic_xor"
+}
+
 export positional fn atomic(c: &Checking.Checking, node: u32) {
   if not start(&c, node) { return }
   atomic_type(&c, node)
@@ -3010,7 +3015,7 @@ export positional fn atomic_type(c: &Checking.Checking, node: u32) {
   let at = c.tree.span(first)
   let whole = c.tree.span(node)
   let b = &c.told.book
-  let add = c.word(node, 0) == "atomic_add"
+  let add = counts(c.word(node, 0))
   b.tell(
     .T024,
     at.start,

@@ -673,6 +673,9 @@ positional fn exchange(w: &WasmDesk.Work, step: Pir.Step) {
   shared(
     &w,
     if step.op == .exchange_add then (if is_word then .i32_atomic_rmw_add else .i64_atomic_rmw_add)
+        else if step.op == .exchange_and then (if is_word then .i32_atomic_rmw_and else .i64_atomic_rmw_and)
+        else if step.op == .exchange_or then (if is_word then .i32_atomic_rmw_or else .i64_atomic_rmw_or)
+        else if step.op == .exchange_xor then (if is_word then .i32_atomic_rmw_xor else .i64_atomic_rmw_xor)
         else if step.op == .exchange then (if is_word then .i32_atomic_rmw_xchg else .i64_atomic_rmw_xchg)
         else if is_word then .i32_atomic_rmw_cmpxchg
         else .i64_atomic_rmw_cmpxchg,
@@ -810,7 +813,7 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
       w.op_to(.call, WasmBytes.fault_function)
       w.op(.unreachable)
     }
-    exchange, exchange_add, exchange_if { exchange(&w, step) }
+    exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if { exchange(&w, step) }
     load_acquire, store_release { in_order(&w, step) }
     stamp {
       // No clock of the processor.

@@ -252,52 +252,55 @@ export enum Op: u8 {
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
   exchange = 117
   exchange_add = 118      /// Adds the second there, and gives what was there.
+  exchange_and = 119      /// Leaves the bits there that the second has too, and gives what was there.
+  exchange_or = 120       /// Adds the bits of the second to those there, and gives what was there.
+  exchange_xor = 121      /// Turns the bits there that the second has, and gives what was there.
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
-  stamp = 119
+  stamp = 122
   /// Reads at an address and [Step.number] bytes a word of 1, 2, 4 or 8 bytes that threads share. Every later load and
   /// store of the thread comes after it. If it reads what an [Op.store_release] or a step that changes such a word in
   /// one go wrote, the thread sees all that the writer stored before that (`spec/pir.md` §3.4).
-  load_acquire = 120
+  load_acquire = 123
   /// Writes the second at the first and [Step.number] bytes, a word of 1, 2, 4 or 8 bytes that threads share. Every
   /// earlier load and store of the thread comes before it.
-  store_release = 121
-  exchange_if = 122       /// Writes the third there if the second was there, and gives what was.
+  store_release = 124
+  exchange_if = 125       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 123
-  push = 124              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 125           /// Ends a fragment without a colour.
-  shown = 126             /// Reads a word of the snapshot.
-  computed = 127          /// Reads an element of what a compute stage wrote.
-  lookup = 128            /// Reads an element of the table [Step.symbol].
-  address = 129           /// Gives the address of [Step.symbol].
+  offset = 126
+  push = 127              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 128           /// Ends a fragment without a colour.
+  shown = 129             /// Reads a word of the snapshot.
+  computed = 130          /// Reads an element of what a compute stage wrote.
+  lookup = 131            /// Reads an element of the table [Step.symbol].
+  address = 132           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 130
-  index = 131             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 132              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 133      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 133
+  index = 134             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 135              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 136      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 134
-  branch = 135            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 137
+  branch = 138            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 136
-  pause = 137             /// Lets a little time pass and leaves the core to the thread beside this one.
-  fault = 138             /// Ends the program with the message at an address.
-  yield = 139             /// Ends a region of a [Op.branch] with its results.
+  loop = 139
+  pause = 140             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 141             /// Ends the program with the message at an address.
+  yield = 142             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 140
-  leave = 141             /// Ends the function with its results.
+  next = 143
+  leave = 144             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 142
+  rank = 145
   /// Runs one of its regions, from [Step.region] over [Region.beside] to [Step.other]: that whose number stands at
   /// [Step.extra] in [Body.numbers] at the place that the operand names, or the last one for a number past those.
   /// [Crossroads] makes it of branches, behind all other passes.
-  switch = 143
+  switch = 146
   /// Gives its operand, which is a secret, as a value that all may know: the one step by which a secret stops being
   /// one. The back end makes a call of each, so that every place where a program does it stands in its code.
-  reveal = 144
+  reveal = 147
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.

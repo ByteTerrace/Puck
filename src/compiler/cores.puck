@@ -355,6 +355,7 @@ enum When: u8 {
   leads = 17           // A jump to an address.
   plain = 15           // Without a prefix,
   doubles = 16         // or with 66.
+  locked = 18          // With the prefix F0.
 }
 
 positional struct Row { map: u8 first: u8 last: u8 when: When uses: Uses low: Price high: Price }
@@ -389,6 +390,9 @@ example {
 // Masks and AVX-512 stand there for Zen 4 alone: (M) as uops.info measured them (html-instr/<NAME>.html, read on
 // 2026-12-25), (D) as it quotes them from AMD's document 57647, and (S) as a Steam Machine took them on that day.
 const rows: [Row] = [
+  // `lock or` and the others of its family take as long as `xadd` and `cmpxchg`, whose time is that of the lock.
+  (0, 0x01, 0x39, .locked, reg_in | rm_in | rm_out | sets, (17, stores, 17, 2), (8, stores, 8, 2)),
+  (0, 0x81, 0x83, .locked, rm_in | rm_out | sets, (17, stores, 17, 2), (8, stores, 8, 2)),
   // (M) KANDQ and KADDQ, one a cycle. Those of 16 bits go twice as often.
   (1, 0x41, 0x4B, .masks, masks_both, (1, f2 | f3, 2), (1, f2 | f3, 2)),
   (1, 0x90, 0x90, .masks, into | reg_mask | rm_mask, (1, f2 | f3, 2), (1, f2 | f3, 2)),
@@ -655,6 +659,7 @@ positional fn fits(i: &Instructions.Step, when: When) -> bool {
     doubles { i.prefix == 0x66 }
     masks { (Instructions.rows[i.row] else Instructions.rows[0]).forms & .masks != .none }
     plain { i.prefix == 0 }
+    locked { i.prefix == 0xF0 }
   }
 }
 
@@ -674,7 +679,7 @@ positional fn names_first(i: &Instructions.Step) -> bool {
 
 /// The operation of `add`, `or`, `adc`, `sbb`, `and`, `sub`, `xor` and `cmp` that [i] is, or `none`.
 export positional fn whole(i: &Instructions.Step) -> u8? {
-  if i.map != 0 { return none }
+  if i.map != 0 or i.prefix == 0xF0 { return none }
   if i.opcode < 0x40 { return i.opcode >> 3 }
   if i.opcode == 0x80 or i.opcode == 0x81 or i.opcode == 0x83 { return i.reg & 7 }
   return none

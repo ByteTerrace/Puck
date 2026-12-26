@@ -68,6 +68,10 @@ const lines = [
   "xchg m,r 87 >mr",
   "xadd m,r F0.0FC1 >mr!",
   "cmpxchg m,r F0.0FB1 >ma!",
+  // The family of add with the prefix that makes one step of it for all threads. Nothing gives what was there.
+  "lock$a m,r F0.01+8 =?",
+  "lock$a m,i1 F0.83/+ =?",
+  "lock$a m,i4 F0.81/+ =?",
   "test m,r 85 >! @I",
   "test m,i4 F7/0 >! @I",
   "test m1,r1 84 >! @I",
@@ -880,6 +884,7 @@ export fn extension(of: Step) -> u8 in 0..8 { return of.reg & 7 }
 
 // Names that are asked for once for each instruction, as [Row.name] holds them. `$a` is the family of add.
 const arithmetic: u128 = letters("$a")
+const shared_arithmetic: u128 = letters("lock$a")
 const shifts: u128 = letters("$s")
 const jump: u128 = letters("jmp")
 const jump_if: u128 = letters("j$c")
@@ -888,6 +893,9 @@ const call: u128 = letters("call")
 const returns: u128 = letters("ret")
 const breakpoint: u128 = letters("int3")
 const undefined: u128 = letters("ud1")
+
+// Whether [r] is of the family of add, also with the prefix of a step for all threads.
+positional fn is_arithmetic(r: Row) -> bool { return r.name == arithmetic or r.name == shared_arithmetic }
 
 positional fn name_of(i: Step) -> u128 { return rows[min(i.row, length(rows) - 1)].name }
 
@@ -954,14 +962,14 @@ export positional fn written(r: Row, member: u8, reg: u8, rm: u8, first: u8, mem
 /// What [r] leaves in the flags, with [number] at its end. A rotation writes two of them, a shift by nothing none, and
 /// `cmp` compares.
 export positional fn left_in_flags(r: Row, member: u8, number: i64) -> Told {
-  if r.name == arithmetic and member == 7 { return .nothing }
+  if is_arithmetic(r) and member == 7 { return .nothing }
   if r.name == shifts and (member < 4 or number & 63 == 0) { return .some }
   return r.told
 }
 
 /// Whether [r] reads the flags. Of the family of add only `adc` and `sbb` do.
 export positional fn asks_flags(r: Row, member: u8) -> bool {
-  return r.asks and (r.name != arithmetic or member == 2 or member == 3)
+  return r.asks and (not is_arithmetic(r) or member == 2 or member == 3)
 }
 
 /// Whether [r] reads rax, rcx or rdx though no operand says so, or as the operand cl.
@@ -978,7 +986,7 @@ positional fn stores(r: Row, member: u8) -> bool {
   let width = (r.operands >> 8) & 0xFF
   return r.operands & 0xFF == 'm'
       and (width >= 'A' or r.writes & .rm != .none)
-      and not (member == 7 and r.name == arithmetic)
+      and not (member == 7 and is_arithmetic(r))
 }
 
 // The number of [count] bytes at [at], with its sign: 1, 4 or 8, and 0 for none.

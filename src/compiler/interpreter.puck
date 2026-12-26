@@ -2167,13 +2167,18 @@ positional fn reaches(r: &Run) -> Stop {
       if not r.reads(to, &row, &was) { return .astray }
       lanes[row.to] = was[0] else { return .unknown }
     }
-  } else if op == .exchange or op == .exchange_add or op == .exchange_if {
+  } else if op.within(.exchange, .exchange_xor) or op == .exchange_if {
     let to = moved(x, row.number)
     r.asked = to
     let was = stack([u128; 1])
     if not r.reads(to, &row, &was) { return .astray }
     let third = lanes[row.c] else 0
-    let new = if op == .exchange then y else if op == .exchange_add then wrap(was[0] + y) else third
+    let new = if op == .exchange then y
+        else if op == .exchange_add then wrap(was[0] + y)
+        else if op == .exchange_and then was[0] & y
+        else if op == .exchange_or then was[0] | y
+        else if op == .exchange_xor then was[0] ^ y
+        else third
     if (op != .exchange_if or was[0] == y) and not r.writes(to, &row, [new]) { return .astray }
     lanes[row.to] = was[0] else { return .unknown }
   } else {

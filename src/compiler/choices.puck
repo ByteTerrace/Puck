@@ -99,6 +99,13 @@ export positional fn run_operation(w: &Writer.Work) {
         // The time is counter 0. `rdpru` numbers the two behind it from 0, and `rdpmc` those behind these.
         w.n = if o.number >= 3 then o.number - 3 else max(o.number, 1) - 1
         w.run(if o.number == 0 then .stamp else if o.number < 3 then .stamp_counter else .stamp_event)
+      } else if o.op.within(.exchange_and, .exchange_xor) {
+        let which: Pir.Op = if o.op == .exchange_and then .bits_and
+            else if o.op == .exchange_or then .bits_or
+            else .bits_xor
+        w.how = member_of(which)
+        w.n = 1
+        w.run(if o.defines != 0 then .change_given else .change)
       } else {
         w.run(if o.op == .exchange_if then .exchange_if
             else if o.op == .exchange_add then .exchange_add
