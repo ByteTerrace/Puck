@@ -12,16 +12,16 @@ import Os
 import Paths
 import Programs
 import Resources
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Systems
 import Texts
 import Workspace
 
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
 // What that compiler finds out of the lines with `=>` of its sources, and what calls in them, in the library, the worlds,
-// the node and the launcher cost, which a checkout takes from there ([Shelves]).
+// the node and the launcher cost, which a checkout takes from there ([SessionCache]).
 const known: [u8] = "/lines"
 // What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
 const replaced: [u8] = "old-"
@@ -161,7 +161,7 @@ positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Sessi
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not Workspace.give(&m, &l, &s, paths) { return 2 }
-  Shelves.hold_lines(&m, &s)
+  SessionCache.hold_lines(&m, &s)
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
@@ -180,7 +180,7 @@ positional fn weigh_images(m: &Shell.Shell, paths: [Shell.Path], to: [u8]) -> u3
   if not b.open(&m, to, m.room.joined([to, "/o"])) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  // An image that was kept would ask for no price.
+  // An image that was cached would ask for no price.
   b.is_lean = true
   let is_done = b.make_all(&s)
   Shell.warn(b.told.used())
@@ -211,7 +211,7 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   let failed = weigh_others(&m, home, to)
   if failed != 0 { return failed }
   let lines = m.room.joined([to, known])
-  if not Shelves.write_lines(&m, lines) {
+  if not SessionCache.write_lines(&m, lines) {
     return Workspace.cannot(&m, "write", lines)
   }
   return 0

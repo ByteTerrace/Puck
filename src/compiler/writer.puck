@@ -151,10 +151,12 @@ export positional fn address(w: &Work, o: Operations.Operand, more: i32) -> Note
   }
   let down = w.buffers[Operations.named(o)] else 0
   let disp = past - clamp(down, 0, 1 << 40)
+  let buffer: u8 = if w.f.hides then u8(min(Operations.named(o), 254) + 1) else 0
   if disp < i64(least(i32)) {
-    return Notes.Spot(disp = sat(i32(disp + w.frame + 8 * i64(w.saved))), at = .address, register = 4)
+    let far = sat(i32(disp + w.frame + 8 * i64(w.saved)))
+    return Notes.Spot(disp = far, at = .address, register = 4, buffer = buffer)
   }
-  return Notes.Spot(disp = sat(i32(disp)), at = .address, register = 5)
+  return Notes.Spot(disp = sat(i32(disp)), at = .address, register = 5, buffer = buffer)
 }
 
 /// Where an operand is that is not in memory.
@@ -506,6 +508,7 @@ positional fn reach(w: &Work, n: Assembler.Note, o: Operations.Operand) -> Assem
     let at = w.address(from, Operations.past(o))
     made.base = at.register
     made.disp = at.disp
+    made.buffer = at.buffer
     if from.value == Operations.symbol and not w.asking { w.notes.reach(at.symbol, at.disp) }
   } else {
     made.base = w.part(Operations.base(o))
@@ -852,6 +855,28 @@ positional fn run_lines(w: &Work, form: u32) {
     }
   }
   w.beside()
+}
+
+/// Puts the address of the table [number] of the function into the first register of the texts' own.
+export positional fn reach_table(w: &Work, number: i32) {
+  let to = w.named(Forms.temp)
+  if w.asking { return }
+  w.notes.reach_table(wrap(u32(number)))
+  w.notes.add(Assembler.Note(
+    row = lea,
+    size = 8,
+    a = to,
+    b = Assembler.memory,
+    count = 2,
+    base = Instructions.no_register,
+  ))
+}
+
+/// Says that the last instruction reads the table: where that gets longer distances, it reads others.
+export positional fn note_table(w: &Work, what: Notes.Reads) {
+  if w.asking { return }
+  let all = if w.notes.aside then w.notes.cold.used() else w.notes.body.used()
+  if let own = &all[i64(length(all)) - 1] { own.label = u32(what) }
 }
 
 /// Has what follows stand behind the function,

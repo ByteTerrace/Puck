@@ -136,7 +136,7 @@ positional fn edited(r: &Run, text: [u8], was: [u8], now: [u8]) -> [u8] {
 
 // Holds that the program passes, or that it does not.
 positional fn passes(r: &Run, what: [u8], is_right: bool) {
-  let words = r.shell.room.joined(["--kept-at\0", path(&r, "kept"), "\0"])
+  let words = r.shell.room.joined(["--cache-at\0", path(&r, "kept"), "\0"])
   let said = path(&r, "said.txt")
   let v = stack(Verdicts.Verdict)
   let _ = Verdicts.check(&r.shell, r.puckc, words, path(&r, "program"), said, &v)
@@ -303,7 +303,7 @@ positional fn try_ended(r: &Run) {
     "check\0--each\0",
     path(&r, "ended"),
     "\0--cores\0",
-    "2\0--kept-at\0",
+    "2\0--cache-at\0",
     path(&r, "kept"),
     "\0"
   ])

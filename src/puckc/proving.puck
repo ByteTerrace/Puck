@@ -2,15 +2,15 @@
 /// what is wrong or not proved ([RuleDomains]).
 ///
 /// A rule that came out whole is known the next time by its text and by the compiler, from a file beside those of the
-/// modules ([Shelves]). So whoever changes one rule pays for that one. One that is asked for by itself is always
+/// modules ([SessionCache]). So whoever changes one rule pays for that one. One that is asked for by itself is always
 /// proved. Then it lists the lines with `=>` of the library, or those of some paths alone ([Arrows]). With `--passes`
 /// it asks about the passes instead ([Passing]).
 raw module Proving
 import Arenas
 import Arrows
+import CacheDigests
 import Columns
 import Commands
-import KeptDigests
 import Lists
 import Messages
 import OperatorRules
@@ -19,9 +19,9 @@ import Pens
 import RuleDomains
 import RuleProofs
 import Rules
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Swaps
 import Texts
@@ -85,8 +85,8 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   RuleProofs.begin(&lemmas, &desk)
   desk.close()
   let home = if asked == "" then Workspace.home(&m) else ""
-  let path = if home == "" or Commands.own_digest(&m) == "" then "" else m.room.joined([home, "/out/c/rules"])
-  let known = if path == "" then "" else (m.take(path) else "")
+  let path = if home == "" or Commands.own_digest(&m) == "" then "" else m.room.joined([home, "/out/cache/rules"])
+  let known = if path == "" then "" else (m.read_cached(path) else "")
   let all = stack(Lists.List(u64))
   for k in 0..some {
     let one = &tasks[k] else { break }
@@ -132,7 +132,7 @@ positional fn put_key(m: &Shell.Shell, one: &Task) {
   let _ = p.string("rule")
   let _ = p.string(one.text)
   let _ = p.string(Commands.own_digest(&m))
-  KeptDigests.hash(p.text.used(), &one.key)
+  CacheDigests.hash(p.text.used(), &one.key)
 }
 
 positional fn has(known: [u8], key: [u8; Pens.digest_bytes]) -> bool {
@@ -200,7 +200,7 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path], has_places: bool) -> u
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
   if not Workspace.give(&m, &library, &s, paths) { return 2 }
-  if not Shelves.check_here(&m, &s, false) {
+  if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }
   let is_wrong = Messages.say(&m, &s)

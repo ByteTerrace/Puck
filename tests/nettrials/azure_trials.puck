@@ -373,6 +373,9 @@ fn browse(url: ptr) -> u32 {
   return if length(own) == 3 and Surroundings.thread(address(go), address(own), 1 << 20) then 1 else 0
 }
 
+// A browser in front of which nobody sits.
+fn ignore(url: ptr) -> u32 { return 1 }
+
 fn go(given: ptr) -> u32 {
   let own = &view_from_pointer(&[u64], given, 3)
   let b = &view_from_pointer(&[Jobs.Base], ptr(own[0]), 1)[0]
@@ -436,6 +439,14 @@ positional fn users(r: &TrialRuns.Run) {
     Credentials.forget_all(&j)
   }
   TrialRuns.teach(&r, "user", "")
+  let _ = Surroundings.swap(.show, address(ignore))
+  let from = Surroundings.now()
+  j.limit(1)
+  let is_there = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let took = sat(Surroundings.now() - from) / 1000000
+  TrialRuns.fails(&r, &j, "a user who never comes back from the browser", is_there, .late, "nobody signed in")
+  TrialRuns.hold(&r, "ends after the second that the job has", took >= 900 and took < 8000, j.room.decimal(took))
+  j.limit(0)
   let _ = Surroundings.swap(.show, before)
   let is_device = Entra.device_code(&j, &who, &app, &options) and gets_in(&r, &j, &who)
   TrialRuns.works(&r, &j, "a code for another device", is_device)
@@ -564,6 +575,18 @@ positional fn stand_in(r: &TrialRuns.Run, name: [u8], prints: [u8]) -> [u8] {
   return j.room.joined(["sh \"", path, "\""])
 }
 
+// A tool that fails after two seconds, and writes an `x` to the file `slow.done` when it gets that far.
+positional fn slow_tool(r: &TrialRuns.Run) -> [u8] {
+  let j = &TrialRuns.side(&r)[0]
+  let _ = TrialRuns.write(&r, "slow.done", "")
+  if j.variable("SystemRoot") != "" {
+    let text = "@echo off\r\nping -n 3 127.0.0.1 >nul\r\necho x>>\"%~dp0slow.done\"\r\nexit 1\r\n"
+    return j.room.joined(["\"", TrialRuns.write(&r, "slow.cmd", text), "\""])
+  }
+  let text = j.room.joined(["sleep 2\necho x >> \"", r.folder, "/slow.done\"\nexit 1\n"])
+  return j.room.joined(["sh \"", TrialRuns.write(&r, "slow.sh", text), "\""])
+}
+
 positional fn asked(r: &TrialRuns.Run, name: [u8], part: [u8]) -> bool {
   let j = &TrialRuns.side(&r)[0]
   let text = j.file(j.room.joined([r.folder, "/", name, ".asked"]), 65536) else ""
@@ -634,6 +657,14 @@ positional fn tools(r: &TrialRuns.Run) {
     .wrong,
     "no tenant",
   )
+  // It is run a second time to hear why it failed, and that run has what the first one left.
+  let slow = stack(AzureTools.Options(program = slow_tool(&r)))
+  j.limit(3)
+  let is_slow = AzureTools.azure_cli(&j, &who, &slow) and gets_in(&r, &j, &who)
+  TrialRuns.fails(&r, &j, "a tool that takes too long to fail twice", is_slow, .late, "")
+  let ends = own.file(own.room.joined([r.folder, "/slow.done"]), 1024) else ""
+  TrialRuns.hold(&r, "its second run is cut short", count(for c in ends where c == 'x') < 2, ends)
+  j.limit(0)
   TrialRuns.end_job(&j)
 }
 
@@ -1005,10 +1036,44 @@ positional fn refusals(r: &TrialRuns.Run) {
     let took = sat(Surroundings.now() - from) / 1000000
     TrialRuns.fails(&r, &j, "a service that never answers", is_answered, .late, "")
     TrialRuns.hold(&r, "ends after the 2 seconds that the job has", took >= 1500 and took < 4000, j.room.decimal(took))
+    // The same one is asked for a handshake.
+    silent.message.url = j.room.joined(["https://127.0.0.1:", j.room.decimal(port[0]), "/"])
+    let next = Surroundings.now()
+    j.limit(1)
+    let is_met = HttpRequests.send(&j, &silent, &response)
+    let shook = sat(Surroundings.now() - next) / 1000000
+    TrialRuns.fails(&r, &j, "a service that never begins with TLS", is_met, .late, "")
+    TrialRuns.hold(&r, "ends after one second", shook >= 900 and shook < 8000, j.room.decimal(shook))
     j.limit(0)
     Surroundings.hang_up(door)
   }
+  drips(&r, &j)
+  // The time is far off here, so that a slow machine does not end it, and the pause is further.
+  let _ = TrialRuns.tell(&r, .blobs, "fail?status=503&times=1&after=30")
+  let busy = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .blobs), "/"])),
+  ))
+  let began = Surroundings.now()
+  j.limit(10)
+  let is_told = HttpRequests.send(&j, &busy, &response)
+  let waited = sat(Surroundings.now() - began) / 1000000
+  TrialRuns.works(&r, &j, "a pause that ends behind the time of the job is none", is_told and response.status == 503)
+  TrialRuns.hold(&r, "and is not waited for", waited < 10000, j.room.decimal(waited))
   TrialRuns.end_job(&j)
+}
+
+// A service that sends for 10 seconds, and is never silent for longer than a tenth of one.
+positional fn drips(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "GET", url = j.room.joined([TrialRuns.origin(&r, .blobs), "/stand/drip"])),
+  ))
+  let from = Surroundings.now()
+  j.limit(1)
+  let is_answered = HttpRequests.send(&j, &request, &stack(HttpRequests.Response))
+  let took = sat(Surroundings.now() - from) / 1000000
+  TrialRuns.fails(&r, &j, "a service that sends a byte at a time", is_answered, .late, "")
+  TrialRuns.hold(&r, "ends after the second that the job has", took >= 900 and took < 8000, j.room.decimal(took))
+  j.limit(0)
 }
 
 // ---- In a page
@@ -1016,6 +1081,11 @@ positional fn refusals(r: &TrialRuns.Run) {
 /// Runs those for a page.
 export positional fn page(r: &TrialRuns.Run) {
   forbidden(&r)
+  TrialRuns.begin(&r, "the time of a job")
+  if let j = &TrialRuns.new_job(&r)[0] {
+    drips(&r, &j)
+    TrialRuns.end_job(&j)
+  }
   visitors(&r)
 }
 
@@ -1126,6 +1196,16 @@ positional fn visitors(r: &TrialRuns.Run) {
     let is_let = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
     TrialRuns.fails(&r, &j, row.what, is_let, row.why, row.word)
   }
+  Credentials.forget_all(&j)
+  TrialRuns.teach(&r, "user", "waits")
+  let from = Surroundings.now()
+  // The frame comes back at once, since the browser does not know the user, and the window does not.
+  j.limit(3)
+  let is_there = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let took = sat(Surroundings.now() - from) / 1000000
+  TrialRuns.fails(&r, &j, "a visitor who never signs in", is_there, .late, "")
+  TrialRuns.hold(&r, "ends after the 3 seconds that the job has", took >= 2900 and took < 9000, j.room.decimal(took))
+  j.limit(0)
   TrialRuns.teach(&r, "user", "")
   Credentials.forget_all(&j)
   let _ = Entra.browser(&j, &who, &app, &options)

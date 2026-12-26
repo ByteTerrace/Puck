@@ -2,17 +2,17 @@
 /// to a browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
 raw module WebPages
 import Builds
+import CacheDigests
 import Images
-import KeptDigests
 import Linking
 import Lists
 import Messages
 import PageServing
 import Paths
 import Running
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Systems
 import Texts
@@ -21,9 +21,10 @@ import Workspace
 
 const first_world: [u8] = "pinball"
 const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
-// What a launcher needs of a store to begin: the objects, which of them the release is, and the file that brings edits.
+// What a launcher needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
+// table, and the file that brings edits.
 // The rest is of the machine that made it.
-const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data"]
+const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data", "/code/", "/rules/"]
 
 /// Does the command with these arguments and returns its exit code.
 export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -108,7 +109,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   let all = stack(Lists.List(u8))
   if not add_folder(&m, m.room.joined([home, "/src/std"]), "/src/std", ".puck", &all) { return 1 }
   if not add_folder(&m, m.room.joined([home, "/explain"]), "/explain", "", &all) { return 1 }
-  // [Shelves] looks for them there.
+  // [SessionCache] looks for them there.
   add(&m.room, &all, "/bootstrap/seed/lines", known)
   let objects = m.room.joined([work, "/node"])
   Shell.make_folders(m.room.joined([objects, "/"]))
@@ -118,6 +119,8 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   let plan = Running.node(&m, &l, home, work, objects, false, .web)
   if plan == "" { return 1 }
   add(&m.room, &all, m.room.joined([Running.shipped, "/node"]), m.room.hex(plan))
+  let table = m.read(m.room.joined([work, "/code/web/", m.room.hex(plan)])) else ""
+  add(&m.room, &all, m.room.joined([Running.shipped, "/code"]), table)
   let made = stack(Lists.List(Shell.Path))
   m.list(objects, false, &made)
   for one in made.used() {
@@ -237,8 +240,8 @@ positional fn put(m: &Shell.Shell, path: [u8], bytes: [u8]) -> bool {
   return true
 }
 
-// What this compiler finds out of the lines with `=>` of the library and the worlds ([Shelves]), or nothing once it
-// said why there is none. The page would need ten seconds and a gigabyte to find it out again.
+// What this compiler finds out of the lines with `=>` of the library and the worlds ([SessionCache]), or nothing once
+// it said why there is none. The page would need ten seconds and a gigabyte to find it out again.
 positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
   let paths = stack(Lists.List(Shell.Path))
   for part in stack(["/src/std", "/worlds"]) { m.room.push(&paths, Shell.Path(text = m.room.joined([home, part]))) }
@@ -252,20 +255,20 @@ positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
   if not Workspace.give(&m, &l, &s, paths.used()) { return "" }
   let texts = stack(Lists.List(u8))
   for one in s.sources.used() { add(&m.room, &texts, one.path, one.text) }
-  let key = KeptDigests.digest(&m.room, texts.used())
+  let key = CacheDigests.digest(&m.room, texts.used())
   let b = stack(Builds.Build)
   if not b.open(&m, work, "") { return "" }
   let name = "the lines of a page"
   var lines = b.program_of(name, key)
   if lines == "" {
-    Shelves.hold_lines(&m, &s)
+    SessionCache.hold_lines(&m, &s)
     if not s.check() {
       let _ = Workspace.refuse(first = "the system gives no memory to check the library", second = "", third = "")
       return ""
     }
     if Messages.say(&m, &s) { return "" }
     let path = m.room.joined([work, "/lines"])
-    if not Shelves.write_lines(&m, path) {
+    if not SessionCache.write_lines(&m, path) {
       let _ = Workspace.cannot(&m, "write", path)
       return ""
     }

@@ -1,0 +1,13 @@
+module Bits
+fn at_the_end(of: [u64], number: u32) -> u64 where number <= 64 * length(of) {
+  return of[number / 64]  // says R011
+}
+fn by_less(of: [u64], number: u32) -> u64 where number < 64 * length(of) {
+  return of[number / 63]  // says R011
+}
+fn below_zero(of: [u64], number: i32) -> u64 where number < 64 * length(of) {
+  return of[number / 64]  // says R011
+}
+fn one_more(of: [u64], number: u32) -> u64 where number < 64 * length(of) {
+  return of[number / 64 + 1]  // says R011
+}

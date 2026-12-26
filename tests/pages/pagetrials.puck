@@ -55,14 +55,29 @@ fn moves(a: &[T], b: [T], it: T) where T in unsigned {
 // The functions of [BitSets], as a set of one word less or more reads another last block.
 fn sets(a: &[u64], b: [u64]) -> u32 {
   var h: u32 = BitSets.count(of = a)
-  h = wrap(h * 3 + BitSets.shared(a = a, b = b))
+  h = wrap(h * 3 + BitSets.intersection_count(a = a, b = b))
   h = wrap(h * 3 + (BitSets.first(of = a) else 5))
   h = wrap(h * 3 + (BitSets.next(of = a, after = 70) else 5))
-  h = wrap(h * 3 + (if BitSets.meets(a = a, b = b) then 1 else 0))
-  h = wrap(h * 3 + (if BitSets.holds(all = a, of = b) then 1 else 0))
-  BitSets.join(to = a, more = b)
-  BitSets.keep(of = a, only = b)
-  BitSets.drop(from = a, those = b)
+  h = wrap(h * 3 + (BitSets.last(of = a) else 5))
+  h = wrap(h * 3 + (BitSets.previous(of = a, before = 5000) else 5))
+  h = wrap(h * 3 + (BitSets.first_absent(of = a) else 5))
+  h = wrap(h * 3 + (BitSets.next_absent(of = a, after = 70) else 5))
+  h = wrap(h * 3 + (if BitSets.intersects(a = a, b = b) then 1 else 0))
+  h = wrap(h * 3 + (if BitSets.is_subset(a = b, of = a) then 1 else 0))
+  h = wrap(h * 3 + (if BitSets.equal(a = a, b = b) then 1 else 0))
+  h = wrap(h * 3 + BitSets.count_range(of = a, at = 3, count = greatest(u32)))
+  h = wrap(h * 3 + (if BitSets.intersects_range(of = a, at = 130, count = greatest(u32)) then 1 else 0))
+  // All of the numbers that it has a bit for, less the first few and the last few.
+  let count: u32 = sat(u32(64 * length(a))) - 7 else 0
+  BitSets.flip_range(of = a, at = 3, count = count) else { h = wrap(h + 1) }
+  BitSets.union_with(to = a, other = b) else { h = wrap(h + 2) }
+  BitSets.symmetric_difference_with(of = a, other = b) else { h = wrap(h + 3) }
+  BitSets.intersect_with(of = a, other = b)
+  BitSets.difference_with(from = a, other = b)
+  BitSets.add_range(to = a, at = 3, count = count) else { h = wrap(h + 4) }
+  h = wrap(h * 3 + (if BitSets.contains_range(of = a, at = 3, count = count) then 1 else 0))
+  BitSets.remove_range(from = a, at = 5, count = greatest(u32))
+  BitSets.clear(of = a)
   return h
 }
 

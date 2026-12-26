@@ -5,7 +5,7 @@
 
 | Boundary | Contracts |
 |---|---|
-| Compiler and generated code | [PIR, effects and proofs](pir.md) · [Arithmetic and random draws](arithmetic.md) |
+| Compiler and generated code | [PIR, effects and proofs](pir.md) · [Arithmetic and random draws](arithmetic.md) · [Secrets and constant time](secrets.md) |
 | Launch and loading | [ELF and PE](executables.md) · [Mapped images](image.md) · [ABI and host calls](abi.md) |
 | Composer and node | [Plans, keys and migrations](plan.md) · [Budgets and pools](budget.md) |
 | Simulation and display | [State layout, hashes and snapshots](layout.md) · [Input and replay](input.md) · [Frames](frame.md) |
@@ -24,7 +24,7 @@ implicit padding. Padding and reserved bytes are zero.
   A product's name hashes its exact bytes and stays outside the product.
 - `tag("x")` is ASCII `x` followed by one zero byte. Tags separate hash domains.
 - `str` is a `u16` byte count followed by UTF-8 without a terminator.
-- Images, plans, layouts and frame programs start with seven ASCII bytes
+- Images, plans, code tables, layouts and frame programs start with seven ASCII bytes
   and a one-byte version.
 
 A canonical encoding has one byte sequence per value. Re-encoding a decoded

@@ -1,5 +1,5 @@
 /// `puckc edits`: makes many edits of a program as an author would ([Varied]), and saves each into a session that
-/// follows the one before, as `run` and `serve` do. Beside each save it builds the same program with nothing kept, and
+/// follows the one before, as `run` and `serve` do. Beside each save it builds the same program without a cache, and
 /// both have to come to the same bytes, or to the same messages. It says how much was checked and made for each edit,
 /// and how much of that came out as something else.
 raw module Editing
@@ -9,9 +9,9 @@ import Columns
 import Excerpts
 import Lists
 import Messages
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Texts
 import Twice
@@ -254,9 +254,9 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to
   // The library keeps what it has read until here for the next save.
   let mark = m.arena.mark()
   s.makes = true
-  let is_checked = if is_full then s.check() else Shelves.check(&m, &s, out)
+  let is_checked = if is_full then s.check() else SessionCache.check(&m, &s, out)
   if not is_checked { return false }
-  if not is_full { Shelves.put(&m, &s, out) }
+  if not is_full { SessionCache.put(&m, &s, out) }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return false }
   if Messages.write_all(&m, &s, &p) {
@@ -296,7 +296,11 @@ positional fn make(t: &Test, s: &Sessions.Session, b: &Builds.Build, to: &Outcom
     let digest = t.room.copy(world.digest)
     t.room.push(
       &products,
-      Product(name = t.room.joined(["the plan of ", one.name]), interface = digest, bytes = digest),
+      Product(
+        name = t.room.joined(["the plan of ", one.name]),
+        interface = digest,
+        bytes = t.room.joined([digest, world.table]),
+      ),
     )
   }
   for k in 0..b.made.count {

@@ -1,0 +1,11 @@
+module Survey
+state { seen: u32 = 0 heights: [u32; 200000] = 0 }
+tick {
+  for i in 0..length(heights) { heights[i] = i }
+  seen = heights[seen % 200000]
+}
+world Valley {
+  rate 60
+  Survey()
+  budget { cpu 2 MiB, gpu 1 MiB }
+}

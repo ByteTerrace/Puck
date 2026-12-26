@@ -8,9 +8,11 @@ raw module PassTrials
 import Arenas
 import Backend
 import Blocks
+import BuildCaches
+import CachedSteps
 import Edited
 import Inliner
-import KeptSteps
+import Leaks
 import Linker
 import Lists
 import Merged
@@ -18,10 +20,10 @@ import OperatorRules
 import Pir
 import PirText
 import Rules
+import Secrecy
 import Selection
 import Shares
 import Shortages
-import KeptStores
 import Supplied
 import Supplies
 import Swaps
@@ -216,7 +218,7 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
     working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
     inlining {
       let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
-      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(KeptStores.Store))
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(CachedSteps.Keys), &stack(BuildCaches.Cache))
     }
     handing {
       let stays: &[bool] = c.rows.zeros(m.symbols.count)
@@ -228,8 +230,8 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
         stays,
         &stack(Blocks.Work),
         &stack(Inliner.Work),
-        &stack(KeptSteps.Keys),
-        &stack(KeptStores.Store),
+        &stack(CachedSteps.Keys),
+        &stack(BuildCaches.Cache),
       )
     }
     all { }
@@ -437,6 +439,112 @@ const all_bytes: u64 = 1048576
 // who asked for it.
 struct Beside { asked: u64 text: [u8] }
 
+/// What became of a function with secrets (`LeakTrials`).
+export struct Watched {
+  read: bool = false         /// Whether its text was read at all.
+  bytes: u64 = 0             /// How many bytes were kept of its code, or 0 if it was refused.
+  is_broken: bool = false    /// Whether the steps told of a secret, as the back end found behind a pass,
+  named: bool = false        /// whether that pass is the one that was asked for,
+  why: Secrecy.Why = .asks   /// and what the step does.
+  leaks: u32 = 0             /// How many instructions the check of the bytes found,
+  leak: Leaks.Why = .endless  /// and what the first of them does.
+}
+
+/// A fault that a trial has the compiler make, to see who refuses what comes of it.
+export enum Fault: u8 {
+  none = 0
+  unguarded = 1        /// The passes treat a function with secrets as any other, and nobody looks at their steps.
+  unerased = 2         /// A buffer that held a secret is left as it is when the function returns.
+}
+
+/// Makes the code of the function in row [row] of the module that [text] is, for the upper target if [upper], with the
+/// [fault], and says what the checks for secrets found. If [listed], the check of the bytes only counts what it finds.
+/// [pass] is the pass that the back end is expected to name.
+export positional fn watched(text: [u8], row: u32, fault: Fault, listed: bool, upper: bool, pass: [u8]) -> Watched {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  if not prepared(&of, &m, text, OperatorRules.table, &supply) { return Watched() }
+  of.target.upper = upper
+  let buffer = stack([u8; all_bytes])
+  let h = stack(Helper)
+  let l = &h.linker
+  let bench = &l.bench
+  l.target = of.target
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..passed_end], 0)
+  lend(&h.shortages[1], &bench.chosen.arena, &buffer[passed_end..chosen_end], 0)
+  lend(&h.shortages[2], &bench.emitting, &buffer[chosen_end..emitted_end], 0)
+  lend(&h.shortages[3], &l.arena, &buffer[emitted_end..linked_end], 0)
+  lend(&h.shortages[4], &h.arena, &buffer[linked_end..], 0)
+  bench.code.room.open(&bench.code.arena.source)
+  l.room.open(&l.arena.source)
+  h.stays.open(&h.arena.source)
+  l.room.push_all(&l.terms, of.terms.used())
+  l.said = of.said
+  bench.unguarded = fault == .unguarded
+  bench.unerased = fault == .unerased
+  l.leaks_told = listed
+  let is_open = l.begin_beside(&of, &m, &h.module, &h.stays)
+  let made = if is_open then l.text_of(&h.module, row, &h.stays) else ""
+  let all = Watched(
+    read = true,
+    bytes = length(made),
+    is_broken = bench.is_broken,
+    named = bench.is_broken and bench.broke == pass,
+    why = bench.why,
+    leaks = l.leaks,
+    leak = l.leak,
+  )
+  bench.code.arena.reset(0)
+  bench.chosen.arena.reset(0)
+  bench.emitting.reset(0)
+  l.arena.reset(0)
+  h.arena.reset(0)
+  return all
+}
+
+/// The bytes that [link_alone] works in.
+export const link_bytes: u64 = all_bytes
+
+/// Makes the machine code of the function [name] of the module that [text] is, with all that it calls, for the upper
+/// target if [upper] and with the [fault], and places it in [to]: code that can run as it lies there. The check of the
+/// bytes only lists what it finds ([Linker.Linker.leaks_told]), so there is code of a function that tells of a secret
+/// too, for whoever wants to see it run ([TwoRunTrials]). What is made lies in memory of [room] and in [buffer].
+/// Returns the byte of the code at which the function begins, or `none` where there is no code, or some that reads a
+/// table or a cell, which nobody has placed.
+export positional fn link_alone(
+  text: [u8],
+  name: [u8],
+  fault: Fault,
+  upper: bool,
+  room: &Supplies.Supply,
+  buffer: &[u8; link_bytes],
+  to: &Linker.Linked,
+) -> u32? {
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  if not prepared(&of, &m, text, OperatorRules.table, &room) { return none }
+  of.target.upper = upper
+  let bench = &of.bench
+  bench.code.arena.over(&buffer[0..passed_end])
+  bench.chosen.arena.over(&buffer[passed_end..chosen_end])
+  bench.emitting.over(&buffer[chosen_end..emitted_end])
+  bench.code.room.open(&bench.code.arena.source)
+  bench.unguarded = fault == .unguarded
+  bench.unerased = fault == .unerased
+  of.leaks_told = true
+  of.names = Selection.index(&room, &m)
+  let symbol = Pir.find(of = &m, name = name) else { return none }
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  if not Linker.link(&of, &m, [symbol], &to, stack(BuildCaches.Cache), &told) { return none }
+  if to.fixups.count != 0 or room.short { return none }
+  let placed = to.functions.get(i64(to.placed_at.get(symbol) else 0) - 1) else { return none }
+  return placed.offset
+}
+
 // Has a helper make the code of the function in row [row] of [m] for [of], where its memory [part] refuses the request
 // [refused]. [buffer] is zeroed, and so again after it.
 positional fn made_beside(
@@ -510,6 +618,7 @@ property(part: u32 in 0..parts, upper: bool) {
 }
 
 // Loops that do several turns at once: one that a turn may end, one that counts bits, and one that moves numbers down.
+// The last function is no loop: it goes one of many ways by a number, through a table.
 const loops: [u8] = """
 module m
 
@@ -574,10 +683,135 @@ fn @down(%v: ptr 8 by %n, %n: u64) -> () effect sim {
   }
   return
 }
+
+fn @ways(%k: u32, %n: u64) -> (u64) effect sim {
+  %one = const u64 1
+  %c.0 = const u32 0
+  %t.0 = eq %k, %c.0
+  %r.0 = if %t.0 -> (u64) {
+    %a.0 = const u64 3
+    %b.0 = mul.wrap %n, %a.0
+    %d.0 = xor %b.0, %a.0
+    yield %d.0
+  } else {
+    %c.1 = const u32 1
+    %t.1 = eq %k, %c.1
+    %r.1 = if %t.1 -> (u64) {
+      %a.1 = const u64 10
+      %b.1 = mul.wrap %n, %a.1
+      %d.1 = xor %b.1, %a.1
+      yield %d.1
+    } else {
+      %c.2 = const u32 2
+      %t.2 = eq %k, %c.2
+      %r.2 = if %t.2 -> (u64) {
+        %a.2 = const u64 17
+        %b.2 = mul.wrap %n, %a.2
+        %d.2 = xor %b.2, %a.2
+        yield %d.2
+      } else {
+        %c.3 = const u32 3
+        %t.3 = eq %k, %c.3
+        %r.3 = if %t.3 -> (u64) {
+          %a.3 = const u64 24
+          %b.3 = mul.wrap %n, %a.3
+          %d.3 = xor %b.3, %a.3
+          yield %d.3
+        } else {
+          %c.4 = const u32 4
+          %t.4 = eq %k, %c.4
+          %r.4 = if %t.4 -> (u64) {
+            %a.4 = const u64 31
+            %b.4 = mul.wrap %n, %a.4
+            %d.4 = xor %b.4, %a.4
+            yield %d.4
+          } else {
+            %c.5 = const u32 5
+            %t.5 = eq %k, %c.5
+            %r.5 = if %t.5 -> (u64) {
+              %a.5 = const u64 38
+              %b.5 = mul.wrap %n, %a.5
+              %d.5 = xor %b.5, %a.5
+              yield %d.5
+            } else {
+              %c.6 = const u32 6
+              %t.6 = eq %k, %c.6
+              %r.6 = if %t.6 -> (u64) {
+                %a.6 = const u64 45
+                %b.6 = mul.wrap %n, %a.6
+                %d.6 = xor %b.6, %a.6
+                yield %d.6
+              } else {
+                %c.7 = const u32 7
+                %t.7 = eq %k, %c.7
+                %r.7 = if %t.7 -> (u64) {
+                  %a.7 = const u64 52
+                  %b.7 = mul.wrap %n, %a.7
+                  %d.7 = xor %b.7, %a.7
+                  yield %d.7
+                } else {
+                  %c.8 = const u32 8
+                  %t.8 = eq %k, %c.8
+                  %r.8 = if %t.8 -> (u64) {
+                    %a.8 = const u64 59
+                    %b.8 = mul.wrap %n, %a.8
+                    %d.8 = xor %b.8, %a.8
+                    yield %d.8
+                  } else {
+                    %c.9 = const u32 9
+                    %t.9 = eq %k, %c.9
+                    %r.9 = if %t.9 -> (u64) {
+                      %a.9 = const u64 66
+                      %b.9 = mul.wrap %n, %a.9
+                      %d.9 = xor %b.9, %a.9
+                      yield %d.9
+                    } else {
+                      %c.10 = const u32 10
+                      %t.10 = eq %k, %c.10
+                      %r.10 = if %t.10 -> (u64) {
+                        %a.10 = const u64 73
+                        %b.10 = mul.wrap %n, %a.10
+                        %d.10 = xor %b.10, %a.10
+                        yield %d.10
+                      } else {
+                        %c.11 = const u32 11
+                        %t.11 = eq %k, %c.11
+                        %r.11 = if %t.11 -> (u64) {
+                          %a.11 = const u64 80
+                          %b.11 = mul.wrap %n, %a.11
+                          %d.11 = xor %b.11, %a.11
+                          yield %d.11
+                        } else {
+                          yield %one
+                        }
+                        yield %r.11
+                      }
+                      yield %r.10
+                    }
+                    yield %r.9
+                  }
+                  yield %r.8
+                }
+                yield %r.7
+              }
+              yield %r.6
+            }
+            yield %r.5
+          }
+          yield %r.4
+        }
+        yield %r.3
+      }
+      yield %r.2
+    }
+    yield %r.1
+  }
+  return %r.0
+}
 """
 
 // The passes over these, too, end without memory, and give no other code.
-property(row: u32 in 0..3, upper: bool) {
+property(row: u32 in 0..4, upper: bool) {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 1048576]))
   let supply = stack(Supplies.Supply)
@@ -1359,10 +1593,38 @@ example {
   bench.emitting.over(&buffer[chosen_end..emitted_end])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  let nothing = stack(KeptStores.Store)
+  let nothing = stack(BuildCaches.Cache)
   let linked = stack(Linker.Linked)
   of.names = Selection.index(&supply, &m)
   let round = Pir.find(of = &m, name = "round") else 0
   not Linker.link(&of, &m, [round], &linked, &nothing, &told)
   told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 340282366920938463463374607431768211451) | y`, which is `(x & 340282366920938463463374607431768211451) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
+}
+
+// Whether two rows hold the same bytes, where the turn ends that finds others. Several turns at once read both rows
+// further on than one does, so the second has to be as long as the first.
+const equal_rows: [[u8]; 3] = [
+  "module m\n\nfn @same(%a: ptr 1 by %n, %n: u64",
+  ", %b: ptr 1 by %m, %m: u64",
+  ") -> (bool) effect sim {\n  %zero = const u64 0\n  %one = const u64 1\n  %yes = const bool true\n  %some = lt %zero, %n\n  %all = if %some -> (bool) {\n    %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: bool = %yes) -> (u64, bool) {\n      %p = index %a, %i, 1\n      %q = index %b, %i, 1\n      %x = load u8, %p + 0\n      %y = load u8, %q + 0\n      %t = eq %x, %y\n      %r.2 = and %r, %t\n      %i.2 = add %i, %one\n      %more = lt %i.2, %n\n      next %i.2, %r.2 while %more\n    }\n    yield %r.3\n  } else {\n    yield %yes\n  }\n  return %all\n}\n",
+]
+
+// Whether 32 of them are compared at once, by `vpcmpeqb`, where the function says so of the two lengths.
+positional fn compares_in_lanes(first: [u8], second: [u8]) -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 4096]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  return has_code(supply.joined([equal_rows[0], first, equal_rows[1], second, equal_rows[2]]), [0xC5, 0xFD, 0x74])
+}
+
+example {
+  compares_in_lanes(" at most %m", " at most %n")
+  compares_in_lanes(" at most %m", "")
+  not compares_in_lanes("", "")
+  // It says nothing of the second row that it is at most as long as the first.
+  not compares_in_lanes("", " at most %n")
+  // Ranges say it too, if the highest of one is no more than the lowest of the other.
+  compares_in_lanes(" in 0 to 200", " in 200 to 4096")
+  not compares_in_lanes(" in 0 to 201", " in 200 to 4096")
 }

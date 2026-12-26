@@ -2,9 +2,10 @@
 /// binds imports, applies page protections, and registers unwind tables. This module is `raw` because mapped code uses
 /// raw addresses.
 raw module Map
+import ContentStore
+import FileAccess
 import Os
 import Bytes
-import Cas
 import Cpu
 import Pkm
 import Plan
@@ -15,7 +16,7 @@ import Terminal
 import Texts
 
 // Header for a mapped plan stored in OS-reserved memory, followed immediately by one entry per code image.
-struct Mapping { plan: Plan.Plan file: [u8] }
+struct Mapping { plan: Plan.Plan file: [u8] table: [u8] }
 
 struct Entry {
   file: [u8]
@@ -35,10 +36,10 @@ positional fn entries_of(mapping: ptr) -> &[Entry] {
   return view_from_pointer(&[Entry], mapping + size(Mapping), header(mapping)[0].plan.codes)
 }
 
-/// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of [file] (opened via
-/// [Cas.open_object] or [Cas.read_file]) transfers to the mapping until [unmap]; on failure, [file] remains the
-/// caller's.
-export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+/// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of the files of the
+/// plan and its code table (opened via [ContentStore.open_object]) transfers to the mapping until [unmap]; on failure,
+/// they remain the caller's.
+export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
   let m = &header(pages)[0]
@@ -48,7 +49,8 @@ export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   if refused == .none { refused = place(entries = &entries) }
   if refused == .none { refused = fill(entries = &entries) }
   if refused == .none {
-    m.file = file
+    m.file = plan.file
+    m.table = plan.table
     store(ptr, out, pages)
   } else {
     unmap(mapping = pages)
@@ -67,7 +69,7 @@ fn check(plan: &Plan.Plan, entries: &[Entry]) -> Pkm.Refusal {
     let name = next.image[0..32] else { return .header }
     e.name = name
     let opened = stack(Texts.Cursor)
-    let found = Cas.open_object(folder = .objects, name = name, to = &opened)
+    let found = ContentStore.open_object(folder = .objects, name = name, to = &opened)
     if found != .good { return if found == .refused then .pages else .unverified }
     e.file = opened.rest
     let refused = Pkm.read(file = e.file, image = &e.image)
@@ -225,7 +227,7 @@ export fn pool_bytes(mapping: ptr, pool: u32) -> u64? {
 }
 
 /// Deregisters unwind rows, returns code-pool blocks, releases cell, image, and header pages, and frees the retained
-/// plan file.
+/// files of the plan.
 export fn unmap(mapping: ptr) {
   let entries = entries_of(mapping)
   for i in 0..length(entries) {
@@ -233,9 +235,11 @@ export fn unmap(mapping: ptr) {
     if e.unwinds { let _ = Os.remove_unwind(rows = e.at + e.image.unwind_at) }
     if e.at != null { Pool.give(at = e.at, bytes = e.image.extent) }
     if e.cells != null { Os.release(at = e.cells) }
-    if length(e.file) > 0 { Cas.drop(file = e.file) }
+    if length(e.file) > 0 { FileAccess.drop(file = e.file) }
   }
   let file = header(mapping)[0].file
-  if length(file) > 0 { Cas.drop(file = file) }
+  if length(file) > 0 { FileAccess.drop(file = file) }
+  let table = header(mapping)[0].table
+  if length(table) > 0 { FileAccess.drop(file = table) }
   Os.release(at = mapping)
 }

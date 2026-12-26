@@ -379,6 +379,11 @@ positional fn authorize(t: &Stands.Talk) {
   let told = if length(says) > 0 then says[0].text else ""
   if Stands.asked(&t, "prompt") == "none" and told != "known" { mistake = "login_required" }
   if told == "no" { mistake = "access_denied" }
+  // Somebody who has the sign-in in front of them and does nothing.
+  if told == "waits" and mistake == "" {
+    let _ = Stands.answer(&t, 200, "text/plain", "Sign in")
+    return
+  }
   let sign = if Stands.asked(&t, "response_mode") == "fragment" then "#" else "?"
   let state = j.room.joined(["state=", if told == "lies" then "somebody-elses-state" else Stands.asked(&t, "state")])
   if mistake != "" {

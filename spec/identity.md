@@ -17,17 +17,21 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | `applies` | `(job, own, want, request, grant) -> u32` | puts the grant on a request. 0 stands for `Authorization: Bearer`. |
 | `hears` | `(job, own, want, response) -> u32` | reads a refusal (400, 401 or 403). 1 if a changed want is worth one more request. |
 
-- A grant holds for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
+- A grant is got for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
   scheme, host and port, on every try. No redirect is followed.
-- All jobs of a base share the kept grants, under the SHA-256 of the name and settings of the credential and of the
-  want. Grants on behalf of a caller have the token of that caller in it.
+- All jobs of a base share the kept grants, under the SHA-256 of the name and `key` of the credential and of scope,
+  region and tenant. Claims are not in it, so a grant with new ones takes the place of the refused one, and neither is
+  the origin, which is checked for each request. Grants on behalf of a caller have the token of that caller in it.
 - From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
-  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. Nobody takes a grant with less than 30
-  seconds left. If that fails, the old one holds, and the next try is 30
-  seconds later.
-- After a refusal that `hears` understands there are two more requests at most.
+  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. If that
+  fails, the old one holds, and the next try is 30 seconds later. A kept grant with 30 seconds or less left is not used again. A new one, and a token that the program
+  was given, are used as long as they hold.
+- A refusal that `hears` understands gets a new grant, twice at most. These do not count as tries, so a request is sent
+  at most `tries` + 2 times.
 - A chain asks its members in their order. `unavailable` passes to the next one. Every other failure ends the chain. The
   member that gave a grant puts it on the request and hears the answer. The reason names each member asked.
+  With `sticks`, as the usual chains of Azure and AWS have it, the first member that gave a grant is the only one that is
+  asked from then on.
 
 ## 2. A request
 
@@ -35,13 +39,20 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 |---|---|
 | TLS | that of the system, with its checks, always. No option turns it off. |
 | Without TLS | only to loopback and to the fixed addresses of metadata services ([`Trusted`](../src/std/net/trusted.puck)) |
-| Tried again | no connection, a broken answer, and 408, 429, 500, 502, 503, 504 |
+| Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504 |
 | Tries, pause | 4, and 0.8 s doubled each time, a fifth more or less; or `Retry-After` up to 60 s |
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
-| Agent | `http-client/1.0`, unless the program sets another one |
+| Agent | `http-client/1.0`, unless the program sets another one. In a page it is that of the browser |
 
-`Jobs.limit` bounds all that a job does. A proxy of `HTTPS_PROXY`, with an address in `http`
-and without a name and password, gets `CONNECT` for each host that `NO_PROXY` does not name, and nothing else.
+`Jobs.limit` sets one end for all that a job does from then on: connecting, TLS, every byte that goes or comes, the
+tries with their pauses, and the wait for a sign-in. At that end the job fails as `late`, also if bytes still come. A
+pause that would go beyond it is not begun, and the last answer stands. The system is not cut short where it waits
+within one call: when it looks up the name of a host, when it checks a certificate and when a user types a line. The job
+is late once that returns.
+
+A proxy of `HTTPS_PROXY`, with an address in `http` and without a name and password, gets `CONNECT` for each host that
+`NO_PROXY` does not name, and nothing else. The names in lower case win. In a page the browser chooses the way, and a
+request with a pinned certificate or to a host of `Trusted` takes no proxy.
 
 ## 3. A service for storage
 
@@ -49,7 +60,9 @@ A [`Box`](../src/std/net/storage.puck) has one function, `(job, own, act, call) 
 `Storage.Act`. The service fills the fields of `Call` that belong to the act. It answers a condition that does not hold
 as `unmet`, a read of what did not change as `unchanged`, and a refusal as `refused`, once.
 
-A thing of more than a part (8 MiB) goes up in parts and appears with the last step. `download_file` takes all ranges by
+A thing of more than a part goes up in parts and appears with the last step. A part has 8 MiB, or what
+`How.part_bytes` says from 5 MiB on, and more where there would be too many. Four go at a time, or as many as
+`How.lanes` says, up to 16. `download_file` takes all ranges by
 the tag of the first answer. It writes to `<path>.part`, notes the parts in `<path>.parts`, and moves the file into its
 place at the end.
 

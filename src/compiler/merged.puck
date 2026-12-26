@@ -277,11 +277,15 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     var param = one
     param.binding = g.binding(&m, one.binding)
     param.behind = n.shapes[one.behind] else 0
+    param.hides = n.shapes[one.hides] else 0
     g.room.push(&g.to.params, param)
   }
   made.params.count = f.params.count
   for one in f.gives.each(m.outcomes.used()) {
-    g.room.push(&g.to.outcomes, Pir.Outcome(type = one.type, binding = g.binding(&m, one.binding)))
+    var outcome = one
+    outcome.binding = g.binding(&m, one.binding)
+    outcome.hides = n.shapes[one.hides] else 0
+    g.room.push(&g.to.outcomes, outcome)
   }
   made.gives.count = f.gives.count
   for one in f.takes.each(m.openings.used()) {

@@ -50,19 +50,25 @@ struct Closer {
 
 /// The size of the shape [number] under the rules for state (`spec/layout.md` §2). For the checker an open type takes
 /// one byte, as in Types.
-export positional fn measure(m: &Pir.Module, number: u32) -> Extent depth deepest bound most_shapes {
+export positional fn measure(m: &Pir.Module, number: u32) -> Extent {
+  return measure_with(&m, number, Extent(bytes = 1))
+}
+
+/// The same with something of the size [open] for each type that is left open.
+export positional fn measure_with(m: &Pir.Module, number: u32, open: Extent) -> Extent depth deepest bound most_shapes {
   let shape = m.shapes.get(number) else { return Extent() }
+  if shape.type.kind == .open { return open }
   if shape.type.kind != .none {
     let bytes: u64 = shape.type.kind.bytes()
     return Extent(bytes = bytes * shape.type.lanes, align = max(bytes, 1))
   }
   if shape.each != 0 {
-    let each = measure(&m, shape.each)
+    let each = measure_with(&m, shape.each, open)
     return Extent(bytes = sat(rounded(each) * shape.count), align = each.align)
   }
   var made = Extent(align = max(shape.align, 1))
   for part in shape.parts.each(m.parts.used()) {
-    let one = measure(&m, part)
+    let one = measure_with(&m, part, open)
     made.bytes = sat(up(made.bytes, one.align) + one.bytes)
     made.align = max(made.align, one.align)
   }
@@ -261,6 +267,12 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   let row = c.step(at)
   let result = if row.results.count == 0 then nowhere else c.result(at)
   let opens = result != nowhere and c.type(result).kind == .open
+  if row.op == .stack and row.shape != 0 {
+    // How the secrets of a buffer lie is known once the types are.
+    let shape = close(&c, &m, &s, row.shape)
+    if let step = &c.steps.used()[at] { step.shape = shape }
+    return
+  }
   if row.op == .constant and opens {
     let now = define(&c, &s, result, false)
     for k in 0..now.count {
@@ -269,6 +281,13 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
     }
     c.remove(at)
     return
+  }
+  if row.op == .offset and row.shape != 0 {
+    let behind = measure(&m, close(&c, &m, &s, row.shape)).bytes
+    if let step = &c.steps.used()[at] {
+      step.holds = u32(min(behind, greatest(u32)))
+      step.shape = 0
+    }
   }
   if row.op == .load or row.op == .store or row.op == .offset {
     let bytes = beyond(&c, &m, &s, &body, row)
@@ -714,6 +733,9 @@ positional fn version(
         param.behind = 0
       }
       if param.times != nowhere { param.times = places[param.times] else nowhere }
+      param.top.of = places[param.top.of] else nowhere
+      param.second_top.of = places[param.second_top.of] else nowhere
+      if param.hides != 0 { param.hides = close(&c, &m, &s, param.hides) }
       c.rows.push(&m.params, param)
     }
     made.params.count = wrap(m.params.count - made.params.at)
@@ -721,7 +743,9 @@ positional fn version(
     for k in 0..f.gives.count {
       let one = f.gives.each(m.outcomes.used())[k] else { break }
       if one.type.kind != .open {
-        c.rows.push(&m.outcomes, Pir.Outcome(type = one.type))
+        var outcome = Pir.Outcome(type = one.type, secret = one.secret)
+        if one.hides != 0 { outcome.hides = close(&c, &m, &s, one.hides) }
+        c.rows.push(&m.outcomes, outcome)
         continue
       }
       let leaves = s.own.get(one.type.open) else Spans.Span()

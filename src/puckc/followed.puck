@@ -3,21 +3,25 @@
 /// next.
 ///
 /// Each time `puckc` starts itself as `run` with copies of worlds. It saves twice, saves a mistake, mends it, and ends
-/// the run as Ctrl+C does. Then the worlds go on from their save. A program that dies or waits for ever is a failure
-/// here, and leaves nothing that runs.
+/// the run as Ctrl+C does. Then the worlds go on from their save. Where two play together, they do so once more from a
+/// save of which a part is damaged. A program that dies or waits for ever is a failure here, and leaves nothing that
+/// runs.
 raw module Followed
+import Installs
 import Lists
 import Os
+import Saves
 import Shell
 import Texts
 
-// A constant of a world that a save changes: [was] behind [front] in [file].
-struct Try { world: [u8] file: [u8] front: [u8] was: [u8] }
+// A constant of a world that a save changes: [was] behind [front] in [file]. Of two worlds that play together, [damaged]
+// is the one whose own save is damaged in the end.
+struct Try { world: [u8] file: [u8] front: [u8] was: [u8] damaged: [u8] = "" }
 
 // One world that is a file, and several that share a module.
 const tries: [Try] = [
   Try(world = "slice", file = "slice.puck", front = "const drag: fixed64 = ", was = "0.9"),
-  Try(world = "harbor", file = "boats.puck", front = "const draught: fixed64 = ", was = "0.25")
+  Try(world = "harbor", file = "boats.puck", front = "const draught: fixed64 = ", was = "0.25", damaged = "tide")
 ]
 
 // What stands in the place of the number with each save. Only the third is a mistake.
@@ -105,6 +109,49 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
     let said = taken.read_part('\n')
     let end = Texts.find(text = said, part = " accepted ") else { continue }
     if count_of(before, said[0..end]) == 0 { return "the run after it makes another plan than the last save gave" }
+  }
+  return if one.damaged == "" then "" else go_back(&m, &c, folder, root, store.root, one.damaged)
+}
+
+const waits = "; waiting up to 15 seconds for it"
+
+// Lets the two worlds in [folder] go on once more, which have two saves each. The newer one of the world [damaged] is
+// damaged, and another program holds its file until the node has asked for it. So the node hears of the damage late, and
+// both worlds have to go back to the save before (`spec/input.md` §4). Returns what went wrong, or nothing.
+positional fn go_back(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], store: [u8], damaged: [u8]) -> [u8] {
+  let room: &[u64] = m.room.zeros(size(Installs.World) / 8 + 1)
+  let entry = &Installs.World(address(room))
+  if not Saves.find(&m, store, damaged, "", &entry) { return "the store has no save of its worlds" }
+  let path = m.room.joined([store, "/saves/", m.room.hex(entry.newer)])
+  let whole = m.read(path) else { return "the last save of its worlds is not there" }
+  if not put(&m, path, whole[0..sat(length(whole) - 1)]) { return "cannot damage a save" }
+  let name = address(m.room.joined([path, "\0"]))
+  let holder = Os.lock_file(path = name)
+  if holder == 0 { return "cannot hold a save" }
+  // On Linux whoever locks a file does not keep others from reading it.
+  let reader = Os.open_read(path = name)
+  if reader != 0 {
+    Os.close(file = reader)
+    Os.close(file = holder)
+    return ""
+  }
+  let log = m.room.joined([store, "/log.txt"])
+  let before = m.read(log) else ""
+  Shell.remove(m.room.joined([store, "/process"]))
+  let is_begun = begin(&m, &c, folder, root, [])
+  let is_asked = is_begun and logged(&m, &c, log, waits, sat(1 + count_of(before, waits)))
+  Os.close(file = holder)
+  if not is_begun { return "cannot start it with a damaged save" }
+  let is_taken = is_asked and took(&m, &c, log, sat(2 + count_of(before, " accepted ")))
+  let is_ended = is_taken and Os.ask_end(process = launcher(&m, store)) and finished(&c)
+  end(&m, &c, store)
+  if not is_asked { return "it does not wait for a save that another program holds" }
+  if not is_taken { return "its worlds do not go on from the save before a damaged one" }
+  // The end can come before the first tick. Then the damaged save is still the last one, which `run` says with 1.
+  if not is_ended or c.code > 1 { return "it does not end well after a damaged save" }
+  let said = (m.read(log) else "")[length(before)..] else ""
+  if count_of(said, m.room.joined([" is newer than the save of world ", damaged, "; "])) != 1 {
+    return m.room.joined(["the save of ", damaged, " is damaged, and the other world does not go back with it"])
   }
   return ""
 }
@@ -280,11 +327,16 @@ positional fn heard(m: &Shell.Shell, c: &Child, from: u64, a: [u8], b: [u8]) -> 
 
 // Waits until the worlds have taken [count] plans, as the log of their store says.
 positional fn took(m: &Shell.Shell, c: &Child, log: [u8], count: u64) -> bool {
+  return logged(&m, &c, log, " accepted ", count)
+}
+
+// Waits until [part] stands [count] times in the file [log].
+positional fn logged(m: &Shell.Shell, c: &Child, log: [u8], part: [u8], count: u64) -> bool {
   let began = Shell.now()
   while true unbounded {
     let is_done = atomic_add(u32, address(c.done), 0) != 0
     let mark = m.arena.mark()
-    let now = count_of(m.read(log) else "", " accepted ")
+    let now = count_of(m.read(log) else "", part)
     m.arena.reset(mark)
     if now >= count { return true }
     if is_done or is_late(from = began) { return false }

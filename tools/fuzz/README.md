@@ -2,18 +2,19 @@
 
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
-It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too.
+It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too, and
+with `--passes` what the [passes](../../src/puckc/README.md) make of it in the interpreter.
 With `--invited` their code has the copies that the [price model](../../src/compiler/invited.puck) puts in the place of
 calls, as a linked program has it. Without it nothing tries those, so take it before a merge.
 
-    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
+    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
 | `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
-| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, flags, and shifts by unknown counts |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, or a chain of as many questions, a number for each operation by a second `match` or a table of functions, an operation that a table of constants has, questions that ask in turns for that and for the number itself or for what another table has, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
 | `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type, also in the arms of a `match` or the ways of an `if` with one `else` behind all |
@@ -54,9 +55,10 @@ change places while it works, so try the small program on the compiler that you 
 A change to a kind gives other programs for the same seed. Keep a program that found
 a fault as a file in [cases](../../cases), not as a seed and a number.
 For `rows` one more shape is such a change for every seed, since each program draws its
-first shape among all of them: the six for rows of two widths moved all seeds from before
-26 December 2026. A program begins at one of the first 128 shapes, of which there are 112.
-Raise that limit in `draw_row` with the 129th, or the rest come only where none before them fits.
+first shape among all of them: the six for rows of two widths and the six for more of sets moved
+all seeds from before 27 December 2026. A program begins at one of the first 128 shapes, of which
+there are 118. Raise that limit in `draw_row` with the 129th, or the rest come only where none
+before them fits.
 
 ## Code that runs
 

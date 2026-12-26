@@ -19,8 +19,8 @@ import Excerpts
 import Images
 import Json
 import JsonRooms
-import KeptModules
-import KeptStores
+import CachedModules
+import BuildCaches
 import Linking
 import Lists
 import Merged
@@ -34,7 +34,7 @@ import Running
 import Sampler
 import Sessions
 import Shell
-import Shelves
+import SessionCache
 import Supplies
 import Systems
 import Texts
@@ -431,11 +431,11 @@ positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [
   }
   p.is_open = true
   if not Workspace.give(&m, &l, &s, paths) { return "" }
-  if not Shelves.check(&m, &s, out) or m.lacks() {
+  if not SessionCache.check(&m, &s, out) or m.lacks() {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return ""
   }
-  Shelves.put(&m, &s, out)
+  SessionCache.put(&m, &s, out)
   if Messages.say(&m, &s) { return "" }
   let main = Linking.entry_of(&s)
   let first = s.parts.get(main) else { return "" }
@@ -445,7 +445,7 @@ positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [
   let w = &p.work
   if not w.open(system = Systems.own, by = &m.system) { return "" }
   w.linker.crew = Commands.crew(&m)
-  w.linker.prices = Shelves.prices(&m)
+  w.linker.prices = SessionCache.prices(&m)
   w.merge.marks = true
   w.begin(first.name)
   let others = reached.used()[1..] else []
@@ -453,13 +453,13 @@ positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [
   for k in 0..reached.count {
     let at = reached.get(k) else { break }
     let part = s.parts.get(at) else { break }
-    if part.made != 0 { Merged.add(&w.merge, &KeptModules.made_at(part.made)[0].module, k == 0, at, []) }
+    if part.made != 0 { Merged.add(&w.merge, &CachedModules.made_at(part.made)[0].module, k == 0, at, []) }
   }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   let file = w.write(
     who = stack(Resources.Identity),
     window = false,
-    store = stack(KeptStores.Store),
+    cache = stack(BuildCaches.Cache),
     told = &told,
   ) else {
     let _ = Workspace.refuse(first = told.shortened(), second = "", third = "")

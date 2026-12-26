@@ -430,7 +430,8 @@ positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &T
   return false
 }
 
-// What did not come together goes, so that nobody pays for it. The reason stays the first one.
+// What did not come together goes, so that nobody pays for it, unless the time of the job is over: then nothing more is
+// sent. The reason stays the first one.
 positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   let why = j.why
   let status = j.status
@@ -441,6 +442,7 @@ positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   call.upload = w.upload
   let _ = does(&j, &box, .drop, &call)
   let _ = j.fail(why, [text])
+  j.why = why
   j.note(status, code)
 }
 

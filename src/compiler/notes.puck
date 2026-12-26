@@ -4,6 +4,7 @@ module Notes
 import Assembler
 import Instructions
 import Lists
+import Operations
 import Supplies
 
 /// What there is to know of a place.
@@ -18,6 +19,27 @@ export enum Mark: u32 {
   usual = 7            /// The label of the operation [Said.number], whose usual turns are known.
   width = 8            /// The instruction takes as long as [Said.number] bits do.
   aside = 9            /// The code of the operation [Said.number] behind the function begins.
+  /// The jump goes to a place that a table of the function has for it: [Said.number] has where the distances begin, how
+  /// many there are from bit 32 on, and in the highest byte how many bytes each takes ([ways_at]).
+  ways = 10
+  data = 11            /// From here on there is no code, but [Said.number] bytes of tables.
+  /// The jump through a table goes to the place that the low half of [Said.number] says as often as the high one does,
+  /// in parts of 2^31 of its runs.
+  often = 12
+  /// Its table has [Said.number] bytes behind the distances, which say for each number which it is.
+  by_bytes = 14
+  missed = 13          /// Of the jump through a table in front of here nobody foresees so many ([Pir.Step.wrong]).
+  /// A buffer of the frame: [Said.number] has the bytes below rbp at which it begins above its 32 low bits, and in
+  /// those how long it is. The buffers stand in their order, before all other marks of these three.
+  buffer = 15
+  /// The instruction names memory of the buffer [Said.number], whatever its offset says.
+  reaches = 16
+  /// Secret bytes of a buffer, as its type declares them: [Said.number] has the buffer above its 48 low bits, and in
+  /// those where they begin and, in the lowest 24, where they end.
+  hidden = 17
+  /// The function has to do with secrets, and its bytes are checked for what they tell of them ([Leaks]). It stands
+  /// before the marks of its buffers.
+  secrets = 18
 }
 
 /// A mark in front of an instruction.
@@ -33,6 +55,14 @@ export struct Outside {
   symbol: u32
   past: i32
   called: bool         /// Whether it calls what lies there.
+  table: bool = false  /// Whether [symbol] is the number of a table of the function.
+}
+
+/// What an instruction reads of a table of the function, in its [Assembler.Note.label], which has nothing else to say.
+export enum Reads: u32 {
+  nothing = 0
+  distances = 1        /// A distance to a way.
+  bytes = 2            /// The number of a way, behind the distances.
 }
 
 /// In a number of a note: it stands in the part behind the body.
@@ -45,11 +75,15 @@ export struct Notes {
   marks: Lists.List(Said)
   outside: Lists.List(Outside)
   supply: Supplies.Supply
+  tables: [Operations.Table]  /// The tables that [Mark.ways] and [reach_table] speak of.
   labels: u32          /// How many labels there are.
   split: u32           /// How many notes the body has, once [gather] put the others behind it.
   aside: bool          /// Whether instructions go to [cold].
   vexed: bool          /// Whether vectors have 32 bytes somewhere, so that every move takes the form with VEX.
   broad: bool          /// Whether they have 64, so that every move between their registers takes that with EVEX.
+  /// Whether the function has to do with secrets: then it has only instructions whose time is the same whatever their
+  /// operands hold ([Instructions.Timing]).
+  hides: bool
 }
 
 positional fn named(name: [u8]) -> Instructions.Named {
@@ -73,8 +107,15 @@ const movsx: u16 = named("movsx").row
 const movsxd: u16 = named("movsxd").row
 const call_near: u16 = named("call").row
 const xchg: u16 = named("xchg").row
+/// What [exchange] has in a function with secrets beside `mov`.
+export const push: u16 = named("push").row
+export const pop: u16 = named("pop").row
 export const jump_always: u16 = named("jmp").row
 const jump_if: u16 = named("jo").row
+/// Stands for no instruction: the jump through a table in front of it can go to the label ([Operations.Code.way]). The
+/// low half of its number is the place of that among the ways, the high one how often it does so
+/// ([Operations.Operation.share]), its offset the table, and its member 1 for the last of them.
+export const table_way: u16 = Instructions.no_row
 /// Goes on if rcx is 0, whatever the flags say. It has the short form alone, so [jump_at_some] puts its label near.
 export const jump_near: u16 = named("jrcxz").row
 const ret: u16 = named("ret").row
@@ -82,7 +123,7 @@ const undefined: u16 = named("ud1").row
 
 /// Whether what follows [n] can run behind it.
 export positional fn goes_on(n: Assembler.Note) -> bool {
-  if n.what == .jump { return n.row != jump_always }
+  if n.what == .jump { return n.row != jump_always and (n.row != table_way or n.member == 0) }
   return n.what != .instruction or (n.row != ret and n.row != undefined)
 }
 
@@ -106,6 +147,33 @@ export positional fn mark(w: &Notes, what: Mark, number: u64) {
 export positional fn reach(w: &Notes, symbol: u32, past: i32) {
   let item = Outside(note = w.here(), symbol = symbol, past = past, called = false)
   w.supply.push(&w.outside, item)
+}
+
+/// The same for a table of the function.
+export positional fn reach_table(w: &Notes, number: u32) {
+  let item = Outside(note = w.here(), symbol = number, past = 0, called = false, table = true)
+  w.supply.push(&w.outside, item)
+}
+
+/// Notes that the jump through the table [table] in front of it can go to [label], as its way [nth].
+export positional fn may_go(w: &Notes, label: u32, table: u32, nth: u32, share: u32, is_last: bool) {
+  w.add(Assembler.Note(
+    number = wrap((u64(share) << 32) | nth),
+    disp = wrap(i32(table)),
+    label = label,
+    what = .jump,
+    row = table_way,
+    member = if is_last then 1 else 0,
+  ))
+}
+
+/// Where the distances of a [Mark.ways] begin in the code, how many there are, and the bytes of each.
+export struct Ways { at: u32 = 0 count: u32 = 0 each: u32 = 0 }
+export positional fn ways_at(number: u64) -> Ways {
+  return Ways(at = wrap(number), count = u32((number >> 32) & 0xFFFFFF), each = u32(number >> 56))
+}
+export positional fn number_of(of: Ways) -> u64 {
+  return of.at | (u64(of.count & 0xFFFFFF) << 32) | (u64(of.each & 0xFF) << 56)
 }
 
 /// Puts what seldom runs behind the body, which has all notes then.
@@ -231,6 +299,8 @@ export struct Spot {
   symbol: u32 = 0
   at: At = .register
   register: u8 = 0     /// As in [Assembler]. For memory it is the base, or 255 with a symbol.
+  /// The buffer of the frame that it lies in, from 1, where the function has to say ([Mark.reaches]).
+  buffer: u8 = 0
 }
 
 /// The register `r`.
@@ -284,6 +354,7 @@ positional fn with_spot(note: Assembler.Note, s: Spot, k: u8) -> Assembler.Note 
   if s.at != .register {
     n.base = s.register
     n.disp = s.disp
+    if s.buffer != 0 { n.buffer = s.buffer }
   }
   return n
 }
@@ -408,8 +479,17 @@ positional fn store_number(w: &Notes, to: Spot, number: u64) {
   w.add(n)
 }
 
-/// Has two general registers change places.
-export positional fn exchange(w: &Notes, a: u8, b: u8) { w.between(xchg, 8, register(a), register(b)) }
+/// Has two general registers change places. `xchg` stands on no list of instructions that take the same time for all
+/// operands, so in a function with secrets one of the two waits on the stack, which leaves the flags alone as well.
+export positional fn exchange(w: &Notes, a: u8, b: u8) {
+  if not w.hides {
+    w.between(xchg, 8, register(a), register(b))
+    return
+  }
+  w.add(Assembler.Note(row = push, size = 8, a = a, count = 1))
+  w.between(mov, 8, register(a), register(b))
+  w.add(Assembler.Note(row = pop, size = 8, a = b, count = 1))
+}
 
 /// A new label.
 export fn new_label(of: &Notes) -> u32 {

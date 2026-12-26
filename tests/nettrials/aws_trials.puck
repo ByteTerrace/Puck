@@ -195,8 +195,12 @@ positional fn center(r: &TrialRuns.Run) {
   let options = stack(AwsCredentials.Options(profile = "center"))
   let is_there = AwsCredentials.profile(&j, &who, &options) and gets_in(&r, &j, &who, "Reader")
   TrialRuns.fails(&r, &j, "IAM Identity Center without a sign-in", is_there, .signed_out, "aws sso login")
-  TrialRuns.end_job(&j)
   options.signs_in = true
+  // The service wants a second between two questions, and a job of one second has less left.
+  j.limit(1)
+  let is_in = AwsCredentials.profile(&j, &who, &options) and gets_in(&r, &j, &who, "Reader")
+  TrialRuns.fails(&r, &j, "a code for another device that nobody types in time", is_in, .late, "")
+  TrialRuns.end_job(&j)
   profile(&r, "center", &options, "IAM Identity Center, with a code for another device", "Reader")
   options.signs_in = false
   let signs = TrialRuns.count(&r, "center urn:ietf:params:oauth:grant-type:device_code")

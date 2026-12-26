@@ -17,7 +17,7 @@ Report the first missing baseline feature and exit 1.
 - Vectors of 64 bytes and masks are how code for ISA 2 runs loops and copies, and no type that a source can name
   ([PIR](pir.md#310-byte-loops)). What a program does is the same on both.
 - Guard [SHA instructions](pir.md#36-steps-not-every-processor-has) separately.
-  Choose the highest usable image per entry. `--end low` caps selection at ISA 1.
+  Choose the highest usable image per entry of the [code table](plan.md#the-code-table). `--end low` caps selection at ISA 1.
 
 | Rule | Puck ABI |
 |---|---|
@@ -25,7 +25,7 @@ Report the first missing baseline feature and exit 1.
 | `float32` arguments | `xmm0`–`xmm7` independently in order (non-`sim` only) |
 | Wide integers | Pass and return 128 and 256 bits as two and four `u64` words respectively, low word first. |
 | [Views](lang.md#11-views) | Pass and return an address followed by the length. Fixed-length views use only the address. |
-| Optional results | A view length of 2^64 − 1 means `none`. Other results append a `bool` presence flag after the last integer word. `float32?` cannot cross modules. |
+| Optional results | A view length of 2^64 − 1 means `none`. Other results append a `bool` presence flag after the last integer word. |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry. These slots and those of the results are the callee's to write until it returns. |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
@@ -34,7 +34,7 @@ Report the first missing baseline feature and exit 1.
 | Frame pointer | a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer. A part of a function that calls or keeps anything in memory of its own has one, and a function can have several such parts, of which no two have a frame at once. A part that does neither only pushes the registers that it saves, since no caller is found through it. The ways around the parts have no frame: `rsp` is what it was on entry |
 | Stack probes | a frame of 4096 bytes or more touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
 | Context | passed explicitly as arguments; Puck code never uses thread-local storage or reads or writes `fs` or `gs` |
-| MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` or `zmm` lanes clears them before calling or returning to foreign code (`vzeroupper` reaches registers 0 to 15, and no foreign code waits for the others) |
+| MXCSR, DF, upper `ymm` | the control bits of `MXCSR` are those of `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return. The six status flags of `MXCSR` are free; code writing upper `ymm` or `zmm` lanes clears them before calling or returning to foreign code (`vzeroupper` reaches registers 0 to 15, and no foreign code waits for the others) |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
 A function passes large values otherwise if all its callers are in its own image or program and none calls it
@@ -65,12 +65,21 @@ Windows puts the state of the thread below `rsp` when it stops for an instructio
 vector registers that are in use: the others keep what was there. Linux leaves out 128 bytes.
 [What hears the step](../src/stub/faults.puck) overwrites all of that which holds nothing.
 
+### Secrets
+
+A function that takes, gives or holds a [secret](secrets.md) is made of the same instructions as any other, of those
+only whose time is the same for all operands. Before each `ret` it writes zeros over every buffer of its frame that
+held a secret. Registers and the words of the frame where the compiler put a number aside are not cleared.
+Two routines of the compiler are calls in such code: `wide reveal` gives back in `rax` what it gets in `rdi`, and marks
+the place where a secret becomes public. `wide erase` writes zeros over the `rsi` bytes at `rdi`.
+No secret goes to a function of another image, of the system or of a host.
+
 ### Entry points
 
 | Export | Signature | Meaning |
 |---|---|---|
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the module instance’s arena block and `env` is its `TickEnv` |
-| `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#4-one-tick-in-order)) |
+| `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#5-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
 | `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display or for a world that stopped in the window, and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
@@ -84,7 +93,7 @@ off       field
 28        u32 0
 32        u32 inputs              n, the number of input pointers
 36        u32 0
-40        ptr input[n]            seats, records of ports and asks, and owners' blocks, in interface order (spec/plan.md §3)
+40        ptr input[n]            seats, records of ports and asks, and owners' blocks, in interface order (spec/plan.md §4)
 
 MigrateEnv, 8-aligned
 0         u64 tick                the switch tick
@@ -107,7 +116,7 @@ off       field
 0         u32 version = 7
 4         u32 size                152 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
-12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §2)
+12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §3)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
 24        D   manifest            accepted manifest hash
 56        D   node plan           running node plan hash
@@ -117,7 +126,7 @@ off       field
 100       u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
                                   bit 2 'network': the world in the window may send and get datagrams (spec/input.md §9),
                                   bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7),
-                                  bit 4 'apart': the worlds of a replay leave no entry in the index (spec/input.md §10); all other bits zero
+                                  bit 4 'apart': the worlds of a replay leave no entry in the index, and without bit 1 nothing at all (spec/release.md §4); all other bits zero
 104       u64 ticks               ticks since its start or resume that the first world takes, with no clock, before the node ends
                                   (which worlds count: spec/input.md §5); 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
@@ -182,10 +191,10 @@ off        field
 0          32   hash: SHA-256(tag("puck.host.v1") ‖ entries)
 32         u32  version = 1
 36         u32  platform: 1 Windows, 2 Linux, 3 a page of the web
-40         u32  isa = 1
+40         u32  processor: 1 x86-64, 2 arm64, 3 web (spec/plan.md §3)
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 33
+52         u32  n = 34
 56 + 8i    ptr  entry i
 ```
 
@@ -229,27 +238,29 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 30 attempt fn(u64,ptr,ptr,ptr)->u32
 31 each fn(u32,u64,ptr,ptr,ptr)->()
 32 recall fn(ptr,u32,ptr)->u32
+33 code fn(ptr,ptr)->u32
 ```
 
 | Calls | Contract |
 |---|---|
-| `log`, `now_ns`, `sym` | Append one atomic UTF-8 line with LF. Use monotonic nanoseconds outside simulation only. Resolve NUL-terminated ASCII library and symbol names or return null. |
+| `log`, `now_ns`, `sym` | Append one atomic UTF-8 line with LF. A line has at most 1024 bytes: a longer one can be cut in the log file and in the message at the end. Use monotonic nanoseconds outside simulation only. Resolve NUL-terminated ASCII library and symbol names or return null. |
 | `object`, `saved`, `edit`, `release` | Release every successful read-only view. `object` returns verified bytes or null. `saved` reads only local saves and replays. `edit` reads the atomically replaced list of `<family> <plan digest>` lines, up to 64 KiB. |
 | `fetch`, `saved`, `edit` | Return 0 for success, 1 for absence and 4 for store failure. `fetch` and `saved` return 2 for damage. `fetch` can contact the server and return 3 for network or response failure. Keep it off the frame thread. |
 | `store` | Write durably to `saves/` by SHA-256 and return 0, or 1 on failure. |
-| `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) by plan digest. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
+| `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) the code table with this digest and the plan that it names. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
+| `code` | Write the digest of the [code table](plan.md#the-code-table) that this machine has for a plan, given by its digest. Return 0, or 1 without one. It can contact the server. |
 | `reserve`, `seal` | Reserve once per sorted pool index below 64. Return null for `code`, unknown pools, excess size, failure or after sealing. |
-| `commit`, `decommit` | Charge Windows commit or touch Linux pages. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
+| `commit`, `decommit` | Charge Windows commit or open Linux pages, which take memory only once they are touched. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
 | `thread` | Start a worker by export ordinal with at least 64 KiB of stack. Return ID 1–64 or 0 on failure. |
-| `wait`, `wake` | Wait on a `u32` with a nanosecond timeout. Return 0 on wake, 1 on mismatch or 2 on timeout. Wake up to the requested count. |
-| `quiescent`, `gate`, `next` | Declare retired references released, register a callback or supply the next node digest (§6). An invalid gate index gives `ABI05`, an invalid class `ABI04`. Registration failure returns null. |
+| `wait`, `wake` | Wait on a `u32` with a nanosecond timeout. The greatest `u64` is no limit, and Windows rounds up to milliseconds. Return 0 on wake, 1 on mismatch or 2 on timeout. A 0 does not say that the word changed, so look at it again. Wake up to the requested count. |
+| `quiescent`, `gate`, `next` | Declare retired references released, register a callback or supply the next node digest (§6). `gate` returns null for an index over 63 or an invalid class. |
 | `stage_stub`, `spawn`, `install` | Always fail with 1, 0 and 1 respectively. |
 | `cpu` | Bit 0 reports SHA extensions and bit 1 AES instructions. Bits 32–39 hold the selected ISA. |
 | `ready` | Signal [trial readiness](release.md#selection-and-trial) once. Promotion runs separately. |
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
 | `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
 | `recall` | Look up a 144-byte identity in the index, including sleeping worlds. Assign its save place and return two checkpoint digests, newer first. Return 0 if found, 1 if absent or 4 if unreadable. |
-| `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count`, begun in that order, on the caller and helpers. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
+| `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers, which take them in that order. No call may depend on another. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
 | `attempt` | [Protect](#9-a-fault-in-the-code-of-a-world) `target(context)` of type `fn(ptr)->()` on up to 16 threads with sufficient stack. Calls cannot nest. Return 0 on success or the UTF-8 byte count in the 256-byte error buffer on a fault in the specified plan. |
 
 Each [save record](../src/std/contracts/identities.puck) has this layout.
@@ -297,7 +308,8 @@ unmaps the old node and enters `run` with reason 3.
 
 On `unmap` ([image §7](image.md#7-retirement)), the stub advances the retirement epoch. Each running
 worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
-workers hold no world code references and do not delay reclamation.
+workers hold no world code references and do not delay reclamation. The thread in `run`, which ticks the worlds, is no
+worker and does not delay it either: the node calls `unmap` only once no tick can run that code.
 
 ## 7. The data-import cell
 
@@ -322,7 +334,8 @@ Both return the earliest exit or the exclusive end.
 - Earlier exits take precedence over later faults. Discard speculative
   writes after the first exit. A later range can encounter an arbitrarily
   long loop on a path the serial program skips. After 50 µs, interrupt it
-  by suspending the thread on Windows or sending `SIGUSR1` on Linux.
+  by suspending the thread on Windows or sending `SIGUSR1` on Linux. In a page
+  nothing interrupts it, and the loop waits until that range ends.
 - Helpers retain no world code address between loops. They can sleep
   without delaying unmap. During `each`, helpers that finish their world
   calls can take ranges of another world’s loop.
@@ -336,7 +349,8 @@ the enclosing protected call. Without one the process exits.
 A Windows vectored handler or Linux signal handler (`SIGILL`, `SIGBUS`,
 `SIGFPE`, `SIGSEGV`) records the fault and restores the saved stack and
 instruction pointers. Stack overflow leaves no room for the handler.
-Check stack requirements at prepare time (`BUD07`).
+So a world is [counted](budget.md#who-is-admitted) before it gets a plan (`BUD07`), and a node looks at the stack that the
+code table says.
 
 World code holds no OS locks and makes no OS calls. Only memory writes
 need [recovery](plan.md#a-tick-that-fails).

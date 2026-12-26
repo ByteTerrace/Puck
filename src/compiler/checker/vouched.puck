@@ -1,0 +1,277 @@
+/// Has the code say how many bytes lie behind the pointers that a call hands over. The types of the source say it of
+/// the parameters of a function, and the passes read ahead by it. [Verifier] asks each call for it, so what a call does
+/// not show by a buffer, a table or a parameter of its own stands in front of it as a claim of the checker:
+///
+///     %p.2 = offset %p + 0 holds 8 by %n
+///
+/// Nobody asks who calls a function by its address, from foreign code or for a test, and another module does not know
+/// the size of the state that it hands to its owner. There the function says nothing of its parameter, and claims it
+/// itself where it begins.
+module Vouched
+import Bounds
+import Checking
+import Claims
+import Edges
+import Evaluator
+import Faces
+import Kinds
+import Limbs
+import Lists
+import Pir
+import Places
+import Records
+import Rounds
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+// The most steps between an address and what says how much lies behind it.
+const most_steps: u32 = 40
+
+/// Which rows [list] gives.
+export enum Which: u8 {
+  all = 0      /// What the types say.
+  asked = 1    /// What of that whoever calls the function has to show.
+  claimed = 2  /// What of that the function claims itself.
+}
+
+// Whether [own] is called where nobody asks what it is given.
+positional fn is_unasked(c: &Checking.Checking, own: Checking.Function) -> bool {
+  if own.inbound != .puck or own.stage != .none or own.is_test { return true }
+  if not c.is_raw { return false }
+  if not c.has_addressed { note_addressed(&c) }
+  return any(for name in c.addressed.used() { name == own.name })
+}
+
+// Notes the names of which the module takes the address. One that names no function does no harm.
+positional fn note_addressed(c: &Checking.Checking) {
+  c.has_addressed = true
+  for node in 0..sat(u32(length(c.tree.nodes))) {
+    if c.kind(node) != .Invoke or c.built_in(node).does != .address { continue }
+    let of = c.part(c.part(c.part(node, 1), 0), 0)
+    if c.kind(of) == .Name { c.kept.push(&c.addressed, c.name(c.word(of, 0))) }
+  }
+}
+
+/// Puts what the types say of the parameters of [own] behind [to], a row for each value. The one that the others of its
+/// [cycle] call takes their counts too.
+///
+/// One that is not [which] is empty.
+export positional fn list(
+  c: &Checking.Checking,
+  own: Checking.Function,
+  cycle: Checking.Cycle,
+  which: Which,
+  to: &Lists.List(Pir.Param),
+) {
+  let first = to.count
+  let is_bare = which != .all and is_unasked(&c, own)
+  for nth_param in 0..own.params.count {
+    let param = c.params.get(own.params.at + nth_param) else { break }
+    let is = c.row(param.type.type).is
+    // Another module sees an address of which it knows no size.
+    let is_hidden = own.is_exported and (Records.is_owned(&c, param.type.type) or Faces.is_address(&c, param.type.type))
+    let has = which == .all or (is_bare or is_hidden) == (which == .claimed)
+    let at = sat(to.count - first)
+    let all = Records.leaves(&c, param.type.type)
+    for nth in 0..all.count {
+      var row = if nth == 0 and has then Places.behind(&c, is, sat(at + 1)) else Pir.Param()
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      if has and which != .claimed { row.ends = ends(&c, own, nth_param, nth, kind) }
+      c.kept.push(&to, row)
+      for _ in 1..Limbs.count(kind) { c.kept.push(&to, Pir.Param()) }
+    }
+  }
+  if own.is_test { c.kept.push(&to, Pir.Param()) }
+  if cycle.depth > 0 { c.kept.push(&to, Pir.Param()) }
+  if cycle.total > 0 { c.kept.push(&to, Pir.Param(holds = 4)) }
+}
+
+// Between which numbers the number [leaf] of [kind] of the parameter [nth] of [own] lies, by its type and by the `where`,
+// if that is less than all that [kind] has.
+positional fn ends(c: &Checking.Checking, own: Checking.Function, nth: u32, leaf: u32, kind: Kinds.Kind) -> Pir.Ends {
+  let param = c.params.get(own.params.at + nth) else { return Pir.Ends() }
+  let all = Records.leaves(&c, param.type.type)
+  let is_vector = (c.numbers.get(all.at + leaf) else param.type).lanes > 1
+  if is_vector or not Claims.is_word(Pir.single(kind = kind)) { return Pir.Ends() }
+  let full = Bounds.full(kind)
+  // That a view has no more elements than any view can have is known without a word.
+  let by_type = if Records.is_view(&c, param.type.type) or all.count != 1 then full else param.type.limits
+  let range = by_type.meet(Claims.ends(&c, own, nth, leaf)).meet(full)
+  if range.is_empty() or full.within(range) { return Pir.Ends() }
+  return Pir.Ends(
+    is_said = true,
+    low = wrap(u64(Bounds.bits(kind, range.low.near()))),
+    high = wrap(u64(Bounds.bits(kind, range.high.near()))),
+  )
+}
+
+/// Settles the calls of the function [own], whose code is done but has no names yet. With [counts] it is the one that
+/// the others of its cycle call.
+export positional fn settle(c: &Checking.Checking, own: Checking.Function, counts: bool) {
+  let code = &c.draft.code
+  let mine = &c.vouched
+  mine.count = 0
+  let cycle = c.cycles.get(own.cycle - 1) else Checking.Cycle()
+  list(&c, own, if counts then cycle else Checking.Cycle(), .all, &mine)
+  // Of one that nobody asks, the verifier knows nothing.
+  if is_unasked(&c, own) {
+    for k in 0..mine.count { if let row = &mine.used()[k] { row.ends = Pir.Ends() } }
+  }
+  let asked = stack(Lists.List(Pir.Param))
+  for one in c.calling.used() {
+    if code.place(one.step).region == nowhere or code.step(one.step).op != .call { continue }
+    let to = c.functions.get(one.at) else { continue }
+    // Foreign code rests on nothing that the verifier could ask for.
+    if c.kind(to.node) == .ForeignFunction { continue }
+    let body = c.body_of(one.at)
+    list(&c, to, if Rounds.is_within(&c, body) then Rounds.of(&c, body) else Checking.Cycle(), .asked, &asked)
+    // First the numbers, by which the bytes are counted.
+    for k in 0..asked.count { limit(&c, one.step, k, asked.get(k) else Pir.Param()) }
+    for k in 0..asked.count { vouch(&c, one.step, k, asked.get(k) else Pir.Param()) }
+    asked.count = 0
+  }
+  if counts { return }
+  list(&c, own, Checking.Cycle(), .claimed, &asked)
+  for k in 0..asked.count { claim(&c, k, asked.get(k) else Pir.Param()) }
+}
+
+// Has the parameter [nth] of the function be an address of which nothing is said, and what reads it read a claim.
+positional fn claim(c: &Checking.Checking, nth: u32, says: Pir.Param) {
+  if says.holds == 0 and says.behind == 0 { return }
+  let code = &c.draft.code
+  let was = code.params(0)[nth] else { return }
+  let times = (if says.times == nowhere then nowhere else code.params(0)[says.times]) else nowhere
+  let bare = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.draft.known(was)[0].label)
+  let all = stack(Lists.List(u32))
+  code.room.push_all(&all, code.params(0))
+  let _ = all.set(index = nth, item = bare)
+  code.set_params(0, all.used())
+  let first = code.ends(0).first
+  let row = Pir.Step(op = .offset, shape = says.behind, holds = says.holds, mark = code.step(first).mark)
+  let reads = stack([bare, times])
+  let _ = code.add(row, reads[0..if times == nowhere then 1 else 2], [was], first)
+}
+
+// Has the call [at] say what lies behind its operand [nth], as [asks] has it, if the steps in front of it do not.
+positional fn vouch(c: &Checking.Checking, at: u32, nth: u32, asks: Pir.Param) {
+  if asks.holds == 0 and asks.behind == 0 { return }
+  let code = &c.draft.code
+  let given = code.read_at(at, nth)
+  let times = if asks.times == nowhere then nowhere else code.read_at(at, asks.times)
+  if given == nowhere or is_shown(&c, at, given, times, asks) { return }
+  let type = Pir.single(kind = .ptr)
+  let made = c.draft.value(type, Bounds.any, c.draft.known(given)[0].label)
+  let row = Pir.Step(op = .offset, shape = asks.behind, holds = asks.holds, mark = code.step(at).mark)
+  let reads = stack([given, times])
+  let _ = code.add(row, reads[0..if times == nowhere then 1 else 2], [made], at)
+  let all = stack(Lists.List(u32))
+  code.room.push_all(&all, code.reads(at))
+  let _ = all.set(index = nth, item = made)
+  code.set_reads(at, all.used())
+}
+
+// Has the call [at] say between which numbers its operand [nth] lies, if the steps in front of it do not.
+positional fn limit(c: &Checking.Checking, at: u32, nth: u32, asks: Pir.Param) {
+  if not asks.ends.is_said { return }
+  let code = &c.draft.code
+  let given = code.read_at(at, nth)
+  if given == nowhere { return }
+  let kind = code.type(given).kind
+  let range = range_of(asks.ends, kind)
+  if seen(&c, at, given).within(range) { return }
+  let made = c.draft.prove_before(given, range, at)
+  let all = stack(Lists.List(u32))
+  code.room.push_all(&all, code.reads(at))
+  let _ = all.set(index = nth, item = made)
+  code.set_reads(at, all.used())
+}
+
+positional fn range_of(ends: Pir.Ends, kind: Kinds.Kind) -> Bounds.Range {
+  return Bounds.between(Evaluator.number(kind, ends.low), Evaluator.number(kind, ends.high))
+}
+
+// Between which numbers [value] lies for whoever reads only the steps in front of the step [at], as [Verifier] does.
+positional fn seen(c: &Checking.Checking, at: u32, value: u32) -> Bounds.Range {
+  let code = &c.draft.code
+  let root = root_of(&c, at)
+  var all = Bounds.full(code.type(value).kind)
+  var here = value
+  for _ in 0..most_steps {
+    let maker = code.maker(here)
+    if maker == nowhere {
+      let own = c.vouched.get(place_of(code.params(0), here)) else { return all }
+      return if root == 0 and own.ends.is_said then all.meet(range_of(own.ends, code.type(here).kind)) else all
+    }
+    if root_of(&c, maker) != root { return all }
+    let step = code.step(maker)
+    let kind = code.type(here).kind
+    if step.op == .constant { return all.meet(c.draft.known(here)[0].range) }
+    let next = code.read_at(maker, 0)
+    if step.op == .prove {
+      all = all.meet(Bounds.between(code.claimed(maker, 0), code.claimed(maker, 1)))
+    } else if step.op == .convert and Claims.is_word(code.type(next)) and Claims.is_word(Pir.single(kind = kind)) {
+      all = all.meet(Bounds.full(code.type(next).kind))
+    } else {
+      return all
+    }
+    here = next
+  }
+  return all
+}
+
+// Whether the code of the function that has the step [at] shows it. This finds less than [Verifier] does.
+positional fn is_shown(c: &Checking.Checking, at: u32, given: u32, times: u32, asks: Pir.Param) -> bool {
+  let code = &c.draft.code
+  let root = root_of(&c, at)
+  let most = (if times == nowhere then 1 else number(&c, times)) else -1
+  if most == 0 { return true }
+  let need = sat(i256(asks.holds) * most)
+  let is_sized = asks.behind == 0 and most >= 0
+  var here = given
+  var past: i256 = 0
+  for _ in 0..most_steps {
+    let maker = code.maker(here)
+    if maker == nowhere {
+      let own = c.vouched.get(place_of(code.params(0), here)) else { return false }
+      if root != 0 { return false }
+      if is_sized and own.times == nowhere and sat(past + need) <= own.holds { return true }
+      let counts = (if own.times == nowhere then nowhere else code.params(0)[own.times]) else nowhere
+      return past == 0 and own.behind == asks.behind and own.holds == asks.holds and counts == times
+    }
+    // A block gets what it reads of the code around it as a parameter.
+    if root_of(&c, maker) != root { return false }
+    let step = code.step(maker)
+    if step.op == .stack { return is_sized and sat(past + need) <= step.number }
+    if step.op == .address {
+      // [Verifier] counts the bytes of a table, and knows none of a cell.
+      return is_sized and past == 0 and not any(for cell in c.module.cells.used() { cell == step.symbol })
+    }
+    if step.op != .offset or step.extra.count != 0 or step.number < 0 { return false }
+    past = sat(past + step.number)
+    here = code.read_at(maker, 0)
+  }
+  return false
+}
+
+positional fn place_of(params: [u32], value: u32) -> u32 {
+  return first(for k in 0..length(params) where params[k] == value { wrap(u32(k)) }) else nowhere
+}
+
+// The region that holds all others around the step [at]: that of its function, or of its block.
+positional fn root_of(c: &Checking.Checking, at: u32) -> u32 {
+  let code = &c.draft.code
+  var region = code.place(at).region
+  while region != nowhere bound nowhere {
+    let owner = (code.regions.get(region) else Pir.Region(owner = nowhere)).owner
+    if owner == nowhere { return region }
+    region = code.place(owner).region
+  }
+  return region
+}
+
+// The number that [value] is, if a constant gives it.
+positional fn number(c: &Checking.Checking, value: u32) -> i256? {
+  if c.draft.code.step(c.draft.code.maker(value)).op != .constant { return none }
+  return c.draft.known(value)[0].range.low.near()
+}

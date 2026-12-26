@@ -104,7 +104,7 @@ export fn skip_lists(r: &Readers.Reader, from: u32, to: u32 in 0..=tick_lists) {
 export struct ReplayHead {
   tag: [u8; 15]
   identity: Identity
-  rules: [u8; 32]      /// by which the world played ([rules_of])
+  rules: [u8; 32]      /// by which the world played (`PlanDigests.rules`)
 }
 
 /// Computes the 32-byte SHA-256 WorldId of [of] into [out].
@@ -172,19 +172,11 @@ export fn init_checkpoint(to: &Checkpoint, of: &Identity) {
   to.identity = of
 }
 
-/// Writes into [out] the name of the rules by which a world with the plan [plan] plays: what a replay says of the world
-/// that it was made with. It is to be the same for every system and processor. Whoever writes or compares it, or looks
-/// for a plan by it ([plan_of]), asks here and nowhere else.
-export fn rules_of(plan: [u8; 32], out: &[u8; 32]) { out = plan }
-
-/// Writes into [out] the plan that plays by [rules].
-export fn plan_of(rules: [u8; 32], out: &[u8; 32]) { out = rules }
-
-/// Writes the head of a replay of the world [of], which begins with [plan].
-export fn init_replay(to: &ReplayHead, of: &Identity, plan: [u8; 32]) {
+/// Writes the head of a replay of the world [of], which begins with a plan of these [rules] (`PlanDigests.rules`).
+export fn init_replay(to: &ReplayHead, of: &Identity, rules: [u8; 32]) {
   to.tag = replay_tag
   to.identity = of
-  rules_of(plan = plan, out = to.rules)
+  to.rules = rules
 }
 
 // Where the identity lies in a checkpoint: behind the tag, the epoch, and three numbers of ticks.
