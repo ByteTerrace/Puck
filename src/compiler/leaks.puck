@@ -72,6 +72,9 @@ export enum Callee: u8 {
 /// The call whose four bytes of distance begin at [at] in the code.
 export struct Call {
   at: u32
+  /// Whether nothing says what the callee takes: a function of another image or of a host, which a call reaches through
+  /// a slot beside the code. Then no register that hands an operand over holds a secret or leads to one.
+  unknown: bool = false
   callee: Callee = .function
   takes: Spans.Span = Spans.Span()   /// In [Code.passed].
   gives: Spans.Span = Spans.Span()
@@ -685,6 +688,14 @@ positional fn call(w: &Work, code: &Code, found: &Lists.List(Finding), nth: u32,
     return
   }
   if i.memory and i.base != Instructions.no_register { w.find(&found, i.at, .through, one.symbol) }
+  if one.unknown {
+    for r in stack([7u8, 6, 2, 1, 8, 9]) {
+      let v = w.register(0, r)
+      let leads = v.sort == .vague or v.sort == .frame or (is_address(v) and not w.is_plain(0, v.thing))
+      if v.secret or leads { w.find(&found, i.at, .handed, one.symbol) }
+    }
+    if w.bits_of(0).vectors & 0xFF != 0 { w.find(&found, i.at, .handed, one.symbol) }
+  }
   let takes = one.takes.each(code.passed)
   let gives = one.gives.each(code.passed)
   if one.callee == .routine {
@@ -1157,7 +1168,8 @@ export fn check(code: &Code, room: &Supplies.Supply, found: &Lists.List(Finding)
   }
   let made = code.calls
   for k: u32 in 0..length(made) {
-    // The distance of a call is its last four bytes: the instruction ends behind them.
+    // The distance of a call is its last four bytes: the instruction ends behind them. So is that to the slot which a
+    // call of a function of another image or of a host goes through.
     let end = u64(made[k].at) + 4
     for nth: u32 in 0..read {
       let i = w.steps[nth] else { break }

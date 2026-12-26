@@ -672,7 +672,7 @@ const rules: [[u8]; Code] = [
   SEC03 = "A secret is worked on only by operations that take the same time for all numbers: not `/` or `%` by a number that is not written out, a shift by a secret count, `sqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` or a product of vectors.",
   SEC04 = "A secret stays in places whose type says `secret`: a parameter, a result, a variable and memory. `reveal(...)` is the one way to make it public.",
   SEC05 = """
-  type: Only a whole number of up to 128 bits or a truth value is `secret`. Arrays, views and structs are secret by what they hold.
+  type: Only a whole number of up to 128 bits, a vector of such numbers or a truth value is `secret`. Arrays, views and structs are secret by what they hold.
   place: A state, a constant, a shader, a value that may be missing and the payload of an enum hold no secret, and no struct, array or state keeps a view or a reference of secrets.
   """,
   SEC06 = "A choice by a secret, `if c then a else b` or `c and d`, runs both sides, so each side can run where the other is meant: it writes nothing, calls nothing that does, and cannot fail.",

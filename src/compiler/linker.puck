@@ -910,6 +910,7 @@ positional fn callee(l: &Linker, m: &Pir.Module, w: &Watch, x: Fixup) -> Leaks.C
   } else if Texts.starts_with(text = text, front = "out ") {
     read_signature(&l.room, text[4..] else "", &s)
   } else {
+    made.unknown = true
     return made
   }
   made.takes = l.pass_kinds(&w, s.takes, &locator, false)
@@ -931,7 +932,8 @@ export positional fn is_tight(l: &Linker, m: &Pir.Module, one: Piece, found: &Li
   let takes = l.pass(&m, &w, f, &locator, false)
   locator.begin_results()
   let gives = l.pass(&m, &w, f, &locator, true)
-  for x in one.fixups { if x.called { l.room.push(&w.calls, l.callee(&m, &w, x)) } }
+  // A call by a distance, and one through a slot beside the code, to a function of another image or of a host.
+  for x in one.fixups { l.room.push(&w.calls, l.callee(&m, &w, x)) }
   for x in one.told {
     if x.mark == .buffer {
       let item = Leaks.Buffer(at = -i64(x.number >> 32), bytes = i64(x.number & 0xFFFFFFFF))
