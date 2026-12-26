@@ -1322,19 +1322,26 @@ positional fn check_switch(c: &Check) {
   c.must(c.effect != .gpu, "PIR08 {F} `switch` is for processors. A shader asks with `if`.")
   var count: u32 = 1
   var at = step.region
-  while at != step.other and at != 0 bound Pir.most_ways {
+  while at != step.other and at != 0 and count <= Pir.most_ways bound Pir.most_ways {
     at = c.region_of(at).beside
     sat(count += 1)
   }
   c.x = count
   c.y = Pir.most_ways
-  c.must(at != 0 and count >= 2, "PIR05 {F} `switch` requires at least two regions")
+  let is_whole = at != 0 and at == step.other
+  c.must(
+    is_whole and count >= 2 and count <= Pir.most_ways,
+    "PIR05 {F} `switch` requires `2..={y}` regions, one behind the other",
+  )
   c.must(
     step.extra.count >= 1 and step.extra.count <= Pir.most_ways,
     "PIR07 {F} `switch` tells apart `1..={y}` numbers",
   )
   let ways = step.extra.of(c.body.numbers) else []
-  c.must(all(for one in ways { one < count }), "PIR07 {F} `switch` names a region past its {x}")
+  c.must(
+    length(ways) == step.extra.count and all(for one in ways { one < count }),
+    "PIR07 {F} `switch` names a region past its {x}",
+  )
 }
 
 positional fn is_end(op: Pir.Op) -> bool { return op == .yield or op == .next or op == .leave }

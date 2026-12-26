@@ -40,6 +40,81 @@ positional fn put(w: &Texts.Writer, before: [u8], number: T, behind: [u8]) where
   w.write(behind)
 }
 
+// How the number that a search asks, `%k`, comes from the one that the function gets, `%k0`.
+enum Front: u8 {
+  plain = 0      // It is that one.
+  chosen = 1     // Three others stand for the first numbers, by a `select` for each,
+  told = 2       // or by branches that give a number.
+  looked = 3     // A table of bytes has it.
+  numbered = 4   // It is the number of an arm of a chain in front, and claimed to be one of these. Of `%k0` that says nothing.
+  claimed = 5    // Here the claim is one about `%k0` itself,
+  elsewhere = 6  // and here one about a number that says whether it is `%k0`.
+}
+
+// The numbers that stand for 0, 1 and 2, and how many places the table has.
+const others: [i64; 3] = [70, 85, 101]
+const places: u32 = 100
+
+positional fn byte_at(seed: u64, place: u32) -> u32 {
+  return u32(SplitMix64.at(seed = seed, index = 1000 + place) % most)
+}
+
+// Writes [text] with [a] for `#`, [b] for `$` and the name of the type for `&`.
+positional fn fill(s: &Search, w: &Texts.Writer, a: i64, b: i64, text: [u8]) {
+  for i in 0..length(text) {
+    let one = text[i]
+    if one == '#' {
+      put(&w, "", a, "")
+    } else if one == '$' {
+      put(&w, "", b, "")
+    } else {
+      w.write(if one == '&' then s.kind.name() else text[i..=i])
+    }
+  }
+}
+
+positional fn put_front(s: &Search, w: &Texts.Writer, front: Front, low: i64, high: i64) {
+  if front == .claimed { fill(&s, &w, low, high, "%k = prove %k0, #, $\n") }
+  if front == .elsewhere {
+    fill(&s, &w, 7, 5, "%s = const u32 #\n%l = and %x, %s\n%y = prove %l, 0, #\n%f = const u32 $\n%u = lt %y, %f\n")
+    fill(&s, &w, 1, 0, "%o = const & #\n%k = select %u, %k0, %o\n")
+  }
+  if front == .looked {
+    fill(&s, &w, places - 1, 0, "%p = prove %k0, 0, #\n")
+    fill(
+      &s,
+      &w,
+      0,
+      0,
+      if s.kind == .u8 then "%k = lookup u8, @t, %p\n" else "%l = lookup u8, @t, %p\n%k = convert &, %l\n",
+    )
+  }
+  if front == .chosen or front == .told {
+    fill(&s, &w, 0, 0, "%m = const & 0\n%h3 = add.wrap %k0, %m\n")
+    for back in 0..3u32 {
+      let k = 2 - back
+      fill(&s, &w, k, others[k], "%z# = const & $\n%i# = const & #\n%q# = eq %k0, %z#\n")
+      let text: [u8] = if front == .chosen then "%h# = select %q#, %i#, %h$\n"
+          else "%h# = if guessed %q# -> (&) {\nyield %i#\n} else {\nyield %h$\n}\n"
+      fill(&s, &w, k, i64(k) + 1, text)
+    }
+    fill(&s, &w, 0, 0, "%k = add.wrap %h0, %m\n")
+  }
+  if front == .numbered {
+    let last: u32 = sat(s.count - 1)
+    for k in 0..last {
+      fill(&s, &w, k, i64(k) * 3 + 1, "%z# = const & $\n%q# = eq %k0, %z#\n%h# = if guessed %q# -> (&) {\n")
+      fill(&s, &w, k, 0, "%i# = const & #\nyield %i#\n} else {\n")
+    }
+    fill(&s, &w, last, 0, "%i# = const & #\nyield %i#\n")
+    for back in 0..last {
+      let k = sat(last - 1 - back)
+      fill(&s, &w, k, 0, if k == 0 then "}\n" else "}\nyield %h#\n")
+    }
+    fill(&s, &w, last, 0, "%k = prove %h0, 0, #\n")
+  }
+}
+
 // Writes what the arm of the stretch [nth] works out, and that it gives it.
 positional fn put_arm(s: &Search, w: &Texts.Writer, nth: u32) {
   let arm = (nth * 7) % max(s.arms, 1)
@@ -100,13 +175,16 @@ positional fn played(m: &Pir.Module, bits: u128, x: u32, from: &Arenas.Arena) ->
   return if stop == .done then answer else none
 }
 
-// Puts in [made], which was read from the same text as [m], the code that the passes leave of its function. Returns how
-// many switches that has, or `none` if something is wrong.
-positional fn pass(m: &Pir.Module, made: &Pir.Module, asked: Crossroads.Asked, supply: &Supplies.Supply) -> u32? {
+// How many switches a function has, and how many of them go without a comparison.
+struct Left { switches: u32 unasked: u32 }
+
+// Puts in [made], which was read from the same text as [m], the code that the passes leave of its function. Returns what
+// that has, or `none` if something is wrong.
+positional fn pass(m: &Pir.Module, made: &Pir.Module, asked: Crossroads.Asked, supply: &Supplies.Supply) -> Left? {
   let terms = stack(Lists.List(Rules.Term))
   if Rules.read(text = OperatorRules.table, to = &terms, from = &supply.from) != none { return none }
   let bench = stack(Backend.Bench)
-  bench.code.arena.over(stack([u8; 786432]))
+  bench.code.arena.over(stack([u8; 1048576]))
   bench.code.room.open(&bench.code.arena.source)
   let body = stack(Pir.Body)
   let f = m.functions.get(0) else { return none }
@@ -123,7 +201,15 @@ positional fn pass(m: &Pir.Module, made: &Pir.Module, asked: Crossroads.Asked, s
   if let first = &made.functions.used()[0] { first.take_code(rows) }
   let told = stack(Texts.Writer(to = stack([u8; 512])))
   if not Verifier.verify(of = &made, told = &told, from = &supply.from) or supply.short { return none }
-  return u32(count(for step in body.steps where step.op == .switch))
+  let left = stack(Left)
+  for step in body.steps {
+    if step.op != .switch { continue }
+    sat(left.switches += 1)
+    let index = body.operands[step.operands.at] else { return none }
+    let maker = body.steps[(body.values[index] else Pir.Value()).step] else Pir.Step()
+    if maker.op == .prove { sat(left.unasked += 1) }
+  }
+  return left
 }
 
 const kinds: [Kinds.Kind] = [.u32, .i32, .u64, .i64, .u8, .i16]
@@ -135,30 +221,49 @@ property(
   which: u32 in 0..6,
   wide: bool,
   chain: bool,
+  front: Front,
   asked: Crossroads.Asked,
 ) {
   let s = stack(Search)
   s.kind = kinds[which]
-  s.count = count
+  // Two chains in one function are as long as there is memory for here.
+  s.count = if front == .numbered then min(count, 16) else count
   s.arms = arms
   s.chain = chain
   s.signed = s.kind.is_signed()
   // A `u8` has room for two numbers in each of 40 stretches.
   let each: u64 = if wide and s.kind.bytes() > 1 then 40 else 3
-  var next: i64 in -edge..=edge = if s.signed then -60 else i64(SplitMix64.at(seed = seed, index = 99) % 4)
-  for k in 0..count {
+  let from_zero = front == .looked or front == .numbered
+  var next: i64 in -edge..=edge = if from_zero then 0
+      else if s.signed then -60
+      else i64(SplitMix64.at(seed = seed, index = 99) % 4)
+  for k in 0..s.count {
     s.starts[k] = next
-    next = clamp(next + 1 + i64(SplitMix64.at(seed = seed, index = k) % each))
+    next = clamp(next + 1 + (if from_zero then 0 else i64(SplitMix64.at(seed = seed, index = k) % each)))
   }
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 1048576]))
   let supply = stack(Supplies.Supply)
   supply.open(&kept.source)
   let w = stack(Texts.Writer(to = supply.zeros(65536)))
-  w.write("module m\n\nfn @main(%k: ")
-  w.write(s.kind.name())
+  w.write("module m\n\n")
+  if front == .looked {
+    w.write("table @t u8 [")
+    for k in 0..places { put(&w, if k == 0 then "" else ", ", byte_at(seed, k), "") }
+    w.write("]\n\n")
+  }
+  w.write(if front == .plain then "fn @main(%k: " else "fn @main(%k0: ")
+  w.write(if front == .looked then "u32" else s.kind.name())
   w.write(", %x: u32) -> (u32) effect pure {\n%three = const u32 3\n")
-  s.put_search(&w, 0, count, true)
+  // No number that is tried lies outside of these.
+  let low: i64 = if s.signed and not from_zero then -60 else 0
+  let high: i64 = if front == .looked then places - 1
+      else if s.kind.bytes() == 1 then 255
+      else if s.kind.bytes() == 2 then greatest(i16)
+      else if front == .claimed then next + 2
+      else greatest(i32)
+  s.put_front(&w, front, low, high)
+  s.put_search(&w, 0, s.count, true)
   w.write("}\n")
   let m = stack(Pir.Module)
   let made = stack(Pir.Module)
@@ -166,19 +271,22 @@ property(
   let is_read = PirText.read(source = w.written() else "", to = &m, told = &told, from = &kept.source)
       and PirText.read(source = w.written() else "", to = &made, told = &told, from = &kept.source)
   if not is_read { return false }
-  let switches = pass(&m, &made, asked, &supply) else { return false }
+  let left = pass(&m, &made, asked, &supply) else { return false }
+  let switches = left.switches
+  // What is claimed spares no comparison: only the bits of a `u8` do.
+  left.unasked == 0 or s.kind == .u8 or front == .looked
   // One table has them all where they lie close together and nobody asked for none. In a search below zero the first
   // stretch has no least number that a table could begin with.
   switches == 0 or asked != .search
-  switches == 1 or asked == .search or wide or (s.signed and not chain) or count < 12 or arms < 12
+  switches == 1 or front != .plain or asked == .search or wide or (s.signed and not chain) or count < 12 or arms < 12
   var is_same = true
-  for k in 0..count {
+  for k in 0..s.count {
     for more in stack([-1i64, 0, 1, 2]) {
-      let number = if k + 1 == count and more == 2 then greatest(i32) else i256(s.starts[k]) + more
-      let bits = Evaluator.bits(
-        s.kind,
-        clamp(number, if s.signed then -60 else 0, if s.kind.bytes() == 1 then 255 else greatest(i32)),
-      )
+      var number: i256 = if front == .numbered then 3 * i256(k) + 1 + more else i256(s.starts[k]) + more
+      if front == .looked { number = (3 * i256(k)) + more }
+      if (front == .chosen or front == .told) and k < 3 and more != 2 { number = i256(others[k]) + more }
+      if k + 1 == s.count and more == 2 { number = high }
+      let bits = Evaluator.bits(if front == .looked then .u32 else s.kind, clamp(number, low, max(low, high)))
       let one = played(&m, bits, wrap(u32(seed)), &kept) else { return false }
       let other = played(&made, bits, wrap(u32(seed)), &kept) else { return false }
       is_same = is_same and one == other
@@ -224,6 +332,28 @@ example {
     played(&m, k, 100, &arena) == wanted
   }
   played(&m, greatest(u32), 100, &arena) == 100 ^ 5
+}
+
+// What no text can say: a list that lies outside of the numbers, and regions of which each leads to the next one and none
+// to the last.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 131072]))
+  for k in 0..3 {
+    let mark = arena.mark()
+    let m = stack(Pir.Module)
+    let told = stack(Texts.Writer(to = stack([u8; 512])))
+    PirText.read(source = switch_text, to = &m, told = &told, from = &arena.source)
+    let step = first_position(for one in m.steps.used() where one.op == .switch) else 0
+    let own = &m.steps.used()[step] else { return false }
+    if k == 1 { own.extra.at = 1 << 20 }
+    if k == 2 { if let region = &m.regions.used()[own.region] { region.beside = own.region } }
+    let is_sound = Verifier.verify(of = &m, told = &told, from = &arena.source)
+    let says: [u8] = if k == 1 then "PIR07 " else "PIR05 "
+    if is_sound != (k == 0) or (k != 0 and not Texts.starts_with(text = told.written() else "", front = says)) { return false }
+    arena.reset(mark)
+  }
+  true
 }
 
 struct Wrong { was: [u8] now: [u8] says: [u8] }

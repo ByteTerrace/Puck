@@ -97,6 +97,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     native = not is_page,
     steps = 0,
     web = null,
+    passes = false,
     answers = Answered.told(asked()),
   )
   return true

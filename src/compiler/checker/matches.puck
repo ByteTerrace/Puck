@@ -23,9 +23,6 @@ const nowhere: u32 = Pir.nowhere
 /// The most variants that are tried one after the other. Among more it is searched.
 export const most_tried: u32 = 16
 
-/// The fewest of which it is said between which numbers they lie.
-export const least_told: u32 = 4
-
 /// Whether [found] is one whole number, for which arms name numbers and ranges.
 export positional fn is_number(c: &Checking.Checking, found: Checking.Found) -> bool {
   let is = c.row(found.type).is

@@ -206,7 +206,8 @@ positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: Trial
     host.upper,
     host.windows,
     host.native,
-    host.web != null
+    host.web != null,
+    host.passes
   ]) {
     room.push(&to, if is then 1 else 0)
   }
@@ -434,11 +435,12 @@ example {
     native = true,
     steps = 0,
     web = ptr(8),
+    passes = false,
     answers = Answered.Answers(first = (1, 2, 3, 4), one = (5, 0, 0, 0), saved = 7),
   )
   let was = stack(Lists.List(u32))
   put_host(&room, &was, host)
-  for k in 0..17 {
+  for k in 0..18 {
     var other = host
     if k == 0 { other.call = null }
     if k == 1 { other.stack = 1 << 27 }
@@ -457,6 +459,7 @@ example {
     if k == 14 { other.native = false }
     if k == 15 { other.browser.module = ptr(8) }
     if k == 16 { other.steps = 1 }
+    if k == 17 { other.passes = true }
     let now = stack(Lists.List(u32))
     put_host(&room, &now, other)
     now.used() != was.used()

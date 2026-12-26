@@ -38,7 +38,7 @@ export const nowhere: u32 = greatest(u32)
 export const most_nested: u32 = 64
 
 /// The most numbers that a [Op.switch] tells apart.
-export const most_ways: u32 = 65536
+export const most_ways: u32 = 65519
 
 /// The type of a value.
 export struct Type {
@@ -89,8 +89,6 @@ export enum Answers: u8 {
   mostly = 2           /// The first way, nearly always.
   /// It learns to, and the other way stands behind the function: the first one goes on without a jump.
   apart = 3
-  /// It is one of those that [Crossroads] makes a [Op.switch] of, and no pass makes a choice of it.
-  chosen = 4
 }
 
 /// More that is said of a step.
@@ -353,7 +351,9 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  number: i64 = 0  /// The number that its [op] speaks of.
+  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has the
+  /// first of these there, and one more, and 0 in all code that a pass is given.
+  number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
   /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.

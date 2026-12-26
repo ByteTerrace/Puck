@@ -4200,6 +4200,14 @@ positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
   s.mark(end, false)
 }
 
+// What the [Pir.Op.prove] [step] claims.
+positional fn range_of_claim(s: &Work, step: Pir.Step) -> Bounds.Range {
+  let kind = s.type_of(step.results.at).kind
+  let low = step.extra.get(s.b.numbers, 0) else { return Bounds.any }
+  let high = step.extra.get(s.b.numbers, 1) else { return Bounds.any }
+  return Bounds.between(Evaluator.number(kind, low), Evaluator.number(kind, high))
+}
+
 // A number that is not proved to be in the table is compared with its length, and goes to the last way then.
 positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
   let index = s.read_at(step, 0)
@@ -4218,8 +4226,23 @@ positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
   let numbers = step.extra.of(s.b.numbers) else []
   for k in 0..min(length(ways), length(numbers)) { ways[k] = wrap(u32(numbers[k])) }
   let last = labels[i64(length(labels)) - 1] else end
-  if not s.limits(index).within(Bounds.between(0, i256(count) - 1)) {
-    let row = Operations.Operation(number = wrap(i32(last)), code = .jump_unless, kind = s.kind_of(index), op = .less)
+  // Only a claim on the index itself, which [Crossroads] makes of what is certain, spares the comparison. It takes the
+  // whole register: the jump reads the table with that, and a number of 32 bits was only claimed to leave the others zero.
+  let own = s.maker(index)
+  var past: u32 = 0
+  if own.op != .prove or not s.range_of_claim(own).within(Bounds.between(0, i256(count) - 1)) {
+    // As often as the last region runs, though some of its numbers can stand in the list: nobody counted these apart. What
+    // is guessed wrong stands at the jump through the table.
+    let often = (s.b.regions[step.other] else Pir.Region()).often
+    if often != 0 { past = min(often - 1, Operations.always) }
+    let row = Operations.Operation(
+      number = wrap(i32(last)),
+      bits = if often == 0 then 0 else 1,
+      share = if often == 0 then Operations.unknown else past,
+      code = .jump_unless,
+      kind = .u64,
+      op = .less,
+    )
     s.add(row, [], [s.one(index), number(count)])
   }
   let table = Operations.Table(
@@ -4233,11 +4256,14 @@ positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
   for k in 0..length(labels) {
     let region_of = arms.get(k) else 0
     let often = (s.b.regions[region_of] else Pir.Region()).often
+    // Of those that come to the table.
+    let share = if k + 1 == length(labels) and past != 0 then 0u64
+        else u64(sat(often - 1)) * Operations.always / max(sat(Operations.always - past), 1)
     let way = Operations.Operation(
       number = wrap(i32(labels[k])),
       bits = wrap(i32(k)),
       call = at,
-      share = if often == 0 then Operations.unknown else often - 1,
+      share = if often == 0 then Operations.unknown else u32(min(share, Operations.always)),
       code = if k + 1 < length(labels) then .way else .last_way,
     )
     s.add(way, [], [])

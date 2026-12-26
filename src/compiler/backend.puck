@@ -66,6 +66,7 @@ export struct Bench {
   differs: bool             /// Whether the other target may get other code.
   members: Lists.List(Member)
   tables: Lists.List(Spans.Span)
+  failed: u32               // The search that is to get a table no more ([pass]), or [Pir.nowhere].
 }
 
 /// Opens [b]. Returns `false` if the system gives no memory.
@@ -187,7 +188,9 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
   c.copies = copies
 }
 
-// Runs all passes over [body], and shows in it what they made. Returns `false` if there is no room.
+// Runs all passes over [body], and shows in it what they made. The searches that begin with the steps [left_out] get no
+// table. If another one that was to have one did not come to it, [Bench.failed] says which, and nothing is shown.
+// Returns `false` if there is no room.
 positional fn pass(
   b: &Bench,
   m: &Pir.Module,
@@ -195,6 +198,7 @@ positional fn pass(
   terms: &[Rules.Term],
   target: Target,
   is_shared: bool,
+  left_out: [u32],
   body: &Pir.Body,
 ) -> bool {
   let upper = target.upper
@@ -227,7 +231,7 @@ positional fn pass(
   Counters.join(&c)
   Regions.thread(&c)
   Guards.lift(&c)
-  Crossroads.mark(&c, b.tables.used(), target.ways)
+  let marked = Crossroads.mark(&c, b.tables.used(), target.ways, left_out)
   Regions.choose(&c)
   Searches.settle(&c)
   if any(for step in body.steps { step.op == .lanes_squeeze }) {
@@ -266,7 +270,10 @@ positional fn pass(
     b.differs = true
     if upper { let _ = Packed.tabulate(&c, true) }
   }
-  if Crossroads.form(&c, b.tables.used(), target.ways, &b.loop.facts) { Unused.remove(&c) }
+  b.failed = Crossroads.form(&c, b.tables.used(), target.ways, marked, &b.loop.facts)
+  // Without memory that says nothing.
+  if b.failed != Pir.nowhere { return not c.is_short() }
+  if length(marked) != 0 { Unused.remove(&c) }
   if not Edited.write(&c, 0, &b.written) { return false }
   body.steps = b.written.steps.used()
   body.values = b.written.values.used()
@@ -288,7 +295,24 @@ export positional fn passed(
   target: Target,
   to: &Pir.Body,
 ) -> bool {
-  return Pir.show(of = &m, function = f, to = &to) and b.pass(&m, names, terms, target, f.effect == .node, &to)
+  let differs = b.differs
+  let left_out = stack([u32; 8])
+  var count: u32 in 0..=8 = 0
+  var own = target
+  // Where no table is made the code is what it is without [Crossroads], so nothing of a mark may stay.
+  for _ in 0..10 {
+    b.differs = differs
+    if not Pir.show(of = &m, function = f, to = &to) { return false }
+    if not b.pass(&m, names, terms, own, f.effect == .node, left_out[0..count], &to) { return false }
+    if b.failed == Pir.nowhere { return true }
+    if count < 8 {
+      left_out[count] = b.failed
+      count += 1
+    } else {
+      own.ways = .search
+    }
+  }
+  return false
 }
 
 /// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and

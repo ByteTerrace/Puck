@@ -92,7 +92,7 @@ const lines: [Line] = [
   (
     "check",
     false,
-    "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--why] [--say] [--reference <dir>]"
+    "puckc check <path>... [--fix] [--json] [--each] [--web] [--passes] [--scribble] [--why] [--say] [--reference <dir>]"
   ),
   (
     "check",
@@ -126,6 +126,11 @@ const lines: [Line] = [
     "check",
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
+  (
+    "check",
+    false,
+    "                                          --passes has the interpreter run what the passes make of the blocks too."
   ),
   (
     "check",

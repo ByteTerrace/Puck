@@ -87,6 +87,8 @@ export struct Program {
   given: Lists.List(u32)
   turns: u32
   is_apart: bool              // Whether the numbers of the operations have gaps.
+  is_made: bool               // Whether the code has other numbers, of which an operation is worked out first:
+  raws: Lists.List(u32)       // these.
   names: [u8]                 // The type of an operation: an enum, or whole numbers.
   // The machine that the model runs.
   regs: [u32; 3]
@@ -454,6 +456,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.worth = Lists.List(memory = [])
   p.code = Lists.List(memory = [])
   p.given = Lists.List(memory = [])
+  p.raws = Lists.List(memory = [])
   p.sheet.begin(room)
   p.asks.begin(room)
   p.body.begin(room)
@@ -477,9 +480,12 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
       else if type == 5 then "u16"
       else if type == 6 then "u32"
       else "i32"
+  p.is_made = not p.drawn.is_so(70)
   for _ in 0..places {
-    p.room.push(&p.code, p.drawn.below(count))
+    let op = p.drawn.below(count)
+    p.room.push(&p.code, op)
     p.room.push(&p.given, draw_number(&p))
+    p.room.push(&p.raws, if p.is_made then draw_raw(&p, op, count) else 0)
   }
   draw_arms(&p, count)
   p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
@@ -492,11 +498,15 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.sheet.put(" }\n")
   }
   p.sheet.put("const code: [")
-  p.sheet.put(p.names)
+  p.sheet.put(if p.is_made and is_enum(&p) then "u32" else p.names)
   p.sheet.put("] = [")
   for k in 0..places {
     p.sheet.put(if k == 0 then "" else ", ")
-    put_operation(&p, &p.sheet, p.code.get(k) else 0, true)
+    if p.is_made {
+      p.sheet.count("", p.raws.get(k) else 0)
+    } else {
+      put_operation(&p, &p.sheet, p.code.get(k) else 0, true)
+    }
   }
   p.sheet.count("]\nconst given: [u", p.bits)
   p.sheet.put("] = [")
@@ -516,6 +526,17 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
 }
 
 positional fn is_enum(p: &Program) -> bool { return p.names == "Op" }
+
+// Three numbers behind those of all operations stand for the first three of these where whole numbers are worked out.
+positional fn other_number(k: u32) -> u32 { return 204 + 16 * (k % 3) }
+
+// Draws a number in the code for the operation [op]. An enum has the last one for all numbers that are no other's.
+positional fn draw_raw(p: &Program, op: u32, count: u32) -> u32 {
+  let q = p.drawn.below(6)
+  if not is_enum(&p) { return if op < 3 and q < 3 then other_number(op) else number_of(&p, op) }
+  if op + 1 != count or q == 0 { return op }
+  return if q == 1 then greatest(u32) else if q == 2 then sat((1 << 16) + op) else sat(op + p.drawn.below(300))
+}
 
 positional fn number_of(p: &Program, k: u32) -> u32 { return if p.is_apart then sat(sat(k * 2) + 3) else k }
 
@@ -613,6 +634,16 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     put_type(&p, " memory: [u")
     p.sheet.put("; 8] }\n")
   }
+  if is_enum(&p) and p.is_made {
+    s.put("fn made(k: u32) -> Op {\n")
+    for k in 0..sat(count - 1) {
+      p.sheet.count("  if k == ", k)
+      p.sheet.count(" { return .o", k)
+      p.sheet.put(" }\n")
+    }
+    p.sheet.count("  return .o", sat(count - 1))
+    p.sheet.put("\n}\n")
+  }
   if not is_enum(&p) {
     // The compiler knows which numbers stand in the code, and refuses an arm for others. It knows nothing of what a
     // function gives.
@@ -677,10 +708,24 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.sheet.put("  let s = stack(State)\n  s.a = a_in\n  s.b = b_in\n  s.c = c_in\n  s.at = at_in\n")
   }
   p.sheet.count("  var h: u32 = 0\n  for _ in 0..", p.turns)
-  put_name(&p, if is_enum(&p) then " {\n    let op = code[" else " {\n    let op = taken(op = code[", "at")
+  let is_raw = p.is_made and not is_enum(&p)
+  let front = if is_raw then " {\n    let raw = taken(op = code["
+      else if not is_enum(&p) then " {\n    let op = taken(op = code["
+      else if p.is_made then " {\n    let op = made(k = code["
+      else " {\n    let op = code["
+  put_name(&p, front, "at")
   p.sheet.put("] else ")
-  put_operation(&p, &p.sheet, 0, true)
-  if not is_enum(&p) { p.sheet.put(")") }
+  if p.is_made and is_enum(&p) { p.sheet.put("0") } else { put_operation(&p, &p.sheet, 0, true) }
+  if p.is_made or not is_enum(&p) { p.sheet.put(")") }
+  if is_raw {
+    p.sheet.put("\n    let op = ")
+    for k in 0..min(count, 3) {
+      p.sheet.count("if raw == ", other_number(k))
+      p.sheet.count(" then ", number_of(&p, k))
+      p.sheet.put(" else ")
+    }
+    p.sheet.put("raw")
+  }
   put_name(&p, "\n    let k = given[", "at")
   put_name(&p, "] else 0\n    ", "at")
   put_name(&p, " = if ", "at")

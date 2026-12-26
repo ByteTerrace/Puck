@@ -119,7 +119,10 @@ export struct Block {
 
 /// A place to which a jump through a table can go: the block, how often it does so in parts of 2^31, and the number of
 /// that among the jumps with a share, from 1, or 0 for the one that it goes to most often.
-export struct Arm { to: u32 share: u32 = 0 number: u32 = 0 }
+///
+/// Where it leaves a loop that was counted, [ends] is in how many parts of 2^31 of the runs of that loop it does so,
+/// and one more, and [ends_of] is that loop, from 1.
+export struct Arm { to: u32 share: u32 = 0 number: u32 = 0 ends: u32 = 0 ends_of: u32 = 0 is_told: bool = false }
 
 /// A loop of a function.
 export struct Loop {
@@ -688,6 +691,7 @@ positional fn arms_of(c: &Cost, offset: u32, ways: Notes.Ways, told: [Linker.Tol
     if arms[k].share > (arms[most] else Arm(to = 0)).share { most = k }
   }
   for k in 0..length(arms) {
+    arms[k].is_told = is_said
     if k == most { continue }
     c.room.push(&c.shares, arms[k].share)
     arms[k].number = c.shares.count
@@ -1084,6 +1088,27 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
       continue
     }
     let b = c.block(own)
+    // An arm that leaves is an end as such a jump is. What it costs that nobody foresees it stands at its jump.
+    let arms = b.arms.writable_of(c.arms.used()) else []
+    for k in 0..length(arms) {
+      let to = arms[k].to
+      if c.is_inside(loop, to) or c.block(to).faults or c.block(to).seldom { continue }
+      let at = e.at_place(to)
+      if at == most_ends { return }
+      let come = part_of(here, arms[k].share, 31)
+      if not arms[k].is_told {
+        e.open[at] = max(e.open[at], sat(u32(min(come, always)) + 1))
+        continue
+      }
+      let part = min(part_of(come, mean, 16), always)
+      is_told = true
+      e.shares[at] = sat(e.shares[at] + part)
+      said = sat(said + part)
+      if is_counted {
+        arms[k].ends = u32(part) + 1
+        arms[k].ends_of = sat(which + 1)
+      }
+    }
     if not b.asks { continue }
     let jumps_in = c.is_inside(loop, b.jumps)
     if jumps_in == c.is_inside(loop, b.falls) { continue }
@@ -1317,32 +1342,43 @@ positional fn walk(
 }
 
 // Goes the ways of the jump through a table at the end of [b]: all of them for the longest time, and else the one that it
-// goes most often, or another one that is asked for. Nobody foresees some of them, whichever it is.
+// goes most often, or another one that is asked for. Nobody foresees some of them, whichever it is. Those that leave the
+// loop [within] are ends of that, of which its turns tell, and stand beside the one that stays.
 positional fn go_ways(c: &Cost, made: &Walked, within: u32, loop: Loop, b: Block, way: u32, leaves: bool) {
   let last = c.rows.get(wrap(b.first + b.count - 1)) else { return }
   if let s = &c.state(way)[0] {
     // Every switch says how often ([Crossroads]).
     Pipelines.expect_way(&c.machine, &s, missed_of(b.wrong))
   }
-  var asked: u32 = 0
+  var asked: u32 = nowhere
+  var most: u32 = 0
   for k in 0..b.arms.count {
     let arm = b.arms.get(c.arms.used(), k) else { break }
-    if arm.number == 0 { continue }
-    if not c.longest { c.add(c.met, arm.number) }
-    if c.is_flipped(arm.number) { asked = arm.number }
+    let stays = within == 0 or c.is_inside(loop, arm.to)
+    if stays and (asked == nowhere or arm.share > most) {
+      asked = k
+      most = arm.share
+    }
+  }
+  let usual = asked
+  for k in 0..b.arms.count {
+    let arm = b.arms.get(c.arms.used(), k) else { break }
+    if c.longest or k == usual or arm.number == 0 or not (within == 0 or c.is_inside(loop, arm.to)) { continue }
+    c.add(c.met, arm.number)
+    if c.is_flipped(arm.number) { asked = k }
   }
   for k in 0..b.arms.count {
     let arm = b.arms.get(c.arms.used(), k) else { break }
-    if not c.longest and arm.number != asked { continue }
-    if not leaves and within != 0 and not c.is_inside(loop, arm.to) {
-      made.dropped = true
-      if not c.longest { continue }
+    let stays = within == 0 or c.is_inside(loop, arm.to)
+    if stays and not c.longest and k != asked { continue }
+    if not stays and (not leaves or (not c.longest and (c.block(arm.to).faults or c.block(arm.to).seldom))) {
+      made.dropped = made.dropped or not leaves
       continue
     }
     let on = c.copy(way)
     let own = &c.state(on)[0] else { break }
     Pipelines.goes(&c.machine, &own, last.step.at)
-    c.go(&made, within, loop, arm.to, on, 0)
+    c.go(&made, within, loop, arm.to, on, if arm.ends_of == within and not c.longest then arm.ends else 0)
   }
   c.drop(way)
 }

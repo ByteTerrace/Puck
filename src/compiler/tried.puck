@@ -147,7 +147,16 @@ export struct Trial {
   nth: u32
   lent: Lists.List(Spans.Span)  // For [Interpreter.Run.lent].
   is_long: bool                 // Whether some call had more instructions than run one at a time.
+  // The same block with the steps that the passes made ([TrialCode.Code.passed]): the place of its function there, from
+  // 1, or 0 where they are not tried, and how the last call ended.
+  passed: Interpreter.Run
+  passed_row: u32
+  passed_stop: Interpreter.Stop
+  passed_line: u32
 }
+
+// The number of these steps among the images of machine code.
+const passed_image: u32 = nowhere - 1
 
 /// A block that is to be tried: its place in the tests of its module, that of its function in the code, and its number
 /// in the machine code, from 1, or 0 where there is none.
@@ -213,6 +222,7 @@ export positional fn try_nth(
   t.line = 0
   t.nth = block.nth
   t.is_long = false
+  t.passed_row = if block.nth == 0 then 0 else (code.passed_rows[block.nth - 1] else 0)
   if used.sha and not host.sha and has_code(&t, &code, 0) {
     sat(told.no_sha += 1)
     t.nth = 0
@@ -237,6 +247,16 @@ export positional fn open(room: &Supplies.Supply, m: &Pir.Module, t: &Trial) -> 
   t.run.base = base
   t.run.weight = 1
   return t.run.open(from = &room.from)
+}
+
+/// Opens [t] for calls of what the passes made of the same functions, if [code] has that. Returns `false` if the system
+/// gives no memory.
+export positional fn open_passed(room: &Supplies.Supply, code: &TrialCode.Code, t: &Trial) -> bool {
+  if length(code.passed_rows) == 0 { return true }
+  t.passed.module = code.passed
+  t.passed.base = base
+  t.passed.weight = 1
+  return t.passed.open(from = &room.from)
 }
 
 /// The place of the function of [test] in [m], from 1, or 0 where there is nothing to try.
@@ -409,12 +429,53 @@ positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, ima
   return false
 }
 
+// Runs the steps that the passes made of the block for [now], and says whether it fails. What they take says nothing of
+// how long the block takes in the interpreter.
+positional fn passed_fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, now: &Drawn.Input) -> bool {
+  let run = stack(t.run)
+  let spent = t.spent
+  let tired = t.tired
+  let stop = t.stop
+  let line = t.line
+  t.run = t.passed
+  let failed = t.fails_with(&room, &i, &now, t.passed_row - 1 else 0)
+  t.passed_stop = t.stop
+  t.passed_line = t.line
+  t.passed = t.run
+  t.run = run
+  let is_idle = failed and t.passed_stop == .refused and is_idle_claim(&t.passed)
+  t.spent = spent
+  t.tired = tired
+  t.stop = stop
+  t.line = line
+  return failed and not is_idle
+}
+
+// Whether [r] stopped at a claim by which no jump spares its comparison. A pass can move one out of the arm where it
+// holds, or keep it for all lanes where each has an arm of its own, if nobody reads there what does not hold. So that
+// says nothing against the code, and nothing for it either: what the machine code does is asked as always.
+positional fn is_idle_claim(r: &Interpreter.Run) -> bool {
+  let step = r.module.steps.get(r.step) else { return false }
+  let f = r.module.functions.get(r.now.function) else { return false }
+  if step.op != .prove { return false }
+  return not any(for one in f.steps.each(r.module.steps.used()) {
+    one.op == .switch and r.module.operands.get(u64(f.operands.at) + one.operands.at) == step.results.at
+  })
+}
+
 positional fn has_code(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
   return t.nth != 0 and code.runs(image, sat(t.nth - 1))
 }
 
 // The first image whose code fails for [now], or [nowhere].
-positional fn wrong_code(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now: &Drawn.Input) -> u32 {
+positional fn wrong_code(
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+) -> u32 {
+  if t.passed_row != 0 and passed_fails(&room, &i, &t, &now) { return passed_image }
   for image in 0..code.images.count {
     if has_code(&t, &code, image) and code_fails(&t, &code, &i, &now, image) { return image }
   }
@@ -433,6 +494,7 @@ positional fn shows(
 ) -> bool {
   let fails = t.fails_with(&room, &i, &now, f)
   if image == nowhere { return fails }
+  if image == passed_image { return not fails and passed_fails(&room, &i, &t, &now) }
   return not fails and code_fails(&t, &code, &i, &now, image)
 }
 
@@ -618,7 +680,7 @@ positional fn try_one(
   t.failed = is_run and t.fails_with(&room, &i, &now, f)
   if t.failed { return nowhere }
   if is_run { met.note_met(t.run.memory) }
-  let image = wrong_code(&t, &code, &i, &now)
+  let image = wrong_code(&room, &t, &code, &i, &now)
   // The interpreter may not have seen this one. Where it fails too, that is what is told.
   if image != nowhere { t.failed = t.fails_with(&room, &i, &now, f) }
   return image
@@ -647,13 +709,18 @@ export positional fn try_block(
   }
   t.run.clear_cells()
   code.clear_cells()
+  if t.passed_row != 0 {
+    let own: &[u8] = room.zeros(i.bytes)
+    t.passed.memory = &own
+    t.passed.clear_cells()
+  }
   code.ended.steps = code.host.steps
   let now = stack(Drawn.Input)
   if i.items.count == 0 {
     sat(told.examples += 1)
     // One that the interpreter gives up on, and that has no machine code, was not tried at all.
     let failed = t.fails_with(&room, &i, &now, f) or (t.tired and t.nth == 0)
-    let image = if failed then nowhere else wrong_code(&t, &code, &i, &now)
+    let image = if failed then nowhere else wrong_code(&room, &t, &code, &i, &now)
     if failed or image != nowhere { tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures) }
     return
   }
@@ -971,9 +1038,12 @@ positional fn tell(
       and t.stop == .done
       and t.nth != 0
       and code.images.count > 0
-      and wrong_code(&t, &code, &i, &now) == nowhere
+      and wrong_code(&room, &t, &code, &i, &now) == nowhere
   var memory: [u8] = t.run.memory
-  if image != nowhere {
+  if image == passed_image {
+    memory = t.passed.memory
+    t.line = t.passed_line
+  } else if image != nowhere {
     memory = code.frame
     t.line = if code.ended.line != 0 then code.ended.line else Views.read_number(memory, 0, 4, 0u32)
   }
@@ -986,8 +1056,20 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    write_code(&c, &room, &to, &code, &i, test.function, code.isa(image), t.tired)
-    if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
+    if image == passed_image {
+      room.push_all(&to, "The steps that the passes make of it ")
+      room.push_all(&to, if t.passed_stop == .done then "fail in the interpreter" else "stop in the interpreter (")
+      if t.passed_stop != .done {
+        room.push_all(&to, why(t.passed_stop))
+        write_claim(&room, &to, &t.passed)
+        room.push(&to, ')')
+      }
+      room.push_all(&to, " and those that the checker makes do not, which is a fault of `puckc`.")
+    } else {
+      write_code(&c, &room, &to, &code, &i, test.function, code.isa(image), t.tired)
+    }
+    let is_done = if image == passed_image then t.passed_stop == .done else code.ended.way == .returned
+    if is_done { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
     if let out = beyond(&t, &i) {
@@ -1006,6 +1088,29 @@ positional fn tell(
   }
   let is_answer = about(&c, test) == .identity and (memory[Reports.answer_at] else 0) != 0
   room.push(&failures, failure(&c, if is_answer then .answer else about(&c, test), at, to.used()))
+}
+
+// Writes in which function [r] stopped, and at which claim if it was one.
+positional fn write_claim(room: &Supplies.Supply, to: &Lists.List(u8), r: &Interpreter.Run) {
+  let m = &r.module
+  let f = m.functions.get(r.now.function) else { return }
+  let step = m.steps.get(r.step) else { return }
+  if step.op == .prove {
+    room.push_all(&to, ": ")
+    for one in r.handed() {
+      room.push_all(&to, room.decimal(one))
+      room.push(&to, ' ')
+    }
+    room.push_all(&to, "is claimed to be from ")
+    for k in 0..step.extra.count {
+      let at = u64(f.numbers.at) + step.extra.at + k
+      if k != 0 { room.push_all(&to, " to ") }
+      room.push_all(&to, room.decimal(m.numbers.get(at) else 0))
+    }
+  }
+  room.push_all(&to, ", in `")
+  room.push_all(&to, Pir.text(of = &m, symbol = f.name))
+  room.push(&to, '`')
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.
