@@ -36,27 +36,35 @@ export enum Form { none bytes text }
 // The replays of this launch, open as long as it lives: their digests, and where their bytes are. The node reads them
 // here, so a replay that somebody gave the player never lies in the store.
 struct Lent { name: [u8; 32] at: ptr bytes: u64 }
-struct State { count: u32 in 0..=16 all: [Lent; 16] }
+struct State { count: u32 in 0..=16 all: ptr }     // A Lent for each of 16, or null before the first.
 cell state
+
+fn all_lent() -> &[Lent] {
+  let s = &State(address(state))
+  return view_from_pointer(&[Lent], s.all, if s.all == null then 0 else 16)[0..]
+}
+example { size(State) <= 64 }      // A cell has no more.
 
 /// The bytes of the replay [name] of this launch, or nothing if it has none of that name.
 export fn lent(name: [u8; 32]) -> [u8] {
-  let s = &State(address(state))
-  for i in 0..s.count {
-    if s.all[i].name == name { return view_from_pointer([u8], s.all[i].at, min(s.all[i].bytes, greatest(u32))) }
+  let all = all_lent()
+  for i in 0..length(all) {
+    let one = &all[i]
+    if one.name == name and one.at != null { return view_from_pointer([u8], one.at, min(one.bytes, greatest(u32))) }
   }
   return ""
 }
 
 /// Whether [view] is one that [lent] gave, which stays open.
 export fn is_lent(view: ptr) -> bool {
-  let s = &State(address(state))
-  return any(for i in 0..s.count { s.all[i].at == view })
+  let all = all_lent()
+  return view != null and any(for i in 0..length(all) { all[i].at == view })
 }
 
 fn lend(name: [u8; 32], bytes: [u8]) -> bool {
   let s = &State(address(state))
-  let one = &s.all[s.count] else { return false }
+  if s.all == null { s.all = Os.reserve(bytes = 16 * size(Lent)) }
+  let one = &all_lent()[s.count] else { return false }
   one = Lent(name = name, at = address(bytes), bytes = length(bytes))
   s.count = min(s.count + 1, 16)
   return true
