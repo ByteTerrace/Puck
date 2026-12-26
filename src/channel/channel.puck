@@ -121,7 +121,7 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   let path = m.whole(folder)
   Shell.make_folders(m.room.joined([path, "/"]))
   Cas.set_root(at = address(m.room.joined([path, "\0"])))
-  if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") {
+  if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") or not Cas.make_folder("/waiting", "") {
     return refuse("cannot use the store `", path, "`")
   }
   if Serving.open(start = start, root = key, ipv4 = to.ipv4, port = to.port) == none {

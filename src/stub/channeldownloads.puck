@@ -257,7 +257,7 @@ export fn download_object(name: [u8; 32], most: u64) -> Outcome {
     w.abandon()
     return outcome
   }
-  return outcome_of(kept = w.finish(name))
+  return outcome_of(kept = w.finish(folder = .objects, name = name))
 }
 
 fn request_object(name: [u8; 32], most: u64, w: &Cas.Writer) -> Outcome {

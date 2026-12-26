@@ -13,8 +13,9 @@ import SystemErrors
 import Sha256
 import Texts
 
-/// Store subdirectory: published artifacts ([objects]) or machine-local saves and replays ([saves]).
-export enum Folder { objects saves }
+/// Store subdirectory: published artifacts ([objects]), machine-local saves and replays ([saves]), or on the server of
+/// a channel what somebody put there and no head names yet ([waiting]).
+export enum Folder { objects saves waiting }
 
 /// Outcome of reading or writing a store file. On [refused], [failure] returns the OS error description.
 export enum Result {
@@ -145,7 +146,12 @@ fn joined(folder: [u8], after: [u8], name: [u8], end: [u8], suffix: [u8], out: &
 }
 
 fn object_path(folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
-  return path_of(after = if folder == .saves then "/saves/" else "/objects/", name = name, out = &out)
+  let after: [u8] = match folder {
+    objects { "/objects/" }
+    saves { "/saves/" }
+    waiting { "/waiting/" }
+  }
+  return path_of(after = after, name = name, out = &out)
 }
 
 // Duration (500 ms) to retry while another program, such as a scanner or a backup, holds a file (`spec/release.md` §4).
@@ -542,16 +548,16 @@ fn note_draft(what: [u8], name: [u8; 16]) -> bool {
   return note(what = what, path = draft_path(name = name, out = stack([u8; 1024])))
 }
 
-/// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into objects/. Removes the temporary
+/// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into [folder]. Removes the temporary
 /// file and returns [Result.wrong] on mismatch or [Result.refused] on I/O failure.
-export fn finish(w: &Writer, name: [u8; 32]) -> Result {
+export fn finish(w: &Writer, folder: Folder, name: [u8; 32]) -> Result {
   let digest = stack([u8; Sha256.digest_bytes])
   w.hash.finish(digest)
   if digest != name {
     w.abandon()
     return .wrong
   }
-  let kept = w.closed(.now) and w.install(folder = .objects, name = name, flush = .now)
+  let kept = w.closed(.now) and w.install(folder = folder, name = name, flush = .now)
   return if kept then .good else .refused
 }
 
@@ -747,7 +753,24 @@ fn wrote(w: &Writer, bytes: [u8]) -> bool {
 /// Writes [bytes] durably into objects/ if their SHA-256 content digest equals [name].
 export fn put(name: [u8; 32], bytes: [u8]) -> Result {
   let w = stack(Writer)
-  return if w.wrote(bytes) then w.finish(name) else .refused
+  return if w.wrote(bytes) then w.finish(folder = .objects, name = name) else .refused
+}
+
+/// Moves the object [name] from waiting/ to objects/, unless it is there. [settle_published] makes that durable.
+/// Returns `false` after recording any error.
+export fn publish(name: [u8; 32]) -> bool {
+  if has(folder = .objects, name = name) { return true }
+  let from = object_path(folder = .waiting, name = name, out = stack([u8; 1024]))
+  let to = object_path(folder = .objects, name = name, out = stack([u8; 1024]))
+  let renamed = waited(until = waits_until(), get = () { if Os.rename(from = from, to = to) then 1 else 0 })
+  return renamed != 0 or note(what = "rename to", path = to)
+}
+
+/// Puts on the disk what [publish] moved. Returns `false` after recording any error.
+export fn settle_published() -> bool {
+  let objects = path_of(after = "/objects", name = "", out = stack([u8; 1024]))
+  let waiting = path_of(after = "/waiting", name = "", out = stack([u8; 1024]))
+  return sync_dir(path = objects, flush = .now) and sync_dir(path = waiting, flush = .now)
 }
 
 /// Writes machine-local [bytes], which begin with [head], into saves/ under their SHA-256 digest, written to [name].

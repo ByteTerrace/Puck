@@ -57,7 +57,7 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
       let there = ChannelDownloads.endpoint(server = p.server) else { break }
       if not p.connection.connect(there.ipv4, there.port) { continue }
     }
-    if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, method, &to) { return true }
+    if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, &to) { return true }
     p.connection.close()
   }
   Shell.warn("puck-channel: no answer from `")
@@ -66,14 +66,14 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
   return false
 }
 
-positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Answer) -> bool {
+positional fn read_answer(p: &Publisher, m: &Shell.Shell, to: &Answer) -> bool {
   let h = stack(HttpConnections.Head)
   if p.connection.read_head(&m, &h) != .none or h.status == 0 { return false }
   to.status = h.status
   to.tag = h.header("ETag") else ""
   to.body = ""
   let count = h.length else 0
-  if method != "HEAD" and count > 0 {
+  if count > 0 {
     to.body = p.connection.read_body(&m, count) else { return false }
   }
   if h.header_is("Connection", "close") { p.connection.close() }
@@ -139,15 +139,18 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
     let own = stack(Release.Manifest)
     let wrong = Release.manifest(text = text, m = &own)
     if wrong != .none { return refused(Papers.told(wrong)) }
-    for i in 0..length(products) { if not p.upload(&m, products[i].digits, products[i].bytes) { return false } }
-    if not p.upload(&m, m.room.hex(own.signer), p.certificate) { return false }
-
     let condition = if head.status == 404 then "If-None-Match: *\r\n"
         else m.room.joined(["If-Match: \"", m.room.hex(parent_name), "\"\r\n"])
     let headers = m.room.joined(["Content-Type: text/plain; charset=us-ascii\r\n", condition])
+    // Only the server knows what it has: it tells nobody of an object that no head names. So the head goes first, and the
+    // answer says what is missing.
     let swap = stack(Answer)
-    if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
-      return false
+    for turn in 0..2 {
+      if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
+        return false
+      }
+      if swap.status != 409 or turn == 1 { break }
+      if not p.supply(&m, products, m.room.hex(own.signer), swap.body) { return false }
     }
     let name = stack([u8; 32])
     Sha256.hash(data = text, out = name)
@@ -171,12 +174,20 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
   return refused("others changed the head eight times in a row")
 }
 
-// Gives the server an object unless it has it.
+// Gives the server what the lines of [missing] name, of [products] and the certificate, whose hash is [signer].
+positional fn supply(p: &Publisher, m: &Shell.Shell, products: &[Product], signer: [u8], missing: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = missing))
+  while length(r.rest) > 0 bound 1048576 {
+    let digits = r.read_part('\n')
+    var bytes = if digits == signer then p.certificate else ""
+    for i in 0..length(products) { if products[i].digits == digits { bytes = products[i].bytes } }
+    if not p.upload(&m, digits, bytes) { return false }
+  }
+  return true
+}
+
 positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) -> bool {
   let path = m.room.joined(["/o/", digits])
-  let there = stack(Answer)
-  if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return false }
-  if there.status != 404 { return true }
   let put = stack(Answer)
   let kind = "Content-Type: application/octet-stream\r\n"
   if not p.ask(m = &m, method = "PUT", target = path, headers = kind, body = bytes, to = &put) { return false }

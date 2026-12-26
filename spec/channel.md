@@ -37,7 +37,7 @@ Without a wait, a matching tag gives `304` immediately.
 | invalid syntax, channel, lineage, product size, certificate or signature | `422` with the refusal text |
 | missing products or signer certificate | `409` listing missing hashes, one per line |
 
-On `409` supply missing objects. On `412` compare the returned tag with the
+Put the head first: only the server knows what it has, and the `409` says what to supply. Then put it again. On `412` compare the returned tag with the
 proposed head. An exact match already counts as success. Otherwise rebuild
 against the new parent.
 
@@ -45,10 +45,24 @@ against the new parent.
 
 | Request | Response |
 |---|---|
-| `GET` | `200` with bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`, or `404` |
+| `GET` of an object that is given out | `200` with bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`, or `404` |
 | `GET` with one `Range: bytes=<first>-<last>` | `206` with `Content-Range: bytes <first>-<end>/<length>` (inclusive, omitted or oversized last clips to EOF), or `416` with `bytes */<length>` if first is past the last byte |
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
-| `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
+| any of these for one that no head names | `404`, also while it waits |
+| `PUT` | hashes the body: `201` stored, `200` already present, given out or waiting, `422` hash mismatch, `413` over limit |
+
+Anybody can put an object, so the server gives out only what somebody with a key of the channel signed for:
+
+- An object is **given out** once an accepted head, one of its parents or a [build association](#5-build-associations-dbuild_key)
+  names it, or the certificate of one of these. Those lie in `objects/` of the server's store. What a head named stays, since
+  a client that skipped releases needs their [plans and code tables](release.md#which-plans-a-machine-takes).
+- What was put and is named by none **waits** in `waiting/`, and no answer gives a byte of it. A `PUT` of an object that is
+  given out repairs that in its place.
+- To accept a head or a build, the server first checks all of it, the signature last. Then it moves what that names from
+  `waiting/` to `objects/`, syncs both folders, and writes the record. If it ends in between, it has given out only what was
+  signed, and the same request goes on from there.
+- The two folders are all that it knows, so a restart changes nothing. An upload that was cut off goes on with what the next
+  `409` lists. `waiting/` can be emptied while nobody publishes.
 
 The [stub](../src/stub/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
 one byte below the server's default upload limit.
