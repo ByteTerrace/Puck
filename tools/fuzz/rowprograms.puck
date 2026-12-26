@@ -242,7 +242,11 @@ const shapes: [Shape] = [
   Shape(does = .set_intersects, text = "return if BitWords.intersects(a = #a, b = #b) then 1 else 2", of = .words),
   Shape(does = .set_is_subset, text = "return if BitWords.is_subset(a = #b, of = #a) then 1 else 2", of = .words),
   Shape(does = .set_intersection_count, text = "return BitWords.intersection_count(a = #a, b = #b)", of = .words),
-  Shape(does = .set_union, text = "BitWords.union_with(to = #a, other = #b) else { return 3 }\n  return 0", of = .words),
+  Shape(
+    does = .set_union,
+    text = "BitWords.union_with(to = #a, other = #b) else { return 3 }\n  return 0",
+    of = .words,
+  ),
   Shape(does = .set_intersection, text = "BitWords.intersect_with(of = #a, other = #b)\n  return 0", of = .words),
   Shape(does = .set_difference, text = "BitWords.difference_with(from = #a, other = #b)\n  return 0", of = .words),
   Shape(does = .bytes_equal, text = "return if Views.equal(a = #a, b = #b) then 1 else 2", of = .bytes),
