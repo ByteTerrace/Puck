@@ -95,8 +95,10 @@ A program exports `entry`, and an image `e0`, `e1` and so on in the order of its
 | `page.*` `gpu.*` | functions of the page, which only a program takes (§5, §6) |
 
 The address of a function is its place in the table. Each thread has a table and globals of its own and places the
-images there itself, by rows that all of them read ([`Map`](../src/stub/web/launcher/map.puck)). The first section of a
-module is a custom one with the name `puck`, all of it `u32`:
+images there itself, by rows that all of them read ([`Map`](../src/stub/web/launcher/map.puck)). The program waits for no
+helper before it gives an image back. So a helper copies what a row leads to, takes the copy only if the count of all
+changes has not moved meanwhile, and leaves the constants out, which the program has written
+([trials](../tests/imagetrials/imagetrials.mjs)). The first section of a module is a custom one with the name `puck`, all of it `u32`:
 
 ```
 0     bytes of the constants and cells, which are placed at a multiple of 64

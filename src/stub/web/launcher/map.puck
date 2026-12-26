@@ -5,6 +5,7 @@
 raw module Map
 import Cas
 import Cpu
+import ImageStamps
 import ModuleHeads
 import Os
 import Pictures
@@ -175,8 +176,7 @@ fn enter(entries: &[Entry]) -> Pkm.Refusal {
         if let other = &all[row] { waits = waits or other.stamp == 0 }
       }
       if waits { continue }
-      s.last = wrap(s.last + 1)
-      atomic_exchange(u64, address(image.stamp), s.last)
+      ImageStamps.place(stamp = address(image.stamp), last = address(s.last))
       if place_image(nth = entries[i].row) == 0 { return .header }
       sat(left -= 1)
     }
@@ -242,8 +242,9 @@ export fn unmap(mapping: ptr) {
     let e = &entries[i]
     if e.placed {
       if let image = &all[e.row] {
-        s.last = wrap(s.last + 1)
-        atomic_exchange(u64, address(image.stamp), 0)
+        // A helper may be reading the row and what it leads to: it sees by the count that the image went, so nothing is
+        // given back before (`catch_up` of system.js).
+        ImageStamps.take_away(stamp = address(image.stamp), last = address(s.last))
         let _ = place_image(nth = e.row)
         image.bytes = null
       }

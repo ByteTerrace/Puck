@@ -107,7 +107,8 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
   var asked_quit = false
   var ended_ = false
   for i in 0..1000000 {
-    let done = a.left
+    // The last stores of a thread that ended are seen behind this.
+    let done = load_acquire(u32, address(a.left))
     if done >= helpers {
       ended_ = true
       break
