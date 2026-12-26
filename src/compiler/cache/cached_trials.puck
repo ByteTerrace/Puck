@@ -136,7 +136,7 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
 }
 
 // The words of a result.
-const told_words: u32 = 13
+const told_words: u32 = 15
 
 /// What the blocks run as.
 export enum Side: u8 { native = 0 web = 1 }
@@ -207,11 +207,14 @@ positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: Trial
     host.windows,
     host.native,
     host.invites,
-    host.web != null
+    host.web != null,
+    host.passes != null
   ]) {
     room.push(&to, if is then 1 else 0)
   }
   for n in stack([host.stack, host.steps]) { room.push_all(&to, [wrap(u32(n)), wrap(u32(n >> 32))]) }
+  // By its address nobody knows what makes these.
+  if host.passes != null { put_text(&room, &to, OwnCode.passes) }
   host.answers.put(&room, &to)
 }
 
@@ -291,6 +294,8 @@ positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
   to.web = words[11] & 4 != 0
   to.stepped = words[11] & 8 != 0
   to.long = words[12]
+  to.unpassed = words[13]
+  to.idle = words[14]
   return true
 }
 
@@ -314,7 +319,9 @@ export positional fn put(held: &ResultCaches.Cache, key: [u8], told: Tried.Told)
           | (if told.upper then 2 else 0)
           | (if told.web then 4 else 0)
           | (if told.stepped then 8 else 0),
-      told.long
+      told.long,
+      told.unpassed,
+      told.idle
     ],
   )
 }
@@ -436,11 +443,12 @@ example {
     steps = 0,
     invites = false,
     web = ptr(8),
+    passes = null,
     answers = Answered.Answers(first = (1, 2, 3, 4), one = (5, 0, 0, 0), saved = 7),
   )
   let was = stack(Lists.List(u32))
   put_host(&room, &was, host)
-  for k in 0..18 {
+  for k in 0..19 {
     var other = host
     if k == 0 { other.call = null }
     if k == 1 { other.stack = 1 << 27 }
@@ -459,7 +467,8 @@ example {
     if k == 14 { other.native = false }
     if k == 15 { other.browser.module = ptr(8) }
     if k == 16 { other.steps = 1 }
-    if k == 17 { other.invites = true }
+    if k == 17 { other.passes = ptr(8) }
+    if k == 18 { other.invites = true }
     let now = stack(Lists.List(u32))
     put_host(&room, &now, other)
     now.used() != was.used()
@@ -504,6 +513,8 @@ example {
     web = true,
     stepped = true,
     long = 10,
+    unpassed = 11,
+    idle = 12,
   )
   let now = stack(Tried.Told)
   not find(&held, key, &now)

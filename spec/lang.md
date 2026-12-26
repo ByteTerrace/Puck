@@ -331,6 +331,12 @@ and view lengths with `< <= == >= >`. Join facts with `and`. Use
 clauses (`T047`). Facts belong to the signature, after any type constraints
 in a separate `where`. External, foreign and question entries exclude them.
 
+What a clause says of two parameters, as `length(a) == length(b)`, `taken <= bag` or `i + 1 <= n`, the machine code
+rests on too ([PIR](pir.md#functions-that-rest-on-what-they-say-of-their-parameters)): a loop over `a` that reads `b` works in
+lanes without `if length(a) != length(b) { return false }` in front. So it does on what one says of a parameter and a
+number, as `length(a) >= 200`. A sum of two parameters, a multiple or a struct's own `where` helps the checker alone.
+Whoever calls an `export` of an image from outside of Puck is trusted: nothing asks the `where` there.
+
 A struct's `where` follows `}`. Defaults (including zero in `stack`),
 constructors and member writes must preserve it (`R021`). For `where low <= high`,
 update coupled members together with `s = Span(low = a, high = b)`.
@@ -569,9 +575,10 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
 - The table can be exported, also with functions that only its module can name. It cannot be exported if they take
   `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
 
-A call is a search among the elements, as in a [`match`](#match), with a call of each function at its end, so the
+A call asks which function it is as a [`match`](#match) asks for its arm, with a call of each function at its end, so the
 compiler can put short ones into the caller. Shaders have it too. Where few functions stand at many places a table of
-bytes says first which of them it is.
+bytes says first which of them it is. Of eight functions or more the place then goes to its call by
+[one jump](#many-ways-from-one-number), so 4,096 places for 32 functions take 8 KiB.
 
 ### A type left open
 
@@ -674,11 +681,57 @@ fn length_of(op: u8) -> u32 {
   of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
-- The order of the other arms changes nothing. The arm is searched with about as
-  many comparisons as the binary logarithm of the stretches of numbers. Up to 16
-  variants of an enum are tried in the order of the arms.
+- The order of the other arms changes nothing in what a `match` does. Its cost it can change over an enum of up to 16
+  variants that gets [no table](#many-ways-from-one-number): there the arms are asked for in their order, so the frequent
+  ones belong in front. Any other `match` is searched, or goes through a table.
 
 Text, `bool` and fixed-point numbers have no arms (`T030`).
+
+### Many ways from one number
+
+Code that goes one of many ways by a number is one jump through a table, or a few comparisons with a jump each,
+whichever [costs less](../src/compiler/crossroads.puck). It does not matter how it is written:
+
+```puck
+fn by_match(op: u8, x: u32) -> u32 {
+  match op & 7 {
+    0 { return x }
+    1 { return ~x }
+    2 { return x / 3 }
+    3 { return x / 5 }
+    4 { return x / 7 }
+    5 { return x / 9 }
+    6 { return x / 11 }
+    7 { return 0 }
+  }
+}
+fn by_chain(op: u8, x: u32) -> u32 {
+  let k = op & 7
+  if k == 0 { return x } else if k == 1 { return ~x } else if k == 2 { return x / 3 } else if k == 3 { return x / 5 }
+  else if k == 4 { return x / 7 } else if k == 5 { return x / 9 } else if k == 6 { return x / 11 }
+  return 0
+}
+```
+
+- It is a table where the comparisons tell eight stretches of numbers apart or more and ask three questions or more on the
+  way to an arm in the mean, whether a [`workload`](#what-a-function-usually-gets) counted them or not. All numbers between
+  two that are named are one stretch. With fewer, comparisons cost less: a processor learns them better than one jump to
+  many places.
+- Every question of such a search compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
+  and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
+  does a call, a write or a loop between two questions, and what stands behind that can be a search of its own.
+- A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
+  to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
+  that, the whole search stays comparisons, wherever these stand in the source.
+- A number that cannot lie outside of the table goes there without a comparison: `code[at]` of bytes with an arm for each
+  of the 256, `op >> 4` of a byte, `n & 7`. Any other one is compared once, also the number of a variant and one whose type
+  or function [states a range](#proofs-and-lifetimes): a [claim](pir.md#312-one-of-many-ways) leads no jump.
+- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants that
+  a search in front gives, the jump goes by the number behind that: one load or one search less. Nothing else is looked
+  through, and a search in front only if nobody else reads what it gives. Otherwise both stay comparisons.
+- A choice that only gives one of a few numbers has no jump at all.
+
+Shaders have comparisons alone.
 
 ### A match as a value
 

@@ -22,6 +22,7 @@ import Lists
 import Messages
 import Pages
 import PassProofs
+import Passed
 import Pir
 import Priced
 import Programs
@@ -76,29 +77,11 @@ positional fn make(d: &Desk, m: &Pir.Module, roots: [u32], told: &Texts.Writer) 
   from = p.was
   Edited.own_rows(&rows, &from)
   if not Programs.weave(&d.code, &d.made, &from, roots, &d.linker, stack(BuildCaches.Cache), &told) { return false }
-  let to = &p.now
-  to = from
-  Edited.own_rows(&rows, &to)
   let l = &d.linker
   l.names = Selection.index(&l.room, &from)
-  let body = stack(Pir.Body)
-  for k in 0..from.functions.count {
-    let f = from.functions.get(k) else { break }
-    // What only a shader runs has no code of a processor.
-    if f.effect == .gpu or f.steps.count == 0 { continue }
-    if not l.bench.passed(&from, l.names, l.terms.used(), f, l.target, &body) {
-      told.write("the passes had too little memory")
-      return false
-    }
-    let made = stack(Pir.begin(of = &to))
-    rows.push_all(&to.steps, body.steps)
-    rows.push_all(&to.values, body.values)
-    rows.push_all(&to.regions, body.regions)
-    rows.push_all(&to.operands, body.operands)
-    rows.push_all(&to.numbers, body.numbers)
-    rows.push_all(&to.names, body.names)
-    Pir.finish(of = &to, function = &made)
-    if let own = &to.functions.used()[k] { own.take_code(made) }
+  if not Passed.make(&l, &from, l.target.upper, &p.now) {
+    told.write("the passes had too little memory")
+    return false
   }
   p.index(&rows)
   if rows.short { told.write("there was too little memory") }

@@ -88,6 +88,7 @@ export struct Home {
   at: u32 = 0      // The bytes before it.
   region: u32 = 0  // Where that became so.
   proof: u32 = 0   // The step that proves something of it, and one more, or 0.
+  tied: bool = false       // Whether one of the proofs of it says what it is at most.
   like: u32 = 0    // The value without that proof.
   param: u32 = 0   // The parameter that it was, from 1, or 0.
 }
@@ -255,6 +256,9 @@ positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.M
   return false
 }
 
+// How many numbers [tell_head] writes for a parameter.
+const told_each: u32 = 13
+
 // Puts what the function in row [row] takes behind [to], and has one of which there is only the head take that.
 positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.List(u32)) {
   let f = m.functions.get(row) else { return }
@@ -262,19 +266,44 @@ positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.Li
   let values = f.values.each(m.values.used())
   for k in 0..length(params) {
     let type = (values[k] else Pir.Value()).type
-    c.rows.push_all(&to, stack([u32(u8(type.kind)), type.lanes, params[k].holds, params[k].times]))
+    let one = params[k]
+    c.rows.push_all(
+      &to,
+      stack([
+        u32(u8(type.kind)),
+        type.lanes,
+        one.holds,
+        one.times,
+        one.top.of,
+        wrap(u32(one.top.less)),
+        one.second_top.of,
+        wrap(u32(one.second_top.less)),
+        if one.ends.is_said then 1 else 0,
+        wrap(u32(one.ends.low)),
+        wrap(u32(one.ends.low >> 32)),
+        wrap(u32(one.ends.high)),
+        wrap(u32(one.ends.high >> 32))
+      ]),
+    )
   }
 }
 
 positional fn put_head(c: &Edited.Code, m: &Pir.Module, own: Own, row: u32, told: [u32]) {
   let f = &m.functions.used()[row] else { return }
-  let count = wrap(u32(length(told) / 4))
+  let count = wrap(u32(length(told) / told_each))
   f.params = Spans.Span(at = m.params.count, count = count)
   f.values = Spans.Span(at = m.values.count, count = count)
   for k in 0..count {
-    let one = told[4 * k..][0..4] else { return }
+    let one = told[told_each * k..][0..told_each] else { return }
     let kind = Kinds.Kind(wrap(u8(one[0]))) else .none
-    c.rows.push(&m.params, Pir.Param(holds = one[2], times = one[3]))
+    let top = Pir.Top(of = one[4], less = wrap(i32(one[5])))
+    let second = Pir.Top(of = one[6], less = wrap(i32(one[7])))
+    let ends = Pir.Ends(
+      is_said = one[8] != 0,
+      low = u64(one[9]) | (u64(one[10]) << 32),
+      high = u64(one[11]) | (u64(one[12]) << 32),
+    )
+    c.rows.push(&m.params, Pir.Param(holds = one[2], times = one[3], top = top, second_top = second, ends = ends))
     c.rows.push(&m.values, Pir.Value(type = Pir.vector(kind = kind, lanes = wrap(u8(one[1]))), step = nowhere))
   }
   let whole = Pir.Region(params = Spans.Span(at = 0, count = count), owner = nowhere)
@@ -531,6 +560,12 @@ positional fn lay(c: &Edited.Code, w: &Work, homes: &[Home], values: [u32], bloc
   }
 }
 
+// [top] where the parameters stand at [places], from 1 on. Nothing is said of a number that lies in a block, for 0.
+positional fn moved(top: Pir.Top, places: [u32]) -> Pir.Top {
+  let place = places[top.of] else 0
+  return if place == 0 then Pir.Top() else Pir.Top(of = place - 1, less = top.less)
+}
+
 // Has the function take what [own] says.
 positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   let row = wrap(own.row - 1)
@@ -543,7 +578,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   if own.gives != 0 {
     let value = c.fresh(pointer, nowhere, "given", 0)
     c.room.push(&params, value)
-    c.room.push(&rows, Pir.Param())
+    c.room.push(&rows, Pir.Param(holds = own.gives))
     w.out = add_block(&c, &w, Block(pointer = value, bytes = own.gives, given = true))
   }
   // Where each parameter that is left stands now.
@@ -571,6 +606,12 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   }
   for i in 0..rows.count {
     let one = &rows.used()[i] else { break }
+    one.top = moved(one.top, places)
+    one.second_top = moved(one.second_top, places)
+    if one.top.of == nowhere {
+      one.top = one.second_top
+      one.second_top = Pir.Top()
+    }
     if one.times == nowhere { continue }
     let place = places[one.times] else 0
     // What is counted by a number in a block is not said here.
@@ -604,15 +645,39 @@ positional fn read_all(c: &Edited.Code, w: &Work, at: u32) {
 // A value of its own for [value], which the step [at] is to read, with [calls] calls before it: one that was read since
 // the last of them, or a new one.
 positional fn read(c: &Edited.Code, w: &Work, value: u32, at: u32, calls: u32) -> u32 {
+  return proved(&c, &w, value, at, calls, most_proofs)
+}
+
+// How many proofs of one value, and of what they say it is at most, are looked for behind each other.
+const most_proofs: u32 = 40
+
+positional fn proved(
+  c: &Edited.Code,
+  w: &Work,
+  value: u32,
+  at: u32,
+  calls: u32,
+  left: u32 in 0..=most_proofs,
+) -> u32 depth most_proofs + 1 bound 65536 {
   let own = home(&w, value)
   if own.proof == 0 { return known(&c, &w, value, at, calls) }
   let there = found(&c, &w, value, at, calls)
   if there != nowhere { return there }
   let point = above(&c, &w, own.region, at)
-  let first = known(&c, &w, own.like, point, calls)
   var step = c.step(own.proof - 1)
   step.mark = c.step(at).mark
-  return note(&c, &w, value, step, [first], point, calls)
+  if not own.tied or left == 0 {
+    return note(&c, &w, value, step, [known(&c, &w, own.like, point, calls)], point, calls)
+  }
+  // What it is at most was said by one of the proofs before the last, so all of them stand here again. Behind the last
+  // of [most_proofs] that is left out, and a call that needs it then stops with a message of [Verifier]: nothing rests on
+  // it unasked.
+  let reads = stack([u32; 2])
+  let count = min(step.operands.count, 2)
+  for k in 0..count {
+    reads[k] = proved(&c, &w, c.stand(c.read_at(own.proof - 1, k)), point, calls, left - 1)
+  }
+  return note(&c, &w, value, step, reads[0..count], point, calls)
 }
 
 // The same for a value of which no step proves anything. For a pointer it says what is known to lie behind it.
@@ -707,6 +772,7 @@ positional fn prove(c: &Edited.Code, w: &Work, at: u32) {
   // What was proved of it before holds too, but the last says more.
   if own.proof == 0 { own.like = like }
   own.proof = wrap(at + 1)
+  own.tied = own.tied or c.step(at).operands.count > 1
   own.param = 0
   own.region = c.place(at).region
   w.homes[made] = own else { return }
@@ -931,12 +997,15 @@ positional fn holding(c: &Edited.Code, w: &Work, values: [u32], at: u32) -> Foun
 
 positional fn call(c: &Edited.Code, w: &Work, at: u32) {
   let own = w.all[c.step(at).symbol] else Own()
+  let values = c.room.copy(c.reads(at))
   if not own.changes {
     read_all(&c, &w, at)
+    count_again(&c, &w, at, values, c.room.copy(c.reads(at)))
     return
   }
-  let values = c.room.copy(c.reads(at))
   let reads = stack(Lists.List(u32))
+  // What each value is now that goes along by itself.
+  let nows: &[u32] = c.room.zeros(length(values))
   let region = c.place(at).region
   if own.gives != 0 {
     let gives = c.room.copy(c.gives(at))
@@ -949,14 +1018,51 @@ positional fn call(c: &Edited.Code, w: &Work, at: u32) {
   let parts = own.parts.of(w.parts.used()) else []
   for part in parts {
     if part.count == 1 {
-      c.room.push(&reads, read(&c, &w, values[k] else nowhere, at, w.calls))
+      let now = read(&c, &w, values[k] else nowhere, at, w.calls)
+      nows[k] = now else { return }
+      c.room.push(&reads, now)
     } else {
+      for i in k..wrap(k + part.count) { nows[i] = nowhere else { return } }
       let found = holding(&c, &w, values[k..][0..part.count] else [], at)
       c.room.push(&reads, address(&c, &w, found.block, found.at, at))
     }
     wrap(k += part.count)
   }
   c.set_reads(at, reads.used())
+  count_again(&c, &w, at, values, nows)
+}
+
+// Says of the pointers that the call [at] takes what is known to lie behind them, where that is counted by a number that
+// was read before another call and is read again for this one. The call took [values], which are [nows] now.
+positional fn count_again(c: &Edited.Code, w: &Work, at: u32, values: [u32], nows: [u32]) {
+  for now in nows {
+    let step = c.step(c.maker(now))
+    if now == nowhere or step.op != .offset or step.holds == 0 or step.operands.count != 2 { continue }
+    let was = c.read_at(c.maker(now), 1)
+    if any(for one in nows { one == was }) { continue }
+    var counted = nowhere
+    for k in 0..length(values) {
+      if is_read_of(&w, was, values[k]) { counted = nows[k] else nowhere }
+    }
+    if counted == nowhere { continue }
+    let made = c.fresh(c.type(now), now, "'n", wrap(w.reads.count + 1))
+    let _ = c.add(Pir.Step(op = .offset, holds = step.holds, mark = c.step(at).mark), [now, counted], [made], at)
+    for k in 0..c.step(at).operands.count {
+      let place = u64(c.step(at).operands.at) + k
+      if c.read_at(at, k) == now { c.operands.used()[place] = made else { return } }
+    }
+  }
+}
+
+// Whether [one] was read of the value [of].
+positional fn is_read_of(w: &Work, one: u32, of: u32) -> bool {
+  var row = w.heads[of] else 0
+  while row != 0 bound nowhere {
+    let read = w.reads.get(wrap(row - 1)) else { break }
+    if read.value == one { return true }
+    row = read.before
+  }
+  return false
 }
 
 // How many of [values], from the first on, a step takes by one address: a call as a struct, the end of the function as
@@ -1634,6 +1740,8 @@ positional fn settle(c: &Edited.Code, w: &Work) {
     c.operands.used()[place] = if root.pointer == nowhere then w.area else root.pointer else { return }
     let row = &c.steps.used()[spot.step] else { return }
     row.number = i64(wrap(root.at + found.at + spot.at))
+    // Nobody sees how much lies behind an address that a branch chose.
+    if root.flows != 0 and row.op == .offset { row.holds = sat(root.bytes - wrap(found.at + spot.at)) }
   }
 }
 

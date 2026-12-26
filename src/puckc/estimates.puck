@@ -196,7 +196,7 @@ export positional fn steps_of(
   to: &Lists.List(Instructions.Step),
 ) {
   let code = b.linked.text.used()
-  let end = u64(placed.offset) + length(placed.piece.bytes)
+  let end = u64(placed.offset) + Linker.code_bytes(placed.piece)
   var at = placed.offset
   while at < end bound nowhere {
     let step = Instructions.read(code, at) else { return }
@@ -298,7 +298,7 @@ export positional fn listing(
   let roots = stack([u32; 1])
   roots[0] = again
   let is_made = b.open(&m.system, upper)
-      and (if called then b.make_called(&m.system, &s.merge.room, &s.merge.to, again)
+      and (if called then b.make_called(&m.system, &s.merge.room, &s.merge.to, roots)
           else b.make(&m.system, &s.merge.to, roots, false))
   if not is_made {
     let trouble = b.trouble()
@@ -310,6 +310,90 @@ export positional fn listing(
   b.close()
   s.close()
   return 0
+}
+
+// The name that stands for all modules of the standard library.
+const library_name: [u8] = "std"
+
+/// Whether [asked] is no function but a module, or the standard library ([called_all]).
+export positional fn is_whole(asked: [u8]) -> bool { return not any(for c in asked { c == '.' }) }
+
+/// `puckc ask <Module> --code --called [--upper]`: makes the code of all functions that a module shows, or each module
+/// of the standard library, as a program has them that calls them, and says how much that is. That finds what no caller
+/// of today asks for: code that the compiler makes for a caller of its own and cannot prove.
+export positional fn called_all(m: &Shell.Shell, words: [Shell.Path], upper: bool) -> u32 {
+  let asked = (words[0] else Shell.Path()).text
+  let library = stack(Workspace.Library)
+  Workspace.open_library(&m, &library)
+  let paths = stack(Lists.List(Shell.Path))
+  m.room.push_all(&paths, words[1..] else [])
+  let names = stack(Lists.List([u8]))
+  if asked != library_name { m.room.push(&names, asked) }
+  for one in library.volumes.used() {
+    if one.name != asked and asked != library_name { continue }
+    if asked == library_name { m.room.push(&names, one.name) }
+    m.room.push(&paths, Shell.Path(text = one.path))
+  }
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  s.asked = .signatures
+  if not SessionCache.check_here(&m, &s, false) {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  if Messages.say(&m, &s) { return 1 }
+  var functions: u64 = 0
+  var bytes: u64 = 0
+  var is_wrong = false
+  for name in names.used() {
+    let part = s.find(name) else { return Workspace.refuse(first = "no module found in `", second = name, third = "`") }
+    let made = put_called(&m, &s, part, upper) else {
+      is_wrong = true
+      continue
+    }
+    wrap(functions += made.functions)
+    wrap(bytes += made.bytes)
+  }
+  s.close()
+  if is_wrong { return 1 }
+  let first = m.room.joined([
+    m.room.decimal(functions),
+    " functions of `",
+    asked,
+    "`, as programs have them that call them: "
+  ])
+  Shell.say(m.room.joined([first, m.room.decimal(bytes), " bytes with all that they call.\n"]))
+  return 0
+}
+
+// How many functions were made for callers, and how many bytes they have with all that they call.
+struct Called { functions: u32 = 0 bytes: u64 = 0 }
+
+// Makes the code of all functions that the module at [part] shows for callers. Says why if there is none.
+positional fn put_called(m: &Shell.Shell, s: &Sessions.Session, part: u32, upper: bool) -> Called? {
+  let rows = stack(Lists.List(Priced.Row))
+  let symbols = stack(Lists.List(u32))
+  if not Priced.list(&s, part, &rows) { return Called() }
+  let whole = stack(Pir.Module)
+  whole = s.merge.to
+  for row in rows.used() {
+    let f = Pir.function(of = &whole, symbol = row.symbol) else { continue }
+    let is_met = any(for one in symbols.used() { one == row.symbol })
+    if row.symbol != 0 and f.takes.count == 0 and not is_met { m.room.push(&symbols, row.symbol) }
+  }
+  var all = Called(functions = symbols.count)
+  if symbols.count == 0 { return all }
+  let b = stack(Priced.Bench)
+  let is_made = b.open(&m.system, upper) and b.make_called(&m.system, &s.merge.room, &whole, symbols.used())
+  if is_made {
+    all.bytes = b.linked.text.count
+  } else {
+    let _ = Workspace.refuse(first = "no code: ", second = b.trouble(), third = "")
+  }
+  b.close()
+  return if is_made then all else none
 }
 
 // The first parameter of the function [name] that is a function, or nothing.
@@ -448,4 +532,5 @@ positional fn say_listing(
       placed.piece.told,
     )
   }
+  Codes.write_tables(&p, placed.piece)
 }

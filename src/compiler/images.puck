@@ -166,6 +166,7 @@ export positional fn make(w: &Work, cache: &BuildCaches.Cache, told: &Texts.Writ
     if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &cache, &told) { return false }
   }
   w.spent.splitting = lap(&w)
+  Programs.free_roots(&w.code, &w.made, &m, w.roots.used())
   if w.system == .web { return w.make_web(&told, &by) }
   if w.through != .nothing and not w.go_through(&told, &by) { return false }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &cache, &told) { return false }

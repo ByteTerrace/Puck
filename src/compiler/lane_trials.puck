@@ -271,7 +271,7 @@ positional fn plays(nth: u32 in 0..length(loops), upper: bool) -> bool {
   let terms = stack(Lists.List(Rules.Term))
   if Rules.read(text = OperatorRules.table, to = &terms, from = &kept.source) != none { return false }
   let bench = stack(Backend.Bench)
-  bench.code.arena.over(stack([u8; 524288]))
+  bench.code.arena.over(stack([u8; 1048576]))
   bench.code.room.open(&bench.code.arena.source)
   let body = stack(Pir.Body)
   let f = m.functions.get(0) else { return false }

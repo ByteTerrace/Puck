@@ -447,6 +447,7 @@ positional fn do_round(r: &Run, m: &Shell.Shell, nth: u32) -> u32 {
       if r.json then "--json\0" else "",
       if m.tries_web then "--web\0" else "",
       if m.scribbles then "--scribble\0" else "",
+      if m.tries_passes then "--passes\0" else "",
       if m.invites then "--invited\0" else "",
       m.held_cache()
     ])

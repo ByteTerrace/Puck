@@ -10,6 +10,7 @@
 /// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on Zen
 /// 4.
 raw module Priced
+import Closed
 import Arenas
 import Backend
 import BuildCaches
@@ -131,26 +132,30 @@ export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
 }
 
-/// Makes the code of the function [symbol] of [m] as a program has it that calls it, with that of all that it reaches:
-/// a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`). [make]
-/// has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands over,
-/// and the function goes into none. [r] has the rows of [m]. Returns `false` too for a function that is given
+/// Makes the code of the functions [symbols] of [m] as a program has them that calls them, with that of all that they
+/// reach: a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`).
+/// [make] has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands
+/// over, and none of them goes into another. [r] has the rows of [m]. Returns `false` too for a function that is given
 /// functions.
 export positional fn make_called(
   b: &Bench,
   by: &Pages.System,
   r: &Supplies.Supply,
   m: &Pir.Module,
-  symbol: u32,
+  symbols: [u32],
 ) -> bool {
-  let f = Pir.function(of = &m, symbol = symbol) else { return false }
-  if f.takes.count != 0 { return false }
-  let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
+  let callers = stack(Lists.List(u32))
+  for one in symbols {
+    let f = Pir.function(of = &m, symbol = one) else { return false }
+    if f.takes.count != 0 { return false }
+    let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
+    r.push(&callers, caller)
+  }
   let nothing = stack(BuildCaches.Cache)
   let told = stack(Texts.Writer(to = &b.why))
-  let is_done = Programs.weave_apart(&b.code, &b.made, &m, [caller], [symbol], &b.linker, &nothing, &told)
+  let is_done = Programs.weave_apart(&b.code, &b.made, &m, callers.used(), symbols, &b.linker, &nothing, &told)
   b.why_bytes = told.used
-  return is_done and b.link(&by, &m, [caller], &nothing)
+  return is_done and b.link(&by, &m, callers.used(), &nothing)
 }
 
 /// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
@@ -599,7 +604,18 @@ positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -
   for k in 0..count {
     put_value(&r, &m, &own, k, closed((body.values[k] else Pir.Value()).type), nowhere)
     r.push(&m.operands, k)
-    r.push(&m.params, Pir.Param())
+    // Whoever measures it gives what the function rests on.
+    let param = body.params[k] else Pir.Param()
+    let behind = Closed.measure_with(&m, param.behind, Closed.Extent(bytes = 4, align = 4)).bytes
+    let holds = if param.behind == 0 then param.holds else u32(min(behind, greatest(u32)))
+    let says = Pir.Param(
+      holds = holds,
+      times = param.times,
+      top = param.top,
+      second_top = param.second_top,
+      ends = param.ends,
+    )
+    r.push(&m.params, says)
   }
   for k in 0..f.gives.count {
     let type = closed((gives[k] else Pir.Outcome()).type)

@@ -199,6 +199,15 @@ export positional fn put_function(
         bit(one.binding.numbered),
         one.holds,
         one.times,
+        one.top.of,
+        wrap(u32(one.top.less)),
+        one.second_top.of,
+        wrap(u32(one.second_top.less)),
+        bit(one.ends.is_said),
+        wrap(u32(one.ends.low)),
+        wrap(u32(one.ends.low >> 32)),
+        wrap(u32(one.ends.high)),
+        wrap(u32(one.ends.high >> 32)),
         behind
       ]),
     )
@@ -214,7 +223,11 @@ export positional fn put_function(
   }
   for one in body.values { put(&room, &to, stack([word_of(one.type), one.step, one.region])) }
   for one in body.regions {
-    put(&room, &to, stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent]))
+    put(
+      &room,
+      &to,
+      stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent, one.beside, one.often]),
+    )
   }
   put(&room, &to, body.operands)
   for one in body.numbers { put_number(&room, &to, one) }

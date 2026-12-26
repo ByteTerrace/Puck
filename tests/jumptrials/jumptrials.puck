@@ -1,0 +1,218 @@
+/// Runs jumps through tables with numbers that break what is claimed of them, as a program and on this processor:
+///
+///     bootstrap/seed/puckc link tests/jumptrials src/std src/stub/faults.puck src/stub/gates.puck src/stub/win --platform windows --out out/jumptrials.exe
+///     out/jumptrials.exe
+///
+/// Such a number has to run one of the arms (`spec/pir.md`, `switch`). It ends with 0 if all did, and with a message
+/// and 1, or by a fault of the processor, if a jump read behind its table. For Linux it is `src/stub/linux` and
+/// `--platform linux`, and `--upper` has the jumps of ISA 2.
+///
+/// No `example` can ask this: the interpreter stops where a claim does not hold, so nothing is asked of the machine
+/// code there. Nor does `puckc proofs --passes` see it, which reads the steps above the machine code. The trial of
+/// `CrossroadTrials` reads whether [Selection] wrote a comparison, and this one runs what was written.
+raw module JumpTrials takes Arenas, Bytes, Cpu, Faults, Gates, Heaps, Memory, Os, Pages, Native
+import Os
+
+// A view says of what lies in memory that it is one of these, and nobody checks it.
+struct Claimed {
+  few: u32 in 0..=15
+  byte: u32 in 0..=255
+  half: u32 in 0..=65535
+  wide: u64 in 0..=255
+  eight: u64 in 200..=207
+}
+
+enum Kind: u8 { a = 0 b = 1 c = 2 d = 3 e = 4 f = 5 g = 6 h = 7 i = 8 j = 9 k = 10 l = 11 m = 12 n = 13 o = 14 p = 15 }
+
+const divisors: [u32; 16] = [5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 17, 19, 21, 22, 23, 25]
+
+// The number fits a byte by its claim, so the step that cuts it is no instruction.
+fn by_few(k: Claimed, x: u32) -> u32 {
+  match u8(k.few) {
+    0 { return x / 5 }
+    1 { return x / 6 }
+    2 { return x / 7 }
+    3 { return x / 9 }
+    4 { return x / 10 }
+    5 { return x / 11 }
+    6 { return x / 12 }
+    7 { return x / 13 }
+    8 { return x / 14 }
+    else { return x / 25 }
+  }
+}
+
+fn by_all(k: Claimed, x: u32) -> u32 {
+  match k.few {
+    0 { return x / 5 }
+    1 { return x / 6 }
+    2 { return x / 7 }
+    3 { return x / 9 }
+    4 { return x / 10 }
+    5 { return x / 11 }
+    6 { return x / 12 }
+    7 { return x / 13 }
+    8 { return x / 14 }
+    9 { return x / 15 }
+    10 { return x / 17 }
+    11 { return x / 19 }
+    12 { return x / 21 }
+    13 { return x / 22 }
+    14 { return x / 23 }
+    else { return x / 25 }
+  }
+}
+
+fn by_byte(k: Claimed, x: u32) -> u32 {
+  match u8(k.byte) >> 4 {
+    0 { return x / 5 }
+    1 { return x / 6 }
+    2 { return x / 7 }
+    3 { return x / 9 }
+    4 { return x / 10 }
+    5 { return x / 11 }
+    6 { return x / 12 }
+    7 { return x / 13 }
+    8 { return x / 14 }
+    9 { return x / 15 }
+    10 { return x / 17 }
+    11 { return x / 19 }
+    12 { return x / 21 }
+    13 { return x / 22 }
+    14 { return x / 23 }
+    else { return x / 25 }
+  }
+}
+
+fn by_half(k: Claimed, x: u32) -> u32 {
+  match u16(k.half) >> 12 {
+    0 { return x / 5 }
+    1 { return x / 6 }
+    2 { return x / 7 }
+    3 { return x / 9 }
+    4 { return x / 10 }
+    5 { return x / 11 }
+    6 { return x / 12 }
+    7 { return x / 13 }
+    8 { return x / 14 }
+    9 { return x / 15 }
+    10 { return x / 17 }
+    11 { return x / 19 }
+    12 { return x / 21 }
+    13 { return x / 22 }
+    14 { return x / 23 }
+    else { return x / 25 }
+  }
+}
+
+fn by_wide(k: Claimed, x: u32) -> u32 {
+  match u8(k.wide) >> 4 {
+    0 { return x / 5 }
+    1 { return x / 6 }
+    2 { return x / 7 }
+    3 { return x / 9 }
+    4 { return x / 10 }
+    5 { return x / 11 }
+    6 { return x / 12 }
+    7 { return x / 13 }
+    8 { return x / 14 }
+    9 { return x / 15 }
+    10 { return x / 17 }
+    11 { return x / 19 }
+    12 { return x / 21 }
+    13 { return x / 22 }
+    14 { return x / 23 }
+    else { return x / 25 }
+  }
+}
+
+fn by_eight(k: Claimed, x: u32) -> u32 {
+  match k.eight {
+    200 { return x / 5 }
+    201 { return x / 6 }
+    202 { return x / 7 }
+    203 { return x / 9 }
+    204 { return x / 10 }
+    205 { return x / 11 }
+    206 { return x / 12 }
+    else { return x / 25 }
+  }
+}
+
+fn by_kind(k: Kind, x: u32) -> u32 {
+  match k {
+    a { return x / 5 }
+    b { return x / 6 }
+    c { return x / 7 }
+    d { return x / 9 }
+    e { return x / 10 }
+    f { return x / 11 }
+    g { return x / 12 }
+    h { return x / 13 }
+    i { return x / 14 }
+    j { return x / 15 }
+    k { return x / 17 }
+    l { return x / 19 }
+    m { return x / 21 }
+    n { return x / 22 }
+    o { return x / 23 }
+    p { return x / 25 }
+  }
+}
+
+entry(start: ptr) -> u32 {
+  let word = stack([u8; 64])
+  // No pass knows this number, which is 0 without an argument.
+  let none = u64(length(Os.argument(start = start, index = 1, to = &word) else ""))
+  let numbers = stack([
+    3u64,
+    14,
+    15,
+    16,
+    200,
+    207,
+    208,
+    255,
+    256,
+    4095,
+    5000,
+    65535,
+    65536,
+    70000000,
+    0x7FFFFFFF,
+    0x80000000,
+    0xFFFFFFF0,
+    0xFFFFFFFF,
+    0x100000003,
+    1 << 52,
+    1 << 63,
+    greatest(u64)
+  ])
+  let bytes = stack([u64; size(Claimed) / 8 + 1])
+  var wrong: u32 = 0
+  for number in numbers {
+    let own = wrap(number + none)
+    let low = wrap(u32(own))
+    store(u32, address(bytes), low)
+    store(u32, address(bytes) + 4, low)
+    store(u32, address(bytes) + 8, low)
+    store(u64, address(bytes) + 16, own)
+    store(u64, address(bytes) + 24, own)
+    let k = view_from_pointer([Claimed], address(bytes), 1)[0]
+    let kind = view_from_pointer([Kind], address(bytes), 1)[0]
+    let x = wrap(low ^ 0x5A5A5A5A)
+    let made = stack([
+      by_few(k = k, x = x),
+      by_all(k = k, x = x),
+      by_byte(k = k, x = x),
+      by_half(k = k, x = x),
+      by_wide(k = k, x = x),
+      by_eight(k = k, x = x),
+      by_kind(k = kind, x = x)
+    ])
+    for one in made { if not any(for by in divisors { one == x / by }) { wrong += 1 } }
+  }
+  if wrong == 0 { return 0 }
+  let _ = Os.warn(text = "A jump through a table ran none of its arms.\n")
+  return 1
+}

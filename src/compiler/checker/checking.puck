@@ -1294,6 +1294,9 @@ export struct Checking {
   loops: u32                     /// How many loops it had by now.
   is_tied: bool                  /// Whether a struct here says something of its members beside each other.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
+  has_addressed: bool            /// Whether [addressed] has the names of which it takes the address.
+  addressed: Lists.List(u32)     /// For [Vouched].
+  vouched: Lists.List(Pir.Param)  /// What the types say of the parameters of a function, as long as [Vouched] asks.
   leaves: bool                   /// Whether a local says how a block was left.
   labels: Labels
   parts: Lists.List(Found)       /// The numbers of all values of several.

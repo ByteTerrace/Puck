@@ -137,7 +137,7 @@ positional fn compile(
       let bytes = sat(u32(length(one.piece.bytes)))
       made.bytes = wrap(made.bytes + bytes)
       let counts = stack([u32; 11])
-      let span = Held.Span(at = one.offset, end = wrap(one.offset + bytes))
+      let span = Held.Span(at = one.offset, end = wrap(one.offset + Linker.code_bytes(one.piece)))
       if not Held.count(
         code = linked.text.used(),
         span = span,
