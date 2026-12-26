@@ -854,7 +854,8 @@ positional fn read_variant(
     for one in all {
       arm(&w, &c, called(&c, one), v, lies_out)
       if one.type == 0 {
-        put(&w, &c, ["at = r.only_tag(at, ", word, ")\nif at == 0 { return 0 }\n"])
+        let only = if takes_room(w.does) then "JsonRooms.only_tag(&r, at, " else "r.only_tag(at, "
+        put(&w, &c, ["at = ", only, word, behind(w.does), ")\nif at == 0 { return 0 }\n"])
         put(&w, &c, [place, " = .", c.text(one.name), "\n}\n"])
         continue
       }
@@ -883,12 +884,13 @@ positional fn read_variant(
   for one in all {
     if one.type == 0 { continue }
     arm(&w, &c, called(&c, one), n, lies_out)
-    put(&w, &c, ["at = ", n, ".end\n"])
+    put(&w, &c, ["at = r.last_of(", n, ".end, ", n, ".text)\n"])
     let held = local(&w, &c, one.type)
     read_into(&w, &c, held, one.type, called(&c, one)) else { c.stop(.deep_types, 0) }
     put(&w, &c, [place, " = .", c.text(one.name), "(", held, ")\n}\n"])
   }
   put(&w, &c, ["else ", lies_out, "}\nat = r.next_member(at)\nif at == 0 { return 0 }\n"])
+  put(&w, &c, ["if not r.is_end(at) and r.has_name(at, ", n, ".text) { return r.again(", n, ".text, at) }\n"])
   put(&w, &c, ["if not r.is_end(at) ", lies_out, "at = r.out_of(at)\n"])
   if has_bare { put(&w, &c, ["}\n"]) }
 }
@@ -962,13 +964,8 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar before = at\n"])
   put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", many, "\n"])
   for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
-  put(
-    &w,
-    &c,
-    [
-      "let is_loose = r.allows & .repeated_names != .none\nvar has_others = false\nwhile not r.is_end(at) bound 4294967295 {\n"
-    ],
-  )
+  put(&w, &c, ["let is_loose = r.allows & .repeated_names != .none\nvar has_others = false\n"])
+  put(&w, &c, [if job.tag != 0 then "var has_tag = false\n" else "", "while not r.is_end(at) bound 4294967295 {\n"])
   let names = stack(Lists.List(u8))
   for k in 0..count {
     if is_hidden(&c, all[k]) { continue }
@@ -1001,7 +998,10 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
   if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
   put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\n"])
-  if job.tag != 0 { put(&w, &c, ["if nth != ", many, " { at = ", passed(w.does), " } else {\n"]) }
+  if job.tag != 0 {
+    put(&w, &c, ["if nth != ", many, " {\nif has_tag and not is_loose { return r.again(name.text, before) }\n"])
+    put(&w, &c, ["has_tag = true\nat = ", passed(w.does), "\n} else {\n"])
+  }
   put(&w, &c, ["at = ", if takes_room(w.does) then "JsonRooms.unknown(&r, " else "r.unknown("])
   put(&w, &c, ["name.text, before, at, ", quoted(&c, names.used()), behind(w.does), ")\nhas_others = true\n"])
   put(&w, &c, [if job.tag != 0 then "}\n" else "", "if at == 0 { return 0 }\n"])

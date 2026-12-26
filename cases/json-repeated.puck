@@ -157,6 +157,81 @@ example {
   JsonRooms.read_in(r = &r, to = &own, more = &t.more) and own.text == "" and own.list == stack([2u32, 3])
 }
 
+// ---- Enums
+
+struct Step { by: u32 = 0 }
+enum Way { still go(Step) turn(u32) }
+enum Kind as "kind" { gone moved(Step) }
+struct Both { way: Way = .still kind: Kind = .gone n: u32 = 0 }
+
+// What is read from [text], or what is wrong, which has to be the same with a supply.
+positional fn both_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let own = stack(Both)
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let is_right = r.read(&own)
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let other = stack(Both)
+  let s = stack(Json.Reader(text = text, allows = allows))
+  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right or r.fault_at != s.fault_at or own != other {
+    return "with a supply it is another"
+  }
+  if not is_right { return r.message(&to) }
+  let w = stack(Json.Writer(to = &to))
+  let _ = w.write(own)
+  return w.written() else ""
+}
+
+example {
+  let to = stack([u8; 200])
+  both_of("{\"way\":{\"go\":{\"by\":1},\"go\":{}}}", .none, &to) == "1:23: /way: `go` is there twice"
+  both_of("{\"way\":{\"turn\":1,\"t\\u0075rn\":2}}", .none, &to) == "1:18: /way: `turn` is there twice"
+  both_of("{\"kind\":{\"kind\":\"gone\",\"kind\":\"moved\"}}", .none, &to) == "1:24: /kind: `kind` is there twice"
+  both_of(
+    "{\"kind\":{\"kind\":\"moved\",\"by\":1,\"k\\u0069nd\":\"gone\"}}",
+    .none,
+    &to,
+  ) == "1:32: /kind: `kind` is there twice"
+  both_of("{\"kind\":{\"z\":1,\"kind\":\"gone\",\"z\":2}}", .unknown_names, &to) == "1:30: /kind: `z` is there twice"
+  both_of("{\"kind\":{\"z\":1,\"kind\":\"moved\",\"z\":2}}", .unknown_names, &to) == "1:31: /kind: `z` is there twice"
+  // The last one says what it is, and the others hold for that.
+  let loose = Json.Allows.repeated_names
+  both_of(
+    "{\"way\":{\"go\":{\"by\":1},\"go\":{}}}",
+    loose,
+    &to,
+  ) == "{\"way\":{\"go\":{\"by\":0}},\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  both_of(
+    "{\"way\":{\"turn\":1,\"turn\":[],\"turn\":3}}",
+    loose,
+    &to,
+  ) == "{\"way\":{\"turn\":3},\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  both_of(
+    "{\"kind\":{\"kind\":\"gone\",\"by\":1,\"kind\":\"moved\",\"by\":2}}",
+    loose,
+    &to,
+  ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"moved\",\"by\":2},\"n\":0}"
+  both_of(
+    "{\"kind\":{\"kind\":\"moved\",\"kind\":\"gone\"}}",
+    loose,
+    &to,
+  ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  // Two names are still not one.
+  both_of(
+    "{\"way\":{\"turn\":1,\"go\":{},\"turn\":3}}",
+    loose,
+    &to,
+  ) != "{\"way\":{\"turn\":3},\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  // A remark in front of the tag hides nothing of it.
+  both_of(
+    "{\"kind\":{/*\"kind\":\"moved\"}*/\"kind\":\"gone\"},\"n\":1}",
+    .comments,
+    &to,
+  ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"gone\"},\"n\":1}"
+}
+
+// ---- What else a reader compares
+
 // At the greatest depth that the reader takes.
 example {
   let own = stack(Held)

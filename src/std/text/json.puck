@@ -2444,15 +2444,26 @@ export struct Entry { name: [u8] value: T } where T in any
 export struct Perhaps { of: [T] = [] } where T in any
 
 /// Returns the text of the member [name] of the object at [at], which says what the others are. It can stand anywhere
-/// among them. Its [Text.end] is 0 if there is none, and that is noted.
+/// among them, and the last one counts if the reader allows it twice. If not, whoever reads the object tells of that.
+/// The [Text.end] is 0 if there is none, and that is noted.
 export positional fn tag_of(r: &Reader, at: u64, name: [u8]) -> Text {
-  if byte(&r, at) != '{' { return Text(text = "", end = other_kind(&r, at)) }
-  let own = member(Value(text = r.text, at = at), name)
-  if not is_there(own) {
-    let _ = stop(&r, .missing, at)
-    return Text(text = "", end = stop_in(&r, name, ""))
+  let own = stack(over_again(&r))
+  var value: u64 = 0
+  var here = into_object(&own, at)
+  while here != 0 and not is_end(&own, here) bound Views.most {
+    let end = pass_text(&own, here)
+    let next = if end == 0 then 0 else value_behind(&own, end)
+    if next == 0 { break }
+    if says(r.text[here + 1..end - 1] else "", name, r.allows) {
+      value = next
+      if r.allows & .repeated_names == .none { break }
+    }
+    here = next_member(&own, past_known(&own, next))
   }
-  return read_text(&r, own.at)
+  if value != 0 { return read_text(&r, value) }
+  if own.fault != .none { return Text(text = "", end = stop(&r, own.fault, own.fault_at)) }
+  let _ = stop(&r, .missing, at)
+  return Text(text = "", end = stop_in(&r, name, ""))
 }
 
 workload(n: u32 in 0..=20, seed: u64) {
@@ -2465,14 +2476,24 @@ workload(n: u32 in 0..=20, seed: u64) {
 export positional fn only_tag(r: &Reader, at: u64, name: [u8]) -> u64 {
   var here = into_object(&r, at)
   if here == 0 { return 0 }
+  var has_tag = false
+  var has_others = false
   while not is_end(&r, here) bound Views.most {
-    let own = read_name(&r, here)
-    if own.end == 0 { return 0 }
-    here = if own.text == name then pass(&r, own.end) else unknown(&r, own.text, here, own.end, name)
+    let end = pass_text(&r, here)
+    if end == 0 { return 0 }
+    let own = r.text[here + 1..end - 1] else ""
+    let value = value_behind(&r, end)
+    if value == 0 { return 0 }
+    let is_tag = says(own, name, r.allows)
+    if is_tag and has_tag and r.allows & .repeated_names == .none { return again(&r, own, here) }
+    has_tag = has_tag or is_tag
+    has_others = has_others or not is_tag
+    here = if is_tag then pass(&r, value) else unknown(&r, own, here, value, name)
     if here == 0 { return 0 }
     here = next_member(&r, here)
     if here == 0 { return 0 }
   }
+  if has_others and not names_differ(&r, at) { return 0 }
   return out_of(&r, here)
 }
 
@@ -2482,6 +2503,26 @@ workload(turn: u8 in 0..=9) {
   for i in 0..40 { text[i] = from[i] else ' ' }
   text[13] = '0' + turn
   only_tag(&stack(Reader(text = text)), 0, "type")
+}
+
+/// Returns the place of the value that counts in an object that has the member [name] alone, whose value stands at
+/// [at]: if the reader allows it more than once, that of the last one in a row.
+export positional fn last_of(r: &Reader, at: u64, name: [u8]) -> u64 {
+  if r.allows & .repeated_names == .none { return at }
+  let own = stack(over_again(&r))
+  var value = at
+  while true bound Views.most {
+    let next = next_member(&own, pass(&own, value))
+    if next == 0 or is_end(&own, next) or not has_name(&own, next, name) { return value }
+    value = value_behind(&own, pass_text(&own, next))
+    if value == 0 { return at }
+  }
+  return at
+}
+
+/// Returns whether the name that stands at [at] says [name].
+export positional fn has_name(r: &Reader, at: u64, name: [u8]) -> bool {
+  return says(name_at(r.text, wrap(u32(at))), name, r.allows)
 }
 
 /// Writes the name [name] of a member and its colon, behind a `{` if it [is_first] and else behind a `,`.

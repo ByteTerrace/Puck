@@ -87,6 +87,17 @@ export positional fn unknown(
   return end
 }
 
+/// Goes past an object with one member as [Json.only_tag] does, with room of [more] for the names of others.
+export positional fn only_tag(r: &Json.Reader, at: u64, name: [u8], more: &Supplies.Supply) -> u64 {
+  let deep = r.deep
+  var end = r.only_tag(at, name)
+  while gives_names(&r, &more) bound 32 {
+    r.deep = deep
+    end = r.only_tag(at, name)
+  }
+  return end
+}
+
 /// Returns whether all names of an object differ as [Json.names_differ] does, with room of [more] for as many as it
 /// has.
 export positional fn names_differ(r: &Json.Reader, from: u64, more: &Supplies.Supply) -> bool {

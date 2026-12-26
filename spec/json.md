@@ -139,7 +139,7 @@ text is JSON asks `check` first.
 
 Two programs can each take another one of two values with one name, and then what the first one checked is not what the
 second one does. RFC 7493 (I-JSON, 2015) forbids such names for that reason. A reader here refuses them wherever the object
-stands: in a struct, a map, a list of entries or a tree, in a `Json.Value`, in the value of a member that the type has not,
+stands: in a struct, an enum, a map, a list of entries or a tree, in a `Json.Value`, in the value of a member that the type has not,
 among such members, and in `check`. Two names are the same if they say the same: `"a"` and `"\u0061"` are.
 
 With `Allows.repeated_names` the last one counts, as if those before it were not there: nothing of them stays. So of
