@@ -84,7 +84,8 @@ positional fn room_of(head: ModuleHeads.Head) -> u64 in 0..=1 << 33 {
 }
 
 /// Places all code images for [plan] and writes the mapping handle to [out]. On success the mapping has the files of
-/// the plan and its code table, which [ContentStore.open_object] opened, until [unmap]. On failure they remain the caller's.
+/// the plan and its code table, which [ContentStore.open_object] opened, until [unmap]. On failure they remain the
+/// caller's.
 export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }

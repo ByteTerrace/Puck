@@ -36,8 +36,8 @@ positional fn entries_of(mapping: ptr) -> &[Entry] {
 }
 
 /// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of the files of the
-/// plan and its code table (opened via [ContentStore.open_object]) transfers to the mapping until [unmap]; on failure, they
-/// remain the caller's.
+/// plan and its code table (opened via [ContentStore.open_object]) transfers to the mapping until [unmap]; on failure,
+/// they remain the caller's.
 export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
