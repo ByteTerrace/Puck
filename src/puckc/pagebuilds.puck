@@ -106,7 +106,7 @@ export positional fn say_index(r: &Run) {
   Shell.say("\n")
 }
 
-/// Begins the pages of [programs] in the folder [out]. [b] keeps what is made, and [l] has the texts of all files.
+/// Begins the pages of [programs] in the folder [out]. [b] caches what is made, and [l] has the texts of all files.
 export positional fn begin(
   r: &Run,
   m: &Shell.Shell,
