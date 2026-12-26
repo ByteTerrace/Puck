@@ -65,6 +65,47 @@ const lines: [Line] = [
   ("run", false, "                                          and --end wide what one with wide arithmetic would."),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
+  (
+    "profile",
+    false,
+    "puckc profile <path>... [--seconds n] [--code | --function <Module.function>] [--json] [<option of run>...] [-- <word>...]"
+  ),
+  (
+    "profile",
+    false,
+    "                                          Tell where the time of a run goes: about every millisecond where each"
+  ),
+  (
+    "profile",
+    false,
+    "                                          thread is, by function and by line of the source. Worlds play as `run`"
+  ),
+  (
+    "profile",
+    false,
+    "                                          plays them, for 10 or n seconds with ticks as fast as they compute, or"
+  ),
+  (
+    "profile",
+    false,
+    "                                          as --headless, --ticks or --frames says. A program is linked, gets the"
+  ),
+  (
+    "profile",
+    false,
+    "                                          words behind -- and runs to its end, or for n seconds. --code adds the"
+  ),
+  (
+    "profile",
+    false,
+    "                                          machine code of each function with a tenth of the time or more, and the"
+  ),
+  (
+    "profile",
+    false,
+    "                                          share at each instruction; --function that of one. --json prints how"
+  ),
+  ("profile", false, "                                          often each function and line was met, as JSON Lines."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
   ("why", false, "          [--recording <file>] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]"),

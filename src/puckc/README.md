@@ -15,8 +15,9 @@ that file fails with the code of the process and the line of the fault, the othe
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
 [Trials](../../tests/checktrials/checktrials.puck) start a `puckc`, end one of these processes and read what the run
-says, and they edit a program whose blocks passed to see that what is kept notices it. Link and run them after a change
-of either.
+says, and they edit a program whose blocks passed to see that what is kept notices it. They also have
+[`profile`](#where-the-time-goes) name the hot line of a program that is known. Link and run them after a change of one of
+these.
 
 `puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
 or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for
@@ -354,6 +355,38 @@ because the loop of the [interpreter](../compiler/interpreter.puck) begins at an
 
 `puckc times` without `--commands` times the stages of builds within one process, beside
 [times.txt](../../spec/times.txt).
+
+## Where the time goes
+
+`puckc profile` [looks](profiling.puck) about every millisecond where each thread of a run is, and tells how often it met
+each function and each line of the source:
+
+    puckc profile worlds/nightshift
+    puckc profile worlds/nightshift --headless --seconds 30
+    puckc profile worlds/nightshift --frames 2000
+    puckc profile mine/program --code -- its words
+
+A world plays as `puckc run` plays it, with all of its options. If these do not say how, its ticks come as fast as they
+compute, for 10 seconds or as many as `--seconds` says. Then it is saved and ends. It takes no edits meanwhile. A program
+is linked into `out/profile`, gets the words behind `--`, and runs to its end if nobody says a number of seconds.
+
+The table of threads says of how many looks each was at work in code, and in the system, where it works or waits.
+`ticks` is the thread of the ticks and `helper` one that takes steps of its loops ([Team](../stub/team.puck)). The others
+have the names of the functions of the [scheduler](../node/scheduler.puck) that they run, such as `frame_thread`. The
+functions are listed for each of these by itself, and the lines for all together. A function that was put into another one has
+no samples of its own: the lines say where the code was written. What is not of Puck has the name of its file in brackets.
+
+`--code` adds the machine code of each function with a tenth of all samples or more, with the share at each instruction, and
+`--function <Module.function>` that of one. A sample is at the instruction that runs next, so one that waits has the time of
+those that it waits for: look at what stands before it. The numbers of a few samples are chance. Of 100 there can as well
+have been 80 or 120.
+
+The [sampler](../stub/win/sampler.puck) is in `puckc` and looks from outside, so the launcher, the node and the images are the
+files of any other run, to the byte, and a run without it costs nothing more. On Windows it holds a thread that worked since
+the last look for some microseconds. On a computer with other work a look waits until that thread gets a processor, and
+the first lines say how many looks there were. On [Linux](../stub/linux/sampler.puck) the kernel looks
+(`perf_event_open`) and notes only threads that work. It allows that where `kernel.perf_event_paranoid` is at most 2.
+Then `puckc` makes the code once more that was met, which comes out the same, to know its lines.
 
 ## Playing worlds
 

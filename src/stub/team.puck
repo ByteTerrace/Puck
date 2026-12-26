@@ -353,6 +353,10 @@ fn happened(event: u64) {
 fn help(given: ptr) -> u32 {
   let place: u32 in 0..places = u64(given) & 15
   let thread = Os.thread_id()
+  let name = stack(Texts.Writer(to = stack([u8; 16])))
+  name.write("helper ")
+  name.write_number(place)
+  Os.name_thread(name = name.shortened())
   let open = address(Round(address(round)).open)
   var last: u32 = 0
   while true unbounded {

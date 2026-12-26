@@ -552,6 +552,9 @@ export fn threads() -> u32 in 1.. { return cores() }
 export fn first_beside(thread: u32) -> u32 { return thread }
 export fn processor() -> u32 { return 0 }
 
+/// Does nothing: nobody looks at the threads of a page by their names.
+export fn name_thread(name: [u8]) { }
+
 /// The number of the process, of which a page has one.
 export fn process_id() -> u32 { return 1 }
 

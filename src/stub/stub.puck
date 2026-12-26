@@ -480,6 +480,8 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
 // execution (Host.swap_end), and only then unmaps the previous plan.
 fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
   let host = Host.table(directory = address(Cas.root()))
+  // The node runs its ticks on this thread, and gets others for the rest.
+  Os.name_thread(name = "ticks")
   if host == null { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }
   // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md` §6).
   var arena = null

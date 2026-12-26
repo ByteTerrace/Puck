@@ -9,6 +9,7 @@
 ///   kept under a key that leaves something out would pass both times.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
+/// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `src/stub/linux` and `--platform linux`:
 ///
@@ -55,6 +56,7 @@ fn command(start: ptr) -> u32 {
   for one in before.used() { Shell.remove(one.text) }
   try_edits(&r)
   try_ended(&r)
+  try_profile(&r)
   Shell.say_number(r.good)
   Shell.say(" held, ")
   Shell.say_number(r.bad)
@@ -157,6 +159,60 @@ positional fn try_edits(r: &Run) {
     write(&r, "program/deep.puck", deep)
     passes(&r, "  and it passes once that is taken back", true)
   }
+}
+
+// ---- Where the time goes
+
+// Divisions take many times as long as what [cool] does. Both are called by their addresses, so that neither goes into
+// the entry.
+const hot: [u8] = """
+raw module Hot takes Hot
+const rows: [u64; 8] = [3, 1, 4, 1, 5, 9, 2, 6]
+foreign puck { fn work(from: u64) -> u64 }
+fn cool(from: u64) -> u64 {
+  var x = from
+  for k in 0..100000000u64 { x = wrap(x + rows[k & 7]) }
+  return x
+}
+fn hot(from: u64) -> u64 {
+  var x = from
+  for k in 0..100000000u64 {
+    x = 0x9E3779B97F4A7C15 / (wrap(x + k) | 1)
+  }
+  return x
+}
+entry(start: ptr) -> u32 {
+  var x = u64(start)
+  for _ in 0..4 { x = work(at = address(hot), from = work(at = address(cool), from = x)) }
+  return if x == 1 then 1 else 0
+}
+
+"""
+
+positional fn try_profile(r: &Run) {
+  let m = &r.shell
+  write(&r, "hot/hot.puck", hot)
+  let said = path(&r, "profile.txt")
+  let to = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  let code: u32 = Os.run_program_into(
+    path = address(m.room.joined([r.puckc, "\0"])),
+    arguments = m.room.joined(["profile\0", path(&r, "hot"), "\0--json\0"]),
+    to = to,
+  )
+      else Verdicts.broken
+  if to != 0 { Os.close(file = to) }
+  let text = m.read(said) else ""
+  hold(&r, "a program is profiled", code == 0, text)
+  // The first row of each kind has what was met most.
+  let rows = stack(Texts.Cursor(rest = text))
+  let function = rows.read_part('\n')
+  hold(&r, "its hot function comes first", Texts.find(text = function, part = "\"Hot.hot\"") != none, text)
+  var line: [u8] = ""
+  while rows.rest != "" and line == "" bound greatest(u32) {
+    let one = rows.read_part('\n')
+    if Texts.find(text = one, part = "\"line\"") != none { line = one }
+  }
+  hold(&r, "its hot line comes first", Texts.find(text = line, part = "hot.puck:12 ") != none, text)
 }
 
 // ---- A process that somebody ends
