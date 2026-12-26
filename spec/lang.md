@@ -1356,13 +1356,17 @@ the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
 `puckc check` names each function where it let go of a view. It can lose track
-of a member, or of what lies more than two views deep in what a function is
-handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
+of a member, or of what lies more than four views deep, or reach a limit on
+loops or calls. A function tells its callers of what lies up to two views deep
+in what it is handed. `link`, `compose` and `run` leave
 that to `check`.
 A [growing](../src/std/collections/growable.puck) list ends the views of its old
-block where the source is that of a [heap](../src/std/memory/heaps.puck). With an
-arena or a reserve they stay, and of a copy of a source, a buffer or a supply over a
-heap that is not known, so nothing is refused. An element that is put back into its list counts as
+block where the struct around the source says in the default of that member that
+it [`frees`](../src/std/memory/memory.puck), as a
+[heap](../src/std/memory/heaps.puck) and a
+[buffer](../src/std/memory/buffers.puck) do. With an arena or a reserve they
+stay. A copy of a source, as a supply has it, says neither, so nothing is refused
+behind one, even over a heap. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
 known to be a mark ends nothing.
 

@@ -86,7 +86,7 @@ export fn room() -> u32 in 0..=1 << 30 { return size(Block) + most_shown }
 export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   let b = &Block(card)
   let all = host.sym(library = "page", symbol = "find")
-  if all == null { return u32(Refusals.Why.no_gpu) }
+  if all == null { return u32(Refusals.Why.no_web_gpu) }
   b.page = Page(
     program = find(at = all, name = "program"),
     pipeline = find(at = all, name = "pipeline"),
@@ -97,7 +97,7 @@ export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   )
   let has = begin_card(at = find(at = all, name = "begin"))
   b.blind = has == 2
-  return u32(if has == 0 then Refusals.Why.no_gpu else .none)
+  return u32(if has == 0 then Refusals.Why.no_web_gpu else .none)
 }
 
 export fn draws(card: ptr) -> bool { return not Block(card).blind }

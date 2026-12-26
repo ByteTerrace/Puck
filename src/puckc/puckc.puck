@@ -145,7 +145,8 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "rename" { return Renaming.rename(&m, rest) }
   if word == "help" or word == "--help" or word == "-h" {
     let of = (rest[0] else Shell.Path()).text
-    if of == "" or of == "compiler" { Usage.all(of != "") } else { Usage.say(of) }
+    if of != "" and of != "compiler" { return if Usage.say(of) then 0 else 2 }
+    Usage.all(of != "")
     return 0
   }
   return Usage.tell(word)

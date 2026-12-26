@@ -49,11 +49,18 @@ export const trial: [u8] = "puckc puts a digest here, for > Tried.try_nth"
 export const host: [u8] = "puckc puts a digest here, for > Runs.host"
 /// What makes the WebAssembly of a trial, which [Tried.make] knows by its address alone,
 export const web: [u8] = "puckc puts a digest here, for > TrialWeb.make"
-/// what makes the code that it gets, but for the price on this processor by which that takes one side of a line with
-/// `=>` or the other ([Swaps]),
+/// and what makes the code that it gets: the versions, the lines with `=>`, small functions in those that call them,
+/// and blocks handed over ([Programs.weave_apart]). Of [Swaps] it is what reads a line, finds where it fits and puts
+/// the other side there. Which of the two sides that takes hangs on their prices, and so on all that makes machine
+/// code: a change of that has only the other side of a trial made again.
 export const versions: [u8] = "puckc puts a digest here, for > Supplied.run"
 export const inliner: [u8] = "puckc puts a digest here, for > Inliner.run"
-/// and what the blocks give in the interpreter.
+export const blocks: [u8] = "puckc puts a digest here, for > Blocks.run"
+export const lines: [u8] = "puckc puts a digest here, for > Swaps.read_lines"
+export const line_fits: [u8] = "puckc puts a digest here, for > Swaps.stands"
+export const line_put: [u8] = "puckc puts a digest here, for > Swaps.put"
+export const line_ends: [u8] = "puckc puts a digest here, for > Swaps.drop_unread"
+/// What the blocks give in the interpreter.
 export const interpreter: [u8] = "puckc puts a digest here, for > Interpreter.go"
 /// The whole program. No function has such a name, so [fill] leaves this alone, and [fill_program] fills it.
 export const program: [u8] = "puckc puts a digest here, for > the program"
@@ -69,7 +76,10 @@ export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
 
 example {
   length(mark) == Pens.digest_bytes
-  for one in stack([proof, price, maker, trial, host, web, versions, inliner, interpreter, program]) {
+  for one in stack([
+    proof, price, maker, trial, host, web, versions, lines, line_fits, line_put, line_ends, inliner, blocks,
+    interpreter, program
+  ]) {
     digest_of(one, "whole") == "whole" and length(one) > length(mark)
   }
   digest_of("a digest of thirty-two bytes, or.Settled.decide", "whole") == "a digest of thirty-two bytes, or"
