@@ -1,0 +1,16 @@
+// Data is what a file holds: no element of it can promise what not every byte is.
+module Truths
+// says T031 placeholder
+input map: [bool]
+tick { }
+
+module Limited
+// says T031 placeholder
+input map: [u8 in 0..=3]
+state { grid: [u32; 4] }
+tick { for c in map { grid[c] = 1 } }
+
+module LimitedBelow
+// says T031 placeholder
+input map: [i8 in 0..=100]
+tick { }

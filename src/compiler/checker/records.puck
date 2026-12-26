@@ -116,6 +116,13 @@ export positional fn most_elements(c: &Checking.Checking, of: u32) -> u32 {
   return greatest(u32) / max(stride(&c, of), 1)
 }
 
+/// Whether every bit pattern of the size of [type] is a value of it, so that it can be made of bytes that nobody has
+/// checked: a whole number without a range, a vector of those or a flag set.
+export positional fn is_total(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
+}
+
 /// Whether a value of [type] is an address, or one and a length.
 export positional fn is_view(c: &Checking.Checking, type: u32) -> bool {
   let form = c.row(type).is.form
