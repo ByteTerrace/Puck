@@ -128,7 +128,7 @@ positional fn compile(
     if f.takes.count == 0 and u8(f.effect) & 8 == 0 { r.push(&roots, Pir.text(of = &own, symbol = f.name)) }
   }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  w.gather(roots.used(), [])
+  w.gather(roots.used())
   if roots.count > 0 and w.make(stack(KeptStores.Store), &told, &m.system) {
     let linked = if upper and w.is_two then &w.upper else &w.low
     let all = linked.functions.used()

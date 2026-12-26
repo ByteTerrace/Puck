@@ -1,0 +1,54 @@
+// A block gives back what the function that runs it was handed, and that reads it behind the block.
+module Sbad
+import Arenas
+import Sorts
+struct D { a: Arenas.Arena v: [u8] s: u64 }
+struct P { v: [u8] n: u32 }
+fn each(v: [u8], do: fn(x: u8)) { for x in v { do(x = x) } }
+fn through(v: [u8], do: fn(x: u8)) { each(v = v, do = do) }
+fn wraps(v: [u8], do: fn(x: u8)) { each(v = v, do = (x) { do(x = x) }) }
+fn back(v: [u8], do: fn()) -> [u8] { do() return v }
+fn member(p: &P, do: fn()) -> u8 { do() return p.v[0] else 0 }
+fn any_of(v: T, do: fn()) -> T where T in any { do() return v }
+fn b1(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  each(v = v, do = (x) { d.a.reset(0) })  // says E019
+}
+fn b2(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  through(v = v, do = (x) { d.a.reset(0) })  // says E019
+}
+fn b3(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  wraps(v = v, do = (x) { d.a.reset(0) })  // says E019
+}
+fn b4(d: &D) -> u8 {
+  let v = room([u8; 8], &d.a.source) else { return 0 }
+  let w = back(v = v, do = () { d.a.reset(0) })
+  return w[0] else 0  // says E019
+}
+fn b5(d: &D) -> u8 {
+  let v = room([u8; 8], &d.a.source) else { return 0 }
+  let p = stack(P(v = v, n = 0))
+  return member(p = &p, do = () { d.a.reset(0) })  // says E019
+}
+fn b6(d: &D) -> u8 {
+  let v = room([u8; 8], &d.a.source) else { return 0 }
+  let w: [u8] = any_of(v = v[0..], do = () { d.a.reset(0) })
+  return w[0] else 0  // says E019
+}
+fn b7(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  let spare = stack([u8; 8])
+  Sorts.sort_places(items = &v, less = (x, y) { d.a.reset(0) x < y })  // says E019
+}
+fn b8(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  let own = stack([u8; 8])
+  Sorts.sort(items = &own, room = &v, less = (x, y) { d.a.reset(0) x < y })  // says E019
+}
+fn b9(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  let m = d.a.mark()
+  each(v = v, do = (x) { d.a.reset(0) let _ = room([u8; 8], &d.a.source) })  // says E019
+}
