@@ -115,7 +115,7 @@ export fn clear(of: &Set) {
   while of.next(&walk) bound most { of.words[walk.at >> 6] = 0 }
 }
 
-// The tests below run on one thread: none of them tries two at once.
+// The tests below run on one thread. The program of `tests/threadtrials` has several change and walk one set at once.
 
 example {
   let set = stack(Set)
