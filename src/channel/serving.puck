@@ -4,8 +4,8 @@
 raw module Serving
 import Bytes
 import Cas
+import ChannelDownloads
 import Connections
-import Http
 import Lists
 import Os
 import P384
@@ -136,7 +136,7 @@ positional fn route(target: [u8], to: &Asked) -> Route {
   let r = stack(Texts.Cursor(rest = target))
   if r.consume_prefix("/c/") {
     to.key = r.read_until('/') else { return .nothing }
-    return if Http.is_channel(text = to.key) and r.rest == "head" then .head else .nothing
+    return if ChannelDownloads.is_channel_name(text = to.key) and r.rest == "head" then .head else .nothing
   }
   if r.consume_prefix("/o/") { return if Texts.read_hex(text = r.rest, to = to.name) then .object else .nothing }
   if r.consume_prefix("/d/") { return if Texts.read_hex(text = r.rest, to = to.name) then .build else .nothing }
@@ -151,9 +151,9 @@ positional fn route(target: [u8], to: &Asked) -> Route {
     to.key = channel
     to.number = r.rest
     let number = Texts.parse_u64(text = r.rest) else 0
-    return if Http.is_channel(text = channel) and number > 0 then .one else .nothing
+    return if ChannelDownloads.is_channel_name(text = channel) and number > 0 then .one else .nothing
   }
-  return if Http.is_channel(text = to.key) then .reports else .nothing
+  return if ChannelDownloads.is_channel_name(text = to.key) then .reports else .nothing
 }
 
 // Which methods a path takes.

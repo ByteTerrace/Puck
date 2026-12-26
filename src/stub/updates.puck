@@ -4,8 +4,8 @@
 raw module Updates
 import Bytes
 import Cas
+import ChannelDownloads
 import Heads
-import Http
 import Installs
 import Os
 import Release
@@ -61,7 +61,7 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
 fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, name: &[u8; 32]) -> bool {
   let channel = Bytes.borrow_c_string(p = address(r.channel))
   let code = get_head(channel = channel, known = r.manifest, head = &head)
-  if code == .unchanged { return false }
+  if code == .not_modified { return false }
   if code != .got {
     Terminal.say_number(
       before = "the channel gave no head (",
@@ -95,11 +95,11 @@ fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, 
 }
 
 // Reserves a dedicated 1 MiB buffer for the head text because Release.Manifest holds views pointing into it.
-fn get_head(channel: [u8], known: [u8], head: &Texts.Cursor) -> Http.Code {
-  let pages = Os.reserve(bytes = Http.text_most)
-  if pages == null { return .store }
-  let room = view_from_pointer(&[u8], pages, Http.text_most)
-  return Http.head_of(channel = channel, known = known, room = &room, head = &head)
+fn get_head(channel: [u8], known: [u8], head: &Texts.Cursor) -> ChannelDownloads.Outcome {
+  let pages = Os.reserve(bytes = ChannelDownloads.text_most)
+  if pages == null { return .store_failed }
+  let room = view_from_pointer(&[u8], pages, ChannelDownloads.text_most)
+  return ChannelDownloads.download_channel_head(channel = channel, known = known, room = &room, head = &head)
 }
 
 fn refuse(text: [u8], after: [u8]) { Terminal.say_name(before = text, name = "", after = after) }
@@ -320,7 +320,7 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
   let r = stack(Installs.Record)
   // Neither is longer: the command line asked both for their form.
   Views.copy(to = r.channel, from = channel) else { return false }
-  Views.copy(to = r.server, from = Http.server()) else { return false }
+  Views.copy(to = r.server, from = ChannelDownloads.server()) else { return false }
   r.active = own
   Sha256.hash(data = head.rest, out = r.manifest)
   r.sequence = m.sequence

@@ -48,7 +48,7 @@ against the new parent.
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
 | `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
 
-The [stub](../src/stub/http.puck) accepts objects up to 2³² − 1 bytes,
+The [stub](../src/stub/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
 one byte below the server's default upload limit.
 
 - Connect, send and receive share 10 s per request. Charge at most 100 ms

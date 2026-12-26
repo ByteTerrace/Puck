@@ -1,29 +1,32 @@
-/// Implements the channel HTTP/1.1 client (`spec/channel.md`): single-request plain TCP GETs. Accepts objects into the
-/// store only after their bytes hash to the requested SHA-256 content digest.
-raw module Http
+/// Downloads from the server of a release channel (`spec/channel.md`): one GET at a time over plain TCP, to an IPv4
+/// address, for as long as bytes keep coming. An object goes into the store only if its bytes hash to the SHA-256
+/// digest that was asked for. This is no client for other services: for those there is `HttpRequests` of the standard
+/// modules.
+raw module ChannelDownloads
 import Os
 import Bytes
 import Cas
 import Texts
 import Views
 
-/// Request outcome. Values `>= 100` match the HTTP status code returned by the server, or [other] (999) for an unlisted
-/// code.
-export enum Code: u32 {
+/// What became of a download. Values `>= 100` match the status code of the server, or are [other] (999) for one that is
+/// not listed.
+export enum Outcome: u32 {
   got = 0
   /// Truncated or malformed HTTP response.
-  ended = 1 no_status = 2 no_header = 3 no_length = 4 long_head = 7
+  incomplete = 1 bad_status_line = 2 bad_field_line = 3 bad_length = 4 head_too_long = 7
   /// Request could not be formatted, addressed, connected, or sent.
   unsent = 8
   /// Response bytes failed SHA-256 verification and were discarded.
-  wrong = 9
+  wrong_digest = 9
   /// Store read or write failed; inspect [Cas.failure].
-  store = 11
+  store_failed = 11
   /// Response exceeded the caller's byte limit.
-  large = 12
-  unchanged = 304 refused = 400 unauthorized = 401 forbidden = 403 absent = 404 slow = 408 gone = 410 busy = 429
-  failed = 500 bad_gateway = 502 unavailable = 503 gateway_slow = 504
-  /// Any other HTTP status code.
+  too_large = 12
+  not_modified = 304 bad_request = 400 unauthorized = 401 forbidden = 403 not_found = 404 request_timeout = 408
+  gone = 410
+  too_many_requests = 429 internal_server_error = 500 bad_gateway = 502 service_unavailable = 503 gateway_timeout = 504
+  /// Any other status code.
   other = 999
 }
 
@@ -88,8 +91,8 @@ fn send(c: &Connection, bytes: [u8]) -> bool {
 }
 
 // Completes and sends the request whose first words [w] holds, with If-None-Match for a [known] digest, and reads the
-// head of the answer. After Code.got the body follows, and the caller closes the socket.
-fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Code {
+// head of the response. After Outcome.got the body follows, and the caller closes the socket.
+fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Outcome {
   let from = server()
   let to = endpoint(server = from) else { return .unsent }
   w.write(" HTTP/1.1\r\nHost: ")
@@ -104,9 +107,9 @@ fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Code {
   c.patience = silence
   c.filled = 0
   if not c.connect(to) { return .unsent }
-  let code = if c.send(all) then c.receive() else .unsent
-  if code != .got { Os.close_socket(s = c.socket) }
-  return code
+  let outcome = if c.send(all) then c.receive_head() else .unsent
+  if outcome != .got { Os.close_socket(s = c.socket) }
+  return outcome
 }
 
 fn more(c: &Connection) -> bool {
@@ -119,60 +122,60 @@ fn more(c: &Connection) -> bool {
   return true
 }
 
-// Reads the head of an answer. Returns Code.got for HTTP 200 and sets the length of the body, or the status/error code.
-fn parse(head: [u8], body: &[u64; 1]) -> Code {
+// Reads the head of a response. Returns Outcome.got for HTTP 200 and sets the length of the body, or the status/error code.
+fn read_response_head(head: [u8], body: &[u64; 1]) -> Outcome {
   let r = stack(Texts.Cursor(rest = head))
   // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
-  if not r.consume_prefix("HTTP/1.1 ") { return .no_status }
-  let digits = r.read_bytes(3) else { return .no_status }
-  let status = Texts.parse_u64(text = digits) else { return .no_status }
-  let end = r.read_bytes(1) else { return .no_status }
-  if status > 599 or (end != " " and end != "\r") { return .no_status }
-  let _ = r.read_until('\n') else { return .no_status }
+  if not r.consume_prefix("HTTP/1.1 ") { return .bad_status_line }
+  let digits = r.read_bytes(3) else { return .bad_status_line }
+  let status = Texts.parse_u64(text = digits) else { return .bad_status_line }
+  let end = r.read_bytes(1) else { return .bad_status_line }
+  if status > 599 or (end != " " and end != "\r") { return .bad_status_line }
+  let _ = r.read_until('\n') else { return .bad_status_line }
   var sized = false
   var coded = false
   while length(r.rest) > 2 bound 8192 {
     let field = stack(Texts.Cursor)
-    field.rest = r.read_until('\r') else { return .no_header }
-    let name = field.read_until(':') else { return .no_header }
-    if length(name) == 0 { return .no_header }
+    field.rest = r.read_until('\r') else { return .bad_field_line }
+    let name = field.read_until(':') else { return .bad_field_line }
+    if length(name) == 0 { return .bad_field_line }
     if Texts.is_same_word(a = name, b = "content-length") {
-      body[0] = Texts.parse_u64(text = Texts.trimmed(field.rest)) else { return .no_length }
+      body[0] = Texts.parse_u64(text = Texts.trimmed(field.rest)) else { return .bad_length }
       sized = true
     }
     if Texts.is_same_word(a = name, b = "transfer-encoding") { coded = true }
-    if not r.consume_prefix("\n") { return .no_header }
+    if not r.consume_prefix("\n") { return .bad_field_line }
   }
   let bodiless = status == 204 or status == 304 or status < 200
-  if not bodiless and (coded or not sized) { return .no_length }
+  if not bodiless and (coded or not sized) { return .bad_length }
   if status == 200 { return .got }
-  return Code(status) else .other
+  return Outcome(status) else .other
 }
 
-fn receive(c: &Connection) -> Code {
+fn receive_head(c: &Connection) -> Outcome {
   for turn in 0..16384 {
-    let code = c.response() else {
-      if not c.more() { return .ended }
+    let outcome = c.buffered_head() else {
+      if not c.more() { return .incomplete }
       continue
     }
-    return code
+    return outcome
   }
-  return .ended
+  return .incomplete
 }
 
 // The buffered head ends at the first empty line. Only an incomplete head needs another read.
-fn response(c: &Connection) -> Code? {
+fn buffered_head(c: &Connection) -> Outcome? {
   let come = c.buffer[0..min(c.filled, 16384)]
   for i in 4..=length(come) {
     if come[i - 4..i] != "\r\n\r\n" { continue }
-    if i > 8192 { return .long_head }
+    if i > 8192 { return .head_too_long }
     let body = stack([u64; 1])
-    let code = parse(head = come[0..i], body = body)
+    let outcome = read_response_head(head = come[0..i], body = body)
     c.at = i
     c.length = body[0]
-    return code
+    return outcome
   }
-  if length(come) >= 8192 { return .long_head }
+  if length(come) >= 8192 { return .head_too_long }
   return none
 }
 
@@ -181,22 +184,22 @@ example {
   let wire: [u8] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nx\r\n\r\n"
   Views.copy(to = c.buffer, from = wire)
   c.filled = length(wire) - 6
-  c.response() == none
+  c.buffered_head() == none
   c.filled = length(wire)
-  (c.response() else .ended) == .got
+  (c.buffered_head() else .incomplete) == .got
   c.at == length(wire) - 5 and c.length == 5
   c.buffer[0] = 'X'
-  (c.response() else .ended) == .no_status
+  (c.buffered_head() else .incomplete) == .bad_status_line
   c.filled = 8192
   Views.clear(of = c.buffer)
-  (c.response() else .ended) == .long_head
+  (c.buffered_head() else .incomplete) == .head_too_long
 }
 
 // A line of the head ends with both bytes, so none can hide behind a `\r` alone.
 example {
   let body = stack([u64; 1])
-  parse(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) == .got
-  parse(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\rX: 1\r\n\r\n", body = body) == .no_header
+  read_response_head(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) == .got
+  read_response_head(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\rX: 1\r\n\r\n", body = body) == .bad_field_line
 }
 
 // Returns up to most unread bytes (valid until the next call), or none on EOF/error.
@@ -220,62 +223,62 @@ export const text_most: u64 = 1048576
 
 /// Downloads object [name] from the server into the store, verifying its SHA-256 content digest before storing. Rejects
 /// responses larger than [most] bytes before writing body bytes to disk.
-export fn object(name: [u8; 32], most: u64) -> Code {
-  if most > object_most { return .large }
+export fn download_object(name: [u8; 32], most: u64) -> Outcome {
+  if most > object_most { return .too_large }
   let w = stack(Cas.Writer)
-  if not w.begin() { return .store }
-  let code = download(name = name, most = most, w = &w)
-  if code != .got {
+  if not w.begin() { return .store_failed }
+  let outcome = request_object(name = name, most = most, w = &w)
+  if outcome != .got {
     w.abandon()
-    return code
+    return outcome
   }
-  return told(kept = w.finish(name))
+  return outcome_of(kept = w.finish(name))
 }
 
-fn download(name: [u8; 32], most: u64, w: &Cas.Writer) -> Code {
+fn request_object(name: [u8; 32], most: u64, w: &Cas.Writer) -> Outcome {
   let line = stack(Texts.Writer(to = stack([u8; 4096])))
   line.write("GET /o/")
   line.write_hex(name)
   let c = stack(Connection)
-  let code = c.request(w = &line, known = "")
-  if code != .got { return code }
+  let outcome = c.request(w = &line, known = "")
+  if outcome != .got { return outcome }
   let stored = c.store_body(most = most, w = &w)
   Os.close_socket(s = c.socket)
   return stored
 }
 
-fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Code {
+fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Outcome {
   var left = c.length
-  if left > most { return .large }
+  if left > most { return .too_large }
   while left > 0 bound 4294967295 {
-    let part = c.next(left) else { return .ended }
-    if not w.part(part) { return .store }
+    let part = c.next(left) else { return .incomplete }
+    if not w.part(part) { return .store_failed }
     sat(left -= length(part))
   }
   return .got
 }
 
 /// Fetches the [channel] head from the server into [room], setting [head.rest] to the received slice. Sends
-/// If-None-Match with lowercase hex [known] when [known] is non-empty, and returns [Code.unchanged] on HTTP 304.
-export fn head_of(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Code {
+/// If-None-Match with lowercase hex [known] when [known] is non-empty, and returns [Outcome.not_modified] on HTTP 304.
+export fn download_channel_head(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Outcome {
   let line = stack(Texts.Writer(to = stack([u8; 4096])))
   line.write("GET /c/")
   line.write(channel)
   line.write("/head")
   let c = stack(Connection)
-  let code = c.request(w = &line, known = known)
-  if code != .got { return code }
+  let outcome = c.request(w = &line, known = known)
+  if outcome != .got { return outcome }
   let body = c.read_body(&room)
   Os.close_socket(s = c.socket)
   if body == .got { head.rest = room[0..min(c.length, length(room))] }
   return body
 }
 
-fn read_body(c: &Connection, to: &[u8]) -> Code {
-  var rest = &to[0..c.length] else { return .large }
+fn read_body(c: &Connection, to: &[u8]) -> Outcome {
+  var rest = &to[0..c.length] else { return .too_large }
   while length(rest) > 0 bound 4294967295 {
-    let part = c.next(length(rest)) else { return .ended }
-    if length(part) > length(rest) { return .ended }
+    let part = c.next(length(rest)) else { return .incomplete }
+    if length(part) > length(rest) { return .incomplete }
     Views.copy(to = rest, from = part)
     rest = rest[length(part)..]
   }
@@ -283,36 +286,36 @@ fn read_body(c: &Connection, to: &[u8]) -> Code {
 }
 
 /// Opens verified object [name] from the store, fetching it first if it is absent or corrupt and there is a [server].
-/// Returns [Code.large] if the object exceeds [most] bytes. Call [Cas.drop] on [to.rest] when done.
-export fn open(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Code {
+/// Returns [Outcome.too_large] if the object exceeds [most] bytes. Call [Cas.drop] on [to.rest] when done.
+export fn open_or_download(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Outcome {
   let held = opened(name = name, to = &to)
   if held == .got {
     if length(to.rest) <= most { return .got }
     Cas.drop(file = to.rest)
-    return .large
+    return .too_large
   }
-  if held == .store or length(server()) == 0 { return held }
-  let code = object(name = name, most = most)
-  if code == .absent and held == .wrong { return .wrong }
-  if code != .got { return code }
-  return if opened(name = name, to = &to) == .got then .got else .store
+  if held == .store_failed or length(server()) == 0 { return held }
+  let outcome = download_object(name = name, most = most)
+  if outcome == .not_found and held == .wrong_digest { return .wrong_digest }
+  if outcome != .got { return outcome }
+  return if opened(name = name, to = &to) == .got then .got else .store_failed
 }
 
-fn told(kept: Cas.Result) -> Code {
+fn outcome_of(kept: Cas.Result) -> Outcome {
   return match kept {
     good { .got }
-    absent { .absent }
-    wrong { .wrong }
-    refused, cut { .store }
+    absent { .not_found }
+    wrong { .wrong_digest }
+    refused, cut { .store_failed }
   }
 }
 
-fn opened(name: [u8; 32], to: &Texts.Cursor) -> Code {
-  return told(kept = Cas.open_object(folder = .objects, name = name, to = &to))
+fn opened(name: [u8; 32], to: &Texts.Cursor) -> Outcome {
+  return outcome_of(kept = Cas.open_object(folder = .objects, name = name, to = &to))
 }
 
 /// Returns `true` if [text] is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
-export fn is_channel(text: [u8]) -> bool {
+export fn is_channel_name(text: [u8]) -> bool {
   return length(text) > 0
       and length(text) <= 32
       and all(for c in text { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
@@ -337,7 +340,7 @@ export fn endpoint(server: [u8]) -> Endpoint? {
 }
 
 /// Returns `true` if [text] is a canonical IPv4 endpoint (a.b.c.d:port, port `1..=65535`).
-export fn is_server(text: [u8]) -> bool {
+export fn is_server_address(text: [u8]) -> bool {
   let _ = endpoint(server = text) else { return false }
   return true
 }

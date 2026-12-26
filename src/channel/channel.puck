@@ -1,8 +1,8 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, Cas, Connections, Cpu, Faults, FramePrograms, Gates, Http, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, TickEnvs
+raw module Channel takes Arenas, Boots, Bytes, Cas, ChannelDownloads, Connections, Cpu, Faults, FramePrograms, Gates, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, TickEnvs
 import Cas
+import ChannelDownloads
 import FramePrograms
-import Http
 import Keys
 import Lists
 import Migrations
@@ -112,7 +112,9 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   if not Texts.read_hex(text = root, to = key) or not P384.on_curve(key = key) {
     return refuse("the root key has to be the 194 lowercase hex digits that `puck-channel root` prints", "", "")
   }
-  let to = Http.endpoint(server = server) else { return refuse("`", server, "` is no address such as 127.0.0.1:7311") }
+  let to = ChannelDownloads.endpoint(server = server) else {
+    return refuse("`", server, "` is no address such as 127.0.0.1:7311")
+  }
   let path = m.whole(folder)
   Shell.make_folders(m.room.joined([path, "/"]))
   Cas.set_root(at = address(m.room.joined([path, "\0"])))
@@ -267,11 +269,11 @@ positional fn sign_programs(m: &Shell.Shell, settings_path: [u8], programs: [She
 positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishing.Publisher) -> bool {
   p.server = at(words, 0)
   p.channel = at(words, 1)
-  if Http.endpoint(server = p.server) == none {
+  if ChannelDownloads.endpoint(server = p.server) == none {
     let _ = refuse("`", p.server, "` is no address such as 127.0.0.1:7311")
     return false
   }
-  if not Http.is_channel(text = p.channel) {
+  if not ChannelDownloads.is_channel_name(text = p.channel) {
     let _ = refuse(Papers.told(.channel), "", "")
     return false
   }
