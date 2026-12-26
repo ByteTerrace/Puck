@@ -48,6 +48,20 @@ interface Cards platform {
   /// Hands the frame to the display. Returns `false` if the card has not taken it, and those before it stay on their
   /// way.
   fn show(host: Host, card: ptr) -> bool
+
+  /// On the swapchain thread: makes room for one picture beside the frames, as large as the window is. Returns `false`
+  /// if there is none. [end_still] has to follow otherwise.
+  fn begin_still(host: Host, card: ptr) -> bool
+  /// On the frame thread, between two frames: draws the program [which] with what the pinned slot at [slot] of a
+  /// `PresentSlots.Region` holds after its tick, and waits until the card has. Returns 0 if it cannot be now, 1 once
+  /// the picture is there, and 2 if there will be none.
+  fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32
+  /// On the swapchain thread: writes to [out] where the picture lies, how wide and how high it is, and 1 if the blue of
+  /// a pixel comes first of its 4 bytes, or 0 if the red does.
+  fn read_still(card: ptr, out: &[u64; 4])
+  /// Gives back what [begin_still] took.
+  fn end_still(host: Host, card: ptr)
+
   /// Logs what the card knows of the frames since the last time, of which the program [which] drew the last one.
   fn tell(host: Host, card: ptr, which: u32)
 }

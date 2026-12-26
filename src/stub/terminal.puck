@@ -259,8 +259,14 @@ export fn take_store(root: [u8]) -> bool {
 }
 
 cell writing
-/// Writes [text] to stdout and the log file under a mutex, so lines from different threads do not mix. With [newline],
-/// the added newline is a second write to stdout.
+cell aside
+
+/// Has [write] write to stderr from now on: with a console the answers of a channel go to stdout, and nothing else may
+/// stand between them.
+export fn turn_aside() { atomic_exchange(u32, address(aside), 1) }
+
+/// Writes [text] to stdout ([turn_aside]) and the log file under a mutex, so lines from different threads do not mix.
+/// With [newline], the added newline is a second write.
 export fn write(text: [u8], newline: bool) {
   // Drepper's second mutex (Futexes Are Tricky, 2011, section 5): 0 free, 1 held, 2 held and waited for.
   let held = address(writing)
@@ -269,8 +275,10 @@ export fn write(text: [u8], newline: bool) {
       let _ = Os.wait_u32(at = held, expected = 2, timeout = 1000000000)
     }
   }
-  let _ = Os.out(text = text)
-  if newline { let _ = Os.out(text = "\n") }
+  let is_aside = load(u32, address(aside)) != 0
+  for part in stack([text, if newline then "\n" else ""]) {
+    let _ = if is_aside then Os.warn(text = part) else Os.out(text = part)
+  }
   remember(text = text, newline = newline)
   if atomic_exchange(u32, held, 0) == 2 { Os.wake(at = held, count = 1) }
 }

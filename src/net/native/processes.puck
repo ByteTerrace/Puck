@@ -1,6 +1,6 @@
 /// Other programs and files as this folder needs them, where [Os] has nothing for it: a command of the shell whose
-/// output comes back, the browser of the user, a file that only the user can read, and reads and writes of several
-/// threads at places of one file. The module is raw because the system takes addresses.
+/// output comes back, the browser of the user, and reads and writes of several threads at places of one file. The
+/// module is raw because the system takes addresses.
 raw module Processes
 import Bytes
 import Os
@@ -129,17 +129,6 @@ export positional fn move_at(file: u64, place: u64, bytes: ptr, count: u64, writ
     if not writes { break }
   }
   return i64(done) else -1
-}
-
-/// Opens a new file that nobody but the user can read. On Windows the folders of a user are so already, and it takes
-/// their rights.
-export positional fn open_private(path: ptr) -> u64 {
-  if Os.system == "win" { return Os.open_new(path = path) }
-  let opens = libc(name = "open")
-  if opens == null { return 0 }
-  // O_WRONLY, O_CREAT, O_EXCL and O_CLOEXEC with the mode 0600.
-  let file = open_as(at = opens, path = path, flags = 0x800C1, mode = 384)
-  return if file < 0 then 0 else u64(file) + 1
 }
 
 /// Has the shell run [line] for [patience] ms at most, and gives what it wrote to its standard output in [to]. Returns

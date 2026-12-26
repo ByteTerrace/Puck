@@ -9,6 +9,7 @@ import FrameTimes
 import Os
 import Pacer
 import Refusals
+import Stills
 import Swapchains
 import Texts
 import Vk
@@ -42,6 +43,7 @@ struct Block {
   part_began: u64                    // Start timestamp of the stage currently being timed, ns.
   which: u32                         // The program that the last frame drew.
   times: FrameTimes.Block
+  still: Stills.Block                // A picture beside the frames.
   skipped: u32                       // Frames skipped due to gate timeout or failed acquire.
   handovers: u32                     // Swapchain worker handovers performed.
   suboptimal_acquires: u32           // Suboptimal results returned by acquire.
@@ -137,6 +139,7 @@ fn destroy(g: &Block) {
     g.device.vk.destroyFence(g.slots[i].done)
   }
   g.device.vk.destroyCommandPool(g.pool)
+  Stills.free(d = &g.device, b = &g.still)
   Drawing.close(d = &g.device, w = &g.drawing)
   g.device.close()
 }
@@ -329,6 +332,7 @@ fn begin_view(g: &Block, c: &Swapchains.Chain, s: &Slot) -> bool {
     depth_view = c.depth.view,
     width = c.width,
     height = c.height,
+    slot = null,
   )
   Drawing.transition(
     d = &g.device,
@@ -378,6 +382,49 @@ export fn show(host: Host, card: ptr) -> bool {
   if g.pacer.presented == before { return false }
   g.times.count(&g.pacer)
   return true
+}
+
+// A picture beside the frames.
+
+export fn begin_still(host: Host, card: ptr) -> bool {
+  let g = &Block(card)
+  let c = &g.swapchains.chains[g.swapchains.current & 3]
+  return Stills.make(d = &g.device, b = &g.still, width = c.width, height = c.height)
+}
+
+// The queue is the frame thread's but for a handover.
+export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 {
+  let g = &Block(card)
+  if g.device.health == .lost { return 2 }
+  if g.swapchains.turn == .worker or g.state != .submitted { return 0 }
+  let done = address(g.slots[g.slot & 1].done)
+  if g.device.observed(g.device.vk.waitForFences(1, done, 1, Pacer.timeout)) != .success { return 0 }
+  // What the last frame of this slot took is read before its queries are asked again.
+  g.drawing.times.read(d = &g.device, frame = g.slot)
+  let is_drawn = Stills.draw(
+    host = host,
+    d = &g.device,
+    w = &g.drawing,
+    b = &g.still,
+    which = which,
+    slot = slot,
+    frame = g.slot & 1,
+    patience = longest(),
+  )
+  return if is_drawn then 1 else 2
+}
+
+export fn read_still(card: ptr, out: &[u64; 4]) {
+  let g = &Block(card)
+  out[0] = u64(g.still.bytes)
+  out[1] = g.still.width
+  out[2] = g.still.height
+  out[3] = if g.device.format == .r8g8b8a8_srgb then 0 else 1
+}
+
+export fn end_still(host: Host, card: ptr) {
+  let g = &Block(card)
+  Stills.free(d = &g.device, b = &g.still)
 }
 
 // Logs a line about the display and the swapchain, and one about the passes, which `puckc run --frames` reads.

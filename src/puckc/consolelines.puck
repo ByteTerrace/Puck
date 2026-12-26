@@ -1,0 +1,507 @@
+/// What a line for the worlds that run says (`spec/console.md` §1). A line is Puck: the parser of the language reads
+/// it, so it has the grammar, the comments and the messages of a source. This module finds out what each statement
+/// wants. Whether there is such a world or such a field, and whether a function takes what it is given, comes after
+/// that ([Consoling]).
+///
+///     Boats.hold                         reads a field of a state
+///     tide.cast(size = 20)               asks a world for what it exports
+///     at(600, tide.cast(size = 20))      does that in the tick 600
+///     wait 10                            waits for ten ticks, or `wait(until = 600)`
+module ConsoleLines
+import Arenas
+import Excerpts
+import Grammar
+import Lists
+import Said
+import Supplies
+import Texts
+import Valued
+
+/// What a statement wants. All behind [Does.ask] are the words of the host.
+export enum Does: u8 {
+  read = 0 ask = 1 worlds = 2 wait = 3 pause = 4 resume = 5 step = 6 capture = 7 log = 8 describe = 9 quit = 10
+}
+
+/// A statement. The places are bytes of the script.
+export struct Line {
+  does: Does
+  number: u32 = 1            /// The line of the script on which it begins, from 1 on.
+  start: u32 = 0
+  end: u32 = 0
+  name: [u8] = ""            /// What it reads, asks or does, as it stands there.
+  parts: [Valued.Part] = []  /// The names and places that lead to that.
+  given_start: u32 = 0       /// What a question is given, without the brackets around it.
+  given_end: u32 = 0
+  at: u64 = 0                /// The tick that somebody named, or 0,
+  count: u64 = 0             /// and how many ticks or lines.
+  in_seconds: bool = false   /// Whether [count] is one of seconds.
+  world: [u8] = ""           /// The world that somebody named for a word of the host.
+}
+
+/// A script that was read. What is wrong with it lies in [book], by the places of the script.
+export struct Script {
+  text: [u8] = ""
+  lines: Lists.List(Line)
+  book: Said.Book
+}
+
+const front: [u8] = "module Line\nfn line() {\n"
+/// How long a script can be.
+export const most_bytes: u32 = 32768
+/// What messages call the place that a script comes from.
+export const place: [u8] = "console"
+
+struct Reading { m: ptr s: ptr tree: ptr }
+
+/// Reads [text] into [s], which is empty. Returns `false` if something is wrong with it, which [said] then tells.
+export positional fn read(r: &Supplies.Supply, text: [u8], s: &Script) -> bool {
+  s.text = r.copy(text)
+  s.book.source = s.text
+  s.book.supply.open(&r.from)
+  if length(text) > most_bytes {
+    s.book.tell(.R013, 0, 0, "a script has at most {a} bytes\nhelp: Send it in parts.", r.decimal(most_bytes), "")
+    return false
+  }
+  let whole = r.joined([front, text, "\n}\n"])
+  let read = stack(Grammar.Parsed)
+  if not Grammar.read(source = whole, to = &read, from = &r.from) { return false }
+  let last = wrap(u32(length(s.text)))
+  let range = Range(from = length(front), end = sat(length(front) + last), lies = 0)
+  // What is missing at the end is told at the end.
+  let end = Line(does = .read, start = last, end = last)
+  for one in read.book.mistakes.used() { retell(&s, one, read.book.edits.used(), read.book.words.used(), range, end) }
+  if s.book.mistakes.count == 0 { statements(&r, &s, &read.tree) }
+  return s.book.mistakes.count == 0 and not r.short
+}
+
+/// Bytes [from] to before [end] of another text that are those of the script from [lies] on.
+export struct Range { from: u32 end: u32 lies: u32 }
+
+/// Puts the mistake [one] of another text to those of [s], at its place in the script by [range]. One that lies outside
+/// of that is told of all of [line].
+export positional fn retell(s: &Script, one: Said.Mistake, edits: [Said.Edit], with: [u8], range: Range, line: Line) {
+  let b = &s.book
+  let is_inside = one.start >= range.from and one.end <= range.end
+  var own = one
+  own.start = if is_inside then sat(sat(one.start - range.from) + range.lies) else line.start
+  own.end = if is_inside then sat(sat(one.end - range.from) + range.lies) else line.end
+  own.problem = run(&b, with, one.problem)
+  own.note = run(&b, with, one.note)
+  own.help = run(&b, with, one.help)
+  own.name = run(&b, with, one.name)
+  own.edits = Said.Run(b.edits.count, 0)
+  let all = edits[one.edits.start..] else edits[0..0]
+  let mends = all[0..one.edits.length] else all
+  let fits = is_inside and all(for e in mends { e.start >= range.from and e.end <= range.end })
+  if fits {
+    for e in mends {
+      let start = sat(sat(e.start - range.from) + range.lies)
+      let end = sat(sat(e.end - range.from) + range.lies)
+      b.supply.push(&b.edits, Said.Edit(start, end, run(&b, with, e.text), e.trust))
+    }
+    own.edits = Said.Run(own.edits.start, sat(b.edits.count - own.edits.start))
+  }
+  b.supply.push(&b.mistakes, own)
+}
+
+positional fn run(b: &Said.Book, with: [u8], from: Said.Run) -> Said.Run {
+  let start = b.words.count
+  let rest = with[from.start..] else ""
+  b.put(rest[0..from.length] else rest)
+  return Said.Run(start, sat(b.words.count - start))
+}
+
+/// What the question of [line] is given, as it stands there.
+export positional fn given(s: &Script, line: Line) -> [u8] { return s.text[line.given_start..line.given_end] else "" }
+
+/// What is wrong with [s], as `puckc check` says it.
+export positional fn said(r: &Supplies.Supply, s: &Script) -> [u8] {
+  let p = stack(Excerpts.Page)
+  p.room.open(&r.from)
+  for one in s.book.mistakes.used() {
+    let shown = stack(Excerpts.Shown(
+      path = place,
+      source = s.text,
+      said = one,
+      edits = s.book.edits.used(),
+      words = s.book.words.used(),
+    ))
+    Excerpts.show(&p, &shown, [])
+  }
+  let all = Texts.trimmed(p.text.used())
+  return if all == "" then "the system gives no memory" else all
+}
+
+// ---- What each statement wants
+
+positional fn statements(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree) {
+  let module = tree.child(0, .Module)
+  let function = if module == Grammar.nowhere then tree.child(0, .Function) else tree.child(module, .Function)
+  let block = tree.child(if function == Grammar.nowhere then 0 else function, .Block)
+  if block == Grammar.nowhere {
+    s.book.tell(.S001, 0, 0, "this is no line", "", "")
+    return
+  }
+  let end = tree.node(block).next
+  var at = sat(block + 1)
+  while at < end bound greatest(u32) {
+    if s.lines.count >= most_lines {
+      let there = place_of(&tree, at)
+      s.book.tell(.R013, there.start, there.end, "a script has at most 64 statements\nhelp: Send it in parts.", "", "")
+      return
+    }
+    let line = stack(Line(does = .read))
+    if statement(&r, &s, &tree, at, &line) { r.push(&s.lines, line) }
+    at = max(tree.node(at).next, sat(at + 1))
+  }
+}
+
+const most_lines: u32 = 64
+
+struct Place { start: u32 end: u32 }
+
+positional fn place_of(tree: &Grammar.Tree, node: u32) -> Place {
+  let at = tree.span(node)
+  return Place(start = u32(sat(at.start - length(front))), end = u32(sat(at.end - length(front))))
+}
+
+positional fn wrong(s: &Script, tree: &Grammar.Tree, node: u32, code: Said.Code, say: [u8], a: [u8], b: [u8]) -> bool {
+  let at = place_of(&tree, node)
+  s.book.tell(code, at.start, at.end, say, a, b)
+  return false
+}
+
+const not_that: [u8] = "a line reads a field, asks a world for what it exports, or has a word of the host\nhelp: Such as `Boats.hold`, `tide.cast(size = 20)` or `wait 10`. `describe` tells what there is."
+
+positional fn statement(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, node: u32, to: &Line) -> bool {
+  let at = place_of(&tree, node)
+  to.start = at.start
+  to.end = at.end
+  to.number = Texts.line_of(s.text, at.start)
+  to.name = r.copy(tree.text_of(node))
+  if tree.kind(node) == .Wait { return waits(&s, &tree, node, &to) }
+  let inner = sat(node + 1)
+  // The last statement of a block is its value.
+  let is_call = tree.kind(node) == .Call or tree.kind(node) == .Value
+  if not is_call or inner >= tree.node(node).next { return wrong(&s, &tree, node, .S001, not_that, "", "") }
+  return wants(&r, &s, &tree, inner, &to, true)
+}
+
+// `wait 10` and `wait 2 seconds`, as a script of a module has them.
+positional fn waits(s: &Script, tree: &Grammar.Tree, node: u32, to: &Line) -> bool {
+  let number = sat(node + 1)
+  let words = to.name
+  to.does = .wait
+  to.name = "wait"
+  to.in_seconds = Texts.has_word(words, "seconds") or Texts.has_word(words, "second")
+  if tree.kind(number) == .Number and tree.node(number).next == tree.node(node).next {
+    if let count = whole(tree.text_of(number)) {
+      to.count = count
+      return true
+    }
+  }
+  return wrong(
+    &s,
+    &tree,
+    node,
+    .T018,
+    "a line waits for a number of ticks or seconds\nhelp: Write `wait 10`, `wait 2 seconds` or `wait(until = 600)`.",
+    "",
+    "",
+  )
+}
+
+positional fn whole(text: [u8]) -> u64? {
+  if Texts.starts_with(text = text, front = "0x") {
+    let wide = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
+    return wide else none
+  }
+  return Texts.parse_u64(text = text)
+}
+
+positional struct Word { text: [u8] does: Does }
+const host_words: [Word] = [
+  ("worlds", .worlds), ("wait", .wait), ("pause", .pause), ("resume", .resume), ("step", .step), ("capture", .capture),
+  ("log", .log), ("describe", .describe), ("quit", .quit)
+]
+
+/// The words of the host.
+export positional fn words_of(r: &Supplies.Supply) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  for one in host_words { r.push(&all, one.text) }
+  r.push(&all, "at")
+  return all.used()
+}
+
+// What the expression [node] wants. Only at the [top] it can be `at(...)`.
+positional fn wants(
+  r: &Supplies.Supply,
+  s: &Script,
+  tree: &Grammar.Tree,
+  node: u32,
+  to: &Line,
+  top: bool,
+) -> bool depth 3 bound 4 {
+  let kind = tree.kind(node)
+  if kind == .Name {
+    let word = tree.text_of(node)
+    if let does = first(for one in host_words where one.text == word { one.does }) {
+      if does == .wait or does == .step { return wrong(&s, &tree, node, .T018, needs_count, word, "") }
+      to.does = does
+      to.name = r.copy(word)
+      return true
+    }
+  }
+  if kind == .Name or kind == .Select or kind == .Element {
+    to.does = .read
+    to.name = r.copy(tree.text_of(node))
+    return path(&r, &s, &tree, node, &to)
+  }
+  if kind != .Invoke { return wrong(&s, &tree, node, .S001, not_that, "", "") }
+  let called = sat(node + 1)
+  let arguments = tree.child(node, .Arguments)
+  if arguments == Grammar.nowhere { return wrong(&s, &tree, node, .S001, not_that, "", "") }
+  if tree.kind(called) == .Select {
+    to.does = .ask
+    to.name = r.copy(tree.text_of(called))
+    let given = place_of(&tree, arguments)
+    to.given_start = sat(given.start + 1)
+    to.given_end = max(sat(given.end - 1), to.given_start)
+    return path(&r, &s, &tree, called, &to)
+  }
+  let word = tree.text_of(called)
+  if tree.kind(called) != .Name { return wrong(&s, &tree, node, .S001, not_that, "", "") }
+  if word == "at" {
+    if not top { return wrong(&s, &tree, node, .T018, "`at` stands around one line, not in another `at`", "", "") }
+    return at_tick(&r, &s, &tree, node, arguments, &to) else false
+  }
+  to.does = first(for one in host_words where one.text == word { one.does }) else {
+    return wrong(
+      &s,
+      &tree,
+      called,
+      .N001,
+      "there is no word `{a}`{b}\nhelp: A function of a world stands behind its name, as in `tide.cast(size = 20)`.",
+      r.copy(word),
+      Valued.meant(&r, words_of(&r), word),
+    )
+  }
+  to.name = r.copy(word)
+  return word_given(&r, &s, &tree, arguments, &to)
+}
+
+const needs_count: [u8] = "`{a}` needs to know for how long\nhelp: Write `{a}(10)` for ten ticks."
+
+// `at(600, <line>)`.
+positional fn at_tick(
+  r: &Supplies.Supply,
+  s: &Script,
+  tree: &Grammar.Tree,
+  node: u32,
+  arguments: u32,
+  to: &Line,
+) -> bool depth 3 bound 4 {
+  let first = sat(arguments + 1)
+  let end = tree.node(arguments).next
+  let second = tree.node(first).next
+  if first >= end or second >= end or tree.node(second).next != end {
+    return wrong(
+      &s,
+      &tree,
+      node,
+      .T018,
+      "`at` takes a tick and a line\nhelp: Write `at(600, tide.cast(size = 20))`.",
+      "",
+      "",
+    )
+  }
+  let tick = whole(tree.text_of(first)) else 0
+  if tick == 0 { return wrong(&s, &tree, first, .T001, "`at` takes the number of a tick, from 1 on", "", "") }
+  let is_known = wants(&r, &s, &tree, sat(second + 1), &to, false) else { return false }
+  if not is_known { return false }
+  if to.does != .read and to.does != .ask and to.does != .capture {
+    return wrong(
+      &s,
+      &tree,
+      second,
+      .T018,
+      "`at` stands around what reads, asks or takes a picture\nhelp: For anything else write `wait(until = {a})` in front of it.",
+      r.decimal(tick),
+      "",
+    )
+  }
+  to.at = tick
+  return true
+}
+
+// What a word of the host is given.
+positional fn word_given(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, arguments: u32, to: &Line) -> bool {
+  let end = tree.node(arguments).next
+  var at = sat(arguments + 1)
+  var has_count = false
+  while at < end bound 64 {
+    let name = argument_name(&tree, at)
+    let value = sat(at + 1)
+    let text = tree.text_of(value)
+    let number: u64? = whole(text)
+    let takes_count = to.does == .wait or to.does == .step or to.does == .log
+    let takes_world = to.does != .quit
+        and to.does != .pause
+        and to.does != .resume
+        and to.does != .log
+        and to.does != .worlds
+    if name == "" and takes_count and number != none {
+      to.count = number else 0
+      has_count = true
+    } else if name == "until" and to.does == .wait and number != none {
+      to.at = number else 0
+      has_count = true
+    } else if name == "from" and to.does == .log and number != none {
+      to.at = number else 0
+    } else if (name == "world" or (name == "" and to.does == .describe)) and takes_world and tree.kind(value) == .Name {
+      to.world = r.copy(text)
+    } else {
+      return wrong(&s, &tree, at, .T018, "`{a}` does not take this\nhelp: {b}", to.name, form_of(to.does))
+    }
+    at = max(tree.node(at).next, sat(at + 1))
+  }
+  if (to.does == .wait or to.does == .step) and not has_count {
+    return wrong(&s, &tree, arguments, .T018, needs_count, to.name, "")
+  }
+  return true
+}
+
+positional fn form_of(does: Does) -> [u8] {
+  return match does {
+    wait { "Write `wait(10)`, `wait(until = 600)`, or with a world `wait(10, world = tide)`." }
+    step { "Write `step(3)`, or `step(3, world = tide)` for the ticks of another world." }
+    log { "Write `log(20)` for the last lines, or `log(20, from = 120)`." }
+    describe { "Write `describe`, or `describe(tide)` for one world." }
+    capture { "Write `capture`, or `at(600, capture)`." }
+    read, ask, worlds, pause, resume, quit { "It stands alone." }
+  }
+}
+
+// The name of an argument, or nothing.
+positional fn argument_name(tree: &Grammar.Tree, node: u32) -> [u8] {
+  let text = tree.text_of(node)
+  let value = tree.text_of(sat(node + 1))
+  if length(text) == length(value) { return "" }
+  let end = first_position(for c in text where not Texts.is_name_byte(c = c)) else { return "" }
+  return text[0..end]
+}
+
+// Puts the names and places of `Meadow.flock[3].at` in their order into [Line.parts].
+positional fn path(r: &Supplies.Supply, s: &Script, tree: &Grammar.Tree, node: u32, to: &Line) -> bool {
+  let back = stack(Lists.List(Valued.Part))
+  var at = node
+  while true bound 64 else { return wrong(&s, &tree, node, .S001, "this name has too many parts", "", "") } {
+    let kind = tree.kind(at)
+    let inner = sat(at + 1)
+    if kind == .Name {
+      r.push(&back, Valued.Part(name = r.copy(tree.text_of(at))))
+      break
+    }
+    if kind == .Select {
+      // The name behind the last dot.
+      let text = tree.text_of(at)
+      var from = length(text)
+      while from > 0 bound 256 {
+        if not Texts.is_name_byte(c = text[from - 1]) { break }
+        from -= 1
+      }
+      r.push(&back, Valued.Part(name = r.copy(text[from..])))
+    } else if kind == .Element {
+      let index = tree.node(inner).next
+      let index_text = whole(tree.text_of(index)) else greatest(u64)
+      if index_text >= greatest(u32) {
+        return wrong(&s, &tree, index, .T001, "a line names a place by its number, as in `flock[3]`", "", "")
+      }
+      r.push(&back, Valued.Part(index = u32(index_text)))
+    } else {
+      return wrong(&s, &tree, node, .S001, not_that, "", "")
+    }
+    at = inner
+  }
+  let all: &[Valued.Part] = r.zeros(back.count)
+  for k in 0..length(all) { all[k] = back.get(sat(back.count - 1) - k) else Valued.Part() }
+  to.parts = all
+  return not r.short
+}
+
+// ---- Trials
+
+// What is wrong with [text], or nothing, and then [to] has it.
+positional fn tried(text: [u8], r: &Supplies.Supply, to: &Script) -> [u8] {
+  return if read(&r, text, &to) then "" else said(&r, &to)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let s = stack(Script)
+  tried(
+    """
+    Boats.hold  // of the first world that has it
+    Meadow.flock[3].at.x
+    tide.cast(size = 20) wait 10
+    at(700, tide.cast(size = 5 + 1))
+    wait(until = 600, world = tide) describe(tide)
+    """,
+    &r,
+    &s,
+  ) == ""
+  let all = s.lines.used()
+  length(all) == 7
+  let one = all[1] else { return false }
+  one.does == .read and one.number == 2 and one.name == "Meadow.flock[3].at.x" and length(one.parts) == 5
+  let third = one.parts[2] else { return false }
+  third.index == 3 and third.name == ""
+  let asks = all[2] else { return false }
+  asks.does == .ask and asks.at == 0 and given(&s, asks) == "size = 20"
+  let later = all[4] else { return false }
+  later.does == .ask and later.at == 700 and later.name == "tide.cast" and later.number == 4
+  given(&s, later) == "size = 5 + 1"
+  let waits = all[3] else { return false }
+  waits.does == .wait and waits.count == 10 and not waits.in_seconds
+  let until = all[5] else { return false }
+  until.at == 600 and until.world == "tide"
+  let tells = all[6] else { return false }
+  tells.does == .describe and tells.world == "tide"
+}
+
+// Each mistake is told where it stands, by the parser of the language or in its words.
+positional fn starts(text: [u8], with: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  return Texts.starts_with(text = tried(text, &r, &stack(Script)), front = with)
+}
+
+example { starts("Boats.hold\ntide.cast(size = 20", "console:2:") }
+example { starts("Boats.", "console:1:7: error S001") }
+example { starts("let a = 1", "console:1:1: error S001: a line reads a field") }
+example { starts("1 + 2", "console:1:1: error S001") }
+example { starts("wait", "console:1:1: error T018: `wait` needs to know for how long") }
+example { starts("wait until x", "console:1:1: error T018") }
+example { starts("weit(10)", "console:1:1: error N001: there is no word `weit`; is it `wait`?") }
+example { starts("at(0, Boats.hold)", "console:1:4: error T001") }
+example { starts("at(5, at(6, Boats.hold))", "console:1:7: error T018") }
+example { starts("at(5, wait 3)", "console:1:") }
+example { starts("at(5, quit)", "console:1:7: error T018") }
+example { starts("Meadow.flock[n].at", "console:1:14: error T001") }
+example { starts("step(3, wrold = tide)", "console:1:9: error T018: `step` does not take this") }
+
+// Nothing that somebody types stops the reader, and what it refuses it can say.
+property(text: [u8]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let s = stack(Script)
+  let why = tried(text, &r, &s)
+  why == "" or s.book.mistakes.count > 0
+}

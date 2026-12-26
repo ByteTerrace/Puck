@@ -8,7 +8,6 @@
 module SteamInputs
 import PadFamilies
 import Texts
-import Views
 
 /// Up to how many controllers a list of Steam can name, and how many pads it makes.
 export const named_most: u32 = 512

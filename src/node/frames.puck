@@ -19,6 +19,21 @@ import Texts
 
 const report_every: u64 = 300
 
+/// Where a picture for the console is, from one thread to the next: the tick thread asks, the swapchain thread makes
+/// room, the frame thread draws, the swapchain thread stores what came of it, and the tick thread takes that.
+export enum Step: u32 { idle = 0 asked = 1 roomy = 2 drawing = 3 drawn = 4 stored = 5 failed = 6 }
+
+/// A picture beside the frames ([ask_still]). Whoever has it at its [step] writes that last.
+export struct Still {
+  step: u32
+  number: u64          /// The scene that it is of,
+  slot: ptr            /// and the present slot that it shows, which the tick thread has pinned.
+  width: u32
+  height: u32
+  digest: [u8; 32]     /// The object of the store with its pixels, 4 bytes each,
+  has_blue_first: bool  /// and in which order.
+}
+
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
 // The frames since the last report. Times are in nanoseconds.
@@ -45,6 +60,7 @@ struct Area {
   drawn: u64
   last: Shown
   tally: Tally
+  still: Still
 }
 
 // The last frame that was shown: when it began, the time that it was to show, and that of the world in it, or 0.
@@ -150,10 +166,90 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   let began = host.now_ns()
   let seen = a.asks
   if not Cards.lost(card = card(&a)) { prepare(host = host, a = &a) }
+  serve_still(host = host, a = &a)
   Cards.work(host = host, card = card(&a), asks = address(a.asks), seen = seen)
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
   return true
+}
+
+/// Has the picture of the scene [number] be drawn as the pinned present slot at [slot] has it. [take_still] says when
+/// it is there. Only one can be on its way.
+export fn ask_still(host: Host, a: &Area, number: u64, slot: ptr) {
+  a.still.number = number
+  a.still.slot = slot
+  atomic_exchange(u32, address(a.still.step), u32(Step.asked))
+  a.ask(host)
+}
+
+/// Where the picture is. Once it is [Step.stored] or [Step.failed], [to] has it and the next one can be asked for.
+export fn take_still(a: &Area, to: &Still) -> Step {
+  let step = Step(atomic_add(u32, address(a.still.step), 0)) else .failed
+  if step != .stored and step != .failed { return step }
+  to.width = a.still.width
+  to.height = a.still.height
+  to.has_blue_first = a.still.has_blue_first
+  to.digest = a.still.digest
+  atomic_exchange(u32, address(a.still.step), u32(Step.idle))
+  return step
+}
+
+/// Whether [take_still] has something new.
+export fn has_still(a: &Area) -> bool { return atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) }
+
+// Does the part of the swapchain thread: the memory of the picture, and the way to the store, which can take a while.
+fn serve_still(host: Host, a: &Area) {
+  let still = &a.still
+  let step = Step(atomic_add(u32, address(still.step), 0)) else .idle
+  let is_there = Cards.draws(card = card(&a))
+      and not Cards.lost(card = card(&a))
+      and a.scene.refused != still.number
+      and a.scene.number <= still.number
+  if step == .asked {
+    let is_made = is_there and Cards.begin_still(host = host, card = card(&a))
+    atomic_exchange(u32, address(still.step), u32(if is_made then Step.roomy else .failed))
+  } else if step == .roomy and not is_there {
+    if atomic_compare_exchange(
+      u32,
+      at = address(still.step),
+      expected = u32(Step.roomy),
+      value = u32(Step.failed),
+    ) == u32(Step.roomy) {
+      Cards.end_still(host = host, card = card(&a))
+    }
+  } else if step == .drawn {
+    let told = stack([u64; 4])
+    Cards.read_still(card = card(&a), out = told)
+    still.width = wrap(told[1])
+    still.height = wrap(told[2])
+    still.has_blue_first = told[3] != 0
+    let bytes = wrap(told[1] * told[2]) * 4 else 0
+    let is_kept = told[0] != 0
+        and still.slot != null
+        and host.store(bytes = ptr(told[0]), length = bytes, digest = address(still.digest)) == 0
+    Cards.end_still(host = host, card = card(&a))
+    atomic_exchange(u32, address(still.step), u32(if is_kept then Step.stored else .failed))
+  }
+}
+
+// Does the part of the frame thread, between two frames.
+fn draw_still(host: Host, a: &Area) {
+  let still = &a.still
+  if atomic_add(u32, address(still.step), 0) != u32(Step.roomy) or a.scene.number != still.number { return }
+  // From here on it is this thread's, so the other one cannot give it back.
+  if atomic_compare_exchange(
+    u32,
+    at = address(still.step),
+    expected = u32(Step.roomy),
+    value = u32(Step.drawing),
+  ) != u32(Step.roomy) {
+    return
+  }
+  let done = Cards.still(host = host, card = card(&a), which = a.scene.drawing, slot = still.slot)
+  let next = if done == 0 then Step.roomy else .drawn
+  if done == 2 { still.slot = null }
+  atomic_exchange(u32, address(still.step), u32(next))
+  if done != 0 { a.ask(host) }
 }
 
 // Makes the program that is asked for, once no frame has the one in its place any more.
@@ -229,6 +325,7 @@ export fn frame(
     let _ = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
     return scene.held
   }
+  draw_still(host = host, a = &a)
   let start = Cards.next(host = host, card = card(&a))
   let began = host.now_ns()
   if not Cards.begin(host = host, card = card(&a)) { return scene.held }

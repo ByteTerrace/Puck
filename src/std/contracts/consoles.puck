@@ -1,0 +1,654 @@
+/// What a channel and a node say to each other about the worlds that run (`spec/console.md`): the steps that a line
+/// becomes, what came of each, the desk where the launcher lays them down and the node takes them up, and how the two
+/// ends of a connection prove that they know the same secret.
+///
+/// A channel is whatever somebody asks by: the standard input of `puckc run`, MCP, and later a console in a window or a
+/// caller on another machine. None of them stands here. All hand in the same steps, and the node keeps what each
+/// [Operation] came to, so a channel that is gone can ask another time.
+module Consoles
+import Readers
+import Sha256
+import Texts
+import Views
+
+/// The version of all of this. An end that has another one says so and stops.
+export const version: u32 = 1
+/// How many operations the node keeps, the ones under way among them.
+export const operations_most: u32 = 64
+/// How many steps an operation can have.
+export const steps_most: u32 = 64
+/// The bytes that its steps and what came of them can take.
+export const asked_most: u32 = 65536
+export const told_most: u32 = 262144
+/// The lines of the log that a desk keeps, and the bytes of one.
+export const lines_most: u32 = 1024
+export const line_bytes: u32 = 480
+/// How many connections a node has at a time.
+export const connections_most: u32 = 16
+/// The bytes of a message, behind its length.
+export const message_most: u32 = told_most + 256
+export const secret_bytes: u32 = 32
+export const id_bytes: u32 = 16
+
+/// What came of a step, or of an operation. What nobody knows for sure is never said to be completed.
+export enum Status: u8 {
+  completed = 0
+  refused = 1          /// It changed nothing.
+  pending = 2          /// It is not over yet.
+  unknown = 3          /// Nobody can say whether it changed something.
+}
+
+/// What a step does. All but the first three are what the host does itself, whatever world runs.
+export enum Act: u8 {
+  worlds = 0           /// Tells which worlds the node has.
+  read = 1             /// Tells some bytes of the state of a world.
+  ask = 2              /// Asks a world for a function that it exports.
+  wait = 3             /// Waits until a world has completed the tick [Step.at], or [Step.count] more.
+  pause = 4            /// Has no world tick until [Act.resume].
+  resume = 5
+  step = 6             /// Has the worlds go on until the world has completed [Step.count] more ticks, and pauses them.
+  capture = 7          /// Keeps the picture of a tick in the store.
+  log = 8              /// Tells the last [Step.count] lines of the log from the number [Step.at] on.
+  quit = 9
+}
+
+/// A step. What does not go with its [act] is zero or empty.
+export struct Step {
+  act: Act
+  line: u32 = 0        /// The line of the script that it came from, from 1 on.
+  world: [u8] = ""     /// The WorldId that it is about, or nothing for the one that the window shows.
+  /// A tick of that world: the one that decides a question, or whose state is read. 0 is the next one.
+  at: u64 = 0
+  count: u64 = 0
+  plan: [u8] = ""      /// The plan by which the state is read,
+  offset: u32 = 0      /// where in the arena of that plan,
+  bytes: u32 = 0       /// and how much.
+  key: [u8] = ""       /// What the world exports the function as,
+  question: [u8] = ""  /// the digests of the layouts of what it takes and gives,
+  answer: [u8] = ""
+  key_at: u32 = 0      /// where in the question the key of a world stands,
+  key_bytes: u32 = 0   /// how long it is, or 0 for a world without one,
+  given: [u8] = ""     /// and the question, `none` or `some` as in a tick's input.
+  /// What a channel needs to say later what the value means. The node hands it back with the outcome and reads nothing
+  /// of it, so another channel can tell what came of an operation too.
+  note: [u8] = ""
+}
+
+/// What came of a step.
+export struct Outcome {
+  status: Status = .completed
+  act: Act = .worlds
+  line: u32 = 0
+  world: [u8] = ""     /// The WorldId, or nothing where the step is about none.
+  tick: u64 = 0        /// The tick of that world that decided it, or whose state it tells.
+  value: [u8] = ""     /// By [act], as `spec/console.md` has it.
+  why: [u8] = ""       /// Why it was refused, or what nobody knows.
+  note: [u8] = ""      /// [Step.note].
+}
+
+/// The most bytes of a note.
+export const note_most: u32 = 1024
+
+positional fn put_text(w: &Texts.Writer, text: [u8]) {
+  w.write_value(u32(min(length(text), greatest(u32))))
+  w.write(text)
+}
+
+/// Writes [it] behind what [w] has.
+export positional fn put_step(w: &Texts.Writer, it: Step) {
+  w.write([u8(it.act)])
+  w.write_value(it.line)
+  w.write_value(it.at)
+  w.write_value(it.count)
+  w.write_value(it.offset)
+  w.write_value(it.bytes)
+  w.write_value(it.key_at)
+  w.write_value(it.key_bytes)
+  for text in stack([it.world, it.plan, it.key, it.question, it.answer, it.given, it.note]) { put_text(&w, text) }
+}
+
+/// Reads a step. Of one that is no step [Readers.Reader.cut] is set.
+export positional fn read_step(r: &Readers.Reader) -> Step {
+  let it = stack(Step)
+  it.act = Act(r.byte()) else {
+    r.refuse()
+    return it
+  }
+  it.line = r.word()
+  it.at = r.long()
+  it.count = r.long()
+  it.offset = r.word()
+  it.bytes = r.word()
+  it.key_at = r.word()
+  it.key_bytes = r.word()
+  it.world = r.long_text()
+  it.plan = r.long_text()
+  it.key = r.long_text()
+  it.question = r.long_text()
+  it.answer = r.long_text()
+  it.given = r.long_text()
+  it.note = r.long_text()
+  let is_sound = length(it.note) <= note_most
+      and is_digest(it.world)
+      and is_digest(it.plan)
+      and is_digest(it.question)
+      and is_digest(it.answer)
+  if not is_sound { r.refuse() }
+  return it
+}
+
+positional fn is_digest(text: [u8]) -> bool { return text == "" or length(text) == Sha256.digest_bytes }
+
+/// Writes [it] behind what [w] has.
+export positional fn put_outcome(w: &Texts.Writer, it: Outcome) {
+  w.write([u8(it.status), u8(it.act)])
+  w.write_value(it.line)
+  w.write_value(it.tick)
+  for text in stack([it.world, it.value, it.why, it.note]) { put_text(&w, text) }
+}
+
+/// The bytes that [put_outcome] writes beside the texts of an outcome.
+export const outcome_head: u32 = 2 + 4 + 8 + 4 * 4
+
+export positional fn read_outcome(r: &Readers.Reader) -> Outcome {
+  let it = stack(Outcome)
+  it.status = Status(r.byte()) else {
+    r.refuse()
+    return it
+  }
+  it.act = Act(r.byte()) else {
+    r.refuse()
+    return it
+  }
+  it.line = r.word()
+  it.tick = r.long()
+  it.world = r.long_text()
+  it.value = r.long_text()
+  it.why = r.long_text()
+  it.note = r.long_text()
+  return it
+}
+
+// What is written reads back, and what is cut anywhere is refused.
+property(act: Act, line: u32, at: u64, count: u64, bytes: u32, key: [u8], given: [u8], note: [u8], cut: u32 in 0..400) {
+  let digest = stack([u8; 32])
+  digest = 7
+  let one = Step(
+    act = act,
+    line = line,
+    world = digest,
+    at = at,
+    count = count,
+    bytes = bytes,
+    key = key,
+    question = digest,
+    given = given,
+    note = note,
+  )
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put_step(&w, one)
+  let all = w.written() else { return false }
+  let r = stack(Readers.Reader)
+  r.open(all)
+  let same = read_step(&r)
+  not r.cut and r.rest == ""
+  same.act == act and same.line == line and same.at == at and same.count == count and same.bytes == bytes
+  same.key == key and same.given == given and same.note == note and same.question == digest[..] and same.answer == ""
+  if cut >= length(all) { return true }
+  r.open(all[0..cut])
+  let _ = read_step(&r).act
+  r.cut
+}
+
+property(status: Status, act: Act, tick: u64, value: [u8], why: [u8], cut: u32 in 0..200) {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  put_outcome(&w, Outcome(status = status, act = act, tick = tick, value = value, why = why))
+  let all = w.written() else { return false }
+  length(all) == outcome_head + length(value) + length(why)
+  let r = stack(Readers.Reader)
+  r.open(all)
+  let same = read_outcome(&r)
+  same.status == status and same.act == act and same.tick == tick and same.value == value and same.why == why
+  not r.cut and r.rest == ""
+  if cut >= length(all) { return true }
+  r.open(all[0..cut])
+  let _ = read_outcome(&r).act
+  r.cut
+}
+
+// ---- Who asks
+
+/// Whoever sits at the machine, as an asker of a question: it stands in the input of a tick where the id of a world
+/// does, and is that of none, since those are digests.
+export const owner: [u8; 32] = [
+  'p', 'u', 'c', 'k', '.', 'c', 'o', 'n', 's', 'o', 'l', 'e', '.', 'v', '1', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0
+]
+
+/// Whether the asker [who] may have [act] done. The owner may do all. Anybody else sees what a world exports and asks
+/// for what it exports, as another world could, and no more: [is_shown] says that what is read lies in an export.
+export positional fn may(who: [u8; 32], act: Act, is_shown: bool) -> bool {
+  if who == owner { return true }
+  return match act {
+    worlds, ask, wait { true }
+    read { is_shown }
+    pause, resume, step, capture, log, quit { false }
+  }
+}
+
+example {
+  let other = stack([u8; 32])
+  other = 1
+  may(owner, .quit, false) and may(owner, .read, false)
+  may(other, .ask, false) and may(other, .read, true) and not may(other, .read, false) and not may(other, .pause, true)
+}
+
+// ---- The desk
+
+/// How far an operation is.
+export enum Stage: u32 {
+  free = 0
+  taken = 1            /// The launcher writes it.
+  waiting = 2          /// The node has it from here on. One before it of its session is not over yet, or it is new.
+  running = 3
+  ended = 4            /// Only what came of it is left, and the launcher takes the place again when it needs one.
+}
+
+/// Steps that belong together, and what came of them. The launcher writes it up to [Stage.waiting], and then the node.
+/// Whoever writes a [stage] does so last.
+export struct Operation {
+  stage: u32 = 0           /// A [Stage]. Who waits for the end waits for this word.
+  cancels: u32 = 0         /// 1 once somebody wants no more of it.
+  number: u64 = 0          /// Which of all operations of this node it is, in the order in which they came.
+  id: [u8; id_bytes] = 0
+  /// Those of one session go one after the other, and those of two never wait for each other.
+  session: [u8; id_bytes] = 0
+  who: [u8; 32] = 0
+  asked: u32 in 0..=asked_most = 0         /// How many bytes [Room.steps] has,
+  told: u32 in 0..=told_most = 0           /// and [Room.outcomes].
+  began: u64 = 0           /// When it came, by the clock of the host (ns),
+  ended: u64 = 0           /// and when it was over, or 0.
+  // What the node knows of the step that it is at.
+  at: u32 = 0              /// Where in [Room.steps] it begins,
+  done: u32 = 0            /// how many are over,
+  is_broken: bool = false      /// whether one of them was not done, so nothing behind it is either,
+  is_begun: bool = false       /// whether it has begun,
+  is_posed: bool = false       /// whether a world has its question in the input of a tick,
+  until: u64 = 0           /// the tick that it waits for,
+  number_asked: u64 = 0    /// and the number of its question.
+}
+
+/// The bytes of an operation: its [Step]s, and an [Outcome] for each that is over.
+export struct Room { steps: [u8; asked_most] outcomes: [u8; told_most] }
+
+/// A line of the log. [number] is written last, and is 0 while the rest of it is.
+export struct Line { number: u64 tick: u64 bytes: u32 in 0..=line_bytes text: [u8; line_bytes] }
+
+/// Where the launcher and the node meet. The launcher makes it once somebody opens the console, all zeros.
+export struct Desk {
+  tick: u64            /// The tick of the world that the window shows, which the node writes for the log.
+  opened: u64          /// When it was made, by the clock of the host (ns).
+  count: u64           /// How many operations there were.
+  logged: u64          /// How many lines of the log.
+  operations: [Operation; operations_most]
+  rooms: [Room; operations_most]
+  lines: [Line; lines_most]
+  room: [u8; told_most]        /// Where the node puts a value together. Its thread that ticks has no such stack.
+}
+
+/// Whether [stage] is that of an operation that is not over yet.
+export positional fn is_open(stage: u32) -> bool {
+  return stage == u32(Stage.waiting) or stage == u32(Stage.running)
+}
+
+/// Whether [session] is that of what channels ask for themselves, such as which worlds there are. All zeros say so.
+/// Nobody asks a second time what such an operation came to.
+export positional fn is_aside(session: [u8; id_bytes]) -> bool { return Views.is_zero(of = session) }
+
+/// The place in [of] for another operation: a free one, or that of one that was aside, or of the one that has been over
+/// for the longest time. Returns `none` if all are under way.
+export positional fn place_for(of: &[Operation; operations_most]) -> u32 in 0..operations_most? {
+  var least = greatest(u64)
+  var found: u32 in 0..operations_most? = none
+  for i in 0..operations_most {
+    let one = &of[i]
+    if one.stage == u32(Stage.free) { return i }
+    if one.stage != u32(Stage.ended) { continue }
+    if is_aside(one.session) { return i }
+    if one.number >= least { continue }
+    least = one.number
+    found = i
+  }
+  return found
+}
+
+/// The place of the operation [id], or `none` if it never came or another one has its place by now.
+export positional fn find(of: &[Operation; operations_most], id: [u8]) -> u32 in 0..operations_most? {
+  return first(for i in 0..operations_most where of[i].stage != u32(Stage.free) and of[i].id[..] == id)
+}
+
+/// Whether the operation at [i] is the next one of its session: no earlier one of that is still open.
+export positional fn is_next(of: &[Operation; operations_most], i: u32 in 0..operations_most) -> bool {
+  let own = &of[i]
+  if not is_open(own.stage) { return false }
+  if is_aside(own.session) { return true }
+  return not any(for k in 0..operations_most where k != i {
+    is_open(of[k].stage) and of[k].number < own.number and of[k].session == own.session
+  })
+}
+
+/// Puts [it] behind the outcomes of [to]. One that does not fit any more is refused in its place: there is always room
+/// to say so ([told_most] holds a head and a short reason for each of [steps_most]).
+export positional fn tell(to: &Operation, room: &Room, it: Outcome) {
+  let left = sat(steps_most - to.done)
+  let kept = left * (outcome_head + 32 + short_reason + note_most)
+  let needs = outcome_head + sat(length(it.world) + length(it.value) + length(it.why) + length(it.note))
+  var one = it
+  if sat(to.told + needs) > sat(told_most - kept) and length(it.value) + length(it.why) > short_reason {
+    one.value = ""
+    one.status = if it.status == .completed and it.act == .read then .refused else it.status
+    one.why = "its answer has no room behind those before it; ask for less at a time"
+  }
+  let w = stack(Texts.Writer(to = &room.outcomes[to.told..]))
+  put_outcome(&w, one)
+  if w.missed == 0 { to.told = clamp(to.told + w.used) }
+  if one.status != .completed { to.is_broken = true }
+  sat(to.done += 1)
+}
+
+const short_reason: u32 = 200
+
+// ---- Connections
+
+/// What a message is, whose bytes [ConsoleWires] puts on the way. Each side says one at a time, and the node answers
+/// with one of the same kind, or with [Kind.refused].
+export enum Kind: u8 {
+  refused = 0          /// Why, as text. The connection ends.
+  hello = 1            /// A nonce. The answer has [version], another nonce, and [proof] by the node.
+  prove = 2            /// [proof] by the channel. The answer has the number of the process.
+  /// An id, a session and steps. The answer says with one byte whether the node has it: 1, or 0 for no place.
+  run = 3
+  outcome = 4          /// An id, and for how many ms to wait for the end. The answer is that of [put_answer].
+  cancel = 5           /// An id. The answer is as that of [Kind.run].
+  recent = 6           /// Nothing. The answer has a [Recent] for each operation that the node knows.
+}
+
+/// How far an operation is, as [Kind.outcome] answers. [outcomes] has an [Outcome] for each step that is over once all
+/// are, and nothing before that. [Stage.free] stands for an operation that the node does not know.
+export struct Answer { stage: Stage = .free done: u32 = 0 outcomes: [u8] = "" }
+
+export positional fn put_answer(w: &Texts.Writer, it: Answer) {
+  w.write_value(u32(it.stage))
+  w.write_value(it.done)
+  put_text(&w, it.outcomes)
+}
+
+export positional fn read_answer(r: &Readers.Reader) -> Answer {
+  return Answer(stage = Stage(r.word()) else .free, done = r.word(), outcomes = r.long_text())
+}
+
+/// Which end proves something.
+export enum End: u8 { node = 1 channel = 2 }
+
+/// The proof that the end [by] knows [secret], without telling it: a digest of that and of the nonces of both, so that
+/// no proof is good twice or for the other end.
+export positional fn proof(
+  by: End,
+  secret: [u8; secret_bytes],
+  channel: [u8; secret_bytes],
+  node: [u8; secret_bytes],
+  to: &[u8; 32],
+) {
+  let h = stack(Sha256.Hasher)
+  h.update("puck.console.proof.v1\0")
+  h.update([u8(by)])
+  h.update(secret)
+  h.update(channel)
+  h.update(node)
+  h.finish(to)
+}
+
+/// Whether two proofs are the same, in a time that says nothing of where they differ.
+export positional fn is_same(a: [u8; 32], b: [u8; 32]) -> bool {
+  var differs: u8 = 0
+  for i in 0..32 { differs = differs | (a[i] ^ b[i]) }
+  return differs == 0
+}
+
+property(secret: [u8; secret_bytes], channel: [u8; secret_bytes], node: [u8; secret_bytes], at: u32 in 0..32) {
+  let one = stack([u8; 32])
+  let other = stack([u8; 32])
+  proof(.node, secret, channel, node, one)
+  proof(.channel, secret, channel, node, other)
+  not is_same(one, other)
+  other = one
+  is_same(one, other)
+  other[at] = other[at] ^ 1
+  not is_same(one, other)
+}
+
+/// An operation as [Kind.recent] tells it.
+export struct Recent { id: [u8] session: [u8] stage: Stage number: u64 age: u64 steps: u32 }
+
+export positional fn put_recent(w: &Texts.Writer, it: Recent) {
+  w.write(it.id)
+  w.write(it.session)
+  w.write_value(u32(it.stage))
+  w.write_value(it.number)
+  w.write_value(it.age)
+  w.write_value(it.steps)
+}
+
+export positional fn read_recent(r: &Readers.Reader) -> Recent {
+  return Recent(
+    id = r.take(id_bytes),
+    session = r.take(id_bytes),
+    stage = Stage(r.word()) else .free,
+    number = r.long(),
+    age = r.long(),
+    steps = r.word(),
+  )
+}
+
+// ---- Where to find a node
+
+/// The file in the store of the worlds that says where their console is. It is there while that is open.
+export const notice_name: [u8] = "/console"
+
+/// What stands there. Whoever can read it is the owner: the launcher makes it so that no other user can.
+export struct Notice { process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0 }
+
+export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
+  w.write("puck-console ")
+  w.write_number(version)
+  w.write("\nprocess ")
+  w.write_number(it.process)
+  w.write("\nport ")
+  w.write_number(it.port)
+  w.write("\nopened ")
+  w.write_number(it.opened)
+  w.write("\nsecret ")
+  w.write_hex(it.secret)
+  w.write("\n")
+}
+
+/// Reads what [write_notice] wrote. Returns `false` for any other text.
+export positional fn read_notice(text: [u8], to: &Notice) -> bool {
+  let r = stack(Texts.Cursor(rest = text))
+  let first = r.read_until('\n') else { return false }
+  if first != "puck-console 1" { return false }
+  let process = number_after(&r, "process ") else { return false }
+  to.process = process else { return false }
+  to.port = number_after(&r, "port ") else { return false }
+  to.opened = number_after(&r, "opened ") else { return false }
+  if not r.consume_prefix("secret ") { return false }
+  let digits = r.read_until('\n') else { return false }
+  return r.rest == "" and to.port != 0 and Texts.read_hex(text = digits, to = to.secret)
+}
+
+positional fn number_after(r: &Texts.Cursor, front: [u8]) -> u64? {
+  if not r.consume_prefix(front) { return none }
+  let digits = r.read_until('\n') else { return none }
+  return Texts.parse_u64(text = digits)
+}
+
+property(process: u32, port: u32 in 1..=65535, opened: u64, secret: [u8; secret_bytes], cut: u32 in 0..200) {
+  let one = stack(Notice)
+  one.process = process
+  one.port = port
+  one.opened = opened
+  one.secret = secret
+  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  write_notice(&w, &one)
+  let all = w.written() else { return false }
+  let same = stack(Notice)
+  read_notice(all, &same) and same.process == process and same.port == port and same.opened == opened
+  same.secret == secret
+  cut >= length(all) or not read_notice(all[0..cut], &same)
+}
+
+// ---- What the values are
+
+/// A world as [Act.worlds] tells it.
+export struct Standing {
+  id: [u8]
+  family: [u8]
+  plan: [u8]
+  tick: u64
+  rate: u32
+  state: State
+  is_shown: bool       /// Whether it is the one that the window shows, or would,
+  is_paused: bool      /// and whether [Act.pause] holds all of them.
+}
+
+export enum State: u8 { runs = 0 ended = 1 stopped = 2 pattern = 3 }
+
+export positional fn put_standing(w: &Texts.Writer, it: Standing) {
+  w.write(it.id)
+  w.write(it.plan)
+  w.write_value(it.tick)
+  w.write_value(it.rate)
+  w.write([u8(it.state), if it.is_shown then 1 else 0, if it.is_paused then 1 else 0])
+  put_text(&w, it.family)
+}
+
+export positional fn read_standing(r: &Readers.Reader) -> Standing {
+  let id = r.take(32)
+  let plan = r.take(32)
+  let tick = r.long()
+  let rate = r.word()
+  let state = State(r.byte()) else .stopped
+  let is_shown = r.byte() != 0
+  let is_paused = r.byte() != 0
+  return Standing(
+    id = id,
+    family = r.long_text(),
+    plan = plan,
+    tick = tick,
+    rate = rate,
+    state = state,
+    is_shown = is_shown,
+    is_paused = is_paused,
+  )
+}
+
+/// A picture as [Act.capture] tells it: [digest] names a file of the folder `saves` with 4 bytes for each pixel, a row
+/// behind the other from the top: red, green, blue and one that says nothing, or blue first.
+export struct Still { width: u32 height: u32 has_blue_first: bool digest: [u8] }
+
+export positional fn put_still(w: &Texts.Writer, it: Still) {
+  w.write_value(it.width)
+  w.write_value(it.height)
+  w.write([if it.has_blue_first then 1 else 0])
+  w.write(it.digest)
+}
+
+export positional fn read_still(r: &Readers.Reader) -> Still {
+  return Still(width = r.word(), height = r.word(), has_blue_first = r.byte() != 0, digest = r.take(32))
+}
+
+/// A line of the log as [Act.log] tells it.
+export struct Told { number: u64 tick: u64 text: [u8] }
+
+export positional fn put_told(w: &Texts.Writer, it: Told) {
+  w.write_value(it.number)
+  w.write_value(it.tick)
+  put_text(&w, it.text)
+}
+
+export positional fn read_told(r: &Readers.Reader) -> Told {
+  return Told(number = r.long(), tick = r.long(), text = r.long_text())
+}
+
+example {
+  let room = stack([u8; 256])
+  let w = stack(Texts.Writer(to = room))
+  let id = stack([u8; 32])
+  id = 3
+  put_standing(
+    &w,
+    Standing(
+      id = id,
+      family = "slice",
+      plan = id,
+      tick = 9,
+      rate = 60,
+      state = .stopped,
+      is_shown = true,
+      is_paused = false,
+    ),
+  )
+  put_still(&w, Still(width = 4, height = 2, has_blue_first = true, digest = id))
+  put_told(&w, Told(number = 7, tick = 8, text = "hello"))
+  let r = stack(Readers.Reader)
+  r.open(w.shortened())
+  let one = read_standing(&r)
+  one.id == id[..] and one.family == "slice" and one.tick == 9 and one.rate == 60 and one.state == .stopped
+  one.is_shown and not one.is_paused
+  let still = read_still(&r)
+  still.width == 4 and still.height == 2 and still.has_blue_first and still.digest == id[..]
+  let line = read_told(&r)
+  line.number == 7 and line.tick == 8 and line.text == "hello" and r.rest == "" and not r.cut
+}
+
+// The places go to those that came last, those of one session take turns, and two sessions do not wait for each other.
+example {
+  let all = stack([Operation; operations_most])
+  place_for(all) == 0
+  for i in 0..operations_most {
+    all[i].stage = u32(Stage.waiting)
+    all[i].number = i + 1
+    all[i].session[0] = i % 2 + 1
+    all[i].id[0] = i
+  }
+  place_for(all) == none
+  is_next(all, 0) and is_next(all, 1) and not is_next(all, 2)
+  all[0].stage = u32(Stage.ended)
+  not is_next(all, 0) and is_next(all, 2) and not is_next(all, 4)
+  let id = stack([u8; id_bytes])
+  id[0] = 5
+  find(all, id) == 5
+  id[1] = 1
+  find(all, id) == none
+  all[9].stage = u32(Stage.ended)
+  place_for(all) == 0
+  all[0].number = 99
+  place_for(all) == 9
+}
+
+// An answer that is too long says so, and all that come behind it still have room.
+example {
+  let o = stack(Operation)
+  let room = stack(Room)
+  let long = stack([u8; 170000])
+  for i in 0..steps_most { tell(&o, &room, Outcome(act = .read, value = long)) }
+  o.done == steps_most
+  let r = stack(Readers.Reader)
+  r.open(room.outcomes[0..o.told])
+  read_outcome(&r).status == .completed
+  for i in 1..steps_most {
+    let one = read_outcome(&r)
+    one.status == .refused and one.value == "" and one.why != ""
+  }
+  r.rest == "" and not r.cut
+}

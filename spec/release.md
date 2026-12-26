@@ -10,8 +10,8 @@ The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-38
   scalar. A key's name (owner, `NodeId`, lease signer) is the SHA-256 of those 97 bytes, while `signer` in a manifest or
   build association is the SHA-256 of the entire signed certificate text.
 - Coordinates and scalars occupy 48 unsigned big-endian bytes each, including leading zeros. A signature is IEEE P1363
-  `r ‖ s` (96 bytes, 192 lowercase hex digits in text). For subgroup order `n`, require `1 ≤ r, s < n` (`REL20`, `INP20`).
-  Signers write `min(s, n − s)`. Readers reject high S before verifying (`REL19`, `INP19`). Names hash the signature too,
+  `r ‖ s` (96 bytes, 192 lowercase hex digits in text). For subgroup order `n`, require `1 ≤ r, s < n` (`REL20`).
+  Signers write `min(s, n − s)`. Readers reject high S before verifying (`REL19`). Names hash the signature too,
   so accepting both forms would give a head two names and break the next parent link.
 
 ## 1. The manifest
@@ -142,6 +142,9 @@ beside existing world locks also stops launch because the index was lost.
 Keep checkpoints, snapshots and recordings under `saves/` by SHA-256.
 Never request missing saves over the network. Channels can serve `objects/`.
 
+A store can also have `console`, which says where an open [console](console.md#5-the-endpoint) is, `sources` with the paths that
+`puckc run` was given, and the pictures in `captures/`. Nothing starts from them, and all can go once the worlds have ended.
+
 Hold `<store>/open` exclusively during object cleanup. Keep each indexed
 save's plan, including those of sleeping worlds, and all later plans that
 lead back to it through [`before`](plan.md#6-migration-programs). Keep
@@ -204,6 +207,7 @@ The launcher reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
 `log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
+Once the [console](console.md) is open they also go to standard error in the place of standard output.
 Replace the store path with `<game>`. The log includes world and save hashes and the graphics card.
 
 ### Installed worlds and replays

@@ -5,17 +5,21 @@
 /// program writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
 raw module Running
 import Arenas
+import Askings
 import Blueprints
 import Building
 import Builds
 import Bytes
 import CardTimes
 import Cas
+import Consoles
+import Consoling
 import Holdings
 import Identities
 import Images
 import Installs
 import KeptDigests
+import LineChannel
 import Linking
 import Lists
 import MachineNames
@@ -34,6 +38,7 @@ import Shelves
 import Supplies
 import Systems
 import Texts
+import Usage
 import Views
 import Workspace
 
@@ -49,7 +54,15 @@ const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 export const shipped: [u8] = "/web"
 // What a store has of the worlds that play there, and of the release that it runs.
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
-const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt", "/process"]
+const world_files: [[u8]] = [
+  "/install-a",
+  "/install-b",
+  "/round",
+  "/state.txt",
+  "/process",
+  "/sources",
+  "/console",
+]
 
 struct Options {
   out: [u8] = ""
@@ -64,6 +77,14 @@ struct Options {
   network: bool = false
   beside: bool = false
   record: bool = false
+  // Whether the console is open from the start ([LineChannel]), whether no world ticks before that says so, whether the
+  // answers are lines of JSON, and whether the window hears no device of the machine.
+  console: bool = false
+  paused: bool = false
+  json: bool = false
+  no_hands: bool = false
+  // The number of an [Os.Bond]: the run ends as by Ctrl+C once the program that holds the other end is gone.
+  owner: u64 = 0
   given: Lists.List(Given) = Lists.List(memory = [])
   // The names of machines whose addresses go into the words that are given.
   hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
@@ -86,6 +107,7 @@ struct Play {
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
   through: Images.Through  // Whether the images of the worlds go through WebAssembly.
+  channel: LineChannel.Channel  // The lines on standard input, once they are read.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
@@ -741,6 +763,13 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.fresh = true
       continue
     }
+    if word == "--console" or word == "--paused" or word == "--json" or word == "--no-hands" {
+      to.console = to.console or word == "--console" or word == "--paused"
+      to.paused = to.paused or word == "--paused"
+      to.json = to.json or word == "--json"
+      to.no_hands = to.no_hands or word == "--no-hands"
+      continue
+    }
     if word == "--headless" {
       to.headless = true
       continue
@@ -760,6 +789,8 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
+    } else if word == "--owner" and number > 0 {
+      to.owner = number
     } else if word == "--find" and next != "" {
       m.room.push(&to.hosts, Shell.Path(text = next))
     } else if word == "--data" or word == "--text" or word == "--keep" {
@@ -792,16 +823,21 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
 
 /// `puckc run`.
 export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  return play_with(&m, words, stack(Lists.List(u8)))
+  return play_reading(&m, words, stack(Lists.List(u8)), true)
 }
 
 /// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
 /// behind [told] too.
 export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  return play_reading(&m, words, &told, false)
+}
+
+// The same, and [reads] says whether lines for the worlds come on standard input.
+positional fn play_reading(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8), reads: bool) -> u32 {
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
-  let code = play_in(&m, words, &told, &s, &b, &kept)
+  let code = play_in(&m, words, &told, reads, &s, &b, &kept)
   // `puckc states` plays world after world.
   kept.close()
   b.close()
@@ -986,6 +1022,7 @@ positional fn play_in(
   m: &Shell.Shell,
   words: [Shell.Path],
   told: &Lists.List(u8),
+  reads: bool,
   s: &Sessions.Session,
   b: &Builds.Build,
   kept_arena: &Arenas.Arena,
@@ -993,6 +1030,8 @@ positional fn play_in(
   let o = stack(Options(out = "out"))
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
+  // The answers have standard output for themselves.
+  if o.console { Shell.turn_aside() }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let p = stack(Play)
@@ -1018,6 +1057,16 @@ positional fn play_in(
   if o.network { add(&m, &p, "--network") }
   if o.beside { add(&m, &p, "--beside") }
   if o.record { add(&m, &p, "--record") }
+  if o.console { add(&m, &p, "--console") }
+  if o.paused { add(&m, &p, "--paused") }
+  if o.no_hands and not Os.set_variable(name = "PUCK_HANDS", value = "none") {
+    return Workspace.refuse(first = "the system does not let a program have no hands", second = "", third = "")
+  }
+  // What a console needs beside the worlds. A notice of a run that was ended leads nowhere.
+  Shell.remove(m.room.joined([p.root, Consoles.notice_name]))
+  if not Askings.note_sources(&m, m.room.joined([p.root, Consoling.sources_name]), paths.used()) {
+    return Workspace.cannot(&m, "write", m.room.joined([p.root, Consoling.sources_name]))
+  }
   add_number(&m, &p, "--ticks", o.ticks)
   add_number(&m, &p, "--frames", o.frames)
   add_number(&m, &p, "--cores", m.most)
@@ -1032,6 +1081,9 @@ positional fn play_in(
   }
   add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
+  if o.owner != 0 and not Os.follow_owner(bond = o.owner) {
+    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+  }
   let begun = length(heard(&m, p.root))
   var from = begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
@@ -1062,6 +1114,9 @@ positional fn play_in(
   let drawn = stack(Lists.List(CardTimes.Known))
   if o.frames != 0 { for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) } }
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
+    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+  }
+  if reads and not LineChannel.begin(&p.channel, &m, p.root, p.bond.kept, o.console, o.json) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
   let follows = o.ticks == 0 and o.frames == 0
@@ -1107,6 +1162,7 @@ positional fn play_in(
     }
     m.arena.reset(mark)
   }
+  if reads { LineChannel.finish(&p.channel) }
   let _ = hear(&m, p.root, from, known.used())
   other.close()
   watch.arena.close()
@@ -1327,6 +1383,14 @@ positional fn say_all(
 /// `puckc serve`: composes the worlds of some paths into the folder of `--out` after each change.
 export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let o = stack(Options(out = "out"))
+  // Of the options of `run` it has this one.
+  var is_folder = false
+  for one in words {
+    if not is_folder and (one.text[0..2] else "") == "--" and one.text != "--out" {
+      return Usage.unknown(command = "serve", option = one.text)
+    }
+    is_folder = not is_folder and one.text == "--out"
+  }
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
   let _ = Os.listen_quit()

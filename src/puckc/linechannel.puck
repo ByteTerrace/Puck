@@ -1,0 +1,183 @@
+/// The standard input of `puckc run` as a channel to the worlds that it plays (`spec/console.md`): each line is a
+/// request, and its answer goes to standard output, in the order of the lines. A line goes to the node as soon as it is
+/// read, so lines that come together are done one tick after the other, however long an answer takes to get here.
+///
+/// The console of the node is opened with the first line. Without one nothing here does anything. The module is raw
+/// because the thread that asks is another one than that which reads, and has a [Shell] of its own.
+raw module LineChannel
+import Arenas
+import Commands
+import Consoles
+import Consoling
+import InputLines
+import JsonRooms
+import Letters
+import Os
+import Shell
+import Supplies
+import Texts
+
+/// A channel. It stays where it is until the program ends.
+export struct Channel {
+  start: ptr                 // Where the system put the arguments.
+  root: ptr                  // The store, and how long its path is.
+  root_bytes: u64
+  bond: u64                  // The end of the [Os.Bond] by which the launcher hears a wish.
+  is_open: bool              // Whether the launcher opens the console by itself.
+  is_json: bool
+  lines: InputLines.Lines
+  is_over: u32               // 1 once the worlds have ended,
+  is_done: u32               // and 1 once all that was asked is answered.
+}
+
+// The longest line. A longer one is refused.
+const line_most: u32 = 32768
+
+/// Begins to read lines for the worlds in [root], whose launcher holds [bond]. With [is_open] it opens the console by
+/// itself. [c] is all zeros. Returns `false` if the system gives no threads.
+export positional fn begin(c: &Channel, m: &Shell.Shell, root: [u8], bond: u64, is_open: bool, is_json: bool) -> bool {
+  c.start = m.start
+  c.root = address(root)
+  c.root_bytes = length(root)
+  c.bond = bond
+  c.is_open = is_open
+  c.is_json = is_json
+  return InputLines.begin(&c.lines, line_most, &m.system)
+      and Os.thread(start = address(answer), given = address(c), stack = Shell.stack_bytes)
+}
+
+/// Waits until the answers to all lines are out, but not for long: the worlds have ended.
+export positional fn finish(c: &Channel) {
+  atomic_exchange(u32, address(c.is_over), 1)
+  let until = sat(Os.now_ns() + 5000000000)
+  while atomic_add(u32, address(c.is_done), 0) == 0 and Os.now_ns() < until unbounded { Os.sleep_ms(milliseconds = 2) }
+}
+
+// ---- The answers
+
+// A line that was asked, in the order in which they came. One that was refused at once has its answer in [text].
+struct Asked { id: [u8; Consoles.id_bytes] is_told: bool text: [u8] }
+const asked_most: u32 = 64
+
+struct Work {
+  m: Shell.Shell
+  kept: Commands.Kept
+  place: Consoling.Place
+  session: [u8; Consoles.id_bytes]
+  all: [Asked; asked_most]
+  first: u32
+  count: u32 in 0..=asked_most
+  told: Arenas.Arena         // The answers in [Asked.text].
+  room: Supplies.Supply
+}
+
+fn answer(given: ptr) -> u32 {
+  let c = &Channel(given)
+  let at = Os.reserve(bytes = size(Work))
+  if at != null {
+    let w = &view_from_pointer(&[Work], at, 1)[0]
+    if w.m.open(start = c.start) and w.told.open(by = &w.m.system, first = 1 << 20) and Consoling.new_id(&w.session) {
+      Commands.begin(&w.m, &w.kept)
+      w.room.open(&w.told.source)
+      w.place.root = view_from_pointer([u8], c.root, min(c.root_bytes, Shell.longest))
+      work(&c, &w)
+      w.place.node.close()
+    }
+  }
+  atomic_exchange(u32, address(c.is_done), 1)
+  return 0
+}
+
+positional fn work(c: &Channel, w: &Work) {
+  var is_closed = false
+  var is_wished = c.is_open
+  while true unbounded {
+    let is_over = atomic_add(u32, address(c.is_over), 0) != 0
+    // Whoever writes faster than the node takes operations waits here, and the lines in the box.
+    if w.count < asked_most {
+      let letter = Letters.take(&c.lines.box)
+      if letter != 0 {
+        let one = &Letters.read(letter)[0]
+        if one.sort == .closed {
+          is_closed = true
+        } else {
+          if not is_wished {
+            is_wished = true
+            let _ = Os.write(file = c.bond, bytes = [Os.wants_console])
+          }
+          let mark = w.m.arena.mark()
+          if one.sort == .tried {
+            refuse(&c, &w, "the line is longer than 32768 bytes; send it in parts")
+          } else {
+            take(&c, &w, one.body, is_over)
+          }
+          w.m.arena.reset(mark)
+        }
+        Letters.drop(letter)
+        continue
+      }
+    }
+    if w.count != 0 {
+      let mark = w.m.arena.mark()
+      tell_next(&c, &w)
+      w.m.arena.reset(mark)
+      continue
+    }
+    if is_closed or is_over { return }
+    Letters.wait(&c.lines.box, 100000000)
+  }
+}
+
+positional fn is_nothing(line: [u8]) -> bool {
+  let text = Texts.trimmed(line)
+  return text == "" or Texts.starts_with(text = text, front = "//")
+}
+
+positional fn take(c: &Channel, w: &Work, line: [u8], is_over: bool) {
+  if is_nothing(line) { return }
+  // The launcher may still be starting, or just be opening the console.
+  let until = sat(Os.now_ns() + 30000000000)
+  while Consoling.reach(&w.m, &w.place) != "" and Os.now_ns() < until unbounded {
+    if is_over or atomic_add(u32, address(c.is_over), 0) != 0 { break }
+    Os.sleep_ms(milliseconds = 2)
+  }
+  let id = stack([u8; Consoles.id_bytes])
+  if not Consoling.new_id(id) { return }
+  let made = Consoling.begin(&w.m, &w.place, line, id, w.session)
+  if made.status == .pending { put(&w, id, "", false) } else { put(&w, id, said(&c, &w.m, made), true) }
+}
+
+positional fn refuse(c: &Channel, w: &Work, why: [u8]) {
+  let one = Consoling.Answer(status = .refused, why = why)
+  put(&w, stack([u8; Consoles.id_bytes]), said(&c, &w.m, one), true)
+}
+
+positional fn put(w: &Work, id: [u8; Consoles.id_bytes], text: [u8], is_told: bool) {
+  let one = &w.all[(w.first + w.count) % asked_most]
+  one.id = id
+  one.is_told = is_told
+  one.text = w.room.copy(text)
+  w.count = min(w.count + 1, asked_most)
+}
+
+// Tells what the first line came to, or waits a moment for that, or for another line.
+positional fn tell_next(c: &Channel, w: &Work) {
+  let one = &w.all[w.first % asked_most]
+  if one.is_told {
+    let _ = Os.out(text = one.text)
+  } else {
+    let answer = Consoling.ask(&w.m, &w.place, one.id, 20)
+    if answer.status == .pending { return }
+    let _ = Os.out(text = said(&c, &w.m, answer))
+  }
+  one.text = ""
+  w.first = (w.first + 1) % asked_most
+  w.count = sat(w.count - 1)
+  if w.count == 0 { w.told.reset(0) }
+}
+
+positional fn said(c: &Channel, m: &Shell.Shell, answer: Consoling.Answer) -> [u8] {
+  if not c.is_json { return Consoling.text_of(&m.room, answer) }
+  let text = JsonRooms.text_of(value = answer, indent = 0, more = &m.room) else ""
+  return m.room.joined([text, "\n"])
+}

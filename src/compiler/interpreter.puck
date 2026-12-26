@@ -33,6 +33,7 @@ import Lists
 import Memory
 import Pir
 import Spans
+import Spreads
 import SplitMix64
 import Views
 
@@ -74,6 +75,9 @@ export struct Seen {
   wrong: u64 = 0
   guesses: u64 = 0  // For each way that a condition went the last five times what to expect next, in two bits.
   before: u32 = 0   // That way.
+  least: u32 = 0    // The fewest turns that a loop took, and the most,
+  greatest: u32 = 0
+  spread: u256 = 0  // and how often it took fewer than each of [Spreads.lines] and no fewer than the one before, in 32 bits.
 }
 
 // What the jump alone suggests, by the ways that it went before (Yeh and Patt, Two-Level Adaptive Training Branch
@@ -1698,6 +1702,20 @@ positional fn saw(r: &Run, at: u32, part: u64) {
   seen.whole = wrap(seen.whole + r.weight)
 }
 
+// The loop at [at] ended after [turns].
+positional fn saw_turns(r: &Run, at: u32, turns: u64) {
+  let seen = &r.seen[u64(r.first()) + at] else { return }
+  if r.weight != 0 {
+    let own = u32(min(turns, greatest(u32)))
+    seen.least = if seen.whole == 0 then own else min(seen.least, own)
+    seen.greatest = max(seen.greatest, own)
+    if let line = first_position(for line in Spreads.lines where own < line) {
+      if seen.whole < greatest(u32) { seen.spread = wrap(seen.spread + (1u256 << (32 * line))) }
+    }
+  }
+  r.saw(at, turns)
+}
+
 // The current step calls the function in the row [there] through its address.
 positional fn saw_led(r: &Run, there: u32) {
   r.saw(r.now.at, 1)
@@ -1740,7 +1758,18 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
     let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
     step.mean = mean + 1
     step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
+    if step.op == .loop { step.spread = spread_of(did) }
   }
+}
+
+positional fn spread_of(did: Seen) -> Pir.Spread {
+  var made = Pir.Spread(least = did.least, greatest = did.greatest)
+  var fewer: u64 = 0
+  for k in 0..length(Spreads.lines) {
+    fewer = wrap(fewer + u64((did.spread >> (32 * k)) & greatest(u32)))
+    made.below = made.below | (u64(min(u128(fewer) * 255 / max(min(did.whole, greatest(u32)), 1), 255)) << (8 * k))
+  }
+  return made
 }
 
 // ---- Steps
@@ -1811,7 +1840,7 @@ positional fn passes(r: &Run, row: &Row) -> Stop {
         }
         lanes[owner.b] = turns else { return .unknown }
       } else if length(r.seen) != 0 {
-        r.saw(row.owner, wrap(u64(turns)))
+        r.saw_turns(row.owner, wrap(u64(turns)))
       }
     }
     if not goes { copy(lanes, sources, row.sources, owner.to) }

@@ -6,9 +6,9 @@
 # here, are of 2026-12-20, and so is the best.
 # Then both on the Steam Deck (Zen 2), each case met once: the middle of 7 passes over 10,240 new cases each, counted by the processor itself, on 2026-12-20;
 # our side of every row with a code for the Deck on 2026-12-22, std at 65f5aee0bf: the middle of three such runs, which are 0.5 cycles apart in most rows and 1.6 at most. Springs.follow is of 2026-12-22 too, std at b4261b70ba.
-# The probes are on the branch best-known, in design/best; the sizes are those named. Behind is more than 0.9 cycles,
+# The probes are not in this repository; the sizes are those named. Behind is more than 0.9 cycles,
 # or 4 where either side guesses wrong in 2 of 100 calls or more, and only where the interval that holds the difference 99 times in 100 leaves out 0. Below that
-# the Deck's clock cannot tell two functions apart (branch deck-clock, design/clock).
+# the Deck's clock cannot tell two functions apart.
 # Those of Bytes and Texts hold 4 to 10 of loop, and P384, Primes and Sorts are whole calls.
 # "code" names the machine code that ours was timed with, first on the Steam Machine and then on the Deck: 12 digits that `CodeListing.Identity` of the compiler
 # gives the function of spec/best.puck that stands for the row. Whoever times a row writes them with the number, from the checkout whose std was timed: the tool that

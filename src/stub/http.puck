@@ -11,7 +11,7 @@ import Views
 /// code.
 export enum Code: u32 {
   got = 0
-  /// Truncated or malformed HTTP response (CHN01, CHN02, CHN03, CHN04, and CHN07).
+  /// Truncated or malformed HTTP response.
   ended = 1 no_status = 2 no_header = 3 no_length = 4 long_head = 7
   /// Request could not be formatted, addressed, connected, or sent.
   unsent = 8

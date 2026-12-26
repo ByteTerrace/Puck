@@ -1,0 +1,153 @@
+/// The way of a channel to the console of a node (`spec/console.md` §2 and §3): finds the file in the store that says
+/// where it is, proves itself there, and hands in operations or asks what they came to. The module is raw because
+/// sockets take addresses.
+raw module Nodes
+import Connections
+import Consoles
+import ConsoleWires
+import Os
+import Readers
+import Shell
+import Texts
+import Views
+
+const localhost: u32 = 0x7F000001
+
+/// A node whose console is open. It is large and stays where it is while it is open.
+export struct Node {
+  link: Connections.Connection
+  is_open: bool
+  process: u32                       /// The number of the launcher.
+  opened: u64                        /// When the console was opened, in seconds since 1970.
+  heard: [u8; Consoles.message_most]
+}
+
+/// What the store in [root] says of its console, or `false` if it has none that is open.
+export positional fn notice_of(m: &Shell.Shell, root: [u8], to: &Consoles.Notice) -> bool {
+  let text = m.read(m.room.joined([root, Consoles.notice_name])) else { return false }
+  return Consoles.read_notice(text, &to)
+}
+
+/// Connects to the console of the store in [root]. Returns nothing, or why that is not there.
+export positional fn open(n: &Node, m: &Shell.Shell, root: [u8]) -> [u8] {
+  n.is_open = false
+  let notice = stack(Consoles.Notice)
+  if not notice_of(&m, root, &notice) { return "no console is open there" }
+  if not n.link.open(localhost, notice.port) { return "nothing answers at the console" }
+  n.is_open = true
+  let why = n.prove(&notice)
+  if why != "" { n.close() }
+  return why
+}
+
+positional fn prove(n: &Node, notice: &Consoles.Notice) -> [u8] {
+  let own = stack([u8; 4 + Consoles.secret_bytes])
+  store(u32, own, Consoles.version)
+  if not Os.random(to = &own[4..]) { return "the system gives no random numbers" }
+  let channel = own[4..4 + Consoles.secret_bytes]
+  if not n.say(.hello, own) { return "the console does not listen" }
+  let r = stack(Readers.Reader)
+  r.open(n.hear())
+  let kind = r.byte()
+  if kind == u8(Consoles.Kind.refused) and r.rest != "" { return "the node speaks another version of the console" }
+  if kind != u8(Consoles.Kind.hello) or r.word() != Consoles.version { return "what answers there is no console" }
+  let node = stack([u8; Consoles.secret_bytes])
+  if let there = r.take(Consoles.secret_bytes)[0..Consoles.secret_bytes] { Views.copy(to = node, from = there) }
+  let proof = stack([u8; 32])
+  Consoles.proof(.node, notice.secret, channel, node, proof)
+  let theirs = r.take(32)[0..32] else { return "what answers there is no console" }
+  // Another program can have the port by now. It gets nothing that it could use.
+  if not Consoles.is_same(theirs, proof) { return "what answers there does not know the secret of the console" }
+  Consoles.proof(.channel, notice.secret, channel, node, proof)
+  if not n.say(.prove, proof) { return "the console does not listen" }
+  r.open(n.hear())
+  if r.byte() != u8(Consoles.Kind.prove) { return "the console does not take the secret" }
+  n.process = r.word()
+  n.opened = notice.opened
+  return ""
+}
+
+export positional fn close(n: &Node) {
+  if n.is_open { n.link.close() }
+  n.is_open = false
+}
+
+positional fn say(n: &Node, kind: Consoles.Kind, bytes: [u8]) -> bool {
+  let front = stack([u8; ConsoleWires.front_bytes])
+  ConsoleWires.put_front(front, u8(kind), length(bytes)) else { return false }
+  return n.is_open and n.link.send(front) and n.link.send(bytes)
+}
+
+// The next message, its kind first, or nothing if the connection is over.
+positional fn hear(n: &Node) -> [u8] {
+  return ConsoleWires.receive(&n.heard, (from, end) { some(&n, from, end) })
+}
+
+positional fn some(n: &Node, from: u64, end: u64) -> i64 {
+  let to = &n.heard[from..end] else { return -1 }
+  let part = n.link.next(length(to)) else { return -1 }
+  Views.copy(to = &to, from = part) else { return -1 }
+  return i64(length(part))
+}
+
+// Says something and hears the answer, without its kind. A connection that broke is closed.
+positional fn asked(n: &Node, kind: Consoles.Kind, bytes: [u8]) -> [u8]? {
+  if n.say(kind, bytes) {
+    let all = n.hear()
+    if let first = all[0] { if first == u8(kind) { return all[1..] } }
+  }
+  n.close()
+  return none
+}
+
+/// What became of an operation that was handed in.
+export enum Taken: u8 {
+  has = 0              /// The node has it.
+  full = 1             /// It has no place for another one.
+  gone = 2             /// The connection broke. Only [outcome] on another one tells whether the node has it.
+}
+
+/// Hands in the operation [id] of [session] with [steps]. One that the node has already is not done a second time.
+export positional fn run(
+  n: &Node,
+  id: [u8; Consoles.id_bytes],
+  session: [u8; Consoles.id_bytes],
+  steps: [u8],
+) -> Taken {
+  let front = stack([u8; ConsoleWires.front_bytes])
+  if length(steps) > Consoles.asked_most { return .full }
+  ConsoleWires.put_front(front, u8(Consoles.Kind.run), u32(length(steps)) + 2 * Consoles.id_bytes)
+  if n.is_open and n.link.send(front) and n.link.send(id) and n.link.send(session) and n.link.send(steps) {
+    let all = n.hear()
+    if length(all) == 2 and all[0] == u8(Consoles.Kind.run) { return if all[1] == 1 then .has else .full }
+  }
+  n.close()
+  return .gone
+}
+
+/// Asks how far the operation [id] is, and waits up to [milliseconds] for its end. The answer shows bytes of [n], which
+/// stay until the next call. Returns `false` if the connection broke.
+export positional fn outcome(
+  n: &Node,
+  id: [u8; Consoles.id_bytes],
+  milliseconds: u32 in 0..=60000,
+  to: &Consoles.Answer,
+) -> bool {
+  let own = stack([u8; Consoles.id_bytes + 4])
+  Views.copy(to = own[0..Consoles.id_bytes], from = id)
+  store(u32, own[Consoles.id_bytes..], milliseconds)
+  let r = stack(Readers.Reader)
+  let told = n.asked(.outcome, own) else { return false }
+  r.open(told)
+  to = Consoles.read_answer(&r)
+  return not r.cut
+}
+
+/// Ends the operation [id]: what is left of it is not done. Returns whether the node knows it.
+export positional fn cancel(n: &Node, id: [u8; Consoles.id_bytes]) -> bool {
+  let told = n.asked(.cancel, id) else { return false }
+  return length(told) == 1 and told[0] == 1
+}
+
+/// The operations that the node knows, as a row of [Consoles.Recent], or nothing if the connection broke.
+export positional fn recent(n: &Node) -> [u8] { return n.asked(.recent, "") else "" }

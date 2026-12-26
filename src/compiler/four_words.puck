@@ -14,8 +14,6 @@
 /// ([Flags]).
 module FourWords
 import Edited
-import Kinds
-import Lists
 import Pir
 
 const nowhere: u32 = Pir.nowhere

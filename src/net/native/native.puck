@@ -15,7 +15,6 @@ import Processes
 import Sockets
 import Texts
 import Tls
-import Views
 
 struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
 
@@ -136,7 +135,7 @@ fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
   w.write("\0")
   let _ = w.written() else { return 0 }
   make_folders(own)
-  let file = Processes.open_private(address(w.to))
+  let file = Os.open_private(path = address(w.to))
   if file == 0 { return 0 }
   let is_written = Os.write(file = file, bytes = text(bytes, count))
   Os.close(file = file)

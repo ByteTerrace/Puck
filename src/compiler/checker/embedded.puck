@@ -18,8 +18,6 @@ import Derived
 import Edges
 import Expressions
 import Json
-import Kinds
-import Lists
 import Pir
 import Tables
 import TellTypes

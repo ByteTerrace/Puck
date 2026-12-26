@@ -1,0 +1,31 @@
+// An allocator says what becomes of the old place of a block that it moves.
+raw module Pools
+import Memory
+
+struct Pool { source: Memory.Source at: u64 }
+struct Told { source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true) }
+
+fn take(of: &Pool, bytes: u64) -> ptr { return null }
+fn resize(of: &Pool, at: ptr, had: u64, bytes: u64) -> ptr { return null }
+
+export fn open(p: &Pool) {
+  p.source = Memory.Source(take = address(take), resize = address(resize), of = address(p))  // says E019
+}
+
+export fn open_a_part(p: &Pool) {
+  p.source.take = address(take)
+  p.source.resize = address(resize)  // says E019
+}
+
+// Only what the member begins with is read where the struct is used.
+export fn open_and_tell(p: &Pool) {
+  p.source = Memory.Source(take = address(take), resize = address(resize), of = address(p), frees = true)  // says E019
+}
+
+export fn open_right(p: &Pool, t: &Told) {
+  p.source = Memory.Source(take = address(take), resize = address(resize), of = address(p), keeps = true)
+  t.source.resize = address(resize)
+  t.source = Memory.Source(take = address(take), resize = address(resize), of = address(t), frees = true)
+  p.source = t.source
+  p.source = Memory.Source(take = address(take), resize = null, of = address(p))
+}

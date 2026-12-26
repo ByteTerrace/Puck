@@ -1,0 +1,327 @@
+/// Questions of the console to worlds, tried as another world would ask them. For the questions of a script this writes
+/// a world of its own that has a port for each and asks them all in its first tick. The checker reads it together with
+/// the sources of the worlds that run, so a wrong argument is told as in any source, and ranges and facts are proved.
+/// Then the interpreter plays that tick ([Replays]), and what the ports hold is what goes to the node, byte for byte
+/// what a world would have asked. The module is raw because a session is known by its address.
+raw module Askings
+import Blueprints
+import Builds
+import ConsoleLines
+import Identities
+import Layouts
+import Lists
+import Messages
+import Excerpts
+import Pens
+import Replays
+import Said
+import Sessions
+import Shell
+import Shelves
+import Texts
+import Workspace
+import Worlds
+
+/// A question: the function that a world exports, and the line that asks it.
+export struct Ask {
+  world: [u8] = ""
+  export: [u8] = ""
+  line: ConsoleLines.Line = ConsoleLines.Line(does = .ask)
+  step: u32 = 0              /// For whoever asks: which step it belongs to.
+  question: [u8] = ""        /// What [answer] finds: the digests of the layouts,
+  answer: [u8] = ""
+  key_at: u32 = 0            /// where the key of a world stands in the question,
+  key_bytes: u32 = 0
+  given: [u8] = ""           /// and the question itself.
+}
+
+// ---- Of which sources the worlds are
+
+/// Writes to [path] that the worlds of a store are those of [paths].
+export positional fn note_sources(m: &Shell.Shell, path: [u8], paths: [Shell.Path]) -> bool {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, m.room.joined(["home ", Workspace.home(&m), "\n"]))
+  for one in paths { m.room.push_all(&to, m.room.joined(["path ", m.whole(one.text), "\n"])) }
+  return m.write(path, to.used(), false)
+}
+
+/// Reads what [note_sources] wrote. Returns `false` if there is nothing, or if the worlds are of another checkout: that
+/// one has another library, and its own `puckc`.
+export positional fn sources(m: &Shell.Shell, path: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  let r = stack(Texts.Cursor(rest = m.read(path) else ""))
+  if not r.consume_prefix("home ") { return false }
+  if r.read_part('\n') != Workspace.home(&m) { return false }
+  while r.rest != "" bound 4096 {
+    if not r.consume_prefix("path ") { return false }
+    m.room.push(&to, Shell.Path(text = r.read_part('\n')))
+  }
+  return to.count != 0
+}
+
+/// Checks the program of [paths] in [s], which holds nothing, with the text [more] as one more source. The program has
+/// the marks that the interpreter plays by if [plays]. Returns `false` if there is no memory or a file is missing.
+export positional fn check(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  paths: [Shell.Path],
+  more: [u8],
+  plays: bool,
+) -> bool {
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let files = stack(Lists.List(Shell.Path))
+  let count = Workspace.gather(&m, &l, paths, &files) else { return false }
+  let all = stack(Lists.List(Shell.Path))
+  if more != "" {
+    let own = m.whole(place)
+    Workspace.put(&m, &l, own, more)
+    m.room.push(&all, Shell.Path(text = own))
+  }
+  m.room.push_all(&all, files.used())
+  if not s.open(by = &m.system) { return false }
+  if plays { s.asked = Sessions.noted }
+  if not Workspace.give_files(&m, &l, &s, all.used(), count + (if more == "" then 0 else 1) else count) { return false }
+  s.makes = true
+  return Shelves.check(&m, &s, out_of(&m))
+}
+
+// Where commands of this checkout keep what they made.
+positional fn out_of(m: &Shell.Shell) -> [u8] { return m.room.joined([Workspace.home(&m), "/out"]) }
+
+// The name of the source that asks. No file of the checkout has it.
+const place: [u8] = "console.puck"
+const module_name: [u8] = "ConsoleAsker"
+const world_name: [u8] = "console_asker"
+
+// ---- The world that asks
+
+// Where the arguments of a question lie in the text of that world, and at which place of which port it is asked.
+struct Spot { from: u32 = 0 end: u32 = 0 port: u32 place: u32 }
+
+// One port of a world asks for a function, so all questions for one share that, each at a place of its own.
+positional fn seat(m: &Shell.Shell, asks: [Ask], to: &Lists.List(Spot)) -> u32 {
+  var ports: u32 = 0
+  for k in 0..length(asks) {
+    let one = asks[k]
+    var port = ports
+    var nth: u32 = 0
+    for before in 0..k {
+      if asks[before].world != one.world or asks[before].export != one.export { continue }
+      port = (to.get(before) else Spot(port = 0, place = 0)).port
+      nth += 1 else { break }
+    }
+    if port == ports { sat(ports += 1) }
+    m.room.push(&to, Spot(port = port, place = nth))
+  }
+  return ports
+}
+
+positional fn world_of(
+  m: &Shell.Shell,
+  s: &ConsoleLines.Script,
+  asks: [Ask],
+  modules: [[u8]],
+  spots: &[Spot],
+  ports: u32,
+) -> [u8] {
+  let r = &m.room
+  let all = stack(Lists.List(u8))
+  let end = stack(Lists.List(u8))
+  let given = stack(Lists.List(u8))
+  r.push_all(&all, r.joined(["module ", module_name, "\n"]))
+  for port in 0..ports {
+    let count = count(for one in spots where one.port == port)
+    let first = first_position(for one in spots where one.port == port) else { continue }
+    let ask = asks[first] else { continue }
+    let nth = r.decimal(port)
+    r.push_all(&all, r.joined(["input to", nth, ": [", (modules[first] else ""), "; ", r.decimal(count), "]\n"]))
+    r.push_all(&end, r.joined(["  port port", nth, " from ", ask.world, ".", ask.export, "\n"]))
+    r.push_all(&given, r.joined([if port == 0 then "" else ", ", "to", nth, " = port", nth]))
+  }
+  r.push_all(&all, "tick {\n")
+  for k in 0..length(asks) {
+    let spot = &spots[k] else { break }
+    r.push_all(&all, r.joined(["  let _ = to", r.decimal(spot.port), "[", r.decimal(spot.place), "].ask("]))
+    spot.from = all.count
+    r.push_all(&all, ConsoleLines.given(&s, asks[k].line))
+    spot.end = all.count
+    // A remark at its end does not take the bracket.
+    r.push_all(&all, "\n)\n")
+  }
+  r.push_all(&all, r.joined(["}\nworld ", world_name, " {\n  rate 60\n", end.used()]))
+  r.push_all(&all, r.joined(["  ", module_name, "(", given.used(), ")\n  budget { cpu 16 MiB, gpu 1 MiB }\n}\n"]))
+  return all.used()
+}
+
+/// The name in its module of the function or the script that the world of [realm] exports as [export], or nothing.
+export positional fn name_of(realm: &Sessions.Realm, export: Worlds.Export) -> [u8] {
+  let known = realm.work.known[export.of.module] else { return "" }
+  if export.of.is == .function {
+    let one = known.face.functions[export.of.number] else { return "" }
+    return one.name
+  }
+  if export.of.is != .script { return "" }
+  let one = known.face.scripts[export.of.number] else { return "" }
+  return one.name
+}
+
+// `Module.function` of what the world [family] exports as [key], or nothing.
+positional fn function_of(m: &Shell.Shell, s: &Sessions.Session, family: [u8], key: [u8]) -> [u8] {
+  for one in s.parts.used() {
+    if one.sort != .world or one.name != family or one.realm == 0 { continue }
+    let realm = &Sessions.realm_at(one.realm)[0]
+    for e in realm.work.world.exports.used() {
+      if e.name != key or (e.of.is != .function and e.of.is != .script) { continue }
+      let known = realm.work.known[e.of.module] else { return "" }
+      return m.room.joined([known.name, ".", name_of(&realm, e)])
+    }
+  }
+  return ""
+}
+
+/// Finds for each of [asks] what goes to the node. Returns `false` if one cannot be asked, and then the book of
+/// [script] says why in most cases. [path] is what [note_sources] wrote.
+export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.Script, asks: &[Ask]) -> bool {
+  let paths = stack(Lists.List(Shell.Path))
+  if not sources(&m, path, &paths) {
+    let line = (asks[0] else Ask()).line
+    script.book.tell(
+      .N004,
+      line.start,
+      line.end,
+      "nothing says of which sources these worlds are, and only by them a question can be tried\nhelp: Ask from the checkout in which `puckc run` started them.",
+      "",
+      "",
+    )
+    return false
+  }
+  // The names of the modules stand in the worlds, so these are read first.
+  let plain = stack(Sessions.Session)
+  if not check(&m, &plain, paths.used(), "", false) {
+    plain.close()
+    return false
+  }
+  let modules = stack(Lists.List([u8]))
+  for one in asks { m.room.push(&modules, m.room.copy(function_of(&m, &plain, one.world, one.export))) }
+  let lacks = any(for one in modules.used() { one == "" })
+  plain.close()
+  let seated = stack(Lists.List(Spot))
+  let ports = seat(&m, asks, &seated)
+  let spots = &seated.used()
+  let text = world_of(&m, &script, asks, modules.used(), &spots, ports)
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  let is_good = check(&m, &s, paths.used(), text, true)
+      and not tell(&m, &s, &script, asks, spots, lacks)
+      and b.open(&m, out_of(&m), m.room.joined([out_of(&m), "/o"]))
+      and play(&m, &s, &b, asks, spots)
+  b.close()
+  s.close()
+  return is_good
+}
+
+// Whether a mistake is only that a function has fewer rows than places that ask it, now that the console is one more. The
+// console holds no row for good: the node gives it one that is free, or has it wait for one.
+positional fn is_full(code: Said.Code) -> bool { return code == .T035 }
+
+// Puts what is wrong with the questions into the book of [script], each at its place there. Returns whether something is.
+positional fn tell(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  script: &ConsoleLines.Script,
+  asks: [Ask],
+  spots: [Spot],
+  lacks: bool,
+) -> bool {
+  var is_wrong = s.stops.count != 0
+  var elsewhere = false
+  for one in s.messages.used() {
+    if one.remark or is_full(one.said.code) { continue }
+    is_wrong = true
+    let from = s.sources.get(one.source) else Sessions.Source()
+    if from.path != m.shown(m.whole(place)) {
+      elsewhere = true
+      continue
+    }
+  }
+  if elsewhere or lacks {
+    let p = stack(Excerpts.Page)
+    p.room.open(&m.arena.source)
+    let _ = Messages.write_all(&m, &s, &p)
+    let line = (asks[0] else Ask()).line
+    script.book.tell(
+      .N004,
+      line.start,
+      line.end,
+      "the sources of the worlds have a mistake, so no question can be tried until it is mended:\n{a}",
+      p.text.used(),
+      "",
+    )
+    return true
+  }
+  for one in s.messages.used() {
+    if one.remark or is_full(one.said.code) { continue }
+    let k = first_position(for spot in spots where one.said.start <= spot.end + 2) else 0
+    let ask = asks[k] else { break }
+    let spot = spots[k] else { break }
+    ConsoleLines.retell(
+      &script,
+      one.said,
+      one.edits,
+      one.words,
+      ConsoleLines.Range(from = spot.from, end = spot.end, lies = ask.line.given_start),
+      ask.line,
+    )
+  }
+  return is_wrong
+}
+
+struct Played {
+  made: Builds.World
+  plan: Blueprints.Plan
+  pen: Pens.Pen
+  identity: Identities.Identity
+  history: Replays.History
+}
+
+// Has the interpreter play the first tick of the world that asks, and takes the questions out of its ports.
+positional fn play(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, asks: &[Ask], spots: [Spot]) -> bool {
+  let at = first_position(for one in s.parts.used() where one.sort == .world and one.name == world_name) else {
+    return false
+  }
+  // It lies in the room of the command, as what follows keeps views of it.
+  let shelf: &[u64] = m.room.zeros(size(Played) / 8 + 1)
+  if length(shelf) == 0 { return false }
+  let w = &view_from_pointer(&[Played], address(shelf), 1)[0]
+  let made = &w.made
+  let plan = &w.plan
+  let h = &w.history
+  if not b.compose(&s, at, true, &made) { return false }
+  w.pen.read(made.plan, &m.room.from)
+  if not Blueprints.pass(&w.pen, &plan) { return false }
+  let layouts = b.layouts(&plan)
+  let is_played = h.open(&s, at, &plan, layouts, &w.identity, 1, &m.system) and h.play_to(1) == .on
+  if is_played {
+    for k in 0..length(asks) {
+      let spot = spots[k] else { return false }
+      let key = m.room.joined(["port", m.room.decimal(spot.port)])
+      if not any(for a in plan.asks { a.key == key }) { return false }
+      for a in plan.asks {
+        if a.key != key { continue }
+        let layout = first(for l in layouts where l.name == a.question { l.text }) else ""
+        let v = stack(Layouts.Layout)
+        let types: &[Layouts.Type] = m.room.zeros(length(layout) / 4 + 1)
+        let bytes = if layout == "" or v.open(types = types, text = layout) != .none then 0 else v.bytes
+        let from = u64(a.offset) + 32 + u64(spot.place % 64) * a.stride + a.question_at
+        asks[k].question = m.room.copy(a.question)
+        asks[k].answer = m.room.copy(a.answer)
+        asks[k].key_at = a.key_at
+        asks[k].key_bytes = a.key_bytes
+        let there: [u8] = h.memory[from..from + bytes] else ""
+        asks[k].given = m.room.copy(there)
+      }
+    }
+  }
+  h.close()
+  return is_played
+}

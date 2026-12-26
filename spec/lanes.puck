@@ -1,0 +1,94 @@
+/// What a mask costs beside the numbers that it lets through, on the upper target: `puckc measure Lanes spec/lanes.puck
+/// src/std --near`, and the same with `--baseline` for the code without masks. What they compute is of no use.
+///
+/// The figures are cycles of a Steam Machine (Zen 4, 2026-12-25), of calls of which each waits for the one before.
+module Lanes
+import BigIntegers
+
+// ---- A load through a mask over a neighbour's fresh store. The processor asks for the whole 64 bytes whether a store
+// is on its way there, so a number that the mask leaves out holds the load up like one that it needs.
+
+/// The sum of the first [n] numbers, behind a store to the one at [at].
+export fn behind(row: &[u64], n: u32 in 1..=16, at: u32 in 0..32, with: u64) -> u64 where length(row) == 32 {
+  row[at] = with
+  var sum: u64 = 0
+  for x in row[0..n] { wrap(sum += x) }
+  return sum
+}
+
+// The last block has number 8, and its mask leaves out number 10, which was just stored: 47 to 49, and 15 without
+// masks.
+workload left_out(with: u64, n: u32 in 9..=9, at: u32 in 10..=10) {
+  behind(row = stack([u64; 32]), n = n, at = at, with = with)
+}
+// The store lies where no load reaches: 27 to 29, and 14 to 15 without masks.
+workload apart(with: u64, n: u32 in 9..=9, at: u32 in 24..=24) {
+  behind(row = stack([u64; 32]), n = n, at = at, with = with)
+}
+// The load needs what was stored: 47 to 49, and 20 without masks, or 31 in one run of four.
+workload needed(with: u64, n: u32 in 9..=9, at: u32 in 8..=8) {
+  behind(row = stack([u64; 32]), n = n, at = at, with = with)
+}
+
+// ---- A store through a mask in front of a neighbour's load. It holds up each load from its 64 bytes, also from those
+// that the mask leaves as they were.
+
+/// Fills the first [n] numbers and reads the one at [at].
+export fn filled(row: &[u64], n: u32 in 1..=16, at: u32 in 0..32, with: u64) -> u64 where length(row) == 32 {
+  for i in 0..n { row[i] = with }
+  return row[at]
+}
+
+// Number 12 is one that the mask leaves out: 32 to 33, and 8 to 9 without masks.
+workload left_out(with: u64, n: u32 in 9..=9, at: u32 in 12..=12) {
+  filled(row = stack([u64; 32]), n = n, at = at, with = with)
+}
+// Number 24 lies behind all that is stored: 7 to 9, with masks and without.
+workload apart(with: u64, n: u32 in 9..=9, at: u32 in 24..=24) {
+  filled(row = stack([u64; 32]), n = n, at = at, with = with)
+}
+
+/// Both of them in a real function: ten words moved up by [by] bits, into ten that lie [apart] words behind the first.
+export fn shifted(row: &[u64], apart: u32 in 0..=16, by: u64) -> bool where length(row) == 40 {
+  return BigIntegers.shift_left(a = row[0..10], by = by, out = &row[10 + u64(apart)..][0..10])
+}
+
+// The loads through a mask reach into the second row, whose first word was just stored: 39 to 41, and 25 without masks.
+workload beside(seed: u64, apart: u32 in 0..=0) {
+  let row = stack([u64; 40])
+  row[0] = seed
+  shifted(row = row, apart = apart, by = seed & 63)
+}
+// Neither row reaches the other one or the row of the next call: 24 to 26 with masks and without.
+workload free(seed: u64, apart: u32 in 10..=10) {
+  let row = stack([u64; 40])
+  row[0] = seed
+  shifted(row = row, apart = apart, by = seed & 63)
+}
+// The store through a mask reaches into the row of the next call, which begins with its loads: 40 to 42, and 25.
+workload before_next(seed: u64, apart: u32 in 16..=16) {
+  let row = stack([u64; 40])
+  row[0] = seed
+  shifted(row = row, apart = apart, by = seed & 63)
+}
+
+// ---- The last turns wait for their mask. The load begins only once the mask is there, which waits for the length, so
+// a short row whose length comes late is later than turn by turn. Calls that do not wait hide that.
+
+/// The bits that are set in the first [n] numbers.
+export fn counted(of: [u64], n: u32 in 1..=40) -> u64 where length(of) == 40 {
+  return sum(for x in of[0..n] { u64(popcount(x)) })
+}
+
+// Turn by turn on both targets: 10 to 11.
+workload of_4(n: u32 in 4..=4) { counted(of = stack([u64; 40]), n = n) }
+// 30 through a mask, and 13 to 14 without.
+workload of_7(n: u32 in 7..=7) { counted(of = stack([u64; 40]), n = n) }
+// 32 to 33, and 19 to 20.
+workload of_12(n: u32 in 12..=12) { counted(of = stack([u64; 40]), n = n) }
+// 32 to 33, and 23 to 24.
+workload of_16(n: u32 in 16..=16) { counted(of = stack([u64; 40]), n = n) }
+// 32 to 34, and 31.
+workload of_24(n: u32 in 24..=24) { counted(of = stack([u64; 40]), n = n) }
+// 34 to 36, and 37 to 38.
+workload of_31(n: u32 in 31..=31) { counted(of = stack([u64; 40]), n = n) }
