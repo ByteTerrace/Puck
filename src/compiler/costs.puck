@@ -1068,6 +1068,50 @@ positional fn most_of(e: &Ends) -> u32 in 0..most_ends {
   return most
 }
 
+// The usual way through a turn leads to some of the places where the loop [of] ends, and its counts say how often to each.
+// So the others are left from there too.
+positional fn all_ends(c: &Cost, of: Loop, first: u32) -> u32 {
+  var way: u32 = 0
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    if one.way != 0 and (one.to == nowhere or not c.block(one.to).faults) { way = one.way }
+    at = one.next
+  }
+  if way == 0 { return first }
+  var made = first
+  for k in of.leaves.at..Spans.end(span = of.leaves) {
+    let to = c.leavings.get(k) else { break }
+    if to.share < least { continue }
+    var there = false
+    at = made
+    while at != 0 and not there bound nowhere {
+      let one = c.exits.get(at) else { break }
+      there = one.to == to.to and one.way != 0
+      at = one.next
+    }
+    if not there { made = c.left(made, to.to, c.copy(way), 0) }
+  }
+  return made
+}
+
+// How often the loop [of] ends at [to], in parts of 2^31.
+positional fn share_to(c: &Cost, of: Loop, to: u32) -> u64 {
+  for one in (of.leaves.of(c.leavings.used()) else []) { if one.to == to { return one.share } }
+  return 0
+}
+
+// Whether one of the ways from [first] on leads where the loop [of] ends in some of its runs, but not in most.
+positional fn is_taken_elsewhere(c: &Cost, of: Loop, first: u32) -> bool {
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    if one.way != 0 and one.to != of.mostly and c.share_to(of, one.to) >= least { return true }
+  }
+  return false
+}
+
 // In how many parts the loop around [of] ends where that leads to [to], or 0 where nobody counted it.
 positional fn around(c: &Cost, of: Loop, to: u32) -> u32 {
   if c.longest { return 0 }
@@ -1127,21 +1171,22 @@ positional fn walk(
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
       let ended = c.loops.get(b.loop - 1) else Loop()
+      if ended.number != 0 and not c.longest { exit = c.all_ends(ended, exit) }
       // Of several places where it can end the usual one is gone on from, or the others where they are asked for.
       let parts = ended.number != 0 and not c.longest and c.parts_at(exit, ended.mostly)
-      // Where the usual way stays in the loop around it and the others leave that too, they are the end of that loop,
-      // which its turns tell, and no other way for one of these.
-      let ends_both = parts
-          and within != 0
-          and loop.usual != Operations.unknown
-          and c.leaves_with(loop, exit, ended.mostly)
+      // Where one of them stays in the loop around it and the others leave that too, they are the end of that loop, which
+      // its turns tell, and no other way for one of these.
+      let ends_both = parts and within != 0 and loop.usual != Operations.unknown and c.leaves_with(loop, exit)
       if parts and not ends_both { c.add(c.met, ended.number) }
       let is_usual = not c.is_flipped(ended.number)
+      // Of the others only those are asked for that a run took, if there is one.
+      let some = parts and not is_usual and c.is_taken_elsewhere(ended, exit)
       while exit != 0 bound nowhere {
         let one = c.exits.get(exit) else { break }
         c.room.push(&c.no_exits, exit)
         exit = one.next
-        if parts and (one.to == ended.mostly) != is_usual {
+        let is_asked = (one.to == ended.mostly) == is_usual and (not some or c.share_to(ended, one.to) >= least)
+        if parts and not ends_both and not is_asked {
           c.drop(one.way)
         } else if one.way != 0 {
           c.go(&made, within, loop, one.to, one.way, c.around(ended, one.to))
@@ -1237,16 +1282,16 @@ positional fn walk(
   return made
 }
 
-// Whether [to] lies in [loop] and all other places to which the ways from [first] on lead do not.
-positional fn leaves_with(c: &Cost, loop: Loop, first: u32, to: u32) -> bool {
-  if to == nowhere or not c.is_inside(loop, to) { return false }
+// Whether just one of the places to which the ways from [first] on lead lies in [loop].
+positional fn leaves_with(c: &Cost, loop: Loop, first: u32) -> bool {
+  var staying: u32 = 0
   var at = first
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     at = one.next
-    if one.to != to and one.to != nowhere and c.is_inside(loop, one.to) { return false }
+    if one.way != 0 and one.to != nowhere and c.is_inside(loop, one.to) { sat(staying += 1) }
   }
-  return true
+  return staying == 1
 }
 
 positional fn go(c: &Cost, made: &Walked, within: u32, loop: Loop, to: u32, way: u32, share: u32) {

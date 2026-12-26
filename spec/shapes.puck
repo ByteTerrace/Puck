@@ -786,3 +786,23 @@ export fn left_from_within(n: u64, parts: u32 in 1..=3) -> u64 {
 }
 
 workload(n: u64) { left_from_within(n = n, parts = 3) }
+
+// Whether three parts pass, one after another, which most of the numbers do not.
+fn is_whole(n: u64, parts: u32 in 1..=3) -> bool {
+  for i in 0..parts { if (n >> (16 * i)) & 3 == 0 { return false } }
+  return true
+}
+
+/// A loop that is left where the one within it runs to its end, which comes in fewer than half of the turns, and that
+/// works on where it does not. How many turns it takes says how often it works, and not how often the inner one ends
+/// so.
+export fn worked_until(n: u64, parts: u32 in 1..=3) -> u64 {
+  var x = n
+  for _ in 0..4 {
+    if is_whole(n = x, parts = parts) { return x }
+    for _ in 0..60 { x = wrap((x ^ (x >> 7)) * (n | 1)) }
+  }
+  return x
+}
+
+workload(n: u64) { worked_until(n = n, parts = 3) }
