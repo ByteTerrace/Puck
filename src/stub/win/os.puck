@@ -1461,9 +1461,9 @@ export fn quit_ended() {
   WakeByAddressAll(at = ended)
 }
 
-/// Wakes up to [count] threads waiting at [at], or all of them for `0` and for more than 64.
+/// Wakes up to [count] threads waiting at [at], or all of them for more than 64.
 export fn wake(at: ptr, count: u32) {
-  if count == 0 or count > 64 {
+  if count > 64 {
     WakeByAddressAll(at = at)
     return
   }
