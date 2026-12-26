@@ -239,11 +239,13 @@ positional fn compared(c: &Checking.Checking, one: Checking.Claim, values: [Chec
     if x.gives == .nothing or y.gives == .nothing { return none }
     if x.kind == y.kind { return Compared(if one.plus == 0 then .at_most else .less, x, y) }
   }
-  let a = summed(&c, one, values, 1, one.plus)
+  // One that is less needs no 1 added.
+  let is_less = one.plus == 1
+  let a = summed(&c, one, values, 1, if is_less then 0 else one.plus)
   let b = summed(&c, one, values, -1, 0)
   if a.gives == .nothing or b.gives == .nothing { return none }
   let kind = if a.kind == b.kind then a.kind else holding(c.range(a).join(c.range(b)))
-  return Compared(.at_most, Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
+  return Compared(if is_less then .less else .at_most, Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
 }
 
 /// Asks where the program runs whether the claim [one] of [values] holds, for the `else` around, and returns whether it
@@ -252,7 +254,8 @@ export positional fn put(c: &Checking.Checking, one: Checking.Claim, values: [Ch
   if not c.fails { return false }
   let ask = compared(&c, one, values) else { return false }
   Elses.compare(&c, ask.op, ask.a, ask.b)
-  if ask.op == .at_most and c.goes_on() { tell(&c, one, values, nowhere) }
+  // Of two values the comparison itself says which is less.
+  if (ask.op == .at_most or pair(one) == none) and c.goes_on() { tell(&c, one, values, nowhere) }
   return true
 }
 
