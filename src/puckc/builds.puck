@@ -94,7 +94,6 @@ struct Open {
   told: u32                 // and how much of [why] says why there is no image.
   is_made: bool
   roots: [[u8]]
-  unwritten: [[u8]]         // Those of [roots] that have no code here ([Interfaces.is_derived]).
   face: Images.Face
   image_path: [u8]          // The file that keeps the image, and what that says.
   was: [u8]
@@ -713,12 +712,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
   if part.implements != "" and ticks { b.room.push(&roots, "tick") }
   let functions = face.functions
   let scripts = face.scripts
-  let unwritten = stack(Lists.List([u8]))
-  for f in functions {
-    b.room.push(&roots, f.name)
-    if Interfaces.is_derived(face.types, f) { b.room.push(&unwritten, f.name) }
-  }
-  o.unwritten = unwritten.used()
+  for f in functions { b.room.push(&roots, f.name) }
   for f in functions { if f.asker != 0 { b.room.push(&roots, b.room_text(f.name, "'asked")) } }
   for f in scripts { b.room.push(&roots, b.room_text(f.name, "'asked")) }
   sheet.tick = if ticks then 0 else Blueprints.none
@@ -874,7 +868,7 @@ positional fn join_image(
   for k in 0..length(others) {
     w.add(&KeptModules.made_at(code_of(&s, others[k]))[0].module, false, reached.places(k + 1))
   }
-  w.gather(o.roots, o.unwritten)
+  w.gather(o.roots)
   o.store.own = b.own
   o.store.proves = b.proves
   o.pack = b.take_pack(&o.store, "functions", name)
