@@ -25,7 +25,6 @@ foreign c {
   fn read_file(handle: ptr, to: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
   fn write_file(handle: ptr, from: ptr, count: u32, done: ptr, overlapped: ptr) -> i32
   fn result(handle: ptr, overlapped: ptr, done: ptr, waits: i32) -> i32
-  fn cancel(handle: ptr) -> i32
   fn last_error() -> u32
   fn variable(name: ptr, to: ptr, count: u32) -> u32
   fn hid_ids(handle: ptr, to: ptr) -> u8
