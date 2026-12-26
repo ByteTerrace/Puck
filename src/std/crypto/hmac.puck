@@ -1,0 +1,276 @@
+/// HMAC-SHA-256 of RFC 2104 and FIPS 198-1: 32 bytes that only who has the key can make of a message. Whoever has the
+/// same key and makes the same bytes knows that the message is from somebody with the key, and that nobody changed it.
+///
+///     Hmac.mac(key, data, &to)                      // a whole message
+///
+///     let h = stack(Hmac.Hasher)                    // or one that comes in pieces
+///     h.begin(key)
+///     h.update(first)
+///     h.update(second)
+///     if not h.finish(&to) { ... }                  // nobody began it
+///
+/// Compare a MAC that somebody sent with [Secrets.same], never with `==`, which is done at the first byte that differs
+/// and so says how many were right.
+///
+/// The time of all of it depends on the lengths of the key and of the data alone. No jump, no place in memory and no
+/// count of a loop follows from a byte of the key, or from anything that is made of it: the key as a block, that block
+/// under each pad, the words of the digests and the MAC. [Sha256] under it looks nothing up by a byte of what it is
+/// given: it turns, adds and combines whole words, by the instructions of the processor or without them.
+///
+/// What this module writes down of a key on its way is erased before it returns ([Secrets.erase_bytes]): the key as a
+/// block, that block under each pad, the first digest, and in [finish] the hasher. A [Hasher] that was begun holds what
+/// its key came to, with which a MAC is made as with the key: [wipe] one that is not finished, and each copy of one.
+/// Two things stay where this module cannot reach them, until something else is written there: what the compiler puts
+/// aside from registers for a moment, and, without SHA instructions, the 64 words that [Sha256] makes of a block in a
+/// buffer of its own. The checker refuses these calls in a tick (E002), since they ask the processor what it has and
+/// erase their own buffers.
+module Hmac
+import Secrets
+import Sha256
+import Views
+
+/// Bytes of a MAC.
+export const mac_bytes: u64 = Sha256.digest_bytes
+
+// The block of SHA-256 (FIPS 180-4, 1), which RFC 2104 calls B: a key is filled up to it with zeros, and a longer one is
+// hashed first.
+const block_bytes: u64 = 64
+// What RFC 2104, section 2, has over each byte of that block: ipad for the first digest, and opad for the second.
+const inner_pad: u8 = 0x36
+const outer_pad: u8 = 0x5C
+
+/// The state of a MAC whose data comes in pieces. A new one has no key: [begin] gives it one.
+export struct Hasher {
+  inner: Sha256.Hasher         /// The first digest so far: of the key under one pad, and of the data behind it.
+  outer: Sha256.Hasher         /// The second digest so far: of the key under the other pad.
+  has_key: bool                /// Whether [begin] gave it a key that [finish] or [wipe] has not erased.
+}
+
+/// Writes the HMAC-SHA-256 of [data] under [key] to [to]. A key can have any length. One of fewer than 32 bytes is
+/// weaker than the MAC (RFC 2104, section 3).
+export positional fn mac(key: [u8], data: [u8], to: &[u8; mac_bytes]) {
+  let h = stack(Hasher)
+  h.begin(key)
+  h.update(data)
+  // Erased: the hasher, the only place of this frame that the key came to. [finish] does that.
+  let _ = h.finish(to)
+}
+
+/// Begins a MAC under [key], and drops what [h] was given before. A key that is longer than a block of SHA-256, which
+/// has 64 bytes, counts as its digest (RFC 2104, section 2).
+export positional fn begin(h: &Hasher, key: [u8]) { h.begin_joined("", key) }
+
+/// Does what [begin] does, under the key that [front] and [key] are one behind the other: for a protocol that puts a
+/// word of its own before a secret key, as Signature Version 4 does with `AWS4`. So no caller joins the two in memory
+/// of its own, which it would have to erase.
+export positional fn begin_joined(h: &Hasher, front: [u8], key: [u8]) {
+  // The key as a block: with zeros behind it, or its digest if it is longer than a block (RFC 2104, section 2).
+  let block = stack([u8; block_bytes])
+  if length(front) + length(key) > block_bytes {
+    h.inner.begin()
+    h.inner.update(front)
+    h.inner.update(key)
+    h.inner.finish(block[0..Sha256.digest_bytes])
+    // Erased: the hasher that the key went through, which keeps the last bytes of it in its buffer.
+    forget(&h.inner)
+  } else {
+    Views.copy(to = block, from = front)
+    Views.copy(to = block[length(front)..], from = key)
+  }
+  // Each digest begins with the block under its pad (RFC 2104, section 2, steps 2 and 5). A hasher that has nothing
+  // buffered takes a whole block as it lies there, and keeps no byte of it.
+  let pad = stack([u8; block_bytes])
+  for i in 0..block_bytes { pad[i] = block[i] ^ inner_pad }
+  h.inner.begin()
+  h.inner.update(pad)
+  for i in 0..block_bytes { pad[i] = block[i] ^ outer_pad }
+  h.outer.begin()
+  h.outer.update(pad)
+  h.has_key = true
+  // Erased: the key as a block, and the block under a pad, which is the key to whoever knows the pad.
+  Secrets.erase_bytes(block)
+  Secrets.erase_bytes(pad)
+}
+
+/// Feeds [data] into [h]. Keep the total below 2^61 bytes, as for [Sha256.update].
+export positional fn update(h: &Hasher, data: [u8]) { h.inner.update(data) }
+
+/// Writes the MAC of what [h] was given to [to], and erases [h]: the next MAC needs a [begin]. Returns `false`, and
+/// writes zeros to [to], if [h] has no key.
+export positional fn finish(h: &Hasher, to: &[u8; mac_bytes]) -> bool {
+  if not h.has_key {
+    // Erased: what [update] fed into a hasher that nobody began.
+    wipe(&h)
+    Views.clear(of = to)
+    return false
+  }
+  // The first digest goes into the second one (RFC 2104, section 2, steps 4 to 7).
+  let first = stack([u8; Sha256.digest_bytes])
+  h.inner.finish(first)
+  h.outer.update(first)
+  h.outer.finish(to)
+  // Erased: the first digest, which is made of the key and which only the second one may see, and the hasher, whose
+  // second half has that digest in its buffer.
+  Secrets.erase_bytes(first)
+  wipe(&h)
+  return true
+}
+
+/// Writes zeros over [h], which has no key from then on: for a MAC that was begun and is not finished.
+export positional fn wipe(h: &Hasher) {
+  forget(&h.inner)
+  forget(&h.outer)
+  h.has_key = false
+}
+
+// Writes zeros over a hasher of SHA-256: over its words, which a key came to, and over its buffer, which has the last
+// bytes that it was given.
+positional fn forget(h: &Sha256.Hasher) {
+  Secrets.erase_halves(&h.state)
+  Secrets.erase_bytes(&h.buffer)
+  h.total_bytes = 0
+  h.buffered = 0
+}
+
+// ---- What RFC 4231 gives, and a second way
+
+// Whether [bytes] are what the [words] of a published MAC say, the first byte the highest of the first word.
+positional fn is(bytes: [u8], words: [u32]) -> bool {
+  return length(bytes) == 4 * length(words)
+      and all(for i in 0..length(bytes) { bytes[i] == wrap(u8((words[i / 4] else 0) >> (24 - 8 * (i % 4)))) })
+}
+
+// RFC 4231, sections 4.2 to 4.8: the test cases 1 to 7, and what each gives for HMAC-SHA-256.
+const of_jefe: [u32] = [0x5bdcc146, 0xbf60754e, 0x6a042426, 0x089575c7, 0x5a003f08, 0x9d273983, 0x9dec58b9, 0x64ec3843]
+
+example {
+  let key = stack([u8; 131])
+  let data = stack([u8; 50])
+  let to = stack([u8; mac_bytes])
+  // 1: a key of 20 bytes 0x0b.
+  for i in 0..20 { key[i] = 0x0B }
+  mac(key[0..20], "Hi There", to)
+  is(to, [0xb0344c61, 0xd8db3853, 0x5ca8afce, 0xaf0bf12b, 0x881dc200, 0xc9833da7, 0x26e9376c, 0x2e32cff7])
+  // 2: a key that is shorter than a MAC.
+  mac("Jefe", "what do ya want for nothing?", to)
+  is(to, of_jefe)
+  // 3: 20 bytes 0xaa and 50 bytes 0xdd, which are more than a block together.
+  for i in 0..20 { key[i] = 0xAA }
+  for i in 0..50 { data[i] = 0xDD }
+  mac(key[0..20], data, to)
+  is(to, [0x773ea91e, 0x36800e46, 0x854db8eb, 0xd09181a7, 0x2959098b, 0x3ef8c122, 0xd9635514, 0xced565fe])
+  // 4: the 25 bytes from 0x01 on, and 50 bytes 0xcd.
+  for i in 0..25 { key[i] = u8(i + 1) }
+  for i in 0..50 { data[i] = 0xCD }
+  mac(key[0..25], data, to)
+  is(to, [0x82558a38, 0x9a443c0e, 0xa4cc8198, 0x99f2083a, 0x85f0faa3, 0xe578f807, 0x7a2e3ff4, 0x6729665b])
+  // 5: 20 bytes 0x0c. The RFC gives the first 128 bits of this one.
+  for i in 0..20 { key[i] = 0x0C }
+  mac(key[0..20], "Test With Truncation", to)
+  is(to[0..16], [0xa3b61674, 0x73100ee0, 0x6e0c796c, 0x2955552b])
+  // 6: a key of 131 bytes 0xaa, which is longer than a block and so hashed first.
+  for i in 0..131 { key[i] = 0xAA }
+  mac(key, "Test Using Larger Than Block-Size Key - Hash Key First", to)
+  is(to, [0x60e43159, 0x1ee0b67f, 0x0d8a26aa, 0xcbf5b77f, 0x8e0bc621, 0x3728c514, 0x0546040f, 0x0ee37f54])
+  // 7: the same key, and data that is longer than a block too.
+  mac(
+    key,
+    "This is a test using a larger than block-size key and a larger than block-size data. The key needs to be hashed before being used by the HMAC algorithm.",
+    to,
+  )
+  is(to, [0x9b09ffa7, 0x1b942fcb, 0x27635fbc, 0xd5b0e944, 0xbfdc6364, 0x4f071393, 0x8a7f5153, 0x5c3a35e2])
+}
+
+// Whether nothing of a key is left in [h].
+positional fn is_erased(h: Hasher) -> bool {
+  return not h.has_key
+      and all(for one in h.inner.state { one == 0 })
+      and all(for one in h.inner.buffer { one == 0 })
+      and all(for one in h.outer.state { one == 0 })
+      and all(for one in h.outer.buffer { one == 0 })
+}
+
+// Without a key there is no MAC, and nothing of a key is left in a hasher behind [finish] and [wipe].
+example {
+  let h = stack(Hasher)
+  let to = stack([u8; mac_bytes])
+  to[0] = 1
+  not h.finish(to)
+  all(for one in to { one == 0 })
+  h.begin("Jefe")
+  h.update("what do ya want ")
+  h.update("for nothing?")
+  h.finish(to)
+  is(to, of_jefe)
+  is_erased(h)
+  not h.finish(to)
+  all(for one in to { one == 0 })
+  h.begin("Jefe")
+  h.update("what do ya want ")
+  wipe(&h)
+  is_erased(h)
+  // What was fed without a key is no part of the next MAC, and a key that is hashed first leaves no byte of itself in
+  // the hasher that it went through.
+  h.update("for nothing?")
+  let key = stack([u8; 131])
+  for i in 0..131 { key[i] = 0xAA }
+  h.begin(key)
+  all(for one in h.inner.buffer { one == 0 }) and all(for one in h.outer.buffer { one == 0 })
+  h.begin("Jefe")
+  h.update("what do ya want for nothing?")
+  h.finish(to)
+  is(to, of_jefe)
+}
+
+// The longest key and the longest data of the property: more than three blocks each.
+const longest: u32 = 200
+
+// The MAC as RFC 2104 writes it, H(K XOR opad, H(K XOR ipad, text)): over the two texts as they lie in memory, and by
+// the digest that closes a message itself. It erases nothing, for its keys are drawn numbers.
+fn spelled_out(key: [u8], data: [u8], to: &[u8; mac_bytes]) where length(key) <= longest and length(data) <= longest {
+  let first = stack([u8; block_bytes + longest])
+  let second = stack([u8; block_bytes + mac_bytes])
+  if length(key) > block_bytes {
+    Sha256.hash_software(data = key, out = first[0..mac_bytes])
+  } else {
+    Views.copy(to = first, from = key)
+  }
+  for i in 0..block_bytes {
+    second[i] = first[i] ^ outer_pad
+    first[i] = first[i] ^ inner_pad
+  }
+  Views.copy(to = first[block_bytes..], from = data)
+  Sha256.hash_software(data = first[0..block_bytes + length(data)], out = second[block_bytes..])
+  Sha256.hash_software(data = second, out = to)
+}
+
+// Three ways to one MAC, for a key and data of any length up to [longest]: the one call, the definition spelled out,
+// and the steps, with the key in two parts and the data in two pieces that are each cut at a drawn place.
+property(
+  seed: u64,
+  key_bytes: u32 in 0..=longest,
+  front: u32 in 0..=longest,
+  count: u32 in 0..=longest,
+  cut: u32 in 0..=longest,
+) {
+  let key = stack([u8; longest])
+  let data = stack([u8; longest])
+  for i in 0..longest {
+    key[i] = u8(wrap(seed * (2 * i + 1)) >> 56)
+    data[i] = u8(wrap(seed * (i + 77)) >> 56)
+  }
+  let whole = stack([u8; mac_bytes])
+  let plain = stack([u8; mac_bytes])
+  let pieces = stack([u8; mac_bytes])
+  mac(key[0..key_bytes], data[0..count], whole)
+  spelled_out(key = key[0..key_bytes], data = data[0..count], to = plain)
+  whole == plain
+  let h = stack(Hasher)
+  let first = min(front, key_bytes)
+  let at = min(cut, count)
+  h.begin_joined(key[0..first], key[first..key_bytes])
+  h.update(data[0..at])
+  h.update(data[at..count])
+  h.finish(pieces)
+  whole == pieces
+}
