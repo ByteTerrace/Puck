@@ -1,0 +1,15 @@
+// Twelve more worlds, beside those of `first4.puck`.
+module To16
+
+world w5 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w6 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w7 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w8 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w9 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w10 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w11 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w12 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w13 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w14 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w15 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w16 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }

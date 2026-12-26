@@ -1425,6 +1425,12 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   own.exact = want.exact and sign(text).carries
   own.is_sum = want.is_sum and (op == .add or op == .subtract or op == .multiply)
   own.type = part_type(&c, own)
+  if op == .multiply and own.yields != .none {
+    // Beside something of another type a product takes what the place expects, as it does by itself.
+    own.kind = own.yields
+    own.type = c.plain(own.kind)
+    own.yields = .none
+  }
   var asked = own
   let are_typed = op == .multiply and own.kind.is_fixed() and not is_untyped(&c, left) and not is_untyped(&c, right)
   if are_typed {
@@ -2649,15 +2655,16 @@ positional fn covered(c: &Checking.Checking, node: u32, to: Checking.Said) -> Ch
   let is_match = c.kind(node) == .Match
   if not is_choice(&c, node) or c.function == nowhere or c.in_constant() or c.lane != 0 { return Checking.Said() }
   var own = to
-  if to.type == 0 { own = type_of_ways(&c, node) }
+  if to.type == 0 { own = type_of_ways(&c, node, Checking.Want()) }
   if not Optionals.is_one(&c, covered_type(&c, own).type) { return Checking.Said() }
   let is_long = own.kind.is_integer() and own.kind.bytes() >= 8
   return if is_match or is_long or not is_proved(&c, node, own) then own else Checking.Said()
 }
 
-// The type of what the choice [node] gives, or none if it says none by itself. A sum in it has that of its operands.
-positional fn type_of_ways(c: &Checking.Checking, node: u32) -> Checking.Said {
-  let found = widest(&c, node)
+// The type of what the choice [node] gives where [want] is asked of it, or none if it says none by itself. A sum in it
+// has that of its operands.
+positional fn type_of_ways(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Said {
+  let found = weighed(&c, node, Natives.yielded(want))
   if not c.goes_on() {
     // What stops it is told where it is worked out.
     c.retry()
@@ -2677,7 +2684,7 @@ positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, c
   var want = asked
   if asked.type == 0 and asked.kind == .none and not asked.exact and cut == .none and mixes(&c, node) {
     // A number without a type goes with the widest of the others, whatever stands beside it. None is lost on the way.
-    let to = type_of_ways(&c, node)
+    let to = type_of_ways(&c, node, asked)
     if to.kind.is_integer() {
       want.type = to.type
       want.kind = to.kind
@@ -2705,7 +2712,7 @@ positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, c
     own = exact_look(&c, node, wide)
     if own.kind != .none { want = wide }
   }
-  let to = if own.kind != .none then Records.said(&c, c.plain(own.kind)) else type_of_ways(&c, node)
+  let to = if own.kind != .none then Records.said(&c, c.plain(own.kind)) else type_of_ways(&c, node, want)
   // Numbers that no type holds have none in which a way could say that its own is missing: in that of the operands a number
   // would be missing that the whole goes on with.
   if want.exact and own.kind == .none and (own.said != .none or to.kind.is_integer()) {
@@ -2882,10 +2889,12 @@ positional fn way_counted(
   c.fails = true
   var own = want
   own.several = true
-  if own.kind == .none and own.type == 0 {
+  if own.kind.is_fixed() or (own.kind == .none and own.type == 0) {
+    // The place may expect another type than the ways have.
+    if own.kind != counts.kind { own.yields = Natives.yielded(own) }
+    own.is_beside = own.is_beside or own.kind != counts.kind
     own.kind = counts.kind
     own.type = c.plain(counts.kind)
-    own.is_beside = true
   }
   let found = Lanes.opened(&c, if_there(&c, strict(&c, node, own)))
   c.keeps = keeps
@@ -5256,9 +5265,13 @@ positional fn preview(c: &Checking.Checking, node: u32) -> Checking.Found {
 }
 
 /// What [node] gives where its sums may leave their type, which no code is kept of.
-export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found {
+export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found { return weighed(&c, node, .none) }
+
+// The same where a product takes the type [yields] as [Checking.Want.yields] says.
+positional fn weighed(c: &Checking.Checking, node: u32, yields: Kinds.Kind) -> Checking.Found {
   let from = c.draft.here()
-  let look = Looks.at(&c, .widest, node, nowhere, Checking.Want())
+  let want = Checking.Want(mode = .wrap, yields = yields, several = true)
+  let look = Looks.at(&c, .widest, node, nowhere, want)
   if let seen = Looks.known(&c, look) {
     var known = seen.found
     known.after = from
@@ -5268,7 +5281,7 @@ export positional fn widest(c: &Checking.Checking, node: u32) -> Checking.Found 
   let outer = Elses.hush(&c)
   let was = c.weighs
   c.weighs = true
-  var found = cutting(&c, node, Checking.Want(mode = .wrap, several = true))
+  var found = cutting(&c, node, want)
   c.weighs = was
   Elses.speak(&c, outer)
   Looks.undo(&c, mark)
@@ -7463,7 +7476,7 @@ positional fn settled_value(c: &Checking.Checking, node: u32, binding: bool) -> 
   // Two numbers without a type are of one before they are chosen from.
   let has_type = is_choice(&c, ungrouped(&c, node)) and named != .i32
   // If a way has a type of its own that counts, and not one that something in it is asked of, as `length(v)`.
-  let own = if has_type then type_of_ways(&c, node).kind else .none
+  let own = if has_type then type_of_ways(&c, node, Checking.Want()).kind else .none
   let first = if own.is_integer() then own else named
   let want = if has_type then Checking.Want(type = c.plain(first), kind = first, several = true)
       else Checking.Want(several = true, is_base = binding)

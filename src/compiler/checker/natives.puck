@@ -28,9 +28,15 @@ positional fn never(c: &Checking.Checking, why: Reasons.Reason, node: u32) -> Ch
 
 // ---- Two numbers
 
-/// What is asked of the expression beside [found].
+/// The type of fixed point that a product in a place with [want] yields if one factor has none, or none.
+export positional fn yielded(want: Checking.Want) -> Kinds.Kind {
+  return if want.yields == .none and want.kind.is_fixed() then want.kind else want.yields
+}
+
+/// What is asked of the expression beside [found]. A product there still hears what the place expects.
 export positional fn beside(want: Checking.Want, found: Checking.Found) -> Checking.Want {
   var other = want
+  if found.kind != .none and found.kind != want.kind { other.yields = yielded(want) }
   if found.kind != .none or found.gives == .parts {
     other.kind = found.kind
     other.type = found.type

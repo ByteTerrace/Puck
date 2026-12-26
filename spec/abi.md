@@ -224,7 +224,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 28 edit fn(ptr,ptr)->u32
 29 team fn(u32,u64)->u32
 30 attempt fn(u64,ptr,ptr,ptr)->u32
-31 each fn(u32,ptr,ptr,ptr)->()
+31 each fn(u32,u64,ptr,ptr,ptr)->()
 32 recall fn(ptr,u32,ptr)->u32
 ```
 
@@ -246,7 +246,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
 | `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
 | `recall` | Look up a 144-byte identity in the index, including sleeping worlds. Assign its save place and return two checkpoint digests, newer first. Return 0 if found, 1 if absent or 4 if unreadable. |
-| `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers. Join before returning (§8). |
+| `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count`, begun in that order, on the caller and helpers. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
 | `attempt` | [Protect](#9-a-fault-in-the-code-of-a-world) `target(context)` of type `fn(ptr)->()` on up to 16 threads with sufficient stack. Calls cannot nest. Return 0 on success or the UTF-8 byte count in the 256-byte error buffer on a fault in the specified plan. |
 
 Each [save record](../src/std/contracts/identities.puck) has this layout.

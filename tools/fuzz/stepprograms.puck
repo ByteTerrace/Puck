@@ -319,7 +319,7 @@ positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool de
 
 // The `unit64` [own], or a name, as it can stand where one of [kind] is expected: beside one, or as the ways of an `if`
 // that is converted. A product of a `unit64` and a constant is a `fixed64` there and all others stay what they are. So the
-// two ways may have different types, which is refused, and what is rounded in one depends on the order.
+// two ways may have different types, which is refused in either order, and what is rounded in one is a `fixed64`.
 positional fn beside(p: &Program, kind: Kind, own: u32) -> u32 {
   return if kind == .unit or not has_mixed(&p, own, 0) then own else draw_name(&p, .unit)
 }
