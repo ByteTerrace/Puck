@@ -1323,7 +1323,11 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
   let w = &k.w
   w.f = f
   w.notes.broad = Registers.is_broad(f.shapes)
-  w.notes.vexed = w.notes.broad or any(for s in f.shapes { s.slots == 4 })
+  // Instructions of old SSE behind vectors of 32 bytes make some processors of Intel stop for more than a hundred
+  // nanoseconds, so all functions have VEX. Those for SHA-256 have no form with it. A function with these clears the upper
+  // halves where it begins, and has VEX only if it has such vectors itself.
+  let hashes = any(for o in f.operations { o.code == .packed and o.vector == .sha_rounds })
+  w.notes.vexed = w.notes.broad or not hashes or any(for s in f.shapes { s.slots == 4 })
   w.notes.labels = f.labels
   let operands = f.operands
   let asked = room([Machine.Operand; length(operands)], &from) else { return true }
@@ -1380,6 +1384,7 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
     k.stand(0)
   }
   k.prologue = w.notes.here()
+  if hashes { w.notes.put(zeroupper, 4, 0, 0, 0) }
   let words = Reused.Words(low = sat(i32(-8 * (i64(w.saved) + w.choice.slots))), high = -8 * i32(w.saved & 31))
   Reused.open(&w.known, &w.notes, k.prologue, words, f.labels)
   // A jump that is written behind its label goes back to it.
