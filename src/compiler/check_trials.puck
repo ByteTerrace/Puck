@@ -81,7 +81,8 @@ const table_bytes: u64 = 65536
 struct Came { asked: u64 fits: bool told: u32 text: [u8] sound: bool = false }
 
 // Checks [tree] with the memory [part] refusing the request [refused]. What the check needs lies in [desk]. The buffers
-// are zeroed, and so again after it. With [verified] the code that it wrote is held to the rules of `Verifier`.
+// are zeroed, and so again after it. With [verified] the tests of the module are checked too, and the code that it wrote
+// is held to the rules of `Verifier`.
 positional fn checked(
   desk: &Arenas.Arena,
   tree: &Grammar.Tree,
@@ -114,7 +115,7 @@ positional fn checked(
     shown = [],
     named = [],
     lent = "",
-    asked = .none,
+    asked = if verified then .tests else .none,
     given = "",
     by = &view_from_pointer(&[Pages.System], desk.take(size(Pages.System)), 1)[0],
     before = "",
@@ -333,4 +334,47 @@ export fn told(x: secret u64x4) -> u64x4 { return x ^ x }
 example {
   takes(mixed)
   refuses(told)
+}
+
+// The test of a version for a secret type: the name of that type means the secret one there too, so the test has
+// secrets in its buffers, calls that version, and is held to the rules for secrets as any function.
+const tried: [u8] = """
+module Tried
+
+export fn sum(data: [B], out: &[B; 1]) where B in u8, secret u8 {
+  var all: B = 0
+  for one in data { all = all ^ one }
+  out[0] = all
+}
+
+property(seed: u8, count: u32 in 0..=20) {
+  let data = stack([B; 20])
+  let out = stack([B; 1])
+  for i in 0..20 { data[i] = seed }
+  sum(data = data[0..count], out = out)
+  reveal(out[0]) == (if count % 2 == 1 then seed else 0)
+}
+"""
+const asking: [u8] = """
+module Asking
+
+export fn sum(data: [B], out: &[B; 1]) where B in u8, secret u8 {
+  var all: B = 0
+  for one in data { all = all ^ one }
+  out[0] = all
+}
+
+property(seed: u8, count: u32 in 0..=20) {
+  let data = stack([B; 20])
+  let out = stack([B; 1])
+  for i in 0..20 { data[i] = seed }
+  sum(data = data[0..count], out = out)
+  if out[0] == 0 { return count % 2 == 0 or seed == 0 }
+  reveal(out[0]) == seed
+}
+"""
+
+example {
+  takes(tried)
+  refuses(asking)
 }
