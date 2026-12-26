@@ -448,8 +448,15 @@ export positional fn own_path(m: &Shell) -> [u8] {
   return m.whole(there)
 }
 
+cell turned
+
+/// Has [say] write to where the command says what went wrong from now on, since something else has standard output.
+export fn turn_aside() { atomic_exchange(u32, address(turned), 1) }
+
 /// Writes [text] to where the command says things.
-export positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+export positional fn say(text: [u8]) {
+  let _ = if atomic_add(u32, address(turned), 0) != 0 then Os.warn(text = text) else Os.out(text = text)
+}
 
 /// Says [number] in digits.
 export positional fn say_number(number: u64) { say(Texts.decimal(number, stack([u8; Texts.longest_number]))) }

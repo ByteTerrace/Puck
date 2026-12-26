@@ -1,0 +1,683 @@
+/// The console of worlds that run, whatever channel somebody asks by (`spec/console.md`): a script becomes the steps of
+/// an operation, and what the node says that these came to becomes one value, and lines that a person reads.
+///
+/// [begin] reads a script, has the checker of the language try each question against the program of the worlds, and
+/// hands it to the node. [ask] says how far that is. Everything that the answer needs beside what the node keeps lies
+/// in the store, so any other process can ask too. The module is raw because a session is known by its address.
+raw module Consoling
+import Arenas
+import Askings
+import Blueprints
+import Building
+import ConsoleLines
+import Consoles
+import Descriptions
+import Json
+import JsonRooms
+import Lists
+import Nodes
+import Os
+import Pens
+import Pictures
+import Readers
+import Said
+import Sessions
+import Shell
+import Supplies
+import Texts
+import Valued
+
+/// Worlds that run from one store, as a channel sees them. It is large and stays where it is while it is open.
+export struct Place {
+  root: [u8]                 /// The store.
+  node: Nodes.Node
+}
+
+/// The file in a store that says of which sources its worlds are.
+export const sources_name: [u8] = "/sources"
+
+// What a world of [Place] is: the text of its plan, read, and that of each layout which it names.
+struct World { standing: Consoles.Standing plan: Blueprints.Plan layouts: [Sessions.Layout] }
+
+/// An answer, as a channel hands it on. The [operation] is its id in hexadecimal digits.
+export struct Answer {
+  operation: [u8] = ""
+  status: Consoles.Status
+  why: [u8] = ""             /// Why nothing was done at all, or why nobody knows.
+  lines: [Told] = []         /// What came of each statement, once the operation is over.
+}
+
+/// What came of one statement: the [line] of the script that it began on, and what it asked for.
+export struct Told {
+  line: u32
+  says: [u8]
+  status: Consoles.Status
+  world: [u8] = ""
+  tick: u64? = none
+  value: Json.Perhaps(Json.Value) = Json.Perhaps()
+  why: [u8] = ""
+}
+
+/// Where the store [root] keeps its objects.
+export positional fn objects_of(r: &Supplies.Supply, root: [u8]) -> [u8] { return r.joined([root, "/objects"]) }
+
+/// Connects to the worlds of the store of [p], if [p] is not connected. Returns nothing, or why it cannot.
+export positional fn reach(m: &Shell.Shell, p: &Place) -> [u8] {
+  if p.node.is_open { return "" }
+  return Nodes.open(&p.node, &m, p.root)
+}
+
+/// Makes the id of an operation or a session.
+export positional fn new_id(to: &[u8; Consoles.id_bytes]) -> bool { return Os.random(to = &to) }
+
+// ---- What runs
+
+/// Which worlds the node has. Returns `false` if it does not say.
+export positional fn standings(m: &Shell.Shell, p: &Place, to: &Lists.List(Consoles.Standing)) -> bool {
+  let id = stack([u8; Consoles.id_bytes])
+  if not new_id(id) { return false }
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  Consoles.put_step(&w, Consoles.Step(act = .worlds))
+  if p.node.run(id, stack([u8; Consoles.id_bytes]), w.shortened()) != .has { return false }
+  let came = stack(Consoles.Answer)
+  for _ in 0..100 {
+    if not p.node.outcome(id, 100, &came) { return false }
+    if came.stage == .ended or came.stage == .free { break }
+  }
+  let r = stack(Readers.Reader)
+  r.open(m.room.copy(came.outcomes))
+  let one = Consoles.read_outcome(&r)
+  if r.cut or one.status != .completed { return false }
+  let all = stack(Readers.Reader)
+  all.open(one.value)
+  while length(all.rest) != 0 bound 4096 {
+    let next = Consoles.read_standing(&all)
+    if all.cut { return false }
+    m.room.push(&to, next)
+  }
+  return true
+}
+
+positional fn worlds_of(m: &Shell.Shell, p: &Place, to: &Lists.List(World)) -> bool {
+  let all = stack(Lists.List(Consoles.Standing))
+  if not standings(&m, &p, &all) { return false }
+  for one in all.used() {
+    let layouts = stack(Lists.List(Sessions.Layout))
+    let folder = objects_of(&m.room, p.root)
+    let digest = m.room.hex(one.plan)
+    if Building.read_plan(&m, digest, folder, &layouts) != "" { return false }
+    let pen = stack(Pens.Pen)
+    pen.read(m.read(m.room.joined([folder, "/", digest])) else "", &m.room.from)
+    let plan = stack(Blueprints.Plan)
+    if not Blueprints.pass(&pen, &plan) { return false }
+    m.room.push(&to, World(standing = one, plan = plan, layouts = layouts.used()))
+  }
+  return true
+}
+
+positional fn layout_text(of: [Sessions.Layout], name: [u8]) -> [u8] {
+  return first(for one in of where one.name == name { one.text }) else ""
+}
+
+// ---- The note of a step
+
+// What somebody needs to know to say later what the bytes of an outcome are: the words of the statement, the world, the
+// layout and the type of the value, and the parts of the way that hang on the bytes.
+struct Note {
+  does: ConsoleLines.Does says: [u8] world: [u8] = "" layout: [u8] = "" type: u32 = 0 parts: [Valued.Part] = []
+}
+
+positional fn put_note(r: &Supplies.Supply, n: Note) -> [u8] {
+  let to = stack(Lists.List(u8))
+  r.push(&to, u8(n.does))
+  for text in stack([n.says, n.world, n.layout]) {
+    r.push(&to, u8(min(length(text), 255)))
+    r.push_all(&to, text[0..min(length(text), 255)])
+  }
+  let numbers = stack([u8; 4])
+  store(u32, numbers, n.type)
+  r.push_all(&to, numbers)
+  for part in n.parts {
+    r.push(&to, u8(min(length(part.name), 255)))
+    r.push_all(&to, part.name[0..min(length(part.name), 255)])
+    store(u32, numbers, part.index)
+    r.push_all(&to, numbers)
+  }
+  return to.used()
+}
+
+positional fn read_note(r: &Supplies.Supply, text: [u8]) -> Note {
+  let from = stack(Readers.Reader)
+  from.open(text)
+  let n = stack(Note(does = ConsoleLines.Does(from.byte()) else .read, says = ""))
+  n.says = from.take(from.byte())
+  n.world = from.take(from.byte())
+  n.layout = from.take(from.byte())
+  n.type = from.word()
+  let parts = stack(Lists.List(Valued.Part))
+  while length(from.rest) != 0 bound Consoles.note_most {
+    let name = from.take(from.byte())
+    r.push(&parts, Valued.Part(name = name, index = from.word()))
+  }
+  n.parts = parts.used()
+  return n
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let parts = stack([Valued.Part; 2])
+  parts[0].name = "flock"
+  parts[1].index = 7
+  let same = read_note(&r, put_note(&r, Note(does = .ask, says = "tide.cast", world = "tide", type = 9, parts = parts)))
+  same.does == .ask and same.says == "tide.cast" and same.world == "tide" and same.layout == "" and same.type == 9
+  let back = same.parts
+  if length(back) != 2 { return false }
+  back[0].name == "flock" and back[1].index == 7
+}
+
+// ---- A script becomes steps
+
+/// Reads [text], tries it against the worlds of [p], and hands it to their node as the operation [id] of [session].
+/// Returns an answer that is pending, or one that is refused, and then nothing of the script was done.
+export positional fn begin(
+  m: &Shell.Shell,
+  p: &Place,
+  text: [u8],
+  id: [u8; Consoles.id_bytes],
+  session: [u8; Consoles.id_bytes],
+) -> Answer {
+  let own = m.room.hex(id)
+  let s = stack(ConsoleLines.Script)
+  if not ConsoleLines.read(&m.room, text, &s) { return refused(own, ConsoleLines.said(&m.room, &s)) }
+  if s.lines.count == 0 { return refused(own, "there is no line in it") }
+  let why = reach(&m, &p)
+  if why != "" { return refused(own, why) }
+  let worlds = stack(Lists.List(World))
+  if not worlds_of(&m, &p, &worlds) {
+    return refused(own, "the node does not tell its worlds, or their plans are not in its store")
+  }
+  let steps = stack(Lists.List(Consoles.Step))
+  let asks = stack(Lists.List(Askings.Ask))
+  for k in 0..s.lines.count {
+    let line = s.lines.get(k) else { break }
+    let step = stack(Consoles.Step(act = .worlds))
+    let ask = stack(Askings.Ask())
+    if step_of(&m, &s, worlds.used(), line, &step, &ask) {
+      if line.does == .ask {
+        ask.step = steps.count
+        m.room.push(&asks, ask)
+      }
+      m.room.push(&steps, step)
+    }
+  }
+  if s.book.mistakes.count == 0 and asks.count != 0 {
+    if not Askings.answer(&m, m.room.joined([p.root, sources_name]), &s, asks.used()) and s.book.mistakes.count == 0 {
+      return refused(own, "the questions could not be tried against the program of the worlds")
+    }
+    // A question that was refused has nothing that could fit.
+    for one in asks.used() { if s.book.mistakes.count == 0 { fit(&s, worlds.used(), one, &steps.used()) } }
+  }
+  if s.book.mistakes.count != 0 { return refused(own, ConsoleLines.said(&m.room, &s)) }
+  let room: &[u8] = m.room.zeros(Consoles.asked_most)
+  let w = stack(Texts.Writer(to = room))
+  for one in steps.used() { Consoles.put_step(&w, one) }
+  let bytes = w.written() else { return refused(own, "the script is too long; send it in parts") }
+  if m.lacks() { return refused(own, "the system gives no memory") }
+  return match p.node.run(id, session, bytes) {
+    has { Answer(operation = own, status = .pending) }
+    full { refused(own, "the node has 64 operations under way and takes no other") }
+    gone { Answer(operation = own, status = .unknown, why = "the connection to the node broke as this went there") }
+  }
+}
+
+positional fn refused(id: [u8], why: [u8]) -> Answer { return Answer(operation = id, status = .refused, why = why) }
+
+positional fn wrong(
+  s: &ConsoleLines.Script,
+  line: ConsoleLines.Line,
+  code: Said.Code,
+  say: [u8],
+  a: [u8],
+  b: [u8],
+) -> bool {
+  s.book.tell(code, line.start, line.end, say, a, b)
+  return false
+}
+
+// The number of the world [family] among [worlds] that runs by itself, or the first one.
+positional fn world_named(worlds: [World], family: [u8]) -> u32? {
+  return first_position(for one in worlds where one.standing.family == family)
+}
+
+positional fn families(m: &Shell.Shell, worlds: [World]) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  for one in worlds { m.room.push(&all, one.standing.family) }
+  return all.used()
+}
+
+// Makes the step of [line]. Returns `false` once it told what is wrong with it.
+positional fn step_of(
+  m: &Shell.Shell,
+  s: &ConsoleLines.Script,
+  worlds: [World],
+  line: ConsoleLines.Line,
+  to: &Consoles.Step,
+  ask: &Askings.Ask,
+) -> bool {
+  let note = stack(Note(does = line.does, says = line.name))
+  to.line = line.number
+  to.at = line.at
+  to.count = line.count
+  to.act = match line.does {
+    read { .read }
+    ask { .ask }
+    worlds, describe { .worlds }
+    wait { .wait }
+    pause { .pause }
+    resume { .resume }
+    step { .step }
+    capture { .capture }
+    log { .log }
+    quit { .quit }
+  }
+  if line.does == .read {
+    if not reads(&m, &s, worlds, line, &to, &note) { return false }
+  } else if line.does == .ask {
+    if not asks_of(&m, &s, worlds, line, &to, &note, &ask) { return false }
+  } else if line.world != "" {
+    let at = world_named(worlds, line.world) else {
+      let near = Valued.meant(&m.room, families(&m, worlds), line.world)
+      return wrong(&s, line, .N001, "no world `{a}` runs{b}", line.world, near)
+    }
+    let named = worlds[at] else { return false }
+    let one = named.standing
+    note.world = one.family
+    if line.does != .describe { to.world = one.id }
+  } else if let shown = first(for k in 0..length(worlds) where worlds[k].standing.is_shown { k }) {
+    // The line means one world from here on, also if another comes into the window meanwhile.
+    let one = worlds[shown].standing
+    let is_of_one = line.does == .wait or line.does == .step or line.does == .capture
+    if is_of_one {
+      to.world = one.id
+      note.world = one.family
+    }
+  }
+  if line.in_seconds {
+    let rate = first(for one in worlds where one.standing.id == to.world { one.standing.rate }) else 60
+    to.count = sat(to.count * rate)
+  }
+  to.note = put_note(&m.room, note)
+  if length(to.note) > Consoles.note_most { return wrong(&s, line, .S001, "this name is too long", "", "") }
+  return true
+}
+
+// Finds what a name leads to: `world.export`, `world.Instance.field` or `Instance.field` of the only world that has it.
+positional fn reads(
+  m: &Shell.Shell,
+  s: &ConsoleLines.Script,
+  worlds: [World],
+  line: ConsoleLines.Line,
+  to: &Consoles.Step,
+  note: &Note,
+) -> bool {
+  let first_name = (line.parts[0] else Valued.Part()).name
+  let second = (line.parts[1] else Valued.Part()).name
+  var found: u32 = greatest(u32)
+  var used: u32 = 0          // How many parts say where the value lies.
+  var layout: [u8] = ""
+  var offset: u32 = 0
+  if let at = world_named(worlds, first_name) {
+    let named = worlds[at] else { return false }
+    let plan = named.plan
+    for one in plan.exports {
+      if one.key != second or found != greatest(u32) { continue }
+      found = at
+      used = 2
+      layout = one.layout
+      offset = one.offset
+    }
+    for one in plan.blocks {
+      if one.key != second or one.key == "" or found != greatest(u32) { continue }
+      found = at
+      used = 2
+      layout = one.layout
+      offset = one.offset
+    }
+  }
+  var also: u32 = greatest(u32)
+  if found == greatest(u32) {
+    for k in 0..u32(length(worlds)) {
+      let one_world = worlds[k] else { break }
+      let plan = one_world.plan
+      for one in plan.blocks {
+        if one.key != first_name or one.key == "" { continue }
+        // Two worlds of one family have the same names, and the one that runs by itself is meant.
+        if found != greatest(u32) {
+          let before = worlds[found] else { break }
+          if one_world.standing.family != before.standing.family { also = k }
+          continue
+        }
+        found = k
+        used = 1
+        layout = one.layout
+        offset = one.offset
+      }
+    }
+  }
+  if also != greatest(u32) {
+    let one = worlds[found] else { return false }
+    return wrong(
+      &s,
+      line,
+      .N001,
+      "several worlds have `{a}`\nhelp: Put the name of the world in front of it, as in `{b}`.",
+      first_name,
+      m.room.joined([one.standing.family, ".", line.name]),
+    )
+  }
+  let world = worlds[found] else { return nowhere(&m, &s, worlds, line, first_name, second) }
+  let held = stack(Valued.Held)
+  if not Valued.open(&m.room, layout_text(world.layouts, layout), "", &held) {
+    return wrong(&s, line, .N001, "the layout of `{a}` is not in the store", first_name, "")
+  }
+  let parts = line.parts[used..] else []
+  let there = Valued.follow(&m.room, held, Valued.Reach(type = Valued.root(held)), parts)
+  if there.wrong != "" { return wrong(&s, line, .N001, "`{a}`: {b}", line.name, there.wrong) }
+  to.world = world.standing.id
+  to.plan = world.standing.plan
+  to.offset = sat(offset + there.at)
+  let type = held.types[there.type] else { return false }
+  to.bytes = type.bytes
+  note.world = world.standing.family
+  note.layout = layout
+  note.type = there.type
+  note.parts = parts[there.done..] else []
+  return true
+}
+
+// Tells that a name leads nowhere, with what it may have meant.
+positional fn nowhere(
+  m: &Shell.Shell,
+  s: &ConsoleLines.Script,
+  worlds: [World],
+  line: ConsoleLines.Line,
+  first_name: [u8],
+  second: [u8],
+) -> bool {
+  let all = stack(Lists.List([u8]))
+  if let at = world_named(worlds, first_name) {
+    let named = worlds[at] else { return false }
+    let plan = named.plan
+    for one in plan.exports { m.room.push(&all, one.key) }
+    for one in plan.blocks { if one.key != "" { m.room.push(&all, one.key) } }
+    for one in plan.answers { m.room.push(&all, one.key) }
+    if any(for one in plan.answers { one.key == second }) {
+      return wrong(&s, line, .T018, "`{a}` is a function\nhelp: Ask for it with brackets: `{a}(...)`.", line.name, "")
+    }
+    let near = Valued.meant(&m.room, all.used(), second)
+    if second == "" { return wrong(&s, line, .N001, "`{a}` is a world, and has these parts{b}", first_name, near) }
+    return wrong(&s, line, .N001, "the world has no `{a}`{b}", second, near)
+  }
+  for one in worlds {
+    m.room.push(&all, one.standing.family)
+    let blocks = one.plan.blocks
+    for b in blocks { if b.key != "" { m.room.push(&all, b.key) } }
+  }
+  return wrong(
+    &s,
+    line,
+    .N001,
+    "no world that runs has `{a}`{b}",
+    first_name,
+    Valued.meant(&m.room, all.used(), first_name),
+  )
+}
+
+// Finds the function that `world.export(...)` asks for.
+positional fn asks_of(
+  m: &Shell.Shell,
+  s: &ConsoleLines.Script,
+  worlds: [World],
+  line: ConsoleLines.Line,
+  to: &Consoles.Step,
+  note: &Note,
+  ask: &Askings.Ask,
+) -> bool {
+  let family = (line.parts[0] else Valued.Part()).name
+  let key = (line.parts[1] else Valued.Part()).name
+  let at = world_named(worlds, family) else {
+    let near = Valued.meant(&m.room, families(&m, worlds), family)
+    return wrong(&s, line, .N001, "no world `{a}` runs{b}", family, near)
+  }
+  let world = worlds[at] else { return false }
+  let answers = world.plan.answers
+  if length(line.parts) != 2 or not any(for one in answers { one.key == key }) {
+    let all = stack(Lists.List([u8]))
+    for one in answers { m.room.push(&all, one.key) }
+    if length(answers) == 0 { return wrong(&s, line, .N001, "the world `{a}` exports no function", family, "") }
+    return wrong(&s, line, .N001, "the world exports no function `{a}`{b}", key, Valued.meant(&m.room, all.used(), key))
+  }
+  to.world = world.standing.id
+  to.key = key
+  note.world = family
+  ask = Askings.Ask(world = family, export = key, line = line)
+  note.layout = first(for one in answers where one.key == key { one.answer }) else ""
+  return true
+}
+
+// Has the step of a question say what was found of it, if the world that runs has that very function.
+positional fn fit(s: &ConsoleLines.Script, worlds: [World], ask: Askings.Ask, steps: &[Consoles.Step]) {
+  let step = &steps[ask.step] else { return }
+  let at = first_position(for one in worlds where one.standing.id == step.world) else { return }
+  let answers = worlds[at].plan.answers
+  let is_same = any(for one in answers {
+    one.key == ask.export and one.question == ask.question and one.answer == ask.answer
+  })
+  if not is_same {
+    let _ = wrong(
+      &s,
+      ask.line,
+      .N001,
+      "the world runs another `{a}` than the sources have\nhelp: Save them without a mistake, and it takes the edit.",
+      ask.export,
+      "",
+    )
+    return
+  }
+  step.question = ask.question
+  step.answer = ask.answer
+  step.key_at = ask.key_at
+  step.key_bytes = ask.key_bytes
+  step.given = ask.given
+}
+
+// ---- What came of it
+
+/// Asks how far the operation [id] is, and waits up to [milliseconds] for its end. An answer that is pending can be
+/// asked for once more. One that is unknown stays so: the node is gone, or has forgotten it.
+export positional fn ask(
+  m: &Shell.Shell,
+  p: &Place,
+  id: [u8; Consoles.id_bytes],
+  milliseconds: u32 in 0..=60000,
+) -> Answer {
+  let own = m.room.hex(id)
+  let why = reach(&m, &p)
+  if why != "" {
+    return Answer(operation = own, status = .unknown, why = m.room.joined([why, ", so nobody knows what it came to"]))
+  }
+  let came = stack(Consoles.Answer)
+  if not p.node.outcome(id, milliseconds, &came) {
+    // Another connection can still tell.
+    if reach(&m, &p) != "" or not p.node.outcome(id, milliseconds, &came) {
+      return Answer(operation = own, status = .unknown, why = "the node ended before it said what this came to")
+    }
+  }
+  if came.stage == .free {
+    return Answer(operation = own, status = .unknown, why = "the node knows no such operation, or not any more")
+  }
+  if came.stage != .ended { return Answer(operation = own, status = .pending) }
+  return told(&m, &p, own, m.room.copy(came.outcomes))
+}
+
+// The answer that the outcomes of an operation make.
+positional fn told(m: &Shell.Shell, p: &Place, id: [u8], outcomes: [u8]) -> Answer {
+  let lines = stack(Lists.List(Told))
+  let r = stack(Readers.Reader)
+  r.open(outcomes)
+  var status: Consoles.Status = .completed
+  while length(r.rest) != 0 bound Consoles.steps_most {
+    let one = Consoles.read_outcome(&r)
+    if r.cut { break }
+    let note = read_note(&m.room, one.note)
+    let line = stack(Told(line = one.line, says = note.says, status = one.status, world = note.world, why = one.why))
+    if one.world != "" { line.tick = one.tick }
+    if one.status == .completed {
+      let value = stack(Lists.List(u8))
+      let why = put_value(&m, &p, note, one, &value)
+      if why != "" {
+        line.status = .refused
+        line.why = why
+      } else if value.count != 0 {
+        line.value = JsonRooms.some(Json.look(value.used()), &m.room)
+      }
+    }
+    if line.status == .unknown or (line.status == .refused and status == .completed) { status = line.status }
+    m.room.push(&lines, line)
+  }
+  return Answer(operation = id, status = status, lines = lines.used())
+}
+
+struct Runs {
+  world: [u8] tick: u64 rate: u32 state: Consoles.State is_shown: bool as "shown" is_paused: bool as "paused"
+}
+struct Logged { number: u64 tick: u64 text: [u8] }
+struct Taken { width: u32 height: u32 file: [u8] }
+
+// Writes the value of an outcome as JSON behind [to]. Returns nothing, or why there is none.
+positional fn put_value(m: &Shell.Shell, p: &Place, note: Note, of: Consoles.Outcome, to: &Lists.List(u8)) -> [u8] {
+  let r = stack(Readers.Reader)
+  r.open(of.value)
+  match of.act {
+    read, ask {
+      if note.layout == "" { return "" }
+      let text = m.read(m.room.joined([objects_of(&m.room, p.root), "/", m.room.hex(note.layout)])) else {
+        return "the layout of this value is not in the store any more"
+      }
+      let held = stack(Valued.Held)
+      if not Valued.open(&m.room, text, of.value, &held) { return "the layout of this value is damaged" }
+      if of.act == .ask {
+        Valued.write_answer(&m.room, held, &to)
+        return ""
+      }
+      let from = Valued.Reach(type = note.type)
+      let there = Valued.follow(&m.room, held, from, note.parts)
+      if there.wrong != "" { return there.wrong }
+      Valued.write(&m.room, held, there.type, there.at, &to)
+    }
+    worlds {
+      let all = stack(Lists.List(Consoles.Standing))
+      while length(r.rest) != 0 bound 4096 {
+        let one = Consoles.read_standing(&r)
+        if not r.cut { m.room.push(&all, one) }
+      }
+      if note.does == .describe {
+        return Descriptions.put(&m, m.room.joined([p.root, sources_name]), all.used(), note.world, &to)
+      }
+      let rows = stack(Lists.List(Runs))
+      for one in all.used() {
+        m.room.push(
+          &rows,
+          Runs(
+            world = one.family,
+            tick = one.tick,
+            rate = one.rate,
+            state = one.state,
+            is_shown = one.is_shown,
+            is_paused = one.is_paused,
+          ),
+        )
+      }
+      m.room.push_all(&to, JsonRooms.text_of(value = rows.used(), indent = 0, more = &m.room) else "")
+    }
+    log {
+      let rows = stack(Lists.List(Logged))
+      while length(r.rest) != 0 bound Consoles.lines_most {
+        let one = Consoles.read_told(&r)
+        if not r.cut {
+          m.room.push(&rows, Logged(number = one.number, tick = one.tick, text = JsonRooms.as_text(one.text, &m.room)))
+        }
+      }
+      m.room.push_all(&to, JsonRooms.text_of(value = rows.used(), indent = 0, more = &m.room) else "")
+    }
+    capture {
+      let still = Consoles.read_still(&r)
+      let file = Pictures.keep(&m, p.root, note.world, of.tick, still)
+      if file == "" { return "the picture could not be written" }
+      let one = Taken(width = still.width, height = still.height, file = file)
+      m.room.push_all(&to, JsonRooms.text_of(value = one, indent = 0, more = &m.room) else "")
+    }
+    wait, pause, resume, step, quit { }
+  }
+  return ""
+}
+
+// ---- What a person reads
+
+/// The lines that say [of] to a person: each value as [Valued.put_lines] says it, and what was refused with why.
+export positional fn text_of(r: &Supplies.Supply, of: Answer) -> [u8] {
+  let to = stack(Lists.List(u8))
+  if of.why != "" or of.status == .pending {
+    r.push_all(&to, word_of(of.status))
+    if of.why != "" { r.push_all(&to, r.joined([": ", of.why])) }
+    r.push(&to, '\n')
+  }
+  for one in of.lines {
+    if one.status != .completed {
+      r.push_all(&to, r.joined([one.says, ": ", word_of(one.status), ": ", one.why, "\n"]))
+      continue
+    }
+    if let value = one.value.of[0] {
+      Valued.put_lines(&r, &to, one.says, value)
+      continue
+    }
+    r.push_all(&to, one.says)
+    if let tick = one.tick { r.push_all(&to, r.joined([": tick ", r.decimal(tick)])) }
+    r.push(&to, '\n')
+  }
+  return to.used()
+}
+
+positional fn word_of(status: Consoles.Status) -> [u8] {
+  return match status {
+    completed { "completed" }
+    refused { "refused" }
+    pending { "pending" }
+    unknown { "unknown" }
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 32768]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let lines = stack([Told; 3])
+  lines[0] = Told(
+    line = 1,
+    says = "Boats.hold",
+    status = .completed,
+    world = "boats",
+    tick = 60,
+    value = JsonRooms.some(Json.look("7"), &r),
+  )
+  lines[1] = Told(line = 2, says = "wait", status = .completed, world = "boats", tick = 70)
+  lines[2] = Told(line = 3, says = "tide.cast", status = .refused, world = "tide", tick = 35, why = "that tick is over")
+  let all = Answer(operation = "0a", status = .refused, lines = lines)
+  text_of(&r, all) == "Boats.hold = 7\nwait: tick 70\ntide.cast: refused: that tick is over\n"
+  (JsonRooms.text_of(value = all, indent = 0, more = &r)
+      else "") == "{\"operation\":\"0a\",\"status\":\"refused\",\"lines\":[{\"line\":1,\"says\":\"Boats.hold\",\"status\":\"completed\",\"world\":\"boats\",\"tick\":60,\"value\":7},{\"line\":2,\"says\":\"wait\",\"status\":\"completed\",\"world\":\"boats\",\"tick\":70},{\"line\":3,\"says\":\"tide.cast\",\"status\":\"refused\",\"world\":\"tide\",\"tick\":35,\"why\":\"that tick is over\"}]}"
+}
