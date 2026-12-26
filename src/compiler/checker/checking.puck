@@ -1217,6 +1217,7 @@ export struct Checking {
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
   closes: Lists.List(Closes)
   calls: Lists.List(u32)
+  called_at: Lists.List(u32)     /// The node of each of these that [Handed.call] put there.
   flows: Lists.List(Flow)        /// Where the addresses of all functions go.
   insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
   origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
