@@ -848,6 +848,7 @@ positional fn pass(
       if item.is_address {
         let alone = not gives and param.times == nowhere and param.holds > 0
         item = l.hide(&m, &w, item, if gives then outcome.hides else param.hides, param.holds, alone)
+        item.reads = not gives and param.reads
       }
       l.room.push(&w.passed, item)
     }

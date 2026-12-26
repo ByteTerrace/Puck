@@ -895,6 +895,7 @@ positional fn param(s: &Scribe, at: u32) {
       param.holds = s.holds(param.holds)
     }
     if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) else 0 }
+    param.reads = s.has(" read", param.reads)
   }
   if s.has(" by ", param.times != Pir.nowhere) {
     if s.is_writing {

@@ -45,6 +45,8 @@ export struct Passed {
   /// element, and the ranges are those of each.
   bytes: i64 = 0
   repeats: bool = false
+  /// Whether the function that takes it only reads what lies behind it, and so leaves no secret there.
+  reads: bool = false
 }
 
 /// A buffer of the frame: where it begins, counted from rbp, and how long it is.
@@ -650,7 +652,7 @@ positional fn fits(w: &Work, code: &Code, p: Passed, v: Held) -> bool {
       let agrees = if p.hides == .all then every else exact and same_ranges(&code, t, v.at, p)
       if not agrees { return false }
     }
-    w.set_dirt(0, t.buffer, held | reach)
+    if not p.reads { w.set_dirt(0, t.buffer, held | reach) }
     return true
   }
   if p.hides == .nothing {
@@ -658,8 +660,8 @@ positional fn fits(w: &Work, code: &Code, p: Passed, v: Held) -> bool {
     return if exact then not declares(&code, t, v.at, end, false) else t.hides == .nothing
   }
   if t.hides == .nothing {
-    // Public bytes that are handed on as secret ones: whoever takes them may write secrets there.
-    if v.thing < 64 {
+    // Public bytes that are handed on as secret ones: whoever takes them may write secrets there, unless it only reads.
+    if v.thing < 64 and not p.reads {
       var b = w.bits_of(0)
       b.shown = b.shown | (1u64 << (v.thing & 63))
       w.set_bits(0, b)

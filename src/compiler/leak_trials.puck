@@ -186,3 +186,47 @@ property(upper: bool) {
   let stores = PassTrials.watched(turned, 1, .none, false, upper, "")
   not stores.is_broken and stores.leaks == 0 and stores.bytes > 0
 }
+
+// Public bytes that a function hands on as secret ones. If the one that takes them only reads them (`read`), they are
+// public still when it returns, and go on to a function that takes public bytes. If it may write there, they may hold
+// a secret from then on, and the same call behind it is refused: by the back end, and by the check of the bytes alone.
+const handed: [u8] = """
+module handed
+
+fn @sum(%a: ptr 16 hides [secret u8, 16] read) -> (secret u8) effect sim {
+  %b = load u8, %a + 0
+  return %b
+}
+
+fn @fill(%a: ptr 16 hides [secret u8, 16], %k: secret u8) -> () effect sim {
+  store %k, %a + 0
+  return
+}
+
+fn @first(%a: ptr 16) -> (u8) effect sim {
+  %b = load u8, %a + 0
+  return %b
+}
+
+fn @reads(%a: ptr 16) -> (secret u8) effect sim {
+  %s = call @sum(%a) -> (u8)
+  %b = call @first(%a) -> (u8)
+  %all = xor %s, %b
+  return %all
+}
+
+fn @writes(%a: ptr 16, %k: secret u8) -> (u8) effect sim {
+  call @fill(%a, %k)
+  %b = call @first(%a) -> (u8)
+  return %b
+}
+"""
+
+property(upper: bool) {
+  let reads = PassTrials.watched(handed, 3, .none, false, upper, "")
+  reads.read and not reads.is_broken and reads.leaks == 0 and reads.bytes > 0
+  let writes = PassTrials.watched(handed, 4, .none, false, upper, "")
+  writes.is_broken and writes.why == .handed and writes.bytes == 0
+  let alone = PassTrials.watched(handed, 4, .unguarded, false, upper, "")
+  not alone.is_broken and alone.leaks > 0 and alone.leak == .handed and alone.bytes == 0
+}

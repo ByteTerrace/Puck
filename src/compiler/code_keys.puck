@@ -190,9 +190,9 @@ export positional fn put_function(
     let one = body.params[k] else { break }
     let behind = shape(&r, &room, &to, &m, one.behind)
     // A parameter without a secret has the text that it had before there were any.
-    if one.secret or one.hides != 0 {
+    if one.secret or one.hides != 0 or one.reads {
       let hides = shape(&r, &room, &to, &m, one.hides)
-      put(&room, &to, stack([secrets, bit(one.secret), hides]))
+      put(&room, &to, stack([secrets, bit(one.secret), hides, bit(one.reads)]))
     }
     put(
       &room,

@@ -241,6 +241,10 @@ export positional fn sign(c: &Checking.Checking, own: Checking.Function, params:
     let type = param.type.type
     let all = Records.leaves(&c, type)
     let marks = c.row(type).traits & (.hides | .leads) != .none
+    // A view that cannot be written, and a struct that is read where it lies.
+    let is = c.row(type).is
+    let reads = (is.form == .view and is.marks & .writes == .none)
+        or (is.form == .reference and is.marks & .one != .none)
     for nth in 0..all.count {
       let kind = (c.numbers.get(all.at + nth) else param.type).kind
       let width = Limbs.count(kind)
@@ -249,7 +253,10 @@ export positional fn sign(c: &Checking.Checking, own: Checking.Function, params:
         for k in 0..width {
           if let row = &m.params.used()[at + k] {
             row.secret = one.secret
-            if k == 0 { row.hides = one.hides }
+            if k == 0 {
+              row.hides = one.hides
+              row.reads = reads and one.hides != 0
+            }
           }
         }
       }

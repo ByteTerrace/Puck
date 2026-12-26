@@ -385,12 +385,13 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
     }
   }
   if op == .call {
-    // A buffer that is handed to a function which may write secrets there holds some from then on.
+    // A buffer that is handed to a function which may write secrets there holds some from then on. One that only
+    // reads it leaves it as it was.
     let own = callee(&m, rows, step.symbol)
     for k in 0..length(reads) {
       let param = own.params[k] else Pir.Param()
       let to = f.known(&c, reads[k])
-      if param.hides == 0 or to.leads != .inside or f.strict { continue }
+      if param.hides == 0 or param.reads or to.leads != .inside or f.strict { continue }
       let root = f.known(&c, to.root)
       if root.shape == 0 and not root.holds {
         var held = root
