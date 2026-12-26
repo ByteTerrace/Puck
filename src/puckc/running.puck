@@ -82,8 +82,8 @@ struct Options {
   paused: bool = false
   json: bool = false
   no_hands: bool = false
-  // Whether lines are read from standard input.
-  reads: bool = false
+  // The number of an [Os.Bond]: the run ends as by Ctrl+C once the program that holds the other end is gone.
+  owner: u64 = 0
   given: Lists.List(Given) = Lists.List(memory = [])
   // The names of machines whose addresses go into the words that are given.
   hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
@@ -788,6 +788,8 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
+    } else if word == "--owner" and number > 0 {
+      to.owner = number
     } else if word == "--find" and next != "" {
       m.room.push(&to.hosts, Shell.Path(text = next))
     } else if word == "--data" or word == "--text" or word == "--keep" {
@@ -1078,6 +1080,9 @@ positional fn play_in(
   }
   add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
+  if o.owner != 0 and not Os.follow_owner(bond = o.owner) {
+    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+  }
   let begun = length(heard(&m, p.root))
   var from = begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.

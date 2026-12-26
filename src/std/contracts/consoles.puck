@@ -271,6 +271,7 @@ export struct Operation {
   // What the node knows of the step that it is at.
   at: u32 = 0              /// Where in [Room.steps] it begins,
   done: u32 = 0            /// how many are over,
+  is_broken: bool = false      /// whether one of them was not done, so nothing behind it is either,
   is_begun: bool = false       /// whether it has begun,
   is_posed: bool = false       /// whether a world has its question in the input of a tick,
   until: u64 = 0           /// the tick that it waits for,
@@ -351,6 +352,7 @@ export positional fn tell(to: &Operation, room: &Room, it: Outcome) {
   let w = stack(Texts.Writer(to = &room.outcomes[to.told..]))
   put_outcome(&w, one)
   if w.missed == 0 { to.told = clamp(to.told + w.used) }
+  if one.status != .completed { to.is_broken = true }
   sat(to.done += 1)
 }
 

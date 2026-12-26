@@ -98,6 +98,29 @@ export positional fn standings(m: &Shell.Shell, p: &Place, to: &Lists.List(Conso
   return true
 }
 
+/// An operation that a node still knows, whether it is over, and how many seconds ago it came.
+export struct Before { operation: [u8] is_over: bool as "over" seconds: u64 }
+
+/// The operations that the node knows, those of all sessions, the newest first. What came of it is told by [ask].
+export positional fn operations(m: &Shell.Shell, p: &Place) -> [Before] {
+  let all = stack(Lists.List(Consoles.Recent))
+  let r = stack(Readers.Reader)
+  r.open(m.room.copy(p.node.recent()))
+  while length(r.rest) != 0 bound Consoles.operations_most {
+    let one = Consoles.read_recent(&r)
+    if not r.cut { m.room.push(&all, one) }
+  }
+  m.room.sort(items = &all.used(), less = (a, b) { a.number > b.number })
+  let told = stack(Lists.List(Before))
+  for one in all.used() {
+    m.room.push(
+      &told,
+      Before(operation = m.room.hex(one.id), is_over = one.stage == .ended, seconds = one.age / 1000000000),
+    )
+  }
+  return told.used()
+}
+
 positional fn worlds_of(m: &Shell.Shell, p: &Place, to: &Lists.List(World)) -> bool {
   let all = stack(Lists.List(Consoles.Standing))
   if not standings(&m, &p, &all) { return false }

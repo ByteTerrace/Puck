@@ -3,19 +3,19 @@
 /// read, so lines that come together are done one tick after the other, however long an answer takes to get here.
 ///
 /// The console of the node is opened with the first line. Without one nothing here does anything. The module is raw
-/// because two threads share the box of lines: one that reads, and one that asks, with a [Shell] of its own.
+/// because the thread that asks is another one than that which reads, and has a [Shell] of its own.
 raw module LineChannel
 import Arenas
 import Commands
 import Consoles
 import Consoling
+import InputLines
 import JsonRooms
 import Letters
 import Os
 import Shell
 import Supplies
 import Texts
-import Views
 
 /// A channel. It stays where it is until the program ends.
 export struct Channel {
@@ -25,13 +25,12 @@ export struct Channel {
   bond: u64                  // The end of the [Os.Bond] by which the launcher hears a wish.
   is_open: bool              // Whether the launcher opens the console by itself.
   is_json: bool
-  box: Letters.Box
-  by: ptr
+  lines: InputLines.Lines
   is_over: u32               // 1 once the worlds have ended,
   is_done: u32               // and 1 once all that was asked is answered.
 }
 
-// The longest line. What comes behind that is dropped up to the next one, and the line is refused.
+// The longest line. A longer one is refused.
 const line_most: u32 = 32768
 
 /// Begins to read lines for the worlds in [root], whose launcher holds [bond]. With [is_open] it opens the console by
@@ -43,9 +42,7 @@ export positional fn begin(c: &Channel, m: &Shell.Shell, root: [u8], bond: u64, 
   c.bond = bond
   c.is_open = is_open
   c.is_json = is_json
-  c.by = address(m.system)
-  Letters.open(&c.box, &m.system)
-  return Os.thread(start = address(listen), given = address(c), stack = 1 << 20)
+  return InputLines.begin(&c.lines, line_most, &m.system)
       and Os.thread(start = address(answer), given = address(c), stack = Shell.stack_bytes)
 }
 
@@ -54,34 +51,6 @@ export positional fn finish(c: &Channel) {
   atomic_exchange(u32, address(c.is_over), 1)
   let until = sat(Os.now_ns() + 5000000000)
   while atomic_add(u32, address(c.is_done), 0) == 0 and Os.now_ns() < until unbounded { Os.sleep_ms(milliseconds = 2) }
-}
-
-fn listen(given: ptr) -> u32 {
-  let c = &Channel(given)
-  let line = stack([u8; line_most])
-  let bytes = stack([u8; 4096])
-  var used: u32 in 0..=line_most = 0
-  var is_long = false
-  while true unbounded {
-    let count = Os.read(file = Os.input(), to = bytes) else 0
-    if count == 0 { break }
-    let some = bytes[0..count] else { break }
-    for one in some {
-      if one == '\n' {
-        if is_long { Letters.post(&c.box, .tried, "") } else { Letters.post(&c.box, .message, line[0..used]) }
-        used = 0
-        is_long = false
-      } else if used < line_most {
-        line[used] = one
-        used += 1
-      } else {
-        is_long = true
-      }
-    }
-  }
-  if used != 0 and not is_long { Letters.post(&c.box, .message, line[0..used]) }
-  Letters.post(&c.box, .closed, "")
-  return 0
 }
 
 // ---- The answers
@@ -126,7 +95,7 @@ positional fn work(c: &Channel, w: &Work) {
     let is_over = atomic_add(u32, address(c.is_over), 0) != 0
     // Whoever writes faster than the node takes operations waits here, and the lines in the box.
     if w.count < asked_most {
-      let letter = Letters.take(&c.box)
+      let letter = Letters.take(&c.lines.box)
       if letter != 0 {
         let one = &Letters.read(letter)[0]
         if one.sort == .closed {
@@ -155,7 +124,7 @@ positional fn work(c: &Channel, w: &Work) {
       continue
     }
     if is_closed or is_over { return }
-    Letters.wait(&c.box, 100000000)
+    Letters.wait(&c.lines.box, 100000000)
   }
 }
 

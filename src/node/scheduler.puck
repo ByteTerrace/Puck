@@ -1696,6 +1696,11 @@ positional fn serve_operation(
     o.is_begun = false
     o.is_posed = false
     o.until = 0
+    if o.is_broken {
+      // Who wrote the lines behind it counted on what it does.
+      close_steps(&node, &o, &room, "a line before it was refused")
+      break
+    }
     if step.act == .quit { break }
   }
   close_steps(&node, &o, &room, "the worlds were told to end before it")

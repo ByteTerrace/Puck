@@ -138,7 +138,7 @@ positional fn put_value(
   if state == Grammar.nowhere { return }
   var one = sat(state + 1)
   while one < tree.node(state).next bound 4096 {
-    if tree.kind(one) == .Field and tree.declared(one) == field {
+    if tree.kind(one) == .Field and field_name(tree.text_of(one)) == field {
       to.form = r.joined([to.name, type_of(&r, tree.text_of(one))])
       to.says = first_sentence(&r, &tree, one)
       return
@@ -161,12 +161,18 @@ positional fn put_state(r: &Supplies.Supply, s: &Sessions.Session, at: u32, to: 
   var one = sat(state + 1)
   while one < tree.node(state).next bound 4096 {
     if tree.kind(one) == .Field {
-      let form = r.joined([tree.declared(one), type_of(&r, tree.text_of(one))])
+      let form = r.joined([field_name(tree.text_of(one)), type_of(&r, tree.text_of(one))])
       r.push(&all, Field(form = JsonRooms.as_text(form, &r), says = first_sentence(&r, &tree, one)))
     }
     one = max(tree.node(one).next, sat(one + 1))
   }
   to.fields = all.used()
+}
+
+// The name of the field that [text] declares.
+positional fn field_name(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where c == ':') else { return "" }
+  return Texts.trimmed(text[0..end])
 }
 
 // `: [fixed64; count]` of a field that is declared by [text], without how it begins and what stood there before.
@@ -202,5 +208,6 @@ example {
   type_of(&r, "height: [fixed64; count] = 0") == ": [fixed64; count]"
   type_of(&r, "level: fixed64 = 0 from height") == ": fixed64"
   type_of(&r, "at: Place") == ": Place"
+  field_name("at: Place") == "at" and field_name("at") == ""
   one_line(&r, "a: u32,  // the first\n  b: u8") == "a: u32, b: u8"
 }

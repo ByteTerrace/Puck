@@ -1,0 +1,49 @@
+/// The lines on standard input, read by a thread of its own and put into a [Letters.Box]: for the lines of `puckc run`
+/// and the messages of `puckc mcp`. A line that is too long is dropped as it comes, so nobody can fill the memory with
+/// one. The module is raw because two threads share the box by its address.
+raw module InputLines
+import Letters
+import Os
+import Pages
+
+/// What the thread works with. It stays where it is until the program ends. A line comes as [Letters.Sort.message]
+/// without its end, one that was too long as [Letters.Sort.tried] with nothing in it, and the end of the input as
+/// [Letters.Sort.closed].
+export struct Lines { box: Letters.Box most: u64 room: ptr }
+
+/// Begins to read lines of at most [most] bytes into [to], which is all zeros. Returns `false` if the system gives no
+/// memory or no thread.
+export positional fn begin(to: &Lines, most: u32, by: &Pages.System) -> bool {
+  to.most = most
+  to.room = Os.reserve(bytes = u64(most) + 1)
+  Letters.open(&to.box, &by)
+  return to.room != null and Os.thread(start = address(listen), given = address(to), stack = 1 << 20)
+}
+
+fn listen(given: ptr) -> u32 {
+  let l = &Lines(given)
+  let line = view_from_pointer(&[u8], l.room, min(l.most, 1 << 30))
+  let bytes = stack([u8; 65536])
+  var used: u64 = 0
+  var is_long = false
+  while true unbounded {
+    let count = Os.read(file = Os.input(), to = bytes) else 0
+    if count == 0 { break }
+    let some = bytes[0..count] else { break }
+    for one in some {
+      if one == '\n' {
+        if is_long { Letters.post(&l.box, .tried, "") } else { Letters.post(&l.box, .message, line[0..used] else "") }
+        used = 0
+        is_long = false
+      } else if used < length(line) {
+        line[used] = one
+        used += 1
+      } else {
+        is_long = true
+      }
+    }
+  }
+  if used != 0 and not is_long { Letters.post(&l.box, .message, line[0..used] else "") }
+  Letters.post(&l.box, .closed, "")
+  return 0
+}
