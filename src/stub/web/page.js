@@ -524,7 +524,7 @@ const ask = (text, names, press, offered = new Map(), other = '') => new Promise
 // ---- What a link says
 
 // Anybody can write a link, so what it says of the world beside its data is asked for too, unless the player took the same
-// before. Once he said no, the page goes on as if the link had not said it. What he took lies beside the world as the
+// before. After a no the page goes on as if the link had not said it. What the player took lies beside the world as the
 // file `link`.
 const taken_by = async (text, press, other, name) => {
   if (await ask(`The link that you followed ${text}`, [], press, undefined, other)) return true;
@@ -644,7 +644,7 @@ async function start() {
       if (await taken_by(text, 'Allow', 'Play without', 'network')) took.set('network', 'yes');
       if (mine !== turn) return;
     }
-    // The save goes in one step with the word that the player took this. What he gave the world stays.
+    // The save goes in one step with the word that the player took this. The data of the world stays.
     const stays = ([path]) => !seed || path === root + 'data' || path.startsWith(root + 'objects/');
     if (seed) took.set('seed', seed_of(seed)); else if (fresh) took.delete('seed');
     const gone = saved.filter(one => !stays(one)).map(([path]) => [path, null]);
