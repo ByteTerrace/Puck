@@ -1,6 +1,7 @@
-/// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4).
-/// `puckc states` asks this too, since no build and no run of an author shows it: only a launcher that nobody follows
-/// plays a replay apart from the worlds of the store.
+/// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4),
+/// and whether one that was played with data he does not have is refused ([misses_data]). `puckc states` asks this too,
+/// since no build and no run of an author shows it: only a launcher that nobody follows plays a replay apart from the
+/// worlds of the store.
 ///
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them.
@@ -36,9 +37,10 @@ const tries: [Try] = [
 /// did.
 export positional fn leaves_nothing(m: &Shell.Shell, home: [u8]) -> bool {
   let mark = m.arena.mark()
-  let why = tried(&m, home)
+  let first = tried(&m, home)
+  let why = if first == "" then misses_data(&m, home) else first
   if why == "" {
-    Shell.say("a replay that somebody watches leaves nothing in his store\n")
+    Shell.say("a replay that somebody watches leaves nothing in his store, and does not play without its data\n")
   } else if Os.times_asked() == 0 {
     Shell.say(m.room.joined(["watching a replay: ", why, "\n"]))
   }
@@ -92,6 +94,36 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
     }
   }
   return ""
+}
+
+// Plays a replay of a world with data in a store that has other data. It has to be refused, since the world would only see
+// none and come to another state. Where the data is given it plays. Returns what went wrong, or nothing.
+positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let file = m.room.joined([root, "/files/given.replay"])
+  let told = stack(Lists.List(u8))
+  if give(&m, home, "/given", ["--text", "map=#..#", "--record", "--ticks", "30"], &told) != 0 {
+    return "the world with data did not play"
+  }
+  if not m.write(file, recorded(&m, told.used(), "level"), false) {
+    return m.room.joined(["cannot write `", file, "`"])
+  }
+  if give(&m, home, "/other", ["--text", "map=###", "--headless", "--replay", file], &told) == 0 {
+    return "a replay plays without its data"
+  }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  return if give(&m, home, "/same", ["--text", "map=#..#", "--headless", "--replay", file], &told) == 0 then ""
+      else "a replay does not play with its data"
+}
+
+positional fn give(m: &Shell.Shell, home: [u8], out: [u8], more: [[u8]; 5], told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(Shell.Path))
+  let world = m.room.joined([home, "/cases/given-data.puck"])
+  for word in stack([world, "--fresh", "--out", m.room.joined([home, "/out/watched", out])]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  for word in more { m.room.push(&all, Shell.Path(text = word)) }
+  return Running.play_with(&m, all.used(), &told)
 }
 
 positional fn play(m: &Shell.Shell, home: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {

@@ -41,7 +41,8 @@ u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}
                              bytes = the optional answer (INP07)
 ```
 
-[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed.
+[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed. Zero says that
+nothing is given, and a world [plays on with that](#data-of-a-replay).
 
 Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.
@@ -542,6 +543,20 @@ Playing a text with `--record` gives the bytes of each world. `puckc replay` mak
 the players did, plays that again with the code that hears the devices in a node, and compares each tick. A seat that got
 something else, such as what the sensors of a gamepad felt, has its bytes in that tick (`seat`). So the text comes to the
 same state, whatever the world had for seats. What other worlds gave is not in the text: these have to play along.
+
+### Data of a replay
+
+A replay names [data](lang.md#data) by its digest and does not hold it. The node looks for all of it in the store before
+the first tick: what the ticks name on the plan that plays them, also behind a scheduled switch, and what a checkpoint
+that it starts from has. If something is missing, damaged, or more than the 48 that a node opens for its replays, it
+refuses the replay and says the name and the digest (`INP22`). It asks no network for it. Without this the world would see
+no data and come to another state, and nobody would know. To play it, give the same file with `--data`.
+
+A play that goes on from a save is another matter. If its data is no longer there, the next tick has a route of zero, the
+world sees nothing, and the replay of that says so.
+
+The text names no data. It is played with what is given beside it, as any play is. If the store has a line for data that
+it cannot read, no text is played (`INP22`).
 
 ### The text
 

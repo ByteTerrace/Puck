@@ -331,6 +331,34 @@ export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   return .none
 }
 
+/// What [next_data] has come to in a replay, and the [digest] of what it found last.
+export struct DataWalk { ticks: Readers.Reader routes: Readers.Reader left: u32 t: u64 digest: [u8] }
+
+/// Finds the next data that a tick of a replay after tick [after] and before tick [until], all of which [p] plays,
+/// gives its world. Begins with [w.ticks] at the first tick. Returns its number in the plan, or none after the last
+/// one.
+export fn next_data(w: &DataWalk, p: &Plans.Plan, after: u64, until: u64) -> u32? {
+  let before = length(p.ports) + length(p.asks)
+  let all = length(p.data)
+  for _ in 0..4294967295 {
+    while w.left != 0 bound greatest(u16) {
+      sat(w.left -= 1)
+      let index = w.routes.half()
+      w.digest = w.routes.take(32)
+      if let i = index - before { if i < all and not Views.is_zero(of = w.digest) { return i } }
+    }
+    if length(w.ticks.rest) == 0 { return none }
+    let one = stack(Identities.Tick)
+    wrap(w.t += 1)
+    if Identities.next_tick(r = &w.ticks, t = w.t, to = &one) != .none { return none }
+    if w.t <= after { continue }
+    if w.t >= until { return none }
+    w.routes.open(one.lists)
+    w.left = Readers.half(r = &w.routes)
+  }
+  return none
+}
+
 positional fn misplaced(found: Identities.Misplaced) -> Refusals.Why {
   return match found {
     none { .none }
@@ -418,4 +446,32 @@ fn asked_of(input: [u8], second: u32) -> Refusals.Why {
   answers[1].askers = second
   p.answers = answers
   return check(input = input, t = 1, p = &p)
+}
+
+// Two ticks that each route a port, the first of two data and a number that a plan does not have. The walk finds the data
+// alone, only in the ticks that it was asked for, and passes over a digest of zeros.
+property(byte: u8, after: u64 in 0..=2, until: u64 in 0..=4) {
+  let ticks = stack([u8; 2 * (tick_bytes + 3 * 34)])
+  for k in 0..2 {
+    let one = &ticks[k * (tick_bytes + 3 * 34)..]
+    store(u64, one, k + 1)
+    one[head] = 3
+    let routes = &one[head + 2..][0..3 * 34]
+    for i in 0..3 {
+      routes[i * 34] = if i == 2 then 3 else wrap(i)
+      routes[i * 34 + 33] = if i == 1 then byte else 1
+    }
+  }
+  let p = stack(Plans.Plan)
+  p.ports = stack([Plans.Port; 1])
+  p.data = stack([Plans.Data; 2])
+  let w = stack(DataWalk)
+  w.ticks.open(ticks)
+  var found: u32 = 0
+  for _ in 0..3 {
+    let i = next_data(w = &w, p = &p, after = after, until = until) else { break }
+    i == 0 and (w.digest[31] else 0) == byte
+    found += 1
+  }
+  found == (if byte == 0 then 0 else count(for t in 1u64..=2 where t > after and t < until))
 }
