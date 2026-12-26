@@ -150,7 +150,7 @@ off      size  field
 
 Kind, OS, entry block and run ordinal must agree (`PLN03`). The composer
 emits no seats, ports, exports, asks, answers or data for a node and writes
-zeros for its present section. `Plan.Validate` does not enforce all those zeros.
+zeros for its present section. [Nobody checks](#8-what-compose-refuses) all those zeros.
 
 A node is the program of one system by nature: it opens windows and devices. So its plan says the system, and there is one
 for each. It has the same form, and its code lies in code tables too. Only worlds are one thing everywhere.
@@ -405,4 +405,12 @@ absent when empty. Predecessor programs start only new instances.
 
 ## 8. What compose refuses
 
-A truncated section gives `PLN01`, noncanonical bytes `PLN99` and an invalid code index or import cycle `PLN06`.
+A plan with too few bytes for the lengths that it says gives `PLN01`, and so does a section with too few for what it says
+that it holds. One with bytes left over gives `PLN99`. An invalid code index or import cycle gives `PLN06`.
+
+A plan can come from elsewhere, so whoever opens one checks it again:
+
+- The [release tool](../src/channel/channel.puck) and the node open every plan with [Plans.open](../src/node/plans.puck),
+  a node plan too: the one before it publishes a plan, the other before it prepares it, its own among them.
+- The launcher reads of a plan [what it needs to map it](../src/stub/plan.puck), and refuses that by itself, since it
+  maps the plan of the node before there is a node.

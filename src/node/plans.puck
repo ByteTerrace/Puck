@@ -251,29 +251,40 @@ export fn open(
   let whole = u64(ruled) + u64(passed) + u64(presented) + u64(budgeted)
   if length(r.rest) < whole { return .plan_cut }
   if length(r.rest) != whole { return .plan_rest }
-  var left = length(r.rest)
-  var why = rules(p = &p, r = &r)
-  if r.cut { return .plan_cut }
+  var why = ended(&r, u64(passed) + u64(presented) + u64(budgeted), rules(p = &p, r = &r))
   if why != .none { return why }
-  if left - length(r.rest) != u64(ruled) { return .plan_rest }
-  left = length(r.rest)
-  why = history(p = &p, r = &r)
-  if r.cut { return .plan_cut }
+  why = ended(&r, u64(presented) + u64(budgeted), history(p = &p, r = &r))
   if why != .none { return why }
-  if left - length(r.rest) != u64(passed) { return .plan_rest }
   p.present = r.word()
   p.shown = r.take(u64(r.entries()) * 12)
   let shows = not Views.is_zero(of = digest(r = &r))
-  if r.cut { return .plan_cut }
-  if length(r.rest) != u64(budgeted) { return .plan_rest }
-  why = p.budget(&r)
-  if r.cut { return .plan_cut }
+  why = ended(&r, budgeted, .none)
   if why != .none { return why }
-  if length(r.rest) != 0 { return .plan_rest }
+  why = ended(&r, 0, p.budget(&r))
+  if why != .none { return why }
   why = p.coded(name = name, processor = processor, target = target)
   if why != .none { return why }
   if shows != (length(p.frame) != 0) { return .code }
   return p.sound()
+}
+
+// Returns what is wrong with a section of which all was read, where [behind] bytes follow it and [why] was wrong inside. One
+// that reads on into the next lacks bytes, whatever it made of those.
+positional fn ended(r: &Readers.Reader, behind: u64, why: Refusals.Why) -> Refusals.Why {
+  if r.cut or length(r.rest) < behind { return .plan_cut }
+  if why != .none { return why }
+  return if length(r.rest) > behind then .plan_rest else .none
+}
+
+example {
+  let r = stack(Readers.Reader)
+  r.open("the next")
+  ended(&r, 8, .none) == .none
+  ended(&r, 8, .unsorted) == .unsorted
+  ended(&r, 9, .unsorted) == .plan_cut
+  ended(&r, 7, .none) == .plan_rest
+  r.skip(9)
+  ended(&r, 0, .none) == .plan_cut
 }
 
 // Indexes the code table. That of another plan, processor or number of blocks is none.
@@ -316,8 +327,7 @@ fn coded(p: &Plan, name: [u8], processor: Processors.Processor, target: u32) -> 
     last = made_for
     if made_for == target { p.frame = program }
   }
-  if r.cut { return .plan_cut }
-  return if length(r.rest) != 0 then .plan_rest else .none
+  return ended(&r, 0, .none)
 }
 
 fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
