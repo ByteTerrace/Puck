@@ -1,0 +1,66 @@
+/// Raw loops over two rows of numbers of different widths that share memory, one or both of them going back: a loop by
+/// lanes has to ask first whether they are apart, each row with the bytes of its own. The same turns one after the
+/// other, each a call, say what is right.
+raw module RowsOfTwoWidthsThatMeet
+
+const all: u32 = 512
+const forms: u32 = 4
+
+fn cut_back(to: ptr, from: ptr, n: u32 in 0..=64) {
+  for i in 0..n { store(u8, to + (n - 1 - i), wrap(u8(load(u32, from + 4 * (n - 1 - i))))) }
+}
+fn cut_across(to: ptr, from: ptr, n: u32 in 0..=64) {
+  for i in 0..n { store(u8, to + (n - 1 - i), wrap(u8(load(u32, from + 4 * i)))) }
+}
+fn widened_back(to: ptr, from: ptr, n: u32 in 0..=64) {
+  for i in 0..n { store(u32, to + 4 * (n - 1 - i), u32(load(u8, from + (n - 1 - i)))) }
+}
+fn widened_across(to: ptr, from: ptr, n: u32 in 0..=64) {
+  for i in 0..n { store(u32, to + 4 * (n - 1 - i), u32(load(u8, from + i))) }
+}
+
+fn in_lanes(how: u32 in 0..forms, to: ptr, from: ptr, n: u32 in 0..=64, deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    in_lanes(how = how, to = to, from = from, n = n, deep = deep - 1)
+    return
+  }
+  match how {
+    0 { cut_back(to = to, from = from, n = n) }
+    1 { cut_across(to = to, from = from, n = n) }
+    2 { widened_back(to = to, from = from, n = n) }
+    3 { widened_across(to = to, from = from, n = n) }
+  }
+}
+
+// One turn: the number [k] of [to] from the number [j] of [from].
+fn once(how: u32 in 0..forms, to: ptr, from: ptr, k: u32 in 0..64, j: u32 in 0..64, deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    once(how = how, to = to, from = from, k = k, j = j, deep = deep - 1)
+  } else if how < 2 {
+    store(u8, to + k, wrap(u8(load(u32, from + 4 * j))))
+  } else {
+    store(u32, to + 4 * k, u32(load(u8, from + j)))
+  }
+}
+
+property(how: u32 in 0..forms, n: u32 in 0..=64, to: u32 in 0..=256, from: u32 in 0..=256, seed: u32) {
+  let one = stack([u8; all])
+  let other = stack([u8; all])
+  for i in 0..all {
+    one[i] = wrap(u8(wrap((seed + i) * 0x9E3779B1) >> 24))
+    other[i] = one[i]
+  }
+  in_lanes(how = how, to = address(one) + to, from = address(one) + from, n = n, deep = 1)
+  for i in 0..n {
+    let k = n - 1 - i
+    once(
+      how = how,
+      to = address(other) + to,
+      from = address(other) + from,
+      k = k,
+      j = if how % 2 == 0 then k else i,
+      deep = 1,
+    )
+  }
+  all(for i in 0..all { one[i] == other[i] })
+}
