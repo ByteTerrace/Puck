@@ -34,7 +34,8 @@ u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sor
 u16  n, askers[n]            {u16 function, u32 asker, D world, u32 place}: the row that a place of another world has from this
                              tick on, sorted by function and asker, unique
 u16  n, questions[n]         {u16 function, u32 asker, u64 number, u64 mark, u32 length, bytes}: in the order of their decision,
-                             one for each function and asker; the mark is that of the player who comes along (§7) or zero;
+                             the functions sorted, one for each function and asker (INP03);
+                             the mark is that of the player who comes along (§7) or zero;
                              bytes = the optional question (INP07)
 u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}: sorted by ask and place, unique;
                              bytes = the optional answer (INP07)

@@ -1,5 +1,6 @@
 /// Encodes, validates, and applies TickInput records and the replays that are made of them (`spec/input.md` §2).
 module Inputs
+import BitSets
 import Identities
 import Plans
 import Readers
@@ -105,17 +106,8 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
     if key < least { return .command_order }
     least = wrap(key + 1)
   }
-  for i in 0..Readers.half(r = &r) {
-    let index = r.half()
-    let asker = r.word()
-    r.skip(16)
-    let question = r.long_text()
-    if r.cut { return .input_cut }
-    let answer = &p.answers[index] else { return .absent }
-    if asker >= answer.askers { return .absent }
-    let why = p.takes_question(i = index, question = question)
-    if why != .none { return why }
-  }
+  let asked = questions(&p, &r)
+  if asked != .none { return asked }
   least = 0
   for i in 0..Readers.half(r = &r) {
     let index = r.half()
@@ -133,6 +125,36 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
   }
   if r.cut { return .input_cut }
   return if tick != t then .tick else .none
+}
+
+// Validates the questions at [r]. They stand in the order in which they are decided, which only the world that decides
+// them drew. So all that can be asked is that those to one function stand together, the functions in their order, and
+// that none is asked twice by the same row.
+positional fn questions(p: &Plans.Plan, r: &Readers.Reader) -> Refusals.Why {
+  let count = Readers.half(r = &r)
+  if count == 0 { return .none }
+  let asked = stack([u64; (greatest(u16) + 1) / bits(u64)])      // A function has at most as many rows as a u16 counts.
+  var last: u32 = 0
+  for i in 0..count {
+    let index = r.half()
+    let asker = r.word()
+    r.skip(16)
+    let question = r.long_text()
+    if r.cut { return .input_cut }
+    let answer = &p.answers[index] else { return .absent }
+    if asker >= answer.askers { return .absent }
+    if index < last { return .command_order }
+    if index > last {
+      let before = &p.answers[last] else { return .absent }
+      for k in 0..min(before.askers / bits(u64) + 1, length(asked)) { asked[k] = 0 }
+      last = index
+    }
+    if BitSets.contains(of = asked, number = asker) { return .command_order }
+    BitSets.add(to = asked, number = asker)
+    let why = p.takes_question(i = index, question = question)
+    if why != .none { return why }
+  }
+  return .none
 }
 
 /// Validates that [input] is a well-formed TickInput for tick [t] with no trailing bytes.
@@ -363,4 +385,37 @@ fn judged(tape: [u8], after: u64, until: u64) -> Refusals.Why {
   let id = stack([u8; 32])
   Identities.world_id(of = &stack(Identities.Identity), out = id)
   return replayed(tape = tape, world = id, p = &stack(Plans.Plan), after = after, until = until)
+}
+
+// Three questions to two functions with many rows. They are taken if the functions come in their order and no row asks
+// one of them twice.
+const tried_rows: [u32; 2] = [greatest(u16), 100]
+property(functions: [u8; 3], rows: [u32; 3], numbers: [u64; 3], near: bool) {
+  let input = stack([u8; tick_bytes + 3 * 26])
+  input[0] = 1
+  input[head + 2 * Identities.questions_at] = 3
+  let function = stack([u32; 3])
+  let row = stack([u32; 3])
+  for k in 0..3 {
+    function[k] = functions[k] & 1
+    row[k] = rows[k] % (if near then 3 else max(tried_rows[function[k]], 1))
+    let to = &input[head + 2 * Identities.questions_at + 2 + k * 26..][0..14]
+    store(u16, to, wrap(function[k]))
+    store(u32, to[2..], row[k])
+    store(u64, to[6..], numbers[k])
+  }
+  var fits = function[0] <= function[1] and function[1] <= function[2]
+  for k in 0..3 { for i in 0..k { fits = fits and (function[i] != function[k] or row[i] != row[k]) } }
+  asked_of(input = input, second = tried_rows[1]) == (if fits then .none else .command_order)
+  function[2] == 0 or asked_of(input = input, second = 0) != .none
+}
+
+// Has a plan with two functions, the first one with [tried_rows] and the other with [second] rows, judge the input of tick 1.
+fn asked_of(input: [u8], second: u32) -> Refusals.Why {
+  let p = stack(Plans.Plan)
+  let answers = stack([Plans.Answer; 2])
+  answers[0].askers = tried_rows[0]
+  answers[1].askers = second
+  p.answers = answers
+  return check(input = input, t = 1, p = &p)
 }
