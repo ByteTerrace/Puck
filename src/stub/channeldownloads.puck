@@ -6,6 +6,7 @@ raw module ChannelDownloads
 import Os
 import Bytes
 import Cas
+import HttpMessages
 import Texts
 import Views
 
@@ -106,6 +107,7 @@ fn request(c: &Connection, w: &Texts.Writer, known: [u8]) -> Outcome {
   let all = w.written() else { return .unsent }
   c.patience = silence
   c.filled = 0
+  c.at = 0
   if not c.connect(to) { return .unsent }
   let outcome = if c.send(all) then c.receive_head() else .unsent
   if outcome != .got { Os.close_socket(s = c.socket) }
@@ -122,41 +124,23 @@ fn more(c: &Connection) -> bool {
   return true
 }
 
-// A byte that could end a line for another reader (RFC 9110 §5.5).
-fn has_control(text: [u8]) -> bool { return any(for b in text { (b < ' ' and b != '\t') or b == 127 }) }
+// The most bytes of a head, with its empty line (`spec/channel.md` §1).
+const most_head: u64 = 8192
 
-// Reads the head of a response. Returns Outcome.got for HTTP 200 and sets the length of the body, or the status/error code.
-fn read_response_head(head: [u8], body: &[u64; 1]) -> Outcome {
-  let r = stack(Texts.Cursor(rest = head))
-  // Status line: "HTTP/1.1 <3-digit code>..." followed by space or CR.
-  if not r.consume_prefix("HTTP/1.1 ") { return .bad_status_line }
-  let digits = r.read_bytes(3) else { return .bad_status_line }
-  let status = Texts.parse_u64(text = digits) else { return .bad_status_line }
-  let end = r.rest[0..1] else { return .bad_status_line }
-  if status > 599 or (end != " " and end != "\r") { return .bad_status_line }
-  let reason = r.read_until('\r') else { return .bad_status_line }
-  if has_control(text = reason) or not r.consume_prefix("\n") { return .bad_status_line }
-  var sized = false
-  var coded = false
-  while length(r.rest) > 2 bound 8192 {
-    let field = stack(Texts.Cursor)
-    field.rest = r.read_until('\r') else { return .bad_field_line }
-    let name = field.read_until(':') else { return .bad_field_line }
-    if length(name) == 0 or any(for b in name { b <= ' ' or b >= 127 }) or has_control(text = field.rest) {
-      return .bad_field_line
-    }
-    if Texts.is_same_word(a = name, b = "content-length") {
-      if sized { return .bad_length }
-      body[0] = Texts.parse_u64(text = Texts.trimmed(field.rest)) else { return .bad_length }
-      sized = true
-    }
-    if Texts.is_same_word(a = name, b = "transfer-encoding") { coded = true }
-    if not r.consume_prefix("\n") { return .bad_field_line }
-  }
-  let bodiless = status == 204 or status == 304 or status < 200
-  if not bodiless and (coded or not sized) { return .bad_length }
-  if status == 200 { return .got }
-  return Outcome(status) else .other
+// Says what the head [text] says: Outcome.got for the status 200, with the length of the body in [body], or why there is
+// none. Returns none if the response is still to come behind it.
+fn read_head(text: [u8], body: &[u64; 1]) -> Outcome? {
+  let head = stack(HttpMessages.ResponseHead)
+  let fault = HttpMessages.read_response_head(text, false, &head)
+  // The server of a channel speaks 1.1, and gives the length of each body.
+  if fault == .first_line or head.is_1_0 { return .bad_status_line }
+  if fault == .field_line { return .bad_field_line }
+  if fault == .body_length { return .bad_length }
+  if HttpMessages.is_interim(&head) { return none }
+  if head.body.framing == .chunked or head.body.framing == .until_close { return .bad_length }
+  body[0] = head.body.length
+  if head.status == 200 { return .got }
+  return Outcome(head.status) else .other
 }
 
 fn receive_head(c: &Connection) -> Outcome {
@@ -170,59 +154,56 @@ fn receive_head(c: &Connection) -> Outcome {
   return .incomplete
 }
 
-// The buffered head ends at the first empty line. Only an incomplete head needs another read.
+// Reads the head of the response if all of it has come. It stands behind those that only say that it is under way.
 fn buffered_head(c: &Connection) -> Outcome? {
-  let come = c.buffer[0..min(c.filled, 16384)]
-  for i in 4..=length(come) {
-    if come[i - 4..i] != "\r\n\r\n" { continue }
-    if i > 8192 { return .head_too_long }
-    let body = stack([u64; 1])
-    let outcome = read_response_head(head = come[0..i], body = body)
-    c.at = i
-    c.length = body[0]
-    return outcome
+  let body = stack([u64; 1])
+  for _ in 0..=HttpMessages.most_interim {
+    let come = c.buffer[c.at..min(c.filled, 16384)] else { return none }
+    match HttpMessages.find_head(come, most_head) {
+      incomplete { return none }
+      too_long { return .head_too_long }
+      complete(bytes) {
+        sat(c.at += bytes)
+        let outcome = read_head(text = come[0..bytes] else "", body = body) else { continue }
+        c.length = body[0]
+        return outcome
+      }
+    }
   }
-  if length(come) >= 8192 { return .head_too_long }
-  return none
+  return .bad_status_line
 }
 
 example {
   let c = stack(Connection)
-  let wire: [u8] = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nx\r\n\r\n"
+  let wire: [u8] = "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nx\r\n\r\n"
   Views.copy(to = c.buffer, from = wire)
   c.filled = length(wire) - 6
   c.buffered_head() == none
   c.filled = length(wire)
   (c.buffered_head() else .incomplete) == .got
   c.at == length(wire) - 5 and c.length == 5
+  c.at = 0
   c.buffer[0] = 'X'
   (c.buffered_head() else .incomplete) == .bad_status_line
-  c.filled = 8192
+  c.at = 0
+  c.filled = most_head
   Views.clear(of = c.buffer)
   (c.buffered_head() else .incomplete) == .head_too_long
 }
 
-// A line of the head ends with both bytes, so none can hide behind a `\r` alone.
+// What this client asks for beyond [HttpMessages], and how it names what that refuses.
 example {
   let body = stack([u64; 1])
-  read_response_head(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) == .got
-  read_response_head(head = "HTTP/1.1 200 OK\r\nContent-Length: 5\rX: 1\r\n\r\n", body = body) == .bad_field_line
-}
-
-// Nor behind a `\n` alone, a blank before the colon or a fold, and of two lengths none counts (RFC 9112 §2.2, §5, §6.3).
-example {
-  let body = stack([u64; 1])
-  read_response_head(head = "HTTP/1.1 200 OK\nContent-Length: 5\r\n\r\n", body = body) == .bad_status_line
-  read_response_head(head = "HTTP/1.1 200 OK\rX: 1\r\nContent-Length: 5\r\n\r\n", body = body) == .bad_status_line
+  (read_head(text = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) else .other) == .got
+  (read_head(text = "HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) else .got) == .bad_status_line
+  (read_head(text = "HTTP/1.1 200 OK\nContent-Length: 5\r\n\r\n", body = body) else .got) == .bad_status_line
+  (read_head(text = "HTTP/1.1 200 OK\r\nContent-Length: 5\rX: 1\r\n\r\n", body = body) else .got) == .bad_field_line
   let two = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n"
-  read_response_head(head = two, body = body) == .bad_length
-  let hidden = "HTTP/1.1 200 OK\r\nServer: a\nContent-Length: 6\r\nContent-Length: 5\r\n\r\n"
-  read_response_head(head = hidden, body = body) == .bad_field_line
-  let blank = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length : 6\r\n\r\n"
-  read_response_head(head = blank, body = body) == .bad_field_line
-  let fold = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n Content-Length: 6\r\n\r\n"
-  read_response_head(head = fold, body = body) == .bad_field_line
-  read_response_head(head = "HTTP/1.1 200 OK\r\nA: \0\r\nContent-Length: 5\r\n\r\n", body = body) == .bad_field_line
+  (read_head(text = two, body = body) else .got) == .bad_length
+  (read_head(text = "HTTP/1.1 200 OK\r\n\r\n", body = body) else .got) == .bad_length
+  (read_head(text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", body = body) else .got) == .bad_length
+  (read_head(text = "HTTP/1.1 304 Not Modified\r\n\r\n", body = body) else .got) == .not_modified
+  (read_head(text = "HTTP/1.1 101 A\r\n\r\n", body = body) else .got) == .other
 }
 
 // Returns up to most unread bytes (valid until the next call), or none on EOF/error.

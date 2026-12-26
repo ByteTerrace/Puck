@@ -6,12 +6,12 @@
 ///     let count = c.read_body(&part) else { return c.error }
 ///     c.finish_response()
 ///
-/// What comes is taken as from a stranger. A head has at most [most_head] bytes, a line of it ends with both of its
-/// bytes, and a response with two lengths, or with a length and chunks, is refused, since others could read it
-/// differently. A redirect is a response like any other, and nobody follows it here. The module is raw because it moves
-/// what has come within its room.
+/// What comes is taken as from a stranger. A head has at most [most_head] bytes, and [HttpMessages] reads it, which
+/// refuses all that others could read differently. A redirect is a response like any other, and nobody follows it here.
+/// The module is raw because it moves what has come within its room.
 raw module Http
 import Bytes
+import HttpMessages
 import Lists
 import Surroundings
 import Supplies
@@ -41,7 +41,7 @@ export enum Error {
   none
   bad_url
   tls_required         /// It would go without TLS to where that is not allowed ([Trusted]).
-  bad_header           /// Something in the head has a byte that ends a line.
+  bad_header           /// The method or a header has a byte that cannot stand there, such as one that ends a line.
   unknown_host
   unreachable
   proxy_failed
@@ -66,7 +66,7 @@ export positional fn describe(why: Error) -> [u8] {
     none { "nothing is wrong" }
     bad_url { "the address is not one that a request can go to" }
     tls_required { "it would go without TLS to a host that is not this machine" }
-    bad_header { "a header has a byte in it that ends a line" }
+    bad_header { "a header has a name or a value that no header can have" }
     unknown_host { "nobody knows the name of the host" }
     unreachable { "the host does not answer" }
     proxy_failed { "the proxy does not let it through" }
@@ -184,8 +184,6 @@ positional fn told(met: Surroundings.Met) -> Error {
   }
 }
 
-positional fn has_break(text: [u8]) -> bool { return any(for b in text { (b < ' ' and b != '\t') or b == 127 }) }
-
 // Goes through [proxy] to the host [shown], by CONNECT of RFC 9110, section 9.3.6.
 positional fn open_tunnel(c: &Connection, proxy: [u8], shown: [u8], room: &Supplies.Supply, until: u64) -> bool {
   let at = stack(Urls.Url)
@@ -196,20 +194,10 @@ positional fn open_tunnel(c: &Connection, proxy: [u8], shown: [u8], room: &Suppl
   c.link = Surroundings.connect(at.host, at.port, until, why)
   if c.link == 0 { return fail(&c, .proxy_failed) }
   if not send(&c, room.joined(["CONNECT ", shown, " HTTP/1.1\r\nHost: ", shown, "\r\n\r\n"])) { return false }
-  for _ in 0..256 {
-    let text = come(&c)
-    if let end = Texts.find(text = text, part = "\r\n\r\n") {
-      // Nothing may stand behind that: the host behind the proxy speaks only once it is spoken to.
-      let is_good = Texts.starts_with(text = text, front = "HTTP/1.")
-          and (text[8..12] else "") == " 200"
-          and end + 4 == length(text)
-      c.at = c.filled
-      return is_good or fail(&c, .proxy_failed)
-    }
-    if length(text) > 8192 { break }
-    let got = more(&c) else { break }
-    if got == 0 { break }
-  }
+  let head = stack(HttpMessages.ResponseHead)
+  let is_good = receive_head(&c, 8192, false, &head) and head.status == 200
+  // Nothing may stand behind that: the host behind the proxy speaks only once it is spoken to.
+  if is_good and c.at == c.filled { return true }
   c.error = .proxy_failed
   return false
 }
@@ -233,10 +221,9 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   let url = stack(Urls.Url)
   if not Urls.read(text = request.url, to = &url) or url.port == 0 { return fail(&c, .bad_url) }
   if not Trusted.may_go(&url) { return fail(&c, .tls_required) }
-  if request.method == "" or has_break(request.method) { return fail(&c, .bad_header) }
+  if not HttpMessages.is_token(request.method) { return fail(&c, .bad_header) }
   for one in request.headers {
-    let is_name = all(for b in one.name { Texts.is_letter(c = b) or Texts.is_digit(c = b) or b == '-' or b == '_' })
-    if one.name == "" or not is_name or has_break(one.value) { return fail(&c, .bad_header) }
+    if not HttpMessages.is_token(one.name) or not HttpMessages.is_line_text(one.value) { return fail(&c, .bad_header) }
   }
   if Surroundings.is_page() { return send_fetch(&c, &request, &room) }
   let is_secret = Urls.has_scheme(url = &url, scheme = "https")
@@ -321,75 +308,53 @@ export positional fn header(c: &Connection, name: [u8]) -> [u8] {
   return ""
 }
 
-// Reads the head [text] up to its empty line.
-positional fn parse(c: &Connection, text: [u8], room: &Supplies.Supply) -> bool {
-  let r = stack(Texts.Cursor(rest = text))
-  let line = r.read_until('\r') else { return fail(&c, .malformed_response) }
-  if not Texts.starts_with(text = line, front = "HTTP/1.") or length(line) < 12 { return fail(&c, .malformed_response) }
-  let is_old = line[7] == '0'
-  let digits = line[9..12]
-  if line[8] != ' ' or not all(for b in digits { Texts.is_digit(c = b) }) { return fail(&c, .malformed_response) }
-  c.status = u32(Texts.parse_u64(text = digits) else 0) else 0
-  if c.status < 100 or c.status > 599 { return fail(&c, .malformed_response) }
-  while r.rest != "\n\r\n" bound greatest(u32) {
-    if not r.consume_prefix("\n") { return fail(&c, .malformed_response) }
-    let row = r.read_until('\r') else { return fail(&c, .malformed_response) }
-    let field = stack(Texts.Cursor(rest = row))
-    let name = field.read_until(':') else { return fail(&c, .malformed_response) }
-    if name == "" or any(for b in name { b <= ' ' or b >= 127 }) or has_break(field.rest) {
-      return fail(&c, .malformed_response)
+// Receives a head and reads it. Its texts lie in the room, and stay until more comes.
+positional fn receive_head(c: &Connection, most: u64, was_head: bool, head: &HttpMessages.ResponseHead) -> bool {
+  while true unbounded {
+    let text = come(&c)
+    match HttpMessages.find_head(text, most) {
+      incomplete {
+        let got = more(&c) else { return false }
+        if got == 0 { return fail(&c, .connection_lost) }
+      }
+      too_long { return fail(&c, .head_too_long) }
+      complete(bytes) {
+        c.at = min(sat(c.at + bytes), c.filled)
+        let fault = HttpMessages.read_response_head(text[0..bytes] else "", was_head, &head)
+        return fault == .none or fail(&c, .malformed_response)
+      }
     }
-    room.push(&c.headers, Header(name = room.copy(name), value = room.copy(Texts.trimmed(field.rest))))
   }
-  if room.short { return fail(&c, .out_of_memory) }
-  let lengths = count(for one in c.headers.used() where Texts.is_same_word(a = one.name, b = "content-length"))
-  let codings = count(for one in c.headers.used() where Texts.is_same_word(a = one.name, b = "transfer-encoding"))
-  if lengths > 1 or codings > 1 or (lengths == 1 and codings == 1) { return fail(&c, .malformed_response) }
-  c.is_chunked = codings == 1
-  c.is_first_chunk = c.is_chunked
-  if c.is_chunked and not Texts.is_same_word(a = header(&c, "transfer-encoding"), b = "chunked") {
-    return fail(&c, .malformed_response)
-  }
-  c.left = 0
-  if lengths == 1 {
-    c.left = Texts.parse_u64(text = header(&c, "content-length")) else { return fail(&c, .malformed_response) }
-  }
-  c.ends_with_connection = lengths == 0 and codings == 0
-  c.is_persistent = not is_old and not Texts.is_same_word(a = header(&c, "connection"), b = "close")
-  return true
+  return false
 }
 
 /// Waits for the response and reads its head. [was_head] says that the request was a `HEAD`, whose response has the
 /// length of a body and none.
 export positional fn read_response_head(c: &Connection, was_head: bool, room: &Supplies.Supply) -> bool {
   if Surroundings.is_page() { return read_fetch_head(&c, was_head, &room) }
-  // A response that only says to go on (1xx) stands before the real one.
-  for _ in 0..8 {
-    c.headers = Lists.List(memory = [])
-    var end: u64 = 0
-    while end == 0 unbounded {
-      let text = come(&c)
-      if let at = Texts.find(text = text, part = "\r\n\r\n") {
-        end = at + 4
-        break
-      }
-      if length(text) > most_head { return fail(&c, .head_too_long) }
-      let got = more(&c) else { return false }
-      if got == 0 { return fail(&c, .connection_lost) }
-    }
-    if not parse(&c, come(&c)[0..end] else "", &room) { return false }
-    c.at = min(sat(c.at + end), c.filled)
-    if c.status >= 200 {
-      if was_head or c.status == 204 or c.status == 304 {
-        c.left = 0
-        c.is_chunked = false
-        c.ends_with_connection = false
-      }
-      c.is_complete = c.left == 0 and not c.is_chunked and not c.ends_with_connection
-      return true
-    }
+  let head = stack(HttpMessages.ResponseHead)
+  for _ in 0..=HttpMessages.most_interim {
+    if not receive_head(&c, most_head, was_head, &head) { return false }
+    if not HttpMessages.is_interim(&head) { break }
   }
-  return fail(&c, .malformed_response)
+  // Behind all others below 200 nobody speaks HTTP, or never comes to the point.
+  if head.status < 200 { return fail(&c, .malformed_response) }
+  c.status = head.status
+  c.headers = Lists.List(memory = [])
+  let r = stack(Texts.Cursor(rest = head.fields))
+  let one = stack(HttpMessages.Field)
+  while r.rest != "" bound greatest(u32) {
+    if not HttpMessages.read_field(&r, &one) { return fail(&c, .malformed_response) }
+    room.push(&c.headers, Header(name = room.copy(one.name), value = room.copy(one.value)))
+  }
+  if room.short { return fail(&c, .out_of_memory) }
+  c.is_chunked = head.body.framing == .chunked
+  c.is_first_chunk = c.is_chunked
+  c.ends_with_connection = head.body.framing == .until_close
+  c.left = head.body.length
+  c.is_complete = c.left == 0 and not c.is_chunked and not c.ends_with_connection
+  c.is_persistent = not head.is_1_0 and not Texts.is_same_word(a = header(&c, "connection"), b = "close")
+  return true
 }
 
 // Reads the line that says how long the next chunk is (section 7.1).

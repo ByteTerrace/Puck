@@ -32,7 +32,7 @@ export struct Publisher {
   connection: Connections.Connection
 }
 
-struct Answer { status: u64 tag: [u8] body: [u8] }
+struct Answer { status: u32 tag: [u8] body: [u8] }
 
 // Asks the server once, over the connection that is open or a new one. Returns false once it said why it got no answer.
 fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8], body: [u8], to: &Answer) -> bool {
@@ -67,8 +67,8 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
 
 positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Answer) -> bool {
   let h = stack(Connections.Head)
-  if p.connection.read_head(&m, &h) != .none or h.is_request { return false }
-  to.status = Texts.parse_u64(text = h.second) else 0
+  if p.connection.read_head(&m, &h) != .none or h.status == 0 { return false }
+  to.status = h.status
   to.tag = h.header("ETag") else ""
   to.body = ""
   let count = h.length else 0

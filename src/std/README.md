@@ -167,8 +167,10 @@ Which of two neighbours to take:
   [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
   [AWS](../aws/README.md) have sections of their own.
   Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
-  be missing. Who writes a credential fills a [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and
-  has [Pkce](net/pkce.puck) and [Jwts](net/jwts.puck) for a sign-in.
+  be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
+  any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
+  [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
+  [Jwts](net/jwts.puck) for a sign-in.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
   [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
   [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

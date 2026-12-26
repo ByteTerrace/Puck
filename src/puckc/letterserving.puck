@@ -45,7 +45,7 @@ export positional fn serve(c: &Connections.Connection, h: &Connections.Head) -> 
   here.write("http://")
   here.write(host)
   if origin == "" or origin != here.shortened() or not is_near(host) { return 403 }
-  let query = Texts.nth_part(h.second, '?', 1)
+  let query = Texts.nth_part(h.target, '?', 1)
   let near = Texts.ends_with(text = query, end = "&near")
   let port = Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(query, '=', 1), '&', 0)) else 0
   if port == 0 or port > 65535 { return 400 }

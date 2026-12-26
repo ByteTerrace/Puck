@@ -3,6 +3,7 @@
 /// for as long as it takes, but no other end that has been silent for [patience] keeps a thread. The module is raw
 /// because sockets take addresses.
 raw module Connections
+import HttpMessages
 import Lists
 import Os
 import Shell
@@ -23,25 +24,23 @@ export struct Connection {
 }
 
 /// What came in the place of a head.
-export enum Fault: u32 {
-  none = 0
-  /// The other end closed the connection between two messages.
-  closed = 100
-  /// The numbers of the CHN codes.
-  cut = 1 start = 2 line = 3 length = 4 long = 7
+export enum Fault {
+  none
+  closed               /// The other end closed the connection between two messages.
+  incomplete           /// It closed the connection within a head.
+  first_line
+  field_line
+  body_length          /// A length is missing or malformed, or the body has a transfer coding.
+  too_long
 }
 
-/// The head of a request or an answer. It borrows from the room that [read_head] got.
+/// The head of a request or a response. It borrows from the room that [read_head] got.
 export struct Head {
-  /// The method of a request, or `HTTP/1.1`.
-  first: [u8]
-  /// The target of a request, or the number of an answer.
-  second: [u8]
-  /// The lines behind the first one.
-  lines: [u8]
-  /// The bytes of the body, or none.
-  length: u64? = none
-  is_request: bool
+  method: [u8] = ""    /// Empty in a response.
+  target: [u8] = ""
+  status: u32 = 0      /// 0 in a request.
+  fields: [u8] = ""    /// The lines behind the first one.
+  length: u64? = none  /// The bytes of the body, or none.
 }
 
 /// Connects to [ipv4] and [port]. Returns `false` if it cannot.
@@ -237,122 +236,85 @@ export positional fn pass(c: &Connection, count: u64) -> bool {
   return true
 }
 
-/// Reads the next head to [to], in room of [m]. Even after a [Fault] [to.lines] has all that came, for [header].
+/// Reads the next head to [to], in room of [m]. After [Fault.body_length] [to.fields] has all that came, for [header].
 export positional fn read_head(c: &Connection, m: &Shell.Shell, to: &Head) -> Fault {
-  to.lines = ""
+  to = Head()
   while true unbounded {
     let come: [u8] = c.buffer[c.at..max(c.at, c.filled)] else ""
-    for i in 4..=length(come) {
-      if come[i - 4..i] != "\r\n\r\n" { continue }
-      let text = m.room.copy(come[0..i])
-      sat(c.at += i)
-      return if i > most_head then .long else split_head(text, &to)
+    match HttpMessages.find_head(come, most_head) {
+      incomplete { if not c.more() { return if length(come) == 0 then .closed else .incomplete } }
+      too_long { return .too_long }
+      complete(bytes) {
+        let text = m.room.copy(come[0..bytes] else "")
+        sat(c.at += bytes)
+        return read(text, &to)
+      }
     }
-    if length(come) > most_head { return .long }
-    if not c.more() { return if length(come) == 0 then .closed else .cut }
   }
-  return .cut
+  return .incomplete
 }
 
-positional fn is_method(word: [u8]) -> bool {
-  return word == "GET"
-      or word == "HEAD"
-      or word == "PUT"
-      or word == "POST"
-      or word == "DELETE"
-      or word == "OPTIONS"
-      or word == "PATCH"
-}
-
-// Splits a head that ends with an empty line.
-positional fn split_head(text: [u8], to: &Head) -> Fault {
-  let r = stack(Texts.Cursor(rest = text))
-  let line = stack(Texts.Cursor)
-  line.rest = r.read_until('\r') else { return .start }
-  if not r.consume_prefix("\n") { return .start }
-  to.lines = r.rest
-  to.first = line.read_until(' ') else { return .start }
-  to.is_request = is_method(to.first)
-  if to.is_request {
-    to.second = line.read_until(' ') else { return .start }
-    if to.second == "" or line.rest != "HTTP/1.1" { return .start }
+// Reads a head that ends with an empty line.
+positional fn read(text: [u8], to: &Head) -> Fault {
+  var fault = HttpMessages.Fault.none
+  var body = HttpMessages.Body()
+  // The other end speaks 1.1 as well.
+  var is_1_0 = false
+  if Texts.starts_with(text = text, front = "HTTP/") {
+    let head = stack(HttpMessages.ResponseHead)
+    fault = HttpMessages.read_response_head(text, false, &head)
+    to.status = head.status
+    to.fields = head.fields
+    body = head.body
+    is_1_0 = head.is_1_0
   } else {
-    to.second = line.read_until(' ') else { return .start }
-    let number = Texts.parse_u64(text = to.second) else 0
-    if to.first != "HTTP/1.1" or number < 100 or number > 599 { return .start }
+    let head = stack(HttpMessages.RequestHead)
+    fault = HttpMessages.read_request_head(text, &head)
+    to.method = head.method
+    to.target = head.target
+    to.fields = head.fields
+    body = head.body
+    is_1_0 = head.is_1_0
   }
-  let rest = stack(Texts.Cursor(rest = to.lines))
-  while length(rest.rest) > 2 bound 8192 {
-    let field = stack(Texts.Cursor)
-    field.rest = rest.read_until('\r') else { return .line }
-    if not rest.consume_prefix("\n") { return .line }
-    let name = field.read_until(':') else { return .line }
-    let is_name = all(for b in name {
-      (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '-'
-    })
-    if name == "" or not is_name or (field.rest[0] else ' ') != ' ' { return .line }
-    if any(for b in field.rest { (b < ' ' and b != '\t') or b == 127 }) { return .line }
-  }
-  to.length = none
-  if let _ = to.header("Transfer-Encoding") { return .length }
-  if to.count_of("Content-Length") > 1 { return .length }
-  if let said = to.header("Content-Length") {
-    let count = Texts.parse_u64(text = said) else { return .length }
-    if count > greatest(i64) { return .length }
-    to.length = count
-  } else if to.first == "PUT" or to.first == "POST" {
-    return .length
+  if fault == .first_line or is_1_0 { return .first_line }
+  if fault == .field_line { return .field_line }
+  if fault == .body_length or body.framing == .chunked { return .body_length }
+  if body.framing == .length {
+    if body.length > greatest(i64) { return .body_length }
+    to.length = body.length
+  } else if to.method == "PUT" or to.method == "POST" {
+    return .body_length
   }
   return .none
 }
 
-// A line ends with both bytes, so none can hide behind a `\r` alone.
 example {
   let head = stack(Head)
-  split_head("GET /a HTTP/1.1\r\nHost: b\r\n\r\n", &head) == .none and (head.header("host") else "") == "b"
-  split_head("GET /a HTTP/1.1\rHost: b\r\n\r\n", &head) == .start
-  split_head("GET /a HTTP/1.1\r\nHost: b\rC: d\r\n\r\n", &head) == .line
+  read("GET /a HTTP/1.1\r\nHost: b\r\n\r\n", &head) == .none and (head.header("host") else "") == "b"
+  head.method == "GET" and head.target == "/a" and head.status == 0 and head.length == none
+  read("GET /a HTTP/1.0\r\nHost: b\r\n\r\n", &stack(Head)) == .first_line
+  read("GET /a HTTP/1.1\r\nHost: b\rC: d\r\n\r\n", &stack(Head)) == .field_line
+  read("PUT /a HTTP/1.1\r\nHost: b\r\n\r\n", &stack(Head)) == .body_length
+  read("PUT /a HTTP/1.1\r\nContent-Length: 9223372036854775808\r\n\r\n", &stack(Head)) == .body_length
+  let coded = stack(Head)
+  read("PUT /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", &coded) == .body_length
+  (coded.header("Transfer-Encoding") else "") == "chunked"
 }
 
-// A body with two lengths ends at another place for another reader (RFC 9112 §6.3), and so does one whose length a `\n`
-// alone hides.
+// A body with two lengths ends at another place for another reader.
 example {
-  let head = stack(Head)
   let two = "PUT /a HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 50\r\n\r\n"
-  split_head(two, &head) == .length
-  let hidden = "PUT /a HTTP/1.1\r\nA: b\nContent-Length: 5\r\nContent-Length: 50\r\n\r\n"
-  split_head(hidden, &head) == .line
+  read(two, &stack(Head)) == .body_length
 }
 
-// How often the header [name] stands there.
-positional fn count_of(h: &Head, name: [u8]) -> u64 {
-  let rest = stack(Texts.Cursor(rest = h.lines))
-  var times: u64 = 0
-  while rest.rest != "" bound 65536 {
-    if Texts.is_same_word(a = Texts.nth_part(rest.read_part('\n'), ':', 0), b = name) { times += 1 }
-  }
-  return times
+example {
+  let head = stack(Head)
+  read("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n", &head) == .none
+  head.status == 201 and head.method == "" and (head.length else 1) == 0
 }
 
 /// The value of the header [name], without the blanks around it.
-export positional fn header(h: &Head, name: [u8]) -> [u8]? {
-  let rest = stack(Texts.Cursor(rest = h.lines))
-  while length(rest.rest) > 2 bound 65536 {
-    let field = stack(Texts.Cursor)
-    field.rest = rest.read_until('\r') else { return none }
-    let _ = rest.read_bytes(1)
-    let own = field.read_until(':') else { continue }
-    if not Texts.is_same_word(a = own, b = name) { continue }
-    var value = field.rest
-    while (value[0] else 0) == ' ' bound 8192 { value = value[1..] else "" }
-    while length(value) > 0 bound 8192 {
-      if value[length(value) - 1] != ' ' { break }
-      value = value[0..length(value) - 1]
-    }
-    return value
-  }
-  return none
-}
+export positional fn header(h: &Head, name: [u8]) -> [u8]? { return HttpMessages.field(h.fields, name) }
 
 /// Whether [h] has the header [name] with the value [value], in small or capital letters.
 export positional fn says(h: &Head, name: [u8], value: [u8]) -> bool {

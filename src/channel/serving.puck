@@ -183,7 +183,7 @@ positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
   w.m = address(m)
   let h = stack(Connections.Head)
   let fault = c.read_head(&m, &h)
-  if fault == .closed or fault == .cut {
+  if fault == .closed or fault == .incomplete {
     c.close()
     return false
   }
@@ -191,34 +191,34 @@ positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
     // Where this message ends is unknown, so nothing after it can be read.
     w.put(closing)
     let _ = match fault {
-      long { w.say(431, "CHN07 the head has more than 8192 bytes", "", "") }
-      length {
+      too_long { w.say(431, "CHN07 the head has more than 8192 bytes", "", "") }
+      body_length {
         let status: u32 = if h.header("Transfer-Encoding") != none then 501 else 411
         w.say(status, "CHN04 a body needs a decimal `Content-Length` and no `Transfer-Encoding`", "", "")
       }
-      line { w.say(400, "CHN03 a header line is malformed", "", "") }
-      none, closed, cut, start { w.say(400, "CHN02 the first line is malformed", "", "") }
+      field_line { w.say(400, "CHN03 a header line is malformed", "", "") }
+      none, closed, incomplete, first_line { w.say(400, "CHN02 the first line is malformed", "", "") }
     }
     return false
   }
-  if not h.is_request {
+  if h.method == "" {
     w.put(closing)
     let _ = w.say(400, "expected a request", "", "")
     return false
   }
   let stays = not h.says("Connection", "close")
   let a = stack(Asked)
-  a.route = route(h.second, &a)
+  a.route = route(h.target, &a)
   let count = h.length else 0
-  if a.route == .nothing or not is_among(methods(&a), h.first) {
+  if a.route == .nothing or not is_among(methods(&a), h.method) {
     if not c.pass(count) { return false }
-    if a.route == .nothing { return w.say(404, "CHN05 unknown path `", h.second, "`") and stays }
+    if a.route == .nothing { return w.say(404, "CHN05 unknown path `", h.target, "`") and stays }
     w.put("Allow: ")
     w.put(methods(&a))
     w.put("\r\n")
-    return w.say(405, "CHN06 the method `", h.first, "` is not for this path") and stays
+    return w.say(405, "CHN06 the method `", h.method, "` is not for this path") and stays
   }
-  let goes_on = if h.first == "GET" or h.first == "HEAD" then c.pass(count) and w.give(&a, &h)
+  let goes_on = if h.method == "GET" or h.method == "HEAD" then c.pass(count) and w.give(&a, &h)
       else if a.route == .object then w.take_object(a.name, count)
       else w.take_text(&a, &h, count)
   return goes_on and stays
@@ -361,7 +361,7 @@ positional fn number_of(digits: [u8]) -> u64 {
 positional fn give_object(w: &Work, name: [u8; 32], h: &Connections.Head) -> bool {
   let file = Os.open_read(path = Cas.path_of(after = "/objects/", name = name, out = stack([u8; 1024])))
   if file == 0 {
-    if h.first == "HEAD" { return w.reply(404, "") }
+    if h.method == "HEAD" { return w.reply(404, "") }
     return w.say(404, "the store has no object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
   }
   let is_sent = w.send_file(name, file, &h)
@@ -371,7 +371,7 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &Connections.Head) -> boo
 
 positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &Connections.Head) -> bool {
   let bytes = Os.file_size(file = file) else { return false }
-  if h.first == "HEAD" {
+  if h.method == "HEAD" {
     w.put(octets)
     return w.send_head(200, bytes)
   }
