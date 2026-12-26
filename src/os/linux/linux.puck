@@ -939,7 +939,7 @@ export fn close(host: Host, os: &[u8; 65536]) {
 // at most on Steam Machine).
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
-  let cycle = w.cycle
+  let cycle = load_acquire(u64, address(w.cycle))
   if cycle == 0 { return false }
   let ask = stack(Blank)
   ask.type = 1 | ((w.pipe & 31) << 1)            // _DRM_VBLANK_RELATIVE, by 0
