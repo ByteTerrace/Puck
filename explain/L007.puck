@@ -1,0 +1,3 @@
+module Menus
+// The menu of a café. // says L007
+const dishes: u32 = 3

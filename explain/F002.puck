@@ -1,5 +1,5 @@
 module Lift
 state {
   height: fixed64 = 0
-  retired height
+  retired height  // says F002
 }

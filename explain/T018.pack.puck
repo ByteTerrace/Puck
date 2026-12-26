@@ -1,1 +1,2 @@
-module M fn f(to: &[u8; 32], from: [u8; 20], which: u32) -> u32 { return pack(to, from, which) }
+module M
+fn f(to: &[u8; 32], from: [u8; 20], which: u32) -> u32 { return pack(to, from, which) }  // says T018

@@ -1,6 +1,6 @@
 module Door
 state { open: bool = false }
-script knock() {
+script knock() {  // says E018
   open = true
   wait 2 seconds
   open = false

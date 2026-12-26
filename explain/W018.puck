@@ -4,6 +4,6 @@ tick { rings = tones[0] != 0 }
 world bay {
   rate 60
   Bell()
-  export sound = Bell.tones
+  export sound = Bell.tones  // says W018
   budget { cpu 8 KiB, gpu 1 MiB }
 }

@@ -1,1 +1,4 @@
-module M fn f(x: u8) {} example { f(y = 1) }
+module M
+fn f(x: u8) { }
+example { f(y = 1) }  // says T033
+// edits mend it

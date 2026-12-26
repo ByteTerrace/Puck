@@ -1,7 +1,8 @@
 /// A case is a program that says in its comments what `puckc check` says of it (`cases/README.md`). `// says` and a
 /// code behind a statement expects a message of that code that begins on that line. On a line of its own it speaks of
 /// the first line below that is not such a line itself, or of the end of the file. Behind the code may stand how its
-/// edit is trusted, and texts in double quotes that its problem, note or help holds. `// edits mend it` asks that the
+/// edit is trusted, and texts in double quotes that its problem, note or help holds. In front of these ` by compose` or
+/// ` by measure` names the command that says it, since the check finds nothing wrong. `// edits mend it` asks that the
 /// edits of the messages, put in round after round, leave a program that checks. `// puckc rename Small.far near` asks
 /// that this edit makes of the program what stands in the file `NAME.after.puck` beside it. Without that file the
 /// command has to end well and leave the program as it is. With ` fails "text"` behind it the command has to fail and
@@ -27,6 +28,7 @@ import Said
 import Texts
 import TrialCrews
 import Tried
+import Workloads
 import Workspace
 
 const says: [u8] = "// says "
@@ -35,16 +37,46 @@ const most_rounds: u32 = 12
 const command: [u8] = "// puckc "
 const fails: [u8] = " fails "
 
-// What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
-struct Expected { source: u32 = 0 line: u32 = 0 code: [u8] = "" trust: [u8] = "" texts: [u8] = "" met: bool = false }
+/// The command that says the message of a case.
+export enum By: u8 { check = 0 compose = 1 measure = 2 }
 
-positional fn is_code(text: [u8]) -> bool {
-  let a = text[0] else { return false }
-  if a < 'A' or a > 'Z' or length(text) < 4 { return false }
-  if not all(for k in 1..4 { Texts.is_digit(c = text[k]) }) { return false }
-  let next = text[4] else { return true }
-  return not Texts.is_name_byte(c = next)
+const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "measure"]
+
+/// The word for it.
+export positional fn word_of(by: By) -> [u8] { return commands[by] }
+
+// What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
+struct Expected {
+  source: u32 = 0
+  line: u32 = 0
+  code: [u8] = ""
+  by: By = .check
+  trust: [u8] = ""
+  texts: [u8] = ""
+  met: bool = false
 }
+
+// How long the code is with which [text] begins, or 0 if it begins with none: a letter and three digits, or three
+// letters and two.
+positional fn code_length(text: [u8]) -> u32 in 0..=5 {
+  var letters: u32 = 0
+  while letters < 3 bound 3 {
+    let c = text[letters] else ' '
+    if c < 'A' or c > 'Z' { break }
+    letters += 1
+  }
+  let end: u32 in 4..=5 = if letters == 3 then 5 else 4
+  if letters != 1 and letters != 3 { return 0 }
+  if not all(for k in letters..end { Texts.is_digit(c = text[k] else ' ') }) { return 0 }
+  return if Texts.is_name_byte(c = text[end] else ' ') then 0 else end
+}
+
+example {
+  code_length("A001") == 4 and code_length("BUD01 fix") == 5 and code_length("A001, B002") == 4
+  code_length("A01") == 0 and code_length("BU001") == 0 and code_length("A0011") == 0 and code_length("") == 0
+}
+
+positional fn is_code(text: [u8]) -> bool { return code_length(text) != 0 }
 
 // Where the comment of [line] begins that says something, or `none`.
 positional fn says_at(line: [u8]) -> u32? {
@@ -67,8 +99,18 @@ export positional fn speaks(text: [u8]) -> bool {
 
 // Reads one part of a comment that says something: a code, how its edit is trusted, and texts.
 positional fn expect(item: [u8], source: u32, line: u32) -> Expected {
-  var made = Expected(source = source, line = line, code = item[0..4] else "")
-  var rest = Texts.trimmed(item[4..] else "")
+  let end = code_length(item)
+  var made = Expected(source = source, line = line, code = item[0..end] else "")
+  var rest = Texts.trimmed(item[end..] else "")
+  for by in stack([By.compose, .measure]) {
+    let word = commands[by]
+    if not Texts.starts_with(text = rest, front = "by ")
+        or not Texts.starts_with(text = rest[3..] else "", front = word) {
+      continue
+    }
+    made.by = by
+    rest = Texts.trimmed(rest[3 + length(word)..] else "")
+  }
   for word in stack([
     Shell.Path(text = "no edit"),
     Shell.Path(text = "fix"),
@@ -120,6 +162,44 @@ positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.List(Exp
       if is_code(item) { m.room.push(&to, expect(item, source, wrap(target + 1))) }
     }
   }
+}
+
+/// Which command says what the case [text] says of itself.
+export positional fn by_of(m: &Shell.Shell, text: [u8]) -> By {
+  let all = stack(Lists.List(Expected))
+  read(&m, text, 0, &all)
+  return first(for one in all.used() where one.by != .check { one.by }) else .check
+}
+
+/// The first line of which the case [text] says the code [code], from 1 on, or `none` if it says it of none.
+export positional fn told_at(m: &Shell.Shell, text: [u8], code: [u8]) -> u32? {
+  let all = stack(Lists.List(Expected))
+  read(&m, text, 0, &all)
+  return first(for one in all.used() where one.code == code { one.line })
+}
+
+/// Whether the case [text] says that its edits mend it.
+export positional fn is_mended(text: [u8]) -> bool { return Texts.find(text = text, part = mends) != none }
+
+/// The program [text] without what it says of itself as a case. A line that says nothing else is gone.
+export positional fn plain(m: &Shell.Shell, text: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    let ends = lines.rest != "" or Texts.ends_with(text = text, end = "\n")
+    if line == mends or Texts.starts_with(text = line, front = command) { continue }
+    var own = line
+    if let at = says_at(line) {
+      var last = u64(at)
+      while last > 0 and (line[sat(last - 1)] else 'x') == ' ' bound greatest(u32) { last -= 1 }
+      own = line[0..last] else ""
+      if own == "" { continue }
+    }
+    put(&m, &made, own)
+    if ends { put(&m, &made, "\n") }
+  }
+  return made.used()
 }
 
 positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
@@ -261,8 +341,86 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
   return true
 }
 
-/// Has [s] take over the state of the program `NAME.before.puck` beside [path], if there is one: its worlds count as
-/// those that run. What composing them makes goes into the folder [out].
+/// Has [s] do what the command [by] does behind a check that found nothing wrong: compose its worlds and nodes, or
+/// weigh its blocks of `workload`. What it refuses goes to the messages of [s], and what has no place in the source to
+/// what stopped it. What is made goes into the folder [out]. A session that composes makes code
+/// ([Sessions.Session.makes]). Returns whether the check left that to do.
+export positional fn go_on(m: &Shell.Shell, s: &Sessions.Session, by: By, out: [u8]) -> bool {
+  if by == .check or s.stops.count > 0 or any(for one in s.messages.used() { not one.remark }) { return false }
+  if by == .compose {
+    let _ = compose(&m, &s, out, &stack(Lists.List(Running)))
+    return true
+  }
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.sort != .module or not (s.sources.get(part.source) else Sessions.Source()).named { continue }
+    let blocks = stack(Lists.List(Workloads.Block))
+    Workloads.run(&s, k, &s.system()[0], false, false, "", &blocks)
+    for one in blocks.used() {
+      if one.refused != "" { s.tell_workload(part.source, one.start, one.end, one.function, one.refused) }
+    }
+  }
+  return true
+}
+
+// A world that runs, and the digest of its plan.
+struct Running { name: [u8] = "" digest: [u8] = "" }
+
+// Composes the worlds and nodes of [s] into the folder [out] and puts them into [running], each in the place of the one
+// with its name. Returns whether all of them have a plan. If not, [s] says why.
+positional fn compose(m: &Shell.Shell, s: &Sessions.Session, out: [u8], running: &Lists.List(Running)) -> bool {
+  let b = stack(Builds.Build)
+  if not b.open(&m, out, m.room.joined([out, "/o"])) { return false }
+  var is_done = true
+  for k in 0..s.parts.count {
+    let part = s.parts.get(k) else { break }
+    if part.sort != .world and part.sort != .node { continue }
+    let world = stack(Builds.World)
+    if not b.compose(&s, k, false, &world) {
+      is_done = false
+      break
+    }
+    let next = Running(name = m.room.copy(world.name), digest = m.room.copy(m.room.hex(world.digest)))
+    let all = running.used()
+    if let at = first_position(for one in all where one.name == next.name) {
+      all[at] = next
+    } else {
+      m.room.push(&running, next)
+    }
+  }
+  if b.told.count > 0 { s.stop(m.room.copy(Texts.trimmed(b.told.used()))) }
+  b.close()
+  return is_done
+}
+
+/// The programs whose worlds ran before the one at [path], the first one first: `NAME.before.puck` beside it, then
+/// `NAME.before-2.puck` and so on. `NAME.fixed.puck` has those of `NAME.puck`.
+export positional fn before(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
+  let all = stack(Lists.List(Shell.Path))
+  if not Texts.ends_with(text = path, end = ".puck") { return [] }
+  let own = case_of(&m, path)
+  let name = own[0..sat(length(own) - 5)]
+  for nth in 1..=most_before {
+    let next = m.room.joined([
+      name, ".before", if nth == 1 then "" else "-", if nth == 1 then "" else m.room.decimal(nth), ".puck"
+    ])
+    if not Shell.is_file(next) { break }
+    m.room.push(&all, Shell.Path(text = next))
+  }
+  return all.used()
+}
+
+const most_before: u32 = 9
+const corrected: [u8] = ".fixed.puck"
+
+// The path of the program that the one at [path] corrects, or [path] if it corrects none.
+positional fn case_of(m: &Shell.Shell, path: [u8]) -> [u8] {
+  if not Texts.ends_with(text = path, end = corrected) { return path }
+  return m.room.joined([path[0..sat(length(path) - length(corrected))], ".puck"])
+}
+
+/// Has [s] take over the state that the programs from [before] the one at [path] left: their worlds count as those that
+/// run. What composing them makes goes into the folder [out].
 export positional fn recall(
   m: &Shell.Shell,
   l: &Workspace.Library,
@@ -270,39 +428,25 @@ export positional fn recall(
   path: [u8],
   out: [u8],
 ) -> bool {
-  let from = before_of(&m, path)
-  return from == "" or follow(&m, &l, &s, from, out)
-}
-
-// The path of the program `NAME.before.puck` beside [path], or nothing if there is none.
-positional fn before_of(m: &Shell.Shell, path: [u8]) -> [u8] {
-  if not Texts.ends_with(text = path, end = ".puck") { return "" }
-  let from = m.room.joined([path[0..sat(length(path) - 5)], ".before.puck"])
-  return if Shell.is_file(from) then from else ""
-}
-
-// Does [recall] with the program at [from].
-positional fn follow(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, from: [u8], out: [u8]) -> bool {
-  let paths = stack([Shell.Path; 1])
-  paths[0] = Shell.Path(text = from)
-  let before = stack(Sessions.Session)
-  let b = stack(Builds.Build)
   let folder = m.room.joined([out, "/o"])
-  if not before.open(by = &m.system) or not b.open(&m, out, folder) { return false }
-  // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
-  before.makes = true
-  if not Workspace.give(&m, &l, &before, paths) or not Shelves.check_here(&m, &before, true) { return false }
-  for k in 0..before.parts.count {
-    let part = before.parts.get(k) else { break }
-    if part.sort != .world { continue }
-    let world = stack(Builds.World)
-    if not b.compose(&before, k, false, &world) { return false }
-    if not Building.accept(&m, &s, m.room.copy(world.name), m.room.copy(m.room.hex(world.digest)), folder) {
-      return false
-    }
+  let running = stack(Lists.List(Running))
+  for one in before(&m, path) {
+    let paths = stack([Shell.Path; 1])
+    paths[0] = one
+    let own = stack(Sessions.Session)
+    if not own.open(by = &m.system) or not Workspace.give(&m, &l, &own, paths) { return false }
+    if not accept(&m, &own, running.used(), folder) { return false }
+    // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
+    own.makes = true
+    if not Shelves.check_here(&m, &own, true) or any(for it in own.messages.used() { not it.remark }) { return false }
+    if own.stops.count > 0 or not compose(&m, &own, out, &running) { return false }
+    own.close()
   }
-  b.close()
-  before.close()
+  return accept(&m, &s, running.used(), folder)
+}
+
+positional fn accept(m: &Shell.Shell, s: &Sessions.Session, running: [Running], folder: [u8]) -> bool {
+  for one in running { if not Building.accept(&m, &s, one.name, one.digest, folder) { return false } }
   return true
 }
 
@@ -346,10 +490,14 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   let s = stack(Sessions.Session)
   let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
   let out = m.room.joined([report.folder, "/before"])
-  let from = before_of(&m, path)
-  if from != "" { report.kind = .recalled }
-  if is_open and from != "" and not follow(&m, &l, &s, from, out) {
-    put(&m, &to, "the program before this one, in the `.before.puck` beside it, gives no plan to go on from\n")
+  let is_recalled = length(before(&m, path)) > 0
+  if is_recalled { report.kind = .recalled }
+  // What corrects a case is asked by the same command.
+  let asked = case_of(&m, path)
+  let by = by_of(&m, Workspace.text_at(&m, &l, if Shell.is_file(asked) then asked else path) else "")
+  s.makes = by == .compose
+  if is_open and is_recalled and not recall(&m, &l, &s, path, out) {
+    put(&m, &to, "the programs before this one, as the `.before.puck` beside it, give no plan to go on from\n")
     return
   }
   if not is_open or not try_all(&m, &s, true, &report.told) {
@@ -357,14 +505,21 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
     s.close()
     return
   }
+  if not go_on(&m, &s, by, out) and by != .check {
+    put(
+      &m,
+      &to,
+      m.room.joined(["the check says what is wrong here, so nothing is left for `", commands[by], "` to say\n"]),
+    )
+  }
   let own = named_source(&s)
   let text = (s.sources.get(own) else Sessions.Source()).text
-  let is_mended = Texts.find(text = text, part = mends) != none
+  let is_mended = is_mended(text)
   let is_edited = Texts.find(text = text, part = command) != none
   let is_case = speaks(text)
   if is_edited {
     report.kind = .edited
-  } else if from == "" and (is_mended or is_case) {
+  } else if not is_recalled and (is_mended or is_case) {
     report.kind = if is_mended then .mended else .case
   }
   if is_case {
@@ -387,7 +542,7 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
     }
     put(&m, &to, s.stops.used())
   }
-  if is_mended and s.stops.count == 0 { mend(&m, &l, &s, path, out, &to) }
+  if is_mended and s.stops.count == 0 { let _ = mend(&m, &l, &s, path, by, out, &to) }
   if is_edited { edit(&m, report.folder, path, text, &to) }
   s.put_let_go(&m.room, &report.let_go)
   s.close()
@@ -487,15 +642,18 @@ positional fn errors(m: &Shell.Shell, s: &Sessions.Session) -> [u32] {
   return made.used()
 }
 
-// Puts the edits into the program at [path], round after round. A state from before is composed in [out] ([recall]).
-positional fn mend(
+/// Puts the edits of the messages of [first] into the program at [path], round after round, and says behind [to] what
+/// is wrong with what they leave. Returns that. Each round goes on as [go_on] does by [by], and takes over the state
+/// from before, both with the folder [out].
+export positional fn mend(
   m: &Shell.Shell,
   l: &Workspace.Library,
   first: &Sessions.Session,
   path: [u8],
+  by: By,
   out: [u8],
   to: &Lists.List(u8),
-) {
+) -> [u8] {
   let was = (first.sources.get(named_source(&first)) else Sessions.Source()).text
   var now = m.room.copy(Messages.applied(&m, &first, named_source(&first), true))
   let paths = stack([Shell.Path; 1])
@@ -503,13 +661,18 @@ positional fn mend(
   for round in 0..most_rounds {
     Workspace.replace(&l, path, now)
     let s = stack(Sessions.Session)
-    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths) and recall(&m, &l, &s, path, out)
-    if not is_open or not Shelves.check_here(&m, &s, true) or not s.check_comments() {
+    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
+    s.makes = by == .compose
+    if not is_open
+        or not recall(&m, &l, &s, path, out)
+        or not Shelves.check_here(&m, &s, true)
+        or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
       s.close()
       break
     }
     s.settle()
+    let _ = go_on(&m, &s, by, out)
     let left = errors(&m, &s)
     var is_last = length(left) == 0 or round + 1 == most_rounds or s.stops.count > 0
     let next = m.room.copy(Messages.applied(&m, &s, named_source(&s), true))
@@ -528,6 +691,7 @@ positional fn mend(
     now = next
   }
   Workspace.replace(&l, path, was)
+  return now
 }
 
 // The files under [paths], each a program of its own.
@@ -674,6 +838,9 @@ positional fn judge_page(m: &Shell.Shell, l: &Workspace.Library, path: [u8], rep
   Workspace.replace(&l, path, text)
 }
 
+// Where [say_each] puts what composing makes.
+const said_out: [u8] = "out/said"
+
 /// Writes into each file under [paths] what the check says of it as a program of its own. Returns the exit code.
 export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], json: bool) -> u32 {
   let files = stack(Lists.List(Shell.Path))
@@ -683,12 +850,16 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     own[0] = one
     let s = stack(Sessions.Session)
     let told = stack(Tried.Told)
-    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, own) or not try_all(&m, &s, true, &told) {
+    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, own)
+    let by = by_of(&m, Workspace.text_at(&m, &l, one.text) else "")
+    s.makes = by == .compose
+    if not is_open or not recall(&m, &l, &s, one.text, said_out) or not try_all(&m, &s, true, &told) {
       return Workspace.refuse(first = "the system gives no memory to check `", second = one.text, third = "`")
     }
+    let went = go_on(&m, &s, by, said_out)
     let at = named_source(&s)
     let text = (s.sources.get(at) else Sessions.Source()).text
-    let made = spoken(&m, &s, at)
+    let made = spoken(&m, &s, at, if went then by else .check)
     if made != text {
       if not m.write(one.text, made, false) {
         return Workspace.cannot(&m, "write", one.text)
@@ -706,7 +877,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
 
 // The text of the source [at] with what the check says of it above each line. The texts in quotes that a comment said of a
 // code on a line stay with that.
-positional fn spoken(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u8] {
+positional fn spoken(m: &Shell.Shell, s: &Sessions.Session, at: u32, by: By) -> [u8] {
   let text = (s.sources.get(at) else Sessions.Source()).text
   let kept = stack(Lists.List(Expected))
   read(&m, text, at, &kept)
@@ -747,6 +918,7 @@ positional fn spoken(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u8] {
         is_first = false
         put(&m, &made, Said.name_of(one.said.code))
         put(&m, &made, " ")
+        if by != .check { put(&m, &made, m.room.joined(["by ", commands[by], " "])) }
         put(&m, &made, Messages.trust(&m, &s, k))
         for was in kept.used() {
           if was.line != there or was.code != Said.name_of(one.said.code) or was.texts == "" { continue }

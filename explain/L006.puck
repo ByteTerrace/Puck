@@ -2,6 +2,6 @@ module Poem
 fn text() -> [u8] {
   return """
     one line
-  two lines
+  two lines // says L006
     """
 }

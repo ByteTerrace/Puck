@@ -944,8 +944,7 @@ and repeats across ticks and blocks. Receiver scripts use
 `next_random` with [separate counters](arithmetic.md#4-random-draws)
 for per-tick draws.
 
-Use one form per source. In [`T042`](../explain/says.txt), `next` means
-`next_random` and `draw` means `random_at`. Only `begin`, `tick` and scripts draw
+Use one form per source (`T042`). Only `begin`, `tick` and scripts draw
 (`E005`). A rename with `from` keeps the oldest name and thus the stream.
 Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
@@ -1745,6 +1744,6 @@ distinct names.
 
 - `puckc check --fix` applies only [edits marked `fix`](words.md#messages); `--json` outputs JSON Lines (one per remaining diagnostic after `--fix`).
 - `also` groups uses of a missing name. Dependent diagnostics are suppressed until earlier errors are fixed.
-- `puckc explain` lists diagnostics. Give a code or `code.case` to see a
-  [rejected program and correction](../explain/says.txt).
+- `puckc explain` lists the codes, each with its rule in a sentence. In a checkout, give a code or
+  `code.case` to see a [rejected program and its correction](../cases/README.md#explanations).
 - `// says` marks a [diagnostic case](../cases/README.md). `--fix` leaves it untouched.

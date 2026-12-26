@@ -1,2 +1,3 @@
 module Logic
-fn any(a: bool, b: bool, c: bool) -> bool { return a or b and c }
+fn any(a: bool, b: bool, c: bool) -> bool { return a or b and c } // says S010
+// edits mend it

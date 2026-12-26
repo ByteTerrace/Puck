@@ -3,6 +3,6 @@ struct Unit { n: u32 }
 fn f(v: &[Unit?; 2]) {
   if let u = &v[0] {
     v[0] = none
-    u.n = 1
+    u.n = 1  // says E014
   }
 }

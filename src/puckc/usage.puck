@@ -160,6 +160,16 @@ const lines: [Line] = [
     "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."
   ),
   (
+    "explain",
+    false,
+    "                                          Outside of a checkout it has the rule of a code and no programs."
+  ),
+  (
+    "explain",
+    true,
+    "puckc explain --check                     Check that each code has these programs and that they say what they should."
+  ),
+  (
     "format",
     false,
     "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"

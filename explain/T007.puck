@@ -1,2 +1,2 @@
 module Move
-fn below(a: fixed64x2, b: fixed64x2) -> bool { return a < b }
+fn below(a: fixed64x2, b: fixed64x2) -> bool { return a < b }  // says T007

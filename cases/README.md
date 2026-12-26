@@ -54,6 +54,10 @@ fn left(bag: u32, taken: u32) -> u32 {
 - After the code, optionally specify `fix`, `suggestion`, `placeholder` or
   `no edit`, then quoted fragments of the problem, note or help. Separate
   multiple expectations with commas.
+- Where the check finds nothing wrong and another command does, that stands
+  right behind the code: `// says W012 by compose fix` composes the worlds, and
+  `// says X010 by measure` weighs the blocks of `workload` as `puckc measure`
+  does before it times them.
 - `// edits mend it` applies edits in rounds. Any remaining diagnostics fail
   the case. Review `--say` output before keeping it; it records current
   behaviour, including mistakes.
@@ -62,7 +66,8 @@ fn left(bag: u32, taken: u32) -> u32 {
 
 `NAME.before.puck` is the program whose worlds ran before `NAME.puck`. A
 `migrate` is then checked against its state. Both need the same `world`, by
-which the two states find each other.
+which the two states find each other. `NAME.before-2.puck` runs behind the
+first one, and so on.
 
 ## An edit
 
@@ -84,5 +89,20 @@ Use `...` for omitted code in fragments.
 
 ## Explanations
 
-Pair `CODE.puck` with `CODE.fixed.puck` under [explain](../explain/says.txt).
-Add the same suffix to both for a named case, as in `T011.stack`.
+The folder `explain` has the programs that `puckc explain` shows, one for each
+case of a code, as `L001.puck` or `T011.stack.puck`. They teach, so each is as
+short as it can be and still reads as a program. The sentence of each code
+stands in [the compiler](../src/compiler/said.puck), which does not compile
+without it.
+
+A program there is a case like any other. Put `// says` behind the line that is
+wrong and `// edits mend it` at the end, so that the lines keep their numbers:
+`explain` shows the program without them. With `// edits mend it` it shows what
+the edits make. Where the compiler has no edit, or one that only puts a `0` in
+the place of what the author means, leave that line out and write the program
+that is right into `CODE.fixed.puck`. That is checked by the same command and
+with the same state from before.
+
+`puckc explain --check` checks all of them as `check --each` does, and that each
+case of a code has its program, each program says its own code and shows how it is
+right in one way, and no other file lies there.

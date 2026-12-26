@@ -1,1 +1,3 @@
-module M fn f() {} example { f() }
+module M
+fn f() { }
+example { f() }

@@ -4,6 +4,7 @@ input lever: Lever
 world Hall {
   rate 60
   seat pad
-  Lift()
+  Lift()  // says W005
   budget { cpu 32 KiB, gpu 1 MiB }
 }
+// edits mend it

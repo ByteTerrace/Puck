@@ -1,6 +1,6 @@
 module Paint
 state { height: fixed64 = 0 }
-pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
+pass paint: graphics(screen, clear = (0, 0, 0, 1)) {  // says N012
   vertex(i: vertex_index) -> position {
     (corner(i) + (0, shown(height)), 0, 1)
   }

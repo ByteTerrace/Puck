@@ -1,1 +1,0 @@
-module M enum E { a b } fn f(x: E) { match x { a {} b {} } }

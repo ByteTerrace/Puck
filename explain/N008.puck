@@ -1,3 +1,4 @@
 module Calls
 const most: u32 = 4
-fn f() -> u32 { return most() }
+fn f() -> u32 { return most() }  // says N008
+// edits mend it

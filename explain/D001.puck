@@ -1,3 +1,4 @@
 module Note
-/// Returns one.
+/// Returns one. // says D001
 fn one() -> u8 { return 1 }
+// edits mend it

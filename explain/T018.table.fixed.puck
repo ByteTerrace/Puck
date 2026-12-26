@@ -1,1 +1,3 @@
-module M const t: [u8; 4] = [1, 2, 4, 8] fn f(k: u8 in 0..4) -> u8 { return t[k] }
+module M
+const t: [u8; 4] = [1, 2, 4, 8]
+fn f(k: u8 in 0..4) -> u8 { return t[k] }

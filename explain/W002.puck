@@ -1,7 +1,8 @@
 module Tank
 state { level: u8 = 0 }
 world Bay {
-  rate 11
+  rate 11  // says W002
   Tank()
   budget { cpu 32 KiB, gpu 1 MiB }
 }
+// edits mend it

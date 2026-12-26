@@ -1,1 +1,3 @@
-module Tables positional struct Size { bytes: u32 } const page: Size = Size(4096)
+module Tables
+positional struct Size { bytes: u32 }  // says T010
+const page: Size = Size(4096)

@@ -1,7 +1,7 @@
 module Poem
 fn text() -> [u8] {
   return """
-    one line
-    two lines
-    """
+  one line
+  two lines
+  """
 }

@@ -1,1 +1,4 @@
-module M struct S { n: u32 } fn f(n: u32, of: S) -> u32 { return min(n, of.n) } fn g(s: S) -> u32 { return s.f(n = 2) }
+module M
+struct S { n: u32 }
+fn f(n: u32, of: S) -> u32 { return min(n, of.n) }
+fn g(s: S) -> u32 { return s.f(n = 2) }  // says N010

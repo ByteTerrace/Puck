@@ -1,2 +1,3 @@
 module Step
-const stride: ptr = 0.01
+const stride: ptr = 0.01  // says T015
+// edits mend it

@@ -4,7 +4,7 @@ state {
   level: u8 = 0
   retired litres
 }
-migrate { millilitres = u64(old.litres) * 1000 }
+migrate { millilitres = u64(old.litres) * 1000 }  // says F005
 world A {
   rate 60
   Tank()

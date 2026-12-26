@@ -1,1 +1,2 @@
-module M fn f() -> u8 { return 0 }
+module M
+fn f() -> u8 { return 0 }

@@ -564,6 +564,19 @@ export positional fn tell_more(s: &Session, source: u32, mistakes: [Said.Mistake
   tell(&s, source, mistakes, edits, words)
 }
 
+/// Tells that the `workload` block at [start]..[end] of [source] says nothing of the time of [function], and [why].
+export positional fn tell_workload(s: &Session, source: u32, start: u32, end: u32, function: [u8], why: [u8]) {
+  s.say(
+    source = source,
+    code = .X010,
+    start = start,
+    end = end,
+    text = "This `workload` says nothing of the time of `{a}`\nnote: {b}\nhelp: Draw only what a caller can give and what the function takes to its end.",
+    first = function,
+    second = why,
+  )
+}
+
 positional fn is_declared(tree: &Grammar.Tree, module: u32, name: [u8]) -> bool {
   let end = tree.node(module).next
   var at = wrap(module + 1)

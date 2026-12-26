@@ -1,3 +1,0 @@
-module Desk
-struct Seat { score: i64 }
-state { seats: [Seat; 3] = 0 }
