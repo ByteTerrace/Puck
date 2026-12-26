@@ -5,6 +5,7 @@
 raw module Team
 import Os
 import Faults
+import Texts
 
 // Threads that work on one loop, at most (Pir.Split.Places): the one that came to it at place 0, and the helpers.
 const places = 16
@@ -63,6 +64,13 @@ cell calls_open                             // u32: odd while a call can be take
 cell calls_inside                           // u32: helpers that may be reading [calls] or running a call
 cell next_call                              // u64: the first call that nobody has taken
 
+// What the loops took that were opened, for [tell]: those that may wake helpers, and shorter ones. Whoever has a loop open
+// writes here. Times are in nanoseconds, and [waited] is what the caller waited for the ranges of others at the end.
+struct Spent { loops: u64 time: u64 waited: u64 longest: u64 woken: u64 }
+cell long_ones
+cell short_ones
+cell alone                                  // u64: short loops that nobody looked out for
+
 foreign puck {
   fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
   fn one(host: ptr, own: ptr, i: u32)
@@ -110,10 +118,13 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let ranges = sat(to - from) / max(grain, 1)
   let is_short = ranges < worth_waking
   // A short loop that nobody looks out for takes what it would if it was not split.
-  let is_alone = l.helpers == 0 or (is_short and seen(address(r.asleep)) >= l.helpers)
-  if is_alone or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
+  let is_alone = l.helpers != 0 and is_short and seen(address(r.asleep)) >= l.helpers
+  if is_alone { atomic_add(u64, address(alone), 1) }
+  if is_alone or l.helpers == 0 or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
     return steps(at = body, context = context, from = from, to = to, place = 0)
   }
+  let began = Os.now_ns()
+  let spent = &Spent(if is_short then address(short_ones) else address(long_ones))
   l.body = body
   l.context = context
   l.grain = max(grain, 1)
@@ -128,12 +139,20 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
     let looking = sat(sat(l.helpers - asleep) - seen(address(calls_inside)))
     let wanted = min(sat(ranges / ranges_each - looking), asleep)
     if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
+    wrap(spent.woken += wanted)
   }
   let thread = Os.thread_id()
   work(place = 0, thread = thread)
+  let worked = Os.now_ns()
   atomic_add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
   drain(address(inside), true)
+  let ended = Os.now_ns()
+  let waited = wrap(ended - worked)
+  wrap(spent.loops += 1)
+  wrap(spent.time += wrap(ended - began))
+  wrap(spent.waited += waited)
+  spent.longest = max(spent.longest, waited)
   let event = load(u64, address(first))
   let fault = if event != nothing and event & 16 != 0 then Faults.last(place = event & 15) else null
   atomic_exchange(u32, address(l.taken), 0)
@@ -142,6 +161,33 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
     Os.end_by_fault(call = fault)      // This thread runs no protected call.
   }
   return if event == nothing then to else u32(min(event / 32, to))
+}
+
+/// Writes a line for each kind of loop that several cores ran, and none if there was none. No loop may be open.
+export fn tell(w: &Texts.Writer) {
+  tell_of(&w, &Spent(address(long_ones)), "long")
+  tell_of(&w, &Spent(address(short_ones)), "short")
+  let count = load(u64, address(alone))
+  if count == 0 { return }
+  w.write_number(count)
+  w.write(" short loops found no helper that looked out, and one core ran them\n")
+}
+
+positional fn tell_of(w: &Texts.Writer, of: &Spent, kind: [u8]) {
+  let loops = of.loops
+  if loops == 0 { return }
+  w.write_number(loops)
+  w.write(" ")
+  w.write(kind)
+  w.write(" loops on several cores took ")
+  w.write_number(of.time / loops)
+  w.write(" ns each. The caller waited ")
+  w.write_number(of.waited / loops)
+  w.write(" ns of them for the last range, at most ")
+  w.write_number(of.longest)
+  w.write(". ")
+  w.write_number(of.woken)
+  w.write(" helpers were woken\n")
 }
 
 /// Runs [target] with [host], [own] and each number below [count], one after another on each of the threads, and
