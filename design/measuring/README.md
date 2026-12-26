@@ -14,6 +14,9 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 | [json](json/speed.puck) | How many megabytes of JSON are read, checked and written in a second, by document and by way? |
 | [ends.js](listing/ends.js) | How many equal ends of blocks and jumps to an end does the code of a program have? |
 | [hot.js](listing/hot.js) | Which functions, and which instructions in one, take the time of a run? |
+| [whole.sh](whole.sh) | Does a change of the compiler move whole programs: a build of `src/std`, `nightshift`, `cells`? |
+| [lens.puck](lens.puck) | What do a copy, a clear and a hash take when their lengths come again, in a program without counts? |
+| [machines.puck](machines.puck) | Does a jump through a table pay for a chain and for a `match`, drawn and learned? |
 
 [json/small.puck](json/small.puck) has documents of 44 and 205 bytes that `puckc measure` and `puckc ask` take, and a
 reader for the first one that is written by hand. For the large ones link [json/speed.puck](json/speed.puck) with the
@@ -49,4 +52,12 @@ The compiler of another commit is `git show <commit>:bootstrap/seed/puckc.exe > 
 - **Which processor.** Lines set by times of one that is no [target](../../spec/abi.md#1-the-puck-abi) need a
   second look on a target. On Intel processors before Ice Lake, `popcnt` waits for the old value of the register that
   it writes, which Zen does not.
+- **Two kinds of core.** On the Steam Machine processors 0 and 4 (with 6 and 10) run at 4.84 GHz, the others at 3.2 to
+  3.5. Cycles agree between them, nanoseconds do not. `puckc measure` picks a fast one; hold everything else with
+  `taskset`.
+- **Lines not proved yet.** `bootstrap/seed/lines` belongs to the seed. A compiler with other sources proves the lines
+  anew in its first build, which can take longer than the build. `whole.sh` gives each side its own.
+- **Counts of a workload.** `puckc measure` compiles with them, a program has none, and the code can differ.
+- **The place of a function.** Rows of code that is equal instruction for instruction moved by 6 % between two trees,
+  in every process. Compare the code with `puckc ask` before believing a small row.
 - **Other work.** Run the timings alone on the machine, and take the least of several turns.
