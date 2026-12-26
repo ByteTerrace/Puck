@@ -228,7 +228,7 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
   c.host = host
   c.own = own
   c.count = count
-  store(u64, address(next_call), 1)
+  store(u64, address(next_call), 0)
   atomic_add(u32, address(calls_open), 1)
   let r = &Round(address(round))
   atomic_add(u32, address(r.open), 2)
@@ -237,8 +237,9 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
     let wanted = min(sat(u32(useful) - lookers), seen(address(r.asleep)))
     if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
   }
-  // The longest is for this thread: a helper that takes it at once may be on a core of a slower kind.
-  one(at = target, host = host, own = own, i = 0)
+  // The first call, the longest, is for whoever comes first. If it was kept for this thread, a helper that the system wakes
+  // on this processor would hold it up with all the others: 15 ticks of 20 us and one of 400 took eight slow cores of an
+  // i7-1255U 848 us so, and 526 without. In return a helper on a slow core can take it there while this one is on a fast one.
   take_calls()
   atomic_add(u32, address(calls_open), 1)
   // As in [split]: a helper that comes in after this finds nothing to take.

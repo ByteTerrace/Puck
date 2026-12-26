@@ -3090,8 +3090,8 @@ positional fn free_gone(host: Host, node: &State) {
 
 // Seals the inputs of the count worlds of node.ticking and runs their ticks. Every input is sealed before any tick, as
 // ports read the states of the other worlds (`spec/input.md` §5). Nothing else ties one world to another, so they go side
-// by side where that is worth it by what each took last. The longest tick begins first, on this thread: one that came to it
-// last would hold up all others.
+// by side where that is worth it by what each took last. The longest tick begins first: a thread that came to it last
+// would hold up all others.
 positional fn run_instant(host: Host, node: &State, count: u32 in 0..=worlds_most) {
   var sealing: u64 = 0
   var ticks: u64 = 0
