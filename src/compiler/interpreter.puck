@@ -274,6 +274,7 @@ export struct Run {
   calls: &[u64]
   seen: &[Seen]
   claims: &[Claim]
+  asks_processor: bool         /// Whether a step asked something of the processor, which has no answer here.
   /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
   /// it was not always the same one. It has room if [seen] has.
   led: &[u32]
@@ -2034,6 +2035,7 @@ positional fn works(r: &Run) -> Stop {
   let out = &r.own()[row.to..u64(row.to) + type.lanes + (if step.op.has_carry() then 1 else 0)] else { return .full }
   if step.op == .processor or step.op == .enabled_state {
     // No processor has anything that code could ask for.
+    r.asks_processor = true
     Views.fill(to = out, value = 0)
     return .none
   }

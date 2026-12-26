@@ -369,7 +369,8 @@ what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a c
 `check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
 with the calls that they put into others, for both targets. It is for changes of the passes: a claim that a jump rests on
 and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.
-It says how many blocks did not run so. A claim that no jump rests on can be false on a way that is not taken, where nobody
+It says how many blocks did not run so, such as one that looks below its own frame once it knows that a processor is
+there. A claim that no jump rests on can be false on a way that is not taken, where nobody
 reads what it is about. The run of that input ends there, and nothing behind the claim is compared, which it says too: of
 all sources, worlds and cases that is so for seven blocks: four of
 [loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers, and three of

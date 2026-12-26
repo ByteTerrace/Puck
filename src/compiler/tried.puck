@@ -159,6 +159,7 @@ export struct Trial {
   passed_row: u32
   passed_stop: Interpreter.Stop
   passed_line: u32
+  is_apart: bool  // Whether the steps of the passes went where only a processor can ([passed_fails]).
   is_idle: bool  // Whether some input of the block ended there at a claim that says nothing ([is_idle_claim]).
 }
 
@@ -231,6 +232,8 @@ export positional fn try_nth(
   t.is_long = false
   t.passed_row = if block.nth == 0 then 0 else (code.passed_rows[block.nth - 1] else 0)
   t.is_idle = false
+  t.is_apart = false
+  t.run.asks_processor = false
   if TrialCode.tries_passes(host) and t.passed_row == 0 { sat(told.unpassed += 1) }
   if used.sha and not host.sha and has_code(&t, &code, 0) {
     sat(told.no_sha += 1)
@@ -249,6 +252,7 @@ export positional fn try_nth(
   try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
   if t.is_long { sat(told.long += 1) }
   if t.is_idle { sat(told.idle += 1) }
+  if t.is_apart { sat(told.unpassed += 1) }
 }
 
 /// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
@@ -445,6 +449,10 @@ positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, ima
 
 // Runs the steps that the passes made of the block for the target [on] with [now], and says whether it fails. What they take says nothing of
 // how long the block takes in the interpreter.
+//
+// They know what the processor answers, as the machine code does ([Answered.tell]), and those that the checker made get no
+// answer. So where a block asks, the two can go different ways. One that leads to memory that is not there says nothing
+// then: raw code may look at a place that only machine code has, such as what a call left below the frame.
 positional fn passed_fails(
   room: &Supplies.Supply,
   i: &Drawn.Inputs,
@@ -465,11 +473,13 @@ positional fn passed_fails(
   if on == 0 { t.passed = t.run } else { t.passed_upper = t.run }
   t.run = run
   t.is_idle = t.is_idle or is_idle
+  let is_apart = failed and t.stop == .astray and run.asks_processor
+  t.is_apart = t.is_apart or is_apart
   t.spent = spent
   t.tired = tired
   t.stop = stop
   t.line = line
-  return failed and not is_idle
+  return failed and not is_idle and not is_apart
 }
 
 // Whether [r] stopped at a claim by which no jump spares its comparison. A pass can move one out of the arm where it
