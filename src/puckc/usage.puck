@@ -14,6 +14,7 @@ const lines: [Line] = [
     "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--record] [--beside]"
   ),
   ("run", false, "                                          [--keep name=file]"),
+  ("run", false, "                                          [--console] [--paused] [--json] [--no-hands]"),
   (
     "run",
     false,
@@ -65,6 +66,26 @@ const lines: [Line] = [
   ("run", false, "                                          and --end wide what one with wide arithmetic would."),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
+  (
+    "run",
+    false,
+    "                                          A line on standard input reads the state, as Boats.hold, asks a world, as"
+  ),
+  (
+    "run",
+    false,
+    "                                          tide.cast(size = 20), or tells the host to wait, pause, step or quit. See"
+  ),
+  (
+    "run",
+    false,
+    "                                          spec/console.md. --json answers in JSON. --console lets puckc mcp find these"
+  ),
+  (
+    "run",
+    false,
+    "                                          worlds. --paused holds them before the first tick. --no-hands takes no pads."
+  ),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
   ("why", false, "          [--recording <file>] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]"),
@@ -633,6 +654,23 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
+  ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
+  (
+    "mcp",
+    false,
+    "                                          Serve worlds to a coding agent over standard input and output, by the Model"
+  ),
+  (
+    "mcp",
+    false,
+    "                                          Context Protocol: start and stop worlds of its own, say lines to them and see"
+  ),
+  (
+    "mcp",
+    false,
+    "                                          a picture. The agent starts this itself. --tool-timeout says for how long the"
+  ),
+  ("mcp", false, "                                          client waits for a tool."),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
   ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (

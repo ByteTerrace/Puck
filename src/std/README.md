@@ -124,6 +124,8 @@ Which of two neighbours to take:
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
   [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
   [AWS](../aws/README.md) have sections of their own.
+- [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
+  for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
   [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
   [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

@@ -49,6 +49,16 @@ its storage. Disable `watch` on the last release to wake the worker even if no
 further frame runs. The window follows the [first player](../../spec/input.md#where-a-player-is), so watch the
 world that it leaves until no frame reads it. Scene numbers count for the whole node. See [frame slots](../../spec/layout.md#10-present-blocks-and-snapshot-tags).
 
+## The console
+
+`serve_console` does what the [desk](../../spec/console.md#5-the-endpoint) asks for, on the tick thread and between two
+instants. It has little stack, so put a value together in the room of the desk. A question gets its row in
+`put_joins` and `put_questions` like that of a port. The answer is read in `collect`. End every open operation before
+the thread returns, or its channel waits for nothing.
+
+A picture pins the snapshot slots of its tick until the frame thread has read it back. That thread draws it
+between two frames.
+
 ## Quit and resume
 
 Settle [resumed saves](../../spec/input.md#4-lease-and-checkpoint) and initial

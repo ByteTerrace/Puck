@@ -42,6 +42,8 @@ u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}
 
 [Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed.
 
+The world of an asker is `puck.console.v1` with zeros behind it for a question from the [console](console.md#3-questions-in-the-input-of-a-tick).
+
 Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.
 

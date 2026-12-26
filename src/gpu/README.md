@@ -19,6 +19,11 @@ publishes the replacement before returning `turn`. A timeout leaves
 ownership with the worker. Publish fence coverage through `use` before
 the next acquire. The handoff can outlast the frame gate.
 
+## Stills
+
+`begin_still`, `still`, `read_still` and `end_still` draw one frame into an image of their own and copy it to memory that this
+side reads, with a fence of its own and in the queue of the frames. One is under way at a time. A page has none.
+
 ## Program slots
 
 Wait for the frame fence before writing its [slice](../../spec/frame.md#4-the-frame-program).

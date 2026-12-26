@@ -282,6 +282,54 @@ with its launcher. It needs the first tick, so begin with `--fresh`.
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a pad with the sign of its maker, trades
 their places.
 
+## Lines for worlds that run
+
+What comes on standard input of `puckc run` goes to the [console](../../spec/console.md) of its worlds: each line is a
+script of one or more [lines](../../spec/console.md#1-lines), and gets one answer on standard output, in their order.
+
+    printf 'at(600, tide.cast(size = 20)) Tide.fish\nquit\n' | puckc run worlds/harbor --headless --console
+
+The first line opens the console. From then on all else goes to standard error. `--console` opens it at once, so
+other programs find these worlds, and all but answers goes to standard error from the start. `--json` gives each answer as a
+line of JSON. `--paused` holds the worlds before their first tick until `resume` or `step`, for scripts that name ticks
+from 1 on. `--no-hands` keeps a window away from pads, and `quit` ends as Ctrl+C does. The end of the input ends nothing.
+With `--record` a recording has what the lines asked for, and a replay needs none of them.
+
+## Coding agents
+
+`puckc mcp` gives the same console to a coding agent, by the
+[Model Context Protocol](https://modelcontextprotocol.io) on standard input and output. It has seven tools, which never change:
+
+| Tool | Arguments | |
+|---|---|---|
+| `exec` | `lines`, `run`, `wait_ms` | Says a script. What a world exports is no tool of its own: it is a line. |
+| `wait` | `operation`, `cancel`, `wait_ms` | Gets what a pending operation came to, or ends it. |
+| `capture` | `tick`, `run`, `wait_ms` | Gives the picture of a tick. |
+| `worlds` | | Lists the runs that can be reached, their worlds and operations. |
+| `start` | `path`, `window`, `paused`, `seed`, `wait_ms` | Starts worlds for this session alone. |
+| `stop` | `run` | Ends a run that this session started. |
+| `describe` | `world`, `run` | Tells what there is to read and to ask for. |
+
+The [declarations](mcp.puck) of these are also what reads a call. A call that would outlast its client answers `pending` with
+an operation. How long a client waits is known for three of them. For another, or after a change of its setting,
+say it with `--tool-timeout <seconds>`.
+
+Runs that a session starts are headless unless it asks for a window, have no pads, and lie in `out/mcp/<session>`,
+which goes when the session does. It also reaches what somebody plays with `puckc run --console` in the checkout, but
+never stops it by `stop`.
+
+The program is the seed, so an agent has what the checkout has. Each client looks for a file of its own, at the root:
+
+| Client | File |
+|---|---|
+| Claude Code | [`.mcp.json`](../../.mcp.json). It asks once whether to use the server. |
+| Codex | [`.codex/config.toml`](../../.codex/config.toml), once the project is trusted |
+| Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) |
+
+[ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
+the library, [Shell](shell.puck), `src/stub/faults.puck`, `src/stub/gates.puck` and the folders `src/stub/<system>` and
+`src/stub/children/<system>`, and run it at the root.
+
 ## A page of the web
 
     puckc page --serve

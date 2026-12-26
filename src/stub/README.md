@@ -15,6 +15,12 @@ here, since code there is placed in a table and not in memory.
 [Children](children/win/children.puck), with a twin [for Linux](children/linux/children.puck), starts programs with pipes
 and programs that outlive their starter. No stub needs it, so it lies apart: whoever does links the folder of the system.
 
+## The console
+
+[Endpoint](endpoint.puck) opens the [console](../../spec/console.md#5-the-endpoint) if somebody asks, and only then has
+threads, a port and memory for it. The log goes to standard error from then on, since the lines on standard output are
+the answers of a channel. It proves the secret before it asks the channel for its proof. Remove the notice before the last save.
+
 ## Quit
 
 Install [quit handlers](../../spec/abi.md#5-the-hosttable-v1) before update or launch.
