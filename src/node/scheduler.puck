@@ -4,10 +4,11 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebPosts, Win, WinPads, WinPosts, Wishes
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Stills, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebPosts, Win, WinPads, WinPosts, Wishes
 import Boots
 import Bytes
 import Cards
+import Consoles
 import Devices
 import Frames
 import Identities
@@ -253,17 +254,28 @@ state {
   worked: u64 = 0  // Nanoseconds that the instants since [weighed] (a host timestamp) took.
   weighed: u64 = 0
   full: bool = false  // True while the worlds need so much of the time that no question starts another one ([weigh]).
+  // What the console asks of all worlds (`spec/console.md` §4).
+  paused: bool = false       // No world ticks, but for
+  stepped: u64 = 0           // so many ticks, up to this one of the world [stepping], or 0 for none.
+  stepping: u32 in 0..worlds_most = 0
+  still_slot: u64 = 0        // The present slot that a picture is made of, in the state of the world [still_world], or 0.
+  still_world: u32 in 0..worlds_most = 0
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
 }
 
-// What the threads find without the node's state.
+// What data is given, by digest. It is open as long as the node runs.
+struct Given { all: [Object; Boots.given_most] }
+
+// What the threads find without the node's state. A cell has no more room.
 struct Shared {
   boot: ptr        // The boot record.
   wake: ptr        // The host's [wake], for [watch].
-  data: [Object; Boots.given_most]     // What data is given, by digest. It is open as long as the node runs.
-  scratch: Piece   // The pool. It begins with the ring of device events, the [Stages.Stage] and the window's `Frames.Area`.
+  desk: ptr        // The [Consoles.Desk], or null as long as nobody has opened the console.
+  // The pool. It begins with the ring of device events, the [Stages.Stage], the [Given] data and the window's
+  // `Frames.Area`.
+  scratch: Piece
   saves: Piece     // The pool.
 }
 cell shared
@@ -295,7 +307,9 @@ struct Begun { number: u64 id: u64 world: u32 in 0..worlds_most }
 struct Pick {
   at: u64                  // The instant for which it was picked ([State.instants]). Those of others are nothing.
   answer: u32 asker: u32   // The function and the row, by index.
-  world: u32 in 0..worlds_most ask: u32 place: u32  // For a new player of this machine there is no ask ([free_place]).
+  // For a new player of this machine there is no ask ([free_place]), and a question of the console has [console_ask],
+  // and the place of its operation on the desk.
+  world: u32 in 0..worlds_most ask: u32 place: u32
   joins: bool              // The row is given to this place with the same input.
   brings: u64              // The mark that the player who comes along gets there, or 0.
 }
@@ -339,6 +353,8 @@ const worth_waking: u64 = 50000
 const never: u64 = 0xffffffffffffffff
 const most_late: u64 = 250000000   // Nanoseconds that a world may be behind before the worlds stop catching up.
 const nowhere: u64 = 0xffffffffffffffff
+// In the place of the index of an ask: the question comes from the console.
+const console_ask: u32 = 0xfffffffe
 
 // Memory.
 
@@ -378,7 +394,8 @@ positional fn hand(node: &State, w: &World, state: CandidateState) {
   w.candidate.state = state
 }
 fn stage() -> ptr { return events() + size(Devices.Ring) }
-fn window_area() -> ptr { return stage() + size(Stages.Stage) }
+fn given_area() -> ptr { return stage() + size(Stages.Stage) }
+fn window_area() -> ptr { return given_area() + size(Given) }
 
 // What belongs to a generation.
 positional fn kit(g: &Generation) -> ptr { return ptr(g.kit.at) }
@@ -1545,14 +1562,14 @@ positional fn put_data(line: &Texts.Writer, at: u64, p: &Plans.Plan, state: [u8]
 
 // Returns the number in the shared table of the data with this digest that is open, or none.
 positional fn open_data(digest: [u8]) -> u32 in 0..Boots.given_most? {
-  let all = &Shared(address(shared)).data
+  let all = &Given(given_area()).all
   return first(for i in 0..Boots.given_most where all[i].users != 0 and all[i].name[..] == digest)
 }
 
 // Opens all data that is given, before any world runs. What cannot be read is as if it were not given.
 positional fn open_all_data(host: Host) {
   let given = Boots.Boot(boot()).data()
-  let all = &Shared(address(shared)).data
+  let all = &Given(given_area()).all
   for i in 0..min(length(given), Boots.given_most) {
     if open_data(given[i].digest) != none { continue }
     let count = stack(8)
@@ -1571,7 +1588,7 @@ positional fn open_all_data(host: Host) {
 // Has the modules of the plan see the data whose digests [state] has.
 positional fn show_data(w: &World, g: &Generation, p: &Plans.Plan, state: [u8]) {
   let data = p.data
-  let all = &Shared(address(shared)).data
+  let all = &Given(given_area()).all
   let envs = ptr(w.around[g.around].memory.at)
   for i in 0..length(data) bound 65535 {
     let held = state[data[i].offset..data[i].offset + 32] else { return }
@@ -1606,6 +1623,605 @@ positional fn put_samples(line: &Texts.Writer, node: &State, p: &Plans.Plan, sta
     line.write_value(u64(w.tick))
     value(&line, record)
   }
+}
+
+// The console (`spec/console.md`). The launcher lays the operations of the channels on a desk, and the tick thread does
+// their steps between two instants: those of a session one after the other, and those of two sessions beside each other.
+
+// The desk, if there is one.
+fn desk_there() -> &[Consoles.Desk] where length(result) <= 1 {
+  let at = Shared(address(shared)).desk
+  return view_from_pointer(&[Consoles.Desk], at, if at == null then 0 else 1)
+}
+
+// The step at which the operation at [place] of the desk is. Its views lie on the desk.
+positional fn step_at(place: u32) -> Consoles.Step {
+  let desk = &desk_there()
+  if length(desk) == 0 or place >= Consoles.operations_most { return Consoles.Step(act = .worlds) }
+  let o = &desk[0].operations[place]
+  let r = stack(Readers.Reader)
+  r.open(desk[0].rooms[place].steps[0..o.asked][o.at..] else "")
+  return Consoles.read_step(&r)
+}
+
+// The number of the question that the operation at [place] asks now.
+positional fn number_of_console(place: u32) -> u64 {
+  let desk = &desk_there()
+  if length(desk) == 0 { return 0 }
+  let o = &desk[0].operations[place] else { return 0 }
+  return o.number_asked
+}
+
+// Does the steps of all operations that can be done between these two instants.
+positional fn serve_console(host: Host, node: &State, now: u64) {
+  Shared(address(shared)).desk = host.console()
+  let desk = &desk_there()
+  if length(desk) == 0 { return }
+  let d = &desk[0]
+  atomic_exchange(u64, address(d.tick), node.worlds[node.front].tick)
+  let front = &node.worlds[node.stepping]
+  if node.stepped != 0 and (front.tick >= node.stepped or not front.runs()) { node.stepped = 0 }
+  drop_still(host, &node, &d)
+  // The end of one lets the next one of its session begin, wherever that lies.
+  for _ in 0..=Consoles.operations_most {
+    var goes_on = false
+    for i in 0..Consoles.operations_most {
+      if not Consoles.is_open(d.operations[i].stage) or not Consoles.is_next(d.operations, i) { continue }
+      if serve_operation(host, &node, &d, i, now) { goes_on = true }
+    }
+    if not goes_on { return }
+  }
+}
+
+// Does what it can of the operation at [i], and returns whether that is over.
+positional fn serve_operation(
+  host: Host,
+  node: &State,
+  d: &Consoles.Desk,
+  i: u32 in 0..Consoles.operations_most,
+  now: u64,
+) -> bool {
+  let o = &d.operations[i]
+  let room = &d.rooms[i]
+  if o.stage == u32(Consoles.Stage.waiting) { atomic_exchange(u32, address(o.stage), u32(Consoles.Stage.running)) }
+  for _ in 0..Consoles.steps_most {
+    if o.at >= o.asked { break }
+    if o.cancels != 0 {
+      close_steps(&node, &o, &room, "somebody ended the operation")
+      break
+    }
+    let step = step_at(i)
+    if not serve_step(host, &node, &d, &o, &room, step, i, now) { return false }
+    o.at = min(sat(o.at + step_bytes(&o, &room)), o.asked)
+    o.is_begun = false
+    o.is_posed = false
+    o.until = 0
+    if step.act == .quit { break }
+  }
+  close_steps(&node, &o, &room, "the worlds were told to end before it")
+  o.ended = host.now_ns()
+  atomic_exchange(u32, address(o.stage), u32(Consoles.Stage.ended))
+  host.wake(word = address(o.stage), count = 0xffffffff)
+  return true
+}
+
+// How many bytes the step of [o] takes that it is at.
+positional fn step_bytes(o: &Consoles.Operation, room: &Consoles.Room) -> u32 {
+  let all: [u8] = room.steps[0..o.asked][o.at..] else ""
+  let r = stack(Readers.Reader)
+  r.open(all)
+  let _ = Consoles.read_step(&r).act
+  return u32(sat(length(all) - length(r.rest)))
+}
+
+// Refuses what is left of [o] with [why]. Whether a question that a world works on still changes something, nobody knows.
+positional fn close_steps(node: &State, o: &Consoles.Operation, room: &Consoles.Room, why: [u8]) {
+  let r = stack(Readers.Reader)
+  r.open(room.steps[0..o.asked][o.at..] else "")
+  var is_first = true
+  while length(r.rest) != 0 bound Consoles.steps_most {
+    let step = Consoles.read_step(&r)
+    let is_under_way = is_first and o.is_posed
+    let line = stack(Texts.Writer(to = stack([u8; 256])))
+    line.write(if is_under_way then "the world has the question and had not answered when " else "not done: ")
+    line.write(why)
+    Consoles.tell(
+      &o,
+      &room,
+      Consoles.Outcome(
+        status = if is_under_way then .unknown else .refused,
+        act = step.act,
+        line = step.line,
+        world = step.world,
+        why = line.shortened(),
+        note = step.note,
+      ),
+    )
+    if is_first and step.act == .step { node.stepped = 0 }
+    is_first = false
+  }
+  o.at = o.asked
+  o.is_posed = false
+}
+
+// Ends all that is left on the desk, once no world ticks any more.
+positional fn end_console(host: Host, node: &State) {
+  let desk = &desk_there()
+  if length(desk) == 0 { return }
+  let d = &desk[0]
+  for i in 0..Consoles.operations_most {
+    let o = &d.operations[i]
+    if not Consoles.is_open(o.stage) { continue }
+    close_steps(&node, &o, &d.rooms[i], "the node ended")
+    o.ended = host.now_ns()
+    atomic_exchange(u32, address(o.stage), u32(Consoles.Stage.ended))
+    host.wake(word = address(o.stage), count = 0xffffffff)
+  }
+}
+
+// Notes what came of a step. Always returns true: it is over.
+positional fn told(
+  node: &State,
+  o: &Consoles.Operation,
+  room: &Consoles.Room,
+  step: Consoles.Step,
+  world: u32 in 0..worlds_most?,
+  value: [u8],
+  why: [u8],
+) -> bool {
+  let one = Consoles.Outcome(
+    status = if why == "" then .completed else .refused,
+    act = step.act,
+    line = step.line,
+    value = value,
+    why = why,
+    note = step.note,
+  )
+  if let w = world {
+    var own = one
+    own.world = node.worlds[w].id
+    own.tick = node.worlds[w].tick
+    Consoles.tell(&o, &room, own)
+  } else {
+    Consoles.tell(&o, &room, one)
+  }
+  return true
+}
+
+const is_paused_text: [u8] = "the worlds are paused, so that tick does not come before `resume` or `step`"
+
+// Whether the next tick of [w] comes by itself.
+positional fn goes_on(node: &State, w: &World) -> bool { return w.runs() and (not node.paused or node.stepped != 0) }
+
+// Does a step, and returns whether it is over. Else it is looked at again after the next instant.
+positional fn serve_step(
+  host: Host,
+  node: &State,
+  d: &Consoles.Desk,
+  o: &Consoles.Operation,
+  room: &Consoles.Room,
+  step: Consoles.Step,
+  i: u32,
+  now: u64,
+) -> bool {
+  if not Consoles.may(o.who, step.act, node.is_shown_there(step)) {
+    return told(&node, &o, &room, step, none, "", "only the owner of this machine may do that")
+  }
+  var named: u32 in 0..worlds_most? = node.front
+  if step.world != "" { named = node.place_of(step.world) else none }
+  let at = named else { return told(&node, &o, &room, step, none, "", "no such world is here any more") }
+  let w = &node.worlds[at]
+  if not w.has_state() and step.act != .log and step.act != .worlds and step.act != .quit {
+    return told(&node, &o, &room, step, none, "", "that world has no state yet, or not any more")
+  }
+  match step.act {
+    worlds { return told(&node, &o, &room, step, none, node.standings(&d.room), "") }
+    read {
+      if step.at != 0 and w.tick > step.at { return told(&node, &o, &room, step, at, "", "that tick is over") }
+      if w.tick < step.at {
+        return if node.goes_on(&w) then false
+            else told(&node, &o, &room, step, at, "", if w.runs() then is_paused_text else "that world does not tick")
+      }
+      if w.generations[w.current].plan[..] != step.plan {
+        return told(&node, &o, &room, step, at, "", "the world runs another plan by now; ask again")
+      }
+      let bytes = w.state_of()[step.offset..u64(step.offset) + step.bytes] else {
+        return told(&node, &o, &room, step, at, "", "the state has no such bytes")
+      }
+      return told(&node, &o, &room, step, at, bytes, "")
+    }
+    ask { return serve_ask(host, &node, &o, &room, step, i, at) }
+    wait {
+      if not o.is_begun {
+        o.is_begun = true
+        o.until = if step.at != 0 then step.at else sat(w.tick + step.count)
+      }
+      if w.tick >= o.until { return told(&node, &o, &room, step, at, "", "") }
+      if node.goes_on(&w) { return false }
+      return told(&node, &o, &room, step, at, "", if w.runs() then is_paused_text else "that world does not tick")
+    }
+    pause {
+      node.paused = true
+      node.stepped = 0
+      return told(&node, &o, &room, step, at, "", "")
+    }
+    resume {
+      let next = node.next_instant()
+      // The game goes on from here, however long it stood still.
+      if node.paused and next != never { let was = atomic_exchange(u64, address(node.zero), wrap(now - next)) }
+      node.paused = false
+      node.stepped = 0
+      return told(&node, &o, &room, step, at, "", "")
+    }
+    step {
+      if not o.is_begun {
+        if step.count == 0 or not w.runs() {
+          return told(
+            &node,
+            &o,
+            &room,
+            step,
+            at,
+            "",
+            if step.count == 0 then "a step has a tick at least" else "that world does not tick",
+          )
+        }
+        if node.stepped != 0 { return told(&node, &o, &room, step, at, "", "another step is under way") }
+        o.is_begun = true
+        o.until = sat(w.tick + step.count)
+        node.paused = true
+        node.stepped = o.until
+        node.stepping = at
+        return false
+      }
+      if w.tick >= o.until { return told(&node, &o, &room, step, at, "", "") }
+      if node.stepped != 0 { return false }
+      return told(&node, &o, &room, step, at, "", "the world stopped, or somebody else paused or resumed it")
+    }
+    capture { return serve_capture(host, &node, &o, &room, step, at) }
+    log { return told(&node, &o, &room, step, none, log_told(&d, step), "") }
+    quit {
+      stop(host = host, node = &node)
+      return told(&node, &o, &room, step, none, "", "")
+    }
+  }
+}
+
+// Whether what [step] reads lies in something that its world exports.
+positional fn is_shown_there(node: &State, step: Consoles.Step) -> bool {
+  if step.act != .read or step.world == "" { return false }
+  let at = node.place_of(step.world) else { return false }
+  let w = &node.worlds[at]
+  if not w.has_state() { return false }
+  let exports = view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan.exports
+  let end = u64(step.offset) + step.bytes
+  return any(for one in exports { step.offset >= one.offset and end <= u64(one.offset) + one.bytes })
+}
+
+// What the worlds of the node are, in [to], and no more of them than fit there.
+positional fn standings(node: &State, to: &[u8]) -> [u8] {
+  let line = stack(Texts.Writer(to = to))
+  let all = stack(WorldSets.Walk)
+  while node.used.next(&all) bound worlds_most {
+    let w = &node.worlds[all.at]
+    if not w.has_state() { continue }
+    let before = line.used
+    Consoles.put_standing(
+      &line,
+      Consoles.Standing(
+        id = w.id,
+        family = w.family(),
+        plan = w.generations[w.current].plan,
+        tick = w.tick,
+        rate = w.rate_of(),
+        state = if w.state == .pattern then .pattern
+            else if w.state == .stopped then .stopped
+            else if w.runs() then .runs
+            else .ended,
+        is_shown = all.at == node.front,
+        is_paused = node.paused,
+      ),
+    )
+    if line.missed != 0 { return to[0..before] else "" }
+  }
+  return line.shortened()
+}
+
+// The last [Consoles.Step.count] lines of the log from the number [Consoles.Step.at] on. Those that do not fit
+// are the oldest ones, whose numbers are missing then.
+positional fn log_told(d: &Consoles.Desk, step: Consoles.Step) -> [u8] {
+  let to = &d.room[0..Consoles.told_most / 2]
+  let end = atomic_add(u64, address(d.logged), 0)
+  let count = min(min(max(step.count, 1), Consoles.lines_most), end)
+  var from = max(sat(end - count), sat(step.at - 1))
+  var bytes: u64 = 0
+  var first = end
+  while first > from bound Consoles.lines_most {
+    let line = &d.lines[(first - 1) % Consoles.lines_most]
+    sat(bytes += 20 + line.bytes)
+    if bytes > length(to) { break }
+    first -= 1
+  }
+  from = first
+  let w = stack(Texts.Writer(to = to))
+  for n in from..end bound Consoles.lines_most + 1 else { return w.shortened() } {
+    let line = &d.lines[n % Consoles.lines_most]
+    if atomic_add(u64, address(line.number), 0) != wrap(n + 1) { continue }      // Somebody writes it just now.
+    Consoles.put_told(&w, Consoles.Told(number = wrap(n + 1), tick = line.tick, text = line.text[0..line.bytes]))
+  }
+  return w.shortened()
+}
+
+// ---- A question of the console. It goes into the input of a tick as that of a world does, and is decided there.
+
+// The world for a question of [step] to [at], which is that one, or the one of its key. Returns none until that is there.
+positional fn asked_world(
+  host: Host,
+  node: &State,
+  step: Consoles.Step,
+  at: u32 in 0..worlds_most,
+) -> u32 in 0..worlds_most? {
+  let of = &node.worlds[at]
+  if step.key_bytes == 0 or of.state != .pattern { return at }
+  let key = step.given[step.key_at..u64(step.key_at) + step.key_bytes] else { return none }
+  let identity = stack(Identities.Identity)
+  let id = stack([u8; 32])
+  identity = of.identity
+  identity.maker = of.id
+  Identities.keyed(key = key, out = identity.nonce)
+  identity.world_id(id)
+  if let there = node.place_of(id) {
+    if node.going.has(there) { return none }
+    let w = &node.worlds[there]
+    node.rouse(&w)
+    w.heard = w.tick
+    return if w.runs() then there else none
+  }
+  if host.now_ns() >= node.retry {
+    let _ = begin_world(host, &node, &of, &stack(Question), at, &identity)
+  }
+  return none
+}
+
+positional fn serve_ask(
+  host: Host,
+  node: &State,
+  o: &Consoles.Operation,
+  room: &Consoles.Room,
+  step: Consoles.Step,
+  place: u32,
+  at: u32 in 0..worlds_most,
+) -> bool {
+  let own = asked_world(host, &node, step, at) else {
+    return if not node.paused then false else told(&node, &o, &room, step, at, "", is_paused_text)
+  }
+  let w = &node.worlds[own]
+  let p = &view_from_pointer(&[Kit], w.kit_of(), 1)[0].plan
+  let function = p.answered(key = step.key, question = step.question, answer = step.answer) else {
+    return told(
+      &node,
+      &o,
+      &room,
+      step,
+      own,
+      "",
+      "the world exports no such function, or has another version of it by now",
+    )
+  }
+  if p.takes_question(i = function, question = step.given) != .none {
+    return told(&node, &o, &room, step, own, "", "that is no question for this function")
+  }
+  let one = &p.answers[function] else { return false }
+  if o.is_posed {
+    if w.absent {
+      o.is_posed = false
+      return told(
+        &node,
+        &o,
+        &room,
+        step,
+        own,
+        "",
+        "the tick with this question failed and was undone, so the world has not changed",
+      )
+    }
+    let state = w.state_of()
+    let row = one.row_of(state = state, world = o.who, place = place, near = 0) else Plans.none
+    let rest: [u8] = state[one.row_at(row)..] else ""
+    let decided = load(u64, rest[Plans.decided_at..]) else 0
+    if row != Plans.none and decided == o.number_asked {
+      if (one.running(state) else Plans.none) == row { return false }
+      if let answer = one.answer_in(rest) {
+        o.is_posed = false
+        return told(&node, &o, &room, step, own, answer, "")
+      }
+    }
+    o.is_posed = false      // An edit has stopped the script, so the question comes once more.
+  }
+  if step.at != 0 and w.tick >= step.at { return told(&node, &o, &room, step, own, "", "that tick is over") }
+  if length(tape(&w)) != 0 { return told(&node, &o, &room, step, own, "", "that world plays a recording") }
+  if not w.runs() {
+    let why = if w.state == .pattern
+        then "a port starts worlds of this family for each question, and only that world can ask them"
+        else "that world does not tick"
+    return told(&node, &o, &room, step, own, "", why)
+  }
+  if not node.goes_on(&w) { return told(&node, &o, &room, step, own, "", is_paused_text) }
+  if node.is_full(&w, &one) {
+    return told(
+      &node,
+      &o,
+      &room,
+      step,
+      own,
+      "",
+      "each place for a player there is taken, so the world hears nothing of it",
+    )
+  }
+  return false
+}
+
+// Adds the questions of the console to those that the worlds of [node.asked] take at this instant, each at its tick.
+positional fn ask_for_console(node: &State) {
+  let desk = &desk_there()
+  if length(desk) == 0 { return }
+  let d = &desk[0]
+  for i in 0..Consoles.operations_most {
+    let o = &d.operations[i]
+    if o.stage != u32(Consoles.Stage.running) or o.is_posed or o.cancels != 0 { continue }
+    let step = step_at(i)
+    if step.act != .ask { continue }
+    let named: u32 in 0..worlds_most = if step.world == "" then node.front else node.place_of(step.world) else {
+      continue
+    }
+    var at = named
+    if step.key_bytes != 0 and node.worlds[named].state == .pattern {
+      let key = step.given[step.key_at..u64(step.key_at) + step.key_bytes] else { continue }
+      at = node.keyed_place(&node.worlds[named], key) else { continue }
+    }
+    if not node.asked.has(at) { continue }
+    let w = &node.worlds[at]
+    let t = wrap(w.tick + 1)
+    if t < step.at { continue }
+    let k = &view_from_pointer(&[Kit], w.kit_of(), 1)[0]
+    let function = k.plan.answered(key = step.key, question = step.question, answer = step.answer) else { continue }
+    let one = &k.plan.answers[function] else { continue }
+    if one.busy { continue }
+    w.heard = w.tick
+    // One tick of a world takes one question of a place, so the tick can number them.
+    var row: u32? = one.row_of(state = w.state_of(), world = o.who, place = i, near = 0)
+    if let held = row {
+      let pick = &k.picks[u64(one.first) + held] else { continue }
+      if pick.at == node.instants or node.is_taken(&w, one.seat, held) { row = none }
+    }
+    let joins = row == none
+    if joins { row = node.take_row(&w, &k, &one) }
+    let own = row else { continue }
+    let pick = &k.picks[u64(one.first) + own] else { continue }
+    pick = Pick(
+      at = node.instants,
+      answer = function,
+      asker = own,
+      world = at,
+      ask = console_ask,
+      place = i,
+      joins = joins,
+      brings = 0,
+    )
+    sat(one.open += 1)
+    o.number_asked = t
+    o.is_posed = true
+  }
+}
+
+// The place of the world of the family of [of] with [key], or none.
+positional fn keyed_place(node: &State, of: &World, key: [u8]) -> u32 in 0..worlds_most? {
+  let identity = stack(Identities.Identity)
+  let id = stack([u8; 32])
+  identity = of.identity
+  identity.maker = of.id
+  Identities.keyed(key = key, out = identity.nonce)
+  identity.world_id(id)
+  return node.place_of(id)
+}
+
+// ---- A picture for the console
+
+// Whether the picture that is made shows a tick of [g].
+positional fn has_still_of(node: &State, g: &Generation) -> bool {
+  return node.still_slot >= g.memory.at and node.still_slot - g.memory.at < g.memory.bytes
+}
+
+// Lets go a picture that nobody waits for any more.
+positional fn drop_still(host: Host, node: &State, d: &Consoles.Desk) {
+  if node.still_slot == 0 { return }
+  for i in 0..Consoles.operations_most {
+    let o = &d.operations[i]
+    if o.stage == u32(Consoles.Stage.running) and o.is_begun and step_at(i).act == .capture { return }
+  }
+  let came = Frames.take_still(a = window_area(), to = &stack(Frames.Still))
+  if came == .stored or came == .failed { unpin_still(host, &node) }
+}
+
+positional fn unpin_still(host: Host, node: &State) {
+  PresentSlots.unpin(slot = ptr(node.still_slot))
+  node.still_slot = 0
+  call_worker(host, &node, &node.worlds[node.still_world])
+}
+
+// Has frames draw the tick that a world has completed. The slot of that tick is pinned until the picture is there, and the
+// world goes on with its two others.
+positional fn serve_capture(
+  host: Host,
+  node: &State,
+  o: &Consoles.Operation,
+  room: &Consoles.Room,
+  step: Consoles.Step,
+  at: u32 in 0..worlds_most,
+) -> bool {
+  let w = &node.worlds[at]
+  if not Os.windows() {
+    return told(&node, &o, &room, step, at, "", "this node has no window, so nothing draws; start the worlds with one")
+  }
+  if not o.is_begun {
+    if at != node.front { return told(&node, &o, &room, step, at, "", "only the world that the window shows is drawn") }
+    if step.at != 0 and w.tick > step.at { return told(&node, &o, &room, step, at, "", "that tick is over") }
+    let target = max(step.at, 1)
+    if w.tick < target {
+      if node.goes_on(&w) { return false }
+      return told(&node, &o, &room, step, at, "", if w.runs() then is_paused_text else "that world does not tick")
+    }
+    if node.still_slot != 0 { return false }      // Another session has one made.
+    let g = &w.generations[w.current]
+    let slot = PresentSlots.pin_latest(region = g.region(), count = g.present)
+    if slot == null or PresentSlots.Slot(slot).tick != w.tick {
+      if slot != null { PresentSlots.unpin(slot = slot) }
+      if step.at == 0 and node.goes_on(&w) { return false }
+      return told(
+        &node,
+        &o,
+        &room,
+        step,
+        at,
+        "",
+        "nobody kept what that tick shows, as frames still read the ones before",
+      )
+    }
+    o.is_begun = true
+    o.until = w.tick
+    node.still_slot = u64(slot)
+    node.still_world = at
+    Frames.ask_still(host = host, a = window_area(), number = g.number, slot = slot)
+    return false
+  }
+  let still = stack(Frames.Still)
+  let came = Frames.take_still(a = window_area(), to = &still)
+  if came != .stored and came != .failed { return false }
+  unpin_still(host, &node)
+  if came == .failed { return told(&node, &o, &room, step, at, "", "the card made no picture of it") }
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  Consoles.put_still(
+    &line,
+    Consoles.Still(
+      width = still.width,
+      height = still.height,
+      has_blue_first = still.has_blue_first,
+      digest = still.digest,
+    ),
+  )
+  Consoles.tell(
+    &o,
+    &room,
+    Consoles.Outcome(
+      act = .capture,
+      line = step.line,
+      world = w.id,
+      tick = o.until,
+      value = line.shortened(),
+      note = step.note,
+    ),
+  )
+  return true
 }
 
 // A world that asks, and what lot drew for it.
@@ -1648,6 +2264,8 @@ positional fn collect_questions(node: &State, t: u64, homes: u32) {
   }
   Sorts.sort(items = node.turns[0..count], room = stack([Turn; worlds_most]), less = is_before)
   for turn in 0..count { node.ask_all(&node.worlds[node.turns[turn].world]) }
+  // The worlds come first, so the console takes no row from one of them.
+  node.ask_for_console()
 }
 
 // Adds the open questions of x to those of the worlds that they go to.
@@ -1807,7 +2425,13 @@ positional fn put_joins(line: &Texts.Writer, node: &State, picks: [Pick]) {
     if not picks[i].joins { continue }
     entry(&line, at, picks[i].answer)
     line.write_value(u32(picks[i].asker))
-    line.write(node.worlds[picks[i].world].id)
+    if picks[i].ask == console_ask {
+      let desk = &desk_there()[0] else { continue }
+      let o = &desk.operations[picks[i].place] else { continue }
+      line.write(o.who)
+    } else {
+      line.write(node.worlds[picks[i].world].id)
+    }
     line.write_value(u32(picks[i].place))
   }
 }
@@ -1840,6 +2464,15 @@ positional fn put_questions(line: &Texts.Writer, node: &State, p: &Plans.Plan, p
   let at = list(&line)
   for i in 0..length(picks) {
     let one = &p.answers[picks[i].answer] else { continue }
+    if picks[i].ask == console_ask {
+      let step = step_at(picks[i].place)
+      entry(&line, at, picks[i].answer)
+      line.write_value(u32(picks[i].asker))
+      line.write_value(u64(number_of_console(picks[i].place)))
+      line.write_value(0u64)
+      value(&line, step.given)
+      continue
+    }
     let x = &node.worlds[picks[i].world]
     let from = &x.asks_of()[picks[i].ask] else { continue }
     let record = record_of(&from, picks[i].place, x.state_of())
@@ -3108,8 +3741,14 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
     mend(host, &node)
     switch_together(host, &node)
     if not attend(host, &node, now) { return never }
+    serve_console(host, &node, now)
+    if node.control != .run or (node.paused and node.stepped == 0) { return never }
     let next = node.next_instant()
     if next == never { return never }
+    // A step waits for no clock.
+    if node.stepped != 0 and wrap(node.zero + next) > now {
+      let was = atomic_exchange(u64, address(node.zero), wrap(now - next))
+    }
     let at: u64 = wrap(node.zero + next)
     if ticks == 0 and at > now { return at }
     // All worlds are delayed by the same time, so that they stay as far apart as they are.
@@ -3258,7 +3897,7 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   if w.state == .none or w.state == .gone { return }
   if w.failure_length != 0 { report_stop(host, &node, &w) }
   if w.state == .leaving {
-    if w.watched != 0 { return }      // Frames show it until the next instant. Then [watch] calls the worker.
+    if w.watched != 0 or (node.still_slot != 0 and node.still_world == i) { return }      // Frames show it until the next instant. Then [watch] calls the worker.
     clear_out(host, &node, &w)
     node.become(&w, .gone)
     ring_saver(host, &node)      // It frees the place in the table ([free_gone]).
@@ -3290,7 +3929,9 @@ positional fn collect(host: Host, node: &State, i: u32 in 0..worlds_most) {
   }
   // Frees each retired generation once no reader holds an older scene.
   for k in 0..3 {
-    if w.generations[k].state == .retiring and (w.watched == 0 or w.seen >= w.shown >> 2) {
+    if w.generations[k].state == .retiring
+        and (w.watched == 0 or w.seen >= w.shown >> 2)
+        and not node.has_still_of(&w.generations[k]) {
       discard(host, &node, &w, &w.generations[k])
     }
   }
@@ -3886,7 +4527,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   let deepest = own.deepest
   let table = own.worlds
   close(host, &node, bytes)
-  let first = size(Devices.Ring) + size(Stages.Stage) + Frames.room()      // Of the scratch pool.
+  let first = size(Devices.Ring) + size(Stages.Stage) + size(Given) + Frames.room()      // Of the scratch pool.
   if worlds.at == 0 or pools.scratch.at == 0 or pools.scratch.bytes < first {
     return "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget"
   }
@@ -4003,6 +4644,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     return 5
   }
   open_all_data(host)
+  node.paused = Boots.Boot(boot).flags & Boots.paused != 0
   // Sample node.bell before reading quit; the host increments and wakes node.bell after setting quit so waits cannot
   // miss a shutdown signal (`spec/abi.md` §5).
   let quit = host.quit()
@@ -4053,6 +4695,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
       )
     }
   }
+  end_console(host, &node)
   node.withdraw_saves()
   while node.ended < 4 unbounded {
     let rung = node.bell
@@ -4584,7 +5227,9 @@ positional fn give_up(host: Host, node: &State, why: Refusals.Why) {
 
 /// Runs the swapchain maintenance and program-preparation thread until [Frames.swapchain] returns `false`.
 export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
-  while Frames.swapchain(host = host, a = window_area()) unbounded { }
+  while Frames.swapchain(host = host, a = window_area()) unbounded {
+    if Frames.has_still(a = window_area()) { ring_ticks(host, &node) }
+  }
   Frames.ended(a = window_area())
   return 0
 }

@@ -141,15 +141,22 @@ fn copy_slot(region: ptr, schema: [u8; 32], count: u32, i: u64, n: u64, into: pt
   found = Copied()
   let pinned = try_pin_slot(region = region, i = i, n = n, count = count)
   if pinned == null { return }
-  let slot = &Slot(pinned)
-  if slot.schema == schema {
-    let halves = both_states(slot = pinned, count = count)
-    Bytes.copy(to = into, from = address(halves), count = length(halves))
-    found = Copied(read = .whole, previous = slot.flags & 1 != 0, tick = slot.tick)
-  } else {
-    found.read = .mismatched
-  }
+  copy_pinned(slot = pinned, schema = schema, count = count, into = into, found = &found)
   unpin(slot = pinned)
+}
+
+/// Copies both halves of [slot], which the caller has pinned, as [copy_covering] does.
+export fn copy_pinned(slot: ptr, schema: [u8; 32], count: u32, into: ptr, found: &Copied) {
+  found = Copied()
+  if into == null { return }
+  let from = &Slot(slot)
+  if from.schema != schema {
+    found.read = .mismatched
+    return
+  }
+  let halves = both_states(slot = slot, count = count)
+  Bytes.copy(to = into, from = address(halves), count = length(halves))
+  found = Copied(read = .whole, previous = from.flags & 1 != 0, tick = from.tick)
 }
 
 /// Releases one reader pin held on [slot].
@@ -179,6 +186,10 @@ example {
   // Between tick 2 and tick 3 the slot before serves.
   copy_covering(region = region, schema = schema, count = 8, at = (2 << 16) + 9, into = address(into), found = &found)
   found.tick == 2 and load(u64, into) == 10
+  let slot = pin_latest(region = region, count = 8)
+  copy_pinned(slot = slot, schema = schema, count = 8, into = address(into), found = &found)
+  unpin(slot = slot)
+  found.tick == 3 and load(u64, into[8..]) == 30
   schema[0] = 8
   copy_covering(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
   found.read == .mismatched

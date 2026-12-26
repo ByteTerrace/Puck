@@ -262,6 +262,12 @@ export fn show(host: Host, card: ptr) -> bool {
   return true
 }
 
+// The page has no way to ask for the pixels yet, and nobody opens a console there.
+export fn begin_still(host: Host, card: ptr) -> bool { return false }
+export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 { return 2 }
+export fn read_still(card: ptr, out: &[u64; 4]) { out[0] = 0 }
+export fn end_still(host: Host, card: ptr) { }
+
 // How long the card takes for a pass a browser tells only coarsely, if at all.
 export fn tell(host: Host, card: ptr, which: u32) {
   let b = &Block(card)

@@ -119,6 +119,9 @@ export fn open_read(path: ptr) -> u64 { return opened(path, 0) }
 /// Creates a new file. Returns `0` if one is there.
 export fn open_new(path: ptr) -> u64 { return opened(path, 1) }
 
+/// The files of a page are nobody else's.
+export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
+
 /// Opens or creates a file and writes behind what it has.
 export fn open_append(path: ptr) -> u64 { return opened(path, 2) }
 
@@ -575,11 +578,20 @@ export fn counter_number(page: ptr) -> u32 { return 0 }
 
 // ---- The end
 
-struct Quit { asked: u32 bell: ptr times: u32 }
+struct Quit { asked: u32 bell: ptr times: u32 console: u32 }
 cell quitting
 
 /// What says that the program is to end.
 export fn quit_cell() -> ptr { return address(quitting) }
+
+export const wants_console: u8 = 'c'
+
+/// A page has one program of each kind, without numbers or variables that it could set.
+export fn own_process() -> u32 { return 1 }
+export fn set_variable(name: ptr, value: ptr) -> bool { return false }
+
+/// Nobody opens a console here: a page has nowhere to listen.
+export fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
 
 /// The page asks both programs to end together.
 export fn follow_owner(bond: u64) -> bool { return true }

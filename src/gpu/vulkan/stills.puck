@@ -1,0 +1,133 @@
+/// Pictures that nobody presents: a [frame program](../../../spec/frame.md) drawn once into an image of its own, whose
+/// pixels then lie where the processor reads them. The swapchain thread makes and frees what that takes, and the frame
+/// thread draws, as it has the queue. Nothing of it is there until somebody wants a picture.
+raw module Stills
+import Bytes
+import Device
+import Drawing
+import Vk
+
+/// What a picture takes. All zeros stand for nothing.
+export struct Block {
+  width: u32 = 0
+  height: u32 = 0
+  color: Device.Depth                // The image, its memory and its view.
+  depth: Device.Depth                // No image unless a program tests depth.
+  buffer: Drawing.Buffer
+  bytes: ptr                         /// The pixels, a row behind the other from the top, once [draw] returned true.
+  pool: u64
+  commands: ptr
+  done: u64                          // Fence that the submission signals.
+}
+
+/// Makes room in [b], which is empty, for a picture of [width] by [height] pixels. Returns `false` if the card has
+/// none, and then leaves nothing.
+export fn make(d: &Device.Block, b: &Block, width: u32, height: u32) -> bool {
+  b.width = width
+  b.height = height
+  if width != 0 and height != 0 and make_parts(d = &d, b = &b) { return true }
+  free(d = &d, b = &b)
+  return false
+}
+
+fn make_parts(d: &Device.Block, b: &Block) -> bool {
+  let info = Vk.ImageCreateInfo(
+    imageType = .type_2d,
+    format = d.format,
+    extent = Vk.Extent3D(b.width, b.height, 1),
+    mipLevels = 1,
+    arrayLayers = 1,
+    samples = .count_1,
+    usage = .color_attachment | .transfer_src,
+  )
+  if not Device.created(d.vk.createImage(info, address(b.color.image)), address(b.color.image)) { return false }
+  let needs = stack(Vk.MemoryRequirements)
+  d.vk.getImageMemoryRequirements(b.color.image, &needs)
+  if not d.allocate(needs = &needs, wants = .device_local, rather_not = .none, out = address(b.color.memory))
+      or d.vk.bindImageMemory(b.color.image, b.color.memory, 0) != .success
+      or not d.make_view(image = b.color.image, out = address(b.color.view))
+      or (d.depth and not d.make_depth(width = b.width, height = b.height, out = &b.depth)) {
+    return false
+  }
+  let bytes = u64(b.width) * b.height * 4 else { return false }
+  let room = Vk.BufferCreateInfo(size = bytes, usage = .transfer_dst)
+  if not Device.created(d.vk.createBuffer(room, address(b.buffer.handle)), address(b.buffer.handle)) { return false }
+  d.vk.getBufferMemoryRequirements(b.buffer.handle, &needs)
+  if not d.allocate(
+    needs = &needs,
+    wants = .host_visible | .host_coherent,
+    rather_not = .device_local,
+    out = address(b.buffer.memory),
+  )
+      or d.vk.bindBufferMemory(b.buffer.handle, b.buffer.memory, 0) != .success
+      or d.vk.mapMemory(b.buffer.memory, 0, greatest(u64), 0, address(b.bytes)) != .success {
+    return false
+  }
+  let pool = Vk.CommandPoolCreateInfo(flags = .reset_command_buffer, queueFamilyIndex = d.family)
+  if not Device.created(d.vk.createCommandPool(pool, address(b.pool)), address(b.pool)) { return false }
+  let wanted = Vk.CommandBufferAllocateInfo(commandPool = b.pool, commandBufferCount = 1)
+  return d.vk.allocateCommandBuffers(wanted, address(b.commands)) == .success
+      and Device.created(d.vk.createFence(Vk.FenceCreateInfo(), address(b.done)), address(b.done))
+}
+
+/// Gives back what [make] made. The card is done with it.
+export fn free(d: &Device.Block, b: &Block) {
+  d.free_depth(&b.color)
+  d.free_depth(&b.depth)
+  if b.buffer.handle != 0 { d.vk.destroyBuffer(b.buffer.handle) }
+  if b.buffer.memory != 0 { d.vk.freeMemory(b.buffer.memory) }
+  if b.pool != 0 { d.vk.destroyCommandPool(b.pool) }
+  if b.done != 0 { d.vk.destroyFence(b.done) }
+  Bytes.fill(to = address(b), value = 0, count = size(Block))
+}
+
+/// Draws the program [which] of [w] with what the pinned present slot at [slot] shows after its tick, and waits up to
+/// [patience] ns for the card. [frame] is a frame in flight that the card is done with, whose part of the buffers this
+/// takes. Returns whether [Block.bytes] has the picture.
+export fn draw(
+  host: Host,
+  d: &Device.Block,
+  w: &Drawing.Block,
+  b: &Block,
+  which: u32,
+  slot: ptr,
+  frame: u32,
+  patience: u64,
+) -> bool {
+  if b.done == 0 or not Drawing.begin_commands(d = &d, commands = b.commands) { return false }
+  let view = stack(Drawing.View(
+    commands = b.commands,
+    frame = frame,
+    image = b.color.image,
+    view = b.color.view,
+    depth = b.depth.image,
+    depth_view = b.depth.view,
+    width = b.width,
+    height = b.height,
+    slot = slot,
+  ))
+  Drawing.transition(d = &d, commands = b.commands, image = view.image, before = .acquired, after = .color_write)
+  let _ = Drawing.execute(host = host, d = &d, w = &w, v = &view, which = which, region = null, at = 0)
+  Drawing.transition(d = &d, commands = b.commands, image = view.image, before = .color_write, after = .copied)
+  let whole = Vk.BufferImageCopy(
+    imageSubresource = Vk.ImageSubresourceLayers(aspectMask = .color, layerCount = 1),
+    imageOffset = Vk.Offset3D(0, 0, 0),
+    imageExtent = Vk.Extent3D(b.width, b.height, 1),
+  )
+  d.vk.cmdCopyImageToBuffer(b.commands, view.image, .transfer_src_optimal, b.buffer.handle, whole)
+  let written = stack(Vk.MemoryBarrier2(
+    srcStageMask = .all_transfer,
+    srcAccessMask = .transfer_write,
+    dstStageMask = .host,
+    dstAccessMask = .host_read,
+  ))
+  d.vk.cmdPipelineBarrier2(b.commands, Vk.DependencyInfo(memoryBarrierCount = 1, pMemoryBarriers = address(written)))
+  if d.vk.endCommandBuffer(b.commands) != .success or d.vk.resetFences(1, address(b.done)) != .success { return false }
+  let commands = stack(Vk.CommandBufferSubmitInfo(commandBuffer = b.commands))
+  let info = Vk.SubmitInfo2(commandBufferInfoCount = 1, pCommandBufferInfos = address(commands))
+  if d.observed(d.vk.queueSubmit2(d.queue, info, b.done)) != .success { return false }
+  if d.observed(d.vk.waitForFences(1, address(b.done), 1, patience)) == .success { return true }
+  // The card may still write there, so nothing is freed before it is idle.
+  let _ = d.vk.queueWaitIdle(d.queue)
+  return false
+}

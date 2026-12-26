@@ -4,24 +4,26 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
-///       [--end low] [--owner <bond>]
+///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
+///       [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
 ///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
 /// many, taken as fast as they come. --cores limits the cores that a tick uses. --play replays a family from a
 /// recording with optional scheduled switches and checkpoint resume. --owner has the worlds saved and the run ended
-/// when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher digest)
-/// and --trial for staged trial runs.
+/// when the program that started this one is gone ([Os.follow_owner]), and that one can ask for the console later.
+/// --console opens it at once ([Endpoint]). With --paused no world ticks until the console says so. The selector adds
+/// --selected (launcher digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, Cpu, Endpoint, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
 import Os
 import Bytes
 import Cas
 import Cpu
+import Endpoint
 import Http
 import Plan
 import Map
@@ -53,8 +55,9 @@ struct Asked {
   played: u32 in 0..=16 plays: [Replays.Play; 16]
 }
 
-// The flag of an Asked that --trial sets, beside those of [Boots].
+// The flags of an Asked that --trial and --console set, beside those of [Boots].
 const trying: u32 = 0x10000
+const consoled: u32 = 0x20000
 
 entry(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
@@ -69,6 +72,10 @@ entry(start: ptr) -> u32 {
   let asked = stack(Asked)
   if not asked.read_asked() { return usage() }
   if asked.owner != 0 and not Os.follow_owner(bond = asked.owner) { unheard = "the end of what started it" }
+  if asked.flags & consoled != 0 { Terminal.turn_aside() }
+  if (asked.owner != 0 or asked.flags & consoled != 0) and not Endpoint.begin(asked.flags & consoled != 0) {
+    unheard = "who asks for the console"
+  }
   let trial = asked.flags & trying != 0
   return ended(code = asked.launch(trial = trial, unheard = unheard), trial = trial)
 }
@@ -82,8 +89,8 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
-      [--end low] [--owner <bond>]
+    puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
+      [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
@@ -121,6 +128,8 @@ fn read_asked(to: &Asked) -> bool {
         else if word == "--follow" then Boots.following
         else if word == "--network" then Boots.networked
         else if word == "--beside" then Boots.beside
+        else if word == "--paused" then Boots.paused
+        else if word == "--console" then consoled
         else if word == "--trial" then trying
         else 0
     if flag != 0 {
@@ -230,7 +239,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   let pages = Os.reserve(bytes = size(Launch))
   if pages == null { return refused(text = "refused: the launch's pages\n", plain = Terminal.no_memory) }
   let l = &Launch(pages)
-  l.flags = asked.flags & ~trying
+  l.flags = asked.flags & ~(trying | consoled)
   l.ticks = asked.ticks
   l.frames = asked.frames
   l.manifest = r.manifest
@@ -523,6 +532,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     let result = run(at = target, host = host, arena = block, boot = record)
     Os.release(at = record)
     if result != 1 {
+      Endpoint.finish()
       Saves.settle()
       Os.quit_ended()
       let line = Host.last_line()

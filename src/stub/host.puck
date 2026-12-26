@@ -9,6 +9,7 @@ import Plan
 import Pkm
 import Readers
 import Cpu
+import Endpoint
 import Boots
 import Bytes
 import Faults
@@ -123,6 +124,7 @@ fn entry(call: HostTables.Call) -> ptr {
     attempt { address(attempt) }
     each { address(each) }
     recall { address(recall) }
+    console { address(console) }
   }
 }
 
@@ -154,6 +156,7 @@ export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
 fn log(bytes: ptr, count: u64) {
+  Endpoint.note(view_from_pointer([u8], bytes, min(count, greatest(u32))))
   let last = State(address(state)).last
   store(u64, last, min(count, 1024))
   Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
@@ -499,6 +502,10 @@ fn recall(identity: ptr, place: u32, saves: ptr) -> u32 {
     damaged, unreadable, other, conflict { 4 }
   }
 }
+
+// console: the desk at which channels ask the node ([Consoles.Desk]), or null as long as nobody has opened the console.
+// Whoever lays something there rings the bell of quit().
+fn console() -> ptr { return Endpoint.desk() }
 
 // edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.

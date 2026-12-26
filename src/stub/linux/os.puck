@@ -97,6 +97,8 @@ foreign sysv "libc.so.6" {
     argument: ptr,
   ) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
+  fn sys_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
+  fn sys_setenv(name: ptr, value: ptr, replaces: i32) -> i32 as "setenv" version "GLIBC_2.2.5"
   fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
   fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
@@ -162,6 +164,10 @@ export fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path
 /// Creates a new file exclusively for writing (`O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
 /// failure.
 export fn open_new(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 420)) }
+
+/// Creates a new file for writing that only the user of this process can open (mode 0600). Returns `0` if it already
+/// exists or fails.
+export fn open_private(path: ptr) -> u64 { return handle(descriptor = sys_open(path, 0x800C1, 384)) }
 
 /// Opens or creates a file for appending (`O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC`, mode 0644). Returns `0` on
 /// failure.
@@ -420,7 +426,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 }
 
 /// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
-/// `0`.
+/// `0`. Such a program reads nothing: what this one gets on its standard input stays its own.
 export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
   return run_program_told(path = path, arguments = arguments, to = to, started = null)
 }
@@ -446,6 +452,7 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
   let pid = sys_fork()
   if pid == 0 {
     if to != 0 {
+      let _ = sys_dup2(from = sys_open("/dev/null", 0x80000), to = 0)
       let _ = sys_dup2(from = fd(of = to), to = 1)
       let _ = sys_dup2(from = fd(of = to), to = 2)
     }
@@ -469,7 +476,8 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
 /// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
 export struct Bond {
   given: u64       /// What the program is given: the number of an end of a pipe that it inherits.
-  kept: u64        /// The other end. Nobody writes to it. [close] or the end of this process closes it.
+  /// The other end. [close] or the end of this process closes it. What is written there is a wish ([wants_console]).
+  kept: u64
 }
 
 /// Makes the pipe of a [Bond], or returns `none` if Linux gives none.
@@ -482,6 +490,15 @@ export fn bond() -> Bond? {
   close(file = made.given)
   close(file = made.kept)
   return none
+}
+
+/// The number of this process.
+export fn own_process() -> u32 { return wrap(u32(sys_getpid())) }
+
+/// Has this process, and those that it starts from now on, see the environment variable [name] as [value]. Both end
+/// with a NUL.
+export fn set_variable(name: ptr, value: ptr) -> bool {
+  return sys_setenv(name = name, value = value, replaces = 1) == 0
 }
 
 /// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if there is none.
@@ -882,7 +899,7 @@ const futex: i64 = 202
 
 // First two fields match the ABI quit cell; the others say whether the handlers are installed, and how often the end was
 // asked for.
-struct Quit { asked: u32 bell: ptr listens: u32 times: u32 }
+struct Quit { asked: u32 bell: ptr listens: u32 times: u32 console: u32 }
 cell quitting
 
 /// Returns the address of the ABI quit cell (`spec/abi.md` §5).
@@ -898,6 +915,13 @@ fn raise_quit() {
   }
 }
 
+/// What the program that started this one writes to its [Bond] once it wants the console opened (`spec/console.md` §2).
+export const wants_console: u8 = 'c'
+
+/// Returns the address of a `u32` that is 0 until the console is to be opened, by [wants_console] or by who writes
+/// there.
+export fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
+
 /// Does what Ctrl+C does as soon as the program that gave this one the number [bond] closes its end of the pipe, or is
 /// gone. Returns `false` without a thread to wait for that.
 export fn follow_owner(bond: u64) -> bool {
@@ -905,8 +929,13 @@ export fn follow_owner(bond: u64) -> bool {
 }
 
 fn watch_owner(given: ptr) -> u32 {
-  // A signal does not end this call ([listen_quit]), and nobody writes.
-  let _ = read(file = u64(given), to = stack([u8; 1]))
+  // A signal does not end this call ([listen_quit]).
+  let wish = stack([u8; 1])
+  while (read(file = u64(given), to = wish) else 0) != 0 unbounded {
+    if wish[0] != wants_console { continue }
+    atomic_exchange(u32, console_cell(), 1)
+    wake(at = console_cell(), count = greatest(u32))
+  }
   raise_quit()
   return 0
 }

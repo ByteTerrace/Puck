@@ -18,6 +18,7 @@ export enum Access {
   acquired                       // Newly acquired swapchain image ready for color write.
   color_write
   present
+  copied                         // Its pixels are read into a buffer.
   depth_before                   // Prior frame depth contents are discarded.
   depth_test
 }
@@ -34,6 +35,9 @@ export struct View {
   depth_view: u64
   width: u32
   height: u32
+  /// A pinned present slot to draw as its tick left it, or null for what the region shows at a time. Such a picture is
+  /// no frame, so nobody counts what its passes took.
+  slot: ptr
 }
 
 /// Cached graphics pipeline keyed by shader digests, blend/depth flags, and depth-attachment presence.
@@ -85,6 +89,7 @@ fn scope_of(a: Access) -> Scope {
     acquired { Scope(.color_attachment_output, .none, .undefined) }
     color_write { Scope(.color_attachment_output, .color_attachment_write, .color_attachment_optimal) }
     present { Scope(.none, .none, .present_src_khr) }
+    copied { Scope(.all_transfer, .transfer_read, .transfer_src_optimal) }
     depth_before { Scope(tests, .depth_stencil_attachment_write, .undefined) }
     depth_test {
       Scope(tests, .depth_stencil_attachment_read | .depth_stencil_attachment_write, .depth_attachment_optimal)
@@ -555,17 +560,22 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   if s.program == null { return 0 }
   let copy = stack(PresentSlots.Copied)
   let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
-  PresentSlots.copy_covering(
-    region = region,
-    schema = s.schema,
-    count = s.fields,
-    at = at,
-    into = if s.bytes == null then null else s.bytes + room,
-    found = &copy,
-  )
+  let into = if s.bytes == null then null else s.bytes + room
+  if v.slot == null {
+    PresentSlots.copy_covering(
+      region = region,
+      schema = s.schema,
+      count = s.fields,
+      at = at,
+      into = into,
+      found = &copy,
+    )
+  } else {
+    PresentSlots.copy_pinned(slot = v.slot, schema = s.schema, count = s.fields, into = into, found = &copy)
+  }
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(copy.tick << 16)
-  let alpha = u32(min(sat(at - from), 65536))
+  let alpha = if v.slot == null then u32(min(sat(at - from), 65536)) else 65536
   let world = if copy.read == .whole then wrap(from + alpha) else 0
   if copy.read == .mismatched {
     if w.mismatched == 0 {
@@ -577,8 +587,9 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     wrap(w.mismatched += 1)
   }
   let t = &w.times
-  t.begin(d = &d, commands = v.commands, frame = v.frame, passes = s.passes)
-  t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .start)
+  let is_timed = v.slot == null
+  if is_timed { t.begin(d = &d, commands = v.commands, frame = v.frame, passes = s.passes) }
+  if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .start) }
   if s.depth {
     // Require the swapchain to have a depth image before running a depth-testing program.
     if v.depth == 0 { return world }
@@ -606,10 +617,10 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     for i in 0..min(s.passes, FramePrograms.most_passes) {
       let pass = &FramePrograms.Pass(FramePrograms.pass_at(program = s.program, i = i))
       if pass.mode != FramePrograms.is_kernel { continue }
-      t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
+      if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start) }
       take_up(d = &d, commands = v.commands, point = .compute, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
       d.vk.cmdDispatch(v.commands, Integers.ceil_divide(a = pass.vertices, b = FramePrograms.group_size), 1, 1)
-      t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
+      if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end) }
       let written = stack(Vk.MemoryBarrier2(
         srcStageMask = .compute_shader,
         srcAccessMask = .shader_storage_write,
@@ -635,13 +646,13 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
       continue
     }
     if not ready or (pass.shown != FramePrograms.nothing and copy.read != .whole) { continue }
-    t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start)
+    if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .start) }
     take_up(d = &d, commands = v.commands, point = .graphics, pass = &pass, pipeline = s.uses.of[i].handle, a = &a)
     d.vk.cmdDraw(v.commands, pass.vertices, pass.instances, 0, 0)
-    t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end)
+    if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = i + 1, edge = .end) }
   }
   d.vk.cmdEndRendering(v.commands)
-  t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .end)
+  if is_timed { t.mark(d = &d, commands = v.commands, frame = v.frame, entry = PassTimes.whole, edge = .end) }
   return world
 }
 
