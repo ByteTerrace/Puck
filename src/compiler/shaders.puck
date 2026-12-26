@@ -391,7 +391,7 @@ positional fn open_branch(w: &Work, step: Pir.Step) {
   let other = if step.other != 0 then g.new_block() else ShaderCode.nowhere
   let merge = g.new_block()
   let before = g.current
-  g.meet(merge, ShaderCode.nowhere)
+  g.meet(merge, ShaderCode.nowhere, false)
   g.branch(condition, first_block, if step.other != 0 then other else merge)
   g.enter(first_block)
   let first = w.body.steps[u64(w.at) + 1] else { return }
@@ -444,6 +444,10 @@ positional fn close_region(w: &Work, yielded: Pir.Step) {
   }
 }
 
+// The drivers are asked to unroll a loop of at most so many turns, which are the most octaves of a noise. Left to
+// themselves, one for an Iris Xe did not, and a picture made of noise took half as long again.
+const most_unrolled = 16
+
 // Begins the region of a loop. Its first block has a phi for the counter and one for each value that it carries.
 positional fn open_loop(w: &Work, step: Pir.Step) {
   let g = &w.graph
@@ -455,7 +459,7 @@ positional fn open_loop(w: &Work, step: Pir.Step) {
   let merge = g.new_block()
   g.jump(head)
   g.enter(head)
-  g.meet(merge, last)
+  g.meet(merge, last, step.number <= most_unrolled)
   g.jump(body)
   let counter = g.add_phi(ShaderCode.u32_type)
   g.arrive(counter, 0, g.small(0), before)
@@ -680,7 +684,7 @@ positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2
   let body = g.new_block()
   let end = g.new_block()
   let there = g.test(.less, index, g.small(outcome.binding.number))
-  g.meet(end, ShaderCode.nowhere)
+  g.meet(end, ShaderCode.nowhere, false)
   g.branch(there, body, end)
   g.enter(body)
   return (end, index)
@@ -900,4 +904,44 @@ example {
   let first = write_text(of = &m, entry = "corner", from = &arena.source, told = &told) else ""
   let second = write_text(of = &m, entry = "colour", from = &arena.source, told = &told) else ""
   Texts.trimmed(first) == sample_corner and Texts.trimmed(second) == sample_colour
+}
+
+// One loop that a driver is asked to unroll and one with a turn too many, by the words of `OpLoopMerge`.
+const sample_loops: [u8] = """
+module m
+
+fn @loops(%f: float32 @location(0)) -> (float32x4 @location(0)) effect gpu stage fragment {
+  %few = loop bound 16 carry(%a: float32 = %f) -> (float32) {
+    %b = add %a, %f
+    yield %b
+  }
+  %many = loop bound 17 carry(%c: float32 = %few) -> (float32) {
+    %d = add %c, %f
+    yield %d
+  }
+  %v = vec float32x4, %few, %many, %f, %f
+  return %v
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = sample_loops, to = &m, told = &told, from = &arena.source)
+  let words = write(of = &m, entry = "loops", from = &arena.source, told = &told) else []
+  let merges = stack([u32; 2])
+  var count = 0
+  var at: u64 = 5
+  while at < length(words) bound 4096 {
+    let long = u64(words[at] >> 16)
+    if words[at] & 0xFFFF == 246 and at + 3 < length(words) and count < 2 {
+      merges[count] = words[at + 3]
+      count += 1
+    }
+    at += max(long, 1)
+  }
+  count == 2 and merges[0] == 1 and merges[1] == 0
 }
