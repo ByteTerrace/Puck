@@ -519,11 +519,11 @@ positional fn know(t: &Table, row: &Row) {
       else if it.form == .array then of.has(if of.is.form == .array then .fits else .lodges)
       else lodges
   let is_value = it.form == .open
-      or it.form == .plain
+      or (it.form == .plain and it.kind != .ptr)
       or it.form == .record
       or (it.form == .choice and not row.says(.optional))
       or (it.form == .view and it.marks & (.sized | .one) == .none)
-  let stands = is_value and row.traits & (.in_place | .holds_address | .broken | .entries) == .none
+  let stands = is_value and row.traits & (.in_place | .broken | .entries) == .none
   row.traits = (row.traits & ~.fits)
       | when(kept, .kept)
       | when(lodges, .lodges)

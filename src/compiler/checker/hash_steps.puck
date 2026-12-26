@@ -123,7 +123,7 @@ export positional fn of(
   node: u32,
 ) -> Checking.Found {
   let traits = c.row(found.type).traits
-  if traits & .stands == .none or traits & .holds_view != .none { TellTypes.hash(&c, node) }
+  if traits & .stands == .none or traits & (.holds_view | .holds_address) != .none { TellTypes.hash(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   c.outside("`hash`")
   let folds = step_of(&c, node)

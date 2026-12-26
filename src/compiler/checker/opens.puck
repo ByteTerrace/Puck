@@ -189,7 +189,7 @@ export positional fn agree(c: &Checking.Checking) {
   // A call may be visited many times. Tell its fault once, when all the comparisons are known.
   for one in c.closes.used() {
     let to = c.functions.get(one.of) else { return }
-    let has_view = has_bit(to, .compares, one.open) and c.row(one.type).traits & .holds_view != .none
+    let has_view = has_bit(to, .compares, one.open) and shows_place(&c, one.type)
     let lacks_order = has_bit(to, .ranks, one.open) and not may_rank(&c, one.type)
     if (not has_view and not lacks_order) or not c.final_fault(one.node) { continue }
     let open = c.opens.get(to.opens.at + one.open) else 0
@@ -200,6 +200,11 @@ export positional fn agree(c: &Checking.Checking) {
     }
     let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
   }
+}
+
+// Whether the values of [type] hold where something lies, which is no part of what they say and differs from run to run.
+positional fn shows_place(c: &Checking.Checking, type: u32) -> bool {
+  return c.row(type).traits & (.holds_view | .holds_address) != .none
 }
 
 /// Whether the values of [type] have an order of their own that a word can hold: numbers of up to 64 bits, truth values
@@ -294,7 +299,7 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   if marks & .zeroed != .none and traits & .has_zero == .none {
     TellTypes.required(&c, node, open, type, true)
   }
-  if marks & .compared != .none and traits & .holds_view != .none { TellTypes.required(&c, node, open, type, false) }
+  if marks & .compared != .none and shows_place(&c, type) { TellTypes.required(&c, node, open, type, false) }
   if marks & .ranked != .none and not may_rank(&c, type) and TellTypes.start(&c, node) {
     TellTypes.needs_rule(&c, node, open, type)
   }

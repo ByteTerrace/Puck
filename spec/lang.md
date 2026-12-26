@@ -589,8 +589,8 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 ```
 
 - Allowed ops on `T`: move, store, return, pass, `==`/`!=`, [`hash`](#built-ins) and [`rank`](#built-ins). Pass behaviour for other ordering/fields and `room: &[T]` for storage.
-- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`).
-- Views and structs holding them work when the function only moves values,
+- `T` covers numbers, vectors, `bool`, enums, member IDs, views, and structs of these (no structs with arrays, `T011`). A struct can hold a `ptr`.
+- Views and structs holding them or a `ptr` work when the function only moves values,
   as in `Lists.List([u8])`. Comparing or hashing such a `T`, even through a
   callee, would compare addresses (`T011`). `rank` in a function binds its callers in the same way. Stored views must outlive the
   [storage](#proofs-and-lifetimes).
