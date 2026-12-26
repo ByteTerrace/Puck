@@ -61,7 +61,7 @@ fn news() -> ptr { return address(server) + 4 }
 
 fn tell_news() {
   atomic_add(u32, news(), 1)
-  Os.wake(at = news(), count = 0)
+  Os.wake(at = news(), count = greatest(u32))
 }
 
 // Answers what comes over the socket [given] until the other end or this one is done.
