@@ -72,7 +72,8 @@ chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epo
 
 ## 4. Lease and checkpoint
 
-The channel tool signs leases. Local resume uses only the checkpoint.
+The channel tool signs leases. Local resume uses only the checkpoint. Nothing here verifies a lease: whoever receives
+one checks its signer, epoch, tick and checkpoint, and each previous lease back to that of the owner.
 
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
@@ -116,7 +117,8 @@ copies what arrives into sealed input. Worlds share no mutable state.
 
 **Instants.** Seal all due worlds before ticking any. Each sees the last completed tick
 of its peers. A world exports nothing until its first tick. Fresh worlds start together.
-A fixed run ends after the entire instant in which the first world reaches the requested count.
+A fixed run ends after the entire instant in which the first world reaches the requested count of ticks since its start
+or resume. A world that a question started counts only if it plays a replay in bytes.
 
 Bind `W.x` to the first standalone `W` in [boot order](abi.md#entry-points).
 Use its export only if the name and layouts match, else the port gets nothing (`NOD30`). Omit unchanged routes and already sampled ticks.
@@ -306,9 +308,11 @@ The 64-aligned ring holds `u32 capacity` (4096, a power of two), four zero bytes
 bytes. Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 device, i32 value, u32 microseconds}`.
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
 ([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events, and a driver tells what it could
-not tell with the next report. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
+not tell of the sticks, triggers, buttons, touches and power of a gamepad with the next report. The events of one
+report can come in two ticks. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
 thing, as well as anybody knows: by the clock of the device, or by that of the kernel. The number of a device is the same
-whenever it comes. The keyboard, the mouse and the screen are 0.
+whenever it comes, as far as the system knows it again: by what it says of itself, else by where it is plugged in, or by
+its place in XInput or in the browser. The keyboard, the mouse and the screen are 0.
 
 | Kind | Code | Value |
 |---|---|---|
@@ -357,12 +361,12 @@ A gamepad goes to the player who had it before if that place is free, else to th
 sleeps and wakes finds its player. Each place is one local player, even without a device. The keyboard, the mouse, the
 screen and what is typed belong to the first one, who has a device once somebody uses them. With a window that one also has
 a seat for them before.
-Only a replay in bytes admits other seat types (`NOD03`).
+Only a replay in bytes and a run of counted ticks admit other seat types (`NOD03`).
 
 | Seat | What it is |
 |---|---|
 | [`Gamepads.Gamepad`](../src/std/input/gamepads.puck) | A gamepad, whatever the player holds. For the first player the arrows and WASD are the left stick, the space bar, Enter, E and Q the buttons south, east, north and west, both Shift keys the shoulders, Z and C the triggers, Backspace and Escape the small buttons; a finger, or the mouse, is a stick around the place where it went down, a short tap is south and a second finger east. |
-| [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the last eight presses with their time in the tick, a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
+| [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the first eight presses since the last tick with their time in it (`struck`, `clicked` and `pressed` have all), a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
 | [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. A replay in bytes has no key that somebody typed. |
 | [`TextInput.Text`](../src/std/input/textinput.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
 | [`Datagrams.Batch`](../src/std/datagrams.puck) | The datagrams that came (§9). No player sits there. |
@@ -481,9 +485,9 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 
 | Export | Type | Meaning |
 |---|---|---|
-| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. |
+| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. `N` is at most 4,096. Others are not heard. |
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`PlayerDevices.State`](../src/std/input/playerdevices.puck) or `Bindings.Given`, and the focus. |
-| `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). It is a part of the state, so binding anew is saved and replayed. |
+| `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). `N` is at most 128: rows behind these do nothing. It is a part of the state, so binding anew is saved and replayed. |
 | `motion` | `bool` | whether the world asks how the gamepads are held. Without it a `PlayerDevices.State` says nothing of that. |
 | `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick. Each world does this for the players that it has. Without it a light shows whose gamepad it is. |
 | `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
@@ -504,7 +508,7 @@ without a window play nothing. What is heard never comes back into a tick.
 
 A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
 come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
-`datagrams` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
+`datagrams` at which UDP port it is to be reached, and whether by this machine alone. Port 0 is none: the world then sends and gets nothing. The node opens the port, and before a
 tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
 player: a replay has them, and sends and needs none.
 

@@ -25,7 +25,7 @@ Report the first missing baseline feature and exit 1.
 | `float32` arguments | `xmm0`–`xmm7` independently in order (non-`sim` only) |
 | Wide integers | Pass and return 128 and 256 bits as two and four `u64` words respectively, low word first. |
 | [Views](lang.md#11-views) | Pass and return an address followed by the length. Fixed-length views use only the address. |
-| Optional results | A view length of 2^64 − 1 means `none`. Other results append a `bool` presence flag after the last integer word. `float32?` cannot cross modules. |
+| Optional results | A view length of 2^64 − 1 means `none`. Other results append a `bool` presence flag after the last integer word. |
 | Further arguments | on the stack, 8 bytes each in argument order, the first at `[rsp + 8]` on entry. These slots and those of the results are the callee's to write until it returns. |
 | Results | Integers and pointers use `rax rdx rcx rsi rdi r8 r9` in order. `float32` uses `xmm0`–`xmm7` independently. Further results take 8-byte caller-allocated slots above the stack arguments in result order. |
 | Narrow integers | arguments and results narrower than 64 bits are sign- or zero-extended to 64 bits by their producer; `bool` is `0` or `1` |
@@ -34,7 +34,7 @@ Report the first missing baseline feature and exit 1.
 | Frame pointer | a frame begins `push rbp; mov rbp, rsp` and keeps `rbp` as its frame pointer. A part of a function that calls or keeps anything in memory of its own has one, and a function can have several such parts, of which no two have a frame at once. A part that does neither only pushes the registers that it saves, since no caller is found through it. The ways around the parts have no frame: `rsp` is what it was on entry |
 | Stack probes | a frame of 4096 bytes or more touches every page between the old and new `rsp` in descending order, in steps of at most 4096 bytes, before storing below the new `rsp` |
 | Context | passed explicitly as arguments; Puck code never uses thread-local storage or reads or writes `fs` or `gs` |
-| MXCSR, DF, upper `ymm` | `MXCSR` is `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return; code writing upper `ymm` or `zmm` lanes clears them before calling or returning to foreign code (`vzeroupper` reaches registers 0 to 15, and no foreign code waits for the others) |
+| MXCSR, DF, upper `ymm` | the control bits of `MXCSR` are those of `0x1F80` (nearest, masked exceptions, no FTZ or DAZ) and the direction flag is clear on every call and return. The six status flags of `MXCSR` are free; code writing upper `ymm` or `zmm` lanes clears them before calling or returning to foreign code (`vzeroupper` reaches registers 0 to 15, and no foreign code waits for the others) |
 | Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
 A function passes large values otherwise if all its callers are in its own image or program and none calls it
@@ -118,7 +118,8 @@ off       field
                                   bit 2 'network': the world in the window may send and get datagrams (spec/input.md §9),
                                   bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7),
                                   bit 4 'apart': the worlds of a replay leave no entry in the index (spec/input.md §10); all other bits zero
-104       u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
+104       u64 ticks               ticks since its start or resume that the first world takes, with no clock, before the node ends
+                                  (which worlds count: spec/input.md §5); 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 120       D   replay              hash of the text whose players play all worlds (spec/input.md §10), or zero for live devices
 152       n world entries, 280 bytes each, sorted by family then nonce, each once:
@@ -232,23 +233,23 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 
 | Calls | Contract |
 |---|---|
-| `log`, `now_ns`, `sym` | Append one atomic UTF-8 line with LF. Use monotonic nanoseconds outside simulation only. Resolve NUL-terminated ASCII library and symbol names or return null. |
+| `log`, `now_ns`, `sym` | Append one atomic UTF-8 line with LF. A line has at most 1024 bytes: a longer one can be cut in the log file and in the message at the end. Use monotonic nanoseconds outside simulation only. Resolve NUL-terminated ASCII library and symbol names or return null. |
 | `object`, `saved`, `edit`, `release` | Release every successful read-only view. `object` returns verified bytes or null. `saved` reads only local saves and replays. `edit` reads the atomically replaced list of `<family> <plan digest>` lines, up to 64 KiB. |
 | `fetch`, `saved`, `edit` | Return 0 for success, 1 for absence and 4 for store failure. `fetch` and `saved` return 2 for damage. `fetch` can contact the server and return 3 for network or response failure. Keep it off the frame thread. |
 | `store` | Write durably to `saves/` by SHA-256 and return 0, or 1 on failure. |
 | `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) by plan digest. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
 | `reserve`, `seal` | Reserve once per sorted pool index below 64. Return null for `code`, unknown pools, excess size, failure or after sealing. |
-| `commit`, `decommit` | Charge Windows commit or touch Linux pages. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
+| `commit`, `decommit` | Charge Windows commit or open Linux pages, which take memory only once they are touched. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
 | `thread` | Start a worker by export ordinal with at least 64 KiB of stack. Return ID 1–64 or 0 on failure. |
-| `wait`, `wake` | Wait on a `u32` with a nanosecond timeout. Return 0 on wake, 1 on mismatch or 2 on timeout. Wake up to the requested count. |
-| `quiescent`, `gate`, `next` | Declare retired references released, register a callback or supply the next node digest (§6). An invalid gate index gives `ABI05`, an invalid class `ABI04`. Registration failure returns null. |
+| `wait`, `wake` | Wait on a `u32` with a nanosecond timeout. The greatest `u64` is no limit, and Windows rounds up to milliseconds. Return 0 on wake, 1 on mismatch or 2 on timeout. A 0 does not say that the word changed, so look at it again. Wake up to the requested count. |
+| `quiescent`, `gate`, `next` | Declare retired references released, register a callback or supply the next node digest (§6). `gate` returns null for an index over 63 or an invalid class. |
 | `stage_stub`, `spawn`, `install` | Always fail with 1, 0 and 1 respectively. |
 | `cpu` | Bit 0 reports SHA extensions and bit 1 AES instructions. Bits 32–39 hold the selected ISA. |
 | `ready` | Signal [trial readiness](release.md#selection-and-trial) once. Promotion runs separately. |
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
 | `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
 | `recall` | Look up a 144-byte identity in the index, including sleeping worlds. Assign its save place and return two checkpoint digests, newer first. Return 0 if found, 1 if absent or 4 if unreadable. |
-| `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count`, begun in that order, on the caller and helpers. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
+| `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers, which take them in that order. No call may depend on another. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
 | `attempt` | [Protect](#9-a-fault-in-the-code-of-a-world) `target(context)` of type `fn(ptr)->()` on up to 16 threads with sufficient stack. Calls cannot nest. Return 0 on success or the UTF-8 byte count in the 256-byte error buffer on a fault in the specified plan. |
 
 Each [save record](../src/std/contracts/identities.puck) has this layout.
@@ -296,7 +297,8 @@ unmaps the old node and enters `run` with reason 3.
 
 On `unmap` ([image §7](image.md#7-retirement)), the stub advances the retirement epoch. Each running
 worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
-workers hold no world code references and do not delay reclamation.
+workers hold no world code references and do not delay reclamation. The thread in `run`, which ticks the worlds, is no
+worker and does not delay it either: the node calls `unmap` only once no tick can run that code.
 
 ## 7. The data-import cell
 
@@ -321,7 +323,8 @@ Both return the earliest exit or the exclusive end.
 - Earlier exits take precedence over later faults. Discard speculative
   writes after the first exit. A later range can encounter an arbitrarily
   long loop on a path the serial program skips. After 50 µs, interrupt it
-  by suspending the thread on Windows or sending `SIGUSR1` on Linux.
+  by suspending the thread on Windows or sending `SIGUSR1` on Linux. In a page
+  nothing interrupts it, and the loop waits until that range ends.
 - Helpers retain no world code address between loops. They can sleep
   without delaying unmap. During `each`, helpers that finish their world
   calls can take ranges of another world’s loop.
