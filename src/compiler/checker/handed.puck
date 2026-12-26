@@ -180,6 +180,10 @@ export positional fn call(
 ) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
   let body = c.body_of(at)
+  // What was tried and thrown away has left its nodes there.
+  c.called_at.truncate(c.calls.count)
+  for _ in c.called_at.count..c.calls.count { c.kept.push(&c.called_at, 0) }
+  c.kept.push(&c.called_at, node)
   c.kept.push(&c.calls, body)
   Opens.compares(&c, at, node)
   Imports.use(&c, body)

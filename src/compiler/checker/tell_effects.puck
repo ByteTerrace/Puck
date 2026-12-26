@@ -220,6 +220,23 @@ export positional fn shader(c: &Checking.Checking, index: u32) {
   )
 }
 
+/// Tells `E003` for the call [node] of a function that only shaders can run, where none runs it.
+export positional fn shaded(c: &Checking.Checking, node: u32) {
+  if c.final_fault(node) { only_in_shaders(&c, node) }
+}
+
+positional fn only_in_shaders(c: &Checking.Checking, node: u32) {
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .E003,
+    at.start,
+    at.end,
+    "Cannot run {a} here\nhelp: Move the calculation into a shader.\nplaceholder: 0",
+    TellRanges.quote(&c, at, "this expression"),
+    "",
+  )
+}
+
 export enum Read { place wide different changes order table gpu unshown held list view }
 export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
@@ -278,16 +295,7 @@ export positional fn read(c: &Checking.Checking, node: u32, why: Read) -> Checki
         "",
       )
     }
-    gpu {
-      b.tell(
-        .E003,
-        at.start,
-        at.end,
-        "Cannot run {a} here\nhelp: Move the calculation into a shader.\nplaceholder: 0",
-        what,
-        "",
-      )
-    }
+    gpu { only_in_shaders(&c, node) }
     different {
       b.tell(
         .E007,
