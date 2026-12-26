@@ -377,14 +377,21 @@ property(seed: u64, steps: u32 in 0..=200, bytes: u32 in 0..=4096) {
 }
 
 /// Ensures the index can hold [least] numbers, returning `false` if allocation fails. Failure preserves all numbers.
-/// Growth rebuilds the slots and needs a temporary copy of the old ones. Only this operation initializes a zero seed
-/// from [Memory.Source.secret] when requesting the first slots, even if allocation then fails.
+/// Growth rebuilds the slots. A copy of the index from before still finds its numbers if the source keeps what it
+/// moves, but for slots so long that they grow where they lie ([Memory.Source.stays_from]). Any other source needs room
+/// for a copy of the old slots meanwhile. Only this operation initializes a zero seed from [Memory.Source.secret] when
+/// requesting the first slots, even if allocation then fails.
 export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
   let before = of.slots
   if least <= Indexes.capacity(slots = before) { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   // Round up to the smallest power of two meeting the three-quarter load limit and minimum slot count.
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
+  // The old slots stay as they are where the source keeps them. Long ones that grow where they lie leave no block behind.
+  if from.keeps and (from.stays_from == 0 or size(before) < from.stays_from) {
+    let block = room([u64; slots], &from) else { return false }
+    return of.move_into(block)
+  }
   // Resizing can free the old slots before rehashing. Copy them first. Explicitly freeing the original would end
   // every view for the checker even with a source that retains storage.
   var copied: &[u64] = []
