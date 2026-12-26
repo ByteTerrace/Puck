@@ -1,0 +1,21 @@
+/// A product with a literal takes the type that its place expects, and a `unit64` by itself keeps its own. So a
+/// conversion around an `if` can give its ways two types, and nothing converts one of them unasked.
+module ExpectedProduct
+
+fn opposite(w: unit64, u: unit64, c: bool) -> fixed64 {
+  return fixed64(if c then w * 0.5 else -u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn name(w: unit64, u: unit64, c: bool) -> fixed64 {
+  return fixed64(if c then w * 0.5 else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn whole(w: unit64, u: unit64, n: i32, c: bool) -> fixed64 {
+  return fixed64(if c then w * n else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn factor(a: fixed64, w: unit64, u: unit64, c: bool) -> fixed64 {
+  return a * (if c then w * 0.5 else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn converted(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w * 0.5 else fixed64(-u)) }

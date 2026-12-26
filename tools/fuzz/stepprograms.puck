@@ -266,7 +266,12 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
     if from.bits + 2 * fraction_of(kind) > most_bits + from.frac or from.bits > 180 { return one }
     return rounded(&p, .quotient, kind, one, by)
   }
-  if kind == .fixed and p.drawn.is_so(20) { return rounded(&p, .turned, .fixed, draw(&p, .unit, level + 1), 0) }
+  if kind == .fixed and p.drawn.is_so(20) {
+    let own = draw(&p, .unit, level + 1)
+    // The conversion says to each way of an `if` right behind it what it expects, and to nothing else.
+    let is_told = node(&p, own).does == .choice
+    return rounded(&p, .turned, .fixed, if is_told then beside(&p, .fixed, own) else own, 0)
+  }
   let square = p.drawn.below(3)
   let own = if square == 0 then single(&p, .size, one) else named_square(&p, kind)
   let sum = if square == 2 then joined(&p, .sum, own, named_square(&p, kind)) else own
@@ -312,8 +317,9 @@ positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool de
   return can_fail_in(&p, one.a, level + 1) or can_fail_in(&p, one.b, level + 1)
 }
 
-// The `unit64` [own], or a name, as it can stand beside one of [kind]. A constant beside a `unit64` counts as a `fixed64`
-// where one is expected, so that what is rounded there depends on the order.
+// The `unit64` [own], or a name, as it can stand where one of [kind] is expected: beside one, or as the ways of an `if`
+// that is converted. A product of a `unit64` and a constant is a `fixed64` there and all others stay what they are. So the
+// two ways may have different types, which is refused, and what is rounded in one depends on the order.
 positional fn beside(p: &Program, kind: Kind, own: u32) -> u32 {
   return if kind == .unit or not has_mixed(&p, own, 0) then own else draw_name(&p, .unit)
 }
