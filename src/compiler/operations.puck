@@ -91,6 +91,7 @@ export enum Vector: u8 {
   complement = 19
   swap_bytes = 20
   load = 21
+  /// With a number the lower part of each half of 32 bytes side by side, of which that is the bytes.
   store = 22
   lane = 23            /// Lane [Operation.number].
   insert = 24          /// The first operand with the second in that lane.
@@ -164,12 +165,20 @@ export enum Vector: u8 {
   /// operand is the greatest root, and that for 32 bytes a third one, 2^52.
   roots_of_words = 81
   halves_turned = 83   /// The two halves of 32 bytes in each other's places.
-  widened = 85         /// Each `u32` of 16 bytes as a `u64`.
+  /// Each number of a row of them in a lane that is wider: those of 1 byte in 2, 4 or 8, those of 2 in 4 or 8, or those
+  /// of 4 in 8, as [Operation.number] says from 0 on, and 6 more with their sign. With [from_word] they are a word.
+  widened = 85
+  /// The lower part of each half of 32 bytes side by side, in 16 bytes: 8 of them, or of each two `u32` the first.
+  shortened = 88
+  shortened_word = 89  /// The same with 4 or 2 bytes of each, in a general register.
   words_turned = 86    /// The four words of 32 bytes from the last to the first, on the upper target,
   named_lanes = 87     /// or of each number in the first operand the lane of the second one that it names.
   bits_turned = 84     /// The bits of each byte from the last to the first, by the matrix that the second operand is.
   less_if_over = 82    /// Each word of the second, less one if its square is more than the word of the first.
 }
+
+/// In the number of a [Vector.widened]: the numbers lie in a general register, or in the memory for one.
+export const from_word: i32 = 16
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
 export const among: i32 = 256

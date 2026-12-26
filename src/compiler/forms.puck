@@ -399,10 +399,17 @@ export enum Form: u16 {
   whole_named_bytes = 343
   whole_named_shorts = 344
   whole_named_lanes = 345
+  whole_widened_word = 346
+  whole_shortened = 347
+  whole_shortened_halves = 348
+  whole_shortened_word = 349
+  whole_shortened_half = 350
+  whole_store_word = 351
+  whole_store_half = 352
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 346
+export const named: u32 = 353
 
 positional struct Named { form: Form text: [u8] }
 
@@ -845,11 +852,18 @@ const texts: [Named] = [
   (.broad_less_if_over, "pmuludq.64 y b b; psubq.64 y a y; psrlq.64 y y 63; psubq.64 d b y"),
   (.whole_halves_turned, "perm2i128.32 d a a 1"),
   (.broad_bits_turned, "gf2p8affineqb.64 d a b 0"),
-  (.whole_widened, "pmovzxdq.32 d a"),
+  (.whole_widened, "pmovzxbw+.32 d a"),
   (.whole_words_turned, "permq.32 d a 0x1B"),
   (.whole_named_bytes, "permb.32 d a b"),
   (.whole_named_shorts, "permw.32 d a b"),
-  (.whole_named_lanes, "permd.32 d a b")
+  (.whole_named_lanes, "permd.32 d a b"),
+  (.whole_widened_word, "movq x a; pmovzxbw+.32 d x"),
+  (.whole_shortened, "extracti128.32 x a 1; punpcklqdq.16 d a x"),
+  (.whole_shortened_halves, "extracti128.32 x a 1; shufps.16 d a x 136"),
+  (.whole_shortened_word, "extracti128.32 x a 1; punpckldq.16 x a x; movq d x"),
+  (.whole_shortened_half, "extracti128.32 x a 1; punpcklwd.16 x a x; movd.4 d x"),
+  (.whole_store_word, "extracti128.32 x b 1; punpckldq.16 x b x; movq a x"),
+  (.whole_store_half, "extracti128.32 x b 1; punpcklwd.16 x b x; movd.4 a x")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

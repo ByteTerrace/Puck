@@ -540,7 +540,7 @@ positional fn across(w: &WasmDesk.Work, step: Pir.Step) {
     WasmVectors.across_packed(&w, step)
     return
   }
-  if step.op == .lanes_widened {
+  if step.op == .lanes_widened or step.op == .lanes_widened_signed {
     WasmVectors.widened(&w, step)
     return
   }

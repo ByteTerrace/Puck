@@ -1,0 +1,88 @@
+/// Loops that read numbers of one width and write another, to hold the price model to a machine and to see what lanes are
+/// worth there: `puckc measure Widths spec/widths.puck`. What they compute is of no use.
+module Widths
+
+const many: u32 = 1024
+
+/// Each number in a wider type.
+export fn widened_u16(to: &[u16], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(u16(from[i])) }
+}
+workload from_u8(n: u32 in 1000..=many) { widened_u16(to = stack([u16; many]), from = stack([u8; many])[0..n]) }
+
+/// Each number in a wider type.
+export fn widened_u32(to: &[u32], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(u32(from[i])) }
+}
+workload from_u8(n: u32 in 1000..=many) { widened_u32(to = stack([u32; many]), from = stack([u8; many])[0..n]) }
+workload from_u8_short(n: u32 in 1..=31) { widened_u32(to = stack([u32; many]), from = stack([u8; many])[0..n]) }
+
+/// Each number in a wider type.
+export fn widened_u64(to: &[u64], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(u64(from[i])) }
+}
+workload from_u8(n: u32 in 1000..=many) { widened_u64(to = stack([u64; many]), from = stack([u8; many])[0..n]) }
+workload from_u32(n: u32 in 1000..=many) { widened_u64(to = stack([u64; many]), from = stack([u32; many])[0..n]) }
+
+/// Each number in a wider type.
+export fn widened_i32(to: &[i32], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(i32(from[i])) }
+}
+workload from_i16(n: u32 in 1000..=many) { widened_i32(to = stack([i32; many]), from = stack([i16; many])[0..n]) }
+
+/// The low bits of each.
+export fn cut_u8(to: &[u8], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(u8(from[i])) }
+}
+workload from_u16(n: u32 in 1000..=many) { cut_u8(to = stack([u8; many]), from = stack([u16; many])[0..n]) }
+workload from_u32(n: u32 in 1000..=many) { cut_u8(to = stack([u8; many]), from = stack([u32; many])[0..n]) }
+workload from_u32_short(n: u32 in 1..=31) { cut_u8(to = stack([u8; many]), from = stack([u32; many])[0..n]) }
+
+/// The low bits of each.
+export fn cut_u16(to: &[u16], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(u16(from[i])) }
+}
+workload from_u32(n: u32 in 1000..=many) { cut_u16(to = stack([u16; many]), from = stack([u32; many])[0..n]) }
+
+/// The low bits of each.
+export fn cut_u32(to: &[u32], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(u32(from[i])) }
+}
+workload from_u64(n: u32 in 1000..=many) { cut_u32(to = stack([u32; many]), from = stack([u64; many])[0..n]) }
+
+/// Each held to the ends of a narrower type.
+export fn held_u8(to: &[u8], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = sat(u8(from[i])) }
+}
+workload from_u32(n: u32 in 1000..=many) { held_u8(to = stack([u8; many]), from = stack([u32; many])[0..n]) }
+workload from_i16(n: u32 in 1000..=many) { held_u8(to = stack([u8; many]), from = stack([i16; many])[0..n]) }
+
+/// Each held to the ends of a narrower type.
+export fn held_i16(to: &[i16], from: [T]) where T in integer {
+  for i in 0..min(length(to), length(from)) { to[i] = sat(i16(from[i])) }
+}
+workload from_i32(n: u32 in 1000..=many) { held_i16(to = stack([i16; many]), from = stack([i32; many])[0..n]) }
+
+/// Two rows of bytes by a share of each, worked out in 32 bits.
+export fn mixed(to: &[u8], a: [u8], b: [u8], by: u8) {
+  for i in 0..min(length(to), length(a), length(b)) {
+    to[i] = wrap(u8((u32(a[i]) * by + u32(b[i]) * (255 - by) + 128) >> 8))
+  }
+}
+workload(n: u32 in 1000..=many, by: u8) {
+  mixed(to = stack([u8; many]), a = stack([u8; many])[0..n], b = stack([u8; many]), by = by)
+}
+
+/// Bytes added to a row of numbers.
+export fn added(to: &[u32], from: [u8]) {
+  for i in 0..min(length(to), length(from)) { to[i] = wrap(to[i] + from[i]) }
+}
+workload(n: u32 in 1000..=many) { added(to = stack([u32; many]), from = stack([u8; many])[0..n]) }
+
+/// The sum of products of bytes, in 32 bits.
+export fn products(a: [u8], b: [u8]) -> u32 {
+  var all: u32 = 0
+  for i in 0..min(length(a), length(b)) { all = wrap(all + u32(a[i]) * b[i]) }
+  return all
+}
+workload(n: u32 in 1000..=many) { products(a = stack([u8; many])[0..n], b = stack([u8; many])) }

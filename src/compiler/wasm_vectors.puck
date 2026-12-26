@@ -274,6 +274,7 @@ export positional fn across_packed(w: &WasmDesk.Work, step: Pir.Step) {
       if nth_size(kind) == 3 { one_by_one(&w, a, v, false) } else { for half in 0..2 { zeros_above(&w, a, half, v) } }
     }
     lanes_roots { one_by_one(&w, a, v, true) }
+    lanes_narrowed { shortened(&w, step) }
     lanes_spread { for half in 0..2 { spread_bits(&w, a, half, v) } }
     lanes_reversed {
       let size: u32 = clamp(kind.bytes(), 1, 8)
@@ -402,17 +403,100 @@ positional fn spread_bits(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
   }
 }
 
-/// Each `u32` of a vector of 16 bytes as a word.
+/// Numbers that lie side by side in 16, 8 or 4 bytes, each in a lane of its own. A shuffle takes the bytes of each half,
+/// and zeros or bytes of the sign above them.
 export positional fn widened(w: &WasmDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
-  let made: &[WasmDesk.Slot] = w.room.zeros(4)
-  for k in 0..length(made) {
-    made[k] = w.scratch(.i64)
-    w.get(w.lane_of(a, k).low)
-    w.widen(false)
-    w.set(made[k])
+  let v = step.results.at
+  let from = w.value_type(a)
+  let wide: u32 = clamp(w.value_type(v).kind.bytes(), 1, 8)
+  let each: u32 = max(Pir.narrow_bytes(w.value_type(v), from), 1)
+  let held = w.scratch(.v128)
+  if from.lanes == 4 {
+    for word: u32 in 0..2 {
+      if word == 1 { w.get(held) }
+      w.get(w.lane_of(a, 2 * word).low)
+      w.widen(false)
+      w.get(w.lane_of(a, 2 * word + 1).low)
+      w.widen(false)
+      w.long(32)
+      w.op(.i64_shl)
+      w.op(.i64_or)
+      w.op(if word == 0 then .i64x2_splat else .i64x2_replace_lane)
+      if word == 1 { w.byte(1) }
+      w.set(held)
+    }
+  } else {
+    w.get(w.lane_of(a, 0).low)
+    w.op(if from.kind == .u64 then .i64x2_splat else .i32x4_splat)
+    w.set(held)
   }
-  pack(&w, step.results.at, made)
+  let signed = step.op == .lanes_widened_signed
+  // Lanes of eight bytes have no shift with a sign: those of four do, and their sign goes beside them.
+  let shifts: u32 = min(wide, 4)
+  let sign = w.scratch(.v128)
+  for half: u32 in 0..2 {
+    let to = w.slot_of(v, half)
+    let first = half * (16 / wide) * each
+    if not signed {
+      w.get(held)
+      w.long(0)
+      w.op(.i64x2_splat)
+      w.op(.i8x16_shuffle)
+      for i: u32 in 0..16 { w.byte(if i % wide < each then u8((first + i / wide * each + i % wide) & 15) else 16) }
+      w.set(to)
+      continue
+    }
+    // The bytes go to the top of a lane, and come down with their sign.
+    w.get(held)
+    w.get(held)
+    w.op(.i8x16_shuffle)
+    for i: u32 in 0..16 {
+      let low = min(shifts - 1, sat(shifts - each))
+      w.byte(if i % shifts >= low then u8(wrap(first + i / shifts * each + i % shifts - low) & 15) else 0)
+    }
+    if each < shifts {
+      w.word(i32(8 * (shifts - each)))
+      w.op(if shifts == 2 then .i16x8_shr_s else .i32x4_shr_s)
+    }
+    w.set(to)
+    if wide != 8 { continue }
+    w.get(to)
+    w.word(31)
+    w.op(.i32x4_shr_s)
+    w.set(sign)
+    w.get(to)
+    w.get(sign)
+    w.op(.i8x16_shuffle)
+    for i: u32 in 0..16 { w.byte(u8((if i % 8 < 4 then 0u32 else 16) + i / 8 * 4 + i % 4)) }
+    w.set(to)
+  }
+}
+
+/// The low bits of each lane side by side, in 16, 8 or 4 bytes: a shuffle takes them from the two halves.
+export positional fn shortened(w: &WasmDesk.Work, step: Pir.Step) {
+  let a = w.operand(step, 0)
+  let v = step.results.at
+  let to = w.value_type(v)
+  let wide: u32 = clamp(w.value_type(a).kind.bytes(), 1, 8)
+  let each: u32 = max(Pir.narrow_bytes(w.value_type(a), to), 1)
+  let lanes = 16 / wide
+  let held = w.scratch(.v128)
+  w.get(w.slot_of(a, 0))
+  w.get(w.slot_of(a, 1))
+  w.op(.i8x16_shuffle)
+  for i: u32 in 0..16 {
+    let lane = i / each
+    let upper = if lane / lanes == 1 then 16u32 else 0
+    w.byte(if lane < 2 * lanes then u8((upper + lane % lanes * wide + i % each) & 31) else 0)
+  }
+  w.set(held)
+  for k: u8 in 0..to.lanes {
+    w.get(held)
+    w.op(if to.kind == .u64 then .i64x2_extract_lane else .i32x4_extract_lane)
+    w.byte(k)
+    w.set(w.slot_of(v, k))
+  }
 }
 
 // The square roots of the lanes, rounded down, or the zero bits from the top of each word, one after the other.

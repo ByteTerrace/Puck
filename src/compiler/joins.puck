@@ -1541,6 +1541,7 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
     }
     return if turns or how == .add_held then second | first | swapped else 0
   }
+  if how == .widened { return first }
   if o.kind == .u32 or (o.kind == .u64 and (how == .least or how == .greatest)) { return 0 }
   if how == .subtract or how == .subtract_held or how == .subtract_held_signed or how == .above { return second }
   if how == .ones or how == .magnitude { return first }
@@ -1552,10 +1553,23 @@ positional fn loads_of_lanes(o: Operations.Operation) -> u32 {
   return if trades or more then second | first | swapped else 0
 }
 
+// How many bytes a [Operations.Vector.widened] with [number] reads: 16, or a half or a quarter of that.
+positional fn widened_bytes(number: i32) -> u32 {
+  let nth = (number & 15) % 6
+  return if nth == 1 or nth == 4 then 8 else if nth == 2 then 4 else 16
+}
+
 // The load that makes the operand `u` of operation `i`, if that can read a number of the kind `kind` where it lies.
 positional fn load_for(r: &Revisions.Revision, i: u32, u: Operations.Operand, kind: Kinds.Kind) -> u32? {
   let at = giver(&r, i, u) else { return none }
   let load = r.at(at)
+  if r.at(i).code == .packed and r.at(i).vector == .widened {
+    let is_word = r.at(i).number & Operations.from_word != 0
+    let same = if is_word then load.code == .load and load.traits & .swapped == .none and load.kind != .float32
+          and Kinds.bytes(of = load.kind) == widened_bytes(r.at(i).number)
+        else load.code == .packed and load.vector == .load and load.kind == .u32
+    return if same and passes(&r, at, i, Machine.nothing) then at else none
+  }
   if r.at(i).code == .packed {
     let is_broad = r.at(i).traits & .broad != .none
     let is_whole = load.code == .packed

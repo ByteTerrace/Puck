@@ -99,6 +99,7 @@ export fn evaluate(
     return if a.across(op, &out) then count else 0
   }
   if op == .lanes_pairs { return if a.paired(&b, type.kind, &out) then count else 0 }
+  if op.within(.lanes_widened, .lanes_narrowed) { return if a.resized(op, type, &out) then count else 0 }
   if op.within(.lanes_first, .lanes_pack) { return if masked(op, &a, &b, &out) then count else 0 }
   if op.within(.lanes_lookup, .bytes_pack) { return if a.moved(&b, op, type.kind, &out) then count else 0 }
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
@@ -145,10 +146,6 @@ export fn evaluate(
         return 0
       }
       out[k] = bits(type.kind, x)
-      continue
-    }
-    if op == .lanes_widened {
-      out[k] = a.bits_at(k)
       continue
     }
     if op == .lanes_spread {
@@ -303,6 +300,50 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
     out[k] = of.lanes[(k & 48) + which] else { return false }
   }
   return true
+}
+
+// What a step makes of whole numbers that become wider, or of lanes that become narrower.
+positional fn resized(of: &Known, op: Pir.Op, type: Pir.Type, out: &[u128]) -> bool {
+  let narrows = op == .lanes_narrowed
+  let bits: u32 = 8 * Pir.narrow_bytes(if narrows then of.type else type, if narrows then type else of.type)
+  if bits == 0 { return false }
+  let low: u128 = greatest(u128) >> (128 - bits)
+  let own: u32 = clamp(width(of.type.kind), 8, 64)
+  if narrows {
+    let each: u32 = clamp(width(type.kind), 8, 64) / bits
+    for k in 0..length(out) {
+      var made: u128 = 0
+      for i in 0..min(each, 8) { made = made | ((of.bits_at(wrap(u32(k) * each + i)) & low) << ((i * bits) & 127)) }
+      out[k] = made
+    }
+    return true
+  }
+  for k in 0..length(out) {
+    let at: u32 = wrap(u32(k) * bits)
+    let one = (of.bits_at(at / own) >> (at % own)) & low
+    let is_below = op == .lanes_widened_signed and one > low >> 1
+    out[k] = if is_below then bits(type.kind, i256(one) - i256(low) - 1) else one
+  }
+  return true
+}
+
+example {
+  let four_lanes = stack([0x80FF017Fu128])
+  let four = stack(Known(type = Pir.single(kind = .u32), lanes = four_lanes))
+  let made = stack([u128; 4])
+  four.resized(.lanes_widened, Pir.vector(kind = .u64, lanes = 4), &made)
+  let is1 = stack([0x7Fu128, 1, 0xFF, 0x80])
+  made == is1
+  four.resized(.lanes_widened_signed, Pir.vector(kind = .u64, lanes = 4), &made)
+  let is2 = stack([0x7Fu128, 1, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFF80])
+  made == is2
+  let wide_lanes = stack([0x12345u128, 0x100000006, 7, 0xFFFFFFFFFFFFFFFF])
+  let wide = stack(Known(type = Pir.vector(kind = .u64, lanes = 4), lanes = wide_lanes))
+  wide.resized(.lanes_narrowed, Pir.single(kind = .u64), &made[0..1])
+  made[0] == 0xFFFF000700062345
+  wide.resized(.lanes_narrowed, Pir.vector(kind = .u32, lanes = 4), &made)
+  let is3 = stack([0x12345u128, 6, 7, 0xFFFFFFFF])
+  made == is3
 }
 
 // The products of the lanes of two vectors, each two that lie beside each other added in a lane of [kind].

@@ -2332,8 +2332,8 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     s.lanes_turned(step)
     return true
   }
-  if op == .lanes_widened or op == .lanes_spread {
-    if op == .lanes_spread { s.spread_bits(step) } else { s.widen(step) }
+  if op.within(.lanes_widened, .lanes_spread) {
+    if op == .lanes_spread { s.spread_bits(step) } else if op == .lanes_narrowed { s.shorten(step) } else { s.widen(step) }
     return true
   }
   if op == .bytes_pack {
@@ -2525,9 +2525,61 @@ positional fn zeros_above(s: &Work, step: Pir.Step) {
   s.set(result(step), [s.pack(.u64, .add, 0, [upper, lower])])
 }
 
-// Each `u32` of 16 bytes as a word.
+// Numbers that lie side by side, each in a lane of its own. In [Operations.Operation.number] is the place of the
+// instruction among the twelve of its kind.
 positional fn widen(s: &Work, step: Pir.Step) {
-  s.set(result(step), [s.pack(.u64, .widened, 0, [s.whole(s.read_at(step, 0), .u32, 4)])])
+  let value = result(step)
+  let to = s.type_of(value)
+  let a = s.read_at(step, 0)
+  let is_single = s.type_of(a).lanes == 1
+  let each = Pir.narrow_bytes(to, s.type_of(a))
+  let wide = to.kind.bytes()
+  let nth: i32 = if each == 1 then (if wide == 2 then 0 else if wide == 4 then 1 else 2)
+      else if each == 2 then (if wide == 4 then 3 else 4)
+      else 5
+  let signed: i32 = if step.op == .lanes_widened_signed then 6 else 0
+  let number = nth + signed + (if is_single then Operations.from_word else 0)
+  s.set(value, [s.pack(.u64, .widened, number, [if is_single then s.one(a) else s.whole(a, .u32, 4)])])
+}
+
+// The low bits of each lane side by side: a look-up of bytes brings those of each half together, but for the lower halves
+// of words, and then the two go beside each other. In [Operations.Operation.number] is how many bytes these have.
+positional fn shorten(s: &Work, step: Pir.Step) {
+  let value = result(step)
+  let to = s.type_of(value)
+  let a = s.read_at(step, 0)
+  let from = s.type_of(a)
+  let each: u64 = Pir.narrow_bytes(from, to)
+  let wide: u64 = clamp(from.kind.bytes(), 1, 8)
+  var x = s.whole(a, held(from), from.lanes)
+  let whole = to.lanes == 4
+  if each == 4 {
+    s.set(value, [s.pack(.u32, .shortened, 4, [x])])
+    return
+  }
+  let order = stack([u64; 4])
+  for k: u64 in 0..32 {
+    let at = k % 16
+    let lane = at / max(each, 1)
+    let byte = if lane < 16 / wide then lane * wide + at % max(each, 1) else 0x80
+    order[k / 8] = order[k / 8] | (byte << (8 * (k % 8)))
+  }
+  x = s.pack(.u64, .lookup, 0, [x, s.vector_constant(.u64, order)])
+  if whole {
+    s.set(value, [s.pack(.u32, .shortened, 8, [x])])
+    return
+  }
+  let made = s.new(to.kind)
+  let row = Operations.Operation(
+    number = if to.kind == .u64 then 4 else 2,
+    code = .packed,
+    kind = .u64,
+    vector = .shortened_word,
+  )
+  s.add(row, [made], [x])
+  s.set(value, [made])
+  s.last = value
+  s.last_count = s.operations.count
 }
 
 // A zero behind each bit: the bytes of the lower half of each word go to every second place, the upper half of each to
@@ -3831,6 +3883,14 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
       and s.last == stored
       and s.last_count == s.operations.count {
     let before = s.operations.get(s.operations.count - 1) else Operations.Operation()
+    if before.code == .packed and before.vector == .shortened_word {
+      // The bytes need not go through a general register.
+      let _ = s.operations.pop()
+      let from = s.operands.get(before.first + 1) else no_operand
+      let row = Operations.Operation(number = before.number, code = .packed, kind = .u64, vector = .store)
+      s.memory(row, [], p, step.number, [from])
+      return
+    }
     if before.code == .unary and before.op == .swap_bytes {
       let _ = s.operations.pop()
       let from = s.operands.get(before.first + 1) else no_operand

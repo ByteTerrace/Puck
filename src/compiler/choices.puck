@@ -1296,6 +1296,10 @@ positional fn packed(w: &Writer.Work) {
     w.run(.ternary)
     return
   }
+  if vector == .shortened {
+    w.run(if o.number == 8 then .whole_shortened else .whole_shortened_halves)
+    return
+  }
   if not whole {
     if vector == .lane and o.number == 0 {
       w.run(.lane_first)
@@ -1365,6 +1369,20 @@ positional fn packed(w: &Writer.Work) {
         else .word_pack)
     return
   }
+  if vector == .widened {
+    // One of twelve rows, which reads a word where it lies or from a register for vectors.
+    w.lane = clamp(o.number & 15, 0, 11)
+    w.run(if o.number & Operations.from_word != 0 and not is_memory(&w, 0) then .whole_widened_word else .whole_widened)
+    return
+  }
+  if vector == .shortened_word {
+    w.run(if o.number == 4 then .whole_shortened_word else .whole_shortened_half)
+    return
+  }
+  if vector == .store and o.number != 0 {
+    w.run(if o.number == 4 then .whole_store_word else .whole_store_half)
+    return
+  }
   let named: Forms.Form = match vector {
     to_floats { .whole_floats }
     roots { .whole_roots }
@@ -1372,7 +1390,6 @@ positional fn packed(w: &Writer.Work) {
     roots_of_words { .whole_roots_of_words }
     less_if_over { .whole_less_if_over }
     halves_turned { .whole_halves_turned }
-    widened { .whole_widened }
     words_turned { .whole_words_turned }
     named_lanes {
       if o.kind.bytes() == 1 then .whole_named_bytes
