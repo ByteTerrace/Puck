@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads
+raw module Scheduler takes AtomicBitSets, Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, PlanMigrations, Plans, PresentBuffers, Scenes, Seats, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads
 import AtomicBitSets
 import Boots
 import Bytes
@@ -25,7 +25,7 @@ import PlanMigrations
 import Plans
 import Players
 import DatagramSockets
-import PresentSlots
+import PresentBuffers
 import Readers
 import Refusals
 import Seats
@@ -395,7 +395,7 @@ positional fn state_of(w: &World) -> &[u8] { return arena(&w.generations[w.curre
 positional fn region(g: &Generation) -> ptr { return ptr(g.memory.at) + g.arena }
 // The last hashed state, and the digest of each of its pages (States.hash), behind the presentation region.
 positional fn last_state(g: &Generation) -> &[u8] {
-  return view_from_pointer(&[u8], g.region() + PresentSlots.region_bytes(count = g.present), u64(g.arena))
+  return view_from_pointer(&[u8], g.region() + PresentBuffers.region_bytes(count = g.present), u64(g.arena))
 }
 positional fn page_digests(g: &Generation) -> &[u8] {
   return view_from_pointer(&[u8], address(g.last_state()) + g.arena, States.digests_room(arena = g.arena))
@@ -741,7 +741,7 @@ positional fn assemble(
   g.present = p.present
   g.rate = p.rate
   g.rest = p.rest
-  let need = wrap(PresentSlots.region_bytes(count = g.present) + g.arena + States.room(arena = g.arena))
+  let need = wrap(PresentBuffers.region_bytes(count = g.present) + g.arena + States.room(arena = g.arena))
   if not take(host, &node, .worlds, &g.memory, need) { return .room }
   Bytes.fill(to = ptr(g.memory.at), value = 0, count = need)
   var at = kit(&g) + index
@@ -2071,9 +2071,9 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   let state = arena(&g)
   // Claim the slot before stepping so both before and after halves copy straight from the arena without extra buffers.
   // If both other slots are pinned by readers, skip publication instead of blocking.
-  let slot = PresentSlots.try_acquire_write_slot(region = g.region(), count = g.present)
+  let slot = PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present)
   if slot != null {
-    Plans.copies(list = p.shown, source = state, to = PresentSlots.previous_state(slot = slot, count = g.present))
+    Plans.copies(list = p.shown, source = state, to = PresentBuffers.previous_state(slot = slot, count = g.present))
   }
   if length(p.previous) != 0 {
     Views.copy(to = state, from = k.shadows) else { return fault(&w, "its `prev` copies do not fit its plan") }
@@ -2109,8 +2109,8 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
     // Frames can blend the two halves only if the plan that they show has the same fields.
     let shown = &w.generations[if w.candidate.state == .moved then w.candidate.left else w.current]
     let flags: u32 = if shown.schema == g.schema then 1 else 0
-    Plans.copies(list = p.shown, source = state, to = PresentSlots.current_state(slot = slot, count = g.present))
-    PresentSlots.publish(region = g.region(), slot = slot, count = g.present, t = t, schema = g.schema, flags = flags)
+    Plans.copies(list = p.shown, source = state, to = PresentBuffers.current_state(slot = slot, count = g.present))
+    PresentBuffers.publish(region = g.region(), slot = slot, count = g.present, t = t, schema = g.schema, flags = flags)
   }
   w.tick = t
   w.absent = false
@@ -3816,7 +3816,7 @@ export fn stop(host: Host, node: &State) {
 
 /// Presentation metadata returned by [scene]. Enable [watch] before reading so active generations are retained.
 export struct Scene {
-  region: ptr          /// address of the world's [PresentSlots] region
+  region: ptr          /// address of the world's [PresentBuffers] region
   schema: [u8; 32]     /// SHA-256 digest of the presentation fields
   frame: [u8; 32]      /// frame program digest, or all zeros when there is no frame pass
   present: u32         /// presentation block size in bytes

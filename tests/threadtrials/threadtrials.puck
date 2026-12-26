@@ -6,11 +6,11 @@
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/stub/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, Memory, Os, Pages, PresentSlots, RegionTrials, SetTrials, Shell
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell
 import AtomicBitSets
 import Crews
 import Os
-import PresentSlots
+import PresentBuffers
 import RegionTrials
 import SetTrials
 import Shell
@@ -57,7 +57,7 @@ fn told(wrong: [u8], crew: &Crews.Crew) -> bool {
 
 fn region(readers: u32 in 1..=3, count: u32 in 0..=RegionTrials.most_bytes, milliseconds: u32) -> bool {
   let bytes = size(RegionTrials.Trial)
-  let memory = Os.reserve(bytes = sat(bytes + 64 + PresentSlots.region_bytes(count = count)))
+  let memory = Os.reserve(bytes = sat(bytes + 64 + PresentBuffers.region_bytes(count = count)))
   if memory == null { return false }
   let t = &view_from_pointer(&[RegionTrials.Trial], memory, 1)[0]
   t.region = memory + (bytes + 63) / 64 * 64

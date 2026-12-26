@@ -1,6 +1,6 @@
 /// Three slots let tick and frame threads work without waiting (spec/layout.md §10). Keep the byte count per half
 /// fixed.
-raw module PresentSlots
+raw module PresentBuffers
 import Bytes
 import Integers
 
@@ -8,8 +8,8 @@ import Integers
 const slot_count: u64 = 3
 const slot_bits: u64 = 2
 const in_slot: u64 = (1 << slot_bits) - 1
-// Slots begin at a multiple of this, a cache line.
-const line: u64 = 64
+// Slots begin at a multiple of this.
+const cache_line: u64 = 64
 
 /// Region header; three slots follow.
 export struct Region {
@@ -25,17 +25,18 @@ export struct Slot {
   zero: u64
 }
 
-/// Returns the offset in bytes from pre-tick to post-tick data, rounding [count] up to a multiple of 8.
-export fn half(count: u32) -> u64 in 0..=greatest(u32) + 7 { return Integers.align_down(x = count + 7, to = 8) }
+/// Returns the bytes that a half of [count] bytes takes: [count] rounded up to a multiple of 8. The post-tick half
+/// begins so far behind the pre-tick one.
+export fn half_bytes(count: u32) -> u64 in 0..=greatest(u32) + 7 { return Integers.align_down(x = count + 7, to = 8) }
 
 fn stride(count: u32) -> u64 in 0..=3 << bits(u32) {
-  return Integers.align_down(x = size(Slot) + half(count = count) + count + (line - 1), to = line)
+  return Integers.align_down(x = size(Slot) + half_bytes(count = count) + count + (cache_line - 1), to = cache_line)
 }
 
 /// Returns the region size in bytes for three slots with [count] bytes per half, including headers and padding.
 export fn region_bytes(count: u32) -> u64 { return size(Region) + stride(count = count) * slot_count }
 
-fn at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
+fn slot_at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
 
 /// Returns [slot]'s [count] pre-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
 /// Pin for reading.
@@ -44,13 +45,13 @@ export fn previous_state(slot: ptr, count: u32) -> &[u8] { return view_from_poin
 /// Returns both [count]-byte halves of pinned [slot] with intervening padding, capped at 2^32 - 1 bytes total. Check
 /// the schema first. Release the pin after reading.
 export fn both_states(slot: ptr, count: u32) -> [u8] {
-  return view_from_pointer([u8], slot + size(Slot), min(half(count = count) + count, greatest(u32)))
+  return view_from_pointer([u8], slot + size(Slot), min(half_bytes(count = count) + count, greatest(u32)))
 }
 
 /// Returns [slot]'s [count] post-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
 /// Pin for reading.
 export fn current_state(slot: ptr, count: u32) -> &[u8] {
-  return view_from_pointer(&[u8], slot + size(Slot) + half(count = count), count)
+  return view_from_pointer(&[u8], slot + size(Slot) + half_bytes(count = count), count)
 }
 
 // ---- tick thread
@@ -60,7 +61,7 @@ export fn current_state(slot: ptr, count: u32) -> &[u8] {
 export fn try_acquire_write_slot(region: ptr, count: u32) -> ptr {
   let newest = Region(region).latest & in_slot
   for k in 1..slot_count {
-    let slot = at(region = region, i = (newest + k) % slot_count, count = count)
+    let slot = slot_at(region = region, i = (newest + k) % slot_count, count = count)
     // The exchange and pin increment share one order: either open sees the pin or hold misses the old publication.
     let _ = atomic_exchange(u64, address(Slot(slot).publication), 0)
     if load(u32, address(Slot(slot).pins)) == 0 { return slot }
@@ -84,7 +85,7 @@ export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], 
 
 /// Pins slot [i] modulo 3 for nonzero publication [n], or returns `null`. Both halves stay unchanged until [unpin].
 export fn try_pin_slot(region: ptr, i: u64, n: u64, count: u32) -> ptr {
-  let slot = at(region = region, i = i % slot_count, count = count)
+  let slot = slot_at(region = region, i = i % slot_count, count = count)
   let _ = atomic_add(u32, address(Slot(slot).pins), 1)
   if n != 0 and load(u64, address(Slot(slot).publication)) == n { return slot }
   unpin(slot = slot)
@@ -103,10 +104,10 @@ export fn pin_latest(region: ptr, count: u32) -> ptr {
   return null
 }
 
-/// What [copy_covering] found: nothing, or a slot of another schema, or one that it copied.
+/// What [copy_for_time] found: nothing, or a slot of another schema, or one that it copied.
 export enum Read { nothing whole mismatched }
 
-/// The slot that [copy_covering] copied: whether its pre-tick half is the tick before under the same schema, and its
+/// The slot that [copy_for_time] copied: whether its pre-tick half is the tick before under the same schema, and its
 /// tick.
 export struct Copied { read: Read = .nothing previous: bool = false tick: u64 = 0 }
 
@@ -114,7 +115,7 @@ export struct Copied { read: Read = .nothing previous: bool = false tick: u64 = 
 /// which has room for [both_states] of [count] bytes. That of tick t holds the world at t - 1 and at t, and serves the
 /// times from t to t + 1. If the newest one is later than [at], the one before serves, unless it is gone. Of a slot
 /// with another [schema] it copies nothing.
-export fn copy_covering(region: ptr, schema: [u8; 32], count: u32, at: u64, into: ptr, found: &Copied) {
+export fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u64, into: ptr, found: &Copied) {
   found = Copied()
   if region == null or into == null { return }
   for attempt in 0..3 {
@@ -165,7 +166,7 @@ example {
   region_bytes(count = 8) <= 1024 - 64
   let into = stack([u8; 16])
   let found = stack(Copied)
-  copy_covering(region = region, schema = schema, count = 8, at = 0, into = address(into), found = &found)
+  copy_for_time(region = region, schema = schema, count = 8, at = 0, into = address(into), found = &found)
   found.read == .nothing
   for t in 1u64..4 {
     let slot = try_acquire_write_slot(region = region, count = 8)
@@ -173,13 +174,13 @@ example {
     store(u64, address(current_state(slot = slot, count = 8)), 10 * t)
     publish(region = region, slot = slot, count = 8, t = t, schema = schema, flags = 1)
   }
-  copy_covering(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
+  copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
   found == Copied(read = .whole, previous = true, tick = 3)
   load(u64, into) == 20 and load(u64, into[8..]) == 30
   // Between tick 2 and tick 3 the slot before serves.
-  copy_covering(region = region, schema = schema, count = 8, at = (2 << 16) + 9, into = address(into), found = &found)
+  copy_for_time(region = region, schema = schema, count = 8, at = (2 << 16) + 9, into = address(into), found = &found)
   found.tick == 2 and load(u64, into) == 10
   schema[0] = 8
-  copy_covering(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
+  copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
   found.read == .mismatched
 }

@@ -16,7 +16,8 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 A plan has its [bytes](contracts/blueprints.puck), its [layouts](contracts/layouts.puck) with the
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
-[fingerprint](contracts/fingerprints.puck) of its state and the [slots](contracts/presentslots.puck) that it shows.
+[fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
+it shows.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 

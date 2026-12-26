@@ -1,9 +1,9 @@
-/// One thread publishes ticks in a region of [PresentSlots] as fast as it can, and others read there meanwhile. Each
+/// One thread publishes ticks in a region of [PresentBuffers] as fast as it can, and others read there meanwhile. Each
 /// byte of both halves follows from the number of the tick, so a copy that was changed under its reader shows in its
 /// bytes. The module is `raw` because the region lies in memory that threads share.
 raw module RegionTrials
 import Crews
-import PresentSlots
+import PresentBuffers
 
 /// The most bytes of a half.
 export const most_bytes: u32 = 1024
@@ -31,7 +31,7 @@ export struct Counts {
 /// What the threads of this trial share.
 export struct Trial {
   crew: Crews.Crew
-  region: ptr         /// zeros, of [PresentSlots.region_bytes]
+  region: ptr         /// zeros, of [PresentBuffers.region_bytes]
   count: u32          /// the bytes of a half
   last: u64           // the last tick that was published
   counts: [Counts; Crews.most]
@@ -65,14 +65,14 @@ export fn end(t: &Trial, all: &Counts) -> [u8] {
   }
   if wrong != "" { return wrong }
   // Nobody writes any more, so the newest slot is there at once, and has the last tick.
-  let slot = PresentSlots.pin_latest(region = t.region, count = t.count)
+  let slot = PresentBuffers.pin_latest(region = t.region, count = t.count)
   if slot == null { return "at the end no slot is published" }
-  if PresentSlots.Slot(slot).tick != t.last { return "at the end the newest slot has another tick than the last" }
-  if PresentSlots.Slot(slot).publication != all.published { return "at the end the publications are miscounted" }
-  PresentSlots.unpin(slot = slot)
-  let stride = sat(PresentSlots.region_bytes(count = t.count) - size(PresentSlots.Region)) / slots
+  if PresentBuffers.Slot(slot).tick != t.last { return "at the end the newest slot has another tick than the last" }
+  if PresentBuffers.Slot(slot).publication != all.published { return "at the end the publications are miscounted" }
+  PresentBuffers.unpin(slot = slot)
+  let stride = sat(PresentBuffers.region_bytes(count = t.count) - size(PresentBuffers.Region)) / slots
   for k in 0..slots {
-    let one = &PresentSlots.Slot(t.region + size(PresentSlots.Region) + wrap(stride * k))
+    let one = &PresentBuffers.Slot(t.region + size(PresentBuffers.Region) + wrap(stride * k))
     if one.pins != 0 { return "at the end a pin is left" }
   }
   return ""
@@ -119,16 +119,16 @@ fn publish_all(t: &Trial, mine: &Counts) {
   for tick in 1u64..greatest(u32) {
     if tick % 64 == 0 { Crews.watch_clock(crew = &t.crew) }
     if Crews.is_over(crew = &t.crew) { return }
-    let slot = PresentSlots.try_acquire_write_slot(region = t.region, count = count)
+    let slot = PresentBuffers.try_acquire_write_slot(region = t.region, count = count)
     if slot == null {
       wrap(mine.skipped += 1)
       continue
     }
-    write_state(to = address(PresentSlots.previous_state(slot = slot, count = count)), count = count, t = tick - 1)
-    write_state(to = address(PresentSlots.current_state(slot = slot, count = count)), count = count, t = tick)
+    write_state(to = address(PresentBuffers.previous_state(slot = slot, count = count)), count = count, t = tick - 1)
+    write_state(to = address(PresentBuffers.current_state(slot = slot, count = count)), count = count, t = tick)
     wrap(mine.published += 1)
     t.numbers[tick % known] = ((tick / known) << number_bits) | mine.published
-    PresentSlots.publish(
+    PresentBuffers.publish(
       region = t.region,
       slot = slot,
       count = count,
@@ -145,24 +145,24 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
   let crew = &t.crew
   let into = stack([u8; most_copied + 64])
   let count = min(t.count, most_bytes)
-  let half = PresentSlots.half(count = count)
+  let half = PresentBuffers.half_bytes(count = count)
   var last: u64 = 0          // The last tick seen: no later look at the newest slot, and no later time, shows one before.
   var held: u64 = 0          // The tick of what `into` has.
   for turn in 0u64..greatest(u32) {
     if Crews.is_over(crew = &crew) { break }
     if turn % 2 == 0 {
-      let slot = PresentSlots.pin_latest(region = t.region, count = count)
+      let slot = PresentBuffers.pin_latest(region = t.region, count = count)
       if slot == null {
         wrap(mine.nothing += 1)
       } else {
-        let newest = PresentSlots.Slot(slot).tick
-        let before = address(PresentSlots.previous_state(slot = slot, count = count))
-        let after = address(PresentSlots.current_state(slot = slot, count = count))
+        let newest = PresentBuffers.Slot(slot).tick
+        let before = address(PresentBuffers.previous_state(slot = slot, count = count))
+        let after = address(PresentBuffers.current_state(slot = slot, count = count))
         let is_whole = is_state(at = before, count = count, t = wrap(newest - 1))
             and is_state(at = after, count = count, t = newest)
-            and PresentSlots.Slot(slot).flags == flags_of(t = newest)
-            and PresentSlots.Slot(slot).tick == newest
-        PresentSlots.unpin(slot = slot)
+            and PresentBuffers.Slot(slot).flags == flags_of(t = newest)
+            and PresentBuffers.Slot(slot).tick == newest
+        PresentBuffers.unpin(slot = slot)
         if not is_whole { return "a pinned slot changed under its reader" }
         if newest < last { return "the newest slot has an earlier tick than one that was seen before" }
         last = newest
@@ -173,9 +173,9 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
     // comes now and then, and takes the newest.
     let at = if turn % 4 == 3 then greatest(u64) else (last << 16) | (turn & 0xFFFF)
     let is_other = turn % 64 == 63
-    let number = PresentSlots.Region(t.region).latest >> 2
-    let found = stack(PresentSlots.Copied)
-    PresentSlots.copy_covering(
+    let number = PresentBuffers.Region(t.region).latest >> 2
+    let found = stack(PresentBuffers.Copied)
+    PresentBuffers.copy_for_time(
       region = t.region,
       schema = if is_other then other_bytes else schema_bytes,
       count = count,
