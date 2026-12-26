@@ -15,7 +15,6 @@ import Processes
 import Sockets
 import Texts
 import Tls
-import Views
 
 struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
 

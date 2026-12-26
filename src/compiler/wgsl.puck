@@ -15,7 +15,6 @@ import ShaderCode
 import ShaderWords
 import Spirv
 import Supplies
-import Texts
 
 const nowhere: u32 = ShaderCode.nowhere
 

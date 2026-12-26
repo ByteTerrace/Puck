@@ -11,7 +11,6 @@
 ///     let bytes = work.encode(false, &face)
 ///     work.close()
 raw module Images
-import Arenas
 import Backend
 import Clocks
 import Closed

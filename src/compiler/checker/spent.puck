@@ -61,7 +61,6 @@
 /// A set of places is one number however many they are ([PlaceSets]). Where something is not followed to its end, that
 /// is a [Checking.Gap], and `puckc check` names the function: nothing is let go without a word.
 module Spent
-import Bounds
 import Checking
 import Growable
 import Interfaces

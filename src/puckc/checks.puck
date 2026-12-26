@@ -13,7 +13,6 @@ import Paths
 import Sessions
 import Shell
 import Shelves
-import Texts
 import Tried
 import Usage
 import Workspace

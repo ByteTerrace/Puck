@@ -6,7 +6,6 @@
 /// What is signed is written by functions without a secret, with the examples of the documents behind them ("Authorize
 /// with Shared Key", "Create a service SAS", "Create a user delegation SAS"). The layouts are those of [version].
 raw module AzureSignatures
-import Admissions
 import Base64
 import Credentials
 import Dates
@@ -14,7 +13,6 @@ import Exchanges
 import Jobs
 import Lists
 import Secrets
-import Sorts
 import Surroundings
 import Texts
 import Urls

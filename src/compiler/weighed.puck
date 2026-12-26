@@ -37,7 +37,6 @@ import Supplied
 import Supplies
 import Texts
 import Verifier
-import Views
 import Worked
 
 const nowhere: u32 = Pir.nowhere

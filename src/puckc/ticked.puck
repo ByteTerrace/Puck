@@ -13,7 +13,6 @@ import Pir
 import Priced
 import Replays
 import Shell
-import Slices
 import KeptStores
 import Supplies
 import Texts

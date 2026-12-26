@@ -15,7 +15,6 @@ import Checking
 import Claimed
 import Drawn
 import Edited
-import Equations
 import Folders
 import KeptProofs
 import KeptResults

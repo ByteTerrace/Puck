@@ -7,7 +7,6 @@
 /// parameter is none, since nobody knew of the frame before the function began.
 module InFrame
 import Arenas
-import Kinds
 import Machine
 import Operations
 import Supplies
