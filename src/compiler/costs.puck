@@ -1335,7 +1335,7 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   let after = c.whole(place, way)
   c.logs = logs
   c.set_spent(after, spent)
-  if let to = &c.state(after)[0] { Pipelines.forget(&c.machine, &to) }
+  if let to = &c.state(after)[0] { Pipelines.returns(&c.machine, &to) }
   let took: u64 = sat(c.cycles_of(after) - before)
   if took > long and not c.is_shared {
     key.time = took
@@ -2310,6 +2310,22 @@ positional fn put_line(c: &Cost, to: &Lists.List(Line), statement: u32, cycles: 
   c.room.push(&to, Line(statement = statement, cycles = cycles))
 }
 
+// Opens [c], which has states and room for its work, for [code], in which the functions [placed] stand.
+positional fn open_over(c: &Cost, arena: &Arenas.Arena, code: [u8], placed: &[Linker.Placed]) {
+  c.room.open(&arena.source)
+  c.work.open(&c.work_arena.source)
+  c.text = code
+  c.begins = c.room.zeros(length(code) + 1)
+  for k in 0..length(placed) {
+    placed[k].stands = true
+    c.begins[placed[k].offset] = sat(k + 1) else { continue }
+  }
+  c.placed = placed
+  c.graph_of = c.room.zeros(length(placed))
+  c.calls = c.room.zeros(length(placed) + 1)
+  c.begin_lists()
+}
+
 // The picoseconds of [code], a function that calls none, with so many elements, as [about] says them, or with what is
 // [told] of its places.
 positional fn alone(code: [u8], elements: u64, told: [Linker.Told]) -> u64 {
@@ -2322,21 +2338,13 @@ positional fn within(code: [u8], elements: u64, told: [Linker.Told], limit: u64,
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1048576]))
   let c = stack(Cost)
-  c.room.open(&arena.source)
   c.work_arena.over(stack([u8; 65536]))
-  c.work.open(&c.work_arena.source)
   c.states[0] = stack([Pipelines.State; 16])
-  c.text = code
   let placed = stack([Linker.Placed; 1])
   placed[0].piece.bytes = code
   placed[0].piece.line = 16
   placed[0].piece.told = told
-  placed[0].stands = true
-  c.placed = placed
-  c.begins = c.room.zeros(length(code) + 1)
-  c.graph_of = c.room.zeros(1)
-  c.calls = c.room.zeros(2)
-  c.begin_lists()
+  c.open_over(&arena, code, placed)
   if limit != 0 {
     c.placed_at = stack([0u32, 1])
     c.begins[0] = 1 else { return 0 }
@@ -2465,22 +2473,13 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1048576]))
   let c = stack(Cost)
-  c.room.open(&arena.source)
   c.work_arena.over(stack([u8; 65536]))
-  c.work.open(&c.work_arena.source)
   c.states[0] = stack([Pipelines.State; 16])
-  c.text = code
   let placed = stack([Linker.Placed; 2])
   placed[0].piece.bytes = code[0..3]
-  placed[0].stands = true
   placed[1].piece.bytes = code[3..8]
   placed[1].offset = 3
-  placed[1].stands = true
-  c.placed = placed
-  c.begins = c.room.zeros(length(code) + 1)
-  c.graph_of = c.room.zeros(2)
-  c.calls = c.room.zeros(3)
-  c.begin_lists()
+  c.open_over(&arena, code, placed)
   let lacks = stack([u32; 4])
   for k in 0..4 {
     c.renew(elements = 0, turns = 0)
@@ -2489,4 +2488,37 @@ example {
   }
   let wanted: [u32] = [3, 0, 3, 0]
   lacks == wanted
+}
+
+// The time of a function that calls another one, which stands behind it.
+positional fn called(code: [u8], second: u32) -> u64 {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let c = stack(Cost)
+  c.work_arena.over(stack([u8; 65536]))
+  c.states[0] = stack([Pipelines.State; 16])
+  let placed = stack([Linker.Placed; 2])
+  placed[0].piece.bytes = code[0..second] else ""
+  placed[1].piece.bytes = code[second..] else ""
+  placed[1].offset = second
+  c.open_over(&arena, code, placed)
+  c.renew(elements = 0, turns = 0)
+  return c.about(0)
+}
+
+// What a function stored where the address leads that it returns: a load of all of it behind the return waits until
+// both stores have left, and one of the first half gets it from its store.
+example {
+  // call it; `mov rax, [rax]`; imul rax, rax, 2 times; ret; and it: `mov [rdi], ecx`; `mov [rdi+4], ecx`; mov rax, rdi; ret
+  let whole: [u8] = [
+    0xE8, 0x0C, 0x00, 0x00, 0x00, 0x48, 0x8B, 0x00, 0x48, 0x0F, 0xAF, 0xC0, 0x48, 0x0F, 0xAF, 0xC0, 0xC3, 0x89, 0x0F,
+    0x89, 0x4F, 0x04, 0x48, 0x89, 0xF8, 0xC3
+  ]
+  // The same with `mov eax, [rax]` behind a nop.
+  let half = stack([u8; 26])
+  for i in 0..26 { half[i] = whole[i] }
+  half[5] = 0x90
+  let waits = called(whole, 17)
+  let goes = called(half, 17)
+  goes > 0 and waits > goes + 1500
 }

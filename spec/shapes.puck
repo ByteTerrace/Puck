@@ -672,3 +672,37 @@ export fn divided_apart(a: u64, b: u64 in 1..) -> u64 { return (a / b) ^ ((a ^ 1
 
 workload short(a: u64, b: u64) { divided_apart(a = a | (1 << 63), b = (b >> 1) | (1 << 62)) }
 workload long(a: u64, b: u64) { divided_apart(a = a | (1 << 63), b = (b >> 40) | (1 << 23)) }
+
+// ---- What the price model knows across a call and a loop.
+
+// The 64 bytes of [text] from [from] on, or up to [n] of them and spaces in [room]: a function that gives an address
+// back to which it stored by the byte.
+positional fn filled(text: [u8], room: &[u8; 64], from: u64, n: u32 in 1..=63) -> [u8] where length(result) == 64 {
+  if n > 60 { return text[0..64] else room }
+  let rest = text[min(from, length(text))..]
+  for i in 0..64 { room[i] = ' ' }
+  for i in 0..min(u64(n), length(rest)) { room[i] = rest[i] }
+  return room
+}
+
+positional fn folded(block: [u8]) -> u64 where length(block) == 64 {
+  let c = load(u64x4, block[0..32]) ^ load(u64x4, block[32..64])
+  return c.x ^ c.y ^ c.z ^ c.w
+}
+
+/// Four such blocks, each read whole behind the return, which waits until the bytes have left, and says where the next
+/// one begins.
+export fn read_behind(text: [u8], n: u32 in 1..=60) -> u64 where length(text) == 256 {
+  let room = stack([u8; 64])
+  var all = folded(filled(text, &room, 0, n))
+  all = wrap(all * 3 + folded(filled(text, &room, all & 63, n)))
+  all = wrap(all * 3 + folded(filled(text, &room, all & 63, n)))
+  all = wrap(all * 3 + folded(filled(text, &room, all & 63, n)))
+  return all
+}
+
+workload(n: u32 in 1..=60, seed: u8) {
+  let text = stack([u8; 256])
+  text[5] = seed
+  read_behind(text = text, n = n)
+}
