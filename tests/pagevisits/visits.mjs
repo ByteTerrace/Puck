@@ -115,11 +115,32 @@ const network = async () => {
   holds('it asks no second time', !again);
 };
 
+// ---- What an author changes
+
+const edits = async () => {
+  await visit('');
+  const before = await played();
+  // The world begins anew, and has no save yet when the edit comes.
+  await look(`document.getElementById('fresh').click()`);
+  await until('another world', async () => (await log()).replaceAll(before.id, '').match(/world caller \w+: plan \w+ accepted 0/));
+  for (const limit of [901, 902]) {
+    const had = (await log()).length;
+    await look(`{
+      const text = document.getElementById('text');
+      text.value = text.value.replace(/const limit = \\d+/, 'const limit = ${limit}');
+      text.dispatchEvent(new Event('input'));
+    }`);
+    const said = await until('the edit', async () => /plan \w+ (accepted|refused).*/.exec((await log()).slice(had))?.[0]);
+    holds(`the world takes another type in its state: ${said}`, said.includes('accepted'));
+  }
+};
+
 let code = 1;
 try {
   await connect();
   await seeds();
   await network();
+  await edits();
   code = failed ? 1 : 0;
 } catch (error) {
   console.log(`FAIL  ${error.message}`);

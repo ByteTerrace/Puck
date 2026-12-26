@@ -600,6 +600,8 @@ async function start() {
     const mine = turn, own = player, { files } = await author_parts();
     const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/c/')];
     if (mine !== turn) return;
+    // The worlds of a store that plays here take edits of what plays.
+    if (own.program && !own.over) more.push('--joins');
     const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
     const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...how];
     const made = await puckc(words, all, own, changed => {
