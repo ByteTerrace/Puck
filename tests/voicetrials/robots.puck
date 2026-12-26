@@ -19,12 +19,14 @@
 ///     share=<screen or made>   shows it from the next `talk` on, to whoever watches
 ///     watch=<file>        watches who shows something in the next `talk`, and writes the last picture there
 ///     record=<file>       records the next `talk` there
+///     ahead=<frames>      has the loudspeaker keep so many ahead and go on whether they are there or not, before `talk`
+///     world=<number>      takes the sound of the world in that process into what is heard, from the next `talk` on
 ///     letters=<port>      lets a world place the voices, whose letters come to this port
 ///     talk=<seconds>      goes into the first room and talks
 ///     out=<name>          takes somebody out
 ///     wait=<seconds>
 ///     show=               writes all lines of the first room
-raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Memory, Native, Os, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Surroundings, Tls, Vaults
+raw module VoiceRobot takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
 import Arenas
 import Circles
 import CircleWire
@@ -40,6 +42,7 @@ import Native
 import Os
 import Pages
 import Shares
+import SoundWays
 import Surroundings
 import Talks
 import Texts
@@ -249,6 +252,15 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     Engines.let_go(&e.lock)
     return is_on
   }
+  if what == "ahead" {
+    e.stand.ahead = u32(min(Texts.parse_u64(text = with) else 0, 4800))
+    e.ways.target = max(e.stand.ahead, 480)
+    return true
+  }
+  if what == "world" {
+    SoundWays.mix_for(&e.ways, u32(min(Texts.parse_u64(text = with) else 0, greatest(u32))))
+    return true
+  }
   if what == "letters" {
     Engines.take(&e.lock)
     Neighbors.open(&e.near, u32(clamp(Texts.parse_u64(text = with) else 0, 1, 65535)))
@@ -293,6 +305,7 @@ positional fn act(own: &Room, what: [u8], with: [u8]) -> bool {
     Engines.let_go(&e.lock)
     // The clock at the first sample, so that two recordings can be laid beside each other.
     told("begun ", e.stand.begun)
+    told("holes ", e.stand.holes)
     told("datagrams ", if has_datagrams then 1 else 0)
     told("round in microseconds ", e.caller.round / 1000)
     told("longest gap of the sound in microseconds ", e.sound_gap / 1000)

@@ -15,7 +15,7 @@
 <canvas id="face" aria-label="Puck voice"></canvas>
 <textarea id="words" autocapitalize="sentences" autocomplete="off" spellcheck="false" aria-label="What you write"></textarea>
 <script type="module">
-  import { Files, Program } from './system.js';
+  import { Files, Program, Sound } from './system.js';
   import { net } from './net.js';
   import { voice, keep } from './voice.js';
   const files = new Files(), asked = new URLSearchParams(location.search);
@@ -34,7 +34,7 @@
     }
   }
   const say = (kind, text) => { console.log(text); if (asked.has('script')) fetch('/said', { method: 'POST', body: text }).catch(() => {}); };
-  const program = new Program(files, args, { variables: {}, say, imports: { net: net(() => program), voice: voice(() => program, document.getElementById('face'), document.getElementById('words'), files) } });
+  const program = new Program(files, args, { variables: {}, say, sound: new Sound(), imports: { net: net(() => program), voice: voice(() => program, document.getElementById('face'), document.getElementById('words'), files) } });
   globalThis.puck_files = files;
   try { await program.run(new Uint8Array(await (await fetch('voice.wasm')).arrayBuffer())); 
     if (asked.has('script')) for (const [path, bytes] of files.list()) if (path.startsWith('/shots/')) await fetch(`/file${path}`, { method: 'POST', body: bytes });

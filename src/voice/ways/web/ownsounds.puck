@@ -1,0 +1,12 @@
+/// The sound of a page for this program: the devices are those of the whole engine ([SoundWays]).
+// Raw: has the addresses of functions of the page.
+raw module OwnSounds
+import Bytes
+import PageSounds
+import SoundWays
+import WebSounds
+
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  for i in 0..WebSounds.needs { w.entries[i] = PageSounds.find(Bytes.borrow_c_string(p = WebSounds.name_of(i))) }
+  return WebSounds.begin(&w)
+}

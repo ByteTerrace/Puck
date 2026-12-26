@@ -168,6 +168,10 @@ A frame says, sealed: when it was said, how loud, where the sender stands if tha
 to 24 bytes so that its length tells less. Once a second, and at each change, a device says whether it records, is muted
 or hears nobody. While it stands in a world it says where ten times a second, also when it is silent.
 
+The devices and the mix are those of [the engine](input.md#the-mix): the voices and the world beside the circle are one
+sound before it gets to the loudspeaker. So the echo that is taken out has the world in it, and friends do not hear it through
+the microphone. A recording has the voices alone.
+
 Who hears waits as long as frames come unevenly, but no longer. A frame that is missing is made from the next one if that
 has it (Opus calls it FEC) and is made up otherwise. Two clocks are never the same, so each voice plays up to 1 in 200
 faster or slower.
@@ -194,9 +198,10 @@ On Linux only a page shows and sees them.
 | a frame is collected and the encoder looks ahead | 20 + 6.5 |
 | the way there | half of a ping to the host, for each side |
 | waiting for uneven frames | 5 to 45, as the network is |
-| the loudspeaker takes 10 ms | 10, and what the device adds |
+| the loudspeaker holds some ahead | 20 to 30 on Windows, 28 to 40 on Linux, and what the device adds |
 
-The aim is under 100 ms beside the network. From sample to sample two programs on one machine take 60 to 70 ms.
+The aim is under 100 ms beside the network. Without the devices, from sample to sample, two programs on one machine take 56
+to 61 ms.
 
 ## 8. In a page
 

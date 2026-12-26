@@ -1,8 +1,8 @@
 /// The running part of the voice program without its picture: a circle with its connection in one thread, the sound of
 /// the room in another, and both kept on the disk. Whoever shows it holds [Engine.lock] while looking at the circle.
 ///
-/// The devices are those of [SoundWays], or stand-ins: a file that is spoken, and one that gets what is heard. Then
-/// nothing opens a microphone and nothing is to be heard.
+/// The devices are those of [SoundWays], or in a trial those of [Stands]. What is heard is made in [Mixes], the voices and
+/// the sound of a world that is beside the circle.
 ///
 /// The module is raw because threads share an engine by its address.
 raw module Engines
@@ -12,15 +12,18 @@ import Circles
 import Invitations
 import MlsGroups
 import MlsWires
+import Mixes
 import Neighbors
 import Os
+import OwnSounds
 import Parcels
 import Pictures
 import Recorders
 import SFrames
 import Shares
+import SoundRings
 import SoundWays
-import Spectra
+import Stands
 import Surroundings
 import Talks
 import Vaults
@@ -28,6 +31,7 @@ import WholeFiles
 
 const block: u32 = Talks.block
 const frames_most: u32 = 128
+const played_most: u32 = 4096              // A power of two.
 const file_room: u32 = 16 << 20
 
 /// A lock that a thread takes for a short time. 0 is free, 1 is taken, and 2 says that somebody waits.
@@ -44,20 +48,6 @@ export positional fn let_go(l: &Lock) {
 
 export struct Frame { count: u32 in 0..=CircleWire.frame_most = 0 bytes: [u8; CircleWire.frame_most] }
 
-/// What stands in for the devices. Both have samples of 16 bits, 48,000 a second.
-export struct Stand {
-  is_on: bool = false
-  spoken: ptr = null
-  spoken_count: u64 in 0..=1 << 40 = 0
-  heard: ptr = null
-  heard_most: u64 = 0
-  heard_count: u64 in 0..=1 << 40 = 0
-  at: u64 = 0
-  next: u64 = 0
-  begun: u64 = 0                    /// The clock when the first sample was spoken.
-  plays: u64 = 0                    /// When the next 10 ms are to be played.
-}
-
 export struct Engine {
   lock: Lock                         /// For the circle and its connection.
   sound_lock: Lock                   /// For the talk.
@@ -66,12 +56,14 @@ export struct Engine {
   caller: Callers.Caller
   talk: Talks.Talk
   ways: SoundWays.Ways
-  stand: Stand
+  stand: Stands.Stand
+  mix: Mixes.Mix
+  world: SoundRings.Ring             /// The sound of the world beside the circle.
   vault: Vaults.Vault
   came: [Frame; frames_most]           /// Frames on their way from the network to the ear.
   came_put: u32 = 0
   came_taken: u32 = 0
-  played: [[float32; block]; 8]      /// What the loudspeaker got last, which the microphone will hear.
+  played: [float32; played_most]     /// What the loudspeaker got last, which the microphone will hear.
   heard_left: [float32; block]       /// The same for each ear, for a recording.
   heard_right: [float32; block]
   played_put: u32 = 0
@@ -477,6 +469,10 @@ export positional fn join(e: &Engine, name: [u8], hue: u8, invitation: &Invitati
 
 /// Starts the threads.
 export positional fn start(e: &Engine) -> bool {
+  e.ways.hears = true
+  // Without a sound card there is still all that is written.
+  let _ = OwnSounds.begin(&e.ways)
+  if e.stand.is_on { Stands.begin(&e.ways, &e.stand) }
   let _ = atomic_add(u32, address(e.running), 3)
   return Surroundings.thread(address(run_net), address(e), 4 << 20)
       and Surroundings.thread(address(run_sound), address(e), 2 << 20)
@@ -596,6 +592,7 @@ positional fn use_keys(e: &Engine) {
 
 fn run_sound(given: ptr) -> u32 {
   let e = &Engine(given)
+  Mixes.begin(&e.mix)
   while atomic_add(u32, address(e.ends), 0) == 0 unbounded { sound_step(&e) }
   SoundWays.close(&e.ways)
   let _ = atomic_add(u32, address(e.running), greatest(u32))
@@ -624,24 +621,58 @@ export positional fn try_voice(e: &Engine) {
   let _ = atomic_exchange(u32, address(e.try_step), 1)
 }
 
+// Waits until a device wants or has something.
+positional fn rest(e: &Engine) {
+  let before = atomic_add(u32, address(e.ways.bell), 0)
+  let time = SoundWays.wait(&e.ways, Surroundings.now())
+  if time != 0 { Surroundings.wait(address(e.ways.bell), before, min(time, 10000000)) }
+  SoundWays.collect(&e.ways, &e.world, Surroundings.now())
+}
+
+// So many pieces go to the loudspeaker in one turn at most.
+const pieces_most: u32 = 16
+
+// Has the loudspeaker get the next piece of the mix, of which it wants [hungry]. Returns `false` if there is none now.
+positional fn play(e: &Engine, hungry: u32) -> bool {
+  let out = stack([float32x2; block])
+  let count = e.mix.next(
+    world = &e.world,
+    to = &out[0..min(hungry, block)],
+    hungry = hungry,
+    ahead = e.ways.ahead,
+    between = e.ways.between,
+    spare = e.ways.spare,
+  )
+  if count == 0 { return false }
+  for i in 0..count { e.played[wrap(e.played_put + i) % played_most] = 0.5 * (out[i].x + out[i].y) }
+  e.played_put = wrap(e.played_put + count)
+  if wrap(e.played_put - e.played_taken) > 6 * block { e.played_taken = wrap(e.played_put - 3 * block) }
+  SoundWays.play(&e.ways, out[0..count])
+  return true
+}
+
 positional fn try_turn(e: &Engine) {
-  if e.stand.is_on { stand_wait(&e) } else { SoundWays.wait(&e.ways) }
+  rest(&e)
   let all = view_from_pointer(&[float32], e.try_sound, u64(try_blocks) * block)
   let silence = stack([float32; block])
-  for _ in 0..8 {
-    if not (if e.stand.is_on then stand_wants(&e) else SoundWays.wants(&e.ways)) { break }
-    let one = stack([float32; block])
-    let at = e.try_at
-    if e.try_step == 2 and at < try_blocks {
-      for i in 0..block { one[i] = all[at * block + i] }
-      e.try_at = at + 1
-      if e.try_at == try_blocks { e.try_step = 0 }
+  for _ in 0..pieces_most {
+    let hungry = SoundWays.hungry(&e.ways)
+    if hungry == 0 { break }
+    if Mixes.wants_voices(e.mix) {
+      let one = stack([float32; block])
+      let at = e.try_at
+      if e.try_step == 2 and at < try_blocks {
+        for i in 0..block { one[i] = all[at * block + i] }
+        e.try_at = at + 1
+        if e.try_at == try_blocks { e.try_step = 0 }
+      }
+      Mixes.speak(&e.mix, one, one)
     }
-    if e.stand.is_on { stand_play(&e, one, one) } else { SoundWays.play(&e.ways, one, one) }
+    if not play(&e, hungry) { break }
   }
   for _ in 0..8 {
     let heard = stack([float32; block])
-    if not (if e.stand.is_on then stand_take(&e, &heard) else SoundWays.take(&e.ways, &heard)) { break }
+    if not SoundWays.take(&e.ways, &heard) { break }
     let frame = stack([u8; Talks.frame_bytes])
     let _ = Talks.speak(&e.talk, heard, silence, &frame)
     let at = e.try_at
@@ -758,38 +789,38 @@ export positional fn sound_step(e: &Engine) {
   if e.circle.talk_room == CircleWire.nowhere {
     // Nobody talks: no device is open, and nothing happens here.
     SoundWays.close(&e.ways)
-    e.stand.next = 0
+    Mixes.hush(&e.mix)
     e.sound_last = 0
     Surroundings.sleep(20)
     return
   }
-  if e.stand.is_on { stand_wait(&e) } else { SoundWays.wait(&e.ways) }
+  rest(&e)
   let now = Surroundings.now()
   if e.sound_last != 0 { e.sound_gap = max(e.sound_gap, sat(now - e.sound_last)) }
   e.sound_last = now
   take_in(&e)
-  for _ in 0..8 {
-    if not (if e.stand.is_on then stand_wants(&e) else SoundWays.wants(&e.ways)) { break }
-    let left = stack([float32; block])
-    let right = stack([float32; block])
-    take(&e.sound_lock)
-    Talks.hear(&e.talk, &left, &right)
-    let_go(&e.sound_lock)
-    e.heard_left = left
-    e.heard_right = right
-    let own = &e.played[e.played_put % 8]
-    for i in 0..block { own[i] = 0.5 * (left[i] + right[i]) }
-    e.played_put = wrap(e.played_put + 1)
-    if wrap(e.played_put - e.played_taken) > 6 { e.played_taken = wrap(e.played_put - 3) }
-    if e.stand.is_on { stand_play(&e, left, right) } else { SoundWays.play(&e.ways, left, right) }
+  for _ in 0..pieces_most {
+    let hungry = SoundWays.hungry(&e.ways)
+    if hungry == 0 { break }
+    if Mixes.wants_voices(e.mix) {
+      let left = stack([float32; block])
+      let right = stack([float32; block])
+      take(&e.sound_lock)
+      Talks.hear(&e.talk, &left, &right)
+      let_go(&e.sound_lock)
+      e.heard_left = left
+      e.heard_right = right
+      Mixes.speak(&e.mix, left, right)
+    }
+    if not play(&e, hungry) { break }
   }
   for _ in 0..8 {
     let heard = stack([float32; block])
-    if not (if e.stand.is_on then stand_take(&e, &heard) else SoundWays.take(&e.ways, &heard)) { break }
+    if not SoundWays.take(&e.ways, &heard) { break }
     let played = stack([float32; block])
-    if e.played_taken != e.played_put {
-      played = e.played[e.played_taken % 8]
-      e.played_taken = wrap(e.played_taken + 1)
+    if wrap(e.played_put - e.played_taken) >= block {
+      for i in 0..block { played[i] = e.played[wrap(e.played_taken + i) % played_most] }
+      e.played_taken = wrap(e.played_taken + block)
     }
     let frame = stack([u8; Talks.frame_bytes])
     take(&e.sound_lock)
@@ -826,46 +857,4 @@ positional fn take_in(e: &Engine) {
     v.hearing.loud = v.hearing.loud * e.loud[v.who]
   }
   let_go(&e.sound_lock)
-}
-
-// ---- Stand-ins
-
-positional fn stand_wait(e: &Engine) {
-  let s = &e.stand
-  let now = Surroundings.now()
-  if s.next == 0 {
-    s.next = now
-    s.begun = now
-    s.plays = now
-  }
-  if s.next > now { Surroundings.sleep(u32(min(sat(sat(s.next - now) + 999999) / 1000000, 100))) }
-}
-
-positional fn stand_wants(e: &Engine) -> bool {
-  if e.stand.plays > Surroundings.now() { return false }
-  e.stand.plays = sat(e.stand.plays + 10000000)
-  return true
-}
-
-positional fn stand_take(e: &Engine, to: &[float32; block]) -> bool {
-  let s = &e.stand
-  if s.next > Surroundings.now() { return false }
-  s.next = sat(s.next + 10000000)
-  for i in 0..block {
-    let at = s.at + i else 0
-    to[i] = if at < s.spoken_count then float32(load(i16, s.spoken + 2 * at)) * 0.0000305 else 0.0
-  }
-  s.at = sat(s.at + block)
-  return true
-}
-
-positional fn stand_play(e: &Engine, left: [float32; block], right: [float32; block]) {
-  let s = &e.stand
-  if s.heard == null { return }
-  for i in 0..block {
-    if s.heard_count + 2 > s.heard_most { return }
-    store(i16, s.heard + 2 * s.heard_count, i16(clamp(Spectra.nearest(left[i] * 32767.0), -32768, 32767)))
-    store(i16, s.heard + 2 * s.heard_count + 2, i16(clamp(Spectra.nearest(right[i] * 32767.0), -32768, 32767)))
-    s.heard_count = min(s.heard_count + 2, 1 << 40)
-  }
 }

@@ -5,7 +5,7 @@
 ///
 /// It takes the right to read and to write away, holds files open, cuts them short, takes them away, and starts two
 /// programs at once. It ends with 0 if all held. Not for the root of a Linux, which may read everything.
-raw module KeepingTrials takes Arenas, Blocks, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Keeps, Memory, Native, Os, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Surroundings, Tls, Vaults
+raw module KeepingTrials takes Arenas, Blocks, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faults, Gates, Keeps, LinuxSounds, Memory, Native, Os, OwnSounds, Pages, Parcels, Pictures, Processes, Recorders, Shares, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WinSounds
 import Arenas
 import Blocks
 import Circles

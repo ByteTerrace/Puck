@@ -20,6 +20,7 @@ foreign c {
   fn set_long(window: ptr, which: i32, value: u64) -> u64
   fn next_to(window: ptr, which: u32) -> ptr
   fn front() -> ptr
+  fn owner(window: ptr, process: ptr) -> u32
   fn hot_key(window: ptr, id: i32, mods: u32, code: u32) -> i32
   fn no_hot_key(window: ptr, id: i32) -> i32
   fn map(code: u32, how: u32) -> u32
@@ -31,6 +32,7 @@ export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 
 export struct Guests {
   window: ptr = null                       /// The world that is in, or null.
+  process: u32 = 0                         /// The number of its process, whose sound can come here.
   called: Called
   w: i32 = 0                               /// The size that it was told last.
   h: i32 = 0
@@ -79,6 +81,9 @@ export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
   if window == null or window == f.window or p1(at = user("IsHungAppWindow"), a = window) != 0 { return false }
   let _ = list(f, nth, &g.called)
   g.window = window
+  let process = stack([u32; 2])
+  let _ = owner(at = user("GetWindowThreadProcessId"), window = window, process = address(process))
+  g.process = process[0]
   g.style = own_long(at = user("GetWindowLongPtrW"), window = window, which = -16)
   g.more = own_long(at = user("GetWindowLongPtrW"), window = window, which = -20)
   let _ = rect(at = user("GetWindowRect"), window = window, to = address(g.before))

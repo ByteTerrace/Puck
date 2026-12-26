@@ -1,0 +1,110 @@
+/// What stands in for the devices of [SoundWays] in a trial: a file that is spoken, and memory that gets what is heard.
+/// With it nothing opens a microphone and nothing is to be heard. Both go by the clock of the system, 10 ms at a time.
+// Raw: samples lie at addresses.
+raw module Stands
+import SoundWays
+import Spectra
+import Surroundings
+
+const block: u32 = SoundWays.block
+const block_ns: u64 = 10000000
+
+/// Both have samples of 16 bits, 48,000 a second.
+export struct Stand {
+  is_on: bool = false
+  spoken: ptr = null
+  spoken_count: u64 in 0..=1 << 40 = 0
+  heard: ptr = null                 /// For the left and the right in turns.
+  heard_most: u64 = 0
+  heard_count: u64 in 0..=1 << 40 = 0
+  at: u64 = 0
+  begun: u64 = 0                    /// The clock when the first sample was spoken, and the first one played.
+  given: u64 = 0                    // How many blocks the microphone gave since then,
+  played: u64 = 0                   // and how many frames the loudspeaker got.
+  /// How many frames the loudspeaker has ahead, as a real one does, which wants the next whether they are there or not.
+  /// With 0 it waits for whoever is late, so that nothing but the way of the sound is measured.
+  ahead: u32 in 0..=4800 = 0
+  holes: u64 = 0                    /// How many frames it wanted that were not there.
+}
+
+/// Has [w] use [s] in the place of the devices that the system gave it. [s] stays as long as that.
+export positional fn begin(w: &SoundWays.Ways, s: &Stand) {
+  w.own = address(s)
+  SoundWays.put(&w, .open, address(open))
+  SoundWays.put(&w, .close, address(close))
+  SoundWays.put(&w, .rest, address(rest))
+  SoundWays.put(&w, .hear, address(hear))
+  SoundWays.put(&w, .level, address(level))
+  SoundWays.put(&w, .play, address(play))
+  w.target = max(s.ahead, block)
+  w.between = 0
+  w.spare = 600
+  w.begun = true
+}
+
+positional fn blocks_since(s: Stand) -> u64 { return sat(Surroundings.now() - s.begun) / block_ns }
+
+// Notes that [left] and [right] were heard.
+positional fn note(s: &Stand, left: float32, right: float32) {
+  if s.heard == null or s.heard_count + 2 > s.heard_most { return }
+  let at = s.heard + 2 * s.heard_count
+  store(i16, at, i16(clamp(Spectra.nearest(left * 32767.0), -32768, 32767)))
+  store(i16, at + 2, i16(clamp(Spectra.nearest(right * 32767.0), -32768, 32767)))
+  s.heard_count = min(s.heard_count + 2, 1 << 40)
+}
+
+foreign puck {
+  fn open(ways: ptr, is_mic: u32) -> u32 {
+    let w = &SoundWays.Ways(ways)
+    let s = &Stand(w.own)
+    if is_mic != 0 or not w.mic.is_open {
+      s.begun = Surroundings.now()
+      s.given = 0
+    }
+    if is_mic == 0 { s.played = 0 }
+    w.speaker.frames = 1 << 20
+    return 1
+  }
+  fn close(ways: ptr, is_mic: u32) { }
+  fn rest(ways: ptr) -> u64 {
+    let s = &Stand(SoundWays.Ways(ways).own)
+    let gone = sat(Surroundings.now() - s.begun)
+    // A block that was not fetched yet is there already.
+    return if s.given <= gone / block_ns then 0 else block_ns - gone % block_ns
+  }
+  fn hear(ways: ptr) {
+    let w = &SoundWays.Ways(ways)
+    let s = &Stand(w.own)
+    for _ in 0..8 {
+      if s.given > blocks_since(s) { return }
+      s.given = sat(s.given + 1)
+      for i in 0..block {
+        let at = sat(s.at + i)
+        SoundWays.hear(&w, if at < s.spoken_count then float32(load(i16, s.spoken + 2 * at)) * 0.0000305 else 0.0)
+      }
+      s.at = sat(s.at + block)
+    }
+  }
+  fn level(ways: ptr) -> i64 {
+    let w = &SoundWays.Ways(ways)
+    let s = &Stand(w.own)
+    let gone = min(blocks_since(s), 1 << 40) * block
+    if s.ahead == 0 {
+      w.target = u32(min(sat(gone + block - s.played), 9600))
+      return 0
+    }
+    // What it wanted and did not get was silence.
+    while s.played < gone bound 1 << 16 else { return i64(min(sat(s.played - gone), 1 << 20)) } {
+      note(&s, 0.0, 0.0)
+      s.played = sat(s.played + 1)
+      s.holes = sat(s.holes + 1)
+    }
+    return i64(min(sat(s.played - gone), 1 << 20))
+  }
+  fn play(ways: ptr, from: ptr, count: u32) {
+    let s = &Stand(SoundWays.Ways(ways).own)
+    let sound = view_from_pointer([float32x2], from, min(count, 1 << 20))
+    for one in sound { note(&s, one.x, one.y) }
+    s.played = sat(s.played + count)
+  }
+}

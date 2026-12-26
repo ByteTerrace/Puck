@@ -20,6 +20,7 @@ export const name_most: u32 = 96
 export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 export struct Guests {
   window: ptr = null
+  process: u32 = 0                         /// The page knows which one is meant.
   called: Called
   w: i32 = 0
   h: i32 = 0
@@ -37,6 +38,7 @@ export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
   let_out(&g, f)
   if not list(f, nth, &g.called) or guest_in(nth = nth) == 0 { return false }
   g.window = address(g)
+  g.process = 1
   g.is_shown = false
   g.w = 0
   return true

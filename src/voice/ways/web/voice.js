@@ -1,5 +1,4 @@
-// What a page gives the voice program: a canvas that it paints into, words by the browser, the microphone and the
-// loudspeaker by an audio worklet, and what somebody does with keys, mouse, fingers and pads. `spec/voice.md` §8.
+// What a page gives the voice program: a canvas that it paints into, words by the browser, and what somebody does with keys, mouse, fingers and pads. `spec/voice.md` §8.
 
 const kinds = { axis: 1, button: 2, key: 3, text: 4, pointer: 5, press: 6, window: 7, pad: 8, contact: 9 };
 // The places of keys as evdev numbers them, by the name that a browser has for the place (UI Events KeyboardEvent code).
@@ -107,49 +106,6 @@ export function voice(program, canvas, field, files) {
   const face = (size, bold) => { ink.font = `${bold ? 600 : 400} ${size}px "Segoe UI", system-ui, "Noto Sans", sans-serif`; ink.textBaseline = 'alphabetic'; ink.fillStyle = '#fff'; };
   const bytes_to = (all, count) => new TextDecoder().decode(new TextEncoder().encode(all).subarray(0, Number(count)));
 
-  // ---- Sound
-
-  let sound, came = [], gone = 0, names = { mic: [], speaker: [] };
-  const list_names = async () => {
-    const all = await navigator.mediaDevices?.enumerateDevices?.() ?? [];
-    const of = kind => all.filter(one => one.kind === kind && one.label && one.deviceId !== 'default' && one.deviceId !== 'communications');
-    names = { mic: of('audioinput'), speaker: of('audiooutput') };
-  };
-  list_names(); navigator.mediaDevices?.addEventListener?.('devicechange', list_names);
-  // The worklet keeps 20 ms for the loudspeaker and hands over the microphone every 10 ms. It lies in this file as text,
-  // for it is another world with functions of its own.
-  const worklet = `registerProcessor('voice', class extends AudioWorkletProcessor {
-    constructor() { super(); this.out = []; this.at = 0; this.mic = new Float32Array(480); this.count = 0; this.asked = 0; this.port.onmessage = ({ data }) => { this.out.push(data); this.asked--; if (this.out.length > 6) this.out.shift(); }; }
-    process([from], [to]) {
-      const heard = from[0], long = to[0].length;
-      if (heard) for (let i = 0; i < heard.length; i++) { this.mic[this.count++] = heard[i]; if (this.count === 480) { this.port.postMessage({ heard: this.mic }); this.mic = new Float32Array(480); this.count = 0; } }
-      for (let i = 0; i < long; i++) {
-        const one = this.out[0];
-        for (let c = 0; c < to.length; c++) to[c][i] = one ? one[c & 1][this.at] : 0;
-        if (one && ++this.at === 480) { this.out.shift(); this.at = 0; }
-      }
-      while (this.out.length + this.asked < 2) { this.asked++; this.port.postMessage({ wants: 1 }); }
-      return true;
-    } })`;
-  const open_sound = async (mic, speaker) => {
-    const own = sound = { context: new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' }), wants: 0 };
-    came = [];
-    const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }));
-    await own.context.audioWorklet.addModule(url); URL.revokeObjectURL(url);
-    if (sound !== own) { own.context.close(); return; }
-    own.node = new AudioWorkletNode(own.context, 'voice', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
-    own.node.port.onmessage = ({ data }) => { if (data.heard) { came.push(data.heard); if (came.length > 20) came.shift(); } else own.wants++; wake_sound(); };
-    own.node.connect(own.context.destination);
-    const out = names.speaker.find(one => one.label === speaker);
-    if (out) await own.context.setSinkId?.(out.deviceId).catch(() => {});
-    // The program takes echo and noise away itself, alike on every system.
-    const wish = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 }, one = names.mic.find(it => it.label === mic);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: one ? { ...wish, deviceId: { exact: one.deviceId } } : wish });
-      if (sound !== own) { stream.getTracks().forEach(track => track.stop()); return; }
-      own.stream = stream; own.context.createMediaStreamSource(stream).connect(own.node); list_names();
-    } catch { /* Whoever does not let the page hear still hears the others. */ }
-  };
   // ---- Screens and cameras
 
   let showing = null, seeing = null;
@@ -191,9 +147,6 @@ export function voice(program, canvas, field, files) {
     const frame = new VideoFrame(own.sheet.canvas, { timestamp: Math.round(now * 1000) });
     encoder.encode(frame, { keyFrame: own.whole }); own.whole = false; frame.close();
   };
-
-  let sleepers = [];
-  const wake_sound = () => { const all = sleepers; sleepers = []; for (const go of all) go(); };
 
   return {
     face_open: () => { fit(); field.focus({ preventScroll: true }); },
@@ -283,12 +236,6 @@ export function voice(program, canvas, field, files) {
     clip_get: waits(async (to, room) => { try { return program().put(to, room, await navigator.clipboard.readText()); } catch { return -1n; } }),
     zone: () => new Date().getTimezoneOffset(),
 
-    sound_open: (mic, mic_count, speaker, speaker_count) => { open_sound(text(mic, mic_count), text(speaker, speaker_count)).catch(() => {}); },
-    sound_close: () => { const own = sound; sound = undefined; came = []; own?.stream?.getTracks().forEach(track => track.stop()); own?.context.close(); },
-    sound_wait: waits(async until => { if (came.length || sound?.wants) { await new Promise(done => setTimeout(done)); return; } await new Promise(done => { const timer = setTimeout(done, until_ms(until)); sleepers.push(() => { clearTimeout(timer); done(); }); }); }),
-    sound_wants: () => sound?.wants ?? 0,
-    sound_play: (left, right) => { if (!sound?.node) return; sound.wants--; const own = from => new Float32Array(program().view(from, 1920).slice().buffer); sound.node.port.postMessage([own(left), own(right)]); },
-    sound_take: to => { const one = came.shift(); if (!one) return 0; program().view(to, 1920).set(new Uint8Array(one.buffer)); return 1; },
     show_can: () => typeof VideoEncoder !== 'undefined' && navigator.mediaDevices ? 1 : 0,
     show_begin: (source, wide, high, rate, bits) => { begin_showing(source, wide, high, rate, bits); },
     show_state: () => showing?.state ?? 0,
@@ -329,7 +276,6 @@ export function voice(program, canvas, field, files) {
       } catch { return 0; } finally { frame.close(); }
     }),
     see_close: () => { const own = seeing; seeing = null; own?.last?.close(); if (own && own.decoder.state !== 'closed') own.decoder.close(); },
-    sound_name: (is_mic, nth, to, room) => { const one = names[is_mic ? 'mic' : 'speaker'][nth]; return one ? program().put(to, room, one.label.slice(0, 60)) : -1n; },
   };
 }
 

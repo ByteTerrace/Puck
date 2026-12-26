@@ -44,6 +44,7 @@ export struct Called { count: u32 in 0..=name_most = 0 bytes: [u8; name_most] }
 
 export struct Guests {
   window: ptr = null                       /// Not null while a world is in.
+  process: u32 = 0                         /// The number of its process, or 0 if it does not say.
   called: Called
   w: i32 = 0
   h: i32 = 0
@@ -125,6 +126,9 @@ export positional fn let_in(g: &Guests, f: Faces.Face, nth: u32) -> bool {
   let _ = sync(at = x11("XSync"), d = d, drops = 0)
   let _ = on_window(at = x11("XAddToSaveSet"), d = d, w = window)
   let _ = move_into(at = x11("XReparentWindow"), d = d, w = window, parent = f.own, x = 0, y = 0)
+  let process = stack([u64; 1])
+  let count = read(f, window, "_NET_WM_PID", &view_from_pointer(&[u8], address(process), 8))
+  g.process = if count >= 8 then u32(process[0] & 0xFFFFFFFF) else 0
   g.own = window
   g.window = address(g)
   g.w = 0

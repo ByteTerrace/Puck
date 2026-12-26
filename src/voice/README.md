@@ -9,14 +9,14 @@ wire, [`spec/presenter.md`](../../spec/presenter.md) how the window works.
 From the root of the checkout, for Windows:
 
 ```
-bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/win src/std src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/voice/voice.exe
+bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/win src/os/soundlinks.puck src/os/soundways.puck src/os/win/winsounds.puck src/std src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/voice/voice.exe
 bootstrap/seed/puckc link src/voice/host src/std src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/voice/voicehost.exe
 ```
 
 For Linux:
 
 ```
-bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/linux src/os/linux/linuxpads.puck src/std src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/linux --platform linux --out out/voice/voice
+bootstrap/seed/puckc link src/voice/app src/voice/engine src/voice/ways/linux src/os/linux/linuxpads.puck src/os/soundlinks.puck src/os/soundways.puck src/os/linux/linuxsounds.puck src/std src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/linux --platform linux --out out/voice/voice
 bootstrap/seed/puckc link src/voice/host src/std src/net/native src/stub/gates.puck src/stub/faults.puck src/stub/linux --platform linux --out out/voice/voicehost
 ```
 
@@ -96,9 +96,12 @@ Ctrl+V sends a file or a picture that was copied, and files can be dropped on th
 Start a world, such as `puckc run worlds/clearing --network`, and trade: it comes in. In the
 [clearing](../../worlds/clearing/clearing.puck) friends hear each other by where they stand, after you have let it.
 
+While you talk, this program plays the world as well, by the loudspeaker that you chose under *Settings*. So a world that
+came from the loudspeakers of the desk goes to your headset with your friends, and back when the talk ends.
+
 ## In a page
 
-Link `src/voice/app src/voice/engine src/voice/ways/web src/std src/net/web src/stub/gates.puck src/stub/faults.puck src/stub/web/os.puck`
+Link `src/voice/app src/voice/engine src/voice/ways/web src/os/soundlinks.puck src/os/soundways.puck src/os/web/websounds.puck src/stub/web/launcher/sounds.puck src/std src/net/web src/stub/gates.puck src/stub/faults.puck src/stub/web/os.puck`
 for `--platform web` as `voice.wasm`, and put `ways/web/index.html` and `voice.js`, `src/net/web/net.js` and
 `src/stub/web/system.js` beside it. What `puckc page` writes goes into `worlds` there, if worlds are to come in. The
 server has to give the page by `https` or on this machine.
@@ -109,8 +112,10 @@ server has to give the page by `https` or on this machine.
 |---|---|
 | [`app`](app) | the window: what is seen, what a press does, and scripts for trials |
 | [`engine`](engine) | the threads, the disk, files on their way, recordings and letters with worlds |
-| [`ways`](ways) | what each system has: a window, words, sound and the windows of worlds |
+| [`ways`](ways) | what each system has: a window, words and the windows of worlds |
+| [`SoundWays`](../os/soundways.puck), [`Mixes`](../std/sounds/mixes.puck) | the microphone, the loudspeaker and what is heard, for all of the engine |
 | [`host`](host) | the host of a circle |
 | [`src/std/voice`](../std/voice) | Opus, circles, and the sound of a room |
 | [`src/std/faces`](../std/faces) | painting, the tree of parts and previews |
 | [`tests/voicetrials`](../../tests/voicetrials) | trials with published numbers, chance and several programs |
+| [`tests/soundtrials`](../../tests/soundtrials) | trials of the devices with a made-up sound card |

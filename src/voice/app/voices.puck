@@ -4,7 +4,7 @@
 ///     voice <folder> --script <file>       does what the lines of a file say, for trials and pictures
 ///
 /// The folder has all that is kept, and is beside the settings of the user if none is named.
-raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, Memory, Native, Os, PageSide, Pages, Parcels, Pictures, Processes, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Surroundings, Tls, Vaults, Wishes
+raw module Voices takes Arenas, Bytes, Ciphers, Cpu, Curves, Doors, Engines, Faces, Faults, Gates, Guests, Keeps, LinuxPads, LinuxSounds, Memory, Native, Os, OwnSounds, PageSide, PageSounds, Pages, Parcels, Pictures, Processes, Recorders, Scripts, Shares, Sights, Sockets, SoundWays, Stands, Surroundings, Tls, Vaults, WebSounds, WinSounds, Wishes
 import Arenas
 import Bindings
 import Circles
@@ -691,6 +691,7 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   }
   if v.world_there and not Guests.is_there(&g, f) {
     v.world_there = false
+    SoundWays.mix_for(&own.engine.ways, 0)
     v.wishes_world = 0
     if v.only_stage { set_whole(&own, false) }
     Sights.tell(&v, "The world has ended.")
@@ -711,6 +712,8 @@ positional fn tend_world(own: &Room, is_talking: bool) {
     if Guests.let_in(&g, f, sat(v.wishes_world - 1)) {
       v.guest = g.called
       v.world_there = true
+      // While somebody talks, what it plays goes through the same mix as the voices.
+      SoundWays.mix_for(&own.engine.ways, g.process)
       if not Docks.has(v.dock, Sights.world_part) {
         let _ = Docks.put(&v.dock, Sights.world_part, Sights.main_part(v), .above, 640)
       }
@@ -1592,6 +1595,7 @@ positional fn press(own: &Room, t: Sights.Target) {
     let_out {
       if v.only_stage { set_whole(&own, false) }
       Guests.let_out(&own.guests, own.face)
+      SoundWays.mix_for(&e.ways, 0)
       v.world_there = false
       own.looked = 0
     }

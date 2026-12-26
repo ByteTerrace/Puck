@@ -54,7 +54,13 @@ A pad is heard by every program at once. So here it counts only while the own wi
 
 ## 4. Sound
 
-The voices are mixed by the voice program and never by a world. A world has its own sound, and says with
+While somebody talks, the voice program [mixes](input.md#the-mix) the voices and the sound of the world beside the circle.
+That does not change when they trade places, so nothing is heard of it. The world comes out of the loudspeaker that was
+chosen for the voices then. At the beginning and at the end of a talk the world goes from one program to the other, with a
+gap of less than a tenth of a second. While nobody talks, and for a world that is not in, each program plays by itself and
+the system mixes them, as it does with every other program.
+
+A world never gets the voices. It says with
 [letters](voice.md#9-voices-in-a-world) how the voices come from its places, if the user lets it.
 
 ## 5. Use
