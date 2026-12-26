@@ -340,6 +340,8 @@ positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Par
   if within == .Assign or within == .Argument { return not lone or left == .Name or right != .Assign }
   if within == .Unary { return left == .Name }
   if within == .NamedType { return left == .Comma }
+  // `secret u8` is two words, and `secret_as(B, u32)` is written as a call is.
+  if within == .SecretType { return right != .OpenParen }
   return within != .ReferenceType
 }
 
@@ -1018,5 +1020,14 @@ example {
   fmt_eq(
     "module M\nscript rest() {\n  wait 3 seconds\n  while true { wait until ready }\n}\npass spreading: compute(n) { kernel(n: element_index) -> u32 { return n } }\n",
     "module M\nscript rest() {\n  wait 3 seconds\n  while true { wait until ready }\n}\npass spreading: compute(n) { kernel(n: element_index) -> u32 { return n } }\n",
+  )
+}
+example {
+  // A type of secrets: `secret` is a word before its type, and `secret_as` stands at its parentheses.
+  let typed = "module M\nstruct Kept { key: [secret u8; 32] words: [secret_as(B, u32); 8] } where B in any\n"
+  fmt_eq(typed, typed)
+  fmt_eq(
+    "module M\nfn kept(key: secret  u32, word: secret_as (B,u32)) where B in u8,secret u8 { }\n",
+    "module M\nfn kept(key: secret u32, word: secret_as(B, u32)) where B in u8, secret u8 { }\n",
   )
 }
