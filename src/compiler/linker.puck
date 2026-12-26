@@ -945,11 +945,12 @@ example {
   room.open(&arena.source)
   // The first calls the second twice, which calls itself. Nobody calls the third.
   let call = Fixup(at = 0, next = 0, past = 0, symbol = 5, sort = .function, called = true)
-  let calls = room.copy([call, call])
+  let twice = room.copy([call, call])
+  let once = room.copy([call])
   let linked = stack(Linked)
-  room.push(&linked.functions, sample_of("eleven byte", calls))
-  room.push(&linked.functions, sample_of("four", calls[0..1]))
-  room.push(&linked.functions, sample_of("three", calls[0..0]))
+  room.push(&linked.functions, sample_of("eleven byte", twice))
+  room.push(&linked.functions, sample_of("four", once))
+  room.push(&linked.functions, sample_of("three", []))
   for _ in 0..5 { room.push(&linked.placed_at, 0) }
   room.push(&linked.placed_at, 2)
   bytes_from(&room, &linked, 0) == 15 and bytes_from(&room, &linked, 1) == 4 and bytes_from(&room, &linked, 2) == 5

@@ -26,8 +26,8 @@ import Cores
 import Costs
 import Instructions
 import Interpreter
-import Listing
 import Linker
+import Listing
 import Lists
 import Memory
 import Merged
