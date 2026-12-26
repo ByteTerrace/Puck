@@ -1,0 +1,3 @@
+[mcp_servers.puck]
+command = "bootstrap/seed/puckc"
+args = ["mcp"]

@@ -1,0 +1,201 @@
+/// What `codex app-server` sends, read into a [Readings.Reading]: the notifications of its
+/// [protocol](https://github.com/openai/codex/tree/main/codex-rs/app-server), and its answers to the requests of
+/// CodexTalks. `codex app-server generate-json-schema` writes the types of the version that is installed.
+module CodexEvents
+import Arenas
+import Json
+import Readings
+import Supplies
+
+/// Reads the line [v] into [to], with memory from [more] for what stays and from [spare] for the rest.
+export positional fn fold(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let method = Readings.text(v.member("method"), &spare)
+  if method == "" {
+    let thread = v.member("result").member("thread")
+    if to.session.count == 0 and thread.is_there() {
+      Readings.set(&to.session, Readings.text(thread.member("id"), &spare), &more)
+      Readings.set(&to.model, Readings.text(thread.member("model"), &spare), &more)
+    }
+    let turn = Readings.text(v.member("result").member("turn").member("id"), &spare)
+    if turn != "" { Readings.set(&to.turn, turn, &more) }
+    if v.member("error").kind() == .object {
+      to.fail(Readings.text(v.member("error").member("message"), &spare), &more, &spare)
+    }
+    return
+  }
+  let own = v.member("params")
+  // The threads of agents below this one speak here too.
+  if Readings.text(own.member("threadId"), &spare) != to.session.used() { return }
+  if method == "turn/started" {
+    Readings.set(&to.turn, Readings.text(own.member("turn").member("id"), &spare), &more)
+    to.go_on()
+  }
+  if method == "item/started" or method == "item/completed" { fold_item(&to, own.member("item"), &more, &spare) }
+  if method == "thread/tokenUsage/updated" { fold_usage(&to, own, &spare) }
+  if method == "error" {
+    let error = own.member("error")
+    let why = Readings.text(error.member("message"), &spare)
+    if Readings.is_true(own.member("willRetry")) {
+      to.note("tries again after", why, &more)
+    } else {
+      fail(&to, error, why, &more, &spare)
+    }
+  }
+  if method == "turn/completed" {
+    let turn = own.member("turn")
+    let status = Readings.text(turn.member("status"), &spare)
+    if status != "completed" {
+      let error = turn.member("error")
+      let why = Readings.text(error.member("message"), &spare)
+      fail(&to, error, if why == "" then spare.joined(["the turn was ", status]) else why, &more, &spare)
+    }
+    to.finish(status == "completed")
+  }
+}
+
+// Notes [why] and, by the name that the error has, whether a quota or a rate is used up.
+positional fn fail(
+  to: &Readings.Reading,
+  error: Json.Value,
+  why: [u8],
+  more: &Supplies.Supply,
+  spare: &Supplies.Supply,
+) {
+  to.fail(why, &more, &spare)
+  let name = Readings.text(error.member("codexErrorInfo"), &spare)
+  if any(for one in used_up { one == name }) { Readings.set(&to.refusal, why, &more) }
+}
+
+const used_up: [[u8]] = [
+  "usageLimitExceeded",
+  "rateLimitExceeded",
+  "apiKeySpendLimitExceeded",
+  "projectSpendLimitExceeded",
+  "organizationSpendLimitExceeded",
+  "gatewaySpendLimitExceeded",
+]
+
+positional fn fold_item(to: &Readings.Reading, item: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let sort = Readings.text(item.member("type"), &spare)
+  if sort == "userMessage" or sort == "reasoning" or sort == "" { return }
+  if sort == "agentMessage" {
+    // It begins empty, and is whole once it is completed.
+    let said = Readings.text(item.member("text"), &spare)
+    if said == "" { return }
+    Readings.set(&to.message, said, &more)
+    to.note("", said, &more)
+    return
+  }
+  if sort == "commandExecution" {
+    // `command` has the shell around it.
+    let bare = Readings.text(item.at_pointer("/commandActions/0/command"), &spare)
+    to.note("runs", if bare == "" then Readings.text(item.member("command"), &spare) else bare, &more)
+    return
+  }
+  if sort == "fileChange" {
+    to.note("changes", Readings.text(item.at_pointer("/changes/0/path"), &spare), &more)
+    return
+  }
+  if sort == "mcpToolCall" {
+    to.note(Readings.text(item.member("server"), &spare), Readings.text(item.member("tool"), &spare), &more)
+    return
+  }
+  to.note(sort, Readings.text(item.member("query"), &spare), &more)
+}
+
+positional fn tokens_of(v: Json.Value) -> Readings.Tokens {
+  return Readings.Tokens(
+    input = Readings.count(v.member("inputTokens")),
+    cache_writes = Readings.count(v.member("cacheWriteInputTokens")),
+    cache_reads = Readings.count(v.member("cachedInputTokens")),
+    output = Readings.count(v.member("outputTokens")),
+  )
+}
+
+positional fn less(a: u64?, b: u64?) -> u64? {
+  let one = a else { return none }
+  return sat(one - (b else 0))
+}
+
+positional fn without(a: Readings.Tokens, b: Readings.Tokens) -> Readings.Tokens {
+  return Readings.Tokens(
+    input = less(a.input, b.input),
+    cache_writes = less(a.cache_writes, b.cache_writes),
+    cache_reads = less(a.cache_reads, b.cache_reads),
+    output = less(a.output, b.output),
+  )
+}
+
+// Codex counts on through all turns of a session, and can say the same count twice. So the turn has used what the count
+// rose by since the first request of the turn. A session that is resumed tells the count of its last turn first.
+positional fn fold_usage(to: &Readings.Reading, own: Json.Value, spare: &Supplies.Supply) {
+  if Readings.text(own.member("turnId"), &spare) != to.turn.used() { return }
+  let total = tokens_of(own.at_pointer("/tokenUsage/total"))
+  if to.tokens.output == none { to.before = without(total, tokens_of(own.at_pointer("/tokenUsage/last"))) }
+  let used = without(total, to.before)
+  to.tokens = used
+  // Its input holds what came from the cache. Nobody says whether it holds what went there.
+  to.tokens.input = if (used.cache_writes else 0) == 0 then less(used.input, used.cache_reads) else none
+}
+
+// Reads [lines] anew into [t], and tells what they say.
+positional fn read(t: &Readings.Trial, lines: [[u8]]) -> Readings.Told {
+  t.begin()
+  for line in lines { fold(&t.reading, Json.look(line), &t.more, &t.more) }
+  return Readings.told(&t.reading)
+}
+
+const made: [u8] = "{\"id\":2,\"result\":{\"thread\":{\"id\":\"t-1\",\"model\":\"m-1\"}}}"
+const starts: [u8] = "{\"id\":3,\"result\":{\"turn\":{\"id\":\"u-2\",\"status\":\"inProgress\"}}}"
+const runs: [u8] = "{\"method\":\"item/started\",\"params\":{\"item\":{\"type\":\"commandExecution\",\"command\":\"sh -c 'ls'\",\"commandActions\":[{\"type\":\"unknown\",\"command\":\"ls\"}]},\"threadId\":\"t-1\",\"turnId\":\"u-2\"}}"
+const says: [u8] = "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"text\":\"pear\",\"phase\":\"final_answer\"},\"threadId\":\"t-1\"}}"
+const below: [u8] = "{\"method\":\"item/completed\",\"params\":{\"item\":{\"type\":\"agentMessage\",\"text\":\"below\"},\"threadId\":\"t-9\"}}"
+const below_ends: [u8] = "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t-9\",\"turn\":{\"id\":\"u-9\",\"status\":\"completed\"}}}"
+const ends: [u8] = "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t-1\",\"turn\":{\"id\":\"u-2\",\"items\":[],\"status\":\"completed\",\"error\":null}}}"
+const used_before: [u8] = "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"t-1\",\"turnId\":\"u-1\",\"tokenUsage\":{\"total\":{\"inputTokens\":100,\"cachedInputTokens\":60,\"cacheWriteInputTokens\":0,\"outputTokens\":9},\"last\":{\"inputTokens\":50,\"cachedInputTokens\":30,\"cacheWriteInputTokens\":0,\"outputTokens\":4}}}}"
+const used_first: [u8] = "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"t-1\",\"turnId\":\"u-2\",\"tokenUsage\":{\"total\":{\"inputTokens\":170,\"cachedInputTokens\":110,\"cacheWriteInputTokens\":0,\"outputTokens\":12},\"last\":{\"inputTokens\":70,\"cachedInputTokens\":50,\"cacheWriteInputTokens\":0,\"outputTokens\":3}}}}"
+const used_then: [u8] = "{\"method\":\"thread/tokenUsage/updated\",\"params\":{\"threadId\":\"t-1\",\"turnId\":\"u-2\",\"tokenUsage\":{\"total\":{\"inputTokens\":250,\"cachedInputTokens\":180,\"cacheWriteInputTokens\":0,\"outputTokens\":14},\"last\":{\"inputTokens\":80,\"cachedInputTokens\":70,\"cacheWriteInputTokens\":0,\"outputTokens\":2}}}}"
+
+example {
+  let t = stack(Readings.Trial)
+  let a = read(&t, [made, starts, runs])
+  a.session == "t-1" and a.model == "m-1" and a.turn == "u-2" and a.activity == "runs: ls"
+  // What an agent below this one says and ends is not of this turn.
+  let b = read(&t, [made, starts, says, below, below_ends])
+  b.message == "pear" and not b.is_finished
+  let c = read(&t, [made, starts, says, ends])
+  c.is_good and c.message == "pear"
+  // Only what the turn itself used counts, also where Codex says a count twice.
+  let d = read(&t, [made, used_before, starts, used_first, used_first, used_then, ends])
+  d.tokens == Readings.Tokens(input = 30, cache_writes = 0, cache_reads = 120, output = 5)
+}
+
+example {
+  let t = stack(Readings.Trial)
+  let a = read(
+    &t,
+    [
+      made,
+      "{\"method\":\"error\",\"params\":{\"threadId\":\"t-1\",\"willRetry\":true,\"error\":{\"message\":\"lost\"}}}"
+    ],
+  )
+  a.activity == "tries again after: lost" and a.error == ""
+  let b = read(
+    &t,
+    [
+      made,
+      "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t-1\",\"turn\":{\"status\":\"failed\",\"error\":{\"message\":\"Come back later.\",\"codexErrorInfo\":\"usageLimitExceeded\"}}}}"
+    ],
+  )
+  b.is_finished and not b.is_good and b.refusal == "Come back later."
+  let c = read(
+    &t,
+    [
+      made,
+      "{\"method\":\"turn/completed\",\"params\":{\"threadId\":\"t-1\",\"turn\":{\"status\":\"interrupted\",\"error\":null}}}"
+    ],
+  )
+  not c.is_good and c.error == "the turn was interrupted" and c.refusal == ""
+  let d = read(&t, ["{\"id\":2,\"error\":{\"code\":-32600,\"message\":\"no rollout found\"}}"])
+  not d.is_finished and d.error == "no rollout found"
+}

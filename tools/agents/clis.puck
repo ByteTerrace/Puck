@@ -1,0 +1,215 @@
+/// The coding CLIs, and which module knows each: how it is started, how it is talked with, and what its events say.
+module Clis
+import AgyEvents
+import AgyTalks
+import Arenas
+import ClaudeEvents
+import ClaudeTalks
+import CodexEvents
+import CodexTalks
+import Json
+import Lists
+import Readings
+import Supplies
+import Talks
+
+/// A coding CLI.
+export enum Cli: u8 { claude = 0 codex = 1 agy = 2 }
+
+// [asks] is what tells by its exit code whether somebody is signed in.
+struct Known { cli: Cli name: [u8] product: [u8] asks: [u8] }
+const all: [Known; 3] = [
+  Known(cli = .claude, name = "claude", product = "Claude Code", asks = "auth status"),
+  Known(cli = .codex, name = "codex", product = "Codex", asks = "login status"),
+  Known(cli = .agy, name = "agy", product = "Antigravity", asks = "login --status")
+]
+
+/// How many there are.
+export const count: u32 = 3
+
+/// The one with the number [nth].
+export positional fn nth(nth: u32 in 0..3) -> Cli { return all[nth].cli }
+
+/// The name of its program, by which it is called here too.
+export positional fn name_of(cli: Cli) -> [u8] { return all[u8(cli) % 3].name }
+
+/// What its maker calls it.
+export positional fn product_of(cli: Cli) -> [u8] { return all[u8(cli) % 3].product }
+
+/// The words that ask it whether somebody is signed in. It ends with 0 if so.
+export positional fn sign_in_of(cli: Cli) -> [u8] { return all[u8(cli) % 3].asks }
+
+/// The one that [name] means, or `none`.
+export positional fn named(name: [u8]) -> Cli? { return first(for one in all where one.name == name { one.cli }) }
+
+example { named("codex") == .codex and named("gemini") == none and name_of(.agy) == "agy" }
+
+/// The arguments that it is started with for a turn of [order], and [others] of the user behind them, each with a NUL.
+/// The prompt is none of them: it goes to its standard input.
+export positional fn arguments(cli: Cli, order: Talks.Order, others: [[u8]], more: &Supplies.Supply) -> [u8] {
+  let to = stack(Lists.List(u8))
+  match cli {
+    claude {
+      more.push_all(&to, "--print\0--verbose\0--output-format\0stream-json\0--input-format\0stream-json\0")
+      more.push_all(&to, "--replay-user-messages\0--permission-prompts\0none\0")
+      if order.session != "" { more.push_all(&to, more.joined(["--resume\0", order.session, "\0"])) }
+      if order.model != "" { more.push_all(&to, more.joined(["--model\0", order.model, "\0"])) }
+      if order.effort != "" { more.push_all(&to, more.joined(["--effort\0", order.effort, "\0"])) }
+    }
+    codex { more.push_all(&to, "app-server\0") }
+    agy { more.push_all(&to, "acp\0") }
+  }
+  for one in others {
+    more.push_all(&to, one)
+    more.push(&to, 0)
+  }
+  return to.used()
+}
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order())
+  let order = Talks.Order(session = "s", model = "m")
+  arguments(.agy, order, ["--sandbox"], &t.talk.more) == "acp\0--sandbox\0"
+  arguments(
+    .claude,
+    order,
+    [],
+    &t.talk.more,
+  ) == "--print\0--verbose\0--output-format\0stream-json\0--input-format\0stream-json\0--replay-user-messages\0--permission-prompts\0none\0--resume\0s\0--model\0m\0"
+}
+
+/// Reads the line [line] of [cli] into [to]. A line that is no JSON says nothing.
+export positional fn fold(
+  cli: Cli,
+  to: &Readings.Reading,
+  line: [u8],
+  more: &Supplies.Supply,
+  spare: &Supplies.Supply,
+) {
+  let own = looked(line)
+  if not own.is_right { return }
+  let v = own.value
+  match cli {
+    claude { ClaudeEvents.fold(&to, v, &more, &spare) }
+    codex { CodexEvents.fold(&to, v, &more, &spare) }
+    agy { AgyEvents.fold(&to, v, &more, &spare) }
+  }
+}
+
+// A line, and whether it is an object of JSON.
+struct Looked { is_right: bool = false value: Json.Value = Json.Value() }
+
+positional fn looked(line: [u8]) -> Looked {
+  let r = stack(Json.Reader(text = line, allows = .halves))
+  let v = Json.look(line)
+  return Looked(is_right = v.kind() == .object and r.check(), value = v)
+}
+
+/// Reads all whole lines of [bytes] into [to], and returns how many bytes these are. The rest is of a line that has not
+/// come to its end.
+export positional fn fold_all(
+  cli: Cli,
+  to: &Readings.Reading,
+  bytes: [u8],
+  more: &Supplies.Supply,
+  spare: &Arenas.Arena,
+) -> u64 {
+  var from: u64 = 0
+  let work = stack(Supplies.Supply)
+  while from < length(bytes) bound greatest(u32) {
+    let rest = bytes[from..]
+    let end: u64 = first_position(for c in rest where c == '\n') else { break }
+    let mark = spare.mark()
+    work.open(&spare.source)
+    fold(cli, &to, rest[0..end], &more, &work)
+    spare.reset(mark)
+    from = sat(from + end + 1)
+  }
+  return from
+}
+
+/// Begins the talk [t] with [cli].
+export positional fn begin(cli: Cli, t: &Talks.Talk, spare: &Supplies.Supply) {
+  match cli {
+    claude { ClaudeTalks.begin(&t, &spare) }
+    codex { CodexTalks.begin(&t, &spare) }
+    agy { AgyTalks.begin(&t, &spare) }
+  }
+}
+
+/// Takes a line of [cli].
+export positional fn hear(cli: Cli, t: &Talks.Talk, line: [u8], spare: &Supplies.Supply) {
+  let own = looked(line)
+  if not own.is_right { return }
+  let v = own.value
+  match cli {
+    claude { ClaudeTalks.hear(&t, v, &spare) }
+    codex { CodexTalks.hear(&t, v, &spare) }
+    agy { AgyTalks.hear(&t, v, &spare) }
+  }
+}
+
+/// Writes the message [number] with [text], which [Talks.takes_message] has to allow.
+export positional fn tell(cli: Cli, t: &Talks.Talk, number: u32, text: [u8], spare: &Supplies.Supply) {
+  match cli {
+    claude { ClaudeTalks.tell(&t, number, text, &spare) }
+    codex { CodexTalks.tell(&t, number, text, &spare) }
+    agy { AgyTalks.tell(&t, number, text, &spare) }
+  }
+}
+
+// What a turn of each CLI sends, with a line that is no JSON, one with two bytes for a letter, and one without its end.
+const claude_stream: [u8] = """
+{"type":"system","subtype":"init","session_id":"s-1","model":"m-1"}
+no json
+{"type":"assistant","message":{"content":[{"type":"text","text":"p\u00eache é"}]},"parent_tool_use_id":null}
+{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"pêche","usage":{"input_tokens":2,"output_tokens":5}}
+{"type":"sys
+"""
+const codex_stream: [u8] = """
+{"id":2,"result":{"thread":{"id":"s-1","model":"m-1"}}}
+no json
+{"id":3,"result":{"turn":{"id":"u-1"}}}
+{"method":"item/completed","params":{"threadId":"s-1","item":{"type":"agentMessage","text":"p\u00eache"}}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"s-1","turnId":"u-1","tokenUsage":{"total":{"inputTokens":12,"cachedInputTokens":3,"outputTokens":6},"last":{"inputTokens":5,"cachedInputTokens":3,"outputTokens":5}}}}
+{"method":"turn/completed","params":{"threadId":"s-1","turn":{"id":"u-1","status":"completed"}}}
+{"method":"thr
+"""
+const agy_stream: [u8] = """
+{"jsonrpc":"2.0","result":{"sessionId":"s-1","configOptions":[{"id":"model","currentValue":"m-1"}]},"id":2}
+no json
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"pê"},"messageId":"1"}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"che"},"messageId":"1"}}}
+{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":2,"outputTokens":5}},"id":4}
+{"jsonrpc":
+"""
+
+positional fn stream_of(cli: Cli) -> [u8] {
+  return match cli {
+    claude { claude_stream }
+    codex { codex_stream }
+    agy { agy_stream }
+  }
+}
+
+// Wherever a stream is cut, what comes before and what comes behind say together what all of it says, and the same for
+// each CLI. What was read goes through a record between the two.
+property(which: u32 in 0..3, cut: u32 in 0..1024) {
+  let cli = nth(which)
+  let stream = stream_of(cli)
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order())
+  let more = &t.talk.more
+  let spare = stack(Arenas.Arena)
+  spare.over(stack([u8; 16384]))
+  let first = stack(Readings.Reading)
+  let through = fold_all(cli, &first, stream[0..cut] else stream, &more, &spare)
+  let r = stack(Readings.Reading)
+  r.take(Readings.told(&first), &more)
+  let end = sat(through + fold_all(cli, &r, stream[through..] else "", &more, &spare))
+  end < length(stream) and stream[sat(end - 1)] == '\n'
+  r.session.used() == "s-1" and r.model.used() == "m-1" and r.message.used() == "p\u{EA}che"
+  r.is_finished and r.is_good and r.tokens.input == 2 and r.tokens.output == 5
+  not more.short and not spare.lacks
+}

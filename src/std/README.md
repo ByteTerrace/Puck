@@ -18,7 +18,8 @@ A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table]
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
 [fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
-it shows.
+it shows. The [console](contracts/consoles.puck) has its steps and outcomes, and its
+[messages](contracts/consolewires.puck) on the way.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
@@ -188,6 +189,8 @@ Which of two neighbours to take:
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
+- [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
+  for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
   [Xml](text/xml.puck). A key goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give
   `secret` bytes. [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and

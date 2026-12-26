@@ -16,7 +16,8 @@ export const QUEUE_FAMILY_IGNORED: u32 = 0xFFFFFFFF
 
 export flags AccessFlags2: u64 {
   none = 0 color_attachment_write = 0x100 depth_stencil_attachment_read = 0x200 depth_stencil_attachment_write = 0x400
-  shader_storage_read = 0x200000000 shader_storage_write = 0x400000000
+  transfer_read = 0x800 transfer_write = 0x1000 host_read = 0x2000 shader_storage_read = 0x200000000
+  shader_storage_write = 0x400000000
 }
 
 export enum AttachmentLoadOp: i32 { load = 0 clear = 1 }
@@ -25,7 +26,7 @@ export enum AttachmentStoreOp: i32 { store = 0 dont_care = 1 }
 
 export enum BlendFactor: i32 { zero = 0 one = 1 one_minus_src_alpha = 7 }
 
-export flags BufferUsageFlags: u32 { none = 0 storage_buffer = 0x20 }
+export flags BufferUsageFlags: u32 { none = 0 transfer_dst = 2 storage_buffer = 0x20 }
 
 export flags ColorComponentFlags: u32 { none = 0 r = 1 g = 2 b = 4 a = 8 }
 
@@ -50,12 +51,13 @@ export enum Format: i32 { undefined = 0 r8g8b8a8_srgb = 43 b8g8r8a8_unorm = 44 b
 export flags ImageAspectFlags: u32 { none = 0 color = 1 depth = 2 }
 
 export enum ImageLayout: i32 {
-  undefined = 0 color_attachment_optimal = 2 present_src_khr = 1000001002 depth_attachment_optimal = 1000241000
+  undefined = 0 color_attachment_optimal = 2 transfer_src_optimal = 6 present_src_khr = 1000001002
+  depth_attachment_optimal = 1000241000
 }
 
 export enum ImageType: i32 { type_1d = 0 type_2d = 1 }
 
-export flags ImageUsageFlags: u32 { none = 0 color_attachment = 0x10 depth_stencil_attachment = 0x20 }
+export flags ImageUsageFlags: u32 { none = 0 transfer_src = 1 color_attachment = 0x10 depth_stencil_attachment = 0x20 }
 
 export enum ImageViewType: i32 { type_1d = 0 type_2d = 1 }
 
@@ -71,7 +73,7 @@ export enum PipelineExecutableStatisticFormatKHR: i32 { bool32 = 0 float64 = 3 }
 
 export flags PipelineStageFlags2: u64 {
   none = 0 vertex_shader = 8 fragment_shader = 0x80 early_fragment_tests = 0x100 late_fragment_tests = 0x200
-  color_attachment_output = 0x400 compute_shader = 0x800 all_commands = 0x10000
+  color_attachment_output = 0x400 compute_shader = 0x800 all_transfer = 0x1000 host = 0x4000 all_commands = 0x10000
 }
 
 export enum PresentModeKHR: i32 { immediate = 0 fifo = 2 }
@@ -381,6 +383,17 @@ export struct ImageCreateInfo {
 export struct QueryPoolCreateInfo {
   sType: StructureType = .query_pool_create_info pNext: ptr = null flags: u32 = 0 queryType: QueryType = .occlusion
   queryCount: u32 = 0 pipelineStatistics: u32 = 0
+}
+
+export positional struct Offset3D { x: i32 = 0 y: i32 = 0 z: i32 = 0 }
+
+export struct ImageSubresourceLayers {
+  aspectMask: ImageAspectFlags = .none mipLevel: u32 = 0 baseArrayLayer: u32 = 0 layerCount: u32 = 0
+}
+
+export struct BufferImageCopy {
+  bufferOffset: u64 = 0 bufferRowLength: u32 = 0 bufferImageHeight: u32 = 0 imageSubresource: ImageSubresourceLayers
+  imageOffset: Offset3D imageExtent: Extent3D
 }
 
 export struct ComputePipelineCreateInfo {
@@ -742,6 +755,14 @@ foreign c {
   positional fn vkDestroyImage(device: ptr, image: u64, pAllocator: ptr)
   positional fn vkGetImageMemoryRequirements(device: ptr, image: u64, pMemoryRequirements: &MemoryRequirements)
   positional fn vkBindImageMemory(device: ptr, image: u64, memory: u64, memoryOffset: u64) -> i32
+  positional fn vkCmdCopyImageToBuffer(
+    commandBuffer: ptr,
+    srcImage: u64,
+    srcImageLayout: ImageLayout,
+    dstBuffer: u64,
+    regionCount: u32,
+    pRegions: &BufferImageCopy,
+  )
   positional fn vkCreateDescriptorSetLayout(
     device: ptr,
     pCreateInfo: &DescriptorSetLayoutCreateInfo,
@@ -1029,6 +1050,7 @@ const commands = [
   "vkDestroyImage\0",
   "vkGetImageMemoryRequirements\0",
   "vkBindImageMemory\0",
+  "vkCmdCopyImageToBuffer\0",
   "vkCreateDescriptorSetLayout\0",
   "vkDestroyDescriptorSetLayout\0",
   "vkCreateDescriptorPool\0",
@@ -1044,7 +1066,7 @@ const commands = [
 ]
 
 /// A device and the addresses of its commands, which loadDevice looks up once.
-export struct Device { handle: ptr at: [ptr; 65] }
+export struct Device { handle: ptr at: [ptr; 66] }
 
 export positional fn loadDevice(d: &Device, i: &Instance, device: ptr) {
   d.handle = device
@@ -1294,16 +1316,27 @@ export positional fn getImageMemoryRequirements(d: &Device, image: u64, pMemoryR
 export positional fn bindImageMemory(d: &Device, image: u64, memory: u64, memoryOffset: u64) -> Result {
   return known(vkBindImageMemory(d.at[52], d.handle, image, memory, memoryOffset))
 }
+export positional fn cmdCopyImageToBuffer(
+  d: &Device,
+  commandBuffer: ptr,
+  srcImage: u64,
+  srcImageLayout: ImageLayout,
+  dstBuffer: u64,
+  pRegions: BufferImageCopy,
+) {
+  let own = stack(pRegions)
+  vkCmdCopyImageToBuffer(d.at[53], commandBuffer, srcImage, srcImageLayout, dstBuffer, 1, &own)
+}
 export positional fn createDescriptorSetLayout(
   d: &Device,
   pCreateInfo: DescriptorSetLayoutCreateInfo,
   pSetLayout: ptr,
 ) -> Result {
   let own = stack(pCreateInfo)
-  return known(vkCreateDescriptorSetLayout(d.at[53], d.handle, &own, null, pSetLayout))
+  return known(vkCreateDescriptorSetLayout(d.at[54], d.handle, &own, null, pSetLayout))
 }
 export positional fn destroyDescriptorSetLayout(d: &Device, descriptorSetLayout: u64) {
-  vkDestroyDescriptorSetLayout(d.at[54], d.handle, descriptorSetLayout, null)
+  vkDestroyDescriptorSetLayout(d.at[55], d.handle, descriptorSetLayout, null)
 }
 export positional fn createDescriptorPool(
   d: &Device,
@@ -1311,10 +1344,10 @@ export positional fn createDescriptorPool(
   pDescriptorPool: ptr,
 ) -> Result {
   let own = stack(pCreateInfo)
-  return known(vkCreateDescriptorPool(d.at[55], d.handle, &own, null, pDescriptorPool))
+  return known(vkCreateDescriptorPool(d.at[56], d.handle, &own, null, pDescriptorPool))
 }
 export positional fn destroyDescriptorPool(d: &Device, descriptorPool: u64) {
-  vkDestroyDescriptorPool(d.at[56], d.handle, descriptorPool, null)
+  vkDestroyDescriptorPool(d.at[57], d.handle, descriptorPool, null)
 }
 export positional fn allocateDescriptorSets(
   d: &Device,
@@ -1322,7 +1355,7 @@ export positional fn allocateDescriptorSets(
   pDescriptorSets: ptr,
 ) -> Result {
   let own = stack(pAllocateInfo)
-  return known(vkAllocateDescriptorSets(d.at[57], d.handle, &own, pDescriptorSets))
+  return known(vkAllocateDescriptorSets(d.at[58], d.handle, &own, pDescriptorSets))
 }
 export positional fn updateDescriptorSets(
   d: &Device,
@@ -1331,7 +1364,7 @@ export positional fn updateDescriptorSets(
   pDescriptorCopies: ptr,
 ) {
   let own = stack(pDescriptorWrites)
-  vkUpdateDescriptorSets(d.at[58], d.handle, 1, &own, descriptorCopyCount, pDescriptorCopies)
+  vkUpdateDescriptorSets(d.at[59], d.handle, 1, &own, descriptorCopyCount, pDescriptorCopies)
 }
 export positional fn cmdBindDescriptorSets(
   d: &Device,
@@ -1345,7 +1378,7 @@ export positional fn cmdBindDescriptorSets(
   pDynamicOffsets: ptr,
 ) {
   vkCmdBindDescriptorSets(
-    d.at[59],
+    d.at[60],
     commandBuffer,
     pipelineBindPoint,
     layout,
@@ -1358,10 +1391,10 @@ export positional fn cmdBindDescriptorSets(
 }
 export positional fn createQueryPool(d: &Device, pCreateInfo: QueryPoolCreateInfo, pQueryPool: ptr) -> Result {
   let own = stack(pCreateInfo)
-  return known(vkCreateQueryPool(d.at[60], d.handle, &own, null, pQueryPool))
+  return known(vkCreateQueryPool(d.at[61], d.handle, &own, null, pQueryPool))
 }
 export positional fn destroyQueryPool(d: &Device, queryPool: u64) {
-  vkDestroyQueryPool(d.at[61], d.handle, queryPool, null)
+  vkDestroyQueryPool(d.at[62], d.handle, queryPool, null)
 }
 export positional fn cmdResetQueryPool(
   d: &Device,
@@ -1370,7 +1403,7 @@ export positional fn cmdResetQueryPool(
   firstQuery: u32,
   queryCount: u32,
 ) {
-  vkCmdResetQueryPool(d.at[62], commandBuffer, queryPool, firstQuery, queryCount)
+  vkCmdResetQueryPool(d.at[63], commandBuffer, queryPool, firstQuery, queryCount)
 }
 export positional fn cmdWriteTimestamp2(
   d: &Device,
@@ -1379,7 +1412,7 @@ export positional fn cmdWriteTimestamp2(
   queryPool: u64,
   query: u32,
 ) {
-  vkCmdWriteTimestamp2(d.at[63], commandBuffer, stage, queryPool, query)
+  vkCmdWriteTimestamp2(d.at[64], commandBuffer, stage, queryPool, query)
 }
 export positional fn getQueryPoolResults(
   d: &Device,
@@ -1392,7 +1425,7 @@ export positional fn getQueryPoolResults(
   flags: QueryResultFlags,
 ) -> Result {
   return known(vkGetQueryPoolResults(
-    d.at[64],
+    d.at[65],
     d.handle,
     queryPool,
     firstQuery,

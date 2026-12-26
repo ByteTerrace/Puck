@@ -128,7 +128,8 @@ off       field
 100       u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
                                   bit 2 'network': the world in the window may send and get datagrams (spec/input.md §9),
                                   bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7),
-                                  bit 4 'apart': the worlds of a replay leave no entry in the index, and without bit 1 nothing at all (spec/release.md §4); all other bits zero
+                                  bit 4 'apart': the worlds of a replay leave no entry in the index, and without bit 1 nothing at all (spec/release.md §4),
+                                  bit 5 'paused': no world ticks before the console says so (spec/console.md §1); all other bits zero
 104       u64 ticks               ticks since its start or resume that the first world takes, with no clock, before the node ends
                                   (which worlds count: spec/input.md §5); 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
@@ -241,6 +242,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 31 each fn(u32,u64,ptr,ptr,ptr)->()
 32 recall fn(ptr,u32,ptr)->u32
 33 code fn(ptr,u64,ptr,ptr)->u32
+34 console fn()->ptr
 ```
 
 | Calls | Contract |
@@ -262,6 +264,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
 | `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
 | `recall` | Look up a 144-byte identity in the index, including sleeping worlds. Assign its save place and return two checkpoint digests, newer first. Return 0 if found, 1 if absent or 4 if unreadable. |
+| `console` | The [desk](console.md#5-the-endpoint) of the console, or null while it is not open. It never goes away again. |
 | `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers, which take them in that order. No call may depend on another. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
 | `attempt` | [Protect](#9-a-fault-in-the-code-of-a-world) `target(context)` of type `fn(ptr)->()` on up to 16 threads with sufficient stack. Calls cannot nest. Return 0 on success or the UTF-8 byte count in the 256-byte error buffer on a fault in the specified plan. |
 
@@ -286,7 +289,7 @@ Read the bell before the quit word each turn to catch a simultaneous wake.
 logoff, shutdown, session end and `Local\puck-quit-<pid>`.
 With `--owner <bond>` both also read a pipe that the program which started the
 launcher holds open, and treat its end as one of these: the worlds are saved
-even if that program was killed.
+even if that program was killed. A byte `c` in the pipe opens the [console](console.md#5-the-endpoint).
 
 ## 6. Gates and retirement epochs
 
