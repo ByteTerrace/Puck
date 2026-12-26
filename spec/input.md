@@ -116,7 +116,8 @@ copies what arrives into sealed input. Worlds share no mutable state.
 
 **Instants.** Seal all due worlds before ticking any. Each sees the last completed tick
 of its peers. A world exports nothing until its first tick. Fresh worlds start together.
-A fixed run ends after the entire instant in which the first world reaches the requested count.
+A fixed run ends after the entire instant in which the first world reaches the requested count of ticks since its start
+or resume. A world that a question started counts only if it plays a replay in bytes.
 
 Bind `W.x` to the first standalone `W` in [boot order](abi.md#entry-points).
 Use its export only if the name and layouts match, else the port gets nothing (`NOD30`). Omit unchanged routes and already sampled ticks.

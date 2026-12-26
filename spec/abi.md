@@ -118,7 +118,8 @@ off       field
                                   bit 2 'network': the world in the window may send and get datagrams (spec/input.md §9),
                                   bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7),
                                   bit 4 'apart': the worlds of a replay leave no entry in the index (spec/input.md §10); all other bits zero
-104       u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
+104       u64 ticks               ticks since its start or resume that the first world takes, with no clock, before the node ends
+                                  (which worlds count: spec/input.md §5); 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 120       D   replay              hash of the text whose players play all worlds (spec/input.md §10), or zero for live devices
 152       n world entries, 280 bytes each, sorted by family then nonce, each once:
