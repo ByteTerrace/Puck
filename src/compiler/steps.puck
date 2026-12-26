@@ -79,6 +79,7 @@ export enum Class: u8 {
   placeless = 'H'      /// No address.
   integer = 'I'        /// One whole number.
   bits = 'W'           /// One u32 or u64.
+  shared = 's'         /// One u8, u16, u32 or u64.
   double = 'D'         /// One u64 or i64.
   carrying = 'Z'       /// One u32, i32, u64 or i64.
   vector = 'V'
@@ -231,6 +232,8 @@ export const all: [Row] = [
   ("atomic.exchange", .exchange, " t, v + n, v", .said, "Wprr0"),
   ("atomic.add", .exchange_add, " t, v + n, v", .said, "Wprr0"),
   ("stamp", .stamp, " t, v + n, v", .said, "Wprr0"),
+  ("load.acquire", .load_acquire, " t, v + n", .said, "sp0"),
+  ("store.release", .store_release, " v + n, v", .nothing, "ps0"),
   ("atomic.swap_if", .exchange_if, " t, v + n, v, v", .said, "Wprr0"),
   ("offset", .offset, " v + ndx", .pointer, "pw"),
   ("push", .push, " B.M : t", .said, "."),

@@ -136,6 +136,8 @@ positional fn is_function(c: &Checking.Checking, callee: u32) -> bool {
       or name == "atomic_add"
       or name == "atomic_exchange"
       or name == "atomic_compare_exchange"
+      or name == "load_acquire"
+      or name == "store_release"
 }
 
 // Whether [node] is the same wherever it stands: it names nothing and calls nothing.

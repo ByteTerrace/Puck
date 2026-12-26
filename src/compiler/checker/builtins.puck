@@ -32,7 +32,7 @@ export enum Does: u8 {
   store = 16     /// Writes a number to bytes.
   address = 17   /// Says where something lies.
   claim = 18     /// Makes a view of an address.
-  share = 19     /// Changes a number that threads share.
+  share = 19     /// Changes a number that threads share, or reads or writes it in the order of its thread.
   turn = 20      /// Turns the bits of a number around.
   swap = 21      /// Turns the order of the bytes around.
   spread = 22    /// Moves bits to those of a mask, or from there.
@@ -152,6 +152,8 @@ export const rows: [Row] = [
     words = " at expected value",
     is = BuiltIn(does = .swap_if, op = .exchange_if, takes = 4, is_raw = true),
   ),
+  Row(text = "load_acquire", is = BuiltIn(does = .share, op = .load_acquire, takes = 2, is_raw = true)),
+  Row(text = "store_release", is = BuiltIn(does = .share, op = .store_release, takes = 3, is_raw = true)),
   Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
   Row(text = "pause", is = BuiltIn(does = .rest, op = .pause, takes = 0)),
   Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),

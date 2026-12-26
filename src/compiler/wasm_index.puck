@@ -61,7 +61,9 @@ i64x2.bitmask FD C4 v i; i64x2.shl FD CB vi v; i64x2.shr_u FD CD vi v; i64x2.add
 i64x2.sub FD D1 vv v; i64x2.mul FD D5 vv v; i64x2.eq FD D6 vv v; i64x2.gt_s FD D9 vv v;
 i64x2.extmul_low_i32x4_s FD DC vv v; i64x2.extmul_high_i32x4_s FD DD vv v; i64x2.extmul_low_i32x4_u FD DE vv v;
 i64x2.extmul_high_i32x4_u FD DF vv v;
-i32.atomic.load FE 10 l i; i64.atomic.load FE 11 l l; i32.atomic.rmw.add FE 1E li i; i64.atomic.rmw.add FE 1F ll l;
+i32.atomic.load FE 10 l i; i64.atomic.load FE 11 l l; i32.atomic.load8_u FE 12 l i; i32.atomic.load16_u FE 13 l i;
+i32.atomic.store FE 17 li _; i64.atomic.store FE 18 ll _; i32.atomic.store8 FE 19 li _; i32.atomic.store16 FE 1A li _;
+i32.atomic.rmw.add FE 1E li i; i64.atomic.rmw.add FE 1F ll l;
 i32.atomic.rmw.xchg FE 41 li i; i64.atomic.rmw.xchg FE 42 ll l; i32.atomic.rmw.cmpxchg FE 48 lii i;
 i64.atomic.rmw.cmpxchg FE 49 lll l;
 """

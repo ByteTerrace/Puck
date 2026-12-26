@@ -72,7 +72,9 @@ and wait with `memory.atomic.wait32`. They have to be there before the program b
 the page works.
 
 Plain loads and stores of two workers have no order. A word that says something to another worker is written and read by
-the [atomic steps](pir.md#34-words-that-threads-share).
+the [atomic steps](pir.md#34-words-that-threads-share), or by `store_release` and `load_acquire`, which are
+`atomic.store` and `atomic.load` here. Like the atomic steps they stop the page at an address that is no multiple of
+the size.
 
 ## 4. Modules
 

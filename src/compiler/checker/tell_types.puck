@@ -2993,6 +2993,8 @@ export positional fn atomic_type(c: &Checking.Checking, node: u32) {
     at.start,
     at.end,
     if add then "`{a}` needs `u32` or `u64`, but found `{}`"
+        else if c.word(node, 0) == "load_acquire" or c.word(node, 0) == "store_release"
+        then "`{a}` needs `u8`, `u16`, `u32`, `u64` or an enum or flags stored in one of them, but found `{}`"
         else "`{a}` needs `u32`, `u64` or an enum or flags stored in one of them, but found `{}`",
     c.word(node, 0),
     "",

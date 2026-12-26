@@ -420,10 +420,12 @@ export enum Form: u16 {
   aes_inverse_last_round = 364
   aes_key_words = 365
   aes_inverse_mix = 366
+  load_acquire = 367
+  store_release = 368
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 367
+export const named: u32 = 369
 
 positional struct Named { form: Form text: [u8] }
 
@@ -891,7 +893,12 @@ const texts: [Named] = [
   (.aes_inverse_round, "mov d a; aesdec.16 d b"),
   (.aes_inverse_last_round, "mov d a; aesdeclast.16 d b"),
   (.aes_key_words, "aeskeygenassist.16 d a 0"),
-  (.aes_inverse_mix, "aesimc.16 d a")
+  (.aes_inverse_mix, "aesimc.16 d a"),
+  // A word that threads share. A plain move keeps the order that these two promise, since no load of x86-64 passes an
+  // earlier load and no store an earlier store (Intel SDM 3A §11.2.2). They stand apart so that nothing joins them to a
+  // neighbour or moves one.
+  (.load_acquire, "mov d a"),
+  (.store_release, "mov.s a b")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

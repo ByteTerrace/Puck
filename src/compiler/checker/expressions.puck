@@ -4462,9 +4462,14 @@ positional fn native(
     address { return address(&c, first, node) }
     claim { return claimed(&c, first, node) }
     share {
+      let above = c.kind(wrap(node - 1))
+      if of.op == .store_release and above != .Call and above != .Value { return TellTypes.no_value(&c, node) }
       let type = Records.said(&c, memory_type(&c, first))
       if Lanes.count(&c, type.type) > 1 { return never(&c, .numbers_of_other_types_in_memory, node) }
       let at = fitted(&c, argument(&c, node, 1), an_address(&c))
+      if of.op == .load_acquire {
+        return Addresses.shared(&c, of.op, type, at, Checking.Found(), Checking.Found(), node)
+      }
       return Addresses.shared(&c, of.op, type, at, Checking.Found(), fitted(&c, argument(&c, node, 2), type), node)
     }
     swap_if {

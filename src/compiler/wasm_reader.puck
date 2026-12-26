@@ -747,27 +747,47 @@ positional fn root(w: &Work, c: &Edited.Code) {
   w.push(&c, 'l', w.put(&c, .select, stack([is_odd, more, lower]), long))
 }
 
-// Reads and writes a word that threads share in one step, or only reads it for `load`.
+// Reads and writes a word that threads share in one step.
 positional fn atomic(w: &Work, c: &Edited.Code, n: &WasmRules.Next, op: Pir.Op) {
   let letter = n.gives[0] else 'i'
   let type = type_of(letter)
   w.must(n.number == (if letter == 'l' then 3 else 2), "a word that threads share has another alignment")
-  let last = if op == .load then nowhere else w.take_whole(&c, letter)
+  let last = w.take_whole(&c, letter)
   let first = if op == .exchange_if then w.take_whole(&c, letter) else nowhere
   let at = w.take_whole(&c, 'l')
   // A browser stops at an address that is no multiple of the size.
   let whole = w.put(&c, .add, stack([at, w.constant(&c, n.more, long)]), long)
   let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, if letter == 'l' then 7 else 3, long)]), long)
   w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
-  if op == .load {
-    w.push(&c, letter, w.read_at(&c, at, n.more, type.kind))
-    return
-  }
   let there = w.put(&c, .convert, stack([at]), address)
   let row = Pir.Step(op = op, number = wrap(n.more))
   let made = if op == .exchange_if then w.put_row(&c, row, stack([there, first, last]), type)
       else w.put_row(&c, row, stack([there, last]), type)
   w.push(&c, letter, made)
+}
+
+// Reads a word of [kind] that threads share, or writes one, in the order that such a step keeps.
+positional fn in_order(w: &Work, c: &Edited.Code, n: &WasmRules.Next, kind: Kinds.Kind, writes: bool) {
+  let bytes = kind.bytes()
+  let power: u32 = if bytes == 8 then 3 else if bytes == 4 then 2 else if bytes == 2 then 1 else 0
+  w.must(n.number == power, "a word that threads share has another alignment")
+  let letter: u8 = if bytes == 8 then 'l' else 'i'
+  var value = if writes then w.take_whole(&c, letter) else nowhere
+  let at = w.take_whole(&c, 'l')
+  // A browser stops at an address that is no multiple of the size.
+  let whole = w.put(&c, .add, stack([at, w.constant(&c, n.more, long)]), long)
+  let past = w.put(&c, .bits_and, stack([whole, w.constant(&c, (1u64 << power) - 1, long)]), long)
+  w.stop_if(&c, w.put(&c, .unequal, stack([past, w.constant(&c, 0, long)]), truth), .unaligned)
+  let there = w.put(&c, .convert, stack([at]), address)
+  if writes {
+    if type_of(letter).kind != kind { value = w.put(&c, .wrap, stack([value]), Pir.single(kind = kind)) }
+    if w.live {
+      let _ = c.append(Pir.Step(op = .store_release, number = wrap(n.more)), stack([there, value]), [], w.here)
+    }
+    return
+  }
+  let made = w.put_row(&c, Pir.Step(op = .load_acquire, number = wrap(n.more)), stack([there]), Pir.single(kind = kind))
+  w.push(&c, letter, if type_of(letter).kind == kind then made else w.widened(&c, made, kind, type_of(letter)))
 }
 
 positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmRules.Next) {
@@ -796,8 +816,16 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmR
     select { w.select(&c) }
     local_get, local_set, local_tee { w.use_local(&c, &n) }
     global_get, global_set { w.global(&c, &b, &n) }
-    i32_load, i32_atomic_load { if n.op == .i32_load { w.load_as(&c, &n, .u32) } else { w.atomic(&c, &n, .load) } }
-    i64_load, i64_atomic_load { if n.op == .i64_load { w.load_as(&c, &n, .u64) } else { w.atomic(&c, &n, .load) } }
+    i32_load { w.load_as(&c, &n, .u32) }
+    i64_load { w.load_as(&c, &n, .u64) }
+    i32_atomic_load { w.in_order(&c, &n, .u32, false) }
+    i64_atomic_load { w.in_order(&c, &n, .u64, false) }
+    i32_atomic_load8_u { w.in_order(&c, &n, .u8, false) }
+    i32_atomic_load16_u { w.in_order(&c, &n, .u16, false) }
+    i32_atomic_store { w.in_order(&c, &n, .u32, true) }
+    i64_atomic_store { w.in_order(&c, &n, .u64, true) }
+    i32_atomic_store8 { w.in_order(&c, &n, .u8, true) }
+    i32_atomic_store16 { w.in_order(&c, &n, .u16, true) }
     f32_load { w.load_as(&c, &n, .float32) }
     i32_load8_s { w.load_as(&c, &n, .i8) }
     i32_load8_u { w.load_as(&c, &n, .u8) }

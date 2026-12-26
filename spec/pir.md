@@ -164,6 +164,19 @@ order of `clamp` bounds (`FIX04` or `FIX06`).
 
 `atomic.exchange`, `atomic.add` (mod `2^w`), and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on ISA 1).
 In `node` code, aligned 1/2/4/8-byte plain `load`/`store` preserve x86-TSO ordering (loads never pass loads, stores never pass stores/loads; only loads may pass earlier stores to different addresses, never across atomics).
+
+Two more steps read and write a naturally aligned `u8`, `u16`, `u32` or `u64` and say which order counts:
+
+| Step | Promise |
+|---|---|
+| `%x = load.acquire u32, %p + n` | Every later load and store of the thread comes after it. If it reads what a `store.release` or an atomic step wrote, the thread sees all that the writer stored before that. |
+| `store.release %p + n, %x` | Every earlier load and store of the thread comes before it. No load behind it is promised to come after it, a `load.acquire` neither: a writer that stores one word and then reads another, against a reader that does the same the other way round, takes an atomic step on each side. |
+
+They are `node` only and stand among loads and stores as an atomic step does: no pass moves a load or a store across
+one, leaves out a store in front of one, or takes what was read in front of one for what is read behind it. On x86-64
+both are a `mov`, whose loads and stores keep this order by themselves (Intel SDM 3A §11.2.2), in WebAssembly
+`atomic.load` and `atomic.store`, and the interpreter, which runs one thread, takes them as a load and a store.
+
 `load loose` and `store loose` read and write the members of a struct that is read or written whole, or the words of a `u256` or `i256`. No other thread
 has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them,
 and [`Contents`](../src/compiler/contents.puck) leaves out those that find or leave what is known to be there.

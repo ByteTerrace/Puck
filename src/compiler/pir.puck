@@ -247,35 +247,42 @@ export enum Op: u8 {
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
   stamp = 118
-  exchange_if = 119       /// Writes the third there if the second was there, and gives what was.
+  /// Reads at an address and [Step.number] bytes a word of 1, 2, 4 or 8 bytes that threads share. Every later load and
+  /// store of the thread comes after it. If it reads what an [Op.store_release] or a step that changes such a word in
+  /// one go wrote, the thread sees all that the writer stored before that (`spec/pir.md` §3.4).
+  load_acquire = 119
+  /// Writes the second at the first and [Step.number] bytes, a word of 1, 2, 4 or 8 bytes that threads share. Every
+  /// earlier load and store of the thread comes before it.
+  store_release = 120
+  exchange_if = 121       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 120
-  push = 121              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 122           /// Ends a fragment without a colour.
-  shown = 123             /// Reads a word of the snapshot.
-  computed = 124          /// Reads an element of what a compute stage wrote.
-  lookup = 125            /// Reads an element of the table [Step.symbol].
-  address = 126           /// Gives the address of [Step.symbol].
+  offset = 122
+  push = 123              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 124           /// Ends a fragment without a colour.
+  shown = 125             /// Reads a word of the snapshot.
+  computed = 126          /// Reads an element of what a compute stage wrote.
+  lookup = 127            /// Reads an element of the table [Step.symbol].
+  address = 128           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 127
-  index = 128             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 129              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 130      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 129
+  index = 130             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 131              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 132      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 131
-  branch = 132            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 133
+  branch = 134            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 133
-  pause = 134             /// Lets a little time pass and leaves the core to the thread beside this one.
-  fault = 135             /// Ends the program with the message at an address.
-  yield = 136             /// Ends a region of a [Op.branch] with its results.
+  loop = 135
+  pause = 136             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 137             /// Ends the program with the message at an address.
+  yield = 138             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 137
-  leave = 138             /// Ends the function with its results.
+  next = 139
+  leave = 140             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 139
+  rank = 141
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.

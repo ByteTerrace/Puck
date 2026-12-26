@@ -401,7 +401,8 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     let first = (values[(reads[0] else Pir.nowhere)] else Pir.Value(type = own)).type
     let second = (values[(reads[1] else Pir.nowhere)] else Pir.Value(type = first)).type
     let numbers = step.extra.of(b.numbers) else []
-    row.plan(step, if op == .store or op == .store_lanes then first else own, first, second, numbers)
+    let stored = if op == .store or op == .store_lanes then first else if op == .store_release then second else own
+    row.plan(step, stored, first, second, numbers)
     // One lane of a vector, or all of them but for one that comes from elsewhere, are lanes to copy.
     if op == .extract and own.lanes == 1 and step.number >= 0 and step.number < first.lanes {
       row.op = .vector
@@ -461,7 +462,8 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     // What is counted goes the other way.
     if length(r.seen) != 0 and (row.op == .nothing or row.op.within(.branch, .next) or row.op == .loop) { continue }
     let numbers = step.extra.of(b.numbers) else []
-    quick[k].plan_quick(&row, step, if step.op == .store then first else own, first, second, numbers)
+    let stored = if step.op == .store then first else if step.op == .store_release then second else own
+    quick[k].plan_quick(&row, step, stored, first, second, numbers)
     quick[k].plan_way(&row, rows, r.sources.used(), k)
   }
   size.quick = quick
@@ -2102,6 +2104,18 @@ positional fn reaches(r: &Run) -> Stop {
     r.asked = moved(x, row.number)
     if not r.writes(r.asked, &row, [0]) { return .astray }
     lanes[row.to] = 0 else { return .unknown }
+  } else if op == .load_acquire or op == .store_release {
+    // One thread runs here, so its loads and stores have their order already.
+    let to = moved(x, row.number)
+    r.asked = to
+    if op == .store_release {
+      let new: u128 = y
+      if not r.writes(to, &row, [new]) { return .astray }
+    } else {
+      let was = stack([u128; 1])
+      if not r.reads(to, &row, &was) { return .astray }
+      lanes[row.to] = was[0] else { return .unknown }
+    }
   } else if op == .exchange or op == .exchange_add or op == .exchange_if {
     let to = moved(x, row.number)
     r.asked = to
