@@ -1,0 +1,20 @@
+/// Lists that a pass empties for the next function. They stand apart from [Edited], which calls modules that have
+/// cells: who calls a function that leaves a type open makes its code, and can do so only where all that it calls
+/// travels.
+module Emptied
+import Lists
+import Supplies
+
+/// Has [of] hold nothing. Its room stays if [rooms] says so.
+export positional fn empty(of: &Lists.List(T), rooms: bool) where T in any {
+  if rooms { of.clear() } else { of = Lists.List(memory = []) }
+}
+
+/// Has [of] hold nothing, in new room of [from] for as much as it held, or for half of what it had room for if that is
+/// more. The functions of a module are a few large ones and many small ones: so a list seldom has to grow, which would
+/// copy it and leave its old room behind, and what a large one took is soon given up.
+export positional fn begin_again(of: &Lists.List(T), from: &Supplies.Supply) where T in zeroed {
+  let least = max(of.count, length(of.memory) / 2)
+  of = Lists.List(memory = [])
+  from.reserve(&of, least)
+}

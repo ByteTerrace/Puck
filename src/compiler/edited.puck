@@ -16,6 +16,7 @@
 ///     }
 module Edited
 import Arenas
+import Emptied
 import Evaluator
 import Holders
 import Lists
@@ -819,20 +820,6 @@ positional fn twin(c: &Code, of: u32, owner: u32, tag: [u8], number: u32) -> u32
 
 // ---- In and out
 
-/// Has [of] hold nothing. Its room stays if [rooms] says so.
-export positional fn empty(of: &Lists.List(T), rooms: bool) where T in any {
-  if rooms { of.clear() } else { of = Lists.List(memory = []) }
-}
-
-/// Has [of] hold nothing, in new room of [from] for as much as it held, or for half of what it had room for if that is
-/// more. The functions of a module are a few large ones and many small ones: so a list seldom has to grow, which would
-/// copy it and leave its old room behind, and what a large one took is soon given up.
-export positional fn begin_again(of: &Lists.List(T), from: &Supplies.Supply) where T in zeroed {
-  let least = max(of.count, length(of.memory) / 2)
-  of = Lists.List(memory = [])
-  from.reserve(&of, least)
-}
-
 /// Has [c] and [to] hold nothing. Their rooms stay if [rooms] says so. Otherwise a reset of the arena has taken these
 /// from them, and they get new ones. A room that had no memory stays short, so that a pass which begins behind another
 /// one does not hide what that lacked: whoever begins with other code opens it again.
@@ -860,7 +847,7 @@ export positional fn forget(c: &Code, to: &Written, rooms: bool) {
 }
 
 positional fn start_over(of: &Lists.List(T), from: &Supplies.Supply, rooms: bool) where T in zeroed {
-  if rooms { of.clear() } else { begin_again(&of, &from) }
+  if rooms { of.clear() } else { Emptied.begin_again(&of, &from) }
 }
 
 /// Has [c] and [to] hold nothing, for the next function of a module: all that lies in [Code.room] is gone.
@@ -945,10 +932,10 @@ export struct Written {
 /// Writes the steps that stand in [root], which belongs to no step, in their order. The numbers and names are those of
 /// [c]. Returns `false` if there is no room.
 export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
-  empty(&to.steps, true)
-  empty(&to.values, true)
-  empty(&to.regions, true)
-  empty(&to.operands, true)
+  Emptied.empty(&to.steps, true)
+  Emptied.empty(&to.values, true)
+  Emptied.empty(&to.regions, true)
+  Emptied.empty(&to.operands, true)
   let from = &c.room.from
   // By value its number and 1, or 0 as long as nothing gave it.
   let values: &[u32] = c.room.zeros(c.values.count)

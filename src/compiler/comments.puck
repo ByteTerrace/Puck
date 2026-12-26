@@ -2,7 +2,7 @@
 /// "Documentation"). It is `raw` because the trees of other files lie at addresses.
 raw module Comments
 import Builtins
-import Edited
+import Emptied
 import Files
 import Grammar
 import Kinds
@@ -204,7 +204,7 @@ positional fn around(tree: &Grammar.Tree, token: u32) -> Around {
 positional fn put_here(c: &Check, room: &Supplies.Supply, token: u32) {
   if c.here_for == token { return }
   c.here_for = token
-  Edited.empty(&c.here, true)
+  Emptied.empty(&c.here, true)
   let tree = &tree_at(c.file)[0].tree
   let at = around(&tree, token)
   if at.top == nowhere { return }
@@ -250,7 +250,7 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
     if not is_first {
       // What the host offers is in no module.
       if is_host(goal) { return Led(found = true) }
-      Edited.empty(&c.offers, true)
+      Emptied.empty(&c.offers, true)
       put_within(&c, &room, goal, &c.offers)
     }
     let offered = if is_first then c.here.used() else c.offers.used()
@@ -293,7 +293,7 @@ positional fn lead(c: &Check, room: &Supplies.Supply, token: u32, path: [u8]) ->
         if is_first { for one in c.tops { if Spellings.closer(part, one.name, led.near) { led.near = one.name } } }
       }
       if home != "" and goal.item == goal.top {
-        Edited.empty(&c.offers, true)
+        Emptied.empty(&c.offers, true)
         put_items(&room, &tree_at(goal.file)[0].tree, &c.offers, goal, true)
         if any(for one in c.offers.used() { one.name == part }) { led.hidden = home }
       }

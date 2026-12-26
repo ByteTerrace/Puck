@@ -496,7 +496,8 @@ A struct can take just a lane parameter, as in `Box(3)`.
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
-Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions. A `raw` module
+Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions,
+also where only a type around `T` is a parameter, as in `&List(T)` (`T040`). A `raw` module
 exports [one that leaves something open](#a-type-left-open) to other raw modules.
 
 ### Behaviour handed to a function

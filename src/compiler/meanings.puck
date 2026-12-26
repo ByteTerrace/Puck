@@ -5,7 +5,7 @@
 /// Where a step comes from, what a `workload` measured and the text of a stop do not count here.
 module Meanings
 import Arenas
-import Edited
+import Emptied
 import Graphs
 import Lists
 import Merged
@@ -50,7 +50,7 @@ export positional fn read(m: &Pir.Module, room: &Supplies.Supply, to: &Known) {
   r.place = room.zeros(u64(m.symbols.count) + 1)
   to.references = room.zeros(m.functions.count)
   to.spans = room.zeros(m.functions.count)
-  Edited.empty(&to.met, true)
+  Emptied.empty(&to.met, true)
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }

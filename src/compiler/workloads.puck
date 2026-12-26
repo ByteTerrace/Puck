@@ -10,6 +10,7 @@ import Checking
 import Costs
 import Drawn
 import Edited
+import Emptied
 import Inliner
 import Interpreter
 import Lists
@@ -72,8 +73,8 @@ positional fn seed(d: &Dice, name: [u8]) {
 
 // Draws each number evenly within its range.
 positional fn draw(i: &Drawn.Inputs, r: &Supplies.Supply, d: &Dice, to: &Drawn.Input) {
-  Edited.empty(&to.numbers, true)
-  Edited.empty(&to.runs, true)
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
   for one in i.items.used() {
     var n: u256 = 0
     for _ in 0..5 { n = (n << 32) | roll(&d) }

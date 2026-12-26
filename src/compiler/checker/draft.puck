@@ -12,6 +12,7 @@ module Draft
 import Bounds
 import Edges
 import Edited
+import Emptied
 import Evaluator
 import Kinds
 import Lists
@@ -169,21 +170,21 @@ export positional fn take_memory(d: &Draft, by: &Pages.System, first: u64) -> bo
 export positional fn begin(d: &Draft, to: &Edited.Written) {
   d.code.arena.reset_keeping(to = 0, spare = Edited.between)
   d.code.forget(&to, false)
-  Edited.begin_again(&d.about, &d.code.room)
-  Edited.begin_again(&d.constants, &d.code.room)
-  Edited.begin_again(&d.around, &d.code.room)
-  Edited.begin_again(&d.given, &d.code.room)
-  Edited.begin_again(&d.reaches, &d.code.room)
-  Edited.begin_again(&d.overs, &d.code.room)
-  Edited.begin_again(&d.lanes, &d.code.room)
-  Edited.begin_again(&d.ends, &d.code.room)
-  Edited.begin_again(&d.terms, &d.code.room)
-  Edited.begin_again(&d.words, &d.code.room)
-  Edited.begin_again(&d.apart, &d.code.room)
-  Edited.begin_again(&d.early, &d.code.room)
-  Edited.begin_again(&d.copied, &d.code.room)
+  Emptied.begin_again(&d.about, &d.code.room)
+  Emptied.begin_again(&d.constants, &d.code.room)
+  Emptied.begin_again(&d.around, &d.code.room)
+  Emptied.begin_again(&d.given, &d.code.room)
+  Emptied.begin_again(&d.reaches, &d.code.room)
+  Emptied.begin_again(&d.overs, &d.code.room)
+  Emptied.begin_again(&d.lanes, &d.code.room)
+  Emptied.begin_again(&d.ends, &d.code.room)
+  Emptied.begin_again(&d.terms, &d.code.room)
+  Emptied.begin_again(&d.words, &d.code.room)
+  Emptied.begin_again(&d.apart, &d.code.room)
+  Emptied.begin_again(&d.early, &d.code.room)
+  Emptied.begin_again(&d.copied, &d.code.room)
   d.secrets.begin(&d.code.room)
-  Edited.begin_again(&d.publics, &d.code.room)
+  Emptied.begin_again(&d.publics, &d.code.room)
   d.region = d.code.region(nowhere)
 }
 

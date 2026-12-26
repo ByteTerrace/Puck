@@ -31,6 +31,7 @@ import Crews
 import Derived
 import Checking
 import Edited
+import Emptied
 import Excerpts
 import Files
 import Grammar
@@ -2139,8 +2140,8 @@ fn finish_check(given: ptr, work: u32, desk: u32, thread: u32) {
   // What it said is told in the order of the modules.
   s.room.push_all(&x.messages, s.messages.used())
   s.room.push_all(&x.stops, s.stops.used())
-  Edited.empty(&s.messages, false)
-  Edited.empty(&s.stops, false)
+  Emptied.empty(&s.messages, false)
+  Emptied.empty(&s.stops, false)
   x.is_ended = true
 }
 
@@ -2251,8 +2252,8 @@ positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
   let stops = stack(Lists.List(u8))
   s.room.push_all(&messages, s.messages.used())
   s.room.push_all(&stops, s.stops.used())
-  Edited.empty(&s.messages, false)
-  Edited.empty(&s.stops, false)
+  Emptied.empty(&s.messages, false)
+  Emptied.empty(&s.stops, false)
   if room.short or s.room.short { return false }
   let _ = Shifts.run(&j, &room, stack(Lists.List(Shifts.Share)))
   // What had no memory beside the others is done once more alone, with all that needs it, so none of that counts.
@@ -2533,7 +2534,7 @@ positional fn tell_open(s: &Session, at: u32) -> bool {
   for f in face.functions {
     if is_free and is_open(f, types) { continue }
     let takes = f.takes
-    let needs = (one.is_raw and is_open(f, types)) or any(for k in takes { needs_body(types[k].form else .none) })
+    let needs = is_open(f, types) or any(for k in takes { needs_body(types[k].form else .none) })
     if name == "" and needs {
       name = f.name
       is_lent = is_open(f, types)
@@ -2948,7 +2949,7 @@ export fn settle(s: &Session) {
   if not any(for one in s.messages.used() { not one.remark }) { return }
   let kept = stack(Lists.List(Message))
   for one in s.messages.used() { if one.said.code != .E018 { s.room.push(&kept, one) } }
-  Edited.empty(&s.messages, true)
+  Emptied.empty(&s.messages, true)
   s.room.push_all(&s.messages, kept.used())
   for source in 0..s.sources.count {
     if not (s.sources.get(source) else Source()).named { continue }

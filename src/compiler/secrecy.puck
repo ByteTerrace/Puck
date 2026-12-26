@@ -17,6 +17,7 @@
 /// that broke a rule.
 module Secrecy
 import Edited
+import Emptied
 import Hidden
 import Kinds
 import Lists
@@ -95,8 +96,8 @@ export struct Flow {
 
 /// Forgets what was known: another function begins.
 export positional fn begin(f: &Flow, room: &Supplies.Supply) {
-  Edited.begin_again(&f.infos, &room)
-  Edited.begin_again(&f.ranges, &room)
+  Emptied.begin_again(&f.infos, &room)
+  Emptied.begin_again(&f.ranges, &room)
   f.changed = false
   f.done = 0
   f.is_on = false

@@ -25,6 +25,7 @@ module Blocks
 import BuildCaches
 import CachedSteps
 import Edited
+import Emptied
 import Hidden
 import Inliner
 import Kinds
@@ -424,13 +425,13 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   w.begun = c.room.zeros(c.steps.count)
   w.ended = c.room.zeros(c.steps.count)
   w.calling = c.room.zeros(c.steps.count)
-  Edited.empty(&w.blocks, false)
-  Edited.empty(&w.reads, false)
-  Edited.empty(&w.built, false)
-  Edited.empty(&w.uses, false)
-  Edited.empty(&w.spots, false)
-  Edited.empty(&w.flows, false)
-  Edited.empty(&w.turns, false)
+  Emptied.empty(&w.blocks, false)
+  Emptied.empty(&w.reads, false)
+  Emptied.empty(&w.built, false)
+  Emptied.empty(&w.uses, false)
+  Emptied.empty(&w.spots, false)
+  Emptied.empty(&w.flows, false)
+  Emptied.empty(&w.turns, false)
   w.calls = 0
   w.out = 0
   w.area = c.fresh(Pir.single(kind = .ptr), nowhere, "blocks", 0)

@@ -6,6 +6,7 @@
 /// elements fit a view. Functions handed over come after this ([Supplied]): a version still leaves its behaviours open.
 module Closed
 import Edited
+import Emptied
 import Integers
 import Lists
 import Merged
@@ -227,7 +228,7 @@ positional fn write_name(c: &Edited.Code, m: &Pir.Module, s: &Closer, number: u3
 
 // The name in this version of something that the function as written holds: a behaviour that it takes, or a block.
 positional fn inside(c: &Edited.Code, m: &Pir.Module, s: &Closer, called: u32) -> u32 {
-  Edited.empty(&s.text, true)
+  Emptied.empty(&s.text, true)
   c.rows.push_all(&s.text, Pir.text(of = &m, symbol = s.root))
   let name = Pir.text(of = &m, symbol = called)
   c.rows.push_all(&s.text, name[s.written..] else "")
@@ -707,7 +708,7 @@ positional fn call(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Body,
 
 // The name of the version of [of] for the shapes [given].
 positional fn named(c: &Edited.Code, m: &Pir.Module, s: &Closer, of: u32, given: Spans.Span) -> u32 {
-  Edited.empty(&s.text, true)
+  Emptied.empty(&s.text, true)
   c.rows.push_all(&s.text, Pir.text(of = &m, symbol = of))
   for k in 0..given.count {
     c.rows.push_all(&s.text, "'")
@@ -766,9 +767,9 @@ positional fn version(
   let behind: u64 = sat(length(Pir.text(of = &m, symbol = need.name)) - length(Pir.text(of = &m, symbol = need.root)))
   s.written = sat(own - behind)
   s.parts = c.room.zeros(c.values.count)
-  Edited.empty(&s.leaves, true)
-  Edited.empty(&s.own, true)
-  Edited.empty(&s.fillers, true)
+  Emptied.empty(&s.leaves, true)
+  Emptied.empty(&s.own, true)
+  Emptied.empty(&s.fillers, true)
   var floats = false
   for k in 0..need.types.count {
     let shape = need.types.each(s.types.used())[k] else { break }
