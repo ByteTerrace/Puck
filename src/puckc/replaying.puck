@@ -10,6 +10,7 @@ import Devices
 import GamepadModels
 import Gamepads
 import Identities
+import Layouts
 import Lists
 import Paths
 import Pens
@@ -129,13 +130,56 @@ positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
     )
     return none
   }
-  let text = written(&m, &s, &head, made, bytes[size(Identities.ReplayHead)..] else "")
+  let ticks = bytes[size(Identities.ReplayHead)..] else ""
+  if let at = misfit(&m, &s, ticks) {
+    s.close()
+    let tick = m.room.decimal(at)
+    let _ = refuse("the replay does not fit the plan of `", family, m.room.joined(["` at tick ", tick]))
+    return none
+  }
+  let text = written(&m, &s, &head, made, ticks)
   s.close()
   if text == "" {
     let _ = refuse("the replay does not fit the plan of `", family, "`")
     return none
   }
   return text
+}
+
+// The first tick that no node would take, or `none`: one that is cut off or out of turn, or has a place that is not there
+// or bytes that are no value of their seat. A replay can come from anybody, so nothing reads it as a value before this
+// did, as `src/node/inputs.puck` does it for the node.
+positional fn misfit(m: &Shell.Shell, s: &Sessions.Session, ticks: [u8]) -> u64? {
+  let running = &s.running.used()[0] else { return 0 }
+  let seats = running.plan.seats
+  let layouts = stack(Lists.List(Layouts.Layout))
+  for seat in seats {
+    let text = first(for one in running.layouts where one.name == seat.layout { one.text }) else ""
+    let types: &[Layouts.Type] = m.room.zeros(length(text) / 4 + 1)
+    let one = stack(Layouts.Layout)
+    if one.open(types = types, text = text) != .none { return 0 }
+    m.room.push(&layouts, one)
+  }
+  let r = stack(Readers.Reader)
+  r.open(ticks)
+  let one = stack(Tick)
+  var tick: u64 = 0
+  while length(r.rest) != 0 bound greatest(u32) {
+    tick = sat(tick + 1)
+    let flags = r.rest[8] else { return tick }
+    if not next_tick(&r, &one) or one.number != tick { return tick }
+    if flags & ~Identities.tick_failed != 0 or (flags != 0 and length(r.rest) != 0) { return tick }
+    for i in 0..Readers.half(r = &one.players) {
+      let seat = seats[one.players.half()] else { return tick }
+      if one.players.word() >= max(seat.places, 1) { return tick }
+      one.players.skip(8)
+    }
+    for i in 0..Readers.half(r = &one.commands) {
+      let layout = &layouts.used()[one.commands.half()] else { return tick }
+      if not layout.holds(one.commands.string()) { return tick }
+    }
+  }
+  return none
 }
 
 // The text, or nothing if the ticks do not fit the plan.
@@ -170,7 +214,7 @@ positional fn written(
   if not is_whole { return "" }
   // What the players do says most of it. The rest goes in as bytes.
   let apart = stack(Lists.List(Apart))
-  compare(&m, &w, ticks, &apart)
+  if not compare(&m, &w, ticks, &apart) { return "" }
   if apart.count == 0 { return w.text.used() }
   let all: [u8] = w.text.used()
   let first = m.room.copy(all[0..begins] else "")
@@ -471,7 +515,8 @@ positional fn write_desk(
       line(&m, &w, tick, ["click", ReplayFiles.click_name(nth), "up"])
     }
   }
-  if now.moved.x != 0 or now.moved.y != 0 {
+  // What a text cannot say goes in as bytes ([compare]).
+  if (now.moved.x != 0 or now.moved.y != 0) and max(abs(now.moved.x), abs(now.moved.y)) <= 32767 {
     line(&m, &w, tick, ["mouse", whole(&m, now.moved.x), whole(&m, now.moved.y)])
   }
   if now.wheel != 0 or now.wheel_across != 0 {
@@ -522,13 +567,14 @@ positional fn write_presses(m: &Shell.Shell, w: &Writing, tick: u64, name: [u8],
 
 // ---- Compared
 
-// Plays the text again as the node does, and puts each seat behind [apart] that got something else in [ticks].
-positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.List(Apart)) {
+// Plays the text again as the node does, and puts each seat behind [apart] that got something else in [ticks]. Returns
+// `false` if the text is not right.
+positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.List(Apart)) -> bool {
   w.places = Lists.List(memory = [])
   w.ring.open(0)
   w.heard.focus.bind_as_usual()
   for k in 0u32..people { w.heard.entries[k].device = k + 1 }
-  if not w.replay.begin(w.text.used()) { return }
+  if not w.replay.begin(w.text.used()) { return false }
   let r = stack(Readers.Reader)
   r.open(ticks)
   let one = stack(Tick)
@@ -547,6 +593,7 @@ positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.L
       m.room.push(&apart, Apart(tick = one.number, seat = nth, bytes = given))
     }
   }
+  return true
 }
 
 positional fn gives_words(m: &Shell.Shell, w: &Writing, given: [u8]) -> bool {

@@ -642,7 +642,8 @@ step needs of these while it is checked.
 
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
-each [replay beside a world](../../spec/input.md#a-test-of-a-world). It then asks whether a world is
+each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
+watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed and after an edit
 that is undone, one chain and state after each tick whatever the code is made for, saves that go on with other code, and

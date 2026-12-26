@@ -72,6 +72,16 @@ export fn set_boot(boot: ptr) {
   if s.files == null { s.files = Os.reserve(bytes = Boots.worlds_most * per_world * size(Files)) }
 }
 
+/// Whether somebody watches a replay ([Boots.apart]), and no author follows it. Then nothing that runs is the player's,
+/// however it came to run: nothing of it goes into the store, and nothing that the player saved comes out of it. This
+/// is the only door to both, so it holds for the worlds that others start too (`spec/release.md` §4).
+export fn is_watched() -> bool {
+  let boot = State(address(state)).boot
+  if boot == null { return false }
+  let flags = Boots.Boot(boot).flags
+  return flags & Boots.apart != 0 and flags & Boots.following == 0
+}
+
 /// Marks this launcher as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only
 /// that pair can be promoted later.
 export fn mark_trial(record: &Installs.Record) {
@@ -223,6 +233,10 @@ export fn save(worlds: &[Identities.Save], wanted: ptr) {
     stop_promoter()
     s.told = false
   }
+  if is_watched() {
+    for k in 0..length(worlds) { worlds[k].answer = .unwanted }
+    return
+  }
   if s.works == null { s.works = Os.reserve(bytes = Boots.worlds_most * size(Work)) }
   let ready = s.works != null and Installs.open_round(r = &Installs.Round(address(round)))
   let count = if ready then min(length(worlds), Boots.worlds_most) else 0
@@ -299,6 +313,8 @@ positional fn place(r: &Installs.Round) -> Installs.Replaced {
 
 // Writes the state of [one] and its checkpoint, and adds its next entry to the round. Returns `asked` if the round has it.
 positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identities.Kept {
+  // No entry is that of a loose world, so none goes with it.
+  if one.loose and one.state == 0 { return .kept }
   let w = &work.entry
   let r = &Installs.Round(address(round))
   work.locked = Cas.can_save(id = work.name.id) and Cas.can_save(id = work.name.maker)
@@ -498,6 +514,7 @@ positional fn delete(one: &Files) {
 /// comes to [place]. No launch had it since they were made, so the next saves delete them as if this process had made
 /// them.
 export fn recall(of: &Identities.Identity, place: u32 in 0..4096, to: &[[u8; 32]; 2]) -> Installs.Found {
+  if is_watched() { return .missing }
   let work = stack(Work)
   Installs.name_of(of = &of, to = &work.name)
   lock_record()

@@ -301,10 +301,17 @@ Boot offers `newer` and `older`.
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
-A [replay](input.md#10-replays) goes into `saves/` by its SHA-256, where the node reads it. A text begins the worlds that
-it names with its seed, and is the only replay of a launch. One in bytes has the identity of its world and what that was
-given. Both take no world lock and create no periodic saves. Their last checkpoint stays unindexed in the store. With
-`--follow` a text plays the worlds of the index, which have to begin with it.
+A launch with a [replay](input.md#10-replays) runs the worlds of that and no other, takes no world lock and has no entry in
+the index. A text begins the worlds that it names with its seed, and is the only replay of a launch. One in bytes has the
+identity of its world and what that was given. `--replay` takes a file, or the digest of a replay in `saves/`.
+
+- **Who watches it** finds his store as it was, but for the log. Check, and write nothing: the node reads the replay from
+  the memory of the launcher. The host refuses each save (`host.save`), keeps nothing (`host.store` gives the digest
+  alone) and finds no world of the index (`host.recall`). So this holds for each world, also for one that a question
+  starts, and after a crash nothing is left to be removed. `--record` does not go with it.
+- **An author** (`--follow`) has a text play the worlds of the index, which have to begin with it. The last checkpoint of
+  one in bytes stays in the store without an entry.
+
 Check the federation, plans and any starting checkpoint and snapshot before
 launch. Take [a plan with the rules of the replay](input.md#what-a-replay-is-held-to) if the store has it.
 Allow up to 16 replays in bytes, one for a family, and 16 switches for each at strictly

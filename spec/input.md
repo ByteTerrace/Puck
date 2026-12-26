@@ -624,4 +624,12 @@ tick and the line.
 | `puck run <store> --replay <file>` | an installed world, for a player. It plays apart from the worlds of that player and leaves no save of its own in the index. |
 | `puck <file>.replay` | the same with the [selector](release.md#selection-and-trial), also for a file that is dropped on it |
 | `?play=<folder>&replay=<name>` | [a page](web.md#1-what-is-served), for a replay that lies beside the world |
-| `--record` | makes the bytes of each world, whoever plays it |
+| `--record` | makes the bytes of each world, for an author or for a player of his own worlds |
+
+### What a watched replay may leave
+
+Nothing. Whoever watches a replay did not make it, and may have it from a stranger. So the launcher reads and checks the
+file, and hands it to the node without a copy in the store. All that the replay plays is apart: its worlds, and each
+world that one of these starts, whatever the seed and the maker that it names. None is saved, none finds a world that the
+player saved, and no world of the player runs beside them. The [launcher](release.md#installed-worlds-and-replays) alone
+writes to the store, and it holds to this for the whole launch. Only the log tells of it.

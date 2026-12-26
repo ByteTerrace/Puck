@@ -11,6 +11,7 @@ import Os
 import Readers
 import Release
 import ReplayFiles
+import Sha256
 import Terminal
 import Texts
 import Views
@@ -31,8 +32,37 @@ export fn has_family(plays: &[Play], family: [u8; 64]) -> bool {
 /// What [open] found: nothing that can be played, the replay of one world in bytes, or a text for all of its worlds.
 export enum Form { none bytes text }
 
-/// Reads the file or the digest that [play] names, and has the store keep the replay, as the node reads it there. Logs
-/// any refusal.
+// The replays of this launch, open as long as it lives: their digests, and where their bytes are. The node reads them
+// here, so a replay that somebody gave the player never lies in the store.
+struct Lent { name: [u8; 32] at: ptr bytes: u64 }
+struct State { count: u32 in 0..=16 all: [Lent; 16] }
+cell state
+
+/// The bytes of the replay [name] of this launch, or nothing if it has none of that name.
+export fn lent(name: [u8; 32]) -> [u8] {
+  let s = &State(address(state))
+  for i in 0..s.count {
+    if s.all[i].name == name { return view_from_pointer([u8], s.all[i].at, min(s.all[i].bytes, greatest(u32))) }
+  }
+  return ""
+}
+
+/// Whether [view] is one that [lent] gave, which stays open.
+export fn is_lent(view: ptr) -> bool {
+  let s = &State(address(state))
+  return any(for i in 0..s.count { s.all[i].at == view })
+}
+
+fn lend(name: [u8; 32], bytes: [u8]) -> bool {
+  let s = &State(address(state))
+  let one = &s.all[s.count] else { return false }
+  one = Lent(name = name, at = address(bytes), bytes = length(bytes))
+  s.count = min(s.count + 1, 16)
+  return true
+}
+
+/// Reads the file that [play] names, or the replay of the store with that digest, and checks what it is before anybody
+/// else gets it ([lent]). It writes nothing. Logs any refusal.
 export fn open(play: &Play) -> Form {
   let named = Texts.nth_part(play.path, '\0', 0)
   let opened = stack(Texts.Cursor)
@@ -45,12 +75,7 @@ export fn open(play: &Play) -> Form {
       Terminal.say(text = "\n")
       return .none
     }
-    let _ = Cas.put_own(head = "", bytes = opened.rest, name = play.replay, flush = .later)
-    if not Cas.has(folder = .saves, name = play.replay) {
-      Terminal.say_failure(text = "refused: the store cannot keep the replay", after = "\n")
-      Cas.drop(file = opened.rest)
-      return .none
-    }
+    Sha256.hash(data = opened.rest, out = play.replay)
   }
   var form: Form = .none
   if Identities.is_replay(bytes = opened.rest) {
@@ -59,8 +84,9 @@ export fn open(play: &Play) -> Form {
   } else if says_text(text = opened.rest) {
     form = .text
   }
+  if form != .none and lend(name = play.replay, bytes = opened.rest) { return form }
   Cas.drop(file = opened.rest)
-  return form
+  return .none
 }
 
 fn open_kept(name: [u8; 32], to: &Texts.Cursor) -> bool {
@@ -100,11 +126,9 @@ export fn worlds(
   name: [u8; 32],
   to: &[Boots.Entry; Boots.worlds_most],
 ) -> u32 in 0..=ReplayFiles.worlds_most {
-  let opened = stack(Texts.Cursor)
-  if not open_kept(name = name, to = &opened) { return 0 }
   let r = stack(ReplayFiles.Reader)
   let head = stack(ReplayFiles.Head)
-  r.open(opened.rest)
+  r.open(lent(name = name))
   var good = r.read_head(&head)
   for i in 0..head.count {
     let entry = &to[i]
@@ -124,7 +148,6 @@ export fn worlds(
       as_made(rules = made, to = entry.plan)
     }
   }
-  Cas.drop(file = opened.rest)
   return if good then head.count else 0
 }
 
@@ -147,11 +170,7 @@ fn as_made(rules: [u8; 32], to: &[u8; 32]) {
 /// [followed] by an author, it gets a plan with the rules of the replay. Logs any refusal and returns `false` on
 /// failure.
 export fn world(text: [u8], play: &Play, followed: bool, to: &Boots.Entry) -> bool {
-  let opened = stack(Texts.Cursor)
-  if not open_kept(name = play.replay, to = &opened) { return false }
-  let good = playable(text = text, play = &play, followed = followed, tape = opened.rest, to = &to)
-  Cas.drop(file = opened.rest)
-  return good
+  return playable(text = text, play = &play, followed = followed, tape = lent(name = play.replay), to = &to)
 }
 
 positional fn refused(text: [u8]) -> bool {

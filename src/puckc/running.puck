@@ -1315,10 +1315,12 @@ positional fn play_in(
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""
   let is_held = hold(&m, &p, log, o.quiet, &told)
+  // A replay in bytes plays its own world and no other.
+  let played = if replay.count == 0 and o.replay != "" then only(names, family_of(o.bytes)) else names
   other.close()
   watch.arena.close()
   if o.frames != 0 { CardTimes.say(&m, heard(&m, p.root)[begun..] else "", drawn.used()) }
-  if o.kept.count != 0 or parts { keep_exports(&m, &p, names, o.kept.used()) }
+  if o.kept.count != 0 or parts { keep_exports(&m, &p, played, o.kept.used()) }
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
@@ -1353,8 +1355,21 @@ positional fn play_in(
     return if is_held then 0 else 1
   }
   if p.code != 0 { return p.code }
-  if o.headless and not o.quiet and not say_all(&m, &p, names, known.used(), log, &told) { return 1 }
+  if o.headless and not o.quiet and not say_all(&m, &p, played, known.used(), log, &told) { return 1 }
   return if is_held then 0 else 1
+}
+
+// The world of a replay in bytes.
+positional fn family_of(bytes: [u8]) -> [u8] {
+  return if Identities.is_replay(bytes = bytes)
+      then Identities.family(of = &Identities.ReplayHead(address(bytes)).identity)
+      else ""
+}
+
+// The one of [names] that is [name], or none of them.
+positional fn only(names: [Shell.Path], name: [u8]) -> [Shell.Path] {
+  let nth = first_position(for one in names where one.text == name) else { return names[0..0] }
+  return names[nth..nth + 1]
 }
 
 // Reads the file of `--replay`. One for people puts what it says into [head] and its seed into [o].
