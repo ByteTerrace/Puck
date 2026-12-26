@@ -843,8 +843,8 @@ positional fn time_decision(
     model = line.model,
     samples = sat(w.tried - tried),
     dropped = sat(all_dropped(&w) - gone),
-    inside = clocked_side(&rows[0]),
-    apart = clocked_side(&rows[1]),
+    inside = clocked_side(&rows[0], line.inside),
+    apart = clocked_side(&rows[1], line.apart),
   )
   p.write(JsonRooms.text_of(value = made, indent = 0, more = &p.room) else "")
   p.write("\n")
@@ -866,13 +866,15 @@ positional fn is_block(name: [u8], block: [u8]) -> bool {
   return name[at + length(sign)..] == block
 }
 
-// What a side of a decision took by the clock, without the empty loop, and by the model for this processor.
+// What a side of a decision took by the clock, without the empty loop, and by the model for this processor. [listed] is
+// what the list has, which is of the processor that its target is for.
 struct ToldClock {
   alone: fixed64?
   waiting: fixed64?
   model: fixed64?
   model_waiting: fixed64?
-  bytes: u32
+  listed: fixed64?
+  bytes: u64
   why: [u8]
 }
 
@@ -892,9 +894,17 @@ struct ToldDecision {
   apart: ToldClock
 }
 
-positional fn clocked_side(row: &Row) -> ToldClock {
+positional fn clocked_side(row: &Row, listed: Decided.Told) -> ToldClock {
   if row.why != "" {
-    return ToldClock(alone = none, waiting = none, model = none, model_waiting = none, bytes = 0, why = row.why)
+    return ToldClock(
+      alone = none,
+      waiting = none,
+      model = none,
+      model_waiting = none,
+      listed = listed.usual,
+      bytes = listed.bytes,
+      why = row.why,
+    )
   }
   let side = &row.first
   return ToldClock(
@@ -902,9 +912,24 @@ positional fn clocked_side(row: &Row) -> ToldClock {
     waiting = told_number(if side.has_chain then net_of(side.chained, row.link.middle) else nothing),
     model = told_number(side.usual),
     model_waiting = told_number(side.chains),
+    listed = listed.usual,
     bytes = side.bytes,
     why = side.alone.why,
   )
+}
+
+// A side that was not timed, and one of which the clock and the model for this processor say nothing.
+example {
+  let listed = Decided.Told(usual = 12.5, bytes = 10240)
+  let row = stack(Row)
+  row.first.bytes = 9000
+  row.first.usual = nothing
+  row.first.alone = unknown(0, "no sample was left")
+  let silent = clocked_side(&row, listed)
+  silent.listed == 12.5 and silent.model == none and silent.alone == none and silent.bytes == 9000
+  row.why = "there is no such `workload`"
+  let untimed = clocked_side(&row, listed)
+  untimed.listed == 12.5 and untimed.bytes == 10240
 }
 
 positional fn find(probes: &Lists.List(Probe), side: u32, chains: bool, longest: bool) -> u32 {
