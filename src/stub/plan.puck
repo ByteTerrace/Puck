@@ -1,4 +1,4 @@
-/// Minimal plan parser for the launcher (`spec/plan.md` §2, `spec/budget.md` §2): extracts code images, block offsets,
+/// Minimal plan parser for the launcher (`spec/plan.md` §3, `spec/budget.md` §2): extracts code images, block offsets,
 /// and pool capacities.
 module Plan
 import Readers

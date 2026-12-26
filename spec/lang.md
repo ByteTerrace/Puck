@@ -110,7 +110,7 @@ migrate { millilitres = u64(old.litres) * 1000 }
 
 Read prior state through `old` (using old variant names). Assign each non-array field at most once; write array elements in place.
 Unassigned fields keep [derived values or defaults](layout.md#7-zeroing-and-what-migrations-derive), even on early return.
-Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves take those values silently.
+Removing [`migrate`](plan.md#7-migration-programs) too soon lets older saves take those values silently.
 
 ## 3. Seats
 
@@ -1040,7 +1040,7 @@ for the additional `saves` pool.
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
 An instance is the name of a module with its inputs in parentheses, `Ferry(helm = gamepad)`, or `Lamps()` without any.
 Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = gamepad)`; rename with `from` to preserve state.
-`begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
+`begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#5-one-tick-in-order).
 
 **For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over`, `datagrams`,
 `commands`, `haptics` and more

@@ -211,7 +211,7 @@ export fn text(p: &Plan, at: u32) -> [u8] {
 
 // Parsing and format validation.
 
-/// Parses [bytes] into [p] using [memory] (sized by [room]) and runs all self-contained `spec/plan.md` §7 checks.
+/// Parses [bytes] into [p] using [memory] (sized by [room]) and runs all self-contained `spec/plan.md` §8 checks.
 export fn open(p: &Plan, bytes: [u8], memory: ptr, target: u32) -> Refusals.Why {
   p.bytes = bytes
   p.spare = memory
@@ -454,7 +454,7 @@ fn budget(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
   return .none
 }
 
-// Cross-record invariant checks (`spec/plan.md` §2 to §4).
+// Cross-record invariant checks (`spec/plan.md` §3 to §5).
 
 fn sound(p: &Plan) -> Refusals.Why {
   let blocks = p.blocks
@@ -962,7 +962,7 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
   h.finish(arena)
 }
 
-// Tick wiring and execution (`spec/plan.md` §4).
+// Tick wiring and execution (`spec/plan.md` §5).
 
 /// Returns the total byte size required for all instance TickEnv records and pointer arrays, and for the views of the
 /// data behind them (`spec/budget.md` §3).

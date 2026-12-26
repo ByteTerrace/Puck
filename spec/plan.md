@@ -71,40 +71,90 @@ parameter and entries per version. Flag 16 adds the lane parameter and counts.
 A constant without a type stands there as two whole numbers in lowest terms, so `0.3` and
 `0.3 + 0` give the same interface.
 
-Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
-saves and recordings. [Instructions](../src/compiler/instructions.puck) says which has which.
+All forms of an image share import order, state layout, saves and replays.
+[Instructions](../src/compiler/instructions.puck) says which level has which.
 Identical images need only ISA 1 in the code table.
 
-## 2. The plan's bytes
+## 2. One world everywhere
 
-```
-off    size  field
-0      8     magic 50 55 43 4B 50 4C 4E 01 ("PUCKPLN", version 1; PLN02)
-8      4     kind: 1 world plan, 2 node plan (PLN03)
-12     4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
-16     4     sim section size S
-20     4     present section size P
-24     4     budget section size B
-28     4     zero
-32     S     sim section
-32+S   P     present section
-32+S+P B     budget section; the plan ends here
-```
+A world is the same world on every machine. Its **plan** says what it is and has no machine code in it, so its bytes are
+the same for each system and processor. What a compiler made of the plan for one processor stands in a **code table**, which
+names the plan. A machine takes the plan and the one table that it can run.
 
-| Hash | Over | Used by |
+| Name | What it is | Used by |
 |---|---|---|
-| plan hash | all bytes of the plan | `TickInput` switch, chain ([`input.md`](input.md)), manifest |
-| `sim_plan` | `SHA-256(tag("puck.simplan.v1") ‖ u32 kind ‖ u32 os ‖ sim section)` | state hash ([`layout.md` §9](layout.md#9-the-state-hash)) |
-| present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots ([`layout.md` §10](layout.md#10-present-blocks-and-snapshot-tags)), frame program |
+| plan digest | SHA-256 of all bytes of the plan | whoever has to load a plan: the manifest, a checkpoint, a switch in `TickInput`, `before`, the code table |
+| rules | `SHA-256(tag("puck.rules.v1") ‖ u32 kind ‖ u32 os ‖ rules section)` | whoever asks whether two worlds are the same: the state hash ([`layout.md` §9](layout.md#9-the-state-hash)), the chain ([`input.md` §3](input.md#3-the-chain)) and a replay |
+| present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots ([`layout.md` §10](layout.md#10-present-blocks-and-snapshot-tags)), frame thread |
+| arena digest | what lies where in the arena (§3) | migrations |
+| digest of a code table | SHA-256 of all its bytes | `host.map`, the manifest, the code table after it |
 
-[PlanDigests](../src/std/contracts/plandigests.puck) makes the last two for the compiler, the tools and
-the node, and the [arena digest](#3-arena-blocks-and-what-an-instance-sees).
+[PlanDigests](../src/std/contracts/plandigests.puck) makes those in the middle for the compiler, the tools and the node.
+
+### The rules
+
+The rules are what a world does: its rate, its parts and where they lie, what it takes and gives, and the **source** of all
+that runs in its ticks. Two worlds with the same rules, seed and inputs have the same state after each tick, so whoever
+compares states, continues a chain or plays a replay asks for the rules and for nothing else. They do not depend on
+
+- the system, the processor, its level, or how good the code for it is;
+- the compiler. It is no part of them, and neither is anything that it found out: a range, a fact, a proof, a price. So a
+  new compiler makes the same world of the same source;
+- how the world came to be. An edit that is undone gives the rules that were there before. `before` and the migrations
+  stand in another section of the plan, and what `migrate` says is no part of the rules;
+- what the world shows, and what it may spend. These are other sections too.
+
+If two compilers, or the code for two processors, do compute something else from one source, that is a fault of a compiler
+and never a second world. The rules say that the worlds are the same, the state hash differs from the first tick that
+differs, and [`puckc why --against`](../src/puckc/README.md#asking-why) finds it.
+
+[SourceDigests](../src/compiler/source_digests.puck) makes the digest of the source, by the grammar and the names alone and
+before anything is checked. It begins with the state, `begin` and `tick` of each instance and the functions that other
+worlds ask, and goes on to each declaration that these name, in whichever module, the library too:
+
+- A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
+  each module of the world that implements it.
+- `value.name(...)` leads to the function of that name in each module that declares a type which was met, for the type of
+  the value is declared in one of them. So a function can count that is not called. None that is called is left out.
+- `hash` leads to `MulCrc.fold_word`, and a population to all functions of `Populations`, which the language calls.
+- A constant from a [file](lang.md#data) counts with what the file has.
+
+```
+source = SHA-256(tag("puck.source.v1") ‖ u32 instances ‖ {str module, str numbers}* ‖ u32 declarations ‖
+                 {str module, str name, u32 bytes, words}*)          sorted by module and name
+```
+
+`numbers` are the [number inputs](lang.md#8-worlds) that the world gives. The words of a declaration are its tokens as they
+are written, each with its length in 4 bytes, and `0xFFFFFFFF` before each statement. A text in quotes is its value. So
+comments, spaces, line breaks and a comma before a closing bracket do not count, nor `export` before a declaration, nor where
+in which file it stands. Another name of a variable does count, as does another way to write a number: that is another
+source, though it may do the same.
+
+## 3. The plan's bytes
+
+```
+off      size  field
+0        8     magic 50 55 43 4B 50 4C 4E 02 ("PUCKPLN", version 2; PLN02)
+8        4     kind: 1 world plan, 2 node plan (PLN03)
+12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
+16       4     rules section size R
+20       4     history section size H
+24       4     present section size P
+28       4     budget section size B
+32       R     rules section
+32+R     H     history section
+32+R+H   P     present section
+32+R+H+P B     budget section; the plan ends here
+```
 
 Kind, OS, entry block and run ordinal must agree (`PLN03`). The composer
-emits no seats, ports, exports, asks, answers or data for a node and writes three
-zero words for its present section. `Plan.Validate` does not enforce all those zeros.
+emits no seats, ports, exports, asks, answers or data for a node and writes
+zeros for its present section. `Plan.Validate` does not enforce all those zeros.
 
-### The sim section, in order
+A node is the program of one system by nature: it opens windows and devices. So its plan says the system, and there is one
+for each. It has the same form, and its code lies in code tables too. Only worlds are one thing everywhere.
+
+### The rules section, in order
 
 ```
 str     family              world name, or 'node'
@@ -112,15 +162,11 @@ u32     rate                ticks per second, dividing 50,400 (PLN04)
 u32     arena size          a positive multiple of 64 (spec/layout.md §6)
 u32     entry block         node plans: module instance exporting 'run' and workers; world plans: 0xFFFFFFFF (PLN03)
 u32     run ordinal         node plans: ordinal of 'run' in that image; world plans: 0xFFFFFFFF (PLN03)
-u32 n   code table          n mapped bindings (spec/image.md §4; acyclic, PLN06):
-          u32 k, {u32 isa, D image}[k]          ISA 1, then ISA 2 where its code differs; both share one interface
-                                                and the slots below
-          u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, 0xFFFFFFFE/0 platform,
-                                                or 0xFFFFFFFD/0 split (CodeSlot.Split)
-u32 n   blocks              block 0 '_world' at offset 0 (no code or exports), then module instances at 64-aligned offsets:
-          str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 code, u32 tick, u32 migrate,
+D       source              the digest of the source (§2)
+u32 n   blocks              block 0 '_world' at offset 0 (no tick), then module instances at 64-aligned offsets:
+          str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 tick,
           u32 n, u32 input[n] (TickEnv.input offsets)
-u32 n   schedule            each module instance block index once, in tick order (§4, PLN07)
+u32 n   schedule            each module instance block index once, in tick order (§5, PLN07)
 u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
@@ -138,11 +184,17 @@ u32 n   answers             {str key, D question layout, D answer layout, u32 bl
 u32 n   data                {str key, u32 offset in '_world' of the 32 bytes of its digest}, sorted by key
 u32     rest                quiet seconds before a keyed world can sleep (spec/input.md §5),
                              or 0 without a key
-D       before              the plan that this one was composed against, or zero (§6)
-u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§6)}, sorted by 'from'
 ```
 
-Indices start at zero. `0xFFFFFFFF` marks absent code, tick or migration.
+### The history section
+
+```
+D       before              the plan that this one was composed against, or zero (§7)
+u32 n   carries             {u32 block, u32 ordinal}: the export of each instance with a `migrate`, sorted by block
+u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§7)}, sorted by 'from'
+```
+
+Indices start at zero. `0xFFFFFFFF` marks an absent tick.
 Sorted keys increase strictly. Keys compare by their UTF-8 bytes.
 Block keys and `was` lists must be distinct
 (`PLN09`). Blocks fit the arena without overlap (`PLN05`). The composer
@@ -157,12 +209,44 @@ Total ask places and total answer rows each fit a `u16` in tick input (`PLN16`).
 ```
 u32     present size        the present block's size (spec/layout.md §10)
 u32 n   present fields      {u32 from, u32 to, u32 length}, strictly sorted by 'to'
-u32 n   frame programs      {u32 target, D program}, sorted by target (v1: target 1, SPIR-V; empty when headless)
+D       picture             what the passes say, or zero without any
 ```
+
+`picture` is SHA-256 of the frame program that the passes would give with target 0 and, in the place of each shader, the
+digest of its source, made as in §2 from the pass. So a change of a shader makes another plan, for each graphics card.
 
 See [budget section](budget.md#2-the-plans-budget-section).
 
-## 3. Arena, blocks and what an instance sees
+### The code table
+
+A code table has what was made of one plan for one processor. Its digest is not in the plan.
+
+```
+0       8     magic 50 55 43 4B 43 4F 44 01 ("PUCKCOD", version 1; PLN02)
+8       4     processor: 1 x86-64, 2 arm64, 3 web (WebAssembly)
+12      4     zero
+16      D     plan
+48      D     before: the code table of the plan before for the same processor, or zero
+80      u64   stack bytes: the deepest of its forms (spec/budget.md §2)
+88      u32 n codes        n mapped bindings (spec/image.md §4; acyclic, PLN06):
+                             u32 k, {u32 isa, D image}[k]          ISA 1, then ISA 2 where its code differs; both share one
+                                                                   interface and the slots below
+                             u32 m, {u32 target, u32 ordinal}[m]   per import: code index, 0xFFFFFFFF/0 cell, 0xFFFFFFFE/0
+                                                                   platform, or 0xFFFFFFFD/0 split (CodeSlot.Split)
+        u32 n code[n]      by block of the plan its code index, or 0xFFFFFFFF
+        u32 n frames       {u32 target, D program}, sorted by target: 1 SPIR-V, 2 WGSL
+```
+
+The two levels of a processor stand in one table: the [ABI](abi.md#1-the-puck-abi) says what they are for x86-64, and
+[web §4](web.md#4-modules) for a page. Another processor is another table and changes nothing that is there. A node refuses a
+table that names another plan, another processor or another number of blocks (`PLN06`).
+
+A machine finds the table of a plan by the file `code/<processor>/<plan digest>` in its [store](release.md#the-code-of-a-plan),
+which is written only for a table that a [signed manifest](release.md#1-the-manifest) named, or that `puckc` made. Of a plan
+that is older it finds it by `before`, from table to table. So each byte that runs is named by a digest in an object whose
+digest was signed. The table says for which plan it is, so none can stand in for another.
+
+## 4. Arena, blocks and what an instance sees
 
 ```
 arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (str key ‖ D layout ‖ u32 offset ‖ u32 size)*n)
@@ -183,7 +267,7 @@ Answer entries follow module exports. An `asker` function takes
 arguments and returns `bool`. A non-null question starts it. A null question
 collects the optional answer and returns the running flag.
 
-## 4. One tick, in order
+## 5. One tick, in order
 
 The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 [Seal all due inputs](input.md#5-ports) before running any tick.
@@ -266,12 +350,12 @@ The node saves all worlds and the failed tick's sealed input. A live editor
 can retry. Player mode exits with `NOD32` if the displayed world stops.
 Servers continue. A fixed-tick run continues while any world can tick.
 
-## 5. Present fields
+## 6. Present fields
 
 Each field copies `length` bytes from arena offset `from` to present
 offset `to`. Both ranges must fit (`PLN08`).
 
-## 6. Migration programs
+## 7. Migration programs
 
 Before execution, check writes against the new arena and reads against
 the read-only predecessor (`PLN11`). Zero gaps and apply the new defaults.
@@ -285,7 +369,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity, str path` | refuse switch if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 new_block` | zero handles beyond their pool's new capacity |
 | 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | call `migrate(old, new, env)`; return 1 refuses the switch, and the reason is logged |
-| 8 `begin` | `u32 new_block, u32 ordinal` | call `ordinal` at start of this tick (§4) |
+| 8 `begin` | `u32 new_block, u32 ordinal` | call `ordinal` at start of this tick (§5) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skip next `ops` ops unless `1,2,4,8`-byte value at `from` equals `number` |
 | 10 `put` | `u32 to, u32 length, bytes` | write literal bytes to new arena |
 | 11 `repeat` | `u32 count, u32 from_stride, u32 to_stride, u32 ops, u32 living` | repeat next `ops` ops `count` times (if `living != 0xFFFFFFFF`, live pool slots only; no nested `repeat`, no `unless` escaping) |
@@ -298,7 +382,7 @@ Unchanged recomposed worlds keep their existing plan.
 [Derived writes](layout.md#7-zeroing-and-what-migrations-derive) and handle
 clearing precede `call`. A pending `migrate` runs only on a layout change.
 
-The composer sets `before` to the predecessor plan digest. Equal arena digests
+The composer sets `before` to the predecessor plan digest, and that of the code table to its code table. Equal arena digests
 allow a direct copy. Otherwise the plan needs a migration from the old arena.
 
 A sleeping world, save, boot schedule or recording can span several edits.
@@ -318,6 +402,6 @@ Blocks with `migrate` emit an empty marker entry with `from = SHA-256(tag("puck.
 The zero-digest entry lists all `begin` operations in block order. It is
 absent when empty. Predecessor programs start only new instances.
 
-## 7. What compose refuses
+## 8. What compose refuses
 
 A truncated section gives `PLN01`, noncanonical bytes `PLN99` and an invalid code index or import cycle `PLN06`.

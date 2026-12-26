@@ -199,7 +199,7 @@ timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 ```
 
 [Origins](../src/std/contracts/origins.puck) makes both. The node gives it the [WorldId](input.md#1-identities)
-and the instance's oldest [plan key](plan.md#the-sim-section-in-order).
+and the instance's oldest [plan key](plan.md#the-rules-section-in-order).
 The [compiler](../src/compiler/checker/draws.puck) gives it the source's oldest
 name and `begin`, `tick` or the script's oldest name. For a timeless source
 the block name is empty. The tick comes from [TickEnv](abi.md#entry-points).

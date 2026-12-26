@@ -1,6 +1,7 @@
 # Frame
 
-A [world plan](plan.md#the-present-and-budget-sections) names one frame program per GPU code target.
+The [code table](plan.md#the-code-table) of a world names one frame program per GPU code target, and its
+[plan](plan.md#the-present-and-budget-sections) what all of them say.
 The [node](../src/node/frames.puck) draws it through [`Cards`](../src/gpu/cards.puck), which Vulkan implements as this
 page says, and a page of the web by [WebGPU](web.md#6-the-picture).
 
@@ -150,7 +151,7 @@ identified by its digest. See [program lifetimes](../src/gpu/README.md#program-s
 Keep pipeline and swapchain creation off the frame thread. Allow 100 ms each
 for a slot and acquisition. Skip on timeout and still service resizes.
 
-When the [present schema](plan.md#2-the-plans-bytes) matches, draw the new
+When the [present schema](plan.md#3-the-plans-bytes) matches, draw the new
 plan immediately with the current program. Otherwise draw the previous plan
 from its own region until the new program is ready. Skip draws that need
 missing fields.

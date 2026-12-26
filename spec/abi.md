@@ -17,7 +17,7 @@ Report the first missing baseline feature and exit 1.
 - Vectors of 64 bytes and masks are how code for ISA 2 runs loops and copies, and no type that a source can name
   ([PIR](pir.md#310-byte-loops)). What a program does is the same on both.
 - Guard [SHA instructions](pir.md#36-steps-not-every-processor-has) separately.
-  Choose the highest usable image per entry. `--end low` caps selection at ISA 1.
+  Choose the highest usable image per entry of the [code table](plan.md#the-code-table). `--end low` caps selection at ISA 1.
 
 | Rule | Puck ABI |
 |---|---|
@@ -70,7 +70,7 @@ vector registers that are in use: the others keep what was there. Linux leaves o
 | Export | Signature | Meaning |
 |---|---|---|
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the module instance’s arena block and `env` is its `TickEnv` |
-| `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#4-one-tick-in-order)) |
+| `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#5-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
 | `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display or for a world that stopped in the window, and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
@@ -84,7 +84,7 @@ off       field
 28        u32 0
 32        u32 inputs              n, the number of input pointers
 36        u32 0
-40        ptr input[n]            seats, records of ports and asks, and owners' blocks, in interface order (spec/plan.md §3)
+40        ptr input[n]            seats, records of ports and asks, and owners' blocks, in interface order (spec/plan.md §4)
 
 MigrateEnv, 8-aligned
 0         u64 tick                the switch tick
@@ -107,7 +107,7 @@ off       field
 0         u32 version = 6
 4         u32 size                120 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
-12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §2)
+12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §3)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
 24        D   manifest            accepted manifest hash
 56        D   node plan           running node plan hash
@@ -182,7 +182,7 @@ off        field
 40         u32  isa = 1
 44         u32  page size = 4096
 48         u32  capabilities: bit 0 'maps code'
-52         u32  n = 33
+52         u32  n = 34
 56 + 8i    ptr  entry i
 ```
 
@@ -226,6 +226,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 30 attempt fn(u64,ptr,ptr,ptr)->u32
 31 each fn(u32,u64,ptr,ptr,ptr)->()
 32 recall fn(ptr,u32,ptr)->u32
+33 code fn(ptr,ptr)->u32
 ```
 
 | Calls | Contract |
@@ -234,7 +235,8 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `object`, `saved`, `edit`, `release` | Release every successful read-only view. `object` returns verified bytes or null. `saved` reads only local saves and recordings. `edit` reads the atomically replaced list of `<family> <plan digest>` lines, up to 64 KiB. |
 | `fetch`, `saved`, `edit` | Return 0 for success, 1 for absence and 4 for store failure. `fetch` and `saved` return 2 for damage. `fetch` can contact the server and return 3 for network or response failure. Keep it off the frame thread. |
 | `store` | Write durably to `saves/` by SHA-256 and return 0, or 1 on failure. |
-| `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) by plan digest. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
+| `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) the code table with this digest and the plan that it names. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
+| `code` | Write the digest of the [code table](plan.md#the-code-table) that this machine has for a plan, given by its digest. Return 0, or 1 without one. It can contact the server. |
 | `reserve`, `seal` | Reserve once per sorted pool index below 64. Return null for `code`, unknown pools, excess size, failure or after sealing. |
 | `commit`, `decommit` | Charge Windows commit or touch Linux pages. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
 | `thread` | Start a worker by export ordinal with at least 64 KiB of stack. Return ID 1–64 or 0 on failure. |

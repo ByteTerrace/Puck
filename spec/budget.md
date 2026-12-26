@@ -8,7 +8,7 @@ budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 
 The [composer](../src/compiler/composer.puck) refuses a world that exceeds
 `cpu` (`BUD01`) or `gpu` (`BUD02`). It records `bake`, tick and frame targets
-without enforcing them. The [plan](plan.md#2-the-plans-bytes) stores no tick estimate.
+without enforcing them. The [plan](plan.md#3-the-plans-bytes) stores no tick estimate.
 
 ## 2. The plan's budget section
 
@@ -16,7 +16,6 @@ without enforcing them. The [plan](plan.md#2-the-plans-bytes) stores no tick est
 u64  cpu declared        u64  cpu need          (§3)
 u64  gpu declared        u64  gpu need          (§4)
 u64  frame ops           CPU frame-program recording operations
-u64  stack bytes         deepest entry stack across both instruction sets
 u64  bake declared
 u32  n, targets[n]       {str profile, u64 tick ns, u64 frame ns}, sorted by profile
 u32  max worlds          node plans: world limit; world plans: 0
@@ -30,6 +29,26 @@ skips to the pools, so even a node writes the unused fields.
 Node plans zero the world budgets, needs and target count. If the entry state
 has a `worlds` array, its length must match `max worlds` (`W011`).
 World plans have no node limits or pools (`BUD06`).
+
+### Who is admitted
+
+A world is admitted on every machine or on none. So whatever decides it follows from the world alone, and what a machine
+has to say of it only tells how well it runs there:
+
+| Figure | Follows from | Decides |
+|---|---|---|
+| cpu need, gpu need (`BUD01`, `BUD02`) | the layouts and what is declared | yes, when the plan is made |
+| stack (`BUD07`) | the [steps that the source means](../src/compiler/stack_counts.puck), before any pass or processor | yes, when the plan is made |
+| stack bytes of a [code table](plan.md#the-code-table) | the machine code of one processor, the deepest of its forms | no: it is held against the room that each thread has |
+| tick and frame targets, `bake`, frame ops | what is declared, and the number of passes | no |
+| size of the code | the machine code | no: a node whose `code` pool is full (`BUD04`) can take the world once it has room |
+| time of a tick or a frame, limits of a card | the machine | no |
+
+`BUD07` counts each function with all its values and buffers as if nothing shared a place, and allows
+512 KiB for a call with all that it calls. A thread has 768 KiB for the code of a world. What the passes and the processors
+make of a frame stays far below what is counted, and [`puckc states`](../src/puckc/README.md) holds each world of the
+checkout to that for every form of its code. Code that takes more than the 768 KiB all the same is a fault of the compiler,
+which says so (`BUD07`) and makes no code table.
 
 ### Reading an estimate
 
@@ -121,8 +140,7 @@ Exhaustion, commit failure and `host.map` error 101 give `BUD04`.
 Worlds on the same plan can share a mapping. If the `saves` pool cannot hold
 a world's arena, that world plays on but saves only at shutdown.
 
-The [scheduler](../src/node/scheduler.puck) allows 768 KiB of stack per world
-(`BUD07`). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
+The [scheduler](../src/node/scheduler.puck) has 768 KiB of stack for a world ([§2](#who-is-admitted)). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
 Nor does it start without a thread for its worker (`NOD11`). Without one for saves it saves only as the game ends.
 On Windows the launch thread has 1 MiB of stack, so the limit leaves
 256 KiB for the launcher and node below the tick. Helpers also get 1 MiB.

@@ -1,4 +1,4 @@
-/// The bytes of a plan (`spec/plan.md` §2), described once: who composes a plan writes it by this description, and who
+/// The bytes of a plan (`spec/plan.md` §3), described once: who composes a plan writes it by this description, and who
 /// runs or follows it reads it by the same.
 ///
 ///     let pen = stack(Pens.Pen)
@@ -104,7 +104,7 @@ export struct Pass {
   mode: u32            /// 1 where nearer things cover it, 2 for a kernel, which has no fragment stage, and else 0
   blend: u32
 }
-/// What a graphics card does for a frame (`spec/plan.md` §5): the bits of the four numbers of the colour that it begins
+/// What a graphics card does for a frame (`spec/plan.md` §6): the bits of the four numbers of the colour that it begins
 /// with, and the passes in their order.
 export struct Frame { clear: [u32] passes: [Pass] }
 /// How long a tick and a frame may take on a device, in nanoseconds.

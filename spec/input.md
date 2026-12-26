@@ -54,7 +54,7 @@ recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickI
 A replay refuses a recording that holds a switch in itself (`INP21`): name each with `--switch`.
 `puck run --record` keeps whole ticks up to 16 MiB. [Playback](release.md#installed-worlds-and-replays)
 needs no peers. The recording supplies their samples, questions and answers.
-Replay with the same genesis plan, epoch and separately sealed switches to reproduce the chain.
+Replay with the same rules, epoch and separately sealed switches to reproduce the chain.
 
 Only the final record may mark failure. That tick adds no chain link.
 Stop there even if the tick succeeds on replay. A memory fault can depend on the machine.
@@ -62,12 +62,13 @@ Stop there even if the tick succeeds on replay. A memory fault can depend on the
 ## 3. The chain
 
 ```
-chain_0 = SHA-256(tag("puck.chain.genesis.v1") ‖ world[32] ‖ genesis plan[32])
-chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ plan_t[32] ‖ u32 n ‖ TickInput_t[n])
+chain_0 = SHA-256(tag("puck.chain.genesis.v2") ‖ world[32] ‖ rules_0[32])
+chain_t = SHA-256(tag("puck.chain.v2") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ rules_t[32] ‖ u32 n ‖ TickInput_t[n])
 ```
 
 `TickInput_t` begins with the expected nonzero successor tick t (`INP11`).
-`plan_t` is the [plan that ran](plan.md#4-one-tick-in-order).
+`rules_t` are the [rules](plan.md#the-rules) of the [plan that ran](plan.md#5-one-tick-in-order), and `rules_0` those of
+the plan that the world began with. No code is named here, so the chain is the same on every machine.
 
 ## 4. Lease and checkpoint
 
@@ -106,7 +107,7 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
   restarted or rate-changed world, or one behind that instant, takes the
   first subsequent tick at its rate. Beyond 250 ms of lag delay all worlds equally.
-- Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#6-migration-programs)).
+- Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#7-migration-programs)).
 
 ## 5. Ports
 
@@ -121,7 +122,7 @@ Bind `W.x` to the first standalone `W` in [boot order](abi.md#entry-points).
 Use its export only if the name and layouts match, else the port gets nothing (`NOD30`). Omit unchanged routes and already sampled ticks.
 A [stopped](plan.md#a-tick-that-fails) sender clears a sampled port. An ask stays bound.
 
-Apply input in [tick order](plan.md#4-one-tick-in-order).
+Apply input in [tick order](plan.md#5-one-tick-in-order).
 
 1. Clear seats and last tick's answers.
 2. Apply routes. A changed binding clears the sampled record and `sender_tick`.
@@ -237,7 +238,7 @@ it has no children or recording buffer. After saving, the
 node can release its memory and table entry. Launch skips sleeping worlds.
 
 The next question resumes the world at its next instant without counting
-time asleep. It may have lost its asker rows. Apply [missed edits](plan.md#6-migration-programs)
+time asleep. It may have lost its asker rows. Apply [missed edits](plan.md#7-migration-programs)
 before answering. If migration fails, keep the save and pending questions.
 Other worlds can still take their edits.
 
@@ -272,7 +273,7 @@ After [admission](budget.md#5-node-pools-and-admission) the worker stores a read
 acknowledgement independently of [pipeline preparation](frame.md#5-the-frame-thread).
 A live offer names the earliest switch tick. A scheduled switch requires that exact tick
 (`NOD15`). Offers at the same time are one edit: if a world refuses its plan, the others refuse theirs
-(`NOD01`), and all keep their current plans. See [plan §4](plan.md#4-one-tick-in-order)
+(`NOD01`), and all keep their current plans. See [plan §4](plan.md#5-one-tick-in-order)
 for migration refusal. A release naming the current plan gets its original activation tick.
 Rollback requires a later release.
 

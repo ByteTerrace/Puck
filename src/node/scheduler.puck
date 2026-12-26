@@ -1,4 +1,4 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). It is
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §5, `spec/input.md` §6). It is
 /// raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
 ///
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
@@ -1911,7 +1911,7 @@ positional fn put_answers(line: &Texts.Writer, node: &State, w: &World) {
   }
 }
 
-// Tick execution on the tick thread (`spec/plan.md` §4).
+// Tick execution on the tick thread (`spec/plan.md` §5).
 
 // Seals the input of the next tick of the world at place i of node.ticking (from its recording, or from devices and the
 // other worlds), beside those of other worlds ([host.each]). It reads their states and changes that world alone. Leaves
@@ -2426,7 +2426,7 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
   }
 }
 
-// Switches of plan between two instants (`spec/plan.md` §4). Until a world ticks again, its state is the migrated one of
+// Switches of plan between two instants (`spec/plan.md` §5). Until a world ticks again, its state is the migrated one of
 // its last tick, which the other worlds read and a save keeps.
 
 // Returns true while w waits to switch together with the other worlds of an edit.
