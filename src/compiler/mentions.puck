@@ -1,7 +1,7 @@
 /// The modules that the code of a module names without an `import`: `Lists.push(...)` or `Lists.List(u32)`, where no
 /// `import Lists` stands and the module has nothing of its own by that name. Whoever wants to know what a module needs
 /// asks here, and so all of them know the same: which files of the library a program takes, the order in which modules
-/// are checked, what the checker lets a name stand for, and what a key of something that is kept has to have.
+/// are checked, what the checker lets a name stand for, and what a key of something that is cached has to have.
 ///
 /// Only a name in front of a dot, and behind none, can be a module. It is something else where the module declares that
 /// name, and from where a parameter, a variable, a loop or an arm gives it to something as far as that goes.

@@ -3,16 +3,16 @@
 /// decides nothing and changes no code.
 raw module Numbered
 import Answers
+import BuildCaches
+import CachedModules
 import Columns
 import Held
 import Images
-import KeptModules
 import Lists
 import Often
 import Pir
 import Shell
 import Spans
-import KeptStores
 import Symbols
 import Systems
 import Texts
@@ -91,7 +91,7 @@ export positional fn say(
   for p in a.table.pages.used() {
     let source = a.table.sources.get(p.source) else Symbols.Source()
     if p.made == 0 or p.kind != .Module or source.standard == has_paths { continue }
-    if not compile(&made, &a, &m, &KeptModules.made_at(p.made)[0].module, p.name, upper) {
+    if not compile(&made, &a, &m, &CachedModules.made_at(p.made)[0].module, p.name, upper) {
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
   }
@@ -128,7 +128,7 @@ positional fn compile(
   }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
   w.gather(roots.used())
-  if roots.count > 0 and w.make(stack(KeptStores.Store), &told, &m.system) {
+  if roots.count > 0 and w.make(stack(BuildCaches.Cache), &told, &m.system) {
     let linked = if upper and w.is_two then &w.upper else &w.low
     let all = linked.functions.used()
     for one in all {

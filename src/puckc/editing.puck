@@ -9,9 +9,9 @@ import Columns
 import Excerpts
 import Lists
 import Messages
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Texts
 import Twice
@@ -254,9 +254,9 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to
   // The library keeps what it has read until here for the next save.
   let mark = m.arena.mark()
   s.makes = true
-  let is_checked = if is_full then s.check() else Shelves.check(&m, &s, out)
+  let is_checked = if is_full then s.check() else SessionCache.check(&m, &s, out)
   if not is_checked { return false }
-  if not is_full { Shelves.put(&m, &s, out) }
+  if not is_full { SessionCache.put(&m, &s, out) }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return false }
   if Messages.write_all(&m, &s, &p) {

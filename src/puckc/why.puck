@@ -6,10 +6,10 @@
 raw module Why
 import Blueprints
 import Builds
+import CachedModules
 import Fingerprints
 import Identities
 import Installs
-import KeptModules
 import Lists
 import Located
 import Messages
@@ -21,10 +21,10 @@ import Replays
 import Root
 import Running
 import Saves
+import SessionCache
 import Sessions
 import Sha256
 import Shell
-import Shelves
 import Slices
 import Texts
 import Views
@@ -82,8 +82,8 @@ positional fn check(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session
   let paths = stack([Shell.Path(text = path)])
   if not Workspace.give(&m, &l, &s, paths) { return false }
   s.makes = true
-  if not Shelves.check(&m, &s, out) { return refuse(&m, ["the system gives no memory to check the program"]) }
-  Shelves.put(&m, &s, out)
+  if not SessionCache.check(&m, &s, out) { return refuse(&m, ["the system gives no memory to check the program"]) }
+  SessionCache.put(&m, &s, out)
   return true
 }
 
@@ -640,7 +640,7 @@ positional fn line_of(m: &Shell.Shell, p: &Program, cause: [u8]) -> [u8] {
   let at = s.find(r.read_until('.') else "") else { return "" }
   let part = s.parts.get(at) else { return "" }
   if part.made == 0 { return "" }
-  let own = &KeptModules.made_at(part.made)[0].module
+  let own = &CachedModules.made_at(part.made)[0].module
   let wanted = m.room.joined([fault.whole, "\0"])
   for t in own.tables.used() {
     if t.count != length(wanted) or not is_at(own.data.used(), t.at, wanted) { continue }

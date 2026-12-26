@@ -1,6 +1,6 @@
 /// What a processor answers, for code that is only tried. Code asks it with `cpuid` and `xcr0`, and mostly once, for a
 /// cell that keeps what came of that. What such code does follows from the answers, so whoever keeps results of it
-/// ([KeptTrials]) has them in the key.
+/// ([CachedTrials]) has them in the key.
 ///
 /// The code gets them from there too: [tell] puts the answers in the place of the steps that ask. So a trial knows
 /// nothing of the processor that its key does not have, whichever core it runs on, and nobody has to believe that the

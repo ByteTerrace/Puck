@@ -1,5 +1,5 @@
-/// The digests of what a compiler keeps for itself from one command to the next: the keys that it is found by, and what
-/// tells whether a file is whole.
+/// The digests of the build cache, which is what a compiler takes from one command to the next: the keys that a result
+/// is found by, and what tells whether a file is whole.
 ///
 /// Whoever could change these files could change the compiler as well, so nobody gains by a collision. They are of
 /// hundreds of megabytes, and SHA-256 takes seconds for these where the processor has no steps for it. So this is
@@ -7,7 +7,7 @@
 ///
 /// Each file that only the same compiler can read, whatever is in it, begins with the same [front_bytes]. So any
 /// compiler can say of it whose it is and whether it is whole.
-module KeptDigests
+module CacheDigests
 import Arenas
 import Pens
 import Supplies

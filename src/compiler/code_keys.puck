@@ -1,5 +1,5 @@
 /// What the code of a function follows from, as a text of bytes that is the same wherever the code means the same. Its
-/// digest is what a function is known by ([KeptSteps]), and the keys of images and shaders are of these ([Reached]).
+/// digest is what a function is known by ([CachedSteps]), and the keys of images and shaders are of these ([Reached]).
 ///
 /// The text has all that a pass can read: every row of the function. What it names stands for its place among the names
 /// of the function, and who takes a key of the text says what that is.

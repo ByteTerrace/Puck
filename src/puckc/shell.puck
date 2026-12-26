@@ -30,22 +30,22 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say after each phase what memory holds.
-  tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]),
-  proves_kept: bool   /// whether to make again what was kept, and to stop where that is something else,
+  reports_cache: bool  /// Whether to say what was made and what was cached, and how long each phase took ([lap]),
+  verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
-  doubts_kept: bool
+  injects_cache_fault: bool
   lessens: bool       /// Whether blocks are tried as on a processor with neither ISA 2 nor SHA instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
   invites: bool       /// Whether blocks have the copies too that the price model puts in the place of calls.
   scribbles: bool     /// Whether the memory below the stack is overwritten behind each instruction of a block.
   last: u64           /// When the last phase ended.
   most: u32           /// The threads that the command may work on, or 0 if nobody said a number ([hold]).
-  shared: [u8]        /// The folder in which several checkouts keep what they made, or nothing ([kept_in]).
-  /// Whether the command takes what is kept and keeps nothing itself, as one does that works on a copy which goes.
-  only_takes: bool
+  shared: [u8]        /// The folder of a cache that several checkouts share, or nothing ([cache_in]).
+  /// Whether the command takes what is cached and puts nothing there, as one does that works on a copy which goes.
+  only_reads_cache: bool
   refused: u32        // What the system said when it refused something last ([why]).
   start: ptr      // Where the system put the arguments.
-  kept: ptr       /// What the program has beside this as long as the command lives, or `null`.
+  caches: ptr     /// What the program has beside this as long as the command lives, or `null`.
 }
 
 /// Opens [m] for the process that began with [start].
@@ -59,16 +59,16 @@ export fn open(m: &Shell, start: ptr) -> bool {
   let map = Os.variable(name = "PUCK_MEMORY", to = &word) else ""
   m.tells_memory = map == "1"
   let kept = Os.variable(name = "PUCK_KEPT", to = &word) else ""
-  m.doubts_kept = kept == "doubt"
-  m.proves_kept = m.doubts_kept or kept == "prove"
-  m.tells_kept = m.proves_kept or kept == "1"
+  m.injects_cache_fault = kept == "doubt"
+  m.verifies_cache = m.injects_cache_fault or kept == "prove"
+  m.reports_cache = m.verifies_cache or kept == "1"
   let processor = Os.variable(name = "PUCK_PROCESSOR", to = &word) else ""
   m.lessens = processor == "least"
   m.last = now()
   m.start = start
   m.most = 0
   m.shared = ""
-  m.only_takes = false
+  m.only_reads_cache = false
   if not m.arena.open(by = &m.system, first = 1 << 26) { return false }
   m.room.open(&m.arena.source)
   let here = Os.working_directory(to = stack([u8; 1024])) else { return false }
@@ -122,9 +122,9 @@ export positional fn held(m: &Shell) -> [u8] {
   return if m.shared == "" then cores else m.room.joined([cores, "--kept-at\0", m.shared, "\0"])
 }
 
-/// The folder for what a command that writes to the folder [out] keeps for the next one, or nothing if there is none:
-/// the shared one, or a folder of its own under [out].
-export positional fn kept_in(m: &Shell, out: [u8]) -> [u8] {
+/// The folder of the build cache of a command that writes to the folder [out], or nothing if there is none: the shared
+/// one, or a folder of its own under [out].
+export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
   if m.shared != "" or out == "" { return m.shared }
   return m.room.joined([out, "/c"])
 }
@@ -232,11 +232,11 @@ export positional fn read(m: &Shell, path: [u8]) -> [u8]? {
   return made
 }
 
-// After how many seconds [take] notes once more that somebody took a file.
+// After how many seconds [read_cached] notes once more that somebody took a file.
 const mark_after: u64 = 21600
 
-/// Notes that a command takes the file at [path], which is kept for whoever needs it, so that [unused] knows. The time
-/// of reading would not do, as many systems do not keep it.
+/// Notes that a command takes the file at [path] from the cache, so that [unused] knows. The time of reading would not
+/// do, as many systems do not keep it.
 export positional fn mark(path: [u8]) {
   if (unused(path) else 0) > mark_after { Os.mark(path = ended(path, stack([u8; 1024]))) }
 }
@@ -247,8 +247,8 @@ export positional fn unused(path: [u8]) -> u64? {
   return sat(Os.unix_seconds() - last)
 }
 
-/// Does [read] for a file that is kept for whoever needs it, and [mark]s it.
-export positional fn take(m: &Shell, path: [u8]) -> [u8]? {
+/// Does [read] for a file of the cache, and [mark]s it.
+export positional fn read_cached(m: &Shell, path: [u8]) -> [u8]? {
   let bytes = m.read(path) else { return none }
   mark(path)
   return bytes
@@ -316,10 +316,11 @@ export positional fn write_program(m: &Shell, path: [u8], bytes: [u8], aside: [u
   return m.placed(path, bytes, true, true, patience, aside)
 }
 
-/// The same for a file that says itself whether it is whole, with a digest that who reads it looks at. So nobody waits
-/// until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again another time.
-export positional fn keep(m: &Shell, path: [u8], bytes: [u8]) {
-  if not m.only_takes { let _ = m.placed(path, bytes, false, false, 0, "") }
+/// The same for a file of the cache, which says itself whether it is whole, with a digest that who reads it looks at.
+/// So nobody waits until it lies on the disk, or for who reads what is there. If it cannot be written, it is made again
+/// another time.
+export positional fn write_cached(m: &Shell, path: [u8], bytes: [u8]) {
+  if not m.only_reads_cache { let _ = m.placed(path, bytes, false, false, 0, "") }
 }
 
 /// The same for a file that has to be there: it waits for who reads the one before, and returns whether it is written.
@@ -463,7 +464,7 @@ export fn now() -> u64 { return Os.now_ns() }
 
 /// Says how long the phase [name] took that ends now, if `PUCK_KEPT` asks for that.
 export positional fn lap(m: &Shell, name: [u8]) {
-  if not m.tells_kept { return }
+  if not m.reports_cache { return }
   let time = now()
   let took = Texts.decimal_steps(sat(time - m.last) / 100000, 1, stack([u8; Texts.longest_number]))
   warn(m.room.joined([name, " took ", took, " ms\n"]))

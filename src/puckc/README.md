@@ -86,13 +86,13 @@ processor: with twice as many as there are cores each core has two. It checks
 modules [at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines
 with `=>` side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more
 takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
-and 710 MB on eight, and a check of the library with nothing kept 110, 230 and 380 MB. A check of the compiler with
+and 710 MB on eight, and a check of the library with an empty cache 110, 230 and 380 MB. A check of the compiler with
 all its blocks takes 0.7, 1.1 and 1.5 GB, and with `--web` 1.1, 1.9 and 2.6 GB. So give each of several agents its
 share of the cores with `PUCK_CORES=4`, or `--cores 4` for one command. `check --each` keeps all its cores at work all
 the time: it has a process for each, and over the cases of this checkout one of them held 120 MB at most. The ticks of
 `run` take every core that they get. What comes out is the same with any number.
 
-No build takes anything away from the folder. It grows by what each edit makes anew: some megabytes for most, more
+No build takes anything away from the cache. It grows by what each edit makes anew: some megabytes for most, more
 than a hundred for one that changes what a module shows to most others, and some two hundred for each compiler. Whatever
 is taken away is only made again, so any file can go at any time, also while others build. `puckc kept` tells what is
 there, by the compiler that made it and by the day it was taken last. `puckc kept --older 3 --remove` takes away what
@@ -382,16 +382,17 @@ file that one of them wrote.
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a program
 for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
-what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
+what passed as WebAssembly is [cached](../compiler/cache/cached_trials.puck) apart, so a change of one back end tries
+only that.
 
 Plain `check` tries the blocks with the code that the limits of the inliner give: that the sources do what they say, on
 every processor. A linked program and an image also have the copies that the [price
 model](../compiler/invited.puck) puts in the place of calls. `check --invited` tries the blocks with these, and what
-passed so is kept apart. It is for changes of the compiler, and before a merge.
+passed so is cached apart. It is for changes of the compiler, and before a merge.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
-memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
+memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is cached
 apart too.
 
 `check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
@@ -406,30 +407,30 @@ checker looked into and all code that its constants ran. The value of a constant
 counts only where the text [names it](../compiler/shown_constants.puck). A module that is checked again and shows
 what it showed before stops the change there.
 
-Another process takes the modules from [files](shelves.puck) in `<out>/c`, or in the
+Another process takes the modules from [files](sessioncache.puck) in `<out>/c`, or in the
 [folder that several trees share](#several-agents-on-one-machine): `compose`, `build`, `run`,
 `serve`, `why` and `times` do, and `link` and `reference` in the folder of what they write. `check`,
 `prices`, `ask --code` and the commands that look for names have theirs in `out/c` of the checkout,
 wherever they run. The file of a module is
-[the memory that it lies in](../compiler/kept_modules.puck), with a digest of the compiler, the text and
+[the memory that it lies in](../compiler/cache/cached_modules.puck), with a digest of the compiler, the text and
 all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
 that `check` was asked for is checked once more with them, unless its [texts are known](#what-a-check-does-again).
-`check --each` keeps only what the cases import or name, and `seed` takes nothing.
+`check --each` caches only what the cases import or name, and `seed` takes nothing.
 
-That a line with `=>` holds is kept by itself, in the file `lines` for all modules and commands. Its
-[key](../compiler/kept_proofs.puck) covers all that this follows from: the code of both sides, of `when`
+That a line with `=>` holds is cached by itself, in the file `lines` for all modules and commands. Its
+[key](../compiler/cache/cached_proofs.puck) covers all that this follows from: the code of both sides, of `when`
 and of all that they call, what is known of the parameters, and the prover. A comment, another name or
 another file asks nothing again, and an edit asks only about the lines that reach it. That a line does
-not hold is never kept, so each check finds it out and says so. A proof is checked when it is found.
+not hold is never cached, so each check finds it out and says so. A proof is checked when it is found.
 It stays with the module for `PUCK_KEPT=prove`, which checks it again. What the two sides cost has a key of
 its own, which covers the code generator too, so a change there prices all lines again and proves none. Whether that is
-too much is not kept: each check judges the price that it finds.
+too much is not cached: each check judges the price that it finds.
 
 ### What a check does again
 
-That the blocks of a module passed is kept the same way, with the counts that the last line of `check` needs. It is kept
-twice. `check` looks into the file `wholes` first, by [the texts](../compiler/kept_wholes.puck) of the module and of all
-that it leads to: what these import or name, what the language calls by itself, whose code they call, and who
+That the blocks of a module passed is cached the same way, with the counts that the last line of `check` needs. It is
+cached twice. `check` looks into the file `wholes` first, by [the texts](../compiler/cache/cached_wholes.puck) of the module
+and of all that it leads to: what these import or name, what the language calls by itself, whose code they call, and who
 implements an interface. The key also has the names of all modules that the command sees, the whole puckc and the processor. A module that
 is found there is not checked with its blocks, not put together with what it calls, and not tried. Only one that passed
 without a remark is there, so nothing that a full run says is lost. The names of the functions that the memory check
@@ -439,36 +440,36 @@ takes nothing from `wholes`.
 
 An edit of any text below a module, a comment too, or one module more in the program asks the second file, `trials`.
 For its key the module is checked with its blocks and put together with all that it calls, and it is tried only if that
-is something else. A module whose [key](../compiler/kept_trials.puck) is there is not tried again: the last line is the
+is something else. A module whose [key](../compiler/cache/cached_trials.puck) is there is not tried again: the last line is the
 one of a run that tries all. The key covers the text of the module, all code that its blocks reach, their inputs, the
-code of puckc that tries them, and the processor. A block that fails is never kept. A module whose blocks reach a step
+code of puckc that tries them, and the processor. A block that fails is never cached. A module whose blocks reach a step
 that asks for the time, or for something of the processor that the key does not have, has no key and is tried each time,
 and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
 there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
 
 With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
-kept apart from those of the processor as it is, by the same key.
+cached apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
 that each reaches into the program. So a new puckc proves and tries again only what the change can matter for. `link`
 lists with `PUCK_KEPT=1` which modules each digest is of.
 
-Which compiler a puckc is, for all else that it keeps, the linker puts there too: the digest of the whole program as it
+Which compiler a puckc is, for all else that it caches, the linker puts there too: the digest of the whole program as it
 is without that. No command reads its own file for it, since `puckc seed` can put another puckc in that place while one
-starts, and what the old one keeps would then count as made by the new one. So a copy, a link to it and one that was
+starts, and what the old one caches would then count as made by the new one. So a copy, a link to it and one that was
 moved aside are the same compiler. A file that somebody changes after the link still takes itself for what was linked,
 so change the sources and link again instead.
-A puckc that was linked by one without this knows no name for itself. It keeps nothing, takes nothing that others kept,
+A puckc that was linked by one without this knows no name for itself. It caches nothing, takes nothing that others cached,
 and `check --each` does not start. What it links knows itself.
 
 A checkout has the `lines` of the library and of puckc beside the [seed](../../bootstrap/seed/README.md), so a folder
 with nothing in it does not have to prove them. No command writes there but `seed`.
 
-`lines`, `trials` and `wholes` hold [32768 results](../std/kept/keptresults.puck) each. With more, those go that no command has
-used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
+`lines`, `trials` and `wholes` hold [32768 results](../compiler/cache/result_caches.puck) each. With more, those go that
+no command has used for the longest time, and none that the command which writes has used or made; `PUCK_KEPT=1` says so. Two commands
 that end together write one after the other and lose nothing of each other. A file that is damaged counts as empty.
 
-`proofs` keeps the rules of the operators that came out whole by themselves too, in `out/c/rules`: each by its text
+`proofs` caches the rules of the operators that came out whole by themselves too, in `out/c/rules`: each by its text
 and the compiler. No other command asks for these.
 
 Behind the lines with `=>`, `proofs` counts the calls of the functions that have such a line, in the code that
@@ -504,7 +505,7 @@ puckc proofs --passes src/std/maths/bits.puck src/std/maths/morton.puck
 Of most functions that work with numbers alone it knows the answer in milliseconds. It says nothing of code that
 reads or writes memory, nor of what the machine code makes of the steps, so it takes the place of no trial. A function
 that is open is counted by the reason, and nothing is wrong with it for that. `--say` lists each function. `--upper` asks
-for the code of the upper target, which other passes make. Nothing is kept: each run asks again.
+for the code of the upper target, which other passes make. Nothing is cached: each run asks again.
 
 With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there what was asked about each and the
 proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
@@ -517,13 +518,13 @@ come with each program.
 
 What is made of the code goes by
 [two keys](../../spec/plan.md#1-products-and-their-keys), and an image that has to be made takes each
-function that is the same from its last build: what others ask of it after [each pass](../compiler/kept_steps.puck)
-that puts others into it, and its machine code. Its steps are not kept, as those of a program take more
+function that is the same from its last build: what others ask of it after [each pass](../compiler/cache/cached_steps.puck)
+that puts others into it, and its machine code. Its steps are not cached, as those of a program take more
 than a hundred megabytes. They are made again only where a function that changed takes them in. Images and shaders are made only for modules that have an instance
 or whose functions the code of one calls: `puckc build` makes those of all modules. `run` and `serve`
 follow every file that the last build read, also those of the standard library.
 
-`link` keeps the program that it wrote. Its key is the text of every file that it read, with their paths
+`link` caches the program that it wrote. Its key is the text of every file that it read, with their paths
 and the options, so a second link of the same sources reads them, finds the program and checks nothing.
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
@@ -544,7 +545,7 @@ for both, which also keeps what the names in it stand for, so its modules have o
 rest, and `ask --code` shows it.
 
 Whatever a check or a pass begins to read has to become part of what is compared, or a save
-keeps code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
+takes code that is wrong and no test of the source finds it. `PUCK_KEPT=1` says what was checked and made,
 how many lines with `=>` were settled and priced and how, each version of a function for itself, how many modules were
 known by their texts, checked with their blocks, known by their code, tried or without a key, and why, and how long the parts
 of making images took, and with `run` how long each part of an edit took. With `link`, `compose` and `build`
@@ -556,17 +557,17 @@ and how many marks and bytes of records there were. Images of several modules ar
 thread of its own, so their parts together can take longer than the edit. Each has only its own functions from the
 last build, and none that another image makes just then. The machine code of the functions that an image or a program
 has to make is [made on several threads](../compiler/code_ahead.puck) too. What comes out never hangs on how many
-there are, and neither does what is kept: `puckc hashes` links the compiler once on several cores and once on one, and
-`PUCK_KEPT=prove` with `--cores 1` finds out again what more of them kept.
+there are, and neither does what is cached: `puckc hashes` links the compiler once on several cores and once on one, and
+`PUCK_KEPT=prove` with `--cores 1` finds out again what more of them cached.
 `PUCK_KEPT=prove` checks every module, proves and prices every line, tries every block and makes every program, image,
-function and shader again that was kept, and stops at the first that differs: then a key leaves something out. A result
+function and shader again that was cached, and stops at the first that differs: then a key leaves something out. A result
 that differs goes from its file. `PUCK_GUARD=1` and `PUCK_PROOFS` try every block too. `PUCK_KEPT=doubt` shows that the
 comparison works: it does what `prove` does and changes one word of the first result that it takes, of a trial by its
 code and of one by its texts with `check` and of a line with `link`, so it has to stop, and says so too if there was none
 to change. Neither can find
 anything in a folder with nothing in it. `puckc edits` makes edits of [20 kinds](varied.puck) in a program, saves
 each, and compares it with a full build. Taking an edit back is the first save of a new process. Its counts say what a save did, and how much of that came out as something else. `--seed` repeats a run.
-A module that was kept has no types and no shown interfaces any more: take what a later
+A module that was cached has no types and no shown interfaces any more: take what a later
 step needs of these while it is checked.
 
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
@@ -634,7 +635,7 @@ outside `.puck` files separately.
 - **Constants.** Restrict [constant folding](../compiler/worked.puck) to
   simulation calls. Node code can query the processor.
 - **Several cores.** [Split](../compiler/shares.puck) runs before inlining, so the
-  function of a range is inlined, priced and kept like any other. A pass that
+  function of a range is inlined, priced and cached like any other. A pass that
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only

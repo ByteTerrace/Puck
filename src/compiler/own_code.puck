@@ -1,6 +1,6 @@
-/// Which code of the compiler a kept result follows from, beside what it is a result of. A proof is good as long as the
-/// prover is the same, whatever else of the compiler changes. So its key has the digest of the prover's own code, and
-/// not that of the whole program.
+/// Which code of the compiler a cached result follows from, beside what it is a result of. A proof is good as long as
+/// the prover is the same, whatever else of the compiler changes. So its key has the digest of the prover's own code,
+/// and not that of the whole program.
 ///
 /// Whoever links a program knows its code. So each digest has a place in the program that waits for it: a text that
 /// begins with [mark] and goes on with the name of a function. [fill] puts the digest of the code of that function, and
@@ -16,13 +16,14 @@
 ///
 /// That one has a place of its own ([program]), which gets the digest of the whole file as it is with the mark there.
 /// So a compiler knows which one it is without a look at any file: another one can lie at its path by the time that it
-/// looks, and what it keeps would then count as made by that one. It is the digest of what was linked. Whoever changes
+/// looks, and what it caches would then count as made by that one. It is the digest of what was linked. Whoever changes
 /// a byte of the file afterwards has a program that takes itself for the one that it was made of.
 module OwnCode
 import Arenas
-import KeptCode
-import KeptDigests
-import KeptSteps
+import BuildCaches
+import CachedCode
+import CacheDigests
+import CachedSteps
 import Lists
 import Pages
 import Pir
@@ -30,7 +31,6 @@ import PirText
 import Pens
 import Selection
 import Spans
-import KeptStores
 import Supplies
 import Texts
 
@@ -89,11 +89,11 @@ example {
 
 // The digest of the function [root] of [m] and of all that it reaches, or nothing if there is no such function or
 // something of that has no text. [k] names what it is.
-positional fn reached(k: &KeptSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: [u8]) -> [u8] {
+positional fn reached(k: &CachedSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: [u8]) -> [u8] {
   let symbol = Pir.find(of = &m, name = root) else { return "" }
   if (what[symbol] else Selection.Entry()).what != .function { return "" }
   k.begin(.maker)
-  if not KeptCode.put_reached(&k, &m, what, symbol) { return "" }
+  if not CachedCode.put_reached(&k, &m, what, symbol) { return "" }
   return k.done()
 }
 
@@ -106,7 +106,7 @@ export positional fn waits(m: &Pir.Module) -> bool {
 /// the table with the symbol `k` begins at the byte `at[k]`, counted from 1. Returns `false` if one has no such place.
 export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], file: [u8]) -> bool {
   let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(file, digest)
+  CacheDigests.hash(file, digest)
   for one in m.tables.used() {
     if root_of(&m, one) != whole_program { continue }
     let start = at[one.name] else 0
@@ -143,9 +143,9 @@ positional fn root_of(m: &Pir.Module, one: Pir.Table) -> [u8] {
 
 positional fn fill_in(m: &Pir.Module, work: &Supplies.Supply, room: &Supplies.Supply, told: &Lists.List(u8)) -> bool {
   let what = Selection.index(&work, &m)
-  let k = stack(KeptSteps.Keys)
+  let k = stack(CachedSteps.Keys)
   k.room.open(&work.from)
-  k.open(&m, stack(KeptStores.Store))
+  k.open(&m, stack(BuildCaches.Cache))
   // No digest is of what another one was put into.
   let all = stack(Lists.List(Filled))
   for at in 0..m.tables.count {
@@ -167,7 +167,7 @@ positional fn fill_in(m: &Pir.Module, work: &Supplies.Supply, room: &Supplies.Su
 
 // Says behind [told] what the last key of [k] is of.
 positional fn tell(
-  k: &KeptSteps.Keys,
+  k: &CachedSteps.Keys,
   m: &Pir.Module,
   what: [Selection.Entry],
   root: [u8],
@@ -292,7 +292,7 @@ example {
   not fill_program(&m, at, &constants[0..39], "a file")
   fill_program(&m, at, &constants, "a file")
   let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash("a file", digest)
+  CacheDigests.hash("a file", digest)
   constants[8..40] == digest and all(for k in 0..64 { (k >= 8 and k < 40) or constants[k] == 0 })
   // Another file has another digest.
   fill_program(&m, at, &constants, "a File") and constants[8..40] != digest

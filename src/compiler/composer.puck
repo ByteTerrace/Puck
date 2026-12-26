@@ -133,7 +133,7 @@ positional fn functions(p: &Pens.Pen, items: [Function]) -> [Function] {
   })
 }
 
-/// Writes or reads a sheet, for one that is kept.
+/// Writes or reads a sheet, for one that is cached.
 export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
   it = Sheet(
     name = p.string(it.name),

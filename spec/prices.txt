@@ -730,29 +730,6 @@ Jwts.claims                                           no limit known      no lim
 Jwts.name_of                                          5.43                5.43                -
 Jwts.put_base64                                       421.1 + 1.67 each   497.5 + 1.67 each   turn by 32/guess
 Jwts.sign                                             1986.7 + 36.0 each  2141.0 + 36.0 each  turn by 32/guess
-KeptDigests.compiler_of                               0.40                0.40                -
-KeptDigests.digest                                    25.1 + 0.06 each    25.1 + 0.06 each    guess by 64/guess
-KeptDigests.hash                                      21.1 + 0.06 each    21.1 + 0.06 each    guess by 64/guess
-KeptDigests.is_whole                                  25.7 + 0.06 each    25.7 + 0.06 each    guess by 64/guess
-KeptDigests.put_front                                 21.8 + 0.06 each    21.8 + 0.06 each    guess by 64/guess
-KeptResults.close                                     100417.9 at 100 each  100417.9 at 100 each  turn by 32/guess
-KeptResults.drop                                      974.7 at 100 each   974.7 at 100 each   turn by 64/guess
-KeptResults.find                                      982.3 at 100 each   982.3 at 100 each   turn by 64/guess
-KeptResults.has_news                                  5.14 + 0.86 each    5.14 + 0.86 each    guess by 2/guess
-KeptResults.look                                      979.4 at 100 each   979.4 at 100 each   turn by 64/guess
-KeptResults.open                                      12577.1 + 20.6 each  12577.1 + 20.6 each  turn/guess
-KeptResults.put                                       8519.1 at 100 each  8519.1 at 100 each  turn by 64/guess
-KeptResults.read                                      2711669.1 at 100 each  2711669.1 at 100 each  turn by 64/guess
-KeptResults.settle                                    1.71 + 3.00 each    1.71 + 3.00 each    guess/guess
-KeptResults.write                                     74792825.1 at 100 each  74792825.1 at 100 each  turn by 64/guess
-KeptStores.begin                                      891.5 at 100 each   891.5 at 100 each   guess by 64/guess
-KeptStores.close                                      100417.9 at 100 each  100417.9 at 100 each  turn by 32/guess
-KeptStores.find                                       1048.2 at 100 each  1048.2 at 100 each  turn by 64/guess
-KeptStores.forget                                     2.33 + 0.57 each    2.33 + 0.57 each    guess/guess
-KeptStores.open                                       12577.1 + 20.6 each  12577.1 + 20.6 each  turn/guess
-KeptStores.put                                        7805.8 at 100 each  7805.8 at 100 each  turn by 64/guess
-KeptStores.read                                       815790.3 at 100 each  815790.3 at 100 each  turn by 64/guess
-KeptStores.write                                      60230.6 at 100 each  60230.6 at 100 each  turn by 64/guess
 Lattices.along for 1 lanes                            4.63                4.63                -
 Lattices.along for 1 lanes by the worlds              4.63                4.63                -                   22.42 a tick
 Lattices.along for 2 lanes                            5.14                5.14                -

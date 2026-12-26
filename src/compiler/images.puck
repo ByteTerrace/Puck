@@ -7,11 +7,12 @@
 ///     work.add(&game, true, reached)
 ///     work.add(&lists, false, others)
 ///     work.gather(roots)
-///     if not work.make(&store, &told, &by) { ... }
+///     if not work.make(&cache, &told, &by) { ... }
 ///     let bytes = work.encode(false, &face, &imports)
 ///     work.close()
 raw module Images
 import Backend
+import BuildCaches
 import Clocks
 import Closed
 import CodeAhead
@@ -30,7 +31,6 @@ import Pir
 import Programs
 import Selection
 import Sha256
-import KeptStores
 import Supplied
 import Supplies
 import Swaps
@@ -146,9 +146,9 @@ export positional fn gather(w: &Work, names: [[u8]]) {
   w.spent.joining = lap(&w)
 }
 
-/// Makes the code of what [gather] left, but for functions whose code is in [store]. Returns `false`, and tells why, if
+/// Makes the code of what [gather] left, but for functions whose code is in [cache]. Returns `false`, and tells why, if
 /// there is none. [by] gives the memory for what times the loops that several cores share.
-export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Writer, by: &Pages.System) -> bool {
+export positional fn make(w: &Work, cache: &BuildCaches.Cache, told: &Texts.Writer, by: &Pages.System) -> bool {
   let m = &w.merge.to
   let _ = lap(&w)
   Supplied.run(&w.code, &w.made, &m)
@@ -156,21 +156,21 @@ export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Write
   w.spent.passes = lap(&w)
   // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
   if any(for root in w.roots.used() { Pir.text(of = &m, symbol = root) == "tick" }) {
-    if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
+    if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &cache, &told) { return false }
   }
   w.spent.splitting = lap(&w)
   if w.system == .web { return w.make_web(&told, &by) }
   if w.through != .nothing and not w.go_through(&told, &by) { return false }
-  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }
+  if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &cache, &told) { return false }
   w.spent.inlining = lap(&w)
   let l = &w.linker
   l.names = Selection.index(&l.room, &m)
-  CodeAhead.run(&l, &m, &store)
-  if not Linker.link(&l, &m, w.roots.used(), &w.low, &store, &told) { return false }
+  CodeAhead.run(&l, &m, &cache)
+  if not Linker.link(&l, &m, w.roots.used(), &w.low, &cache, &told) { return false }
   if any(for one in l.low.used() { one.differs }) {
     l.target.upper = true
-    CodeAhead.run(&l, &m, &store)
-    if not Linker.link(&l, &m, w.roots.used(), &w.upper, &store, &told) { return false }
+    CodeAhead.run(&l, &m, &cache)
+    if not Linker.link(&l, &m, w.roots.used(), &w.upper, &cache, &told) { return false }
     w.is_two = true
   }
   w.spent.coding = l.spent
@@ -178,10 +178,10 @@ export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Write
   return true
 }
 
-// Puts the functions into those that call them, for WebAssembly. What a store has is code for another processor, so it
+// Puts the functions into those that call them, for WebAssembly. What a cache has is code for another processor, so it
 // takes none.
 positional fn weave_web(w: &Work, told: &Texts.Writer) -> bool {
-  return Programs.weave(&w.code, &w.made, &w.merge.to, w.roots.used(), &w.linker, stack(KeptStores.Store), &told)
+  return Programs.weave(&w.code, &w.made, &w.merge.to, w.roots.used(), &w.linker, stack(BuildCaches.Cache), &told)
 }
 
 // Makes the module of WebAssembly, with one for wide arithmetic beside it if that is another.

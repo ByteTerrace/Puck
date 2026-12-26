@@ -11,9 +11,9 @@ import Lists
 import Messages
 import Pir
 import Priced
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Symbols
 import Texts
 import Workloads
@@ -248,7 +248,7 @@ export positional fn listing(
   }
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
-  if not Shelves.check_here(&m, &s, false) {
+  if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }

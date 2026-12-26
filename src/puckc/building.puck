@@ -9,9 +9,9 @@ import MemoryMap
 import Messages
 import Paths
 import Pens
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Systems
 import Texts
@@ -185,11 +185,11 @@ positional fn work(
   Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
-  if not Shelves.check(&m, &s, out) or m.lacks() {
+  if not SessionCache.check(&m, &s, out) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   // Also if something is wrong elsewhere.
-  Shelves.put(&m, &s, out)
+  SessionCache.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
   m.lap("putting the modules away")

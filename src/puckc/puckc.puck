@@ -1,7 +1,8 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, Keeping, KeptModules, KeptTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Shifts, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, SessionCache, Shifts, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying
 import Asking
 import Building
+import CacheFiles
 import Changing
 import Checks
 import Commands
@@ -12,7 +13,6 @@ import Finding
 import Fitting
 import Formats
 import Judging
-import Keeping
 import LinkChecks
 import Linking
 import Lists
@@ -56,8 +56,8 @@ fn command(start: ptr) -> u32 {
     Shell.say("puckc: the system gives no memory\n")
     return 1
   }
-  let kept = stack(Commands.Kept)
-  Commands.begin(&m, &kept)
+  let caches = stack(Commands.Caches)
+  Commands.begin(&m, &caches)
   let all = m.arguments() else { return 2 }
   let rest = stack(Lists.List(Shell.Path))
   if not put_rest(&m, all, &rest) { return 2 }
@@ -79,7 +79,7 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
     let one = all[at]
     at += 1
     if one.text == "--take-only" {
-      m.only_takes = true
+      m.only_reads_cache = true
       continue
     }
     if one.text != "--cores" and one.text != "--kept-at" {
@@ -138,7 +138,7 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "link" { return Linking.link(&m, rest) }
   if word == "links" { return LinkChecks.links(&m, rest) }
   if word == "page" { return WebPages.page(&m, rest) }
-  if word == "kept" { return Keeping.kept(&m, rest) }
+  if word == "kept" { return CacheFiles.kept(&m, rest) }
   if word == "states" { return Outcomes.states(&m, rest) }
   if word == "times" { return Timing.times(&m, rest) }
   if word == "hashes" { return Twice.hashes(&m, rest) }

@@ -1,10 +1,10 @@
-/// `puckc kept`: what lies in the folder where commands keep what the next one can take ([Shell.kept_in]), whose it is
+/// `puckc kept`: what lies in the folder where commands keep what the next one can take ([Shell.cache_in]), whose it is
 /// and when a command took it last. No other command takes anything away there, and this one only if it is told to.
 ///
 /// All that lies there can go at any time, since it is only made again. Files of other names are none of its business.
-raw module Keeping
+raw module CacheFiles
+import CacheDigests
 import Commands
-import KeptDigests
 import Lists
 import Shell
 import Texts
@@ -22,9 +22,9 @@ const most_days: u64 = 14
 
 enum Sort: u8 {
   other = 0   // Not of these commands.
-  own = 1     // It says which compiler made it ([KeptDigests.put_front]).
+  own = 1     // It says which compiler made it ([CacheDigests.put_front]).
   object = 2  // What a plan takes, or a plan: the same from any compiler that makes it, and named by all its bytes.
-  proved = 3  // The lines with `=>` that hold and the modules that passed ([Shelves]), and the rules ([Proving]).
+  proved = 3  // The lines with `=>` that hold and the modules that passed ([SessionCache]), and the rules ([Proving]).
   draft = 4   // What a command began to write.
 }
 
@@ -107,7 +107,7 @@ export positional fn kept(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     return 2
   }
   let home = Workspace.home(&m)
-  let folder = m.kept_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or not Shell.is_folder(folder) {
     return Workspace.refuse(first = "nothing is kept in `", second = folder, third = "`")
   }
@@ -185,18 +185,18 @@ positional fn look(m: &Shell.Shell, path: [u8], to: &Row, known: &Lists.List([u8
   let file = stack(Shell.File)
   if not file.open_file(path) { return none }
   let bytes = file.left
-  let front = stack([u8; KeptDigests.front_bytes])
+  let front = stack([u8; CacheDigests.front_bytes])
   let has_front = to.sort == .own and file.fill(front)
   file.close_file()
   if not has_front { return bytes }
-  let compiler = KeptDigests.compiler_of(front)
+  let compiler = CacheDigests.compiler_of(front)
   if let there = first(for one in known.used() where one == compiler) {
     to.compiler = there
     return bytes
   }
   // Another puckc can have had something else there. So the first file of each compiler is read whole.
   let mark = m.arena.mark()
-  let is_one = KeptDigests.is_whole(m.read(path) else "")
+  let is_one = CacheDigests.is_whole(m.read(path) else "")
   m.arena.reset(mark)
   if is_one {
     to.compiler = m.room.copy(compiler)

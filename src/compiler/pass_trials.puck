@@ -8,9 +8,10 @@ raw module PassTrials
 import Arenas
 import Backend
 import Blocks
+import BuildCaches
+import CachedSteps
 import Edited
 import Inliner
-import KeptSteps
 import Linker
 import Lists
 import Merged
@@ -21,7 +22,6 @@ import Rules
 import Selection
 import Shares
 import Shortages
-import KeptStores
 import Supplied
 import Supplies
 import Swaps
@@ -216,7 +216,7 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
     working { let _ = Worked.run(&c, &to, &m, Worked.patience) }
     inlining {
       let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
-      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(KeptSteps.Keys), &stack(KeptStores.Store))
+      Inliner.run(&c, &to, &m, says, &stack(Inliner.Work), &stack(CachedSteps.Keys), &stack(BuildCaches.Cache))
     }
     handing {
       let stays: &[bool] = c.rows.zeros(m.symbols.count)
@@ -228,8 +228,8 @@ positional fn run(pass: Pass, c: &Edited.Code, to: &Edited.Written, m: &Pir.Modu
         stays,
         &stack(Blocks.Work),
         &stack(Inliner.Work),
-        &stack(KeptSteps.Keys),
-        &stack(KeptStores.Store),
+        &stack(CachedSteps.Keys),
+        &stack(BuildCaches.Cache),
       )
     }
     all { }
@@ -1359,7 +1359,7 @@ example {
   bench.emitting.over(&buffer[chosen_end..emitted_end])
   bench.code.room.open(&bench.code.arena.source)
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
-  let nothing = stack(KeptStores.Store)
+  let nothing = stack(BuildCaches.Cache)
   let linked = stack(Linker.Linked)
   of.names = Selection.index(&supply, &m)
   let round = Pir.find(of = &m, name = "round") else 0

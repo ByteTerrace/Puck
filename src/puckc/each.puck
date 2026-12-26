@@ -598,7 +598,7 @@ positional fn seconds(room: &Supplies.Supply, ns: u64) -> [u8] {
 // Says where the time of the run went and how much there was of what it hangs on, if `PUCK_KEPT` asks for that. The
 // seconds of a kind are those of the workers, which run side by side.
 positional fn tell(r: &Run, m: &Shell.Shell) {
-  if not m.tells_kept { return }
+  if not m.reports_cache { return }
   let counts = stack([u32; 6])
   let times = stack([u64; 6])
   for one in r.all {

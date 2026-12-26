@@ -1,13 +1,13 @@
 /// The machine code of functions with what it takes, as the pages of the reference show it.
 ///
 ///     let c = stack(Coded.Work)
-///     if not c.open(&m, &store) { ... }
+///     if not c.open(&m, &cache) { ... }
 ///     let versions = c.want(&s, part, "below", span)
 ///     c.make(&s)
 ///     Coded.read_from(&room, c.bytes_of(versions.sample), &shown)
 ///     c.close()
 ///
-/// The code of a function hangs on what that reaches and on nothing else of its program, so it is kept by that
+/// The code of a function hangs on what that reaches and on nothing else of its program, so it is cached by that
 /// ([Reached]), as an image is. What a page shows beside the code is the text of the function, the names of what it
 /// reaches, the constants that numbers in it may be, and what the board says of the worlds that call it. All of these
 /// are part of the key. Where the function lies in its file is not: the page itself puts the lines to the statements.
@@ -21,6 +21,8 @@
 raw module Coded
 import Arenas
 import Boards
+import BuildCaches
+import CachedModules
 import CallTimes
 import CodeKeys
 import Codes
@@ -31,7 +33,6 @@ import Estimates
 import Excerpts
 import Grammar
 import Instructions
-import KeptModules
 import Lists
 import Pens
 import Pir
@@ -39,7 +40,6 @@ import Priced
 import Reached
 import Sessions
 import Shell
-import KeptStores
 import Supplies
 import Symbols
 
@@ -70,13 +70,13 @@ export struct Wanted {
   constants: [Codes.Constant] = []
   key: [u8] = ""
   made: [u8] = ""            // What [pass] wrote of a [Shown], once it is made.
-  was: [u8] = ""             // What was kept, where that is made again to be compared.
+  was: [u8] = ""             // What was cached, where that is made again to be compared.
 }
 
 /// It is large and stays where it is while it is open.
 export struct Work {
   shell: ptr
-  store: ptr
+  cache: ptr
   arena: Arenas.Arena
   room: Supplies.Supply
   scratch: Arenas.Arena      // For one key.
@@ -89,15 +89,15 @@ export struct Work {
   rows: Lists.List(Priced.Row)
   called: Lists.List(u32)
   made: u32                  /// How many were made,
-  kept: u32                  /// and how many were kept.
-  differs: [u8]              /// A function of which something else was kept than is made now, or nothing.
+  cached: u32                /// and how many were cached.
+  differs: [u8]              /// A function of which something else was cached than is made now, or nothing.
 }
 
-/// Opens [c]. What [store] has is not made again, and it gets what is made. Returns `false` if the system gives no
+/// Opens [c]. What [cache] has is not made again, and it gets what is made. Returns `false` if the system gives no
 /// memory.
-export positional fn open(c: &Work, m: &Shell.Shell, store: &KeptStores.Store) -> bool {
+export positional fn open(c: &Work, m: &Shell.Shell, cache: &BuildCaches.Cache) -> bool {
   c.shell = address(m)
-  c.store = address(store)
+  c.cache = address(cache)
   c.part = nowhere
   if not c.arena.open(by = &m.system, first = 1 << 26) { return false }
   c.room.open(&c.arena.source)
@@ -116,8 +116,8 @@ positional fn shell_of(c: &Work) -> &[Shell.Shell] where length(result) == 1 {
   return view_from_pointer(&[Shell.Shell], c.shell, 1)
 }
 
-positional fn store_of(c: &Work) -> &[KeptStores.Store] where length(result) == 1 {
-  return view_from_pointer(&[KeptStores.Store], c.store, 1)
+positional fn cache_of(c: &Work) -> &[BuildCaches.Cache] where length(result) == 1 {
+  return view_from_pointer(&[BuildCaches.Cache], c.cache, 1)
 }
 
 /// Has the functions of another session be asked for next. All that was asked for has to be made, and nothing that lies
@@ -137,7 +137,7 @@ export struct Versions { first: u32 = 0 end: u32 = 0 sample: u32 = nowhere }
 export positional fn want(c: &Work, s: &Sessions.Session, part: u32, name: [u8], span: Grammar.Span) -> Versions {
   let one = s.parts.get(part) else { return Versions() }
   if one.made == 0 { return Versions() }
-  let checked = &KeptModules.made_at(one.made)[0]
+  let checked = &CachedModules.made_at(one.made)[0]
   if c.part != part {
     c.part = part
     c.rows.count = 0
@@ -172,9 +172,9 @@ positional fn ask_for(c: &Work, s: &Sessions.Session, of: Wanted, home: [u8], te
   var own = of
   own.worlds = said_of(&c.room, c.lines.used(), own.row.line)
   own.key = c.key_of(&s, own, home, text)
-  let store = &store_of(&c)[0]
-  if own.key != "" { own.made = store.find(own.key) }
-  if store.proves {
+  let cache = &cache_of(&c)[0]
+  if own.key != "" { own.made = cache.find(own.key) }
+  if cache.verifies {
     own.was = own.made
     own.made = ""
   }
@@ -189,7 +189,7 @@ positional fn key_of(c: &Work, s: &Sessions.Session, own: Wanted, module: [u8], 
   w.is_named = true
   for k in c.called.used() {
     let part = s.parts.get(k) else { return "" }
-    let made = &KeptModules.made_at(part.made)[0]
+    let made = &CachedModules.made_at(part.made)[0]
     w.join(part.name, &made.module, &made.known, &made.arena.source)
   }
   CodeKeys.put_text(&w.room, &w.text, "the code of a function on a page")
@@ -206,7 +206,7 @@ positional fn key_of(c: &Work, s: &Sessions.Session, own: Wanted, module: [u8], 
   return c.room.copy(w.key(false))
 }
 
-// ---- What is kept
+// ---- What is cached
 
 positional fn pass(p: &Pens.Pen, it: &Shown) {
   it.is_there = p.flag(it.is_there)
@@ -483,16 +483,16 @@ positional fn put_made(out: &Arenas.Arena, p: &Piece) {
   if pen.is_whole() { one.made = pen.text.used() }
 }
 
-/// Makes the code of the functions of [s] that were asked for since the last time and are not kept. Returns `false` if
-/// the system gives no memory. Whoever has what is kept proved looks at [Work.differs] then.
+/// Makes the code of the functions of [s] that were asked for since the last time and are not cached. Returns `false`
+/// if the system gives no memory. Whoever has the cache verified looks at [Work.differs] then.
 export positional fn make(c: &Work, s: &Sessions.Session) -> bool {
   let m = &shell_of(&c)[0]
-  let store = &store_of(&c)[0]
+  let cache = &cache_of(&c)[0]
   let all = &c.wanted.used()[min(c.first, c.wanted.count)..] else { return false }
   c.first = c.wanted.count
   let missing: u32 = count(for one in all where one.made == "")
   c.made = sat(c.made + missing)
-  c.kept = sat(c.kept + sat(u32(length(all)) - missing))
+  c.cached = sat(c.cached + sat(u32(length(all)) - missing))
   m.lap("looking for the code of functions")
   if missing == 0 { return not c.room.short }
   c.scratch.reset(0)
@@ -555,7 +555,7 @@ export positional fn make(c: &Work, s: &Sessions.Session) -> bool {
     let one = &all[k]
     one.made = c.room.copy(one.made)
     if one.was != "" and one.was != one.made { c.differs = one.row.name }
-    if one.key != "" and one.made != "" { store.put(one.key, one.made) }
+    if one.key != "" and one.made != "" { cache.put(one.key, one.made) }
   }
   for at in given.used() {
     let w = &view_from_pointer(&[Worker], ptr(at), 1)[0]

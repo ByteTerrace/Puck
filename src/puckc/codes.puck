@@ -1,13 +1,13 @@
 /// Finds the functions whose machine code somebody asks for, and writes instructions with what they cost.
 raw module Codes
 import Boards
+import CachedModules
 import Columns
 import Cores
 import Excerpts
 import Grammar
 import Instructions
 import Interfaces
-import KeptModules
 import Kinds
 import Linker
 import Listing
@@ -162,7 +162,7 @@ positional fn home_at(s: &Sessions.Session, h: &Homes, part: u32) -> &[Home] whe
   let one = s.parts.get(part) else { return [] }
   if not own.is_open and one.made != 0 {
     own.is_open = true
-    let made = &KeptModules.made_at(one.made)[0]
+    let made = &CachedModules.made_at(one.made)[0]
     let _ = s.read_face(made.interface, &own.face)
     if made.signatures != "" { let _ = s.read_face(made.signatures, &own.within) }
     let tree = &s.file_of(part)[0].tree
