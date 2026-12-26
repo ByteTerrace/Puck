@@ -127,7 +127,7 @@ foreign puck {
   fn asks_calm(link: u64) -> u32
   fn listens(port: u32, got: ptr) -> u64
   fn accepts(door: u64, until: u64) -> u64
-  fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64
+  fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
   fn reads_fetched(number: u64, to: ptr, room: u64) -> i64
   fn macs(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
   fn signs(how: u32, key: ptr, to: ptr, room: u64) -> i64
@@ -372,8 +372,9 @@ export positional fn accept(door: u64, until: u64) -> u64 {
 
 // ---- Requests of a page
 
-/// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header.
-export positional fn fetch(head: [u8], body: [u8], patience: u32) -> u64 {
+/// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header. It ends when
+/// nothing came for [patience] ms, and in any case once [all] ms are over, unless that is 0.
+export positional fn fetch(head: [u8], body: [u8], patience: u32, all: u32) -> u64 {
   let f = own(.fetch)
   if f == null { return 0 }
   return fetches(
@@ -383,6 +384,7 @@ export positional fn fetch(head: [u8], body: [u8], patience: u32) -> u64 {
     body = address(body),
     body_count = length(body),
     patience = patience,
+    all = all,
   )
 }
 

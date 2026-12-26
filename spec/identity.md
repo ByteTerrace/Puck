@@ -40,8 +40,14 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
 | Agent | `http-client/1.0`, unless the program sets another one |
 
-`Jobs.limit` bounds all that a job does. A proxy of `HTTPS_PROXY`, with an address in `http`
-and without a name and password, gets `CONNECT` for each host that `NO_PROXY` does not name, and nothing else.
+`Jobs.limit` sets one end for all that a job does from then on: connecting, TLS, every byte that goes or comes, the
+tries with their pauses, and the wait for a sign-in. At that end the job fails as `late`, also if bytes still come. A
+pause that would go beyond it is not begun, and the last answer stands. The system is not cut short where it waits
+within one call: when it looks up the name of a host, when it checks a certificate and when a user types a line. The job
+is late once that returns.
+
+A proxy of `HTTPS_PROXY`, with an address in `http` and without a name and password, gets `CONNECT` for each host that
+`NO_PROXY` does not name, and nothing else.
 
 ## 3. A service for storage
 

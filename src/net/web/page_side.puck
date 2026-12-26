@@ -12,7 +12,7 @@ import Pages
 import Surroundings
 
 foreign sysv "net" {
-  fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64
+  fn begin_fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
   fn answer_of(number: u64, to: ptr, room: u64) -> i64
   fn more_of(number: u64, to: ptr, room: u64) -> i64
   fn end_fetch(number: u64)
@@ -177,8 +177,8 @@ fn move_file(from: ptr, to: ptr) -> u32 { return if Os.replace(from = from, to =
 
 // ---- What the browser does
 
-fn fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64 {
-  return begin_fetch(head = head, count = count, body = body, body_count = body_count, patience = patience)
+fn fetch(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64 {
+  return begin_fetch(head = head, count = count, body = body, body_count = body_count, patience = patience, all = all)
 }
 
 fn fetched(number: u64, to: ptr, space: u64) -> i64 { return answer_of(number = number, to = to, room = space) }

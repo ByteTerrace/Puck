@@ -269,6 +269,11 @@ export positional fn now(j: &Job) -> u64 {
 }
 
 /// Has the work of [j] be done in [seconds], or else fail as [Why.late]. With 0 there is no such limit.
+///
+/// The time is that of all that the job does from here on, together: connecting, TLS, what goes and comes, the tries
+/// with the waits between them, and the wait until somebody has signed in. Only a call in which the system itself waits
+/// is not cut short, and the job is late once it returns: the lookup of the name of a host, the check of a certificate,
+/// and a line that the user types.
 export positional fn limit(j: &Job, seconds: u32) {
   j.until = if seconds == 0 then 0 else sat(Surroundings.now() + u64(seconds) * 1000000000)
 }
@@ -278,6 +283,9 @@ export positional fn left(j: &Job, most: u32) -> u32 {
   if j.until == 0 { return most }
   return u32(min(sat(j.until - Surroundings.now()) / 1000000, most))
 }
+
+/// Whether the time of [limit] is over.
+export positional fn is_over(j: &Job) -> bool { return left(&j, 1) == 0 }
 
 /// Returns the setting [name] that [set] made, or an empty text.
 export positional fn setting(j: &Job, name: [u8]) -> [u8] {
@@ -431,9 +439,10 @@ export positional fn new_uuid(j: &Job) -> [u8] {
   return Uuids.write(made, to)
 }
 
-/// Notes why the connection of [j] did not work with [host].
+/// Notes why the connection of [j] did not work with [host]. Once the time of [limit] is over that is the reason,
+/// whatever broke by it.
 export positional fn fail_connection(j: &Job, host: [u8]) -> bool {
-  let error = j.connection.error
+  let error = if is_over(&j) then .timed_out else j.connection.error
   let why = match error {
     timed_out { Why.late }
     bad_url, tls_required, bad_header { .wrong }

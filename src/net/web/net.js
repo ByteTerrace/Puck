@@ -14,8 +14,11 @@ export function net(program) {
   const asked = new Map();
   let last = 0n;
 
-  // Ends a request that has been silent for as long as it may.
-  const watch = own => { clearTimeout(own.timer); own.timer = setTimeout(() => own.stop.abort(), own.patience); };
+  // Has [does] happen in [time] ms, which WebAssembly hands over with a sign. A timer takes no more than 31 bits.
+  const later = (does, time) => setTimeout(does, Math.min(time >>> 0, 2 ** 31 - 1));
+  // Ends a request that has been silent for as long as it may. That it may take [all] ms holds beside that.
+  const watch = own => { clearTimeout(own.timer); own.timer = later(() => own.stop.abort(), own.patience); };
+  const leave = own => { clearTimeout(own.timer); clearTimeout(own.end); };
 
   // Waits until [is_over] gives an address that begins with [back]. The page there says its address on a channel, for
   // a sign-in page can cut the tie between a window and who opened it. Where it did not, the window tells it itself.
@@ -33,10 +36,11 @@ export function net(program) {
   };
 
   return {
-    begin_fetch: (head, count, body, body_count, patience) => {
+    begin_fetch: (head, count, body, body_count, patience, all) => {
       const lines = text(head, count).split('\n'), [method, url] = lines[0].split(' '), headers = new Headers();
       for (const line of lines.slice(1)) { const at = line.indexOf(':'); headers.append(line.slice(0, at), line.slice(at + 1).trim()); }
-      const own = { stop: new AbortController(), patience: Math.min(patience, 2 ** 31 - 1) };
+      const own = { stop: new AbortController(), patience };
+      if (all) own.end = later(() => own.stop.abort(), all);
       const sent = method === 'GET' || method === 'HEAD' ? undefined : copy(body, body_count);
       // No cookie goes along, nothing is kept, no other address is followed to, and nobody is told where it came from.
       own.answer = fetch(url, { method, headers, body: sent, signal: own.stop.signal, redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer' });
@@ -52,23 +56,23 @@ export function net(program) {
         watch(own);
         own.reader = answer.body?.getReader();
         return program().put(to, room, [`${answer.status}`, ...[...answer.headers].map(([name, value]) => `${name}: ${value}`)].join('\n') + '\n');
-      } catch { clearTimeout(own.timer); return -1n; }
+      } catch { leave(own); return -1n; }
     }),
     more_of: waits(async (number, to, room) => {
       const own = asked.get(number);
       try {
         while (!own.rest?.length) {
           const { done, value } = own.reader ? await own.reader.read() : { done: true };
-          if (done) { clearTimeout(own.timer); return 0n; }
+          if (done) { leave(own); return 0n; }
           own.rest = value; watch(own);
         }
         const some = own.rest.subarray(0, Number(room));
         program().view(to, some.length).set(some);
         own.rest = own.rest.subarray(some.length);
         return BigInt(some.length);
-      } catch { clearTimeout(own.timer); return -1n; }
+      } catch { leave(own); return -1n; }
     }),
-    end_fetch: number => { const own = asked.get(number); if (!own) return; clearTimeout(own.timer); own.stop.abort(); asked.delete(number); },
+    end_fetch: number => { const own = asked.get(number); if (!own) return; leave(own); own.stop.abort(); asked.delete(number); },
 
     hmac_sha256: waits(async (key, key_count, data, count, to) => {
       try {
