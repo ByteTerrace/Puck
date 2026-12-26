@@ -241,7 +241,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `wait`, `wake` | Wait on a `u32` with a nanosecond timeout. Return 0 on wake, 1 on mismatch or 2 on timeout. Wake up to the requested count. |
 | `quiescent`, `gate`, `next` | Declare retired references released, register a callback or supply the next node digest (§6). An invalid gate index gives `ABI05`, an invalid class `ABI04`. Registration failure returns null. |
 | `stage_stub`, `spawn`, `install` | Always fail with 1, 0 and 1 respectively. |
-| `cpu` | Bit 0 reports SHA extensions. Bits 32–39 hold the selected ISA. |
+| `cpu` | Bit 0 reports SHA extensions and bit 1 AES instructions. Bits 32–39 hold the selected ISA. |
 | `ready` | Signal [trial readiness](release.md#selection-and-trial) once. Promotion runs separately. |
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
 | `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
