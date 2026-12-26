@@ -1,5 +1,6 @@
 /// Composes a world (`spec/plan.md`): from what its source declares ([Worlds]) and what was made of its modules comes
-/// the plan that a node runs.
+/// the plan that a node runs, which is the same for every system and processor, and the code table for the one that
+/// these images are for.
 ///
 /// Beside the world it takes an [Order]: a [Sheet] for each module, for each instance the number of its sheet, and the
 /// running plan with its layouts, if there is one. A sheet says what the compiler made of a module, and nothing of how.
@@ -8,6 +9,7 @@
 ///     Composer.compose(of = &checked, order = &order, to = &made, from = &arena.source)
 ///     if made.stop != .none { return none }
 ///     let plan = made.plan
+///     let table = made.table
 ///
 /// What it cannot do stops it, and then nothing else in [Composed] means anything. So no step asks whether the one
 /// before it went well. A mistake that shows only here, such as a budget that is too small, is told where those of the
@@ -15,6 +17,7 @@
 module Composer
 import Arenas
 import Blueprints
+import CodeTables
 import Derivation
 import Drafts
 import Fingerprints
@@ -28,6 +31,7 @@ import Lists
 import Memory
 import Pens
 import PresentBuffers
+import Processors
 import Supplies
 import Said
 import Sha256
@@ -47,6 +51,7 @@ export enum Stop: u32 {
 export struct Composed {
   stop: Stop
   plan: [u8]
+  table: [u8]          /// what was made of it for one processor
   frame: [u8]          /// the program of the frame, if anything is drawn
   layouts: [Laid]      /// those that the plan names
   dropped: [u8]        /// what the state loses of the running plan, each name with its length in 16 bits
@@ -108,6 +113,7 @@ export struct Sheet {
   passes: [Pass]
   functions: [Function]   /// Those in the image for every processor.
   more: [Function]        /// Those in the other one, if that has code of its own.
+  counted: [Function]     /// All of them, as they are counted for every processor ([StackCounts]).
 }
 
 /// What is composed beside a world: the sheets of its modules, and then those of instances that give one its numbers,
@@ -119,8 +125,13 @@ export struct Order {
   sheets: [Sheet]
   chosen: [u32]
   cuts: bool           /// Whether a state may lose what no longer fits.
-  graphics: u32 = graphics_vulkan  /// Whom the shaders are for ([graphics_vulkan]).
+  source: [u8]         /// The digest of what the source says of the ticks ([SourceDigests]),
+  pictures: [u8]       /// and of the passes.
+  processor: Processors.Processor  /// Whom the images are for,
+  graphics: u32 = graphics_vulkan  /// and the shaders ([graphics_vulkan]).
   before: [u8]
+  before_table: [u8]   /// The digest of the code table of that plan for this processor, or nothing,
+  before_before: [u8]  /// and of the one that this names as the table before it.
   layouts: [[u8]]
   kinds: [[u8]]
 }
@@ -168,6 +179,7 @@ export positional fn pass_sheet(p: &Pens.Pen, it: &Sheet) {
     }),
     functions = functions(&p, it.functions),
     more = functions(&p, it.more),
+    counted = functions(&p, it.counted),
   )
 }
 
@@ -183,7 +195,10 @@ struct Work {
   modules: u32         // How many of the first are such.
   chosen: [u32]        // The sheet of each instance.
   plan: Blueprints.Plan
-  codes: Lists.List(Blueprints.Code)
+  table: CodeTables.Table
+  codes: Lists.List(CodeTables.Code)
+  of_block: Lists.List(u32)    // The code of each block of the plan.
+  order: Order
   code: &[u32]         // The code of each sheet, once it has one.
   entered: Lists.List(u32)   // The sheets that have one, each after those that it calls.
   places: Lists.List(Place)
@@ -357,7 +372,7 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   }
 }
 
-fn is_same(a: Blueprints.Code, b: Blueprints.Code) -> bool {
+fn is_same(a: CodeTables.Code, b: CodeTables.Code) -> bool {
   if length(a.images) != length(b.images) or length(a.slots) != length(b.slots) { return false }
   return all(for i in 0..length(a.images) { a.images[i].name == b.images[i].name })
       and all(for i in 0..length(a.slots) { a.slots[i] == b.slots[i] })
@@ -373,26 +388,26 @@ positional fn link(w: &Work, number: u32) {
       w.world.more(w.world.tree.span(at), "\nplaceholder: ")
     }
   }
-  let images: &[Blueprints.Made] = w.supply.zeros(if one.upper == one.image then 1 else 2)
+  let images: &[CodeTables.Made] = w.supply.zeros(if one.upper == one.image then 1 else 2)
   if let low = &images[0] {
-    low = Blueprints.Made(target = 1, name = one.image)
+    low = CodeTables.Made(target = 1, name = one.image)
   }
   if let high = &images[1] {
-    high = Blueprints.Made(target = 2, name = one.upper)
+    high = CodeTables.Made(target = 2, name = one.upper)
   }
-  let slots: &[Blueprints.Slot] = w.supply.zeros(length(one.imports))
+  let slots: &[CodeTables.Slot] = w.supply.zeros(length(one.imports))
   for i in 0..min(length(slots), length(one.imports)) {
     let import = one.imports[i]
     slots[i] = if import.kind == of_function
-        then Blueprints.Slot(target = w.code[w.target(import.binding, number)] else 0, ordinal = import.ordinal)
-        else Blueprints.Slot(
-          target = if import.kind == of_cell then Blueprints.cell
-              else if import.kind == of_platform then Blueprints.platform
-              else Blueprints.split,
+        then CodeTables.Slot(target = w.code[w.target(import.binding, number)] else 0, ordinal = import.ordinal)
+        else CodeTables.Slot(
+          target = if import.kind == of_cell then CodeTables.cell
+              else if import.kind == of_platform then CodeTables.platform
+              else CodeTables.split,
           ordinal = 0,
         )
   }
-  let made = Blueprints.Code(images = images, slots = slots)
+  let made = CodeTables.Code(images = images, slots = slots)
   let at = first_position(for c in w.codes.used() where is_same(a = c, b = made)) else w.codes.count
   if at == w.codes.count { w.supply.push(&w.codes, made) }
   if number < length(w.code) { w.code[number] = at }
@@ -890,6 +905,8 @@ positional fn place(w: &Work) {
   let blocks = stack(Lists.List(Blueprints.Block))
   let own = w.keep(w.root)
   w.supply.push(&blocks, Blueprints.Block(key = "_world", layout = own.name, offset = 0, bytes = own.bytes))
+  w.supply.push(&w.of_block, CodeTables.none)
+  let carries = stack(Lists.List(Blueprints.Carry))
   // No instance lies where the world does, even if that has no bytes.
   var end: u64 = max(own.bytes, 1)
   let instances = w.instances()
@@ -913,20 +930,24 @@ positional fn place(w: &Work) {
         layout = state.name,
         offset = clamp(offset),
         bytes = state.bytes,
-        code = w.enter(number),
         tick = sheet.tick,
-        migrate = sheet.migrate,
         inputs = inputs,
       ),
     )
+    w.supply.push(&w.of_block, w.enter(number))
+    if sheet.migrate != Blueprints.none {
+      w.supply.push(&carries, Blueprints.Carry(block = i + 1, ordinal = sheet.migrate))
+    }
     if i < length(steps) { steps[i] = i + 1 }
   }
   w.plan.blocks = blocks.used()
   w.plan.steps = steps
   w.plan.arena = clamp(Integers.align_up(x = end, to = line) else 0)
-  w.plan.codes = w.codes.used()
-  w.plan.deepest = w.deepest(false)
-  if any(for i in w.sheets where length(i.more) != 0) { w.plan.deepest = max(w.plan.deepest, w.deepest(true)) }
+  w.plan.carries = carries.used()
+  w.table.codes = w.codes.used()
+  w.table.blocks = w.of_block.used()
+  w.table.stack = w.deepest(false)
+  if any(for i in w.sheets where length(i.more) != 0) { w.table.stack = max(w.table.stack, w.deepest(true)) }
 }
 
 // ---- What the world shows
@@ -1011,9 +1032,19 @@ positional fn show(w: &Work) {
   let p = stack(w.pen())
   if not Blueprints.pass_frame(&p, w.graphics, &frame) { w.supply.mark_short() }
   w.to.frame = w.written(&p)
-  let frames: &[Blueprints.Made] = w.supply.zeros(1)
-  if let one = &frames[0] { one = Blueprints.Made(target = w.graphics, name = w.digest(w.to.frame)) }
-  plan.frames = frames
+  let frames: &[CodeTables.Made] = w.supply.zeros(1)
+  if let one = &frames[0] { one = CodeTables.Made(target = w.graphics, name = w.digest(w.to.frame)) }
+  w.table.frames = frames
+  // The plan has the same program for no card, with what the source says in the place of the shaders.
+  for k in 0..passes.count {
+    let one = &passes.used()[k] else { break }
+    one.vertex = w.order.pictures
+    if not Views.is_zero(of = one.fragment) { one.fragment = w.order.pictures }
+  }
+  frame.passes = passes.used()
+  let q = stack(w.pen())
+  if not Blueprints.pass_frame(&q, 0, &frame) { w.supply.mark_short() }
+  plan.picture = w.digest(w.written(&q))
 }
 
 // ---- How a state begins, and what it takes over
@@ -1034,7 +1065,7 @@ positional fn blocks_of(w: &Work, plan: &Blueprints.Plan, sheets: [u32]) -> [Der
       begin = w.sheets[sheet].begin else Blueprints.none,
       was = one.was,
       at = one.offset,
-      migrates = one.migrate != Blueprints.none,
+      migrates = plan.carry_of(i) != Blueprints.none,
       layout = w.layout_of(one.layout).text,
     )
   }
@@ -1344,7 +1375,69 @@ export fn compose(of: &Worlds.Work, order: &Order, to: &Composed, from: &Memory.
   to = w.to
 }
 
+// The most stack that a function takes with all that it calls, as it is counted for every processor.
+positional fn counted(w: &Work) -> u64 {
+  let sheets = w.sheets
+  let first: &[u32] = w.supply.zeros(length(sheets) + 1)
+  for i in 0..length(sheets) { first[i + 1] = wrap(first[i] + length(sheets[i].counted)) else { break } }
+  let deep: &[u64] = w.supply.zeros(first[length(sheets)] else 0)
+  let modules = w.sheets[0..w.modules] else { return 0 }
+  var most: u64 = 0
+  // No calls between modules go in a circle, so each turn has the functions right that lead one call further.
+  for _ in 0..=length(sheets) {
+    var changed = false
+    for number in 0..length(sheets) {
+      let functions = sheets[number].counted
+      for f in 0..length(functions) {
+        var all = functions[f].stack
+        for call in functions[f].calls {
+          let named = first_position(for m in modules where m.name == call.module
+              or (m.implements != "" and m.implements == call.module)) else { continue }
+          let to = w.target(modules[named].binding, number)
+          let theirs = (sheets[to] else modules[named]).counted
+          let at = first_position(for one in theirs where one.name == call.name) else { continue }
+          all = max(all, sat(call.stack + (deep[wrap((first[to] else 0) + at)] else 0)))
+        }
+        let place: u32 = wrap((first[number] else 0) + f)
+        if place >= length(deep) { continue }
+        if deep[place] != all { changed = true }
+        deep[place] = all
+        most = max(most, all)
+      }
+    }
+    if not changed { break }
+  }
+  return most
+}
+
+// Tells that a world takes more stack than any thread has for it. What is counted is the same for each processor, so a
+// world is refused for all of them or for none.
+positional fn stand(w: &Work) {
+  let counted = w.counted()
+  let taken = w.table.stack
+  w.table.counted = counted
+  if counted <= Processors.counted_most and taken <= Processors.stack_most { return }
+  let c = &w.world
+  let is_ours = counted <= Processors.counted_most
+  c.book.number = clamp(if is_ours then taken else counted)
+  let say = if is_ours
+      then "The code of world `{a}` takes {number} bytes of stack, and a thread has {b}\nnote: The compiler counted {c} bytes for it, so this is a mistake of its own.\nhelp: Report it. Until then a smaller buffer of `stack(...)` can help."
+      else "World `{a}` is counted with {number} bytes of stack, and it may have {d}\nhelp: Keep a large buffer in the state, or hand over a part of it at a time."
+  let _ = w.refuse(
+    .BUD07,
+    c.own_name(),
+    say,
+    [
+      w.plan.family,
+      c.number_text(Processors.stack_most),
+      c.number_text(counted),
+      c.number_text(Processors.counted_most)
+    ],
+  )
+}
+
 positional fn compose_all(w: &Work, order: &Order) {
+  w.order = order
   w.modules = order.modules
   w.sheets = order.sheets
   w.graphics = order.graphics
@@ -1372,8 +1465,19 @@ positional fn compose_all(w: &Work, order: &Order) {
   w.exports()
   w.show()
   w.take_over()
+  w.plan.source = order.source
   let switches = w.need()
-  if w.plan.kind == .world { w.afford(switches) }
-  w.to.plan = if w.before.kind != .none and not switches then w.text else w.plan_text(&w.plan)
+  if w.plan.kind == .world {
+    w.afford(switches)
+    w.stand()
+  }
+  let stays = w.before.kind != .none and not switches
+  w.to.plan = if stays then w.text else w.plan_text(&w.plan)
+  w.table.processor = order.processor
+  w.table.plan = w.digest(w.to.plan)
+  w.table.before = if stays then order.before_before else if w.before.kind != .none then order.before_table else ""
+  let out = stack(w.pen())
+  if not CodeTables.pass(&out, &w.table) { w.supply.mark_short() }
+  w.to.table = w.written(&out)
   w.to.layouts = w.layouts.used()
 }

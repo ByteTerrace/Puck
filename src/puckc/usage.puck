@@ -389,7 +389,7 @@ const lines: [Line] = [
   (
     "states",
     true,
-    "puckc states [--keep]                     Play every world of the checkout for ten minutes of its time, as fast as it computes,"
+    "puckc states [--keep|--one]               Play every world of the checkout for ten minutes of its time, as fast as it computes,"
   ),
   (
     "states",
@@ -406,6 +406,12 @@ const lines: [Line] = [
     true,
     "                                          Each *.replay beside a world plays too, and has to come to the states that it says."
   ),
+  (
+    "states",
+    true,
+    "                                          --one asks only whether each world is one for every system and processor, after an"
+  ),
+  ("states", true, "                                          edit that was undone, and for another compiler."),
   (
     "times",
     true,

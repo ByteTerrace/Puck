@@ -1,5 +1,7 @@
 /// Makes what a node runs of a program that is checked: the images, the shaders and the layouts of its modules, and the
-/// plans of its worlds. All of it lies in files by their digests (`spec/plan.md` §1).
+/// plans of its worlds with their code tables. All of it lies in files by their digests (`spec/plan.md` §1). Beside the
+/// folder of these files lie `code` and `rules`, which lead from a plan to its code table for a processor, and from the
+/// rules of a world to its last plan (`spec/release.md` §4).
 ///
 ///     let b = stack(Builds.Build)
 ///     b.open(&m, "out", "out/o")
@@ -21,6 +23,7 @@ import Arenas
 import Blueprints
 import Clocks
 import CodeMaps
+import CodeTables
 import Commands
 import Composer
 import Drafts
@@ -33,9 +36,12 @@ import LayoutWriter
 import Lists
 import Merged
 import Pages
+import Paths
 import Pens
 import Pir
+import PlanDigests
 import Priced
+import Processors
 import Programs
 import Reached
 import Rules
@@ -43,8 +49,10 @@ import Sessions
 import Shaders
 import Shell
 import Shelves
+import SourceDigests
 import KeptStores
 import Supplies
+import Symbols
 import Systems
 import Texts
 import Verifier
@@ -61,8 +69,18 @@ export struct Made {
   objects: [[u8]]      /// The names of the files that it takes.
 }
 
-/// A plan and its digest.
-export struct World { name: [u8] part: u32 plan: [u8] digest: [u8] dropped: [u8] }
+/// A plan and its digest, that of its rules, and what was made of it for the processor of the build.
+export struct World {
+  name: [u8]
+  part: u32
+  plan: [u8]
+  digest: [u8]
+  rules: [u8]
+  table: [u8]          /// The digest of its code table,
+  stack: u64           /// the bytes of stack that this says,
+  counted: u64         /// and those that the world is counted with for every processor.
+  dropped: [u8]
+}
 
 /// What was made, and what was found.
 export struct Counts {
@@ -746,15 +764,20 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
     return true
   }
   let lent = stack(Lists.List(u32))
-  b.room.push(&lent, at)
-  b.put_lent(&s, &own, &lent)
-  var next: u32 = 1
-  while next < lent.count bound nowhere {
-    let k = lent.used()[next] else { break }
-    next += 1
-    b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &lent)
-  }
+  b.lend(&s, at, &own, &lent)
   return b.begin_image(&s, &checked, lent.used(), roots.used(), &o)
+}
+
+// Puts the module at [at], whose code is [own], and all those behind [to] whose code its image may take.
+positional fn lend(b: &Build, s: &Sessions.Session, at: u32, own: &Pir.Module, to: &Lists.List(u32)) {
+  b.room.push(&to, at)
+  b.put_lent(&s, &own, &to)
+  var next: u32 = 1
+  while next < to.count bound nowhere {
+    let k = to.used()[next] else { break }
+    next += 1
+    b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &to)
+  }
 }
 
 // Whether [m] has a function with the name [name].
@@ -840,6 +863,7 @@ positional fn begin_image(
         sheet.upper = kept.upper
         sheet.functions = kept.functions
         sheet.more = kept.more
+        sheet.counted = kept.counted
         b.room.push(&objects, sheet.image)
         if sheet.upper != sheet.image { b.room.push(&objects, sheet.upper) }
         return true
@@ -923,6 +947,7 @@ positional fn end_image(b: &Build, o: &Open) -> bool {
   made.upper = sheet.upper
   made.functions = sheet.functions
   made.more = sheet.more
+  made.counted = sheet.counted
   let p = stack(Pens.Pen)
   p.write(&b.room.from)
   Composer.pass_sheet(&p, &made)
@@ -975,6 +1000,7 @@ positional fn write_image(b: &Build, o: &Open) -> bool {
   sheet.upper = sheet.image
   b.room.push(&o.objects, sheet.image)
   sheet.functions = b.shown_only(w.functions(false, &b.room), roots)
+  sheet.counted = b.shown_only(w.counts(&b.room), roots)
   sheet.more = []
   if not w.is_two { return true }
   let again = stack(Lists.List(Composer.Import))
@@ -1165,6 +1191,10 @@ positional fn put_sheet(b: &Build, own: u32, all: &Parts, to: u32) {
 // A sheet that others call, and what was made of its module, by its number in [Build.made].
 struct Called { sheet: u32 own: u32 }
 
+positional fn push_new(b: &Build, to: &Lists.List([u8]), name: [u8]) {
+  if not is_named(to.used(), name) { b.room.push(&to, name) }
+}
+
 /// Makes what the plan of the world or the node at [at] takes: the modules of its instances and those that their code
 /// calls. The other modules that these import are in the code of their callers, and need none of their own. Returns
 /// `false` and tells why in [Build.told] where there is no code.
@@ -1210,12 +1240,14 @@ export positional fn gather(b: &Build, s: &Sessions.Session, at: u32, to: &Parts
     for k in 0..to.sheets.count {
       if (to.made.get(k) else 0) == 0 { continue }
       let sheet = to.sheets.get(k) else { break }
-      let imports = sheet.imports
-      for x in imports {
-        if x.kind != Composer.of_function { continue }
+      // Before the functions went into each other there were more calls than the image has, and the stack that the world
+      // is counted with is that of all of them.
+      let called = stack(Lists.List([u8]))
+      for f in sheet.counted { for call in f.calls { b.push_new(&called, call.module) } }
+      for name in called.used() {
         for j in 0..to.modules.count {
           let other = to.sheets.get(j) else { break }
-          if (to.made.get(j) else 1) != 0 or other.binding != x.binding { continue }
+          if (to.made.get(j) else 1) != 0 or (other.name != name and other.implements != name) { continue }
           if any(for one in found.used() { one.sheet == j }) { continue }
           let is_placed = any(for i in to.chosen.used() { (to.sheets.get(i) else sheet).name == other.name })
           if other.implements != "" and not is_placed { continue }
@@ -1243,6 +1275,131 @@ export positional fn make_all(b: &Build, s: &Sessions.Session) -> bool {
   return b.end()
 }
 
+/// Whom the images are for.
+export positional fn processor(b: &Build) -> Processors.Processor { return if b.system == .web then .web else .x86_64 }
+
+// The file that leads from the plan with this digest to its code table.
+positional fn code_path(b: &Build, plan: [u8]) -> [u8] {
+  let processor = Processors.names[u32(b.processor())]
+  return b.room.joined([Paths.folder_of(b.folder), "/code/", processor, "/", b.room.hex(plan)])
+}
+
+/// The digest of the code table of the plan [plan] for the processor of the build, or nothing where this folder has
+/// none.
+export positional fn table_of(b: &Build, plan: [u8]) -> [u8] {
+  let made: &[u8] = b.room.zeros(Pens.digest_bytes)
+  let text = shell_of(&b)[0].read(b.code_path(plan)) else ""
+  if Texts.read_hex(text = text[0..64] else "", to = &made) { return made }
+  return ""
+}
+
+// Writes that the name [digest] is what the file at [path] leads to.
+positional fn lead(b: &Build, path: [u8], digest: [u8]) -> bool {
+  let m = &shell_of(&b)[0]
+  let text = b.room.joined([b.room.hex(digest), "\n"])
+  if (m.read(path) else "") == text or m.write(path, text, false) { return true }
+  b.say(m.room.joined(["cannot write `", path, "`: "]), m.why(), "")
+  return false
+}
+
+// What runs of the instance number [nth] by itself: its ticks, and what other worlds ask of it.
+positional fn roots_of(b: &Build, realm: &Sessions.Realm, nth: u32) -> [[u8]] {
+  let roots = stack(Lists.List([u8]))
+  for name in stack(["state", "begin", "tick"]) { b.room.push(&roots, name) }
+  let key = realm.work.world.instances.used()[nth].key else ""
+  let known = realm.work.known
+  for it in realm.work.world.exports.used() {
+    if it.of.instance != key or it.of.is == .state { continue }
+    let face = &known[it.of.module].face else { break }
+    let functions = if it.of.is == .script then face.scripts else face.functions
+    if let f = functions[it.of.number] { b.room.push(&roots, f.name) }
+  }
+  return roots.used()
+}
+
+// Whether what [walk] found of the source of a world has each function that the checked code of the
+// module at [at] reaches from its ticks. It says which one is missing. The checker has no part in that digest, so only
+// this comparison tells that the two mean the same by a name.
+positional fn is_all_there(
+  b: &Build,
+  s: &Sessions.Session,
+  at: u32,
+  given: [u8],
+  roots: [[u8]],
+  walk: &SourceDigests.Walk,
+) -> bool {
+  let part = s.parts.get(at) else { return false }
+  let from = if given == "" then part.made else s.version(at, given)
+  if from == 0 { return false }
+  let checked = &KeptModules.made_at(from)[0]
+  let lent = stack(Lists.List(u32))
+  b.lend(&s, at, &checked.module, &lent)
+  let w = stack(Reached.Walk)
+  b.walk(&s, &checked, lent.used(), &w, true)
+  for name in roots { if has_code(&checked.module, name) { w.root(name, false) } }
+  let all = stack(Lists.List(Reached.Outside))
+  w.functions(&all)
+  w.outside(&all)
+  for one in all.used() {
+    // `==` of two views is a part of the language, however `Views` compares them.
+    if one.library == "Views" { continue }
+    let name = Symbols.written(one.name)
+    if not walk.leaves_out(one.library, name) { continue }
+    b.say(
+      b.room.joined([part.name, " reaches `", one.library, ".", name]),
+      "`, which the digest of its source leaves out",
+      "",
+    )
+    return false
+  }
+  return true
+}
+
+// The digest of what the source says of the ticks of the world [realm], or of its passes.
+positional fn source_of(b: &Build, s: &Sessions.Session, realm: &Sessions.Realm, passes: bool) -> [u8] {
+  let w = stack(SourceDigests.Walk)
+  w.open(&b.room.from)
+  let names = s.known()
+  let instances = realm.work.world.instances.used()
+  for k in 0..s.parts.count {
+    let one = s.parts.get(k) else { break }
+    if one.sort != .module and one.sort != .interface and one.sort != .platform { continue }
+    let is_placed = any(for it in instances { (names[it.module] else nowhere) == k })
+    let files = stack(Lists.List(SourceDigests.Neighbour))
+    for near in s.files.used() {
+      if near.source == one.source { b.room.push(&files, SourceDigests.Neighbour(name = near.name, text = near.text)) }
+    }
+    w.add(SourceDigests.Module(
+      name = one.name,
+      implements = if is_placed then one.implements else "",
+      tree = s.tree_at(one.source),
+      node = one.node,
+      files = files.used(),
+    ))
+  }
+  for k in 0..length(instances) {
+    let part = s.parts.get(names[instances[k].module] else nowhere) else { return "" }
+    let roots = stack(Lists.List([u8]))
+    if not passes { b.room.push_all(&roots, b.roots_of(&realm, k)) }
+    // The entry of a node has no ticks, and is called by all that it shows.
+    if not passes and realm.work.world.plan.kind == .node {
+      for face in part.face { for f in face.functions { b.room.push(&roots, f.name) } }
+    }
+    w.begin(part.name, (realm.numbers.get(k) else Sessions.Numbers(given = "")).given, roots.used())
+    if passes { w.begin_all(.Pass) }
+  }
+  let digest: &[u8] = b.room.zeros(Pens.digest_bytes)
+  let out = &digest[0..Pens.digest_bytes] else { return "" }
+  if not w.finish(out) { return "" }
+  if not b.proves or passes or realm.work.world.plan.kind != .world { return digest }
+  for k in 0..length(instances) {
+    let given = (realm.numbers.get(k) else Sessions.Numbers(given = "")).given
+    let roots = b.roots_of(&realm, k)
+    if not b.is_all_there(&s, names[instances[k].module] else nowhere, given, roots, &w) { return "" }
+  }
+  return digest
+}
+
 /// Composes the world or the node at [at] of [Sessions.Session.parts]. [cuts] lets its state lose what no longer fits.
 /// Returns `false` if there is no plan, and then [Build.told] or a message of [s] says why. The session has to be one
 /// that makes code ([Sessions.Session.makes]), set before it was checked.
@@ -1264,10 +1421,22 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
   order.chosen = parts.chosen.used()
   order.sheets = parts.sheets.used()
   order.cuts = cuts
+  order.source = b.source_of(&s, &realm, false)
+  order.pictures = b.source_of(&s, &realm, true)
+  order.processor = b.processor()
+  if order.source == "" or order.pictures == "" {
+    if b.told.count == 0 { b.say("the source of `", part.name, "` has no digest: memory is short") }
+    return false
+  }
   order.graphics = if b.system == .web then Composer.graphics_web else Composer.graphics_vulkan
   for before in s.running.used() {
     if before.world != part.name { continue }
     order.before = before.text
+    order.before_table = b.table_of(Images.digest(&b.room, before.text))
+    let table = stack(CodeTables.Table)
+    let pen = stack(Pens.Pen)
+    pen.read(b.object(order.before_table), &b.room.from)
+    if order.before_table != "" and CodeTables.pass(&pen, &table) { order.before_before = table.before }
     let layouts = stack(Lists.List([u8]))
     for one in before.layouts { b.room.push(&layouts, one.text) }
     order.layouts = layouts.used()
@@ -1296,6 +1465,20 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
   world.part = at
   world.plan = to.plan
   world.digest = b.put(to.plan)
+  world.table = b.put(to.table)
+  let table = stack(CodeTables.Table)
+  let pen = stack(Pens.Pen)
+  pen.read(to.table, &b.room.from)
+  if CodeTables.pass(&pen, &table) {
+    world.stack = table.stack
+    world.counted = table.counted
+  }
+  let rules: &[u8] = b.room.zeros(Pens.digest_bytes)
+  if let out = &rules[0..Pens.digest_bytes] { PlanDigests.rules(plan = to.plan, out = out) }
+  world.rules = rules
+  if not b.lead(b.code_path(world.digest), world.table) { return false }
+  let by_rules = b.room.joined([Paths.folder_of(b.folder), "/rules/", b.room.hex(rules)])
+  if part.sort == .world and not b.lead(by_rules, world.digest) { return false }
   world.dropped = to.dropped
   return true
 }

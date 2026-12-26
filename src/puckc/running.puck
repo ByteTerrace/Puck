@@ -24,6 +24,7 @@ import Os
 import Paths
 import Pens
 import PlanDigests
+import Processors
 import Programs
 import ReplayFiles
 import Resources
@@ -125,7 +126,6 @@ struct Play {
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
   through: Images.Through  // Whether the images of the worlds go through WebAssembly.
-  lock: u64      // The file that says that the worlds of the store run. It goes with this program, if not before.
   said: u64      // The file that the launcher says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
@@ -273,6 +273,16 @@ positional fn shipped_node(m: &Shell.Shell, home: [u8], plan: [u8], objects: [u8
   }
   let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
   if not Texts.read_hex(text = plan, to = &digest) { return "" }
+  // Where its code table is ([Builds.table_of]).
+  let text = m.read(m.room.joined([home, shipped, "/code"])) else ""
+  let path = m.room.joined([
+    Paths.folder_of(objects),
+    "/code/",
+    Processors.names[u32(Processors.Processor.web)],
+    "/",
+    plan
+  ])
+  if not m.write(path, text, false) { return "" }
   return digest
 }
 
@@ -507,6 +517,11 @@ positional fn install(
     m.room.push_all(&all, one.name)
     put_listed(&m, &all, one.digest, length(one.plan))
   }
+  let codes = stack(Lists.List(Shell.Path))
+  put_code(&m, &codes, node, &b)
+  for one in worlds { put_code(&m, &codes, one.digest, &b) }
+  m.sort_paths(&codes.used())
+  for one in codes.used() { m.room.push_all(&all, one.text) }
   let manifest = b.put(all.used())
   let r = stack(Installs.Record)
   let found = Installs.read(to = &r)
@@ -524,6 +539,15 @@ positional fn install(
   if made == .changed or made == .kept { return true }
   Installs.refuse_change(consequence = "; nothing runs\n")
   return false
+}
+
+// Puts the line of a release behind [to] that has the code table of the plan [plan].
+positional fn put_code(m: &Shell.Shell, to: &Lists.List(Shell.Path), plan: [u8], b: &Builds.Build) {
+  let line = stack(Lists.List(u8))
+  let table = b.table_of(plan)
+  m.room.push_all(&line, m.room.joined(["code ", Processors.names[u32(b.processor())], " ", m.room.hex(plan)]))
+  put_listed(&m, &line, table, length(b.object(table)))
+  m.room.push(&to, Shell.Path(text = line.used()))
 }
 
 positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
@@ -759,6 +783,10 @@ positional fn edit(
               part = one.part,
               plan = "",
               digest = kept.copy(one.digest),
+              rules = "",
+              table = "",
+              stack = 0,
+              counted = 0,
               dropped = "",
             ),
           )
@@ -884,10 +912,11 @@ export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &L
   let kept = stack(Arenas.Arena)
   let by = view_from_pointer([Watcher], watcher, if watcher == null then 0 else 1)
   let code = play_in(&m, words, &told, any(for one in by { one.quiet }), &s, &b, &kept, by)
-  // `puckc states` plays world after world.
+  // `puckc states` plays world after world, and some of them again.
   kept.close()
   b.close()
   s.close()
+  leave(&m)
   return code
 }
 
@@ -911,6 +940,7 @@ export positional fn recorded(m: &Shell.Shell, path: [u8], file: [u8], family: [
   kept.close()
   b.close()
   s.close()
+  leave(&m)
   let lines = stack(Texts.Cursor(rest = told.used()))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
@@ -921,6 +951,12 @@ export positional fn recorded(m: &Shell.Shell, path: [u8], file: [u8], family: [
   }
   let _ = Workspace.refuse(first = "the replay `", second = file, third = "` gave no ticks of that world")
   return ""
+}
+
+// Lets other runs take the store that [make_store] took.
+positional fn leave(m: &Shell.Shell) {
+  if m.running != 0 { Os.close(file = m.running) }
+  m.running = 0
 }
 
 /// Makes the store in which [system] plays the world in [folder] from its beginning, under [out], and returns where
@@ -939,6 +975,7 @@ export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: P
   let code = make_store(&m, &o, paths.used(), system, &l, &s, &b, &p, &worlds)
   b.close()
   s.close()
+  leave(&m)
   if code != 0 { return none }
   return p.root
 }
@@ -994,13 +1031,12 @@ positional fn make_store(
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let running = ended(&m, m.room.joined([p.root, "/running"]))
-  let lock = Os.lock_file(path = running)
-  if lock == 0 {
+  m.running = Os.lock_file(path = running)
+  if m.running == 0 {
     if Os.in_use() { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
     let _ = Cas.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
-  p.lock = lock
   if o.fresh { clear(&m, p.root) }
   Cas.set_root(at = ended(&m, p.root))
   if Cas.enter(create = true) != .good {
@@ -1196,6 +1232,10 @@ positional fn play_in(
         part = one.part,
         plan = "",
         digest = kept.copy(one.digest),
+        rules = "",
+        table = "",
+        stack = 0,
+        counted = 0,
         dropped = "",
       ),
     )
@@ -1308,7 +1348,7 @@ positional fn play_in(
     ))
     watch_ended(at = by.ended, given = by.given, run = address(run))
     // The next round plays the same worlds.
-    Os.close(file = p.lock)
+    leave(&m)
     if p.code != 0 { return p.code }
     return if is_held then 0 else 1
   }
@@ -1385,22 +1425,13 @@ positional fn fits(
       return Workspace.refuse(first = "the replay is of a world `", second = name, third = "`, which is not here") == 0
     }
     let made = head.rules[i]
-    if made == "" or any(for one in worlds { one.name == name and rules_of(&m, one.digest) == made }) { continue }
+    if made == "" or any(for one in worlds { one.name == name and m.room.hex(one.rules) == made }) { continue }
     if o.quiet { continue }
     Shell.say(m.room.joined([
       "the replay was made with other rules of `", name, "`, and this is what comes of it now\n"
     ]))
   }
   return true
-}
-
-// What a replay calls the rules of the world whose plan has this digest.
-positional fn rules_of(m: &Shell.Shell, digest: [u8]) -> [u8] {
-  let plan = stack([u8; 32])
-  let rules = stack([u8; 32])
-  Views.copy(to = plan, from = digest) else { return "" }
-  Identities.rules_of(plan = plan, out = rules)
-  return m.room.hex(rules)
 }
 
 // Says from the log of a run which states are not what its replay says, and what was recorded, and puts a line for each
@@ -1648,9 +1679,9 @@ positional fn say_all(
     m.room.push_all(&told, m.room.hex(Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
     Shell.say(told.used()[from..] else "")
     m.room.push(&told, '\n')
-    let simulation = stack([u8; 32])
-    PlanDigests.simulation(plan = running.text, out = simulation)
-    let is_true = Holdings.fingerprint(&m, id, c.tick, simulation, arena) == c.state
+    let rules = stack([u8; 32])
+    PlanDigests.rules(plan = running.text, out = rules)
+    let is_true = Holdings.fingerprint(&m, id, c.tick, rules, arena) == c.state
     Shell.say(if is_true then ", as its checkpoint says\n" else ", and its checkpoint says otherwise\n")
     if not is_true { is_good = false }
     s.close()

@@ -431,6 +431,12 @@ export positional fn file_of(s: &Session, at: u32) -> &[Files.File] where length
   return file_at((s.parts.get(at) else Part()).file)
 }
 
+/// The address of the [Grammar.Tree] of the source [at] of [Session.sources].
+export positional fn tree_at(s: &Session, at: u32) -> u64 {
+  let file = (s.sources.get(at) else Source()).file
+  return if file == 0 then 0 else u64(address(file_at(file)[0].tree))
+}
+
 /// The names of the data that the worlds of the program ask for, each once.
 export positional fn data_of(s: &Session) -> [[u8]] { return named_in(&s, .Data) }
 

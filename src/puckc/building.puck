@@ -283,6 +283,10 @@ export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World)
   Shell.say(world.name)
   Shell.say(" plan ")
   Shell.say(m.room.hex(world.digest))
+  if not node {
+    Shell.say(" rules ")
+    Shell.say(m.room.hex(world.rules))
+  }
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(world.plan, &m.room.from)
@@ -292,8 +296,13 @@ export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World)
     Shell.say(" of ")
     Shell.say_number(plan.cpu)
     Shell.say(" bytes, stack ")
-    Shell.say_number(plan.deepest)
+    Shell.say_number(world.stack)
     Shell.say(" bytes")
+    if not node {
+      Shell.say(" of ")
+      Shell.say_number(world.counted)
+      Shell.say(" counted")
+    }
   }
   Shell.say("\n")
   // Each name has its length before it.

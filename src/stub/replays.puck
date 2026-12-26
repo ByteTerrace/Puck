@@ -4,6 +4,7 @@
 raw module Replays
 import Boots
 import Cas
+import Codes
 import Heads
 import Identities
 import Os
@@ -131,15 +132,13 @@ export fn worlds(
 // came to.
 fn as_made(rules: [u8; 32], to: &[u8; 32]) {
   let plan = stack([u8; 32])
-  Identities.plan_of(rules = rules, out = plan)
-  if plan == to or Views.is_zero(of = plan) { return }
-  if Cas.has(folder = .objects, name = plan) {
+  if Codes.plan_of(rules = rules, plan = plan) and (plan == to or Cas.has(folder = .objects, name = plan)) {
     to = plan
     return
   }
   Terminal.say_name(
     before = "the replay was made with the rules ",
-    name = plan,
+    name = rules,
     after = ", which no plan in the store has: it plays with those of this release and can come to something else\n",
   )
 }

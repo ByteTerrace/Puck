@@ -31,10 +31,19 @@ parent <hash>                     64 zeros at sequence 1, else previous manifest
 stub <platform> <hash> <size>     zero or more platforms, sorted bytewise: linux, win (REL07)
 node <platform> <hash> <size>     zero or more node plans, sorted bytewise
 world <family> <hash> <size>      1..64-byte family, sorted
-object <hash> <size>              deduplicated transitive closure of plans (excluding role lines/cert), sorted
+code <processor> <plan> <hash> <size>   the code table of a node or a world of this release, sorted by processor and plan (REL06)
+object <for> <hash> <size>        what the plans and the code tables name, sorted by <for> and hash
 signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
 ```
+
+`<processor>` is `x86-64`, `arm64` or `web` (`REL07`). `<for>` is one of these for what only the code for it takes, such as
+an image or a frame program, and `all` for the layouts, which every machine takes. A `code` line is refused if its plan is
+in no `node` or `world` line, and an object if it is in a line before (`REL06`). A processor that has no line for a plan
+cannot run it: the publisher refuses a release in which one that has any lacks one for a world (`REL32`).
+
+So the signature covers all that runs. It names each plan and each code table, a code table names its images, and an image
+is verified by its name before it is mapped.
 
 ## 2. The signer certificate
 
@@ -67,8 +76,9 @@ The [stub](../src/stub/heads.puck) checks a new head before launch.
    require the recorded name as parent. Across a gap walk back by hash to that name, parsing each intervening
    manifest and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure). The head's
    signature covers them by that chain. Do not check their signers: a certificate may have expired since it was used.
-4. Fetch every `object` and `world` and this platform's `stub` and `node`. Check each hash and exact size (`PKM20`)
-   before mapping. Store the verified head and publish it atomically as active or on trial (§4).
+4. Fetch every `world`, this platform's `stub` and `node`, the `code` for this processor, and each `object` for it or for
+   `all`. What is for another processor is never fetched. Check each hash and exact size (`PKM20`) before mapping. Note
+   which [code](#the-code-of-a-plan) belongs to which plan. Store the verified head and publish it atomically as active or on trial (§4).
 
 Publishing alone cannot [switch a running world](input.md#6-prepare-switch-and-report).
 
@@ -117,6 +127,20 @@ Sleeping entries use `asleep-a` and `asleep-b` instead. Look them up
 individually [on wake](input.md#a-world-for-each-key). Treat an identity
 or sleep flag inconsistent with its path as damage.
 
+### The code of a plan
+
+A store has two kinds of files that lead from one name to another. Each has a digest in lowercase hex and LF:
+
+| File | Leads to |
+|---|---|
+| `code/<processor>/<plan digest>` | the [code table](plan.md#the-code-table) of that plan |
+| `rules/<rules>` | the newest plan of this store with these [rules](plan.md#the-rules), for a replay |
+
+They are written when a head is accepted, and by `puckc` for what it makes. Nothing is trusted because such a file says it:
+the code table has to have that digest and name that plan and processor. Where the file is missing, as for a plan of a
+release that this machine skipped, the launcher goes from the code tables of its release to those `before` them, which it
+fetches, until one names the plan. So a save of another machine needs no more than the release.
+
 The file `<store>/data` says what [data](lang.md#data) the worlds are given: a line for each, at most 16, with its
 name, a blank and the digest of the object that has the bytes, or nothing behind the blank if it has none.
 
@@ -145,8 +169,8 @@ Never request missing saves over the network. Channels can serve `objects/`.
 
 Hold `<store>/open` exclusively during object cleanup. Keep each indexed
 save's plan, including those of sleeping worlds, and all later plans that
-lead back to it through [`before`](plan.md#6-migration-programs). Keep
-their layouts and images too. A channel cannot know which plans sleeping
+lead back to it through [`before`](plan.md#7-migration-programs). Keep
+their layouts, code tables and images too. A channel cannot know which plans sleeping
 worlds need, so it retains every plan it has served.
 
 `w/<family>` names the family's last plan for `puckc run`, `compose` and `serve`.

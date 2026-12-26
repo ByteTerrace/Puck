@@ -113,7 +113,8 @@ changes has not moved meanwhile, and leaves the constants out, which the program
         them itself, and how many there are in all (u64)
 ```
 
-There are two forms of an image, the images of [ISA 1 and ISA 2](abi.md#1-the-puck-abi) in the plan. The upper one is
+There are two forms of an image, the images of ISA 1 and ISA 2 in the [code table](plan.md#the-code-table) of the plan for
+the processor `web`. The plan is the one that every other system has. The upper one is
 for browsers with the wide arithmetic of 128 bits. `level` says 2 where `WebAssembly.validate` takes an `i64.add128`.
 Both give the same bits, and an image that would be the same in both has one. `puckc link --platform web --upper` makes
 a program of that form, which other browsers refuse.

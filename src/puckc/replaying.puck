@@ -110,9 +110,8 @@ positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
   let root = m.room.joined([Paths.folder_of(Paths.folder_of(m.whole(path)))])
   let objects = m.room.joined([root, "/objects"])
   let made = m.room.hex(head.rules)
-  let plan = stack([u8; 32])
-  Identities.plan_of(rules = head.rules, out = plan)
-  var digest = m.room.hex(plan)
+  // The store says which of its plans has these rules ([Builds]).
+  var digest = (m.read(m.room.joined([root, "/rules/", made])) else "")[0..64] else ""
   if Building.lacking(&m, digest, objects) != "" {
     let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, "/edit"])) else ""))
     while length(lines.rest) > 0 bound greatest(u32) {
