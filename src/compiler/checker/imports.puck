@@ -16,6 +16,7 @@ import Claims
 import Edges
 import Entries
 import Families
+import Hides
 import Interfaces
 import Kinds
 import Limbs
@@ -632,7 +633,8 @@ export positional fn use(c: &Checking.Checking, at: u32) {
   for one in c.params_of(own.params) { types(&c, one.type.type) }
   let gives = m.types.count
   types(&c, own.gives.type)
-  let row = Pir.External(
+  let row = stack(Pir.External)
+  row = Pir.External(
     name = c.symbol(own.name),
     effect = own.effect,
     library = c.symbol(c.name(name[0..point])),
@@ -640,6 +642,7 @@ export positional fn use(c: &Checking.Checking, at: u32) {
     takes = Spans.since(at = takes, end = gives),
     gives = Spans.since(at = gives, end = m.types.count),
   )
+  Hides.sign_outside(&c, own, &row)
   c.kept.push(&m.externals, row)
 }
 

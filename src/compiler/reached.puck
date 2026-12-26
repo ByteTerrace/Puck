@@ -516,6 +516,8 @@ example {
     var own = it
     own.takes.at = 0
     own.gives.at = 0
+    own.params.at = 0
+    own.outcomes.at = 0
     own
   }) == 0
   unnoticed(&b, &m, key, &m.types.used(), size(Pir.Type), (it) { it }) == 0

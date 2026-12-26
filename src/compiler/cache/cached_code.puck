@@ -117,16 +117,12 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f
 positional fn put_secrets(s: &CachedSteps.Keys, m: &Pir.Module, f: Pir.Function) {
   let to = &s.text
   for one in f.params.each(m.params.used()) {
-    s.put(stack([if one.secret then 3u32 else 2, one.hides, if one.reads then 1 else 0]))
-    if one.hides != 0 and not PirText.write_shape(to = &to, of = &m, number = one.hides, from = &s.room.from) {
-      s.room.mark_short()
-    }
+    s.put(stack([if one.secret then 3u32 else 2, if one.reads then 1 else 0]))
+    CodeKeys.put_hidden(&s.room, &to, &m, one.hides)
   }
   for one in f.gives.each(m.outcomes.used()) {
-    s.put(stack([if one.secret then 5u32 else 4, one.hides]))
-    if one.hides != 0 and not PirText.write_shape(to = &to, of = &m, number = one.hides, from = &s.room.from) {
-      s.room.mark_short()
-    }
+    s.put(stack([if one.secret then 5u32 else 4]))
+    CodeKeys.put_hidden(&s.room, &to, &m, one.hides)
   }
 }
 

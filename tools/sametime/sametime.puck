@@ -59,6 +59,7 @@ import Base64
 import Bits
 import Bytes
 import Cpu
+import Hmac
 import Lists
 import Os
 import Secrets
@@ -578,10 +579,12 @@ fn same(record: ptr) -> u64 {
   return if Secrets.same(a, b) then 1 else 0
 }
 
+// The secret is hashed as secret bytes, by the code that the compiler holds to a time that says nothing of them.
 fn sha256(record: ptr) -> u64 {
-  let data = view_from_pointer([u8], record, min(load(u64, record + count_at), rows_at))
-  Sha256.hash(data = data, out = view_from_pointer(&[u8], record + rows_at, Sha256.digest_bytes))
-  return load(u64, record + rows_at)
+  let data = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
+  let out = stack([secret u8; Sha256.digest_bytes])
+  Sha256.hash_secret(data = data, out = &out)
+  return 1
 }
 
 fn sha256_software(record: ptr) -> u64 {
@@ -591,15 +594,25 @@ fn sha256_software(record: ptr) -> u64 {
 }
 
 fn sha384(record: ptr) -> u64 {
-  let data = view_from_pointer([u8], record, min(load(u64, record + count_at), rows_at))
-  Sha384.hash(data = data, out = view_from_pointer(&[u8], record + rows_at, Sha384.digest_bytes))
-  return load(u64, record + rows_at)
+  let data = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
+  let out = stack([secret u8; Sha384.digest_bytes])
+  Sha384.hash(data = data, out = &out)
+  return 1
 }
 
 fn sha1(record: ptr) -> u64 {
-  let data = view_from_pointer([u8], record, min(load(u64, record + count_at), rows_at))
-  Sha1.hash(data = data, out = view_from_pointer(&[u8], record + rows_at, Sha1.digest_bytes))
-  return load(u64, record + rows_at)
+  let data = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
+  let out = stack([secret u8; Sha1.digest_bytes])
+  Sha1.hash_secret(data = data, out = &out)
+  return 1
+}
+
+// A MAC of the 64 public bytes behind the secret, which is the key.
+fn hmac(record: ptr) -> u64 {
+  let key = view_from_pointer([secret u8], record, min(load(u64, record + count_at), rows_at))
+  let made = stack([secret u8; Hmac.mac_bytes])
+  Hmac.mac(key, view_from_pointer([u8], record + rows_at, 64), &made)
+  return 1
 }
 
 // A record of AES has the bytes of the key at its start, and behind them the nonce, the tag, the data that is not
@@ -616,45 +629,58 @@ const message_bytes: u64 = aes_record - message_at
 
 example { key_at + size(Aes.Key) <= message_at }
 
-fn aes_begin(record: ptr) -> u64 {
-  let keys = view_from_pointer(&[Aes.Key], record + key_at, 1)
+// The key of a record as [Aes.begin] makes it, in a buffer of the frame: each function below makes it anew, so that
+// what it measures has the key schedule in it, and nothing of a key lies in memory that is also read as public.
+positional fn keyed(key: &Aes.Key, record: ptr) -> bool {
   let count = if load(u64, record + key_count_at) == 16 then 16u64 else 32
-  let made = Aes.begin(&keys[0], Secrets.lying(view_from_pointer([u8], record, count)))
+  return Aes.begin(&key, view_from_pointer([secret u8], record, count))
+}
+
+fn aes_begin(record: ptr) -> u64 {
+  let key = stack(Aes.Key)
+  return if keyed(&key, record) then 1 else 0
+}
+
+positional fn aes_block(record: ptr, back: bool) -> u64 {
+  let key = stack(Aes.Key)
+  if not keyed(&key, record) { return 0 }
+  let from = view_from_pointer([secret u8], record + block_at, Aes.block_bytes)
+  let block = stack([secret u8; Aes.block_bytes])
+  for i in 0..Aes.block_bytes { block[i] = from[i] }
+  let made = if back then Aes.decrypt(key = key, block = &block) else Aes.encrypt(key = key, block = &block)
   return if made then 1 else 0
 }
 
-fn aes_encrypt(record: ptr) -> u64 {
-  let keys = view_from_pointer([Aes.Key], record + key_at, 1)
-  let made = Aes.encrypt(key = keys[0], block = view_from_pointer(&[u8], record + block_at, Aes.block_bytes))
-  return if made then 1 else 0
-}
-
-fn aes_decrypt(record: ptr) -> u64 {
-  let keys = view_from_pointer([Aes.Key], record + key_at, 1)
-  let made = Aes.decrypt(key = keys[0], block = view_from_pointer(&[u8], record + block_at, Aes.block_bytes))
-  return if made then 1 else 0
-}
+fn aes_encrypt(record: ptr) -> u64 { return aes_block(record, false) }
+fn aes_decrypt(record: ptr) -> u64 { return aes_block(record, true) }
 
 fn aes_seal(record: ptr) -> u64 {
-  let keys = view_from_pointer([Aes.Key], record + key_at, 1)
+  let key = stack(Aes.Key)
+  if not keyed(&key, record) { return 0 }
+  let sealed = stack([u8; message_bytes])
+  let tag = stack([u8; Aes.tag_bytes])
   let made = Aes.seal(
-    key = keys[0],
+    key = key,
     nonce = view_from_pointer([u8], record + nonce_at, Aes.nonce_bytes),
     extra = view_from_pointer([u8], record + extra_at, 16),
-    data = view_from_pointer(&[u8], record + message_at, message_bytes),
-    tag = view_from_pointer(&[u8], record + tag_at, Aes.tag_bytes),
-  )
-  return if made then 1 else 0
+    text = view_from_pointer([secret u8], record + message_at, message_bytes),
+    to = &sealed,
+    tag = &tag,
+  ) else { return 0 }
+  return length(made)
 }
 
 fn aes_open(record: ptr) -> u64 {
-  let keys = view_from_pointer([Aes.Key], record + key_at, 1)
+  let key = stack(Aes.Key)
+  if not keyed(&key, record) { return 0 }
+  let opened = stack([secret u8; message_bytes])
   let made = Aes.open(
-    key = keys[0],
+    key = key,
     nonce = view_from_pointer([u8], record + nonce_at, Aes.nonce_bytes),
     extra = view_from_pointer([u8], record + extra_at, 16),
-    data = view_from_pointer(&[u8], record + message_at, message_bytes),
+    data = view_from_pointer([u8], record + message_at, message_bytes),
     tag = view_from_pointer([u8], record + tag_at, Aes.tag_bytes),
+    to = &opened,
   )
   return u8(made)
 }
@@ -667,15 +693,15 @@ const text_at: u64 = 64
 const back_at: u64 = 128
 
 positional fn encoded(record: ptr, form: Base64.Form) -> u64 {
-  let key = view_from_pointer([u8], record, key_bytes)
-  let text = Base64.encode(bytes = key, to = view_from_pointer(&[u8], record + text_at, 64), form = form) else ""
-  return length(text)
+  let key = view_from_pointer([secret u8], record, key_bytes)
+  let to = stack([secret u8; 64])
+  return Base64.encode_secret(bytes = key, to = &to, form = form) else 0
 }
 
 positional fn decoded(record: ptr, form: Base64.Form) -> u64 {
-  let text = view_from_pointer([u8], record + text_at, min(Base64.encoded_length(key_bytes, form), 64))
-  let key = Base64.decode(text = text, to = view_from_pointer(&[u8], record + back_at, 64), form = form) else ""
-  return length(key)
+  let text = view_from_pointer([secret u8], record + text_at, min(Base64.encoded_length(key_bytes, form), 64))
+  let to = stack([secret u8; 64])
+  return Base64.decode_secret(text = text, to = &to, form = form) else 0
 }
 
 fn encode_plain(record: ptr) -> u64 { return encoded(record, .plain) }
@@ -1144,7 +1170,8 @@ fn tests(t: &Table) {
   t.base64("base64-encode-url", "Base64.encode, the form for addresses", address(encode_url), address(key_alone), 0)
   t.base64("base64-decode", "Base64.decode of a key of 32 bytes", address(decode_plain), address(key_text), 0)
   t.base64("base64-decode-url", "Base64.decode, the form for addresses", address(decode_url), address(key_text), 1)
-  // HMAC: the rows of `Hmac` (src/std/crypto/hmac.puck) go here, with a fixed key against drawn ones.
+  t.library("hmac-32", "Hmac.mac of 64 bytes, a key of 32 bytes", address(hmac), address(secret), 32)
+  t.library("hmac-100", "Hmac.mac of 64 bytes, a key of 100 bytes", address(hmac), address(secret), 100)
 }
 
 // ---- Welch's t in whole numbers

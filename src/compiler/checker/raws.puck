@@ -152,6 +152,11 @@ export positional fn entered(c: &Checking.Checking, at: u32) {
   }
 }
 
+/// Whether the type [to] calls its numbers secrets. Nobody checks what code outside of this language does with one.
+export positional fn is_secret(c: &Checking.Checking, to: Checking.Said) -> bool {
+  return c.row(to.type).is.marks & .secret != .none
+}
+
 /// Whether foreign code knows values of the type [to]: a number of up to 64 bits, or an address. One that [comes] from
 /// there can be any that the type has room for, so the type may not say more.
 export positional fn crosses(c: &Checking.Checking, to: Checking.Said, comes: bool) -> bool {
