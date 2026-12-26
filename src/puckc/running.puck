@@ -90,6 +90,7 @@ export struct Watcher {
   stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
   ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the [Run].
   seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
+  quiet: bool          /// Whether neither this command nor the launcher says anything of the run.
 }
 
 /// What a run was made of, for [Watcher.ended].
@@ -124,6 +125,8 @@ struct Play {
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
   through: Images.Through  // Whether the images of the worlds go through WebAssembly.
+  lock: u64      // The file that says that the worlds of the store run. It goes with this program, if not before.
+  said: u64      // The file that the launcher says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
@@ -588,7 +591,7 @@ fn play(given: ptr) -> u32 {
   let code = Os.run_program_told(
     path = address(p.launcher),
     arguments = p.arguments.used(),
-    to = 0,
+    to = p.said,
     started = address(p.process),
   )
       else 0xFFFFFFFF
@@ -879,16 +882,8 @@ export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &L
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
-  let code = play_in(
-    &m,
-    words,
-    &told,
-    false,
-    &s,
-    &b,
-    &kept,
-    view_from_pointer([Watcher], watcher, if watcher == null then 0 else 1),
-  )
+  let by = view_from_pointer([Watcher], watcher, if watcher == null then 0 else 1)
+  let code = play_in(&m, words, &told, any(for one in by { one.quiet }), &s, &b, &kept, by)
   // `puckc states` plays world after world.
   kept.close()
   b.close()
@@ -1005,6 +1000,7 @@ positional fn make_store(
     let _ = Cas.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
+  p.lock = lock
   if o.fresh { clear(&m, p.root) }
   Cas.set_root(at = ended(&m, p.root))
   if Cas.enter(create = true) != .good {
@@ -1118,7 +1114,7 @@ positional fn play_in(
   if not read_options(&m, words, &o, &paths) { return 2 }
   let replay = stack(ReplayFiles.Head)
   if o.replay != "" and not read_replay(&m, &o, &replay) { return 2 }
-  let by = watcher[0] else Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0)
+  let by = watcher[0] else Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
   if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
     // A replay without a window comes as fast as it computes too, and ends by itself.
     if o.replay == "" { o.ticks = no_end }
@@ -1208,6 +1204,11 @@ positional fn play_in(
   // Read now, since an edit closes the session that the plans lie in.
   let drawn = stack(Lists.List(CardTimes.Known))
   if o.frames != 0 { for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) } }
+  if by.quiet {
+    let path = m.room.joined([p.root, "/said.txt"])
+    Shell.remove(path)
+    p.said = Os.open_append(path = ended(&m, path))
+  }
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
@@ -1224,7 +1225,9 @@ positional fn play_in(
   // When the launcher ran, for [Watcher.seconds].
   var started_at: u64 = 0
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
+    // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
+    let is_soon = by.begun != null and started_at == 0
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else wait)
     let began = Shell.now()
     let times = Os.times_asked()
     if times != 0 and asked_at == 0 {
@@ -1268,6 +1271,7 @@ positional fn play_in(
     m.arena.reset(mark)
   }
   let _ = hear(&m, p.root, from, known.used())
+  if p.said != 0 { Os.close(file = p.said) }
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""
   let is_held = hold(&m, &p, log, o.quiet, &told)
@@ -1303,6 +1307,8 @@ positional fn play_in(
       through = o.through,
     ))
     watch_ended(at = by.ended, given = by.given, run = address(run))
+    // The next round plays the same worlds.
+    Os.close(file = p.lock)
     if p.code != 0 { return p.code }
     return if is_held then 0 else 1
   }

@@ -49,8 +49,6 @@ const most_functions: u32 = 12
 const most_lines: u32 = 24
 // With fewer samples than this most of what the tables say is chance.
 const few_samples: u64 = 100
-// How often it is looked at most what memory of the process holds code (ns).
-const between_finds: u64 = 100000000
 
 struct Options {
   seconds: u64
@@ -67,6 +65,14 @@ struct Options {
 // Memory of the process with code: which file it is of, and what stands there where that is not known from the file.
 struct Region { at: u64 bytes: u64 file: [u8] text: [u8] }
 
+// A thread of the rounds that were played: one that is called so, or the one that came at this place without a name. The
+// numbers are those of [Sampler.Thread], of all rounds.
+struct Met { name: [u8] nth: u32 looks: u64 in_system: u64 }
+
+// The addresses of a round are told from those of another by what stands above the bits that a process has.
+const round_bits: u32 = 48
+const most_rounds: u32 = 60000
+
 // Whoever looks, on a thread of its own with memory of its own.
 struct Look {
   shell: ptr
@@ -82,8 +88,10 @@ struct Look {
   done: u32
   is_begun: bool
   is_open: bool
-  began: u64
-  ended: u64
+  round: u32                       // How many runs were looked at before this one,
+  threads: Lists.List(Met)         // the threads of these,
+  spent: u64                       // how long all of them took (ns),
+  looks: u64                       // and how many looks there were.
 }
 
 positional fn look_at(at: ptr) -> &[Look] where length(result) == 1 { return view_from_pointer(&[Look], at, 1) }
@@ -102,7 +110,8 @@ example {
 
 fn put_region(given: ptr, from: u64, bytes: u64, file: ptr) {
   let l = &look_at(given)[0]
-  if any(for one in l.regions.used() { one.at == from and one.bytes == bytes }) { return }
+  let here = wrap(from + (u64(min(l.round, most_rounds)) << round_bits))
+  if any(for one in l.regions.used() { one.at == here and one.bytes == bytes }) { return }
   let path = l.room.joined([if file == null then "" else Bytes.borrow_c_string(p = file)])
   let name = file_name(path)
   var text: [u8] = ""
@@ -110,7 +119,7 @@ fn put_region(given: ptr, from: u64, bytes: u64, file: ptr) {
     let made: &[u8] = l.room.zeros(min(bytes, 1 << 28))
     if Sampler.read(t = &l.target, at = from, to = &made) { text = made }
   }
-  l.room.push(&l.regions, Region(at = from, bytes = bytes, file = name, text = text))
+  l.room.push(&l.regions, Region(at = here, bytes = bytes, file = name, text = text))
 }
 
 positional fn is_known(l: &Look, at: u64) -> bool {
@@ -128,37 +137,70 @@ positional fn ask_names(l: &Look) {
 
 fn look(given: ptr) -> u32 {
   let l = &look_at(given)[0]
+  let base: u64 = u64(min(l.round, most_rounds)) << round_bits
+  let first = l.samples.count
   l.is_open = Sampler.open(t = &l.target, process = l.process)
-  l.began = Os.now_ns()
+  let began = Os.now_ns()
   let found = stack([Sampler.Sample; Sampler.most_threads])
-  var next = l.began
   while l.is_open and atomic_add(u32, address(l.stop), 0) == 0 unbounded {
     var is_new = false
     let count = Sampler.take(t = &l.target, to = found)
     for k in 0..count {
-      l.room.push(&l.samples, found[k])
-      if not is_new { is_new = not l.is_known(found[k].at) }
+      let one = Sampler.Sample(thread = found[k].thread, at = wrap(found[k].at + base))
+      l.room.push(&l.samples, one)
+      // A node takes code in while it runs, and it can only be read as long as the process is there.
+      if l.is_known(one.at) { continue }
+      is_new = true
+      Sampler.code_at(t = &l.target, place = found[k].at, given = given, visit = address(put_region))
     }
-    let now = Os.now_ns()
-    // A node takes code in while it runs. What a thread is in has to be read as long as the process is there.
-    if is_new and now >= next {
-      Sampler.each_code(t = &l.target, given = given, visit = address(put_region))
-      l.ask_names()
-      next = wrap(now + between_finds)
-    }
+    if is_new { l.ask_names() }
   }
-  l.ended = Os.now_ns()
   if l.is_open {
     l.ask_names()
     Sampler.close(t = &l.target)
+    l.spent = sat(l.spent + sat(Os.now_ns() - began))
+    l.merge(first)
   }
   atomic_exchange(u32, address(l.done), 1)
   Os.wake(at = address(l.done), count = 1)
   return 0
 }
 
+// Puts the threads of a round that is over to those of the rounds before, and has the samples from the number [first] on
+// name them by their places there.
+positional fn merge(l: &Look, first: u32) {
+  let places = stack([u32; Sampler.most_threads])
+  var most: u64 = 0
+  for i in 0..Sampler.most_threads {
+    if i >= l.target.count { break }
+    let one = l.target.threads[i]
+    let name = l.names[i] else ""
+    most = max(most, one.looks)
+    var place = l.threads.count
+    for k in 0..l.threads.count {
+      let had = l.threads.get(k) else { break }
+      if had.name == name and (name != "" or had.nth == i) { place = k }
+    }
+    if place == l.threads.count { l.room.push(&l.threads, Met(name = name, nth = i, looks = 0, in_system = 0)) }
+    var own = l.threads.get(place) else { break }
+    own.looks = sat(own.looks + one.looks)
+    own.in_system = sat(own.in_system + one.in_system)
+    let _ = l.threads.set(index = place, item = own)
+    places[i] = place
+  }
+  l.looks = sat(l.looks + most)
+  let own = &l.samples.used()[first..] else { return }
+  for k in 0..length(own) { own[k].thread = places[own[k].thread] else 0 }
+}
+
 fn begin_look(given: ptr, process: u32) {
   let l = &look_at(given)[0]
+  if l.is_begun { l.round = sat(l.round + 1) }
+  Bytes.fill(to = address(l.target), value = 0, count = size(Sampler.Target))
+  let names = l.names
+  for i in 0..length(names) { names[i] = "" }
+  atomic_exchange(u32, address(l.stop), 0)
+  atomic_exchange(u32, address(l.done), 0)
   l.process = process
   l.is_begun = Os.thread(start = address(look), given = given, stack = 1 << 20)
 }
@@ -241,33 +283,66 @@ export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 // ---- A world
 
-struct Played { shell: ptr options: ptr look: ptr }
+struct Played {
+  shell: ptr
+  options: ptr
+  look: ptr
+  again: u64                       // For how long (ns) one round follows another, or 0 for a run that is played once.
+  until: u64                       // When that is over. The first round begins it, whose program had to be made.
+  rounds: u32                      // How many came to their end,
+  is_told: bool                    // and whether what they showed was said.
+}
 
 positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   if o.has_given { return Workspace.refuse(first = "a world takes no words behind `--`", second = "", third = "") }
   let file = Running.launcher_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
   let has_end = any(for one in o.words.used() { one.text == "--ticks" or one.text == "--frames" })
+  let has_pace = any(for one in o.words.used() { one.text == "--headless" })
+  let has_replay = any(for one in o.words.used() { one.text == "--replay" })
   let seconds = if o.has_seconds then o.seconds else if has_end then 0 else usual_seconds
-  let p = stack(Played(shell = address(m), options = address(o), look = address(l)))
-  let watcher = stack(Running.Watcher(
-    given = address(p),
-    begun = address(play_begun),
-    stopped = address(play_stopped),
-    ended = address(play_ended),
-    seconds = seconds,
+  let p = stack(Played(
+    shell = address(m),
+    options = address(o),
+    look = address(l),
+    // A replay of some hundred ticks is over in a few milliseconds, so it is played again and again.
+    again = if has_replay and not has_end and not has_pace then sat(seconds * 1000000000) else 0,
+    until = 0,
+    rounds = 0,
+    is_told = false,
   ))
-  return Running.play_watched(&m, o.words.used(), stack(Lists.List(u8)), address(watcher))
+  var code: u32 = 0
+  for round in 0..most_rounds {
+    let watcher = stack(Running.Watcher(
+      given = address(p),
+      begun = address(play_begun),
+      stopped = address(play_stopped),
+      ended = address(play_ended),
+      seconds = seconds,
+      quiet = round > 0,
+    ))
+    code = Running.play_watched(&m, o.words.used(), stack(Lists.List(u8)), address(watcher))
+    // A run that did not come to its end said why.
+    if p.is_told or p.rounds <= round { return code }
+  }
+  return code
 }
 
-positional fn played(at: ptr) -> Played { return view_from_pointer([Played], at, 1)[0] }
+positional fn played(at: ptr) -> &[Played] where length(result) == 1 { return view_from_pointer(&[Played], at, 1) }
 
-fn play_begun(given: ptr, process: u32) { begin_look(given = played(given).look, process = process) }
+fn play_begun(given: ptr, process: u32) {
+  let p = &played(given)[0]
+  if p.rounds == 0 { p.until = if p.again == 0 then 0 else sat(Os.now_ns() + p.again) }
+  begin_look(given = p.look, process = process)
+}
 
-fn play_stopped(given: ptr) { stop_look(given = played(given).look) }
+fn play_stopped(given: ptr) { stop_look(given = played(given)[0].look) }
 
 fn play_ended(given: ptr, run: ptr) {
-  let p = played(given)
+  let p = &played(given)[0]
+  p.rounds = sat(p.rounds + 1)
+  if Os.now_ns() < p.until { return }
+  p.is_told = true
   let m = &view_from_pointer(&[Shell.Shell], p.shell, 1)[0]
   let o = &view_from_pointer(&[Options], p.options, 1)[0]
   let l = &look_at(p.look)[0]
@@ -579,6 +654,7 @@ positional fn find_program(w: &Work, p: &Program) {
     if one.at >= few { continue }
     for k in 0..4 { is_filled[u64(one.at) + k] = true else { break } }
   }
+  var question = nowhere
   for region in l.regions.used() {
     if region.file == "" or region.file != l.own { continue }
     // Its code begins at the start of a range, or a little behind that.
@@ -586,11 +662,13 @@ positional fn find_program(w: &Work, p: &Program) {
       let at = u64(step) * 16
       let there = region.text[at..sat(at + few)] else { break }
       if any(for k in 0..few { not (is_filled[k] else true) and there[k] != code[k] }) { continue }
-      let own = stack(Lists.List([u8]))
-      m.room.push(&own, "")
-      let question = m.room.put(&w.sources, Source(digests = own.used()))
+      if question == nowhere {
+        let own = stack(Lists.List([u8]))
+        m.room.push(&own, "")
+        question = m.room.put(&w.sources, Source(digests = own.used()))
+      }
       m.room.push(&w.pieces, Piece(at = sat(region.at + at), bytes = length(code), question = question, origin = 0))
-      return
+      break
     }
   }
 }
@@ -647,7 +725,8 @@ struct Called { name: [u8] group: [u8] }
 positional fn called(w: &Work, i: u32) -> Called {
   let m = &shell_of(&w)[0]
   let l = &look_at(w.look)[0]
-  let name = l.names[i] else ""
+  let met = l.threads.get(i) else { return Called(name = "", group = "") }
+  let name = met.name
   if Texts.starts_with(text = name, front = "helper ") { return Called(name = name, group = "helpers of the ticks") }
   let front: [u8] = "export "
   if Texts.starts_with(text = name, front = front) {
@@ -657,8 +736,8 @@ positional fn called(w: &Work, i: u32) -> Called {
   }
   // Linux gives each thread the name of the file until it has its own.
   if name != "" and not Texts.starts_with(text = l.own, front = name) { return Called(name = name, group = name) }
-  if i == 0 { return Called(name = "first thread", group = "first thread") }
-  let number: [u8] = m.room.decimal(sat(i + 1))
+  if met.nth == 0 { return Called(name = "first thread", group = "first thread") }
+  let number: [u8] = m.room.decimal(sat(met.nth + 1))
   return Called(name = m.room.joined(["thread ", number]), group = "other threads")
 }
 
@@ -715,7 +794,7 @@ positional fn tell(w: &Work) {
   let l = &look_at(w.look)[0]
   let o = &options_of(&w)[0]
   let samples = l.samples.used()
-  let count = l.target.count
+  let count = l.threads.count
   let names: &[Called] = m.room.zeros(count)
   let of_threads: &[u64] = m.room.zeros(count)
   for i in 0..length(names) { names[i] = w.called(u32(i)) }
@@ -744,21 +823,26 @@ positional fn tell(w: &Work) {
     Shell.say(p.text.used())
     return
   }
-  var looks: u64 = 0
-  for i in 0..min(count, Sampler.most_threads) { looks = max(looks, l.target.threads[i].looks) }
+  let looks = l.looks
   p.write("\nLooked ")
   p.write_number(looks)
   p.write(" times in ")
-  p.write_steps(sat(l.ended - l.began) / 10000000, 2)
-  p.write(" s, and found threads at work ")
+  p.write_steps(l.spent / 10000000, 2)
+  p.write(" s")
+  if l.round != 0 {
+    p.write(" of ")
+    p.write_number(sat(u64(l.round) + 1))
+    p.write(" rounds")
+  }
+  p.write(", and found threads at work ")
   p.write_number(total)
   p.write(" times.\n")
   // Windows holds a thread only once that comes to run.
-  if looks * 3000000 < sat(l.ended - l.began) {
+  if sat(looks * 3000000) < l.spent {
     p.write("That is far less than once a millisecond: other work keeps this computer busy.\n")
   }
   if total < few_samples {
-    p.write("That is too few to believe the shares. A longer run has more, and so has a replay of more ticks.\n")
+    p.write("That is too few to believe the shares. A longer run has more (`--seconds`).\n")
   }
   p.write("\n")
   Columns.put(&p.room, &p.text, "Threads", 28)
@@ -766,7 +850,7 @@ positional fn tell(w: &Work) {
   p.write("\n")
   var idle: u32 = 0
   for i in 0..length(names) {
-    let one = l.target.threads[i] else { break }
+    let one = l.threads.get(i) else { break }
     let work = of_threads[i] else 0
     let lived = max(one.looks, sat(work + one.in_system))
     // A driver has many that only ask now and then whether there is something to do.

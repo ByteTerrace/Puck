@@ -370,8 +370,9 @@ each function and each line of the source:
 
 A world plays as `puckc run` plays it, with all of its options. If these do not say how, its ticks come as fast as they
 compute, for 10 seconds or as many as `--seconds` says. Then it is saved and ends. It takes no edits meanwhile.
-With `--replay` the world is played and not idle, and the run ends with the replay: 600 ticks of a small world are over in
-a few milliseconds, so take one of many more for shares that say something. A program
+With `--replay` the world is played and not idle. Such a run is over with the replay, 600 ticks of a small world in a few
+milliseconds, so it begins again and again until the time is over, each round a run of its own from the first tick. That
+needs `--fresh`. A program
 is linked into `out/profile`, gets the words behind `--`, and runs to its end if nobody says a number of seconds.
 
 The table of threads says of how many looks each was at work in code, and in the system, where it works or waits.

@@ -88,7 +88,7 @@ export fn close(t: &Target) {
 
 /// Why [open] or [take] found nothing, in a few words, or nothing.
 export fn refusal(t: &Target) -> [u8] {
-  return if t.handle == null then "the system does not let puckc look at it" else ""
+  return if t.handle == null then "it was over too soon, or the system does not let puckc look at it" else ""
 }
 
 // Notes the threads that began since the last time, and which have ended. A snapshot of the system (`Thread32First`) has
@@ -198,23 +198,30 @@ export fn read(t: &Target, at: u64, to: &[u8]) -> bool {
 
 foreign puck { fn visit_code(given: ptr, from: u64, bytes: u64, file: ptr) }
 
-/// Calls [visit], a `fn(given: ptr, from: u64, bytes: u64, file: ptr)`, with each range of memory of the process that
-/// can be run, and the path of the file that it is of, or null for memory that the process wrote itself.
-export fn each_code(t: &Target, given: ptr, visit: ptr) {
-  let information = stack(48)                 // MEMORY_BASIC_INFORMATION: size at 24, state at 32, protection at 36.
-  let units = stack([u16; 512])
-  let name = stack([u8; 1536])
-  var at: u64 = 65536
+/// Calls [visit], a `fn(given: ptr, from: u64, bytes: u64, file: ptr)`, with the range of memory of the process that
+/// has the code at [place], and the path of the file that it is of, or null for memory that the process wrote itself.
+/// It calls nobody where no code is.
+export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
+  let information = stack(48)                 // MEMORY_BASIC_INFORMATION: its start at 0, that of what was reserved with
+  // it at 8, its size at 24, state at 32 and protection at 36.
+  if VirtualQueryEx(process = t.handle, at = ptr(place), information = information, size = 48) == 0 { return }
+  // Asked from the middle Windows says how much comes behind, and not where the range begins.
+  var at = load(u64, information + 8)
   while VirtualQueryEx(process = t.handle, at = ptr(at), information = information, size = 48) != 0 unbounded {
     let bytes = load(u64, information + 24)
-    if load(u32, information + 32) == 0x1000 and load(u32, information + 36) & 0xF0 != 0 {
-      let count = K32GetMappedFileNameW(process = t.handle, at = ptr(at), name = address(units), size = 511)
-      let text = Utf16.to_utf8(units = units[0..min(count, 511)], to = &name[0..1535]) else ""
-      name[length(text)] = 0 else { return }
-      visit_code(at = visit, given = given, from = at, bytes = bytes, file = if text == "" then null else address(name))
+    if bytes == 0 or place < at { return }
+    if place - at >= bytes {
+      at = wrap(at + bytes)
+      continue
     }
-    if bytes == 0 or at > 0x7FFFFFFF0000 - min(bytes, 0x7FFF00000000) { return }
-    at = wrap(at + bytes)
+    if load(u32, information + 32) != 0x1000 or load(u32, information + 36) & 0xF0 == 0 { return }
+    let units = stack([u16; 512])
+    let name = stack([u8; 1536])
+    let count = K32GetMappedFileNameW(process = t.handle, at = ptr(at), name = address(units), size = 511)
+    let text = Utf16.to_utf8(units = units[0..min(count, 511)], to = &name[0..1535]) else ""
+    name[length(text)] = 0 else { return }
+    visit_code(at = visit, given = given, from = at, bytes = bytes, file = if text == "" then null else address(name))
+    return
   }
 }
 

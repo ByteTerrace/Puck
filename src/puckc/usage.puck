@@ -153,7 +153,12 @@ const lines: [Line] = [
     false,
     "                                          share at each instruction; --function that of one. --json prints how"
   ),
-  ("profile", false, "                                          often each function and line was met, as JSON Lines."),
+  (
+    "profile",
+    false,
+    "                                          often each function and line was met, as JSON Lines. A --replay is"
+  ),
+  ("profile", false, "                                          played again and again until the seconds are over."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
   ("why", false, "          [--replay <file>] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--replay <file>] [--world <name>] [--out <dir>]"),
