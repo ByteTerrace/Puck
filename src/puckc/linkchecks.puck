@@ -23,7 +23,8 @@ export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if length(words) == 0 {
     let home = Workspace.home(&m)
     if home == "" { return Usage.tell("links") }
-    take_checkout(&m, home, &files)
+    list_checkout(&m, home, ".md", &files)
+    list_checkout(&m, home, ".puck", &files)
   }
   for one in words {
     if (one.text[0..2] else "") == "--" { return Usage.unknown(command = "links", option = one.text) }
@@ -53,20 +54,19 @@ export positional fn links(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   return 1
 }
 
-// Puts what belongs to the checkout behind [to]: all but what commands make in `out`, and of the hidden folders only
-// the skills.
-positional fn take_checkout(m: &Shell.Shell, home: [u8], to: &Lists.List(Shell.Path)) {
+/// Puts the files of the checkout at [home] whose names end in [end] behind [to]: all but what commands make in `out`,
+/// and of the hidden folders only the skills.
+export positional fn list_checkout(m: &Shell.Shell, home: [u8], end: [u8], to: &Lists.List(Shell.Path)) {
   let here = stack(Lists.List(Shell.Path))
   m.list(home, false, &here)
-  for one in here.used() { if Texts.ends_with(text = one.text, end = ".md") { m.room.push(&to, one) } }
+  for one in here.used() { if Texts.ends_with(text = one.text, end = end) { m.room.push(&to, one) } }
   let folders = stack(Lists.List(Shell.Path))
   m.list(home, true, &folders)
   m.room.push(&folders, Shell.Path(text = m.room.joined([home, "/.claude/skills"])))
   for one in folders.used() {
     let name = Paths.name_of(one.text)
     if name == "out" or (name[0] else '.') == '.' { continue }
-    m.list_all(one.text, ".md", &to)
-    m.list_all(one.text, ".puck", &to)
+    m.list_all(one.text, end, &to)
   }
 }
 

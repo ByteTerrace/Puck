@@ -3,6 +3,7 @@
 raw module Renaming
 import Alterations
 import Grammar
+import LinkChecks
 import Lists
 import Paths
 import Pir
@@ -627,7 +628,7 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
   for one in all {
     if one.name.of != "" or one.name.member != "" { continue }
     let source = page(&w, one.name.page).source
-    let from = w.table.sources.get(source) else { continue }
+    let from = &w.table.sources.used()[source] else { continue }
     if from.pages.count != 1 or Paths.name_of(from.path) != file_of(&w, one.was) { continue }
     let folder = from.path[0..length(from.path) - length(Paths.name_of(from.path))] else ""
     let to = w.table.room.joined([folder, file_of(&w, one.now)])
@@ -642,6 +643,14 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
     }
     Shell.remove(from.path)
     Refactors.say(w.table.room.joined(["renamed ", from.path, " to "]), to, "")
+    // What is said of it from here on names the file that is there now.
+    let front = w.table.room.joined([from.path, ":"])
+    for k in 0..w.look.count {
+      let said = &w.look.used()[k] else { break }
+      if not Texts.starts_with(text = said.text, front = front) { continue }
+      said.text = w.table.room.joined([to, ":", (said.text[length(front)..] else "")])
+    }
+    from.path = to
   }
   return true
 }
@@ -671,10 +680,7 @@ positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
   let home = Workspace.home(&m)
   if home == "" { return }
   let pages = stack(Lists.List(Shell.Path))
-  for folder in stack(["/spec", "/design", "/src", "/worlds"]) {
-    let path = m.room.joined([home, folder])
-    if Shell.is_folder(path) { m.list_all(path, ".md", &pages) }
-  }
+  LinkChecks.list_checkout(&m, home, ".md", &pages)
   for page in pages.used() {
     let text = m.read(page.text) else { continue }
     let lines = stack(Texts.Cursor(rest = text))
