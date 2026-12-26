@@ -822,3 +822,57 @@ export fn parts_by_hand(n: u64, parts: u32 in 1..=4) -> bool {
 }
 
 workload(n: u64) { parts_by_hand(n = n, parts = 4) }
+
+// Six products that wait for each other. The lowest bit stays what it is in [x].
+fn worked_out(x: u64) -> u64 {
+  var y = x
+  for _ in 0..6 { y = wrap(y * 0x9E3779B97F4A7C15) }
+  return y
+}
+
+/// Goes by a drawn bit of each number, which is known as soon as that is loaded, or with [late] only behind six
+/// products. It has the same work either way, and as many wrong guesses: each costs as much more as the bit comes
+/// later.
+export fn guessed(of: [u64], late: bool) -> u64 {
+  var sum: u64 = 0
+  var other: u64 = 1
+  for x in of {
+    let y = worked_out(x = x)
+    if (if late then y else x) & 1 != 0 { sum = wrap(sum * 3 + y) } else { other = wrap((other ^ y) * 5) }
+  }
+  return wrap(sum + other)
+}
+
+workload soon(seed: u64) {
+  let of = stack([u64; 64])
+  for i in 0..64 { of[i] = SplitMix64.at(seed = seed, index = i) }
+  guessed(of = of, late = false)
+}
+
+workload late(seed: u64) {
+  let of = stack([u64; 64])
+  for i in 0..64 { of[i] = SplitMix64.at(seed = seed, index = i) }
+  guessed(of = of, late = true)
+}
+
+/// Where each block of 64 bytes has its spaces. The loop over them has as many turns as there are, which the bytes say
+/// only behind the comparison of the block: that loop must not be foreseen by it.
+export fn spaces(of: [u8], to: &[u8]) -> u32 where length(to) >= 64 {
+  var count: u32 = 0
+  for at in 0..length(of) / 64 {
+    let block = of[at * 64..][0..64] else { return count }
+    var left = positions(for c in block where c == ' ')
+    while left != 0 bound 64 {
+      to[count & 63] = u8(tzcnt(left))
+      wrap(count += 1)
+      left = left & (left - 1)
+    }
+  }
+  return count
+}
+
+workload(seed: u64) {
+  let of = stack([u8; 2048])
+  for i in 0..2048 { of[i] = if (SplitMix64.at(seed = seed, index = i) >> 32) % 70 == 0 then ' ' else 'a' }
+  spaces(of = of, to = stack([u8; 64]))
+}
