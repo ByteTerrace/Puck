@@ -1336,7 +1336,11 @@ mark from before the call, and not with one to a mark from behind it. What a
 block takes for a function that then goes back to a mark of its own ends in that
 call, and what the function was handed is over for it once a block gave that
 back. A view
-that is copied onto itself, or elsewhere and back, stays the same view. In a
+that is copied onto itself, or elsewhere and back, stays the same view. An
+element `all[k]` is known to be put back only by the reference that changed
+it: `let one = &all[k]`, then `one.text = new` and `one.text = was`
+([`E019`](../cases/refused/E019-put-back-by-number.puck)). A raw module answers
+for its numbers itself. In a
 loop a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
 finds in a struct counts as what the other functions of the module put there,
@@ -1372,17 +1376,27 @@ that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
-loops or calls. A function tells its callers of what lies up to two views deep
-in what it is handed. `link`, `compose` and `run` leave
-that to `check`.
+loops or calls. In what a function is handed, its callers tell places apart up to
+two views deep. What it puts further in counts as shown by the second view: when
+that memory ends, all that is reached by the second view is over
+([`E019`](../cases/refused/E019-deep-in-what-is-handed.puck)). `link`, `compose` and
+`run` leave that to `check`.
 A [growing](../src/std/collections/growable.puck) list ends the views of its old
 block where the struct around the source says in the default of that member that
 it [`frees`](../src/std/memory/memory.puck), as a
 [heap](../src/std/memory/heaps.puck) and a
 [buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
 `keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
-stay. A copy of a source, as a supply has it, does what the source does that it
-was made of ([`E019`](../cases/refused/E019-grown-in-a-supply.puck)), also where
+stay while the block grows. `room` with an old view ends it for any source,
+unless the new count is proved to be no smaller than the old one: what a shorter
+block gives back can be another one's at once
+([`E019`](../cases/refused/E019-shrunk-blocks.puck)). That ends each view of the
+block, also where only a part of it was handed over, and of the blocks that it
+grew from or that grew from it, since these can lie in one place. A call that
+gives a block back or shortens it does the same
+([`E019`](../cases/refused/E019-shrunk-by-a-call.puck)). Where there was no
+memory, the old view stays. A copy of a source, as a supply has it, does what the
+source does that it was made of ([`E019`](../cases/refused/E019-grown-in-a-supply.puck)), also where
 another function made it, if both lie in one struct
 ([`E019`](../cases/refused/E019-opened-elsewhere.puck)) or the caller hands over
 the supply itself. Nothing is refused behind a copy of a source that is not

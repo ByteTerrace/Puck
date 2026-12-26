@@ -136,7 +136,7 @@ export positional fn limit(c: &Checking.Checking, of: u32, count: Again, node: u
 }
 
 /// Room for [count] elements of [of] from the source at the address [from]. It begins with the [shows] elements at
-/// [had], if there are any.
+/// [had], if there are any. Where it is not proved to have as many as these, [Checking.Checking.grown] lacks it.
 export positional fn room(
   c: &Checking.Checking,
   of: u32,
@@ -151,6 +151,7 @@ export positional fn room(
   let stride = if is_open then 1 else Records.stride(&c, of)
   let before = if is_open and is_again then far(&c, shows, of) else shows
   let after = if is_open then far(&c, count, of) else count
+  let is_grown = is_again and is_no_less(&c, count, shows)
   c.leaves_simulation()
   let to = member(&c, from, if is_again then 8 else 0)
   let own = member(&c, from, 16)
@@ -167,6 +168,7 @@ export positional fn room(
   let type = Pir.single(kind = .ptr)
   let made = c.draft.put(Pir.Step(op = .call_pointer), reads, type, Bounds.any, c.labels.r)
   c.args.truncate(first)
+  if is_grown { c.kept.push(&c.grown, made) }
   Places.forget(&c)
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var all = c.value(made, c.plain(.ptr), c.draft.here())
@@ -179,6 +181,16 @@ export positional fn room(
     c.kept.push(&c.roomed, Checking.Roomed(value = made, type = shown))
   }
   return if c.goes_on() then Places.view(&c, shown, all, again(&c, count), false) else Checking.Found()
+}
+
+// Whether [count] is proved to be at least [shows] by what is known here: by their ranges, or of the two beside each
+// other, as behind `if n >= length(old)`.
+positional fn is_no_less(c: &Checking.Checking, count: Again, shows: Again) -> bool {
+  if not c.goes_on() { return false }
+  let new = count.found
+  let had = shows.found
+  if not c.range(new).low.is_below(c.range(had).high) { return true }
+  return new.gives == .value and had.gives == .value and c.learned.proves(&c.draft, had.value, 0, new.value)
 }
 
 // The address that lies [bytes] behind [source].

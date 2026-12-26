@@ -1,0 +1,78 @@
+// A function gives a block back, or its end, and its caller still has a view of it: of the block itself, of one that it
+// grew from, or as a member of a struct. No source keeps what it got back, whoever handed it over.
+module ShrunkByACall
+import Arenas
+import Growable
+import Lists
+import Memory
+
+struct Two { short: &[u32] long: &[u32] }
+struct Desk { kept: Arenas.Arena list: Lists.List(u32) view: [u32] }
+
+fn freed(kept: &Arenas.Arena) -> u32 {
+  let words = room([u32; 8], &kept.source) else { return 0 }
+  Growable.free_room(block = words, from = &kept.source)
+  return words[4]  // says E019
+}
+
+fn shrunk(kept: &Arenas.Arena) -> u32 {
+  let words = room([u32; 8], &kept.source) else { return 0 }
+  let few = Growable.shrink_room(block = words, count = 1, from = &kept.source)
+  return words[4] ^ (few[0] else 0)  // says E019
+}
+
+fn pushed_and_freed(kept: &Arenas.Arena, list: &Lists.List(u32)) -> u32 {
+  let view = list.used()
+  let _ = Growable.push(to = &list, item = 1, from = &kept.source)
+  Growable.free(of = &list, from = &kept.source)
+  return view[0] else 0  // says E019
+}
+
+fn longer(block: &[u32], from: &Memory.Source) -> &[u32] {
+  return room([u32; length(block) + 8], &from, block) else block
+}
+
+fn grown_by_a_call(kept: &Arenas.Arena) -> u32 {
+  let words = room([u32; 8], &kept.source) else { return 0 }
+  let more = longer(block = words, from = &kept.source)
+  Growable.free_room(block = more, from = &kept.source)
+  return words[4]  // says E019
+}
+
+fn both(to: &Two, from: &Memory.Source) -> bool {
+  let short = room([u32; 8], &from) else { return false }
+  let long = room([u32; 16], &from, short) else { return false }
+  to = Two(short = short, long = long)
+  return true
+}
+
+fn one_of_both(to: &Two, kept: &Arenas.Arena) -> u32 {
+  if not both(to = &to, from = &kept.source) { return 0 }
+  let short = to.short
+  Growable.free_room(block = to.long, from = &kept.source)
+  return short[0] else 0  // says E019
+}
+
+fn note(d: &Desk) { d.view = d.list.used() }
+
+fn cut(d: &Desk) {
+  let few = Growable.shrink_room(block = d.list.memory, count = 1, from = &d.kept.source)
+  d.list = Lists.List(memory = few)
+}
+
+fn in_a_struct(d: &Desk) -> u32 {
+  note(d = &d)
+  cut(d = &d)
+  return d.view[0] else 0  // says E019
+}
+
+// Of the same block by two names, one is given back and the other is read behind that.
+fn late(first: &[u32], second: &[u32], kept: &Arenas.Arena) -> u32 {
+  Growable.free_room(block = first, from = &kept.source)
+  return second[4] else 0
+}
+
+fn by_two_names(kept: &Arenas.Arena) -> u32 {
+  let words = room([u32; 8], &kept.source) else { return 0 }
+  return late(first = words, second = words, kept = &kept)  // says E019
+}

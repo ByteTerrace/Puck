@@ -28,7 +28,7 @@
 ///
 /// A view of a list or a ring that has grown since can show memory that is no longer its own. An arena keeps the old
 /// memory, with the elements as they were, until it is next reset or closed. A heap frees it at once, so a view of it
-/// is a view of nothing.
+/// is a view of nothing. Behind [free], [free_room] and [shrink_room] no source keeps anything of a block.
 ///
 /// `false` and `none` mean that the source had no memory, or that the list has reached the 4,294,967,295 bytes that one
 /// view can show ([Views.most]). The list, the ring, or what the map holds, is then as it was, though the index of the
@@ -70,15 +70,16 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   return true
 }
 
-/// Gives [block], which came from `room`, back to [from], its source. Every view of it is invalid afterwards. For an
-/// empty view, which is no memory, nothing happens. A heap can use the block again at once. An arena takes back only
-/// what lies at its end, and the rest at its next reset.
+/// Gives [block], which came from `room`, back to [from], its source. Every view of it is invalid afterwards, whatever
+/// the source is, and so is one of the block that it grew from. For an empty view, which is no memory, nothing happens.
+/// A heap can use the block again at once, and an arena what lies at its end. It gets the rest at its next reset.
 export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
   if length(block) != 0 { let _ = room([T; 0], &from, block) }
 }
 
 /// Gives back all but the first [count] elements of [block], which came from `room`, to [from], its source, and returns
-/// these. An arena takes back only what lies at its end, and a reserve the end of every large block.
+/// these. Use only what it returns: every other view of the block is invalid afterwards, whatever the source is. An
+/// arena takes back only what lies at its end, and a reserve the end of every large block.
 export fn shrink_room(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
   if count >= length(block) { return block }
   return room([T; count], &from, block) else block[0..count]
@@ -130,29 +131,23 @@ fn push_grown(to: &Lists.List(T), item: T, from: &Memory.Source) -> bool where T
 }
 
 /// Puts all of [items] at the end of [to], in their order. The list takes more memory from [from] if they do not fit.
-/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list. An arena grows in place
-/// where it can. From a source that frees what it moves the list gets a new block, and the old one is given back last,
-/// so for that long there must be room for both.
+/// Returns `false`, and changes nothing, if there is none. [items] can be elements of the list. The list grows as
+/// [reserve] has it. From a source that frees what it moves there must be room for a copy of [items] meanwhile.
 export fn push_all(to: &Lists.List(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
   if to.push_all(items) { return true }
   let least = to.count + length(items)
   if from.keeps { return reserve(of = &to, least = least, from = &from) and to.push_all(items) }
-  return moved(to = &to, items = items, capacity = max(least, length(to.memory) * 2, first_capacity), from = &from)
-      or moved(to = &to, items = items, capacity = least, from = &from)
+  return push_copied(to = &to, items = items, least = least, from = &from)
 }
 
-// Does [push_all] in a new block. The source would clear or free the old one before [items] are read from it, so
-// nothing asks it to resize that.
-fn moved(to: &Lists.List(T), items: [T], capacity: u64, from: &Memory.Source) -> bool where T in zeroed {
-  let block = room([T; capacity], &from) else { return false }
-  let own = to
-  to = Lists.List(memory = block)
-  if not to.push_all(own.memory[0..own.count]) or not to.push_all(items) {
-    to = own
-    return false
-  }
-  free_room(block = own.memory, from = &from)
-  return true
+// Does [push_all] by a copy of [items], as the source can free the block of the list before they are read from that.
+// The old block is never given back by itself: that would end each view of it for the checker, whatever the source is.
+fn push_copied(to: &Lists.List(T), items: [T], least: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let copied = room([T; length(items)], &from) else { return false }
+  Views.copy_items(to = &copied, from = items)
+  let fits = reserve(of = &to, least = least, from = &from) and to.push_all(copied)
+  free_room(block = copied, from = &from)
+  return fits
 }
 
 example {
@@ -398,9 +393,18 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   // The least power of two of which three quarters are enough.
   let slots = Bits.ceil_power_of_two(x = max((least * 4 + 2) / 3, first_slots))
-  let more = room([u64; slots], &from) else { return false }
+  // The words come from a copy, since the source can free the old slots as they grow. These are never given back by
+  // themselves: that would end each view of them for the checker, whatever the source is.
+  var copied: &[u64] = []
+  if length(before) != 0 { copied = room([u64; length(before)], &from) else { return false } }
+  Views.copy_items(to = &copied, from = before)
+  let more = room([u64; max(slots, length(before))], &from, before) else {
+    free_room(block = copied, from = &from)
+    return false
+  }
+  of.slots = copied
   if not of.move_into(more) { return false }
-  free_room(block = before, from = &from)
+  free_room(block = copied, from = &from)
   return true
 }
 
