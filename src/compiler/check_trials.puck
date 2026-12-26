@@ -17,6 +17,7 @@ import Shortages
 import Supplies
 import Texts
 import Types
+import Verifier
 
 // Something for each part of the checker that keeps lists: types of its own, an open one, a constant that code works
 // out, a table, a loop with facts to prove, a `match`, a block that is handed over, and a call that can fail.
@@ -76,11 +77,11 @@ const part_bytes: u64 = 327680
 const table_bytes: u64 = 65536
 
 // What came of a check: how often its memory was asked, whether it said that there was enough, how many messages it has,
-// and the text of its code.
-struct Came { asked: u64 fits: bool told: u32 text: [u8] }
+// the text of its code, and whether that code is sound where somebody asked.
+struct Came { asked: u64 fits: bool told: u32 text: [u8] sound: bool = false }
 
 // Checks [tree] with the memory [part] refusing the request [refused]. What the check needs lies in [desk]. The buffers
-// are zeroed, and so again after it.
+// are zeroed, and so again after it. With [verified] the code that it wrote is held to the rules of `Verifier`.
 positional fn checked(
   desk: &Arenas.Arena,
   tree: &Grammar.Tree,
@@ -89,6 +90,7 @@ positional fn checked(
   part: u32 in 0..parts,
   refused: u64,
   to: &Supplies.Supply,
+  verified: bool,
 ) -> Came {
   let t = view_from_pointer(&[Types.Table], desk.take(size(Types.Table)), 1)
   let types = &t[0]
@@ -121,11 +123,13 @@ positional fn checked(
   )
   let text = stack(Lists.List(u8))
   if fits { let _ = PirText.write(to = &text, of = &c.module, from = &to.from) }
+  let wrong = stack(Texts.Writer(to = stack([u8; 256])))
   let came = Came(
     asked = shortages[part].asked,
     fits = fits,
     told = c.told.book.mistakes.count,
     text = to.copy(text.used()),
+    sound = verified and fits and Verifier.verify(of = &c.module, told = &wrong, from = &to.from),
   )
   c.kept_arena.reset(0)
   c.draft.code.arena.reset(0)
@@ -162,11 +166,11 @@ property(part: u32 in 0..parts) {
   desk.over(stack([u8; 524288]))
   let buffer = stack([u8; parts * part_bytes])
   let table = stack([u8; 4 * table_bytes])
-  let right = checked(&desk, &parsed.tree, &buffer, &table, part, 0, &supply)
+  let right = checked(&desk, &parsed.tree, &buffer, &table, part, 0, &supply, false)
   right.fits and right.told == 0 and right.text != "" and not supply.short
   for refused in 1..=min(right.asked, 10000) {
     let mark = kept.mark()
-    let came = checked(&desk, &parsed.tree, &buffer, &table, part, refused, &supply)
+    let came = checked(&desk, &parsed.tree, &buffer, &table, part, refused, &supply, false)
     not came.fits or (came.told == 0 and came.text == right.text)
     kept.reset(mark)
   }
@@ -203,7 +207,7 @@ example {
   desk.over(stack([u8; 524288]))
   let buffer = stack([u8; parts * part_bytes])
   let table = stack([u8; 4 * table_bytes])
-  let came = checked(&desk, &parsed.tree, &buffer, &table, 0, 0, &supply)
+  let came = checked(&desk, &parsed.tree, &buffer, &table, 0, 0, &supply, false)
   came.fits and came.told == 0
   let product = Texts.find(text = came.text, part = "mul.carry") else { return false }
   let behind = came.text[product..]
@@ -211,3 +215,39 @@ example {
   let sum = Texts.find(text = behind, part = "add.carry") else { return false }
   asked < sum
 }
+
+// Whether the checker takes the module [text] without a message, and the code that it writes for it is sound.
+positional fn takes(text: [u8]) -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 262144]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let parsed = stack(Grammar.Parsed)
+  let is_read = Grammar.read(source = text, to = &parsed, from = &kept.source)
+  if not is_read or parsed.book.mistakes.count != 0 { return false }
+  let desk = stack(Arenas.Arena)
+  desk.over(stack([u8; 524288]))
+  let buffer = stack([u8; parts * part_bytes])
+  let table = stack([u8; 4 * table_bytes])
+  let came = checked(&desk, &parsed.tree, &buffer, &table, 0, 0, &supply, true)
+  return came.fits and came.told == 0 and came.sound
+}
+
+// A struct of secrets that goes to a function and comes back from one as a value: each of its numbers is handed over
+// once, also where a place that says `secret` gives it a name of its own.
+const handed: [u8] = """
+module Handed
+
+struct Pair { a: secret u32 b: secret u32 }
+
+fn swapped(s: Pair) -> Pair { return Pair(a = s.b, b = s.a) }
+
+export fn turned(words: &[secret u32; 2]) {
+  var s = Pair(a = words[0], b = words[1])
+  s = swapped(s = s)
+  words[0] = s.a
+  words[1] = s.b
+}
+"""
+
+example { takes(handed) }

@@ -109,8 +109,10 @@ export positional fn declared(c: &Checking.Checking, found: Checking.Found, type
 
 // The number [one] under a name of its own, which is a secret.
 positional fn marked(c: &Checking.Checking, one: Checking.Found) -> Checking.Found {
-  let held = Records.held(&c, one)
-  let a = Records.leaf(&c, held, 0)
+  // Whoever asks lists the numbers of a struct behind [Checking.Checking.parts], so nothing of this one stays there.
+  let from = c.parts.count
+  let a = Records.leaf(&c, Records.held(&c, one), 0)
+  c.parts.truncate(from)
   if a.gives != .value { return one }
   let type = c.draft.code.type(a.value)
   let range = c.draft.known(a.value)[0].range
