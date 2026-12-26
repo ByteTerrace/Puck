@@ -47,45 +47,109 @@ positional fn mixed_e(x: u64) -> u64 { return rotr(x, 14) ^ rotr(x, 18) ^ rotr(x
 positional fn stretched_early(x: u64) -> u64 { return rotr(x, 1) ^ rotr(x, 8) ^ (x >> 7) }
 positional fn stretched_late(x: u64) -> u64 { return rotr(x, 19) ^ rotr(x, 61) ^ (x >> 6) }
 
+// Goes on with one block, of which [w] has a word of the schedule at every fourth place from [lane] on.
+fn rounds_of(words: &[u64; state_words], w: [u64; 4 * rounds], lane: u64 in 0..4) {
+  var a = words[0]
+  var b = words[1]
+  var c = words[2]
+  var d = words[3]
+  var e = words[4]
+  var f = words[5]
+  var g = words[6]
+  var h = words[7]
+  // Eight rounds a turn, so that no word has to move: each round gives two of them their new meaning.
+  var same = b ^ c
+  for turn in 0..rounds / state_words {
+    let i = turn * state_words
+    let t0 = wrap(h + mixed_e(e) + (g ^ (e & (f ^ g))) + k[i + 0] + w[4 * (i + 0) + lane])
+    d = wrap(d + t0)
+    let both0 = a ^ b
+    h = wrap(t0 + mixed_a(a) + (b ^ (both0 & same)))
+    same = both0
+    let t1 = wrap(g + mixed_e(d) + (f ^ (d & (e ^ f))) + k[i + 1] + w[4 * (i + 1) + lane])
+    c = wrap(c + t1)
+    let both1 = h ^ a
+    g = wrap(t1 + mixed_a(h) + (a ^ (both1 & same)))
+    same = both1
+    let t2 = wrap(f + mixed_e(c) + (e ^ (c & (d ^ e))) + k[i + 2] + w[4 * (i + 2) + lane])
+    b = wrap(b + t2)
+    let both2 = g ^ h
+    f = wrap(t2 + mixed_a(g) + (h ^ (both2 & same)))
+    same = both2
+    let t3 = wrap(e + mixed_e(b) + (d ^ (b & (c ^ d))) + k[i + 3] + w[4 * (i + 3) + lane])
+    a = wrap(a + t3)
+    let both3 = f ^ g
+    e = wrap(t3 + mixed_a(f) + (g ^ (both3 & same)))
+    same = both3
+    let t4 = wrap(d + mixed_e(a) + (c ^ (a & (b ^ c))) + k[i + 4] + w[4 * (i + 4) + lane])
+    h = wrap(h + t4)
+    let both4 = e ^ f
+    d = wrap(t4 + mixed_a(e) + (f ^ (both4 & same)))
+    same = both4
+    let t5 = wrap(c + mixed_e(h) + (b ^ (h & (a ^ b))) + k[i + 5] + w[4 * (i + 5) + lane])
+    g = wrap(g + t5)
+    let both5 = d ^ e
+    c = wrap(t5 + mixed_a(d) + (e ^ (both5 & same)))
+    same = both5
+    let t6 = wrap(b + mixed_e(g) + (a ^ (g & (h ^ a))) + k[i + 6] + w[4 * (i + 6) + lane])
+    f = wrap(f + t6)
+    let both6 = c ^ d
+    b = wrap(t6 + mixed_a(c) + (d ^ (both6 & same)))
+    same = both6
+    let t7 = wrap(a + mixed_e(f) + (h ^ (f & (g ^ h))) + k[i + 7] + w[4 * (i + 7) + lane])
+    e = wrap(e + t7)
+    let both7 = b ^ c
+    a = wrap(t7 + mixed_a(b) + (c ^ (both7 & same)))
+    same = both7
+  }
+  wrap(words[0] += a)
+  wrap(words[1] += b)
+  wrap(words[2] += c)
+  wrap(words[3] += d)
+  wrap(words[4] += e)
+  wrap(words[5] += f)
+  wrap(words[6] += g)
+  wrap(words[7] += h)
+}
+
+positional fn early_of_four(x: u64x4) -> u64x4 { return ((x >> 1) | (x << 63)) ^ ((x >> 8) | (x << 56)) ^ (x >> 7) }
+positional fn late_of_four(x: u64x4) -> u64x4 { return ((x >> 19) | (x << 45)) ^ ((x >> 61) | (x << 3)) ^ (x >> 6) }
+
+// The schedules of four blocks, which do not depend on each other, a lane for each.
+fn schedule_four(data: [u8; 4 * block_bytes], w: &[u64; 4 * rounds]) {
+  for i in 0..block_words {
+    for lane in 0..4 { w[4 * i + lane] = bswap(load(u64, data[lane * block_bytes + i * word_bytes..])) }
+  }
+  for t in block_words..rounds {
+    let next = wrap(
+      load(u64x4, w[4 * (t - 16)..])
+          + early_of_four(load(u64x4, w[4 * (t - 15)..]))
+          + load(u64x4, w[4 * (t - 7)..])
+          + late_of_four(load(u64x4, w[4 * (t - 2)..])),
+    )
+    store(u64x4, w[4 * t..], next)
+  }
+}
+
 // Compresses the complete blocks of [data] into [words] and returns the tail.
 fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
-  let w = stack([u64; rounds])
+  let w = stack([u64; 4 * rounds])
   var rest = data
-  while length(rest) >= block_bytes bound Views.most {
+  while length(rest) >= 4 * block_bytes bound Views.most {
+    schedule_four(data = rest[0..4 * block_bytes], w = &w)
+    for lane in 0..4 { rounds_of(words = &words, w = w, lane = lane) }
+    rest = rest[4 * block_bytes..]
+  }
+  while length(rest) >= block_bytes bound 4 {
     let block = rest[0..block_bytes]
-    for i in 0..block_words { w[i] = bswap(load(u64, block[i * word_bytes..])) }
+    for i in 0..block_words { w[4 * i] = bswap(load(u64, block[i * word_bytes..])) }
     // The schedule (6.4.2, step 1). The word made last is added last, so that the rest of the sum does not wait for it.
     for t in block_words..rounds {
-      w[t] = wrap(w[t - 16] + stretched_early(w[t - 15]) + w[t - 7] + stretched_late(w[t - 2]))
+      w[4 * t] = wrap(
+        w[4 * (t - 16)] + stretched_early(w[4 * (t - 15)]) + w[4 * (t - 7)] + stretched_late(w[4 * (t - 2)]),
+      )
     }
-    var a = words[0]
-    var b = words[1]
-    var c = words[2]
-    var d = words[3]
-    var e = words[4]
-    var f = words[5]
-    var g = words[6]
-    var h = words[7]
-    for i in 0..rounds {
-      let t1 = wrap(h + mixed_e(e) + ((e & f) ^ (~e & g)) + k[i] + w[i])
-      let t2 = wrap(mixed_a(a) + ((a & b) ^ (a & c) ^ (b & c)))
-      h = g
-      g = f
-      f = e
-      e = wrap(d + t1)
-      d = c
-      c = b
-      b = a
-      a = wrap(t1 + t2)
-    }
-    wrap(words[0] += a)
-    wrap(words[1] += b)
-    wrap(words[2] += c)
-    wrap(words[3] += d)
-    wrap(words[4] += e)
-    wrap(words[5] += f)
-    wrap(words[6] += g)
-    wrap(words[7] += h)
+    rounds_of(words = &words, w = w, lane = 0)
     rest = rest[block_bytes..]
   }
   return rest
