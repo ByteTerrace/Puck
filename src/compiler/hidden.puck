@@ -123,6 +123,9 @@ export positional fn is_signed(m: &Pir.Module, f: Pir.Function) -> bool {
       or any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
 }
 
+/// The same of [e], a function of another module whose code is not here: its interface says it.
+export positional fn is_signed_outside(e: Pir.External) -> bool { return e.params.count != 0 or e.outcomes.count != 0 }
+
 // The secret bytes of a struct of eight secret words, two public numbers and 64 secret bytes, as a hasher is one.
 fn of_hasher(to: &Lists.List(Range)) -> Much {
   let arena = stack(Arenas.Arena)

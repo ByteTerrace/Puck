@@ -145,10 +145,11 @@ positional fn by_tool(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
 // Runs [line] and reads the JSON that it prints into [d]. If it does not work, a second run says why.
 positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u8], d: &JsonTrees.Tree) -> bool {
   let name = name_of(s.tool)
+  if j.is_over() { return j.fail(.late, [name, ": there is no time left to run the tool"]) }
   let said: &[u8] = j.room.zeros(262144)
   let code = stack([u32; 1])
-  let patience = j.left(sat(s.patience * 1000))
-  let count = Surroundings.run(j.room.joined([line, "\0"]), &said, patience, code) else {
+  let patience = sat(s.patience * 1000)
+  let count = Surroundings.run(j.room.joined([line, "\0"]), &said, j.left(patience), code) else {
     return j.fail(.late, [name, ": the tool did not answer in time"])
   }
   let text: [u8] = said[0..count] else ""
@@ -156,7 +157,7 @@ positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u
   let open = first_position(for c in text where c == '{') else length(text)
   if code[0] == 0 and d.read_from(Texts.trimmed(text[open..] else ""), &j.room) { return true }
   let more: &[u8] = j.room.zeros(262144)
-  let size = Surroundings.run(j.room.joined([line, " 2>&1\0"]), &more, patience, code) else 0
+  let size = Surroundings.run(j.room.joined([line, " 2>&1\0"]), &more, j.left(patience), code) else 0
   let told: [u8] = more[0..size] else ""
   if Texts.find(text = told, part = "is not recognized") != none
       or Texts.find(text = told, part = "not found") != none

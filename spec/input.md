@@ -105,6 +105,10 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   instant. If one falls back to `older`, roll back every world whose last tick came after that
   instant, one save, to genesis if it has only its first save. Where that is not enough, log the
   mismatch and continue.
+- Hold the first tick of all worlds while one that retries has fallen back, has an `older` to fall
+  back to, or must go back with one that fell. The limit is 15 s for each save that it tries, so at
+  most 30 s. If the time passes, start without that world and log that the saves may be of different
+  instants. Any other world that retries joins later.
 - The game clock counts nanoseconds of play. Moment `m` falls at
   `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
   restarted or rate-changed world, or one behind that instant, takes the
@@ -490,7 +494,7 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`PlayerDevices.State`](../src/std/input/playerdevices.puck) or `Bindings.Given`, and the focus. |
 | `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). `N` is at most 128: rows behind these do nothing. It is a part of the state, so binding anew is saved and replayed. |
 | `motion` | `bool` | whether the world asks how the gamepads are held. Without it a `PlayerDevices.State` says nothing of that. |
-| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick. Each world does this for the players that it has. Without it a light shows whose gamepad it is. |
+| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick of that world. Each world does this for the players that it has, and none prolongs what another one said. Without it a light shows whose gamepad it is. |
 | `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
 | `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
 | `datagrams` | [`Datagrams.Batch`](../src/std/datagrams.puck) | the datagrams that go out after this tick, and where the world wants to be reached (§9) |

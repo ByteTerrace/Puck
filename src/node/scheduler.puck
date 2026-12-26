@@ -1021,7 +1021,7 @@ positional fn is_started(w: &World) -> bool {
 positional fn has_ended(w: &World) -> bool { return w.state == .dormant or w.damaged }
 
 positional fn chain_first(w: &World, g: &Generation) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.chain.genesis.v2\0")
   h.update(w.id)
   h.update(g.rules)
@@ -1033,7 +1033,7 @@ positional fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   store(u32, words, w.epoch)
   store(u64, words[4..], t)
   store(u32, words[12..], u32(length(input)))
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.chain.v2\0")
   h.update(w.chain)
   h.update(w.id)
@@ -2853,7 +2853,7 @@ positional fn prepared(w: &World) -> bool { return w.state == .preparing and w.c
 positional fn starts(w: &World) -> bool { return prepared(&w) and w.row != 0 and not w.sleeps }
 
 // Activates the worlds of this boot, once each has its first plan or has failed and [agree] let them. The game goes on as
-// if it had not been closed. A world that retries a busy file ([start_patience]) delays no other and joins later. Returns
+// if it had not been closed. A world that retries a busy file and for which [agree] does not wait joins later. Returns
 // true while the first tick must wait.
 positional fn starts_together(host: Host, node: &State, now: u64) -> bool {
   if not node.agreed { return true }
@@ -3674,7 +3674,6 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
       let form = if resumes then "checkpoint % cannot be had now: $; waiting up to 15 seconds for it"
           else "plan % cannot be had now: $; waiting up to 15 seconds for it"
       say(host, &w, form, 0, 0, if resumes then checkpoint[0..] else w.offer.plan[0..], text, "")
-      ring_ticks(host, &node)      // The other worlds start without it.
     }
     return
   }
@@ -3683,7 +3682,7 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
   if not resumes {
     refuse_prepare(host, &w, w.offer.plan, why)
   } else if passing {
-    let form = "does not start, and its checkpoints stay: checkpoint % cannot be had now: $"
+    let form = "does not start, and its checkpoints stay: checkpoint % cannot be had now: $; any other world goes on without it, and their saves may not be of one instant after that"
     say(host, &w, form, 0, 0, checkpoint, text, "")
   } else {
     let back = w.older == 0 and not Views.is_zero(of = w.boot_saves[1])
@@ -4496,15 +4495,8 @@ positional fn saves_room(host: Host, node: &State, w: &World, arena_bytes: u32) 
 // Sees to it that all worlds go on from saves of one instant, once each world of the boot is prepared or has failed. A save
 // holds all worlds or none, so they do, unless the newest one of a world is damaged and it fell back to the one before.
 // What the others did since then, they may have done with that world, so they go back to that instant too. Lets the worlds
-// tick when nothing is left to go back.
+// tick when nothing is left to go back. After that no world of the boot falls back, as none could take back its ticks.
 positional fn agree(host: Host, node: &State) {
-  let waiting = stack(AtomicBitSets.Walk)
-  while node.coming.next(&waiting) bound worlds_most {
-    let w = &node.worlds[waiting.at]
-    // A world that retries a busy file delays the others only in a run of a given number of ticks, which counts for all.
-    if w.candidate.state == .ready { continue }
-    if w.until == 0 or counted() != 0 or node.has_started(&w) { return }
-  }
   var fell: u32 in 0..worlds_most? = none      // The world that fell back furthest.
   let fallen = stack(AtomicBitSets.Walk)
   while node.coming.next(&fallen) bound worlds_most {
@@ -4512,6 +4504,14 @@ positional fn agree(host: Host, node: &State) {
     if not w.fell or not prepared(&w) { continue }
     if let i = fell { if node.worlds[i].time() <= w.time() { continue } }
     fell = fallen.at
+  }
+  let waiting = stack(AtomicBitSets.Walk)
+  while node.coming.next(&waiting) bound worlds_most {
+    let w = &node.worlds[waiting.at]
+    // A world that retries a busy file delays the others only while one of them may have to go back with the other, and in
+    // a run of a given number of ticks, which counts for all.
+    if w.candidate.state == .ready { continue }
+    if w.until == 0 or counted() != 0 or node.has_started(&w) or w.may_go_back(fell != none) { return }
   }
   if let i = fell {
     let to = &node.worlds[i]
@@ -4563,6 +4563,11 @@ positional fn agree(host: Host, node: &State) {
   node.agreed = true
   ring_ticks(host, &node)
   ring_worker(host, &node)
+}
+
+// Returns true if w, which retries, fell back, or still can, or has to go back once it is there because another world [fell].
+positional fn may_go_back(w: &World, fell: bool) -> bool {
+  return w.fell or (w.older == 0 and not Views.is_zero(of = w.boot_saves[if fell then 0 else 1]))
 }
 
 // Discards the prepared save of w, so that the worker prepares the one before it, or genesis before the first save.

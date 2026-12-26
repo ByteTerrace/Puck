@@ -27,7 +27,7 @@ export enum Saved {
 /// Handle for an object or a save being written.
 export struct Writer {
   draft: DurableFiles.Draft
-  hash: Sha256.Hasher
+  hash: Sha256.Hasher(u8)
   made: bool           /// true if no file existed at the destination name before installation
 }
 

@@ -1,6 +1,6 @@
 /// The arithmetic with which the stand-ins of the trials check what they get, written a second time and apart from the
 /// library: HMAC, and the signatures RS256, PS256, ES256 and ES384 under a public key. It is slow and handles no secret
-/// that matters. A program that needs these takes those of its system.
+/// that matters. A program that needs these takes [Hmac], and the signatures of its system.
 module Judges
 import BigIntegers
 import Sha256
@@ -9,8 +9,8 @@ import Sha256
 export positional fn mac(key: [u8], data: [u8], to: &[u8; 32]) {
   let block = stack([u8; 64])
   for i in 0..min(length(key), 64) { block[i] = key[i] }
-  let inner = stack(Sha256.Hasher)
-  let outer = stack(Sha256.Hasher)
+  let inner = stack(Sha256.Hasher(u8))
+  let outer = stack(Sha256.Hasher(u8))
   Sha256.begin(h = &inner)
   Sha256.begin(h = &outer)
   for i in 0..64 { block[i] = block[i] ^ 0x36 }

@@ -9,8 +9,9 @@ validated by these tests. It is not a theorem.
 
 ## 1. In a source
 
-`secret` stands before the type of a whole number of up to 128 bits or of a
-truth value. Arrays, views and structs are secret by what they hold.
+`secret` stands before the type of a whole number of up to 128 bits, of a
+vector of such numbers or of a truth value. Arrays, views and structs are
+secret by what they hold.
 
 ```puck
 fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
@@ -46,7 +47,7 @@ The checker refuses, each with a message and a program in `puckc explain`:
 | SEC02 | An index, the end of a slice or an address that comes from a secret. |
 | SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
 | SEC04 | A secret that goes into a parameter, a result or memory whose type is public. |
-| SEC05 | `secret` before another type. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
+| SEC05 | `secret` before another type, and in the declaration of a foreign function. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
 | SEC06 | A side of a choice by a secret that cannot run where the other is meant. |
 | SEC07 | A secret for the open type of a function that decides by `==`, `rank` or `hash` of it. |
 | SEC08 | `erase` or `reveal` of something that it does not take. |
@@ -64,7 +65,9 @@ For every function that takes, gives or holds a secret, in every image that
 2. No address of memory that is read or written is made from a secret.
 3. Every instruction that reads a secret is one whose time the table of
    `Instructions` calls the same for all operands ([§5](#5-the-instructions)).
-4. No function is called through an address.
+4. No function is called through an address. One of another image is called
+   through the slot that the node binds once by the interface of its module and
+   seals ([`image.md`](image.md#5-the-two-phase-map-hostmap)).
 5. A buffer of the frame that held a secret holds zeros when the function returns.
 
 The check that carries this reads the bytes of the function as they go into
@@ -78,6 +81,12 @@ in terms of the source and a fault of a pass is found at that pass:
 - The checker holds the source to [§1](#1-in-a-source) (`Hides`, `Secrecy`).
 - The back end follows the secrets through the steps of the function anew behind
   each pass, and names the pass that left a step which would tell of one (`SEC10`).
+  What a function of another image takes and gives, it reads in the interface of
+  the module of that function: a number given as a secret is one here, and a
+  secret goes only where that takes one. The check of the other image holds the
+  function to the same interface, and the node binds no image with another one.
+  It follows what a callee writes into a buffer of the frame, and leaves memory
+  that the function was handed to the check of the bytes.
   A function with secrets gets no pass that makes a jump of a choice, leaves a
   loop early, joins neighbours in memory into one wider number or takes a buffer
   out of the frame, and it is never put into a caller: a call says which of its
@@ -110,7 +119,10 @@ code does.
    for an arena (`SEC04`). Public memory that is made up so may be read as
    something that it is not.
 3. **A `raw` module** says what lies behind an address. What it calls a secret
-   is one, and what it calls public is public.
+   is one, and what it calls public is public. A function that takes a view
+   which it cannot write, or a struct by its place, only reads there: public
+   bytes that it was handed as secret ones are public still when it returns,
+   and both later checks refuse a function that writes there all the same.
 4. **The system and other programs.** What the system does with the memory of
    a process, a page that is written to disk, a core dump and a debugger are
    outside.
@@ -124,10 +136,17 @@ code does.
   it aside, stays there until something else comes. Only buffers are erased.
 - Whether a value is a secret at all is public: the lengths of views, the
   counts of loops, which function runs.
-- A function of another image, of the system or of a host takes no secret. A
-  call that hands one out is refused.
+- A function of the system or of a host takes no secret, and a declaration of
+  one says none (`SEC05`). A call that hands one out is refused, as is one that
+  hands it to a function of another image whose interface calls that place public.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
+- The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands
+  them out. What is held to this page begins where a function takes them as
+  `[secret u8]`: `Hmac`, `Signatures4.signing_key`, `Aes.begin`, the hashes
+  for secret bytes and `Base64.encode_secret`.
+- A function that takes secrets is never put into its callers, and gets fewer
+  passes. It can be slower for that than the same code for public bytes.
 - A number that a source calls `secret` though it was worked out of public
   ones is a secret for the checker. The two later checks know only what a
   function takes, gives and holds, and treat it as public.
@@ -162,8 +181,10 @@ store touches memory by its mask, so the mask is no secret.
   turns as often as a secret says are written as steps, where the checker has
   no say. The back end refuses each. With the back end switched off, the check
   of the bytes refuses each by itself, for ISA 1 and ISA 2. A loop that the
-  pass `Loops.leave` would have leave early, and a buffer that is not erased,
-  are refused by the bytes too.
+  pass `Loops.leave` would have leave early, a search for a number that another
+  image gave as a secret and a buffer that is not erased are refused by the bytes
+  too. [`cases/secrets-of-other-images.puck`](../cases/secrets-of-other-images.puck)
+  is built as images that hand each other secrets.
 - **Hand-written bytes** in [`Leaks`](../src/compiler/leaks.puck): code that
   differs from good code in one instruction.
 - **Two runs.** `check` runs each `property` that takes secrets twice more as
@@ -179,6 +200,12 @@ store touches memory by its mask, so the mask is no secret.
   [`TwoRunTrials`](../src/compiler/two_run_trials.puck) runs the five faulty
   functions above, made with the checks switched off, and sees each differ in
   its way, and the good ones run the same.
+  [`cases/secrets-library.puck`](../cases/secrets-library.puck) takes
+  `Secrets.same`, `Sha256`, `Sha384`, `Sha1`, `Hmac`, `Aes` with `seal` and
+  `open`, and `Base64` through it.
+- **The library.** The published vectors of each of these stand as examples
+  beside their code, for public and for secret bytes, and the check of the
+  bytes accepts every function of them that holds a secret, for ISA 1 and ISA 2.
 - **Measurement.** `tools/sametime` times each instruction that the compiler
   emits, and the functions of the library that hold secrets, for a fixed
   operand against drawn ones (Welch's t-test, as dudect does), by the cycle

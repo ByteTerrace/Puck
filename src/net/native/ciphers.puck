@@ -17,7 +17,6 @@ import Views
 // ---- Windows
 
 foreign c {
-  fn hash_once(algorithm: ptr, key: ptr, key_count: u32, data: ptr, count: u32, to: ptr, room: u32) -> u32
   fn open_provider(to: ptr, name: ptr, flags: u32) -> u32
   fn import_key(provider: ptr, wrapping: ptr, form: ptr, list: ptr, to: ptr, bytes: ptr, count: u32, flags: u32) -> u32
   fn sign_hash(key: ptr, padding: ptr, hash: ptr, hash_count: u32, to: ptr, room: u32, count: ptr, flags: u32) -> u32
@@ -34,7 +33,6 @@ foreign c {
   fn free_local(at_place: ptr) -> ptr
 }
 
-fn bcrypt(name: ptr) -> ptr { return Os.symbol(library = "bcrypt.dll", name = name) }
 fn ncrypt(name: ptr) -> ptr { return Os.symbol(library = "ncrypt.dll", name = name) }
 fn crypt32(name: ptr) -> ptr { return Os.symbol(library = "crypt32.dll", name = name) }
 fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
@@ -43,41 +41,6 @@ positional fn wide(text: [u8], to: &[u16; 256]) -> ptr {
   for i in 0..255 { to[i] = text[i] else 0 }
   to[255] = 0
   return address(to)
-}
-
-// BCRYPT_HMAC_SHA256_ALG_HANDLE of bcrypt.h: a handle that is always there.
-const hmac_sha256: u64 = 0xB1
-
-/// See [Surroundings.hmac].
-export positional fn hmac(key: [u8], data: [u8], to: ptr) -> bool {
-  if Os.system == "win" {
-    let hashes = bcrypt(name = "BCryptHash")
-    return hashes != null
-        and hash_once(
-          at = hashes,
-          algorithm = ptr(hmac_sha256),
-          key = address(key),
-          key_count = u32(length(key)),
-          data = address(data),
-          count = u32(length(data)),
-          to = to,
-          room = 32,
-        ) == 0
-  }
-  let macs = crypto(name = "HMAC")
-  let kinds = crypto(name = "EVP_sha256")
-  if macs == null or kinds == null { return false }
-  // Without a key libcrypto takes the last one, so an empty one needs an address.
-  return mac_once(
-    at = macs,
-    kind = take_nothing(at = kinds),
-    key = if length(key) == 0 then stack(8) else address(key),
-    key_count = i32(min(length(key), 0x7FFFFFFF)),
-    data = address(data),
-    count = length(data),
-    to = to,
-    size = stack(8),
-  ) != null
 }
 
 // ---- A key in a file
@@ -385,7 +348,6 @@ foreign c {
   fn take_one(a: ptr) -> ptr
   fn take_two(a: ptr, b: ptr) -> ptr
   fn give(a: ptr)
-  fn mac_once(kind: ptr, key: ptr, key_count: i32, data: ptr, count: u64, to: ptr, size: ptr) -> ptr
   fn over_bytes(bytes: ptr, count: i32) -> ptr
   fn read_key(bio: ptr, to: ptr, block: ptr, password: ptr) -> ptr
   fn open_pfx(pfx: ptr, password: ptr, key: ptr, certificate: ptr, others: ptr) -> i32
