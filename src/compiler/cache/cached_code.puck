@@ -1,16 +1,17 @@
-/// The code of functions that is kept from one build to the next ([KeptStores]).
+/// The code of functions that is cached from one build to the next ([BuildCaches]).
 ///
 /// A function has the same code as long as its own steps and what those name mean the same. Its key is taken after the
-/// passes put other functions into it, so these stand in its steps ([KeptSteps]). Of a function that it calls the key
+/// passes put other functions into it, so these stand in its steps ([CachedSteps]). Of a function that it calls the key
 /// says what a caller may ask, and [Backend] gets a module that has no more of any other function ([Keys.seen]). So
 /// code cannot follow from something that the key leaves out.
 ///
 /// The key does not say what private functions and tables are called. Code that names one says which of the names of
 /// its function it is, counted as they come there.
-module KeptCode
+module CachedCode
 import Arenas
+import BuildCaches
+import CachedSteps
 import CodeKeys
-import KeptSteps
 import Lists
 import Merged
 import Notes
@@ -18,7 +19,6 @@ import Pens
 import Pir
 import PirText
 import Selection
-import KeptStores
 import Supplies
 import Texts
 import Unwinding
@@ -27,12 +27,12 @@ const nowhere: u32 = Pir.nowhere
 
 /// What the keys of the functions of one module are taken with.
 export struct Keys {
-  steps: KeptSteps.Keys     /// What is known of the steps of each function, and what the last key names.
+  steps: CachedSteps.Keys   /// What is known of the steps of each function, and what the last key names.
   seen: Pir.Module          /// The module without what the keys of its functions leave out.
 }
 
 /// How code tells what it names: by its whole name, or by the place among the names of its function
-/// ([KeptSteps.Keys.names]) of what it is or what it is made for.
+/// ([CachedSteps.Keys.names]) of what it is or what it is made for.
 export enum How: u8 {
   text = 0
   symbol = 1
@@ -49,7 +49,7 @@ export struct Constant { name: [u8] bytes: [u8] }
 /// What there is to say of the byte [at], as [Linker.Told] has it.
 export struct Told { at: u32 mark: Notes.Mark number: u64 }
 
-/// The code of a function. Where its steps come from in the source is not kept.
+/// The code of a function. Where its steps come from in the source is not there.
 export struct Stored {
   bytes: [u8]
   steps: [Unwinding.Step]
@@ -63,12 +63,12 @@ export struct Stored {
   points: bool
 }
 
-/// Begins [k] for the functions of [m]. What the passes before said of their steps ([KeptSteps]) still holds, and else
-/// that lies in [room] too.
+/// Begins [k] for the functions of [m]. What the passes before said of their steps ([CachedSteps]) still holds, and
+/// else that lies in [room] too.
 export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   if not k.steps.is_open() {
     if not k.steps.room.is_open { k.steps.room.open(&room.from) }
-    k.steps.open(&m, stack(KeptStores.Store))
+    k.steps.open(&m, stack(BuildCaches.Cache))
   }
   k.seen = m
   k.seen.functions = Lists.List(memory = [])
@@ -107,7 +107,7 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f
 }
 
 /// Puts what [symbol] is into the key under way in [s], if it is no function.
-export positional fn put_other(s: &KeptSteps.Keys, m: &Pir.Module, symbol: u32, one: Selection.Entry) {
+export positional fn put_other(s: &CachedSteps.Keys, m: &Pir.Module, symbol: u32, one: Selection.Entry) {
   let to = &s.text
   s.put(stack([u8(one.what)]))
   if one.what == .external {
@@ -122,7 +122,7 @@ export positional fn put_other(s: &KeptSteps.Keys, m: &Pir.Module, symbol: u32, 
 /// Puts the code of the function [root] of [m] into the key under way in [s], and of all that it reaches: functions
 /// with their effects, tables, and what comes from outside. In which order these stand in [m], and what they are
 /// called, is no part of that. Returns `false` for code that has no key.
-export positional fn put_reached(s: &KeptSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: u32) -> bool {
+export positional fn put_reached(s: &CachedSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: u32) -> bool {
   s.put(stack([s.place(root)]))
   var next: u32 = 0
   while next < s.names.met.count bound nowhere {
@@ -138,7 +138,7 @@ export positional fn put_reached(s: &KeptSteps.Keys, m: &Pir.Module, what: [Sele
     if f.push != 0 { return false }
     s.put(stack([u8(one.what), u8(f.effect)]))
     s.put_code(&m, f)
-    if not (s.codes[symbol] else KeptSteps.Code()).hashes { continue }
+    if not (s.codes[symbol] else CachedSteps.Code()).hashes { continue }
     // The step does not name the function that it calls.
     let fold = Pir.find(of = &m, name = Merged.hash_fold) else { return false }
     s.put(stack([s.place(fold)]))
@@ -147,7 +147,7 @@ export positional fn put_reached(s: &KeptSteps.Keys, m: &Pir.Module, what: [Sele
 }
 
 /// Says in [link] which name of the function of the last key [symbol] is. Returns `false` where the key does not say
-/// it, and then its code cannot be kept.
+/// it, and then its code cannot be cached.
 export positional fn tell(k: &Keys, m: &Pir.Module, what: [Selection.Entry], symbol: u32, link: &Link) -> bool {
   link.place = CodeKeys.place_of(&k.steps.names, symbol)
   link.text = ""

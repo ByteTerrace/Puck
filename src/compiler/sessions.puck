@@ -9,17 +9,22 @@
 ///     session.close()
 ///
 /// What the checker works out of a module takes far more memory than what others need of it. So only a
-/// [KeptModules.Made] stays of each, and the rest is given back before the next module is checked, unless
+/// [CachedModules.Made] stays of each, and the rest is given back before the next module is checked, unless
 /// [Session.keeps] says that somebody asks for that.
 ///
 /// No module is checked again that would come out the same. The next session of a process takes what stays from the one
-/// before ([follow]), and another process from the bytes that [lasting] gives ([offer]).
+/// before ([follow]), and another process from the bytes that [lasting] gives ([offer]), which the build cache has.
 ///
 /// The module is raw because what stays of a module lies at the start of memory of its own and is reached by its
 /// address.
 raw module Sessions
 import Arenas
 import Blueprints
+import CacheDigests
+import CachedModules
+import CachedProofs
+import CachedTrials
+import CachedWholes
 import Checker
 import Comments
 import Crews
@@ -32,12 +37,6 @@ import Grammar
 import Growable
 import Indexes
 import Interfaces
-import KeptDigests
-import KeptModules
-import KeptProofs
-import KeptResults
-import KeptTrials
-import KeptWholes
 import Lists
 import Memory
 import Mentions
@@ -49,6 +48,7 @@ import PirText
 import Purposes
 import References
 import Reserves
+import ResultCaches
 import Said
 import Settled
 import Shifts
@@ -109,7 +109,7 @@ export struct Part {
   file: u64 = 0  /// The address of the [Files.File] that has it as the only module or interface.
   implements: [u8] = ""  /// The interface that it implements, or nothing.
   imports: Spans.Span = Spans.Span()  /// In [Session.links], with the modules that it names without an `import`.
-  /// The address of the [KeptModules.Made] of the module without its blocks of tests, or 0.
+  /// The address of the [CachedModules.Made] of the module without its blocks of tests, or 0.
   made: u64 = 0
   /// The address of the [Checker.Checked] of the module with them, or 0 where [Session.keeps] does not ask for it.
   tested: u64 = 0
@@ -142,7 +142,7 @@ export struct Running { world: [u8] text: [u8] plan: Blueprints.Plan layouts: [L
 /// A descriptor by its digest.
 export struct Layout { name: [u8] text: [u8] }
 
-/// A module that was checked with the numbers [given]. [made] is the address of the [KeptModules.Made].
+/// A module that was checked with the numbers [given]. [made] is the address of the [CachedModules.Made].
 export struct Version { part: u32 given: [u8] made: u64 }
 
 /// What a world or a node declares. It lies at the start of its own arena.
@@ -162,20 +162,20 @@ export struct Link { name: [u8] = "" start: u32 = 0 end: u32 = 0 is_import: bool
 /// A message to the author. The runs of [said] lie in [words], and its edits in [edits].
 export struct Message { source: u32 said: Said.Mistake words: [u8] edits: [Said.Edit] remark: bool }
 
-/// What the blocks of tests of a module add to what is kept of it: what the names in them and in the rest of the module
+/// What the blocks of tests of a module add to what stays of it: what the names in them and in the rest of the module
 /// stand for, and the modules that only they look into, a name on each line.
 export struct Tested { is_there: bool names: [u8] sees: [u8] }
 
-/// Whom to ask for what else was kept of a module: the address of a `fn(given: ptr, part: u32, nth: u32) -> u32`, or 0
-/// for nobody, and what it gets as `given`. It does [offer] for the module or interface at `part` with the one of the
-/// number `nth`, counted from 0 for the one that was offered before the check, or the next one that is there, and
+/// Whom to ask for what else the cache has of a module: the address of a `fn(given: ptr, part: u32, nth: u32) -> u32`,
+/// or 0 for nobody, and what it gets as `given`. It does [offer] for the module or interface at `part` with the one of
+/// the number `nth`, counted from 0 for the one that was offered before the check, or the next one that is there, and
 /// returns its number, or 0 if there is none.
-export struct Shelf { call: u64 = 0 given: u64 = 0 }
+export struct Cache { call: u64 = 0 given: u64 = 0 }
 
 foreign puck { fn offer_nth(given: ptr, part: u32, nth: u32) -> u32 }
 
-/// Where the check of a module or interface stands: it begins, and it ends, up to its lines with `=>`. One that was
-/// kept has none of these.
+/// Where the check of a module or interface stands: it begins, and it ends, up to its lines with `=>`. One that came
+/// from the cache or the session before has none of these.
 export enum Moment: u32 { begins = 0 ends = 1 }
 
 /// Whom to tell of each [Moment], on the thread that is there: the address of a `fn(given: ptr, part: u32, moment: u32)
@@ -200,21 +200,21 @@ export struct Session {
   scratch: Arenas.Arena
   by: ptr                               /// The [Pages.System] that all of it comes from.
   own: [u8]                             /// The digest of this compiler, for [offer] and [lasting].
-  shelf: Shelf                          /// Who has more for [offer] while it checks.
+  cache: Cache                          /// Who has more for [offer] while it checks.
   watch: Watch                          /// Who measures how long that takes.
-  proves: bool                          /// Whether to check again what was kept, and to stop where it differs.
+  verifies: bool                        /// Whether to check again what was cached, and to stop where it differs.
   before: u64                           /// The address of the session that this one follows, while it checks, or 0.
-  lent: [u8]                            // [KeptModules.Made.lent] of the module that was checked last,
-  proofs: [u32]                         // its [KeptModules.Made.proofs],
-  facts: [u32]                          // its [KeptModules.Made.facts],
+  lent: [u8]                            // [CachedModules.Made.lent] of the module that was checked last,
+  proofs: [u32]                         // its [CachedModules.Made.proofs],
+  facts: [u32]                          // its [CachedModules.Made.facts],
   tested: Tested                        // and what the check of its blocks of tests adds.
-  /// The addresses of the [KeptResults.Results] with what is known of lines with `=>`, of the blocks of modules by
-  /// their code, and of modules by their texts, or 0 for nobody who keeps these. They count only if [own] is there.
+  /// The addresses of the [ResultCaches.Cache] with what is known of lines with `=>`, of the blocks of modules by their
+  /// code, and of modules by their texts, or 0 without a cache of these. They count only if [own] is there.
   held: u64
   trials: u64
   wholes: u64
-  lines: KeptProofs.Lines               /// How the lines with `=>` came out.
-  tried: KeptTrials.Counts              /// How the blocks of modules came out.
+  lines: CachedProofs.Lines             /// How the lines with `=>` came out.
+  tried: CachedTrials.Counts            /// How the blocks of modules came out.
   anew: u32                             /// How many modules and interfaces were checked, and not taken from there,
   numbered: u32                         /// how many modules with the numbers of a world,
   again: u32                            /// and how many of all these twice, as their constants run code of others.
@@ -229,7 +229,7 @@ export struct Session {
   order: Lists.List(u32)                /// The modules, each behind those that it imports.
   messages: Lists.List(Message)
   stops: Lists.List(u8)                 /// Where the checker stopped without a message, a line for each.
-  differs: bool                         /// Whether something that was kept is not what is made now ([tells_stops]).
+  differs: bool                         /// Whether something that was cached is not what is made now ([tells_stops]).
   mended: u32                           // The source whose edits are tried, or a number past the last ([left]).
   is_settled: bool                      // Whether [settle] or [settle_texts] looked at the edits.
   beyond: Lists.List(Comments.Top)      /// Modules that can be had and that nothing imports, for names that are near.
@@ -250,9 +250,9 @@ export struct Session {
   trial_arena: Arenas.Arena
   trial: Supplies.Supply          /// What the blocks of a module work in while they are tried.
   host: TrialCode.Host                  /// What runs them as machine code, or nothing for the interpreter alone.
-  front: [u8]                           /// What the keys in [trials] begin with ([KeptTrials.front_of]),
+  front: [u8]                           /// What the keys in [trials] begin with ([CachedTrials.front_of]),
   web_front: [u8]                       /// and those of the WebAssembly.
-  texts: KeptWholes.Program             // What the keys in [wholes] are made of, once all is checked.
+  texts: CachedWholes.Program           // What the keys in [wholes] are made of, once all is checked.
   /// The threads that check modules at the same time, each with as deep a stack as the one that calls [check], or
   /// nobody. Set it before that.
   crew: Crews.Crew
@@ -333,8 +333,8 @@ positional fn earlier(s: &Session) -> &[Session] where length(result) <= 1 {
 }
 
 // The results that lie at [at], for the compiler that this is, or nothing.
-positional fn results_at(s: &Session, at: u64) -> &[KeptResults.Results] where length(result) <= 1 {
-  return view_from_pointer(&[KeptResults.Results], ptr(at), if at == 0 or s.own == "" then 0 else 1)
+positional fn results_at(s: &Session, at: u64) -> &[ResultCaches.Cache] where length(result) <= 1 {
+  return view_from_pointer(&[ResultCaches.Cache], ptr(at), if at == 0 or s.own == "" then 0 else 1)
 }
 
 positional fn close_at(at: u64) {
@@ -344,17 +344,17 @@ positional fn close_at(at: u64) {
 
 positional fn close_made(at: u64) {
   if at == 0 { return }
-  close_at(KeptModules.made_at(at)[0].whole)
+  close_at(CachedModules.made_at(at)[0].whole)
   close_at(at)
 }
 
-/// Hands the [KeptModules.Made] of the module at [at] to the caller, who closes the arena that it begins with, and
+/// Hands the [CachedModules.Made] of the module at [at] to the caller, who closes the arena that it begins with, and
 /// gives back what the checker worked out beside it. The module has none from here on. Returns its address, or 0.
 export positional fn hand_made(s: &Session, at: u32) -> u64 {
   let one = &s.parts.used()[at] else { return 0 }
   let given = one.made
   if given == 0 { return 0 }
-  let made = &KeptModules.made_at(given)[0]
+  let made = &CachedModules.made_at(given)[0]
   close_at(made.whole)
   made.whole = 0
   one.made = 0
@@ -391,7 +391,8 @@ export fn close(s: &Session) ends s {
 
 /// Closes [s] and gives the code of [reached], entry first, to [to], which has their names. Each module is given back
 /// as soon as [to] has its code, and by then nothing leads to it from [s]. Returns `false` if a module or memory is
-/// missing, or if a list of the code lies in memory that is given back ([KeptModules.lies_in]): then [to] is of no use.
+/// missing, or if a list of the code lies in memory that is given back ([CachedModules.lies_in]): then [to] is of no
+/// use.
 ///
 /// What the checker knows of a module shows texts in the interfaces of others, so only the code goes to [to].
 export positional fn hand_over(s: &Session, reached: [u32], to: &Merged.Merge) -> bool {
@@ -401,11 +402,11 @@ export positional fn hand_over(s: &Session, reached: [u32], to: &Merged.Merge) -
   for k in 0..min(length(reached), length(all)) {
     let one = &s.parts.used()[reached[k]] else { break }
     if one.made == 0 { break }
-    let made = &KeptModules.made_at(one.made)[0]
+    let made = &CachedModules.made_at(one.made)[0]
     // What the checker worked out beside it is of no use to a program.
     close_at(made.whole)
     made.whole = 0
-    if not KeptModules.lies_in(&made.module, &made.arena, &none_of) { break }
+    if not CachedModules.lies_in(&made.module, &made.arena, &none_of) { break }
     all[k] = Merged.Piece(
       code = view_from_pointer(&[Pir.Module], address(made.module), 1),
       arena = view_from_pointer(&[Arenas.Arena], address(made.arena), 1),
@@ -419,7 +420,7 @@ export positional fn hand_over(s: &Session, reached: [u32], to: &Merged.Merge) -
   s.close()
   Merged.take(&to, &all)
   let nothing = stack(Arenas.Arena)
-  return whole and not to.room.short and KeptModules.lies_in(&to.to, &nothing, &to.memory)
+  return whole and not to.room.short and CachedModules.lies_in(&to.to, &nothing, &to.memory)
 }
 
 positional fn file_at(at: u64) -> &[Files.File] where length(result) == 1 {
@@ -463,10 +464,10 @@ positional fn named_in(s: &Session, kind: Grammar.SyntaxKind) -> [[u8]] {
   return all.used()
 }
 
-/// All that the checker worked out of the module whose [KeptModules.Made] lies at [made]. Only a session that
+/// All that the checker worked out of the module whose [CachedModules.Made] lies at [made]. Only a session that
 /// [Session.keeps] it can be asked, and any other ends the program.
 export positional fn whole_of(made: u64) -> &[Checker.Checked] where length(result) == 1 {
-  let at = KeptModules.made_at(made)[0].whole
+  let at = CachedModules.made_at(made)[0].whole
   if at == 0 { session_did_not_keep_this() }
   return checked_at(at)
 }
@@ -980,7 +981,7 @@ export positional fn examined(s: &Session, at: u32) -> u64 {
 positional fn take_held(s: &Session, at: u32, to: &Pir.Module) {
   let one = s.parts.get(at) else { return }
   if one.made == 0 { return }
-  let plain = &KeptModules.made_at(one.made)[0].module
+  let plain = &CachedModules.made_at(one.made)[0].module
   for f in plain.functions.used() {
     if f.holds { let _ = Settled.say_holds(&to, Pir.text(of = &plain, symbol = f.name)) }
   }
@@ -994,7 +995,7 @@ positional fn ask(s: &Session, at: u32, asked: Checker.Asked) -> u64 {
 }
 
 /// Checks the module at [at] with the numbers [given] of a world ([Numbers]) once more. Returns the address of the
-/// [KeptModules.Made], or null.
+/// [CachedModules.Made], or null.
 export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
   let one = s.parts.get(at) else { return 0 }
   if one.file == 0 { return 0 }
@@ -1011,15 +1012,15 @@ export positional fn version(s: &Session, at: u32, given: [u8]) -> u64 {
       let t = stack(Taking)
       t.at = at
       t.checked = place
-      let kept = s.taken(&t, true, true, &lines) else 0
+      let stays = s.taken(&t, true, true, &lines) else 0
       s.note_lines(at, &lines.used())
-      if kept == 0 { return 0 }
-      if KeptModules.made_at(kept)[0].lines == .fail {
-        close_made(kept)
+      if stays == 0 { return 0 }
+      if CachedModules.made_at(stays)[0].lines == .fail {
+        close_made(stays)
         return 0
       }
-      s.room.push(&s.versions, Version(part = at, given = s.room.copy(given), made = kept))
-      return kept
+      s.room.push(&s.versions, Version(part = at, given = s.room.copy(given), made = stays))
+      return stays
     }
     close_at(place)
   }
@@ -1216,7 +1217,7 @@ positional fn lend(s: &Session, names: [u8]) -> [u8] {
   for k in all.used() { Merged.link(&g, name_of(s.parts.used(), k)) }
   for k in all.used() {
     let one = s.parts.get(k) else { break }
-    Merged.add(&g, &KeptModules.made_at(one.made)[0].module, false, 0, [])
+    Merged.add(&g, &CachedModules.made_at(one.made)[0].module, false, 0, [])
   }
   let m = &g.to
   Merged.keep(&c, &m, roots.used(), true)
@@ -1250,7 +1251,7 @@ positional fn reach(s: &Session, to: &Lists.List(u32), name: [u8]) {
   while next < to.count bound nowhere {
     let one = s.parts.get(to.used()[next] else 0) else { break }
     next += 1
-    let m = &KeptModules.made_at(one.made)[0].module
+    let m = &CachedModules.made_at(one.made)[0].module
     for e in m.externals.used() {
       if e.convention != .puck { continue }
       if let other = find(&s, Pir.text(of = &m, symbol = e.library)) { s.put_lent(&to, other) }
@@ -1287,7 +1288,7 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
   let one = &s.parts.used()[at] else { return false }
   if one.state != .checked or one.sort != .module or one.is_raw or one.implements != "" { return false }
   if one.travels { return true }
-  let m = &KeptModules.made_at(one.made)[0].module
+  let m = &CachedModules.made_at(one.made)[0].module
   if m.cells.count > 0 { return false }
   // The functions of one module often stand together.
   var last = nowhere
@@ -1302,16 +1303,16 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
   return true
 }
 
-// Copies what stays of what the checker made at [place], which is [KeptModules.Made.whole] then. With [cleans] the
-// functions lose what nothing reads. Returns the address of the [KeptModules.Made], or null if the system gives no
+// Copies what stays of what the checker made at [place], which is [CachedModules.Made.whole] then. With [cleans] the
+// functions lose what nothing reads. Returns the address of the [CachedModules.Made], or null if the system gives no
 // memory, which gives [place] back.
 positional fn keep(s: &Session, place: u64, cleans: bool) -> u64 {
   let from = &checked_at(place)[0]
   let first = room_for(source = from.checking.tree.tokens.source, each = made_each)
   var at = made_from(&s, &from, first, cleans)
-  // All of it lies in one range, which [KeptModules.write] writes as it is. Twice what it took is enough for that.
-  if at != 0 and KeptModules.made_at(at)[0].arena.ranges > 1 {
-    let bytes = KeptModules.made_at(at)[0].bytes
+  // All of it lies in one range, which [CachedModules.write] writes as it is. Twice what it took is enough for that.
+  if at != 0 and CachedModules.made_at(at)[0].arena.ranges > 1 {
+    let bytes = CachedModules.made_at(at)[0].bytes
     close_at(at)
     at = made_from(&s, &from, sat(2 * bytes), cleans)
   }
@@ -1319,14 +1320,14 @@ positional fn keep(s: &Session, place: u64, cleans: bool) -> u64 {
     close_at(place)
     return 0
   }
-  KeptModules.made_at(at)[0].whole = place
+  CachedModules.made_at(at)[0].whole = place
   return at
 }
 
-// Puts what the settling of its lines left of proofs into the [KeptModules.Made] at [place], and behind all that is
+// Puts what the settling of its lines left of proofs into the [CachedModules.Made] at [place], and behind all that is
 // written of it what only this process reads. Returns `false`, and gives it back, if the system gives no memory.
 positional fn finish(s: &Session, place: u64) -> bool {
-  let made = &KeptModules.made_at(place)[0]
+  let made = &CachedModules.made_at(place)[0]
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
   // What is known of its lines follows from the module, so it is always the same.
@@ -1348,9 +1349,9 @@ positional fn finish(s: &Session, place: u64) -> bool {
 
 // Does that for all that lasts of it, in an arena whose first range has [first] bytes. Returns null without memory.
 positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans: bool) -> u64 {
-  let at = u64(Arenas.root_range(by = &s.system()[0], first = first, bytes = size(KeptModules.Made)))
+  let at = u64(Arenas.root_range(by = &s.system()[0], first = first, bytes = size(CachedModules.Made)))
   if at == 0 { return 0 }
-  let made = &KeptModules.made_at(at)[0]
+  let made = &CachedModules.made_at(at)[0]
   made.arena.count_as(u32(Purposes.Purpose.made))
   let room = stack(Supplies.Supply)
   room.open(&made.arena.source)
@@ -1430,7 +1431,7 @@ positional fn look_at_tests(s: &Session, at: u32, checked: u64) -> bool {
 }
 
 // Puts what the interface of [made] says of its constants beside it, in memory of [room].
-positional fn put_constants(s: &Session, made: &KeptModules.Made, room: &Supplies.Supply) {
+positional fn put_constants(s: &Session, made: &CachedModules.Made, room: &Supplies.Supply) {
   if made.interface == "" { return }
   let mark = s.arena.mark()
   let face = stack(Interfaces.Interface)
@@ -1441,7 +1442,7 @@ positional fn put_constants(s: &Session, made: &KeptModules.Made, room: &Supplie
 }
 
 // Reads the interface of [made] into memory of [room], which is its own.
-positional fn read_own(made: &KeptModules.Made, room: &Supplies.Supply) {
+positional fn read_own(made: &CachedModules.Made, room: &Supplies.Supply) {
   if made.interface == "" { return }
   let face: &[Interfaces.Interface] = room.zeros(1)
   let p = stack(Pens.Pen)
@@ -1547,7 +1548,7 @@ positional fn take_versions(s: &Session) {
     let there = &was.versions.used()[k] else { break }
     let name = (was.parts.get(there.part) else Part()).name
     let at = find(&s, name) else { continue }
-    if not (s.parts.get(at) else Part()).is_kept or not s.are_kept(&KeptModules.made_at(there.made)[0]) { continue }
+    if not (s.parts.get(at) else Part()).is_kept or not s.are_kept(&CachedModules.made_at(there.made)[0]) { continue }
     let made = there.made
     there.made = 0
     s.room.push(&s.versions, Version(part = at, given = s.room.copy(there.given), made = made))
@@ -1556,7 +1557,7 @@ positional fn take_versions(s: &Session) {
 
 // Whether all code of others that what the checker says of [made] follows from was taken from the session before: what
 // its constants took, and what its lines with `=>` call.
-positional fn are_kept(s: &Session, made: &KeptModules.Made) -> bool {
+positional fn are_kept(s: &Session, made: &CachedModules.Made) -> bool {
   let all = stack(Lists.List(u32))
   let r = stack(Texts.Cursor(rest = made.lent))
   while r.rest != "" bound nowhere {
@@ -1585,14 +1586,14 @@ positional fn put_all_called(s: &Session, all: &Lists.List(u32)) -> bool {
     let at = all.used()[next] else nowhere
     let one = s.parts.get(at) else { return false }
     next += 1
-    if not s.is_there(at) or one.made == 0 or not s.put_called(&KeptModules.made_at(one.made)[0].module, &all) {
+    if not s.is_there(at) or one.made == 0 or not s.put_called(&CachedModules.made_at(one.made)[0].module, &all) {
       return false
     }
   }
   return true
 }
 
-// The place of the module or interface that [KeptModules.Made.sees] calls [said], or a number past the last.
+// The place of the module or interface that [CachedModules.Made.sees] calls [said], or a number past the last.
 positional fn seen(s: &Session, said: [u8]) -> u32 {
   // An interface that the module implements is known as `interface Name`.
   let is_face = Texts.starts_with(text = said, front = "interface ")
@@ -1638,7 +1639,7 @@ positional fn take(s: &Session, at: u32) -> u64 {
   if from.before == nowhere or there.source != from.before or there.node != one.node { return 0 }
   if there.is_cut or not s.has_same_files(one.source, &was, there.source) { return 0 }
   if there.before != "" or one.before != "" or there.is_settled != one.is_settled or was.asked != s.asked { return 0 }
-  let made = &KeptModules.made_at(there.made)[0]
+  let made = &CachedModules.made_at(there.made)[0]
   var are_alike = true
   let r = stack(Texts.Cursor(rest = made.sees))
   while r.rest != "" bound nowhere {
@@ -1666,11 +1667,11 @@ positional fn take(s: &Session, at: u32) -> u64 {
 // The digest of all that the checker reads of the module or interface at [at] if it looks into what [made] says: this
 // compiler, what its tables hash from, what it is asked for, the text, what the others show, and the code that its
 // constants run and its lines with `=>` call. With [is_narrow] the constants of others whose names stand nowhere in the
-// text say only that they are there ([KeptModules.Made.narrow]). Returns `false` if something of that is not there.
+// text say only that they are there ([CachedModules.Made.narrow]). Returns `false` if something of that is not there.
 positional fn key_of(
   s: &Session,
   at: u32,
-  made: &KeptModules.Made,
+  made: &CachedModules.Made,
   to: &[u8; Pens.digest_bytes],
   is_narrow: bool,
 ) -> bool {
@@ -1694,7 +1695,7 @@ positional fn key_of(
 positional fn put_key(
   s: &Session,
   at: u32,
-  made: &KeptModules.Made,
+  made: &CachedModules.Made,
   to: &[u8; Pens.digest_bytes],
   is_narrow: bool,
 ) -> bool {
@@ -1724,7 +1725,7 @@ positional fn put_key(
     let _ = p.string(said)
     let _ = p.string(other.implements)
     let _ = p.flag(other.is_raw)
-    let constants = if other.made == 0 then "" else KeptModules.made_at(other.made)[0].constants
+    let constants = if other.made == 0 then "" else CachedModules.made_at(other.made)[0].constants
     // Those that code uses without an import need no name.
     if not is_narrow or constants == "" or any(for name in uncalled { name == said }) {
       let _ = p.digest(other.digest)
@@ -1735,7 +1736,7 @@ positional fn put_key(
   if made.lent != "" {
     let mark = s.arena.mark()
     let digest = stack([u8; Pens.digest_bytes])
-    KeptDigests.hash(s.lend(made.lent), digest)
+    CacheDigests.hash(s.lend(made.lent), digest)
     s.arena.reset(mark)
     let _ = p.digest(digest)
   }
@@ -1744,30 +1745,30 @@ positional fn put_key(
     let all = stack(Lists.List(u32))
     if not s.put_called(&made.module, &all) or not s.put_all_called(&all) { return false }
     for k in all.used() {
-      let other = &KeptModules.made_at((s.parts.get(k) else Part()).made)[0]
+      let other = &CachedModules.made_at((s.parts.get(k) else Part()).made)[0]
       if Views.is_zero(of = other.key) { return false }
       let _ = p.digest(other.key)
     }
   }
   if not p.is_whole() or s.room.short { return false }
-  KeptDigests.hash(p.text.used(), to)
+  CacheDigests.hash(p.text.used(), to)
   return true
 }
 
-/// Returns where the bytes that [lasting] gave in another process have to go ([KeptModules.begin]), so that [offer] can
-/// take them. [Session.own] has to say which compiler this is.
-export positional fn place_for(s: &Session, p: &KeptModules.Place, front: [u8], count: u64) -> &[u8] {
+/// Returns where the bytes that [lasting] gave in another process have to go ([CachedModules.begin]), so that [offer]
+/// can take them. [Session.own] has to say which compiler this is.
+export positional fn place_for(s: &Session, p: &CachedModules.Place, front: [u8], count: u64) -> &[u8] {
   return p.begin(front, count, s.own, &s.system()[0])
 }
 
 /// Has the module or interface at [at] be the one at [p], where the bytes are now, if it would come out the same.
 /// [list] has to find the parts first.
-export positional fn offer(s: &Session, at: u32, p: &KeptModules.Place) {
+export positional fn offer(s: &Session, at: u32, p: &CachedModules.Place) {
   let made = p.settle()
   let one = &s.parts.used()[at] else { return }
   close_made(one.offered)
   one.offered = made
-  if one.offered != 0 { KeptModules.made_at(one.offered)[0].arena.count_as(u32(Purposes.Purpose.made)) }
+  if one.offered != 0 { CachedModules.made_at(one.offered)[0].arena.count_as(u32(Purposes.Purpose.made)) }
 }
 
 /// The bytes with which [offer] has the module or interface at [at] in another process, in memory of [room]. There are
@@ -1775,20 +1776,20 @@ export positional fn offer(s: &Session, at: u32, p: &KeptModules.Place) {
 export positional fn lasting(s: &Session, at: u32, room: &Supplies.Supply) -> [u8] {
   let one = &s.parts.used()[at] else { return "" }
   if one.state != .checked or one.made == 0 or one.lasts { return "" }
-  let made = &KeptModules.made_at(one.made)[0]
+  let made = &CachedModules.made_at(one.made)[0]
   if made.lines == .fail or Views.is_zero(of = made.key) { return "" }
   one.lasts = true
-  return KeptModules.write(&made, s.own, &room)
+  return CachedModules.write(&made, s.own, &room)
 }
 
-// Takes the first of what [offer] and the [Shelf] have of the module or interface at [at] that would come out the same,
+// Takes the first of what [offer] and the [Cache] have of the module or interface at [at] that would come out the same,
 // and returns where that lies, or 0.
 positional fn take_offered(s: &Session, at: u32) -> u64 {
   var nth: u32 = 0
   while true bound greatest(u32) {
     let place = s.take_one_offered(at)
-    if place != 0 or s.keeps or s.shelf.call == 0 { return place }
-    nth = offer_nth(at = ptr(s.shelf.call), given = ptr(s.shelf.given), part = at, nth = sat(nth + 1))
+    if place != 0 or s.keeps or s.cache.call == 0 { return place }
+    nth = offer_nth(at = ptr(s.cache.call), given = ptr(s.cache.given), part = at, nth = sat(nth + 1))
     if nth == 0 { return 0 }
   }
   return 0
@@ -1800,7 +1801,7 @@ positional fn take_one_offered(s: &Session, at: u32) -> u64 {
   let place = one.offered
   one.offered = 0
   if place == 0 { return 0 }
-  let made = &KeptModules.made_at(place)[0]
+  let made = &CachedModules.made_at(place)[0]
   let key = stack([u8; Pens.digest_bytes])
   if not s.keeps and s.sees_uncalled(at, made.sees) and s.has_key(at, &made, &key) {
     let room = stack(Supplies.Supply)
@@ -1820,31 +1821,31 @@ positional fn take_one_offered(s: &Session, at: u32) -> u64 {
 // The proofs of the lines with `=>` of the module at [at] from the last time that it was checked.
 positional fn proofs_before(s: &Session, at: u32) -> [u32] {
   let one = s.parts.get(at) else { return [] }
-  if one.offered != 0 { return KeptModules.made_at(one.offered)[0].proofs }
+  if one.offered != 0 { return CachedModules.made_at(one.offered)[0].proofs }
   let was = &earlier(&s)[0] else { return [] }
   let there = first(for it in was.parts.used() where it.sort == one.sort and it.name == one.name) else { return [] }
-  return if there.made == 0 then [] else KeptModules.made_at(there.made)[0].proofs
+  return if there.made == 0 then [] else CachedModules.made_at(there.made)[0].proofs
 }
 
-// Whether [made] is what the module or interface at [at] would come out as. [key] gets what [KeptModules.Made.key] is
+// Whether [made] is what the module or interface at [at] would come out as. [key] gets what [CachedModules.Made.key] is
 // now.
-positional fn has_key(s: &Session, at: u32, made: &KeptModules.Made, key: &[u8; Pens.digest_bytes]) -> bool {
+positional fn has_key(s: &Session, at: u32, made: &CachedModules.Made, key: &[u8; Pens.digest_bytes]) -> bool {
   if not s.key_of(at, &made, &key, false) { return false }
   if key == made.key { return true }
   let narrow = stack([u8; Pens.digest_bytes])
   return not Views.is_zero(of = made.narrow) and s.key_of(at, &made, &narrow, true) and narrow == made.narrow
 }
 
-// Checks the module or interface at [at], of which [place] has what was kept, once more, and says so if that is
+// Checks the module or interface at [at], of which [place] has what was cached, once more, and says so if that is
 // something else. Returns `false` if the system gives no memory.
-positional fn prove(s: &Session, at: u32, place: u64) -> bool {
+positional fn verify(s: &Session, at: u32, place: u64) -> bool {
   let one = s.parts.get(at) else { return false }
   let checked = s.ask(at, asked_of(&s, one.sort))
   if checked == 0 { return false }
   let from = &checked_at(checked)[0]
   let is_done = from.why == "" and from.checking.stops.count == 0
   if is_done and one.sort == .module and not s.look_at_tests(at, checked) { return false }
-  let was = &KeptModules.made_at(place)[0]
+  let was = &CachedModules.made_at(place)[0]
   let lines = stack(Lists.List(Settled.Line))
   let t = stack(Taking)
   t.at = at
@@ -1854,20 +1855,22 @@ positional fn prove(s: &Session, at: u32, place: u64) -> bool {
   let again = s.taken(&t, is_done, is_done, &lines) else { return false }
   s.note_lines(at, &lines.used())
   if again == 0 { return true }
-  let now = &KeptModules.made_at(again)[0]
+  let now = &CachedModules.made_at(again)[0]
   now.key = was.key
   now.narrow = was.narrow
   let mark = s.arena.mark()
-  let bytes = KeptModules.write(&was, s.own, &s.room)
-  let is_same = is_done and bytes != "" and bytes == KeptModules.write(&now, s.own, &s.room)
+  let bytes = CachedModules.write(&was, s.own, &s.room)
+  let is_same = is_done and bytes != "" and bytes == CachedModules.write(&now, s.own, &s.room)
   s.arena.reset(mark)
   close_made(again)
-  if not is_same { s.tell_kept(one, "what was kept is not what is made now: the checker reads what nobody compared") }
+  if not is_same {
+    s.tell_cached(one, "what was cached is not what is made now: the checker reads what nobody compared")
+  }
   return true
 }
 
 /// Whether whoever says the messages says [Session.stops] too. What stops behind a mistake of the program may follow
-/// from it. That something was kept which is not what is made now is told beside any mistake: without it nobody would
+/// from it. That something was cached which is not what is made now is told beside any mistake: without it nobody would
 /// have seen that one.
 export positional fn tells_stops(s: &Session) -> bool {
   return s.stops.count > 0 and (s.differs or not any(for one in s.messages.used() { not one.remark }))
@@ -1880,7 +1883,7 @@ export positional fn stop(s: &Session, why: [u8]) {
 }
 
 // Has [why] stop the program at the module [one].
-positional fn tell_kept(s: &Session, one: Part, why: [u8]) {
+positional fn tell_cached(s: &Session, one: Part, why: [u8]) {
   s.differs = true
   let path = (s.sources.get(one.source) else Source()).path
   for text in stack([path, ":1  ", one.name, "  ", why, "\n"]) { s.room.push_all(&s.stops, text) }
@@ -1956,10 +1959,10 @@ positional fn begin_check(s: &Session, x: &Check) -> bool {
     if face.state != .checked { return true }
   }
   x.is_over = false
-  // What was kept was made with all that this one imports.
+  // What is there was made with all that this one imports.
   var place = if x.cut then 0 else s.take(at)
   if place == 0 and not x.cut { place = s.take_offered(at) }
-  if place != 0 and s.proves and not s.prove(at, place) { return false }
+  if place != 0 and s.verifies and not s.verify(at, place) { return false }
   x.is_done = true
   x.taking.at = at
   if place != 0 {
@@ -1997,7 +2000,7 @@ positional fn end_check(s: &Session, x: &Check) -> bool {
   let place = x.taking.place
   if place == 0 { return true }
   one.made = place
-  let made = &KeptModules.made_at(place)[0]
+  let made = &CachedModules.made_at(place)[0]
   let from = s.sources.get(one.source) else Source()
   let mistakes = made.mistakes
   for m in mistakes {
@@ -2218,8 +2221,8 @@ positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
   let j = stack(Shifts.Job)
   j.crew = s.crew
   // One session has all that the checker works out, or tells of each question that it asks, or looks whether what was
-  // kept is what is made now.
-  let is_alone = s.keeps or s.proves or s.lines.folder.is_there() or s.crew.call == 0
+  // cached is what is made now.
+  let is_alone = s.keeps or s.verifies or s.lines.folder.is_there() or s.crew.call == 0
   j.threads = if is_alone then 1 else clamp(s.crew.cores, 1, count)
   j.count = count
   j.order = s.by_weight(&room, &w)
@@ -2340,7 +2343,7 @@ positional fn is_sound(s: &Session, at: u32, m: &Pir.Module) -> bool? {
 struct Taking {
   at: u32
   checked: u64           // Where the [Checker.Checked] lies.
-  place: u64             // Where the [KeptModules.Made] lies, or 0 for code that is wrong.
+  place: u64             // Where the [CachedModules.Made] lies, or 0 for code that is wrong.
   keeps: bool            // Whether what the checker made stays beside it.
   before: [u32]          // The proofs of the last time. With [is_again] they stay: a module that was only checked is the
   is_again: bool         // same one, and of some there was none.
@@ -2362,7 +2365,7 @@ positional fn begin_taking(s: &Session, t: &Taking, is_done: bool, settles: bool
   t.place = s.keep(t.checked, is_done and one.sort == .module)
   if t.place == 0 { return false }
   if not settles or one.sort != .module { return true }
-  let made = &KeptModules.made_at(t.place)[0]
+  let made = &CachedModules.made_at(t.place)[0]
   let c = &checked_at(t.checked)[0].checking
   let is_right = s.is_sound(t.at, &made.module) else {
     close_made(t.place)
@@ -2395,11 +2398,11 @@ positional fn list_lines(s: &Session, t: &Taking, c: &Checking.Checking, m: &Pir
   let _ = s.link_into(t.at, &m, roots.used(), false, &s.merge, &s.code, &s.made)
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
-  let proofs = stack(KeptProofs.Proofs)
+  let proofs = stack(CachedProofs.Proofs)
   proofs.begin(&s.merge.to, t.before, s.own, &s.trial)
-  let nothing = stack(KeptResults.Results)
+  let nothing = stack(ResultCaches.Cache)
   let held = &s.results_at(s.held)[0] else &nothing
-  Settled.list(&c, &s.merge.to, &s.trial, s.proves, &held, &proofs, &t.lines)
+  Settled.list(&c, &s.merge.to, &s.trial, s.verifies, &held, &proofs, &t.lines)
   for k in 0..t.lines.count {
     if let one = &t.lines.used()[k] { if not one.is_settled { s.trial.push(&t.open, k) } }
   }
@@ -2410,8 +2413,8 @@ positional fn list_lines(s: &Session, t: &Taking, c: &Checking.Checking, m: &Pir
 positional fn settle_line(s: &Session, t: &Taking, b: &Settled.Bench, nth: u32) -> bool {
   let one = &t.lines.used()[(t.open.get(nth) else nowhere)] else { return false }
   let c = &checked_at(t.checked)[0].checking
-  let before = KeptProofs.found(t.before, one.key)
-  return Settled.settle(&b, &c, &one, before, t.most, s.proves, s.lines.folder, &s.system()[0])
+  let before = CachedProofs.found(t.before, one.key)
+  return Settled.settle(&b, &c, &one, before, t.most, s.verifies, s.lines.folder, &s.system()[0])
 }
 
 // Puts together what came of the lines of [t], and what stays of the module. Returns `false`, with nothing of it, if the
@@ -2420,12 +2423,12 @@ positional fn end_taking(s: &Session, t: &Taking, lines: &Lists.List(Settled.Lin
   let place = t.place
   if place == 0 { return true }
   t.place = 0
-  let made = &KeptModules.made_at(place)[0]
+  let made = &CachedModules.made_at(place)[0]
   if t.settles {
     let c = &checked_at(t.checked)[0].checking
     let failures = stack(Lists.List(Tried.Failure))
-    let proofs = stack(KeptProofs.Proofs)
-    proofs.kept = t.before
+    let proofs = stack(CachedProofs.Proofs)
+    proofs.cached = t.before
     proofs.most = t.most
     let facts = stack(Lists.List(u32))
     Settled.join(&c, &made.module, &s.trial, &proofs, &facts, t.lines.used(), &failures)
@@ -2455,7 +2458,7 @@ positional fn end_taking(s: &Session, t: &Taking, lines: &Lists.List(Settled.Lin
   return true
 }
 
-// Does both and what is between them, on this thread alone. Returns the address of the [KeptModules.Made], 0 for code
+// Does both and what is between them, on this thread alone. Returns the address of the [CachedModules.Made], 0 for code
 // that is wrong, or `none` if the system gives no memory.
 positional fn taken(s: &Session, t: &Taking, is_done: bool, settles: bool, lines: &Lists.List(Settled.Line)) -> u64? {
   if not s.begin_taking(&t, is_done, settles) { return none }
@@ -2473,14 +2476,14 @@ positional fn taken(s: &Session, t: &Taking, is_done: bool, settles: bool, lines
   return if s.end_taking(&t, &lines) then t.place else none
 }
 
-// Has what is kept know what came of [lines] of the module at [at].
+// Has the cache know what came of [lines] of the module at [at].
 positional fn note_lines(s: &Session, at: u32, lines: &[Settled.Line]) {
-  let nothing = stack(KeptResults.Results)
+  let nothing = stack(ResultCaches.Cache)
   let held = &s.results_at(s.held)[0] else &nothing
   for k in 0..length(lines) { Settled.note(&held, &s.lines, &lines[k], &s.room) }
   if not s.lines.differs { return }
   s.lines.differs = false
-  s.tell_kept(
+  s.tell_cached(
     s.parts.get(at) else Part(),
     "a line with `=>` was known to hold and at which price, and that is not what comes of it now: a key leaves something out",
   )
@@ -2563,7 +2566,7 @@ export positional fn accept(s: &Session, world: [u8], text: [u8], layouts: [Layo
 /// The digest of [text].
 export positional fn digest(s: &Session, text: [u8]) -> [u8] {
   let made: &[u8] = s.room.zeros(Pens.digest_bytes)
-  if let out = &made[0..Pens.digest_bytes] { KeptDigests.hash(text, out) }
+  if let out = &made[0..Pens.digest_bytes] { CacheDigests.hash(text, out) }
   return made
 }
 
@@ -2754,7 +2757,7 @@ export positional fn uses(s: &Session, at: u32) -> [[u8]] {
     s.room.push(&all, (s.links.get(wrap(one.imports.at + k)) else Link()).name)
   }
   if one.made == 0 { return all.used() }
-  let m = &KeptModules.made_at(one.made)[0].module
+  let m = &CachedModules.made_at(one.made)[0].module
   for e in m.externals.used() {
     let library = Pir.text(of = &m, symbol = e.library)
     if e.convention == .puck and not any(for x in all.used() { x == library }) { s.room.push(&all, library) }
@@ -3068,7 +3071,7 @@ positional fn all_apart(mends: [Said.Edit], taken: [Splices.Splice]) -> bool {
 export positional fn put_let_go(s: &Session, room: &Supplies.Supply, to: &Lists.List(u8)) {
   for part in s.parts.used() {
     if part.made == 0 or not (s.sources.get(part.source) else Source()).named { continue }
-    let names = stack(Texts.Cursor(rest = KeptModules.made_at(part.made)[0].let_go))
+    let names = stack(Texts.Cursor(rest = CachedModules.made_at(part.made)[0].let_go))
     while names.rest != "" bound greatest(u32) {
       let name = names.read_part('\n')
       if name == "" { continue }
@@ -3172,7 +3175,7 @@ export struct Exam {
   at: u32                               /// The module, in [Session.parts],
   is_open: bool                         /// whether there is anything to do for it,
   runs: bool                            /// and whether to try its blocks, or else only to check them.
-  is_asked: bool                        // Whether results are kept.
+  is_asked: bool                        // Whether results are cached.
   key: [u8]                             // The key of its texts, the modules that has, and what is known of it.
   marks: [bool]
   is_known: bool
@@ -3188,7 +3191,7 @@ export struct Exam {
   stops: Lists.List(u8)                 // and where it stopped.
   is_merged: bool
   is_counted: bool                      // Whether its blocks were tried, or known by their code.
-  code_key: KeptTrials.Key              // That key, and what is known of each side by it.
+  code_key: CachedTrials.Key            // That key, and what is known of each side by it.
   native: Half
   web: Half
   is_found: bool                        // Whether that is all, so that nothing is tried.
@@ -3198,46 +3201,54 @@ export struct Exam {
   is_short: bool                        /// Whether the system gave no memory. Then nothing is known of it.
 }
 
-/// The trial of a module on one side ([KeptTrials.Side]).
+/// The trial of a module on one side ([CachedTrials.Side]).
 export struct Half {
   key: [u8]
-  told: Tried.Told      // What is kept of it, and later what came of it.
+  told: Tried.Told      // What is cached of it, and later what came of it.
   is_asked: bool
   is_known: bool
   is_open: bool         // Whether it is to run.
 }
 
-// Has [to] be what [kept] has of the trial of [host], whose keys begin with [front], for the blocks with the key [code].
-// Others look there at the same time, so what is taken is only noted by [take_half].
+// Has [to] be what [cache] has of the trial of [host], whose keys begin with [front], for the blocks with the key
+// [code]. Others look there at the same time, so what is taken is only noted by [take_half].
 positional fn look_up(
   s: &Session,
-  kept: &KeptResults.Results,
+  cache: &ResultCaches.Cache,
   front: [u8],
   host: TrialCode.Host,
   code: [u8],
   to: &Half,
 ) {
   // The room of the trial is emptied before its result is there.
-  to.key = s.room.copy(KeptTrials.key_on(front, host, code, &s.trial))
+  to.key = s.room.copy(CachedTrials.key_on(front, host, code, &s.trial))
   to.is_asked = true
-  to.is_known = KeptTrials.look(&kept, to.key, &to.told)
+  to.is_known = CachedTrials.look(&cache, to.key, &to.told)
   to.is_open = not to.is_known
 }
 
-// Notes that what [kept] has of [half] is of use, and has it again: whoever doubts that gets something else.
-positional fn take_half(kept: &KeptResults.Results, half: &Half) {
-  if half.is_asked { half.is_known = KeptTrials.find(&kept, half.key, &half.told) }
+// Notes that what [cache] has of [half] is of use, and has it again: with a fault made on purpose that is something
+// else.
+positional fn take_half(cache: &ResultCaches.Cache, half: &Half) {
+  if half.is_asked { half.is_known = CachedTrials.find(&cache, half.key, &half.told) }
 }
 
-// Keeps what came of [half], if it ran and [holds].
-positional fn keep_half(s: &Session, kept: &KeptResults.Results, one: Part, half: &Half, now: Tried.Told, holds: bool) {
+// Puts what came of [half] into [cache], if it ran and [holds].
+positional fn cache_half(
+  s: &Session,
+  cache: &ResultCaches.Cache,
+  one: Part,
+  half: &Half,
+  now: Tried.Told,
+  holds: bool,
+) {
   if not half.is_open { return }
   if half.is_known and (not holds or now != half.told) {
-    kept.drop(half.key)
-    s.tell_kept(one, "its blocks were kept as passing, or with other counts: a key leaves something out")
+    cache.drop(half.key)
+    s.tell_cached(one, "its blocks were cached as passing, or with other counts: a key leaves something out")
   }
   half.told = now
-  if holds { KeptTrials.put(&kept, half.key, now) }
+  if holds { CachedTrials.put(&cache, half.key, now) }
 }
 
 // What came of both sides, whose blocks and inputs are the same.
@@ -3264,16 +3275,16 @@ export positional fn begin_exam(s: &Session, at: u32, runs: bool, x: &Exam) {
       if (s.parts.get(find(&s, link.name) else nowhere) else Part()).state != .checked { return }
     }
   }
-  let nothing = stack(KeptResults.Results)
-  let kept = &s.results_at(s.wholes)[0] else &nothing
+  let nothing = stack(ResultCaches.Cache)
+  let cache = &s.results_at(s.wholes)[0] else &nothing
   // Whoever keeps what the checker works out wants to have it.
-  x.is_asked = runs and kept.is_open and not s.keeps
+  x.is_asked = runs and cache.is_open and not s.keeps
   x.runs = runs
   let marks: &[bool] = s.room.zeros(if x.is_asked then s.parts.count else 0)
   x.key = if x.is_asked then s.texts_key(at, &marks) else ""
   x.marks = marks
-  x.is_known = KeptTrials.find(&kept, x.key, &x.was)
-  x.is_open = not x.is_known or kept.proves
+  x.is_known = CachedTrials.find(&cache, x.key, &x.was)
+  x.is_open = not x.is_known or cache.verifies
 }
 
 /// Has [x] be as [begin_exam] left it.
@@ -3340,10 +3351,10 @@ positional fn open_desk(s: &Session, of: &Session) -> bool {
   s.mended = of.mended
   s.makes = of.makes
   s.before = of.before
-  s.shelf = of.shelf
+  s.cache = of.cache
   s.watch = of.watch
   s.held = of.held
-  s.proves = of.proves
+  s.verifies = of.verifies
   s.host = of.host
   s.front = of.front
   s.web_front = of.web_front
@@ -3417,29 +3428,29 @@ positional fn prepare_blocks(s: &Session, x: &Exam, code: &TrialCode.Code) -> bo
   }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
-  let nothing = stack(KeptResults.Results)
-  let kept = &s.results_at(s.trials)[0] else &nothing
-  x.code_key.why = .unkept
-  if kept.is_open {
-    let text = KeptDigests.digest(&s.trial, c.tree.tokens.source)
-    KeptTrials.key_of(&c, &s.merge.to, &s.trial, text, &x.code_key)
+  let nothing = stack(ResultCaches.Cache)
+  let cache = &s.results_at(s.trials)[0] else &nothing
+  x.code_key.why = .uncached
+  if cache.is_open {
+    let text = CacheDigests.digest(&s.trial, c.tree.tokens.source)
+    CachedTrials.key_of(&c, &s.merge.to, &s.trial, text, &x.code_key)
   }
   x.is_counted = true
-  x.came = if right == .passed and x.code_key.why != .none and x.code_key.why != .unkept then .keyless else right
+  x.came = if right == .passed and x.code_key.why != .none and x.code_key.why != .uncached then .keyless else right
   if s.host.native or s.host.web == null {
     var host = s.host
     host.web = null
-    s.look_up(&kept, s.front, host, x.code_key.digest, &x.native)
+    s.look_up(&cache, s.front, host, x.code_key.digest, &x.native)
   }
   if s.host.web != null {
     var host = s.host
     host.native = false
-    s.look_up(&kept, s.web_front, host, x.code_key.digest, &x.web)
+    s.look_up(&cache, s.web_front, host, x.code_key.digest, &x.web)
   }
   x.code_key.digest = ""
   // Which names stand for what beside the code is not in the key, so that is asked again.
   let is_known = x.native.is_known or x.web.is_known
-  if is_known and (kept.proves or not KeptTrials.are_told(&c, &s.merge.to, &s.trial)) {
+  if is_known and (cache.verifies or not CachedTrials.are_told(&c, &s.merge.to, &s.trial)) {
     x.native.is_open = x.native.is_asked
     x.web.is_open = x.web.is_asked
   }
@@ -3554,8 +3565,8 @@ export positional fn end_exam(s: &Session, x: &Exam, code: &TrialCode.Code) {
 /// Tells what came of [x], in the order of the modules. [to] counts its blocks. If [Exam.is_short] nothing is known.
 export positional fn take_exam(s: &Session, x: &Exam, to: &Tried.Told) {
   let one = &s.parts.used()[x.at] else { return }
-  let nothing = stack(KeptResults.Results)
-  let kept = &s.results_at(s.wholes)[0] else &nothing
+  let nothing = stack(ResultCaches.Cache)
+  let cache = &s.results_at(s.wholes)[0] else &nothing
   if x.is_known and not x.is_open {
     s.tried.count_whole(x.was)
     Tried.add(&to, x.was)
@@ -3585,15 +3596,16 @@ export positional fn take_exam(s: &Session, x: &Exam, to: &Tried.Told) {
       let holds = x.failures.count == 0
       var part = x.told
       part.web = false
-      s.keep_half(&trials, one, &x.native, part, holds)
-      // The counts of both are the same but for how they ran, and are kept with those of the processor if it ran them.
+      s.cache_half(&trials, one, &x.native, part, holds)
+      // The counts of both are the same but for how they ran, and are cached with those of the processor if it ran
+      // them.
       part = x.told
       if x.native.is_asked {
         let nothing_told = stack(Tried.Told)
         part = nothing_told
         part.web = x.told.web
       }
-      s.keep_half(&trials, one, &x.web, part, holds)
+      s.cache_half(&trials, one, &x.web, part, holds)
       x.told = both(x.native, x.web)
       if not holds { came = .failed }
     }
@@ -3602,13 +3614,13 @@ export positional fn take_exam(s: &Session, x: &Exam, to: &Tried.Told) {
   Tried.add(&to, x.told)
   let is_covered = came == .passed and x.is_covered
   if x.is_known and (not is_covered or x.told != x.was) {
-    kept.drop(x.key)
-    s.tell_kept(
+    cache.drop(x.key)
+    s.tell_cached(
       one,
-      "its texts were kept as passing with nothing to say, or with other counts: a key leaves something out",
+      "its texts were cached as passing with nothing to say, or with other counts: a key leaves something out",
     )
   }
-  if is_covered { KeptTrials.put(&kept, x.key, x.told) }
+  if is_covered { CachedTrials.put(&cache, x.key, x.told) }
   if x.is_asked and came == .remarked { sat(s.tried.remarked += 1) }
   if x.is_asked and came == .passed and not is_covered { sat(s.tried.open += 1) }
 }
@@ -3624,16 +3636,16 @@ positional fn texts_key(s: &Session, at: u32, marks: &[bool]) -> [u8] {
     for k in 0..s.parts.count { s.room.push(&s.texts.parts, s.text_part(k)) }
     let beyond = stack(Lists.List([u8]))
     for one in s.beyond.used() { s.room.push(&beyond, one.name) }
-    s.texts.begin(s.own, s.front, KeptTrials.host_words(&s.room, s.host), beyond.used(), &s.room)
+    s.texts.begin(s.own, s.front, CachedTrials.host_words(&s.room, s.host), beyond.used(), &s.room)
   }
   s.trial_arena.reset(0)
   s.trial.open(&s.trial_arena.source)
   return s.room.copy(s.texts.key_of(at, &marks, &s.trial))
 }
 
-// What [KeptWholes] has to know of the part at [at].
-positional fn text_part(s: &Session, at: u32) -> KeptWholes.Part {
-  let one = s.parts.get(at) else { return KeptWholes.Part() }
+// What [CachedWholes] has to know of the part at [at].
+positional fn text_part(s: &Session, at: u32) -> CachedWholes.Part {
+  let one = s.parts.get(at) else { return CachedWholes.Part() }
   let leads = stack(Lists.List(u32))
   // What it calls through an interface is the code of whoever implements that.
   for name in s.uses(at) {
@@ -3642,7 +3654,7 @@ positional fn text_part(s: &Session, at: u32) -> KeptWholes.Part {
   }
   for name in uncalled { if let other = find(&s, name) { s.room.push(&leads, other) } }
   if one.implements != "" { s.room.push(&leads, find(&s, one.implements) else nowhere) }
-  return KeptWholes.Part(
+  return CachedWholes.Part(
     name = one.name,
     sort = u8(one.sort),
     implements = one.implements,
@@ -3684,7 +3696,7 @@ positional fn is_within(s: &Session, at: u32, made: &Checker.Checked, marks: [bo
 export enum Came: u8 {
   failed = 0     // Something is wrong, or nobody asked whether there is.
   remarked = 1   // All is right, and something was said of it.
-  keyless = 2    // All is right, and follows from what no key has ([KeptTrials.Why]).
+  keyless = 2    // All is right, and follows from what no key has ([CachedTrials.Why]).
   passed = 3
 }
 
@@ -3759,7 +3771,7 @@ export positional fn called_by(s: &Session, at: u32, own: &Pir.Module, faces: bo
   while next < all.count bound nowhere {
     let k = all.used()[next] else { break }
     next += 1
-    let m = if k == at then &own else &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module
+    let m = if k == at then &own else &CachedModules.made_at((s.parts.get(k) else Part()).made)[0].module
     for e in m.externals.used() {
       if e.convention != .puck { continue }
       let library = Pir.text(of = &m, symbol = e.library)
@@ -3791,7 +3803,7 @@ export positional fn link_into(
   let others = all.used()[1..] else []
   for k in others { Merged.link(&g, name_of(s.parts.used(), k)) }
   Merged.add(&g, &own, true, at, [])
-  for k in others { Merged.add(&g, &KeptModules.made_at((s.parts.get(k) else Part()).made)[0].module, false, k, []) }
+  for k in others { Merged.add(&g, &CachedModules.made_at((s.parts.get(k) else Part()).made)[0].module, false, k, []) }
   let m = &g.to
   let kept = stack(Lists.List(u32))
   for name in roots { s.room.push(&kept, Merged.symbol_in(&g.room, &m, name)) }
@@ -3812,7 +3824,7 @@ export fn reached(s: &Session, first: u32, to: &Lists.List(u32)) {
   while open.count > 0 bound nowhere {
     let last = &open.used()[open.count - 1] else { break }
     let one = s.parts.get(last.part) else { break }
-    let m = &KeptModules.made_at(one.made)[0].module
+    let m = &CachedModules.made_at(one.made)[0].module
     // First what it imports or names, and then what its code calls without that.
     let nth = last.next
     sat(last.next += 1)

@@ -9,13 +9,14 @@ import Blueprints
 import Building
 import Builds
 import Bytes
+import CacheDigests
 import CardTimes
-import Cas
+import ContentStore
+import FileErrors
 import Holdings
 import Identities
 import Images
 import Installs
-import KeptDigests
 import Linking
 import Lists
 import MachineNames
@@ -29,10 +30,11 @@ import Programs
 import ReplayFiles
 import Resources
 import Root
+import SessionCache
 import Sessions
 import Sha256
 import Shell
-import Shelves
+import StorePaths
 import Supplies
 import Systems
 import Texts
@@ -146,11 +148,11 @@ positional fn checked(
   }
   if not Workspace.give(&m, &l, &s, paths) { return false }
   s.makes = true
-  if not Shelves.check(&m, &s, out) {
+  if not SessionCache.check(&m, &s, out) {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return false
   }
-  Shelves.put(&m, &s, out)
+  SessionCache.put(&m, &s, out)
   return not Messages.say(&m, &s)
 }
 
@@ -322,7 +324,7 @@ positional fn clear(m: &Shell.Shell, root: [u8]) {
 positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
 
 // What the store said last of a file that it could not open or write.
-positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = Cas.failure()) }
+positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) }
 
 // How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
 const most_name: u64 = 32
@@ -341,7 +343,7 @@ export positional fn store_of(room: &Supplies.Supply, out: [u8], worlds: [Shell.
   if all.count <= most_name { return room.joined([out, "/run/", all.used()]) }
   let first = (worlds[0] else Shell.Path()).text
   let front = first[0..min(length(first), most_front)]
-  let digest = room.hex(KeptDigests.digest(&room, all.used()))
+  let digest = room.hex(CacheDigests.digest(&room, all.used()))
   let more = room.decimal(sat(length(worlds) - 1))
   return room.joined([out, "/run/", front, "+", more, "-", digest[0..min(length(digest), most_digest)]])
 }
@@ -453,7 +455,7 @@ positional fn remake(
     }
     s.makes = true
     b.through = p.through
-    if Shelves.check(&m, &s, p.out) and not Messages.say(&m, &s) {
+    if SessionCache.check(&m, &s, p.out) and not Messages.say(&m, &s) {
       let _ = compose_all(&m, &s, &b, stack(Lists.List(Builds.World)))
     }
   }
@@ -686,7 +688,7 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
     room.push(&others, Shell.Path(text = room.copy(path)))
   }
   w.others = others
-  KeptDigests.hash(all.used(), w.seen)
+  CacheDigests.hash(all.used(), w.seen)
 }
 
 // The digest of the files that [w] follows, with their names, in the order in which [Workspace.give] gives them.
@@ -698,7 +700,7 @@ positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pe
   let all = stack(Lists.List(u8))
   for one in files.used() { put_file(&m, &all, m.shown(one.text), m.read(one.text) else "") }
   for one in w.others.used() { put_file(&m, &all, one.text, m.read(m.whole(one.text)) else "") }
-  KeptDigests.hash(all.used(), to)
+  CacheDigests.hash(all.used(), to)
   m.arena.reset(mark)
 }
 
@@ -753,7 +755,7 @@ positional fn edit(
     Building.resume(&m, &s, p.root, p.objects)
     s.makes = true
     times[0] = Shell.now()
-    let is_checked = Shelves.check(&m, &s, p.out) and not m.lacks()
+    let is_checked = SessionCache.check(&m, &s, p.out) and not m.lacks()
     times[1] = Shell.now()
     if not is_checked {
       let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
@@ -796,7 +798,7 @@ positional fn edit(
     }
   }
   times[2] = Shell.now()
-  Shelves.put(&m, &s, p.out)
+  SessionCache.put(&m, &s, p.out)
   b.say_counts(&s)
   let tells = b.tells
   b.close()
@@ -1027,19 +1029,19 @@ positional fn make_store(
       third = "` are longer than the system takes; `--out` names a folder with a shorter one",
     )
   }
-  // [Cas.enter] does the same for the name of the store.
+  // [ContentStore.enter] does the same for the name of the store.
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let running = ended(&m, m.room.joined([p.root, "/running"]))
   m.running = Os.lock_file(path = running)
   if m.running == 0 {
     if Os.in_use() { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
-    let _ = Cas.note(what = "lock", path = running)
+    let _ = FileErrors.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
   if o.fresh { clear(&m, p.root) }
-  Cas.set_root(at = ended(&m, p.root))
-  if Cas.enter(create = true) != .good {
+  StorePaths.set_root(at = ended(&m, p.root))
+  if ContentStore.enter(create = true) != .good {
     return Workspace.refuse(
       first = "the disk of `",
       second = p.root,
@@ -1094,10 +1096,10 @@ positional fn make_store(
     return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")
   }
   s.makes = true
-  if not Shelves.check(&m, &s, out) {
+  if not SessionCache.check(&m, &s, out) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
-  Shelves.put(&m, &s, out)
+  SessionCache.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
   b.doubts = true
   if not b.open(&m, out, p.objects) {

@@ -27,7 +27,7 @@ export enum Refusal: u32 {
   damaged = 120
   /// Channel did not supply a required object.
   missing = 200
-  /// Local store could not read or store a required object; inspect the failure that Cas recorded.
+  /// Local store could not read or store a required object; inspect the failure that ContentStore recorded.
   store = 211
   /// First-install manifest stub digest does not match the pinned launcher digest.
   other_stub = 230

@@ -190,7 +190,7 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On Linux a save [begins to write each file](../src/stub/cas.puck) as soon as it
+On Linux a save [begins to write each file](../src/stub/store/durablefiles.puck) as soon as it
 has its bytes, and syncs all files and then their directories before the next
 step that relies on them. So it waits for few flushes, and not for what other
 programs write, as `syncfs` would. Windows flushes each file by itself.
@@ -255,7 +255,7 @@ across worlds. The first tick to modify an uncopied page must copy it first.
    A round already applied by this process can stay until replaced.
 2. Write snapshots and checkpoints to `saves/` and draft `round` in `tmp/`.
    Sync them together with the preceding index changes.
-   Before that, [sync the objects](../src/stub/cas.puck) that this process
+   Before that, [sync the objects](../src/stub/store/contentstore.puck) that this process
    opened and has not synced yet, since `puckc run` writes plans without waiting.
    A world runs from no others, so every indexed save can be loaded.
 3. Under `lock`, recheck the predecessor of each entry. Retry on change.

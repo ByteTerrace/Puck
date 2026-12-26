@@ -546,7 +546,7 @@ async function start() {
   // What an older release kept of its work says nothing to this one. The saves stay.
   const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
   if (is_new) {
-    kept.clear('/out/c/');
+    kept.clear('/out/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
@@ -571,13 +571,13 @@ async function start() {
   // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
   const author = async (...more) => {
     const mine = turn, own = player, { files } = await author_parts();
-    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/c/')];
+    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/cache/')];
     if (mine !== turn) return;
     const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...(card ? [] : ['--headless'])];
     const made = await puckc(words, all, own, changed => {
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
-      kept.write(changed.filter(([path]) => path.startsWith('/out/c/')));
+      kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
       kept.write(of_store.filter(([path]) => !path.endsWith('/running')));
     });
     if (mine !== turn) { made.worker.terminate(); return; }

@@ -19,6 +19,8 @@
 /// ([Place]): the time of a row is the mean over these, and how far they are apart says how far another run may lie.
 raw module Measuring
 import Bytes
+import CachedModules
+import CachedProofs
 import Checking
 import Columns
 import Commands
@@ -27,8 +29,6 @@ import Excerpts
 import Inliner
 import Json
 import JsonRooms
-import KeptModules
-import KeptProofs
 import Lists
 import Messages
 import Os
@@ -37,9 +37,9 @@ import Probes
 import Random
 import Runs
 import Samples
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Shifts
 import SplitMix64
 import Supplies
@@ -394,7 +394,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
-  if not Shelves.check_here(&m, &s, false) {
+  if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   let modules = stack(Lists.List(Asked))
@@ -555,8 +555,8 @@ positional fn rows_of(
   var rows: u32 = 0
   if lines {
     if part.made == 0 { return 0 }
-    let facts = stack(Lists.List(KeptProofs.Fact))
-    KeptProofs.read_facts(&m.room, KeptModules.made_at(part.made)[0].facts, &facts)
+    let facts = stack(Lists.List(CachedProofs.Fact))
+    CachedProofs.read_facts(&m.room, CachedModules.made_at(part.made)[0].facts, &facts)
     for fact in facts.used() {
       if function != "" and plain(fact.name) != plain(function) { continue }
       let row = stack(Row)
@@ -702,7 +702,7 @@ positional fn time_line(w: &Work, m: &Shell.Shell, s: &Sessions.Session, at: u32
   let roots = stack([[u8]; 1])
   roots[0] = name
   s.merge.stages = true
-  if s.link_into(at, &KeptModules.made_at(part.made)[0].module, roots, true, &s.merge, &s.code, &s.made) == 0 {
+  if s.link_into(at, &CachedModules.made_at(part.made)[0].module, roots, true, &s.merge, &s.code, &s.made) == 0 {
     row.why = "its code cannot be put together"
     return
   }

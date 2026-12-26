@@ -1,4 +1,4 @@
-/// That a module passed, for the next time that somebody checks the same texts. [KeptTrials] knows the blocks of a
+/// That a module passed, for the next time that somebody checks the same texts. [CachedTrials] knows the blocks of a
 /// module by the code that they reach. To make that code the module has to be checked with its blocks, and put together
 /// with all that it calls. The key here is of what all of that follows from, so nothing of it is done for a module that
 /// is known:
@@ -11,8 +11,8 @@
 /// texts and from those of all that they import or name in turn. So the key has
 ///
 /// - which compiler this is, the whole of it: any part can change what the checker makes of a text,
-/// - what makes and runs the machine code of a trial, and the number that indexes hash from ([KeptTrials.front_of]),
-/// - what runs it, with all that the processor answers ([KeptTrials.host_words]),
+/// - what makes and runs the machine code of a trial, and the number that indexes hash from ([CachedTrials.front_of]),
+/// - what runs it, with all that the processor answers ([CachedTrials.host_words]),
 /// - which modules there are, in their order, by their names, their sorts and the interfaces that they implement, also
 ///    those of the library that nobody reads. The checker sees all of these names, whatever the module imports. By them
 ///    the parsed text alone says which modules it names without an `import` ([Mentions]),
@@ -20,17 +20,17 @@
 ///    they import or name, what the language calls by itself, whose code they call, and who implements an interface,
 /// - whether the `migrate` of one of them is done.
 ///
-/// It has nothing that was made of a text, such as an interface or the key of a module that was kept. So a mistake of
-/// what keeps modules ([Sessions]) goes no further here than it would go without this.
+/// It has nothing that was made of a text, such as an interface or the key of a module that was cached. So a mistake of
+/// what caches modules ([Sessions]) goes no further here than it would go without this.
 ///
 /// Whoever puts a result in looks first whether all that the check looked into has a mark, and all whose code was put
 /// into the trial. A checker that begins to read of another module than these leaves the module without a result, and
 /// not with one whose key leaves something out. The result is only of a module of which nothing was said, not even a
 /// remark. Who takes it says nothing, and counts its blocks.
-module KeptWholes
+module CachedWholes
 import Arenas
-import KeptDigests
-import KeptSteps
+import CacheDigests
+import CachedSteps
 import Lists
 import Pens
 import Supplies
@@ -70,7 +70,7 @@ export positional fn begin(
   if compiler == "" or front == "" { return }
   let w = stack(Pens.Pen)
   w.write(&room.from)
-  let _ = w.word(u32(KeptSteps.Of.whole))
+  let _ = w.word(u32(CachedSteps.Of.whole))
   let _ = w.digest(compiler)
   let _ = w.digest(front)
   let _ = w.list(items = host, each = (one) { w.word(one) })
@@ -81,7 +81,7 @@ export positional fn begin(
     let _ = w.string(one.implements)
   }
   for name in beyond { let _ = w.string(name) }
-  if w.is_whole() { p.front = KeptDigests.digest(&room, w.text.used()) }
+  if w.is_whole() { p.front = CacheDigests.digest(&room, w.text.used()) }
 }
 
 /// The key of the part at [first], or nothing if it has none. [marks], one for each part, get which ones it leads to,
@@ -114,7 +114,7 @@ export positional fn key_of(p: &Program, first: u32, marks: &[bool], room: &Supp
     let _ = w.digest(one.text)
     let _ = w.flag(one.is_settled)
   }
-  return if w.is_whole() and not room.short then KeptDigests.digest(&room, w.text.used()) else ""
+  return if w.is_whole() and not room.short then CacheDigests.digest(&room, w.text.used()) else ""
 }
 
 // What an example does to the program below, or 0 for nothing.
@@ -142,8 +142,8 @@ enum Change: u8 {
 // implements. `Own` imports `Near` in turn.
 positional fn key_after(change: Change, room: &Supplies.Supply) -> [u8] {
   let p = stack(Program)
-  let text = KeptDigests.digest(&room, "a text")
-  let another = KeptDigests.digest(&room, "another text")
+  let text = CacheDigests.digest(&room, "a text")
+  let another = CacheDigests.digest(&room, "another text")
   let names: [[u8]] = ["Top", "Near", "Far", "Face", "Own", "Aside"]
   for k in 0..u32(length(names)) {
     var one = Part(name = names[k], text = text, is_whole = true)
@@ -180,8 +180,8 @@ positional fn key_after(change: Change, room: &Supplies.Supply) -> [u8] {
     let _ = p.parts.set(index = 1, item = far)
     let _ = p.parts.set(index = 2, item = near)
   }
-  let compiler = KeptDigests.digest(&room, if change == .compiler then "one" else "two")
-  let front = KeptDigests.digest(&room, if change == .front then "one" else "two")
+  let compiler = CacheDigests.digest(&room, if change == .compiler then "one" else "two")
+  let front = CacheDigests.digest(&room, if change == .front then "one" else "two")
   let library: [[u8]] = ["Lists", "Texts"]
   p.begin(
     compiler,
@@ -221,13 +221,13 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let p = stack(Program)
-  let text = KeptDigests.digest(&room, "a text")
+  let text = CacheDigests.digest(&room, "a text")
   for k in 0..3u32 {
     let leads = stack(Lists.List(u32))
     if k == 0 { room.push(&leads, 2) }
     room.push(&p.parts, Part(name = "One", text = text, leads = leads.used(), is_whole = true))
   }
-  let digest = KeptDigests.digest(&room, "a compiler")
+  let digest = CacheDigests.digest(&room, "a compiler")
   let marks = stack([bool; 3])
   p.begin("", digest, [], [], &room)
   // Nobody knows which compiler this is.

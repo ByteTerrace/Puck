@@ -71,10 +71,10 @@ positional fn same_plans(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
     let texts: [[u8]] = [m.room.joined([home, "/worlds"]), "--platform", system.word, "--out", folder]
     for k in 0..5 { words[k] = Shell.Path(text = texts[k]) }
     // Once it also asks whether the digest of each source has all that the ticks reach ([Builds]).
-    let proved = m.proves_kept
-    m.proves_kept = system.word == systems[0].word
+    let proved = m.verifies_cache
+    m.verifies_cache = system.word == systems[0].word
     let ended = Building.compose(&m, words)
-    m.proves_kept = proved
+    m.verifies_cache = proved
     if ended != 0 { return say(&m, ["the worlds have no plan for ", system.word, "\n"]) }
   }
   let files = stack(Lists.List(Shell.Path))

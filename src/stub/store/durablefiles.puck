@@ -1,0 +1,252 @@
+/// Writes files of the store so that a reader never sees part of one and a power cut leaves the old one or the new one
+/// (`spec/channel.md` §4, `spec/release.md` §4): each is a draft under tmp/ first, which is flushed and then renamed
+/// into its place, and the directories above it are synced too.
+///
+/// The build cache of `puckc` needs none of this and has a way of its own, without a store, a lock or a flush
+/// (`Shell.write_cached`).
+///
+/// This module is `raw` because it passes paths to OS calls and has lists in OS-reserved pages.
+raw module DurableFiles
+import Bytes
+import FileAccess
+import FileErrors
+import Os
+import StoreLocks
+import StorePaths
+
+/// When what a call writes has to be on the disk: as it returns, or after the next [settle], which waits for all of it
+/// together. Then the system begins to write each file at once, so that the waits are few and short. Milliseconds from
+/// Ctrl+C to the end on a Steam Deck, and the same beside a program that writes 100 MiB a second:
+///
+///     worlds    each file at once    [settle]    each at once, busy    [settle], busy
+///          1    51                   27          49                    26
+///          8    255                  32          281                   54
+///         16    449                  50          470                   50
+///
+/// One wait for the whole file system (`syncfs`) waits for that program too: 32 worlds took 116 ms and 855 beside it,
+/// against 107 and 105 here. For 1,000 worlds it took 397 and 950, against 600 and 632.
+export enum Flush { now later }
+
+/// A temporary file being written under tmp/.
+export struct Draft {
+  file: u64
+  name: [u8; 16]       /// its random name ([draft_path])
+}
+
+struct State {
+  left: ptr            // A Left, reserved with the first path in it.
+  // Set if some of [left] could not be put on the disk when it was full. The next [settle] tells.
+  failed: bool
+  failures: u32
+}
+cell state
+
+// ---- Drafts
+
+fn draft_path(name: [u8; 16], out: &[u8; 1024]) -> ptr {
+  return StorePaths.path_of(after = "/tmp/puck-", name = name, out = &out)
+}
+
+fn note_draft(what: [u8], name: [u8; 16]) -> bool {
+  return FileErrors.note(what = what, path = draft_path(name = name, out = stack([u8; 1024])))
+}
+
+/// Opens a new temporary file under tmp/ using a zero-initialized [d]. Complete with [close] or cancel with [abandon].
+/// Returns `false` after recording any error.
+export fn begin(d: &Draft) -> bool {
+  if not StoreLocks.may_write() { return false }
+  if not StorePaths.make_folder("", "") or not StorePaths.make_folder("/tmp", "") { return false }
+  if not Os.random(to = d.name) {
+    return FileErrors.note(what = "random for", path = address(StorePaths.root()))
+  }
+  let path = draft_path(name = d.name, out = stack([u8; 1024]))
+  d.file = Os.open_new(path = path)
+  return d.file != 0 or FileErrors.note(what = "create", path = path)
+}
+
+/// Appends [bytes] to [d]. Returns `false` after recording any write error.
+export fn part(d: &Draft, bytes: [u8]) -> bool {
+  return Os.write(file = d.file, bytes = bytes) or note_draft(what = "write", name = d.name)
+}
+
+/// Closes [d] and flushes it. If that [waits], the system only begins to write it, and the caller has to leave it to
+/// [settle] by the path that it has then. Removes the temporary file and returns `false` if that fails.
+export fn close(d: &Draft, flush: Flush) -> bool {
+  let waits = waits(flush = flush)
+  if waits { Os.begin_sync(file = d.file) }
+  let durable = waits or Os.sync(file = d.file) or note_draft(what = "fsync", name = d.name)
+  Os.close(file = d.file)
+  if not durable { drop_draft(name = d.name) }
+  return durable
+}
+
+/// Closes and deletes the temporary file for [d].
+export fn abandon(d: &Draft) {
+  Os.close(file = d.file)
+  drop_draft(name = d.name)
+}
+
+/// Writes [bytes] to a file of its own under tmp/ and its name to [name]. [move_draft] puts it in its place, and
+/// [drop_draft] deletes it. Returns `false` after recording any error.
+export fn draft(bytes: [u8], name: &[u8; 16], flush: Flush) -> bool {
+  let d = stack(Draft)
+  if not d.begin() { return false }
+  if not d.part(bytes) {
+    d.abandon()
+    return false
+  }
+  if not d.close(flush) { return false }
+  name = d.name
+  return not waits(flush = flush) or sync_file(path = draft_path(name = name, out = stack([u8; 1024])), flush = flush)
+}
+
+/// Deletes the draft [name].
+export fn drop_draft(name: [u8; 16]) { let _ = Os.remove(path = draft_path(name = name, out = stack([u8; 1024]))) }
+
+/// Renames the draft [name] to [path], or deletes it and returns `false` after recording the error. Its bytes are on
+/// the disk, and [sync_move] puts its place there. On Windows the file can be at [path] even after `false`, if only the
+/// flush of the rename failed.
+export fn move_draft(name: [u8; 16], path: ptr) -> bool {
+  let from = draft_path(name = name, out = stack([u8; 1024]))
+  if FileAccess.rename(from = from, to = path) { return true }
+  drop_draft(name = name)
+  return false
+}
+
+/// Writes [bytes] via tmp/, flushes, renames onto [path], and syncs directories: whatever cuts this short, no part of a
+/// file is ever at [path]. [runs] marks the file as a program.
+export fn write_file(path: ptr, bytes: [u8], runs: bool) -> bool {
+  let name = stack([u8; 16])
+  if not draft(bytes = bytes, name = &name, flush = .now) { return false }
+  // Set execute permission before rename so a crash cannot expose a non-executable binary at path.
+  let from = draft_path(name = name, out = stack([u8; 1024]))
+  if runs and not Os.make_executable(path = from) {
+    let _ = FileErrors.note(what = "chmod", path = from)
+    drop_draft(name = name)
+    return false
+  }
+  return move_draft(name = name, path = path) and sync_move(path = path, flush = .now)
+}
+
+// ---- What waits for the disk
+
+// The paths of the files and folders that wait for [settle].
+struct Left {
+  files: u32 in 0..=files_most
+  folders: u32 in 0..=folders_most
+  file: [[u8; 1024]; files_most]
+  folder: [[u8; 1024]; folders_most]
+}
+const files_most: u32 = 1024
+const folders_most: u32 = 256
+
+/// Whether [settle] has to put on the disk what is written with [flush]. Windows writes through with the rename, and
+/// each file is flushed by itself there.
+export fn waits(flush: Flush) -> bool { return flush == .later and not Os.flushes_moves() }
+
+// Leaves the file or the folder at [path] to the next [settle] and returns `true`, or returns `false` if the caller has
+// to put it on the disk itself.
+fn leave(path: ptr, folder: bool, flush: Flush) -> bool {
+  if not waits(flush = flush) { return false }
+  let s = &State(address(state))
+  if s.left == null { s.left = Os.reserve(bytes = size(Left)) }
+  if s.left == null { return false }
+  let list = &Left(s.left)
+  let text = Bytes.borrow_c_string(p = path)
+  if folder {
+    // The files of a save lie in the same few, which come first.
+    for i in 0..min(list.folders, 64) { if Bytes.borrow_c_string(p = address(list.folder[i])) == text { return true } }
+  }
+  // Early is never wrong.
+  if list.files >= files_most or list.folders >= folders_most { s.failed = not pay(list = &list) or s.failed }
+  let to = if folder then &list.folder[min(list.folders, folders_most - 1)]
+      else &list.file[min(list.files, files_most - 1)]
+  Bytes.copy(to = address(to), from = path, count = min(length(text), 1023) + 1)
+  if folder { list.folders = min(list.folders + 1, folders_most) } else { list.files = min(list.files + 1, files_most) }
+  return true
+}
+
+// Puts all that [list] has on the disk, and empties it. The folders come last: by then most of them are there.
+fn pay(list: &Left) -> bool {
+  var good = true
+  for i in 0..list.files { good = synced(path = address(list.file[i])) and good }
+  for i in 0..list.folders { good = folder_synced(path = address(list.folder[i])) and good }
+  list.files = 0
+  list.folders = 0
+  return good
+}
+
+// Waits until the file at [path] is on the disk. One that was deleted meanwhile needs no more.
+fn synced(path: ptr) -> bool {
+  let file = FileAccess.open_read(path = path)
+  if file == 0 { return Os.absent() or FileErrors.note(what = "open", path = path) }
+  let good = Os.sync(file = file) or FileErrors.note(what = "fsync", path = path)
+  Os.close(file = file)
+  return good
+}
+
+/// Puts everything on the disk that was left to it ([Flush.later]). Returns `false` after recording any error: then
+/// nobody knows what of it is there, and all has to be written again.
+export fn settle() -> bool {
+  let s = &State(address(state))
+  if s.left == null { return true }
+  let good = pay(list = &Left(s.left)) and not s.failed
+  s.failed = false
+  if not good { s.failures = wrap(s.failures + 1) }
+  return good
+}
+
+/// How often [settle] failed. Whoever notes what is on the disk compares it: with another number nothing of that
+/// counts.
+export fn failures() -> u32 { return State(address(state)).failures }
+
+/// Puts [file], which was written at [path], on the disk with [flush]. Returns `false` if that fails.
+export fn flushed(file: u64, path: ptr, flush: Flush) -> bool {
+  if not leave(path = path, folder = false, flush = flush) { return Os.sync(file = file) }
+  Os.begin_sync(file = file)
+  return true
+}
+
+/// Puts the file at [path], which another process can have written, on the disk. Returns `false` after recording any
+/// error.
+export fn sync_file(path: ptr, flush: Flush) -> bool {
+  if leave(path = path, folder = false, flush = flush) { return true }
+  let file = FileAccess.open_over(path = path)
+  if file == 0 { return false }
+  let synced = Os.sync(file = file) or FileErrors.note(what = "fsync", path = path)
+  Os.close(file = file)
+  return synced
+}
+
+/// Makes the names in directory [path] durable, unless it is not there. Returns `false` after recording any error.
+export fn sync_dir(path: ptr, flush: Flush) -> bool {
+  return leave(path = path, folder = true, flush = flush) or folder_synced(path = path)
+}
+
+fn folder_synced(path: ptr) -> bool {
+  return Os.sync_dir(path = path) or Os.absent() or FileErrors.note(what = "fsync directory", path = path)
+}
+
+/// Makes the move of a draft to [path] durable: syncs tmp/ and every destination directory from the leaf up through
+/// root. Returns `false` after recording any error.
+export fn sync_move(path: ptr, flush: Flush) -> bool {
+  let tmp = StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; 1024]))
+  return sync_dir(path = tmp, flush = flush) and sync_name(path = path, flush = flush)
+}
+
+/// Makes the name [path] durable: syncs every directory above it from the leaf up through root. Returns `false` after
+/// recording any error.
+export fn sync_name(path: ptr, flush: Flush) -> bool {
+  let n = length(StorePaths.root())
+  var at = Bytes.c_string_length(text = path, limit = 1024)
+  while at > n bound 1024 {
+    at -= 1
+    if load(u8, path + at) == '/' {
+      store(u8, path + at, '\0')
+      let synced = sync_dir(path = path, flush = flush)
+      store(u8, path + at, '/')
+      if not synced { return false }
+    }
+  }
+  return true
+}

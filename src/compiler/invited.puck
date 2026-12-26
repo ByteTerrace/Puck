@@ -17,13 +17,16 @@
 /// go in first that save the most, up to a part of its bytes.
 ///
 /// The price is always that of the code for every processor on [Cores.low], so that both images of a module and all
-/// programs have the same functions. What it was for code that is the same is kept for all commands beside what is
+/// programs have the same functions. What it was for code that is the same is cached for all commands beside what is
 /// known of the lines with `=>` ([Linker.Linker.prices]). A checkout has those of the library, the node, the launcher,
 /// the compiler and its own worlds from the seed, so nobody weighs them again before he changes them.
 raw module Invited
 import Arenas
 import Backend
 import Blocks
+import BuildCaches
+import CachedCode
+import CachedSteps
 import CodeAhead
 import Cores
 import Costs
@@ -31,16 +34,13 @@ import CostsAhead
 import Crews
 import Edited
 import Inliner
-import KeptCode
-import KeptResults
-import KeptSteps
-import KeptStores
 import Linker
 import Lists
 import Merged
 import OwnCode
 import Pages
 import Pir
+import ResultCaches
 import Selection
 import Spans
 import Supplies
@@ -95,12 +95,12 @@ struct Bench {
   made: Edited.Written
   linker: Linker.Linker
   linked: Linker.Linked
-  store: KeptStores.Store
+  cache: BuildCaches.Cache
   cost: Costs.Cost
   has_cost: bool
 }
 
-const kept_words: u32 = 6
+const cached_words: u32 = 6
 
 /// Weighs the calls of [m] that [Inliner.gather] left, and says in [Inliner.Work.invited] which functions go in. [l]
 /// will link [m].
@@ -111,7 +111,7 @@ export positional fn run(
   by: &Pages.System,
   w: &Inliner.Work,
   l: &Linker.Linker,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Told,
 ) {
   let keys = &l.keys.steps
@@ -122,7 +122,7 @@ export positional fn run(
   let missing = stack(Lists.List(u32))
   for k in 0..told.all.count {
     let one = &told.all.used()[k] else { break }
-    if is_kept(&c, &m, &w, &l, what, &one) and not store.proves { continue }
+    if is_cached(&c, &m, &w, &l, what, &one) and not cache.verifies { continue }
     c.rows.push(&missing, k)
   }
   if missing.count != 0 { price_all(&c, &to, &m, &by, &w, &l, missing.used(), &told) }
@@ -135,7 +135,7 @@ positional fn row_of(m: &Pir.Module, w: &Inliner.Work, symbol: u32) -> Pir.Funct
 }
 
 // Notes the calls that are weighed: those of functions that something calls, once for each two functions.
-positional fn find(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &KeptSteps.Keys, told: &Told) {
+positional fn find(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &CachedSteps.Keys, told: &Told) {
   let runs: &[bool] = c.rows.zeros(m.symbols.count)
   let met: &[u32] = c.rows.zeros(m.symbols.count)
   let order = w.turn.used()
@@ -146,7 +146,7 @@ positional fn find(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &Kep
     if own.row == 0 or not (own.kept or is_run) { continue }
     told.size = sat(told.size + own.size)
     if keys.is_gone(symbol) {
-      let calls = (keys.codes[symbol] else KeptSteps.Code()).calls
+      let calls = (keys.codes[symbol] else CachedSteps.Code()).calls
       for call in calls { note(&c, &w, symbol, call / 2, call % 2 == 0, &runs, &met, &told) }
       continue
     }
@@ -208,8 +208,8 @@ positional fn limit(c: &Edited.Code, told: &Told) {
   told.all.truncate(kept)
 }
 
-// Whether the price of [one] is kept, which gets it then.
-positional fn is_kept(
+// Whether the price of [one] is cached, which gets it then.
+positional fn is_cached(
   c: &Edited.Code,
   m: &Pir.Module,
   w: &Inliner.Work,
@@ -226,11 +226,11 @@ positional fn is_kept(
   // Two that it calls can have the same code.
   keys.put(stack([keys.place(one.callee)]))
   keys.put_code(&m, row_of(&m, &w, one.callee))
-  // The machine code of both also hangs on what they name, as [KeptCode.key_of] has it.
+  // The machine code of both also hangs on what they name, as [CachedCode.key_of] has it.
   for symbol in keys.names.met.used() {
     let there = what[symbol] else Selection.Entry()
     if there.what != .function {
-      KeptCode.put_other(&keys, &m, symbol, there)
+      CachedCode.put_other(&keys, &m, symbol, there)
       continue
     }
     let f = m.functions.get(there.row) else { return false }
@@ -238,8 +238,8 @@ positional fn is_kept(
   }
   one.key = c.rows.copy(keys.done())
   if one.key == "" { return false }
-  let there = view_from_pointer(&[KeptResults.Results], l.prices, 1)[0].look(one.key) else { return false }
-  if length(there) != kept_words { return false }
+  let there = view_from_pointer(&[ResultCaches.Cache], l.prices, 1)[0].look(one.key) else { return false }
+  if length(there) != cached_words { return false }
   one.apart = long_at(there, 0)
   one.inside = long_at(there, 2)
   one.bytes = wrap(i64(long_at(there, 4)))
@@ -247,7 +247,7 @@ positional fn is_kept(
   return true
 }
 
-positional fn long_at(words: [u32], at: u32 in 0..=kept_words) -> u64 {
+positional fn long_at(words: [u32], at: u32 in 0..=cached_words) -> u64 {
   return (words[at] else 0) | (u64(words[at + 1] else 0) << 32)
 }
 
@@ -401,7 +401,7 @@ positional fn price_all(
       wrap(u32(one.bytes)),
       wrap(u32(one.bytes >> 32))
     ])
-    if let had = view_from_pointer(&[KeptResults.Results], l.prices, 1)[0].look(one.key) {
+    if let had = view_from_pointer(&[ResultCaches.Cache], l.prices, 1)[0].look(one.key) {
       if had != words { l.keys.steps.wrong = one.caller }
     }
     l.room.push(&l.asked, Linker.Price(key = l.room.copy(one.key), words = words))
@@ -413,8 +413,8 @@ positional fn open(b: &Bench, by: &Pages.System, l: &Linker.Linker) -> bool {
   b.code.room.open(&b.code.arena.source)
   b.code.rows.open(&b.arena.source)
   // Only so [CodeAhead] can hand over what its threads make.
-  if not b.store.open(by = &by) { return false }
-  let _ = b.store.begin("invited")
+  if not b.cache.open(by = &by) { return false }
+  let _ = b.cache.begin("invited")
   b.linker.rules = l.terms.used()
   b.linker.crew = l.crew
   return b.linker.open(target = Backend.Target(executable = false, platform = .win64, upper = false), by = &by)
@@ -423,7 +423,7 @@ positional fn open(b: &Bench, by: &Pages.System, l: &Linker.Linker) -> bool {
 positional fn close(b: &Bench) {
   if b.has_cost { b.cost.close() }
   b.linker.close()
-  b.store.close()
+  b.cache.close()
   b.code.arena.close()
   b.arena.close()
 }
@@ -435,7 +435,7 @@ positional fn price_in(
   m: &Pir.Module,
   by: &Pages.System,
   w: &Inliner.Work,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
   missing: [u32],
   crew: Crews.Crew,
   told: &Told,
@@ -532,13 +532,13 @@ positional fn ask(
   let r = &b.code.rows
   // A struct of many words goes by its address here too.
   let stays: &[bool] = r.zeros(own.symbols.count)
-  let store = stack(KeptStores.Store)
-  Blocks.run(&b.code, &b.made, &own, stays, &stack(Blocks.Work), &stack(Inliner.Work), &b.linker.keys.steps, &store)
+  let cache = stack(BuildCaches.Cache)
+  Blocks.run(&b.code, &b.made, &own, stays, &stack(Blocks.Work), &stack(Inliner.Work), &b.linker.keys.steps, &cache)
   let l = &b.linker
   l.names = Selection.index(&l.room, &own)
-  CodeAhead.run(&l, &own, &b.store)
+  CodeAhead.run(&l, &own, &b.cache)
   let why = stack(Texts.Writer(to = stack([u8; 512])))
-  if not Linker.link(&l, &own, asked, &b.linked, &b.store, &why) { return }
+  if not Linker.link(&l, &own, asked, &b.linked, &b.cache, &why) { return }
   b.has_cost = b.cost.open(linked = &b.linked, m = &own, core = Cores.low, by = &by)
   if not b.has_cost { return }
   // Two for each call: the caller with the call, and with a copy in its place.
@@ -610,7 +610,7 @@ example {
 }
 
 // Has the calls that [pick] marks go in.
-positional fn choose(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &KeptSteps.Keys, told: &Told) {
+positional fn choose(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &CachedSteps.Keys, told: &Told) {
   let all = &told.all.used()
   pick(&c.rows, &all, sat(sat(sat(told.size * bytes_each) * growth) / 1000 + floor))
   w.invited = c.rows.zeros(m.symbols.count)

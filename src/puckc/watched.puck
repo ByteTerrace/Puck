@@ -5,7 +5,7 @@
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them.
 raw module Watched
-import KeptDigests
+import CacheDigests
 import Lists
 import Os
 import Running
@@ -114,7 +114,7 @@ positional fn held(m: &Shell.Shell, store: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   for file in files.used() {
     if Texts.ends_with(text = file.text, end = "/log.txt") { continue }
-    let digest = m.room.hex(KeptDigests.digest(&m.room, m.read(file.text) else ""))
+    let digest = m.room.hex(CacheDigests.digest(&m.room, m.read(file.text) else ""))
     m.room.push_all(&all, m.room.joined([file.text, " ", digest, "\n"]))
   }
   return all.used()

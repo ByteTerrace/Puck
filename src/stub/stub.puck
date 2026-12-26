@@ -18,17 +18,19 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, ChannelDownloads, Codes, Cpu, Faults, Gates, Heads, Host, Identities, ImageStamps, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, LauncherPrograms, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
+import FileAccess
 import Os
 import Bytes
-import Cas
 import Codes
 import Cpu
 import Plan
 import Map
 import Host
 import Saves
+import StoreLocks
+import StorePaths
 import Team
 import Pool
 import Release
@@ -291,7 +293,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     Terminal.say_failure(text = "the store could not keep which code belongs to which plan", after = "\n")
   }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
-  Cas.drop(file = accepted.rest)
+  FileAccess.drop(file = accepted.rest)
   return if ready == .good then l.run_node(&asked.plays) else u32(ready)
 }
 
@@ -397,7 +399,7 @@ fn add_row(l: &Launch, of: &Installs.World, plan: [u8; 32]) -> bool {
 // Locks and appends every world that runs by itself and that the release manifest supports.
 fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8]) -> Exit {
   var elsewhere = false
-  let until = Cas.waits_until()
+  let until = FileAccess.waits_until()
   let id = stack([u8; 32])
   let plan = stack([u8; 32])
   for i in 0..length(worlds) {
@@ -405,7 +407,7 @@ fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8]) -> Exit {
     let family = Identities.family(of = &of)
     if not Release.plan_of(text = text, kind = "world", name = family, plan = plan) { continue }
     of.world_id(id)
-    match Cas.take_world(id = id, until = until) {
+    match StoreLocks.take_world(id = id, until = until) {
       taken { }
       busy {
         say_world(
@@ -516,9 +518,9 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
 // Reads which data the worlds of this store are given (`spec/release.md` §4): the file `data` has a line for each, with
 // its name and the digest of the object with its bytes. Returns how many there are, none without the file.
 fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_most {
-  let path = Cas.path_of(after = "/data", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/data", name = "", out = stack([u8; 1024]))
   let file = stack(Texts.Cursor)
-  if Cas.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
+  if FileAccess.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
   var count: u32 in 0..=Boots.given_most = 0
   var left = file.rest
   for turn in 0..1024 {
@@ -533,14 +535,14 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
     Views.copy(to = one.name, from = line[0..blank]) else { continue }
     if Texts.read_hex(text = line[blank + 1..], to = one.digest) { count += 1 }
   }
-  Cas.drop(file = file.rest)
+  FileAccess.drop(file = file.rest)
   return count
 }
 
 // Runs the node and handles hot swaps: closes gates and parks workers (Host.swap_begin), maps the new plan, switches
 // execution (Host.swap_end), and only then unmaps the previous plan.
 fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
-  let host = Host.table(directory = address(Cas.root()))
+  let host = Host.table(directory = address(StorePaths.root()))
   // The node runs its ticks on this thread, and gets others for the rest.
   Os.name_thread(name = "ticks")
   if host == null { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }

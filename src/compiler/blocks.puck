@@ -22,15 +22,15 @@
 /// a type open, whose parameters [Closed] names as the members that they are. What the others are called with stays as
 /// `spec/abi.md` says.
 module Blocks
+import BuildCaches
+import CachedSteps
 import Edited
 import Inliner
-import KeptSteps
 import Kinds
 import Lists
 import Pir
 import Regions
 import Spans
-import KeptStores
 import StructCopies
 import Unused
 
@@ -144,7 +144,7 @@ export struct Work {
 }
 
 /// Does the functions of [m]. Those that [stays] has, by symbol, are called from elsewhere too. If [keys] was opened to
-/// keep what passes make, one that follows from the same as in an earlier build comes from [store], and [t] is what
+/// cache what passes make, one that follows from the same as in an earlier build comes from [cache], and [t] is what
 /// [Inliner.run] left. [w] is empty, and [again] needs what is in it afterwards.
 export positional fn run(
   c: &Edited.Code,
@@ -153,12 +153,12 @@ export positional fn run(
   stays: [bool],
   w: &Work,
   t: &Inliner.Work,
-  keys: &KeptSteps.Keys,
-  store: &KeptStores.Store,
+  keys: &CachedSteps.Keys,
+  cache: &BuildCaches.Cache,
 ) {
   w.all = c.rows.zeros(m.symbols.count)
   for f in m.functions.used() {
-    for call in (if keys.is_gone(f.name) then (keys.codes[f.name] else KeptSteps.Code()).calls else []) {
+    for call in (if keys.is_gone(f.name) then (keys.codes[f.name] else CachedSteps.Code()).calls else []) {
       if call % 2 != 0 { if let own = &w.all[call / 2] { own.touches = true } }
     }
   }
@@ -181,9 +181,9 @@ export positional fn run(
     let f = m.functions.used()[k] else { break }
     let own = w.all[f.name] else { return }
     if not is_asked(&w, &m, &keys, own, f) { continue }
-    if keys.keeps {
+    if keys.caches {
       put_read(&keys, &w, &m, own, f)
-      if keys.take(&c, &store, &m, k, false, &numbers) {
+      if keys.take(&c, &cache, &m, k, false, &numbers) {
         if let row = &w.all[f.name] { row.touches = numbers.get(0) == 1 }
         if own.changes { put_head(&c, &m, own, k, numbers.used()[1..] else []) }
         continue
@@ -194,8 +194,8 @@ export positional fn run(
     let is_touched = w.blocks.count != 0
     numbers.count = 0
     c.rows.push(&numbers, if is_touched then 1 else 0)
-    if keys.keeps and own.changes { tell_head(&c, &m, k, &numbers) }
-    keys.give(&store, &m, k, numbers.used(), true)
+    if keys.caches and own.changes { tell_head(&c, &m, k, &numbers) }
+    keys.give(&cache, &m, k, numbers.used(), true)
     c.tidy(&m, false)
     if let row = &w.all[f.name] { row.touches = is_touched }
   }
@@ -203,14 +203,14 @@ export positional fn run(
 }
 
 /// Has the module have the function in row [row] of [m] as [run] left it, if it has only the head: for whoever makes
-/// the machine code of it and finds nothing kept.
+/// the machine code of it and finds nothing cached.
 export positional fn again(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   w: &Work,
   t: &Inliner.Work,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
   row: u32,
 ) {
   let f = m.functions.get(row) else { return }
@@ -220,12 +220,12 @@ export positional fn again(
   Inliner.tell_again(&c, &to, &m, &t, f.name, row, &keys)
   if is_one and not make_row(&c, &to, &w, &m, own, row) { return }
   let now = m.functions.get(row) else { return }
-  keys.expect(&m, now, (keys.codes[f.name] else KeptSteps.Code()).digest)
+  keys.expect(&m, now, (keys.codes[f.name] else CachedSteps.Code()).digest)
   c.tidy(&m, false)
 }
 
 // Whether the pass has something to do with [f]: it takes or gives something else now, or one that it calls does.
-positional fn is_asked(w: &Work, m: &Pir.Module, keys: &KeptSteps.Keys, own: Own, f: Pir.Function) -> bool {
+positional fn is_asked(w: &Work, m: &Pir.Module, keys: &CachedSteps.Keys, own: Own, f: Pir.Function) -> bool {
   if f.effect == .gpu or length(w.parts.used()) == 0 { return false }
   return own.changes or calls_any(&w, &m, &keys, f, (one) { one.changes })
 }
@@ -234,11 +234,11 @@ positional fn is_asked(w: &Work, m: &Pir.Module, keys: &KeptSteps.Keys, own: Own
 positional fn calls_any(
   w: &Work,
   m: &Pir.Module,
-  keys: &KeptSteps.Keys,
+  keys: &CachedSteps.Keys,
   f: Pir.Function,
   holds: fn(one: Own) -> bool,
 ) -> bool {
-  let calls = if keys.is_gone(f.name) then (keys.codes[f.name] else KeptSteps.Code()).calls else []
+  let calls = if keys.is_gone(f.name) then (keys.codes[f.name] else CachedSteps.Code()).calls else []
   return any(for call in calls { call % 2 == 0 and holds(one = w.all[call / 2] else Own()) })
       or any(for s in f.steps.each(m.steps.used()) { s.op == .call and holds(one = w.all[s.symbol] else Own()) })
 }
@@ -284,14 +284,14 @@ positional fn put_head(c: &Edited.Code, m: &Pir.Module, own: Own, row: u32, told
 
 // Puts into the key all that [make] reads: the steps of [f], what it takes and gives now, and the same of those that it
 // calls.
-positional fn put_read(keys: &KeptSteps.Keys, w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) {
+positional fn put_read(keys: &CachedSteps.Keys, w: &Work, m: &Pir.Module, own: Own, f: Pir.Function) {
   keys.begin(.blocks)
   keys.put_code(&m, f)
   put_own(&keys, &w, own)
   for symbol in keys.names.met.used() { put_own(&keys, &w, w.all[symbol] else Own()) }
 }
 
-positional fn put_own(keys: &KeptSteps.Keys, w: &Work, own: Own) {
+positional fn put_own(keys: &CachedSteps.Keys, w: &Work, own: Own) {
   keys.put(stack([if own.changes then 1 else 0]))
   if not own.changes { return }
   keys.put(stack([own.gives, own.parts.count]))
@@ -349,7 +349,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
 }
 
 // Has each function that has blocks, or calls one that has, say that it reads and writes memory.
-positional fn raise(w: &Work, m: &Pir.Module, keys: &KeptSteps.Keys) {
+positional fn raise(w: &Work, m: &Pir.Module, keys: &CachedSteps.Keys) {
   var again = true
   while again bound nowhere {
     again = false

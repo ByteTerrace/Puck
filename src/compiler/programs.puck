@@ -6,7 +6,7 @@
 ///     work.begin("Game")
 ///     work.join("Lists")
 ///     session.hand_over(reached, &work.merge)
-///     let file = work.write(who = &who, window = false, store = &store, told = &told)
+///     let file = work.write(who = &who, window = false, cache = &cache, told = &told)
 ///     work.close()
 ///
 /// With [require_upper] all code of the program is that of the upper target, and it does not start on a processor or a
@@ -14,13 +14,14 @@
 raw module Programs
 import Backend
 import Blocks
+import BuildCaches
+import CachedSteps
 import CodeAhead
 import Edited
 import Elf
 import Executables
 import Inliner
 import Invited
-import KeptSteps
 import Linker
 import Lists
 import Merged
@@ -32,7 +33,6 @@ import PirText
 import Resources
 import Selection
 import Spans
-import KeptStores
 import Supplied
 import Swaps
 import Texts
@@ -255,9 +255,9 @@ positional fn put_exit(w: &Work) {
   w.merge.room.push(&m.externals, one)
 }
 
-/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. What [store] has of what the
-/// passes make is not made again. [l] will link [m] with the same store: a function that this needs no steps of has
-/// none then ([KeptSteps]). Returns `false`, and tells why, for a module that is wrong then: the fault is the
+/// Puts small functions of [m] into those that call them, and leaves what [roots] reach. What [cache] has of what the
+/// passes make is not made again. [l] will link [m] with the same cache: a function that this needs no steps of has
+/// none then ([CachedSteps]). Returns `false`, and tells why, for a module that is wrong then: the fault is the
 /// compiler's.
 export positional fn weave(
   c: &Edited.Code,
@@ -265,10 +265,10 @@ export positional fn weave(
   m: &Pir.Module,
   roots: [u32],
   l: &Linker.Linker,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, [], &stack(Inliner.Order), &l, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, [], &stack(Inliner.Order), &l, &cache, &told, Watch())
 }
 
 /// The same with the limits of the inliner alone, and nothing of what the price model would put in: for a price that is
@@ -279,12 +279,12 @@ export positional fn weave_by_limits(
   m: &Pir.Module,
   roots: [u32],
   l: &Linker.Linker,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> bool {
   let order = stack(Inliner.Order)
   order.by_limits = true
-  return weave_told(&c, &to, &m, roots, [], &order, &l, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, [], &order, &l, &cache, &told, Watch())
 }
 
 /// The same, where the functions [apart] stay what they are, whoever calls them: none of them goes into another. So a
@@ -296,13 +296,13 @@ export positional fn weave_apart(
   roots: [u32],
   apart: [u32],
   l: &Linker.Linker,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, apart, &stack(Inliner.Order), &l, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, apart, &stack(Inliner.Order), &l, &cache, &told, Watch())
 }
 
-/// The same with nothing kept, where the calls that [order] names go where it says, and all others where the limits
+/// The same with nothing cached, where the calls that [order] names go where it says, and all others where the limits
 /// have them. [order] gets the notes that it asks for and how many calls it met.
 export positional fn weave_ordered(
   c: &Edited.Code,
@@ -314,7 +314,7 @@ export positional fn weave_ordered(
   l: &Linker.Linker,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(KeptStores.Store), &told, Watch())
+  return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(BuildCaches.Cache), &told, Watch())
 }
 
 positional fn weave_told(
@@ -325,7 +325,7 @@ positional fn weave_told(
   apart: [u32],
   order: &Inliner.Order,
   l: &Linker.Linker,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
   watch: Watch,
 ) -> bool {
@@ -352,7 +352,7 @@ positional fn weave_told(
     if said != .none { says[k] = said else { break } }
   }
   let keys = &l.keys.steps
-  keys.open(&m, &store)
+  keys.open(&m, &cache)
   let together = stack(Inliner.Work)
   if order.side != .none and length(order.others) == 0 {
     // What the limits say of all calls, in a copy that goes: a call that goes elsewhere changes sizes and counts.
@@ -361,40 +361,40 @@ positional fn weave_told(
     Edited.own_rows(&c.rows, &twin)
     let first = stack(Inliner.Work)
     first.order.is_noted = true
-    Inliner.run(&c, &to, &twin, says, &first, &stack(KeptSteps.Keys), stack(KeptStores.Store))
+    Inliner.run(&c, &to, &twin, says, &first, &stack(CachedSteps.Keys), stack(BuildCaches.Cache))
     order.others = first.order.notes.used()
   }
   together.order = order
-  Inliner.gather(&c, &to, &m, says, &together, &keys, &store)
+  Inliner.gather(&c, &to, &m, says, &together, &keys, &cache)
   order = together.order
   let by = Weighed.system_of(&c.arena)
   if order.side == .none and not order.is_noted and not order.by_limits and length(by) == 1 and not c.is_short() {
     let weighed = stack(Invited.Told)
-    Invited.run(&c, &to, &m, &by[0], &together, &l, &store, &weighed)
+    Invited.run(&c, &to, &m, &by[0], &together, &l, &cache, &weighed)
     l.left = weighed.left
     l.weighed = weighed.all.count
     l.priced = weighed.priced
     l.worth = wrap(u32(count(for one in weighed.all.used() where Invited.is_worth(one))))
     l.invited = wrap(u32(count(for one in weighed.all.used() where one.is_in)))
   }
-  Inliner.finish(&c, &to, &m, &together, &keys, &store)
+  Inliner.finish(&c, &to, &m, &together, &keys, &cache)
   // Many went into all of their callers.
   keys.keep(&c, &m, roots)
   if not is_sound(&c, &m, keys.calls(&m), "inlining", &told) {
-    // What was kept counts as sound, so nothing of this may stay.
-    store.forget()
+    // What was cached counts as sound, so nothing of this may stay.
+    cache.forget()
     return false
   }
   tell(watch, .inlined)
   let blocks = stack(Blocks.Work)
-  Blocks.run(&c, &to, &m, stays, &blocks, &together, &keys, &store)
+  Blocks.run(&c, &to, &m, stays, &blocks, &together, &keys, &cache)
   tell(watch, .blocks)
   keys.keep(&c, &m, roots)
   if keys.takes {
     // The code of a function also follows from what its tables have and from what others do.
     l.prepare(&m)
     for row in 0..m.functions.count {
-      if (m.functions.get(row) else Pir.Function()).sound != .gone or l.is_kept(&m, row, &store) { continue }
+      if (m.functions.get(row) else Pir.Function()).sound != .gone or l.is_cached(&m, row, &cache) { continue }
       Blocks.again(&c, &to, &m, &blocks, &together, &keys, row)
     }
   }
@@ -405,11 +405,11 @@ positional fn weave_told(
   if keys.wrong != 0 {
     told.write("the steps of `")
     told.write(Pir.text(of = &m, symbol = keys.wrong))
-    told.write("` that were kept are not what is made now. Something reads what their key leaves out")
+    told.write("` that were cached are not what is made now. Something reads what their key leaves out")
     return false
   }
   if is_sound(&c, &m, calls, "handing blocks over", &told) { return true }
-  store.forget()
+  cache.forget()
   return false
 }
 
@@ -428,13 +428,13 @@ positional fn is_sound(c: &Edited.Code, m: &Pir.Module, calls: [[u32]], after: [
 }
 
 /// Makes the file of the program. [who] says for Windows who it is, if it names a file, and [window] that it has
-/// windows of its own and no console. What [store] has of the code of its functions is not made again. Returns `none`
+/// windows of its own and no console. What [cache] has of the code of its functions is not made again. Returns `none`
 /// and tells why where there is no such program. The file can be read until [close].
 export fn write(
   w: &Work,
   who: &Resources.Identity,
   window: bool,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> &[u8]? {
   w.put_exit()
@@ -463,7 +463,7 @@ export fn write(
   let own: [u32] = stack([entry])
   let apart = own[0..if is_upper then 1 else 0]
   let order = stack(Inliner.Order)
-  if not weave_told(&w.code, &w.made, &m, roots.used(), apart, &order, &w.linker, &store, &told, w.watch) {
+  if not weave_told(&w.code, &w.made, &m, roots.used(), apart, &order, &w.linker, &cache, &told, w.watch) {
     return none
   }
   if is_upper { w.mark_plain(entry) }
@@ -473,8 +473,8 @@ export fn write(
   l.names = Selection.index(&l.room, &m)
   let first = stack([u32; 1])
   first[0] = start
-  CodeAhead.run(&l, &m, &store)
-  if not Linker.link(&l, &m, first, &w.linked, &store, &told) { return none }
+  CodeAhead.run(&l, &m, &cache)
+  if not Linker.link(&l, &m, first, &w.linked, &cache, &told) { return none }
   tell(w.watch, .linked)
   let image = stack(Executables.Image)
   if not w.fill(&image) {
@@ -493,13 +493,13 @@ export fn write(
   return w.write_image(&image, window, &who, &told)
 }
 
-// Makes the module of WebAssembly. What a store has is code for another processor, so it takes none.
+// Makes the module of WebAssembly. What a cache has is code for another processor, so it takes none.
 positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Writer) -> &[u8]? {
   let m = &w.merge.to
   let roots = stack([u32; 1])
   roots[0] = main
   let as_limits = stack(Inliner.Order)
-  let nothing = stack(KeptStores.Store)
+  let nothing = stack(BuildCaches.Cache)
   if not weave_told(&w.code, &w.made, &m, roots, [], &as_limits, &w.linker, &nothing, &told, w.watch) { return none }
   tell(w.watch, .verified)
   let exports = stack([Wasm.Export(name = "entry", symbol = main)])

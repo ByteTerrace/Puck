@@ -1,4 +1,4 @@
-/// That the blocks of a module passed, for the next time that somebody tries them ([KeptResults]). One trial of a
+/// That the blocks of a module passed, for the next time that somebody tries them ([ResultCaches]). One trial of a
 /// module is one result: its blocks are tried on one interpreter, their machine code is made at once, and what a small
 /// function becomes in one of them follows from who else calls it.
 ///
@@ -27,23 +27,22 @@
 /// end in the key. That of the WebAssembly has neither the code generator of the processor on which it was read back
 /// nor what draws the inputs: a pass says that the two sides of the writer agreed, which no change of those takes back.
 ///
-/// Only a pass is kept, with its counts ([Tried.Told]). A block that fails is told each time, with the input that shows
-/// it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
+/// Only a pass is cached, with its counts ([Tried.Told]). A block that fails is told each time, with the input that
+/// shows it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
 ///
-/// One thing can stay unseen, as it does where nothing is kept: a fault of the compiler by which machine code reads
+/// One thing can stay unseen, as it does where nothing is cached: a fault of the compiler by which machine code reads
 /// bytes of the stack that nobody wrote. These are zeros where a block begins, or what the block left there itself
 /// ([TrialCode]), so it is no matter of luck: trying the block again shows the same.
 ///
 /// The module is raw because a [TrialCode.Host] has addresses.
-raw module KeptTrials
+raw module CachedTrials
 import Answered
 import Arenas
+import CacheDigests
+import CachedSteps
 import Checking
 import Claimed
 import Drawn
-import KeptDigests
-import KeptResults
-import KeptSteps
 import Lists
 import Merged
 import OwnCode
@@ -51,6 +50,7 @@ import Pens
 import Pir
 import PirText
 import Reached
+import ResultCaches
 import Supplies
 import Texts
 import TrialCode
@@ -60,7 +60,7 @@ import Tried
 /// Why the blocks of a module have no key.
 export enum Why: u8 {
   none = 0        /// They have one.
-  unkept = 1      /// Nobody keeps results here.
+  uncached = 1    /// Nobody caches results here.
   asks = 2        /// They reach a step that asks for the time, or for something of the processor that no key has.
   lost = 3        /// Something has no digest, such as two functions with one name.
 }
@@ -70,7 +70,7 @@ export struct Key { digest: [u8] = "" why: Why = .none }
 
 /// How the modules with blocks came out, and how many blocks they have.
 export struct Counts {
-  whole: u32         /// Modules that are known by the texts of all that they are made of ([KeptWholes]),
+  whole: u32         /// Modules that are known by the texts of all that they are made of ([CachedWholes]),
   whole_blocks: u32
   checked: u32       /// and those that were checked with their blocks instead.
   merged: u32        /// Those whose code was put together with all that it calls, to try it or for the key of that.
@@ -81,7 +81,7 @@ export struct Counts {
   asks: u32          /// Of these the ones without a key, by the reason ([Why]).
   lost: u32
   remarked: u32      /// Modules that passed, and are not known by their texts since something was said of them,
-  open: u32          /// or since these texts do not say all ([KeptWholes]).
+  open: u32          /// or since these texts do not say all ([CachedWholes]).
 }
 
 /// Counts a module that is known by its texts, with the blocks in [told].
@@ -127,7 +127,7 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
     room.decimal(of.asks),
     " ask for the processor or the time, ",
     room.decimal(of.lost),
-    " have code without a digest; not kept by their texts: ",
+    " have code without a digest; not cached by their texts: ",
     room.decimal(of.remarked),
     " with a remark, ",
     room.decimal(of.open),
@@ -167,7 +167,7 @@ export positional fn front_of(side: Side, compiler: [u8], secret: u64, room: &Su
     }
   }
   let _ = p.long(secret)
-  return if p.is_whole() then KeptDigests.digest(&room, p.text.used()) else ""
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
 
 /// The key of the trial of [host] on one side, whose keys begin with [front]. [code] is that of [key_of].
@@ -178,7 +178,7 @@ export positional fn key_on(front: [u8], host: TrialCode.Host, code: [u8], room:
   let _ = p.digest(front)
   let _ = p.list(items = host_words(&room, host), each = (one) { p.word(one) })
   let _ = p.digest(code)
-  return if p.is_whole() then KeptDigests.digest(&room, p.text.used()) else ""
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
 
 // Puts [bytes] behind [to], and how many there are.
@@ -253,7 +253,7 @@ positional fn key_with(m: &Pir.Module, room: &Supplies.Supply, words: [u32]) -> 
   let w = stack(Reached.Walk)
   w.open(&room.from, false)
   w.is_named = true
-  w.put(stack([u32(KeptSteps.Of.trial)]))
+  w.put(stack([u32(CachedSteps.Of.trial)]))
   w.put(words)
   // Without all of the code no block runs as machine code.
   w.put(stack([if any(for one in m.externals.used() { one.convention == .puck }) then 1u32 else 0]))
@@ -264,13 +264,13 @@ positional fn key_with(m: &Pir.Module, room: &Supplies.Supply, words: [u32]) -> 
 }
 
 /// Whether [held] knows that the trial with [key] passed. Then [to] gets its counts.
-export positional fn find(held: &KeptResults.Results, key: [u8], to: &Tried.Told) -> bool {
+export positional fn find(held: &ResultCaches.Cache, key: [u8], to: &Tried.Told) -> bool {
   let words = held.find(key) else { return false }
   return read_told(words, &to)
 }
 
-/// The same for several threads at a time ([KeptResults.look]).
-export positional fn look(held: &KeptResults.Results, key: [u8], to: &Tried.Told) -> bool {
+/// The same for several threads at a time ([ResultCaches.look]).
+export positional fn look(held: &ResultCaches.Cache, key: [u8], to: &Tried.Told) -> bool {
   let words = held.look(key) else { return false }
   return read_told(words, &to)
 }
@@ -295,7 +295,7 @@ positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
 }
 
 /// Notes that the trial with [key] passed with the counts [told].
-export positional fn put(held: &KeptResults.Results, key: [u8], told: Tried.Told) {
+export positional fn put(held: &ResultCaches.Cache, key: [u8], told: Tried.Told) {
   held.put(
     key,
     [
@@ -371,7 +371,7 @@ positional fn key_for(room: &Supplies.Supply, was: [u8], now: [u8], words: [u32]
   }
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return Key(why = .unkept) }
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return Key(why = .uncached) }
   return key_with(&m, &room, words)
 }
 
@@ -485,7 +485,7 @@ example {
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 16384]))
-  let held = stack(KeptResults.Results)
+  let held = stack(ResultCaches.Cache)
   held.room.open(&arena.source)
   held.is_open = true
   let key: [u8] = "a digest of thirty-two bytes, or"
