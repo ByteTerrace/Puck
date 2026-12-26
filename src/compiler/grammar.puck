@@ -1190,8 +1190,10 @@ positional fn postfix(p: &Parser) {
     p.take()
     callable = true
     p.close(from, .Dotted)
-  } else if kind == .Name and p.word == "secret" and p.secret_type() and p.follows_bracket() {
-    // `Hasher(secret u8)` and `stack([secret u8; 32])`: a type where a value stands.
+  } else if kind == .Name
+      and (p.secret_type() or (p.word == "secret_as" and p.next == .OpenParen))
+      and p.follows_bracket() {
+    // `Hasher(secret u8)`, `stack([secret u8; 32])` and `store(secret_as(B, u64), to, x)`: a type where a value stands.
     p.type_of(false)
     return
   } else if kind == .Name and p.word != "if" and p.starts_expr() {
