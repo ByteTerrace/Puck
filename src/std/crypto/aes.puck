@@ -875,8 +875,13 @@ positional fn fill(to: &[B], words: [u32]) where B in u8, secret u8 {
   for i in 0..min(length(to), 4 * length(words)) { to[i] = wrap(u8((words[i / 4] else 0) >> (24 - 8 * (i % 4)))) }
 }
 positional fn is(bytes: [u8], words: [u32]) -> bool {
-  return length(bytes) <= 4 * length(words)
-      and all(for i in 0..length(bytes) { bytes[i] == wrap(u8((words[i / 4] else 0) >> (24 - 8 * (i % 4)))) })
+  if length(bytes) > 4 * length(words) { return false }
+  for i in 0..length(bytes) {
+    let at = i / 4
+    let word = if at < length(words) then words[at] else 0
+    if bytes[i] != wrap(u8(word >> (24 - 8 * (i % 4)))) { return false }
+  }
+  return true
 }
 
 // Has [key] be the first [bytes] of the published [words].
