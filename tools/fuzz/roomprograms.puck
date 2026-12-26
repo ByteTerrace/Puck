@@ -146,6 +146,8 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet)
   let last = p.count - 1 else { return }
   let was = p.views[last] else { return }
   let how = d.below(10)
+  // Of a view that was cut to nothing nobody knows that it shows nothing.
+  let is_known = was.count != 0 and was.sure == was.count
   if how == 0 {
     put_other(&p, &d, &to)
     return
@@ -199,7 +201,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet)
     to.put(", from = ")
     put_source(&to)
     to.put(")")
-  } else if how == 3 and was.sure == was.count {
+  } else if how == 3 and is_known {
     to.count(" = room([u32; length(v", last)
     to.count(") + ", more)
     to.put("], ")
@@ -222,7 +224,7 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet)
     to.put(")")
   } else {
     // The number that nobody knows is no greater than the most.
-    is_proved = grows and (was.sure == was.count or (was.is_given and count == most_items))
+    is_proved = grows and (is_known or (was.is_given and count == most_items))
     to.count(" = room([u32; ", count)
     to.put("], ")
     put_source(&to)
