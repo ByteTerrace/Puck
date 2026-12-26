@@ -37,6 +37,12 @@
 /// `differs`, with `>10` and `>500` for the thresholds of the program of dudect ("probably" and "definitely not
 /// constant time"). t is below 0 where the fixed class took less.
 ///
+/// A function of the library that holds a secret has more lines below its own, each with a verdict: its fixed values
+/// against the one of ones and against that of zeros, and a control with both classes drawn, which must say `same`. A
+/// function that says `same` against drawn secrets can still differ between two fixed ones, and its own line counts as
+/// `differs` in the end where one of the two does. The bytes of both classes are written by one path in each test, so a
+/// difference does not come from how they were made.
+///
 /// A division and a comparison that leaves early are controls whose time hangs on their operands on every processor:
 /// they must say `differs`. Two more have both classes drawn and must say `same`. Where a control comes out the other
 /// way the run proves nothing, says so in capitals and ends with 1. A test whose answer tells the classes apart anyway,
@@ -53,6 +59,15 @@
 /// differed there. So the run without `--tsc` is the one that says something of the instructions, and a run with it
 /// shows what no choice of instructions takes away. What a run shows is evidence about that processor with that
 /// microcode, and no proof.
+///
+/// WHAT IS KNOWN TO DIFFER, so that nobody hunts it again. A processor also runs ahead of the program, and what it does
+/// there can hang on a secret where nothing in the program does (`spec/secrets.md`, 3). On one Zen 4 (family 25, model
+/// 124) `hmac-32` and `hmac-100` can differ by up to some cycles of 1200, and by an amount that changes with where the
+/// code lies, and `sha384-32` and `aes256-key` by some hundredths of a cycle. That goes with loads that the processor
+/// lets go ahead of a store before them, its speculative store bypass: in a process that has asked its system to switch
+/// that off, all of them say `same`, but for `hmac-32` as code for ISA 1, where up to 0.2 of a cycle was left in 7 of 9
+/// runs, and nobody knows of what. So a function of the library that differs by so little does not say that an
+/// instruction is marked wrongly.
 raw module SameTime takes Aes, Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, SameTime, Secrets, Shell
 import Aes
 import Base64
@@ -726,17 +741,47 @@ positional fn draw(draws: ptr) -> u64 {
 }
 
 // Writes [count] bytes at [to], and up to 7 more: drawn ones for the class [drawn], and else the fixed value [value] in
-// each [lane] bytes, the first byte the lowest.
+// each [lane] bytes, the first byte the lowest. A lane has 1, 2, 4 or 8 bytes, a multiple of 8, or all of them. Each
+// class is written by the same path: a word is drawn for all of them, and a mask says whether it stays, so that a
+// difference of time comes from the bytes and not from how they came there.
 positional fn put(to: ptr, count: u64 in 0..=4096, lane: u64 in 1..=4096, draws: ptr, value: u32) {
-  if value == drawn {
-    for i in 0..(count + 7) / 8 { store(u64, to + 8 * i, draw(draws)) }
-    return
+  let keeps: u64 = if value == drawn then greatest(u64) else 0
+  let base: u64 = if value == ones then greatest(u64) else 0
+  let has_high: u64 = if value == one_bit then greatest(u64) else 0
+  let has_low: u64 = if value == small then greatest(u64) else 0
+  // The lowest bit of each lane that begins in a word, and the highest one of each that ends in it.
+  let first: u64 = if lane == 1 then 0x0101010101010101
+      else if lane == 2 then 0x0001000100010001
+      else if lane == 4 then 0x0000000100000001
+      else 1
+  let last = rotr(first, 1)
+  var at: u64 in 0..4096 = 0
+  for i in 0..(count + 7) / 8 {
+    let ends = lane <= 8 or lane - at <= 8
+    let begins = lane <= 8 or at == 0
+    let high = if lane <= 8 then last else if ends then u64(0x80) << (8 * clamp(sat(lane - at), 1, 8) - 8) else 0
+    let low = if begins then first * 3 else 0
+    store(u64, to + 8 * i, (draw(draws) & keeps) | base | (high & has_high) | (low & has_low))
+    at = if ends then 0 else min(at + 8, 4088)
   }
-  Bytes.fill(to = to, value = if value == ones then 0xFF else 0, count = count)
-  if value != one_bit and value != small { return }
-  for k in 0..count / lane {
-    if value == one_bit { store(u8, to + k * lane + lane - 1, 0x80) } else { store(u8, to + k * lane, 3) }
-  }
+}
+
+const lanes_tried: [u64 in 1..=300; 10] = [1, 2, 4, 8, 16, 32, 64, 100, 128, 300]
+
+// The bytes of a fixed value are what its name says, in lanes of every length that a test has.
+property(pick: u32 in 0..=9, value: u32 in 0..4) {
+  let lane = lanes_tried[pick]
+  let count: u64 in 0..=300 = if lane <= 8 then 24 else if lane == 16 then 48 else lane
+  let made = stack([u8; 512])
+  let draws = stack([u64; 1])
+  draws[0] = 1
+  put(address(made), count, lane, address(draws), value)
+  not any(for i in 0..count {
+    made[i] != (if value == ones then 0xFF
+            else if value == one_bit and i % lane == lane - 1 then 0x80
+            else if value == small and i % lane == 0 then 3
+            else 0)
+  })
 }
 
 positional fn lane_of(own: u64) -> u64 in 1..=4096 { return clamp(own, 1, 4096) }
@@ -1471,8 +1516,8 @@ fn timed_cycles(run: ptr, records: ptr, size: u64 in 32..=4096, count: u64 in 0.
   }
 }
 
-// Measures [test] with the fixed value [value] against drawn ones into [tally].
-positional fn measure(m: &Bench, test: Test, value: u32, tally: &Tally) {
+// Measures [test] with the class [value] against the class [other], each a fixed value or [drawn], into [tally].
+positional fn measure(m: &Bench, test: Test, value: u32, other: u32, tally: &Tally) {
   let count = clamp(room / test.record, left_out + 1, batch)
   let wanted = max(m.wanted / test.fewer, fewest)
   let rounds = (wanted + count - left_out - 1) / (count - left_out)
@@ -1481,15 +1526,15 @@ positional fn measure(m: &Bench, test: Test, value: u32, tally: &Tally) {
   // The first batch warms the code and the caches up, and the second sets the cut-offs: dudect has one for both.
   for round in 0..rounds + 2 bound most {
     for i in 0..count {
-      let is_drawn = draw(m.draws) >> 63 != 0
-      classes[i] = if is_drawn then 1 else 0
+      let is_other = draw(m.draws) >> 63 != 0
+      classes[i] = if is_other then 1 else 0
       // A record is made aside and then copied to its place, so that the records of both classes are written there in
       // the same way, whatever made them.
       fills(
         at = test.fill,
         record = m.aside,
         draws = m.draws,
-        value = if is_drawn then drawn else value,
+        value = if is_other then other else value,
         own = test.own,
       )
       Bytes.copy(to = m.records + i * test.record, from = m.aside, count = test.record)
@@ -1561,9 +1606,10 @@ positional fn shown(m: &Bench, test: Test) -> [u8] {
   return if m.is_upper and test.upper != "" then test.upper else test.shows
 }
 
-// The line of a test: what it came to, its name, what was measured, and where the largest |t| was. With [is_part] it is
-// the line of one fixed value of it.
-positional fn tell(m: &Bench, test: Test, found: Best, is_part: bool) {
+// The line of a test: what it came to, its name, what was measured, and where the largest |t| was. With [part] it is the
+// line of a part of it, which that names: one fixed value, or what the classes are where they are not a fixed value and
+// drawn ones.
+positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   let t = found.t
   let verdict: [u8] = if not found.has then "too few"
@@ -1578,11 +1624,10 @@ positional fn tell(m: &Bench, test: Test, found: Best, is_part: bool) {
     if t.hundredths >= most_told { number.write("more") } else { pointed(&number, t.hundredths, 2) }
   }
   column_right(&w, number.shortened(), t_width)
-  let value: [u8] = if test.values == one_value then "fixed" else (value_names[found.value] else "fixed")
-  if is_part {
-    w.write("  ")
-    column(&w, value, sat(name_width - 2))
-    column(&w, "", shown_width)
+  let value: [u8] = if test.values == one_value then "fixed" else (value_names[found.value] else "drawn")
+  if part != "" {
+    column(&w, "", 2)
+    column(&w, part, name_width + shown_width - 2)
   } else {
     column(&w, test.name, name_width)
     column(&w, shown(&m, test), shown_width)
@@ -1594,7 +1639,7 @@ positional fn tell(m: &Bench, test: Test, found: Best, is_part: bool) {
     w.write(": ")
     w.write_number(found.counted)
     if found.set <= cuts {
-      w.write(if t.is_less then ", fixed less by " else ", fixed more by ")
+      w.write(if t.is_less then ", less by " else ", more by ")
       pointed(&w, t.apart, 3)
       w.write(" of ")
       pointed(&w, t.mean, 3)
@@ -1615,7 +1660,22 @@ struct Outcome {
   skipped: u32 = 0
 }
 
-// Runs [test] with each of its fixed values, and tells the largest |t| of all of them. [named] gets the name of a test
+// Runs [test] with its fixed values against the fixed value [other], tells the largest |t|, and says whether it differs.
+positional fn differs_fixed(m: &Bench, test: Test, other: u32) -> bool {
+  var found = Best()
+  for value in 0..4 {
+    // Two values against each other are measured once.
+    if value == other or (other == zeros and value == ones) { continue }
+    let tally = stack(Tally)
+    measure(&m, test, value, other, &tally)
+    found = best(&tally, found, value)
+  }
+  tell(&m, test, found, if other == ones then "against the fixed value of ones" else "against the fixed value of zeros")
+  return found.has and found.t.over > 0
+}
+
+// Runs [test] with each of its fixed values, and tells the largest |t| of all of them. A function of the library is
+// also run with two fixed values against each other, and with both classes drawn, which must show no difference. [named] gets the name of a test
 // that differs and should not.
 positional fn run_test(m: &Bench, test: Test, all: &Outcome, named: &Texts.Writer) {
   if test.needs == .sha and not m.has_sha {
@@ -1634,15 +1694,29 @@ positional fn run_test(m: &Bench, test: Test, all: &Outcome, named: &Texts.Write
   for value in 0..4 {
     if (test.values >> value) & 1 == 0 { continue }
     let tally = stack(Tally)
-    measure(&m, test, value, &tally)
+    measure(&m, test, value, drawn, &tally)
     parts[value] = best(&tally, Best(), value)
     found = best(&tally, found, value)
   }
-  tell(&m, test, found, false)
+  tell(&m, test, found, "")
   if m.tells_each and test.values != one_value {
-    for value in 0..4 { if (test.values >> value) & 1 != 0 { tell(&m, test, parts[value], true) } }
+    for value in 0..4 {
+      if (test.values >> value) & 1 != 0 { tell(&m, test, parts[value], value_names[value]) }
+    }
   }
-  let differs = found.has and found.t.over > 0
+  var differs = found.has and found.t.over > 0
+  if test.sort == .library {
+    if test.values != one_value {
+      if differs_fixed(&m, test, ones) { differs = true }
+      if differs_fixed(&m, test, zeros) { differs = true }
+    }
+    let tally = stack(Tally)
+    measure(&m, test, drawn, drawn, &tally)
+    let alike = best(&tally, Best(), drawn)
+    tell(&m, test, alike, "both classes drawn, a control")
+    sat(all.controls += 1)
+    if alike.has and alike.t.over > 0 { sat(all.seeing += 1) }
+  }
   if test.sort == .control {
     sat(all.controls += 1)
     if not differs { sat(all.blind += 1) }
@@ -1872,8 +1946,8 @@ fn command(start: ptr) -> u32 {
   column_right(&head, "t", t_width)
   column(&head, "test", name_width)
   column(&head, "measured", shown_width)
-  head.write("where |t| is largest: the fixed value, the set: measurements in it, how far the means are apart of the ")
-  head.write(if m.counts_cycles then "drawn one, in cycles\n" else "drawn one, in ticks\n")
+  head.write("where |t| is largest: the class, the set: measurements in it, how far its mean is from that of the other ")
+  head.write(if m.counts_cycles then "class, in cycles\n" else "class, in ticks\n")
   Shell.say(head.shortened())
   let all = stack(Outcome)
   let named = stack(Texts.Writer(to = stack([u8; 4096])))

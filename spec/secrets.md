@@ -126,8 +126,29 @@ code does.
 4. **The system and other programs.** What the system does with the memory of
    a process, a page that is written to disk, a core dump and a debugger are
    outside.
-5. **What a processor guesses.** Code that runs ahead of a jump that was
-   guessed wrong may touch memory by a secret. Nothing here hinders that.
+5. **What a processor does ahead of the program.** The guarantee is about what
+   a program does: its jumps, its addresses and the instructions that it runs
+   do not hang on a secret. Code that runs ahead of a jump that was guessed
+   wrong, or a load that goes ahead of a store before it, may touch memory by a
+   secret, and nothing here hinders that.
+
+   One case was measured, on one model of Zen 4 (family 25, model 124).
+   `Hmac.mac` takes mostly up to a cycle in 1,200 more or less, and in some
+   builds up to eight, by three bits of the first digest that it makes, which
+   is as if the processor had used that digest as an address. Which load does so
+   has not been found. With the speculative store bypass of the processor
+   switched off for the process, that is gone; about 0.2 of a cycle was left for
+   a key of 32 bytes in code for ISA 1, whose cause is not known.
+
+   A program that holds keys of great worth can ask its system to switch that
+   off for itself: with `prctl` and `PR_SPEC_STORE_BYPASS` on Linux, for the
+   thread and those that it starts. Windows has a policy of a process for it,
+   which was not tried. It changes no result and slows reads that come behind a
+   store, by how much was not measured. Puck does not do it.
+
+   So nothing here says that `Hmac` takes the same time for every key on every
+   processor. [`tools/sametime`](../tools/sametime/sametime.puck) is evidence
+   for one model at a time, and none was taken on Zen 2 yet.
 6. **Other channels.** Power, radiation, sound and faults are outside.
 
 ## 4. What is not held
@@ -209,5 +230,7 @@ store touches memory by its mask, so the mask is no secret.
 - **Measurement.** `tools/sametime` times each instruction that the compiler
   emits, and the functions of the library that hold secrets, for a fixed
   operand against drawn ones (Welch's t-test, as dudect does), by the cycle
-  counter of the core. It says `same` or `differs` for one processor in one
+  counter of the core. It runs a function of the library also with two fixed
+  secrets against each other, and with both classes drawn, which must show no
+  difference. It says `same` or `differs` for one processor in one
   run. It is evidence and no guarantee.
