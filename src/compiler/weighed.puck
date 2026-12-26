@@ -604,7 +604,7 @@ positional fn weight_of(b: &Bench, name: u32) -> Weight? {
   let usual = b.cost.time(place, false)
   let longest = b.cost.time(place, true)
   if b.cost.is_wrong { return none }
-  return Weight(usual = usual, longest = max(usual, longest), bytes = b.size_of(place))
+  return Weight(usual = usual, longest = max(usual, longest), bytes = Linker.bytes_from(&b.room, &b.linked, place))
 }
 
 // The usual time of the function [name] where a loop of which nobody knows how often it runs has [Costs.few] turns, as
@@ -613,25 +613,6 @@ positional fn few_turns(b: &Bench, name: u32) -> u64 {
   let place = b.cost.place_of(name) else { return greatest(u64) }
   b.cost.renew(elements = Costs.few, turns = Costs.few)
   return b.cost.time(place, false)
-}
-
-// The bytes of the function at [place] of [Bench.linked] and of all that it reaches.
-positional fn size_of(b: &Bench, place: u32) -> u64 {
-  let met: &[bool] = b.room.zeros(b.linked.functions.count)
-  let open = stack(Lists.List(u32))
-  b.room.push(&open, place)
-  var all: u64 = 0
-  while open.count != 0 bound nowhere {
-    let at = open.pop() else { break }
-    let was = met[at] else true
-    if was { continue }
-    met[at] = true else { continue }
-    let one = &b.linked.functions.used()[at] else { break }
-    all = sat(all + length(one.piece.bytes))
-    let fixups = one.piece.fixups
-    for x in fixups { if x.called { if let next = b.cost.place_of(x.symbol) { b.room.push(&open, next) } } }
-  }
-  return all
 }
 
 // Settles what the function in the row [row] of [m] claims of numbers that it was given ([Edited.settle_claims]).

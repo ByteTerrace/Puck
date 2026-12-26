@@ -60,6 +60,8 @@ export const lines: [u8] = "puckc puts a digest here, for > Swaps.read_lines"
 export const line_fits: [u8] = "puckc puts a digest here, for > Swaps.stands"
 export const line_put: [u8] = "puckc puts a digest here, for > Swaps.put"
 export const line_ends: [u8] = "puckc puts a digest here, for > Swaps.drop_unread"
+/// What says whether a call gets a copy of what it calls ([Invited]), and with it all that makes and prices code.
+export const invited: [u8] = "puckc puts a digest here, for > Invited.run"
 /// What the blocks give in the interpreter.
 export const interpreter: [u8] = "puckc puts a digest here, for > Interpreter.go"
 /// The whole program. No function has such a name, so [fill] leaves this alone, and [fill_program] fills it.
@@ -77,7 +79,7 @@ export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
 example {
   length(mark) == Pens.digest_bytes
   for one in stack([
-    proof, price, maker, trial, host, web, versions, lines, line_fits, line_put, line_ends, inliner, blocks,
+    proof, price, maker, trial, host, web, versions, lines, line_fits, line_put, line_ends, inliner, blocks, invited,
     interpreter, program
   ]) {
     digest_of(one, "whole") == "whole" and length(one) > length(mark)
