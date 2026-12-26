@@ -44,6 +44,15 @@ export positional fn check(m: &Shell.Shell, puckc: [u8], words: [u8], path: [u8]
   return is_right(&to)
 }
 
+const other_way: [u8] = "// Right as well: "
+
+/// Whether the drawn program [text] says of itself that the compiler may refuse it with [word].
+export positional fn may_say(text: [u8], word: [u8]) -> bool {
+  if word == "" or not Texts.starts_with(text = text, front = other_way) { return false }
+  let rest = stack(Texts.Cursor(rest = text[length(other_way)..] else ""))
+  return Texts.trimmed(rest.read_part('\n')) == word
+}
+
 const mark: [u8] = "error "
 
 /// The first line of [text] that tells an error, or nothing.
@@ -56,8 +65,8 @@ export positional fn first_error(text: [u8]) -> [u8] {
   return ""
 }
 
-// The code of the message in [line].
-positional fn word_of(line: [u8]) -> [u8] {
+/// The code of the message in [line].
+export positional fn word_of(line: [u8]) -> [u8] {
   let at = Texts.find(text = line, part = mark) else { return "" }
   let rest = stack(Texts.Cursor(rest = line[at + length(mark)..]))
   return rest.read_part(':')
@@ -91,4 +100,6 @@ example {
   line == "a.puck:3:1: error X004: Example failed" and word_of(line) == "X004"
   told_of("a.puck:\n  one\nb.puck:\n  two\n  three\n", "b.puck") == "two" and told_of("a.puck:\n", "b.puck") == ""
   first_error("All checks passed.\n") == "" and word_of("") == ""
+  may_say("// Right as well: R007\nmodule Made\n", "R007") and not may_say("// Right as well: R007\n", "X004")
+  not may_say("module Made\n", "R007") and not may_say("// Right as well: \n", "")
 }
