@@ -34,6 +34,7 @@ Optional clauses follow in order, `stage` (with `local` for compute),
 `push`, `inbound`, `depth` with `calls`, and `takes`.
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
+A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).
 
 - `%own: ptr 777` gives known backing bytes; `%of: ptr 8 by %n` gives `8 × %n` bytes (`%n: u64 < 2^32`). `%q = offset %p + 0 holds 8 by %n` and `load ptr 777, %c + 8` propagate sizes. In `split` bodies, `load ptr 777 buffer 2, %c + 8` marks disjoint numbered buffers.
 - Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
@@ -101,7 +102,8 @@ to the effect limits in §4.
 - For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
   `atan2 pow` take two and `smoothstep` takes three. Operands and result share one
   `float32` scalar or vector type. Angles use radians. `shade floor` and
-  `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value.
+  `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value. The upper end is the greatest
+  `float32` that fits, 2147483520 or 4294967040.
 - `if` may omit `else` only without results. `guessed` marks a
   data-dependent branch and `mostly` a rare `else`. With `apart` the `else` stands behind
   the function, so that the first side needs no jump. A fragment `discard`
@@ -140,11 +142,15 @@ each lane. The verifier checks types and `lo ≤ hi` (`PIR04`). It rejects
 claims that contradict known bounds (`PIR13`). Only constants and `prove`
 results supply bounds for the following checks.
 
+`%d = prove %b, lo, hi at most %c less 1` says too that `%b` and 1 more are at most `%c`; without `less`, that `%b` is.
+Both are whole numbers of up to 64 bits (`PIR04`). It is a claim of the checker as the bounds are. The interpreter
+holds it to both.
+
 A pass that puts a constant or a narrower value in the place of an operand can
 leave such a claim in an arm that is dead there, as `y` = 0 does in
 `if y != 0 then x / y else x`. Later passes trust claims without looking at the
-condition, so the pass turns the `prove` into a constant within its bounds
-(`Edited.settle_claims`).
+condition, so the pass turns the `prove` into a constant within its bounds,
+or into 1 for a claim of nonzero whose lower bound is zero (`Edited.settle_claims`).
 
 - Fixed-point `sqrt` needs a nonnegative operand.
 - Integer and fixed-point divisors must be nonzero. For signed `div` and
@@ -153,12 +159,77 @@ condition, so the pass turns the `prove` into a constant within its bounds
   entry count. Both must be nonnegative.
 
 Unmarked integer `add`, `sub`, `mul` and `shl` assert that the result fits.
-The back end trusts this assertion. The interpreter checks it (`FIX06`).
+The back end trusts this assertion. The interpreter checks it.
 Lowering can drop `.sat` or `.wrap` when the result fits. Allow for rounding
 bias when sizing fixed products before scaling.
 
 The front end and interpreter check `neg`, `abs`, `round`, `floor` and the
-order of `clamp` bounds (`FIX04` or `FIX06`).
+order of `clamp` bounds.
+
+#### Functions that rest on what they say of their parameters
+
+```
+fn @same(%a: ptr 1 by %n, %n: u64 at most %m, %b: ptr 1 by %m, %m: u64 at most %n) -> (bool) effect sim { … }
+fn @nth(%i: u32 at most %n less 1, %n: u32) -> (u32) effect pure { … }
+fn @first(%a: ptr 1 by %n, %n: u64 in 200 to 4294967295) -> (u32) effect sim { … }
+```
+
+A parameter may be at most one or two others (`at most %m and %k less 1`), and two that are at most each other are
+equal. The checker writes it for what a [`where`](lang.md#facts) says of two parameters, a length among them. `in 200 to
+4294967295` says between which numbers one lies: what the `where` says of it beside a number, and its type. The passes
+start with all that as they do with a `prove`: so a loop over `%n` numbers of both rows of `@same` reads 32 bytes of each
+at once, and a loop over the first 200 of `@first` does.
+
+A check that a `where` makes needless goes, and what was known behind it stays: code with `where length(a) >= 200` is no
+worse than the same with `if length(a) < 200 { return … }` in front.
+
+The function may rest on it because **the verifier asks each call for it** (`PIR14`). For what is asked, it takes
+
+- numbers, and the bounds of types, of `prove` and of the caller's own parameters: they lie in the range that is asked,
+  or the highest of one is no more than the lowest of the other,
+- a `prove` of the lower argument that names the higher one,
+- the same value twice, or
+- what the caller's own parameters say.
+
+Of two that are said it joins no others: `%a` at most `%b`, and `%b` at most `%c`, is not that `%a` is at most `%c`, but
+`%a` at most `%b`, whose highest is 9, is at most 9. Whoever calls says what was found, with a `prove`. A pass that moves
+a call or its arguments keeps that `prove`. A call of a function in another module is asked when the two come together.
+
+It asks for the bytes behind a pointer too (`ptr 1 by %n`): the passes read ahead by them. For these it takes
+
+- a buffer of the frame, a table, a parameter, a loaded pointer or an `offset` that says how many there are, less what
+  `offset` and `index` go past the beginning, by the highest number that is known of an index,
+- the same number for each that the caller has, if no more of them go along,
+- both sides of an `if` or a `select` that show it, each for the number that this side gives, or
+- a number of none.
+
+For all else the checker puts `offset %p + 0 holds 1 by %n` in front of the call, from the type that the source gives the
+argument ([Vouched](../src/compiler/checker/vouched.puck)). Where that has a type left open, `holds of {open0, u32}`
+stands there until [Closed](../src/compiler/closed.puck) knows its size, and only then is the call asked for it.
+
+Where nobody asks, nothing is said:
+
+| Who calls | Why the function rests on nothing |
+|---|---|
+| a host or a page | `Programs.free_roots` takes it from every function that an image gives out. The entry of a program takes one address, of which it says nothing |
+| foreign code, a pointer to the function, a test | the checker takes no function with a `where`, and the verifier refuses the address of one (`PIR14`). The bytes behind its pointers the function claims itself, where it begins |
+| another module, for the `State` of the owner | it does not know the size: the function claims that itself |
+| the cores of a `split`, a filler, a stage of a shader, an `inbound` function | the verifier refuses one (`PIR14`) |
+
+**A root trusts whoever calls it.** What a function that an image gives out says of its parameters becomes a `prove` where
+its code begins, and nothing is compared at that door. The bytes behind its pointers could not be: a host gives what the
+types say. So a host that calls it with a number outside of its type, or against its `where`, may have it read outside of
+its memory. One that has numbers from outside asks them itself, or calls a function whose types allow all of them.
+
+Callers that the compiler makes say what the function that they call says: `puckc prices` and `ask --called` with
+parameters of the same kind, and the loops of `puckc measure` with a `prove`. These give what a `workload` gave, whose call
+was proved. `puckc ask std --code --called` makes one for each function of the library.
+
+What is not carried: a sum of parameters or a multiple, a lane, a third thing that one parameter is at most, a number of
+more than 64 bits or with a fixed or floating point, a parameter of an open type, a distance outside of `i32`, that a
+number is not one in the middle of its range, a struct's own `where`, the range of its members by their types, and what
+a `where` says of `result`. The checker alone knows those, and says of a value what a step needs with a `prove` there. Two functions that differ in what they
+rest on are not the same code: `Merged` and what is kept of a function take it as part of the parameter.
 
 ### 3.4 Words that threads share
 
@@ -212,6 +283,8 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = aes.inverse.mix %key` | inverse of the mixing of columns |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
 | `keep.stores %p` | nothing: counts as a reader of all that can be reached from `%p`, so no store in front of it is left out, though nobody reads what it wrote. It takes no instruction |
+| `erase %p, %n` | zeros over the `%n` bytes at `%p` (`u64`). No pass leaves it out or moves a read of those bytes behind it. The back end calls a routine for it |
+| `%y = reveal %x` | `%x`, as a value that is no [secret](secrets.md). It stays a call of a routine in the machine code, and is never folded away |
 | `pause` | nothing: a little time passes, for loops that wait for another thread (interpreter, WebAssembly: no time) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
 | `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |
@@ -226,7 +299,8 @@ Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and A
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits
 as that has: the system has to let the thread read it. Each read stands between two `lfence`, so that nothing
 before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
-atomic step has (§3.4). No built-in gives one: [Probes](../src/compiler/probes.puck) writes them for
+atomic step has (§3.4). The built-ins `time_stamp()` and `core_cycles()` give the counters 0 and 2, with a word of the
+frame as their place. The others have no built-in: [Probes](../src/compiler/probes.puck) writes them for
 [`puckc measure`](../src/puckc/README.md#measuring).
 
 ### 3.7 What a call hands over
@@ -239,6 +313,20 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 
 `takes` declares open `call` or `type` (§3.8) params filled in order by `with`. Supplied functions take open params, `carried`, then `shared`, returning open results then updated `carried`.
 After linking, [Supplied](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
+
+A parameter and a result say whether they are [secrets](secrets.md), and an address says how secrets lie behind it,
+by a shape whose leaves are `secret` or not. A buffer of the frame says the same of its bytes:
+
+```
+fn @fold(%key: ptr 36 hides {u32, [secret u32, 8]}, %salt: secret u64) -> (secret u32) effect sim { … }
+
+%own = stack 64 hides [secret u8, 64]
+```
+
+Nothing else in the steps says what is a secret: [Secrecy](../src/compiler/secrecy.puck) follows it from these marks
+through the steps as they are, behind each pass. So a function that takes or gives a secret stays a call
+([Inliner](../src/compiler/inliner.puck)) and keeps its parameters as they are ([Blocks](../src/compiler/blocks.puck)),
+and its key in the store of kept code has the marks.
 
 ### 3.8 Types left open
 
@@ -320,6 +408,70 @@ places that a source does not look at. [LaneTrials](../src/compiler/lane_trials.
 
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../src/compiler/linker.puck)); interpreter enforces them.
 
+### 3.12 One of many ways
+
+```
+%r = switch %k, [0, 1 x 3, 0, 2] -> (u32) {
+  yield %a
+} or {
+  yield %b
+} or {
+  yield %c
+}
+```
+
+`switch` runs one of its regions, of which there are two or more, and gives what that yields. `%k` is a `u32` or a
+`u64`. The list says for each number from 0 on which region runs, by its place, and `1 x 3` stands for three times 1. Any
+number past the list runs the last region. So it needs no proof, and there is nothing that it could go to but its own
+regions: no place in the code is ever a value. A list has up to 65,519 numbers: with the last region that is as many as
+V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
+
+Only [Crossroads](../src/compiler/crossroads.puck) makes one, behind all other passes over a function. The checker writes
+an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
+others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
+The pass reads off the branches which numbers lead to which arm. Between two constants that some branch compares with all
+answers are the same, so it hands such stretches down from branch to branch, each of which it goes through once. All
+branches of a search ask for one value, and the first that asks for another one ends it. Where that value is the element of
+a constant table, or what a search in front gives that has a constant at each end, as for arms out of order, and that
+nobody else reads, the list is that of the number behind it, composed entry by entry. A function in which a search comes to no table is made
+once more without the attempt, so its code is what it would be without this pass. The interpreter runs the branches, so
+each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch of
+each target too.
+
+**An unchecked jump rests on instructions alone.** A comparison stands in front of the table unless the instructions that
+are written for the number make it certain that it is in the list: the load of a `u8`, a move that cuts to 8, 16 or 32
+bits, a mask, or a shift by a constant. A `prove` does not, and no step does by itself. A `wrap` to `u8` is no instruction
+where a claim says that the number fits, and the register then has all that came. So it is
+[Selection](../src/compiler/selection.puck) that decides, by the operations and not by the steps. What a type promises can
+come from outside of the function:
+
+| Where a tag or a ranged number comes from | What is checked there |
+|---|---|
+| saves, genesis, restore, migration, commands, samples | each lane against its layout ([restore](layout.md#8-restore)), but an enum may have the number of a *retired* variant, for which `match` has no arm |
+| another world | the layout of the sample or question, in the same way |
+| `data` | nothing: it is a view of bytes, and an enum is made of these by `E(n) else` |
+| `load` from bytes | there is none of an enum (`T031`) |
+| `stack`, `room` and state | they hold zeros, which has to be a variant (`A003`) |
+| a parameter with a range or a relation | each call, by the verifier (`PIR14`) |
+| callers in foreign code or in another image | nothing |
+
+So a number outside of what its type says runs one of the arms, the last one of the list, and never leaves the function.
+What the head of a function says of a parameter so trims the table and spares no comparison, though each call is asked
+for it.
+
+A call by the number of a function is the same step with a `call` in each region. So whom it may call, what that does and
+how deep it goes is known as of any call, short functions go into the caller, and `callptr` stays what only `node` code
+has.
+
+On x86-64 a `switch` is five instructions: the address of the table, the load of a distance, its subtraction
+and the jump, behind a comparison if the number is not known to be in the list. The table lies behind
+the code of its function ([executables](executables.md#1-the-image)) and has two bytes for each number, or four in a function
+of more than 64 KiB. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte
+addresses would save the subtraction, for four times the first cache and a list of places that a loader has to mend.
+Bytes in front that say which distance it is would halve a large table for one load more, which cost more on both
+targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
+WebAssembly has `br_table` ([modules](web.md#4-modules)).
+
 ## 4. Effects and the verifier
 
 Effects propagate transitively across imports and are stored in interfaces.
@@ -353,6 +505,9 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 - `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
 - Float `ne` emits `OpFUnordNotEqual`.
 - Function calls are always inlined.
+- A choice of many ways stays a search. `OpSwitch` and `switch` of WGSL would say the same shorter, but no processor here
+  has a jump for them: the driver of the Steam Deck and the Steam Machine makes comparisons of them again, one for each
+  number in a row, and a search has fewer.
 - [Compute output](../src/compiler/shaders.puck) at `@element(n)` starts at
   word `work + global_id.x × words(T)` in set 0 binding 1. Guard the kernel
   with `global_id.x < n`. A later `computed T, %i` reads at word `%i` of

@@ -22,6 +22,7 @@ import Places
 import Records
 import TellRanges
 import TellResults
+import TellSecrets
 import TellTypes
 import Types
 import Views
@@ -146,6 +147,12 @@ export positional fn room(
   shows: Again,
 ) -> Checking.Found {
   if not c.goes_on() { return Checking.Found() }
+  // What a source hands out are bytes that somebody else may still hold by another name, as public ones. So it gives
+  // no room for secrets where the checker answers for the memory (`spec/secrets.md`).
+  if not c.is_raw and c.row(of).traits & (.hides | .leads) != .none {
+    TellSecrets.kept(&c, c.draft.standing(), TellSecrets.no_room)
+    return Checking.Found()
+  }
   let is_again = had.found.gives != .nothing
   let is_open = Opens.is_open(&c, of)
   let stride = if is_open then 1 else Records.stride(&c, of)
@@ -176,8 +183,8 @@ export positional fn room(
   let bits = Operators.convert(&c, .convert, all, .u64, Bounds.full(.u64))
   Elses.compare(&c, .unequal, bits, c.number(.u64, 0, c.draft.here()))
   let shown = c.entered(Types.Type(form = .view, marks = .writes, of = of))
-  // The memory check knows a row of structs by its type.
-  if c.row(of).is.form == .record and not is_open {
+  // The memory check knows a row of structs or of views by its type.
+  if Records.has_places(&c, of) and not is_open {
     c.kept.push(&c.roomed, Checking.Roomed(value = made, type = shown))
   }
   return if c.goes_on() then Places.view(&c, shown, all, again(&c, count), false) else Checking.Found()

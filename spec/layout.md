@@ -63,7 +63,7 @@ Nested pools use the parent’s number plus its incremented `made` count.
 After 2³² − 1 children, `add` fails permanently. Restore checks the child
 numbers against the parent. Local pools use zero and cannot nest.
 
-Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
+Growth zero-extends the pool. [Migration](plan.md#7-migration-programs)
 refuses to discard live slots (`shrink`) and clears handles into the
 removed range (`nullh`) so they cannot revive on regrowth.
 
@@ -156,7 +156,7 @@ Module instances follow in plan order at 64-byte boundaries.
 ## 7. Zeroing, and what migrations derive
 
 Zero padding, gaps, free slots and unused occupancy bits at tick boundaries.
-Derive [migration steps](plan.md#6-migration-programs) by matching module
+Derive [migration steps](plan.md#7-migration-programs) by matching module
 instances, state fields and members by key or `was`.
 
 - Copy unchanged values even when moved. Missing
@@ -165,7 +165,7 @@ instances, state fields and members by key or `was`.
   without `from` (`LAY07`), as it can be a rename that would lose the rows.
 - Carry values into a containing range. Narrowing a range or shortening
   an array requires an authored migration (`LAY08`). For local play,
-  [`puckc run`](plan.md#6-migration-programs) can clamp values and keep
+  [`puckc run`](plan.md#7-migration-programs) can clamp values and keep
   the array prefix.
 - Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
@@ -230,8 +230,11 @@ of 4096 bytes. Hash only the bytes present in the last page.
 and the default secret. Encode each digest in big-endian order, high word first.
 
 ```
-state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
+state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ rules[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
 ```
+
+`rules` is the [digest of what the world does](plan.md#the-rules) in the plan that ran tick `t`. So the hash is the same for
+every system, processor and compiler. With zeros for the world and the rules it says only what the world holds.
 
 Verify a fetched snapshot by its SHA-256 name before checking this fingerprint.
 

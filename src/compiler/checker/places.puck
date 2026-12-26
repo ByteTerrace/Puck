@@ -608,6 +608,9 @@ positional fn stored(c: &Checking.Checking, at: Checking.Found, found: Checking.
   if c.ways.count != values.count { c.stop(.values_in_memory, 0) }
   if not c.goes_on() { return }
   let traits: Pir.Traits = if values.count > 1 then .loose else .none
+  // Where the function has to do with secrets, a place that its type calls public takes none (`Hides`).
+  let watched = c.draft.secrets.is_on
+  let all = if watched then Records.leaves(&c, at.type) else Spans.Span()
   for nth in 0..values.count {
     let value = c.args.get(values.at + nth) else nowhere
     let way = c.ways.get(nth) else Checking.Way()
@@ -618,7 +621,10 @@ positional fn stored(c: &Checking.Checking, at: Checking.Found, found: Checking.
       extra = way.past,
       number = way.offset,
     )
-    let _ = c.draft.code.append(row, [value, at.value], c.draft.code.no_values(), c.draft.region)
+    let step = c.draft.code.append(row, [value, at.value], c.draft.code.no_values(), c.draft.region)
+    if watched and c.row((c.numbers.get(all.at + nth) else Checking.Said()).type).is.marks & .secret == .none {
+      c.draft.code.room.push(&c.draft.publics, step)
+    }
   }
 }
 

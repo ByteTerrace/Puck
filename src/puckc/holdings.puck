@@ -259,11 +259,11 @@ example {
   fixed_text(.unit64, signed_of(3 << 62, 8), &to) == "-1" and signed_of(0xFF, 2) == 255
 }
 
-/// The fingerprint of [arena] in the world [id] at [tick], with the digest [simulation] of what computes it.
-export positional fn fingerprint(m: &Shell.Shell, id: [u8; 32], tick: u64, simulation: [u8; 32], arena: [u8]) -> [u8] {
+/// The fingerprint of [arena] in the world [id] at [tick], with the digest [rules] of what it does.
+export positional fn fingerprint(m: &Shell.Shell, id: [u8; 32], tick: u64, rules: [u8; 32], arena: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(fingerprint_bytes)
   if let out = &made[0..fingerprint_bytes] {
-    Fingerprints.of_state(world = id, t = tick, simulation = simulation, arena = arena, out = out)
+    Fingerprints.of_state(world = id, t = tick, rules = rules, arena = arena, out = out)
   }
   return made
 }

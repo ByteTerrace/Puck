@@ -262,7 +262,7 @@ export fn begin(host: Host, card: ptr) -> bool {
 fn acquire(g: &Block, host: Host, r: &Pacer.Record, s: &Slot) -> bool {
   // A resize only sets rebuild. The frame never hands over a held image.
   // A timed-out handover still owns current until its turn ends, so no late answer can overtake a retry.
-  if g.swapchains.turn == .worker or g.device.health == .lost { return false }
+  if load_acquire(Swapchains.Turn, address(g.swapchains.turn)) == .worker or g.device.health == .lost { return false }
   if g.state != .submitted {
     return g.begin_view(c = &g.swapchains.chains[g.swapchains.current & 3], s = &s)
   }

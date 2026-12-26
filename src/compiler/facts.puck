@@ -39,6 +39,8 @@ export struct Fact { low: u32 high: u32 gap: i128 }
 
 export struct Facts {
   about: Lists.List(About)
+  always: Lists.List(Fact)  /// What holds everywhere, since whoever calls the function proved it.
+  claimed: bool            /// Whether there is a [Pir.Op.prove] that [hold] learns something from.
   known: Lists.List(Fact)  /// What holds here. One who learns it for a region takes it back behind that.
   tops: u32                // How many values have an [About.top].
   left: u32                // How many steps [turning] may still look at for one question.
@@ -97,6 +99,11 @@ export positional fn lies(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.
   let about = &f.about.used()[value] else { return }
   about.narrow = not (range.is_empty() or (full.within(range) and not range.nonzero))
   about.range = range.meet(full)
+}
+
+/// Notes that [value] lies in [range] too, beside what is known of it.
+export positional fn narrow(f: &Facts, c: &Edited.Code, value: u32, range: Bounds.Range) {
+  f.lies(&c, value, f.range(&c, value).meet(range))
 }
 
 positional fn is_known(f: &Facts, c: &Edited.Code, value: u32) -> bool {
@@ -161,6 +168,51 @@ export positional fn followed(f: &Facts, c: &Edited.Code, at: u32) -> Bounds.Ran
 export positional fn term(f: &Facts, c: &Edited.Code, value: u32) -> Term {
   if let number = constant(&c, value) { return Term(plus = number) }
   return Term(of = f.class(value))
+}
+
+/// Between which numbers the parameter [value] lies, if [param] says it.
+export positional fn said(c: &Edited.Code, value: u32, param: Pir.Param) -> Bounds.Range? {
+  if not param.ends.is_said { return none }
+  let kind = c.type(value).kind
+  return Bounds.between(Evaluator.number(kind, param.ends.low), Evaluator.number(kind, param.ends.high))
+}
+
+/// Learns what is said of the [params] of the function: between which numbers they lie, and how they lie to each other.
+export positional fn begin(f: &Facts, c: &Edited.Code, params: [Pir.Param]) {
+  let own = c.params(0)
+  for k in 0..length(params) {
+    if let range = said(&c, own[k] else nowhere, params[k]) { f.lies(&c, own[k] else nowhere, range) }
+    for top in stack([params[k].top, params[k].second_top]) {
+      if top.of == nowhere { continue }
+      let low = f.term(&c, own[k] else nowhere)
+      let high = f.term(&c, own[top.of] else nowhere)
+      c.room.push(&f.always, Fact(low = low.of, high = high.of, gap = top.less))
+    }
+  }
+}
+
+/// Learns all that a [Pir.Op.prove] at [at] says: how its operands lie to each other, and between which numbers the
+/// first lies. That holds in its region behind it.
+export positional fn hold(f: &Facts, c: &Edited.Code, at: u32) {
+  f.tie(&c, at)
+  let value = c.read_at(at, 0)
+  let full = Bounds.whole(c.type(value)) else { return }
+  if not is_word(c.type(value)) { return }
+  let own = f.term(&c, value)
+  let low: i128 = c.claimed(at, 0) else { return }
+  let high: i128 = c.claimed(at, 1) else { return }
+  if low > full.low.near() { f.compare(.at_least, own, Term(plus = low), &c.room) }
+  if high < full.high.near() { f.compare(.at_most, own, Term(plus = high), &c.room) }
+}
+
+/// Learns what a [Pir.Op.prove] at [at] says of how its operands lie to each other.
+export positional fn tie(f: &Facts, c: &Edited.Code, at: u32) {
+  let step = c.step(at)
+  f.claimed = true
+  if step.operands.count < 2 { return }
+  let low = f.term(&c, c.read_at(at, 0))
+  let high = f.term(&c, c.read_at(at, 1))
+  c.room.push(&f.known, Fact(low = low.of, high = high.of, gap = wrap(low.plus + step.number - high.plus)))
 }
 
 /// Notes how the result of the step [at] lies to its operands.

@@ -12,6 +12,12 @@ Threads get [names](win/os.puck) as they start, by which a debugger and
 [`puckc profile`](../puckc/README.md#where-the-time-goes) tell them apart. The sampler of that lies beside each OS module
 and is only in `puckc`.
 
+All that a game keeps on a disk lies in one folder, the store. Its modules are in `store`, each on those before it:
+[errors](store/fileerrors.puck), [access](store/fileaccess.puck) to files that others hold too,
+[paths](store/storepaths.puck), [locks](store/storelocks.puck), files that [outlast a power cut](store/durablefiles.puck),
+and what is [named by its digest](store/contentstore.puck). The compiler, the channel and the selector link that folder
+too.
+
 A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
 for those of a disk ([Web](../../spec/web.md)). Its launcher takes a [map](web/launcher/map.puck) of its own for the one
 here, since code there is placed in a table and not in memory.

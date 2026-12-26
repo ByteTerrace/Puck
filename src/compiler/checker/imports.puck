@@ -264,7 +264,7 @@ positional fn type(
   homes: &Homes,
   room: &Supplies.Supply,
 ) -> Checking.Known {
-  if it.form == .number or it.form == .ranged { return plain(&c, it) }
+  if it.form == .number or it.form == .ranged { return plain(&c, it, before) }
   if it.form == .record or it.form == .begun or it.form == .given { return record(&c, it, before, &homes, &room) }
   if it.form == .named {
     return if it.marks == Interfaces.is_optional then kept(&c, it, before) else choice(&c, it, before, &homes, &room)
@@ -363,15 +363,27 @@ positional fn note_home(homes: &Homes, room: &Supplies.Supply, home: [u8]) {
   if not any(for one in homes.all.used() { one == home }) { room.push(&homes.all, home) }
 }
 
-positional fn plain(c: &Checking.Checking, it: Interfaces.Type) -> Checking.Known {
+positional fn plain(c: &Checking.Checking, it: Interfaces.Type, before: [Checking.Known]) -> Checking.Known {
   let kind = kind_of(it.kind)
-  let is_real = kind == .float32 and it.form == .number and it.count >= 1 and it.count <= 4
+  let count = it.count
+  let is_real = kind == .float32 and it.form == .number and count >= 1 and count <= 4
   if not is_real and not kind.is_integer() and not kind.is_fixed() and kind != .bool and kind != .ptr {
     return Checking.Known(why = .floats)
   }
-  let lanes: u8 = clamp(it.count, 1, 32)
-  if it.form == .number { return Checking.Known(type = c.plain_of(Pir.vector(kind = kind, lanes = lanes))) }
-  return Checking.Known(type = limited(&c, kind, lanes, it.low, it.high))
+  let lanes: u8 = clamp(count, 1, 32)
+  let type = if it.form == .number then c.plain_of(Pir.vector(kind = kind, lanes = lanes))
+      else limited(&c, kind, lanes, it.low, it.high)
+  if it.marks & (Interfaces.is_secret | Interfaces.follows) == 0 { return Checking.Known(type = type) }
+  // Its numbers are secrets, or they are if those of another type are.
+  var is = c.row(type).is
+  if it.marks & Interfaces.is_secret != 0 { is.marks = is.marks | .secret }
+  if it.marks & Interfaces.follows != 0 {
+    let of = before[it.of] else Checking.Known()
+    if of.why != .none { return of }
+    is.marks = is.marks | .follows
+    is.of = of.type
+  }
+  return Checking.Known(type = c.entered(is))
 }
 
 /// The type of [lanes] numbers of [kind] from [first] to [last], which are the lowest bytes of these.

@@ -3,9 +3,10 @@
 /// digest that was asked for. This is no client for other services: for those there is `HttpRequests` of the standard
 /// modules.
 raw module ChannelDownloads
+import ContentStore
+import FileAccess
 import Os
 import Bytes
-import Cas
 import HttpMessages
 import Texts
 import Views
@@ -21,7 +22,7 @@ export enum Outcome {
   unsent
   /// Response bytes failed SHA-256 verification and were discarded.
   wrong_digest
-  /// Store read or write failed; inspect [Cas.failure].
+  /// Store read or write failed; inspect [FileErrors.last].
   store_failed
   /// Response exceeded the caller's byte limit.
   too_large
@@ -250,7 +251,7 @@ export const text_most: u64 = 1048576
 /// responses larger than [most] bytes before writing body bytes to disk.
 export fn download_object(name: [u8; 32], most: u64) -> Outcome {
   if most > object_most { return .too_large }
-  let w = stack(Cas.Writer)
+  let w = stack(ContentStore.Writer)
   if not w.begin() { return .store_failed }
   let outcome = request_object(name = name, most = most, w = &w)
   if outcome != .got {
@@ -260,7 +261,7 @@ export fn download_object(name: [u8; 32], most: u64) -> Outcome {
   return outcome_of(kept = w.finish(name))
 }
 
-fn request_object(name: [u8; 32], most: u64, w: &Cas.Writer) -> Outcome {
+fn request_object(name: [u8; 32], most: u64, w: &ContentStore.Writer) -> Outcome {
   let line = stack(Texts.Writer(to = stack([u8; 4096])))
   line.write("GET /o/")
   line.write_hex(name)
@@ -272,7 +273,7 @@ fn request_object(name: [u8; 32], most: u64, w: &Cas.Writer) -> Outcome {
   return stored
 }
 
-fn store_body(c: &Connection, most: u64, w: &Cas.Writer) -> Outcome {
+fn store_body(c: &Connection, most: u64, w: &ContentStore.Writer) -> Outcome {
   var left = c.length
   if left > most { return .too_large }
   while left > 0 bound 4294967295 {
@@ -311,12 +312,12 @@ fn read_body(c: &Connection, to: &[u8]) -> Outcome {
 }
 
 /// Opens verified object [name] from the store, fetching it first if it is absent or corrupt and there is a [server].
-/// Returns [Outcome.too_large] if the object exceeds [most] bytes. Call [Cas.drop] on [to.rest] when done.
+/// Returns [Outcome.too_large] if the object exceeds [most] bytes. Call [FileAccess.drop] on [to.rest] when done.
 export fn open_or_download(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Outcome {
   let held = opened(name = name, to = &to)
   if held == .got {
     if length(to.rest) <= most { return .got }
-    Cas.drop(file = to.rest)
+    FileAccess.drop(file = to.rest)
     return .too_large
   }
   if held == .store_failed or length(server()) == 0 { return held }
@@ -326,7 +327,7 @@ export fn open_or_download(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Outc
   return if opened(name = name, to = &to) == .got then .got else .store_failed
 }
 
-fn outcome_of(kept: Cas.Result) -> Outcome {
+fn outcome_of(kept: FileAccess.Result) -> Outcome {
   return match kept {
     good { .got }
     absent { .not_found }
@@ -336,7 +337,7 @@ fn outcome_of(kept: Cas.Result) -> Outcome {
 }
 
 fn opened(name: [u8; 32], to: &Texts.Cursor) -> Outcome {
-  return outcome_of(kept = Cas.open_object(folder = .objects, name = name, to = &to))
+  return outcome_of(kept = ContentStore.open_object(folder = .objects, name = name, to = &to))
 }
 
 /// Returns `true` if [text] is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).

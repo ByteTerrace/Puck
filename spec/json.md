@@ -236,7 +236,8 @@ target and in a constant, and costs what the same code by hand does.
   JavaScript writes them, so that a digest or a signature can be made of it. A whole number is taken if the shortest
   decimal of the nearest binary64 is the same number: all up to 2^53 are, and 10^17 is. Any other is a fault (`outside`)
   and belongs into a text, such as 2^53 + 1 and 2^56, for which JavaScript writes 72057594037927940. So no two values that a
-  type tells apart have one form.
+  type tells apart have one form. A `Json.Value` is a fault too (`kind`), since nobody put its bytes into that form.
+  `JsonTrees.write` does so with a writer that is `is_canonical`.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
 The same value gives the same bytes on every machine and target.
@@ -259,7 +260,8 @@ A text comes from a stranger, so each of these has a number:
 | Texts with escapes, without a supply | `Reader.room` | none |
 | Names to compare in what is open at once, without a supply | `Reader.names` | 2,048 with their objects |
 
-Nothing calls itself, whatever the text is, and nothing reads past its end. [Whether a name is there
+Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
+what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there
 twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
 [Maps](../src/std/collections/maps.puck) says what that promises. The exception is `write_canonical` of a list of entries or a map: without memory to
 sort them in, it compares each with all others.

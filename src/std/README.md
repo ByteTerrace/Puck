@@ -13,7 +13,8 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
 [digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
 [frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
-A plan has its [bytes](contracts/blueprints.puck), its [layouts](contracts/layouts.puck) with the
+A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table](contracts/codetables.puck) of each of the
+[processors](contracts/processors.puck), its [layouts](contracts/layouts.puck) with the
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
 [fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
@@ -123,10 +124,6 @@ Which of two neighbours to take:
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
-- For results that last from one run of a program to the next, found by the digest of all that they follow from:
-  [KeptStores](kept/keptstores.puck) keeps in a pack what its last build asked for, and [KeptResults](kept/keptresults.puck) has one
-  file for many commands, from which the ones go that nobody took for the longest time. Neither opens a file.
-  [KeptDigests](kept/keptdigests.puck) gives their keys, and says of a file who wrote it and whether it is whole.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A queue holds 32, and two in which the same things wait have the same bytes and so the same hash. For that `pop`
   moves the others up. A ring has any size, in memory that its owner gives, and nothing in it moves. The call says what
@@ -154,8 +151,10 @@ Which of two neighbours to take:
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
-- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
-  changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
+  changed, or which places are taken, of which `first_absent` gives the first free one. They go over their numbers up
+  and down, take or ask many that follow each other, and unite, intersect, subtract and compare whole sets, several words
+  at a time. What would put a number where there is no word for it needs an `else`.
 - [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
   walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
   `first_absent` for the least number that is not in the set.

@@ -212,11 +212,12 @@ positional fn word_at(disp: i32) -> u32 { return 16 + (u32(clamp(sat(-disp), 0, 
 
 // Whether each of eight places gets what the one that three bits of `drawn` name held, if one more says so, and nothing
 // else is another afterwards. The registers in `free` can be used, room in the frame only if it is `parked`, and none but
-// these and the places is written.
-positional fn arrives(drawn: u32, free: u64, parked: bool) -> bool {
+// these and the places is written. In a function that `hides` secrets no two registers change places by `xchg`.
+positional fn arrives(drawn: u32, free: u64, parked: bool, hides: bool) -> bool {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 8192]))
   let n = stack(Notes.Notes)
+  n.hides = hides
   let moves = stack([Move; 8])
   var count: u32 in 0..=8 = 0
   for k in 0..8 {
@@ -239,7 +240,18 @@ positional fn arrives(drawn: u32, free: u64, parked: bool) -> bool {
   let holds = stack([u32; 48])
   for i: u32 in 0..48 { holds[i] = i }
   let made = n.body.used()
+  // What waits on the stack, where one of two registers that change places does.
+  var waits: u32 = 0
   for one in made {
+    if one.row == Notes.push {
+      waits = holds[word(one.a) % 48]
+      continue
+    }
+    if one.row == Notes.pop {
+      holds[word(one.a) % 48] = waits
+      continue
+    }
+    if hides and one.row != Notes.mov { return false }
     let to = (if one.a == Assembler.memory then word_at(one.disp) else word(one.a)) % 48
     let from = (if one.b == Assembler.memory then word_at(one.disp) else word(one.b)) % 48
     let had = holds[to]
@@ -259,27 +271,31 @@ positional fn arrives(drawn: u32, free: u64, parked: bool) -> bool {
   // Without room in the frame its offset is 0, and what would wait there lies on the saved rbp and the return address.
   return fits and holds[16] == 16
 }
-property(drawn: u32, free: u64) { arrives(drawn, free & 0x03C0, true) }
+property(drawn: u32, free: u64, hides: bool) { arrives(drawn, free & 0x03C0, true, hides) }
 
 // Without room in the frame two free registers serve any moves, as `Registers.loosen` counts: one takes a value from
 // slot to slot, and one keeps the first value of a ring, ring after ring.
-property(drawn: u32) { arrives(drawn, 0x0300, false) }
+property(drawn: u32, hides: bool) { arrives(drawn, 0x0300, false, hides) }
+
+// A ring of four registers with none free: each two change places, by `xchg`, or through the stack where the function
+// has to do with secrets, since `xchg` stands on no list of instructions that take the same time for all operands.
+example { arrives(0xCD8BA9, 0, true, false) and arrives(0xCD8BA9, 0, true, true) }
 
 // Two slots change places with one register that is free: the one that a value waits in serves no other move.
-example { arrives(0xCD << 16, 1 << 8, true) }
+example { arrives(0xCD << 16, 1 << 8, true, false) }
 
 // Two rings of a register and a slot each, one free register and no room in the frame: the register that the first
 // ring's value waited in serves the second one. It stayed taken once, and the second value went to the return address.
-example { arrives(0x9800DC, 1 << 8, false) }
+example { arrives(0x9800DC, 1 << 8, false, false) }
 
 // With no free register the same moves need the room in the frame, and where there is none they are not made: the
 // emitter then says that it is a fault of the compiler, where it once wrote over the frame of the caller.
-example { arrives(0x9800DC, 0, true) and not arrives(0x9800DC, 0, false) }
+example { arrives(0x9800DC, 0, true, false) and not arrives(0x9800DC, 0, false, false) }
 
 // A ring of four registers, then two slots that change places, with room in the frame and one free register, which is
 // the lowest that no move names. The first slot's value waits in it while the other one goes from slot to slot, and
 // that move must not take it as the register it goes through: it did once, and the second slot got its own value back.
-example { arrives(0xCD8BA9, 1 << 6, true) }
+example { arrives(0xCD8BA9, 1 << 6, true, false) }
 
 // The room that [Registers] keeps ends where the value of a ring does.
 example {

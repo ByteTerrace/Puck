@@ -1,0 +1,7 @@
+// puckc ask std --code --called
+// Every function of the library has code as callers have it: what a caller made by the compiler hands over is proved.
+module Callers
+
+/// Whether there is anything to say.
+export fn speaks() -> bool { return true }
+example { speaks() }

@@ -1,0 +1,269 @@
+/// Manages the local content-addressed store (`spec/channel.md` §4, `spec/abi.md` §5). Published artifacts live under
+/// objects/, and local saves and replays live under saves/ (never fetched from the network), each named by its
+/// lowercase hex SHA-256 content digest, which every read verifies. [DurableFiles] writes them, so readers never
+/// observe partial bytes.
+///
+/// This module is `raw` because it passes paths to OS calls and has a list in OS-reserved pages.
+raw module ContentStore
+import DurableFiles
+import FileAccess
+import FileErrors
+import Os
+import Sha256
+import StoreLocks
+import StorePaths
+import Texts
+
+/// Store subdirectory: published artifacts ([objects]) or machine-local saves and replays ([saves]).
+export enum Folder { objects saves }
+
+/// Outcome of storing machine-local bytes with [put_save].
+export enum Saved {
+  refused
+  there            /// a file with that name existed, whole or damaged, so another process may own it too
+  made
+}
+
+/// Handle for an object or a save being written.
+export struct Writer {
+  draft: DurableFiles.Draft
+  hash: Sha256.Hasher
+  made: bool           /// true if no file existed at the destination name before installation
+}
+
+struct State {
+  opened: ptr          // An Opened, or null if every file in objects/ is on the disk once it is there.
+  // Set if an object was opened that [opened] has no room for.
+  missed: bool
+  failures: u32        // [DurableFiles.failures] when [sync_opened] looked last.
+}
+cell state
+
+/// Joins the store as [StoreLocks.join] does, and notes from then on which objects this process opens ([sync_opened]).
+export fn enter(create: bool) -> StoreLocks.Joined {
+  let joined = StoreLocks.join(create = create)
+  if joined == .good and not Os.flushes_moves() { open_list() }
+  return joined
+}
+
+/// Formats the path of the file for [name] in [folder] into [out], as [StorePaths.path_of] does.
+export fn path_of(folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
+  return StorePaths.path_of(after = if folder == .saves then "/saves/" else "/objects/", name = name, out = &out)
+}
+
+/// Returns `true` if the SHA-256 content digest of [bytes] equals [name].
+export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = bytes, out = digest)
+  return digest == name
+}
+
+// ---- Reading
+
+/// Returns `true` if a file for [name] exists in [folder] and can be opened for reading. Does not verify its content
+/// digest; use [open_object] for that.
+export fn has(folder: Folder, name: [u8; 32]) -> bool {
+  let file = FileAccess.open_read(path = folder.path_of(name = name, out = stack([u8; 1024])))
+  if file == 0 { return false }
+  Os.close(file = file)
+  return true
+}
+
+/// Reads object [name] from [folder] into [to] and verifies its SHA-256 content digest. On [FileAccess.Result.good],
+/// release [to.rest] with [FileAccess.drop]. A truncated file is [FileAccess.Result.wrong].
+export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> FileAccess.Result {
+  let path = folder.path_of(name = name, out = stack([u8; 1024]))
+  let result = FileAccess.read_file(path = path, most = 0xFFFFFFFF, to = &to)
+  if result == .cut { return .wrong }
+  if result == .good and not hashes(bytes = to.rest, name = name) {
+    FileAccess.drop(file = to.rest)
+    return .wrong
+  }
+  if result == .good and folder == .objects { remember(name = name) }
+  return result
+}
+
+// The objects that this process opened. The first [synced] are on the disk. Several threads open some.
+struct Opened { lock: u32 synced: u32 count: u32 in 0..=opened_most names: [[u8; 32]; opened_most] }
+const opened_most: u32 = 4096
+
+fn open_list() {
+  let s = &State(address(state))
+  if s.opened == null { s.opened = Os.reserve(bytes = size(Opened)) }
+  if s.opened == null { s.missed = true }
+}
+
+fn lock_list(list: &Opened) {
+  while atomic_exchange(u32, address(list.lock), 1) != 0 unbounded {
+    let _ = Os.wait_u32(at = address(list.lock), expected = 1, timeout = greatest(u64))
+  }
+}
+
+fn unlock_list(list: &Opened) {
+  atomic_exchange(u32, address(list.lock), 0)
+  Os.wake(at = address(list.lock), count = 1)
+}
+
+// Leaves the object [name] to the next [sync_opened], unless it had one.
+fn remember(name: [u8; 32]) {
+  let s = &State(address(state))
+  if s.opened == null { return }
+  let list = &Opened(s.opened)
+  lock_list(list = &list)
+  let n = list.count
+  if not any(for i in 0..n { list.names[i] == name }) {
+    if n < opened_most {
+      list.names[n] = name
+      list.count = n + 1
+    } else {
+      s.missed = true
+    }
+  }
+  unlock_list(list = &list)
+}
+
+/// Leaves the objects that this process opened to the next [DurableFiles.settle], if they had none. `puckc run` writes
+/// them without waiting for the disk. A world runs from no others, so a save that names its plan can be loaded after
+/// that. Returns `false` after recording any error. Only one thread at a time may call this.
+export fn sync_opened() -> bool {
+  let s = &State(address(state))
+  if s.missed {
+    // One wait for all that is written, as nobody knows their names.
+    s.missed = s.opened == null      // Without the list, each time.
+    if Os.sync_all(path = address(StorePaths.root())) { return true }
+    s.missed = true
+    return FileErrors.note(what = "syncfs", path = address(StorePaths.root()))
+  }
+  if s.opened == null { return true }
+  let list = &Opened(s.opened)
+  let failures = DurableFiles.failures()
+  lock_list(list = &list)
+  // Nobody knows which of them are there after one that failed.
+  if s.failures != failures { list.synced = 0 }
+  let from = list.synced
+  let to = list.count
+  unlock_list(list = &list)
+  s.failures = failures
+  if from >= to { return true }
+  let path = stack([u8; 1024])
+  for i in from..to {
+    let _ = path_of(folder = .objects, name = list.names[i], out = path)
+    let file = FileAccess.open_read(path = address(path))
+    if file == 0 {
+      // One that is gone cannot be put there: the save counts without it.
+      if Os.absent() { continue }
+      return FileErrors.note(what = "open", path = address(path))
+    }
+    Os.begin_sync(file = file)
+    Os.close(file = file)
+    if not DurableFiles.sync_file(path = address(path), flush = .later) { return false }
+  }
+  if not DurableFiles.sync_name(path = address(path), flush = .later) { return false }
+  lock_list(list = &list)
+  list.synced = to
+  // Those that are opened again are written already, which is soon seen.
+  if to > opened_most / 2 and list.count == to {
+    list.synced = 0
+    list.count = 0
+  }
+  unlock_list(list = &list)
+  return true
+}
+
+// ---- Writing
+
+/// Begins an object or a save using a zero-initialized [w]. Complete with [finish] or cancel with [abandon]. Returns
+/// `false` after recording any error.
+export fn begin(w: &Writer) -> bool {
+  if not StoreLocks.may_write() or not make_folders() or not w.draft.begin() { return false }
+  w.hash.begin()
+  return true
+}
+
+fn make_folders() -> bool {
+  return StorePaths.make_folder("", "")
+      and StorePaths.make_folder("/objects", "")
+      and StorePaths.make_folder("/saves", "")
+}
+
+/// Appends [bytes] to [w] and updates its running SHA-256 hash. Returns `false` after recording any write error.
+export fn part(w: &Writer, bytes: [u8]) -> bool {
+  w.hash.update(bytes)
+  return w.draft.part(bytes)
+}
+
+/// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into objects/. Removes the temporary
+/// file and returns [FileAccess.Result.wrong] on mismatch or [FileAccess.Result.refused] on I/O failure.
+export fn finish(w: &Writer, name: [u8; 32]) -> FileAccess.Result {
+  let digest = stack([u8; Sha256.digest_bytes])
+  w.hash.finish(digest)
+  if digest != name {
+    w.abandon()
+    return .wrong
+  }
+  let is_there = w.draft.close(.now) and w.install(folder = .objects, name = name, flush = .now)
+  return if is_there then .good else .refused
+}
+
+/// Closes and deletes the temporary file for [w].
+export fn abandon(w: &Writer) { w.draft.abandon() }
+
+// Moves the closed file of [w] to its name in [folder]. A crash before it is on the disk leaves a damaged file at most,
+// which counts as none and is replaced.
+fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: DurableFiles.Flush) -> bool {
+  let path = folder.path_of(name = name, out = stack([u8; 1024]))
+  // Verify existing content instead of trusting the filename: new bytes can match the digest of a damaged file.
+  // Keep a valid duplicate and replace a damaged file.
+  let there = stack(Texts.Cursor)
+  let existing = folder.open_object(name = name, to = &there)
+  w.made = existing == .absent
+  if existing == .good or existing == .refused {
+    DurableFiles.drop_draft(name = w.draft.name)
+    if existing == .refused { return false }
+    FileAccess.drop(file = there.rest)
+  } else if not DurableFiles.move_draft(name = w.draft.name, path = path) {
+    return false
+  }
+  // Another writer of it can have been killed before its bytes were on the disk, and those of a draft that was left to
+  // [DurableFiles.settle] have another path now.
+  let is_left = existing == .good or DurableFiles.waits(flush = flush)
+  if is_left and not DurableFiles.sync_file(path = path, flush = flush) { return false }
+  // The same goes for the directories.
+  // A failed post-rename fsync leaves durability indeterminate even if the file reads back cleanly.
+  return DurableFiles.sync_move(path = path, flush = flush)
+}
+
+fn wrote(w: &Writer, bytes: [u8]) -> bool {
+  if not w.begin() { return false }
+  if w.part(bytes) { return true }
+  w.abandon()
+  return false
+}
+
+/// Writes [bytes] durably into objects/ if their SHA-256 content digest equals [name].
+export fn put(name: [u8; 32], bytes: [u8]) -> FileAccess.Result {
+  let w = stack(Writer)
+  return if w.wrote(bytes) then w.finish(name) else .refused
+}
+
+/// Writes machine-local [bytes], which begin with [head], into saves/ under their SHA-256 digest, written to [name].
+/// Returns [Saved.made] if no file had that name, [Saved.there] if one did (a damaged one is replaced), or
+/// [Saved.refused] on failure.
+export fn put_save(head: [u8], bytes: [u8], name: &[u8; 32], flush: DurableFiles.Flush) -> Saved {
+  let w = stack(Writer)
+  if not w.wrote(head) { return .refused }
+  if not w.part(bytes) {
+    w.abandon()
+    return .refused
+  }
+  w.hash.finish(name)
+  if not w.draft.close(flush) or not w.install(folder = .saves, name = name, flush = flush) {
+    return .refused
+  }
+  return if w.made then .made else .there
+}
+
+/// Deletes [name] from saves/; returns `true` if the file is gone (including when it was already absent).
+export fn remove_save(name: [u8; 32]) -> bool {
+  return Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; 1024]))) or Os.absent()
+}

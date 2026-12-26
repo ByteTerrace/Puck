@@ -1,0 +1,65 @@
+// puckc build
+// An arm that only the relation of two numbers makes dead: `y` is 0 and `w` is not, and the arm asks that they are equal.
+// What the arm claims of `y` does not hold of the 0 that stands there after a call is taken in.
+module DeadArms
+
+const row: [u32; 8] = [10, 11, 12, 13, 14, 15, 16, 17]
+
+fn over(x: u64, y: u64, w: u64) -> u64 { return if w != 0 and y == w then x / y else x }
+
+export fn zero(x: u64, w: u64) -> u64 { return over(x = x, y = 0, w = w) }
+
+export fn turns(x: u64, w: u64, n: u32 in 0..=9) -> u64 {
+  var sum: u64 = 0
+  for i in 0..n { sum = wrap(sum + over(x = wrap(x + i), y = 0, w = wrap(w + i))) }
+  return sum
+}
+
+property(x: u64, w: u64, n: u32 in 0..=9) {
+  var sum: u64 = 0
+  for i in 0..n { sum = wrap(sum + x + i) }
+  zero(x = x, w = w) == x and turns(x = x, w = w, n = n) == sum
+}
+
+// For a type that is left open, a root, a shift and an index.
+fn open_over(x: T, y: T, w: T) -> T where T in u8, u32 { return if w != 0 and y == w then x / y else x }
+fn root(x: fixed64, w: fixed64) -> fixed64 { return if w >= 0 and x == w then sqrt(x) else 3 }
+fn shifted(x: u64, y: u32, w: u32) -> u64 { return if w < 64 and y == w then x << y else x }
+fn found(i: u32, j: u32) -> u32 { return if j < 8 and i <= j then row[i] else 77 }
+
+export fn small(x: u8, w: u8) -> u8 { return open_over(x = x, y = 0, w = w) }
+export fn no_root(w: fixed64) -> fixed64 { return root(x = -4, w = w) }
+export fn too_far(x: u64, w: u32) -> u64 { return shifted(x = x, y = 99, w = w) }
+export fn past(w: u32) -> u32 { return found(i = 50, j = w) }
+
+property(x: u8, w: u8) { small(x = x, w = w) == x }
+property(w: fixed64) { no_root(w = w) == 3 }
+property(x: u64, w: u32) { too_far(x = x, w = w) == x and past(w = w) == 77 }
+
+// A function that calls itself gets a version for the numbers, and its head asks for what does not hold of them.
+fn deep(k: u32 in 0..=6, i: u64, n: u64, x: u32) -> u32 depth 7 where i < n and i < 8 and n >= 1 and n <= 8 {
+  if k == 0 { return wrap(row[i] + x) }
+  return wrap(deep(k = k - 1, i = i, n = n, x = x) * 3 + row[n - 1])
+}
+
+export fn asked(k: u32 in 0..=6, i: u64, n: u64, p: u64, x: u32) -> u32 {
+  if p >= 1 and p <= 8 and n == p and i < p { return deep(k = k, i = i, n = n, x = x) }
+  return 5
+}
+
+export fn not_below(k: u32 in 0..=6, p: u64, x: u32) -> u32 { return asked(k = k, i = 9, n = 3, p = p, x = x) }
+export fn too_many(p: u64, x: u32) -> u32 { return asked(k = 4, i = 2, n = 30, p = p, x = x) }
+export fn all_known(p: u64) -> u32 { return asked(k = 2, i = 7, n = 7, p = p, x = 1) }
+
+property(k: u32 in 0..=6, p: u64 in 0..=40, x: u32) {
+  not_below(k = k, p = p, x = x) == 5 and too_many(p = p, x = x) == 5 and all_known(p = p) == 5
+}
+
+// Through a table of functions.
+fn plain(x: u64, y: u64, w: u64) -> u64 { return wrap(x + y + w) }
+
+const both: [fn(x: u64, y: u64, w: u64) -> u64; 2] = [over, plain]
+
+export fn tabled(k: u32 in 0..2, x: u64, w: u64) -> u64 { return both[k](x = x, y = 0, w = w) }
+
+property(k: u32 in 0..2, x: u64, w: u64) { tabled(k = k, x = x, w = w) == (if k == 0 then x else wrap(x + w)) }

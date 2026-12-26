@@ -2,8 +2,8 @@
 /// installed manifest, and presence of all platform-required objects in the local store.
 raw module Heads
 import ChannelDownloads
+import FileAccess
 import Os
-import Cas
 import P384
 import Release
 import Root
@@ -17,7 +17,7 @@ fn root_key() -> [u8] where length(result) == P384.key_bytes {
 /// Writes the federation identifier (SHA-256 of the embedded root public key) to [to].
 export fn federation(to: &[u8; 32]) { Sha256.hash(data = root_key(), out = to) }
 
-// Opens object name from the store or fetches it. Caller releases to.rest with Cas.drop.
+// Opens object name from the store or fetches it. Caller releases to.rest with FileAccess.drop.
 fn present(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Release.Refusal {
   let code = ChannelDownloads.open_or_download(name = name, most = most, to = &to)
   return if code == .got then .none
@@ -34,7 +34,7 @@ fn check_signer(m: &Release.Manifest) -> Release.Refusal {
   let parsed = Release.certificate(text = text.rest, c = &c)
   let refused = if parsed != .none then parsed
       else check_certificate(c = &c, m = &m, root = root_key(), now = Os.unix_seconds())
-  Cas.drop(file = text.rest)
+  FileAccess.drop(file = text.rest)
   return refused
 }
 
@@ -108,7 +108,7 @@ fn follows(m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
     if parent == last { return true }
     if present(name = parent, most = ChannelDownloads.text_most, to = &text) != .none { return false }
     let refused = Release.manifest(text = text.rest, m = &older)
-    Cas.drop(file = text.rest)
+    FileAccess.drop(file = text.rest)
     if refused != .none or older.sequence <= sequence { return false }
     parent = older.parent
   }
@@ -125,7 +125,7 @@ fn closure(m: &Release.Manifest) -> Release.Refusal {
     let fetched = present(name = name, most = size, to = &got)
     if fetched != .none { return fetched }
     let whole = length(got.rest) == size
-    Cas.drop(file = got.rest)
+    FileAccess.drop(file = got.rest)
     if not whole { return .damaged }
   }
   return .none

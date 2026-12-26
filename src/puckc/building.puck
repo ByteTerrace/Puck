@@ -9,9 +9,9 @@ import MemoryMap
 import Messages
 import Paths
 import Pens
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Supplies
 import Systems
 import Texts
@@ -185,11 +185,11 @@ positional fn work(
   Linking.tell(&m, &s, "reading")
   resume(&m, &s, out, folder)
   s.makes = true
-  if not Shelves.check(&m, &s, out) or m.lacks() {
+  if not SessionCache.check(&m, &s, out) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   // Also if something is wrong elsewhere.
-  Shelves.put(&m, &s, out)
+  SessionCache.put(&m, &s, out)
   if Messages.say(&m, &s) { return 1 }
   Linking.tell(&m, &s, "checking")
   m.lap("putting the modules away")
@@ -283,6 +283,10 @@ export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World)
   Shell.say(world.name)
   Shell.say(" plan ")
   Shell.say(m.room.hex(world.digest))
+  if not node {
+    Shell.say(" rules ")
+    Shell.say(m.room.hex(world.rules))
+  }
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)
   p.read(world.plan, &m.room.from)
@@ -292,8 +296,13 @@ export positional fn say_plan(m: &Shell.Shell, node: bool, world: &Builds.World)
     Shell.say(" of ")
     Shell.say_number(plan.cpu)
     Shell.say(" bytes, stack ")
-    Shell.say_number(plan.deepest)
+    Shell.say_number(world.stack)
     Shell.say(" bytes")
+    if not node {
+      Shell.say(" of ")
+      Shell.say_number(world.counted)
+      Shell.say(" counted")
+    }
   }
   Shell.say("\n")
   // Each name has its length before it.
