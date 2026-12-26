@@ -124,6 +124,11 @@ For canonical bytes (`LAY99`), visit members in declaration order and emit each 
 first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's
 sizes, alignments and offsets (`LAY05`).
 
+A layout has one name only if it has one form, so that form is the duty of the [writer](../src/compiler/layout_writer.puck).
+The [release tool](../src/channel/channel.puck) holds a plan to it: it writes each layout that the plan names again and
+refuses the release if other bytes come out. A node checks what a layout says before it uses it, but not that form: it
+[takes no plan](release.md#which-plans-a-machine-takes) that no release goes back to.
+
 ## 5. Field identity and lineage
 
 Keys contain 1 to 64 ASCII characters from `[A-Za-z0-9_]` (`LAY11`).

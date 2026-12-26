@@ -4,6 +4,7 @@ import Cas
 import ChannelDownloads
 import FramePrograms
 import Keys
+import LayoutWriter
 import Lists
 import Migrations
 import P384
@@ -354,6 +355,22 @@ positional fn need(m: &Shell.Shell, to: &Lists.List(Needed), who: [u8], name: [u
   m.room.push(&to, Needed(who = who, name = digits))
 }
 
+// Whom a layout is for. Nothing else is for all processors.
+const for_all: [u8] = "all"
+
+// Whether the layout [name] is as the compiler writes it. Else says what is wrong.
+positional fn is_canonical(m: &Shell.Shell, name: [u8], bytes: [u8]) -> bool {
+  let mark = m.arena.mark()
+  let fault = LayoutWriter.reread(bytes, &m.room.from)
+  if fault != .none {
+    let number = m.room.decimal(100 + u64(u32(fault)))
+    let front = if fault == .room then "no memory to check" else m.room.joined(["LAY", (number[1..] else "")])
+    let _ = refuse(m.room.joined([front, " the layout `"]), name, "` is not as the compiler writes it")
+  }
+  m.arena.reset(mark)
+  return fault == .none
+}
+
 const frame_head: u64 = 32
 const frame_pass: u64 = 84
 
@@ -425,17 +442,17 @@ positional fn collect_for(
     need(&m, &to, who, one.image)
     need(&m, &to, who, one.upper)
   }
-  for one in p.blocks { need(&m, &to, "all", one.layout.name) }
-  for one in p.seats { need(&m, &to, "all", one.layout.name) }
-  for one in p.ports { need(&m, &to, "all", one.layout.name) }
-  for one in p.exports { need(&m, &to, "all", one.layout) }
+  for one in p.blocks { need(&m, &to, for_all, one.layout.name) }
+  for one in p.seats { need(&m, &to, for_all, one.layout.name) }
+  for one in p.ports { need(&m, &to, for_all, one.layout.name) }
+  for one in p.exports { need(&m, &to, for_all, one.layout) }
   for one in p.asks {
-    need(&m, &to, "all", one.question.name)
-    need(&m, &to, "all", one.answer.name)
+    need(&m, &to, for_all, one.question.name)
+    need(&m, &to, for_all, one.answer.name)
   }
   for one in p.answers {
-    need(&m, &to, "all", one.question.name)
-    need(&m, &to, "all", one.answer.name)
+    need(&m, &to, for_all, one.question.name)
+    need(&m, &to, for_all, one.answer.name)
   }
   if length(p.frame) != 32 { return true }
   need(&m, &to, who, p.frame)
@@ -531,6 +548,7 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.room.push_all(&products, tables.used())
   for one in needed.used() {
     let bytes = product(&m, folder, one.name) else { return 1 }
+    if one.who == for_all and not is_canonical(&m, one.name, bytes) { return 1 }
     m.room.push(&products, Publishing.Product(kind = "object", name = one.who, bytes = bytes))
   }
   let all = &products.used()
