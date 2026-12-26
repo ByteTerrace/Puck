@@ -685,11 +685,11 @@ each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks a
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed and after an edit
-that is undone, one chain and state after each tick whatever the code is made for, saves that go on with other code, and
-the same budgets refused everywhere. It also saves into worlds that `puckc run` plays, since no build and no
-world alone shows whether a run outlives its edits. It starts itself with copies of
-`slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
-its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
+that is undone, other rules after an edit of what the world does, one chain and state after each tick whatever
+the code is made for, saves that go on with other code, and the same budgets refused everywhere. It also saves
+into worlds that `puckc run` plays, since no build and no world alone shows whether a run outlives its edits. It
+starts itself with copies of `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and its
+mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
 A run that dies or hangs is told with its exit code and what it said last. With
 `PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
 
