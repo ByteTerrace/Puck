@@ -4703,6 +4703,7 @@ positional fn turned(c: &Checking.Checking, q: &Queries.Query, type: u32) -> Che
   var one = Checking.Found()
   if value != nowhere {
     one = if is_bool then behind(&c, q.into, value, q.way == .all) else settling(&c, value)
+    if q.way == .less or q.way == .more { one = inferred(&c, value, one) }
   } else if q.way != .count and q.way != .any and q.way != .positions {
     one = q.one
   }
@@ -4739,6 +4740,8 @@ positional fn first_one(c: &Checking.Checking, q: &Queries.Query, node: u32, typ
     return value
   }
   if Numbers.is_bare(one) { return Numbers.settled(&c, one, .i32, at) }
+  if type == 0 { one = inferred(&c, at, one) }
+  if not c.goes_on() { return Checking.Found() }
   var own = if one.is_formula then Numbers.placed(&c, one, said_of(one), at) else one
   // Where the number lies does not belong to the type of what may be none.
   own.type = if type != 0 and Records.is_view(&c, type) and Borrows.is_shown_as(&c, one.type, type) then type
@@ -5115,6 +5118,19 @@ positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.past(&c, at, 0, type)
 }
 
+// [found], which `sat` stands around, as the `unit64` that it stops at the end of. What the place expects says nothing of
+// it, since that end is meant.
+positional fn stopped(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if not c.goes_on() { return found }
+  let one = Lanes.opened(&c, found)
+  return if one.kind == .unit64 then Lanes.closed(&c, rounded(one)) else TellTypes.cut(&c, node)
+}
+
+// Whether the place that [want] is of takes a fixed-point number, or lanes of those.
+positional fn wants_fixed(c: &Checking.Checking, want: Checking.Want) -> bool {
+  return want.kind.is_fixed() or (Lanes.count(&c, want.type) > 1 and c.row(want.type).is.kind.is_fixed())
+}
+
 // `sat(a / b)` of two `unit64`: the quotient, or the end of the type that it lies past. What the place expects says
 // nothing here, since that end is meant.
 positional fn saturated_quotient(c: &Checking.Checking, inner: u32, node: u32) -> Checking.Found {
@@ -5151,9 +5167,17 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
     let op = find(c.own(inner))
     if op == .divide { return saturated_quotient(&c, inner, node) }
     if op != .add and op != .subtract and op != .multiply { return TellTypes.no_operation(&c, node) }
-    let own = Checking.Want(type = want.type, kind = want.kind, several = true)
+    let plain = Checking.Want(several = true)
+    let own = if wants_fixed(&c, want) then plain else Checking.Want(type = want.type, kind = want.kind, several = true)
     var one = laned(&c, c.part(inner, 0), own)
     let two = laned(&c, c.part(inner, 1), beside(&c, own, one))
+    if not c.goes_on() { return one }
+    if Lanes.opened(&c, one).kind == .unit64 or Lanes.opened(&c, two).kind == .unit64 {
+      let made = if Lanes.is_one(&c, one) or Lanes.is_one(&c, two)
+          then Lanewise.operated(&c, op, one, two, plain, inner)
+          else Natives.operated(&c, op, one, two, plain, inner)
+      return stopped(&c, made, node)
+    }
     if Lanes.is_one(&c, one) or Lanes.is_one(&c, two) {
       let lanes = Checking.Want(type = want.type, kind = want.kind, mode = .saturate)
       return Lanewise.operated(&c, op, one, two, lanes, inner)
@@ -5186,8 +5210,14 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
       if let value = least_literal(&c, of) { if value.kind != .none { return value } }
     }
     let from = c.draft.here()
-    var a = laned(&c, of, Checking.Want(type = want.type, kind = want.kind, several = true))
+    let own = if wants_fixed(&c, want) then Checking.Want(several = true)
+        else Checking.Want(type = want.type, kind = want.kind, several = true)
+    var a = laned(&c, of, own)
     if not c.goes_on() { return a }
+    if Lanes.opened(&c, a).kind == .unit64 {
+      let made = Fixed.signed(&c, if is_less then .negate else .absolute, Lanes.opened(&c, a), node)
+      return stopped(&c, Lanes.closed(&c, made), node)
+    }
     if Lanes.is_one(&c, a) { return turned_lanes(&c, a, is_less, from, inner, node) }
     if is_untyped(&c, of) { return TellTypes.needs_width(&c, node, of, want.kind) }
     if a.gives == .whole {
@@ -5240,6 +5270,7 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
 // `sat(sum(v))`, where [inner] is the sum: all of it, and then the nearest number of the type that the lanes have.
 positional fn saturated_sum(c: &Checking.Checking, inner: u32, node: u32) -> Checking.Found {
   let kind = c.lane_kind
+  if kind == .unit64 { return stopped(&c, expression(&c, inner, Checking.Want(several = true)), node) }
   if not kind.is_integer() { return TellTypes.no_operation(&c, node) }
   let all = expression(&c, inner, Checking.Want(exact = true, several = true))
   if not c.goes_on() { return all }
@@ -7598,6 +7629,20 @@ export positional fn binding(c: &Checking.Checking, node: u32) -> Checking.Found
   return settled_value(&c, node, Shading.stage(&c) != .none)
 }
 
+/// [found], which [node] gives to a name of which nobody wrote the type. A formula of `unit64` that may lie past an end
+/// of that type is refused: the name would stop there without a word, and a formula around it goes on with the whole.
+export positional fn inferred(c: &Checking.Checking, node: u32, found: Checking.Found) -> Checking.Found {
+  // A trial only asks what may be true, and what it finds is walked again.
+  if not c.goes_on() or c.tries { return found }
+  let whole = if found.gives == .parts and Optionals.is_one(&c, found.type) then Records.leaf(&c, found, 0) else found
+  let one = Lanes.opened(&c, whole)
+  if one.kind != .unit64 or not one.is_formula or one.plan == 0 { return found }
+  let f = c.plans.node(one.plan)
+  if c.plans.rounded(f, Planning.scale(.unit64), .nearest).within(Bounds.full(.unit64)) { return found }
+  TellMath.unnamed(&c, node, c.plans.rounded(f, Planning.scale(.fixed64), .nearest), f.lanes)
+  return found
+}
+
 /// Stops the checker if [found], which [node] gives where no place says a type, is a decimal of which it says none.
 /// Between two of them nothing is chosen in a type that nobody wrote.
 export positional fn meets_type(c: &Checking.Checking, node: u32, found: Checking.Found) {
@@ -8812,6 +8857,7 @@ positional fn rather(
   let own_node = alternative(&c, node, nth)
   let is_cut = place.kind.is_integer() and is_wrap(&c, ungrouped(&c, own_node))
   var found = failing(&c, own_node, if is_cut then Checking.Said() else place)
+  if place.type == 0 and place.kind == .none { found = inferred(&c, own_node, found) }
   if is_whole { found = Optionals.widened(&c, found, want.type) }
   if not c.goes_on() { return found }
   let is_alone = c.checks.count == from

@@ -150,7 +150,9 @@ A declared range sets constant limits on an integer or fixed-point state field, 
 In types, loops, and slices, `a..b` excludes `b` and `a..=b` includes it. Declared ranges must be nonempty. Omitted ends use lane limits.
 An integer result's upper bound may be a parameter of the same type (`-> T in 0..b`), or for `u64` a view's length (`u64 in 0..length(items)?`).
 
-- The checker proves writes, arguments, and returns fit after [rounding](arithmetic.md#1-notation) unless code handles [failure](#failure).
+- The checker proves that writes, arguments and returns lie within a declared range after [rounding](arithmetic.md#1-notation) (`R015`), and that an integer lies within its type (`R001`), unless code handles [failure](#failure).
+- A `fixed64` without a declared range stops at the ends of its type in every place, and nothing is said. So does a `unit64` where its type is written: at a typed name, a write such as `+=`, an argument, a member and a return.
+- A `let` or `var` without a type [is refused](../cases/refused/R001-unit64-names.puck) (`R001`) where it takes a formula of `unit64` that may pass an end of the type, a vector as a number: `a * (w * 3)` goes on with the whole, and a name would not. `let s: unit64 = w * 3` and `let s = sat(w * 3)` mean the end, `clamp` a nearer one, and `let s = fixed64(w) * 3` [the whole number](../cases/unit64-names.puck). The same holds for what a `min`, a `max` or a `first` over a loop takes.
 - Read-only views accept narrower element ranges; writable views and references require identical ranges. Atomics, `load`, and `store` use unrestricted words. Raw/foreign code must preserve declared ranges.
 - See [fixed point](arithmetic.md#2-fixed-point) for roots and divisors and
   [integers](arithmetic.md#3-integers) for shifts and overflow.
@@ -762,8 +764,10 @@ the place or from what stands beside it. With neither, as in
 `let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
-It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` a
-quotient and a `sqrt`. Those two round inside of a formula. Where the ranges let one lie past
+It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` also a
+quotient and a `sqrt`. A `fixed64` has no `sat` (`T019`). Around a formula of `unit64` it rounds that and stops at the
+ends of the type before the rest goes on: `a * sat(w * 3)` is at most twice `a`.
+A quotient and a root round inside of a formula. Where the ranges let one lie past
 [-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
 that can be next to 0: an `else` is for the divisor 0 alone. `sat(w / u)` gives the end of the type
 [instead](../cases/unit64-ends.puck), and `fixed64(w) / fixed64(u)` the whole. What the place expects
