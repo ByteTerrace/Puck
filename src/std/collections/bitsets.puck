@@ -7,22 +7,27 @@
 ///     if BitSets.contains(of = seen, number = 70) { ... }
 ///     BitSets.each(of = seen, do = (number) { ... })
 ///
-/// Supply a view of `u64` words, zeroed for an empty set. It can lie in saved state, in part of a larger array or in an
-/// arena. Single-number operations take constant time. For numbers below 64, use a `u64` with `|`, `&`, `^`, `popcount`
-/// and `tzcnt` directly.
+/// Supply a view of `u64` words, zeroed for an empty set. The backing array can be part of saved state, a larger
+/// array or an arena allocation. Choose a bit set when the largest possible number is small enough to afford a bit
+/// for every number up to it. For sparse keys spread over a wide range, consider [Sets]. For numbers below 64, use a
+/// single `u64` with `|`, `&`, `^`, `popcount` and `tzcnt`.
 ///
-/// A set of `w` words has bits for the numbers below `64 * w`. Operations that could put a number beyond them require
-/// proof that its bit exists. The checker finds the proof for a constant and an array. Otherwise the call needs an
-/// `else`, which runs with the set unchanged, so no member is lost without notice. Numbers beyond the storage are never
-/// members: testing or removing them is valid. Sets can differ in length, and missing words count as zeros.
+/// A set of `w` words covers `0..64 * w`. Adding, testing or changing one bit takes constant time. For operations
+/// that can add members, the checker must prove that the destination has room. It can often do this for a constant
+/// and a fixed array. Otherwise handle the call with `else`. A failed check leaves the set unchanged. [contains] and
+/// [remove] treat numbers outside the storage as absent. [set] requires a valid bit even when clearing it.
 ///
 /// The storage does not record how many numbers the caller uses. A board of 361 cells takes six words with bits for 384
 /// numbers, so on a full board [first_absent] returns 361, not `none`. Compare its result with the count of cells. To
 /// complement a set, use [flip_range] with that count instead of `~`, which would also add the padding.
 ///
-/// Numbers are `u32`, so more than 2^26 words serve no purpose. Searches never return a number beyond that range.
+/// Use at most 2^26 words. That covers every `u32`. Beyond that point [each] can wrap a position back to zero and
+/// [last] can return `none` even when lower bits are set.
 ///
-/// Whole-set operations process several words at once, except for [last], which scans backward one word at a time.
+/// Sets can differ in length. Missing words count as zeros. For operations that combine sets in place, use disjoint
+/// views or the same view twice. With partial overlap, writing one word can change a source word before it is read.
+///
+/// Whole-set comparisons and updates can process several words at once. [last] scans backward one word at a time.
 /// [Grids] uses bit sets to represent cells. For shared updates see [AtomicBitSets].
 module BitSets
 
@@ -35,7 +40,7 @@ const sizes: [u32] = [1, 1, 2, 2, 4, 4, 6, 6, 6, 8, 12, 16, 24, 32, 48, 64]
 const most_usual = 64
 const many = 1024
 
-// Fills the first [n] words of a set with about every other number.
+// Sets roughly half the bits in each of the first [n] words.
 fn draw(to: &[u64], n: u32, seed: u64) {
   for i in 0..min(length(to), n) { to[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) }
 }
@@ -181,8 +186,10 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   clear(of = a[0..sizes[which]])
 }
 
-/// Calls [do] once per member in ascending order. The scan reads one word at a time, so a change made by [do] affects
-/// only the words after the current one. To stop early or see every change, use [first] and [next].
+/// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect
+/// the remaining visits in that word. For example, removing 5 while visiting 3 still leaves 5 scheduled if it was
+/// present. Removing 70 can skip it because the second word has yet to be read. Use [first] and [next] to stop early
+/// or to recheck membership after the current number.
 export fn each(of: [u64], do: fn(number: u32)) {
   for i in 0..length(of) {
     var left = of[i]
@@ -286,8 +293,9 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), before: u32) {
   previous(of = set, before = before % (64 * length(set)))
 }
 
-/// Returns the smallest number that has a bit and is not a member, or `none` if every bit is set. In a set of occupied
-/// slots, this is the first free one, which [add] can take without an `else`.
+/// Returns the lowest position of a zero bit, or `none` if every bit is set. For occupied slots this finds the first
+/// free slot, including any padding. Check it against the logical slot count. The result already satisfies [add]'s
+/// storage bound for the same view.
 export fn first_absent(of: [u64]) -> u32? where result < 64 * length(of) {
   let at = first_position(for numbers in of where numbers != all_bits) else { return none }
   return at * word + lowest(numbers = ~of[at]) else none
@@ -304,8 +312,8 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), number: u32) {
   first_absent(of = set)
 }
 
-/// Returns the smallest number strictly greater than [after] that has a bit and is not a member, or `none` if there is
-/// none. Starting from a member, this finds the end of its run of consecutive members.
+/// Returns the lowest position of a zero bit strictly after [after], or `none` if no such bit exists. Starting at a
+/// member finds the exclusive end of its run unless the run fills the rest of the storage.
 export fn next_absent(of: [u64], after: u32) -> u32? where result < 64 * length(of) {
   let from: u32 = after + 1 else { return none }
   let at = from / word
@@ -357,8 +365,8 @@ fn run(at: u32, count: u32 in 1..) -> Run {
   return Run(low = low, high = max(low, last / word), head = from_bit(number = at), tail = to_bit(number = last))
 }
 
-/// Adds [count] consecutive numbers starting at [at]. Start at zero to fill a set for [count] numbers. If some of the
-/// bits might not exist, the call needs an `else`.
+/// Adds [count] consecutive numbers starting at [at]. Start at zero to fill the first [count] bits. The exclusive end
+/// `at + count` must fit the storage even for an empty range. Handle an unproved bound with `else`.
 export fn add_range(to: &[u64], at: u32, count: u32) where at + count <= 64 * length(to) {
   if count == 0 { return }
   let last = u64(at) + count - 1
@@ -418,8 +426,9 @@ workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
   remove_range(from = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
-/// Adds the absent and removes the present among [count] consecutive numbers starting at [at]. Start at zero to
-/// complement a set for [count] numbers. If some of the bits might not exist, the call needs an `else`.
+/// Toggles membership of [count] consecutive numbers starting at [at]. Start at zero to complement just the first
+/// [count] bits. As in [add_range], the exclusive end must fit even for an empty range. Handle an unproved bound with
+/// `else`.
 export fn flip_range(of: &[u64], at: u32, count: u32) where at + count <= 64 * length(of) {
   if count == 0 { return }
   let last = u64(at) + count - 1
@@ -470,8 +479,8 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), at: u32, other: u32) {
   count_range(of = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
-/// Returns whether all [count] consecutive numbers starting at [at] are members, which is `true` for an empty range and
-/// `false` for one that extends beyond the storage.
+/// Tests whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
+/// even beyond the storage. A nonempty range extending beyond it returns `false`.
 export fn contains_range(of: [u64], at: u32, count: u32) -> bool {
   if count == 0 { return true }
   let run = run(at = at, count = count)
@@ -625,8 +634,8 @@ workload short(seed: u64, n: u32 in 1..=8) {
   intersection_count(a = a[0..n], b = b[0..n])
 }
 
-/// Adds every member of [other]. If [other] might have more words than the set, the call needs an `else`, even when its
-/// extra words are zero.
+/// Adds every member of [other] to the destination set. The destination needs at least as many words as [other], even
+/// if the extra words are zero. Handle an unproved length bound with `else`.
 export fn union_with(to: &[u64], other: [u64]) where length(other) <= length(to) {
   for i in 0..length(other) { to[i] = to[i] | other[i] }
 }
@@ -638,7 +647,7 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   union_with(to = stack([u64; most_usual])[0..n], other = a[0..n])
 }
 
-/// Removes every member that is not in [other], clearing words beyond its end.
+/// Keeps only members common to both sets, clearing any destination words beyond the end of [other].
 export fn intersect_with(of: &[u64], other: [u64]) {
   let n = min(length(of), length(other))
   for i in 0..n { of[i] = of[i] & other[i] }
@@ -653,7 +662,7 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   intersect_with(of = a[0..sizes[which]], other = b[0..sizes[which]])
 }
 
-/// Removes every member of [other].
+/// Removes the members of [other] from the destination set. Words beyond the end of [other] stay unchanged.
 export fn difference_with(from: &[u64], other: [u64]) {
   for i in 0..min(length(from), length(other)) { from[i] = from[i] & ~other[i] }
 }
