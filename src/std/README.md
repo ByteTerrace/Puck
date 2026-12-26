@@ -13,7 +13,8 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
 [digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
 [frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
-A plan has its [bytes](contracts/blueprints.puck), its [layouts](contracts/layouts.puck) with the
+A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table](contracts/codetables.puck) of each of the
+[processors](contracts/processors.puck), its [layouts](contracts/layouts.puck) with the
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
 [fingerprint](contracts/fingerprints.puck) of its state and the [slots](contracts/presentslots.puck) that it shows.

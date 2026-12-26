@@ -563,7 +563,11 @@ A module that was kept has no types and no shown interfaces any more: take what 
 step needs of these while it is checked.
 
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
-WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). It then asks whether a world is
+[one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
+for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed and after an edit
+that is undone, one chain and state after each tick whatever the code is made for, saves that go on with other code, and
+the same budgets refused everywhere. It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.

@@ -44,11 +44,11 @@ has to say of it only tells how well it runs there:
 | size of the code | the machine code | no: a node whose `code` pool is full (`BUD04`) can take the world once it has room |
 | time of a tick or a frame, limits of a card | the machine | no |
 
-`BUD07` counts each function with all its values and buffers as if nothing shared a place, and allows
+`BUD07` counts each function with all its values and buffers as if nothing shared a place, with 160 bytes for the call, and allows
 512 KiB for a call with all that it calls. A thread has 768 KiB for the code of a world. What the passes and the processors
 make of a frame stays far below what is counted, and [`puckc states`](../src/puckc/README.md) holds each world of the
 checkout to that for every form of its code. Code that takes more than the 768 KiB all the same is a fault of the compiler,
-which says so (`BUD07`) and makes no code table.
+which says so (`BUD07`), and then the world has no plan there.
 
 ### Reading an estimate
 

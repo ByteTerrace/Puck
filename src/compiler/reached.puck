@@ -330,6 +330,19 @@ export positional fn key(w: &Walk, ordered: bool) -> [u8] {
 /// made of is among them.
 export positional fn places(w: &Walk, at: u32) -> [u32] { return (w.joined.get(at) else Joined()).places }
 
+/// Goes on to all that the roots call and puts the functions among it behind [to], each by its module and its name
+/// there. What an `identity` may put in the place of a call is not met: that gives the same.
+export positional fn functions(w: &Walk, to: &Lists.List(Outside)) {
+  let _ = w.follow(0)
+  for own in w.met.used() {
+    let here = w.joined.get(own.module) else { break }
+    let one = known_at(here.known)[0].what[own.symbol] else { continue }
+    if one.what != .function { continue }
+    let name = Pir.text(of = &module_at(here.module)[0], symbol = own.symbol)
+    w.room.push(&to, Outside(library = here.name, name = name))
+  }
+}
+
 /// A function of a module that was not joined.
 export struct Outside { library: [u8] name: [u8] }
 

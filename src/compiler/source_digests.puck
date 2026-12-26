@@ -144,6 +144,11 @@ positional fn list(w: &Walk, module: u32) {
   }
 }
 
+// Whether it is something that can be called behind the dot of a value.
+positional fn runs(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Function or kind == .Script or kind == .ForeignFunction or kind == .InterfaceFunction
+}
+
 positional fn kind_of(w: &Walk, one: Item) -> Grammar.SyntaxKind {
   let tree = &w.tree_of(one.module)[0] else { return .Error }
   return tree.kind(one.node)
@@ -160,7 +165,7 @@ positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent, only_functi
     at = one.next
     if one.module != module { continue }
     let kind = w.kind_of(one)
-    if only_functions and kind != .Function and kind != .ForeignFunction and kind != .InterfaceFunction { continue }
+    if only_functions and not runs(kind) { continue }
     is_there = true
     let wanted = if kind == .Function or kind == .Script then extent else Extent.whole
     if u8(wanted) > u8(one.extent) {
@@ -389,17 +394,24 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
   return not w.room.short
 }
 
-/// The names of all that counts, `Module.name` on a line each, for whoever wants to know what a digest follows from.
-export positional fn listed(w: &Walk, to: &Supplies.Supply) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for one in w.items.used() {
-    if one.extent == .nothing { continue }
-    to.push_all(&all, w.names.text(one.module))
-    to.push(&all, '.')
-    to.push_all(&all, w.names.text(one.name))
-    to.push(&all, '\n')
+/// Whether the module [module] declares a function [name] that does not count. A function that no source declares, such
+/// as one that the checker makes for an input, is not left out.
+export positional fn leaves_out(w: &Walk, module: [u8], name: [u8]) -> bool {
+  let of = w.module_of(module)
+  let number = w.names.find(name) else { return of != nowhere and w.declares(of, name) }
+  var at = w.first.get(number) else 0
+  while at != 0 bound nowhere {
+    let one = w.items.get(wrap(at - 1)) else { break }
+    if one.module == of { return one.extent == .nothing }
+    at = one.next
   }
-  return all.used()
+  return of != nowhere and w.declares(of, name)
+}
+
+// Whether the module [module], whose items may not be listed, declares [name].
+positional fn declares(w: &Walk, module: u32, name: [u8]) -> bool {
+  w.list(module)
+  return any(for one in w.items.used() { one.module == module and w.names.text(one.name) == name })
 }
 
 // ---- Trials
@@ -476,6 +488,17 @@ example {
   digest_of(game, &arena, one)
   digest_of(alike, &arena, other)
   one == other
+}
+
+// A script that starts behind the dot of the state counts too.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let one = stack([u8; Sha256.digest_bytes])
+  let other = stack([u8; Sha256.digest_bytes])
+  digest_of("module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 1 tick }\n", &arena, one)
+  digest_of("module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 2 ticks }\n", &arena, other)
+  one != other
 }
 
 // What a tick reaches counts: its own words, a function by its value, a constant of another module, how a state begins,

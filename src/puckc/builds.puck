@@ -51,6 +51,7 @@ import Shelves
 import SourceDigests
 import KeptStores
 import Supplies
+import Symbols
 import Systems
 import Texts
 import Verifier
@@ -758,15 +759,20 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
     return true
   }
   let lent = stack(Lists.List(u32))
-  b.room.push(&lent, at)
-  b.put_lent(&s, &own, &lent)
-  var next: u32 = 1
-  while next < lent.count bound nowhere {
-    let k = lent.used()[next] else { break }
-    next += 1
-    b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &lent)
-  }
+  b.lend(&s, at, &own, &lent)
   return b.begin_image(&s, &checked, lent.used(), roots.used(), &o)
+}
+
+// Puts the module at [at], whose code is [own], and all those behind [to] whose code its image may take.
+positional fn lend(b: &Build, s: &Sessions.Session, at: u32, own: &Pir.Module, to: &Lists.List(u32)) {
+  b.room.push(&to, at)
+  b.put_lent(&s, &own, &to)
+  var next: u32 = 1
+  while next < to.count bound nowhere {
+    let k = to.used()[next] else { break }
+    next += 1
+    b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &to)
+  }
 }
 
 // Whether [m] has a function with the name [name].
@@ -1276,6 +1282,59 @@ positional fn lead(b: &Build, path: [u8], digest: [u8]) -> bool {
   return false
 }
 
+// What runs of the instance number [nth] by itself: its ticks, and what other worlds ask of it.
+positional fn roots_of(b: &Build, realm: &Sessions.Realm, nth: u32) -> [[u8]] {
+  let roots = stack(Lists.List([u8]))
+  for name in stack(["state", "begin", "tick"]) { b.room.push(&roots, name) }
+  let key = realm.work.world.instances.used()[nth].key else ""
+  let known = realm.work.known
+  for it in realm.work.world.exports.used() {
+    if it.of.instance != key or it.of.is == .state { continue }
+    let face = &known[it.of.module].face else { break }
+    let functions = if it.of.is == .script then face.scripts else face.functions
+    if let f = functions[it.of.number] { b.room.push(&roots, f.name) }
+  }
+  return roots.used()
+}
+
+// Whether what [walk] found of the source of a world has each function that the checked code of the
+// module at [at] reaches from its ticks. It says which one is missing. The checker has no part in that digest, so only
+// this comparison tells that the two mean the same by a name.
+positional fn is_all_there(
+  b: &Build,
+  s: &Sessions.Session,
+  at: u32,
+  given: [u8],
+  roots: [[u8]],
+  walk: &SourceDigests.Walk,
+) -> bool {
+  let part = s.parts.get(at) else { return false }
+  let from = if given == "" then part.made else s.version(at, given)
+  if from == 0 { return false }
+  let checked = &KeptModules.made_at(from)[0]
+  let lent = stack(Lists.List(u32))
+  b.lend(&s, at, &checked.module, &lent)
+  let w = stack(Reached.Walk)
+  b.walk(&s, &checked, lent.used(), &w, true)
+  for name in roots { if has_code(&checked.module, name) { w.root(name, false) } }
+  let all = stack(Lists.List(Reached.Outside))
+  w.functions(&all)
+  w.outside(&all)
+  for one in all.used() {
+    // `==` of two views is a part of the language, however `Views` compares them.
+    if one.library == "Views" { continue }
+    let name = Symbols.written(one.name)
+    if not walk.leaves_out(one.library, name) { continue }
+    b.say(
+      b.room.joined([part.name, " reaches `", one.library, ".", name]),
+      "`, which the digest of its source leaves out",
+      "",
+    )
+    return false
+  }
+  return true
+}
+
 // The digest of what the source says of the ticks of the world [realm], or of its passes.
 positional fn source_of(b: &Build, s: &Sessions.Session, realm: &Sessions.Realm, passes: bool) -> [u8] {
   let w = stack(SourceDigests.Walk)
@@ -1298,31 +1357,27 @@ positional fn source_of(b: &Build, s: &Sessions.Session, realm: &Sessions.Realm,
       files = files.used(),
     ))
   }
-  let exports = realm.work.world.exports.used()
   for k in 0..length(instances) {
     let part = s.parts.get(names[instances[k].module] else nowhere) else { return "" }
     let roots = stack(Lists.List([u8]))
-    if not passes {
-      for name in stack(["state", "begin", "tick"]) { b.room.push(&roots, name) }
-      for it in exports {
-        if it.of.instance != instances[k].key or it.of.is == .state { continue }
-        let known = realm.work.known
-        let face = &known[it.of.module].face else { return "" }
-        let functions = if it.of.is == .script then face.scripts else face.functions
-        if let f = functions[it.of.number] { b.room.push(&roots, f.name) }
-      }
-      // The entry of a node has no ticks, and is called by all that it shows.
-      if part.sort != .world and realm.work.world.plan.kind == .node {
-        for face in part.face { for f in face.functions { b.room.push(&roots, f.name) } }
-      }
+    if not passes { b.room.push_all(&roots, b.roots_of(&realm, k)) }
+    // The entry of a node has no ticks, and is called by all that it shows.
+    if not passes and realm.work.world.plan.kind == .node {
+      for face in part.face { for f in face.functions { b.room.push(&roots, f.name) } }
     }
     w.begin(part.name, (realm.numbers.get(k) else Sessions.Numbers(given = "")).given, roots.used())
     if passes { w.begin_all(.Pass) }
   }
   let digest: &[u8] = b.room.zeros(Pens.digest_bytes)
   let out = &digest[0..Pens.digest_bytes] else { return "" }
-  if w.finish(out) { return digest }
-  return ""
+  if not w.finish(out) { return "" }
+  if not b.proves or passes or realm.work.world.plan.kind != .world { return digest }
+  for k in 0..length(instances) {
+    let given = (realm.numbers.get(k) else Sessions.Numbers(given = "")).given
+    let roots = b.roots_of(&realm, k)
+    if not b.is_all_there(&s, names[instances[k].module] else nowhere, given, roots, &w) { return "" }
+  }
+  return digest
 }
 
 /// Composes the world or the node at [at] of [Sessions.Session.parts]. [cuts] lets its state lose what no longer fits.
@@ -1350,7 +1405,7 @@ export positional fn compose(b: &Build, s: &Sessions.Session, at: u32, cuts: boo
   order.pictures = b.source_of(&s, &realm, true)
   order.processor = b.processor()
   if order.source == "" or order.pictures == "" {
-    b.say("the source of `", part.name, "` has no digest: memory is short")
+    if b.told.count == 0 { b.say("the source of `", part.name, "` has no digest: memory is short") }
     return false
   }
   order.graphics = if b.system == .web then Composer.graphics_web else Composer.graphics_vulkan

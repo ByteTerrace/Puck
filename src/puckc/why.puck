@@ -182,6 +182,16 @@ positional fn store_of(m: &Shell.Shell, p: &Program, out: [u8]) -> [u8] {
   return Running.store_of(&m.room, out, families(&m, &p.plain))
 }
 
+// Whether the plan with the digest [plan], as text, in the store [root] is of the world that the sources of [p] say: one
+// with the same rules, whatever edits led to it.
+positional fn is_of(m: &Shell.Shell, p: &Program, root: [u8], plan: [u8]) -> bool {
+  if plan == m.room.hex(p.world.digest) { return true }
+  let text = m.read(m.room.joined([root, "/objects/", plan])) else { return false }
+  let rules = stack([u8; 32])
+  PlanDigests.rules(plan = text, out = rules)
+  return rules == p.world.rules
+}
+
 // Has [h] begin with the save [last]. One of the plan before comes to this one as the node brings it there.
 positional fn restore(
   m: &Shell.Shell,
@@ -194,7 +204,7 @@ positional fn restore(
     h.trouble = "The state of the save is damaged. Restore the save or use --seed."
     return false
   }
-  if last.plan == p.world.digest {
+  if is_of(&m, &p, root, m.room.hex(last.plan)) {
     if not h.restore(arena, last.tick, "") { return false }
     let id = stack([u8; 32])
     let rules = stack([u8; 32])
@@ -395,12 +405,12 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
       if last.tick > o.tick {
         return refuse(&m, ["The save is at tick ", at, ". Give --seed ", nonce, " or a recording to start earlier."])
       }
-      if last.plan != p.world.digest {
+      if not is_of(&m, &p, root, m.room.hex(last.plan)) {
         return refuse(
           &m,
           [
             "The save at tick ", at,
-            " belongs to another plan. Give the sources at that save. A migration needs its plans and switch tick."
+            " belongs to other rules. Give the sources at that save. A migration needs its plans and switch tick."
           ],
         )
       }
@@ -817,7 +827,10 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
     )
   }
   let own = m.room.hex(p.world.digest)[0..8] else ""
-  if stop.plan != own {
+  // The last plan that the world took can have come of edits, which leave the rules as these sources have them.
+  let taken = (m.read(m.room.joined([root, "/w/", p.plan.family])) else "")[0..64] else ""
+  let is_ours = stop.plan == own or (stop.plan == (taken[0..8] else "") and is_of(&m, &p, root, taken))
+  if not is_ours {
     return refuse(
       &m,
       [
