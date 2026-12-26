@@ -113,8 +113,8 @@ positional fn unmatched(options: Options) -> [u8] {
 }
 
 example {
-  unmatched(Options(each = true)) == "" and unmatched(Options(why = true, fix = true)) == ""
-  unmatched(Options(each = true, fix = true)) != "" and unmatched(Options(say = true, fix = true)) != ""
+  unmatched(Options(each = true)) == "" and unmatched(Options(fix = true, why = true)) == ""
+  unmatched(Options(fix = true, each = true)) != "" and unmatched(Options(fix = true, say = true)) != ""
   unmatched(Options(each = true, why = true)) != "" and unmatched(Options(say = true, pages = "a")) != ""
 }
 
