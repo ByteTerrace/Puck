@@ -69,6 +69,32 @@ export fn number(pool: &Pool, value: i64) -> Whole {
   return pool.taken(room, value < 0)
 }
 
+/// Returns the number whose magnitude is [words], the lowest first, below zero if it [is_negative].
+///
+///     let wide = pool.of(words = [0, 1], is_negative = false)     // 2^64
+export fn of(pool: &Pool, words: [u64], is_negative: bool) -> Whole {
+  let count = BigIntegers.significant(a = words) else { return pool.refused() }
+  let room = pool.next(count)
+  if length(room) != count { return Whole() }
+  for k in 0..count { room[k] = words[k] }
+  return pool.taken(room, is_negative)
+}
+
+/// Returns the words of the magnitude of [a], the lowest first and the highest not zero. They stay as long as the
+/// number does.
+export fn words(pool: &Pool, a: Whole) -> [u64] { return pool.magnitude(a) }
+
+property(low: u64, high: u64, is_negative: bool) {
+  let pool = stack(Pool(words = stack([u64; tried]), used = 0, full = false))
+  let one = pool.of(words = [low, high, 0], is_negative = is_negative)
+  let all = words(pool = &pool, a = one)
+  (all[0] else 0) == low and (all[1] else 0) == high and length(all) <= 2
+  pool.compare(one, pool.number(0)) == (if low == 0 and high == 0 then 0 else if is_negative then -1 else 1)
+  let few = stack(Pool(words = stack([u64; 1]), used = 0, full = false))
+  few.of(words = [low, high], is_negative = is_negative).size == (if high != 0 or low == 0 then 0 else one.size)
+  few.full == (high != 0)
+}
+
 /// Returns [a] with the other sign.
 export fn negated(a: Whole) -> Whole { return Whole(at = a.at, size = wrap(-a.size)) }
 

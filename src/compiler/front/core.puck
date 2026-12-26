@@ -1,0 +1,408 @@
+/// The program as it was meant: the code of a function in the types of its source, before any number has a width. The
+/// checker writes it once, in one walk over the tree. What has to hold is asked of it, and code is made of it.
+///
+///     fn half(n: u32 in 1..=100) -> u32 in 0..=50 { return n / 2 }
+///
+/// is
+///
+///     %n: u32 in 1..=100
+///     %t = divide %n, 2 : u32
+///     check fits %t : u32 in 0..=50
+///     return %t
+///
+/// **Numbers are exact.** A sum is the sum, however great. Only what says so has an end: [Op.wrap] and [Op.saturate],
+/// the steps that work on bits, and a [Op.check] that asks whether a number fits where it goes. So a conversion that
+/// keeps a number is no step, and one value stands for it in every type. The type of a value says what its number was
+/// meant as, and for what is stored or handed over also where it lies. Fixed-point numbers are exact as well until
+/// [Op.round] stores one: a value counts steps of its own, of which [Value.unit] says how many are the number 1.
+///
+/// **A struct is one value**, and so are a view, what may be none and what is one of several things. The single values
+/// that it is made of ([Types.atoms]) are values too, but only those that somebody asks for ([Maker.atom]). So reading a
+/// struct of forty members for two of them is one step and two atoms.
+///
+/// **A place is a typed address.** A member and an element are found from the place that they lie in, and no byte is
+/// counted here. So who may write what is read from the way to a place, and code that leaves a type open is as any
+/// other.
+///
+/// **A way can leave everything around it.** [Op.leave] goes behind any construct that it stands in, with what that
+/// gives: so `return`, `break`, an arm that ends and a check with an `else` are one thing. `continue` is [Op.again].
+///
+/// Steps lie in the order in which they run, those of a region behind the step that it belongs to. All rows of a
+/// function count from its first one, and constants have no step.
+module Core
+import Edges
+import Kinds
+import Lists
+import Pir
+import Spans
+
+/// In place of a number of a row: there is none.
+export const nowhere: u32 = greatest(u32)
+
+/// What a step does. Its operands are named here in their order.
+export enum Op {
+  nothing
+  // ---- Numbers
+  add                /// Adds two numbers.
+  subtract           /// Takes the second from the first.
+  multiply           /// Multiplies two numbers, or a vector and a number.
+  divide             /// Divides whole numbers toward zero. The divisor is not zero.
+  remainder          /// What that leaves.
+  scale              /// Multiplies by the constant [Step.number] over [Step.other].
+  quotient           /// Divides a formula by a stored number of a fixed-point type, and rounds.
+  negate             /// Changes the sign.
+  absolute           /// Drops the sign.
+  least              /// The smaller of two.
+  greatest           /// The greater of two.
+  clamp              /// Holds the first between the second and the third.
+  shift_left         /// The first times two to the power of the second.
+  shift_right        /// The first divided by that, and rounded down.
+  bits_and           /// The bits that both have,
+  bits_or            /// that either has,
+  bits_xor           /// or that one of the two has.
+  complement         /// All other bits of its type, or the other truth value.
+  wrap               /// The number of its type with the same low bits.
+  saturate           /// The nearest number of its type.
+  round              /// The nearest step of its type, a tie to the even one, held to its ends.
+  round_wrap         /// The same, with the low bits of what goes past the ends.
+  to_nearest         /// The nearest whole number of a formula, a tie to the even one.
+  to_floor           /// The whole number below a formula.
+  root               /// The square root of a formula, as a stored number of its type.
+  whole_root         /// The square root of a whole number, rounded down.
+  raw                /// The bits of a stored number as a whole one, or the other way round.
+  to_float           /// The nearest floating-point number.
+  rotate_left        /// Turns the bits of the first by the second.
+  rotate_right       /// Turns them the other way.
+  swap_bytes         /// Turns the order of the bytes.
+  count_ones         /// How many bits are set,
+  leading_zeros      /// are zero from the top,
+  trailing_zeros     /// or from the bottom.
+  deposit            /// Puts the low bits of the first at the set bits of the second.
+  gather             /// Puts the bits of the first at the set bits of the second together.
+  multiply_carryless  /// Multiplies two words without carries.
+  checksum           /// Takes eight bytes into a CRC-32C.
+  carry              /// Works out the word and the carry of [Step.sort] of two words, and what is carried in.
+  // ---- Vectors
+  vector             /// A vector of its operands.
+  lane               /// The lane [Step.number] of a vector,
+  lane_at            /// or that with the number that the second operand is.
+  insert             /// The first with the second in the lane [Step.number].
+  total              /// The sum of all lanes,
+  every              /// whether all hold,
+  some               /// or any.
+  direction          /// The vector of length 1 that points the same way.
+  // ---- Comparisons and choices
+  equal              /// Whether two values are the same: numbers, truth values, enums, structs, views by what they show.
+  unequal
+  less
+  at_most
+  greater
+  at_least
+  select             /// The second if the first holds, else the third. Both are there.
+  hash               /// Hashes the first, from the second as the seed.
+  rank               /// A word that has the order of the type.
+  positions          /// Which steps of a loop held, as bits: it is only in [Lifted].
+  // ---- Values of several
+  make               /// A value of a struct, a view or what may be none, of all its atoms.
+  variant            /// The variant [Step.number] of an enum, which holds its operands.
+  // ---- Places
+  member             /// The place of the member [Step.number] of the struct at a place.
+  element            /// The place of an element behind the first, by the second.
+  holding            /// The place of what the variant [Step.number] of the enum at a place holds.
+  stack              /// Room of the frame for its type, or for as many as the operand says.
+  text               /// The place of the bytes [Step.number] among the texts.
+  table              /// The place of the constant [Step.number], whose elements can be shown.
+  cell               /// The place of a cell.
+  load               /// What lies at a place.
+  store              /// Puts the second at the first.
+  copy               /// Copies what lies at the second place to the first, however much it is.
+  begin              /// Has what lies at a place begin as its type says.
+  fill               /// Puts the second into every element of the array at the first, or of as many as the third says.
+  move_elements      /// Copies as many elements as the third says from the second place to the first.
+  is_same            /// Whether as many elements at two places are the same as the third says.
+  look_up            /// The element of a constant table that the operands say, in the column [Step.number].
+  room               /// Asks the source at the first for as many elements as the second says.
+  erase              /// Writes zeros over all that a view shows, which stays.
+  reveal             /// Gives a secret as a public value.
+  // ---- Addresses, which only a raw module has
+  offset             /// An address and so many bytes.
+  address            /// The address of a place or of a function.
+  place_at           /// The place of something of its type at an address.
+  read               /// Reads a number of its type at an address, or out of a view of others.
+  write              /// Writes one there.
+  exchange           /// Changes a word for all threads in one step, as [Step.sort] says.
+  read_acquire       /// Reads a word before all later steps.
+  write_release      /// Writes one behind all earlier ones.
+  keep_stores        /// Counts as a reader of all that an address leads to.
+  machine            /// A step of the processor that [Step.number] names among those of [Pir.Op].
+  // ---- Calls
+  call               /// Calls the function [Step.number].
+  call_block         /// Calls what the parameter [Step.number] is.
+  call_at            /// Calls the function at the address that the first operand is, by [Step.sort].
+  call_host          /// Calls the function [Step.number] of the table of the host.
+  draw               /// Draws from the random source [Step.number], at the index that the operand is.
+  // ---- What has to hold
+  check              /// Asks what [Step.asks] says of its operands.
+  assume             /// Knows it without asking.
+  // ---- Ways
+  branch             /// Runs its first region if the operand holds, else the second.
+  choose             /// Runs the region of the arm that has the number that the operand is ([Way]).
+  attempt            /// Runs its first region, and the second one for a check that fails in it.
+  loop               /// Runs its region until something leaves it.
+  leave              /// Goes behind the construct [Step.to], or out of the function, with what that gives.
+  again              /// Begins the next turn of the loop [Step.to].
+  answer             /// Ends a block with what it gives.
+  fault              /// Ends the program with a message.
+  wait               /// Ends the tick of a script, which goes on behind it.
+  // ---- Shaders
+  shade              /// A step that only a shader has, by its number among those of [Pir.Op].
+  sample             /// Reads the snapshot at a place, as [Step.sort] says.
+  discard            /// Ends a fragment without a colour.
+  // ---- Notes
+  note               /// Says that the operand is what the name [Step.number] stands for now.
+}
+
+/// What a check asks. The first operand is what it is about.
+export enum Check {
+  none
+  fits               /// The first lies in the type [Step.type].
+  within             /// The first is no less than 0 and less than the second.
+  ends_within        /// The first is no less than 0 and at most the second: the end of a slice.
+  ordered            /// The first is at most the second.
+  same_count         /// The two are equal: how many elements two sides have.
+  nonzero            /// It is not zero.
+  divides            /// The first divided by the second is a number of their type: it is not the least one by -1.
+  shifts             /// It is no less than 0 and less than the bits of the type.
+  positive           /// It is no less than 0.
+  given              /// What may be none is there: the operand is whether it is.
+  holds              /// The truth value holds.
+  claim              /// What the function [Step.other] asks in its clause [Step.number] holds for the operands.
+  widens             /// The low bits of the first are what the wider type would have.
+  scales             /// All of a formula fits 256 bits.
+  lives              /// What the place leads to is still there.
+  apart              /// Two draws have not the same index.
+  falls              /// The depth of a call is less than that of the caller.
+  turns              /// The loop has turned no more often than it says.
+}
+
+/// One step.
+export struct Step {
+  op: Op = .nothing
+  asks: Check = .none     /// What a [Op.check] asks.
+  sort: u8 = 0            /// Which of several it is, by its [op].
+  flags: Traits = .none
+  type: u32 = 0           /// The type that it works in or gives, in the table of types.
+  node: u32 = 0           /// The node of the source that it comes from.
+  operands: Spans.Span = Spans.Span()  /// The values that it reads, in the operands of the function.
+  value: u32 = nowhere    /// The first value that it gives. Others follow that.
+  count: u32 = 0          /// How many it gives.
+  region: u32 = 0         /// The first region that belongs to it, or 0.
+  to: u32 = nowhere       /// The construct that it leaves, begins again or, for a check that fails, goes to, or none.
+  number: u32 = 0         /// The number that its [op] speaks of,
+  other: u32 = 0          /// and another one.
+}
+
+/// More that is said of a step.
+export flags Traits: u8 {
+  none = 0
+  /// A [Op.loop] counts: its first parameter goes from its first operand on up to before the second one.
+  counts = 1
+  /// It is not in the source, so nothing is told of it.
+  made = 2
+  /// A sum that a `wrap` or a `sat` takes, whose width nobody asks about.
+  loose = 4
+  /// A [Op.loop] with a `bound`, whose number stands at [Step.number].
+  limited = 8
+  /// A [Op.branch] that is an `and`, an `or` or a choice of values, and no statement.
+  choice = 16
+  /// The value lies in a place that other threads write too.
+  shared = 32
+  /// A [Op.check] whose `else` stands for more than this.
+  covered = 64
+  /// Nothing reads what it gives.
+  dropped = 128
+}
+
+/// What makes a value.
+export enum Maker: u8 {
+  none = 0
+  constant = 1            /// It is the number [Value.of] among those of the function.
+  param = 2               /// The parameter [Value.of] of the function.
+  result = 3              /// The step [Value.of] gives it.
+  carried = 4             /// The loop or the block of a call [Value.of] begins each turn with it.
+  atom = 5                /// It is the single value [Value.nth] of the value [Value.of].
+  unset = 6               /// A variable without a value.
+}
+
+/// One value.
+export struct Value {
+  is: Maker = .none
+  type: u32 = 0
+  of: u32 = 0
+  nth: u32 = 0            /// Which of several it is.
+  region: u32 = 0         /// The region in which it is made.
+  unit: u32 = 0           /// The number among those of the function that says how many of its steps are 1, or 0 for 1.
+  name: u32 = 0           /// What the source calls it, as a run of the types.
+  first: u32 = nowhere    /// The first atom of it that somebody asked for,
+  next: u32 = nowhere     /// and the next one of the same value.
+}
+
+/// A region: steps that run one after another.
+export struct Region {
+  owner: u32 = nowhere    /// The step that it belongs to, or none for the function itself.
+  parent: u32 = 0         /// The region that this step stands in.
+  first: u32 = 0          /// Its first step,
+  end: u32 = 0            /// and the one behind its last.
+  params: Spans.Span = Spans.Span()  /// The values that it begins with, by their numbers.
+  beside: u32 = 0         /// The next region of the same step, or 0.
+}
+
+/// The numbers for which an arm of a [Op.choose] runs: from [low] to [high]. The last arm takes all that no other has if
+/// it [is_rest].
+export struct Way {
+  region: u32 = 0
+  low: Edges.End = Edges.End()
+  high: Edges.End = Edges.End()
+  node: u32 = 0
+  is_rest: bool = false
+}
+
+/// A variable that has another value where a way leaves a construct than where that began.
+export struct Moved { local: u32 = 0 value: u32 = 0 }
+
+/// The code of a function. All numbers in it count from the first row of each list.
+export struct Body {
+  steps: [Step]
+  values: [Value]
+  regions: [Region]
+  operands: [u32]
+  numbers: [Edges.End]
+  ways: [Way]
+}
+
+/// The rows that the bodies of all functions of a module lie in.
+export struct Rows {
+  steps: Lists.List(Step)
+  values: Lists.List(Value)
+  regions: Lists.List(Region)
+  operands: Lists.List(u32)
+  numbers: Lists.List(Edges.End)
+  ways: Lists.List(Way)
+}
+
+/// Where the code of a function lies among [Rows].
+export struct Code {
+  steps: Spans.Span = Spans.Span()
+  values: Spans.Span = Spans.Span()
+  regions: Spans.Span = Spans.Span()
+  operands: Spans.Span = Spans.Span()
+  numbers: Spans.Span = Spans.Span()
+  ways: Spans.Span = Spans.Span()
+}
+
+/// The code that lies at [code].
+export positional fn show(of: &Rows, code: Code, to: &Body) -> bool {
+  to.steps = code.steps.of(of.steps.used()) else { return false }
+  to.values = code.values.of(of.values.used()) else { return false }
+  to.regions = code.regions.of(of.regions.used()) else { return false }
+  to.operands = code.operands.of(of.operands.used()) else { return false }
+  to.numbers = code.numbers.of(of.numbers.used()) else { return false }
+  to.ways = code.ways.of(of.ways.used()) else { return false }
+  return true
+}
+
+/// The step [at].
+export positional fn step(b: &Body, at: u32) -> Step { return b.steps[at] else Step() }
+
+/// The value [at].
+export positional fn value(b: &Body, at: u32) -> Value { return b.values[at] else Value() }
+
+/// The values that [step] reads.
+export positional fn reads(b: &Body, step: Step) -> [u32] { return step.operands.of(b.operands) else [] }
+
+/// The operand [nth] of [step], or [nowhere].
+export positional fn read(b: &Body, step: Step, nth: u32) -> u32 { return b.reads(step)[nth] else nowhere }
+
+/// Whether [op] ends the region in which it stands.
+export positional fn is_end(op: Op) -> bool { return op == .leave or op == .again or op == .answer or op == .fault }
+
+/// Whether [op] is a construct whose values are what the ways out of it give.
+export positional fn is_way(op: Op) -> bool {
+  return op == .branch or op == .choose or op == .attempt or op == .loop
+}
+
+/// Whether [op] compares two values.
+export positional fn is_comparison(op: Op) -> bool {
+  return match op {
+    equal, unequal, less, at_most, greater, at_least { true }
+    else { false }
+  }
+}
+
+/// The step of PIR that does the same as [op], for what both have.
+export positional fn machine(op: Op) -> Pir.Op {
+  return match op {
+    add { .add }
+    subtract { .subtract }
+    multiply { .multiply }
+    divide { .divide }
+    remainder { .remainder }
+    negate { .negate }
+    absolute { .absolute }
+    least { .least }
+    greatest { .greatest }
+    clamp { .clamp }
+    shift_left { .shift_left }
+    shift_right { .shift_right }
+    bits_and { .bits_and }
+    bits_or { .bits_or }
+    bits_xor { .bits_xor }
+    complement { .complement }
+    whole_root { .whole_root }
+    rotate_left { .rotate_left }
+    rotate_right { .rotate_right }
+    swap_bytes { .swap_bytes }
+    count_ones { .count_ones }
+    leading_zeros { .leading_zeros }
+    trailing_zeros { .trailing_zeros }
+    deposit { .deposit }
+    gather { .gather }
+    multiply_carryless { .multiply_carryless }
+    checksum { .checksum }
+    equal { .equal }
+    unequal { .unequal }
+    less { .less }
+    at_most { .at_most }
+    greater { .greater }
+    at_least { .at_least }
+    direction { .direction }
+    else { .nothing }
+  }
+}
+
+/// The comparison that holds where [op] does not.
+export positional fn opposite(op: Op) -> Op {
+  return match op {
+    equal { .unequal }
+    unequal { .equal }
+    less { .at_least }
+    at_most { .greater }
+    greater { .at_most }
+    at_least { .less }
+    else { op }
+  }
+}
+
+/// The comparison that says the same of its operands the other way round.
+export positional fn mirrored(op: Op) -> Op {
+  return match op {
+    less { .greater }
+    at_most { .at_least }
+    greater { .less }
+    at_least { .at_most }
+    else { op }
+  }
+}
+
+/// The kind of the one number that [type] is.
+export positional fn kind_of(type: Pir.Type) -> Kinds.Kind { return type.kind }
