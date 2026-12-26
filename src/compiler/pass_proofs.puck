@@ -315,6 +315,28 @@ const cases: [Case] = [
     now = "%r = add.wrap %x, %x\nreturn %r",
     came = .differs,
   ),
+  // One of many ways by a list, from the first number that anybody asks for on. Numbers before it wrap past the list.
+  Case(
+    was = "%a = const u32 3\n%s = eq %x, %a\n%r = if %s -> (u32) {\nyield %y\n} else {\n%b = const u32 6\n%t = lt %x, %b\n%g = gt %x, %a\n%u = and %t, %g\n%q = if %u -> (u32) {\n%z = xor %x, %y\nyield %z\n} else {\nyield %x\n}\nyield %q\n}\nreturn %r",
+    now = "%a = const u32 3\n%k = sub.wrap %x, %a\n%r = switch %k, [0, 1 x 2] -> (u32) {\nyield %y\n} or {\n%z = xor %x, %y\nyield %z\n} or {\nyield %x\n}\nreturn %r",
+    came = .same,
+  ),
+  // An entry too few, one that leads elsewhere, and a first number that is another one.
+  Case(
+    was = "%a = const u32 3\n%s = eq %x, %a\n%r = if %s -> (u32) {\nyield %y\n} else {\n%b = const u32 6\n%t = lt %x, %b\n%g = gt %x, %a\n%u = and %t, %g\n%q = if %u -> (u32) {\n%z = xor %x, %y\nyield %z\n} else {\nyield %x\n}\nyield %q\n}\nreturn %r",
+    now = "%a = const u32 3\n%k = sub.wrap %x, %a\n%r = switch %k, [0, 1] -> (u32) {\nyield %y\n} or {\n%z = xor %x, %y\nyield %z\n} or {\nyield %x\n}\nreturn %r",
+    came = .differs,
+  ),
+  Case(
+    was = "%a = const u32 3\n%s = eq %x, %a\n%r = if %s -> (u32) {\nyield %y\n} else {\n%b = const u32 6\n%t = lt %x, %b\n%g = gt %x, %a\n%u = and %t, %g\n%q = if %u -> (u32) {\n%z = xor %x, %y\nyield %z\n} else {\nyield %x\n}\nyield %q\n}\nreturn %r",
+    now = "%a = const u32 3\n%k = sub.wrap %x, %a\n%r = switch %k, [0, 1, 0] -> (u32) {\nyield %y\n} or {\n%z = xor %x, %y\nyield %z\n} or {\nyield %x\n}\nreturn %r",
+    came = .differs,
+  ),
+  Case(
+    was = "%a = const u32 3\n%s = eq %x, %a\n%r = if %s -> (u32) {\nyield %y\n} else {\n%b = const u32 6\n%t = lt %x, %b\n%g = gt %x, %a\n%u = and %t, %g\n%q = if %u -> (u32) {\n%z = xor %x, %y\nyield %z\n} else {\nyield %x\n}\nyield %q\n}\nreturn %r",
+    now = "%a = const u32 2\n%k = sub.wrap %x, %a\n%r = switch %k, [0, 1 x 2] -> (u32) {\nyield %y\n} or {\n%z = xor %x, %y\nyield %z\n} or {\nyield %x\n}\nreturn %r",
+    came = .differs,
+  ),
   Case(
     was = "%s = stack 16\nstore %x, %s + 0\n%r = load u32, %s + 0\nreturn %r",
     now = "return %x",
