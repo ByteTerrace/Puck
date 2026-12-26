@@ -12,9 +12,21 @@ const places = 16
 // Cores that a tick takes unless the launcher was told a number. More would leave less to the frames for little gain.
 const usual_cores: u32 = 8
 
-// Nanoseconds that a helper looks out for the next loop before it sleeps. Waking takes the OS about 10 µs, and the loops of one
-// tick follow each other within that. A range behind the step that ended the loop may go on for as long before it is stopped.
-const patience: u64 = 50000
+// Nanoseconds that a helper looks out for the next loop before it sleeps: about what it takes to wake one. One that looks
+// out holds back the core that it shares and the clock of all, so work that the caller does alone meanwhile takes longer.
+// On an i7-1255U a tick with one loop in the middle took up to 15 us less than with 50000 here.
+const patience: u64 = 15000
+
+// Nanoseconds that a range behind the step that ended the loop may go on before it is stopped.
+const leave: u64 = 50000
+
+// The compiler makes a range about 5 us, so the ranges of a loop say what it takes. One of fewer than this wakes nobody:
+// whoever looks out helps. A wake takes the caller 3 us on Windows and 6 in a virtual Linux, the helper comes 10 us after
+// it or, if its core slept too, 50, and then it looks out for [patience]. All of that is less than what it does for the
+// tick from about 16 ranges on.
+const worth_waking: u32 = 16
+// A longer loop gets a helper for each so many ranges.
+const ranges_each: u32 = 4
 
 // Near the end of a loop a claim takes this part of a range, once only so many ranges are left for each thread. The loop
 // ends with its last range, and a core of a slower kind, or one that shares, takes twice as long for a whole one: the
@@ -94,7 +106,12 @@ export fn entry_point(signature: [u8]) -> ptr {
 // All ranges have ended by then, so that nobody finds half a loop done: not a save, a hash, or the next world.
 fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let l = &Loop(address(loop))
-  if l.helpers == 0 or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
+  let r = &Round(address(round))
+  let ranges = sat(to - from) / max(grain, 1)
+  let is_short = ranges < worth_waking
+  // A short loop that nobody looks out for takes what it would if it was not split.
+  let is_alone = l.helpers == 0 or (is_short and seen(address(r.asleep)) >= l.helpers)
+  if is_alone or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
     return steps(at = body, context = context, from = from, to = to, place = 0)
   }
   l.body = body
@@ -103,10 +120,15 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   l.to = to
   store(u64, address(next), from)
   store(u64, address(first), nothing)
-  let r = &Round(address(round))
   atomic_add(u32, address(r.open), 1)
-  // A helper counts itself in `asleep` before it looks at `open` for the last time.
-  if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
+  if not is_short {
+    // A helper counts itself in `asleep` before it looks at `open` for the last time. One in a call of [each] is awake
+    // and does not look out.
+    let asleep = seen(address(r.asleep))
+    let looking = sat(sat(l.helpers - asleep) - seen(address(calls_inside)))
+    let wanted = min(sat(ranges / ranges_each - looking), asleep)
+    if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
+  }
   let thread = Os.thread_id()
   work(place = 0, thread = thread)
   atomic_add(u32, address(r.open), 1)
@@ -198,13 +220,13 @@ fn work(place: u32 in 0..places, thread: u64) {
 // when to look again. The greatest number stands for a first look.
 fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
   let now = Os.now_ns()
-  if until == greatest(u64) { return wrap(now + patience) }
+  if until == greatest(u64) { return wrap(now + leave) }
   if now < until { return until }
   for place in from..to {
     let call = Faults.behind(place = place)
     if call != null { Os.stop(call = call) }
   }
-  return wrap(now + patience)
+  return wrap(now + leave)
 }
 
 // Keeps the least event.
