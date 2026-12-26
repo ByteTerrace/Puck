@@ -4860,7 +4860,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       c.room.push_all(&made, c.gives(more))
     }
     gather_on(&l, &b, made.used())
-    past = if counted then count(&c, &b, b.from + wholes * width) else made.get(0) else nowhere
+    past = if counted then count(&c, &b, b.from + wholes * width) else (made.get(0) else nowhere)
     if l.leaves { leave = made.get(made.count - 1) else nowhere }
   }
   if few_left != 0 {

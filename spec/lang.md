@@ -1261,7 +1261,9 @@ Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck
 operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
 Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
 
-If a `match` or an `if ... then ... else` stands before `else`, as all of the value or
+An `if ... then ... else` is put in brackets before an `else` with a value, since the two could be read in two ways
+(`S010`): `(if a then b else c) else d` is for both ways, and `if a then b else (c else d)` for the last one.
+If a `match` or such an `if` stands before `else`, as all of the value or
 [as a part of it](../cases/else-behind-a-match.puck), the `else` is for the value that each arm or way ends in, to any
 depth. A number there is exact until the whole value has to fit, and whatever else fails there gives the fallback. That
 holds for what a `T?` can hold. In a view, a reference or a floating-point number each arm needs its own proof.

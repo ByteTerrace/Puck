@@ -1155,7 +1155,7 @@ fn by_digits(
   for pair in 0..(count + 1) / 2 {
     let first = firsts[count - 1 - pair * 2]
     let is_last = pair * 2 + 1 == count
-    let next = if is_last then first else firsts[count - 2 - pair * 2] else first
+    let next = if is_last then first else (firsts[count - 2 - pair * 2] else first)
     let starts = stack([u32; buckets])
     let next_starts = stack([u32; buckets])
     // Four keys are read before anything is stored, for the reason that [scatter] has.

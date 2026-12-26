@@ -202,7 +202,7 @@ positional fn part_of(c: &Edited.Code, v: u32) -> Part {
       and c.maker(there) != nowhere
       and c.step(c.maker(there)).op == .constant
       and length(c.known(there)) == 1
-  return Part(v = v, bits = if is_known then c.known(there)[0] else 0 else 0, is_number = is_known, type = type)
+  return Part(v = v, bits = if is_known then (c.known(there)[0] else 0) else 0, is_number = is_known, type = type)
 }
 
 // What the elements of a turn store by the row of [first], one beside the other.

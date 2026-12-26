@@ -280,7 +280,7 @@ positional fn new_vector(w: &Work) -> u32 {
 }
 
 export positional fn give_back(w: &Work, local: u32, type: WasmBytes.Type) {
-  let own = if local < w.takes then local else w.taken.get(sat(i64(local) - w.takes)) else nowhere
+  let own = if local < w.takes then local else (w.taken.get(sat(i64(local) - w.takes)) else nowhere)
   w.room.push(&w.free, Slot(type = type, number = own))
 }
 
