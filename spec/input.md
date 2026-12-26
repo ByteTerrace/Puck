@@ -564,7 +564,7 @@ no data and come to another state, and nobody would know. To play it, give the s
 A play that goes on from a save is another matter. If its data is no longer there, the next tick has a route of zero, the
 world sees nothing, and the replay of that says so.
 
-The text names no data. It is played with what is given beside it, as any play is. If the store has a line for data that
+The text names no data, but for a remark of `puckc replay` with the names and the digests. It is played with what is given beside it, as any play is. If the store has a line for data that
 it cannot read, no text is played (`INP22`).
 
 ### The text

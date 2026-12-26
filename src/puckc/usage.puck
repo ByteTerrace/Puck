@@ -160,7 +160,7 @@ const lines: [Line] = [
   ),
   ("profile", false, "                                          played again and again until the seconds are over."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
-  ("why", false, "          [--replay <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "          [--replay <file> [--data <name>=<file>]] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--replay <file>] [--world <name>] [--out <dir>]"),
   (
     "why",

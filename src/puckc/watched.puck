@@ -1,7 +1,7 @@
 /// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4),
-/// and whether one that was played with data he does not have is refused ([misses_data]). `puckc states` asks this too,
-/// since no build and no run of an author shows it: only a launcher that nobody follows plays a replay apart from the
-/// worlds of the store.
+/// and whether one that was played with data he does not have is refused, while `puckc why` has it ([misses_data]).
+/// `puckc states` asks this too, since no build and no run of an author shows it: only a launcher that nobody follows
+/// plays a replay apart from the worlds of the store.
 ///
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
@@ -17,6 +17,7 @@ import Running
 import Shell
 import Systems
 import Texts
+import Workspace
 
 const seed: [u8] = "7"
 const text: [u8] = """
@@ -179,10 +180,24 @@ positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
   if not m.write(file, recorded(&m, told.used(), "level"), false) {
     return m.room.joined(["cannot write `", file, "`"])
   }
+  let world = m.room.joined([home, "/cases/given-data.puck"])
+  let out = m.room.joined([root, "/given"])
+  let asked = m.room.joined(["why\0", world, "\0Level.walls\0--tick\0", "9\0--replay\0", file, "\0--out\0", out, "\0"])
+  if Texts.find(text = said(&m, asked), part = "Level.walls = 2 after tick 9 ") == none {
+    return "`puckc why` does not have the data that the replay names"
+  }
+  let made = said(&m, m.room.joined(["replay\0", recorded_at(told.used(), "level"), "\0"]))
+  if Texts.find(text = made, part = "\n# played with the data map, whose SHA-256 is 6dfb532e") == none {
+    return "`puckc replay` does not say which data the replay had"
+  }
   if give(&m, home, "/other", ["--text", "map=###", "--headless", "--replay", file], &told) == 0 {
     return "a replay plays without its data"
   }
   if Os.times_asked() != 0 { return "ended as asked" }
+  // The refused play has let go of its store.
+  if give(&m, home, "/other", ["--text", "map=###", "--headless", "--ticks", "2"], &told) != 0 {
+    return "a store does not play again behind a replay that it refused"
+  }
   if give(&m, home, "/same", ["--text", "map=#..#", "--headless", "--replay", file], &told) != 0 {
     return "a replay does not play with its data"
   }
@@ -219,13 +234,28 @@ positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told:
   return Running.play_with(&m, all.used(), &told)
 }
 
+// What the command of `puckc` with these words says, each of which has a zero behind it.
+positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
+  let log = m.room.joined([Workspace.home(&m), "/out/watched/said.txt"])
+  Shell.remove(log)
+  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
+  if file != 0 { Os.close(file = file) }
+  return m.read(log) else ""
+}
+
 // The replay in bytes of the world [name] that a run told of, or nothing.
 positional fn recorded(m: &Shell.Shell, told: [u8], name: [u8]) -> [u8] {
-  let front = m.room.joined(["recorded ", name, " "])
+  return m.read(recorded_at(told, name)) else ""
+}
+
+// Where that lies, or nothing.
+positional fn recorded_at(told: [u8], name: [u8]) -> [u8] {
   let rest = stack(Texts.Cursor(rest = told))
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = rest.read_part('\n')
-    if Texts.starts_with(text = line, front = front) { return m.read(line[length(front)..] else "") else "" }
+    if Texts.nth_part(line, ' ', 0) != "recorded" or Texts.nth_part(line, ' ', 1) != name { continue }
+    return line[length("recorded ") + length(name) + 1..] else ""
   }
   return ""
 }

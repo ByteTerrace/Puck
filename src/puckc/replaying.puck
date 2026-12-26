@@ -18,6 +18,7 @@ import PlayerDevices
 import Readers
 import ReplayedDevices
 import ReplayFiles
+import Replays
 import Running
 import Sessions
 import Shell
@@ -207,6 +208,17 @@ positional fn written(
     &w.text,
     m.room.joined(["world ", w.family, "\nseed ", seed[0..digits], "\nrules ", w.family, " ", made, "\n"]),
   )
+  // The text is played with what is given beside it, so a remark tells people what that was.
+  let named = stack(Lists.List(Replays.Named))
+  Replays.list_data(ticks, 1, &running.plan, &m.room, &named)
+  for one in named.used() {
+    let data = running.plan.data[one.nth] else { continue }
+    let key = data.key
+    m.room.push_all(
+      &w.text,
+      m.room.joined(["# played with the data ", key, ", whose SHA-256 is ", m.room.hex(one.digest), "\n"]),
+    )
+  }
   let begins = w.text.count
   find_models(&m, &w, ticks)
   w.places = Lists.List(memory = [])
