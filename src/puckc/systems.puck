@@ -20,7 +20,7 @@ positional struct System {
   compiler: [u8]
 }
 
-const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck"
+const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/store src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck"
 // A node takes of these what its declaration names, so the files of all systems lie among those of each.
 const node_everywhere: [u8] = "src/node src/os src/gpu"
 
@@ -33,7 +33,7 @@ const all: [System; Programs.System] = [
     "Windows",
     "Win()",
     "src/os/win/node.puck",
-    "src/stub/* !src/stub/root.puck src/stub/win src/stub/test-root",
+    "src/stub/* !src/stub/root.puck src/stub/store src/stub/win src/stub/test-root",
     "src/stub/win"
   ),
   linux = (
@@ -43,7 +43,7 @@ const all: [System; Programs.System] = [
     "Linux",
     "Linux()",
     "src/os/linux/node.puck",
-    "src/stub/* !src/stub/root.puck src/stub/linux src/stub/test-root",
+    "src/stub/* !src/stub/root.puck src/stub/store src/stub/linux src/stub/test-root",
     "src/stub/linux"
   ),
   // A page has a map of images of its own.
@@ -54,7 +54,7 @@ const all: [System; Programs.System] = [
     "Web",
     "",
     "src/os/web/node.puck",
-    "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
+    "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/store src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
     "src/stub/web/os.puck src/stub/web/sampler.puck"
   )
 ]

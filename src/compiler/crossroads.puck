@@ -1,0 +1,1142 @@
+/// Finds the branches of a function that together ask one number which of several constants it is, and makes one
+/// [Pir.Op.switch] of them where that saves questions.
+///
+///     if k == 0 { a } else if k == 1 { b } else { c }
+///     match k { 0 { a } 1 { b } else { c } }
+///
+/// are the same here, and so is what the inliner brought together. [mark] finds them before the passes that turn
+/// branches into choices, which then leave them alone, and [form] makes the switches behind all passes. Between the two
+/// they are branches like any other, so every pass knows what a number is in an arm, and none has to know of a step
+/// with many regions.
+///
+/// **Every question of a [Search] asks one value and nothing else**: it compares it with constants. The first branch
+/// that asks for anything else ends the search and is an arm. So there is one answer for each number of that value, and
+/// all numbers between two of the constants have the same.
+///
+/// Only when a search is complete is it asked where its value `e` comes from. If that is an entry of a constant table
+/// at `k`, or if a search over `k` gives nothing but constants, as the checker makes one for the number of an arm that
+/// has several stretches, then `e` is a list of constants over `k`. The two are put together entry by entry
+/// ([compose]): the arm for `k` is the one that `e` has there. No question is ever answered for two values.
+///
+/// A table has all stretches but the last one, and but the first one if both lead to one arm. So whatever stands
+/// outside of it goes one way, the last one of the switch, and nothing is left of the search. Where the stretches do
+/// not lie close enough together for that ([window]), it stays what it was.
+module Crossroads
+import Bounds
+import Cores
+import Edited
+import Evaluator
+import Facts
+import Lists
+import Pir
+import Regions
+import Sorts
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+/// What somebody asked for in the place of what [mark] and [is_by_bytes] would choose, to clock one against the other.
+export enum Asked: u8 {
+  usual = 0
+  search = 1           /// Compared jumps alone.
+  flat = 2             /// One table with a distance for each number,
+  bytes = 3            /// or one of bytes in front, which says for each number which of the distances it is.
+}
+
+// How many stretches of numbers are told apart at most, and how many parts one question may have. Branches may stand in each
+// other as deep as they are, so a chain of a thousand lines has one table.
+const most: u32 = 1 << 17
+const deepest: u32 = 256
+
+// A table of bytes with up to so many is composed with the jump. The clocks of a Steam Deck and of a Ryzen 7 7800X3D found
+// one load less in front of the jump worth more than half the bytes, for 4,096 numbers that lead to 32 arms, beside 64 KiB
+// and 256 KiB of other memory (`Shapes.dispatched`): 37.7 and 41.6 cycles a turn, and 25.5 and 28.0 where some arms are
+// more frequent. That loop needs little else in the first cache. In one that fills it the 4 KiB more could cost more than
+// the load, which `puckc measure --ways bytes` can tell.
+const largest: u32 = 4096
+
+// A table has at most so many numbers for each stretch that it tells apart: two bytes for each number beside the six to
+// nine of a comparison with its jump.
+const sparsest: u32 = 12
+// and may always have so many, which is each number of a byte.
+const always_fits: i128 = 256
+// Up to so many numbers in front of the first one that is asked for stay in the table, which saves the subtraction.
+const in_front: i128 = 8
+// So many distances fill a line of memory.
+const few: i128 = 32
+
+// More than any number of a word.
+const edge: i128 = 1 << 66
+
+// The numbers from [low] to [high] lead to the arm [arm], counted from the first one that was met.
+struct Stretch { low: i128 in -edge..=edge = 0 high: i128 in -edge..=edge = 0 arm: u32 = 0 }
+
+// A branch of a search, and where each side of it goes on: at another one of the list, or with [is_region] at an arm.
+struct Node { at: u32 = 0 yes: u32 = 0 no: u32 = 0 }
+const is_region: u32 = 1 << 31
+
+// Branches of which each asks for [subject] alone, and where its numbers lead.
+struct Search {
+  root: u32
+  subject: u32
+  domain: Bounds.Range         // Between which numbers it lies if all claims hold.
+  tree: Lists.List(Node)       // The branches, each before those below it.
+  arms: Lists.List(u32)        // The region of each arm, 0 for a side that is not there.
+  arm_of: &[u32]               // By region the number of its arm, from 1.
+  stretches: Lists.List(Stretch)
+}
+
+struct Work {
+  tables: [Spans.Span]         // The numbers of each table, by [Pir.Step.member] of a `lookup`.
+  is_flat: bool                // Whether a table of bytes in front is composed with the jump.
+  main: Search                 // The search whose arms the switch has,
+  first: Search                // and the one that gives what it asks for, if that is composed with it ([compose]).
+  is_composed: bool            // Whether the stretches of [main] are those of [index], and not of its subject.
+  has_first: bool              // Whether that is by [first], and not by a table.
+  index: u32                   // The number that the jump goes by.
+  subjects: &[u32]             // By branch the value that it asks for, and two more, 1 for none, and 0 where nobody looked.
+  // The steps that read each value: those of the value `v` stand in [readers] from `reads_at[v]` to `reads_at[v + 1]`.
+  reads_at: &[u32]
+  readers: &[u32]
+  gone: u64                    // How many branches were gone through, and questions put to one stretch.
+}
+
+// What a table has: [count] numbers from [low] on. In a whole one every number that can come stands, whatever was
+// claimed, once it is cut to the bits of its type if [is_cut]. [told] stretches are told apart, all outside of it as one.
+struct Window {
+  low: i128 in -edge..=edge = 0
+  count: u32 = 0
+  told: u32 = 0
+  is_whole: bool = false
+  is_cut: bool = false
+}
+
+positional fn near(number: i256) -> i128 in -edge..=edge { return clamp(number) }
+
+// Puts [item] into [all] at [at], if there is such a place.
+positional fn set(all: &[T], at: u64, item: T) where T in any { all[at] = item else { return } }
+
+// ---- What is asked
+
+// The value whose number [value] has, whatever its type and whatever is proved of it.
+positional fn bare(c: &Edited.Code, value: u32) -> u32 {
+  var now = c.stand(value)
+  for _ in 0..deepest {
+    let at = c.maker(now)
+    let step = c.step(at)
+    let from = c.stand(c.read_at(at, 0))
+    let is_same = step.op == .prove or (step.op == .convert and is_whole(&c, now) and is_whole(&c, from))
+    if at == nowhere or not is_same { break }
+    now = from
+  }
+  return now
+}
+
+positional fn is_whole(c: &Edited.Code, value: u32) -> bool { return Facts.is_word(c.type(value)) }
+
+// Between which numbers the register lies that has [value], if each step but a claim becomes an instruction. A claim stands
+// on what a type says, and that can come from afar, as the number of a variant, for which a save may have that of a
+// retired one. A table for all of these numbers needs no comparison then. Whether it gets one is for [Selection] to say,
+// which sees the instructions.
+positional fn certain(c: &Edited.Code, value: u32, left: u32 in 0..=8) -> Bounds.Range depth 9 bound 4096 {
+  let own = c.stand(value)
+  let at = c.maker(own)
+  let step = c.step(at)
+  let kind = c.type(own).kind
+  if kind.is_signed() { return Bounds.full(kind).join(Bounds.full(.i32)) }
+  let full = Bounds.full(kind)
+  let loose = if kind.bytes() < 4 then Bounds.full(.u32) else full
+  if let number = Facts.number_of(&c, own) { return Bounds.exactly(number) }
+  if at == nowhere or left == 0 { return loose }
+  let less = left - 1
+  let first = c.read_at(at, 0)
+  let second = c.read_at(at, 1)
+  if step.op == .load or step.op == .lookup or step.op == .wrap { return full }
+  if step.op == .prove { return certain(&c, first, less) }
+  if step.op == .convert {
+    if not is_whole(&c, first) or c.type(first).kind.is_signed() { return loose }
+    let from = certain(&c, first, less)
+    return if from.within(full) then from else loose
+  }
+  if step.op == .select { return certain(&c, second, less).join(certain(&c, c.read_at(at, 2), less)) }
+  if step.op == .bits_and { return Bounds.result(.bits_and, certain(&c, first, less), certain(&c, second, less)) }
+  if step.op == .shift_right and Facts.number_of(&c, bare(&c, second)) != none {
+    return Bounds.result(.shift_right, certain(&c, first, less), certain(&c, second, less))
+  }
+  return loose
+}
+
+// What the first comparison in the condition [value] compares with a constant, or [nowhere].
+positional fn asked_there(c: &Edited.Code, value: u32) -> u32 {
+  var own = c.stand(value)
+  for _ in 0..deepest {
+    let at = c.maker(own)
+    let step = c.step(at)
+    if step.op == .complement or step.op == .bits_and or step.op == .bits_or {
+      own = c.stand(c.read_at(at, 0))
+      continue
+    }
+    if at == nowhere or not step.op.is_comparison() { return nowhere }
+    let is_second = Facts.number_of(&c, bare(&c, c.read_at(at, 0))) != none
+    return c.read_at(at, if is_second then 1 else 0)
+  }
+  return nowhere
+}
+
+// The one value that all comparisons of the condition of the branch [at] have with constants, or [nowhere].
+positional fn subject_of(c: &Edited.Code, w: &Work, at: u32) -> u32 {
+  let known = w.subjects[at] else 1
+  if known != 0 { return if known == 1 then nowhere else known - 2 }
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, c.read_at(at, 0))
+  var found = nowhere
+  var is_one = true
+  var parts: u32 = 0
+  while open.count != 0 and is_one bound nowhere {
+    parts = sat(parts + 1)
+    let own = c.stand(open.pop() else nowhere)
+    let made = c.maker(own)
+    let step = c.step(made)
+    let is_truth = c.type(own) == Pir.single(kind = .bool)
+    if made == nowhere or not is_truth or parts > deepest {
+      is_one = false
+    } else if step.op == .complement or step.op == .bits_and or step.op == .bits_or {
+      for v in c.reads(made) { c.room.push(&open, v) }
+    } else if step.op.is_comparison() {
+      let x = bare(&c, c.read_at(made, 0))
+      let y = bare(&c, c.read_at(made, 1))
+      let is_second = Facts.number_of(&c, x) != none
+      let of = if is_second then y else x
+      let is_asked = Facts.number_of(&c, of) == none and Facts.number_of(&c, if is_second then x else y) != none
+      is_one = is_asked and is_whole(&c, of) and c.type(of).kind.bytes() <= 8 and (found == nowhere or found == of)
+      found = of
+    } else {
+      is_one = false
+    }
+  }
+  if not is_one { found = nowhere }
+  set(&w.subjects, at, if found == nowhere then 1 else sat(found + 2))
+  return found
+}
+
+// Whether the step [at] can stand in front of a question in the search: it gives a number or an answer.
+positional fn is_passed(c: &Edited.Code, at: u32) -> bool {
+  let op = c.step(at).op
+  let is_truth = c.type(c.result(at)) == Pir.single(kind = .bool)
+  return op == .constant
+      or op == .prove
+      or op == .convert
+      or op == .select
+      or (op.is_comparison() and is_truth)
+      or ((op == .complement or op == .bits_and or op == .bits_or) and is_truth)
+}
+
+// The branch with which the search [s] goes on in [region], one side of another one, or [nowhere] if that is an arm.
+positional fn goes_on(c: &Edited.Code, w: &Work, s: &Search, region: u32) -> u32 {
+  let ends = c.ends(region)
+  let last = c.place(ends.last).before
+  if region == 0 or last == nowhere or c.step(last).op != .branch or c.step(ends.last).op != .yield { return nowhere }
+  var at = ends.first
+  while at != last and at != nowhere bound nowhere {
+    if not is_passed(&c, at) { return nowhere }
+    at = c.place(at).after
+  }
+  return if subject_of(&c, &w, last) == s.subject then last else nowhere
+}
+
+// ---- Answers
+
+// Whether the condition [value] holds where the subject is [number]. Each comparison in it has that on one side and a
+// constant on the other ([subject_of]).
+positional fn holds(c: &Edited.Code, value: u32, number: i256) -> bool? depth deepest bound greatest(u32) {
+  let at = c.maker(c.stand(value))
+  let step = c.step(at)
+  if step.op == .complement {
+    let one = holds(&c, c.read_at(at, 0), number) else { return none }
+    return not one
+  }
+  if step.op == .bits_and or step.op == .bits_or {
+    let one = holds(&c, c.read_at(at, 0), number) else { return none }
+    let other = holds(&c, c.read_at(at, 1), number) else { return none }
+    return if step.op == .bits_and then one and other else one or other
+  }
+  if at == nowhere or not step.op.is_comparison() { return none }
+  let x: i256? = Facts.number_of(&c, bare(&c, c.read_at(at, 0)))
+  let y: i256? = Facts.number_of(&c, bare(&c, c.read_at(at, 1)))
+  return step.op.holds(x else number, y else number)
+}
+
+// A question that is one comparison with [number]: what it says below that, at it and above.
+struct Plain { number: i256 below: bool at: bool above: bool }
+
+positional fn plain_question(c: &Edited.Code, value: u32) -> Plain? {
+  var own = c.stand(value)
+  var turned = false
+  for _ in 0..deepest {
+    let at = c.maker(own)
+    let step = c.step(at)
+    if step.op == .complement {
+      turned = not turned
+      own = c.stand(c.read_at(at, 0))
+      continue
+    }
+    if at == nowhere or not step.op.is_comparison() { return none }
+    let x: i256? = Facts.number_of(&c, bare(&c, c.read_at(at, 0)))
+    let y: i256? = Facts.number_of(&c, bare(&c, c.read_at(at, 1)))
+    let is_first = x == none
+    let number = (if is_first then y else x) else { return none }
+    let op = step.op
+    return Plain(
+      number = number,
+      below = (if is_first then op.holds(0i256, 1i256) else op.holds(1i256, 0i256)) != turned,
+      at = op.holds(0i256, 0i256) != turned,
+      above = (if is_first then op.holds(1i256, 0i256) else op.holds(0i256, 1i256)) != turned,
+    )
+  }
+  return none
+}
+
+// ---- Which numbers lead where
+
+// Adds to [to] the place in the domain of [s] of each constant that the condition [value] compares with, and of the number
+// behind that: an answer can change at both.
+positional fn put_points(c: &Edited.Code, s: &Search, to: &Lists.List(u64), value: u32) {
+  let low: i256 = near(s.domain.low.near())
+  let high: i256 = near(s.domain.high.near())
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, value)
+  while open.count != 0 bound nowhere {
+    let at = c.maker(c.stand(open.pop() else nowhere))
+    let step = c.step(at)
+    if at == nowhere { continue }
+    if not step.op.is_comparison() {
+      for v in c.reads(at) { c.room.push(&open, v) }
+      continue
+    }
+    for v in c.reads(at) {
+      let number = Facts.number_of(&c, bare(&c, v)) else { continue }
+      // No number of a word lies beyond these.
+      let own: i256 in -edge..=edge = clamp(number)
+      for more in 0..2 {
+        let past = u64(own + more - low) else { continue }
+        if past != 0 and own + more <= high { c.room.push(&to, past) }
+      }
+    }
+  }
+}
+
+// Lists the branches of [s], each before those below it.
+positional fn walk_tree(c: &Edited.Code, w: &Work, s: &Search) {
+  s.tree.clear()
+  c.room.push(&s.tree, Node(at = s.root))
+  var k: u32 = 0
+  while k < s.tree.count bound nowhere {
+    var one = s.tree.get(k) else { break }
+    sat(w.gone += 1)
+    let step = c.step(one.at)
+    let first = goes_on(&c, &w, &s, step.region)
+    one.yes = if first == nowhere then step.region | is_region else c.room.put(&s.tree, Node(at = first))
+    let other = goes_on(&c, &w, &s, step.other)
+    one.no = if other == nowhere then step.other | is_region else c.room.put(&s.tree, Node(at = other))
+    let _ = s.tree.set(index = k, item = one)
+    k += 1
+  }
+}
+
+// How many of the stretches that begin at [starts] begin below [number] and [more].
+positional fn below(s: &Search, starts: [u64], number: i256, more: i256 in 0..=1) -> u32 {
+  let own: i256 in -edge..=edge = clamp(number)
+  let past = own + more - i256(near(s.domain.low.near()))
+  if past <= 0 { return 0 }
+  let wanted = u64(past) else { return sat(u32(length(starts))) }
+  var low: u32 = 0
+  var high: u32 = sat(u32(length(starts)))
+  while low < high bound 33 {
+    let middle = low + (high - low) / 2
+    if starts[middle] < wanted { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+// The number that lies [past] the least one of the domain.
+positional fn number_at(s: &Search, past: u64) -> i128 in -edge..=edge {
+  return clamp(near(s.domain.low.near()) + past)
+}
+
+// Stretches, from the first number to before the second one, that wait to go on at [to], a node or an arm. Only those
+// among them count that no arm has yet.
+struct Task { to: u32 pieces: Spans.Span }
+
+// The first stretch from [at] on that no arm has.
+positional fn next_free(next: &[u32], at: u32) -> u32 {
+  var to = at
+  for _ in 0..nowhere {
+    let one = next[to] else { break }
+    if one == to { break }
+    to = one
+  }
+  // Who asks again goes there at once.
+  var from = at
+  for _ in 0..nowhere {
+    let one = next[from] else { break }
+    if one == from { break }
+    next[from] = to else { break }
+    from = one
+  }
+  return to
+}
+
+// Adds the stretches from [from] to before [to] to [pieces], as far as they lie in those of [within].
+positional fn put_piece(c: &Edited.Code, pieces: &Lists.List(u32x2), within: Spans.Span, from: u32, to: u32) {
+  for k in within.at..Spans.end(span = within) {
+    let one = pieces.get(k) else { break }
+    let first = max(from, one.x)
+    let end = min(to, one.y)
+    if first < end { c.room.push(&pieces, (first, end)) }
+  }
+}
+
+// Which arm each of the stretches has that begin at [starts]: its region, and one more. Nothing if some question has no
+// answer. Each branch is gone through once: one side takes its stretches down to its arms, and what is free then is the
+// other side's. So a chain of n questions takes n steps, and not as many for each number.
+positional fn owners(c: &Edited.Code, w: &Work, s: &Search, starts: [u64]) -> [u32] {
+  let count = sat(u32(length(starts)))
+  let owner: &[u32] = c.room.zeros(count)
+  let next: &[u32] = c.room.zeros(sat(count + 1))
+  for k in 0..length(next) { next[k] = wrap(u32(k)) }
+  let pieces = stack(Lists.List(u32x2))
+  let tasks = stack(Lists.List(Task))
+  c.room.push(&pieces, (0, count))
+  c.room.push(&tasks, Task(to = 0, pieces = Spans.Span(at = 0, count = 1)))
+  while tasks.count != 0 bound nowhere {
+    let task = tasks.pop() else { break }
+    if c.room.short { return [] }
+    let first_piece = task.pieces.at
+    let end_piece = Spans.end(span = task.pieces)
+    if task.to & is_region != 0 {
+      for k in first_piece..end_piece {
+        let piece = pieces.get(k) else { break }
+        var at = next_free(&next, piece.x)
+        while at < piece.y bound nowhere {
+          owner[at] = (task.to & ~is_region) + 1 else { return [] }
+          next[at] = at + 1 else { return [] }
+          at = next_free(&next, at + 1)
+        }
+      }
+      continue
+    }
+    let node = s.tree.get(task.to) else { return [] }
+    let condition = c.read_at(node.at, 0)
+    let from = pieces.count
+    var side = true
+    if let asks = plain_question(&c, condition) {
+      let low = below(&s, starts, asks.number, 0)
+      let high = below(&s, starts, asks.number, 1)
+      if asks.below == asks.above {
+        side = asks.at
+        if asks.at == asks.below {
+          put_piece(&c, &pieces, task.pieces, 0, count)
+        } else {
+          put_piece(&c, &pieces, task.pieces, low, high)
+        }
+      } else {
+        side = asks.below
+        put_piece(&c, &pieces, task.pieces, 0, if asks.at == asks.below then high else low)
+      }
+    } else {
+      // Any other question is put to each stretch.
+      for k in first_piece..end_piece {
+        let piece = pieces.get(k) else { break }
+        var at = next_free(&next, piece.x)
+        while at < piece.y bound nowhere {
+          sat(w.gone += 1)
+          let is_so = holds(&c, condition, number_at(&s, starts[at] else 0)) else { return [] }
+          let last = pieces.get(sat(i64(pieces.count) - 1)) else u32x2(0)
+          if is_so and pieces.count > from and last.y == at {
+            let _ = pieces.set(index = sat(pieces.count - 1), item = (last.x, at + 1))
+          } else if is_so {
+            c.room.push(&pieces, (at, at + 1))
+          }
+          at = next_free(&next, at + 1)
+        }
+      }
+    }
+    // The last one that is put there goes on first.
+    c.room.push(&tasks, Task(to = if side then node.no else node.yes, pieces = task.pieces))
+    let own = Spans.since(at = from, end = pieces.count)
+    if own.count != 0 { c.room.push(&tasks, Task(to = if side then node.yes else node.no, pieces = own)) }
+  }
+  return owner
+}
+
+// Adds a stretch to [to], or makes the last one longer if that leads to the same arm.
+positional fn put_stretch(c: &Edited.Code, to: &Lists.List(Stretch), one: Stretch) {
+  let last = to.get(sat(i64(to.count) - 1)) else Stretch()
+  if to.count != 0 and last.arm == one.arm {
+    let _ = to.set(index = to.count - 1, item = Stretch(low = last.low, high = one.high, arm = one.arm))
+  } else {
+    c.room.push(&to, one)
+  }
+}
+
+// Finds for the search [s] that begins with the branch [root] which numbers lead to which arm. Returns whether it is one.
+positional fn gathered(c: &Edited.Code, w: &Work, s: &Search, root: u32, facts: &Facts.Facts) -> bool {
+  for region in s.arms.used() { set(&s.arm_of, region, 0) }
+  s.tree.clear()
+  s.arms.clear()
+  s.stretches.clear()
+  s.root = root
+  if c.step(root).op != .branch { return false }
+  s.subject = subject_of(&c, &w, root)
+  if s.subject == nowhere { return false }
+  // What the first question reads is there before the search, and so are the claims on the way to its subject.
+  let said = Facts.range(&facts, &c, s.subject).meet(Facts.range(&facts, &c, asked_there(&c, c.read_at(root, 0))))
+  s.domain = said.meet(Bounds.full(c.type(s.subject).kind)).meet(told_by_table(&c, &w, s.subject))
+  if s.domain.is_empty() { return false }
+  walk_tree(&c, &w, &s)
+  let found = stack(Lists.List(u64))
+  c.room.push(&found, 0)
+  for one in s.tree.used() { put_points(&c, &s, &found, c.read_at(one.at, 0)) }
+  if found.count > 4 * most or c.room.short { return false }
+  let keys = found.used()
+  let ids: &[u32] = c.room.zeros(found.count)
+  let spare: &[u64] = c.room.zeros(found.count)
+  let spare_ids: &[u32] = c.room.zeros(found.count)
+  if length(ids) != length(keys) or length(spare) < length(keys) or length(spare_ids) < length(keys) { return false }
+  Sorts.sort_by_key(keys = keys, ids = ids, room = spare, room_ids = spare_ids)
+  var count: u32 = 0
+  for k in 0..length(keys) {
+    let one = keys[k]
+    if count != 0 and one == keys[count - 1] { continue }
+    keys[count] = one else { return false }
+    count += 1
+  }
+  if count > most { return false }
+  let starts: [u64] = keys[0..count]
+  let own = owners(&c, &w, &s, starts)
+  if length(own) != count or c.room.short { return false }
+  for k in 0..length(own) {
+    let region = own[k] - 1 else { return false }
+    if (s.arm_of[region] else 0) == 0 { set(&s.arm_of, region, sat(c.room.put(&s.arms, region) + 1)) }
+    let arm = (s.arm_of[region] else 0) - 1 else { return false }
+    var last: i128 in -edge..=edge = near(s.domain.high.near())
+    if let behind = starts[k + 1] { last = clamp(number_at(&s, behind) - 1) }
+    put_stretch(&c, &s.stretches, Stretch(low = number_at(&s, starts[k]), high = last, arm = arm))
+  }
+  return not c.room.short
+}
+
+// The least and the greatest number of the constant table that [value] was read from, if it was.
+positional fn told_by_table(c: &Edited.Code, w: &Work, value: u32) -> Bounds.Range {
+  let numbers = table_of(&c, &w, value)
+  if length(numbers) == 0 { return Bounds.any }
+  let kind = c.type(value).kind
+  var made = Bounds.nothing
+  for one in numbers { made = made.join(Bounds.exactly(Evaluator.number(kind, one))) }
+  return made
+}
+
+// The numbers of the constant table that [value] was read from, or nothing.
+positional fn table_of(c: &Edited.Code, w: &Work, value: u32) -> [u128] {
+  let step = c.step(c.maker(value))
+  if step.op != .lookup or step.member == 0 { return [] }
+  return (w.tables[step.member - 1] else Spans.Span()).each(c.numbers.used())
+}
+
+// ---- Two in a row
+
+// The arm of [s] for the number [number] of its subject.
+positional fn arm_for(s: &Search, number: i256) -> u32 {
+  let all = s.stretches.used()
+  var low: u64 = 0
+  var high = length(all)
+  while low < high bound 33 {
+    let middle = low + (high - low) / 2
+    if all[middle].high < number { low = middle + 1 } else { high = middle }
+  }
+  return (all[min(low, max(length(all), 1) - 1)] else Stretch()).arm
+}
+
+// Where the subject of [Work.main] is a list of constants over another number, has the stretches be those of that one. The
+// subject is there before the search and nothing changes it, so it is what the first of the two gave. Returns `false` where
+// a search in front gives it that has to stay for others: with a table the same number would be told apart twice, and
+// without one each way of it goes on to its arm ([Shortcuts]).
+positional fn compose(c: &Edited.Code, w: &Work, facts: &Facts.Facts) -> bool {
+  let s = &w.main
+  w.is_composed = false
+  w.has_first = false
+  w.index = s.subject
+  let made = stack(Lists.List(Stretch))
+  let at = c.maker(s.subject)
+  let kind = c.type(s.subject).kind
+  let numbers = table_of(&c, &w, s.subject)
+  if length(numbers) != 0 {
+    if not w.is_flat or length(numbers) > largest { return true }
+    for k in 0..length(numbers) {
+      put_stretch(&c, &made, Stretch(low = k, high = k, arm = arm_for(&s, Evaluator.number(kind, numbers[k]))))
+    }
+    w.index = bare(&c, c.read_at(at, 0))
+  } else {
+    if at == nowhere or c.step(at).op != .branch or not is_list(&c, &w, at) { return true }
+    if not is_asked(&c, &w, c.result(at), true) { return false }
+    let first = &w.first
+    if not gathered(&c, &w, &first, at, &facts) { return false }
+    let given: &[u32] = c.room.zeros(first.arms.count)
+    for k in 0..length(given) {
+      let value = out_of(&c, at, first.arms.used()[k] else 0, 0) else { return false }
+      let number = Facts.number_of(&c, bare(&c, value)) else { return false }
+      given[k] = arm_for(&s, number)
+    }
+    for one in first.stretches.used() {
+      put_stretch(&c, &made, Stretch(low = one.low, high = one.high, arm = given[one.arm] else 0))
+    }
+    w.index = first.subject
+    w.has_first = true
+  }
+  if not is_whole(&c, w.index) { return false }
+  w.is_composed = true
+  s.stretches.clear()
+  c.room.push_all(&s.stretches, made.used())
+  return true
+}
+
+// Whether the branch [at] and those in it do nothing but give one number, so that it is a list of constants if the search
+// that begins there has a constant at each end.
+positional fn is_list(c: &Edited.Code, w: &Work, at: u32) -> bool {
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, at)
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { break }
+    let step = c.step(one)
+    if step.op != .branch or step.other == 0 or c.give_count(one) != 1 { return false }
+    if subject_of(&c, &w, one) != subject_of(&c, &w, at) or not is_whole(&c, c.result(one)) { return false }
+    for side in stack([step.region, step.other]) {
+      var k = c.ends(side).first
+      while k != nowhere bound nowhere {
+        let op = c.step(k).op
+        if op == .branch { c.room.push(&open, k) } else if op != .yield and not is_passed(&c, k) { return false }
+        k = c.place(k).after
+      }
+      let end = bare(&c, c.end_read(side, 0))
+      let is_inner = c.step(c.maker(end)).op == .branch and c.place(c.maker(end)).region == side
+      if not is_inner and Facts.number_of(&c, end) == none { return false }
+    }
+  }
+  return subject_of(&c, &w, at) != nowhere
+}
+
+// With [alone] whether nothing reads [value] but the questions of [Work.main]: otherwise what gives it has to stay for the
+// others. Without it whether any branch asks for it, also behind the branches around it, for one of which it is the result.
+positional fn is_asked(c: &Edited.Code, w: &Work, value: u32, alone: bool) -> bool {
+  let is_own: &[bool] = c.room.zeros(c.steps.count)
+  for one in w.main.tree.used() { set(&is_own, one.at, true) }
+  let is_seen: &[bool] = c.room.zeros(c.values.count)
+  let open = stack(Lists.List(u32))
+  c.room.push(&open, value)
+  while open.count != 0 bound nowhere {
+    let own = open.pop() else nowhere
+    let is_known = is_seen[own] else true
+    if is_known { continue }
+    set(&is_seen, own, true)
+    for at in readers_of(&c, &w, own) {
+      let step = c.step(at)
+      let is_there = is_own[at] else false
+      let around = (c.regions.get(c.place(at).region) else Pir.Region()).owner
+      if step.op == .branch and not alone { return true }
+      if step.op == .branch and is_there { continue }
+      if is_passed(&c, at) {
+        c.room.push(&open, c.result(at))
+      } else if alone {
+        return false
+      } else if step.op == .yield and c.step(around).op == .branch {
+        for nth in 0..c.give_count(around) {
+          if c.stand(c.read_at(at, nth)) == own { c.room.push(&open, c.give_at(around, nth)) }
+        }
+      }
+    }
+  }
+  return alone
+}
+
+// Lists who reads what, when somebody asks for the first time: counted first, and put in its place then.
+positional fn list_readers(c: &Edited.Code, w: &Work) {
+  let order = c.order(0)
+  w.reads_at = c.room.zeros(sat(c.values.count + 2))
+  for at in order {
+    for v in c.reads(at) {
+      let own = u64(c.stand(v)) + 2
+      set(&w.reads_at, own, sat((w.reads_at[own] else 0) + 1))
+    }
+  }
+  var all: u32 = 0
+  for k in 0..length(w.reads_at) {
+    all = sat(all + (w.reads_at[k] else 0))
+    set(&w.reads_at, k, all)
+  }
+  w.readers = c.room.zeros(all)
+  for at in order {
+    for v in c.reads(at) {
+      let own = u64(c.stand(v)) + 1
+      let next = w.reads_at[own] else { continue }
+      set(&w.readers, next, at)
+      set(&w.reads_at, own, sat(next + 1))
+    }
+  }
+}
+
+positional fn readers_of(c: &Edited.Code, w: &Work, value: u32) -> [u32] {
+  if length(w.reads_at) == 0 { list_readers(&c, &w) }
+  let from = w.reads_at[value] else 0
+  let end = w.reads_at[u64(value) + 1] else 0
+  return w.readers[from..max(from, end)] else []
+}
+
+// ---- Whether a table pays
+
+// The numbers that a table for the stretches would have, or none.
+positional fn window(c: &Edited.Code, w: &Work) -> Window {
+  let all = w.main.stretches.used()
+  let count = sat(u32(length(all)))
+  if count < 2 { return Window() }
+  let first = all[0]
+  let last = all[count - 1]
+  let fits: i128 = if w.is_composed and not w.has_first then Pir.most_ways else most_numbers(count)
+  // Where all numbers that can come stand in it, nobody has to compare them first. Claims are not enough for that: a
+  // number outside of its claim goes to one of the arms, and never to a place that lies behind the table. But the last
+  // ones, which all lead to one arm, do not take more room for that than the others.
+  if last.high - first.low < fits and last.high - last.low <= max(last.low - first.low, few) {
+    let low = if first.low >= 0 and first.low <= in_front then 0 else first.low
+    let numbers = u32(last.high - low + 1) else { return Window() }
+    let kind = c.type(w.index).kind
+    let there = Bounds.between(low, i256(low) + numbers - 1)
+    let is_all = certain(&c, w.index, 8).within(there)
+    let is_cut = not is_all
+        and kind.bytes() < 4
+        and not kind.is_signed()
+        and low == 0
+        and Bounds.full(kind).within(there)
+    if numbers <= Pir.most_ways and (is_all or is_cut) {
+      return Window(low = low, count = numbers, told = count, is_whole = true, is_cut = is_cut)
+    }
+  }
+  // All but the last one, and but the first one if both lead to one arm: what lies outside is one arm.
+  let from: u32 = if first.arm == last.arm then 1 else 0
+  let begins = all[from] else { return Window() }
+  let ends = all[count - 2] else { return Window() }
+  let low = if begins.low >= 0 and begins.low <= in_front then 0 else begins.low
+  let numbers = u32(ends.high - low + 1) else { return Window() }
+  if from + 1 >= count or numbers > fits or numbers > Pir.most_ways { return Window() }
+  return Window(low = low, count = numbers, told = count - from)
+}
+
+positional fn most_numbers(stretches: u32) -> i128 {
+  return min(max(i128(sparsest) * stretches, always_fits), Pir.most_ways)
+}
+
+// A question is a comparison with its jump. A jump through a table is five instructions, and one more jump ends the way
+// behind it. The clock of a Ryzen 7 7800X3D (Zen 4, 2026-12-26) for a loop around a `match` and around a chain of `==`, in
+// cycles a turn with a search and with a table (`puckc measure --ways search|flat`), for places that are drawn, that
+// come round every eight turns, and for one place alone:
+//
+//     places   `match`: drawn   round       alone       chain: drawn   round       alone
+//     4        15.6  19.2       2.5  3.3    3.0  3.0    18.1  19.2     3.1  3.3    3.6  3.0
+//     5        14.1  20.6       2.0  3.0    2.8  3.0    20.2  20.3     1.5  3.0    3.6  3.0
+//     6        26.5  22.1       4.2  4.4    3.3  4.1    21.4  21.9     5.6  4.4    5.6  4.1
+//     8        26.0  23.6       3.9  5.0    4.1  3.3    23.2  23.6     8.5  5.0    6.1  3.3
+//     10       29.2  24.6       2.8  3.1    3.1  3.1    24.3  24.5     4.7  3.1    7.1  3.1
+//     12       34.8  25.2       4.8  4.9    4.1  3.1    25.6  25.1     9.6  4.9    9.1  3.1
+//
+// So five places are a search, eight are a table, and between them it is even. A search of few places is learned where a
+// jump through a table is not quite: `Views.copy` goes seven ways by the length. In a program that copies 64 lengths below
+// 33 over and over, a call took 6.7 cycles with its comparisons, all of them foreseen, and 12.0 with a table on a Ryzen 7
+// 7800X3D, and 23.3 and 20.2 where each length was drawn anew.
+//
+// A place is a stretch of numbers that is told apart, since that is what the comparisons are for. A decoder of a byte by its
+// fields has five arms for eleven of them and took 28.2 cycles with a table, and 35.2 without. So there is a table from so
+// many on, where the usual way asks so many questions, whether a `workload` counted or not: `measure` then shows the code
+// that a program gets.
+const many: u32 = 8
+const deep: fixed64 = 3
+
+positional fn pays(c: &Edited.Code, w: &Work, to: Window) -> bool {
+  return to.told >= many and asked(&c, &w).questions >= deep
+}
+
+// How many questions a search asks, and how many of these a processor does not foresee.
+struct Asks { questions: fixed64 = 0 missed: fixed64 = 0 }
+
+// What the usual way asks. The search in front, if there is one, tells the arms apart: each of its ways goes on to the arm
+// itself ([Shortcuts]).
+positional fn asked(c: &Edited.Code, w: &Work) -> Asks {
+  return followed(&c, if w.has_first then &w.first else &w.main, c.room.zeros(0))
+}
+
+// Goes down the search [s] with one number of all that come. Each arm counts alike where no `workload` counted. Adds how
+// often it comes to each arm to [often], if that has a place for it.
+positional fn followed(c: &Edited.Code, s: &Search, often: &[fixed64]) -> Asks {
+  let count = s.tree.count
+  // How many arms lie below each branch.
+  let below: &[u32] = c.room.zeros(count)
+  for back in 0..count {
+    let k = u32(max(i64(count) - 1 - back, 0))
+    let one = s.tree.get(k) else { break }
+    set(&below, k, sat(arms_at(below, one.yes) + arms_at(below, one.no)))
+  }
+  let comes: &[fixed64] = c.room.zeros(count)
+  set(&comes, 0, 1)
+  var made = Asks()
+  for k in 0..count {
+    let one = s.tree.get(k) else { break }
+    let step = c.step(one.at)
+    let own: fixed64 in 0..=1 = clamp(comes[k] else 0)
+    let is_so: fixed64 in 0..=1 = if step.mean >= 1 then clamp(step.mean - 1, 0, 1)
+        else if step.answers == .mostly or step.answers == .apart then 0.97
+        else clamp(fixed64(arms_at(below, one.yes)) / max(arms_at(below, k), 1), 0, 1)
+    let missed: fixed64 in 0..=1 = if step.wrong != 0 then clamp(fixed64(step.wrong - 1) / 65534, 0, 1)
+        else min(is_so, 1 - is_so)
+    made.questions = clamp(made.questions + own, 0, 1 << 20)
+    made.missed = clamp(made.missed + own * missed, 0, 1 << 20)
+    for is_yes in stack([true, false]) {
+      let to = if is_yes then one.yes else one.no
+      let part = own * (if is_yes then is_so else 1 - is_so)
+      if to & is_region == 0 {
+        set(&comes, to, part)
+      } else if length(often) != 0 {
+        let arm = (s.arm_of[to & ~is_region] else 0) - 1 else { continue }
+        set(&often, arm, clamp((often[arm] else 0) + part, 0, 1))
+      }
+    }
+  }
+  return made
+}
+
+positional fn arms_at(below: [u32], link: u32) -> u32 {
+  return if link & is_region != 0 then 1 else min(below[link] else 1, 1 << 20)
+}
+
+// How often each arm is come to, or nothing where nobody counted. A question that no case came to has no count, and nothing
+// of the runs is lost with it.
+positional fn shares(c: &Edited.Code, w: &Work) -> [fixed64] {
+  let often: &[fixed64] = c.room.zeros(if c.step(w.main.root).mean < 1 then 0 else w.main.arms.count)
+  let _ = followed(&c, &w.main, &often)
+  return often
+}
+
+// How often a jump through a table for the search is guessed wrong, for its price ([Costs]). One that comes the usual way is
+// wrong no more often than it goes another one, and it goes one where a question was not foreseen. If nobody counted, data
+// decides which arm it is in as many cases as make [wrong] of two that are alike.
+positional fn lost(w: &Work, of: Asks, often: [fixed64]) -> fixed64 in 0..=1 {
+  let usual = max(for one in often { one }) else {
+    let arms = fixed64(clamp(w.main.arms.count, 1, 65536))
+    return clamp(2 * wrong * (1 - 1 / arms), 0, 1)
+  }
+  return clamp(min(of.missed, 1 - usual), 0, 1)
+}
+const wrong: fixed64 = fixed64(Cores.low.wrong) / 100
+
+// Whether the search only gives one of a few numbers, which [Searches] chooses without a jump.
+positional fn only_chooses(c: &Edited.Code, w: &Work) -> bool {
+  let s = &w.main
+  if c.give_count(s.root) != 1 or not Regions.is_plain(&c, c.result(s.root)) { return false }
+  var cost: u32 = 0
+  for arm in s.arms.used() {
+    for at in c.own(arm) {
+      if c.step(at).op != .prove and not Regions.can_always(&c, at) { return false }
+      sat(cost += c.cost(at))
+    }
+  }
+  return sat(cost + 3 * s.stretches.count) <= chosen_at_most
+}
+
+// As in [Searches], where 1 is a step, a constant, a test or a choice.
+const chosen_at_most: u32 = 34
+
+// The table for the search that begins with the branch [root], or none. Who asks for one gets it wherever there can be one,
+// to clock it.
+positional fn found(c: &Edited.Code, w: &Work, root: u32, asked: Asked, facts: &Facts.Facts) -> Window {
+  if not gathered(&c, &w, &w.main, root, &facts) or w.main.tree.count < 3 { return Window() }
+  if not compose(&c, &w, &facts) { return Window() }
+  let to = window(&c, &w)
+  if to.count == 0 or c.room.short { return Window() }
+  let is_wanted = asked != .usual or (pays(&c, &w, to) and not only_chooses(&c, &w))
+  return if is_wanted then to else Window()
+}
+
+positional fn begin(c: &Edited.Code, w: &Work, tables: [Spans.Span], asked: Asked) {
+  w.tables = tables
+  w.is_flat = asked != .bytes
+  for at in c.order(0) { c.settle(at) }
+  w.main.arms.clear()
+  w.first.arms.clear()
+  w.main.arm_of = c.room.zeros(c.regions.count)
+  w.first.arm_of = c.room.zeros(c.regions.count)
+  w.subjects = c.room.zeros(c.steps.count)
+  w.reads_at = c.room.zeros(0)
+}
+
+// ---- The two passes
+
+/// Marks the branches of [c] that [form] shall make switches of, so that no pass makes choices of them: each has the
+/// first one of its search, and one more, in [Pir.Step.number], or below zero if it is one of a search in front. The
+/// searches that begin with [left_out] stay what they are. Returns those first ones, for [form].
+export positional fn mark(c: &Edited.Code, tables: [Spans.Span], asked: Asked, left_out: [u32]) -> [u32] {
+  return mark_with(&c, stack(Work), tables, asked, left_out)
+}
+
+/// How many branches [mark] goes through in [c], each as often as it does, and how many questions it puts to one
+/// stretch. It should be little more than there are branches, which a trial holds: no result would show it.
+export positional fn effort(c: &Edited.Code) -> u64 {
+  let w = stack(Work)
+  let _ = mark_with(&c, &w, [], .usual, [])
+  return w.gone
+}
+
+positional fn mark_with(c: &Edited.Code, w: &Work, tables: [Spans.Span], asked: Asked, left_out: [u32]) -> [u32] {
+  if asked == .search or count(for at in c.order(0) where c.step(at).op == .branch) < 3 { return [] }
+  begin(&c, &w, tables, asked)
+  let facts = stack(Facts.Facts)
+  let marked = stack(Lists.List(u32))
+  // A branch belongs to the first search that has it. That tells apart all that a part of it would, so none begins there.
+  let is_met: &[bool] = c.room.zeros(c.steps.count)
+  var walk = c.walk(0)
+  while walk.at != nowhere bound nowhere {
+    let at = walk.at
+    let is_new = not walk.done and c.step(at).op == .branch and not (is_met[at] else true)
+    walk = c.next(walk)
+    if not is_new { continue }
+    // Who asks for what a list of constants gives comes behind it, and is composed with it or goes on from each of its
+    // ways ([Shortcuts]). With a table for the list alone the same number would be told apart twice.
+    if is_list(&c, &w, at) and is_asked(&c, &w, c.result(at), false) {
+      for one in c.order(c.step(at).region) { set(&is_met, one, true) }
+      for one in c.order(c.step(at).other) { set(&is_met, one, true) }
+      continue
+    }
+    let is_out = any(for one in left_out { one == at })
+    let to = if is_out then Window() else found(&c, &w, at, asked, &facts)
+    if is_out { let _ = gathered(&c, &w, &w.main, at, &facts) }
+    for one in w.main.tree.used() {
+      set(&is_met, one.at, true)
+      if to.count != 0 { set_mark(&c, one.at, i64(at) + 1) }
+    }
+    if to.count == 0 { continue }
+    if w.has_first { for one in w.first.tree.used() { set_mark(&c, one.at, -i64(at) - 1) } }
+    c.room.push(&marked, if w.has_first then at | with_first else at)
+  }
+  return marked.used()
+}
+
+// Of a search in the list that [mark] gives: it is composed with the one in front of it, which is only gone then.
+const with_first: u32 = 1 << 31
+
+positional fn set_mark(c: &Edited.Code, at: u32, number: i64) {
+  if let step = &c.steps.used()[at] { step.number = number }
+}
+
+// The outermost branch of the search that began with [first] when [mark] saw it, or [nowhere]. A pass may have answered the
+// first questions since then.
+positional fn root_now(c: &Edited.Code, first: u32) -> u32 {
+  var walk = c.walk(0)
+  while walk.at != nowhere bound nowhere {
+    let step = c.step(walk.at)
+    if step.op == .branch and step.number == i64(first) + 1 { return walk.at }
+    walk = c.next(walk)
+  }
+  return nowhere
+}
+
+/// Makes a [Pir.Op.switch] of each search of [marked], which [mark] gave. [facts] says between which numbers values
+/// lie. Returns the first branch of one that gets no table any more, for [mark] to leave out, or [nowhere]. Its
+/// branches were kept from what other passes would have made of them, so the function has to be made once more.
+export positional fn form(
+  c: &Edited.Code,
+  tables: [Spans.Span],
+  asked: Asked,
+  marked: [u32],
+  facts: &Facts.Facts,
+) -> u32 {
+  if length(marked) == 0 { return nowhere }
+  let w = stack(Work)
+  for own in marked {
+    let first = own & ~with_first
+    let root = root_now(&c, first)
+    if root == nowhere { return first }
+    // The code is another one behind each table.
+    begin(&c, &w, tables, asked)
+    let to = found(&c, &w, root, asked, &facts)
+    let is_as_marked = w.has_first == (own & with_first != 0)
+    if to.count == 0 or not is_as_marked or not written(&c, &w, to) { return first }
+  }
+  for at in c.order(0) {
+    c.settle(at)
+    if c.step(at).op == .branch { if let step = &c.steps.used()[at] { step.number = 0 } }
+  }
+  return nowhere
+}
+
+positional fn put(c: &Edited.Code, w: &Work, row: Pir.Step, reads: [u32], type: Pir.Type) -> u32 {
+  wrap(c.copies += 1)
+  let value = c.fresh(type, w.index, "^way", c.copies)
+  var own = row
+  own.mark = c.step(w.main.root).mark
+  let _ = c.add(own, reads, [value], w.main.root)
+  return value
+}
+
+// The number of the search less the first one of the table, as a `u32` or a `u64` that wraps, in front of the search.
+positional fn index_of(c: &Edited.Code, w: &Work, to: Window) -> u32 {
+  let kind = c.type(w.index).kind
+  let type = Pir.single(kind = if kind.bytes() == 8 then .u64 else .u32)
+  var value = w.index
+  if kind.is_signed() and kind.bytes() < 4 {
+    value = put(&c, &w, Pir.Step(op = .convert), [value], Pir.single(kind = .i32))
+  }
+  if c.type(value) != type {
+    let op: Pir.Op = if kind.is_signed() then .wrap else .convert
+    value = put(&c, &w, Pir.Step(op = op), [value], type)
+  }
+  if to.low != 0 {
+    let bits = Evaluator.bits(type.kind, Evaluator.number(type.kind, wrap(u128(to.low))))
+    let low = put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values(), type)
+    value = put(&c, &w, Pir.Step(op = .subtract, mode = .wrap), [value, low], type)
+  }
+  if not to.is_whole { return value }
+  if to.is_cut {
+    let bits = Evaluator.bits(type.kind, Bounds.full(kind).high.near())
+    let ones = put(&c, &w, Pir.Step(op = .constant, extra = c.lanes_of(bits, type)), c.no_values(), type)
+    value = put(&c, &w, Pir.Step(op = .bits_and), [value, ones], type)
+  }
+  // A trial of the passes holds this ([TrialPasses]).
+  let ends = c.room.put_all(&c.numbers, [0u128, max(to.count, 1) - 1])
+  return put(&c, &w, Pir.Step(op = .prove, extra = ends), [value], type)
+}
+
+// Puts a switch in the place of the search, of which each arm is a region. The last one is that of the greatest numbers,
+// which has all outside of [to]. Returns `false` if there is no room.
+positional fn written(c: &Edited.Code, w: &Work, to: Window) -> bool {
+  let s = &w.main
+  let root = s.root
+  let gives = c.gives(root)
+  let arms = s.arms.used()
+  let last = (s.stretches.get(sat(i64(s.stretches.count) - 1)) else Stretch()).arm
+  // By arm its place among the regions, from 1, or 0 where no number leads to it.
+  let nth_of: &[u32] = c.room.zeros(length(arms))
+  var count: u32 = 0
+  for one in s.stretches.used() {
+    if one.arm == last or (nth_of[one.arm] else 1) != 0 { continue }
+    count = sat(count + 1)
+    set(&nth_of, one.arm, count)
+  }
+  let regions_count: u32 = sat(count + 1)
+  set(&nth_of, last, regions_count)
+  if regions_count < 2 or c.room.short { return false }
+  let numbers = c.numbers.count
+  for _ in 0..to.count { c.room.push(&c.numbers, regions_count - 1) }
+  if c.room.short { return false }
+  let ways = &c.numbers.used()[numbers..] else { return false }
+  for one in s.stretches.used() {
+    let nth = nth_of[one.arm] else 0
+    var at = max(one.low, to.low)
+    while at <= min(one.high, to.low + to.count - 1) and nth != 0 bound Pir.most_ways {
+      let place = u32(at - to.low) else { break }
+      ways[place] = nth - 1 else { break }
+      at += 1
+    }
+  }
+  // What an arm gives is what the branches around it make of that.
+  let given = stack(Lists.List(u32))
+  for k in 0..length(arms) {
+    for nth in 0..length(gives) {
+      let value = out_of(&c, root, arms[k], wrap(u32(nth))) else { return false }
+      c.room.push(&given, value)
+    }
+  }
+  let index = index_of(&c, &w, to)
+  let often = shares(&c, &w)
+  let missed = lost(&w, asked(&c, &w), often)
+  let row = Pir.Step(
+    op = .switch,
+    wrong = u16(floor(missed * 65533)) + 1,
+    extra = Spans.Span(at = numbers, count = to.count),
+    mark = c.step(root).mark,
+  )
+  let made = c.add(row, [index], c.no_values(), root)
+  // An arm may read what the questions worked out, all of which can stand in front of them. What was proved behind a
+  // question holds only there, so an arm takes the number itself.
+  for one in s.tree.used() {
+    let step = c.step(one.at)
+    for is_yes in stack([true, false]) {
+      if (if is_yes then one.yes else one.no) & is_region != 0 { continue }
+      for at in c.own(if is_yes then step.region else step.other) {
+        let op = c.step(at).op
+        if op == .prove { c.replace(c.result(at), c.read_at(at, 0)) } else if op != .branch { c.move(at, made) }
+      }
+    }
+  }
+  let regions: &[u32] = c.room.zeros(regions_count)
+  for k in 0..length(arms) {
+    let nth = nth_of[k] else 0
+    let share = often[k] else 0
+    if nth == 0 { continue }
+    let own = c.region(made)
+    let from = arms[k]
+    if from != 0 {
+      for at in c.own(from) { if c.step(at).op != .yield { move_into(&c, at, own) } }
+    }
+    let start = u64(k) * length(gives)
+    let values = given.used()[start..start + length(gives)] else []
+    let _ = c.append(Pir.Step(op = .yield, mark = row.mark), values, c.no_values(), own)
+    set(&regions, nth - 1, own)
+    if length(often) != 0 { set_often(&c, own, share) }
+  }
+  c.remove(root)
+  for k in 0..regions_count {
+    let own = regions[k] else 0
+    if let region = &c.regions.used()[own] {
+      region.beside = if k + 1 < regions_count then (regions[k + 1] else 0) else 0
+    }
+  }
+  if let step = &c.steps.used()[made] {
+    step.region = regions[0] else 0
+    step.other = regions[regions_count - 1] else 0
+  }
+  c.set_gives(made, gives)
+  return not c.room.short
+}
+
+positional fn move_into(c: &Edited.Code, at: u32, region: u32) {
+  c.remove(at)
+  c.put_last(at, region)
+}
+
+positional fn set_often(c: &Edited.Code, region: u32, share: fixed64) {
+  if let own = &c.regions.used()[region] { own.often = (u32(clamp(raw(share), 0, 65536)) << 15) + 1 }
+}
+
+// What the search that begins with the branch [root] gives as its result [nth] where it ends in the region [arm].
+positional fn out_of(c: &Edited.Code, root: u32, arm: u32, nth: u32) -> u32? {
+  // From the root down each region gives what the branch in it does, or a value that is there without it.
+  let ways = stack(Lists.List(u32))
+  var region = arm
+  while region != 0 bound nowhere else { return none } {
+    c.room.push(&ways, region)
+    let owner = (c.regions.get(region) else Pir.Region()).owner
+    if owner == root { break }
+    region = c.place(owner).region
+  }
+  var which = nth
+  while ways.count != 0 bound nowhere else { return none } {
+    let own = ways.pop() else { break }
+    let value = c.stand(c.end_read(own, which))
+    let maker = c.maker(value)
+    let is_inner = ways.count != 0 and maker != nowhere and c.place(maker).region == own and c.step(maker).op == .branch
+    if not is_inner { return value }
+    which = Edited.place_in(c.gives(maker), value)
+  }
+  return none
+}
+
+/// Whether a table for [count] numbers and so many [arms] has bytes in front, which say for each number which of the
+/// distances behind them it is. That is one load more in a row for nearly half of the bytes, so only who asks gets it.
+export positional fn is_by_bytes(count: u32, arms: u32, asked: Asked) -> bool {
+  return asked == .bytes and arms <= 256 and count > 256
+}

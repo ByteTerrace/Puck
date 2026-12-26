@@ -3,8 +3,8 @@
 /// WebAssembly and back ([WasmReader]). A mistake in what the worlds use is a number like any other, and only this
 /// comparison hears it. Then it plays each `*.replay` that lies beside a world in the same three ways, and holds it to
 /// the states that it says itself (`spec/input.md` §10). It also asks whether each is one world for all of them
-/// ([OneWorld]), looks at what a replay leaves that somebody watches ([Watched]), and saves into worlds that run
-/// ([Followed]).
+/// ([OneWorld]), saves into worlds that run ([Followed]), and looks at what a replay leaves that somebody watches
+/// ([Watched]).
 raw module Outcomes
 import Arenas
 import Coverage

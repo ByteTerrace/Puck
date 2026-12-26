@@ -583,12 +583,18 @@ positional fn called(room: &Supplies.Supply, body: &Pir.Body, at: u32) -> [u32] 
   return found.used()
 }
 
-// The value that [value] is past the proofs of what lies between which numbers.
+// Whether [step] only says something of its first operand: between which numbers it lies, or how much lies behind it.
+positional fn only_says(step: Pir.Step) -> bool {
+  if step.op == .prove { return true }
+  return step.op == .offset and step.number == 0 and step.extra.count == 0 and (step.holds != 0 or step.shape != 0)
+}
+
+// The value that [value] is past the steps that only say something of it.
 positional fn plain(body: &Pir.Body, value: u32) -> u32 {
   var now = value
   while true bound nowhere {
     let step = step_of(&body, now)
-    if step.op != .prove { return now }
+    if not only_says(step) { return now }
     now = Pir.reads(of = &body, step = step)[0] else { return now }
   }
   return now
@@ -694,8 +700,11 @@ positional fn swap(
           note(&c, &m, &lines, &here, &body, line, at, name, &meant, left, scale.last, &notes)
           continue
         }
+        if not put(&c, &body, lines.pairs.used(), line, at, &meant) {
+          note(&c, &m, &lines, &here, &body, line, at, name, &meant, .deep, Weighed.Both(), &notes)
+          continue
+        }
         note(&c, &m, &lines, &here, &body, line, at, name, &meant, .none, Weighed.Both(), &notes)
-        put(&c, &body, lines.pairs.used(), line, at, &meant)
         note_use(&c, &uses, own, true)
         here.is_ready = false
         again = true
@@ -804,22 +813,30 @@ positional fn stands(
   return .none
 }
 
-// Puts the right side of [line] before the step [at], and takes that out.
-positional fn put(c: &Edited.Code, body: &Pir.Body, pairs: [Pair], line: Line, at: u32, meant: &Lists.List(Meant)) {
+// Puts the right side of [line] before the step [at], and takes that out. Returns `false` where nothing here can make it.
+positional fn put(
+  c: &Edited.Code,
+  body: &Pir.Body,
+  pairs: [Pair],
+  line: Line,
+  at: u32,
+  meant: &Lists.List(Meant),
+) -> bool {
   let now = stack(Lists.List(u32))
   let own = line.pairs.of(pairs) else []
   for one in own { c.room.push(&now, made(&c, &body, one.right, at, &meant) else nowhere) }
-  if any(for v in now.used() { v == nowhere }) { return }
+  if any(for v in now.used() { v == nowhere }) { return false }
   for k in 0..length(own) {
     let nth = place_of(&body, own[k].left)
     c.replace(c.give_at(at, nth), now.get(k) else nowhere)
   }
   c.remove(at)
+  return true
 }
 
 positional fn plain_here(c: &Edited.Code, value: u32) -> u32 {
   var now = c.stand(value)
-  while c.maker(now) != nowhere and c.step(c.maker(now)).op == .prove bound nowhere {
+  while c.maker(now) != nowhere and only_says(c.step(c.maker(now))) bound nowhere {
     now = c.stand(c.read_at(c.maker(now), 0))
   }
   return now
@@ -985,14 +1002,18 @@ positional fn made(
       let now = made(&c, &body, part, at, &meant) else nowhere
       if now == nowhere { return none }
       // [copy] looks for just this value, and the left side may have had the same one under another number.
-      c.room.push(&meant, Meant(of = part, to = proved(&c, &body, part, now, at) else now))
+      let own = said_again(&c, &body, part, now, at, &meant) else nowhere
+      if own == nowhere { return none }
+      c.room.push(&meant, Meant(of = part, to = own))
     }
   }
   let reads = stack(Lists.List(u32))
   for part in Pir.reads(of = &body, step = step) {
     let now = made(&c, &body, part, at, &meant) else nowhere
     if now == nowhere { return none }
-    c.room.push(&reads, proved(&c, &body, part, now, at) else now)
+    let own = said_again(&c, &body, part, now, at, &meant) else nowhere
+    if own == nowhere { return none }
+    c.room.push(&reads, own)
   }
   let gives = stack(Lists.List(u32))
   let like = c.result(at)
@@ -1063,26 +1084,34 @@ positional fn twin(c: &Edited.Code, body: &Pir.Body, of: u32, now: u32, meant: &
   return value
 }
 
-// [now], which is what [part] of a line is without what was proved of it, with those steps before the step [at] again.
+// [now], which is what [part] of a line is without what was said of it, with those steps before the step [at] again, or
+// `none` where nothing here can make another value that they name.
 // A table is read at an index that is proved to lie in it, and a number is divided by one that is proved not to be
 // zero: what the line proved of its own values holds wherever the line is used and this runs, since its conditions hold
 // there. What stands where nothing runs [swap] settles at the end.
-positional fn proved(
+positional fn said_again(
   c: &Edited.Code,
   body: &Pir.Body,
   part: u32,
   now: u32,
   at: u32,
-) -> u32 depth deepest bound most_looked {
+  meant: &Lists.List(Meant),
+) -> u32? depth deepest bound most_looked {
   let step = step_of(&body, part)
-  if step.op != .prove { return now }
-  let inner = Pir.reads(of = &body, step = step)[0] else { return now }
-  let below = proved(&c, &body, inner, now, at) else now
+  if not only_says(step) { return now }
+  let all = Pir.reads(of = &body, step = step)
+  let inner = all[0] else { return now }
+  let below = said_again(&c, &body, inner, now, at, &meant) else nowhere
+  // What it is at most, or what counts what lies behind it.
+  var other = nowhere
+  if length(all) == 2 { other = made(&c, &body, all[1], at, &meant) else nowhere }
+  if below == nowhere or (length(all) == 2 and other == nowhere) { return none }
   let value = c.fresh(type_in(&body, part), below, ".same", 0)
   var row = step
   row.mark = c.step(at).mark
   row.extra = c.room.put_all(&c.numbers, step.extra.of(body.numbers) else [])
-  let _ = c.add(row, [below], [value], at)
+  let reads = stack([below, other])
+  let _ = c.add(row, reads[0..if length(all) == 2 then 2 else 1], [value], at)
   return value
 }
 

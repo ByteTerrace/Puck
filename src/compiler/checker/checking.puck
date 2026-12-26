@@ -185,6 +185,8 @@ export struct Want {
   /// Whether [type] is that of the other factor, or of the other side of a comparison. It chooses no function for a
   /// call whose arguments say none.
   is_aside: bool = false
+  /// Whether it is a factor, or what is divided. A vector that is written there has the type that its lanes say.
+  is_multiplied: bool = false
   /// The type that the place expects where [kind] is that of what stands beside it: `fixed64` or `unit64`, or none. A
   /// product of a `unit64` with a number without a type or an integer takes it, and nothing else does.
   yields: Kinds.Kind = .none
@@ -781,8 +783,8 @@ export struct Call { of: u32 ties: Spans.Span }
 /// What a [Flow] says of the value or place with the number [Flow.from].
 export enum Goes: u8 {
   lent = 0     /// It leads to the buffer [Flow.to] of what the parameters show.
-  /// It leads to the buffer [Flow.to] of the function, which is a struct or a row of structs of the type [Flow.by]
-  /// unless that is 0.
+  /// It leads to the buffer [Flow.to] of the function, which is a struct or a row of structs or of views, of the type
+  /// [Flow.by] unless that is 0.
   made = 1
   out = 2      /// It leads elsewhere.
   same = 3     /// [Flow.to] may lead where it leads.
@@ -828,7 +830,8 @@ export enum Goes: u8 {
   /// The truth value at [Flow.to] of the result is as [Flow.by] says at the next end: 0, or 1, or 2 if nobody knows.
   decides = 32
   holds = 33   /// From here on it is so that the truth value [Flow.from] is as [Flow.by] says: 0 or 1.
-  /// The memory [Flow.to], which a [room] gave, is a row of structs that a view of the type [Flow.by] shows.
+  /// The memory [Flow.to], which a [room] gave, is a row of structs or of views that a view of the type [Flow.by]
+  /// shows.
   typed = 34
   /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
   alike = 35
@@ -997,8 +1000,8 @@ export struct Laid {
   inner: Spans.Span = Spans.Span()
 }
 
-/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs, or what `room` gave, which
-/// a view of [type] shows.
+/// The room that `stack` gave as [value], which is a struct of [type], or a row of structs or of views, or what `room`
+/// gave, which a view of [type] shows.
 export struct Roomed { value: u32 type: u32 }
 
 /// A function with the types of a run, of whose calls the [Tie]s are known. The row of an instance can become that of
@@ -1293,6 +1296,9 @@ export struct Checking {
   loops: u32                     /// How many loops it had by now.
   is_tied: bool                  /// Whether a struct here says something of its members beside each other.
   is_raw: bool                   /// Whether this is a raw module, which alone may have addresses.
+  has_addressed: bool            /// Whether [addressed] has the names of which it takes the address.
+  addressed: Lists.List(u32)     /// For [Vouched].
+  vouched: Lists.List(Pir.Param)  /// What the types say of the parameters of a function, as long as [Vouched] asks.
   leaves: bool                   /// Whether a local says how a block was left.
   labels: Labels
   parts: Lists.List(Found)       /// The numbers of all values of several.
@@ -1307,7 +1313,8 @@ export struct Checking {
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.
   exits: Lists.List(Exit)        /// Where its code leaves something.
-  roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame or that it takes.
+  /// The structs and the rows of these or of views that lie in its frame or that it takes.
+  roomed: Lists.List(Roomed)
   /// The addresses that a source gave for a block that it had given before, of no fewer elements than that has.
   grown: Lists.List(u32)
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.

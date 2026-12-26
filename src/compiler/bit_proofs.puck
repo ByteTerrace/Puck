@@ -64,6 +64,10 @@ const deepest: u32 = 64
 // Of how many words together [decide] asks for the cases.
 const most_splits: u32 = 8
 const most_known_table: u32 = 64
+// How many switches one behind the other [by_regions] asks about together.
+const most_choices: u32 = 8
+// Of how many bits [hold_answers] asks.
+const most_answers: u32 = 256
 
 /// What came of a line.
 export enum Outcome: u8 {
@@ -136,6 +140,9 @@ export struct Division {
   comes: u32
 }
 
+/// What a [Pir.Op.switch] goes by, and a bit for each of its regions: whether that leads there.
+export struct Choice { word: Spans.Span comes: Spans.Span }
+
 /// That [word] is 2 to the power of the number in the bits [by].
 export struct Power { word: Spans.Span by: Spans.Span }
 
@@ -155,6 +162,8 @@ export struct Walk {
   here: Ways.Way
   unknowns: Unknowns.Unknowns
   splits: Lists.List(Split)
+  choices: Lists.List(Choice)     // Each [Pir.Op.switch] on the way.
+  is_bare: bool                   // Whether [ask] leaves out all but what holds here.
   powers: Lists.List(Power)
   divisions: Lists.List(Division)
   rebuilt: u32                    // How many gates the last [rebuilt] went through.
@@ -417,13 +426,13 @@ export positional fn ask(w: &Walk, bit: u32, most: u64, also: Spans.Span) -> Ask
   let room = &w.c.room
   room.push(&roots, bit)
   room.push_all(&roots, w.here.held.used())
-  for k in 0..w.here.facts.count {
+  for k in 0..(if w.is_bare then 0 else w.here.facts.count) {
     let why = w.here.whys.get(k) else .types
     let is_out = w.only != 0 and (w.only >> u8(why)) & 1 == 0
     let fact = w.here.facts.get(k) else Circuits.yes
     room.push(&roots, if is_out then Circuits.yes else fact)
   }
-  Unknowns.alike(&w.unknowns, &w.c, &roots)
+  if not w.is_bare { Unknowns.alike(&w.unknowns, &w.c, &roots) }
   // There is no use in a search any more.
   if is_short(&w) { return nothing }
   if any(for one in roots.used() { one == Circuits.no }) { return Asked(answer = .never, steps = 0, size = 0) }
@@ -1017,6 +1026,11 @@ positional fn case_of(w: &Walk, by: Split, k: u32) -> Spans.Span {
 
 // What [bit] is where [word] is [only], as far as the bits of that are known.
 positional fn rebuilt(w: &Walk, bit: u32, word: Spans.Span, only: Spans.Span) -> u32 {
+  return rebuilt_by(&w, bit, word, only, false)
+}
+
+// The same, and with [is_here] by all that holds here too ([Ways.settled]).
+positional fn rebuilt_by(w: &Walk, bit: u32, word: Spans.Span, only: Spans.Span, is_here: bool) -> u32 {
   let mark = w.desk.mark()
   let q = stack(Supplies.Supply)
   q.open(&w.desk.source)
@@ -1052,6 +1066,9 @@ positional fn rebuilt(w: &Walk, bit: u32, word: Spans.Span, only: Spans.Span) ->
         else if gate.is == .differ then Circuits.differ(&w.c, a, b)
         else wrap(2 * at)
     if known[at] != 0 { made[at] = known[at] - 1 }
+    if is_here and Ways.settled(&w.here, wrap(2 * at)) <= Circuits.yes {
+      made[at] = Ways.settled(&w.here, wrap(2 * at))
+    }
   }
   Circuits.at_place(&w.c, 0)
   let now = made[count - 1] ^ (bit & 1)
@@ -1228,13 +1245,14 @@ positional fn assume(m: &Pir.Module, w: &Walk, row: u32, at: u32, owes: bool, ow
 /// each way to ask. The numbers of an input for which it is not go behind [Walk.numbers].
 export positional fn settle(w: &Walk, bit: u32, most: u64) -> Line {
   let made = stack(Line())
-  for turn in 0..4 {
-    if turn == 2 and w.splits.count == 0 { continue }
+  for turn in 0..5 {
+    if (turn == 0 and w.choices.count == 0) or (turn == 3 and w.splits.count == 0) { continue }
     // What is said of sizes takes many gates, and most questions do without.
-    if turn == 3 and not put_divisions(&w) { break }
+    if turn == 4 and not put_divisions(&w) { break }
     // Often it is enough that words are the same, whatever is known of a quotient.
-    w.only = if turn == 0 then types_alone else 0
-    let one = if turn == 2 then (apart(&w, bit ^ 1, 0, most, (what, a, b) { }) else nothing)
+    w.only = if turn <= 1 then types_alone else 0
+    let one = if turn == 0 then (by_regions(&w, bit ^ 1, 0, most) else nothing)
+        else if turn == 3 then (apart(&w, bit ^ 1, 0, most, (what, a, b) { }) else nothing)
         else ask(&w, bit ^ 1, most, Spans.Span())
     w.only = 0
     sat(made.steps += one.steps)
@@ -1249,6 +1267,109 @@ export positional fn settle(w: &Walk, bit: u32, most: u64) -> Line {
   made.why = if made.outcome == .unknown then .search else if made.outcome == .differs then .loose else .none
   if made.outcome == .differs { made.op = open_in(&w, bit) }
   return made
+}
+
+// Asks for [bit] where each region of the switch [nth] of [Walk.choices] runs, one after the other, and where that says
+// nothing for each region of the next one too. Once it is known which one runs, the code from before the passes goes its
+// own way there by itself, and both mostly give the same words. All regions at once are a long search.
+positional fn by_regions(w: &Walk, bit: u32, nth: u32, most: u64) -> Asked depth most_choices + 1 bound nowhere {
+  let own = w.choices.get(nth) else { return nothing }
+  let is_last = nth + 1 >= min(w.choices.count, most_choices)
+  let found = stack(Asked(answer = .never, steps = 0, size = 0))
+  var is_any = Circuits.no
+  for k in 0..own.comes.count {
+    let comes = Circuits.at(&w.c, own.comes, k)
+    is_any = Circuits.either(&w.c, is_any, comes)
+    if comes == Circuits.no { continue }
+    let mark = Ways.mark(&w.here)
+    Ways.hold(&w.here, &w.c, comes)
+    // What tells the regions apart is known here, and mostly nothing is left to ask.
+    var here = rebuilt_by(&w, bit, Spans.Span(), Spans.Span(), true)
+    if here != Circuits.no and hold_answers(&w, here, own.word) {
+      here = rebuilt_by(&w, here, Spans.Span(), Spans.Span(), true)
+    }
+    var one = if here == Circuits.no then Asked(answer = .never, steps = 0, size = 0)
+        else ask(&w, here, min(if is_last then short_patience else w.quick, most), Spans.Span())
+    sat(found.steps += w.rebuilt)
+    sat(found.steps += one.steps)
+    if one.answer == .unknown and not is_last {
+      one = by_regions(&w, here, nth + 1, sat(most - found.steps)) else nothing
+      sat(found.steps += one.steps)
+    }
+    Ways.close(&w.here, mark)
+    sat(found.size += one.size)
+    found.answer = if one.answer == .never and found.steps >= most then .unknown else one.answer
+    if found.answer != .never { return found }
+  }
+  // Nothing is said by regions that leave an input out.
+  let is_left = ask(&w, is_any ^ 1, w.quick, Spans.Span())
+  if is_left.answer != .never { found.answer = .unknown }
+  sat(found.steps += is_left.steps)
+  return found
+}
+
+// Of each bit in what [bit] is made of that hangs on [word] alone, and that others are made of, holds what follows from
+// what holds here: the answer to a question that the code from before the passes asks. "Not 0, 1 or 2" says that a
+// number is not below 3, which no form of the two shows. Returns whether there is one.
+positional fn hold_answers(w: &Walk, bit: u32, word: Spans.Span) -> bool {
+  let mark = w.desk.mark()
+  let q = stack(Supplies.Supply)
+  q.open(&w.desk.source)
+  let count = (bit >> 1) + 1
+  let needed: &[bool] = q.zeros(count)
+  // Whether a gate hangs on [word] alone, whether it is a bit of that, and whether another gate is made of it that is not.
+  let alone: &[bool] = q.zeros(count)
+  let given: &[bool] = q.zeros(count)
+  let ends: &[bool] = q.zeros(count)
+  if length(ends) != count or length(needed) != count or length(alone) != count or length(given) != count {
+    w.desk.reset(mark)
+    return false
+  }
+  alone[0] = true
+  for k in 0..word.count { given[Circuits.at(&w.c, word, k) >> 1] = true else { continue } }
+  needed[count - 1] = true
+  for back in 0..count {
+    let at = count - 1 - back
+    let gate = w.c.gates.get(at) else Circuits.Gate()
+    if not needed[at] or (gate.is != .both and gate.is != .differ) { continue }
+    needed[gate.a >> 1] = true else { continue }
+    needed[gate.b >> 1] = true else { continue }
+  }
+  let all = stack(Lists.List(u32))
+  for at in 0..count {
+    if not needed[at] { continue }
+    let gate = w.c.gates.get(at) else Circuits.Gate()
+    let is_made = gate.is == .both or gate.is == .differ
+    let a = gate.a >> 1
+    let b = gate.b >> 1
+    alone[at] = alone[at] or given[at] or (is_made and (alone[a] else false) and (alone[b] else false))
+    if alone[at] or not is_made { continue }
+    for one in stack([a, b]) {
+      let is_end = (alone[one] else false) and not (given[one] else true) and not (ends[one] else true) and one != 0
+      if not is_end { continue }
+      ends[one] = true else { continue }
+      q.push(&all, one)
+    }
+  }
+  let numbers = w.numbers.count
+  var has_any = false
+  var left = 2 * short_patience
+  w.is_bare = true
+  for k in 0..min(all.count, most_answers) {
+    let own: u32 = wrap(2 * (all.get(k) else 0))
+    for is in stack([own, wrap(own + 1)]) {
+      if Ways.settled(&w.here, own) <= Circuits.yes { break }
+      let one = ask(&w, is, min(left, short_patience / 5), Spans.Span())
+      left = sat(left - one.steps)
+      if one.answer != .never { continue }
+      Ways.hold(&w.here, &w.c, is ^ 1)
+      has_any = true
+    }
+  }
+  w.is_bare = false
+  w.numbers.truncate(numbers)
+  w.desk.reset(mark)
+  return has_any
 }
 
 // Notes the first reason for which the code is not gone through to its end.
@@ -1326,6 +1447,9 @@ positional fn region(
     } else if step.op == .branch {
       let is_done = branch(&m, &w, &f, step, reads, watch) else false
       if not is_done { return false }
+    } else if step.op == .switch {
+      let is_done = switch(&m, &w, &f, step, reads, watch) else false
+      if not is_done { return false }
     } else if step.op == .loop {
       let is_done = loop(&m, &w, &f, step, reads, watch) else false
       if not is_done { return false }
@@ -1385,6 +1509,120 @@ positional fn branch(
     set(&w, &f, wrap(step.results.at + k), Circuits.chosen(&w.c, by, one, other))
   }
   return true
+}
+
+// Goes into each region of a [Pir.Op.switch] for the inputs whose number its list sends there. Each stretch of equal
+// entries is one question, as a branch would ask it. So each input goes one way, whatever is claimed of the number.
+positional fn switch(
+  m: &Pir.Module,
+  w: &Walk,
+  f: &Frame,
+  step: Pir.Step,
+  reads: [u32],
+  watch: fn(what: Audits.Event, a: u32, b: u32),
+) -> bool depth deepest bound nowhere {
+  let c = &w.c
+  let by = asked_of(&w, &f, reads[0] else nowhere)
+  let list = step.extra.of(f.body.numbers) else []
+  let regions = stack(Lists.List(u32))
+  var next = step.region
+  while next != 0 bound Pir.most_ways else { return false } {
+    c.room.push(&regions, next)
+    next = (f.body.regions[next] else Pir.Region()).beside
+  }
+  let last = i64(regions.count) - 1 else { return false }
+  let comes = stack(Lists.List(u32))
+  for _ in 0..regions.count { c.room.push(&comes, Circuits.no) }
+  var from: u64 = 0
+  while from < length(list) bound nowhere {
+    let which = u32(list[from]) else { return false }
+    var end = from + 1
+    while end < length(list) and list[end] == list[from] bound nowhere { end += 1 }
+    if which >= regions.count { return false }
+    let is_there = lies_from(&w, by, from, end)
+    let _ = comes.set(index = which, item = Circuits.either(&c, comes.get(which) else Circuits.no, is_there))
+    from = end
+  }
+  // The last one has what the list says and every number past it, which is what no other one has. Both are said, since
+  // the code from before the passes may have asked either way.
+  var is_past = Circuits.either(&c, comes.get(last) else Circuits.no, lies_from(&w, by, 0, length(list)) ^ 1)
+  for k in 0..last { is_past = Circuits.both(&c, is_past, (comes.get(k) else Circuits.no) ^ 1) }
+  let _ = comes.set(index = last, item = is_past)
+  let first = c.bits.count
+  c.room.push_all(&c.bits, comes.used())
+  c.room.push(&w.choices, Choice(word = by.word, comes = Spans.since(at = first, end = c.bits.count)))
+  // What each region gives, one after another.
+  let words = stack(Lists.List(Spans.Span))
+  let count = step.results.count
+  for k in 0..regions.count {
+    let holds = Ways.settled(&w.here, comes.get(k) else Circuits.no)
+    let nth = regions.get(k) else { return false }
+    let _ = comes.set(index = k, item = holds)
+    w.out.clear()
+    if holds == Circuits.no {
+      if f.is_test { pass_by(&w, &f, nth) }
+    } else {
+      let is_done = region_where(&m, &w, &f, nth, holds, watch) else false
+      if not is_done { return false }
+    }
+    for r in 0..count { c.room.push(&words, w.out.get(r) else Spans.Span()) }
+  }
+  // They are chosen in the order in which a chain of comparisons would ask, so that it often comes to the same gates.
+  for r in 0..count {
+    var made = Spans.Span()
+    for back in 1..=regions.count {
+      let k: u32 = wrap(regions.count - back)
+      let holds = comes.get(k) else Circuits.no
+      let one = words.get(u64(k) * count + r) else Spans.Span()
+      if holds != Circuits.no { made = if made.count == 0 then one else Circuits.chosen(&c, holds, one, made) }
+    }
+    set(&w, &f, wrap(step.results.at + r), made)
+  }
+  return true
+}
+
+// What a [Pir.Op.switch] goes by: a word that is [less] smaller than [word].
+struct Asks { word: Spans.Span less: u256 = 0 }
+
+// What the switch by the value [v] goes by. [Crossroads] takes the first number of the table from what the branches
+// asked for, and a question for that has the gates that theirs had.
+positional fn asked_of(w: &Walk, f: &Frame, v: u32) -> Asks {
+  let c = &w.c
+  let own = value(&w, &f, v)
+  var at = v
+  for step in f.body.steps {
+    if step.op != .prove or step.results.at != v { continue }
+    at = Pir.reads(of = &f.body, step = step)[0] else v
+    break
+  }
+  for step in f.body.steps {
+    if step.op != .subtract or step.results.count != 1 or step.results.at != at { continue }
+    let reads = Pir.reads(of = &f.body, step = step)
+    let from = value(&w, &f, reads[0] else nowhere)
+    let less = value(&w, &f, reads[1] else nowhere)
+    let is: u256? = Circuits.known(&c, less)
+    let number = is else { break }
+    // Only what comes to the same bits is the same.
+    if from.count != own.count or not is_same(&w, Circuits.difference(&c, from, less), own) { break }
+    return Asks(word = from, less = number)
+  }
+  return Asks(word = own)
+}
+
+// Whether the number that [by] goes by is one from [from] to before [end].
+positional fn lies_from(w: &Walk, by: Asks, from: u64, end: u64) -> u32 {
+  let c = &w.c
+  let wide = by.word.count
+  if end <= from { return Circuits.no }
+  let past: u256 = Bits.low_mask(count = min(wide, 256))
+  let first = wrap(by.less + from) & past
+  if end - from == 1 { return Circuits.same(&c, by.word, Circuits.number(&c, first, wide)) }
+  let last = wrap(by.less + (end - 1)) & past
+  let is_from = Circuits.less(&c, by.word, Circuits.number(&c, first, wide), false) ^ 1
+  let is_to = if last == past then Circuits.yes
+      else Circuits.less(&c, by.word, Circuits.number(&c, wrap(last + 1), wide), false)
+  // Numbers that go over the end of the word go on from 0.
+  return if first <= last then Circuits.both(&c, is_from, is_to) else Circuits.either(&c, is_from, is_to)
 }
 
 // Notes that the lines in the region [nth], to which no input comes, hold for all that do. A condition that hangs on

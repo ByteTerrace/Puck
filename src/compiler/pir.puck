@@ -37,6 +37,9 @@ export const nowhere: u32 = greatest(u32)
 /// How many types can stand in each other, a number in a struct in an array and so on.
 export const most_nested: u32 = 64
 
+/// The most numbers that a [Op.switch] tells apart.
+export const most_ways: u32 = 65519
+
 /// The type of a value.
 export struct Type {
   kind: Kinds.Kind = .none  /// The kind of each lane, `none` where there is no type.
@@ -225,7 +228,9 @@ export enum Op: u8 {
   narrow = 104            /// Gives the nearest number of a smaller type.
   wrap = 105              /// Gives the low bits.
   raw = 106               /// Gives the same bits as another type.
-  prove = 107             /// Gives its operand, which lies between the two numbers at [Step.extra].
+  /// Gives its first operand, which lies between the two numbers at [Step.extra]. With a second operand, that one and
+  /// [Step.number] more are at most the second.
+  prove = 107
   vector = 108            /// Gives a vector of its operands.
   extract = 109           /// Gives lane [Step.number].
   insert = 110            /// Gives the first with the second in lane [Step.number].
@@ -247,35 +252,46 @@ export enum Op: u8 {
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
   stamp = 118
-  exchange_if = 119       /// Writes the third there if the second was there, and gives what was.
+  /// Reads at an address and [Step.number] bytes a word of 1, 2, 4 or 8 bytes that threads share. Every later load and
+  /// store of the thread comes after it. If it reads what an [Op.store_release] or a step that changes such a word in
+  /// one go wrote, the thread sees all that the writer stored before that (`spec/pir.md` §3.4).
+  load_acquire = 119
+  /// Writes the second at the first and [Step.number] bytes, a word of 1, 2, 4 or 8 bytes that threads share. Every
+  /// earlier load and store of the thread comes before it.
+  store_release = 120
+  exchange_if = 121       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 120
-  push = 121              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 122           /// Ends a fragment without a colour.
-  shown = 123             /// Reads a word of the snapshot.
-  computed = 124          /// Reads an element of what a compute stage wrote.
-  lookup = 125            /// Reads an element of the table [Step.symbol].
-  address = 126           /// Gives the address of [Step.symbol].
+  offset = 122
+  push = 123              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 124           /// Ends a fragment without a colour.
+  shown = 125             /// Reads a word of the snapshot.
+  computed = 126          /// Reads an element of what a compute stage wrote.
+  lookup = 127            /// Reads an element of the table [Step.symbol].
+  address = 128           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 127
-  index = 128             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 129              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 130      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 129
+  index = 130             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 131              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 132      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 131
-  branch = 132            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 133
+  branch = 134            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 133
-  pause = 134             /// Lets a little time pass and leaves the core to the thread beside this one.
-  fault = 135             /// Ends the program with the message at an address.
-  yield = 136             /// Ends a region of a [Op.branch] with its results.
+  loop = 135
+  pause = 136             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 137             /// Ends the program with the message at an address.
+  yield = 138             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 137
-  leave = 138             /// Ends the function with its results.
+  next = 139
+  leave = 140             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 139
+  rank = 141
+  /// Runs one of its regions, from [Step.region] over [Region.beside] to [Step.other]: that whose number stands at
+  /// [Step.extra] in [Body.numbers] at the place that the operand names, or the last one for a number past those.
+  /// [Crossroads] makes it of branches, behind all other passes.
+  switch = 142
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.
@@ -367,14 +383,14 @@ export struct Step {
   /// The bytes behind what a [Traits.loose] step reads or writes that no member of the struct has. A read finds zeros
   /// there, or what a copy of the struct may take along, and a write may put such bytes there.
   gap: u8 = 0
-  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, in 65534ths and one
-  /// more, or 0 where nobody counted.
+  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, or which region a
+  /// [Op.switch] runs, in 65534ths and one more, or 0 where nobody counted.
   wrong: u16 = 0
   results: Spans.Span = Spans.Span()  /// The values that it defines.
   operands: Spans.Span = Spans.Span()  /// The values that it reads, in [Body.operands].
   extra: Spans.Span = Spans.Span()  /// What else belongs to it, in the table that its [op] names.
   region: u32 = 0  /// The first region that belongs to it, or 0: region 0 is the function's own.
-  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or 0.
+  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or the last one of a [Op.switch], or 0.
   symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
   member: u32 = 0  /// The member of a push block, in the module's [Module.symbols].
   shape: u32 = 0  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0.
@@ -387,7 +403,10 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  number: i64 = 0  /// The number that its [op] speaks of.
+  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has
+  /// the first of these there, and one more, or less than 0 in a search in front, and 0 in all code that a pass is
+  /// given.
+  number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
   /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.
@@ -410,6 +429,10 @@ export struct Region {
   end: u32 = 0  /// The step after its last, or 0 while it is being written.
   owner: u32 = 0  /// The step that it belongs to, or [nowhere] for the function's own.
   parent: u32 = 0  /// The region that this step stands in.
+  beside: u32 = 0  /// The next region of the same [Op.switch], or 0.
+  /// Of a region of a [Op.switch] how often it runs, in parts of 2^31 and one more, or 0 where no `workload` counted.
+  /// Only the estimate of time asks.
+  often: u32 = 0
 }
 
 /// Bytes that hang on a type left open: over [nth] elements of a shape, or up to its part [nth].
@@ -436,12 +459,23 @@ export struct Binding {
   numbered: bool = false  /// Whether there is one.
 }
 
+/// That a whole number and [less] more are at most the parameter [of], or nothing for [nowhere].
+export struct Top { of: u32 = nowhere less: i32 = 0 }
+
+/// Between which numbers a whole number of at most 64 bits lies, as its type has their bits, if that [is_said].
+export struct Ends { is_said: bool = false low: u64 = 0 high: u64 = 0 }
+
 /// What is said of a parameter of a function, beside its value.
 export struct Param {
   binding: Binding = Binding()
   holds: u32 = 0  /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
   times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or [nowhere].
   behind: u32 = 0  /// The shape of what lies there, in [Module.shapes], where it hangs on a type left open, or 0.
+  /// What the number is at most. [Verifier] asks each call for it, so the function may rest on it. One that is called
+  /// from where nobody asks says nothing here.
+  top: Top = Top()
+  second_top: Top = Top()  /// Another one, if there is a [top].
+  ends: Ends = Ends()      /// Between which numbers it lies. Each call is asked for that too.
 }
 
 /// A result of a function.
@@ -452,7 +486,7 @@ export enum Sound: u8 {
   new = 0    /// Nothing yet.
   alone = 1  /// It is right by itself: in another module, or in another build.
   here = 2   /// It is right, and so is what it asks of the others that its module had then.
-  gone = 3   /// It was right in another build, and its steps are not here ([KeptSteps]).
+  gone = 3   /// It was right in another build, and its steps are not here ([CachedSteps]).
 }
 
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are
@@ -822,6 +856,11 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
   return step.operands.of(of.operands) else []
+}
+
+/// The region of [step] that comes behind its region [number], which is [region], or 0.
+export positional fn next_region(step: Step, number: u32, region: Region) -> u32 {
+  return if region.beside != 0 then region.beside else if step.other != number then step.other else 0
 }
 
 /// The step after [at] that stands in the same region: past the regions of the step at [at].

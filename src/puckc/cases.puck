@@ -20,9 +20,9 @@ import Files
 import Messages
 import Os
 import Runs
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Shifts
 import Said
 import Texts
@@ -285,9 +285,9 @@ export positional fn differences(m: &Shell.Shell, s: &Sessions.Session, to: &Lis
   put(&m, &to, s.stops.used())
 }
 
-// Says what each thread did that tried blocks, if `PUCK_KEPT` asks for it.
+// Says what each thread did that tried blocks, if `--cache-report` asks for it.
 positional fn say_shares(m: &Shell.Shell, all: [Shifts.Share]) {
-  if not m.tells_kept { return }
+  if not m.reports_cache { return }
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, "tried by ")
   m.room.push_number(&to, length(all))
@@ -303,9 +303,9 @@ positional fn say_shares(m: &Shell.Shell, all: [Shifts.Share]) {
 }
 
 /// Checks what [s] has, and where nothing is wrong tries the blocks of the sources that were asked for. Those are cases
-/// if they are [alone] ([Shelves.check_here]). Returns `false` if the system gives no memory.
+/// if they are [alone] ([SessionCache.check_here]). Returns `false` if the system gives no memory.
 export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool, told: &Tried.Told) -> bool {
-  if not Shelves.check_here(&m, &s, alone) { return false }
+  if not SessionCache.check_here(&m, &s, alone) { return false }
   m.lap("checking the modules")
   var is_wrong = s.stops.count > 0 or any(for one in s.messages.used() { not one.remark })
   // Nobody may take what was not checked for what passed.
@@ -320,12 +320,13 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
   s.host.invites = m.invites
   if is_there {
     if m.lessens { Runs.lessen(to = &s.host) }
+    if m.tries_passes { Runs.try_passes(to = &s.host) }
   }
   if not is_wrong and m.scribbles and s.host.steps == 0 {
     s.stop("this system keeps something of its own below the stack, or runs no machine code, so `--scribble` shows nothing")
     is_wrong = true
   }
-  if not alone and not is_wrong { Shelves.hold(&m, &s) }
+  if not alone and not is_wrong { SessionCache.hold(&m, &s) }
   let all = stack(Lists.List(u32))
   for k in s.order.used() {
     let part = s.parts.get(k) else { continue }
@@ -335,7 +336,7 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
   let shares = stack(Lists.List(Shifts.Share))
   if not TrialCrews.run(&s, all.used(), not is_wrong, Commands.deep_crew(&m), &told, &shares) { return false }
   say_shares(&m, shares.used())
-  if s.trials != 0 { Shelves.give_held(&m, &s) }
+  if s.trials != 0 { SessionCache.give_held(&m, &s) }
   if not s.check_comments() { return false }
   s.settle()
   return true
@@ -438,7 +439,9 @@ export positional fn recall(
     if not accept(&m, &own, running.used(), folder) { return false }
     // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
     own.makes = true
-    if not Shelves.check_here(&m, &own, true) or any(for it in own.messages.used() { not it.remark }) { return false }
+    if not SessionCache.check_here(&m, &own, true) or any(for it in own.messages.used() { not it.remark }) {
+      return false
+    }
     if own.stops.count > 0 or not compose(&m, &own, out, &running) { return false }
     own.close()
   }
@@ -550,8 +553,8 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
 
 // Makes the edits that the lines behind [command] say in a copy of the program at [path], one after the other, and says
 // where the copy differs from the file `NAME.after.puck` then. Each is made by a process, as it is for an author, so
-// that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process keeps
-// of it would be of no use to anyone, so it keeps nothing.
+// that a fault in it is told of this case. The copy lies under [folder], which nobody else has: what the process
+// caches of it would be of no use to anyone, so it caches nothing.
 positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &Lists.List(u8)) {
   var name = path
   for k in 0..length(path) { if path[k] == '/' or path[k] == '\\' { name = path[k + 1..] } }
@@ -579,7 +582,7 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
     let end: u64 = Texts.find(text = one, part = fails) else length(one)
     let wanted = Texts.trimmed(one[end + length(fails)..] else "")
-    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0--take-only\0", m.held()])
+    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0--cache-read-only\0", m.held()])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,
@@ -665,7 +668,7 @@ export positional fn mend(
     s.makes = by == .compose
     if not is_open
         or not recall(&m, &l, &s, path, out)
-        or not Shelves.check_here(&m, &s, true)
+        or not SessionCache.check_here(&m, &s, true)
         or not s.check_comments() {
       put(&m, &to, "the system gives no memory to check what its edits made\n")
       s.close()

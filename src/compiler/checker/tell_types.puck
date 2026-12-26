@@ -2282,7 +2282,9 @@ export positional fn foreign_parameter(c: &Checking.Checking, node: u32, key: u3
   c.stop(.type_that_foreign_code_knows, node)
 }
 
-export positional fn raw_bits(c: &Checking.Checking, node: u32, type: u32) {
+/// Tells that not every bit pattern is a value of [type]: of the value at [node], or if that [is_data] of the elements
+/// that the type of an input says there.
+export positional fn raw_bits(c: &Checking.Checking, node: u32, type: u32, is_data: bool) {
   if not start(&c, node) { return }
   let at = c.tree.span(node)
   let b = &c.told.book
@@ -2290,11 +2292,14 @@ export positional fn raw_bits(c: &Checking.Checking, node: u32, type: u32) {
     .T031,
     at.start,
     at.end,
-    "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.",
+    if c.row(type).is.low == 0
+        then "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it."
+        else "Some bit patterns are invalid for `{a}` with a range\nhelp: Read it without the range and compare it before use.",
     name(&c, type),
     "",
   )
-  b.more(at.start, at.end, if c.row(type).is.kind == .bool then "\nplaceholder: false" else "\nplaceholder: {a}(0)")
+  let own = if c.row(type).is.kind == .bool then "\nplaceholder: false" else "\nplaceholder: {a}(0)"
+  b.more(at.start, at.end, if is_data then "\nplaceholder: [u8]" else own)
 }
 
 export positional fn raw_record(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
@@ -2993,6 +2998,8 @@ export positional fn atomic_type(c: &Checking.Checking, node: u32) {
     at.start,
     at.end,
     if add then "`{a}` needs `u32` or `u64`, but found `{}`"
+        else if c.word(node, 0) == "load_acquire" or c.word(node, 0) == "store_release"
+        then "`{a}` needs `u8`, `u16`, `u32`, `u64` or an enum or flags stored in one of them, but found `{}`"
         else "`{a}` needs `u32`, `u64` or an enum or flags stored in one of them, but found `{}`",
     c.word(node, 0),
     "",

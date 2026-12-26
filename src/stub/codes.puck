@@ -2,7 +2,10 @@
 /// was signed: a save, a replay or an argument can name a plan of anybody. So [find] is asked before a plan is opened
 /// or fetched, and it goes only from the release that runs to what came before.
 raw module Codes
-import Cas
+import ContentStore
+import DurableFiles
+import FileAccess
+import StorePaths
 import ChannelDownloads
 import Os
 import PlanDigests
@@ -53,26 +56,26 @@ export fn take_release(text: [u8], name: ptr, follows: bool) -> bool {
 // Has the plan be found by its rules. One that is not here yet is not looked for by them either.
 fn note_rules(plan: [u8; 32]) -> bool {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(folder = .objects, name = plan, to = &opened) != .good { return true }
+  if ContentStore.open_object(folder = .objects, name = plan, to = &opened) != .good { return true }
   let rules = stack([u8; 32])
   PlanDigests.rules(plan = opened.rest, out = rules)
-  Cas.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   let there = stack([u8; 32])
   if leads(folder = of_rules, from = rules, to = there) and there == plan { return true }
-  let path = Cas.path_of(after = of_rules, name = rules, out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = of_rules, name = rules, out = stack([u8; 1024]))
   let text = stack([u8; 65])
   let w = stack(Texts.Writer(to = text))
   w.write_hex(plan)
   w.write("\n")
-  return Cas.make_folder("/rules", "") and Cas.write_file(path = path, bytes = text, runs = false)
+  return StorePaths.make_folder("/rules", "") and DurableFiles.write_file(path = path, bytes = text, runs = false)
 }
 
 fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
-  let path = Cas.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; 1024]))
   let file = stack(Texts.Cursor)
-  if Cas.read_file(path = path, most = 1024, to = &file) != .good { return false }
+  if FileAccess.read_file(path = path, most = 1024, to = &file) != .good { return false }
   let good = Texts.read_hex(text = file.rest[0..64] else "", to = to)
-  Cas.drop(file = file.rest)
+  FileAccess.drop(file = file.rest)
   return good
 }
 
@@ -110,7 +113,7 @@ export fn find(kind: [u8], family: [u8], plan: [u8; 32], to: &[u8; 32]) -> Chann
   let newest = stack([u8; 32])
   let is_listed = Release.plan_of(text = manifest.rest, kind = kind, name = family, plan = newest)
       and Release.table_of(text = manifest.rest, plan = newest, table = w.table)
-  Cas.drop(file = manifest.rest)
+  FileAccess.drop(file = manifest.rest)
   if not is_listed { return none }
   let found = walk(w = &w, plan = plan, most = 65536, next = () { read(w = &w) }) else { return none }
   if found == .got {
@@ -136,7 +139,7 @@ fn read(w: &Way) -> ChannelDownloads.Outcome {
     Views.copy(to = w.plan, from = names[0..32])
     Views.copy(to = w.before, from = names[32..64])
   }
-  Cas.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return .got
 }
 

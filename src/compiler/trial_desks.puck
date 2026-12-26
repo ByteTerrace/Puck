@@ -3,6 +3,7 @@
 /// WebAssembly: no processor is asked there, so the code can be another one from the beginning on.
 module TrialDesks
 import Backend
+import BuildCaches
 import Drawn
 import Edited
 import Inliner
@@ -14,7 +15,6 @@ import Pir
 import Programs
 import Selection
 import Spans
-import KeptStores
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -145,7 +145,7 @@ export positional fn weave(d: &Desk, apart: [u32], told: &Texts.Writer) -> bool 
 
 /// Makes the machine code of all blocks to [to]. Returns `false`, and tells why, if there is none.
 export positional fn link(d: &Desk, to: &Linker.Linked, told: &Texts.Writer) -> bool {
-  return Linker.link(&d.linker, &d.merge.to, d.blocks.used(), &to, stack(KeptStores.Store), &told)
+  return Linker.link(&d.linker, &d.merge.to, d.blocks.used(), &to, stack(BuildCaches.Cache), &told)
 }
 
 /// Finds what the symbols of the module are, which [link] asks for.
