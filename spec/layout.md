@@ -219,8 +219,9 @@ Seats must accept all zeros.
   admits all bits and `snorm16` excludes −32768.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
-- Enforce §7’s zeros, including padding inside live slots. Occupied slots
-  require nonzero generation.
+- Enforce §7’s zeros, including padding inside live slots and the four bytes
+  between the generations of a pool and its number where `N` is odd.
+  Occupied slots require nonzero generation.
 
 ## 9. The state hash
 
