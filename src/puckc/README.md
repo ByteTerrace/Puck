@@ -173,6 +173,21 @@ A line can move though its code is not slower:
   stay apart by what else the module has.
 - A line for `by the worlds` and one for `usual` also follow what the worlds do and the cases of the block.
 
+### One decision at a time
+
+`puckc prices --weave --each` lists what [the inliner](../compiler/inliner.puck) decided for each `workload`, one line
+for all calls of one function in another ([Weavings](../compiler/weavings.puck)): where its limits have them, which
+limit that was, and what the model says of the block with these calls inside and with them apart. `--opposed` leaves the
+decisions that the model has elsewhere, by more than `--by` percent (25) of the cheaper side and more than a cycle.
+`--json` gives JSON Lines, which `puckc measure --decisions <file>` times both ways.
+
+All other calls stay where the limits have them. A call that is to stay does so in every copy of its caller, and what a
+function brings along that goes in is left to the limits. The program is that of one block, so a function is called
+from fewer places than in a large one, and `once` and `growth` let more in there. The bytes are those of that program: a
+large one has a copy for each caller. A decision has no price where the block has none, and one that the code itself
+asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
+steps together, and at least 64, so its price can differ a little from the board's.
+
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
@@ -224,19 +239,24 @@ so long that the time of a row is not enough for all places has fewer of them, a
 row is far from the model (`*`, and `is_far` in JSON) only if both loops are more than a quarter off by more than that
 spread. `fits_model` in JSON only says that the model is that of this processor.
 
-The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does not
-move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the
-system says that the thread did not run all the time or was moved, or if the core changed its frequency in it, and the
-command says how many. No counter of a thread shows that the other thread of its core works, and the same code then
-takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample goes if
-that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth more than
-that of the rows before. The time-stamp counter shows no change of frequency, and a slower core looks there like one
-that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took the
-same before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
+The pages that the system gives move a call too, and no address shows it: a load can wait for a store to another page
+at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
+shows how much that is on a processor. A row whose places lie far apart is worth another run.
+
+The thread stays on one processor. Where the cores are of several kinds that is one of the fastest kind, on Windows
+only, and `processor` in JSON says which one it was. It counts the cycles of the core with `rdpru`, which a change of
+frequency does not move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown
+away if the system says that the thread did not run all the time or was moved, or if the core changed its frequency in
+it, and the command says how many. No counter of a thread shows that the other thread of its core works, and the same
+code then takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample
+goes if that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth
+more than that of the rows before. The time-stamp counter shows no change of frequency, and a slower core looks there
+like one that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took
+the same before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
 is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
-pairs at each place and the mean of that over the places, between two numbers that say how far these are apart. With
-one place they are those that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval holds 0,
-where the first function is as far from itself in the two passes, where fewer than eight pairs are left, or where the
+pairs at each place and the mean of that over the places, between two numbers that say how far these are apart. With one
+place they are those that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval holds 0, where
+the first function is as far from itself in the two passes, where fewer than eight pairs are left, or where the
 difference is under 0.9 cycles or a hundredth.
 
 On Linux it also says how many instructions a call ran, how many jumps, how many of these the processor guessed wrong,
@@ -248,6 +268,11 @@ table of many rows says them under a row that is far from the model.
 
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
+
+`--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
+whatever the inliner's limits say, with the names that `puckc prices --weave --each` prints. `--decisions <file>` times
+both for each line of such a file, one right after the other, and prints a line of JSON for each. Run it three times,
+with another `--seed` each, and take two sides for different only if they are further apart than the runs of either.
 
 `--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every

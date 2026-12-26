@@ -120,6 +120,18 @@ export fn encode(bytes: [u8], to: &[u8], form: Form) -> [u8]? {
   return to[0..size]
 }
 
+workload usual(n: u32 in 20..=60, seed: u64) {
+  let bytes = stack([u8; 60])
+  for i in 0..60 { bytes[i] = u8(hash(i, seed) >> 56) }
+  encode(bytes = bytes[0..n], to = &stack([u8; 80]), form = .plain)
+}
+
+workload long(n: u32 in 2900..=3000, seed: u64) {
+  let bytes = stack([u8; 3000])
+  for i in 0..3000 { bytes[i] = u8(hash(i, seed) >> 56) }
+  encode(bytes = bytes[0..n], to = &stack([u8; 4000]), form = .plain)
+}
+
 // What each of 32 letters stands for, and whether all of them are letters of this form.
 fn numbers(text: [u8; 32], to: &[u8; 32], form: Form) -> bool {
   let next_last: u8 = if form == .url then '-' else '+'
@@ -246,4 +258,18 @@ property(seed: u64, count: u32 in 60..=200, at: u32 in 0..64, c: u8, is_url: boo
   let again = decode(text = to[0..size], to = &back, form = form) else { return not is_letter }
   let twice = encode(bytes = again, to = &stack([u8; 272]), form = form) else { return false }
   is_letter and twice == to[0..size]
+}
+
+workload usual(n: u32 in 20..=60, seed: u64) {
+  let bytes = stack([u8; 60])
+  for i in 0..60 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let text = encode(bytes = bytes[0..n], to = &stack([u8; 80]), form = .plain) else { return }
+  decode(text = text, to = &stack([u8; 60]), form = .plain)
+}
+
+workload long(n: u32 in 2900..=3000, seed: u64) {
+  let bytes = stack([u8; 3000])
+  for i in 0..3000 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let text = encode(bytes = bytes[0..n], to = &stack([u8; 4000]), form = .plain) else { return }
+  decode(text = text, to = &stack([u8; 3000]), form = .plain)
 }

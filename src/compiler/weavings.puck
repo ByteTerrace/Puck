@@ -1,0 +1,252 @@
+/// Prices the decisions of [Inliner] one at a time: for each `workload` ([Workloads]) which function goes into which
+/// one that calls it, what decided that, and what the call of the block takes with it inside and with it apart. All
+/// other calls stay where the limits have them.
+///
+/// A decision is about all calls of one function in one other. The program is that of the block alone, so a function
+/// can have fewer calls there than in a program with more in it, and [Inliner.Limit.once] decides more often.
+module Weavings
+import Checking
+import Cores
+import Edited
+import Inliner
+import Interpreter
+import KeptStores
+import Lists
+import Pages
+import Pir
+import Priced
+import Programs
+import Sessions
+import Supplies
+import Texts
+import Views
+import Workloads
+
+/// What the call of a block takes in cycles, thousandths of them, and the bytes of all code that it reaches. [is_known]
+/// says whether the model has a price.
+export struct Cost { usual: u64 = 0 longest: u64 = 0 bytes: u64 = 0 is_known: bool = false }
+
+/// A decision for the block [block] of [function], by the names that the program has.
+export struct Decision {
+  function: [u8] = ""
+  block: [u8] = ""
+  caller: [u8] = ""
+  callee: [u8] = ""
+  note: Inliner.Note = Inliner.Note()
+  /// Whether it could be the other way: what stays since its code asks for it does not go in, nor does it without a
+  /// register for what it takes stay.
+  is_free: bool = false
+  inside: Cost = Cost()
+  apart: Cost = Cost()
+}
+
+/// Where the limits have the calls of [note], or [Inliner.Side.none] where some went in and some did not.
+export positional fn side_of(note: Inliner.Note) -> Inliner.Side {
+  let left: u32 = sat(note.left - note.parts)
+  if left == 0 { return .inside }
+  return if note.taken == 0 and note.parts == 0 then .apart else .none
+}
+
+/// The limit that decided about [note]: of calls that went both ways that of those which stayed.
+export positional fn limit_of(note: Inliner.Note) -> Inliner.Limit {
+  if side_of(note) != .inside { return note.for_left }
+  return if note.taken == 0 then .part else note.for_taken
+}
+
+/// Whether [is] is clearly more than [than]: by so many [percent] of it, and by more than a cycle.
+export positional fn is_over(is: u64, than: u64, percent: u64) -> bool {
+  return is > sat(than + max(sat(than * percent) / 100, 1000))
+}
+
+/// Where the model has the calls if a side has to be so many [percent] dearer, or [Inliner.Side.none].
+export positional fn choice(d: Decision, percent: u64) -> Inliner.Side {
+  if not d.inside.is_known or not d.apart.is_known { return .none }
+  if is_over(d.apart.usual, d.inside.usual, percent) { return .inside }
+  return if is_over(d.inside.usual, d.apart.usual, percent) then .apart else .none
+}
+
+/// Whether the model has them clearly elsewhere than the limits.
+export positional fn is_opposed(d: Decision, percent: u64) -> bool {
+  let side = side_of(d.note)
+  let best = choice(d, percent)
+  return side != .none and best != .none and side != best
+}
+
+example {
+  let went = Inliner.Note(taken = 2, for_taken = .always)
+  let d = Decision(
+    note = went,
+    inside = Cost(usual = 10000, is_known = true),
+    apart = Cost(usual = 8900, is_known = true),
+  )
+  side_of(went) == .inside and limit_of(went) == .always
+  side_of(Inliner.Note(left = 1, parts = 1, for_left = .growth)) == .inside
+  side_of(Inliner.Note(taken = 1, left = 1)) == .none
+  is_opposed(d, 10) and not is_opposed(d, 25)
+  // Less than a cycle is nothing.
+  not is_over(1900, 1000, 10) and is_over(2100, 1000, 10)
+}
+
+positional fn row_of(m: &Pir.Module, symbol: u32) -> u32? {
+  return first(for k in 0..m.functions.count where (m.functions.get(k) else Pir.Function()).name == symbol { k })
+}
+
+// Prices the function [call] of [whole] for the cases [from], woven as [order] says. [notes] gets what [order] notes,
+// with names in [room]. Returns `false` if there is no price.
+positional fn price(
+  by: &Pages.System,
+  whole: &Pir.Module,
+  from: &Workloads.Cases,
+  call: u32,
+  upper: bool,
+  order: &Inliner.Order,
+  room: &Supplies.Supply,
+  notes: &Lists.List(Decision),
+  to: &Cost,
+) -> bool {
+  let b = stack(Priced.Bench)
+  // The passes note what the steps did in rows of their own.
+  let m = stack(Pir.Module)
+  m = whole
+  var is_done = b.open(&by, upper)
+  if is_done {
+    let r = &b.code.rows
+    Edited.own_rows(&r, &m)
+    let roots = Workloads.roots_of(&r, &m, &from, [call])
+    let told = stack(Texts.Writer(to = &b.why))
+    is_done = Programs.weave_ordered(&b.code, &b.made, &m, roots, [], &order, &b.linker, &told)
+        and (order.side == .none or order.met != 0)
+    if let place = row_of(&m, call) {
+      let did = stack(Workloads.Measured)
+      is_done = is_done and Workloads.measure(&m, &r, place, &from, &did, r.zeros(0)) and did.broken == 0
+      if is_done {
+        for one in order.notes.used() {
+          let made = Decision(
+            caller = room.copy(Pir.text(of = &m, symbol = one.caller)),
+            callee = room.copy(Pir.text(of = &m, symbol = one.callee)),
+            note = one,
+          )
+          room.push(&notes, made)
+        }
+        Interpreter.note(&m, did.seen)
+        let passed = Workloads.passes(&m, &r, did.seen, did.led, [call], from.stacks.count)
+        is_done = b.link(&by, &m, roots, stack(KeptStores.Store))
+        if is_done {
+          b.cost.tell(passed)
+          to.usual = in_cycles(b.counted(call, false, 0), b.core)
+          to.is_known = b.mark() == .counted and to.usual != greatest(u64)
+          to.longest = max(to.usual, in_cycles(b.counted(call, true, 0), b.core))
+          for one in b.linked.functions.used() { to.bytes = sat(to.bytes + length(one.piece.bytes)) }
+        }
+      }
+    } else {
+      is_done = false
+    }
+  }
+  b.close()
+  return is_done
+}
+
+// The steps that the cases of a block may take together, and how few cases say enough. Each decision runs them again,
+// and a block that sorts long rows would take minutes.
+const most_steps: u64 = 1 << 22
+const few_cases: u32 = 64
+
+// Leaves so many of the cases [from], from the first on, that the function [f] of [m] takes no more than [most_steps].
+positional fn shorten(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Workloads.Cases) {
+  let whole = from.stacks
+  from.stacks.truncate(few_cases)
+  let took: &[u64] = r.zeros(few_cases)
+  let did = stack(Workloads.Measured)
+  let is_run = Workloads.measure(&m, &r, f, &from, &did, &took)
+  var all: u64 = 0
+  for one in took { all = sat(all + one) }
+  let fits = if is_run then most_steps / max(all / few_cases, 1) else 0
+  from.stacks = whole
+  from.stacks.truncate(max(clamp(fits), few_cases))
+}
+
+positional fn in_cycles(picoseconds: u64, core: Cores.Core) -> u64 {
+  if picoseconds == greatest(u64) { return picoseconds }
+  return wrap(u64(min(u128(picoseconds) * core.cycles * 1000 / max(core.picoseconds, 1), 1 << 62)))
+}
+
+// Puts the decisions for the block [test] behind [to].
+positional fn decide(
+  s: &Sessions.Session,
+  at: u32,
+  c: &Checking.Checking,
+  test: Checking.Test,
+  by: &Pages.System,
+  upper: bool,
+  function: [u8],
+  block: [u8],
+  to: &Lists.List(Decision),
+) {
+  let own = c.functions.get(test.function) else { return }
+  let name = c.names.text(own.name)
+  let r = &s.trial
+  s.trial_arena.reset(0)
+  r.open(&s.trial_arena.source)
+  if s.linked(at, &c.module, true, name) == 0 { return }
+  let whole = stack(Pir.Module)
+  whole = s.merge.to
+  let call = Pir.find(of = &whole, name = r.joined([name, "'call"])) else { return }
+  let f = row_of(&whole, Pir.find(of = &whole, name = name) else 0) else { return }
+  let copy = row_of(&whole, call) else { return }
+  let from = stack(Workloads.Cases)
+  if not Workloads.gather(&c, &whole, &r, test, f, copy, name, Workloads.cases, 0, false, &from) { return }
+  if from.stacks.count < Workloads.cases { return }
+  shorten(&whole, &r, copy, &from)
+  let now = stack(Cost)
+  let first = to.count
+  let noting = stack(Inliner.Order)
+  noting.is_noted = true
+  if not price(&by, &whole, &from, call, upper, &noting, &s.room, &to, &now) {
+    to.truncate(first)
+    return
+  }
+  for k in first..to.count {
+    let one = &to.used()[k] else { break }
+    one.function = function
+    one.block = block
+    let limit = limit_of(one.note)
+    one.is_free = not (limit == .kept or limit == .recursive or limit == .buffers or limit == .wide)
+    let had = side_of(one.note)
+    if had == .inside { one.inside = now }
+    if had == .apart { one.apart = now }
+    if not one.is_free { continue }
+    for side in stack([Inliner.Side.inside, .apart]) {
+      if side == had { continue }
+      let order = stack(Inliner.Order)
+      order.caller = one.caller
+      order.callee = one.callee
+      order.side = side
+      let other = stack(Cost)
+      let none_noted = stack(Lists.List(Decision))
+      let _ = price(&by, &whole, &from, call, upper, &order, &r, &none_noted, &other)
+      if side == .inside { one.inside = other } else { one.apart = other }
+    }
+  }
+}
+
+/// Puts the decisions for every `workload` of the module at [at] of the parts of [s] behind [to], as code of the
+/// baseline target on Zen 2, or with [upper] of the upper one on Zen 4. What cannot be priced is left out.
+export positional fn run(s: &Sessions.Session, at: u32, by: &Pages.System, upper: bool, to: &Lists.List(Decision)) {
+  if not s.has_block(at, .Example) { return }
+  let place = s.examined(at)
+  if place == 0 { return }
+  let made = &Sessions.checked_at(place)[0]
+  if made.why != "" { return }
+  let c = &made.checking
+  let sign: [u8] = "'workload."
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    if test.sort != .workload { continue }
+    let own = c.functions.get(test.function) else { continue }
+    let name = c.names.text(own.name)
+    let begins = Texts.find(text = name, part = sign) else length(name)
+    let block = name[sat(begins + length(sign))..] else ""
+    decide(&s, at, &c, test, &by, upper, c.names.text(test.of), block, &to)
+  }
+}
