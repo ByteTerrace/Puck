@@ -1,0 +1,265 @@
+/// Trials of what `puckc check` keeps and of its processes, with a `puckc` that is started as a person starts it:
+///
+///     checktrials <puckc> <folder>
+///
+/// It writes small programs into the folder, which it empties first, and ends with 0 if all held:
+///
+/// - Whether what is kept of blocks that passed notices an edit of what they follow from. Three modules pass, and then
+///   each edit of one that the blocks of another reach has to fail, and to pass once it is taken back. A result that is
+///   kept under a key that leaves something out would pass both times.
+/// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
+///   one had begun, and nothing of the files before and behind it, which another process has to check then.
+///
+/// To link it for Windows, and for Linux with `src/stub/linux` and `--platform linux`:
+///
+///     puckc link tests/checktrials tools/fuzz/verdicts.puck src/puckc/shell.puck src/std src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/checktrials.exe
+///     out/checktrials.exe bootstrap/seed/puckc.exe out/checktrials
+raw module CheckTrials takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell, Verdicts, CheckTrials
+import Lists
+import Os
+import Shell
+import Texts
+import Verdicts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+struct Run { shell: Shell.Shell puckc: [u8] folder: [u8] good: u32 bad: u32 }
+
+positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
+  if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
+  Shell.say(if is_good then "ok   " else "FAIL ")
+  Shell.say(what)
+  Shell.say("\n")
+  if not is_good { Shell.say(said) }
+}
+
+positional fn path(r: &Run, name: [u8]) -> [u8] { return r.shell.room.joined([r.folder, "/", name]) }
+
+positional fn write(r: &Run, name: [u8], text: [u8]) {
+  if not r.shell.replace(path(&r, name), text) { hold(&r, name, false, "     the file cannot be written\n") }
+}
+
+fn command(start: ptr) -> u32 {
+  let r = stack(Run)
+  let m = &r.shell
+  if not m.open(start = start) { return 1 }
+  let words = m.arguments() else { return 2 }
+  if length(words) != 2 {
+    Shell.say("checktrials <puckc> <folder>\n")
+    return 2
+  }
+  r.puckc = m.whole(words[0].text)
+  r.folder = m.shown(words[1].text)
+  let before = stack(Lists.List(Shell.Path))
+  m.list_all(r.folder, "", &before)
+  for one in before.used() { Shell.remove(one.text) }
+  try_edits(&r)
+  try_ended(&r)
+  Shell.say_number(r.good)
+  Shell.say(" held, ")
+  Shell.say_number(r.bad)
+  Shell.say(" did not.\n")
+  return if r.bad == 0 then 0 else 1
+}
+
+// ---- What is kept
+
+const deep: [u8] = """
+module Deep
+export const step: u32 = 3
+const rows: [u32; 4] = [1, 2, 3, 4]
+export struct Pair { first: u32 = 5 second: u32 = 6 }
+export enum Way: u8 { up = 1 down = 2 }
+export fn row(at: u32 in 0..4) -> u32 { return rows[at] }
+export fn twice(n: u32 in 0..100) -> u32 in 0..=200 { return n * 2 }
+export fn most(a: T, b: T) -> T where T in unsigned { return if a < b then b else a }
+export fn many(n: u32 in 0..8) -> u32 {
+  var made: u32 in 0..=16 = 0
+  for k in 0..8u32 { if k < n { made = min(made + 2, 16) } }
+  return made
+}
+identity(n: u32 in 0..8) { many(n = n) => n * 2 }
+
+"""
+
+const middle: [u8] = """
+module Middle
+import Deep
+export fn of(n: u32 in 0..50) -> u32 { return Deep.twice(n = n) + Deep.step }
+export fn way() -> u32 { return u32(u8(Deep.Way.down)) }
+
+"""
+
+const top: [u8] = """
+module Top
+import Deep
+import Middle
+fn own() -> u32 { return 1 }
+example { own() == 1 }
+example { Middle.of(n = 4) == 11 }
+example { Deep.row(at = 2) == 3 }
+example {
+  let p = Deep.Pair()
+  p.second == 6
+}
+example { Middle.way() == 2 }
+example { Deep.most(a = 3u32, b = 9u32) == 9 }
+property(n: u32 in 0..50) { Middle.of(n = n) == 2 * n + 3 }
+example { Deep.many(n = 3) == 6 }
+
+"""
+
+// An edit of [deep], and whether the program is still right with it.
+positional struct Edit { what: [u8] was: [u8] now: [u8] is_right: bool = false }
+
+const edits: [Edit] = [
+  ("a constant two modules away", "step: u32 = 3", "step: u32 = 4"),
+  ("a row of a table", "[1, 2, 3, 4]", "[1, 2, 7, 4]"),
+  ("the default of a member", "second: u32 = 6", "second: u32 = 8"),
+  ("the number of a variant", "down = 2", "down = 3"),
+  ("a function for several types", "a < b then b else a", "a < b then a else b"),
+  ("wrong for one input", "return n * 2", "return n * 2 + (if n == 49 then 1 else 0)"),
+  ("a line with => that does not hold", "=> n * 2", "=> n * 3"),
+  ("only a comment", "module Deep", "// A comment.\nmodule Deep", true)
+]
+
+// [text] with [now] in the first place of [was], or nothing where that is not there.
+positional fn edited(r: &Run, text: [u8], was: [u8], now: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = was) else { return "" }
+  let rest = text[at + length(was)..]
+  return r.shell.room.joined([text[0..at], now, rest])
+}
+
+// Holds that the program passes, or that it does not.
+positional fn passes(r: &Run, what: [u8], is_right: bool) {
+  let words = r.shell.room.joined(["--kept-at\0", path(&r, "kept"), "\0"])
+  let said = path(&r, "said.txt")
+  let v = stack(Verdicts.Verdict)
+  let _ = Verdicts.check(&r.shell, r.puckc, words, path(&r, "program"), said, &v)
+  hold(&r, what, v.code == (if is_right then 0 else 1), r.shell.read(said) else "")
+}
+
+positional fn try_edits(r: &Run) {
+  write(&r, "program/deep.puck", deep)
+  write(&r, "program/middle.puck", middle)
+  write(&r, "program/top.puck", top)
+  passes(&r, "a program passes", true)
+  // Without these every check is a first one, and nothing below would say anything of what is kept.
+  let is_kept = Shell.is_file(path(&r, "kept/wholes")) and Shell.is_file(path(&r, "kept/trials"))
+  hold(&r, "what passed is kept", is_kept, "")
+  passes(&r, "it passes again", true)
+  for one in edits {
+    let now = edited(&r, deep, one.was, one.now)
+    if now == "" { hold(&r, one.what, false, "     the text that this changes is not there\n") }
+    write(&r, "program/deep.puck", now)
+    let word = if one.is_right then " changes nothing" else " is noticed"
+    passes(&r, r.shell.room.joined([one.what, word]), one.is_right)
+    write(&r, "program/deep.puck", deep)
+    passes(&r, "  and it passes once that is taken back", true)
+  }
+}
+
+// ---- A process that somebody ends
+
+const quick: [u8] = "module Quick\nfn two() -> u32 { return 2 }\nexample { two() == 2 }\n"
+
+// Its blocks take far longer than [try_ended] needs to find the process that is at them.
+const slow: [u8] = """
+module Slow
+positional fn turned(from: u64) -> u64 {
+  var x = from
+  for k in 0..1500000000u64 { x = hash(x, k) }
+  return x
+}
+example { turned(1) != 0 }
+example { turned(2) != 0 }
+example { turned(3) != 0 }
+example { turned(4) != 0 }
+example { turned(5) != 0 }
+example { turned(6) != 0 }
+
+"""
+
+// A `check --each`, as the thread that waits for it sees it.
+struct Each { program: [u8] arguments: [u8] to: u64 code: u32 done: u32 }
+
+fn follow(given: ptr) -> u32 {
+  let e = &view_from_pointer(&[Each], given, 1)[0]
+  e.code = Os.run_program_into(path = address(e.program), arguments = e.arguments, to = e.to) else Verdicts.broken
+  atomic_exchange(u32, address(e.done), 1)
+  Os.wake(at = address(e.done), count = 1)
+  return 0
+}
+
+// The number of the process that has begun the file [name] and not ended it, by the records under `out/each`, or 0. The
+// first record of a process has its number. Those that were there [before] are of runs that have ended, and their numbers
+// may be of other processes by now.
+positional fn process_at(r: &Run, name: [u8], before: [Shell.Path]) -> u32 {
+  let m = &r.shell
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all("out/each", "", &files)
+  for one in files.used() {
+    if Texts.ends_with(text = one.text, end = ".txt") or any(for had in before { had.text == one.text }) { continue }
+    let text = m.read(one.text) else { continue }
+    let begun = Texts.find(text = text, part = m.room.joined(["\"path\":\"", name, "\""])) else { continue }
+    // The first place behind that where a file is ended is of this one.
+    if Texts.find(text = text[begun..], part = "\"found\":{") != none { continue }
+    let mark: [u8] = "\"process\":"
+    let there = Texts.find(text = text, part = mark) else { continue }
+    let digits = text[there + length(mark)..]
+    let end = first_position(for c in digits where c < '0' or c > '9') else 0
+    return u32(min(Texts.parse_u64(text = digits[0..end]) else 0, greatest(u32)))
+  }
+  return 0
+}
+
+positional fn try_ended(r: &Run) {
+  let m = &r.shell
+  write(&r, "ended/a_quick.puck", quick)
+  write(&r, "ended/b_slow.puck", slow)
+  write(&r, "ended/c_quick.puck", quick)
+  let said = path(&r, "ended.txt")
+  let before = stack(Lists.List(Shell.Path))
+  m.list_all("out/each", "", &before)
+  let e = stack(Each)
+  e.program = m.room.joined([r.puckc, "\0"])
+  e.arguments = m.room.joined([
+    "check\0--each\0",
+    path(&r, "ended"),
+    "\0--cores\0",
+    "2\0--kept-at\0",
+    path(&r, "kept"),
+    "\0"
+  ])
+  e.to = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  if e.to == 0 or not Os.thread(start = address(follow), given = address(e), stack = 1 << 20) {
+    hold(&r, "a run of `check --each` starts", false, "")
+    return
+  }
+  let slow_one = m.whole(path(&r, "ended/b_slow.puck"))
+  var process: u32 = 0
+  while process == 0 and atomic_add(u32, address(e.done), 0) == 0 unbounded {
+    let mark = m.arena.mark()
+    process = process_at(&r, slow_one, before.used())
+    m.arena.reset(mark)
+    Os.sleep_ms(milliseconds = 20)
+  }
+  hold(&r, "a process begins the slow file", process != 0, m.read(said) else "")
+  if process != 0 { Os.end_process(process = process) }
+  while atomic_add(u32, address(e.done), 0) == 0 unbounded {
+    let _ = Os.wait_u32(at = address(e.done), expected = 0, timeout = greatest(u64))
+  }
+  Os.close(file = e.to)
+  let text = m.read(said) else ""
+  hold(&r, "the run ends with 1", e.code == 1, text)
+  let named = stack(Lists.List(Shell.Path))
+  Verdicts.told(&m, text, &named)
+  let first = (named.get(0) else Shell.Path()).text
+  let is_named = named.count == 1 and Texts.ends_with(text = first, end = "b_slow.puck")
+  hold(&r, "it names the file of that process and no other", is_named, text)
+  let front: [u8] = "`puckc` stopped while it checked this, with the code "
+  let is_told = Texts.starts_with(text = Verdicts.told_of(text, first), front = front)
+  hold(&r, "it says that `puckc` stopped there", is_told, text)
+  let is_rest = Texts.find(text = text, part = "1 of 3 programs say or do otherwise.") != none
+  hold(&r, "it checks the others all the same", is_rest, text)
+}

@@ -9,8 +9,6 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 | [times.sh](times.sh) | How long do a first link, a repeated link, a first check and a repeated check take, by each compiler? |
 | [cases.sh](cases.sh) | How long does `check --each cases` take, by the number of workers, with results kept and with none? |
 | [lengths.js](lengths.js) | From how many elements on is a function faster than before, and what does it lose below that? |
-| [kept.sh](kept.sh) | Does a kept result notice an edit of what it follows from? |
-| [crash.ps1](crash.ps1) | What does a run say of a worker that is ended from outside? |
 | [memory](memory/README.md) | From what size on would a copy past the caches or a prefetch pay, and does anything here have so much? |
 | [sides.py](sides.py) | Which rows of `puckc measure` moved between two trees, by three processes a side in turns? |
 | [waiting](waiting/README.md) | What does a thread lose while another one waits on the same core? |

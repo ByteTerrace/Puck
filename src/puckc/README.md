@@ -14,6 +14,9 @@ or as many as `--cores` says. A fault that ends puckc on one file so ends one of
 that file fails with the code of the process and the line of the fault, the others are
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
+[Trials](../../tests/checktrials/checktrials.puck) start a `puckc`, end one of these processes and read what the run
+says, and they edit a program whose blocks passed to see that what is kept notices it. Link and run them after a change
+of either.
 
 `puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
 or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for

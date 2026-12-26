@@ -1110,6 +1110,9 @@ export fn first_beside(thread: u32) -> u32 {
 /// Returns the hardware thread that the calling thread runs on now.
 export fn processor() -> u32 { return GetCurrentProcessorNumber() }
 
+/// Returns the number of this process, as [end_process] takes it.
+export fn process_id() -> u32 { return GetCurrentProcessId() }
+
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
