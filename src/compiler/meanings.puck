@@ -107,6 +107,7 @@ positional fn bare(m: &Pir.Module, step: Pir.Step) -> Pir.Step {
   s.mark = 0
   s.mean = 0
   s.wrong = 0
+  s.spread = Pir.Spread()
   s.shape = 0
   s.symbol = 0
   if step.member != 0 {

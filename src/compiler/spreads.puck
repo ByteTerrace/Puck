@@ -1,0 +1,199 @@
+/// How many turns a loop takes, over all its runs that a `workload` counted, for the branches and loops that a pass
+/// makes of it. The mean alone does not say how often such a branch is guessed wrong: a loop of always 5 turns goes one
+/// way at `turns < 4`, and one of 1 to 8 turns goes the other way in three runs of eight.
+///
+///     let runs = stack(Runs)
+///     runs.read(c.step(loop))
+///     let row = runs.asked((turns) { turns < 4 })
+///     runs.keep(1, (turns) { turns >= 4 })
+///     runs.become((turns) { turns / 4 })
+///     blocks = runs.noted(blocks)
+///
+/// [Runs] has some runs that stand for all, each with its turns. A pass drops those that go another way, and makes of
+/// the turns of the others what a loop of its own takes for them. All of this is for estimates: no code goes by it.
+module Spreads
+import Pir
+
+/// [Pir.Spread.below] counts the runs with fewer turns than each of these. Passes ask most often for a few turns, such
+/// as whether there are 3 for a mask or 4 for a block.
+export const lines: [u32] = [2, 3, 4, 8, 16, 32, 64, 256]
+
+// How many runs stand for all.
+const most: u32 = 64
+// A processor learns how often a loop goes round only if that is not much more often.
+const learned: u32 = 32
+
+/// Some runs of a loop, none where nobody counted it.
+export struct Runs {
+  turns: [u32; 64]
+  count: u32 in 0..=64
+  hard: fixed64 in 0..=2      // How often their end is guessed wrong, by how often it is at the best if each is drawn anew.
+  wrong: u16                  // [Pir.Step.wrong] of the loop.
+}
+
+/// What a branch does ([Pir.Step.mean], [Pir.Step.wrong]).
+export struct Asked { mean: fixed64 = 0 wrong: u16 = 0 }
+
+/// The shares of [below] in 255ths, of which the first one stands in the lowest byte.
+export fn share_of(below: u64, nth: u32 in 0..8) -> u32 in 0..=255 { return u32((below >> (8 * nth)) & 255) }
+
+/// Has [r] stand for the runs of the loop [step].
+export positional fn read(r: &Runs, step: Pir.Step) {
+  r.count = 0
+  r.hard = 1
+  r.wrong = step.wrong
+  if step.mean < 1 { return }
+  let own = step.spread
+  let all = clamp(i64(floor(step.mean)) - 1, 0, 1 << 24)
+  for k in 0..most {
+    r.turns[k] = if own.greatest == 0 then u32(all) else nth(own, k)
+  }
+  r.count = most
+  let open = r.missed()
+  if open > 0 and step.wrong != 0 { r.hard = clamp(fixed64(step.wrong - 1) / 65534 / open, 0, 2) }
+}
+
+// The turns of the run [k] of [most], by their number. Between two of [lines] all are taken as equally many.
+positional fn nth(own: Pir.Spread, k: u32 in 0..64) -> u32 {
+  // Shares count in 255ths, and runs from the middle of each on.
+  let at = (2 * k + 1) * 255
+  var had: u32 in 0..=32640 = 0
+  var from: u32 in 0..=256 = 0
+  for j in 0..length(lines) {
+    let here = share_of(below = own.below, nth = u32(j)) * (2 * most)
+    if here > at { return between(own, from, lines[j] - 1, at, had, here) }
+    had = here
+    from = lines[j]
+  }
+  return between(own, from, greatest(u32), at, had, 255 * 2 * most)
+}
+
+positional fn between(own: Pir.Spread, from: u32, to: u32, at: u32, had: u32, here: u32) -> u32 {
+  let low = max(own.least, from)
+  let high = max(min(own.greatest, to), low)
+  let wide = u64(high - low) + 1
+  let part = wide * u64(sat(at - had)) / max(sat(here - had), 1)
+  return u32(min(u64(low) + part, high))
+}
+
+/// Leaves only the runs that [goes] holds for, or one of [else_turns] turns if there are none.
+export positional fn keep(r: &Runs, else_turns: u32, goes: fn(turns: u32) -> bool) {
+  if r.count == 0 { return }
+  var count: u32 in 0..=64 = 0
+  for k in 0..r.count {
+    let turns = r.turns[k]
+    if goes(turns = turns) and count < 64 {
+      r.turns[count] = turns
+      count += 1
+    }
+  }
+  if count == 0 {
+    r.turns[0] = else_turns
+    count = 1
+  }
+  r.count = count
+}
+
+/// Has each run take the turns that [made] gives for its own.
+export positional fn become(r: &Runs, made: fn(turns: u32) -> u32) {
+  for k in 0..r.count { r.turns[k] = made(turns = r.turns[k]) }
+}
+
+/// What a branch does whose condition holds in the runs that [holds] says. It is guessed wrong as often as it goes its
+/// rarer way, and more or less often than that as the end of the loop is.
+export positional fn asked(r: Runs, holds: fn(turns: u32) -> bool) -> Asked {
+  if r.count == 0 { return Asked() }
+  let count = count(for k in 0..r.count where holds(turns = r.turns[k]))
+  return r.drawn(clamp(fixed64(count) / fixed64(max(r.count, 1)), 0, 1))
+}
+
+/// The same for one whose condition holds in [share] of the runs, whatever their turns are.
+export positional fn drawn(r: Runs, share: fixed64 in 0..=1) -> Asked {
+  if r.count == 0 { return Asked() }
+  return Asked(mean = share + 1, wrong = parts(min(share, 1 - share) * r.hard))
+}
+
+positional fn parts(missed: fixed64) -> u16 { return u16(clamp(i64(floor(min(missed, 1) * 65534)), 0, 65534)) + 1 }
+
+// How often a loop with these turns ends unforeseen if each run is drawn anew: after each turn either those that end
+// there are guessed wrong or those that go on, whichever are fewer. The turns are put in order for that.
+positional fn missed(r: &Runs) -> fixed64 {
+  for k in 1..r.count {
+    let one = r.turns[k]
+    var at: u32 in 0..=64 = k
+    while at > 0 and r.turns[at - 1] > one bound 64 {
+      if at < 64 { r.turns[at] = r.turns[at - 1] }
+      at -= 1
+    }
+    if at < 64 { r.turns[at] = one }
+  }
+  var sum: u32 = 0
+  var from: u32 in 0..=64 = 0
+  while from < r.count bound 64 {
+    let one = r.turns[from]
+    var to: u32 in 0..=64 = from
+    while to < r.count and r.turns[to] == one bound 64 { to += 1 }
+    sum = wrap(sum + min(to - min(from, to), r.count - min(to, r.count)))
+    from = max(to, min(from + 1, 64))
+  }
+  return clamp(fixed64(min(sum, 64)) / fixed64(max(r.count, 1)), 0, 1)
+}
+
+/// The loop [loop] with these turns.
+export positional fn noted(r: &Runs, loop: Pir.Step) -> Pir.Step {
+  var step = loop
+  if r.count == 0 {
+    step.mean = 0
+    step.wrong = 0
+    step.spread = Pir.Spread()
+    return step
+  }
+  let open = r.missed()
+  var sum: u64 = 0
+  let below = stack([u32; length(lines)])
+  for k in 0..r.count {
+    let turns = r.turns[k]
+    sum = wrap(sum + turns)
+    for j in 0..length(lines) { if turns < lines[j] { wrap(below[j] += 1) } }
+  }
+  let mean: fixed64 = fixed64(min(sum, 1 << 40)) / fixed64(max(r.count, 1))
+  let own = parts(open * r.hard)
+  var spread = Pir.Spread(least = r.turns[0], greatest = r.turns[max(r.count, 1) - 1])
+  for j in 0..length(lines) {
+    spread.below = spread.below | (u64(min(below[j], r.count) * 255 / max(r.count, 1)) << (8 * j))
+  }
+  step.mean = mean + 1
+  step.wrong = if mean > learned then max(own, r.wrong) else own
+  step.spread = spread
+  return step
+}
+
+// What a branch does that asks for fewer than [line] turns of a loop that takes any number from [least] to [longest], as
+// often each, which has [below].
+positional fn asked_of(least: u32, longest: u32, below: u64, line: u32) -> Asked {
+  let r = stack(Runs)
+  let mean = fixed64(least + u64(longest)) / 2
+  let spread = Pir.Spread(least = least, greatest = longest, below = below)
+  r.read(Pir.Step(op = .loop, wrong = greatest(u16), mean = mean + 1, spread = spread))
+  return r.asked((turns) { turns < line })
+}
+
+example {
+  // One to eight turns: 32, 64, 96 and 224 of 255 runs have fewer than 2, 3, 4 and 8.
+  let drawn: u64 = 0xFFFFFFFFE0604020
+  asked_of(1, 8, drawn, 4).mean == 1.375
+  asked_of(1, 8, drawn, 4).wrong / 1000 == 28
+  asked_of(1, 8, drawn, 3).mean == 1.25
+  // Always five turns: no question about them is guessed wrong.
+  asked_of(5, 5, 0xFFFFFFFFFF000000, 6) == Asked(mean = 2, wrong = 1)
+  // Of the runs with four turns and more one in five has two blocks of four.
+  let r = stack(Runs)
+  let spread = Pir.Spread(least = 1, greatest = 8, below = drawn)
+  r.read(Pir.Step(op = .loop, wrong = greatest(u16), mean = 5.5, spread = spread))
+  r.keep(4, (turns) { turns >= 4 })
+  r.become((turns) { turns / 4 })
+  var row = Pir.Step(op = .loop)
+  row = r.noted(row)
+  row.mean == 2.2
+  row.spread == Pir.Spread(least = 1, greatest = 2, below = 0xFFFFFFFFFFFFFFCC)
+}
