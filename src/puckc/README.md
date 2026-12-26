@@ -259,7 +259,7 @@ shows how much that is on a processor. A row whose places lie far apart is worth
 
 The thread stays on one processor. Where the system ranks the cores that is one of the highest rank: Windows tells the
 kinds, and Linux the ranking of the processor's driver, firmware or scheduler. `processor` and `rank` in JSON say which
-one it was, and the head line says the rank if there are lower ones. It counts the cycles of the core with `rdpru`, which a change of
+one it was and `highest_rank` what the machine has: a process that is held to slow cores stays on one of them. It counts the cycles of the core with `rdpru`, which a change of
 frequency does not move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown
 away if the system says that the thread did not run all the time or was moved, or if the core changed its frequency in
 it, and the command says how many. No counter of a thread shows that the other thread of its core works, and the same
