@@ -291,9 +291,11 @@ positional fn split_head(text: [u8], to: &Head) -> Fault {
       (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '-'
     })
     if name == "" or not is_name or (field.rest[0] else ' ') != ' ' { return .line }
+    if any(for b in field.rest { (b < ' ' and b != '\t') or b == 127 }) { return .line }
   }
   to.length = none
   if let _ = to.header("Transfer-Encoding") { return .length }
+  if to.count_of("Content-Length") > 1 { return .length }
   if let said = to.header("Content-Length") {
     let count = Texts.parse_u64(text = said) else { return .length }
     if count > greatest(i64) { return .length }
@@ -310,6 +312,26 @@ example {
   split_head("GET /a HTTP/1.1\r\nHost: b\r\n\r\n", &head) == .none and (head.header("host") else "") == "b"
   split_head("GET /a HTTP/1.1\rHost: b\r\n\r\n", &head) == .start
   split_head("GET /a HTTP/1.1\r\nHost: b\rC: d\r\n\r\n", &head) == .line
+}
+
+// A body with two lengths ends at another place for another reader (RFC 9112 §6.3), and so does one whose length a `\n`
+// alone hides.
+example {
+  let head = stack(Head)
+  let two = "PUT /a HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 50\r\n\r\n"
+  split_head(two, &head) == .length
+  let hidden = "PUT /a HTTP/1.1\r\nA: b\nContent-Length: 5\r\nContent-Length: 50\r\n\r\n"
+  split_head(hidden, &head) == .line
+}
+
+// How often the header [name] stands there.
+positional fn count_of(h: &Head, name: [u8]) -> u64 {
+  let rest = stack(Texts.Cursor(rest = h.lines))
+  var times: u64 = 0
+  while rest.rest != "" bound 65536 {
+    if Texts.is_same_word(a = Texts.nth_part(rest.read_part('\n'), ':', 0), b = name) { times += 1 }
+  }
+  return times
 }
 
 /// The value of the header [name], without the blanks around it.
