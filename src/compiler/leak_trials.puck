@@ -160,3 +160,29 @@ property(upper: bool) {
   let kept = PassTrials.watched(guarded, 1, .unerased, false, upper, "")
   kept.read and kept.leaks > 0 and kept.leak == .kept and kept.bytes == 0
 }
+
+// Bytes that are read and turned around, and bytes that are turned around and stored. `movbe` does each in one
+// instruction and stands on no list of those that take the same time for all operands, so a function with secrets has
+// `mov` and `bswap` for it.
+const turned: [u8] = """
+module turned
+
+fn @loads(%a: ptr 8 hides secret u64) -> (secret u64) effect sim {
+  %x = load u64, %a + 0
+  %y = bswap %x
+  return %y
+}
+
+fn @stores(%k: secret u64, %to: ptr 8 hides secret u64) -> () effect sim {
+  %y = bswap %k
+  store %y, %to + 0
+  return
+}
+"""
+
+property(upper: bool) {
+  let loads = PassTrials.watched(turned, 0, .none, false, upper, "")
+  loads.read and not loads.is_broken and loads.leaks == 0 and loads.bytes > 0
+  let stores = PassTrials.watched(turned, 1, .none, false, upper, "")
+  not stores.is_broken and stores.leaks == 0 and stores.bytes > 0
+}

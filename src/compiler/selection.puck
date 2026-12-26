@@ -3687,8 +3687,10 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
       and from.lanes == 1
       and s.note(a).uses == 1
       and s.last == a
-      and s.last_count == s.operations.count {
-    // Behind a load it is part of that.
+      and s.last_count == s.operations.count
+      and not s.hides {
+    // Behind a load it is part of that. `movbe` stands on no list of instructions that take the same time for all
+    // operands, so a function with secrets loads with `mov` and turns the bytes with `bswap`.
     if let load = &s.operations.used()[s.operations.count - 1] {
       if load.code == .load {
         s.define(value)
@@ -3943,7 +3945,7 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
       s.memory(row, [], p, step.number, [from])
       return
     }
-    if before.code == .unary and before.op == .swap_bytes {
+    if before.code == .unary and before.op == .swap_bytes and not s.hides {
       let _ = s.operations.pop()
       let from = s.operands.get(before.first + 1) else no_operand
       s.memory(Operations.Operation(traits = .swapped, code = .store, kind = kind), [], p, step.number, [from])
