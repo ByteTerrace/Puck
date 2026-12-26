@@ -8437,7 +8437,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   if want.marks & .sized != .none and not is_as_long {
     return TellRanges.size(&c, node, long, want.count)
   }
-  var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
+  // A text without bytes lies nowhere, and its address is a number until a step holds it.
+  var made = Places.view(&c, to.type, Places.address(&c, Operators.held(&c, all.at)), all.length, was_kept)
   made.fresh = true
   made.writes = all.at.writes and not writes
   return made
