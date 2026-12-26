@@ -345,8 +345,8 @@ positional fn fill(
 }
 
 /// What the function that says [all] asks of the parameters [drawn], a bit for each, as a function asks it that has
-/// only those. Of the others [settled] has the numbers that are known, and [with] those that types take. What it asks of
-/// the rest its own call proves.
+/// only those. Of the others [settled] has the numbers that are known, and [with] those that types take. What it asks
+/// of the rest its own call proves.
 export positional fn asked_of(
   c: &Checking.Checking,
   all: Spans.Span,
