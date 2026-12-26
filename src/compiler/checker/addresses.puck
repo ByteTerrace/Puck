@@ -240,7 +240,8 @@ export positional fn view(
 }
 
 /// What a step like [op] does in one go to the number of [type] at [at], which threads share, with [one], and what was
-/// there before. If there is a number that it has to be, [was], it only changes from that.
+/// there before. If there is a number that it has to be, [was], it only changes from that. A `load_acquire` only reads
+/// the number, which can have 1 or 2 bytes too, and a `store_release` only writes [one] and gives nothing.
 export positional fn shared(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -256,7 +257,8 @@ export positional fn shared(
   let leaves = if Enums.is_choice(&c, type.type) then Records.leaves(&c, type.type) else Spans.Span()
   let is_choice = leaves.count == 1 and op != .exchange_add
   let kind = if is_choice then (c.numbers.get(leaves.at) else Checking.Said()).kind else type.kind
-  if kind != .u32 and kind != .u64 { TellTypes.atomic(&c, node) }
+  let is_short = (kind == .u8 or kind == .u16) and (op == .load_acquire or op == .store_release)
+  if kind != .u32 and kind != .u64 and not is_short { TellTypes.atomic(&c, node) }
   if not c.goes_on() { return Checking.Found() }
   let to = Operators.held(&c, at)
   let y = Operators.held(&c, if is_choice and was.gives == .parts then Records.leaf(&c, was, 0) else was)
@@ -265,7 +267,12 @@ export positional fn shared(
   let step = Pir.Step(op = op)
   let is = Pir.single(kind = kind)
   let full = Bounds.full(kind)
-  let value = if was.gives == .nothing then c.draft.put(step, [to.value, x.value], is, full, c.name("was"))
+  if op == .store_release {
+    let _ = c.draft.code.append(step, [to.value, x.value], c.draft.code.no_values(), c.draft.region)
+    return Checking.Found()
+  }
+  let value = if op == .load_acquire then c.draft.put(step, [to.value], is, full, c.name("seen"))
+      else if was.gives == .nothing then c.draft.put(step, [to.value, x.value], is, full, c.name("was"))
       else c.draft.put(step, [to.value, y.value, x.value], is, full, c.name("was"))
   if is_choice { return Records.given(&c, type, [value], c.draft.code.maker(value)) }
   var own = c.value(value, type.type, c.draft.code.maker(value))

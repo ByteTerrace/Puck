@@ -63,7 +63,9 @@ export enum Op: u16 {
   i64x2_sub = 0xFDD1 i64x2_mul = 0xFDD5 i64x2_eq = 0xFDD6 i64x2_gt_s = 0xFDD9
   i64x2_extmul_low_i32x4_s = 0xFDDC i64x2_extmul_high_i32x4_s = 0xFDDD i64x2_extmul_low_i32x4_u = 0xFDDE
   i64x2_extmul_high_i32x4_u = 0xFDDF
-  i32_atomic_load = 0xFE10 i64_atomic_load = 0xFE11 i32_atomic_rmw_add = 0xFE1E i64_atomic_rmw_add = 0xFE1F
+  i32_atomic_load = 0xFE10 i64_atomic_load = 0xFE11 i32_atomic_load8_u = 0xFE12 i32_atomic_load16_u = 0xFE13
+  i32_atomic_store = 0xFE17 i64_atomic_store = 0xFE18 i32_atomic_store8 = 0xFE19 i32_atomic_store16 = 0xFE1A
+  i32_atomic_rmw_add = 0xFE1E i64_atomic_rmw_add = 0xFE1F
   i32_atomic_rmw_xchg = 0xFE41 i64_atomic_rmw_xchg = 0xFE42 i32_atomic_rmw_cmpxchg = 0xFE48
   i64_atomic_rmw_cmpxchg = 0xFE49
 }
@@ -206,6 +208,11 @@ export const all: [Rule] = [
   (.i64x2_extmul_low_i32x4_u, "i64x2.extmul_low_i32x4_u", .plain, "vv", "v"),
   (.i64x2_extmul_high_i32x4_u, "i64x2.extmul_high_i32x4_u", .plain, "vv", "v"),
   (.i32_atomic_load, "i32.atomic.load", .place, "l", "i"), (.i64_atomic_load, "i64.atomic.load", .place, "l", "l"),
+  (.i32_atomic_load8_u, "i32.atomic.load8_u", .place, "l", "i"),
+  (.i32_atomic_load16_u, "i32.atomic.load16_u", .place, "l", "i"),
+  (.i32_atomic_store, "i32.atomic.store", .place, "li", ""), (.i64_atomic_store, "i64.atomic.store", .place, "ll", ""),
+  (.i32_atomic_store8, "i32.atomic.store8", .place, "li", ""),
+  (.i32_atomic_store16, "i32.atomic.store16", .place, "li", ""),
   (.i32_atomic_rmw_add, "i32.atomic.rmw.add", .place, "li", "i"),
   (.i64_atomic_rmw_add, "i64.atomic.rmw.add", .place, "ll", "l"),
   (.i32_atomic_rmw_xchg, "i32.atomic.rmw.xchg", .place, "li", "i"),

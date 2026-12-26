@@ -602,7 +602,7 @@ const rules: [[u8]; Code] = [
   block: A constant whose value is a block says its type: its last expression gives the value.
   arm: Each arm of a `match` that is a value ends with its value.
   """,
-  T024 = "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers.",
+  T024 = "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers. `load_acquire` and `store_release` take `u8` and `u16` too.",
   T025 = "Each function in an interface implementation must match the interface's parameters and return type.",
   T026 = "A reference `&T` is to a struct, an array or a view, and is passed, never stored where it could outlive what it names.",
   T027 = "An enum or flag set is backed by an integer type that can hold its numbers.",

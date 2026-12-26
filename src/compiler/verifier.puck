@@ -277,6 +277,8 @@ const refusals: [Refusal] = [
   ),
   (.extract, .extract, "an", "cannot extract lane `{n}` from `{a}`"),
   (.insert, .insert, "abn", "cannot fill lane `{n}` of `{a}` with `{b}`"),
+  (.load_acquire, .load_acquire, "r", "requires a scalar `u8`, `u16`, `u32` or `u64` result, found `{r}`"),
+  (.store_release, .store_release, "b", "requires a scalar `u8`, `u16`, `u32` or `u64` to write, found `{b}`"),
   (.exchange, .exchange_if, "r", "requires a scalar `u32` or `u64` result, found `{r}`"),
   (.load, .load, "an", needs_place),
   (.store, .store, "bn", needs_place),
@@ -586,6 +588,7 @@ positional fn fits(c: &Check, letter: u8, t: Pir.Type) -> bool {
     placeless { kind != .ptr }
     integer { one and kind.is_integer() }
     bits { one and (kind == .u32 or kind == .u64) }
+    shared { one and (kind == .u8 or kind == .u16 or kind == .u32 or kind == .u64) }
     double { one and (kind == .u64 or kind == .i64) }
     carrying { one and kind.is_integer() and (kind.bytes() == 4 or kind.bytes() == 8) }
     vector { t.lanes > 1 }

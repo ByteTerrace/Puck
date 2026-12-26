@@ -3859,9 +3859,28 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
     s.last_count = if s.count_of(value) == 1 then s.operations.count else nowhere
     return
   }
+  if op == .store_release {
+    // A store of x86-64 is seen by the others behind all that its thread stored before (Intel SDM 3A §11.2.2).
+    let p = s.address_at(s.read_at(step, 0))
+    let stored = s.read_at(step, 1)
+    let row = Operations.Operation(code = .atomic, kind = s.kind_of(stored), op = op)
+    s.memory(row, [], p, step.number, [s.one(stored)])
+    return
+  }
   if op != .store {
     let p = s.address_at(s.read_at(step, 0))
     s.define(value)
+    if op == .load_acquire {
+      // A load of x86-64 is made before every later one of its thread (Intel SDM 3A §11.2.2).
+      s.memory(
+        Operations.Operation(code = .atomic, kind = s.kind_of(value), op = op),
+        [s.one(value)],
+        p,
+        step.number,
+        [],
+      )
+      return
+    }
     let first = s.one(s.read_at(step, 1))
     if op == .stamp {
       // Which counter it is goes with the operation, which reads no register for it.
