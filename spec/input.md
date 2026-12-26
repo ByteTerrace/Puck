@@ -109,6 +109,7 @@ Adopt its chain and epoch. Continue at `tick + 1`.
 - On a held file, network failure or shortage of pages or pool space, retry for up to 15 s,
   and say in the title of the window what the game waits for. Then stop with both saves intact, and
   say there that it waited in vain. Falling back on a transient error could fork the world.
+  The window stays until the player closes it. `puckc run` ends with 4 then, and at once without a window.
 - A save [holds all worlds or none](release.md#installed-worlds-and-replays), so they resume at one
   instant. If one falls back to `older`, roll back every world whose last tick came after that
   instant, one save, to genesis if it has only its first save. Where that is not enough, log the

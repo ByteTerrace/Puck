@@ -3450,7 +3450,8 @@ positional fn waits_for_edit(w: &World) -> bool { return w.state == .stopped and
 // - A run of a fixed number of ticks, or of a replay as a text, ends once no world is left to take them. So does one of
 //   replays in bytes if a world of them was refused. Else the last tick stays in the window.
 // - An author who runs the worlds (`puckc run`) edits them: the node waits for the edit of a stopped world, even if no
-//   other world ticks.
+//   other world ticks. If a save could not be had, the window stays and its title says so. Without a window the node ends
+//   and tells it.
 // - A player cannot go on without the world in the window: the node saves every world and ends with a message.
 // - A server has no window: its other worlds go on.
 positional fn ends_by_itself(node: &State) -> bool {
@@ -3463,7 +3464,7 @@ positional fn ends_by_itself(node: &State) -> bool {
       next = at + 1
       if node.worlds[at].waits_for_edit() { return false }
     }
-    return true
+    return Os.headless() or not node.gave_up
   }
   let shown = &node.worlds[node.front]
   if shown.state != .stopped or shown.watched == 0 { return false }
@@ -5201,8 +5202,8 @@ positional fn hear_people(node: &State, now: u32) {
 }
 
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
-/// failure, after the world in the window stopped or if the world of a replay in bytes was refused, or `5` on
-/// host-table mismatch (ABI01) or startup failure.
+/// failure, after the world in the window stopped, if the world of a replay in bytes was refused or if a world that an
+/// author runs could not have its save, or `5` on host-table mismatch (ABI01) or startup failure.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot
@@ -5273,6 +5274,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   save_last(host, &node)
   store(ptr, quit + 8, null)
   if node.unshown == .none { node.unshown = node.unplayed }
+  if node.unshown == .none and follows() and node.gave_up { node.unshown = node.waits_for }
   if node.unshown == .none { return 0 }
   // Log what the player is told last so the host can show it without a console.
   log(host, explained(node.unshown, stack([u8; 512])))
