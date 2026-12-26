@@ -148,8 +148,9 @@ enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swa
 // that the turn makes, `#e` how many there are, `#f` one less, and `#N` a number of turns. `#B` is a number for
 // the turn, by its lowest bits `#M`, and `#S` the turn that a loop begins with. `#X` is a type of another width, `#C` is
 // room for each number of a view, `#G` a small odd number, `#W` what is put into a row of that type, and `#T` what comes
-// back from there.
+// back from there. `#Q` is the capacity of a queue.
 struct Shape { does: Does text: [u8] of: Of = .all }
+const queue_size: u32 = 32
 const shapes: [Shape] = [
   Shape(does = .any_of, text = "return if any(for x in #a { x#q }) then 1 else 2"),
   Shape(does = .all_of, text = "return if all(for x in #a { x#q }) then 1 else 2"),
@@ -233,7 +234,7 @@ const shapes: [Shape] = [
   ),
   Shape(
     does = .queued,
-    text = "let l = stack(Queues.Queue(#t))\n  for x in #a { if not l.push(x) { break } }\n  let x = l.pop() else { return 9999 }\n  for i in 0..min(length(#a), 32) { #a[i] = l.items[i] }\n  return wrap(u32(x))",
+    text = "let l = stack(Queues.Queue(#t, #Q))\n  for x in #a { if not l.push(x) { break } }\n  let x = l.pop() else { return 9999 }\n  for i in 0..min(length(#a), length(l.items)) { #a[i] = l.items[i] }\n  return wrap(u32(x))",
   ),
   Shape(does = .set_is_empty, text = "return if BitWords.is_empty(of = #a) then 1 else 2", of = .words),
   Shape(does = .set_count, text = "return BitWords.count(of = #a)", of = .words),
@@ -748,6 +749,8 @@ positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) dept
       p.uses_b = true
     } else if c == 't' {
       put_type(&p, &p.body)
+    } else if c == 'Q' {
+      to.count("", queue_size)
     } else if c == 'k' {
       put_k(&p, one)
     } else if c == 'q' {
@@ -1588,7 +1591,7 @@ positional fn work(p: &Program, one: Row) -> u32 {
     queued {
       if n == 0 { return 9999 }
       let first = of_a(&p, 0)
-      let end = min(n, 32)
+      let end = min(n, queue_size)
       for i in 1..end { put_a(&p, i - 1, of_a(&p, i)) }
       put_a(&p, sat(end - 1), 0)
       return low(first)

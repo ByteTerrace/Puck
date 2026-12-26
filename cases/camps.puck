@@ -7,7 +7,7 @@ struct Unit { health: u32 in 0..=100 = 100 at: fixed64x2 = (1, 2) name: folk.Id 
 enum Mood { calm angry(u16) }
 struct Folk { age: u8 }
 struct Camp {
-  orders: Queues.Queue(Order)
+  orders: Queues.Queue(Order, 32)
   gold: u32 = 40
   units: [Unit; 5]
   grid: [[u8; 3]; 2] = 7
@@ -21,18 +21,19 @@ state { camps: [Camp; 2] round: Match folk: [Folk; ..=4] spans: [Order; 6] many:
 
 fn same(a: &Camp, b: &Camp) -> bool {
   for i in 0..5 { if a.units[i] != b.units[i] { return false } }
-  for i in 0..32 { if a.orders.items[i] != b.orders.items[i] { return false } }
+  for i in 0..length(a.orders.items) { if a.orders.items[i] != b.orders.items[i] { return false } }
   return a.grid == b.grid
       and a.row == b.row
       and a.gold == b.gold
       and a.lost == b.lost
       and a.best == b.best
       and a.orders.count == b.orders.count
+      and a.orders.empty == b.orders.empty
 }
 
 fn spoil(c: &Camp) {
   for i in 0..5 { c.units[i] = Unit(health = i, at = (i, 9), mood = .angry(i)) }
-  for i in 0..40 { let _ = Queues.push(to = &c.orders, item = Order(unit = i, cell = 5)) }
+  for i in 0..length(c.orders.items) { if not c.orders.push(Order(unit = i, cell = 5)) { break } }
   for i in 0..9 { if let o = Queues.pop(from = &c.orders) { c.lost = o.cell } }
   c.gold = 1
   c.grid[1][2] = 9

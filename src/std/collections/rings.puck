@@ -30,7 +30,7 @@
 /// intact. Avoid clearing, overwriting them with [push_latest] or relocating storage with [Growable.push_ring].
 ///
 /// Use a single thread or a shared lock. Rings are intended for nodes and tools. Their storage is a view, so a world
-/// cannot keep a ring in state between ticks. Use [Queues] for that.
+/// cannot keep a ring in state between ticks. For short queues in state, use [Queues], as in `Queues.Queue(Order, 8)`.
 module Rings
 import Philox
 import Views

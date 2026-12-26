@@ -643,7 +643,8 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   Only [facts](#facts) may accompany them. The body is checked once.
   A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
   share one version, including in shaders.
-- Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`).
+- Generic structs work as ordinary state, save and export types, as in
+  `orders: Queues.Queue(Order, 8)` from [Queues](../src/std/collections/queues.puck).
 - Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
 
 ### A number that a type takes
@@ -652,16 +653,19 @@ A type can take whole numbers, beside types or without one. The `where` gives ea
 another, up to 4294967295:
 
 ```puck
-export struct Queue {
-  items: [T; N]
-  head: u32 in 0..N = 0
-  count: u32 in 0..=N = 0
-} where T in any, N in 1..=4096
+export const most: u32 = 256
 
-export fn push(to: &Queue(T, N), item: T) -> bool extra where T in any, N in 1..=4096 {
-  if to.count == N { return false }
-  to.items[(to.head + to.count) % N] = item
-  to.count += 1
+export struct Queue {
+  count: u32 in 0..=N = 0
+  items: [T; N]
+  empty: T
+} where T in any, N in 1..=most
+
+export fn push(to: &Queue(T, N), item: T) -> bool where T in any, N in 1..=most {
+  let count = to.count
+  if count >= N { return false }
+  to.items[count] = item
+  to.count = count + 1
   return true
 }
 
@@ -670,14 +674,14 @@ state { orders: Queue(Order, 32) }
 
 - `Queue(Order, 32)` is an ordinary struct with an array of 32. It lies in state, in other structs, in arrays and in a
   frame, and is saved, copied and compared as one. `Queue(Order, 64)` is another type. Going from one to the other in a
-  plan is [a change of an array's length](layout.md#7-zeroing-and-what-migrations-derive).
+  plan [changes the array length and the range of the count](layout.md#7-zeroing-and-what-migrations-derive).
 - In brackets stands a number, the name of a constant or, where a number is left open, a formula of these with
   `+ - * / %`, `min` and `max`: `Queue(T, 2 * N)`. It is worked out as the type is made, so nothing may come out below
   zero (`T040`).
 - The number can say how many elements an array has, a view shows or `stack` makes room for, where a range ends and how a
   member begins: `words: [u64; (N + 63) / 64]`, `of: [u8; N]`, `stack([u32; N])`, `number: u32 in 0..N`,
   `at: u32 in 0..N = N - 1`. In code and in facts `N` is a `u64` that nobody assigns.
-- The body is checked once, for every number of the range. What is so of all of them needs no proof: `items[head]`, and
+- The body is checked once, for every number of the range. What is so of all of them needs no proof: `items[0]`, and
   `words[number / 64]` for a `number` below `N`. What fails for one is refused, as `items[1]` if `N` can be 1.
 - Arguments determine `N` by the lengths and limits in their types, then the expected result (`T041`). A number outside
   its range is refused at the call (`R015`), also one that the caller has left open itself.
