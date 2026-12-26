@@ -525,9 +525,9 @@ fn team(helpers: u32, stack: u64) -> u32 {
 const fault_text_most: u64 = 256
 
 // each: runs target(host, own, i) for every i below count, on the thread that called [run] and its helpers, and returns
-// once all have returned.
-fn each(count: u32, target: ptr, host: ptr, own: ptr) {
-  Team.each(count = count, target = target, host = host, own = own)
+// once all have returned. All of them but the longest take [rest] nanoseconds, about.
+fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
+  Team.each(count = count, rest = rest, target = target, host = host, own = own)
 }
 
 // attempt: runs target(context) in a protected call ([Faults]), on any thread with room on its stack for world code. No
