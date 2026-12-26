@@ -7,6 +7,11 @@
 /// that the number is gone and leaves it. A number is given once, behind the data that it stands for, and readers learn
 /// of it only then, so none asks for one that is still being written. The count has no part in this: it says how often
 /// the writer finds a slot, and how long the publication before the newest stays.
+///
+/// The writer tries the slots upwards from the newest and a reader downwards. So with 3 slots a lone reader comes from
+/// the writer's first to its second only over the newest, and the writer skips only if all of that falls between its
+/// two looks. Mostly such a reader lags: the slot that it took as the newest is the writer's first two publications
+/// later.
 raw module PresentBuffers
 import Bytes
 import Integers
@@ -54,6 +59,10 @@ export fn make(region: ptr, slots: u64 in 2..=most_slots) { Region(region).slots
 
 // The slot [i], which is below twice the count, counted around.
 fn around(i: u64, slots: u64) -> u64 { return if i < slots then i else wrap(i - slots) }
+
+// The slot that a reader tries as number [k], from 1 on, for the publication before the one in [newest]: the last that
+// the writer would take comes first. The publication before lies there unless a pin has held the writer up.
+fn downwards(newest: u64, k: u64, slots: u64) -> u64 { return around(i = wrap(newest + slots - k), slots = slots) }
 
 fn slot_at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
 
@@ -154,7 +163,7 @@ export fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u64, into
     if found.read == .whole and at >> 16 < found.tick {
       let slots = Region(region).slots
       for k in 1..slots {
-        let i = around(i = (newest & in_slot) + k, slots = slots)
+        let i = downwards(newest = newest & in_slot, k = k, slots = slots)
         let before = stack(Copied)
         copy_slot(region = region, schema = schema, count = count, i = i, n = n - 1, into = into, found = &before)
         if before.read == .whole {
@@ -233,12 +242,23 @@ property(slots: u64 in 2..=most_slots, free: u64 in 1..most_slots) {
     let slot = try_acquire_write_slot(region = region, count = 8)
     publish(region = region, slot = slot, count = 8, t = t, schema = stack([u8; 32]), flags = 0)
   }
+  // Nothing held the writer up, so the first slot that a reader tries has the publication before. The newest is in 0.
+  let first = slot_at(region = region, i = downwards(newest = 0, k = 1, slots = slots), count = 8)
+  Slot(first).publication == slots - 1
   // Each publication took the slot behind that of the one before it, from slot 1 on.
   for i in 1..slots { try_pin_slot(region = region, i = i, n = i, count = 8) != null }
   try_acquire_write_slot(region = region, count = 8) == null
   let own = min(free, slots - 1)
   unpin(slot = slot_at(region = region, i = own, count = 8))
   try_acquire_write_slot(region = region, count = 8) == slot_at(region = region, i = own, count = 8)
+}
+
+// A reader tries the slots of the writer in the opposite order, so with 3 of them it comes from the writer's first to
+// its second only over the newest.
+property(slots: u64 in 2..=most_slots, newest: u64 in 0..most_slots, k: u64 in 1..most_slots) {
+  if newest >= slots or k >= slots { return true }
+  downwards(newest = newest, k = k, slots = slots) == (newest + slots - k) % slots
+  downwards(newest = newest, k = slots, slots = slots) == newest
 }
 
 // After any order of steps on one thread each slot has the number and the pins that a plain account of them has, and
@@ -254,7 +274,7 @@ property(slots: u64 in 2..=most_slots, steps: [u32]) {
   var held: u64 in 0..=most_slots = most_slots          // the slot that the writer has, or none
   for step in steps {
     let i = u64(step >> 2) % slots
-    match step & 3 {
+    match step % 5 {
       0 {
         if held < most_slots { continue }
         for k in 1..slots {
@@ -283,6 +303,17 @@ property(slots: u64 in 2..=most_slots, steps: [u32]) {
         let is_there = n != 0 and numbers[i] == n
         (try_pin_slot(region = region, i = i, n = n, count = 8) != null) == is_there
         if is_there { wrap(pins[i] += 1) }
+      }
+      3 {
+        // The time of the tick before the newest: that one serves if a slot still has it.
+        let into = stack([u8; 16])
+        let found = stack(Copied)
+        let at = sat(last - 1) << 16
+        let schema = stack([u8; 32])
+        copy_for_time(region = region, schema = schema, count = 8, at = at, into = address(into), found = &found)
+        let is_kept = last > 1 and any(for k in 0..slots { numbers[k] == last - 1 })
+        found.read == (if last == 0 then .nothing else .whole)
+        found.tick == (if is_kept then sat(last - 1) else last)
       }
       else {
         if pins[i] == 0 { continue }

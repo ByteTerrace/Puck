@@ -263,7 +263,8 @@ schema change. Release-store `publication = n + 1`, then `latest = ((n + 1) << 2
 The reader acquire-loads `latest` and stops if `n = 0`. Pin slot `s` atomically before rechecking `publication == n`.
 The exchange and pin are sequentially consistent so either the writer sees the pin or the reader sees the closure.
 Copy both halves only on a matching schema (`FRM09`) and release the pin on every path. Try up to three times.
-For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6).
+For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6), from the slot before
+`latest & 3` cyclically downwards. It lies in the first of these unless a pin has held the writer up.
 
 What a reader copies is whole for any `S`. The count decides how often a tick is not published and how long publication
 `n − 1` stays:
@@ -274,6 +275,11 @@ What a reader copies is whole for any `S`. The count decides how often a tick is
 | 3 | beside one reader | stays while the next one is written, unless the other slot has a pin |
 | 4 | beside two readers | stays while the next one is written, unless both other slots have pins |
 
-A reader has one pin at a time, but it can move that pin to the next slot just as the writer goes on to it. So even
-with `S − 2` readers a tick is now and then not published. The [node](../src/node/scheduler.puck) says how many slots
-its worlds have: 3, for which the [composer](budget.md) counts the memory too.
+A reader has one pin at a time and tries the slots in the opposite order of the writer. With 3 slots it comes from the
+first that the writer tries to the second only over the newest. So beside one reader a tick is not published only if
+that reader releases the first, pins and releases the newest and pins the second, all between the writer's looks at
+the two. Mostly the first is then the slot that the reader took as the newest, two publications ago. With 4 slots two
+readers can move so too.
+
+The [node](../src/node/scheduler.puck) says how many slots its worlds have: 3, for which the [composer](budget.md)
+counts the memory too.
