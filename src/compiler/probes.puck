@@ -203,8 +203,8 @@ positional fn put_empty(b: &Bench, t: &Lists.List(u8), name: [u8], gives: bool) 
   put(&r, &t, ["  return ", made, "\n}\n"])
 }
 
-// Puts steps behind [t] that say of the argument [j], of [type], what the function that gets it rests on ([Pir.Top]),
-// and returns the name that it has then. The records hold what other calls gave, of which that was proved.
+// Puts steps behind [t] that say of the argument [j], of [type], what the function that gets it rests on, and
+// returns the name that it has then. The records hold what other calls gave, of which that was shown.
 positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.Type, param: Pir.Param) -> [u8] {
   var now = r.joined(["%a", r.decimal(j)])
   let width = min(type.kind.width(), 64)
@@ -215,6 +215,13 @@ positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.
     let made = r.joined([now, ".p"])
     put(&r, &t, ["    ", made, " = prove ", now, ", ", r.decimal(least), ", ", r.decimal(past - 1)])
     put(&r, &t, [" at most %a", r.decimal(top.of), " less ", r.decimal(top.less), "\n"])
+    now = made
+  }
+  if param.holds != 0 {
+    let made = r.joined([now, ".h"])
+    put(&r, &t, ["    ", made, " = offset ", now, " + 0 holds ", r.decimal(param.holds)])
+    if param.times != Pir.nowhere { put(&r, &t, [" by %a", r.decimal(param.times)]) }
+    put(&r, &t, ["\n"])
     now = made
   }
   return now

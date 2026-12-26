@@ -330,7 +330,7 @@ clauses (`T047`). Facts belong to the signature, after any type constraints
 in a separate `where`. External, foreign and question entries exclude them.
 
 What a clause says of two parameters, as `length(a) == length(b)`, `taken <= bag` or `i + 1 <= n`, the machine code
-rests on too ([PIR](pir.md#functions-that-rest-on-how-their-parameters-lie)): a loop over `a` that reads `b` works in
+rests on too ([PIR](pir.md#functions-that-rest-on-what-they-say-of-their-parameters)): a loop over `a` that reads `b` works in
 lanes without `if length(a) != length(b) { return false }` in front. A sum of two parameters, a multiple or a struct's
 own `where` helps the checker alone.
 
