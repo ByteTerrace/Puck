@@ -1,0 +1,28 @@
+/// `pause` takes time and changes nothing: neither what is in registers around it nor how often a loop goes round. A
+/// step that gives nothing must not be left out either, but only a clock can tell that.
+module Pauses
+
+fn waited(turns: u32 in 0..=100, x: u64) -> u64 {
+  var sum = x
+  for k in 0..turns {
+    pause()
+    sum = wrap(sum * 31 + k)
+  }
+  pause()
+  return sum
+}
+example { waited(turns = 0, x = 5) == 5 and waited(turns = 2, x = 1) == 962 }
+workload(turns: u32 in 100..=100, x: u64) { waited(turns = turns, x = x) }
+
+fn plain(turns: u32 in 0..=100, x: u64) -> u64 {
+  var sum = x
+  for k in 0..turns { sum = wrap(sum * 31 + k) }
+  return sum
+}
+property(turns: u32 in 0..=100, x: u64) { waited(turns = turns, x = x) == plain(turns = turns, x = x) }
+
+fn once(x: u32) -> u32 {
+  if x > 7 { pause() }
+  return x ^ 1
+}
+example { once(x = 9) == 8 and once(x = 2) == 3 }
