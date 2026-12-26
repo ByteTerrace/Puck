@@ -1,5 +1,5 @@
-/// The steps of AES and SHA-1 alone, with a number in every lane: a step with one operand has no second one to take for
-/// a key. [Aes] and [Sha1] have the vectors of the standards.
+/// The steps of AES and SHA-1 alone, each with a number in every lane that the standard says, or its definition. [Aes]
+/// and [Sha1] have the vectors of the standards.
 module AesAndSha1Steps
 
 fn turned(words: u32x4) -> u32x4 { return aes_inverse_mix(key = words) }
@@ -46,4 +46,63 @@ example {
         0xEB848A01,
         0x01EB848A
       )
+}
+// Four rounds of each kind, as the digest of `abc` goes (RFC 3174, §7.3), from round 0, 20, 40 and 60 on. The words are
+// A to D from the top lane down, and so are the words of the schedule, with E in the first.
+example {
+  sha1_choose(
+    abcd = (0x10325476, 0x98BADCFE, 0xEFCDAB89, 0x67452301),
+    words = (0x00000000, 0x00000000, 0x00000000, 0x25354570),
+  ) == (0xC045BF0Cu32, 0x626414DB, 0xA1390F08, 0xCDD8E11B)
+}
+example {
+  sha1_parity(
+    abcd = (0xD3A49608, 0x20AA99CA, 0xDC64901D, 0xFD9E1D7D),
+    words = (0x00000030, 0x0B131C03, 0x00000060, 0xC82F758B),
+  ) == (0x868DEC32u32, 0x0CE88EFF, 0x21283486, 0xD541F12D)
+}
+example {
+  sha1_majority(
+    abcd = (0x03D447F6, 0xF718E5CF, 0x4C986405, 0x32DE1CBA),
+    words = (0x898E04E5, 0x3AFB5079, 0x00000F00, 0xCA1024F6),
+  ) == (0xFF21F7B7u32, 0x25C28357, 0x7F193DC5, 0xEE1B1AAF)
+}
+example {
+  sha1_parity_late(
+    abcd = (0xF211824F, 0x3498BFD4, 0x09D785FD, 0x3F52DE5A),
+    words = (0x627B49A1, 0x0AE55269, 0x6380AEA2, 0x53397BC4),
+  ) == (0xF5D5B051u32, 0x9523272C, 0xB66C020B, 0x6B61C9E1)
+}
+// The E of round 24, which is the A of round 20 turned, beside the words 24 to 27.
+example {
+  sha1_next_e(
+    abcd = (0xD3A49608, 0x20AA99CA, 0xDC64901D, 0xFD9E1D7D),
+    words = (0x00000180, 0x00000000, 0x16263806, 0x85898EC1),
+  ) == (0x00000180u32, 0x00000000, 0x16263806, 0x04F11620)
+}
+// The words 40 to 43 of the schedule: from 24 to 31, and with 32 to 35 between the two, from 37 to 39.
+example {
+  sha1_msg1(
+    words = (0x00000180, 0x00000000, 0x16263806, 0x85898EC1),
+    next = (0x5898E048, 0x93AFB507, 0x000000F0, 0x2C4C700C),
+  ) == (0x00000170u32, 0x2C4C700C, 0x16263986, 0x85898EC1)
+}
+example {
+  sha1_msg2(
+    words = (0x16263AB6, 0x9D7DB0FC, 0x16263F86, 0x0B131CC3),
+    last = (0x000018C0, 0x16263806, 0x626380A1, 0x4EBED41E),
+  ) == (0x898E04E5u32, 0x3AFB5079, 0x00000F00, 0xD2E138C4)
+}
+// The first round and the last one of FIPS 197, B.
+example {
+  aes_round(
+    state = (0xBEE33D19, 0x2BE2F4A0, 0x2A8DC69A, 0x0848F8E9),
+    key = (0x17FEFAA0, 0xB12C5488, 0x3939A323, 0x05766C2A),
+  ) == (0xF27F9CA4u32, 0x2B359F68, 0x43EA5B6B, 0x49506A02)
+}
+example {
+  aes_last_round(
+    state = (0x1EF240EB, 0x84382E59, 0xE713A18B, 0xD242C31B),
+    key = (0xA8F914D0, 0x8925EEC9, 0xC80C3FE1, 0xA60C63B6),
+  ) == (0x1D842539u32, 0xFB09DC02, 0x978511DC, 0x320B6A19)
 }
