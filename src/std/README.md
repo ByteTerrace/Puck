@@ -146,7 +146,8 @@ Which of two neighbours to take:
   [Controls](input/controls.puck) has the names of all that a player can touch, [GamepadModels](input/gamepadmodels.puck)
   the kinds of devices, [Motion](input/motion.puck) how somebody holds a gamepad, [InputRequests](input/inputrequests.puck)
   what a window asks of the system, and [Focus](input/focus.puck) which of several programs has the focus.
-  [ScriptedDevices](input/scripteddevices.puck) plays devices that nobody holds.
+  [ReplayFiles](input/replayfiles.puck) reads a [replay](../../spec/input.md#10-replays) that people write, and
+  [ReplayedDevices](input/replayeddevices.puck) does what its players do, with devices that nobody holds.
 - [Drivers](input/drivers.puck) reads the reports of gamepads for whoever has a device open. Behind it are
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
