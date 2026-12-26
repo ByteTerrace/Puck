@@ -114,8 +114,9 @@ worlds ask, and goes on to each declaration that these name, in whichever module
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
   each module of the world that implements it.
-- `value.name(...)` leads to the function or the script of that name in each module that declares a type which was met, for the type of
-  the value is declared in one of them. So a function can count that is not called. None that is called is left out.
+- `value.name(...)` leads to the function or the script of that name in each module that declares a type which was met,
+  for the type of the value is declared in one of them. So a function can count that is not called. None that is called is
+  left out, which [`puckc states`](../src/puckc/README.md) holds against what the checker found.
 - `hash` leads to `MulCrc.fold_word`, and a population to all functions of `Populations`, which the language calls.
 - A constant from a [file](lang.md#data) counts with what the file has.
 

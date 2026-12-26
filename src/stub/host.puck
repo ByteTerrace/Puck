@@ -141,7 +141,9 @@ export fn prepare_calls() -> bool {
 /// missing or damaged. On [Pkm.Refusal.none] the files stay open for [map_code].
 export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> Pkm.Refusal {
   let table = stack(Texts.Cursor)
-  if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &table) != .got { return .unverified }
+  if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &table) != .got {
+    return .unverified
+  }
   let file = stack(Texts.Cursor)
   let digest = Codes.plan_of_table(table = table.rest)[0..32] else { return .slot }
   if ChannelDownloads.open_or_download(name = digest, most = ChannelDownloads.object_most, to = &file) != .got {
