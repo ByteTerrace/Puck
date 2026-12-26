@@ -216,11 +216,11 @@ seed says where. The time of a row is the mean over the places, of the middle sa
 greatest of these stand beside it (`places` in the table of one row, `lowest` and `highest` in JSON), without the
 empty loop, and `spread`: how far another run may lie from this one in 95 of 100, by how far the places are apart
 (Student's t), and a hundredth or 0.05 cycles more for what else differs between two processes. In a table of many
-rows the column `places` has that as a part of the call. `passes` beside it is another thing: how far the two passes
-of this one run are apart, which says nothing of other places. A call that takes so long that the time of a row is not
-enough for all places has fewer of them, and of one place there is no spread. A row is far from the model (`*`, and
-`is_far` in JSON) only if both loops are more than a quarter off by more than that spread. `fits_model` in JSON only
-says that the model is that of this processor.
+rows the column `places` has that as a part of the call, or of a cycle where a call takes less. `passes` beside it is
+another thing: how far the two passes of this one run are apart, which says nothing of other places. A call that takes
+so long that the time of a row is not enough for all places has fewer of them, and of one place there is no spread. A
+row is far from the model (`*`, and `is_far` in JSON) only if both loops are more than a quarter off by more than that
+spread. `fits_model` in JSON only says that the model is that of this processor.
 
 The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does not
 move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the

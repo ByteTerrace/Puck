@@ -1719,11 +1719,12 @@ positional fn verdict_of(w: &Work, row: &Row) -> bool? {
       and (not first.has_chain or is_far(first.chained, row.link.middle, first.chains))
 }
 
-// How far another run of [loop] may lie from this one, in millionths of what is left of it without [empty].
+// How far another run of [loop] may lie from this one, in millionths of what is left of it without [empty],
+// or of a cycle where that is less.
 positional fn reach_of(loop: Loop, empty: i64) -> i64 {
   let left = net_of(loop, empty)
-  if left == nothing or left <= 0 or loop.reach == nothing { return nothing }
-  return wrap(i64(min(i128(loop.reach) * 1000000 / left, 1 << 40)))
+  if left == nothing or loop.reach == nothing { return nothing }
+  return wrap(i64(min(i128(loop.reach) * 1000000 / max(left, 1000), 1 << 40)))
 }
 
 // Which target the code is for that [TrialCode.isa] calls [isa].
