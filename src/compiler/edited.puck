@@ -556,7 +556,11 @@ export positional fn known(c: &Code, value: u32) -> [u128] {
 /// Where [known] has them in [Code.numbers].
 export positional fn known_at(c: &Code, value: u32) -> Spans.Span {
   let noted = c.note(value).known
-  let step = c.step(c.maker(value))
+  var step = c.step(c.maker(value))
+  // A number of which something is said that a call needs stays a proof.
+  while step.op == .prove and noted.count == 0 bound nowhere {
+    step = c.step(c.maker(c.listed(step.operands)[0] else nowhere))
+  }
   return if noted.count == 0 and step.op == .constant and not c.type(value).kind.is_float() then step.extra else noted
 }
 
@@ -596,10 +600,30 @@ export positional fn settle_claim(c: &Code, at: u32) {
   }
   if holds { return }
   let bits = Evaluator.bits(kind, if least == 0 and nonzero then 1 else least)
-  c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, c.type(c.result(at)))), c.no_values())
+  let settled = Pir.Step(op = .constant, extra = c.lanes_of(bits, c.type(c.result(at))))
+  if step.operands.count == 1 {
+    c.become(at, settled, c.no_values())
+    return
+  }
+  // A call may need what else it says.
+  let number = c.fresh(c.type(from), from, "'settled", at)
+  let _ = c.add(settled, c.no_values(), [number], at)
+  c.operands.used()[u64(step.operands.at)] = number else { return }
 }
 
-/// The same for all of the code, once a pass has put constants or other values in the place of what steps read.
+/// Has each `Op.prove` say only between which numbers its operand lies. What it says it is at most is for the passes
+/// that ask [Facts], and would otherwise be worked out for nobody.
+export positional fn untie(c: &Code) {
+  for at in c.order(0) {
+    let step = &c.steps.used()[at] else { continue }
+    if step.op != .prove or step.operands.count < 2 { continue }
+    step.operands.count = 1
+    step.number = 0
+  }
+}
+
+/// The same as [settle_claim] for all of the code, once a pass has put constants or other values in the place of what
+/// steps read.
 export positional fn settle_claims(c: &Code) {
   c.begin()
   for at in c.order(0) { c.settle_claim(at) }
@@ -624,7 +648,9 @@ export positional fn work_out(c: &Code, at: u32) {
     if count != type.lanes { return }
   } else {
     let first = operands[0] else { return }
-    let second = operands[1] else first
+    // What a proof says that a number is at most need not be known.
+    var second = operands[1] else first
+    if step.op == .prove { second = first }
     let third = operands[2] else first
     let a = stack(Evaluator.Known)
     a.type = c.type(first)

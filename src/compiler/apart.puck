@@ -141,6 +141,8 @@ export positional fn forget(l: &Loop) {
   Edited.empty(&l.summing, false)
   Edited.empty(&l.facts.about, false)
   Edited.empty(&l.facts.known, false)
+  Edited.empty(&l.facts.always, false)
+  l.facts.tied = false
 }
 
 // ---- Values
@@ -1107,11 +1109,23 @@ positional fn reach_at(
 // Learns what the conditions around the loop say.
 positional fn learn_around(c: &Edited.Code, l: &Loop) {
   l.facts.known.count = 0
+  for one in l.facts.always.used() { c.room.push(&l.facts.known, one) }
   var region = c.place(l.at).region
-  while region != 0 and region != nowhere bound nowhere {
+  var here = l.at
+  while region != nowhere bound nowhere {
+    if l.facts.tied {
+      // What stands in front of the loop in its region, or of what holds that.
+      here = c.place(here).before
+      while here != nowhere bound nowhere {
+        if c.step(here).op == .prove { l.facts.tie(&c, here) }
+        here = c.place(here).before
+      }
+    }
+    if region == 0 { break }
     let owner = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
     if c.step(owner).op == .branch { l.facts.learn(&c, c.read_at(owner, 0), c.step(owner).region == region) }
     region = c.place(owner).region
+    here = owner
   }
 }
 

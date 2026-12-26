@@ -202,7 +202,24 @@ positional fn put_empty(b: &Bench, t: &Lists.List(u8), name: [u8], gives: bool) 
   put(&r, &t, ["  return ", made, "\n}\n"])
 }
 
-// Puts the loop [name] around the function [callee], which gives [gives], behind [t]. With [chains] each call waits
+// Puts steps behind [t] that say of the argument [j], of [type], what the function that gets it rests on ([Pir.Top]),
+// and returns the name that it has then. The records hold what other calls gave, of which that was proved.
+positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.Type, param: Pir.Param) -> [u8] {
+  var now = r.joined(["%a", r.decimal(j)])
+  let width = min(type.kind.width(), 64)
+  let past = 1i128 << (if type.kind.is_signed() then sat(width - 1) else width)
+  let least = if type.kind.is_signed() then -past else 0
+  for top in stack([param.top, param.second_top]) {
+    if top.of == Pir.nowhere { continue }
+    let made = r.joined([now, ".p"])
+    put(&r, &t, ["    ", made, " = prove ", now, ", ", r.decimal(least), ", ", r.decimal(past - 1)])
+    put(&r, &t, [" at most %a", r.decimal(top.of), " less ", r.decimal(top.less), "\n"])
+    now = made
+  }
+  return now
+}
+
+// Puts the loop [name] around the function [callee], which has [params] and gives [gives], behind [t]. With [chains] each call waits
 // for the answer of the one before, and with [counts] the loop reads the counters of the core beside the time. A
 // [bare] callee takes nothing.
 positional fn put_loop(
@@ -210,6 +227,7 @@ positional fn put_loop(
   t: &Lists.List(u8),
   name: [u8],
   callee: [u8],
+  params: [Pir.Param],
   gives: [Pir.Type],
   chains: bool,
   counts: bool,
@@ -251,10 +269,12 @@ positional fn put_loop(
     let at = b.places.get(j) else 0
     put(&r, &t, ["    %a", r.decimal(j), " = load ", type_of(&r, type), ", ", from, " + ", r.decimal(at), "\n"])
   }
+  let args = stack(Lists.List([u8]))
+  for j in 0..takes { r.push(&args, proved(&r, &t, j, b.takes.get(j) else Pir.Type(), params[j] else Pir.Param())) }
   put(&r, &t, ["    "])
   for j in 0..length(gives) { put(&r, &t, [if j > 0 then ", " else "", "%r", r.decimal(j)]) }
   put(&r, &t, [if length(gives) > 0 then " = " else "", "call @", callee, "("])
-  for j in 0..takes { put(&r, &t, [if j > 0 then ", " else "", "%a", r.decimal(j)]) }
+  for j in 0..takes { put(&r, &t, [if j > 0 then ", " else "", (args.get(j) else "")]) }
   put(&r, &t, [")"])
   if length(gives) > 0 {
     put(&r, &t, [" -> ("])
@@ -470,16 +490,18 @@ export positional fn begin(
   for k in 0..b.asked {
     let own = (given.get(k) else Spans.Span()).each(gives.used())
     let callee = room.joined(["side", room.decimal(k)])
-    put_loop(&b, &t, room.joined(["flood", room.decimal(k)]), callee, own, false, counts, false)
+    let f = Pir.function(of = &to, symbol = (b.sides.get(k) else Side()).name) else Pir.Function()
+    let params = f.params.each(to.params.used())
+    put_loop(&b, &t, room.joined(["flood", room.decimal(k)]), callee, params, own, false, counts, false)
     if links and length(own) > 0 and all(for one in own { is_plain(one) }) {
-      put_loop(&b, &t, room.joined(["chain", room.decimal(k)]), callee, own, true, counts, false)
+      put_loop(&b, &t, room.joined(["chain", room.decimal(k)]), callee, params, own, true, counts, false)
     }
   }
-  put_loop(&b, &t, "flood_null", "null", [], false, counts, false)
-  if links { put_loop(&b, &t, "chain_link", "link", word, true, counts, false) }
+  put_loop(&b, &t, "flood_null", "null", [], [], false, counts, false)
+  if links { put_loop(&b, &t, "chain_link", "link", [], word, true, counts, false) }
   // A loop of calls that take and do nothing is the same code in every bench.
   put(&room, &t, ["\nfn @none() -> () effect node {\n  return\n}\n"])
-  put_loop(&b, &t, "witness", "none", [], false, counts, true)
+  put_loop(&b, &t, "witness", "none", [], [], false, counts, true)
   put(&room, &t, ["\nfn @now(%frame: ptr) -> (u32) effect node {\n  %zero = const u64 0\n"])
   put(&room, &t, ["  %t0 = stamp u64, %frame + ", room.decimal(before_at + 16), ", %zero\n"])
   put(&room, &t, ["  %done = const u32 0\n  return %done\n}\n"])

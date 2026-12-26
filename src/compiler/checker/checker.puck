@@ -1756,6 +1756,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
       for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
     }
   }
+  if own.claims.count != 0 { if let params = &m.params.used()[first..] { Claims.note(&c, own, &params) } }
   if own.is_test { c.kept.push(&m.params, Pir.Param()) }
   let at_cycle = if name == own.name then 0 else own.cycle
   let cycle = c.cycles.get(at_cycle - 1) else Checking.Cycle()
