@@ -962,7 +962,13 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   put(&w, &c, ["var at = r.into_object(from)\nif at == 0 { return 0 }\nvar before = at\n"])
   put(&w, &c, ["var nth: u32 in 0..=", number(&c, count + 1), " = ", many, "\n"])
   for k in 0..(count + 63) / 64 { put(&w, &c, ["var seen", number(&c, k), ": u64 = 0\n"]) }
-  put(&w, &c, ["var has_others = false\nwhile not r.is_end(at) bound 4294967295 {\n"])
+  put(
+    &w,
+    &c,
+    [
+      "let is_loose = r.allows & .repeated_names != .none\nvar has_others = false\nwhile not r.is_end(at) bound 4294967295 {\n"
+    ],
+  )
   let names = stack(Lists.List(u8))
   for k in 0..count {
     if is_hidden(&c, all[k]) { continue }
@@ -973,13 +979,12 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
     let bit = number(&c, 1u64 << (k % 64))
     let v = fresh(&w, &c, "v")
     put(&w, &c, ["let ", v, " = if nth == ", many, " then ", front_of(&c, name), " else if nth == ", number(&c, k)])
-    put(
-      &w,
-      &c,
-      [" then at else 0\nif ", v, " != 0 {\nif ", seen, " & ", bit, " != 0 and r.allows & .repeated_names == .none "],
-    )
+    put(&w, &c, [" then at else 0\nif ", v, " != 0 {\nif ", seen, " & ", bit, " != 0 and not is_loose "])
     put(&w, &c, ["{ return r.again(", quoted(&c, name), ", before) }\n", seen, " = ", seen, " | ", bit, "\nat = ", v])
     put(&w, &c, ["\nnth = ", many, "\n"])
+    // Only the last one is read, as reading an earlier one would change what a struct holds that the last leaves out.
+    put(&w, &c, ["if is_loose and r.comes_again(at, ", quoted(&c, name), ") {\nat = r.pass(at)\n"])
+    put(&w, &c, ["if at == 0 { return 0 }\n} else {\n"])
     // Where a text or a list may be left out, `null` says that there is none.
     let is_view = c.row(all[k].type).is.form == .view and all[k].start != 0
     let place = places[k] else ""
@@ -988,7 +993,7 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
       put(&w, &c, ["if r.is_null(at) {\n", place, " = ", empty, "\nat = sat(at + 4)\n} else {\n"])
     }
     read_into(&w, &c, place, all[k].type, name) else { c.stop(.deep_types, 0) }
-    put(&w, &c, [if is_view then "}\n" else "", "at = r.next_member(at)\nif at == 0 { return 0 }\nbefore = at\n}\n"])
+    put(&w, &c, [if is_view then "}\n" else "", "}\nat = r.next_member(at)\nif at == 0 { return 0 }\nbefore = at\n}\n"])
   }
   put(&w, &c, ["if r.is_end(at) { break }\nlet name = ", name_read(w.does), "\nif name.end == 0 { return 0 }\n"])
   put(&w, &c, ["before = at\n"])

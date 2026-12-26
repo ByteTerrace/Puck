@@ -91,6 +91,79 @@ positional fn put_many(to: &[u8], n: u32, again: u32) -> [u8] {
   return w.written() else ""
 }
 
+// ---- Structs
+
+struct Line { spots: [Point; 2] = [Point(), Point()] p: Point = Point() n: u32 = 0 }
+struct Told { text: [u8] = "" list: [u32] = [] }
+
+// What a [Line] holds that had 9 in all of its numbers before [text] was read into it, or what is wrong.
+positional fn line_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let nine = Point(x = 9, y = 9)
+  let own = stack(Line)
+  own.p = nine
+  own.n = 9
+  own.spots[0] = nine
+  own.spots[1] = nine
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  if not r.read(&own) { return r.message(&to) }
+  let w = stack(Json.Writer(to = &to))
+  let _ = w.write(own)
+  return w.written() else ""
+}
+
+example {
+  let to = stack([u8; 200])
+  let loose = Json.Allows.repeated_names
+  // Nothing of the first value stays, and what the last one leaves out is as it was before both.
+  line_of(
+    "{\"p\":{\"x\":1},\"n\":3,\"p\":{\"y\":2}}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":9},{\"x\":9,\"y\":9}],\"p\":{\"x\":9,\"y\":2},\"n\":3}"
+  line_of(
+    "{\"p\":{\"x\":1},\"\\u0070\":{\"y\":3},\"p\":{}}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":9},{\"x\":9,\"y\":9}],\"p\":{\"x\":9,\"y\":9},\"n\":9}"
+  line_of(
+    "{\"spots\":[{\"x\":1},{\"y\":1}],\"spots\":[{\"y\":2},{\"y\":3,\"x\":4,\"x\":5}]}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":2},{\"x\":5,\"y\":3}],\"p\":{\"x\":9,\"y\":9},\"n\":9}"
+  // The one that is replaced has to be JSON and no more, and the last one has to be of the type.
+  line_of(
+    "{\"n\":\"no\",\"n\":1,\"p\":[],\"p\":{}}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":9},{\"x\":9,\"y\":9}],\"p\":{\"x\":9,\"y\":9},\"n\":1}"
+  line_of("{\"n\":[1 2],\"n\":1}", loose, &to) == "1:9: /n/0: A `,` or the end has to follow a value"
+  line_of(
+    "{\"n\":1,\"n\":\"no\"}",
+    loose,
+    &to,
+  ) == "1:12: /n: `n` takes a whole number in 0..=4294967295, and this is \"no\""
+  // Without the option each is wrong.
+  line_of("{\"p\":{\"x\":1},\"n\":3,\"p\":{\"y\":2}}", .none, &to) == "1:20: `p` is there twice"
+  line_of("{\"p\":{\"x\":1,\"\\u0078\":1}}", .none, &to) == "1:13: /p: `x` is there twice"
+}
+
+// `null` is the last value too, of a text and a list that may be left out.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 1000]))
+  let own = stack(Told)
+  let text = "{\"text\":\"a\",\"list\":[1],\"text\":null,\"list\":null,\"list\":[2,3]}"
+  let r = stack(Json.Reader(text = text, allows = .repeated_names))
+  JsonRooms.read_in(r = &r, to = &own, more = &t.more) and own.text == "" and own.list == stack([2u32, 3])
+}
+
+// At the greatest depth that the reader takes.
+example {
+  let own = stack(Held)
+  let one = stack(Json.Reader(text = "{\"z\":1,\"y\":2,\"a\":3}", allows = .unknown_names, most_deep = 1))
+  one.read(&own) and own.a == 3
+}
+
 // ---- Lists of entries and maps
 
 // The names and members of [all], each as `name:x,y `.

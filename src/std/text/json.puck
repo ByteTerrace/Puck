@@ -1081,7 +1081,7 @@ positional fn name_at(text: [u8], at: u32) -> [u8] {
 }
 
 /// Returns whether all names of the object that begins at [from] differ, and notes the first one that is there twice.
-/// All of it was read before. Where a name twice is allowed they need not differ.
+/// [r] is in that object, and all of it was read before. Where a name twice is allowed they need not differ.
 export positional fn names_differ(r: &Reader, from: u64) -> bool {
   if r.allows & .repeated_names != .none { return true }
   if length(r.names) != 0 { return differ_in(&r, from, r.names) }
@@ -1096,6 +1096,7 @@ positional fn many_differ(r: &Reader, from: u64) -> bool { return differ_in(&r, 
 positional fn differ_in(r: &Reader, from: u64, memory: &[u64]) -> bool {
   let names = stack(names_in(memory))
   let own = stack(over_again(&r))
+  own.deep = sat(own.deep - 1)
   if not begin_object(&r, &names, from) { return false }
   var at = into_object(&own, from)
   while at != 0 and not is_end(&own, at) bound Views.most {
@@ -1162,9 +1163,25 @@ positional fn is_entry_before(all: [Entry(T)], a: u32, b: u32) -> bool where T i
   return is_plain_before(one.name, other.name)
 }
 
+/// Returns whether the member [name], whose value stands at [at], comes again behind that in its object. What is wrong
+/// on the way there is told by whoever reads it.
+export positional fn comes_again(r: &Reader, at: u64, name: [u8]) -> bool {
+  let own = stack(over_again(&r))
+  var value = at
+  while value != 0 bound Views.most {
+    let next = next_member(&own, past_known(&own, value))
+    if next == 0 or is_end(&own, next) { return false }
+    let end = pass_text(&own, next)
+    if end == 0 { return false }
+    if says(r.text[next + 1..end - 1] else "", name, r.allows) { return true }
+    value = value_behind(&own, end)
+  }
+  return false
+}
+
 // A reader for a second way through a part of the text, where no names are compared.
 positional fn over_again(r: &Reader) -> Reader {
-  return Reader(text = r.text, allows = r.allows | .repeated_names, most_deep = r.most_deep)
+  return Reader(text = r.text, allows = r.allows | .repeated_names, most_deep = r.most_deep, deep = r.deep)
 }
 
 // Goes past a value that is checked by whoever reads it. Only remarks can have quotes and brackets that do not count.
@@ -2235,12 +2252,15 @@ workload(n: u32 in 1..=20, seed: u64) {
 }
 
 // Whether [raw], a text as it stands between its quotes, says [name].
-positional fn is_name(raw: [u8], name: [u8]) -> bool {
+positional fn is_name(raw: [u8], name: [u8]) -> bool { return says(raw, name, .none) }
+
+// Does that for a text that a reader who [allows] that takes.
+positional fn says(raw: [u8], name: [u8], allows: Allows) -> bool {
   if raw == name { return first_position(for c in raw where c == '\\') == none }
   // Every escape is longer than what it says.
   if length(raw) <= length(name) { return false }
   let first = first_position(for c in raw where c == '\\') else { return false }
-  let r = stack(Reader(text = raw))
+  let r = stack(Reader(text = raw, allows = allows))
   var at: u64 = first
   if (name[0..at] else "") != raw[0..at] { return false }
   var done = at
