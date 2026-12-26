@@ -53,7 +53,7 @@ export positional fn is_wanted(at: ptr, digest: [u8]) -> bool {
   return any(for one in a.questions.used() { one.digest == digest })
 }
 
-/// Which of the places [offsets] comes first from [at] on, or how many there are.
+// Which of the places [offsets] comes first from [at] on, or how many there are.
 positional fn first_from(offsets: [u32], at: u32) -> u64 {
   var low: u64 = 0
   var high = length(offsets)
@@ -70,7 +70,7 @@ example {
   first_from([], 1) == 0
 }
 
-// Where the step with the mark [mark] was written.
+// Where the step with a mark was written.
 struct Written { path: [u8] text: [u8] byte: u32 }
 
 positional fn written(s: &Sessions.Session, merge: &Merged.Merge, mark: u32) -> Written? {

@@ -163,7 +163,7 @@ positional fn try_edits(r: &Run) {
 
 // ---- Where the time goes
 
-// Divisions take many times as long as what [cool] does. Both are called by their addresses, so that neither goes into
+// Divisions take many times as long as what `cool` does. Both are called by their addresses, so that neither goes into
 // the entry.
 const hot: [u8] = """
 raw module Hot takes Hot

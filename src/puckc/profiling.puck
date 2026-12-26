@@ -624,7 +624,7 @@ positional fn count(w: &Work) {
 
 // ---- What is said
 
-// What the thread [i] is called, and the group that its samples count for.
+// What a thread is called, and the group that its samples count for.
 struct Called { name: [u8] group: [u8] }
 
 positional fn called(w: &Work, i: u32) -> Called {
