@@ -1,0 +1,12 @@
+// Worlds with a short tick ([InstantsWork]).
+module Short
+import InstantsWork
+
+input us: [u8]
+state { mixed: u64 = 1 }
+tick { mixed = InstantsWork.worked(x = mixed, turns = InstantsWork.turns_of(us = us)) }
+
+world w1 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w2 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w3 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }
+world w4 { rate 60 data us Short(us = us) budget { cpu 256 KiB, gpu 1 MiB } }

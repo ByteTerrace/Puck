@@ -5,6 +5,7 @@
 raw module Team
 import Os
 import Faults
+import Texts
 
 // Threads that work on one loop, at most (Pir.Split.Places): the one that came to it at place 0, and the helpers.
 const places = 16
@@ -12,9 +13,28 @@ const places = 16
 // Cores that a tick takes unless the launcher was told a number. More would leave less to the frames for little gain.
 const usual_cores: u32 = 8
 
-// Nanoseconds that a helper looks out for the next loop before it sleeps. Waking takes the OS about 10 µs, and the loops of one
-// tick follow each other within that. A range behind the step that ended the loop may go on for as long before it is stopped.
-const patience: u64 = 50000
+// Nanoseconds that a helper looks out for the next loop before it sleeps: about what it takes to wake one. One that looks
+// out holds back the core that it shares and the clock of all, so work that the caller does alone meanwhile takes longer.
+// On an i7-1255U a tick with one loop in the middle took up to 15 us less than with 50000 here.
+const patience: u64 = 15000
+// What one does that shares its core with no other thread of the team, once two loops in a row came within that time of the
+// one before, as they do where ticks run without a clock. It holds nobody back but by the clock of all, and in nightshift,
+// which has a loop every 25 to 35 us on a Zen 4 with 6 cores, all helpers were woken for each with 15000: a tick took 3 to
+// 19 % longer. With two threads on each of three cores there, it took 3 % less so.
+const long_patience: u64 = 50000
+
+// Nanoseconds that a range behind the step that ended the loop may go on before it is stopped.
+const leave: u64 = 50000
+
+// The compiler makes a range about 5 us, so the ranges of a loop say what it takes. One of fewer than this wakes nobody:
+// whoever looks out helps. On a Zen 4 with 6 cores a loop of 20 us gained 10 with helpers that slept, and one of 15 lost
+// 20 at 12 threads once their cores slept too. An i7-1255U wakes them more slowly: there a loop of 30 to 60 us between
+// other work of the tick loses up to 20.
+const worth_waking: u32 = 4
+// A longer loop gets a helper for each so many ranges. At 80 us that Zen 4 took 79 us with 2, 84 with 4 and 102 with 8.
+const ranges_each: u32 = 2
+// Nanoseconds of a range, by which calls ([each]) are weighed as loops are.
+const range: u64 = 5000
 
 // Near the end of a loop a claim takes this part of a range, once only so many ranges are left for each thread. The loop
 // ends with its last range, and a core of a slower kind, or one that shares, takes twice as long for a whole one: the
@@ -39,9 +59,18 @@ cell loop
 // [open] is odd while a loop can be worked on, and grows as it opens and shuts, and by two as calls can be taken ([each]).
 struct Round { open: u32 asleep: u32 }
 cell round
+cell looking                                // u32: helpers that look out for the next loop, and have a processor
 cell next                                   // u64: the first step that nobody has claimed
 cell inside                                 // u32: helpers that may be reading the loop or running steps
 cell first                                  // u64: what happened first
+// The first hardware thread of the core of each, plus 1. Those from 64 on count as cores of their own.
+struct Cores { of: [u8; 64] }
+cell core_table
+// By place, that of the core on which the caller came to its last loop, and on which a helper is that does not sleep.
+struct Seats { cores: [u8; places] }
+cell seats
+cell shut                                   // u64: when the last loop ended, in nanoseconds
+cell near                                   // u32: loops in a row that came within [long_patience] of the one before
 
 // The calls of [each]. A loop in one of them finds the helpers that have no call left, so the largest world of an instant
 // still gets several cores.
@@ -50,6 +79,19 @@ cell calls
 cell calls_open                             // u32: odd while a call can be taken
 cell calls_inside                           // u32: helpers that may be reading [calls] or running a call
 cell next_call                              // u64: the first call that nobody has taken
+
+// What the loops took that were opened, for [tell]: those that may wake helpers, and shorter ones. Whoever has a loop open
+// writes here. Times are in nanoseconds, and [waited] is what the caller waited for the ranges of others at the end.
+struct Spent { loops: u64 time: u64 waited: u64 longest: u64 woken: u64 }
+cell long_ones
+cell short_ones
+cell alone                                  // u64: short loops that nobody looked out for
+// The same of the calls of [each]. For each instant a node first seals the inputs of its worlds and then runs their ticks
+// (`run_instant` in `src/node/scheduler.puck`), so the first target that comes is that of the seals.
+struct Kinds { seal: ptr seals_alone: u64 ticks_alone: u64 }
+cell kinds
+cell seals
+cell ticks
 
 foreign puck {
   fn steps(context: ptr, from: u32, to: u32, place: u32) -> u32
@@ -68,9 +110,11 @@ export fn limit(cores: u32) { Loop(address(loop)).limit = cores }
 export fn begin(helpers: u32, stack: u64) -> u32 {
   let l = &Loop(address(loop))
   if l.helpers != 0 { return l.helpers }
-  let cores = if l.limit != 0 then l.limit else min(Os.cores(), usual_cores)
-  let wanted = min(min(helpers, sat(cores - 1)), places - 1)
+  let most = if l.limit != 0 then min(l.limit, Os.threads()) else min(Os.cores(), usual_cores)
+  let wanted = min(min(helpers, sat(most - 1)), places - 1)
   if wanted == 0 { return 0 }
+  let table = &Cores(address(core_table))
+  for thread in 0..64 { table.of[thread] = u8(min(Os.first_beside(thread = thread), 254) + 1) }
   Faults.watch(event = address(first))
   var made: u32 = 0
   for place in 1..wanted + 1 {
@@ -90,28 +134,58 @@ export fn entry_point(signature: [u8]) -> ptr {
   return if signature == split_signature then address(split) else null
 }
 
+// Counts a loop, or the calls of an instant, that ends now: the caller had nothing left to do from [worked] on. Returns
+// the time.
+positional fn note(of: &Spent, began: u64, worked: u64) -> u64 {
+  let ended = Os.now_ns()
+  let waited = wrap(ended - worked)
+  wrap(of.loops += 1)
+  wrap(of.time += wrap(ended - began))
+  wrap(of.waited += waited)
+  of.longest = max(of.longest, waited)
+  return ended
+}
+
 // Runs the steps from..to of a loop with [body], about [grain] at a time. Returns the first step that left the loop, or [to].
 // All ranges have ended by then, so that nobody finds half a loop done: not a save, a hash, or the next world.
 fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   let l = &Loop(address(loop))
-  if l.helpers == 0 or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
+  let r = &Round(address(round))
+  let ranges = sat(to - from) / max(grain, 1)
+  let is_short = ranges < worth_waking
+  // Whoever sees the loop open does not look out any more, so this comes before.
+  let lookers = if l.helpers == 0 then 0 else seen(address(looking))
+  // A short loop that nobody looks out for takes what it would if it was not split.
+  let is_alone = l.helpers != 0 and is_short and lookers == 0
+  if is_alone { atomic_add(u64, address(alone), 1) }
+  if is_alone or l.helpers == 0 or sat(to - from) / 2 <= grain or atomic_exchange(u32, address(l.taken), 1) != 0 {
     return steps(at = body, context = context, from = from, to = to, place = 0)
   }
+  let began = Os.now_ns()
+  let is_near = sat(began - load(u64, address(shut))) < long_patience
+  store(u32, address(near), if is_near then sat(load(u32, address(near)) + 1) else 0)
+  let spent = &Spent(if is_short then address(short_ones) else address(long_ones))
+  let _ = sits(place = 0)
   l.body = body
   l.context = context
   l.grain = max(grain, 1)
   l.to = to
   store(u64, address(next), from)
   store(u64, address(first), nothing)
-  let r = &Round(address(round))
   atomic_add(u32, address(r.open), 1)
-  // A helper counts itself in `asleep` before it looks at `open` for the last time.
-  if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = 0xFFFFFFFF) }
+  if not is_short {
+    // A helper counts itself in `asleep` before it looks at `open` for the last time.
+    let wanted = min(sat(ranges / ranges_each - lookers), seen(address(r.asleep)))
+    if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
+    wrap(spent.woken += wanted)
+  }
   let thread = Os.thread_id()
   work(place = 0, thread = thread)
+  let worked = Os.now_ns()
   atomic_add(u32, address(r.open), 1)
   // A helper that comes in after this finds the loop shut. One that came in before has ended its last range as it goes.
   drain(address(inside), true)
+  store(u64, address(shut), note(&spent, began, worked))
   let event = load(u64, address(first))
   let fault = if event != nothing and event & 16 != 0 then Faults.last(place = event & 15) else null
   atomic_exchange(u32, address(l.taken), 0)
@@ -122,14 +196,62 @@ fn split(context: ptr, from: u32, to: u32, grain: u32, body: ptr) -> u32 {
   return if event == nothing then to else u32(min(event / 32, to))
 }
 
+/// Writes a line for each kind of loop that several cores ran and for the calls of [each], and none for what there was
+/// not. No loop may be open.
+export fn tell(w: &Texts.Writer) {
+  tell_of(&w, &Spent(address(long_ones)), " long loops on several cores took ", "range")
+  tell_of(&w, &Spent(address(short_ones)), " short loops on several cores took ", "range")
+  let count = load(u64, address(alone))
+  tell_alone(&w, count, " short loops found no helper that looked out, and one core ran them\n")
+  let k = &Kinds(address(kinds))
+  tell_of(&w, &Spent(address(seals)), " instants sealed the inputs of their worlds on several cores in ", "world")
+  tell_alone(&w, k.seals_alone, " instants sealed the inputs of their worlds on one core\n")
+  tell_of(&w, &Spent(address(ticks)), " instants ran the ticks of their worlds on several cores in ", "world")
+  tell_alone(&w, k.ticks_alone, " instants ran the ticks of their worlds on one core\n")
+}
+
+positional fn tell_alone(w: &Texts.Writer, count: u64, what: [u8]) {
+  if count == 0 { return }
+  w.write_number(count)
+  w.write(what)
+}
+
+positional fn tell_of(w: &Texts.Writer, of: &Spent, what: [u8], last: [u8]) {
+  let loops = of.loops
+  if loops == 0 { return }
+  w.write_number(loops)
+  w.write(what)
+  w.write_number(of.time / loops)
+  w.write(" ns each. The caller waited ")
+  w.write_number(of.waited / loops)
+  w.write(" ns of them for the last ")
+  w.write(last)
+  w.write(", at most ")
+  w.write_number(of.longest)
+  w.write(". ")
+  w.write_number(of.woken)
+  w.write(" helpers were woken\n")
+}
+
 /// Runs [target] with [host], [own] and each number below [count], one after another on each of the threads, and
-/// returns once all have returned. They run in no protected call of their own.
-export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
+/// returns once all have returned. They run in no protected call of their own, and the threads take them from 0 on, so
+/// put the longest first. All others take [rest] nanoseconds together, about. As with a loop, that decides who runs
+/// them: this thread alone, it and those that look out, or also some that sleep.
+export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
   let c = &Calls(address(calls))
-  if Loop(address(loop)).helpers == 0 or count < 2 or atomic_exchange(u32, address(c.taken), 1) != 0 {
+  let is_short = rest < u64(worth_waking - 1) * range
+  let lookers = if Loop(address(loop)).helpers == 0 then 0 else seen(address(looking))
+  let is_alone = Loop(address(loop)).helpers == 0 or count < 2 or rest < range or (is_short and lookers == 0)
+  let k = &Kinds(address(kinds))
+  if k.seal == null { k.seal = target }
+  let is_seal = target == k.seal
+  if is_alone or atomic_exchange(u32, address(c.taken), 1) != 0 {
+    if count > 1 { if is_seal { wrap(k.seals_alone += 1) } else { wrap(k.ticks_alone += 1) } }
     for i in 0..count { one(at = target, host = host, own = own, i = i) }
     return
   }
+  let began = Os.now_ns()
+  let spent = &Spent(if is_seal then address(seals) else address(ticks))
   c.target = target
   c.host = host
   c.own = own
@@ -138,11 +260,21 @@ export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   atomic_add(u32, address(calls_open), 1)
   let r = &Round(address(round))
   atomic_add(u32, address(r.open), 2)
-  if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = count - 1) }
+  if not is_short {
+    let useful = min(sat(rest / (u64(ranges_each) * range) + 1), u64(count - 1))
+    let wanted = min(sat(u32(useful) - lookers), seen(address(r.asleep)))
+    if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
+    wrap(spent.woken += wanted)
+  }
+  // The first call, the longest, is for whoever comes first. If it was kept for this thread, a helper that the system wakes
+  // on this processor would hold it up with all the others: 15 ticks of 20 us and one of 400 took eight slow cores of an
+  // i7-1255U 848 us so, and 526 without. In return a helper on a slow core can take it there while this one is on a fast one.
   take_calls()
+  let worked = Os.now_ns()
   atomic_add(u32, address(calls_open), 1)
   // As in [split]: a helper that comes in after this finds nothing to take.
   drain(address(calls_inside), false)
+  let _ = note(&spent, began, worked)
   atomic_exchange(u32, address(c.taken), 0)
 }
 
@@ -198,13 +330,13 @@ fn work(place: u32 in 0..places, thread: u64) {
 // when to look again. The greatest number stands for a first look.
 fn hurry(from: u32 in 0..places, to: u32 in 0..=places, until: u64) -> u64 {
   let now = Os.now_ns()
-  if until == greatest(u64) { return wrap(now + patience) }
+  if until == greatest(u64) { return wrap(now + leave) }
   if now < until { return until }
   for place in from..to {
     let call = Faults.behind(place = place)
     if call != null { Os.stop(call = call) }
   }
-  return wrap(now + patience)
+  return wrap(now + leave)
 }
 
 // Keeps the least event.
@@ -224,7 +356,7 @@ fn help(given: ptr) -> u32 {
   let open = address(Round(address(round)).open)
   var last: u32 = 0
   while true unbounded {
-    last = opened(word = open, last = last)
+    last = opened(word = open, last = last, place = place)
     Os.catch_up()
     if seen(address(calls_open)) & 1 == 1 {
       atomic_add(u32, address(calls_inside), 1)
@@ -249,24 +381,45 @@ fn help(given: ptr) -> u32 {
   return 0
 }
 
-// Waits until the word is not [last] any more, and returns it.
-fn opened(word: ptr, last: u32) -> u32 {
+// Notes where the thread of [place] runs now, and returns whether another one of the team is on the same core.
+fn sits(place: u32 in 0..places) -> bool {
+  let all = &Seats(address(seats))
+  let here = Os.processor()
+  let core = Cores(address(core_table)).of[here] else { return false }
+  if all.cores[place] != core { all.cores[place] = core }
+  return any(for other in 0..places where other != place { all.cores[other] == core })
+}
+
+// Waits until the word is not [last] any more, and returns it. The one that waits has [place].
+fn opened(word: ptr, last: u32, place: u32 in 0..places) -> u32 {
   let asleep = address(Round(address(round)).asleep)
-  let until = wrap(Os.now_ns() + patience)
+  let looks = if not sits(place = place) and load(u32, address(near)) >= 2 then long_patience else patience
+  let until = wrap(Os.now_ns() + looks)
+  atomic_add(u32, address(looking), 1)
   while load(u32, word) == last unbounded {
     if Os.now_ns() < until {
       for turn in 0..16 {
         if load(u32, word) != last { break }
         rest()
       }
-      // With fewer processors than threads the one that comes to the loops may wait for this one.
-      Os.step_aside()
+      if last & 1 == 1 {
+        // The loop is still open and has no range left. The one that came to it may wait for this processor, as Windows
+        // has a thread that was woken go first. It can take long until this one is on again, so it does not look out.
+        atomic_add(u32, address(looking), 0xFFFFFFFF)
+        Os.step_aside()
+        atomic_add(u32, address(looking), 1)
+      }
       continue
     }
+    atomic_add(u32, address(looking), 0xFFFFFFFF)
+    Seats(address(seats)).cores[place] = 0
     atomic_add(u32, asleep, 1)
     let _ = Os.wait_u32(at = word, expected = last, timeout = greatest(u64))
     atomic_add(u32, asleep, 0xFFFFFFFF)
+    atomic_add(u32, address(looking), 1)
+    let _ = sits(place = place)
   }
+  atomic_add(u32, address(looking), 0xFFFFFFFF)
   return load(u32, word)
 }
 

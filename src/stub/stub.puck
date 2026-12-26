@@ -523,6 +523,11 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     Os.release(at = record)
     if result != 1 {
       Saves.settle()
+      if l.ticks != 0 {
+        let w = stack(Texts.Writer(to = stack([u8; 2048])))
+        Team.tell(w = &w)
+        if w.used != 0 { Terminal.say_written(w = &w) }
+      }
       Os.quit_ended()
       let line = Host.last_line()
       if result == u32(Exit.unfit) { Terminal.because(plain = "", line = line) }

@@ -67,7 +67,7 @@ export const entries: [Entry] = [
   Entry(.edit, "edit", "pp", "4", "view length"),
   Entry(.team, "team", "48", "4", "helpers stack"),
   Entry(.attempt, "attempt", "8ppp", "4", "plan target context text"),
-  Entry(.each, "each", "4ppp", "", "count target host own"),
+  Entry(.each, "each", "48ppp", "", "count rest target host own"),
   Entry(.recall, "recall", "p4p", "4", "identity place saves")
 ]
 /// How many entries there are.
