@@ -1,0 +1,2 @@
+module Wipes
+fn wiped(count: u32) { erase(count) }  // says SEC08

@@ -30,6 +30,7 @@ import Operators
 import Pir
 import References
 import Spans
+import TellSecrets
 import TellTypes
 import Types
 import Views
@@ -513,6 +514,12 @@ export positional fn choice(
       c.kept.push(&c.parts, own)
     }
   } else {
+    if ask.gives == .value and c.is_secret(ask.value) {
+      // Both sides run for a secret, and one of these cannot where the other is meant.
+      TellSecrets.side(&c, c.draft.standing())
+      c.args.truncate(first.at)
+      return Checking.Found()
+    }
     for nth in 0..all { zero(&c, leaf(&c, a, nth)) }
     c.draft.end(yes, Pir.Step(op = .yield), ones)
     c.draft.end(no, Pir.Step(op = .yield), others)

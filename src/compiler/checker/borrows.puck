@@ -67,6 +67,8 @@ positional fn is_narrower(c: &Checking.Checking, type: u32, to: u32) -> bool {
   let a = c.row(type).is
   let b = c.row(to).is
   if a.form != .plain or b.form != .plain or a.kind != b.kind or a.lanes != b.lanes { return false }
+  // What only reads may take public numbers for secrets, and never the other way.
+  if a.marks & .secret != .none and b.marks & .secret == .none { return false }
   return Records.said(&c, type).limits.within(Records.said(&c, to).limits)
 }
 

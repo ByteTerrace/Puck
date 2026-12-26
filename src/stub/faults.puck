@@ -46,7 +46,16 @@ export struct Call {
   writes: bool         /// whether the access of [Cause.memory] was one to write
   steps: u64           /// how many instructions of the next call at its place run one at a time, or 0 ([step])
   left: u64            /// how many more of this one do
+  recorded: ptr        /// the [Recorded] that takes each of them, or null ([record])
 }
+
+/// The bytes that one instruction takes where a call is written down ([record]): its address, and then what the
+/// registers rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi and r8 to r15 held before it ran, which is the order of their
+/// numbers in machine code. Whoever reads the instruction afterwards finds each address that it names by these.
+export const record_bytes: u64 = 136
+
+/// Where a call is written down: room for [room] instructions at [to], of which the first [count] are there.
+export struct Recorded { to: ptr room: u64 count: u64 }
 
 // Calls `target(a, b, c, d)`. It saves the registers that a Puck function preserves and stores in `call` how the thread can
 // continue behind the call, so that a handler can end the call by loading that stack pointer and that address.
@@ -117,6 +126,7 @@ const spread: u64 = 0x9E3779B97F4A7C15
 const page: u64 = 4096
 // From one call to the next, so that no two threads write to one cache line.
 const stride: u64 = 128
+example { size(Call) <= stride }
 /// Bytes that [begin] needs: a page for the machine code, and one for the calls.
 export const room: u64 = 2 * page
 /// Bytes at the start of that memory that the caller of [begin] has to make executable.
@@ -131,6 +141,8 @@ cell state
 
 foreign puck {
   fn protect(call: ptr, target: ptr, context: ptr, from: u32, to: u32, place: u32) -> u32
+  // The same code, for a target that takes four numbers and gives one.
+  fn protect_given(call: ptr, target: ptr, a: u64, b: u64, c: u64, d: u64) -> u64
   fn protect_tick(call: ptr, target: ptr, context: ptr)
   fn leave(call: ptr)
 }
@@ -183,6 +195,13 @@ export fn step(place: u32 in 0..ranges, count: u64) -> bool {
   Call(call_at(place)).steps = count
   return true
 }
+
+/// Whether a call can run its instructions one at a time here ([step]).
+export fn steps_alone() -> bool { return State(address(state)).steps != null }
+
+/// Has the next [run_trial] at [place] write down each of its instructions that runs alone ([step]) in the [Recorded]
+/// at [into], which stays where it is until that call is over. An instruction that does not fit there is left out.
+export fn record(place: u32 in 0..ranges, into: ptr) { Call(call_at(place)).recorded = into }
 
 // Where the call begins, which takes what [step] asked for.
 positional fn way_in(call: &Call) -> ptr {
@@ -257,7 +276,32 @@ export fn run_trial(
   atomic_exchange(u64, address(call.thread), 0)
   // The next call at this place may be one of a range.
   call.low = 0
+  call.recorded = null
   return if call.cause == .none then result else none
+}
+
+/// Runs `target(a, b, c, d)` on [thread], which calls this from inside a call of its own ([run_trial]): code that the
+/// code of a trial made itself. It runs on the stack that the thread is on, its first [count] instructions one at a
+/// time, written down in the [Recorded] at [into] if that is not null. A fault ends it alone, and the call around it
+/// goes on as it was. Returns what [target] gave, or `none` after a fault, and where the thread runs no call.
+export fn run_inside(thread: u64, target: ptr, a: u64, b: u64, c: u64, d: u64, count: u64, into: ptr) -> u64? {
+  let at = running(thread = thread, from = 0, to = ranges)
+  // Where the system makes the calls itself, its function takes other arguments.
+  if at == null or not steps_alone() { return none }
+  let call = &Call(at)
+  // A handler finds the call by its thread, so this one takes the place of the one around it for as long as it runs.
+  let around = stack(Call)
+  around = call
+  call.cause = .none
+  call.stack = null
+  call.target = target
+  call.low = 0
+  call.steps = count
+  call.recorded = into
+  let result = protect_given(at = call.way_in(), call = at, target = target, a = a, b = b, c = c, d = d)
+  let cause = call.cause
+  call = around
+  return if cause == .none then result else none
 }
 
 /// Runs `target(context)` on this thread, whose OS identifier is [thread]. Returns true if [target] returned. If a
@@ -371,7 +415,10 @@ const scribble: u8 = 0xCC
 /// It uses nothing of the [free] bytes below the stack pointer. In a protected call they are overwritten, and the next
 /// instruction runs alone too, or the rest at once behind the last one that [step] asked for. Returns `false` if this
 /// thread runs no such call.
-export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64) -> bool {
+///
+/// The system keeps the general registers as words from [registers] on, and the sixteen bytes at [order] say which word
+/// each has, by its number in machine code. A call that is written down gets them ([record]).
+export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64, registers: ptr, order: ptr) -> bool {
   let at = running(thread = thread, from = 0, to = ranges)
   if at == null { return false }
   let call = &Call(at)
@@ -379,6 +426,7 @@ export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64) -> 
   store(u32, flags, if left > 1 then load(u32, flags) | trap else load(u32, flags) & ~trap)
   // Behind a fault the flag is still set, and the call is over.
   call.left = left - 1 else { return true }
+  if call.recorded != null { write_down(&Recorded(call.recorded), next, registers, order) }
   let now = load(u64, stack)
   let low: u64 = if call.low != 0 then sat(now - call.low) else free
   let count = min(free, low)
@@ -387,6 +435,15 @@ export fn stepped(thread: u64, stack: ptr, next: ptr, flags: ptr, free: u64) -> 
 }
 
 const trap: u32 = 0x100                       // The trap flag of the processor.
+
+// Writes down the instruction that runs next, and what the registers hold in front of it.
+positional fn write_down(into: &Recorded, next: ptr, registers: ptr, order: ptr) {
+  if into.count >= into.room { return }
+  let at = into.to + sat(into.count * record_bytes)
+  store(ptr, at, load(ptr, next))
+  for number in 0..16u64 { store(u64, at + 8 + 8 * number, load(u64, registers + 8 * u64(load(u8, order + number)))) }
+  into.count = sat(into.count + 1)
+}
 
 // The longest name of a place in a program that [describe] reads.
 const text_most: u64 = 160

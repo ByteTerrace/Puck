@@ -20,6 +20,7 @@ import Operators
 import Reals
 import Sums
 import TellRanges
+import TellSecrets
 import TellTypes
 
 const nowhere: u32 = Pir.nowhere
@@ -610,6 +611,11 @@ export positional fn met(
   if b.ease != .asked and Counts.is_free(&c, own) {
     c.draft.hoist(own)
     return joined(&c, op, a, b)
+  }
+  if a.gives == .value and c.is_secret(a.value) {
+    // For a secret both are asked, and this one cannot be where the first has answered.
+    TellSecrets.side(&c, c.draft.standing())
+    return Checking.Found()
   }
   let is_and = op == .bits_and
   let first = c.draft.constant(.bool, 0, c.labels.c)

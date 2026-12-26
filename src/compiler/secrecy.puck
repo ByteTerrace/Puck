@@ -1,0 +1,605 @@
+/// Which values of a function are secrets, and which of its steps tell of one (`spec/secrets.md`).
+///
+/// A secret comes into a function by what it is given: a parameter that is one, memory behind a parameter whose bytes
+/// are ([Pir.Param.hides]), a buffer of its frame whose type says so ([Pir.Step.shape]), and what a function gives that
+/// it calls. From there every value that is worked out of a secret is one. Nobody keeps that beside the steps: [follow]
+/// works it out anew from the steps as they are, so no pass has to keep anything right, and a pass that asks gets the
+/// truth of the code that it sees.
+///
+///     let flow = stack(Secrecy.Flow)
+///     flow.begin(&c.room)
+///     flow.follow(&c, &m, params, rows)
+///     if flow.is_secret(value) { ... }
+///     flow.find(&c, &m, outcomes, rows, true, &found)
+///
+/// The checker asks while it writes a function, so that it knows where a choice has to run both ways, and holds the
+/// finished function to the rules. The back end does the same behind its passes, by the same code, and names the pass
+/// that broke a rule.
+module Secrecy
+import Edited
+import Hidden
+import Kinds
+import Lists
+import Pir
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+
+/// What is wrong with a step.
+export enum Why: u8 {
+  asks = 0             /// A branch, or the turns of a loop, go by a secret.
+  address = 1          /// An index or an address is made from a secret.
+  timing = 2           /// An operation whose time depends on its operands takes a secret.
+  handed = 3           /// A secret is handed to a function that takes it as public, or to code outside.
+  returned = 4         /// A secret is returned as public.
+  stored = 5           /// A secret is written to memory that is public.
+  through = 6          /// A function is called by its address where a secret is at hand.
+}
+
+/// One step that is wrong, and which of its operands shows it.
+export struct Found { at: u32 why: Why nth: u32 = 0 }
+
+// What a call is told of the function that it calls: its parameters and its results, or none for one that is not
+// known, as a function outside of the module.
+struct Callee { params: [Pir.Param] = [] outcomes: [Pir.Outcome] = [] is_known: bool = false }
+
+// The function that [symbol] names, by [rows]: for each symbol the row of its function in [m], from 1, or 0.
+positional fn callee(m: &Pir.Module, rows: [u32], symbol: u32) -> Callee {
+  let row = rows[symbol] else 0
+  let own = m.functions.get(i64(row) - 1) else { return Callee() }
+  return Callee(
+    params = own.params.each(m.params.used()),
+    outcomes = own.gives.each(m.outcomes.used()),
+    is_known = true,
+  )
+}
+
+/// Where an address leads: nowhere that hides a secret, into what the value [Info.root] began, or into one of several.
+export enum Leads: u8 { nowhere = 0 inside = 1 anywhere = 2 }
+
+/// What is known of a value.
+export struct Info {
+  secret: bool = false
+  given: bool = false          // Whether somebody said that it is a secret ([hide]): no step takes that back.
+  shown: bool = false          // Whether somebody said where it leads ([show]).
+  reads: bool = false          // Of a root: a parameter of which the function only reads what lies behind it.
+  leads: Leads = .nowhere
+  exact: bool = false          // Whether [at] is how far into the memory of [root] it leads.
+  holds: bool = false          // Of a buffer without a shape: a secret was stored there.
+  root: u32 = nowhere
+  at: i64 = 0
+  shape: u32 = 0               // Of a root: how the secrets lie behind it, or 0.
+}
+
+/// What is known of the values of one function.
+export struct Flow {
+  infos: Lists.List(Info)
+  ranges: Lists.List(Hidden.Range)
+  changed: bool
+  done: u32                    // How many steps were looked at.
+  is_on: bool                  /// Whether any value of the function is a secret, as far as it was followed.
+  /// Whether memory takes a secret only where a shape says so, as the checker has it of a source: there every buffer
+  /// has a type. Behind the passes a buffer of the frame without a shape takes what is put there.
+  strict: bool
+}
+
+/// Forgets what was known: another function begins.
+export positional fn begin(f: &Flow, room: &Supplies.Supply) {
+  Edited.begin_again(&f.infos, &room)
+  Edited.begin_again(&f.ranges, &room)
+  f.changed = false
+  f.done = 0
+  f.is_on = false
+  f.strict = false
+}
+
+positional fn info(f: &Flow, value: u32) -> Info { return f.infos.get(value) else Info() }
+
+// What is known of [value], or of what stands for it where the code is still being written ([Edited.replace]).
+positional fn known(f: &Flow, c: &Edited.Code, value: u32) -> Info { return f.info(c.stand(value)) }
+
+/// Whether [value] is a secret, by what was followed.
+export positional fn is_secret(f: &Flow, value: u32) -> bool { return f.info(value).secret }
+
+// Has room for what is known of each value of [c].
+positional fn fit(f: &Flow, c: &Edited.Code) {
+  while f.infos.count < c.values.count and not c.room.short bound nowhere { c.room.push(&f.infos, Info()) }
+}
+
+// Notes [now] of the value [value]. What was a secret stays one, and a buffer that held one goes on to hold it.
+positional fn note(f: &Flow, value: u32, now: Info) {
+  let own = &f.infos.used()[value] else { return }
+  var made = now
+  made.given = own.given
+  made.shown = own.shown
+  made.reads = now.reads or own.reads
+  made.secret = now.secret or own.secret or own.given
+  made.holds = now.holds or own.holds
+  if made.shape == 0 { made.shape = own.shape }
+  if own.shown {
+    // What somebody said that it shows stays so.
+    made.leads = own.leads
+    made.root = own.root
+    made.at = own.at
+    made.exact = own.exact
+  }
+  if made == own { return }
+  if made.secret { f.is_on = true }
+  own = made
+  f.changed = true
+}
+
+/// Says that [value] is a secret, whatever it is worked out of: one that the source declares so.
+export positional fn hide(f: &Flow, c: &Edited.Code, value: u32) {
+  f.fit(&c)
+  if let own = &f.infos.used()[value] {
+    own.given = true
+    own.secret = true
+  }
+  f.is_on = true
+}
+
+/// Says that [value] is an address of memory whose secrets lie as [shape] says, whatever step gave it.
+export positional fn show(f: &Flow, c: &Edited.Code, value: u32, shape: u32) {
+  f.fit(&c)
+  if let own = &f.infos.used()[value] {
+    own.shown = true
+    own.leads = .inside
+    own.root = value
+    own.at = 0
+    own.exact = true
+    own.shape = shape
+  }
+  f.is_on = true
+}
+
+/// Forgets what was worked out, and keeps what [hide] and [show] said: the steps may have changed since.
+export positional fn forget(f: &Flow) {
+  for k in 0..f.infos.count {
+    let own = &f.infos.used()[k] else { break }
+    if own.given or own.shown {
+      own.holds = false
+      own.secret = own.given
+      continue
+    }
+    own = Info()
+  }
+  f.done = 0
+}
+
+// How much of the bytes `from..to` behind the root [root] is secret: none where nobody knows the place, and all of a
+// buffer without a shape that a secret went into.
+positional fn much(
+  f: &Flow,
+  c: &Edited.Code,
+  m: &Pir.Module,
+  root: Info,
+  from: i64,
+  to: i64,
+  exact: bool,
+) -> Hidden.Much {
+  if root.shape == 0 { return if root.holds then .all else .nothing }
+  let all = Hidden.much(&m, root.shape)
+  if all != .some { return all }
+  // An access by an index goes to an array, and a struct with secrets has no public one.
+  if not exact or from < 0 { return .all }
+  let size = Hidden.bytes(&m, root.shape)
+  if size == 0 { return .all }
+  // What shows several elements shows each as the shape has it.
+  let low = u64(from) % size
+  let high = sat(low + u64(clamp(sat(to - from), 0, 1 << 40)))
+  if high > size { return .some }
+  f.ranges.count = 0
+  Hidden.ranges(&m, &c.room, root.shape, 0, &f.ranges)
+  var covered: u64 = 0
+  for r in f.ranges.used() {
+    let a = max(r.from, low)
+    let b = min(r.to, high)
+    if a < b { covered = sat(covered + (b - a)) }
+  }
+  return if covered == 0 then .nothing else if covered >= high - low then .all else .some
+}
+
+// The bytes that a value of [type] has in memory.
+positional fn size_of(type: Pir.Type) -> i64 { return i64(type.kind.bytes()) * max(type.lanes, 1) }
+
+// Whether the step [step], which stands at [at], takes a time that depends on what it reads at [nth]: an operation that the processor has no
+// instruction for whose time is the same for all operands (`Instructions.Timing`), or one that the back end makes of
+// jumps.
+positional fn varies(c: &Edited.Code, step: Pir.Step, at: u32, nth: u32) -> bool {
+  let op = step.op
+  let type = c.type(c.read_at(at, 0))
+  let kind = type.kind
+  // Numbers with a point: fixed-point ones are held to their ends by jumps, and the others take longer for some.
+  if kind.is_fixed() or Kinds.is_float(of = kind) { return op != .select and not op.is_comparison() }
+  if step.mode == .saturate { return true }
+  if op == .divide or op == .remainder {
+    // By a number that the code states it becomes a product.
+    let by = c.maker(c.read_at(at, 1))
+    return by == nowhere or c.step(by).op != .constant or nth == 1
+  }
+  // A shift by a count of zero takes another time than one by any other.
+  if op.within(.shift_left, .rotate_right) { return nth == 1 }
+  // Products of lanes retire late for some numbers unless MXCSR says otherwise.
+  if op == .multiply and type.lanes > 1 { return true }
+  return op == .deposit
+      or op == .gather
+      or op == .checksum
+      or op == .root
+      or op == .whole_root
+      or op == .count_ones
+      or op == .leading_zeros
+      or op == .trailing_zeros
+      or op == .direction
+      or op == .hash_values
+      or op == .rank
+      or op == .narrow
+      or op == .round
+      or op == .floor
+      or op == .lanes_ones
+      or op == .lanes_zeros
+      or op == .lanes_roots
+      or op == .lanes_pairs
+      or op == .lanes_upper
+      or op == .lanes_squeeze
+      or op == .lanes_pack
+      or op == .bytes_pack
+      or op.within(.shade_root, .shade_nearest)
+}
+
+// What the result [nth] of the step [at] is, by what is known of what it reads.
+positional fn made_by(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u32, nth: u32) -> Info {
+  let step = c.step(at)
+  let op = step.op
+  let reads = c.reads(at)
+  let value = c.give_at(at, nth)
+  let first = f.known(&c, reads[0] else nowhere)
+  if op == .constant or op == .address or op == .processor or op == .enabled_state or op == .stamp {
+    return Info()
+  }
+  if op == .stack { return Info(leads = .inside, exact = true, root = value, shape = step.shape) }
+  if op == .offset {
+    var made = first
+    made.shape = 0
+    made.holds = false
+    made.given = false
+    made.shown = false
+    made.exact = first.exact and step.extra.count == 0
+    made.at = wrap(first.at + step.number)
+    return made
+  }
+  if op == .index {
+    let by = f.known(&c, reads[1] else nowhere)
+    return Info(secret = first.secret or by.secret, leads = first.leads, root = first.root)
+  }
+  if op == .load or op == .load_lanes or op.within(.exchange, .exchange_if) {
+    // What is read is a secret by where it lies. An address that was read leads to nothing that hides one: no view
+    // of secrets is kept in memory.
+    var secret = first.secret
+    for k in 1..length(reads) { secret = secret or f.known(&c, reads[k]).secret }
+    if first.leads == .anywhere { secret = true }
+    if first.leads == .inside {
+      let root = f.known(&c, first.root)
+      let from = wrap(first.at + step.number)
+      secret = secret or f.much(&c, &m, root, from, sat(from + size_of(c.type(value))), first.exact) != .nothing
+    }
+    return Info(secret = secret)
+  }
+  if op == .call {
+    let outcome = callee(&m, rows, step.symbol).outcomes[nth] else Pir.Outcome()
+    if outcome.hides != 0 { return Info(secret = outcome.secret, leads = .inside, root = value, shape = outcome.hides) }
+    return Info(secret = outcome.secret)
+  }
+  if op == .call_pointer or op == .split or op == .reveal { return Info() }
+  if op == .branch {
+    // What either way gives, and a secret if the way was chosen by one.
+    var made = Info(secret = first.secret)
+    for region in stack([step.region, step.other]) {
+      if region == 0 { continue }
+      let given = f.known(&c, c.end_read(region, nth))
+      made = joined(made, given)
+    }
+    return made
+  }
+  if op == .loop {
+    let slots = stack(Lists.List(Edited.Slot))
+    c.slots(at, &slots)
+    let slot = slots.get(nth) else { return Info() }
+    return joined(f.known(&c, slot.start), f.known(&c, slot.next))
+  }
+  if op == .select {
+    var made = joined(f.known(&c, reads[1] else nowhere), f.known(&c, reads[2] else nowhere))
+    made.secret = made.secret or first.secret
+    return made
+  }
+  if op == .prove or op == .convert or op == .wrap or op == .raw {
+    // The same number under another name or in another type: an address stays what it is.
+    var made = first
+    made.shape = 0
+    made.holds = false
+    made.given = false
+    made.shown = false
+    return made
+  }
+  var made = Info()
+  for one in reads {
+    let own = f.known(&c, one)
+    made.secret = made.secret or own.secret
+    // What is worked out of an address may still lead where that did.
+    if own.leads != .nowhere { made = joined(made, Info(leads = .anywhere)) }
+  }
+  if made.leads != .nowhere and (op == .add or op == .subtract) and length(reads) == 2 {
+    let other = f.known(&c, reads[1])
+    if first.leads == .inside and other.leads == .nowhere {
+      return Info(secret = made.secret, leads = .inside, root = first.root)
+    }
+  }
+  return made
+}
+
+// What is either [a] or [b].
+positional fn joined(a: Info, b: Info) -> Info {
+  var made = Info(secret = a.secret or b.secret)
+  if a.leads == .nowhere and b.leads == .nowhere { return made }
+  if a.leads == .nowhere or b.leads == .nowhere {
+    let one = if a.leads == .nowhere then b else a
+    made.leads = one.leads
+    made.root = one.root
+    made.at = one.at
+    made.exact = one.exact
+    return made
+  }
+  if a.leads == .inside and b.leads == .inside and a.root == b.root {
+    made.leads = .inside
+    made.root = a.root
+    made.exact = a.exact and b.exact and a.at == b.at
+    made.at = a.at
+    return made
+  }
+  made.leads = .anywhere
+  return made
+}
+
+// Looks at the step [at]: what it gives, what its regions begin with, and what it leaves in memory.
+positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u32) {
+  let step = c.step(at)
+  let op = step.op
+  if op == .nothing { return }
+  let reads = c.reads(at)
+  for nth in 0..step.results.count { f.note(c.give_at(at, nth), f.made_by(&c, &m, rows, at, nth)) }
+  if op == .loop {
+    // What a turn begins with is what the loop began with, or what the turn before left.
+    let slots = stack(Lists.List(Edited.Slot))
+    c.slots(at, &slots)
+    for slot in slots.used() { f.note(slot.param, joined(f.known(&c, slot.start), f.known(&c, slot.next))) }
+  }
+  if op == .store or op == .store_lanes or op.within(.exchange, .exchange_if) {
+    // A secret that goes into a buffer without a shape is held there from then on.
+    let value = f.known(&c, reads[if op == .store or op == .store_lanes then 0 else 1] else nowhere)
+    let to = f.known(&c, reads[if op == .store or op == .store_lanes then 1 else 0] else nowhere)
+    if value.secret and to.leads == .inside and not f.strict {
+      let root = f.known(&c, to.root)
+      if root.shape == 0 and not root.holds {
+        var held = root
+        held.holds = true
+        f.note(to.root, held)
+      }
+    }
+  }
+  if op == .call {
+    // A buffer that is handed to a function which may write secrets there holds some from then on. One that only
+    // reads it leaves it as it was.
+    let own = callee(&m, rows, step.symbol)
+    for k in 0..length(reads) {
+      let param = own.params[k] else Pir.Param()
+      let to = f.known(&c, reads[k])
+      if param.hides == 0 or param.reads or to.leads != .inside or f.strict { continue }
+      let root = f.known(&c, to.root)
+      if root.shape == 0 and not root.holds {
+        var held = root
+        held.holds = true
+        f.note(to.root, held)
+      }
+    }
+  }
+}
+
+/// Works out which values of [c] are secrets, from its parameters [params] on: all of them, until nothing changes any
+/// more. [rows] says for each symbol of [m] which function it is, from 1, or 0: what such a function takes and gives is
+/// read there. What [hide] said of a value stays.
+export positional fn follow(f: &Flow, c: &Edited.Code, m: &Pir.Module, params: [Pir.Param], rows: [u32]) {
+  f.fit(&c)
+  let given = c.params(0)
+  for k in 0..length(given) {
+    let own = params[k] else Pir.Param()
+    let is_address = c.type(given[k]).kind == .ptr
+    var made = Info(secret = own.secret)
+    if is_address {
+      made.leads = .inside
+      made.exact = true
+      made.root = given[k]
+      made.shape = own.hides
+      made.reads = own.reads
+    }
+    f.note(given[k], made)
+  }
+  // Most of what a step reads was made by a step before it, so a walk in their order settles all but what loops carry.
+  for _ in 0..c.steps.count + 2 {
+    f.changed = false
+    for at in 0..c.steps.count { f.look(&c, &m, rows, at) }
+    if not f.changed { break }
+  }
+  f.done = c.steps.count
+}
+
+/// The same for the steps that came since the last time, where the function is still being written. What a later step
+/// makes of an earlier value is not known before that step is there.
+export positional fn follow_on(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32]) {
+  f.fit(&c)
+  for at in f.done..max(f.done, c.steps.count) { f.look(&c, &m, rows, at) }
+  f.done = c.steps.count
+}
+
+// Whether the bytes that the parameter [param] of a function reaches behind the address [to] are secret and public
+// as that function takes them.
+positional fn fits(f: &Flow, c: &Edited.Code, m: &Pir.Module, param: Pir.Param, to: Info) -> bool {
+  if to.leads == .nowhere { return true }
+  if to.leads == .anywhere { return param.hides != 0 }
+  let root = f.known(&c, to.root)
+  let takes = Hidden.much(&m, param.hides)
+  let size = i64(min(if param.hides != 0 then Hidden.bytes(&m, param.hides) else param.holds, 1 << 40))
+  let end = sat(to.at + max(size, 1))
+  let has = f.much(&c, &m, root, to.at, end, to.exact and param.times == nowhere)
+  if takes == .nothing { return has == .nothing }
+  // A buffer without a shape takes what is put there, and public bytes may be read as secret ones.
+  if root.shape == 0 or has == .nothing { return true }
+  if takes == .all { return has == .all }
+  // A struct with secret and public members is taken as the struct that it is: equal shapes are one row. One that lies
+  // in another has to hide the same bytes there.
+  if not to.exact or to.at < 0 { return false }
+  return (to.at == 0 and root.shape == param.hides) or f.same_within(&c, &m, root.shape, u64(to.at), param.hides)
+}
+
+// Whether the shape [whole] hides, from its byte [at] on, just the bytes that the shape [like] hides.
+positional fn same_within(f: &Flow, c: &Edited.Code, m: &Pir.Module, whole: u32, at: u64, like: u32) -> bool {
+  f.ranges.count = 0
+  Hidden.ranges(&m, &c.room, whole, 0, &f.ranges)
+  let split = f.ranges.count
+  Hidden.ranges(&m, &c.room, like, at, &f.ranges)
+  let all = f.ranges.used()
+  let end = sat(at + Hidden.bytes(&m, like))
+  var there: u64 = 0
+  for i in 0..split {
+    let r = all[i] else Hidden.Range(from = 0, to = 0)
+    let a = max(r.from, at)
+    let b = min(r.to, end)
+    if a < b { there = sat(there + (b - a)) }
+  }
+  var wanted: u64 = 0
+  var both: u64 = 0
+  for j in split..max(split, f.ranges.count) {
+    let w = all[j] else Hidden.Range(from = 0, to = 0)
+    wanted = sat(wanted + sat(w.to - w.from))
+    for i in 0..split {
+      let r = all[i] else Hidden.Range(from = 0, to = 0)
+      let a = max(r.from, w.from)
+      let b = min(r.to, w.to)
+      if a < b { both = sat(both + (b - a)) }
+    }
+  }
+  return there == wanted and both == wanted
+}
+
+/// Whether [value] may be handed to a function that takes it as [param] says: a secret only as one, and an address only
+/// where the bytes behind it are secret and public as that function has them.
+export positional fn fits_param(f: &Flow, c: &Edited.Code, m: &Pir.Module, param: Pir.Param, value: u32) -> bool {
+  let own = f.known(&c, value)
+  return (not own.secret or param.secret) and f.fits(&c, &m, param, own)
+}
+
+/// Puts each step of [c] that breaks a rule behind [found], by what [follow] found out. [outcomes] are what the
+/// function gives. What a call hands over is held to the function that [rows] has for it if [calls], and else left to
+/// whoever knows the functions otherwise, as the checker does by their types.
+export positional fn find(
+  f: &Flow,
+  c: &Edited.Code,
+  m: &Pir.Module,
+  outcomes: [Pir.Outcome],
+  rows: [u32],
+  calls: bool,
+  found: &Lists.List(Found),
+) {
+  for at in c.order(0) {
+    let step = c.step(at)
+    let op = step.op
+    let reads = c.reads(at)
+    let first = f.known(&c, reads[0] else nowhere)
+    if op == .branch and first.secret { c.room.push(&found, Found(at = at, why = .asks)) }
+    if op == .next and step.traits & .optional != .none {
+      let last = f.known(&c, reads[length(reads) - 1] else nowhere)
+      if last.secret { c.room.push(&found, Found(at = at, why = .asks, nth = wrap(u32(length(reads)) - 1))) }
+    }
+    if op == .fault and first.secret { c.room.push(&found, Found(at = at, why = .address)) }
+    if op == .index or op == .lookup {
+      let by = f.known(&c, reads[if op == .index then 1 else 0] else nowhere)
+      if by.secret { c.room.push(&found, Found(at = at, why = .address, nth = if op == .index then 1 else 0)) }
+    }
+    let is_store = op == .store or op == .store_lanes
+    if op == .load or op == .load_lanes or is_store or op.within(.exchange, .exchange_if) {
+      let nth: u32 = if is_store then 1 else 0
+      let to = f.known(&c, reads[nth] else nowhere)
+      if to.secret { c.room.push(&found, Found(at = at, why = .address, nth = nth)) }
+      // A mask says which lanes of memory are touched.
+      if op == .load_lanes and f.known(&c, reads[1] else nowhere).secret {
+        c.room.push(&found, Found(at = at, why = .address, nth = 1))
+      }
+      if op == .store_lanes and f.known(&c, reads[2] else nowhere).secret {
+        c.room.push(&found, Found(at = at, why = .address, nth = 2))
+      }
+      if op != .load and op != .load_lanes {
+        // What a parameter shows for reading only is not written: its caller counts on that.
+        if to.leads == .inside and f.known(&c, to.root).reads {
+          c.room.push(&found, Found(at = at, why = .stored, nth = nth))
+        }
+        let from: u32 = if is_store then 0 else 1
+        let stored = reads[from] else nowhere
+        let fits = f.takes(&c, &m, to, wrap(to.at + step.number), size_of(c.type(stored)))
+        if f.known(&c, stored).secret and not fits { c.room.push(&found, Found(at = at, why = .stored, nth = from)) }
+      }
+      continue
+    }
+    if op == .call {
+      if not calls { continue }
+      let to = callee(&m, rows, step.symbol)
+      for k in 0..length(reads) {
+        let param = to.params[k] else Pir.Param()
+        let own = f.known(&c, reads[k])
+        let fits = (not own.secret or (param.secret and to.is_known)) and f.fits(&c, &m, param, own)
+        if not fits { c.room.push(&found, Found(at = at, why = .handed, nth = wrap(u32(k)))) }
+      }
+      continue
+    }
+    if op == .call_pointer or op == .split {
+      if f.is_on { c.room.push(&found, Found(at = at, why = .through)) }
+      continue
+    }
+    if op == .leave {
+      for k in 0..length(reads) {
+        let outcome = outcomes[k] else Pir.Outcome()
+        let own = f.known(&c, reads[k])
+        let leads = own.leads == .anywhere
+            or (own.leads == .inside and f.much(&c, &m, f.known(&c, own.root), 0, 1, false) != .nothing)
+        if (own.secret and not outcome.secret) or (leads and outcome.hides == 0) {
+          c.room.push(&found, Found(at = at, why = .returned, nth = wrap(u32(k))))
+        }
+      }
+      continue
+    }
+    if op == .loop or op == .yield or op == .next or op == .select or op == .branch or op == .stack { continue }
+    for k in 0..length(reads) {
+      if f.known(&c, reads[k]).secret and varies(&c, step, at, wrap(u32(k))) {
+        c.room.push(&found, Found(at = at, why = .timing, nth = wrap(u32(k))))
+        break
+      }
+    }
+  }
+}
+
+// Whether the [size] bytes from [from] on behind the address [to] may take a secret: memory that the source declares
+// secret there, or a buffer of the frame that nothing is declared of.
+positional fn takes(f: &Flow, c: &Edited.Code, m: &Pir.Module, to: Info, from: i64, size: i64) -> bool {
+  if to.leads != .inside { return false }
+  let root = f.known(&c, to.root)
+  if root.shape == 0 { return not f.strict and (root.holds or c.step(c.maker(to.root)).op == .stack) }
+  return f.much(&c, &m, root, from, sat(from + size), to.exact) == .all
+}
+
+/// The buffers of [c] that a secret may go into though no type says so, by the steps that make them: these are erased
+/// before the function returns, as those with a shape are.
+export positional fn held(f: &Flow, c: &Edited.Code, to: &Lists.List(u32)) {
+  for at in 0..c.steps.count {
+    let step = c.step(at)
+    if step.op != .stack or step.shape != 0 { continue }
+    if f.known(&c, c.result(at)).holds { c.room.push(&to, at) }
+  }
+}

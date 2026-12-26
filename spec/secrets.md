@@ -1,0 +1,186 @@
+# Secrets
+
+A key, a token or a tag is a secret. Code that holds one takes the same time
+and touches the same memory whatever the secret is. `puckc` checks that on
+every build, of the source, of its own steps and of the machine code that it
+made, and refuses a program that fails. This page says what is guaranteed,
+what is assumed, and which tests validate it. It is checked on every build and
+validated by these tests. It is not a theorem.
+
+## 1. In a source
+
+`secret` stands before the type of a whole number of up to 128 bits or of a
+truth value. Arrays, views and structs are secret by what they hold.
+
+```puck
+fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
+  var differ: secret u8 = 0
+  for i in 0..16 { differ = differ | (a[i] ^ b[i]) }
+  return reveal(differ == 0)
+}
+```
+
+- A parameter, a result, a variable and a place in memory say `secret` in their type.
+  A number that is worked out of a secret is a secret, whatever a type says.
+- A public value goes where a secret is due. A view that only reads may show
+  public numbers as secret ones. A view that is written through says exactly what its buffer says.
+- `reveal(x)` gives a secret as a public value: a whole number of up to 64 bits,
+  a truth value, or a view of whole numbers. It is the one way, and it is a call
+  that is never put into its caller, so each one stands in the machine code.
+- `if c then a else b` as a value runs both sides for a secret `c` and has no jump.
+  `c and d` and `c or d` ask both. Each side can run where the other is meant:
+  it reads no memory, writes nothing, calls nothing and cannot fail.
+- `a == b` of two arrays or views of secrets looks at all bytes and gives a secret.
+  Lengths and the counts of loops are public.
+- `erase(&v)` writes zeros over what a view shows, and no pass leaves them out.
+  A buffer of the frame whose type holds a secret is erased before every return.
+- `fn f(bytes: [B]) where B in u8, secret u8` is written once and made twice,
+  for public bytes and for secret ones. `secret_as(B, u32)` is a `u32` that is a
+  secret if `B` is, also in a struct that leaves `B` open.
+
+The checker refuses, each with a message and a program in `puckc explain`:
+
+| Code | Refused |
+|---|---|
+| SEC01 | A statement `if`, `while`, `for` or `match` that asks a secret, and a `break` or `return` that hangs on one. |
+| SEC02 | An index, the end of a slice or an address that comes from a secret. |
+| SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
+| SEC04 | A secret that goes into a parameter, a result or memory whose type is public. |
+| SEC05 | `secret` before another type. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
+| SEC06 | A side of a choice by a secret that cannot run where the other is meant. |
+| SEC07 | A secret for the open type of a function that decides by `==`, `rank` or `hash` of it. |
+| SEC08 | `erase` or `reveal` of something that it does not take. |
+| SEC09 | A call through an address in a function that holds a secret, which asking a source for room is too. |
+
+A member that is read through a variable index into a row of structs with
+secret and public members counts as a secret.
+
+## 2. What is guaranteed
+
+For every function that takes, gives or holds a secret, in every image that
+`puckc` makes for x86-64, of ISA 1 and of ISA 2, on Windows and on Linux:
+
+1. No jump, and no call or return, goes by a secret.
+2. No address of memory that is read or written is made from a secret.
+3. Every instruction that reads a secret is one whose time the table of
+   `Instructions` calls the same for all operands ([§5](#5-the-instructions)).
+4. No function is called through an address.
+5. A buffer of the frame that held a secret holds zeros when the function returns.
+
+The check that carries this reads the bytes of the function as they go into
+the image, after every pass and after the emitter (`Leaks`). It follows
+registers, flags, vector and mask registers, the words of the frame and what
+each memory operand leads to, and refuses the image with `SEC20`, the function,
+the instruction and its place. It runs again for code that was kept from an
+earlier build. Two checks stand before it, so that an author hears of a fault
+in terms of the source and a fault of a pass is found at that pass:
+
+- The checker holds the source to [§1](#1-in-a-source) (`Hides`, `Secrecy`).
+- The back end follows the secrets through the steps of the function anew behind
+  each pass, and names the pass that left a step which would tell of one (`SEC10`).
+  A function with secrets gets no pass that makes a jump of a choice, leaves a
+  loop early, joins neighbours in memory into one wider number or takes a buffer
+  out of the frame, and it is never put into a caller: a call says which of its
+  operands are secrets.
+
+A function without a secret in what it takes, gives and holds is compiled as
+if the language had none. A page of the web and the interpreter get the first
+two checks only: nobody can say of an engine of WebAssembly what its machine
+code does.
+
+## 3. What is assumed
+
+1. **The processor.** An instruction that the table calls the same for all
+   operands is so on the processor that runs it. Intel publishes such a list,
+   and a mode that a system can set. AMD publishes none, for Zen 2 and for
+   Zen 4 as for the others. For the processors that Puck is made for, the
+   guarantee therefore holds under this assumption, and
+   [`tools/sametime`](../tools/sametime/sametime.puck) measures it
+   ([§6](#6-tests)).
+2. **Memory.** An access lands inside the object that its address was made
+   from, and an access by an index lands in the array that it indexes. The
+   checker proves this of a source. Three shapes are known in which a module
+   that is not `raw` can still make up a view today, and until they are closed
+   the proof has these holes: an arena laid over bytes that the module still
+   holds, of which a room then hands out memory of another type, while the
+   bytes are written through the first name; a member with a declared range
+   that is given a number outside it the same way; and a copy of an arena, put
+   back later, that hands the same bytes out twice. Bytes that are secret
+   cannot be reached so, since a buffer of secrets is not a buffer of bytes
+   for an arena (`SEC04`). Public memory that is made up so may be read as
+   something that it is not.
+3. **A `raw` module** says what lies behind an address. What it calls a secret
+   is one, and what it calls public is public.
+4. **The system and other programs.** What the system does with the memory of
+   a process, a page that is written to disk, a core dump and a debugger are
+   outside.
+5. **What a processor guesses.** Code that runs ahead of a jump that was
+   guessed wrong may touch memory by a secret. Nothing here hinders that.
+6. **Other channels.** Power, radiation, sound and faults are outside.
+
+## 4. What is not held
+
+- A secret that a register or a word of the frame held, where the compiler put
+  it aside, stays there until something else comes. Only buffers are erased.
+- Whether a value is a secret at all is public: the lengths of views, the
+  counts of loops, which function runs.
+- A function of another image, of the system or of a host takes no secret. A
+  call that hands one out is refused.
+- A whole number of 256 bits, a fixed-point or a floating-point number is no
+  secret. `P384.verify` works on public values and takes a time that depends on them.
+- A number that a source calls `secret` though it was worked out of public
+  ones is a secret for the checker. The two later checks know only what a
+  function takes, gives and holds, and treat it as public.
+
+## 5. The instructions
+
+[`Instructions`](../src/compiler/instructions.puck) has for each instruction
+which operands it reads and writes, and behind `@` what is known of its time:
+
+| Letter | Meaning | Source of the claim |
+|---|---|---|
+| `I` | The same time for all operands. | Intel, *Data Operand Independent Timing Instructions*, the list as of February 2026. |
+| `K` | The VEX form of an instruction that the list has without it: `movss`, `movups`, `movupd`, `movaps`, `xorps`. | No list. Taken as the same, since they move or combine bits as their listed forms do. An assumption of its own. |
+| `M` | The same time only with another setting of MXCSR than the ABI has. | Intel, the list of instructions whose time depends on MXCSR. Counted as depending on its operands. |
+| `D` | Depends on its operands: `div`, `idiv`, the x87 and scalar floating-point instructions, `sqrt`. | Intel and AMD say so. |
+| `n` | Reads no operand whose value matters here: jumps, `call`, `ret`, `nop`. | By what the instruction does. |
+| none | Not listed. Counted as depending on its operands. | |
+
+A shift or a rotation by `cl` counts as depending on the count, since a count
+of zero takes another time. `rcl` and `rcr` are not listed. A masked load or
+store touches memory by its mask, so the mask is no secret.
+
+## 6. Tests
+
+`puckc check` and the check before a merge run all of these.
+
+- **Sources that are refused.** `explain/SEC01.puck` to `SEC09.puck`, each with
+  its correction, and `cases/refused/SEC*.puck`.
+- **Steps and bytes that are refused** ([`LeakTrials`](../src/compiler/leak_trials.puck)).
+  A jump by a secret bit, a table read at a secret byte, a comparison of tags
+  that leaves at the first difference, a division of a secret and a loop that
+  turns as often as a secret says are written as steps, where the checker has
+  no say. The back end refuses each. With the back end switched off, the check
+  of the bytes refuses each by itself, for ISA 1 and ISA 2. A loop that the
+  pass `Loops.leave` would have leave early, and a buffer that is not erased,
+  are refused by the bytes too.
+- **Hand-written bytes** in [`Leaks`](../src/compiler/leaks.puck): code that
+  differs from good code in one instruction.
+- **Two runs.** `check` runs each `property` that takes secrets twice more as
+  machine code, for ISA 1 and ISA 2, one instruction at a time: with the same
+  public numbers and lengths, and with other secrets the second time (drawn
+  anew, all equal, all least, all greatest, for the first four inputs that
+  hold). It writes down each instruction and the general registers in front of
+  it ([`TwoRuns`](../src/compiler/two_runs.puck)), and fails the block if the
+  two runs differ in the instructions that ran, in the address of a memory
+  operand, or in what an instruction reads whose time depends on its operands.
+  It follows the first 20,000 instructions of a run, and stops where a secret
+  is revealed. It does not see operands in memory or in vector registers.
+  [`TwoRunTrials`](../src/compiler/two_run_trials.puck) runs the five faulty
+  functions above, made with the checks switched off, and sees each differ in
+  its way, and the good ones run the same.
+- **Measurement.** `tools/sametime` times each instruction that the compiler
+  emits, and the functions of the library that hold secrets, for a fixed
+  operand against drawn ones (Welch's t-test, as dudect does), by the cycle
+  counter of the core. It says `same` or `differs` for one processor in one
+  run. It is evidence and no guarantee.
