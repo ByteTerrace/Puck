@@ -22,6 +22,7 @@ import Edges
 import Edited
 import Evaluator
 import Facts
+import Hidden
 import Lists
 import Loops
 import Pir
@@ -77,6 +78,10 @@ export enum Limit: u8 {
   growth_of_leaf = 12  /// and that of a function without loops and calls.
   aside = 13           /// It only calls others, on the side of a branch that seldom runs ([stays_aside]).
   part = 14            /// The caller needs few of its results ([narrow]).
+  /// It takes or gives a secret (`spec/secrets.md`). A call says which of its operands and results are secrets, and the
+  /// steps of the function in a caller would say nothing of it: a key that the caller read as public bytes would be
+  /// public there.
+  secret = 15
 }
 
 /// What the limits said of the calls of one function in another: how many went in at once, and how many of those that
@@ -222,6 +227,7 @@ export positional fn gather(
     own.bar = if said & .stays == .stays then .kept
         else if one.depth != 0 then .recursive
         else if any(for s in body.steps { s.op == .stack }) then .buffers
+        else if Hidden.is_signed(&m, one) then .secret
         else .none
     own.apart = own.bar != .none
     count_calls(&all, &body)

@@ -32,6 +32,10 @@ export struct Note {
   disp: i32 = 0        /// The offset in the memory operand.
   label: u32 = 0
   what: What = .instruction
+  /// The buffer of the frame that its memory operand lies in, from 1, in a function that has to do with secrets, or 0.
+  /// The offset does not say it: one with an index can lie outside of its buffer. Two notes that differ in this alone
+  /// are not the same, so nobody joins them. It stands where the row left a byte free, so a note stays 32 bytes.
+  buffer: u8 = 0
   row: u16 = 0         /// The first row of its name,
   member: u8 = 0       /// and which of the family there it is.
   size: u8 = 4         /// The bytes that it works on, or those of its vectors.

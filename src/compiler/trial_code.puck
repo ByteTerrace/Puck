@@ -40,6 +40,7 @@ import Lists
 import Merged
 import Pages
 import Pir
+import Routines
 import Spans
 import SplitMix64
 import Supplies
@@ -48,6 +49,7 @@ import TrialDesks
 import TrialPages
 import TrialPasses
 import TrialWeb
+import TwoRuns
 import Views
 import WasmModules
 
@@ -85,6 +87,11 @@ export struct Host {
   /// What code is told that asks the processor. It also says who made that and which one it is: the approximate steps
   /// of two makers give other floating-point numbers.
   answers: Answered.Answers
+  /// How many instructions of a call the host can write down while they run one at a time ([run_recorded]), or 0 where
+  /// it cannot: in a page, and on a system that does not stop behind an instruction.
+  traces: u64 = 0
+  /// `fn(asked: ptr)`: does what a block asks of whoever tries it ([Asked]), or null.
+  asks: ptr = null
 }
 
 /// Whether [host] can run code.
@@ -120,6 +127,57 @@ export struct Ended {
   address: u64         /// Where the memory lies that the call could not use, for a fault of that kind.
   steps: u64           /// [Host.steps].
   is_cut: bool         /// Whether the call had more instructions than those.
+  /// Room for the words of those instructions ([TwoRuns.record_words] for each), or null, and how many of them the host
+  /// wrote down there.
+  records: ptr
+  recorded: u64
+}
+
+/// What a block can ask of whoever tries it ([ask]). Only a trial of the compiler itself does: it has made machine code
+/// in the block, and no block can make memory executable or hear what the processor says behind an instruction.
+export enum Asks: u8 {
+  /// Puts the [Asked.count] bytes of code at [Asked.code] where they can run. [Asked.at] is their address then, or
+  /// null.
+  place = 0
+  /// Calls the code [Asked.enters] bytes behind [Asked.at] with the four numbers [Asked.given], on the stack of the
+  /// block and one instruction at a time, and writes these down in [Asked.records], which has room for [Asked.room] of
+  /// them ([TwoRuns.record_words] words each). [Asked.recorded] says how many were written, [Asked.gave] what the code
+  /// gave, and [Asked.returned] whether it came back without a fault.
+  run = 1
+  release = 2      /// Gives back the memory at [Asked.at].
+}
+
+/// One thing that a block asks, and what came of it.
+export struct Asked {
+  asks: Asks = .place
+  code: ptr = null
+  count: u64 = 0
+  at: ptr = null
+  enters: u64 = 0
+  given: [u64; 4] = [0, 0, 0, 0]
+  records: ptr = null
+  room: u64 = 0
+  recorded: u64 = 0
+  gave: u64 = 0
+  returned: bool = false
+}
+
+// The address of [Host.asks], for the code of a trial that this module is part of: whoever tries the blocks of that
+// code puts it there in front of each block ([clear_cells]). In the compiler as a program nobody does, and neither in
+// the interpreter, so there it is null.
+cell host_asks
+// The name of that cell in the code of a trial, which is that of another module.
+const asks_cell: [u8] = "TrialCode.host_asks"
+
+foreign puck { fn answer(asked: ptr) }
+
+/// Asks whoever tries the block that calls this for [asked]. Returns `false` where nobody answers: in the interpreter,
+/// as WebAssembly, and where the host cannot run code one instruction at a time. A block has nothing to show then.
+export positional fn ask(asked: &Asked) -> bool {
+  let host = load(ptr, address(host_asks))
+  if host == null { return false }
+  answer(at = host, asked = address(asked))
+  return true
 }
 
 /// The end of its pages at which a view lies: no byte behind it can be reached, or none in front of it.
@@ -181,6 +239,8 @@ export struct Image {
   offsets: [u32]       // By block, from 1, or 0 for one that this thread has no stack for,
   stacks: [u64]        // and the most stack that it takes.
   functions: [Linker.Placed]  // Where its functions lie. WebAssembly has none here.
+  module: u64          // The address of the [Pir.Module] that has their names, or 0.
+  asks: u32            // Which of its cells is the one that blocks ask their host by ([ask]), or [nowhere].
   cells: &[u8]         // Its cells.
   from: u64            // Where that lies which the host placed there, without anything that a block wrote since,
   bytes: u64           // how much it is,
@@ -263,6 +323,8 @@ export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies
       offsets = one.offsets,
       stacks = one.stacks,
       functions = one.functions,
+      module = one.module,
+      asks = one.asks,
       cells = view_from_pointer(&[u8], ptr(cells), min(length(one.cells), greatest(u32))),
       from = one.from,
       bytes = one.bytes,
@@ -382,6 +444,8 @@ positional fn lay_web(c: &Code, told: &Texts.Writer) -> bool {
         offsets = c.placed.offsets,
         stacks = [],
         functions = [],
+        module = 0,
+        asks = nowhere,
         cells = c.placed.cells,
         from = 0,
         bytes = 0,
@@ -491,6 +555,10 @@ positional fn lay_out(
     offsets = offsets,
     stacks = stacks,
     functions = from.functions.used(),
+    module = u64(address(m)),
+    asks = if isa == web_isa then nowhere
+        else (first_position(for cell in m.cells.used() where Pir.text(of = &m, symbol = cell) == asks_cell)
+            else nowhere),
     cells = own,
     from = u64(address(bytes)),
     bytes = length(bytes),
@@ -564,10 +632,14 @@ export positional fn lay_elsewhere(c: &Code, image: u32, seed: u64, nth: u32, to
 }
 
 /// Has the cells of the code be zeros, as they are when a program starts. So no block sees what another one left there.
+/// The one by which a block asks its host has the address of that ([ask]).
 export positional fn clear_cells(c: &Code) {
   for k in 0..c.images.count {
     let one = &c.images.used()[k] else { break }
     Views.fill(to = one.cells, value = 0)
+    if c.host.asks == null or one.asks == nowhere { continue }
+    let at = u64(one.asks) * cell_bytes
+    if at + cell_bytes <= length(one.cells) { store(ptr, address(one.cells) + at, c.host.asks) }
   }
 }
 
@@ -613,6 +685,66 @@ export positional fn run(c: &Code, image: u32, nth: u32) {
     if c.placed.is_endless() { c.ended.way = .endless }
     c.ended.address = c.placed.past()
   }
+}
+
+/// Calls the block [nth] with [Code.frame] as [run] does, on a stack of zeros and with its instructions running one at
+/// a time, and has the host write these down in [to] ([TwoRuns]). Returns how many it wrote, which is 0 where the host
+/// cannot ([Host.traces]). [Ended.is_cut] says whether the call had more instructions than [to] has room for.
+export positional fn run_recorded(c: &Code, image: u32, nth: u32, to: &[u64]) -> u64 {
+  let steps = c.ended.steps
+  c.ended.steps = min(c.host.traces, length(to) / TwoRuns.record_words)
+  c.ended.records = address(to)
+  c.ended.recorded = 0
+  // Two runs that are compared begin with the same stack.
+  c.ended.is_first = true
+  if c.ended.steps != 0 { c.run(image, nth) }
+  c.ended.steps = steps
+  c.ended.records = null
+  return min(c.ended.recorded, length(to) / TwoRuns.record_words)
+}
+
+/// The machine code of [image] as it lies in memory, for whoever compares two runs of it.
+export positional fn text_of(c: &Code, image: u32) -> TwoRuns.Code {
+  let one = &c.images.used()[image] else { return TwoRuns.Code(bytes = "", base = 0) }
+  if one.base == 0 { return TwoRuns.Code(bytes = "", base = 0) }
+  let bytes = view_from_pointer([u8], ptr(one.base), min(one.executable, greatest(u32)))
+  let reveal = c.around_named(image, Routines.reveal)
+  let routine: u64 = if reveal.name == "" then 0 else sat(one.base + reveal.begins)
+  return TwoRuns.Code(bytes = bytes, base = one.base, reveal = routine)
+}
+
+/// A function in the code of an image: its name, the byte of the code at which it begins, and how many it has.
+export struct Around { name: [u8] = "" begins: u32 = 0 bytes: u32 = 0 }
+
+// The function [name] of [image], or one without a name if it is not there.
+positional fn around_named(c: &Code, image: u32, name: [u8]) -> Around {
+  let one = &c.images.used()[image] else { return Around() }
+  if one.module == 0 { return Around() }
+  let m = &view_from_pointer(&[Pir.Module], ptr(one.module), 1)[0]
+  for placed in one.functions {
+    if Pir.text(of = &m, symbol = placed.piece.name) != name { continue }
+    return Around(name = name, begins = placed.offset, bytes = wrap(u32(length(placed.piece.bytes))))
+  }
+  return Around()
+}
+
+/// The function of [image] whose code lies at the address [at], or one without a name where none does. Of several
+/// versions that came out the same it is the one that has the code.
+export positional fn around(c: &Code, image: u32, at: u64) -> Around {
+  let one = &c.images.used()[image] else { return Around() }
+  if one.module == 0 or at < one.base { return Around() }
+  let m = &view_from_pointer(&[Pir.Module], ptr(one.module), 1)[0]
+  let offset = at - one.base
+  for placed in one.functions {
+    let end = u64(placed.offset) + length(placed.piece.bytes)
+    if not placed.stands or offset < placed.offset or offset >= end { continue }
+    return Around(
+      name = Pir.text(of = &m, symbol = placed.piece.name),
+      begins = placed.offset,
+      bytes = wrap(u32(length(placed.piece.bytes))),
+    )
+  }
+  return Around()
 }
 
 /// The address of the code of the block [nth] in [image], or null where this thread has no stack for it.

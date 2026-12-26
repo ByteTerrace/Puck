@@ -837,6 +837,17 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
     processor, enabled_state { set_nothing(&w, step) }
     // Nobody waits there for another thread, and no engine leaves out a store.
     pause, keep_stores { }
+    erase {
+      // Zeros over so many bytes of the memory 0.
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      w.word(0)
+      w.get(w.lane_of(w.operand(step, 1), 0).low)
+      w.op_to(.memory_fill, 0)
+    }
+    reveal {
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      w.set(w.slot_of(step.results.at, 0))
+    }
     // The processor says that it does not have them, so only a test asks for these.
     sha_rounds { by_whole(&w, step, "sha_rounds") }
     sha_first { by_whole(&w, step, "sha_first") }

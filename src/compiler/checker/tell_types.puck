@@ -89,6 +89,7 @@ positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth
   if is.form == .entry {
     c.kept.push_all(&to, "fn")
   } else if is.form == .plain {
+    if is.marks & .secret != .none { c.kept.push_all(&to, "secret ") }
     c.kept.push_all(&to, is.kind.name())
     if is.lanes > 1 {
       c.kept.push(&to, 'x')
@@ -166,6 +167,23 @@ export positional fn mismatch(c: &Checking.Checking, node: u32, found: Checking.
   if found.gives == .nothing { return no_value(&c, node) }
   let is = c.row(found.type).is
   let dest = c.row(to).is
+  if is.form == .view and dest.form == .view {
+    // Two views that differ in nothing but that one shows secrets.
+    let a = c.row(is.of).is
+    let b = c.row(dest.of).is
+    let alike = a.form == .plain and b.form == .plain and a.kind == b.kind and a.lanes == b.lanes
+    if alike and a.marks & .secret != b.marks & .secret {
+      stop(
+        &c,
+        node,
+        .SEC04,
+        if a.marks & .secret != .none
+            then "A view of secrets goes into a place that shows what all may read\nnote: What is worked out of a secret is a secret, and stays one until the code says otherwise.\nhelp: Say `secret` in the type of that place. If all may know the bytes, say `reveal(...)`."
+            else "This buffer is public, and the place writes secrets through its view\nnote: Memory keeps a secret only where its type says so.\nhelp: Say `secret` in the type of the buffer, as in `stack([secret u8; 32])`.",
+      )
+      return Checking.Found()
+    }
+  }
   if c.telling and (is.form == .special or dest.form == .special) {
     c.stop(.fault, node)
     return Checking.Found()
@@ -2314,6 +2332,22 @@ export positional fn raw_record(c: &Checking.Checking, node: u32, type: u32) -> 
     "",
   )
   return Checking.Found()
+}
+
+/// What lies behind a cell is another one, so nothing passes the end of it. This is told where a type shows what the
+/// cell holds, since the cell itself names none.
+export positional fn past_cell(c: &Checking.Checking, node: u32, type: u32, bytes: u32) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  c.told.book.number = bytes
+  c.told.book.tell(
+    .E020,
+    at.start,
+    at.end,
+    "`{a}` can reach {number} bytes behind the start of a cell, which has 64\nhelp: Keep it in the state or in memory of its own, and only its address in the cell.",
+    name(&c, type),
+    "",
+  )
 }
 
 export positional fn unnumbered(c: &Checking.Checking, node: u32, value: u32) {

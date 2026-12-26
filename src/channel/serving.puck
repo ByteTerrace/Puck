@@ -30,16 +30,16 @@ struct Server {
   news: u32            // Counts the heads and reports that came.
   start: ptr
   door: u64            // The socket that listens.
-  root: [u8; P384.key_bytes]
+  root: ptr            // The key of the owner.
 }
 cell server
 
 /// Opens the door of the store, which is entered already, at [ipv4] and [port] with [root]. Returns the port that it
-/// got, or `none` if it cannot listen there. [serve] then answers.
+/// got, or `none` if it cannot listen there. [serve] then answers. [root] stays as long as the server.
 export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=65535) -> u32? {
   let own = &Server(address(server))
   own.start = start
-  own.root = root
+  own.root = address(root)
   let door = HttpConnections.listen(ipv4, port) else { return none }
   own.door = door.socket
   return door.port
@@ -61,6 +61,7 @@ fn unlock() {
 }
 
 fn news() -> ptr { return address(server) + 4 }
+example { size(Server) <= 64 }      // A cell has no more.
 
 fn tell_news() {
   atomic_add(u32, news(), 1)
@@ -525,7 +526,7 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
   if parsed != .none { return parsed }
   return Papers.check(
     c = &c,
-    root = Server(address(server)).root,
+    root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
     channel = channel,
     now = Os.unix_seconds(),
     signed = signed,

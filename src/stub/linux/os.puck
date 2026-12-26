@@ -997,6 +997,8 @@ foreign sysv {
         next = context + instruction_pointer_at,
         flags = context + flags_at,
         free = if is_there then 128 else 4096,
+        registers = context + registers_at,
+        order = address(register_order),
       )
       if is_ours { return }
     }
@@ -1040,6 +1042,11 @@ const stack_pointer_at: u64 = 160
 const instruction_pointer_at: u64 = 168
 const error_at: u64 = 192
 const flags_at: u64 = 176
+// The general registers are the words of `gregs` from there on, r8 to r15 first and then rdi, rsi, rbp, rbx, rdx, rax,
+// rcx and rsp (glibc, `sys/ucontext.h`, REG_R8 to REG_RSP). This says which word each has, by its number in machine
+// code: rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, and r8 to r15.
+const registers_at: u64 = 40
+const register_order: [u8] = [13, 14, 12, 11, 15, 10, 9, 8, 0, 1, 2, 3, 4, 5, 6, 7]
 struct Action {
   handler: ptr
   waiting: [u64; 16]   // the signals that wait while the handler runs

@@ -640,6 +640,7 @@ export struct Function {
   whole: u32 = nowhere          /// The function that it is an instance of, or [Pir.nowhere].
   kind: Kinds.Kind = .none      /// The type and
   lanes: u32 = 0                /// the number of lanes that it is for, where the `where` lists them,
+  hides: bool = false           /// and whether that type is the `secret` one of its kind,
   with: u32 = 0                 /// or a run of the types for those that are left open, and then it has no code.
   type: u32 = 0                 /// The name of the type in its body, or 0,
   span: u32 = 0                 /// and that of the number of lanes, or 0.
@@ -1223,6 +1224,9 @@ export struct Checking {
   /// The argument that is worked out for a parameter whose type is left open: a name of a type in it says that one.
   says_type: u32
   chosen: u32                    /// Which instance is checked, or [nowhere].
+  /// The name of the type that the instance at hand has as a secret, as `B` in that for `secret u8` of a function
+  /// `where B in u8, secret u8`, or 0.
+  hides: u32
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   derived: [Derived]             /// The functions that [Derived] wrote for this module, which stand in its tree
@@ -1416,6 +1420,14 @@ export positional fn fault(c: &Checking, at: u32) -> bool {
   c.stop(.fault, at)
   c.told.needs = .neither
   return c.telling
+}
+
+/// Whether [value] is a secret, as far as the steps say that are written: a loop may still make it one. Without a
+/// secret in the function none is, and the walks that explain a program are not held to the rules for secrets.
+export positional fn is_secret(c: &Checking, value: u32) -> bool {
+  if not c.draft.secrets.is_on or c.explaining or c.witness { return false }
+  c.draft.secrets.follow_on(&c.draft.code, &c.module, [])
+  return c.draft.secrets.is_secret(c.draft.code.stand(value))
 }
 
 /// A completed declaration or a check of finished code has no body to replay.
@@ -1957,6 +1969,16 @@ export positional fn plain(c: &Checking, kind: Kinds.Kind) -> u32 {
 /// The type of what a value of [type] is.
 export positional fn plain_of(c: &Checking, type: Pir.Type) -> u32 {
   return c.entered(Types.Type(form = .plain, kind = type.kind, lanes = type.lanes))
+}
+
+/// The type of the numbers of [type] where nothing says that they are secrets, or may be: `u32` for `secret u32` and
+/// for `secret_as(B, u32)`. Numbers of that type go where those of [type] are due, as all public ones do.
+export positional fn shown(c: &Checking, type: u32) -> u32 {
+  var is = c.row(type).is
+  if is.form != .plain or is.marks & (.secret | .follows) == .none { return type }
+  if is.marks & .follows != .none { is.of = 0 }
+  is.marks = is.marks & ~(.secret | .follows)
+  return c.entered(is)
 }
 
 /// The number of the type [it] in [Checking.types].
