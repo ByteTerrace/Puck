@@ -429,7 +429,12 @@ const lines: [Line] = [
   (
     "ask",
     false,
-    "                                          one caller alone would change: constants, and code that goes into it."
+    "                                          one caller alone would change: constants, and code that goes into it. A function that"
+  ),
+  (
+    "ask",
+    false,
+    "                                          takes another one, or a block, has no code by itself: then it says who calls it."
   ),
   ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
   (
