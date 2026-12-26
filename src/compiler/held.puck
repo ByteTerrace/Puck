@@ -307,12 +307,12 @@ export fn count(
   let loads = stack(Lists.List(u64))
   let all = steps.used()
   for i in all {
-    if i.is_jump() or i.is_way() or i.is_call() or i.is_last() { continue }
+    if i.is_jump() or i.is_call() or i.is_last() { continue }
     found.count_form(i)
     if not found.count_held(&longer, &holders, &before, &loads, i, &from) { return false }
   }
   // What holds on every way is known only of a function that was read whole.
-  if at < span.end or any(for i in all { i.is_way() }) { return true }
+  if at < span.end { return true }
   let still = still_held(all, &from) else { return false }
   let was = longer[u32(Case.still)] else { return true }
   longer[u32(Case.still)] = sat(was + still)

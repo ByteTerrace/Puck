@@ -286,9 +286,8 @@ The longest cases are those that take the most steps in the interpreter. They ar
 time is that of a processor that knows them.
 
 `--ways flat`, `--ways bytes` and `--ways search` time [jumps that go one of many ways](../../spec/lang.md#many-ways-from-one-number)
-as somebody asks for them: through a table with a distance for each number, also where a table of bytes in the source of
-the number says which arm it is, through bytes in front of the distances where there are more than 256 numbers, or by
-comparisons alone. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
+as somebody asks for them: through a table with a distance for each number, as is usual, through one with bytes in front of
+the distances where there are more than 256 numbers, or by comparisons alone. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
 and reads and writes the memory of a guest.
 
 `--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
@@ -352,6 +351,10 @@ file that one of them wrote.
 for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
+
+`check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
+with the calls that they put into others. It is for changes of the passes: a step whose claim does not hold is told as
+such, where the machine code may only go somewhere else, or do the right thing by chance.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that

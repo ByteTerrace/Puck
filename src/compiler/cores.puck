@@ -90,7 +90,10 @@ export struct Forward {
 /// What it costs in cycles to go one of many ways, in the mean and beside the wrong guesses.
 export struct Ways {
   asking: fixed64    /// A question: a comparison with its jump.
-  jumping: fixed64   /// A jump through a table: five instructions, and the jump that ends the way behind it.
+  /// A jump through a table: five instructions, the jump that ends the way behind it, and that code from another place
+  /// than last time comes later though it was foreseen: a Ryzen 7 7800X3D took 7.2 cycles a turn for eight arms in a
+  /// row that hang on nothing, and 3.3 for the same one each time.
+  jumping: fixed64
   later: fixed64     /// How much later than an answer the place of such a jump is known: the load and the subtraction.
 }
 
@@ -171,9 +174,11 @@ export const units: u32 = 24
 /// end of a loop of one cycle a turn took 3 to 5 more from the sixth turn on, up to 12 at 32 turns, also where it
 /// always came after as many, and 2 from the third turn on if a jump leaves from its middle. A quotient came 8 cycles
 /// after its division began and one more for every two bits by which the divisor is shorter, the remainder 2 cycles
-/// after that, and the next division could begin 6 after the quotient, all the same for 32 and 64 bits (2026-12-25).
-/// What a jump to an address costs beside others ([Core.astray], [Core.found]) is what the other processor takes:
-/// nobody has clocked it here. `matched` and `matched_learned` of spec/shapes.puck would show it.
+/// after that, and the next division could begin 6 after the quotient, all the same for 32 and 64 bits (2026-12-25). A
+/// jump to an address was wrong 243 and 997 times in 256 and 1,000 turns with drawn arms, and once with foreseen ones.
+/// [Core.astray] and [Core.found] are from these four: `matched` and `matched_learned` of spec/shapes.puck took 8,115
+/// and 1,979 cycles, for 7,896 and 2,150 with them, and `drawn` and `learned` of spec/emulated.puck 31,666 and 7,472,
+/// for 32,117 and 7,300 (2026-12-26).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -214,10 +219,10 @@ export const low: Core = Core(
   high_places = 0xF,
   high_holds = 1,
   again = 17,
-  astray = 3,
-  found = 2,
+  astray = 8,
+  found = 4,
   wrong = 30,
-  ways = Ways(asking = 1.3, jumping = 5, later = 5),
+  ways = Ways(asking = 1.3, jumping = 6, later = 5),
   pieces = 8,
   line = 64,
   ahead = 12,
@@ -283,7 +288,7 @@ export const high: Core = Core(
   astray = 3,
   found = 2,
   wrong = 30,
-  ways = Ways(asking = 1.3, jumping = 5, later = 5),
+  ways = Ways(asking = 1.3, jumping = 6, later = 5),
   pieces = 1024,
   line = 0,
   ahead = 0,

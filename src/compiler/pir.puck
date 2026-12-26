@@ -351,8 +351,8 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has the
-  /// first of these there, and one more, and 0 in all code that a pass is given.
+  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has
+  /// the first of these there, and one more, and 0 in all code that a pass is given.
   number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or

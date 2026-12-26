@@ -32,6 +32,7 @@ struct Search {
   chain: bool
   signed: bool
   names: u32
+  rereads: bool   // Whether something behind the search reads `%k` once more.
 }
 
 positional fn put(w: &Texts.Writer, before: [u8], number: T, behind: [u8]) where T in u32, i64 {
@@ -152,6 +153,10 @@ positional fn put_search(s: &Search, w: &Texts.Writer, from: u32, end: u32, is_r
   w.write("} else {\n")
   s.put_search(&w, half, end, false)
   w.write("}\n")
+  if is_root and s.rereads {
+    put(&w, "%w = wrap u32, %k\n%o = xor %r", own, ", %w\nreturn %o\n")
+    return
+  }
   put(&w, if is_root then "return %r" else "yield %r", own, "\n")
 }
 
@@ -222,6 +227,7 @@ property(
   wide: bool,
   chain: bool,
   front: Front,
+  rereads: bool,
   asked: Crossroads.Asked,
 ) {
   let s = stack(Search)
@@ -231,6 +237,7 @@ property(
   s.arms = arms
   s.chain = chain
   s.signed = s.kind.is_signed()
+  s.rereads = rereads and front == .numbered and s.kind == .u64
   // A `u8` has room for two numbers in each of 40 stretches.
   let each: u64 = if wide and s.kind.bytes() > 1 then 40 else 3
   let from_zero = front == .looked or front == .numbered
@@ -271,8 +278,11 @@ property(
   let is_read = PirText.read(source = w.written() else "", to = &m, told = &told, from = &kept.source)
       and PirText.read(source = w.written() else "", to = &made, told = &told, from = &kept.source)
   if not is_read { return false }
+  Verifier.verify(of = &m, told = &told, from = &kept.source)
   let left = pass(&m, &made, asked, &supply) else { return false }
   let switches = left.switches
+  // Where the chain in front has to stay for another reader, a table would tell the same number apart once more.
+  not s.rereads or left.switches == 0
   // What is claimed spares no comparison: only the bits of a `u8` do.
   left.unasked == 0 or s.kind == .u8 or front == .looked
   // One table has them all where they lie close together and nobody asked for none. In a search below zero the first
@@ -350,7 +360,9 @@ example {
     if k == 2 { if let region = &m.regions.used()[own.region] { region.beside = own.region } }
     let is_sound = Verifier.verify(of = &m, told = &told, from = &arena.source)
     let says: [u8] = if k == 1 then "PIR07 " else "PIR05 "
-    if is_sound != (k == 0) or (k != 0 and not Texts.starts_with(text = told.written() else "", front = says)) { return false }
+    if is_sound != (k == 0) or (k != 0 and not Texts.starts_with(text = told.written() else "", front = says)) {
+      return false
+    }
     arena.reset(mark)
   }
   true

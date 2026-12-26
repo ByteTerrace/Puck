@@ -494,7 +494,8 @@ struct Weight { cycles: fixed64 in 0..=100000 = 0 missed: fixed64 in 0..=1000 = 
 //     16    36.9   26.0       4.1   4.8
 //
 // A chain of 16 questions took 28.8 and 28.6 with drawn arms, and 11.1 and 5.8 with foreseen ones. So a table begins to
-// pay at 6 arms. The numbers are those of Zen 2 for both targets ([Cores.Ways]).
+// pay at 6 arms, and one whose arms a `workload` found foreseen stays a search of up to four questions. The numbers stand
+// in the row of Zen 2, which is weighed for both targets ([Cores.Ways]).
 const asking: fixed64 = Cores.low.ways.asking
 const jumping: fixed64 = Cores.low.ways.jumping
 const later: fixed64 = Cores.low.ways.later
