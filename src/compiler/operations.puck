@@ -308,6 +308,7 @@ export struct Table {
   ways: [u32]
   arms: u32            /// How many ways there are.
   by_bytes: bool       /// Whether bytes say which way it is, and not each number has a distance of its own.
+  is_single: bool = false  /// Whether its jump stands once, also where the ways go back to it ([ThreadedJumps]).
 }
 
 /// A function: its operations with their operands, the shapes of its values, and what these speak of by number.

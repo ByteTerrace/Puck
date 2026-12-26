@@ -1,0 +1,400 @@
+/// Gives each way that goes back to a jump through a table that jump for itself, in a loop such as that of an
+/// interpreter (threaded code: Bell, 1973; Ertl and Gregg, The Structure and Performance of Efficient Interpreters,
+/// 2003).
+///
+///     loop { match program[at] { 0 { … } 1 { … } … } }
+///
+/// is one jump that all arms go back to. A processor guesses where a jump through a register goes by the jump and by
+/// what ran before it, and one that stands behind each arm says already which arm that was. So in place of a `jmp` to
+/// the end of the loop an arm has a copy of all that lies between there and the jump: the count, the question whether
+/// the loop ends, the load of the next number and the jump itself, through the same table. That also takes two jumps
+/// less in each turn. On a Steam Deck a program of a guest that repeats after up to 900 instructions took 30 to 55 %
+/// less than with comparisons, and one jump alone lost to these from some 200 on
+/// ([GuestLoops](../../spec/guestloops.puck)). Neither wins where such a program repeats after a few thousand.
+///
+/// This runs behind [Tails] and [Jumps], since the copies are equal ends, which [Tails] would join again. The way that
+/// runs into the end of the loop keeps it, and if none does the first that jumps there. So the loop is still there, and
+/// at each copy [Notes.Mark.again] says for which place of it the copy stands: the price model goes on there, and needs
+/// to know of loops with one head alone.
+module ThreadedJumps
+import Arenas
+import Assembler
+import Instructions
+import Lists
+import Notes
+import Operations
+
+// A copy has at most so many instructions, those that arms share in front of the end of the loop with them. The loop of
+// `Shapes.dispatched` has 18 between its end and the jump, and up to 5 more in front of these.
+const longest: u32 = 40
+
+// So many jumps through tables of one function are looked at.
+const most_tables: u32 = 256
+
+// So many `jmp` a copy goes over.
+const hops: u32 = 4
+
+const nowhere: u32 = greatest(u32)
+
+// A note of a copy: the one that it is like, and whether it is a jump on the other condition, to [label].
+struct Part { from: u32 turned: bool = false label: u32 = 0 }
+
+// A copy in place of the `jmp` at the note [at], and the label that this went to.
+struct Copy { at: u32 label: u32 first: u32 count: u32 }
+
+struct Work {
+  places: &[u32]       // By label the note that binds it, and one more.
+  reached: &[bool]     // By note whether the jump at hand leads there without itself.
+  waiting: Lists.List(u32)
+  parts: Lists.List(Part)
+  copies: Lists.List(Copy)
+  taken: &[bool]       // By note whether a copy stands for it.
+  binds: &[u32]        // By note the label that is put in front of it, from 1.
+}
+
+/// Does the notes of [n] from [first] on, all in one list with those that seldom run. Returns whether it made copies.
+export positional fn run(n: &Notes.Notes, first: u32) -> bool {
+  let notes = n.body.used()
+  let count = u32(length(notes)) else { return false }
+  // Nearly no function has such a jump.
+  if not any(for one in notes { one.what == .jump and one.row == Notes.table_way }) { return false }
+  let w = stack(Work)
+  w.places = n.supply.zeros(n.labels)
+  w.reached = n.supply.zeros(count)
+  w.taken = n.supply.zeros(count)
+  w.binds = n.supply.zeros(u64(count) + 1)
+  if n.supply.short { return false }
+  for i in 0..count { if notes[i].what == .bind { w.places[notes[i].label] = i + 1 else { return false } } }
+  var tables: u32 = 0
+  for i in first..count {
+    if not is_way(notes, i) or tables == most_tables { continue }
+    tables += 1
+    let table = n.tables[(notes[i + 1] else Assembler.Note()).disp] else { continue }
+    if table.is_single { continue }
+    spread(&n, &w, notes, i)
+    repeat_for(&n, &w, notes, i, first)
+    if n.supply.short { return false }
+  }
+  if w.copies.count == 0 { return false }
+  write(&n, &w)
+  return true
+}
+
+// Whether the note [at] is a jump through a table, whose ways stand behind it.
+positional fn is_way(notes: [Assembler.Note], at: u32) -> bool {
+  let own = notes[at] else { return false }
+  let next = notes[u64(at) + 1] else { return false }
+  return own.what == .instruction
+      and next.what == .jump
+      and next.row == Notes.table_way
+      and next.number & 0xFFFFFFFF == 0
+}
+
+// Finds what the ways of the jump at [way] lead to before they come back to it.
+positional fn spread(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u32) {
+  let reached = w.reached
+  for k in 0..length(reached) { reached[k] = false }
+  w.waiting.count = 0
+  n.supply.push(&w.waiting, sat(way + 1))
+  while w.waiting.count != 0 bound nowhere {
+    var at = w.waiting.pop() else { break }
+    while at != way bound nowhere {
+      let own = notes[at] else { break }
+      if (w.reached[at] else true) { break }
+      w.reached[at] = true else { break }
+      if own.what == .jump {
+        let to = w.places[own.label] else 0
+        if to != 0 { n.supply.push(&w.waiting, to - 1) }
+      }
+      if not Notes.goes_on(own) { break }
+      sat(at += 1)
+    }
+  }
+}
+
+// Whether the code from the note [from] on comes to the jump [way] if no condition sends it elsewhere.
+positional fn leads(w: &Work, notes: [Assembler.Note], from: u32, way: u32) -> bool {
+  var at = from
+  var jumped: u32 = 0
+  var steps: u32 = 0
+  while steps < longest and at != way bound nowhere {
+    let own = notes[at] else { return false }
+    if own.what != .bind and own.what != .align { steps += 1 }
+    if own.what == .jump and own.row == Notes.jump_always {
+      let to = w.places[own.label] else 0
+      if to == 0 or jumped == hops { return false }
+      jumped += 1
+      at = to - 1
+      continue
+    }
+    if not Notes.goes_on(own) { return false }
+    sat(at += 1)
+  }
+  return at == way
+}
+
+// Makes a copy for each `jmp` behind the ways of the jump [way] that leads back to it.
+positional fn repeat_for(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], way: u32, first: u32) {
+  let from = w.copies.count
+  // What seldom runs stands behind the others.
+  for i in first..n.split {
+    let own = notes[i] else { break }
+    let is_back = own.what == .jump and own.row == Notes.jump_always and (w.reached[i] else false)
+    if not is_back or (w.taken[i] else true) { continue }
+    let parts = w.parts.count
+    if not copy(&n, &w, notes, i, way) {
+      w.parts.truncate(parts)
+      continue
+    }
+    w.taken[i] = true else { break }
+    n.supply.push(&w.copies, Copy(at = i, label = own.label, first = parts, count = sat(w.parts.count - parts)))
+  }
+  // Somebody has to run into each place that a copy stands for.
+  for k in from..w.copies.count {
+    let one = w.copies.get(k) else { break }
+    if one.count == 0 or is_entered(&w, notes, one.label) { continue }
+    if let own = &w.copies.used()[k] { own.count = 0 }
+    w.taken[one.at] = false else { break }
+  }
+}
+
+// Whether some way that has no copy comes to [label].
+positional fn is_entered(w: &Work, notes: [Assembler.Note], label: u32) -> bool {
+  let bound_ = w.places[label] else 0
+  if bound_ == 0 { return false }
+  // Other labels of the same place stand beside it.
+  var top: u32 = bound_ - 1
+  while top > 0 and (notes[i64(top) - 1] else Assembler.Note()).what == .bind bound nowhere { top -= 1 }
+  var end = bound_
+  while (notes[end] else Assembler.Note()).what == .bind bound nowhere { sat(end += 1) }
+  if top > 0 {
+    let before = notes[i64(top) - 1] else { return false }
+    if Notes.goes_on(before) and (w.reached[i64(top) - 1] else false) { return true }
+  }
+  for i in 0..length(notes) {
+    let own = notes[i]
+    if own.what != .jump or (w.taken[i] else true) or not (w.reached[i] else false) { continue }
+    let to = w.places[own.label] else 0
+    if to > top and to <= end { return true }
+  }
+  return false
+}
+
+// Notes in [Work.parts] what runs from the `jmp` at [at] up to the jump [way] and its ways. Returns `false` if that is
+// too long, or something in it cannot stand twice.
+positional fn copy(n: &Notes.Notes, w: &Work, notes: [Assembler.Note], at: u32, way: u32) -> bool {
+  let start = w.parts.count
+  var here = at
+  var jumped: u32 = 0
+  while here != way bound nowhere {
+    if w.parts.count - min(start, w.parts.count) >= longest { return false }
+    let own = notes[here] else { return false }
+    if own.what == .bind or own.what == .align {
+      sat(here += 1)
+      continue
+    }
+    if own.what == .jump and own.row == Notes.jump_always {
+      let to = w.places[own.label] else 0
+      if to == 0 or jumped == hops { return false }
+      jumped += 1
+      here = to - 1
+      continue
+    }
+    // A step of the frame stands where the unwinder knows of it, and the label of the short jump has to be near.
+    if own.frame != 0 or not Notes.goes_on(own) or (own.what == .jump and own.row == Notes.jump_near) { return false }
+    if own.what != .jump or leads(&w, notes, here + 1, way) {
+      n.supply.push(&w.parts, Part(from = here))
+      sat(here += 1)
+      continue
+    }
+    // The way back is the one that the condition sends there: the copy leaves on the other one.
+    let to = w.places[own.label] else 0
+    if to == 0 or not leads(&w, notes, to - 1, way) { return false }
+    let next = &w.binds[u64(here) + 1..][0..1] else { return false }
+    if next[0] == 0 { next[0] = wrap(n.new_label() + 1) }
+    n.supply.push(&w.parts, Part(from = here, turned = true, label = wrap(next[0] - 1)))
+    here = to - 1
+  }
+  n.supply.push(&w.parts, Part(from = way))
+  sat(here += 1)
+  while here < length(notes) bound nowhere {
+    let own = notes[here] else { return false }
+    if own.what != .jump or own.row != Notes.table_way { return false }
+    n.supply.push(&w.parts, Part(from = here))
+    if not Notes.goes_on(own) { return true }
+    sat(here += 1)
+  }
+  return false
+}
+
+// Whether what is said of a note is so of its copy too. What a jump on a condition does is told of the loop alone.
+positional fn is_copied(mark: Notes.Mark) -> bool { return mark == .begin or mark == .width or mark == .missed }
+
+// Puts the copies in place of their jumps.
+positional fn write(n: &Notes.Notes, w: &Work) {
+  let notes = n.body.used()
+  let count = u32(length(notes)) else { return }
+  let made = stack(Lists.List(Assembler.Note))
+  n.supply.reserve(&made, sat(u64(count) + w.parts.count + n.labels))
+  let now: &[u32] = n.supply.zeros(u64(count) + 1)
+  // Where the marks and the addresses of each note begin in their lists, sorted by note.
+  by_note(&n)
+  let marks = n.marks.used()
+  let outside = n.outside.used()
+  let marks_at: &[u32] = n.supply.zeros(u64(count) + 2)
+  let outside_at: &[u32] = n.supply.zeros(u64(count) + 2)
+  if n.supply.short { return }
+  for one in marks { if one.note <= count { wrap(marks_at[u64(one.note) + 1] += 1) else { return } } }
+  for one in outside { if one.note <= count { wrap(outside_at[u64(one.note) + 1] += 1) else { return } } }
+  add_up(marks_at)
+  add_up(outside_at)
+  let more = stack(Lists.List(Notes.Said))
+  let others = stack(Lists.List(Notes.Outside))
+  var next: u32 = 0
+  for i in 0..count {
+    let label = w.binds[i] else 0
+    now[i] = made.count else { return }
+    if label != 0 { n.supply.push(&made, Assembler.Note(label = label - 1, what = .bind)) }
+    if not (w.taken[i] else false) {
+      n.supply.push(&made, notes[i])
+      continue
+    }
+    let one = first(for k: u32 in next..w.copies.count where is_at(&w, k, i) { k }) else { return }
+    let own = w.copies.get(one) else { return }
+    n.supply.push(&more, Notes.Said(note = made.count, mark = .again, number = own.label))
+    for k in own.first..sat(own.first + own.count) {
+      let part = w.parts.get(k) else { return }
+      var note = notes[part.from] else { return }
+      if part.turned {
+        note.member = note.member ^ 1
+        note.label = part.label
+      }
+      for at in (marks_at[part.from] else 0)..(marks_at[u64(part.from) + 1] else 0) {
+        let said = marks[at] else { return }
+        if is_copied(said.mark) {
+          n.supply.push(&more, Notes.Said(note = made.count, mark = said.mark, number = said.number))
+        }
+      }
+      for at in (outside_at[part.from] else 0)..(outside_at[u64(part.from) + 1] else 0) {
+        var there = outside[at] else { return }
+        there.note = made.count
+        n.supply.push(&others, there)
+      }
+      n.supply.push(&made, note)
+    }
+  }
+  now[count] = made.count else { return }
+  if n.supply.short { return }
+  for k in 0..length(marks) { marks[k].note = now[marks[k].note] else made.count }
+  // An address is that of its instruction, which stands behind a label that is put in front of it.
+  for k in 0..length(outside) {
+    let label = w.binds[outside[k].note] else 0
+    let to = now[outside[k].note] else made.count
+    outside[k].note = if label != 0 then sat(to + 1) else to
+  }
+  // Nothing is an address in a `jmp`, so none of these was one that a copy stands for.
+  n.supply.push_all(&n.marks, more.used())
+  n.supply.push_all(&n.outside, others.used())
+  n.split = now[n.split] else made.count
+  n.body = made
+  by_note(&n)
+}
+
+// Has each number be the sum of all up to it.
+positional fn add_up(all: &[u32]) { for k in 1..length(all) { wrap(all[k] += all[k - 1]) } }
+
+positional fn is_at(w: &Work, k: u32, note: u32) -> bool {
+  let one = w.copies.get(k) else { return false }
+  return one.at == note and one.count != 0
+}
+
+// Sorts the marks and the addresses by their notes. Whoever looks for the line of a place takes the last mark before it.
+positional fn by_note(n: &Notes.Notes) {
+  n.supply.sort(items = n.marks.used(), less = (a, b) { a.note < b.note })
+  n.supply.sort(items = n.outside.used(), less = (a, b) { a.note < b.note })
+}
+
+// A note that works on two registers.
+positional fn on(name: [u8], a: u8, b: u8) -> Assembler.Note {
+  let own = Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)
+  return Assembler.Note(row = own.row, member = own.member, size = 8, a = a, b = b, count = 2)
+}
+
+// A loop with a jump through a table of two ways. The first one jumps to the end of the loop, and the second one too,
+// or it [runs] into that.
+positional fn two_ways(n: &Notes.Notes, runs: bool) {
+  let head = n.new_label()
+  let end = n.new_label()
+  let ways = stack([n.new_label(), n.new_label()])
+  n.bind(head, 8)
+  n.mark(.begin, 5)
+  n.reach_table(0)
+  n.add(on("mov", 3, 2))
+  n.put(Notes.jump_always, 8, 1, 3, 0)
+  n.mark(.missed, 9)
+  for k in 0..2 { n.may_go(ways[k], 0, k, 0, k == 1) }
+  for k in 0..2 {
+    n.bind(ways[k], 0)
+    n.add(on("add", 1, k))
+    if k == 0 or not runs { n.jump(end) }
+  }
+  if not runs { n.put(ret, 4, 0, 0, 0) }
+  n.bind(end, 0)
+  n.add(on("cmp", 1, 2))
+  n.jump_if_so(.below, head)
+  n.put(ret, 4, 0, 0, 0)
+  n.gather()
+}
+const ret: u16 = (Instructions.find(name = "ret") else Instructions.Named(row = Instructions.no_row, member = 0)).row
+
+positional fn note(notes: [Assembler.Note], at: u64) -> Assembler.Note { return notes[at] else Assembler.Note() }
+
+positional fn jumps_through(notes: [Assembler.Note]) -> u64 {
+  return sum(for i in 0..length(notes) where is_way(notes, u32(i)) { 1u64 })
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  for runs in stack([true, false]) {
+    let n = stack(Notes.Notes)
+    n.supply.open(&arena.source)
+    n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false)])
+    two_ways(&n, runs)
+    // One that neither runs into the end nor jumps there would leave nobody at the place that the copies stand for, so
+    // where both jump the first one still does.
+    let made = run(&n, 0)
+    let notes = n.body.used()
+    if not made or jumps_through(notes) != 2 { return false }
+    // The copy: cmp, jae out, mov, jmp and its two ways.
+    let at = first(for one in n.marks.used() where one.mark == .again { one.note }) else { return false }
+    if note(notes, u64(at)) != on("cmp", 1, 2) or note(notes, u64(at) + 1).what != .jump { return false }
+    if note(notes, u64(at) + 1).member != u8(Notes.Condition.above_or_equal)
+        or note(notes, u64(at) + 2) != on("mov", 3, 2) {
+      return false
+    }
+    // It leaves the loop to what stands behind that, reads the same table, and is said to be the same step.
+    let out = first(for i in 0..length(notes) where notes[i].what == .bind
+        and notes[i].label == note(notes, u64(at) + 1).label {
+      i
+    }) else { return false }
+    if note(notes, u64(out) + 1).row != ret or n.outside.count != 2 { return false }
+    if not any(for one in n.outside.used() { one.table and one.note == at + 2 }) { return false }
+    if not any(for one in n.marks.used() { one.mark == .begin and one.number == 5 and one.note == at + 2 }) {
+      return false
+    }
+    if sum(for one in n.marks.used() where one.mark == .missed { 1u64 }) != 2 { return false }
+  }
+  true
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let n = stack(Notes.Notes)
+  n.supply.open(&arena.source)
+  // Somebody asked for one jump.
+  n.tables = stack([Operations.Table(ways = stack([0u32, 1]), arms = 2, by_bytes = false, is_single = true)])
+  two_ways(&n, true)
+  not run(&n, 0) and jumps_through(n.body.used()) == 1
+}

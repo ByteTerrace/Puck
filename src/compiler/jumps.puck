@@ -42,6 +42,7 @@ struct Work {
   places: &[u32]       // By label the note that binds it, and one more.
   same: &[u32]         // By label the first one that stands at its place.
   wanted: &[bool]      // By label whether some jump goes to it.
+  stood_for: &[bool]   // By label whether a copy says that it stands for what is there ([Notes.Mark.again]).
   gone: &[bool]
   turned: &[bool]      // By note whether its condition is the other one now.
   first: u32
@@ -57,8 +58,10 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
   w.wanted = n.supply.zeros(n.labels)
   w.gone = n.supply.zeros(count)
   w.turned = n.supply.zeros(count)
+  w.stood_for = n.supply.zeros(n.labels)
   w.first = first
   if n.supply.short { return false }
+  for one in n.marks.used() { if one.mark == .again { w.stood_for[one.number] = true else { continue } } }
   for i in 0..count { if notes[i].what == .bind { w.places[notes[i].label] = i + 1 else { return false } } }
   var found = false
   for _ in 0..rounds {
@@ -128,7 +131,7 @@ positional fn round(w: &Work, notes: &[Assembler.Note]) -> bool {
   let count = u32(length(notes)) else { return false }
   var changed = false
   let wanted = w.wanted
-  for k in 0..length(wanted) { wanted[k] = false }
+  for k in 0..length(wanted) { wanted[k] = w.stood_for[k] else false }
   // The head of a loop stays apart, since a jump there may be a way back.
   var here: u32? = none
   for i in 0..count {

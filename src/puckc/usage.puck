@@ -918,7 +918,7 @@ const lines: [Line] = [
     false,
     "                                          Time it with the calls of one function in another inside, or apart."
   ),
-  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search"),
+  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search|single"),
   (
     "measure",
     false,
@@ -929,7 +929,12 @@ const lines: [Line] = [
     false,
     "                                          a distance for each number, through one of bytes in front of the"
   ),
-  ("measure", false, "                                          distances, or by compared jumps alone."),
+  (
+    "measure",
+    false,
+    "                                          distances, by compared jumps alone, or with one such jump in a loop"
+  ),
+  ("measure", false, "                                          and not one for each arm."),
   ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
   (
     "measure",

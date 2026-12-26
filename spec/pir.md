@@ -455,6 +455,10 @@ Bytes in front that say which distance it is would halve a large table for one l
 targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
 WebAssembly has `br_table` ([modules](web.md#4-modules)).
 
+In a loop each arm that goes back to such a jump has one for itself, with all that runs before it, in place of a `jmp`
+([ThreadedJumps](../src/compiler/threadedjumps.puck)). All of them read one table. Nothing of it is seen here: it is done
+with the instructions, behind all that joins equal ones.
+
 ## 4. Effects and the verifier
 
 Effects propagate transitively across imports and are stored in interfaces.

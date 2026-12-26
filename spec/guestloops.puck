@@ -1,0 +1,447 @@
+/// The guest's loop of [Shapes.dispatched](shapes.puck) with one program that comes again and again, of 8 to 2,048
+/// instructions: how long may a guest's loop be until the processor no longer learns where a jump through a table goes?
+/// Clock each with `--ways search`, `--ways flat` and `--ways bytes`.
+module GuestLoops
+import SplitMix64
+
+struct Guest { registers: [u32; 16] carry: u32 in 0..=1 = 0 taken: u32 = 0 }
+
+struct Room { bytes: [u8; 65536] }
+
+positional fn second(g: &Guest, op: u32) -> u32 { return g.registers[op & 15] >> ((op >> 7) & 31) }
+positional fn number(op: u32) -> u32 { return rotated(op & 255, (op >> 7) & 30) }
+positional fn rotated(x: u32, by: u32 in 0..32) -> u32 { return (x >> by) | (x << ((32 - by) & 31)) }
+positional fn base(g: &Guest, op: u32) -> u32 { return g.registers[(op >> 16) & 15] }
+positional fn give(g: &Guest, op: u32, value: u32) { g.registers[(op >> 12) & 15] = value }
+positional fn place(g: &Guest, op: u32) -> u32 in 0..=65532 { return wrap(base(&g, op) + (op & 0xFFF)) & 0xFFFC }
+fn and_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a & b)
+}
+fn xor_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a ^ b)
+}
+fn subtract_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(a - b))
+}
+fn reversed_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(b - a))
+}
+fn add_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(a + b))
+}
+fn add_carry_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(wrap(a + b) + g.carry))
+}
+fn subtract_carry_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(wrap(a - b) - (1 - g.carry)))
+}
+fn or_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a | b)
+}
+fn move_by(g: &Guest, memory: &Room, op: u32) {
+  let b = second(&g, op)
+  give(&g, op, b)
+}
+fn clear_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a & ~b)
+}
+fn not_by(g: &Guest, memory: &Room, op: u32) {
+  let b = second(&g, op)
+  give(&g, op, ~b)
+}
+fn and_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a & b)
+}
+fn xor_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a ^ b)
+}
+fn subtract_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(a - b))
+}
+fn reversed_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(b - a))
+}
+fn add_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(a + b))
+}
+fn add_carry_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(wrap(a + b) + g.carry))
+}
+fn subtract_carry_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(wrap(a - b) - (1 - g.carry)))
+}
+fn or_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a | b)
+}
+fn move_with(g: &Guest, memory: &Room, op: u32) {
+  let b = number(op)
+  give(&g, op, b)
+}
+fn clear_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a & ~b)
+}
+fn not_with(g: &Guest, memory: &Room, op: u32) {
+  let b = number(op)
+  give(&g, op, ~b)
+}
+fn compare(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  g.carry = if a >= second(&g, op) then 1 else 0
+}
+fn test(g: &Guest, memory: &Room, op: u32) {
+  g.carry = if base(&g, op) & number(op) == 0 then 1 else 0
+}
+fn multiply(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, wrap(g.registers[op & 15] * g.registers[(op >> 8) & 15]))
+}
+fn load_word(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, load(u32, memory.bytes[place(&g, op)..]))
+}
+fn load_byte(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, memory.bytes[place(&g, op)])
+}
+fn load_half(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, load(u16, memory.bytes[place(&g, op)..]))
+}
+fn store_word(g: &Guest, memory: &Room, op: u32) {
+  store(u32, &memory.bytes[place(&g, op)..], g.registers[(op >> 12) & 15])
+}
+fn store_byte(g: &Guest, memory: &Room, op: u32) {
+  memory.bytes[place(&g, op)] = wrap(g.registers[(op >> 12) & 15])
+}
+fn branch(g: &Guest, memory: &Room, op: u32) {
+  if g.carry != 0 { wrap(g.taken += op & 0xFFF) }
+}
+fn stop(g: &Guest, memory: &Room, op: u32) {
+  g.carry = 1 - g.carry
+}
+
+// Which of them the bits 20 to 27 and 4 to 7 of an instruction name: half of the numbers are sums and the like, a quarter
+// loads and stores, and the rest calls and jumps, with a few numbers between them that name another one.
+const which: [u8 in 0..32; 4096] = [for k in 0..4096 {
+    let (high, low) = (k >> 4, k & 15)
+    if high < 64 {
+      if low == 9 { if high < 8 then 24 else 27 } else { if high % 32 == 21 then 22 else (high >> 1) % 11 }
+    } else if high < 128 {
+      if high % 32 == 17 then 23 else 11 + (high >> 1) % 11
+    } else if high < 192 {
+      if high % 2 == 1 then (if high & 4 != 0 then 26 else 25) else (if high & 4 != 0 then 29 else 28)
+    } else if high < 240 {
+      30
+    } else {
+      31
+    }
+  }]
+
+// Every instruction is as likely as any other. The first [length] are drawn, and come again behind them.
+fn draw(program: &[u32], seed: u64, length: u32 in 1..=2048) {
+  for k in 0..length(program) { program[k] = wrap(SplitMix64.at(seed = seed, index = k % length)) }
+}
+
+// The mix of `Shapes.dispatched usual mixed`, whose first [length] come again.
+fn mix(program: &[u32], seed: u64, length: u32 in 1..=2048) {
+  for k in 0..length(program) {
+    let drawn = SplitMix64.at(seed = seed, index = k)
+    let again = k >= 16 and drawn >> 61 < 6
+    let kind = (drawn >> 56) & 31
+    let high: u32 = if kind < 9 then 0x59
+        else if kind < 13 then 0x58
+        else if kind < 17 then 0x28
+        else if kind < 20 then 0x3A
+        else if kind < 22 then 0x08
+        else if kind < 25 then 0x35
+        else if kind < 28 then 0xA0
+        else if kind < 30 then 0x18
+        else 0x5D
+    let other = wrap(u32(drawn)) & 0xFFF0F
+    program[k] = if k >= length then program[k - length]
+        else if again then (program[k - 16] & 0xFF000F0) | other
+        else (high << 20) | other
+  }
+}
+
+// One loop behind the other, each of [size] instructions and with so many [turns].
+fn loops(program: &[u32], seed: u64, size: u32 in 1..=2048, turns: u32 in 1..=16, mixed: bool) {
+  let each = u64(size) * turns
+  for k in 0..length(program) / each {
+    let part = &program[k * each..][0..each] else { return }
+    let own = SplitMix64.at(seed = seed, index = k)
+    if mixed {
+      mix(program = part, seed = own, length = size)
+    } else {
+      draw(program = part, seed = own, length = size)
+    }
+  }
+}
+
+/// Runs [steps] instructions of [program] on the memory of a guest.
+export fn dispatched(
+  program: [u32],
+  memory: &Room,
+  steps: u32 in 0..=2048,
+  first: u32,
+) -> u32 where length(program) == 2048 {
+  let g = stack(Guest)
+  for k in 0..16 { g.registers[k] = wrap(first * (2 * k + 1)) }
+  for at in 0..steps {
+    let op = program[at]
+    let number = ((op >> 16) & 0xFF0) | ((op >> 4) & 15)
+    match which[number] {
+      0 { and_by(g = &g, memory = &memory, op = op) }
+      1 { xor_by(g = &g, memory = &memory, op = op) }
+      2 { subtract_by(g = &g, memory = &memory, op = op) }
+      3 { reversed_by(g = &g, memory = &memory, op = op) }
+      4 { add_by(g = &g, memory = &memory, op = op) }
+      5 { add_carry_by(g = &g, memory = &memory, op = op) }
+      6 { subtract_carry_by(g = &g, memory = &memory, op = op) }
+      7 { or_by(g = &g, memory = &memory, op = op) }
+      8 { move_by(g = &g, memory = &memory, op = op) }
+      9 { clear_by(g = &g, memory = &memory, op = op) }
+      10 { not_by(g = &g, memory = &memory, op = op) }
+      11 { and_with(g = &g, memory = &memory, op = op) }
+      12 { xor_with(g = &g, memory = &memory, op = op) }
+      13 { subtract_with(g = &g, memory = &memory, op = op) }
+      14 { reversed_with(g = &g, memory = &memory, op = op) }
+      15 { add_with(g = &g, memory = &memory, op = op) }
+      16 { add_carry_with(g = &g, memory = &memory, op = op) }
+      17 { subtract_carry_with(g = &g, memory = &memory, op = op) }
+      18 { or_with(g = &g, memory = &memory, op = op) }
+      19 { move_with(g = &g, memory = &memory, op = op) }
+      20 { clear_with(g = &g, memory = &memory, op = op) }
+      21 { not_with(g = &g, memory = &memory, op = op) }
+      22 { compare(g = &g, memory = &memory, op = op) }
+      23 { test(g = &g, memory = &memory, op = op) }
+      24 { multiply(g = &g, memory = &memory, op = op) }
+      25 { load_word(g = &g, memory = &memory, op = op) }
+      26 { load_byte(g = &g, memory = &memory, op = op) }
+      27 { load_half(g = &g, memory = &memory, op = op) }
+      28 { store_word(g = &g, memory = &memory, op = op) }
+      29 { store_byte(g = &g, memory = &memory, op = op) }
+      30 { branch(g = &g, memory = &memory, op = op) }
+      31 { stop(g = &g, memory = &memory, op = op) }
+    }
+  }
+  var sum = g.taken
+  for k in 0..16 { sum = sum ^ g.registers[k] }
+  return sum
+}
+
+workload drawn_8(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 8)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_16(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 16)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_32(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 32)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_64(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 64)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_128(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 128)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_256(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 256)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_512(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 512)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_1024(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 1024)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_2048(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  draw(program = program, seed = 1, length = 2048)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_8(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 8)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_16(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 16)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_32(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 32)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_64(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 64)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_128(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 128)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_256(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 256)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_512(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 512)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_1024(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 1024)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_2048(first: u32 in 1..=1) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  mix(program = program, seed = 1, length = 2048)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+// Each call has other loops than the one before, so a processor meets as many as stand in all calls that `measure` has
+// in a row, one after the other.
+workload drawn_loops_32_by_16(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 32, turns = 16, mixed = false)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_loops_128_by_16(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 128, turns = 16, mixed = false)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_loops_128_by_4(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 128, turns = 4, mixed = false)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload drawn_loops_32_by_2(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 32, turns = 2, mixed = false)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_loops_32_by_16(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 32, turns = 16, mixed = true)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_loops_128_by_16(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 128, turns = 16, mixed = true)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_loops_128_by_4(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 128, turns = 4, mixed = true)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+workload mixed_loops_32_by_2(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  loops(program = program, seed = seed, size = 32, turns = 2, mixed = true)
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}

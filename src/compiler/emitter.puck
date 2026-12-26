@@ -34,6 +34,7 @@ import Shortcuts
 import Spans
 import Splits
 import Tails
+import ThreadedJumps
 import TwoCarries
 import Unwinding
 import Unwound
@@ -1426,6 +1427,7 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
     if round != 0 and not joined { break }
     let _ = Jumps.run(&n, k.prologue)
   }
+  let _ = ThreadedJumps.run(&n, k.prologue)
   finish(&k, &made.code, &from)
   return true
 }
@@ -1569,7 +1571,11 @@ positional fn tell(
   made.body = (placed[n.split] else end).at
   for i in 0..n.marks.count {
     let s = n.marks.used()[i] else { break }
-    let item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
+    var item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
+    if s.mark == .again {
+      let bound_ = labels[s.number] else { continue }
+      item.number = (placed[bound_] else end).at
+    }
     n.supply.push(&made.told, item)
   }
   var jump = end

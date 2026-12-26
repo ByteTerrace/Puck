@@ -750,6 +750,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
   let lines: &[u32] = c.work.zeros(u64(size) + 1)
   let tables: &[u64] = c.work.zeros(u64(size) + 1)
+  let again: &[u32] = c.work.zeros(u64(size) + 1)
   if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
@@ -763,6 +764,11 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     if one.mark == .guessed { guessed[one.at] = true else { continue } }
     if one.mark == .seldom { seldom[one.at] = true else { continue } }
     if one.mark == .width { widths[one.at] = number else { continue } }
+    if one.mark == .again {
+      again[one.at] = sat(number + 1) else { continue }
+      starts[one.at] = true else { continue }
+      starts[number] = true else { continue }
+    }
     if one.mark == .missed { wrong[one.at] = number else { continue } }
     if one.mark == .ways {
       tables[one.at] = one.number else { continue }
@@ -812,9 +818,27 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let block_at: &[u32] = c.work.zeros(u64(size) + 1)
   if c.work.short or c.room.short { return Graph() }
   var from: u32 = 0
+  var stands_for: u32 = 0
   for k in 0..count {
     let row = &c.rows.used()[first_row + k] else { break }
     let step = &row.step
+    // A copy of what runs up to a jump through a table is no block of its own: the loop goes on where it stands for
+    // that. So a loop has one head, and a price as if there was one such jump, for no `jmp` to it. What the copies spare
+    // is what a processor guesses right by them, and nobody knows that of a jump.
+    if from == k {
+      stands_for = again[step.at - min(offset, step.at)] else 0
+      if stands_for != 0 {
+        let one = Block(first = first_row + k, jumps = stands_for - 1)
+        block_at[step.at - min(offset, step.at)] = sat(c.room.put(&c.blocks, one) + 1) else { break }
+      }
+    }
+    if stands_for != 0 {
+      if step.is_way() {
+        stands_for = 0
+        from = k + 1
+      }
+      continue
+    }
     let next_at: u32 = sat(step.next - offset)
     let ends = step.is_last() or step.is_jump() or step.is_way()
     let is_end = k + 1 == count or ends or (starts[next_at] else true)
@@ -2916,6 +2940,56 @@ example {
       Linker.Told(at = 16, mark = .usual, number = 122880),
       Linker.Told(at = 20, mark = .taken, number = always / 8)
     ]) > 12000
+}
+
+// A copy of what runs up to a jump through a table has the price of the place that it stands for, less a `jmp` to that.
+example {
+  // xor ecx, ecx; again: lea rax, [rip+table]; movzx edx, word [rax+2*rdi]; sub rax, rdx; jmp rax
+  let begins: [u8] = [0x31, 0xC9, 0x48, 0x8D, 0x05, 0, 0, 0, 0, 0x0F, 0xB7, 0x14, 0x78, 0x48, 0x29, 0xD0, 0xFF, 0xE0]
+  let multiply: [u8] = [0x48, 0x0F, 0xAF, 0xF6]
+  // add ecx, 1; cmp ecx, 4; and a jump
+  let turn: [u8] = [0x83, 0xC1, 0x01, 0x83, 0xF9, 0x04]
+  let times = stack([u64; 2])
+  for k in 0..2 {
+    let copied = k == 1
+    // imul rsi, rsi at 18, and behind it jmp end, or the copy: the turn, jae out, and all from `again` on.
+    let second: u32 = if copied then 46 else 24
+    let end = second + 4
+    let table = end + 9
+    let code = stack([u8; 63])
+    for i in 0..18 { code[i] = begins[i] }
+    code[5] = u8(table - 9)
+    for i in 0..4 {
+      code[18 + i] = multiply[i]
+      code[second + i] = multiply[i]
+    }
+    if copied {
+      for i in 0..6 { code[22 + i] = turn[i] }
+      code[28] = 0x73
+      code[29] = u8(end + 8 - 30)
+      for i in 0..16 { code[30 + i] = begins[2 + i] }
+      code[33] = u8(table - 37)
+    } else {
+      code[22] = 0xEB
+      code[23] = 4
+    }
+    for i in 0..6 { code[end + i] = turn[i] }
+    code[end + 6] = 0x72
+    code[end + 7] = u8(256 - (end + 6))
+    code[end + 8] = 0xC3
+    code[table] = u8(table - 18)
+    code[table + 2] = u8(table - second)
+    let ways = Notes.number_of(Notes.Ways(at = table, count = 2, each = 2))
+    let told = stack([
+      Linker.Told(at = 2, mark = .loop, number = 4),
+      Linker.Told(at = 16, mark = .ways, number = ways),
+      Linker.Told(at = table, mark = .data, number = 4),
+      Linker.Told(at = 44, mark = .ways, number = ways),
+      Linker.Told(at = 22, mark = .again, number = end)
+    ])
+    times[k] = alone(code[0..table + 4], 0, told[0..if copied then 5 else 3])
+  }
+  times[1] > 0 and times[1] <= times[0] and times[0] < 2 * times[1]
 }
 
 // Where nobody counted the ways of a table, one walk of the code prices all of them, however many such jumps come one after

@@ -28,6 +28,9 @@ export enum Mark: u32 {
   often = 12
   /// Its table has [Said.number] bytes behind the distances, which say for each number which it is.
   by_bytes = 14
+  /// Here begins a copy of what runs from a place of a loop up to its jump through a table, and that with it
+  /// ([ThreadedJumps]). [Said.number] is the label of that place, and in [Emitter.Told] where in the code it is.
+  again = 15
   missed = 13          /// Of the jump through a table in front of here nobody foresees so many ([Pir.Step.wrong]).
 }
 
