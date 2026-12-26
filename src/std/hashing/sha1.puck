@@ -153,7 +153,8 @@ fn gives(data: [u8], words: [u32; 5]) -> bool {
   return plain and all(for i in 0..5 { bswap(load(u32, out[i * 4..])) == words[i] })
 }
 
-// The messages of RFC 3174, 7.3, but for the million letters of the third, and none at all.
+// The messages of RFC 3174, 7.3, but for the million letters of the third. The sum of no message at all is not in it:
+// OpenSSL gives the same.
 example {
   let ten = stack([u8; 640])
   for i in 0..640 { ten[i] = u8(0x30 + i % 8) }

@@ -5,8 +5,8 @@
 ///     seal(key, nonce, extra, data, tag)
 ///     open(key, nonce, extra, data, tag)   // false if anything was changed
 ///
-/// Take [seal] and [open] for messages. Never use a nonce twice under one key, for that gives away both messages and the
-/// key of the tags. The time of all of it depends on lengths alone, never on a key or on data.
+/// Take [seal] and [open] for messages. Never use a nonce twice under one key, for that gives away both messages and
+/// the key of the tags. The time of all of it depends on lengths alone, never on a key or on data.
 module Aes
 import Cpu
 import Views
@@ -167,7 +167,9 @@ positional fn together(x: u64) -> u32 {
 positional fn cross(q: &[u64; 8]) {
   for step in 0..3 {
     let by = 1u32 << step
-    let low: u64 = if step == 0 then 0x5555555555555555 else if step == 1 then 0x3333333333333333 else 0x0F0F0F0F0F0F0F0F
+    let low: u64 = if step == 0 then 0x5555555555555555
+        else if step == 1 then 0x3333333333333333
+        else 0x0F0F0F0F0F0F0F0F
     for k in 0..8 {
       if k & by != 0 { continue }
       let other = (k | by) % 8
@@ -422,8 +424,8 @@ positional fn decrypt_sliced(columns: &[u32; 16], keys: [u64; 8 * (most_rounds +
 // ---- Counter mode
 
 /// Changes [data] by the blocks that [key] makes of [counter], of the number in all its bytes plus 1, and so on (SP
-/// 800-38A, 6.5). The same call takes the change back. It says nothing of whether somebody else changed the data: [seal]
-/// does. Never use a counter twice under one key.
+/// 800-38A, 6.5). The same call takes the change back. It says nothing of whether somebody else changed the data:
+/// [seal] does. Never use a counter twice under one key.
 export fn count_over(key: Key, counter: [u8; block_bytes], data: &[u8]) {
   let first = (u128(bswap(load(u64, counter))) << 64) | bswap(load(u64, counter[8..]))
   stream(key = key, first = first, carries = true, data = data, fast = has_aes())
@@ -649,8 +651,9 @@ positional fn first_counter(nonce: [u8; nonce_bytes]) -> u128 {
   return (u128(bswap(load(u64, nonce))) << 64) | (u64(bswap(load(u32, nonce[8..]))) << 32) | 2
 }
 
-/// Encrypts [data] where it lies, and writes the [tag] with which [open] sees whether anybody changed it or [extra], which
-/// stays as it is. No two messages under one key may have the same [nonce], and none may have more than 2^36 - 32 bytes.
+/// Encrypts [data] where it lies, and writes the [tag] with which [open] sees whether anybody changed it or [extra],
+/// which stays as it is. No two messages under one key may have the same [nonce], and none may have more than 2^36 - 32
+/// bytes.
 export fn seal(key: Key, nonce: [u8; nonce_bytes], extra: [u8], data: &[u8], tag: &[u8; tag_bytes]) {
   close(key = key, nonce = nonce, extra = extra, data = data, tag = tag, fast = has_aes())
 }
@@ -672,8 +675,8 @@ workload seal_4k(seed: u64) {
   close(key = key, nonce = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], extra = "", data = data, tag = tag, fast = true)
 }
 
-/// Decrypts what [seal] made of a message under the same [key], [nonce] and [extra]. Returns `false`, and leaves [data] as
-/// it is, if anything was changed since.
+/// Decrypts what [seal] made of a message under the same [key], [nonce] and [extra]. Returns `false`, and leaves [data]
+/// as it is, if anything was changed since.
 export fn open(key: Key, nonce: [u8; nonce_bytes], extra: [u8], data: &[u8], tag: [u8; tag_bytes]) -> bool {
   return reopen(key = key, nonce = nonce, extra = extra, data = data, tag = tag, fast = has_aes())
 }
@@ -700,10 +703,8 @@ positional fn is(bytes: [u8], words: [u32]) -> bool {
       and all(for i in 0..length(bytes) { bytes[i] == wrap(u8((words[i / 4] else 0) >> (24 - 8 * (i % 4)))) })
 }
 
-// FIPS 197, appendix C.
-const counting: [u32] = [
-  0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f, 0x10111213, 0x14151617, 0x18191a1b, 0x1c1d1e1f
-]
+// FIPS 197, C.1 and C.3 of the edition of 2001. That of 2023 leaves the examples to a page of NIST.
+const counting: [u32] = [0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f, 0x10111213, 0x14151617, 0x18191a1b, 0x1c1d1e1f]
 const doubles: [u32] = [0x00112233, 0x44556677, 0x8899aabb, 0xccddeeff]
 const of_128: [u32] = [0x69c4e0d8, 0x6a7b0430, 0xd8cdb780, 0x70b4c55a]
 const of_256: [u32] = [0x8ea2b7ca, 0x516745bf, 0xeafc4990, 0x4b496089]
@@ -726,23 +727,23 @@ example {
   not key.expand(secret = secret[0..24], fast = false)
 }
 
-// SP 800-38A, F.5: the key of each length, the counter, four blocks, and what each key makes of them.
+// SP 800-38A, F.5.1 and F.5.5: the key of each length, the counter, four blocks, and what each key makes of them.
 const mode_key_128: [u32] = [0x2b7e1516, 0x28aed2a6, 0xabf71588, 0x09cf4f3c]
 const mode_key_256: [u32] = [
   0x603deb10, 0x15ca71be, 0x2b73aef0, 0x857d7781, 0x1f352c07, 0x3b6108d7, 0x2d9810a3, 0x0914dff4
 ]
 const mode_counter: [u32] = [0xf0f1f2f3, 0xf4f5f6f7, 0xf8f9fafb, 0xfcfdfeff]
 const mode_text: [u32] = [
-  0x6bc1bee2, 0x2e409f96, 0xe93d7e11, 0x7393172a, 0xae2d8a57, 0x1e03ac9c, 0x9eb76fac, 0x45af8e51,
-  0x30c81c46, 0xa35ce411, 0xe5fbc119, 0x1a0a52ef, 0xf69f2445, 0xdf4f9b17, 0xad2b417b, 0xe66c3710
+  0x6bc1bee2, 0x2e409f96, 0xe93d7e11, 0x7393172a, 0xae2d8a57, 0x1e03ac9c, 0x9eb76fac, 0x45af8e51, 0x30c81c46,
+  0xa35ce411, 0xe5fbc119, 0x1a0a52ef, 0xf69f2445, 0xdf4f9b17, 0xad2b417b, 0xe66c3710
 ]
 const mode_made_128: [u32] = [
-  0x874d6191, 0xb620e326, 0x1bef6864, 0x990db6ce, 0x9806f66b, 0x7970fdff, 0x8617187b, 0xb9fffdff,
-  0x5ae4df3e, 0xdbd5d35e, 0x5b4f0902, 0x0db03eab, 0x1e031dda, 0x2fbe03d1, 0x792170a0, 0xf3009cee
+  0x874d6191, 0xb620e326, 0x1bef6864, 0x990db6ce, 0x9806f66b, 0x7970fdff, 0x8617187b, 0xb9fffdff, 0x5ae4df3e,
+  0xdbd5d35e, 0x5b4f0902, 0x0db03eab, 0x1e031dda, 0x2fbe03d1, 0x792170a0, 0xf3009cee
 ]
 const mode_made_256: [u32] = [
-  0x601ec313, 0x775789a5, 0xb7a7f504, 0xbbf3d228, 0xf443e3ca, 0x4d62b59a, 0xca84e990, 0xcacaf5c5,
-  0x2b0930da, 0xa23de94c, 0xe87017ba, 0x2d84988d, 0xdfc9c58d, 0xb67aada6, 0x13c2dd08, 0x457941a6
+  0x601ec313, 0x775789a5, 0xb7a7f504, 0xbbf3d228, 0xf443e3ca, 0x4d62b59a, 0xca84e990, 0xcacaf5c5, 0x2b0930da,
+  0xa23de94c, 0xe87017ba, 0x2d84988d, 0xdfc9c58d, 0xb67aada6, 0x13c2dd08, 0x457941a6
 ]
 
 example {
@@ -763,25 +764,22 @@ example {
   }
 }
 
-// The cases 4 and 16 of the paper that SP 800-38D rests on (McGrew and Viega, "The Galois/Counter Mode of Operation").
-const gcm_key: [u32] = [
-  0xfeffe992, 0x8665731c, 0x6d6a8f94, 0x67308308, 0xfeffe992, 0x8665731c, 0x6d6a8f94, 0x67308308
-]
+// SP 800-38D has no examples. These are the test cases 4 and 16 of the proposal that it names as [6] (McGrew and Viega,
+// "The Galois/Counter Mode of Operation (GCM)", appendix B).
+const gcm_key: [u32] = [0xfeffe992, 0x8665731c, 0x6d6a8f94, 0x67308308, 0xfeffe992, 0x8665731c, 0x6d6a8f94, 0x67308308]
 const gcm_nonce: [u32] = [0xcafebabe, 0xfacedbad, 0xdecaf888]
-const gcm_extra: [u32] = [
-  0xfeedface, 0xdeadbeef, 0xfeedface, 0xdeadbeef, 0xabaddad2
-]
+const gcm_extra: [u32] = [0xfeedface, 0xdeadbeef, 0xfeedface, 0xdeadbeef, 0xabaddad2]
 const gcm_text: [u32] = [
-  0xd9313225, 0xf88406e5, 0xa55909c5, 0xaff5269a, 0x86a7a953, 0x1534f7da, 0x2e4c303d, 0x8a318a72,
-  0x1c3c0c95, 0x95680953, 0x2fcf0e24, 0x49a6b525, 0xb16aedf5, 0xaa0de657, 0xba637b39
+  0xd9313225, 0xf88406e5, 0xa55909c5, 0xaff5269a, 0x86a7a953, 0x1534f7da, 0x2e4c303d, 0x8a318a72, 0x1c3c0c95,
+  0x95680953, 0x2fcf0e24, 0x49a6b525, 0xb16aedf5, 0xaa0de657, 0xba637b39
 ]
 const gcm_made_128: [u32] = [
-  0x42831ec2, 0x21777424, 0x4b7221b7, 0x84d0d49c, 0xe3aa212f, 0x2c02a4e0, 0x35c17e23, 0x29aca12e,
-  0x21d514b2, 0x5466931c, 0x7d8f6a5a, 0xac84aa05, 0x1ba30b39, 0x6a0aac97, 0x3d58e091
+  0x42831ec2, 0x21777424, 0x4b7221b7, 0x84d0d49c, 0xe3aa212f, 0x2c02a4e0, 0x35c17e23, 0x29aca12e, 0x21d514b2,
+  0x5466931c, 0x7d8f6a5a, 0xac84aa05, 0x1ba30b39, 0x6a0aac97, 0x3d58e091
 ]
 const gcm_made_256: [u32] = [
-  0x522dc1f0, 0x99567d07, 0xf47f37a3, 0x2a84427d, 0x643a8cdc, 0xbfe5c0c9, 0x7598a2bd, 0x2555d1aa,
-  0x8cb08e48, 0x590dbb3d, 0xa7b08b10, 0x56828838, 0xc5f61e63, 0x93ba7a0a, 0xbcc9f662
+  0x522dc1f0, 0x99567d07, 0xf47f37a3, 0x2a84427d, 0x643a8cdc, 0xbfe5c0c9, 0x7598a2bd, 0x2555d1aa, 0x8cb08e48,
+  0x590dbb3d, 0xa7b08b10, 0x56828838, 0xc5f61e63, 0x93ba7a0a, 0xbcc9f662
 ]
 const gcm_tag_128: [u32] = [0x5bc94fbc, 0x3221a5db, 0x94fae95a, 0xe7121a47]
 const gcm_tag_256: [u32] = [0x76fc6ece, 0x0f4e1768, 0xcddf8853, 0xbb2d551b]
