@@ -1,15 +1,19 @@
 /// What is known of the lines `left => right` of an `identity`: whether they were proved or tried, what both sides
-/// cost, and how many calls became the right one. `puckc proofs` and the pages of `puckc reference` show it.
+/// cost, and how many calls became the right one. `puckc proofs` and the pages of `puckc reference` show it. Of the
+/// functions with such lines `puckc proofs` also shows every call, and why one stayed as it is ([Swaps.Stays]).
 raw module Arrows
 import KeptModules
 import KeptProofs
 import Lists
 import Pir
+import Priced
 import Sessions
 import Settled
 import Supplies
 import Swaps
 import Weighed
+
+const nowhere: u32 = Pir.nowhere
 
 /// A version of a line, such as that for `u8`: where it stands in one of the sources of a session, and what is known of
 /// it. [used] calls have its right side, and [left] others fit it and would cost more with that, or nobody knows.
@@ -27,6 +31,20 @@ export struct Row {
 
 /// How often the line with the function [name], with its module in front, was used, and how often it was not.
 export struct Use { name: [u8] = "" used: u64 = 0 left: u64 = 0 }
+
+/// A call of a function with lines, as [Swaps] saw it.
+export struct Called {
+  of: [u8] = ""        /// The function, with its module in front and without its version, and that.
+  version: [u8] = ""
+  source: u32 = 0      /// Where the call stands: the source, the byte or 0, and the function.
+  byte: u32 = 0
+  from: [u8] = ""
+  why: Swaps.Stays = .none
+  is_left_out: bool = false  /// Of [Swaps.Stays.absent], whether no line is for this version.
+  line: [u8] = ""      /// The [Row.name] of the line that came furthest, if [why] is about one.
+  knows: [u8] = ""     /// What is known there ([Swaps.Call.knows]).
+  both: Weighed.Both = Weighed.Both()
+}
 
 /// Puts what is known of the lines of the module [name], which [made] is, behind [to]. [uses] says what became of
 /// calls.
@@ -58,15 +76,25 @@ export positional fn list_of(
   }
 }
 
-/// Puts what is known of all lines in the modules of [s] behind [to]. [s] has checked them.
-export positional fn list(r: &Supplies.Supply, s: &Sessions.Session, to: &Lists.List(Row)) {
+/// Puts what is known of all lines in the modules of [s] behind [to], and the calls of the functions with these lines
+/// behind [calls]. [s] has checked them.
+export positional fn list(r: &Supplies.Supply, s: &Sessions.Session, to: &Lists.List(Row), calls: &Lists.List(Called)) {
   let uses = stack(Lists.List(Use))
-  count_uses(&r, &s, &uses)
+  count(&r, &s, &uses, true, &calls)
   for part in s.parts.used() {
     if part.made == 0 { continue }
     list_of(&r, &KeptModules.made_at(part.made)[0], part.name, part.source, uses.used(), &to)
   }
+  for k in 0..calls.count {
+    let one = calls.get(k) else { break }
+    if one.why != .absent { continue }
+    let is_there = any(for it in to.used() { is_for(it, one) and not it.both.is_unmet })
+    if let own = &calls.used()[k] { own.is_left_out = not is_there }
+  }
 }
+
+// Whether [line] is one of the function that [call] calls, in its version.
+positional fn is_for(line: Row, call: Called) -> bool { return line.of == call.version and plain(line.name) == call.of }
 
 // [name] without what says which version of a function it is.
 positional fn plain(name: [u8]) -> [u8] {
@@ -74,8 +102,27 @@ positional fn plain(name: [u8]) -> [u8] {
   return name[0..end] else name
 }
 
+/// The function whose line [row] is, with its module in front and without its version.
+export positional fn function_of(row: Row) -> [u8] { return plain(row.name) }
+
 /// Counts in the code of each module of [s] what became of the calls that a line fits, and adds that to [uses].
 export positional fn count_uses(r: &Supplies.Supply, s: &Sessions.Session, uses: &Lists.List(Use)) {
+  count(&r, &s, &uses, false, stack(Lists.List(Called)))
+}
+
+// The name that a function of the module [part] has everywhere, which is [text] in the code put together for it.
+positional fn whole(r: &Supplies.Supply, part: [u8], text: [u8]) -> [u8] {
+  return if any(for it in text { it == '.' }) then r.joined([text]) else r.joined([part, ".", text])
+}
+
+// Does [count_uses], and puts each call of a function with lines behind [calls] if [is_asked].
+positional fn count(
+  r: &Supplies.Supply,
+  s: &Sessions.Session,
+  uses: &Lists.List(Use),
+  is_asked: bool,
+  calls: &Lists.List(Called),
+) {
   // The functions that have lines. Code that calls none of them has nothing to count.
   let with = stack(Lists.List([u8]))
   for part in s.parts.used() {
@@ -92,18 +139,51 @@ export positional fn count_uses(r: &Supplies.Supply, s: &Sessions.Session, uses:
     if part.made == 0 { continue }
     let own = &KeptModules.made_at(part.made)[0]
     let m = &own.module
-    var calls = length(own.facts) != 0
+    var is_met = length(own.facts) != 0
     for e in m.externals.used() {
-      if calls { break }
+      if is_met { break }
       let name = r.joined([Pir.text(of = &m, symbol = e.library), ".", plain(Pir.text(of = &m, symbol = e.symbol))])
-      calls = any(for it in with.used() { it == name })
+      is_met = any(for it in with.used() { it == name })
     }
-    if not calls or s.linked(k, &m, false, "") == 0 { continue }
+    if not is_met { continue }
+    let outer = s.merge.marks
+    s.merge.marks = is_asked
+    let functions = s.linked(k, &m, false, "")
+    s.merge.marks = outer
+    if functions == 0 { continue }
+    let g = &s.merge.to
+    let notes = stack(Swaps.Notes)
+    if is_asked {
+      let asks: &[bool] = r.zeros(g.symbols.count)
+      for symbol in 0..u32(length(asks)) {
+        let name = whole(&r, part.name, plain(Pir.text(of = &g, symbol = symbol)))
+        asks[symbol] = any(for it in with.used() { it == name })
+      }
+      notes.asks = asks
+    }
     let found = stack(Lists.List(Swaps.Use))
-    let _ = Swaps.run_counted(&s.code, &s.made, &s.merge.to, true, &found)
+    let _ = Swaps.run_counted(&s.code, &s.made, &g, true, &found, &notes)
+    for one in notes.calls.used() {
+      let name = whole(&r, part.name, Pir.text(of = &g, symbol = one.of))
+      let of = plain(name)
+      let line = if one.line == nowhere then "" else whole(&r, part.name, Pir.text(of = &g, symbol = one.line))
+      r.push(
+        &calls,
+        Called(
+          of = of,
+          version = name[length(of) + 1..] else "",
+          source = part.source,
+          byte = Priced.byte_of(&s, one.mark, false),
+          from = whole(&r, part.name, Pir.text(of = &g, symbol = one.from)),
+          why = one.why,
+          line = line,
+          knows = r.copy(one.knows),
+          both = one.both,
+        ),
+      )
+    }
     for one in found.used() {
-      let text = Pir.text(of = &s.merge.to, symbol = one.name)
-      let name: [u8] = if any(for it in text { it == '.' }) then r.joined([text]) else r.joined([part.name, ".", text])
+      let name = whole(&r, part.name, Pir.text(of = &g, symbol = one.name))
       var at: u32 = 0
       while at < uses.count and (uses.get(at) else Use()).name != name bound greatest(u32) { at += 1 }
       if at == uses.count { r.push(&uses, Use(name = name)) }

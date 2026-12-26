@@ -114,7 +114,8 @@ export struct Core {
   forward: Forward
   divide_least: i32    /// The cycles of a division,
   divide_bits: i32     /// one more for so many bits of the quotient,
-  divide_held: i32     /// and how much longer it holds its unit.
+  divide_held: i32     /// how much longer it holds its unit,
+  divide_rest: u32 in 0..=8      /// and how much later than the quotient the remainder comes.
   high_places: u32     /// Which units the upper half of a product takes,
   high_holds: u32      /// and how long.
   again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
@@ -158,7 +159,9 @@ export const units: u32 = 24
 /// where fewer than 160 were, and 3 or 4 from there on (2026-12-24). 16 loads and 8 stores took 8 cycles, and 11.8
 /// where the stores had an index, a vector that had just been loaded was stored 3 cycles later than a number, and the
 /// end of a loop of one cycle a turn took 3 to 5 more from the sixth turn on, up to 12 at 32 turns, also where it
-/// always came after as many, and 2 from the third turn on if a jump leaves from its middle (2026-12-25).
+/// always came after as many, and 2 from the third turn on if a jump leaves from its middle. A quotient came 8 cycles
+/// after its division began and one more for every two bits by which the divisor is shorter, the remainder 2 cycles
+/// after that, and the next division could begin 6 after the quotient, all the same for 32 and 64 bits (2026-12-25).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -192,9 +195,10 @@ export const low: Core = Core(
     plain = 7,
     vector = 8,
   ),
-  divide_least = 12,
+  divide_least = 8,
   divide_bits = 2,
-  divide_held = 2,
+  divide_held = 6,
+  divide_rest = 2,
   high_places = 0xF,
   high_holds = 1,
   again = 17,
@@ -255,6 +259,7 @@ export const high: Core = Core(
   divide_least = 9,
   divide_bits = 8,
   divide_held = -5,
+  divide_rest = 0,
   high_places = 9,
   high_holds = 2,
   again = 18,

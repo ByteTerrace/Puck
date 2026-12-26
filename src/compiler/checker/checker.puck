@@ -532,7 +532,21 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
+  if c.stops.count == 0 { keep_places(&c, functions) }
   return ""
+}
+
+// The compiler writes the functions that leave a type open as data for each type, in the module that asks ([Derived]).
+// Here they have no code, but others can name them, so each keeps its place among the exports of an image.
+positional fn keep_places(c: &Checking.Checking, functions: u32) {
+  for k in 0..functions {
+    let one = c.functions.get(k) else { break }
+    if not one.is_exported or one.whole != nowhere or one.versions.count != 0 or not Derived.is_one(&c, one) {
+      continue
+    }
+    let named = Pir.Function(name = c.symbol(one.name))
+    c.kept.push(&c.module.functions, Closed.hollow(&c.kept, &c.module, named))
+  }
 }
 
 // Whether the parser could not read all of [node], and has told so.

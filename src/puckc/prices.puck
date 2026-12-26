@@ -142,7 +142,7 @@ positional fn say(
   Boards.read(&m.room, m.read(m.room.joined([home, board])) else "", &stored)
   Boards.sort(&m.room, &stored)
   let silent = stack(Lists.List(Boards.Line))
-  Ticked.run(&m, stored.used(), names.used(), &lines, &silent)
+  let is_made = Ticked.run(&m, stored.used(), names.used(), &lines, &silent)
   leave_out(&lines, said.used())
   // What cannot be played alone keeps the line that it had: it has not gone.
   var carried: u32 = 0
@@ -170,6 +170,9 @@ positional fn say(
   say_changes(&m, &p, now, stored.used(), carried, share, "spec/prices.txt")
   Shell.say(p.text.used()[text..] else "")
   for one in refusals.used() { Shell.warn(one) }
+  if not is_made {
+    return Workspace.refuse(first = "not every world was made, so this is no whole list", second = "", third = "")
+  }
   if refusals.count > 0 { return 1 }
   if keeps {
     let to = m.room.joined([home, board])
