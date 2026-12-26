@@ -162,6 +162,22 @@ export fn hash(data: [u8], out: &[u8; digest_bytes]) {
   h.finish(out)
 }
 
+workload short(n: u32 in 20..=60) {
+  let out = stack([u8; digest_bytes])
+  hash(data = stack([u8; 60])[0..n], out = &out)
+}
+
+// What a signature is over.
+workload usual(n: u32 in 100..=300) {
+  let out = stack([u8; digest_bytes])
+  hash(data = stack([u8; 300])[0..n], out = &out)
+}
+
+workload long(n: u32 in 3900..=4096) {
+  let out = stack([u8; digest_bytes])
+  hash(data = stack([u8; 4096])[0..n], out = &out)
+}
+
 /// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.state = initial
