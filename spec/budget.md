@@ -88,16 +88,18 @@ cpu need         = resting(A) + resting(B) + running(B)
                    + (running(A) if running(A) < running(B) else running(A) − running(B))
 resting(X)       = 2 × arena(X) + ⌈arena(X) / 4096⌉ × 16 + slots(X)
 slots(X)         = size of the present region, including headers
-running(X)       = envs(X) + max TickInput(X)
+running(X)       = envs(X) + 16 × data + max TickInput(X)
 envs(X)          = Σ instance blocks (40 + 8 × inputs)
 max TickInput(X) = 55 + Σ seats (4 + 14 × max(1, places) + command size)
                    + Σ ports (48 + record size)
+                   + Σ data (34)
                    + Σ asks (34 + places × (18 + answer size))
                    + Σ answers (askers × (68 + question size))
 ```
 
 The second arena holds the [last good tick](plan.md#a-tick-that-fails) with
 a 16-byte digest per page. See [present region size](layout.md#10-present-blocks-and-snapshot-tags).
+Each [data](lang.md#data) input takes 16 bytes for its address and length, and 34 for a route.
 In [TickInput](input.md), a seat with zero encoded places still has one player
 record. The [node reader](../src/node/plans.puck) and composer must agree
 on that size even for a seat without a connected device.
@@ -120,7 +122,8 @@ Worlds on the same plan can share a mapping. If the `saves` pool cannot hold
 a world's arena, that world plays on but saves only at shutdown.
 
 The [scheduler](../src/node/scheduler.puck) allows 768 KiB of stack per world
-(`BUD07`). The table holds [4,096 worlds](../src/std/contracts/boots.puck).
+(`BUD07`). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
+Nor does it start without a thread for its worker (`NOD11`). Without one for saves it saves only as the game ends.
 On Windows the launch thread has 1 MiB of stack, so the limit leaves
 256 KiB for the launcher and node below the tick. Helpers also get 1 MiB.
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.
