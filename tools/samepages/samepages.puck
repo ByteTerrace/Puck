@@ -6,7 +6,7 @@
 /// goes through 256 pages for one of two rows and tells the least, the middle and the most nanoseconds of a call, and
 /// how many pages took half as much again as the middle one.
 ///
-///     bootstrap/seed/puckc link tools/samepages src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/win --platform windows --out out/samepages.exe
+///     bootstrap/seed/puckc link tools/samepages src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/samepages.exe
 ///
 /// Hold it to one core. An i7-1255U took 106 ns for a count of 300 keys, and 171 to 193 in 16 of the 256 pages where
 /// the rows share offsets. No page was slow where they do not. A copy of 8,000 bytes took 65 ns, and 478 in one page

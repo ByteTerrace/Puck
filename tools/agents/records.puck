@@ -17,7 +17,7 @@ export struct Run {
   created: u64 = 0
 }
 
-/// The claim of a turn, which its launcher writes first.
+/// The claim of a turn, which whoever starts the turn writes first.
 export struct Turn {
   created: u64 = 0
   session: [u8] = ""             /// The session that it goes on with.

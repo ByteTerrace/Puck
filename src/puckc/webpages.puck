@@ -1,5 +1,5 @@
-/// `puckc page`: writes a page that has the compiler, the launcher and the worlds of the checkout in it, and gives it
-/// to a browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
+/// `puckc page`: writes a page that has the compiler, the host and the worlds of the checkout in it, and gives it to a
+/// browser of this machine ([PageServing]). `spec/web.md` says what lies in the files.
 raw module WebPages
 import Builds
 import CacheDigests
@@ -21,7 +21,7 @@ import Workspace
 
 const first_world: [u8] = "pinball"
 const own_files: [[u8]] = ["/index.html", "/page.js", "/system.js", "/card.js"]
-// What a launcher needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
+// What a host needs of a store to begin: the objects, which of them the release is, what leads from a plan to its code
 // table, and the file that brings edits.
 // The rest is of the machine that made it.
 const of_store: [[u8]] = ["/objects/", "/install-a", "/install-b", "/edit", "/data", "/code/", "/rules/"]
@@ -91,10 +91,10 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   if not put(&m, m.room.joined([out, "/puckc.wasm"]), program) { return 1 }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
-  let launcher = Running.launcher(&m, &l, home, work, .web)
-  if launcher == "" or not put(&m, m.room.joined([out, "/launcher.wasm"]), launcher) { return 1 }
+  let host = Running.host(&m, &l, home, work, .web)
+  if host == "" or not put(&m, m.room.joined([out, "/host.wasm"]), host) { return 1 }
   for name in own_files {
-    let from = m.room.joined([home, "/src/stub/web", name])
+    let from = m.room.joined([home, "/src/host/web", name])
     let text = m.read(from) else { return Workspace.cannot(&m, "read", from) }
     if not put(&m, m.room.joined([out, name]), text) { return 1 }
   }
@@ -128,12 +128,12 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
     add(&m.room, &all, m.room.joined([Running.shipped, "/objects/", Paths.name_of(one.text)]), text)
   }
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
-  let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, launcher, worlds.used(), all.used()])))
+  let digest = m.room.hex(Images.digest(&m.room, m.room.joined([program, host, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
   return plays(&m, home, out, work, more)
 }
 
-// Writes for each folder of worlds a store that a launcher plays as it is.
+// Writes for each folder of worlds a store that a host plays as it is.
 positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [Shell.Path]) -> u32 {
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)

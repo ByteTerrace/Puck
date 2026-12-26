@@ -37,7 +37,7 @@ export positional fn told(why: Release.Refusal) -> [u8] {
     range { "REL20 a number of the signature is out of its range" }
     key { "REL21 the key is no point of the curve" }
     other_channel { "REL31 the manifest belongs to another channel" }
-    none, damaged, missing, store, other_stub, known { "the release is refused" }
+    none, damaged, missing, store, other_host, known { "the release is refused" }
   }
 }
 

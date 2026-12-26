@@ -1,6 +1,6 @@
 /// What a channel and a node say to each other about the worlds that run (`spec/console.md`): the steps that a line
-/// becomes, what came of each, the desk where the launcher lays them down and the node takes them up, and how the two
-/// ends of a connection prove that they know the same secret.
+/// becomes, what came of each, the desk where the host lays them down and the node takes them up, and how the two ends
+/// of a connection prove that they know the same secret.
 ///
 /// A channel is whatever somebody asks by: the standard input of `puckc run`, MCP, and later a console in a window or a
 /// caller on another machine. None of them stands here. All hand in the same steps, and the node keeps what each
@@ -248,13 +248,13 @@ example {
 /// How far an operation is.
 export enum Stage: u32 {
   free = 0
-  taken = 1            /// The launcher writes it.
+  taken = 1            /// The host writes it.
   waiting = 2          /// The node has it from here on. One before it of its session is not over yet, or it is new.
   running = 3
-  ended = 4            /// Only what came of it is left, and the launcher takes the place again when it needs one.
+  ended = 4            /// Only what came of it is left, and the host takes the place again when it needs one.
 }
 
-/// Steps that belong together, and what came of them. The launcher writes it up to [Stage.waiting], and then the node.
+/// Steps that belong together, and what came of them. The host writes it up to [Stage.waiting], and then the node.
 /// Whoever writes a [stage] does so last.
 export struct Operation {
   stage: u32 = 0           /// A [Stage]. Who waits for the end waits for this word.
@@ -284,7 +284,7 @@ export struct Room { steps: [u8; asked_most] outcomes: [u8; told_most] }
 /// A line of the log. [number] is written last, and is 0 while the rest of it is.
 export struct Line { number: u64 tick: u64 bytes: u32 in 0..=line_bytes text: [u8; line_bytes] }
 
-/// Where the launcher and the node meet. The launcher makes it once somebody opens the console, all zeros.
+/// Where the host and the node meet. The host makes it once somebody opens the console, all zeros.
 export struct Desk {
   tick: u64            /// The tick of the world that the window shows, which the node writes for the log.
   opened: u64          /// When it was made, by the clock of the host (ns).
@@ -455,7 +455,7 @@ export positional fn read_recent(r: &Readers.Reader) -> Recent {
 /// The file in the store of the worlds that says where their console is. It is there while that is open.
 export const notice_name: [u8] = "/console"
 
-/// What stands there. Whoever can read it is the owner: the launcher makes it so that no other user can.
+/// What stands there. Whoever can read it is the owner: the host makes it so that no other user can.
 export struct Notice { process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0 }
 
 export positional fn write_notice(w: &Texts.Writer, it: &Notice) {

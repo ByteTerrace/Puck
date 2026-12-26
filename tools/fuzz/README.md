@@ -2,7 +2,7 @@
 
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
-It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too, and
+It starts `puckc` through the [host](../../src/host/README.md). With `--web` that runs each program as WebAssembly too, and
 with `--passes` what the [passes](../../src/puckc/README.md) make of it in the interpreter.
 With `--invited` their code has the copies that the [price model](../../src/compiler/invited.puck) puts in the place of
 calls, as a linked program has it. Without it nothing tries those, so take it before a merge.
@@ -74,9 +74,9 @@ the library with `=>`.
 
 ## Build it
 
-    bootstrap/seed/puckc link tools/fuzz src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/fuzz/fuzz
+    bootstrap/seed/puckc link tools/fuzz src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/fuzz/fuzz
 
-For Windows take `src/stub/win`, `--platform windows` and `out/fuzz/fuzz.exe`.
+For Windows take `src/host/win`, `--platform windows` and `out/fuzz/fuzz.exe`.
 To check it, give `check` the same paths.
 
 ## Try the kinds themselves

@@ -21,7 +21,7 @@ import Workspace
 
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
 // What that compiler finds out of the lines with `=>` of its sources, and what calls in them, in the library, the worlds,
-// the node and the launcher cost, which a checkout takes from there ([SessionCache]).
+// the node and the host cost, which a checkout takes from there ([SessionCache]).
 const known: [u8] = "/lines"
 // What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
 const replaced: [u8] = "old-"
@@ -121,7 +121,7 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
   return code
 }
 
-// Makes the images of the library, the node and the worlds of the checkout, and the launcher, of which nobody takes any:
+// Makes the images of the library, the node and the worlds of the checkout, and the host, of which nobody takes any:
 // so whoever plays one of these worlds first finds what the calls in all of that cost. [to] is the folder of what [make]
 // writes.
 positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
@@ -141,7 +141,7 @@ positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   }
   for system in stack([Programs.System.windows, .linux]) {
     paths.count = 0
-    Systems.launcher(&m, home, system, &paths)
+    Systems.host(&m, home, system, &paths)
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)

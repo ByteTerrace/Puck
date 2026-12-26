@@ -10,7 +10,7 @@
 ///
 /// Another core takes a range 0.27 us after the loop opens if it is looking out for one, 8.4 us if it sleeps, and 50 us
 /// if its core sleeps too (measured on a Steam Deck, Zen 2). Which it will be is known when the loop is reached, so the
-/// team decides there whom to wake (`src/stub/team.puck`). A loop has to take [least] for the most turns that it
+/// team decides there whom to wake (`src/host/team.puck`). A loop has to take [least] for the most turns that it
 /// allows, which pays with helpers that look out, and a range about [range].
 module Shares
 import Apart

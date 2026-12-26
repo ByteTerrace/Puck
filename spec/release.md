@@ -1,6 +1,6 @@
 # Release
 
-[Canonical texts](../src/stub/release.puck) and [local records](../src/stub/installs.puck)
+[Canonical texts](../src/host/release.puck) and [local records](../src/host/installs.puck)
 share the [wire conventions](README.md#conventions) except where specified.
 
 ## 0. Signatures and names
@@ -28,7 +28,7 @@ puck-release 1
 channel <name>                    1 to 32 of [a-z0-9-] (REL05)
 sequence <n>                      ≥ 1 (REL08)
 parent <hash>                     64 zeros at sequence 1, else previous manifest hash (REL08)
-stub <platform> <hash> <size>     zero or more platforms, sorted bytewise: linux, win (REL07)
+host <platform> <hash> <size>     zero or more platforms, sorted bytewise: linux, win (REL07)
 node <platform> <hash> <size>     zero or more node plans, sorted bytewise
 world <family> <hash> <size>      1..64-byte family, sorted
 code <processor> <plan> <hash> <size>   the code table of a node or a world of this release, sorted by processor and plan (REL06)
@@ -61,17 +61,17 @@ root ecdsa-p384-sha384 <194 hex>
 signature ecdsa-p384-sha384 <192 hex>   by root over every byte above this line
 ```
 
-The root public key is compiled into the stub. `selector install <store> <server> <channel> <digest>` fetches the
-out-of-band pinned stub `<digest>`, checks its SHA-256, and runs it once to accept the channel's head (requiring its
-platform `stub` line to equal `<digest>`), which writes the install record before the selector keeps `stubs/<hash>/`.
+The root public key is compiled into the host. `launcher install <store> <server> <channel> <digest>` fetches the
+out-of-band pinned host `<digest>`, checks its SHA-256, and runs it once to accept the channel's head (requiring its
+platform `host` line to equal `<digest>`), which writes the install record before the launcher keeps `hosts/<hash>/`.
 It fetches and places no program of more than 256 MiB.
 
 ## 3. Accepting a head
 
-The [stub](../src/stub/heads.puck) checks a new head before launch.
+The [host](../src/host/heads.puck) checks a new head before launch.
 
 1. Parse the canonical manifest and match the requested channel (`REL31`). A key can sign for several channels.
-   On first install also match the pinned stub before fetching dependencies.
+   On first install also match the pinned host before fetching dependencies.
 2. Fetch the certificate by hash. Check its root, channel list and `now ≤ not-after` (`REL11`–`REL13`), then verify
    the certificate under that root and the manifest under the certified key (`REL14`).
 3. First install needs no history. Otherwise start from `tried` if present, else `manifest` and `sequence`.
@@ -79,14 +79,14 @@ The [stub](../src/stub/heads.puck) checks a new head before launch.
    require the recorded name as parent. Across a gap walk back by hash to that name, parsing each intervening
    manifest and requiring its sequence above the recorded one (65,536 iterations, `REL15` on failure). The head's
    signature covers them by that chain. Do not check their signers: a certificate may have expired since it was used.
-4. Fetch every `world`, this platform's `stub` and `node`, the `code` for this processor, and each `object` for it or for
+4. Fetch every `world`, this platform's `host` and `node`, the `code` for this processor, and each `object` for it or for
    `all`. What is for another processor is never fetched. Check each hash and exact size (`PKM20`) before mapping. Store the verified head and publish it atomically as active or on trial (§4).
 
 Publishing alone cannot [switch a running world](input.md#6-prepare-switch-and-report).
 
-## 4. The install record and the selector
+## 4. The install record and the launcher
 
-Each [store](../src/stub/README.md#limits-across-interfaces) holds a
+Each [store](../src/host/README.md#limits-across-interfaces) holds a
 344-byte record in both `install-a` and `install-b`.
 
 ```
@@ -99,7 +99,7 @@ off    field
 44     u32                       zero
 48     bytes[40] channel         1 to 32 of a-z, 0-9 and -, zero-padded
 88     bytes[64] server          a.b.c.d:port, zero-padded; empty if the record names none
-152    D active                  the selected stub
+152    D active                  the selected host
 184    D previous                zero if none
 216    D trial                   zero if none
 248    D manifest                verified release paired with active
@@ -134,36 +134,36 @@ or sleep flag inconsistent with its path as damage.
 A plan is code, and a save, a replay, a switch or a question can name any. That an object lies in the store says nothing
 of who made it. So a plan is taken only if it is the one of the release that runs for its family, or if that one leads
 back to it by `before`. That is asked before anything of the plan is opened or fetched, and [one
-function](../src/stub/codes.puck) answers it for the launcher and for the node (`host.code`).
+function](../src/host/codes.puck) answers it for the host itself and for the node (`host.code`).
 
 The [code tables](plan.md#the-code-table) show it. The signed manifest names the table of its plan for this processor, and
-each table names its plan and the table `before` it. The launcher goes back from one to the next until a table names the
+each table names its plan and the table `before` it. The host goes back from one to the next until a table names the
 plan, and fetches those that it lacks, as for a release that this machine skipped. So all that it opens on the way was
 signed, and a save of another machine needs no more than the release.
 
 | Who names a plan | Asked by | If the release does not go back to it |
 |---|---|---|
 | a checkpoint, on launch or on waking | the node | `NOD37`: the world does not start from it, and its saves stay |
-| the rules of a replay | the launcher | the replay plays with the plan of the release, and the launcher says why |
-| `--switch` and `--from` | the launcher, then the node | the launch is refused |
+| the rules of a replay | the host | the replay plays with the plan of the release, and the host says why |
+| `--switch` and `--from` | the host, then the node | the launch is refused |
 | a question that starts a world | the node | `NOD37`: the question waits |
-| the next plan of the node | the launcher | the launch ends (`PKM20`) |
+| the next plan of the node | the host | the launch ends (`PKM20`) |
 
 If a table on the way cannot be had, nobody knows, and the plan is not taken either. A world then waits as for a file.
 A save of a release that comes after the one that runs is refused too, as after a trial that did not hold. The world goes
 on from its [older save](#installed-worlds-and-replays), or waits for that release if it has none.
 
 **`--follow` is the one exception.** Whoever works on worlds has plans that nobody signed. `puckc run` passes it, and the
-launcher then takes each plan for which `puckc` left `code/<processor>/<plan digest>` in the store. The launcher refuses
+host then takes each plan for which `puckc` left `code/<processor>/<plan digest>` in the store. The host refuses
 it (exit 1) where the install record or the command line has a server, and beside `--selected`. A first install always
-records a server, and the [selector](#selection-and-trial) always passes `--selected` and never `--follow`. So no
+records a server, and the [launcher](#selection-and-trial) always passes `--selected` and never `--follow`. So no
 installed program can be started that way.
 
 A store can lead from one name to another by a file that has a digest in lowercase hex and LF:
 
 | File | Leads to | Written by |
 |---|---|---|
-| `rules/<rules>` | the newest plan of this store with these [rules](plan.md#the-rules), for a replay. Only a hint: the plan is asked for like any other. | the launcher for its release, and `puckc` |
+| `rules/<rules>` | the newest plan of this store with these [rules](plan.md#the-rules), for a replay. Only a hint: the plan is asked for like any other. | the host for its release, and `puckc` |
 | `code/<processor>/<plan digest>` | the code table of that plan, for `--follow` alone | `puckc` |
 
 The file `<store>/data` says what [data](lang.md#data) the worlds are given: a line for each, at most 16, with its
@@ -218,7 +218,7 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On Linux a save [begins to write each file](../src/stub/store/durablefiles.puck) as soon as it
+On Linux a save [begins to write each file](../src/host/store/durablefiles.puck) as soon as it
 has its bytes, and syncs all files and then their directories before the next
 step that relies on them. So it waits for few flushes, and not for what other
 programs write, as `syncfs` would. Windows flushes each file by itself.
@@ -241,7 +241,7 @@ The install record relies on the following write order instead.
    to refuse the change (`REL23`). If that fails too, the outcome is unknown.
    Reading the bytes back cannot establish durability.
 
-[Readers](../src/stub/installs.puck) first try without `lock`. Accept a
+[Readers](../src/host/installs.puck) first try without `lock`. Accept a
 usable result or absence immediately. Retry other outcomes under `lock`.
 Retry held reads and writer contention every millisecond for up to 0.5 s.
 Refuse a timed-out write (`REL23`). Release `lock` before waiting for a child.
@@ -252,8 +252,8 @@ On Windows rename through the file's own handle opened with
 ### What the player is told, and the log
 
 Report the cause, remedy, log path and final code once. Suppress trial
-messages while fallback is possible. The selector reports its own failures.
-The launcher reports its own and the node’s.
+messages while fallback is possible. The launcher reports its own failures.
+The host reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
 `log-before.txt` with it if over 128 KiB. At 256 KiB log only the outcome.
@@ -262,8 +262,8 @@ Replace the store path with `<game>`. The log includes world and save hashes and
 
 ### Installed worlds and replays
 
-Under `lock`, recheck and add missing device families with the stub’s root
-and zero maker before accepting a same-stub release. This prevents concurrent
+Under `lock`, recheck and add missing device families with the host’s root
+and zero maker before accepting a same-host release. This prevents concurrent
 starts and full disks from separating the release from its [identities](input.md#1-identities).
 Never evict a device identity.
 
@@ -280,11 +280,11 @@ previous process's final save.
 Attempt periodic saves once a minute for device worlds. Capture one instant
 across worlds. The first tick to modify an uncopied page must copy it first.
 
-1. [Finish the previous round](../src/stub/installs.puck) under `lock`.
+1. [Finish the previous round](../src/host/installs.puck) under `lock`.
    A round already applied by this process can stay until replaced.
 2. Write snapshots and checkpoints to `saves/` and draft `round` in `tmp/`.
    Sync them together with the preceding index changes.
-   Before that, [sync the objects](../src/stub/store/contentstore.puck) that this process
+   Before that, [sync the objects](../src/host/store/contentstore.puck) that this process
    opened and has not synced yet, since `puckc run` writes plans without waiting.
    A world runs from no others, so every indexed save can be loaded.
 3. Under `lock`, recheck the predecessor of each entry. Retry on change.
@@ -335,7 +335,7 @@ the index. A text begins the worlds that it names with its seed, and is the only
 identity of its world and what that was given. `--replay` takes a file, or the digest of a replay in `saves/`.
 
 - **Who watches it** finds his store as it was, but for the log. Check, and write nothing: the node reads the replay from
-  the memory of the launcher. The host refuses each save (`host.save`), keeps nothing (`host.store` gives the digest
+  the memory of the host, which refuses each save (`host.save`), keeps nothing (`host.store` gives the digest
   alone) and finds no world of the index (`host.recall`). So this holds for each world, also for one that a question
   starts, and after a crash nothing is left to be removed. `--record` does not go with it.
 - **An author** (`--follow`) has a text play the worlds of the index, which have to begin with it. The last checkpoint of
@@ -352,16 +352,16 @@ Live play continues on the old plan if preparation misses the tick (`NOD15`).
 
 ### Selection and trial
 
-`selector setup <dir> <server> <channel> <digest>` installs the selector and store. With no arguments the selector
-uses its directory and the recorded server. It hashes `stubs/<hash>/puck[.exe]`, repairs from the store or channel,
+`launcher setup <dir> <server> <channel> <digest>` installs the launcher and store. With no arguments the launcher
+uses its directory and the recorded server. It hashes `hosts/<hash>/puck[.exe]`, repairs from the store or channel,
 falls back from `active` to `previous` and refuses if neither works.
 
 - After downloading, recheck `active`, `manifest`, `trial` and `tried`. Respect any intervening update. A changed
-  selection (`--selected`) or newly staged stub returns 2 to restart selection (at most 16 rounds).
-- Hold `trial` while trying a stub. Other selectors run `active`. An updater holding this lock can supersede an
+  selection (`--selected`) or newly staged host returns 2 to restart selection (at most 16 rounds).
+- Hold `trial` while trying a host. Other launchers run `active`. An updater holding this lock can supersede an
   unstarted trial. A trial runs its own `tried` release without checking for a new head.
 - Verify or repair the trial program, mark attempts 1 and launch with `--trial`. If placement or marking fails, run
-  `active`. The stub tries to write 2 on entry. Finding 1 at the next launch permits one retry, marking 2 first.
+  `active`. The host tries to write 2 on entry. Finding 1 at the next launch permits one retry, marking 2 first.
   Restore 0 on exit 3 or OS launch failure (a close-on-exec pipe distinguishes Linux exec failure from exit 127).
 - The node calls `host.ready` once each boot world completes a tick. Ignore worlds whose available saves are all
   missing or damaged by hash (checkpoint or snapshot). If all are lost wait 5 s after the last verdict. A held file
@@ -371,36 +371,36 @@ falls back from `active` to `previous` and refuses if neither works.
 - After an unpromoted run or on finding attempts 2, clear the trial and attempts and run `active`. Keep `tried`
   as the last verified head so a rollback neither retries that release nor cycles between failed ones.
 
-## 5. The stub's own update and Windows signing
+## 5. The host's own update and Windows signing
 
-Before launching the node, the stub stages a changed platform binary in `stubs/<hash>/`, records `trial` and
-`tried` together and returns 2 to the selector. Keep the active stub paired with its manifest until promotion
-because the new node may depend on the new stub.
+Before launching the node, the host stages a changed platform binary in `hosts/<hash>/`, records `trial` and
+`tried` together and returns 2 to the launcher. Keep the active host paired with its manifest until promotion
+because the new node may depend on the new host.
 
-Link production stubs with the owner's `src/stub/root.puck` (`puck-channel root`). `puck-channel release` refuses
-the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE identity (`REL24`).
+Link production hosts with the owner's `src/host/root.puck` (`puck-channel root`). `puck-channel release` refuses
+the public test key anywhere in a host (`REL22`) or a Windows host lacking PE identity (`REL24`).
 See [PE subsystems and identity](executables.md#3-pe32-windows).
 
-1. For each parent fetch its Windows stub if listed (`REL26` on failure). Compare after matching version fields and
+1. For each parent fetch its Windows host if listed (`REL26` on failure). Compare after matching version fields and
    removing the signature ([executables §3](executables.md#3-pe32-windows)). Reuse identical parent bytes to avoid restarting every player. A signing
    release reuses only a signed, trusted parent. `unsigned` cannot replace a signed parent (`REL30`).
 2. Otherwise stamp `0.0.{sequence >> 16}.{sequence & 65535}` (`REL25` above 2³² − 1) and `sequence {n}, parent {16 hex}`.
-   Use the parent prefix because the new manifest will name this stub by the hash of its final signed bytes.
+   Use the parent prefix because the new manifest will name this host by the hash of its final signed bytes.
 3. Choose `unsigned` or `signing={file}` (`REL29` for invalid settings). SignTool uses `sign /v /fd SHA256` with
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
 4. [Follow `before`](../src/channel/reachablesaves.puck) from each world plan, itself included, to the first that the server has with
    its layouts, its [code table](plan.md#the-code-table) and the images of that. Do so for each processor that the plan has a
-   table for, from table to table as [a launcher does](#which-plans-a-machine-takes). Refuse the release if the server lacks a plan on the
+   table for, from table to table as [a host does](#which-plans-a-machine-takes). Refuse the release if the server lacks a plan on the
    way or its code (`REL36`), since a save from before it could not go on, or if one cannot be read. Upload nothing before
    that. Release what lies between first, or compose again from the plan that the server has. Nothing is missing on a
    channel without a head, where `before` ends at zero without such a plan, as in the first release of a family, or before
    a plan that the server has and that was never made for a processor. Follow at most 65,536 plans. A node plan has no saves
    to bring over.
 5. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
-   Releases carry no selector. Sign it separately with `puck-channel sign program`.
+   Releases carry no launcher. Sign it separately with `puck-channel sign program`.
 
-At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
+At first install the launcher checks the incoming host, and before staging the running host checks its successor.
 A signed Windows program accepts only a successor with exactly its own offline `WinVerifyTrust` status, without querying
 revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.

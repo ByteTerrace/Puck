@@ -8,8 +8,8 @@ module's exports or `puckc ask mul_wide` for a built-in. For a browsable index,
 in the run that makes the program.
 
 The [compiler](src/puckc/README.md) builds the [standard modules](src/std/README.md)
-and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src/stub/README.md).
-The stub loads the [node](src/node/README.md), which runs worlds and hands
+and the runtime. The [launcher](src/launcher/launcher.puck) is what a player starts. It starts the
+[host](src/host/README.md), which loads the [node](src/node/README.md). The node runs worlds and hands
 scenes to the [GPU](src/gpu/README.md).
 
 A program outside of a world can reach [Azure](src/azure/README.md) and [AWS](src/aws/README.md)

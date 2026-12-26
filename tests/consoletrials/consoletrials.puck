@@ -360,7 +360,7 @@ positional fn try_replay(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "record: the same lines at the same ticks give the same", is_same, states[1])
 }
 
-// Plays the recording [name] of the tide with the launcher in [store], longer than that goes, and returns what that said.
+// Plays the recording [name] of the tide with the host in [store], longer than that goes, and returns what that said.
 positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[u8]) -> [u8] {
   let c = stack(Children.Child)
   let path = m.room.joined([store, "/puck", Os.suffix, "\0"])
@@ -371,7 +371,7 @@ positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[
   let errors = Os.open_append(path = address(log))
   let is_there = Children.start(address(path), words, address(here), errors, &c)
   Os.close(file = errors)
-  if not is_there { return "the launcher did not start" }
+  if not is_there { return "the host did not start" }
   Os.close(file = c.input)
   var used: u64 = 0
   while true unbounded {

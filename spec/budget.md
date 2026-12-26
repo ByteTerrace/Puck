@@ -24,7 +24,7 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 ```
 
 [Blueprints](../src/std/contracts/blueprints.puck) writes these fields in order.
-It reads the section too. The [stub](../src/stub/plan.puck)
+It reads the section too. The [host](../src/host/plan.puck)
 skips to the pools, so even a node writes the unused fields.
 Node plans zero the world budgets, needs and target count. If the entry state
 has a `worlds` array, its length must match `max worlds` (`W011`).
@@ -134,7 +134,7 @@ and the swapchain. [Device limits](frame.md#4-the-frame-program) apply separatel
 
 ## 5. Node pools and admission
 
-The stub reserves `code` before mapping the node. Each live binding takes its
+The host reserves `code` before mapping the node. Each live binding takes its
 extent once. The node reserves `worlds`, `scratch` and `saves` by name and
 commits the initial scratch pages before `host.seal` closes reservations.
 Preparation takes arenas, slots and running storage from `worlds`, and indexes
@@ -146,7 +146,7 @@ a world's arena, that world plays on but saves only at shutdown.
 The [scheduler](../src/node/scheduler.puck) has 768 KiB of stack for a world ([§2](#who-is-admitted)). The table holds [4,096 worlds](../src/std/contracts/boots.puck), and a node does not start with more (`NOD10`).
 Nor does it start without a thread for its worker (`NOD11`). Without one for saves it saves only as the game ends.
 On Windows the launch thread has 1 MiB of stack, so the limit leaves
-256 KiB for the launcher and node below the tick. Helpers also get 1 MiB.
+256 KiB for the host and node below the tick. Helpers also get 1 MiB.
 [Spawn requests](input.md#a-question-that-starts-a-world) wait for space.
 In live play they also wait when existing worlds take over 75% of elapsed
 time. The scheduler uses observed work for this decision.

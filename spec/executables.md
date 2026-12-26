@@ -1,6 +1,6 @@
 # Executables
 
-The OS loads the selector and stub. The stub maps [PKM images](image.md).
+The OS loads the launcher and the host. The host maps [PKM images](image.md).
 
 ## 1. The image
 

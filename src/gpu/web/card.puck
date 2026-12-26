@@ -38,7 +38,7 @@ struct Prepared { program: ptr passes: u32 depth: bool fields: u32 schema: [u8; 
 struct Wanted { now: u64 width: u32 height: u32 }
 
 // One pass of a frame: which pipeline, how many groups of a kernel or vertices, and what it reads. The page goes over
-// these and [Frame] by their places ([card.js](../../stub/web/card.js)).
+// these and [Frame] by their places ([card.js](../../host/web/card.js)).
 struct Command { pipeline: u32 count: u32 instances: u32 is_kernel: u32 pushed: FramePrograms.Pushed }
 struct Frame {
   which: u32

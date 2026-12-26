@@ -1,7 +1,7 @@
 # Image
 
-[PKM](../src/compiler/images.puck) holds code for the stub to map.
-The OS loads the selector and stub as [executables](executables.md).
+[PKM](../src/compiler/images.puck) holds code for the host to map.
+The OS loads the launcher and host as [executables](executables.md).
 
 ## 1. What an image is
 
@@ -41,7 +41,7 @@ The compiler emits these kinds in order.
 |---|---|---|
 | 1 function | Target interface and function signature | Ordinal, zero |
 | 3 platform | Zero and a nonzero `c` signature | System V and Win64 thunk RVAs, distinct and 16-aligned inside text |
-| 4 [split](abi.md#8-a-loop-on-several-cores) | Zero and the stub's `split` signature | Both zero |
+| 4 [split](abi.md#8-a-loop-on-several-cores) | Zero and the host's `split` signature | Both zero |
 | 2 [cell](abi.md#7-the-data-import-cell) | Both zero | Both zero |
 
 An export holds `u32 ordinal, u32 kind = 1, u32 offset, u32 size, D signature`.
@@ -53,11 +53,11 @@ Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
 [frame](executables.md#1-the-image). A chained `UNWIND_INFO` holds RVAs too.
 Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
 are 4-aligned in const with at least four bytes per unwind header.
-The stub checks the rows and that each header has this room. What a header
+The host checks the rows and that each header has this room. What a header
 says is for the compiler to check, which reads the tables back.
 Linux uses frame pointers.
 
-When decoding an image, `host.map` returns the [stub's](../src/stub/pkm.puck)
+When decoding an image, `host.map` returns the [host's](../src/host/pkm.puck)
 first failure in this order. Check records in file order, one at a time.
 
 | Read or check | Failures in order |
@@ -74,7 +74,7 @@ first failure in this order. Check records in file order, one at a time.
 | Text, padding, const | Short text or padding (`PKM01`), nonzero padding (`PKM10`), short const (`PKM01`) |
 | End of file | Trailing bytes (`PKM11`), invalid unwind table (`PKM09`) |
 
-The [stub](../src/stub/pkm.puck) checks header fields as it
+The [host](../src/host/pkm.puck) checks header fields as it
 reads them, so `PKM03` can precede a later short read. It checks the
 exact signature of `split` when binding (`PKM23`).
 
@@ -111,7 +111,7 @@ Functions require a code entry and ordinal. Other kinds use the
    unwind data. Roll back the entire mapping on failure. Nothing may run
    before sealing completes.
 
-## 6. What the stub refuses
+## 6. What the host refuses
 
 `PKM20` means that the bytes of a plan, a code table or an image could not be verified or obtained. `PKM21` covers
 invalid plans, a code table for another plan or processor, and slot or ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image

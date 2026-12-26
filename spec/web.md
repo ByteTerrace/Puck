@@ -1,10 +1,10 @@
 # Web
 
-A page of the web is a system like Windows and Linux: the [launcher](../src/stub/README.md) and the
+A page of the web is a system like Windows and Linux: the [host](../src/host/README.md) and the
 [node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
-them. The files lie as those of the other systems do: what a program finds in [`src/stub/web`](../src/stub/web/os.puck),
+them. The files lie as those of the other systems do: what a program finds in [`src/host/web`](../src/host/web/os.puck),
 the window, the sound and the datagrams in [`src/os/web`](../src/os/web/web.puck), and the card in
-[`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it
+[`src/gpu/web`](../src/gpu/web/card.puck). Something else can take the place of the [page](../src/host/web/page.js) if it
 does what this says.
 
 ## 1. What is served
@@ -15,12 +15,12 @@ place, and nothing else is.
 | File | Content |
 |---|---|
 | `index.html` `page.js` `system.js` `card.js` | the page: what is on it, what a program finds (§5), and the picture (§6) |
-| `launcher.wasm` | the launcher for every game |
+| `host.wasm` | the host for every game |
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
-| `version` | the digest of `puckc.wasm`, `launcher.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
+| `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
 
@@ -59,7 +59,7 @@ to all modules in it. From the lowest:
 | the rest | what the program reserves, in [pieces](../src/std/memory/spaces.puck) of 65536 bytes. The memory grows by it. |
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A launcher gets at
+([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
 160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
 
@@ -109,7 +109,7 @@ A program exports `entry`, and an image `e0`, `e1` and so on in the order of its
 | `page.*` `gpu.*` | functions of the page, which only a program takes (§5, §6) |
 
 The address of a function is its place in the table. Each thread has a table and globals of its own and places the
-images there itself, by rows that all of them read ([`Map`](../src/stub/web/launcher/map.puck)). There are 4,096 rows for
+images there itself, by rows that all of them read ([`Map`](../src/host/web/host/map.puck)). There are 4,096 rows for
 the images of all plans that are mapped at once, and a plan that finds none free is refused (`BUD04`). The program waits for
 no helper before it gives an image back. So a helper copies what a row leads to, takes the copy only if the count of all
 changes has not moved meanwhile, and leaves the constants out, which the program has written
@@ -136,7 +136,7 @@ a program of that form, which other browsers refuse.
 and makes machine code of them. So `puckc check --web` runs every test as WebAssembly too, `puckc states` plays each
 world in both forms, and `puckc run` one with `--end web` or `--end wide`, all without a browser. What the
 [lines](../src/compiler/wasm_helps.puck) for one instruction of x86 say is held against V8 by
-[`tries.mjs`](../src/stub/web/tries.mjs), if somebody asks for it.
+[`tries.mjs`](../src/host/web/tries.mjs), if somebody asks for it.
 
 ## 5. What a program calls
 
@@ -173,7 +173,7 @@ number is one that never comes. `~` marks what may let other threads run.
 The node draws by [`Cards`](../src/gpu/cards.puck) on each system, and here [`WebCard`](../src/gpu/web/card.puck) is the
 card. If `begin` gives 0, the node says that there is no WebGPU and stops (`NOD36`). The page gives 2 instead, says so
 itself, and the worlds go on without a picture. The card takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
-each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
+each frame to memory, and [`card.js`](../src/host/web/card.js) hands it to
 WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
 frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for
 each pass where a browser has none. The canvas shows sRGB. Depth is `depth32float` and greater is nearer.
@@ -228,7 +228,7 @@ no thread that comes on time. A browser plays nothing before the player has clic
 ## 9. What a player gives
 
 If a world asks for [data](lang.md#data) and has none, the page asks the player for a file or words for each name. A file
-can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-selector))
+can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-launcher))
 and keeps them like a save, so nothing of them leaves the browser. **Data** beside the sources asks again.
 
 ## 10. Datagrams

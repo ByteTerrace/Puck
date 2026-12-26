@@ -1,6 +1,6 @@
 /// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are
-/// its compiler, its launcher and its node. A page of the web is one of them. The module is raw because [Os] is, which
-/// says the system that puckc itself runs on.
+/// its compiler, its host and its node. A page of the web is one of them. The module is raw because [Os] is, which says
+/// the system that puckc itself runs on.
 raw module Systems
 import Lists
 import Os
@@ -16,11 +16,11 @@ positional struct System {
   node: [u8]           // The name of its node,
   windows: [u8]        // and what stands there for its windows, or nothing where a run says whether it draws.
   declared: [u8]       // The file that declares that node.
-  launcher: [u8]
+  host: [u8]
   compiler: [u8]
 }
 
-const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/stub/gates.puck src/stub/faults.puck src/stub/store src/stub/installs.puck src/stub/terminal.puck src/stub/test-root/root.puck"
+const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck"
 // A node takes of these what its declaration names, so the files of all systems lie among those of each.
 const node_everywhere: [u8] = "src/node src/os src/gpu"
 
@@ -33,8 +33,8 @@ const all: [System; Programs.System] = [
     "Windows",
     "Win()",
     "src/os/win/node.puck",
-    "src/stub/* !src/stub/root.puck src/stub/store src/stub/win src/stub/test-root",
-    "src/stub/win"
+    "src/host/* !src/host/root.puck src/host/store src/host/win src/host/test-root",
+    "src/host/win"
   ),
   linux = (
     "linux",
@@ -43,8 +43,8 @@ const all: [System; Programs.System] = [
     "Linux",
     "Linux()",
     "src/os/linux/node.puck",
-    "src/stub/* !src/stub/root.puck src/stub/store src/stub/linux src/stub/test-root",
-    "src/stub/linux"
+    "src/host/* !src/host/root.puck src/host/store src/host/linux src/host/test-root",
+    "src/host/linux"
   ),
   // A page has a map of images of its own.
   web = (
@@ -54,8 +54,8 @@ const all: [System; Programs.System] = [
     "Web",
     "",
     "src/os/web/node.puck",
-    "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/store src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
-    "src/stub/web/os.puck src/stub/web/sampler.puck"
+    "src/host/* !src/host/root.puck !src/host/map.puck src/host/store src/host/web/os.puck src/host/web/host src/host/test-root",
+    "src/host/web/os.puck src/host/web/sampler.puck"
   )
 ]
 
@@ -84,9 +84,9 @@ export positional fn node_of(system: Programs.System) -> [u8] { return all[syste
 export positional fn windows_of(system: Programs.System) -> [u8] { return all[system].windows }
 export positional fn declared_of(system: Programs.System) -> [u8] { return all[system].declared }
 
-/// Puts the files of its launcher behind [to], from the checkout at [root].
-export positional fn launcher(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
-  paths(&m, root, all[system].launcher, &to)
+/// Puts the files of its host behind [to], from the checkout at [root].
+export positional fn host(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
+  paths(&m, root, all[system].host, &to)
 }
 
 /// The same for a node, of which each system has one: that of every system is among them.

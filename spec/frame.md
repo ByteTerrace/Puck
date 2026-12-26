@@ -182,7 +182,7 @@ of the window's display. See [Windows](../src/os/win/win.puck).
 On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
 inaccessible display as an unknown clock.
 
-Treat cycles outside 1–100 ms as unknown. A host wait can overrun by 1 ms,
+Treat cycles outside 1–100 ms as unknown. A wait of the processor can overrun by 1 ms,
 so shorter cycles could keep a core busy even with the window minimized.
 An inaccurate cycle inside that range can still cost latency or refreshes.
 

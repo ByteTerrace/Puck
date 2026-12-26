@@ -45,7 +45,7 @@ const nowhere: u32 = Pir.nowhere
 /// Linux commonly allows 8 MiB in all.
 export const foreign_stack: u64 = 8 << 20
 
-/// How much stack the stub takes under the steps of a loop that it runs for its caller.
+/// How much stack the host takes under the steps of a loop that it runs for its caller.
 export const split_stack: u64 = 4096
 
 /// The name of the function with which a program starts.

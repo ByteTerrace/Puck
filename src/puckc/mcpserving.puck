@@ -48,7 +48,7 @@ struct Run {
   process: u32 = 0                     // Of `puckc run`,
   done: u32 = 0                        // and once it has ended with what.
   code: u32 = 0
-  number: u32 = 0                      // That of the launcher, by which clients name the run, once it can be asked.
+  number: u32 = 0                      // That of the host, by which clients name the run, once it can be asked.
   root: [u8] = ""
   place: ptr = null                    // The [Consoling.Place], once somebody asks.
   began: u64 = 0

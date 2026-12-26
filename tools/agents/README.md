@@ -23,9 +23,9 @@ What is refused changes nothing, says why and ends with 2.
 
 ## Build it
 
-    bootstrap/seed/puckc link tools/agents src/std src/puckc/shell.puck src/puckc/letters.puck src/net/native/processes.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux src/stub/children/linux --platform linux --out out/agents/puck-agents
+    bootstrap/seed/puckc link tools/agents src/std src/puckc/shell.puck src/puckc/letters.puck src/net/native/processes.puck src/host/faults.puck src/host/gates.puck src/host/linux src/host/children/linux --platform linux --out out/agents/puck-agents
 
-For Windows take `src/stub/win`, `src/stub/children/win`, `--platform windows` and `out/agents/puck-agents.exe`.
+For Windows take `src/host/win`, `src/host/children/win`, `--platform windows` and `out/agents/puck-agents.exe`.
 To check it, give `check` the same paths.
 
 ## States

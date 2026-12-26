@@ -1,0 +1,375 @@
+/// What a player starts (`spec/release.md` §4): reads the install record, verifies the host digest, tries any staged
+/// trial with --trial (rolling back unless promoted), and otherwise runs the active host. Exit code 2 from a host means
+/// a new host was staged and the record is re-read. No step may leave the machine without a host that starts. Uses raw
+/// pointers for OS paths and argument buffers.
+///
+///     launcher [<store> [<server>]]
+///
+/// Launches the game from the launcher's directory and the record's server unless overridden.
+///
+///     launcher <file>.replay
+///
+/// Launches the same game to show a replay (`spec/input.md` §10), also for a player who drops the file on the program.
+///
+///     launcher install <store> <server> <channel> <digest>
+///
+/// Performs an initial install from a pinned host digest.
+///
+///     launcher setup <dir> <server> <channel> <digest>
+///
+/// Copies this launcher into <dir>, then performs an initial install there.
+raw module Launcher takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
+import ChannelDownloads
+import ContentStore
+import DurableFiles
+import FileAccess
+import Os
+import Bytes
+import Installs
+import StoreLocks
+import StorePaths
+import StoredHosts
+import Terminal
+import Texts
+import Views
+
+// Maximum program size (256 MiB) placed or fetched by the launcher.
+const program_most: u64 = 268435456
+
+// Logs [text], with why the store failed if it did, and gives the exit code.
+fn refused(text: [u8]) -> u32 {
+  Terminal.say_failure(text = text, after = "\n")
+  return 1
+}
+
+fn is_named(path: ptr, name: [u8; 32]) -> bool {
+  let file = stack(Texts.Cursor)
+  if FileAccess.read_file(path = path, most = program_most, to = &file) != .good { return false }
+  let same = ContentStore.hashes(bytes = file.rest, name = name)
+  FileAccess.drop(file = file.rest)
+  return same
+}
+
+// Ensures the host matching [name] exists on disk and hashes to [name]. If missing or corrupt, places it again from the
+// store's object, which is fetched from the channel if it is missing or corrupt itself.
+fn ready_host(name: [u8; 32]) -> bool {
+  let path = StoredHosts.path_of(name = name, out = stack([u8; 1024]))
+  if is_named(path = path, name = name) {
+    // Re-apply execute permission even when bytes match; a copy or older launcher may have dropped it.
+    let _ = Os.make_executable(path = path)
+    return true
+  }
+  let program = stack(Texts.Cursor)
+  if ChannelDownloads.open_or_download(name = name, most = program_most, to = &program) != .got { return false }
+  let placed = StoredHosts.place(name = name, program = program.rest)
+  FileAccess.drop(file = program.rest)
+  if not placed or not is_named(path = path, name = name) { return false }
+  Terminal.say_name(before = "placed the host ", name = name, after = " again\n")
+  return true
+}
+
+// Appends a NUL-terminated argument; callers size the buffer for 512-byte roots and 1,023-byte arguments.
+const zero: [u8] = [0]
+positional fn put(w: &Texts.Writer, argument: [u8]) {
+  w.write(argument)
+  w.write(zero)
+}
+
+// Starts host [program] with `run <store> [<server>] [--trial] --selected <name>`. Returns its exit code, or `none` if it
+// did not start. Pass the expected digest as [name] (the active host normally, or the staged trial host during a trial)
+// so the host requests a restart if the record changed.
+fn run_host(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
+  let path = StoredHosts.path_of(name = program, out = stack([u8; 1024]))
+  let w = stack(Texts.Writer(to = stack([u8; 2048])))
+  put(&w, "run")
+  put(&w, StorePaths.root())
+  if Terminal.given(index = 2) { put(&w, ChannelDownloads.server()) }
+  if trial { put(&w, "--trial") }
+  let replay = replay_file(stack([u8; 1024]))
+  if replay != "" {
+    put(&w, "--replay")
+    put(&w, replay)
+  }
+  // Guards against another launcher promoting between this read and the child's own read.
+  put(&w, "--selected")
+  w.write_hex(name)
+  put(&w, "")
+  let arguments = w.written() else { return none }
+  let code = Os.run_program(path = path, arguments = arguments) else {
+    Terminal.say(text = "refused: could not start host ")
+    Terminal.say(text = Bytes.borrow_c_string(p = path))
+    Terminal.refuse(
+      text = if Os.system == "linux" then "; its disk may be mounted noexec, or keep no program's mode\n" else "\n",
+      plain = "Your system would not start a part of the game. A virus scanner may hold it back: look there, and start the game again.\n",
+    )
+    return none
+  }
+  // Prior pre-launch refusals did not block execution; any host refusal is reported by the host itself.
+  Terminal.forget()
+  w.clear()
+  w.write("the host ended with ")
+  w.write_number(code)
+  w.write("\n")
+  Terminal.note(text = w.shortened())
+  return code
+}
+
+entry(start: ptr) -> u32 {
+  if Terminal.lacks() { return 1 }
+  Terminal.begin(start = start)
+  let code = begin()
+  if Terminal.refused() { Terminal.tell_end(code = code) }
+  return code
+}
+
+// The replay that is to be shown, if the first argument is the name of such a file.
+positional fn replay_file(to: &[u8; 1024]) -> [u8] {
+  if not Terminal.given(index = 1) or Terminal.given(index = 2) { return "" }
+  let first = Terminal.argument(index = 1, to = to) else { return "" }
+  return if Texts.ends_with(text = first, end = ".replay") then first else ""
+}
+
+fn begin() -> u32 {
+  let store = stack([u8; 1024])
+  // With no arguments, use the launcher's own directory as the store and the record's server. A replay plays there too.
+  if not Terminal.given(index = 1) or replay_file(store) != "" {
+    let own = own_directory(to = store) else {
+      return refused(text = "refused: the launcher cannot find its own directory")
+    }
+    return if Terminal.take_store(root = own) then launch() else 1
+  }
+  let first = Terminal.argument(index = 1, to = store) else {
+    return refused(text = "refused: invalid or oversized argument")
+  }
+  let alone = first == "setup"
+  if alone or first == "install" { return first_install(alone = alone) }
+  return if Terminal.take_store(root = first) then launch() else 1
+}
+
+// When [alone] is true, copies this launcher into the target directory before installing.
+fn first_install(alone: bool) -> u32 {
+  let store = Terminal.argument(index = 2, to = stack([u8; 1024])) else { return usage() }
+  let server = Terminal.argument(index = 3, to = stack([u8; 1024])) else { return usage() }
+  let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
+  let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
+  if not Terminal.take_store(root = store) { return 1 }
+  if not ChannelDownloads.is_server_address(text = server) or not ChannelDownloads.is_channel_name(text = channel) {
+    return refused(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -")
+  }
+  ChannelDownloads.set_server(at = address(server))
+  let name = stack([u8; 32])
+  if not Texts.read_hex(text = digest, to = name) {
+    return refused(text = "refused REL03: the digest is not 64 lowercase hex digits")
+  }
+  if not Terminal.enter(create = true, who = "the launcher's install") or (alone and not place_self()) { return 1 }
+  let code = install(channel = channel, name = name)
+  if code == 0 and alone {
+    Terminal.say(text = "set up ")
+    Terminal.say(text = store)
+    Terminal.say(text = ": run its launcher with no arguments\n")
+  }
+  return code
+}
+
+fn usage() -> u32 {
+  Terminal.say(text = "launcher setup|install <store> <server> <channel> <digest>\n")
+  return 2
+}
+
+// Writes the directory containing this executable as a NUL-terminated path into [to].
+fn own_directory(to: &[u8; 1024]) -> [u8]? {
+  let own = Os.own_path(to = &to) else { return none }
+  for back in 1..length(own) {
+    let at = wrap(length(own) - back)
+    let c = to[at] else { return none }
+    if c == '/' or c == '\\' {
+      to[at] = '\0'
+      return to[0..at]
+    }
+  }
+  return none
+}
+
+// Copies this executable into the store as launcher (Linux) or launcher.exe (Windows).
+fn place_self() -> bool {
+  let own = Os.own_path(to = stack([u8; 1024])) else {
+    Terminal.say(text = "refused: the launcher cannot find its own program\n")
+    return false
+  }
+  let program = stack(Texts.Cursor)
+  if FileAccess.read_file(path = address(own), most = program_most, to = &program) != .good
+      or length(program.rest) == 0 {
+    Terminal.say(text = "refused: cannot read the launcher within 256 MiB\n")
+    return false
+  }
+  let path = StorePaths.program_path(after = "/launcher", name = "", end = "", out = stack([u8; 1024]))
+  let placed = DurableFiles.write_file(path = path, bytes = program.rest, runs = true)
+  FileAccess.drop(file = program.rest)
+  if not placed { let _ = refused(text = "refused: the launcher could not be placed") }
+  return placed
+}
+
+// Outcome of a trial attempt: re-read the record, run the active host, or exit with the trial's code.
+enum Next { again run_active ended(u32) }
+
+// What follows a trial whose record could not be replaced: the active host runs, and the record keeps the trial.
+fn unkept(replaced: Installs.Replaced) -> Next {
+  if replaced == .changed { return .again }
+  Installs.refuse_change(consequence = "; running the active host\n")
+  return .run_active
+}
+
+// Host exit code when another instance already owns every world it would run (spec/release.md §4).
+const no_world_free: u32 = 3
+
+// Runs the staged trial host if attempts remain; otherwise clears and rolls back the trial.
+fn try_host(r: &Installs.Record) -> Next {
+  let staged = stack([u8; 32])
+  staged = r.trial
+  var clear = true
+  if r.attempts < 2 {
+    if not ready_host(name = staged) {
+      Terminal.say(text = "could not place the trial host; running the active host\n")
+      return .run_active
+    }
+    // Persist 1 before launch so a crash before startup still advances; the host sets 2 on start. Reading 1 allows one
+    // retry marked 2. Failure to spawn preserves the attempt.
+    r.attempts = if r.attempts == 0 then 1 else 2
+    let marked = r.replace()
+    if marked != .kept { return unkept(replaced = marked) }
+    let ended: u32? = run_host(trial = true, program = staged, name = staged)
+    let code = ended else 0xFFFFFFFF
+    let found = r.read()
+    if found != .whole { return .ended(found.refuse()) }
+    if r.active == staged { return if code == 2 then .again else .ended(code) }
+    if r.trial != staged { return .again }
+    // If spawning failed or every world was busy ([no_world_free]), the trial did not run; reset attempts and keep
+    // [r.trial].
+    if code == no_world_free {
+      r.attempts = 0
+      let _ = r.replace()
+      return .ended(code)
+    }
+    clear = ended != none
+  }
+  r.attempts = 0
+  if clear { r.trial = 0 }
+  let cleared = r.replace()
+  if cleared != .kept { return unkept(replaced = cleared) }
+  if not clear { return .run_active }
+  Terminal.say_name(before = "rolled back the trial host ", name = staged, after = "\n")
+  return .again
+}
+
+// Runs [try_host] while holding <store>/trial, an OS file lock released automatically on exit, so concurrent instances
+// neither double-run nor roll back another instance's trial.
+fn try_alone(r: &Installs.Record) -> Next {
+  let lock = StoreLocks.take_trial()
+  if lock == 0 {
+    Terminal.say(
+      text = if Os.in_use() then "another copy of the game is trying the new host; running the active one\n"
+          else "cannot lock the trial; running the active host\n",
+    )
+    return .run_active
+  }
+  let next = try_host(r = &r)
+  Os.close(file = lock)
+  return next
+}
+
+// Launch loop: runs any staged trial, then the active host; exit code 2 re-reads the record up to 16 times.
+fn launch() -> u32 {
+  let r = stack(Installs.Record)
+  let given = Terminal.given(index = 2)
+  let server = (Terminal.argument(index = 2, to = stack([u8; 1024])) else "")
+  if given and not ChannelDownloads.is_server_address(text = server) {
+    return refused(text = "refused: give an IPv4 address and port")
+  }
+  ChannelDownloads.set_server(at = if given then address(server) else address(r.server))
+  if not Terminal.enter(create = false, who = "the launcher") { return 1 }
+  for round in 0..16 {
+    let found = r.read()
+    if found != .whole { return found.refuse() }
+    if not Views.is_zero(of = r.trial) {
+      match try_alone(r = &r) {
+        again { continue }
+        run_active { }
+        ended(code) {
+          // A host on trial shows the player nothing, because another one may still run, so its end is reported here.
+          if code != 0 { Terminal.tell_end(code = code) }
+          return code
+        }
+      }
+    }
+    let program = stack([u8; 32])
+    program = r.active
+    if not ready_host(name = program) {
+      program = r.previous
+      let other = not Views.is_zero(of = program) and ready_host(name = program)
+      Terminal.say_name(
+        before = if other then "the active host " else "refused: the active host ",
+        name = r.active,
+        after = if other then " is missing or damaged, and the channel does not give it; running the previous one\n"
+            else " is missing or damaged, and the channel does not give it\n",
+      )
+      if not other {
+        Terminal.explain(text = Terminal.no_files)
+        return 1
+      }
+    }
+    let code = run_host(trial = false, program = program, name = r.active) else { return 1 }
+    if Terminal.crashed(code = code) { Terminal.tell_end(code = code) }
+    if code != 2 { return code }
+  }
+  Terminal.say(text = "refused: sixteen hosts in a row asked for a restart\n")
+  return 1
+}
+
+// Initial install: fetches and verifies the pinned host, runs it once from <store>/tmp to accept the channel head and
+// write the record, and places it under hosts/<digest>/ only after exit 0. Refusal leaves no record or host.
+fn install(channel: [u8], name: [u8; 32]) -> u32 {
+  let code = ChannelDownloads.download_object(name = name, most = program_most)
+  if code == .store_failed { return refused(text = "refused: the store could not keep the host of the pinned digest") }
+  if code != .got {
+    Terminal.refuse(
+      text = if code == .wrong_digest then "refused: the channel's bytes for the pinned digest do not hash to it\n"
+          else "refused: the channel gave no host for the pinned digest\n",
+      plain = Terminal.no_files,
+    )
+    return 1
+  }
+  let program = stack(Texts.Cursor)
+  if ContentStore.open_object(folder = .objects, name = name, to = &program) != .good { return 1 }
+  if not StoredHosts.may_follow(name = name) {
+    return refused(text = "refused REL27: the host's signature is not as good as the launcher's")
+  }
+  let path = StorePaths.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; 1024]))
+  if not DurableFiles.write_file(path = path, bytes = program.rest, runs = true) {
+    return refused(text = "refused: the host could not be written")
+  }
+  if not accepts(path = path, channel = channel, name = name) {
+    let _ = Os.remove(path = path)
+    Terminal.say(text = "nothing was installed, for the host did not accept the channel's head\n")
+    return 1
+  }
+  if not StoredHosts.place(name = name, program = program.rest) {
+    return refused(text = "refused: the host could not be kept")
+  }
+  let _ = Os.remove(path = path)
+  Terminal.say_name(before = "installed host ", name = name, after = "\n")
+  return 0
+}
+
+// Runs the host at [path] with `first <store> <server> <channel> <name>`, and says whether it accepted the head.
+fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
+  let w = stack(Texts.Writer(to = stack([u8; 4096])))
+  put(&w, "first")
+  put(&w, StorePaths.root())
+  put(&w, ChannelDownloads.server())
+  put(&w, channel)
+  w.write_hex(name)
+  put(&w, "")
+  let arguments = w.written() else { return false }
+  let code = Os.run_program(path = path, arguments = arguments) else { return false }
+  return code == 0
+}

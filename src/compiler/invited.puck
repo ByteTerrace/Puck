@@ -18,8 +18,8 @@
 ///
 /// The price is always that of the code for every processor on [Cores.low], so that both images of a module and all
 /// programs have the same functions. What it was for code that is the same is cached for all commands beside what is
-/// known of the lines with `=>` ([Linker.Linker.prices]). A checkout has those of the library, the node, the launcher,
-/// the compiler and its own worlds from the seed, so nobody weighs them again before he changes them.
+/// known of the lines with `=>` ([Linker.Linker.prices]). A checkout has those of the library, the node, the host, the
+/// compiler and its own worlds from the seed, so nobody weighs them again before he changes them.
 raw module Invited
 import Arenas
 import Backend

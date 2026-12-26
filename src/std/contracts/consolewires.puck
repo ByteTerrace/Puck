@@ -1,5 +1,5 @@
 /// How the messages of a console go over a connection (`spec/console.md` §3): how many bytes follow, in 32 bits, then a
-/// byte that says what the message is, and then what it holds. The launcher and the channels bring their own sockets.
+/// byte that says what the message is, and then what it holds. The host and the channels bring their own sockets.
 module ConsoleWires
 import Views
 

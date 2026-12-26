@@ -1,7 +1,7 @@
 /// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4),
 /// and whether one that was played with data he does not have is refused, while `puckc why` has it ([misses_data]).
-/// `puckc states` asks this too, since no build and no run of an author shows it: only a launcher that nobody follows
-/// plays a replay apart from the worlds of the store.
+/// `puckc states` asks this too, since no build and no run of an author shows it: only a host that nobody follows plays
+/// a replay apart from the worlds of the store.
 ///
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
@@ -30,7 +30,7 @@ seed 7
 
 """
 
-// A replay that is watched: its name, and whether the launcher takes it.
+// A replay that is watched: its name, and whether the host takes it.
 positional struct Try { name: [u8] is_taken: bool }
 // The place of the commands among the lists of a tick (`spec/input.md` §2).
 const commands_at: u32 = 2
@@ -97,11 +97,11 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
     if all[k] == "" { return m.room.joined(["there is nothing to play for the one called `", one.name, "`"]) }
     let file = m.room.joined([folder, one.name, ".replay"])
     if not m.write(file, all[k], false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
-    let code = launched(&m, store, file, "") else { return "cannot start the launcher" }
+    let code = launched(&m, store, file, "") else { return "cannot start the host" }
     if Os.times_asked() != 0 { return "ended as asked" }
-    // The node ends with 4 if it does not play what it is given, and the launcher with another number.
+    // The node ends with 4 if it does not play what it is given, and the host with another number.
     if (code == 0) != one.is_taken or (code == 4) != (one.name == "unfit") {
-      return m.room.joined(["the launcher ends with ", m.room.decimal(code), " for the one called `", one.name, "`"])
+      return m.room.joined(["the host ends with ", m.room.decimal(code), " for the one called `", one.name, "`"])
     }
     if held(&m, store) != before {
       return m.room.joined(["the one called `", one.name, "` changed the store `", store, "`"])
@@ -109,17 +109,17 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   }
   let log = m.read(m.room.joined([store, "/log.txt"])) else ""
   let refusal = m.room.joined([" of the plan ", stranger.plan, ", which is neither this release's"])
-  if Texts.find(text = log, part = refusal) == none { return "the launcher took a plan that no release goes back to" }
+  if Texts.find(text = log, part = refusal) == none { return "the host took a plan that no release goes back to" }
   return switched(&m, store, m.room.joined([folder, "left.replay"]), stranger.plan)
 }
 
-// Has the author's launcher go over to a [plan] of which nothing says what code it has. It leaves the question to the
+// Has the author's host go over to a [plan] of which nothing says what code it has. It leaves the question to the
 // node, whose line has to name that plan and not only the one that the world has. Returns what went wrong, or nothing.
 positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> [u8] {
   Shell.remove(m.room.joined([store, "/code/x86-64/", plan]))
   let more = m.room.joined(["--follow\0--switch\0", "20\0", plan, "\0"])
-  let code = launched(&m, store, file, more) else { return "cannot start the launcher" }
-  if code != 4 { return m.room.joined(["the launcher ends with ", m.room.decimal(code), " for a plan without code"]) }
+  let code = launched(&m, store, file, more) else { return "cannot start the host" }
+  if code != 4 { return m.room.joined(["the host ends with ", m.room.decimal(code), " for a plan without code"]) }
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
@@ -130,9 +130,9 @@ positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> 
   return "the node does not name the plan that has no code"
 }
 
-// Runs the launcher of [store] with the replay [file] and [more] words, each with a zero behind it.
+// Runs the host of [store] with the replay [file] and [more] words, each with a zero behind it.
 positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8]) -> u32? {
-  let program = m.room.joined([store, Running.launcher_name, Systems.suffix_of(Systems.own), "\0"])
+  let program = m.room.joined([store, Running.host_name, Systems.suffix_of(Systems.own), "\0"])
   let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", "100\0"])
   return Os.run_program(path = address(program), arguments = arguments)
 }
@@ -202,7 +202,7 @@ positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
     return "a replay does not play with its data"
   }
   // A text names no data. What the store has a line for and cannot read is what the player can give again, so the node
-  // ends as for one in bytes, and the launcher shows its line.
+  // ends as for one in bytes, and the host shows its line.
   let store = store_of(&m, m.room.joined([root, "/same"]))
   let lines = m.read(m.room.joined([store, "/data"])) else ""
   Shell.remove(m.room.joined([store, "/objects/", (lines[length("map ")..][0..64] else "")]))
@@ -210,9 +210,9 @@ positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
   if not m.write(words, "world level\nseed 7\n30 end\n", false) {
     return m.room.joined(["cannot write `", words, "`"])
   }
-  let code = launched(&m, store, words, "") else { return "cannot start the launcher" }
+  let code = launched(&m, store, words, "") else { return "cannot start the host" }
   return if code == 4 then ""
-      else m.room.joined(["the launcher ends with ", m.room.decimal(code), " for a text whose data cannot be read"])
+      else m.room.joined(["the host ends with ", m.room.decimal(code), " for a text whose data cannot be read"])
 }
 
 positional fn give(m: &Shell.Shell, home: [u8], out: [u8], more: [[u8]; 5], told: &Lists.List(u8)) -> u32 {
@@ -268,7 +268,7 @@ positional fn with_byte(m: &Shell.Shell, from: [u8], at: u64, byte: u8) -> [u8] 
 }
 
 // The replay [from] of a world without seats with a command for one of them in the tick whose lists begin at [at]. The
-// launcher finds nothing wrong with that, since it knows no seats, so the node has to say why it does not play.
+// host finds nothing wrong with that, since it knows no seats, so the node has to say why it does not play.
 positional fn with_command(m: &Shell.Shell, from: [u8], at: u64) -> [u8] {
   let r = stack(Readers.Reader)
   r.open(from[at..] else "")

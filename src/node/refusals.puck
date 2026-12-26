@@ -138,7 +138,7 @@ fn said(why: Why) -> [u8] {
     image_short, image_magic, image_header, image_layout, image_ordinal, image_function, image_kind, image_cell,
         image_unwind, image_padding, image_trailing, image_extent, image_thunk, image_split, image_slot,
         image_interface, image_signature, image_raw {
-      " the launcher rejected the plan's code (spec/image.md); recompose the plan"
+      " the game refused the plan's code (spec/image.md); recompose the plan"
     }
   }
 }

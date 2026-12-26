@@ -220,7 +220,7 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
 - Stop ticking on the answer. Remove the world and its descendants when the question closes,
   and with them the questions that they have open.
 
-The first save adds the world to the [index](release.md#4-the-install-record-and-the-selector).
+The first save adds the world to the [index](release.md#4-the-install-record-and-the-launcher).
 The save in which the maker no longer has the question takes it out.
 
 | Maker's save | Started world's save | On resume |
@@ -573,7 +573,7 @@ it cannot read, no text is played (`INP22`).
 
 ### The text
 
-[`ReplayFiles`](../src/std/input/replayfiles.puck) reads it for `puckc`, the launcher and the node alike, and says of a
+[`ReplayFiles`](../src/std/input/replayfiles.puck) reads it for `puckc`, the host and the node alike, and says of a
 mistake in which line and place it is. A file ends in `.replay`.
 
 ```
@@ -630,7 +630,7 @@ its rules, and refuses bytes only if they fit its seats and ports no more. Then 
 and tells the player why, as for a wrong line of a text.
 
 - **Who watches a replay** gets it as it was. If the store leads from the rules that the replay names to a plan, and the
-  [release goes back to that](release.md#which-plans-a-machine-takes), the launcher plays with it and not with the one of
+  [release goes back to that](release.md#which-plans-a-machine-takes), the host plays with it and not with the one of
   the release, so a new release breaks no replay whose plan is still kept. Else it says that the replay can come to
   something else. So a replay of a stranger never brings code of its own.
 - **Who works on the world** (`puckc run`, which passes `--follow`) gets the world as it is now, and is told that its
@@ -651,14 +651,14 @@ tick and the line.
 |---|---|
 | `puckc run <path> --fresh --replay <file>` | the worlds of an author, with a window or with `--headless`. The states stay in the store, so a run without `--replay` goes on from there, played by somebody. |
 | `puck run <store> --replay <file>` | an installed world, for a player. It plays apart from the worlds of that player and leaves no save of its own in the index. |
-| `puck <file>.replay` | the same with the [selector](release.md#selection-and-trial), also for a file that is dropped on it |
+| `launcher <file>.replay` | the same with the [launcher](release.md#selection-and-trial), also for a file that is dropped on it |
 | `?play=<folder>&replay=<name>` | [a page](web.md#1-what-is-served), for a replay that lies beside the world |
 | `--record` | makes the bytes of each world, for an author or for a player of his own worlds |
 
 ### What a watched replay may leave
 
-Nothing. Whoever watches a replay did not make it, and may have it from a stranger. So the launcher reads and checks the
+Nothing. Whoever watches a replay did not make it, and may have it from a stranger. So the host reads and checks the
 file, and hands it to the node without a copy in the store. All that the replay plays is apart: its worlds, and each
 world that one of these starts, whatever the seed and the maker that it names. None is saved, none finds a world that the
-player saved, and no world of the player runs beside them. The [launcher](release.md#installed-worlds-and-replays) alone
+player saved, and no world of the player runs beside them. The [host](release.md#installed-worlds-and-replays) alone
 writes to the store, and it holds to this for the whole launch. Only the log tells of it.
