@@ -378,3 +378,20 @@ example {
   takes(tried)
   refuses(asking)
 }
+
+// A text without bytes where secret bytes are due: it lies nowhere, and a view of secrets is made of it as of any
+// other text.
+const empty: [u8] = """
+module Empty
+
+fn sum(data: [secret u8]) -> secret u8 {
+  var all: secret u8 = 0
+  for one in data { all = all ^ one }
+  return all
+}
+
+export fn of_none() -> u8 { return reveal(sum(data = "")) }
+export fn of_some() -> u8 { return reveal(sum(data = "ab")) }
+"""
+
+example { takes(empty) }
