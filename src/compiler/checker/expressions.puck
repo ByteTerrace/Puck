@@ -1018,8 +1018,8 @@ positional fn open_range(c: &Checking.Checking, node: u32, of: Types.Type) -> Ch
     )
     return Checking.Said()
   }
-  let low = nested_amount(&c, one) else 0
-  var high = nested_amount(&c, c.part(node, 2)) else 0
+  let low = amount(&c, one)
+  var high = amount(&c, c.part(node, 2))
   if not c.goes_on() { return Checking.Said() }
   let is_inclusive = c.own(node) == "..=" or c.has(node, "..=")
   if not is_inclusive { high = Capacities.worked(&c, .subtract, high, Capacities.number(&c, 1)) }
@@ -1239,11 +1239,7 @@ export positional fn counted_by(c: &Checking.Checking, node: u32, most: u32) -> 
 /// none.
 export positional fn open_amount(c: &Checking.Checking, node: u32) -> u32 {
   if not names_open(&c, node) { return 0 }
-  let own = nested_amount(&c, node) else {
-    c.stop(.deep_expressions, node)
-    return 0
-  }
-  return own
+  return amount(&c, node)
 }
 
 // Which number left open the name [node] stands for, or 0.
@@ -1258,17 +1254,58 @@ positional fn names_open(c: &Checking.Checking, node: u32) -> bool {
   return node != nowhere and any(for at in node..max(node, c.tree.node(node).next) { open_number(&c, at) != 0 })
 }
 
-positional fn nested_amount(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
+// The number that a type can take as which [node] stands, which is told if it is none.
+positional fn amount(c: &Checking.Checking, node: u32) -> u32 {
+  let made = amount_by(&c, node, .told) else {
+    c.stop(.deep_expressions, node)
+    return 0
+  }
+  return made
+}
+
+// What becomes of an expression that is no number for a type: it is told, or it is 0. A [loose] one is the formula of a
+// function, of which some number that it takes may give none.
+enum Care: u8 { told = 0 quiet = 1 loose = 2 }
+
+positional fn no_amount(c: &Checking.Checking, node: u32, care: Care) -> u32 {
+  if care == .told and c.goes_on() { TellTypes.no_capacity(&c, node) }
+  return 0
+}
+
+// Whether [node], which names no number left open, is a constant that is there without any work.
+positional fn is_written(c: &Checking.Checking, node: u32) -> bool {
+  let kind = c.kind(node)
+  return kind == .Number or ((kind == .Name or kind == .Select) and c.meant(node).means == .constant)
+}
+
+positional fn amount_by(
+  c: &Checking.Checking,
+  node: u32,
+  care: Care,
+) -> u32 depth Checking.most_nested bound Views.most {
   let inner = ungrouped(&c, node)
   if not c.goes_on() { return 0 }
   if not names_open(&c, inner) {
+    if care != .told and not is_written(&c, inner) { return 0 }
     let count = constant_number(&c, inner)
-    if c.goes_on() and count < 0 { TellTypes.no_capacity(&c, node) }
+    if count < 0 { return no_amount(&c, node, care) }
     return Capacities.number(&c, sat(u32(count)))
   }
   let own = open_number(&c, inner)
   if own != 0 { return own }
   let args = c.part(inner, 1)
+  if c.kind(inner) == .Invoke {
+    let callee = c.part(inner, 0)
+    let is_name = c.kind(callee) == .Name
+    let what = if is_name then c.called(c.name(c.word(callee, 0)))
+        else if c.kind(callee) == .Select then c.meant(callee)
+        else Checking.Meaning()
+    if what.means == .function {
+      if is_name { c.note(callee, what) }
+      let made = by_formula(&c, what.at, args, care)
+      return if made == 0 then no_amount(&c, node, care) else made
+    }
+  }
   let is_two = c.kind(inner) == .Invoke and c.count(args) == 2
   let does = if is_two then c.built_in(inner) else Builtins.row(0)
   var op: Pir.Op = if c.kind(inner) == .Binary then find(c.own(inner)) else does.op
@@ -1280,16 +1317,80 @@ positional fn nested_amount(c: &Checking.Checking, node: u32) -> u32 depth Check
       or op == .remainder
       or op == .least
       or op == .greatest
-  if not is_known {
-    TellTypes.no_capacity(&c, node)
-    return 0
+  if not is_known { return no_amount(&c, node, care) }
+  let a = amount_by(&c, if is_two then c.first(c.part(args, 0)) else c.part(inner, 0), care) else 0
+  let b = amount_by(&c, if is_two then c.first(c.part(args, 1)) else c.part(inner, 1), care) else 0
+  if not c.goes_on() or a == 0 or b == 0 { return 0 }
+  let made = if care == .loose then Capacities.loosely(&c, op, a, b) else Capacities.worked(&c, op, a, b)
+  return if made == 0 then no_amount(&c, node, care) else made
+}
+
+// What the function [at] gives by its formula for the arguments [args], or 0 if it has none or cannot take these.
+positional fn by_formula(c: &Checking.Checking, at: u32, args: u32, care: Care) -> u32 {
+  let formula = formula_of(&c, at)
+  let own = c.functions.get(at) else { return 0 }
+  if formula == 0 or not c.goes_on() { return 0 }
+  let heads = if own.node == 0 then nowhere else c.child(own.node, .Parameters)
+  let count = if own.node == 0 then own.params.count else c.count(heads)
+  if c.count(args) != count { return 0 }
+  let given: &[u32] = c.kept.zeros(count)
+  for k in 0..length(given) {
+    let nth: u32 = wrap(k)
+    let one = c.part(args, nth)
+    let param = c.params.get(own.params.at + nth) else Checking.Param()
+    let head = c.part(heads, nth)
+    let name = if own.node == 0 then c.names.text(param.name) else c.word(head, 0)
+    let is_named = c.tree.own_token(one) != none
+    let is_meant = if is_named then c.word(one, 0) == name else count == 1 or own.is_positional
+    if not is_meant { return 0 }
+    given[k] = amount_by(&c, c.first(one), care) else 0
+    if given[k] == 0 or not c.goes_on() { return 0 }
+    let limits = c.limits(if own.node == 0 then param.type.type else said(&c, c.part(head, 0)).type)
+    let ends = Capacities.ends(&c, given[k])
+    if ends.within(limits) { continue }
+    if care == .told { TellRanges.capacity_of(&c, one, name, Capacities.told(&c, given[k]), limits) }
+    if care != .loose { return 0 }
   }
-  let a = nested_amount(&c, if is_two then c.first(c.part(args, 0)) else c.part(inner, 0)) else 0
-  let b = nested_amount(&c, if is_two then c.first(c.part(args, 1)) else c.part(inner, 1)) else 0
-  if not c.goes_on() { return 0 }
-  let made = Capacities.worked(&c, op, a, b)
-  if made == 0 and c.goes_on() { TellTypes.no_capacity(&c, node) }
-  return made
+  let made = Opens.closed(&c, formula, Opens.listed(&c, given))
+  return if Capacities.is_one(&c, made) then made else 0
+}
+
+/// What the function [at] gives, as a number made of those that it takes ([Capacities]), each of which is left open at
+/// its place: `(count + 63) / 64` of `fn words_for(count: u32) -> u32 { return (count + 63) / 64 }`. It is 0 for any
+/// function that does more than to return such a formula of unsigned whole numbers. One of another module has it in its
+/// interface.
+export positional fn formula_of(c: &Checking.Checking, at: u32) -> u32 {
+  let own = c.functions.get(at) else { return 0 }
+  if own.node == 0 { return own.formula }
+  if c.kind(own.node) != .Function or c.child(own.node, .Where) != nowhere { return 0 }
+  let block = c.child(own.node, .Block)
+  let line = c.first(block)
+  let is_line = block != nowhere and c.count(block) == 1 and c.kind(line) == .Return and c.count(line) == 1
+  let heads = c.child(own.node, .Parameters)
+  if not is_line or heads == nowhere or c.count(heads) == 0 { return 0 }
+  let meanings = c.meanings.count
+  let opens: &[u32] = c.kept.zeros(c.count(heads))
+  for k in 0..length(opens) {
+    let head = c.part(heads, wrap(u32(k)))
+    let type = c.part(head, 0)
+    let bare = if c.kind(type) == .RangedType then c.part(type, 0) else type
+    let is_whole = (c.kind(bare) == .NamedType or c.kind(bare) == .Name) and c.kind_named(bare).sort() == .unsigned
+    if not is_whole or c.count(head) != 1 { return 0 }
+    let limits = c.limits(said(&c, type).type)
+    if not c.goes_on() { return 0 }
+    opens[k] = c.entered(Types.Type(
+      form = .open,
+      marks = .number,
+      count = wrap(u32(k)),
+      name = c.run(c.word(head, 0)),
+      low = c.limit(clamp(limits.low.near(), 0, greatest(u32))),
+      high = c.limit(clamp(limits.high.near(), 0, greatest(u32))),
+    ))
+  }
+  for k in 0..length(opens) { c.mean(c.name(c.word(c.part(heads, wrap(u32(k))), 0)), .capacity, opens[k]) }
+  let made = amount_by(&c, c.first(line), .loose) else 0
+  c.forget(meanings)
+  return if c.row(made).is.form == .measure or c.row(made).is.form == .open then made else 0
 }
 
 /// The ends of the numbers that the declaration [node] leaves open, two for each, as [Opens.declare] takes them.
@@ -4388,7 +4489,16 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let text = c.word(callee, 0)
   let what = if is_name then c.called(c.name(text)) else c.meant(callee)
   if is_name { c.note(callee, what) }
-  if what.means == .function { return call(&c, what.at, nowhere, want, node) }
+  if what.means == .function {
+    // A formula of numbers left open is one of these itself, as which a type can say it.
+    let amount = if c.function != nowhere and names_open(&c, node) then (amount_by(&c, node, .quiet) else 0) else 0
+    if amount != 0 {
+      let gives = c.row((c.functions.get(what.at) else Checking.Function(outside = "")).gives.type).is
+      let made = Amounts.value(&c, amount)
+      return if gives.kind == .u64 or not c.goes_on() then made else Operators.turn(&c, made, gives.kind)
+    }
+    return call(&c, what.at, nowhere, want, node)
+  }
   if what.means == .foreign { return foreign(&c, what.at, node) }
   if what.means == .later { return followed(&c, what.why, node) }
   if what.means == .type {

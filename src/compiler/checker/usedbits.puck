@@ -1,0 +1,219 @@
+/// How many bits of an array a member of a struct uses, which it says behind its type:
+///
+///     export struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=4096
+///
+/// The bits count from the lowest of the first element on, and those of the last one that are left are not used. It is
+/// a number as those that types take ([Capacities]), so it can hang on one that is left open, and [Types.Part.bits] has
+/// it. The type of the member stays that of any array. Its code knows nothing of this. The layout of a state does
+/// ([Drafts]), and so an edit of a world that leaves fewer sees what goes ([Derivation]).
+///
+/// The array has just the elements that so many bits take. That is so for every number which the declaration allows:
+/// proved by the form of the length, or by trying them all where they are few.
+module UsedBits
+import Bounds
+import Capacities
+import Checking
+import Closed
+import Expressions
+import Pir
+import TellTypes
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+// The most numbers that are tried for one that is left open, as many as inputs of an `identity`.
+const most_tried: i64 = 65536
+
+// ---- What it says
+
+/// How many bits the member [node] of the type [type] says that it uses, as a type that is a number, or 0 if it does
+/// not say it.
+export positional fn said(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  if c.child(node, .Bits) == nowhere { return 0 }
+  let told = c.told.book.mistakes.count
+  let bits = asked(&c, node, type)
+  if c.why == .fault and c.told.book.mistakes.count == told and not c.telling {
+    // What is wrong in a number has words only on a second walk.
+    let first = c.retell()
+    let _ = asked(&c, node, type)
+    c.told_at(first)
+  }
+  return if c.goes_on() then bits else 0
+}
+
+/// Stops the checker if the field [node] of the state says how many bits it uses. A `migrate` hands one field to
+/// another by the type alone, which would not see that some no longer fit.
+export positional fn refuse_field(c: &Checking.Checking, node: u32) {
+  let clause = c.child(node, .Bits)
+  if clause == nowhere { return }
+  TellTypes.stop(
+    &c,
+    clause,
+    .T051,
+    "Only a member of a struct says how many of its bits are used\nhelp: Put the array into a struct, as in `struct Seats { taken: [u64; 2] bits 100 }`, and that into the state.",
+  )
+}
+
+positional fn asked(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  let clause = c.child(node, .Bits)
+  let is = c.row(type).is
+  let of = c.row(is.of).is
+  let is_plain = of.form == .plain and of.lanes == 1 and of.kind.sort() == .unsigned and of.low == 0 and of.by == 0
+  if is.form != .array or not is_plain {
+    TellTypes.uncounted(&c, clause, type)
+    return 0
+  }
+  let bits = number(&c, c.first(clause))
+  if not c.goes_on() { return 0 }
+  let width = max(of.kind.width(), 1)
+  let many = if is.by == 0 then Capacities.number(&c, is.count) else (Capacities.by(&c, type)[0] else 0)
+  if is_exact(&c, many, bits, width) { return bits }
+  let open = alone(&c, bits, alone(&c, many, 0))
+  if open == nowhere {
+    TellTypes.unproved_bits(&c, node, Capacities.text(&c, bits), width)
+    return 0
+  }
+  // Without a number that is left open there is one try.
+  let all = Capacities.ends(&c, open)
+  let low = if open == 0 then 0 else clamp(all.low.near(), 0, greatest(u32))
+  let high = if open == 0 then 0 else clamp(all.high.near(), 0, greatest(u32))
+  for turn in 0..=most_tried {
+    // The last is tried too where there are too many.
+    let n = if turn == most_tried then high else low + turn
+    if n > high { break }
+    let used = at(&c, bits, n) else 0
+    let count = at(&c, many, n) else 0
+    let wanted = (u64(used) + (width - 1)) / width
+    if wanted == count { continue }
+    let whose = if open == 0 then ""
+        else c.kept.joined([" for `", c.text(c.row(open).is.name), " = ", c.kept.decimal(n), "`"])
+    TellTypes.other_bits(&c, node, (used, count * width, wanted), whose, Capacities.text(&c, bits), width)
+    return 0
+  }
+  if high - low >= most_tried { TellTypes.unproved_bits(&c, node, Capacities.text(&c, bits), width) }
+  return if c.goes_on() then bits else 0
+}
+
+// The number of bits that [node] says, at least one.
+positional fn number(c: &Checking.Checking, node: u32) -> u32 {
+  let own = Expressions.open_amount(&c, node)
+  if own != 0 or not c.goes_on() { return own }
+  let count = Expressions.constant_number(&c, node)
+  if not c.goes_on() { return 0 }
+  if count < 1 { TellTypes.no_number_of_bits(&c, node) }
+  return Capacities.number(&c, clamp(count, 0, greatest(u32)))
+}
+
+// ---- Whether the array has as many elements as that takes
+
+// A number as one that is left open, or what is made of such, and a constant that is added to it. The first is 0 for a
+// constant alone.
+positional struct Sum { of: u32 plus: i64 }
+
+positional fn sum(c: &Checking.Checking, type: u32) -> Sum {
+  var at = type
+  var plus: i64 = 0
+  while true bound Checking.most_nested {
+    if let count = Capacities.known(&c, at) { return (0, wrap(plus + count)) }
+    let is = c.row(at).is
+    let op = Capacities.op_of(is)
+    let of = Capacities.by(&c, at)
+    let a = of[0] else { break }
+    let b = of[1] else { break }
+    if op != .add and op != .subtract { break }
+    if let count = Capacities.known(&c, b) {
+      plus = if op == .add then wrap(plus + count) else wrap(plus - count)
+      at = a
+    } else if let count = Capacities.known(&c, a) {
+      if op == .subtract { break }
+      plus = wrap(plus + count)
+      at = b
+    } else {
+      break
+    }
+  }
+  return (at, plus)
+}
+
+// Whether [many] elements of [width] bits are by their form just as many as [bits] take: `(bits + width - 1) / width`,
+// or `many * width` for all of them, each with constants that are added on the way.
+positional fn is_exact(c: &Checking.Checking, many: u32, bits: u32, width: u32) -> bool {
+  let (count, more) = sum(&c, many)
+  let (used, behind) = sum(&c, bits)
+  if used == 0 { return count == 0 and wrap(behind + (width - 1)) / max(i64(width), 1) == more }
+  let of = Capacities.by(&c, count)
+  if Capacities.op_of(c.row(count).is) == .divide and Capacities.known(&c, of[1] else 0) == width {
+    let (whole, plus) = sum(&c, of[0] else 0)
+    if whole == used { return wrap(plus + more * width - behind) == width - 1 }
+  }
+  let by = Capacities.by(&c, used)
+  if Capacities.op_of(c.row(used).is) != .multiply { return false }
+  for nth in 0..2 {
+    if Capacities.known(&c, by[nth] else 0) != width { continue }
+    let (one, plus) = sum(&c, by[1 - nth] else 0)
+    let left: i64 = wrap((more - plus) * width - behind)
+    if one == count and left >= 0 and left < width { return true }
+  }
+  return false
+}
+
+// The one number that [type] leaves open, or [before] if it leaves none, or [nowhere] if there are more.
+positional fn alone(c: &Checking.Checking, type: u32, before: u32) -> u32 {
+  return nested_alone(&c, type, before) else nowhere
+}
+
+positional fn nested_alone(
+  c: &Checking.Checking,
+  type: u32,
+  before: u32,
+) -> u32 depth Checking.most_nested bound Views.most {
+  if c.row(type).is.form == .open { return if before == 0 or before == type then type else nowhere }
+  var one = before
+  for of in Capacities.by(&c, type) { one = nested_alone(&c, of, one) else nowhere }
+  return one
+}
+
+// What the number [type] is where the one that is left open is [n].
+positional fn at(c: &Checking.Checking, type: u32, n: i64) -> u32? {
+  return nested_at(&c, type, n) else none
+}
+
+positional fn nested_at(c: &Checking.Checking, type: u32, n: i64) -> u32? depth Checking.most_nested bound Views.most {
+  if let count = Capacities.known(&c, type) { return count }
+  let is = c.row(type).is
+  if is.form == .open { return if n >= 0 and n <= greatest(u32) then u32(n) else none }
+  let of = Capacities.by(&c, type)
+  let a = nested_at(&c, of[0] else 0, n) else { return none }
+  let b = nested_at(&c, of[1] else 0, n) else { return none }
+  return Closed.work(Capacities.op_of(is), a, b)
+}
+
+// ---- What it begins with
+
+/// Refuses the value [node] as which the member [own] begins if that has a bit that is not used.
+export positional fn begin(c: &Checking.Checking, node: u32, own: Types.Part) {
+  let start = c.text(own.start)
+  let is = c.row(own.type).is
+  let width = c.row(is.of).is.kind.width()
+  // Whatever number is chosen, the last element has one bit.
+  let used = Capacities.known(&c, own.bits) else 0
+  let kept: u32 = if used != 0 and is.by == 0 then clamp(i64(used) - (i64(is.count) - 1) * width, 1, 256) else 1
+  // A number of 256 bits is four words. The run has 16 bytes for each.
+  let lane: u32 = min(width, 128)
+  let lanes: u32 = if width == 256 then 4 else 1
+  let last = start[sat(length(start) - 16 * lanes)..]
+  for k in kept..width {
+    let nth = if lanes == 4 then k / 64 else 0
+    let bit = if lanes == 4 then k % 64 else k % max(lane, 1)
+    let byte = last[16 * nth + bit / 8] else 0
+    if (byte >> (bit % 8)) & 1 != 0 {
+      TellTypes.stop(
+        &c,
+        node,
+        .T051,
+        "The last element of `{}` has a bit that the member does not use\nhelp: Say more bits, or leave out the bits that are past those.",
+      )
+      return
+    }
+  }
+}

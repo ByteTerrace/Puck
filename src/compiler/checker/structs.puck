@@ -11,6 +11,7 @@ import Defaults
 import Entries
 import Expressions
 import Families
+import Grammar
 import Lineages
 import Lists
 import Opens
@@ -29,6 +30,7 @@ import TellScripts
 import TellTypes
 import Tied
 import Types
+import UsedBits
 import Variants
 import Views
 import Stated
@@ -219,7 +221,11 @@ positional fn nested(c: &Checking.Checking, at: u32) depth Checking.most_nested 
   let retired = Lineages.retired(&c, own.node, if is_state then .Field else .Member, if is_state then 0 else own.name)
   if not c.goes_on() { return }
   for open in Opens.list(&c, given) {
-    if not any(for one in parts { Opens.has(&c, one.type, open) or (one.by != 0 and Opens.has(&c, one.by, open)) }) {
+    if not any(for one in parts {
+      Opens.has(&c, one.type, open)
+          or (one.by != 0 and Opens.has(&c, one.by, open))
+          or (one.bits != 0 and Opens.has(&c, one.bits, open))
+    }) {
       TellCalls.unused_member(&c, own.node)
       // This does not prevent another declaration from naming the type and its arguments.
       let _ = c.is_done(own.name, false)
@@ -301,6 +307,8 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
     called = Lineages.called(&c, node),
   )
   let value = begun(&c, node)
+  if not c.goes_on() { return own }
+  own.bits = UsedBits.said(&c, node, type.type)
   if value == nowhere or not c.goes_on() { return own }
   if Entries.holds(&c, type.type) {
     TellTypes.begun_function(&c, value)
@@ -309,6 +317,7 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let is = c.row(type.type).is
   if is.form == .array {
     own.start = Defaults.array(&c, value, type.type)
+    if c.goes_on() and own.bits != 0 { UsedBits.begin(&c, value, own) }
     return own
   }
   if is.form == .view and is.marks & (.one | .sized) == .none {
@@ -380,7 +389,7 @@ positional fn begins_by(c: &Checking.Checking, value: u32, own: Types.Part, open
 // As what the member [node] begins, or [Pir.nowhere].
 positional fn begun(c: &Checking.Checking, node: u32) -> u32 {
   let value = c.after(node, c.first(node))
-  return if value != nowhere and c.kind(value) == .Lineage then nowhere else value
+  return if value != nowhere and Grammar.is_clause(c.kind(value)) then nowhere else value
 }
 
 // The field [node] of the state. A world has to know what it begins with, so where its type does not say so it does.
@@ -397,6 +406,8 @@ positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   }
   if row.bytes == Types.too_large { c.stop(.type_whose_size_is_known, node) }
   Carriers.refuse_foreign(&c, type, node)
+  if not c.goes_on() { return Types.Part() }
+  UsedBits.refuse_field(&c, node)
   if not c.goes_on() { return Types.Part() }
   let is_said = begun(&c, node) != nowhere
   if row.traits & .in_place == .none {

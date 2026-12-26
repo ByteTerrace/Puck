@@ -86,6 +86,8 @@ struct Type {
   stride: u32 = 0
   count: u32 = 0
   of: u32 = nothing      // The type of an element.
+  says_bits: bool = false  // Whether an array says how many of its bits are used,
+  used: u64 = 0          // and how many: all if it does not.
   room: u32 = 0          // Where the payload or the first slot lies.
   whole: Kinds.Kind = .none   // The kind of its numbers, also of those under an enum.
   lanes: u32 = 0         // How many numbers it is. A set of flags is one, and an enum none.
@@ -216,6 +218,10 @@ positional fn opened(w: &Work, text: [u8]) -> u32? {
       text = text,
       record = record,
     ))
+    if one.kind == .array {
+      to.says_bits = one.used != 0
+      to.used = Layouts.used_bits(of = one, each = own[one.of] else one)
+    }
     let first = s.used
     if one.kind == .array and under.pools != 0 {
       to.pools = w.pools_of(Pools(by = .array, first = under.pools, second = one.count))
@@ -455,7 +461,8 @@ positional fn type_text(w: &Work, t: u32) -> [u8] depth 40 bound Views.most {
   }
   if one.kind == .handle { return w.said("$.Id", [one.name]) }
   if one.kind == .array or one.kind == .pool {
-    return w.said(if one.kind == .pool then "[$; ..=$]" else "[$; $]", [w.type_text(one.of), count])
+    let used = if one.says_bits then w.said(" bits $", [w.number(one.used, .u64)]) else ""
+    return w.said(if one.kind == .pool then "[$; ..=$]" else "[$; $]$", [w.type_text(one.of), count, used])
   }
   var text: [u8] = ""
   let is_struct = one.kind == .record
@@ -743,7 +750,10 @@ positional fn value(w: &Work, o: Value, n: Value) -> bool depth deep bound Views
     w.copy(o, 0, n, 0, now.bytes)
     return true
   }
-  if was.kind == .array and now.kind == .array {
+  if was.kind == .array and now.kind == .array and (was.says_bits or now.says_bits) {
+    // Each bit has a number, which goes by the size of an element.
+    if was.of == now.of { return w.bits(o, was, n, now) }
+  } else if was.kind == .array and now.kind == .array {
     if w.cuts or now.count >= was.count { return w.array(o, was, n, now) }
   } else if now.form == .optional and was.form != .optional {
     // The tag and what the payload begins as go first, and then what there was.
@@ -793,6 +803,30 @@ positional fn is_pool_of(w: &Work, now: [u8], was: [u8]) -> bool {
 positional fn changes(was: Type, now: Type) -> bool {
   if now.form == .optional { return true }
   return was.kind == now.kind and (was.kind == .record or (was.kind == .named and was.lanes + now.lanes == 0))
+}
+
+// Carries an array over of which bits are used. Those that the new one does not use are left out, which only an
+// author's own run does, and tells of.
+positional fn bits(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
+  let bytes = u64(w.type(was.of).stride)
+  if now.used >= was.used {
+    w.copy(o, 0, n, 0, min(was.count, now.count) * bytes)
+    return true
+  }
+  let before = w.number(was.used, .u64)
+  let after = w.number(now.used, .u64)
+  if not w.cuts {
+    return w.leave(
+      8,
+      "",
+      "",
+      "Field `&` uses $ bits now and used $ before, so a save can hold some from $ on that are lost. Keep $ or more, or add a `migrate` block that takes over those below $.",
+      [after, before, after, before, after],
+    )
+  }
+  w.step(.fewer, [o.at, n.at, wrap(was.count * bytes), wrap(now.used)])
+  w.text_out(w.whole(""))
+  return true
 }
 
 positional fn array(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {

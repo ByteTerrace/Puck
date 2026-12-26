@@ -22,7 +22,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
-  Ends Rules Between SecretType
+  Ends Rules Between SecretType Bits
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -128,6 +128,10 @@ export fn own_token_of(of: &Tree, id: u32, kind: Words.TokenKind, nth: u32) -> u
 }
 
 // ---- the way through a tree
+
+/// Whether a node of [kind] is a clause that stands behind the type and the value of a member: the names that it had,
+/// or how many of its bits are used.
+export positional fn is_clause(kind: SyntaxKind) -> bool { return kind == .Lineage or kind == .Bits }
 
 /// The number of no node.
 export const nowhere: u32 = greatest(u32)
@@ -2161,6 +2165,15 @@ positional fn lineage(p: &Parser, what: [u8], called: bool) {
   p.close(from, .Lineage)
 }
 
+// Parses how many bits of an array are used.
+positional fn used_bits(p: &Parser) {
+  if p.word != "bits" or p.next == .Colon or p.next == .Assign { return }
+  let from = p.mark()
+  p.take()
+  p.expression()
+  p.close(from, .Bits)
+}
+
 // Parses the name in quotes that a text of JSON has for what was read, behind `as`.
 positional fn another_name(p: &Parser) {
   if p.word != "as" or p.next == .Colon { return }
@@ -2222,12 +2235,14 @@ positional fn fields(p: &Parser, from: Mark) {
     } else if is_state {
       p.name("the field", "field")
       p.typed("field")
+      p.used_bits()
       p.lineage("the field's earlier name", false)
       p.another_name()
       p.close(one, .Field)
     } else {
       p.name("the member", "member")
       p.typed("member")
+      p.used_bits()
       p.lineage("the member's earlier name", false)
       p.another_name()
       p.close(one, .Member)
@@ -2938,7 +2953,7 @@ example {
 const all_items: [SyntaxKind] = [
   .Raw, .Takes, .Struct, .Where, .Enum, .State, .Retired, .Lineage, .Random, .Pass, .Foreign, .Interface, .World, .Node
 ]
-const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .BehaviourType]
+const deeds: [SyntaxKind] = [.Script, .Kernel, .Fact, .Wait, .Handed, .BehaviourType, .Bits]
 
 example {
   holds(
@@ -2946,7 +2961,7 @@ example {
     all_items,
   )
   holds(
-    "module M\nstruct Span { lo: i32\n  hi: i32 } where lo <= hi\nstate { flock: [Sheep; ..=room] }\nfn f(of: [T], each: fn(at: float32x3) -> float32, q: Queue(Order)) where T in any where length(of) <= 8 {\n  for (id, s) in &flock { call(each = (j, _) { return j }) }\n}\nscript rest() {\n  wait 3 seconds\n  while true {\n    wait until ready\n  }\n}\npass spreading: compute(n) {\n  kernel(n: element_index) -> u32 { return n }\n}\n",
+    "module M\nstruct Few { of: [u8; 2] = 0 bits 9 from bits\n  bits: u8 }\nstruct Span { lo: i32\n  hi: i32 } where lo <= hi\nstate { flock: [Sheep; ..=room] }\nfn f(of: [T], each: fn(at: float32x3) -> float32, q: Queue(Order)) where T in any where length(of) <= 8 {\n  for (id, s) in &flock { call(each = (j, _) { return j }) }\n}\nscript rest() {\n  wait 3 seconds\n  while true {\n    wait until ready\n  }\n}\npass spreading: compute(n) {\n  kernel(n: element_index) -> u32 { return n }\n}\n",
     deeds,
   )
 }

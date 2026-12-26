@@ -1,6 +1,7 @@
 /// The state that `migrate` reads as `old`. All that is known of it is its descriptor (`spec/layout.md` §4), so its
 /// structs and enums have no name of their own ([Heirs.name]), and nothing says what they begin with.
 module Earlier
+import Capacities
 import Checking
 import Heirs
 import Imports
@@ -93,7 +94,13 @@ positional fn record(c: &Checking.Checking, l: Layouts.Layout, one: Layouts.Type
       let member = known[of.of] else 0
       type = c.entered(Types.Type(form = .population, of = member, count = of.count, name = key, home = c.run("")))
     }
-    parts[k] = Types.Part(name = key, type = type, was = names(&c, own.was))
+    let each = l.types[of.of] else of
+    parts[k] = Types.Part(
+      name = key,
+      type = type,
+      was = names(&c, own.was),
+      bits = if of.used == 0 then 0 else Capacities.number(&c, clamp(Layouts.used_bits(of = of, each = each))),
+    )
   }
   let types = &c.types[0] else { return 0 }
   return c.entered(Types.Type(form = .record, name = c.run(Heirs.name), parts = types.enter_parts(parts)))

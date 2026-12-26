@@ -1,0 +1,24 @@
+// A set that uses fewer bits now is not the one of the state before, though it has as many words.
+module Halls
+
+struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=1000
+struct Table { id: u32 = 0 seats: Set(70) }
+
+state {
+  t: u32 = 0
+  seen: Set(70)
+  open: Set(100)
+  tables: [Table; 3]
+  guests: [Table; ..=9]
+}
+
+migrate {
+  open = old.open
+  seen = old.seen  // says T001
+  tables = old.tables  // says T001
+  guests = old.guests  // says T001
+}
+
+tick { sat(t += 1) }
+
+world Hall { rate 60 Halls() budget { cpu 64 KiB, gpu 1 MiB } }

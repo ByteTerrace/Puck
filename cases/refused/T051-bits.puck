@@ -1,0 +1,24 @@
+// Which members can say how many of their bits are used, and how many that are.
+module Wrong
+struct More { of: [u64; 2] bits 129 }  // says T051 suggestion "`bits 129` says 129 bits, and the array has 128"
+struct Fewer { of: [u64; 2] bits 64 }  // says T051 suggestion "the array has 128, so whole elements are not used"
+struct None { of: [u64; 1] bits 0 }  // says T051 "is no constant whole number"
+struct Part { of: [u64; 1] bits 2.5 }  // says T051 "is no constant whole number"
+struct Text { of: [u64; 1] bits nowhere }  // says N001
+struct Signed { of: [i64; 1] bits 3 }  // says T051 "and this is `[i64; 1]`"
+struct Limited { of: [u64 in 0..=9; 1] bits 3 }  // says T051 "without a range"
+struct Truths { of: [bool; 3] bits 3 }  // says T051 "without a range"
+struct Rows { of: [[u8; 2]; 2] bits 30 }  // says T051 "without a range"
+struct One { of: u64 bits 3 }  // says T051 "without a range"
+struct Shown { of: [u64] bits 3 }  // says T051 "without a range"
+struct Open { of: [T; 2] bits 9 } where T in any  // says T051 "without a range"
+struct Down { of: [u64; N / 64] bits N } where N in 64..=300  // says T051 suggestion "`bits N` says 65 bits for `N = 65`, and the array has 64"
+struct Up { of: [u64; N / 64 + 1] bits N } where N in 1..=300  // says T051 suggestion "for `N = 64`"
+struct Far { of: [u64; N / 64 + 1] bits N } where N in 1..=9000000  // says T051 suggestion "for `N = 64`"
+struct Unseen { of: [u64; min((N + 63) / 64, 1100)] bits N } where N in 1..=100000  // says T051 suggestion "for `N = 100000`, and"
+struct Unknown { of: [u8; (N + M + 7) / 8] bits M + N } where N in 1..=9, M in 1..=9  // says T051 suggestion "Cannot prove"
+struct Begun { of: [u8; 2] = [0, 2] bits 9 }  // says T051 "has a bit that the member does not use"
+struct Each { of: [u8; (N + 7) / 8] = 2 bits N } where N in 1..=9  // says T051 "has a bit that the member does not use"
+struct Huge { of: [u256; 1] = greatest(u256) bits 255 }  // says T051 "has a bit that the member does not use"
+struct Unused { of: [u64; 2] bits 100 } where N in 1..=9  // says T040
+state { open: [u64; 2] bits 100 }  // says T051 "Only a member of a struct"

@@ -303,7 +303,7 @@ positional fn type(
     let a = before[it.given[0]] else Checking.Known()
     let b = before[it.given[1]] else Checking.Known()
     let op = Pir.Op(wrap(u8(it.kind))) else .nothing
-    return Checking.Known(type = Capacities.worked(&c, op, a.type, b.type))
+    return Checking.Known(type = Capacities.loosely(&c, op, a.type, b.type))
   }
   if it.form == .reference or it.form == .array or (it.form == .view and not is_read(it)) {
     return beside(&c, it, before)
@@ -454,6 +454,7 @@ positional fn record(
     parts[k] = Types.Part(name = c.run(one.name), type = own.type, was = Lineages.listed(&c, one.was), start = start)
     if one.called != "" { parts[k].called = c.run(one.called) }
     if one.by != 0 { parts[k].by = (before[one.by - 1] else Checking.Known()).type }
+    if one.bits != 0 { parts[k].bits = (before[one.bits - 1] else Checking.Known()).type }
   }
   let given: &[u32] = c.kept.zeros(length(it.given))
   for k in 0..min(length(given), length(it.given)) {
@@ -574,6 +575,7 @@ positional fn function(c: &Checking.Checking, name: u32, it: Interfaces.Function
     gives = Records.said(&c, gives.type),
     is_positional = it.positional,
     is_extra = it.extra,
+    formula = if it.formula == 0 then 0 else (types[it.formula - 1] else Checking.Known()).type,
     effect = effect,
     outside = it.outside,
     asker = it.asker,

@@ -2,6 +2,7 @@
 /// that it left, and all that is known of it is its layout. No struct or enum has a name there, so one of these is the
 /// same as one of now that has the same members, or whose variants kept their numbers.
 module Heirs
+import Capacities
 import Checking
 import Derivation
 import Lists
@@ -90,7 +91,9 @@ positional fn nested(
     let others = c.members_of(b.parts)
     if length(ones) != length(others) { return false }
     return all(for k in 0..length(ones) {
-      ones[k].name == others[k].name and (nested(&c, ones[k].type, others[k].type, goes_on) else false)
+      ones[k].name == others[k].name
+          and holds_bits(&c, ones[k], others[k])
+          and (nested(&c, ones[k].type, others[k].type, goes_on) else false)
     })
   }
   if a.form != .choice { return false }
@@ -106,6 +109,15 @@ positional fn nested(
     if one.type != 0 and not (nested(&c, one.type, next.type, false) else false) { return false }
   }
   return c.row(from).bytes == c.row(to).bytes and c.row(from).room == c.row(to).room
+}
+
+// Whether the member [to] uses all the bits that [from] did. One that does not say it uses all of its array.
+positional fn holds_bits(c: &Checking.Checking, from: Types.Part, to: Types.Part) -> bool {
+  if to.bits == 0 { return true }
+  let now = Capacities.known(&c, to.bits) else 0
+  let is = c.row(from.type).is
+  let all: u64 = wrap(u64(is.count) * c.row(is.of).bytes * 8)
+  return (if from.bits == 0 then all else u64(Capacities.known(&c, from.bits) else 0)) <= now
 }
 
 /// The one of [all] that has the key [key_] or had it before.

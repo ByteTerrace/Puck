@@ -1,0 +1,181 @@
+/// Tries [Derivation] on arrays of which a struct says how many bits are used: a state has one in a struct, in an array
+/// of structs and in the members of a population. An edit changes the number to any other one, and the program that is
+/// derived runs over bits that are drawn. Those that have a number afterwards are the same, all others are zero, and
+/// what is told is how many were lost.
+module DerivationTrials
+import Arenas
+import Derivation
+import Drafts
+import Interfaces
+import LayoutWriter
+import Layouts
+import Measures
+import Memory
+import Migrations
+import Pens
+import Readers
+import SplitMix64
+import Texts
+import Views
+
+const most: u32 = 200
+const rows: u32 = 3
+const kinds: [Layouts.Kind] = [.n8, .n16, .n32, .n64, .n128, .n256]
+const slots: u32 = 3
+// The first and the last slot are taken.
+const taken: u64 = 5
+
+// A state of a set by itself, of rows and of units, each of which is a number and such a set. The set uses [count] bits
+// in elements of the kind [kind].
+positional fn state(kind: Layouts.Kind, count: u32, from: &Memory.Source, to: &LayoutWriter.Written) {
+  let width = max(Measures.width(kind = u32(kind)), 1) * 8
+  let types = room([Interfaces.Type; 9], &from) else { return }
+  let set = room([Interfaces.Member; 1], &from) else { return }
+  let row = room([Interfaces.Member; 2], &from) else { return }
+  let all = room([Interfaces.Member; 3], &from) else { return }
+  types[0].form = .number
+  types[0].kind = u32(kind)
+  types[0].count = 1
+  types[1].form = .array
+  types[1].of = 0
+  types[1].count = (count + width - 1) / width
+  types[2].form = .measure
+  types[2].count = count
+  set[0] = Interfaces.Member(name = "words", type = 1, bits = 3)
+  types[3].form = .begun
+  types[3].name = "Set"
+  types[3].members = set
+  types[4].form = .number
+  types[4].kind = u32(Layouts.Kind.n8)
+  types[4].count = 1
+  row[0] = Interfaces.Member(name = "id", type = 4)
+  row[1] = Interfaces.Member(name = "set", type = 3)
+  types[5].form = .record
+  types[5].name = "Row"
+  types[5].members = row
+  types[6].form = .array
+  types[6].of = 5
+  types[6].count = rows
+  types[7].form = .population
+  types[7].of = 5
+  types[7].count = slots
+  all[0] = Interfaces.Member(name = "seen", type = 3)
+  all[1] = Interfaces.Member(name = "rows", type = 6)
+  all[2] = Interfaces.Member(name = "units", type = 7)
+  types[8].form = .record
+  types[8].name = "State"
+  types[8].members = all
+  let face = stack(Interfaces.Interface)
+  face.types = types
+  let pen = stack(Pens.Pen)
+  pen.write(&from)
+  if not Interfaces.pass(&pen, &face) { return }
+  let d = stack(Drafts.Draft)
+  d.begin(&from)
+  let _ = d.type(face.types, 8)
+  if d.is_whole() { LayoutWriter.state(&to, d.count, d.pen.text.used(), "", &from) }
+}
+
+// Where the sets lie in a state: the first by itself, then those of the rows, then those of the units.
+positional fn set_at(l: &Layouts.Layout, nth: u32) -> u64 {
+  if nth == 0 { return 0 }
+  let member: u32 = if nth <= rows then 1 else 2
+  let at = Layouts.offset_of(v = &l, member = member) else 0
+  let type = Layouts.type_of(v = &l, key = if member == 1 then "rows" else "units") else 0
+  let whole = l.types[type] else { return 0 }
+  let one = l.types[whole.of] else { return 0 }
+  let place = if member == 1 then nth - 1 else nth - 1 - rows
+  return at + (if member == 1 then 0 else u64(whole.room)) + place * u64(one.stride()) + one.align
+}
+
+positional fn has(state: [u8], at: u64, number: u32) -> bool {
+  return ((state[wrap(at + number / 8)] else 0) >> (number % 8)) & 1 != 0
+}
+
+// Whether the edit from [had] bits to [now] does what it should with bits by [seed].
+positional fn agrees(kind: Layouts.Kind, had: u32 in 1..=most, now: u32 in 1..=most, seed: u64) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 160000]))
+  let before = stack(LayoutWriter.Written)
+  let after = stack(LayoutWriter.Written)
+  state(kind, had, &arena.source, &before)
+  state(kind, now, &arena.source, &after)
+  let a = stack(Layouts.Layout)
+  let b = stack(Layouts.Layout)
+  if a.open(types = stack([Layouts.Type; 128]), text = before.text) != .none
+      or b.open(types = stack([Layouts.Type; 128]), text = after.text) != .none
+      or LayoutWriter.reread(after.text, &arena.source) != .none {
+    return false
+  }
+  let from = stack([Derivation.Block(key = "Game", at = 0, migrates = false, layout = before.text)])
+  let to = stack([Derivation.Block(key = "Game", at = 0, migrates = false, layout = after.text)])
+  let derived = stack(Derivation.Derived)
+  if not Derivation.derive(before = from, after = to, cuts = false, to = &derived, from = &arena.source) {
+    return false
+  }
+  // A release takes only what loses nothing.
+  if (derived.refused == 8 and derived.member == "Game/seen/words") != (now < had) { return false }
+  if not Derivation.derive(before = from, after = to, cuts = true, to = &derived, from = &arena.source) { return false }
+  if derived.refused != 0 { return false }
+
+  let first = room([u8; a.bytes], &arena.source) else { return false }
+  let last = room([u8; b.bytes], &arena.source) else { return false }
+  let sets = 1 + rows + slots
+  let pool = Layouts.offset_of(v = &a, member = 2) else { return false }
+  if let word = &first[pool..pool + 8] { store(u64, word, taken) }
+  for slot in 0..slots {
+    if let age = &first[pool + Measures.ages(slots = slots) + slot * 4..][0..4] { store(u32, age, 1) }
+  }
+  var lost: u32 = 0
+  for nth in 0..sets {
+    if nth > rows and (taken >> (nth - 1 - rows)) & 1 == 0 { continue }
+    for number in 0..had {
+      if SplitMix64.at(seed = seed, index = u64(nth) * most + number) % 3 != 0 { continue }
+      let at = wrap(set_at(&a, nth) + number / 8)
+      first[at] = first[at] | wrap(1u8 << (number % 8)) else { return false }
+      if number >= now { wrap(lost += 1) }
+    }
+  }
+  if not a.holds(first) { return false }
+
+  let program = room([u8; u64(derived.program.count) + 4], &arena.source) else { return false }
+  store(u32, program, derived.steps)
+  Views.copy(to = &program[4..], from = derived.program.used()) else { return false }
+  let r = stack(Readers.Reader)
+  r.open(program)
+  let is_whole = Migrations.take_program(r = &r, arena = b.bytes, takes = (_, _) { false }) == program
+  if not is_whole or not Migrations.reads(program = program, arena = a.bytes) { return false }
+  if Migrations.cuts(program = program) != (now < had) { return false }
+  let told = stack(Texts.Writer(to = stack([u8; 1000])))
+  if not Migrations.run(program = program, before = first, after = last, told = &told, rest = (_, _, _) { false }) {
+    return false
+  }
+  if not b.holds(last) { return false }
+  let width = max(Measures.width(kind = u32(kind)), 1) * 8
+  for nth in 0..sets {
+    for number in 0..(now + width - 1) / width * width {
+      let wanted = number < min(had, now) and has(first, set_at(&a, nth), number)
+      if has(last, set_at(&b, nth), number) != wanted { return false }
+    }
+  }
+  // The numbers in front of ` member` add up to what is gone.
+  var said: u64 = 0
+  let lines = stack(Texts.Cursor(rest = told.to[0..told.used]))
+  while lines.rest != "" bound 100 {
+    let line = lines.read_part('\n')
+    let start = Texts.find(text = line, part = ": ") else { return false }
+    let end = Texts.find(text = line, part = " member") else { return false }
+    said = wrap(said + (Texts.parse_u64(text = line[start + 2..end] else "") else 0))
+  }
+  return said == lost
+}
+
+property(had: u32 in 1..=most, now: u32 in 1..=most, seed: u64) {
+  agrees(kinds[seed % 6], had, now, seed)
+}
+
+// The ends of an element, on both sides.
+example {
+  for had in 62..=66u32 { for now in 62..=66u32 { agrees(.n64, had, now, 7) and agrees(.n8, had, now, 8) } }
+  agrees(.n64, 128, 64, 1) and agrees(.n64, 100, 100, 2) and agrees(.n256, 200, 1, 3)
+}

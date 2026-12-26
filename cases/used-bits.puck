@@ -1,0 +1,61 @@
+// A member of a struct says how many bits of an array it uses, and a length calls a function that is a formula.
+/// Lengths that others name.
+module Lengths
+
+const word: u32 = 64
+
+/// The words that [count] bits take.
+export fn words(count: u64 in 0..=1 << 32) -> u64 in 0..=1 << 26 where count <= 64 * result {
+  return (count + word - 1) / word
+}
+/// The highest of [count] numbers.
+export positional fn last(count: u32 in 1..=1000) -> u32 { return max(count, 1) - 1 }
+/// How many are in [rows] rows of [each].
+export fn cells(rows: u32 in 0..=100, each: u32 in 0..=100) -> u32 { return rows * each }
+
+module Marks
+import Lengths
+
+struct Few { of: [u8; 3] = 0 bits 17 from was bits: u32 = 0 }
+struct Whole { of: [u16; N] bits 16 * N } where N in 1..=70000
+struct Set { words: [u64; Lengths.words(count = N)] bits N } where N in 1..=9000000
+struct Grid { cells: [u64; (W * H + 63) / 64] bits W * H } where W in 1..=99, H in 1..=99
+struct Even { of: [u32; (N + 1) / 2] bits 16 * N } where N in 1..=300
+struct Wide { of: [u256; 2] = 1 bits 257 all: [u128; 1] = greatest(u128) bits 128 }
+struct Filled { of: [u8; (N + 7) / 8] = 1 bits N as "all" } where N in 1..=70000
+struct Kept { of: [secret u32; 2] bits 40 }
+struct Ends { of: [u8; Lengths.cells(rows = N, each = 2)] at: u32 in 0..=Lengths.last(N) = 0 } where N in 1..=50
+
+fn half_up(count: u32) -> u32 { return (count + 1) / 2 }
+struct Pairs { of: [u8; half_up(N)] } where N in 1..=9
+
+fn add(to: &Set(N), number: u32 in 0..N) where N in 1..=9000000 {
+  to.words[number / 64] = to.words[number / 64] | (1u64 << (number % 64))
+}
+fn count(of: &Set(N)) -> u32 where N in 1..=9000000 {
+  var all: u32 = 0
+  for k in 0..Lengths.words(count = N) { wrap(all += popcount(of.words[k])) }
+  return all
+}
+fn is_last(of: &Set(N), at: u32 in 0..Lengths.words(count = N)) -> bool where N in 1..=4096 {
+  let room = stack([u64; Lengths.words(count = N)])
+  room[at] = of.words[at]
+  return room[at] == of.words[at] and at == length(room) - 1
+}
+
+example {
+  let few = stack(Few)
+  few.bits = 3
+  let set = stack(Set(100))
+  add(to = &set, number = 99)
+  add(to = &set, number = 3)
+  count(of = &set) == 2 and length(set.words) == 2 and size(Set(361)) == 48
+  is_last(of = &set, at = 1) and not is_last(of = &set, at = 0)
+  length(stack(Grid(9, 9)).cells) == 2 and length(stack(Whole(3)).of) == 3
+  let filled = stack(Filled(9))
+  stack(Wide).of[1] == 1 and filled.of == stack([1u8, 1])
+  length(stack(Even(5)).of) == 3 and length(stack(Pairs(5)).of) == 3
+  let ends = stack(Ends(4))
+  ends.at = 3
+  length(ends.of) == 8 and few.bits == 3
+}

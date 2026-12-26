@@ -84,6 +84,23 @@ export positional fn worked(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -
   ))
 }
 
+/// The number that [op] makes of [a] and [b] as [worked] has it, but also where some of what they can be gives none
+/// that a type takes. It is for the formula of a function, whose numbers are known better where it is asked for:
+/// [closed] works it out again there.
+export positional fn loosely(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32) -> u32 {
+  let made = worked(&c, op, a, b)
+  if made != 0 or a == 0 or b == 0 or (known(&c, a) != none and known(&c, b) != none) { return made }
+  let all = c.limits(c.plain(.u32))
+  return c.entered(Types.Type(
+    form = .measure,
+    lanes = u8(op),
+    count = greatest(u32),
+    low = c.limit(all.low.at),
+    high = c.limit(all.high.at),
+    by = pair(&c, a, b),
+  ))
+}
+
 /// Which operation the number [is] is made by.
 export positional fn op_of(is: Types.Type) -> Pir.Op { return Pir.Op(wrap(u8(is.lanes))) else .nothing }
 

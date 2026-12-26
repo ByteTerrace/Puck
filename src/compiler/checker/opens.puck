@@ -323,6 +323,7 @@ positional fn nested_closed(
           parts[k].start = Records.constant(&c, c.number(c.row(parts[k].type).is.kind, count, c.draft.here()))
         }
       }
+      if was[k].bits != 0 { parts[k].bits = closed(&c, was[k].bits, with) }
       if is.form == .behaviour and is_flagged(&c, was[k].type, parts[k].type) { c.stop(.optional_views, 0) }
     }
     is.parts = types.enter_parts(parts)

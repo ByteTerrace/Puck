@@ -604,6 +604,7 @@ export struct Function {
   /// Whether it leaves something open in another module that is raw: only a raw one can have a version of its code.
   stays: bool = false
   is_extra: bool = false  /// Whether it says that a caller may leave what it gives.
+  formula: u32 = 0       /// Of one of another module what it gives as a type that is a number, or 0 (`formula_of`).
   is_used: bool = false  /// Whether one of another module is among [Pir.Module.externals].
   is_said: bool = false    /// Whether [params] and [gives] are known,
   is_unsaid: bool = false  /// or something stopped the checker there.

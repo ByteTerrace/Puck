@@ -29,6 +29,7 @@ export struct Type {
   room: u32            // Payload byte offset after the 1-byte discriminant, or of a pool's first slot.
   depth: u32           // Nesting depth of arrays, structs, and payload enums.
   count: u32           // Lane count (vector), element count (array), slot count (pool or handle), field count (struct), or total enum variants.
+  used: u32 = 0        /// how many of the lowest bits of its last element an array uses, or 0 if it does not say it
   of: u32              // Element/underlying type index, or descriptor offset of struct field definitions.
   pools: bool = false  /// Whether a pool lies in it, so that a pool of it counts the pools it makes.
 }
@@ -103,6 +104,8 @@ export const factual_kind: u32 = 27
 export const nothing: u32 = greatest(u32)
 // The bit in the length of a default run that says that the run comes again.
 const again: u32 = 1 << 31
+/// How far above its kind an array says [Type.used].
+export const used_shift: u32 = bits(u16)
 // The parts of a pool lie in words, and a number of up to one is read as one.
 const word: u32 = size(u64)
 
@@ -122,6 +125,19 @@ fn extent(of: Type) -> Measures.Extent? {
   let align: u32 in 1..=Measures.most_align = of.align else { return none }
   return Measures.Extent(bytes = bytes, align = align)
 }
+/// Returns whether an array of elements of [kind] can say that it uses [used] bits of the last one: they are unsigned
+/// whole numbers that have as many. Of numbers with a range no array says it.
+export fn can_use(kind: Kind, used: u32) -> bool {
+  let is_whole = kind == .n8 or kind == .n16 or kind == .n32 or kind == .n64 or kind == .n128 or kind == .n256
+  return is_whole and used <= width(kind = u32(kind)) * bits(u8)
+}
+
+/// Returns how many bits of the array [of] of elements of the type [each] are used: all if it does not say it.
+export fn used_bits(of: Type, each: Type) -> u64 {
+  let width = u64(each.bytes) * bits(u8)
+  return if of.used == 0 then wrap(of.count * width) else wrap(sat(of.count - 1) * width + of.used)
+}
+
 /// Returns the bytes from one element of the type to the next.
 export fn stride(of: Type) -> u32 {
   let all = of.extent() else { return 0 }
@@ -260,7 +276,12 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   let tag = r.word()
   let bounded = tag & greatest(u8) == bounded_kind
   let factual = tag == factual_kind  // A struct that says facts of its members, which follow it.
-  let kind = if bounded then tag >> bits(u8) else if factual then u32(Kind.record) else tag
+  // Behind the kind of an array stands how many bits of the last element are used.
+  let used = if tag & greatest(u16) == u32(Kind.array) then tag >> used_shift else 0
+  let kind = if bounded then tag >> bits(u8)
+      else if factual then u32(Kind.record)
+      else if used != 0 then u32(Kind.array)
+      else tag
   let known = Kind(kind) else .none
   if known == .none { return if r.cut then .cut else .kind }
   one.from = wrap(length(v.text) - length(r.rest))
@@ -268,6 +289,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
   one.facts = 0
   one.zeros = true
   one.form = .names
+  one.used = used
   if bounded {
     let n = width(kind = kind)
     if n == 0 or known == .truth or known == .snorm16 { return .kind }
@@ -302,6 +324,7 @@ fn measured(v: &Layout, r: &Readers.Reader, i: u32) -> Fault {
     if one.kind == .array {
       let all = Measures.array(of = part, count = one.count) else { return .size }
       if one.count == 0 { return .size }
+      if used != 0 and (of.bounds != 0 or not can_use(kind = of.kind, used = used)) { return .size }
       one.bytes = all.bytes
       one.align = all.align
       one.depth = wrap(of.depth + 1)
