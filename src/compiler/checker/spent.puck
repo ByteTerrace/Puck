@@ -3544,7 +3544,11 @@ positional fn found_at(c: &Checking.Checking, w: &Work, spot: Checking.Spot, by:
     let given = first(for one in w.given.used() where one.goes == .given and one.to == spot.key and far_of(one) == by)
         else argument(&w, spot.key)
     let one = w.leads[given.from] else { return Seen() }
-    return Seen(set = one.set, at = plus(one.at, spot.at), over = over(&w, given.from))
+    return Seen(
+      set = one.set,
+      at = behind_here(&c, &w, one.set, one.at, spot.at, spot.key),
+      over = over(&w, given.from),
+    )
   }
   return found_in(&c, &w, spot, by, nowhere)
 }
@@ -4590,7 +4594,7 @@ positional fn find(c: &Checking.Checking, w: &Work, puts: &Lists.List(Put), one:
       if to.leaf != one.into.key - Checking.result_key { continue }
       let seen = shown_by(&c, &w, one, to.by)
       let had = Seen(set = to.set, at = to.at, over = to.over)
-      let all = either_of(&c, &w, had, Seen(set = seen.set, at = plus(seen.at, one.into.at), over = seen.over))
+      let all = either_of(&c, &w, had, Seen(set = seen.set, at = shifted(seen.at, one.into.at), over = seen.over))
       if let own = &w.gets.used()[k] {
         own.set = all.set
         own.at = all.at
