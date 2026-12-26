@@ -2,9 +2,10 @@ module Halve
 fn steps(n: u32) -> u32 {
   var m = n
   var count: u32 = 0
-  while m > 1 {
+  while m > 1 { // says S005
     m = m / 2
     count = count + 1
   }
   return count
 }
+// edits mend it

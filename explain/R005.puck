@@ -1,3 +1,4 @@
 module Sizes
 const sizes: [u32; 2] = [3, 7]
-fn last() -> u32 { return sizes[2] }
+fn last() -> u32 { return sizes[2] }  // says R005
+// edits mend it

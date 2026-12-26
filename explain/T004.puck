@@ -1,2 +1,2 @@
 module Spot
-const at: fixed64x2 = (0, 0, 0)
+const at: fixed64x2 = (0, 0, 0)  // says T004

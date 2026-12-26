@@ -475,16 +475,6 @@ positional fn refusal(m: &Shell.Shell, module: [u8], one: Workloads.Block) -> [u
   return text_of(&m, parts)
 }
 
-/// What the list refuses of the blocks of `workload` in the module at [at] of the parts of [s], or an empty text.
-export positional fn refused(m: &Shell.Shell, s: &Sessions.Session, at: u32) -> [u8] {
-  let part = s.parts.get(at) else { return "" }
-  if part.made == 0 { return "" }
-  let blocks = stack(Lists.List(Workloads.Block))
-  Workloads.run(&s, at, &s.system()[0], false, false, "", &blocks)
-  for one in blocks.used() { if one.refused != "" { return refusal(&m, part.name, one) } }
-  return ""
-}
-
 positional fn price_workloads(
   m: &Shell.Shell,
   s: &Sessions.Session,

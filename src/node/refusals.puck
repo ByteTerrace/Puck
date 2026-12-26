@@ -75,7 +75,7 @@ fn said(why: Why) -> [u8] {
     }
     nested { " a type of the state holds others more than 16 deep; make it flatter" }
     seat {
-      " nothing that players have in their hands can fill one of the seats; give the seat the type Gamepads.Gamepad, Desks.Desk, Bindings.Given, Typings.Words or Mails.Box, or play a recording"
+      " no device of the players can fill one of the seats; give the seat the type Gamepads.Gamepad, PlayerDevices.State, Bindings.Given, TextInput.Text or Datagrams.Batch, or play a recording"
     }
     recording { " the recording belongs to another world; choose a recording of this world" }
     unpublished {

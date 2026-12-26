@@ -1,1 +1,2 @@
-module M state { a: u8 = 0 a: u8 = 1 }
+module M
+state { a: u8 = 0 a: u8 = 1 }  // says N002

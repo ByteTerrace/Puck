@@ -43,8 +43,9 @@ property(a: i32x3 in -8..=8, b: i32x3 in -8..=8) {
 
 example { cross3(a = (1, 0, 0), b = (0, 1, 0)) == (0, 0, 1) }
 
-/// Returns the length of [v], rounded once.
-export fn magnitude(v: TxN) -> T where T in fractional, N in 2..=4 { return sqrt(sum(v * v)) }
+/// Returns the length of [v], rounded once and saturated. A vector of `unit64` can be longer than any `unit64`: write
+/// `magnitude(v = fixed64(v))` or `sat(sqrt(sum(v * v)))`.
+export fn magnitude(v: TxN) -> T where T in fixed64, float32, N in 2..=4 { return sqrt(sum(v * v)) }
 
 example {
   magnitude(v = (3, 4)) == 5
@@ -54,7 +55,7 @@ example {
 
 /// Returns the distance between [a] and [b], rounded once and saturated. In a shader far from the origin, use
 /// [magnitude] on `shown(b - a)` to subtract before conversion.
-export fn distance(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 {
+export fn distance(a: TxN, b: TxN) -> T where T in fixed64, float32, N in 2..=4 {
   // If a lane of `b - a` saturates, the distance is above `greatest(T)` too.
   return magnitude(v = b - a)
 }

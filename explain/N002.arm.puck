@@ -1,1 +1,4 @@
-module M enum E { a b } fn f(x: E) { match x { a {} a {} b {} } }
+module M
+enum E { a b }
+fn f(x: E) { match x { a { } a { } b { } } }  // says N002
+// edits mend it

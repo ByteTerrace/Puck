@@ -1,1 +1,3 @@
-module Cube const cube = { let n: u32 = 3 n * n * n }
+module Cube
+const cube = { let n: u32 = 3 n * n * n }  // says T022
+// edits mend it

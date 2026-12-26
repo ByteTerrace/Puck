@@ -3,7 +3,7 @@ struct Lever { dir: fixed64x2 in -1..=1 held: u16 }
 input lever: Lever
 world Hall {
   rate 60
-  seat pad
+  seat gamepad
   seat rail
   // says W003 placeholder "Declare a `seat`, `port` or `data` with this name"
   Lift(lever = other)

@@ -3,7 +3,8 @@
 ///
 /// A rule that came out whole is known the next time by its text and by the compiler, from a file beside those of the
 /// modules ([Shelves]). So whoever changes one rule pays for that one. One that is asked for by itself is always
-/// proved. Then it lists the lines with `=>` of the library, or those of some paths alone ([Arrows]).
+/// proved. Then it lists the lines with `=>` of the library, or those of some paths alone ([Arrows]). With `--passes`
+/// it asks about the passes instead ([Passing]).
 raw module Proving
 import Arenas
 import Arrows
@@ -13,6 +14,7 @@ import KeptDigests
 import Lists
 import Messages
 import OperatorRules
+import Passing
 import Pens
 import RuleDomains
 import RuleProofs
@@ -42,8 +44,13 @@ struct Task {
 }
 
 /// `puckc proofs [<rule>]`, with the number of a rule or with one that somebody has in mind, or with paths. With
-/// `--calls` each call of a function with lines is told.
+/// `--calls` each call of a function with lines is told. `--passes` leaves all that to [Passing].
 export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+  if says(given, "--passes") {
+    let paths = stack(Lists.List(Shell.Path))
+    for one in given { if not Texts.starts_with(text = one.text, front = "--") { m.room.push(&paths, one) } }
+    return Passing.passes(&m, paths.used(), says(given, "--upper"), says(given, "--say"))
+  }
   let own = stack(Lists.List(Shell.Path))
   for one in given { if one.text != "--calls" { m.room.push(&own, one) } }
   let words = own.used()
@@ -115,6 +122,8 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   paths[0] = Shell.Path(text = m.room.joined([root, "/src/std"]))
   return lines(&m, paths, has_places)
 }
+
+positional fn says(given: [Shell.Path], word: [u8]) -> bool { return any(for one in given { one.text == word }) }
 
 // The digest of what the answer follows from: the rule, and the compiler with all that it proves with.
 positional fn put_key(m: &Shell.Shell, one: &Task) {

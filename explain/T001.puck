@@ -1,2 +1,2 @@
 module Lamp
-fn lit(level: u32) -> bool { return level }
+fn lit(level: u32) -> bool { return level }  // says T001

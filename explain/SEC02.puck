@@ -1,0 +1,3 @@
+module Boxes
+const box: [u8; 4] = [7, 1, 4, 2]
+fn swapped(key: secret u8) -> secret u8 { return box[key & 3] }  // says SEC02

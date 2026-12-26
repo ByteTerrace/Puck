@@ -1,4 +1,5 @@
 module Count
 state { n: u32 = 0 }
 tick { n = wrap(n + 1) }
-tick { n = 0 }
+tick { n = 0 }  // says N003
+// edits mend it

@@ -184,7 +184,7 @@ fn share(x: fixed64 in 0..=1000, r: fixed64 in 1..=1000) -> fixed64 { return (r 
 fn shared(x: fixed64, r: fixed64 in step..) -> fixed64 { return (r - x) / r }
 fn ahead(x: fixed64 in 0.., r: fixed64 in step..) -> fixed64 { return (r - x) / r }
 fn halved(x: fixed64 in -1000..=1000, r: fixed64 in step..) -> fixed64 { return x * 0.5 / r }
-fn turn(x: unit64 in 0..=1, y: unit64 in 0..=1, r: unit64 in 0.5..=1) -> unit64 { return (x - y) / r }
+fn turn(x: unit64 in 0..=1, y: unit64 in 0..=1, r: unit64 in 0.5..=1) -> unit64 { return sat((x - y) / r) }
 fn scaled(x: fixed64 in -1000..=1000, r: fixed64 in step..) -> fixed64 { return x * 0.3 / r }
 fn less(x: fixed64x3 in -1000..=1000, y: fixed64 in -1..=1, r: fixed64 in step..) -> fixed64x3 { return (x - y) / r }
 fn over(n: u32, r: fixed64 in step..) -> fixed64 { return n / r }
@@ -228,7 +228,7 @@ const unit_raw: i256 = 1 << 62
 const unit_step: unit64 = unit_from_raw(1)
 
 // The steps of a `unit64` leave room for a dividend of one step only. It keeps its own form and its own ends.
-fn units(a: unit64, b: unit64 in unit_step..) -> unit64 { return a / b }
+fn units(a: unit64, b: unit64 in unit_step..) -> unit64 { return sat(a / b) }
 fn tiny(a: unit64 in -unit_step..=unit_step, b: unit64 in unit_step..) -> unit64 { return a / b }
 
 property(a: unit64, b: unit64 in unit_step..) {

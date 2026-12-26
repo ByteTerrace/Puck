@@ -1,3 +1,4 @@
 module Note
-/// Returns [count] plus one.
+/// Returns [count] plus one. // says D002
 export fn next(n: u32 in 0..100) -> u32 { return n + 1 }
+// edits mend it

@@ -844,7 +844,7 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
         .L007,
         at,
         next,
-        "Lone UTF-16 surrogate cannot be encoded in UTF-8\nhelp: Remove the invalid surrogate or replace it with a valid UTF-8 character.",
+        "What stands here is no UTF-8\nhelp: Save the file as UTF-8, and write the character again if it was lost.",
         "",
         "",
       )

@@ -1,0 +1,8 @@
+module Orchard
+state { apples: [u32; 1024] }
+world Farm {
+  rate 60
+  Orchard()
+  budget { cpu 4 KiB, gpu 1 MiB }  // says BUD01 by compose
+}
+// edits mend it

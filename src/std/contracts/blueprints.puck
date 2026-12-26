@@ -400,7 +400,7 @@ example {
     ),
   )
   it.steps = one(&p, place)
-  it.seats = one(&p, Seat(key = "pads", layout = name, offset = 0, places = 2, record = name, players = 8))
+  it.seats = one(&p, Seat(key = "gamepads", layout = name, offset = 0, places = 2, record = name, players = 8))
   it.ports = one(&p, Port(key = "near", layout = name, offset = 8, bytes = 4, source = "shed.door"))
   it.exports = one(&p, Export(key = "gate", layout = name, offset = 64, bytes = 4))
   it.asks = one(

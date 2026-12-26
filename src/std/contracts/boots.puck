@@ -27,7 +27,7 @@ export struct Boot {
   given: u32           /// how many [Given] follow the switches
   zero: u32
   /// [recording]: record device seats; [following]: each world adopts composer plans; [networked]: the world in the
-  /// window may send and get letters; [beside]: the first four worlds that run by themselves are parts of the window,
+  /// window may send and get datagrams; [beside]: the first four worlds that run by themselves are parts of the window,
   /// with places that the players can trade; other bits must be zero
   flags: u32
   ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit

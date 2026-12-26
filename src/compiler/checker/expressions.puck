@@ -798,6 +798,10 @@ positional fn maybe_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
   let of = named_type(&c, c.part(node, 0)).type
   if Entries.holds(&c, of) { TellTypes.no_function_here(&c, node) }
+  if c.goes_on() and c.row(of).traits & (.hides | .leads) != .none {
+    TellSecrets.kept(&c, node, TellSecrets.no_place)
+    return Checking.Said()
+  }
   if not c.goes_on() { return Checking.Said() }
   // A struct describes the storage. Only when it is used as a value must the size of the payload be known.
   if Opens.is_open(&c, of) {
@@ -905,14 +909,42 @@ positional fn names_hidden(c: &Checking.Checking, text: [u8]) -> bool {
   return length(text) == count + 2 and text[0..count] == name and text[count] == 'x'
 }
 
+// Whether the secret type [node] stands where a secret can be kept. It cannot in a state, a constant, an input, the
+// payload of an enum or a value that may be missing, and a struct keeps no view of secrets.
+positional fn secret_place(c: &Checking.Checking, node: u32) -> bool {
+  var at = node
+  var shows = false
+  var misses = false
+  while is_type(c.kind(c.tree.parent(at))) bound Checking.most_nested {
+    at = c.tree.parent(at)
+    shows = shows or c.kind(at) == .ViewType or c.kind(at) == .ReferenceType
+    misses = misses or c.kind(at) == .MaybeType
+  }
+  let around = c.kind(c.tree.parent(at))
+  let is_kept = around == .Member or around == .Field
+  if misses or around == .Field or around == .Constant or around == .EnumValue or around == .Input {
+    TellSecrets.kept(&c, node, TellSecrets.no_place)
+    return false
+  }
+  if is_kept and shows {
+    TellSecrets.kept(&c, at, TellSecrets.in_struct)
+    return false
+  }
+  return true
+}
+
 // The type that [node] says is a secret: `secret u8`, or `secret_as(B, u32)`, which is one if a `B` is.
 positional fn secret_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   let follows = c.count(node) == 2
   let of = nested_said(&c, c.part(node, if follows then 1 else 0)) else Checking.Said()
   if not c.goes_on() { return Checking.Said() }
   var is = c.row(of.type).is
-  let can = is.form == .plain and (is.kind.is_integer() or is.kind == .bool) and is.marks & .follows == .none
+  let can = is.form == .plain
+      and (is.kind.is_integer() or is.kind == .bool)
+      and is.kind.bytes() <= 16
+      and is.marks & .follows == .none
   if not can { return TellSecrets.no_secret_type(&c, node) }
+  if not secret_place(&c, node) { return Checking.Said() }
   if not follows {
     is.marks = is.marks | .secret
     return Records.said(&c, c.entered(is))
@@ -1346,6 +1378,7 @@ positional fn part_type(c: &Checking.Checking, want: Checking.Want) -> u32 {
 // [want] for what stands beside [found], which has to be of its type. The limits of [found] are not those of the place.
 positional fn beside(c: &Checking.Checking, want: Checking.Want, found: Checking.Found) -> Checking.Want {
   var other = Natives.beside(want, found)
+  if Lanes.count(&c, found.type) > 1 and Lanes.count(&c, want.type) > 1 { other.yields = yielded(&c, want) }
   other.type = part_type(&c, other)
   other.is_factor = false
   if want.type != 0 and other.type == part_type(&c, want) {
@@ -1355,6 +1388,13 @@ positional fn beside(c: &Checking.Checking, want: Checking.Want, found: Checking
   }
   other.is_beside = other.type != 0
   return other
+}
+
+// The type of fixed point that a product yields in a place with [want], which may be one for a vector, or none.
+positional fn yielded(c: &Checking.Checking, want: Checking.Want) -> Kinds.Kind {
+  var own = want
+  if want.kind == .none and Lanes.count(&c, want.type) > 1 { own.kind = c.row(want.type).is.kind }
+  return Natives.yielded(own)
 }
 
 // Whether [node] is made of named constants and of numbers without a type alone, so that its value is known here.
@@ -1473,14 +1513,15 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     own.yields = .none
   }
   var asked = own
-  let are_typed = op == .multiply and own.kind.is_fixed() and not is_untyped(&c, left) and not is_untyped(&c, right)
+  let yields = yielded(&c, own)
+  let are_typed = op == .multiply and yields.is_fixed() and not is_untyped(&c, left) and not is_untyped(&c, right)
   if are_typed {
     // What the place takes says nothing of the type of either: numbers of both types may stand in a product.
     // But a product inside a factor yields what this one does, on either side: `a * sqrt(w * 9)` and
     // `sqrt(w * 9) * a` are one value.
     asked.kind = .none
     asked.type = 0
-    asked.yields = own.kind
+    asked.yields = yields
   }
   if let known = exact(&c, op, left, right, node, want) { return known }
   let is_bare = is_untyped(&c, left)
@@ -1549,12 +1590,57 @@ positional fn facing(
     let named = probed(&c, right)
     if Enums.is_choice(&c, named) { return beside(&c, asked, Checking.Found(gives = .parts, type = named)) }
   }
-  if is_untyped(&c, right) or not waiting(&c, left) or waiting(&c, right) { return asked }
+  if is_untyped(&c, right) { return asked }
+  if not waiting(&c, left) { return hearing(&c, asked, left, right) }
+  if waiting(&c, right) { return asked }
   let type = probed(&c, right)
   let kind = c.row(type).is.kind
   if type == 0 or kind == .none { return asked }
   if asked.type == 0 and kind == .unit64 and place.kind == .fixed64 { return place }
   return beside(&c, asked, Checking.Found(gives = .value, kind = kind, type = type))
+}
+
+// What is asked of [node] where a `fixed64` can stand in [other] beside it and the place expects no type: a product hears
+// that on either side.
+positional fn hearing(c: &Checking.Checking, asked: Checking.Want, node: u32, other: u32) -> Checking.Want {
+  var own = asked
+  if is_open(asked) and multiplies(&c, node) and is_fixed(&c, other) { own.yields = .fixed64 }
+  return own
+}
+
+// The same for what the first [count] values of the call [node] are asked.
+positional fn hearing_all(c: &Checking.Checking, asked: Checking.Want, node: u32, count: u32) -> Checking.Want {
+  var own = asked
+  if not is_open(asked) or not multiplies(&c, c.part(node, 1)) { return own }
+  for nth in 0..count { if is_fixed(&c, argument(&c, node, nth)) { own.yields = .fixed64 } }
+  return own
+}
+
+// Whether the place expects no type at all.
+positional fn is_open(want: Checking.Want) -> bool {
+  return want.type == 0 and want.kind == .none and want.yields == .none
+}
+
+// Whether [node] is a `fixed64` where no place says so.
+positional fn is_fixed(c: &Checking.Checking, node: u32) -> bool {
+  if says_none(&c, node) { return false }
+  let mark = Looks.mark(&c)
+  let is_one = c.row(probed(&c, node)).is.kind == .fixed64
+  // It may lack what it hears of the other side. Else what stops it is told where it is worked out.
+  if not c.goes_on() { c.retry() }
+  Looks.undo(&c, mark)
+  return is_one
+}
+
+// Whether a product stands anywhere in [node]. Nothing else hears what a place expects.
+positional fn multiplies(c: &Checking.Checking, node: u32) -> bool {
+  let last = c.tree.node(node).next
+  var at = node
+  while at < last bound nowhere {
+    if c.kind(at) == .Binary { if c.own(at) == "*" { return true } }
+    wrap(at += 1)
+  }
+  return false
 }
 
 // `(a, b)`: a vector, or a struct of what no vector holds, such as addresses.
@@ -2121,7 +2207,7 @@ positional fn arms(c: &Checking.Checking, node: u32, want: Checking.Want, cut: K
     let type = probed(&c, c.part(node, 2))
     let _ = c.learned.leave(&c.draft, mark)
     to.type = if Enums.is_choice(&c, type) then type else 0
-  } else if want.type == 0 and waiting(&c, c.part(node, 1)) {
+  } else if want.type == 0 and (waiting(&c, c.part(node, 1)) or multiplies(&c, c.part(node, 1))) {
     // And so of a number.
     learn(&c, ask, false)
     to = facing(&c, want, want, c.part(node, 1), c.part(node, 2))
@@ -2495,7 +2581,10 @@ positional fn said_in(c: &Checking.Checking, node: u32, nth: u32) -> u32 {
 // choice.
 positional fn hear_later(c: &Checking.Checking, all: &Arms) {
   let first = said_in(&c, all.node, 0)
-  if not is_nameless(&c, first) and not waiting(&c, first) { return }
+  if not is_nameless(&c, first) and not waiting(&c, first) {
+    hear_all(&c, &all)
+    return
+  }
   for nth in 1..max(sat(c.count(all.node) - 1), 1) {
     let other = said_in(&c, all.node, nth)
     if is_nameless(&c, other) or says_none(&c, other) { continue }
@@ -2504,6 +2593,22 @@ positional fn hear_later(c: &Checking.Checking, all: &Arms) {
     bind_arm(&c, c.part(all.node, wrap(nth + 1)), all.own.of)
     all.next = facing(&c, all.want, all.want, first, other)
     Looks.undo(&c, mark)
+    return
+  }
+}
+
+// Has the products in all arms hear of an arm that gives a `fixed64`.
+positional fn hear_all(c: &Checking.Checking, all: &Arms) {
+  if not is_open(all.want) or not multiplies(&c, all.node) { return }
+  for nth in 0..sat(c.count(all.node) - 1) {
+    let mark = Looks.mark(&c)
+    Matches.narrow(&c, all.stretches, nth, all.own.one)
+    bind_arm(&c, c.part(all.node, wrap(nth + 1)), all.own.of)
+    let is_one = is_fixed(&c, said_in(&c, all.node, nth))
+    Looks.undo(&c, mark)
+    if not is_one { continue }
+    all.want.yields = .fixed64
+    all.next = all.want
     return
   }
 }
@@ -2708,7 +2813,7 @@ positional fn covered(c: &Checking.Checking, node: u32, to: Checking.Said) -> Ch
 // The type of what the choice [node] gives where [want] is asked of it, or none if it says none by itself. A sum in it
 // has that of its operands.
 positional fn type_of_ways(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Said {
-  let found = weighed(&c, node, Natives.yielded(want))
+  let found = weighed(&c, node, yielded(&c, want))
   if not c.goes_on() {
     // What stops it is told where it is worked out.
     c.retry()
@@ -2768,8 +2873,12 @@ positional fn choosing(c: &Checking.Checking, node: u32, asked: Checking.Want, c
   if kind == .fixed64 or kind == .unit64 {
     let all = formulas_of(&c, node, kind, want)
     if all.is_long { TellMath.wide(&c, node) }
-    // What stops it is told where it is worked out.
-    if all.stops { return worked_out(&c, node, want, cut) }
+    if all.stops {
+      // It is told where the ways are worked out, of which the `else` takes what it can.
+      let again = stack(Checking.Counted(kind = kind, looks = true))
+      let stopped = from_ways(&c, node, Records.said(&c, c.plain(.i64)), want, .none, &again)
+      return if c.goes_on() then worked_out(&c, node, want, cut) else stopped
+    }
     if all.rounds { return exact_choice(&c, node, to, all, want) }
   }
   let nothing = stack(Checking.Counted())
@@ -3103,6 +3212,13 @@ export positional fn type_beside(
   c.tries = tries
   if not c.goes_on() {
     c.retry()
+    if multiplies(&c, node) and (before.type != 0 or not asks.is_last) {
+      // It can hold beside a `fixed64` that another end gives: `sqrt(w * 9)`.
+      let _ = weighed(&c, node, .fixed64)
+      let hangs = c.goes_on()
+      if not hangs { c.retry() }
+      if hangs { return if before.type == 0 then Checking.Said(kind = .ptr) else before }
+    }
     return said_of(first_value(&c, node))
   }
   let one = if Optionals.is_one(&c, found.type) then Optionals.inner(&c, found.type) else said_of(found)
@@ -4223,7 +4339,7 @@ positional fn native(
     extreme {
       if let known = exact_call(&c, of, node, want) { return known }
       let count = c.count(c.part(node, 1))
-      var own = want
+      var own = hearing_all(&c, want, node, count)
       own.exact = want.exact and count == 2
       if own.kind == .none and Lanes.count(&c, own.type) == 0 and says_none(&c, first) {
         own.kind = peer_kind(&c, node, count)
@@ -4250,13 +4366,14 @@ positional fn native(
       if count == 1 { return within_place(&c, first, want, node) }
       if count != 3 { return TellCalls.builtin_count(&c, node, 3) }
       if let known = exact_call(&c, of, node, want) { return known }
-      var own = want
+      let asked = hearing_all(&c, want, node, 3)
+      var own = asked
       if own.kind == .none and Lanes.count(&c, own.type) == 0 and says_none(&c, first) {
         own.kind = peer_kind(&c, node, 3)
       }
       let a = laned(&c, first, own)
-      let low = laned(&c, argument(&c, node, 1), beside(&c, want, a))
-      let high = laned(&c, argument(&c, node, 2), beside(&c, want, a))
+      let low = laned(&c, argument(&c, node, 1), beside(&c, asked, a))
+      let high = laned(&c, argument(&c, node, 2), beside(&c, asked, a))
       if Lanes.is_one(&c, a) or Lanes.is_one(&c, low) or Lanes.is_one(&c, high) {
         return Lanewise.clamped(&c, a, low, high, node)
       }
@@ -4947,7 +5064,7 @@ positional fn converting(
   // An `else` is there for what does not fit, so a sum in front of it is exact.
   let is_exact = c.fails and mode == .proved and kind.is_integer()
   let own = if is_typed then Checking.Want(type = type, kind = kind, exact = is_exact, several = true)
-      else Checking.Want(exact = is_exact, several = true)
+      else Checking.Want(exact = is_exact, yields = if kind == .fixed64 then kind else .none, several = true)
   let before = c.functions.get(c.function) else Checking.Function(outside = "")
   let found = if_there(&c, expression(&c, inner, own))
   if is_literal(&c, found) {
@@ -5140,6 +5257,22 @@ positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
   return Places.past(&c, at, 0, type)
 }
 
+// `sat(a / b)` of two `unit64`: the quotient, or the end of the type that it lies past. What the place expects says
+// nothing here, since that end is meant.
+positional fn saturated_quotient(c: &Checking.Checking, inner: u32, node: u32) -> Checking.Found {
+  let want = Checking.Want(mode = .saturate, several = true)
+  let plain = Checking.Want(several = true)
+  let one = laned(&c, c.part(inner, 0), facing(&c, plain, plain, c.part(inner, 0), c.part(inner, 1)))
+  let two = laned(&c, c.part(inner, 1), beside(&c, plain, one))
+  if not c.goes_on() { return one }
+  if Lanes.opened(&c, one).kind != .unit64 and Lanes.opened(&c, two).kind != .unit64 { return TellTypes.cut(&c, node) }
+  let made = if Lanes.is_one(&c, one) or Lanes.is_one(&c, two)
+      then Lanewise.operated(&c, .divide, one, two, want, inner)
+      else Natives.operated(&c, .divide, one, two, want, inner)
+  // By a constant it is still a formula, which has not stopped yet.
+  return if c.goes_on() then Lanes.closed(&c, rounded(Lanes.opened(&c, made))) else made
+}
+
 positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, node: u32) -> Checking.Found {
   var inner = ungrouped(&c, first)
   let does = if c.kind(inner) == .Invoke then c.built_in(inner) else Builtins.BuiltIn()
@@ -5158,9 +5291,8 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
   }
   if c.kind(inner) == .Binary {
     let op = find(c.own(inner))
-    if op != .add and op != .subtract and op != .multiply {
-      return if op == .divide then TellTypes.cut(&c, node) else TellTypes.no_operation(&c, node)
-    }
+    if op == .divide { return saturated_quotient(&c, inner, node) }
+    if op != .add and op != .subtract and op != .multiply { return TellTypes.no_operation(&c, node) }
     let own = Checking.Want(type = want.type, kind = want.kind, several = true)
     var one = laned(&c, c.part(inner, 0), own)
     let two = laned(&c, c.part(inner, 1), beside(&c, own, one))
@@ -5181,6 +5313,13 @@ positional fn saturated(c: &Checking.Checking, first: u32, want: Checking.Want, 
       Checking.Want(type = want.type, kind = want.kind, mode = .saturate),
       inner,
     )
+  }
+  if c.kind(inner) == .Invoke and c.built_in(inner).does == .square {
+    let a = laned(&c, argument(&c, inner, 0), Checking.Want())
+    if not c.goes_on() { return a }
+    let from = Lanes.opened(&c, a)
+    if from.kind != .unit64 { return TellTypes.cut(&c, node) }
+    return Lanes.closed(&c, Natives.rooted(&c, from, Checking.Want(mode = .saturate), inner))
   }
   let is_less = c.kind(inner) == .Unary and c.word(inner, 0) == "-"
   if is_less or (c.kind(inner) == .Invoke and c.built_in(inner).does == .absolute) {

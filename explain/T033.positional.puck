@@ -1,1 +1,4 @@
-module M positional fn f(x: u8) {} example { f(x = 1) }
+module M
+positional fn f(x: u8) { }
+example { f(x = 1) }  // says T033
+// edits mend it

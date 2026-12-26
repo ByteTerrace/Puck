@@ -2,6 +2,6 @@ module Bell
 state { on: bool = false }
 fn ring(own: &State) {
   own.on = true
-  wait 2
+  wait 2  // says E015
   own.on = false
 }

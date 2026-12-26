@@ -1,2 +1,2 @@
 module Share
-fn share(total: u32, people: u32) -> u32 { return total / people }
+fn share(total: u32, people: u32) -> u32 { return total / people }  // says R002

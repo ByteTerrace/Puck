@@ -1,2 +1,3 @@
 module Lift
-fn up(height: fixed64) -> fixed64 { return hieght + 1 }
+fn up(height: fixed64) -> fixed64 { return hieght + 1 }  // says N001
+// edits mend it

@@ -51,7 +51,7 @@ const all: [System; Programs.System] = [
     "web",
     "web",
     ".wasm",
-    "Page",
+    "Web",
     "",
     "src/os/web/node.puck",
     "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",

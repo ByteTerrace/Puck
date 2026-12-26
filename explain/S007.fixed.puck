@@ -1,2 +1,0 @@
-module Logic
-fn both(a: bool, b: bool) -> bool { return a and b }

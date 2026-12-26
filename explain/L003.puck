@@ -1,2 +1,2 @@
 module Name
-fn name() -> [u8] { return "ferry }
+fn name() -> [u8] { return "ferry } // says L003

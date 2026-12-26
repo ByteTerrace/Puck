@@ -160,6 +160,16 @@ const lines: [Line] = [
     "                                          choose one for details, as in puckc explain T011.stack. Omit the code to list all."
   ),
   (
+    "explain",
+    false,
+    "                                          Outside of a checkout it has the rule of a code and no programs."
+  ),
+  (
+    "explain",
+    true,
+    "puckc explain --check                     Check that each code has these programs and that they say what they should."
+  ),
+  (
     "format",
     false,
     "puckc format <path>... [--check]          Format parsable files in place. --check lists files needing formatting"
@@ -373,6 +383,22 @@ const lines: [Line] = [
     "proofs",
     true,
     "                                          of the line that came furthest is not known, or both prices."
+  ),
+  ("proofs", true, "puckc proofs --passes [<path>...] [--upper] [--say]"),
+  (
+    "proofs",
+    true,
+    "                                          Ask of each function in these sources, or in the library, whether the passes leave what it gives"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          as it was, for every input there is, and count what is open by its reason. --upper asks this of"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          the code for Zen 4, --say tells what came of each. Exit 1 for one that an input tells apart."
   ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
@@ -756,6 +782,43 @@ const lines: [Line] = [
     "                                          Time both sides of each line that prices --weave --each --json"
   ),
   ("measure", false, "                                          wrote, and print JSON Lines."),
+  ("measure", false, "puckc measure --judge <run>... [--against <run>...] [--share <percent>] [--json]"),
+  (
+    "measure",
+    false,
+    "                                          Tell by several runs which side takes less: files that --decisions"
+  ),
+  (
+    "measure",
+    false,
+    "                                          printed, or those of --json from before and, behind --against, as"
+  ),
+  (
+    "measure",
+    false,
+    "                                          many from after a change. All questions are judged together, so"
+  ),
+  (
+    "measure",
+    false,
+    "                                          that no more than so many percent (5) of the answers are chance."
+  ),
+  ("measure", false, "puckc measure --fit <run>..."),
+  (
+    "measure",
+    false,
+    "                                          Tell by files of --json, from Linux on the processor that the model is"
+  ),
+  (
+    "measure",
+    false,
+    "                                          of, how many cycles it lacks for each wrong guess, each line waited"
+  ),
+  (
+    "measure",
+    false,
+    "                                          for, each load held up and each call, and which rows it leaves far off."
+  ),
   ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
   (
     "facts",

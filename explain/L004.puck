@@ -1,2 +1,3 @@
 module Name
-fn name() -> [u8] { return "a\qb" }
+fn name() -> [u8] { return "a\qb" } // says L004
+// edits mend it

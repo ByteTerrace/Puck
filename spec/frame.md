@@ -175,7 +175,7 @@ swapchains of one surface. Wait only on accepted presents on the current chain.
 Without present waits, acquisition bounds the queue.
 
 The [pacer](../src/gpu/vulkan/pacer.puck) needs the last refresh, cycle and variability
-of the window's display. See [Windows](../src/os/win/README.md#the-display).
+of the window's display. See [Windows](../src/os/win/win.puck).
 On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
 inaccessible display as an unknown clock.
 

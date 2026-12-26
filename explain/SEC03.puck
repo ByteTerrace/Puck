@@ -1,0 +1,2 @@
+module Shares
+fn share(key: secret u32, people: u32 in 1..=9) -> secret u32 { return key / people }  // says SEC03

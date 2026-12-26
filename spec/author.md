@@ -54,8 +54,8 @@ pass paint: graphics(screen, clear = (0.02, 0.12, 0.25, 1)) {
 
 world ferry {
   rate 60
-  seat pad
-  Ferry(helm = pad)
+  seat gamepad
+  Ferry(helm = gamepad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }
 ```
@@ -64,7 +64,7 @@ At full input the ferry reaches the bank on tick six. Two more ticks
 exercise [clamp](lang.md#built-ins) at the inclusive upper bound.
 With `..` in place of `..=`, it stops one [fixed-point step](arithmetic.md#1-notation) short.
 
-`Ferry(helm = pad)` binds the [seat](lang.md#3-seats) to this instance.
+`Ferry(helm = gamepad)` binds the [seat](lang.md#3-seats) to this instance.
 A module without inputs is written with empty parentheses, `Lamps()`.
 Only `tick` moves the ferry. The [pass](lang.md#passes) can draw several
 frames between ticks. `shown(x)` interpolates the two snapshots.

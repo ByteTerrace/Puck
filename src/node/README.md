@@ -37,7 +37,7 @@ slots. Keep pool offsets in state. Migrate into a fresh arena so refusal needs n
 and the card from [Cards](../gpu/cards.puck), and the declaration of a node
 ([Windows](../os/win/node.puck), [Linux](../os/linux/node.puck), [web](../os/web/node.puck)) says whose these are.
 
-The [platform](../os/win/README.md) thread owns the window. It keeps pumping
+The [platform](../os/win/win.puck) thread owns the window. It keeps pumping
 through the last presentation and swapchain worker shutdown. Close the GPU
 before destroying the window. Treat external destruction or a lost X connection
 as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
