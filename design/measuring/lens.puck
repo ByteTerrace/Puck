@@ -1,0 +1,78 @@
+/// `lens`: what a copy, a clear or a hash takes when its lengths come again, and when they do not.
+///
+/// It goes 64 times by a list of lengths, over and over: `lens <1 copies, 2 clears, 3 hashes> <below> <how many of them
+/// differ> <rounds> <seed>`, and says the picoseconds of a call, as the least of 20 times. With 64, 8 or 1 that differ
+/// the processor can learn each jump that hangs on a length.
+///
+/// It has to run as a program, without the counts of a `workload`. With those the compiler sees by itself that lengths
+/// come again and keeps the search over them, so a row of `puckc measure` shows nothing here. A program has no counts,
+/// and there the compiler has to choose without them.
+///
+/// From the root of a checkout, with the compiler that is to be tried, and once more with the one before it:
+///
+///     mkdir -p out/lens && cp design/measuring/lens.puck out/lens/
+///     puckc link out/lens src/stub/team.puck src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck \
+///       src/stub/linux --platform linux --out out/lens-run
+///     taskset -c 0 perf stat -e cycles:u,ex_ret_brn_misp:u out/lens-run 1 33 64 20000 1
+///
+/// A call is the cycles by 20 * 20000 * 64. On Zen 4 a copy below 33 bytes took 6.5 with the search and 10.8 through a
+/// table for seed 1, where the table alone had wrong guesses.
+raw module Lens takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Lens, Memory, Os, Pages, Shell, Team
+import Os
+import Shell
+import SplitMix64
+import Texts
+import Views
+import Xxh128
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn copies(to: &[u8], from: [u8], lengths: [u8]) where length(to) == 256
+    and length(from) == 256
+    and length(lengths) == 64 {
+  for at in 0..64 {
+    let n = lengths[at]
+    Views.copy(to = to[0..n], from = from[0..n])
+  }
+}
+
+fn clears(to: &[u8], lengths: [u8]) where length(to) == 256 and length(lengths) == 64 {
+  for at in 0..64 { Views.clear(of = to[0..lengths[at]]) }
+}
+
+fn hashes(from: [u8], lengths: [u8], out: &[u8; 16]) where length(from) == 256 and length(lengths) == 64 {
+  for at in 0..64 { Xxh128.hash(data = from[0..lengths[at]], out = out) }
+}
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not Shell.open(m = &m, start = start) { return 1 }
+  let given = Shell.arguments(&m) else { return 2 }
+  let what = Texts.parse_u64(text = given[0].text else "") else 1
+  let below = clamp(Texts.parse_u64(text = given[1].text else "") else 33, 1, 240)
+  let turn = clamp(Texts.parse_u64(text = given[2].text else "") else 64, 1, 64)
+  let rounds = clamp(Texts.parse_u64(text = given[3].text else "") else 1000, 1, 10000000)
+  let seed = Texts.parse_u64(text = given[4].text else "") else 7
+  let list = stack([u8; 64])
+  let from = stack([u8; 256])
+  let to = stack([u8; 256])
+  let digest = stack([u8; 16])
+  for k in 0..64 { list[k] = u8(SplitMix64.at(seed = seed, index = k % u32(turn)) % below) }
+  var best: u64 = greatest(u64)
+  for _ in 0..20 {
+    let before = Os.now_ns()
+    for _ in 0..rounds {
+      if what == 1 {
+        copies(to = &to, from = from, lengths = list)
+      } else if what == 2 {
+        clears(to = &to, lengths = list)
+      } else {
+        hashes(from = from, lengths = list, out = &digest)
+      }
+    }
+    best = min(best, wrap(Os.now_ns() - before))
+  }
+  Shell.say_number(wrap(best * 1000) / wrap(rounds * 64))
+  Shell.say("\n")
+  return 0
+}
