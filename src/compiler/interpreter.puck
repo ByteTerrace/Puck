@@ -1979,9 +1979,10 @@ example {
 // Runs the step that the current call stands at, the long way.
 positional fn run(r: &Run, from: &Memory.Source) -> Stop {
   let op = (r.body.steps[r.now.at] else Pir.Step()).op
-  if u8(op) >= u8(Pir.Op.call) { return r.leads(&from) }
+  if u8(op) >= u8(Pir.Op.call) and op != .pause { return r.leads(&from) }
   let is_worked = u8(op) < u8(Pir.Op.load) and op != .constant and op != .disjoint
-  let stop = if is_worked then r.works() else r.reaches()
+  // No other thread is there to wait for.
+  let stop = if op == .pause then .none else if is_worked then r.works() else r.reaches()
   if stop == .none { wrap(r.now.at += 1) }
   return stop
 }

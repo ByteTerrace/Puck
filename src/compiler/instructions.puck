@@ -152,6 +152,7 @@ const lines = [
   "int3 - CC >!",
   "ud1 r4,m4 0FB9 >!",
   "nop - 90 >",
+  "pause - F3.90 >",
   "nop - 66.90 >",
   "nop m4 0F1F/0 >",
   "nop m2 66.0F1F/0 >",
