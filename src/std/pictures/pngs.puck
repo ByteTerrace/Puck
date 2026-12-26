@@ -1,0 +1,108 @@
+/// Writes pictures as PNG (ISO/IEC 15948, W3C 2003): 8 bits for each of red, green and blue, in the colors of sRGB.
+module Pngs
+import Arenas
+import Crcs
+import Deflates
+import Lists
+import Supplies
+
+/// How the four bytes of a pixel lie. The fourth one says nothing.
+export enum Order { red_first blue_first }
+
+const signature: [u8; 8] = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n']
+
+positional fn put_number(r: &Supplies.Supply, to: &Lists.List(u8), number: u32) {
+  let bytes = stack([u8; 4])
+  store(u32, bytes, bswap(number))
+  r.push_all(&to, bytes)
+}
+
+// A chunk: how long it is, what it is, what it holds, and the checksum of the last two.
+positional fn put_chunk(r: &Supplies.Supply, to: &Lists.List(u8), name: [u8; 4], holds: [u8]) {
+  put_number(&r, &to, u32(min(length(holds), greatest(u32))))
+  let from = to.count
+  r.push_all(&to, name)
+  r.push_all(&to, holds)
+  put_number(&r, &to, wrap(u32(Crcs.of(data = to.used()[from..] else "", kind = .crc32))))
+}
+
+// How the bytes of a row are written: as they are, less the pixel in front, or less the one above.
+const filters: u32 = 3
+
+positional fn filtered(row: [u8], above: [u8], at: u64, filter: u32) -> u8 {
+  let own = row[at] else 0
+  if filter == 1 { return wrap(own - (if at < 3 then 0 else row[at - 3] else 0)) }
+  return if filter == 2 then wrap(own - (above[at] else 0)) else own
+}
+
+/// Returns the picture of [width] by [height] pixels whose bytes are [pixels], four for each, a row behind the other
+/// from the top, as a file in room of [r]. It is empty if there are fewer bytes than that or none, or if [r] has too
+/// little.
+export positional fn png(
+  r: &Supplies.Supply,
+  pixels: [u8],
+  width: u32 in 0..=16384,
+  height: u32 in 0..=16384,
+  order: Order,
+) -> [u8] {
+  let line = u64(width) * 3
+  if width == 0 or height == 0 or length(pixels) < u64(width) * height * 4 { return "" }
+  let rows: &[u8] = r.zeros((line + 1) * height)
+  let both: &[u8] = r.zeros(2 * line)
+  if length(rows) != (line + 1) * height or length(both) != 2 * line { return "" }
+  let red: u64 = if order == .red_first then 0 else 2
+  for y in 0..height {
+    let row = &both[if y % 2 == 0 then 0 else line..][0..line] else { return "" }
+    let above = both[if y % 2 == 0 then line else 0..][0..line] else { return "" }
+    let from = pixels[u64(y) * width * 4..] else { return "" }
+    for x in 0..u64(width) {
+      row[x * 3] = from[x * 4 + red] else 0 else { return "" }
+      row[x * 3 + 1] = from[x * 4 + 1] else 0 else { return "" }
+      row[x * 3 + 2] = from[x * 4 + 2 - red] else 0 else { return "" }
+    }
+    // The filter whose bytes are nearest to zero, as the standard advises (§12.8).
+    var best: u32 in 0..filters = 0
+    var least = greatest(u64)
+    for f in 0..filters {
+      var sum: u64 = 0
+      for at in 0..line {
+        let one = filtered(row, above, at, f)
+        sat(sum += min(one, wrap(0 - u64(one)) & 255))
+      }
+      if sum < least {
+        least = sum
+        best = f
+      }
+    }
+    let to = &rows[u64(y) * (line + 1)..] else { return "" }
+    to[0] = u8(best) else { return "" }
+    for at in 0..line { to[at + 1] = filtered(row, above, at, best) else { return "" } }
+  }
+  let all = stack(Lists.List(u8))
+  r.push_all(&all, signature)
+  let head = stack([u8; 13])
+  store(u32, head, bswap(width))
+  store(u32, head[4..], bswap(height))
+  head[8] = 8      // bits
+  head[9] = 2      // red, green and blue
+  put_chunk(&r, &all, "IHDR", head)
+  put_chunk(&r, &all, "sRGB", stack([0u8]))
+  put_chunk(&r, &all, "IDAT", Deflates.zlib(&r, rows))
+  put_chunk(&r, &all, "IEND", "")
+  if r.short { return "" }
+  return all.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let one = png(&r, stack([1u8, 2, 3, 0]), 1, 1, .blue_first)
+  (one[0..8] else "") == signature
+      and (one[12..16] else "") == "IHDR"
+      and (one[length(one) - 8..length(one) - 4] else "") == "IEND"
+  // The checksum of an empty last chunk is the same in every file.
+  (one[length(one) - 4..] else "") == stack([0xAEu8, 0x42, 0x60, 0x82])
+  png(&r, stack([1u8, 2, 3]), 1, 1, .red_first) == ""
+}
