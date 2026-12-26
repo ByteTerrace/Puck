@@ -970,6 +970,8 @@ Node entries must list all transitive raw modules and platform implementations i
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
 
 `time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, and makes the function `node`. The interpreter and a page of the web give 0.
+
+`core_cycles()` reads in the same way the counter of the cycles that the core ran (APERF, by `rdpru`), which a processor of AMD has from Zen 2 on: guard it with CPUID leaf 8000_0008h, `ebx` bit 4, since it faults elsewhere. Where the clock of a core slows down or speeds up, the time-stamp counter goes on as before and this one follows the core, so it tells what the core did and not how long that took.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls

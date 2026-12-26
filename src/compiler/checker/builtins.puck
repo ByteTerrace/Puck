@@ -59,6 +59,7 @@ export enum Does: u8 {
   rest = 43       /// Lets a little time pass, for a thread that waits for another.
   keep = 44       /// Says that somebody reads what was stored.
   stamp = 45      /// Reads the time-stamp counter of the processor.
+  cycles = 46     /// Reads the counter of the cycles that the core ran.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -157,6 +158,7 @@ export const rows: [Row] = [
   Row(text = "pause", is = BuiltIn(does = .rest, op = .pause, takes = 0)),
   Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),
   Row(text = "time_stamp", is = BuiltIn(does = .stamp, op = .stamp, takes = 0, is_raw = true)),
+  Row(text = "core_cycles", is = BuiltIn(does = .cycles, op = .stamp, takes = 0, is_raw = true)),
   Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
   Row(text = "sha256_rnds2", words = "hgdc feba words", is = BuiltIn(does = .ask, op = .sha_rounds, takes = 3)),
   Row(text = "sha256_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha_first, takes = 2)),

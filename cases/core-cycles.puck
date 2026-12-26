@@ -1,0 +1,38 @@
+/// `core_cycles` reads the counter of the cycles of the core each time it is called: the later read is not the lesser,
+/// and work between two reads is counted. Only a processor of AMD from Zen 2 on has the counter, so a second module
+/// asks the processor first, which a function beside a test cannot do. The interpreter and a page of the web give 0.
+raw module CycleCounters
+
+/// Whether the processor reads the cycles of its core for a program: `rdpru`, CPUID 8000_0008h, EBX bit 4.
+export fn has_cycles() -> bool {
+  let maker = cpuid(leaf = 0, subleaf = 0)
+  if (maker.y, maker.w, maker.z) != (0x68747541, 0x69746E65, 0x444D4163) { return false }      // "AuthenticAMD"
+  if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000008 { return false }
+  return cpuid(leaf = 0x80000008, subleaf = 0).y & 0x10 != 0
+}
+
+raw module CoreCycles
+import CycleCounters
+
+// The cycles that [turns] rounds of a little work took.
+fn spent(turns: u32 in 0..=1000, x: u64) -> u64 {
+  let before = core_cycles()
+  var sum = x
+  for k in 0..turns { sum = wrap(sum * 31 + k) }
+  let after = core_cycles()
+  // What the loop made is asked for, so that it is not left out.
+  if sum == 0 and after < before { return 0 }
+  return wrap(after - before)
+}
+
+fn goes_on() -> bool {
+  if not CycleCounters.has_cycles() { return true }
+  // Each read stands between two `lfence`, which take cycles, so no two reads give the same.
+  let first = core_cycles()
+  let second = core_cycles()
+  let short = spent(turns = 1, x = 1)
+  // A thousand products that wait for each other take some thousand cycles, wherever the system halted the core.
+  let long = spent(turns = 1000, x = 1)
+  return first < second and short > 0 and long >= 1000 and long < 1 << 40
+}
+example { goes_on() }

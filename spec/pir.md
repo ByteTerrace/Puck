@@ -213,8 +213,8 @@ Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and A
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits
 as that has: the system has to let the thread read it. Each read stands between two `lfence`, so that nothing
 before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
-atomic step has (§3.4). The built-in `time_stamp()` gives counter 0, with a word of the frame as its place. The others
-have no built-in: [Probes](../src/compiler/probes.puck) writes them for
+atomic step has (§3.4). The built-ins `time_stamp()` and `core_cycles()` give the counters 0 and 2, with a word of the
+frame as their place. The others have no built-in: [Probes](../src/compiler/probes.puck) writes them for
 [`puckc measure`](../src/puckc/README.md#measuring).
 
 ### 3.7 What a call hands over
