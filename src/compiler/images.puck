@@ -6,7 +6,7 @@
 ///     work.join("Lists")
 ///     work.add(&game, true)
 ///     work.add(&lists, false)
-///     work.gather(roots)
+///     work.gather(roots, [])
 ///     if not work.make(&store, &told, &by) { ... }
 ///     let bytes = work.encode(false, &face)
 ///     work.close()
@@ -119,9 +119,15 @@ export positional fn add(w: &Work, m: &Pir.Module, first: bool, reached: [u32]) 
 }
 
 /// Says that the image is of the functions [names], which are the exports in their order, and drops what they do not
-/// reach.
-export positional fn gather(w: &Work, names: [[u8]]) {
+/// reach. Each of [unwritten] is one of them that has no code, since the compiler writes it for whoever calls it
+/// ([Interfaces.is_derived]).
+export positional fn gather(w: &Work, names: [[u8]], unwritten: [[u8]]) {
   let m = &w.merge.to
+  // They keep their places among the exports, as what only shaders call does.
+  for name in unwritten {
+    let none_there = Pir.Function(name = Merged.symbol_in(&w.merge.room, &m, name))
+    w.merge.room.push(&m.functions, Closed.hollow(&w.merge.room, &m, none_there))
+  }
   for name in names { w.merge.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
   // What only shaders call keeps its place among the exports, and has no machine code.
   for k in 0..m.functions.count {

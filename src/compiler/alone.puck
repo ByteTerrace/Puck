@@ -418,7 +418,7 @@ positional fn time(
     w.begin(title)
     let told = stack(Texts.Writer(to = stack([u8; 256])))
     let is_there = make(&w.merge, &b, steps, is_none)
-    if is_there { w.gather([title]) }
+    if is_there { w.gather([title], []) }
     if is_there and w.make(stack(KeptStores.Store), &told, &by) {
       let linked = if upper and w.is_two then &w.upper else &w.low
       let c = stack(Costs.Cost)
