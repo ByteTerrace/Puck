@@ -179,7 +179,11 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
     var next: u32 = i + 1
     if o.code == .jump {
       next = s.place(o.number)
-    } else if s.r.at(next).code != .label or o.code == .label or o.code == .leave or o.code == .fault {
+    } else if s.r.at(next).code != .label
+        or o.code == .label
+        or o.code == .leave
+        or o.code == .fault
+        or o.code == .last_way {
       continue
     }
     let way = s.follow(i, next, false)
@@ -467,7 +471,11 @@ positional fn compared(s: &Search, o: Operations.Operation, from: u32, at: u32) 
 
 // Whether other paths come in at `i`, so that what stands before it may not have run.
 positional fn starts(o: Operations.Operation, i: u32, from: u32) -> bool {
-  return o.code == .label or o.code == .leave or o.code == .fault or (o.code == .jump and i != from)
+  return o.code == .label
+      or o.code == .leave
+      or o.code == .fault
+      or o.code == .last_way
+      or (o.code == .jump and i != from)
 }
 
 // The constant that `value` holds where the path leaves operation `from`, by its jump or past it.

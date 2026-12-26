@@ -3,8 +3,10 @@
 /// thread, and one lock orders what changes records. The module is raw because the store and the threads are.
 raw module Serving
 import Bytes
-import Cas
 import ChannelDownloads
+import ContentStore
+import DurableFiles
+import FileErrors
 import HttpConnections
 import Lists
 import Os
@@ -13,6 +15,7 @@ import Papers
 import Release
 import Sha256
 import Shell
+import StorePaths
 import Texts
 
 /// The most bytes of a manifest, an association or a report.
@@ -239,7 +242,7 @@ positional fn give(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
 // ---- Papers
 
 // Reads the record at [path] in the store.
-positional fn record(m: &Shell.Shell, path: [u8]) -> [u8]? { return m.read(m.room.joined([Cas.root(), path])) }
+positional fn record(m: &Shell.Shell, path: [u8]) -> [u8]? { return m.read(m.room.joined([StorePaths.root(), path])) }
 
 positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
@@ -249,8 +252,8 @@ positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bo
 }
 
 positional fn write_record(m: &Shell.Shell, folder: [u8], name: [u8], bytes: [u8]) -> bool {
-  let path = Cas.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; 1024]))
-  return Cas.make_folder(folder, "") and Cas.write_file(path = path, bytes = bytes, runs = false)
+  let path = StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; 1024]))
+  return StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false)
 }
 
 // A head that the store has.
@@ -324,7 +327,7 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
 
 // The bytes that the object [name] has in the store, or none if it is not there.
 positional fn size_of(name: [u8; 32]) -> u64? {
-  let file = Os.open_read(path = Cas.path_of(after = "/objects/", name = name, out = stack([u8; 1024])))
+  let file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
   if file == 0 { return none }
   let bytes = Os.file_size(file = file) else {
     Os.close(file = file)
@@ -359,7 +362,7 @@ positional fn number_of(digits: [u8]) -> u64 {
 }
 
 positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) -> bool {
-  let file = Os.open_read(path = Cas.path_of(after = "/objects/", name = name, out = stack([u8; 1024])))
+  let file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
   if file == 0 {
     if h.method == "HEAD" { return w.reply(404, "") }
     return w.say(404, "the store has no object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
@@ -419,7 +422,7 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
     return false
   }
   let was_there = size_of(name) != none
-  let to = stack(Cas.Writer)
+  let to = stack(ContentStore.Writer)
   if not to.begin() { return w.fail() }
   var left = count
   while left > 0 unbounded {
@@ -444,7 +447,7 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
 // Says that the store does not work, and ends the connection.
 positional fn fail(w: &Work) -> bool {
   Shell.warn("puck-channel: ")
-  Shell.warn(Bytes.borrow_c_string(p = Cas.failure()))
+  Shell.warn(Bytes.borrow_c_string(p = FileErrors.last()))
   Shell.warn("\n")
   w.put(closing)
   let _ = w.say(500, "the store failed", "", "")
@@ -568,7 +571,7 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
   if refused != .none { return w.say(422, Papers.told(refused), "", "") }
   let name = stack([u8; 32])
   Sha256.hash(data = body, out = name)
-  if Cas.put(name = name, bytes = body) != .good { return w.fail() }
+  if ContentStore.put(name = name, bytes = body) != .good { return w.fail() }
   if not write_record(&m, "/heads", channel, m.room.joined([m.room.hex(name), "\n"])) { return w.fail() }
   tell_news()
   w.put_tag(name)
@@ -610,7 +613,7 @@ fn see_number(given: ptr, name: ptr) {
 // The number of the last report of [channel].
 positional fn last_report(m: &Shell.Shell, channel: [u8]) -> u64 {
   let last = stack(8)
-  let path = Cas.path_of(after = m.room.joined(["/reports/", channel]), name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = m.room.joined(["/reports/", channel]), name = "", out = stack([u8; 1024]))
   let _ = Os.each_file(path = path, given = last, visit = address(see_number))
   return load(u64, last)
 }
@@ -623,7 +626,9 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   let number = stack(Lists.List(u8))
   m.room.push_number(&number, sat(last_report(&m, channel) + 1))
   let folder = m.room.joined(["/reports/", channel])
-  if not Cas.make_folder("/reports", "") or not write_record(&m, folder, number.used(), body) { return w.fail() }
+  if not StorePaths.make_folder("/reports", "") or not write_record(&m, folder, number.used(), body) {
+    return w.fail()
+  }
   tell_news()
   w.put("Location: /r/")
   w.put(channel)

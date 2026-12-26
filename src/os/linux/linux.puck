@@ -254,6 +254,9 @@ struct Block {
   pumps: u32             // pump count; [varies] is re-read every 256th pump (~1 s), as no event reports a change
   varies: u64            // VRR_ENABLED value (0 or 1)
   cycle: u64             // ns per refresh from mode timing, 0 if unknown; published last
+  // How often the display was read anew. It goes up behind the 0 in [cycle] and before the card or the pipe change,
+  // so a reader that finds the same number before and after has read those of one display.
+  changes: u32
   fn_open: ptr           // library entry points resolved once in [open]
   fn_poll: ptr
   fn_error: ptr
@@ -937,13 +940,17 @@ export fn close(host: Host, os: &[u8; 65536]) {
 // at most on Steam Machine).
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let w = &Block(address(os))
-  let cycle = w.cycle
+  let changes = atomic_add(u32, address(w.changes), 0)
+  let cycle = load_acquire(u64, address(w.cycle))
   if cycle == 0 { return false }
   let ask = stack(Blank)
   ask.type = 1 | ((w.pipe & 31) << 1)            // _DRM_VBLANK_RELATIVE, by 0
   if not w.ask(w.cards[w.card & 3], wait_blank, address(ask)) {
     return false
   }
+  // The display was read anew meanwhile: the pipe that was asked can be that of another card, or `cycle` that of the
+  // display before.
+  if atomic_add(u32, address(w.changes), 0) != changes { return false }
   out[0] = wrap(ask.seconds * 1000000000 + ask.micros * 1000)
   out[1] = cycle
   out[2] = w.varies
@@ -984,6 +991,7 @@ fn watch_display(host: Host, w: &Block) {
 // `atomic_exchange` while updating fields and publishes `cycle` last via `atomic_exchange`; leaves it 0 when ambiguous or unreadable.
 fn read_display(host: Host, w: &Block) {
   atomic_exchange(u64, address(w.cycle), 0)
+  atomic_add(u32, address(w.changes), 1)
   w.display_dirty = false
   let room = stack([u8; 32])
   let name = monitor_name(host = host, w = &w, room = room)

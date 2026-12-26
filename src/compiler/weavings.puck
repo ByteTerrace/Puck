@@ -8,13 +8,13 @@
 /// from the first time, and the cases that count the branches and loops are few.
 raw module Weavings
 import Arenas
+import BuildCaches
 import Checking
 import Cores
 import Crews
 import Edited
 import Inliner
 import Interpreter
-import KeptStores
 import Lists
 import Pages
 import Pir
@@ -136,7 +136,7 @@ positional fn price(
         }
         Interpreter.note(&m, did.seen)
         let passed = Workloads.passes(&m, &r, did.seen, did.led, [call], from.stacks.count)
-        is_done = b.link(&by, &m, roots, stack(KeptStores.Store))
+        is_done = b.link(&by, &m, roots, stack(BuildCaches.Cache))
         if is_done {
           b.cost.tell(passed)
           to.usual = in_cycles(b.counted(call, false, 0), b.core)

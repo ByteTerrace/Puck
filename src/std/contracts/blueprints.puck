@@ -1,4 +1,4 @@
-/// The bytes of a plan (`spec/plan.md` §2), described once: who composes a plan writes it by this description, and who
+/// The bytes of a plan (`spec/plan.md` §3), described once: who composes a plan writes it by this description, and who
 /// runs or follows it reads it by the same.
 ///
 ///     let pen = stack(Pens.Pen)
@@ -20,19 +20,6 @@ export enum Kind: u32 { none = 0 world = 1 node = 2 }
 /// In place of a number, says that there is none: no code, no export, no block or no answer.
 export const none: u32 = greatest(u32)
 
-/// Something that was made for a kind of processor, by its digest: an image for an instruction set, or a frame program
-/// for a graphics card.
-export struct Made { target: u32 name: [u8] }
-/// What an import of an image is bound to: the function [ordinal] of the code [target], or for a [target] from [split]
-/// on what that says.
-export struct Slot { target: u32 ordinal: u32 }
-/// The images of a module, and what their imports are bound to.
-export struct Code { images: [Made] slots: [Slot] }
-/// In place of a code, a slot for loops that run on several cores, for the thunk of the platform, and for a cell.
-export const split: u32 = greatest(u32) - 2
-export const platform: u32 = greatest(u32) - 1
-export const cell: u32 = greatest(u32)
-
 /// A part of the arena: that of the world itself, or of an instance of a module.
 export struct Block {
   key: [u8]
@@ -40,9 +27,7 @@ export struct Block {
   layout: [u8]
   offset: u32
   bytes: u32
-  code: u32 = none
   tick: u32 = none
-  migrate: u32 = none
   inputs: [u32] = []   /// where in the arena each input lies
 }
 /// Bytes to copy from one place to another.
@@ -92,6 +77,8 @@ export struct Answer {
 }
 /// The program that brings the state of the arena [from] here.
 export struct Migration { from: [u8] program: [u8] }
+/// The export of the instance [block] that brings its state here from another layout.
+export struct Carry { block: u32 ordinal: u32 }
 /// Data that is given at the start, and where the world keeps the digest of what it got.
 export struct Data { key: [u8] offset: u32 }
 /// A pass of a frame, by the digests of its shaders.
@@ -104,7 +91,7 @@ export struct Pass {
   mode: u32            /// 1 where nearer things cover it, 2 for a kernel, which has no fragment stage, and else 0
   blend: u32
 }
-/// What a graphics card does for a frame (`spec/plan.md` §5): the bits of the four numbers of the colour that it begins
+/// What a graphics card does for a frame (`spec/plan.md` §6): the bits of the four numbers of the colour that it begins
 /// with, and the passes in their order.
 export struct Frame { clear: [u32] passes: [Pass] }
 /// How long a tick and a frame may take on a device, in nanoseconds.
@@ -121,7 +108,7 @@ export struct Plan {
   arena: u32
   entry: u32
   run: u32
-  codes: [Code]
+  source: [u8]         /// The digest of what its source says (`SourceDigests` of the compiler).
   blocks: [Block]
   steps: [u32]
   previous: [Copy]
@@ -133,16 +120,16 @@ export struct Plan {
   data: [Data]
   rest: u32
   before: [u8]
+  carries: [Carry]
   migrations: [Migration]
   present: u32
   shown: [Copy]
-  frames: [Made]
+  picture: [u8]        /// The digest of what the source says of its passes, or nothing.
   cpu: u64
   cpu_need: u64
   gpu: u64
   gpu_need: u64
   frame_operations: u64
-  deepest: u64
   bake: u64
   targets: [Target]
   worlds: u32
@@ -157,24 +144,16 @@ positional fn copies(p: &Pens.Pen, items: [Copy]) -> [Copy] {
     Copy(from = p.word(it.from), to = p.word(it.to), bytes = p.word(it.bytes))
   })
 }
-positional fn made(p: &Pens.Pen, items: [Made]) -> [Made] {
-  return p.list(items = items, each = (it) { Made(target = p.word(it.target), name = p.digest(it.name)) })
-}
 positional fn numbers(p: &Pens.Pen, items: [u32]) -> [u32] { return p.list(items = items, each = (it) { p.word(it) }) }
 
-// What a world does: its parts, what it takes and gives, and how older states come here.
-positional fn simulation(p: &Pens.Pen, it: &Plan) {
+// What a world does: its parts, and what it takes and gives.
+positional fn rules(p: &Pens.Pen, it: &Plan) {
   it.family = p.string(it.family)
   it.rate = p.word(it.rate)
   it.arena = p.word(it.arena)
   it.entry = p.word(it.entry)
   it.run = p.word(it.run)
-  it.codes = p.list(items = it.codes, each = (c) {
-    Code(
-      images = made(&p, c.images),
-      slots = p.list(items = c.slots, each = (s) { Slot(target = p.word(s.target), ordinal = p.word(s.ordinal)) }),
-    )
-  })
+  it.source = p.digest(it.source)
   it.blocks = p.list(items = it.blocks, each = (b) {
     Block(
       key = p.string(b.key),
@@ -182,9 +161,7 @@ positional fn simulation(p: &Pens.Pen, it: &Plan) {
       layout = p.digest(b.layout),
       offset = p.word(b.offset),
       bytes = p.word(b.bytes),
-      code = p.word(b.code),
       tick = p.word(b.tick),
-      migrate = p.word(b.migrate),
       inputs = numbers(&p, b.inputs),
     )
   })
@@ -246,16 +223,28 @@ positional fn simulation(p: &Pens.Pen, it: &Plan) {
   })
   it.data = p.list(items = it.data, each = (d) { Data(key = p.string(d.key), offset = p.word(d.offset)) })
   it.rest = p.word(it.rest)
+}
+
+// How older states come here. A world is the same whatever stands there.
+positional fn history(p: &Pens.Pen, it: &Plan) {
   it.before = p.digest(it.before)
+  it.carries = p.list(items = it.carries, each = (c) {
+    Carry(block = p.word(c.block), ordinal = p.word(c.ordinal))
+  })
   it.migrations = p.list(items = it.migrations, each = (m) {
     Migration(from = p.digest(m.from), program = program(p = &p, it = m.program, plan = &it))
   })
 }
 
+/// The export by which the instance [block] takes over an older state, or [none].
+export positional fn carry_of(it: &Plan, block: u32) -> u32 {
+  return first(for one in it.carries where one.block == block { one.ordinal }) else none
+}
+
 // Whether the program of a migration can do [act] for a block.
 fn takes(it: &Plan, act: Migrations.Act, block: u32) -> bool {
   if block >= length(it.blocks) { return false }
-  return if act == .call then it.blocks[block].migrate != none else act != .begin or block > 0
+  return if act == .call then it.carry_of(block) != none else act != .begin or block > 0
 }
 
 // Passes the bytes of a program, which say themselves where they end.
@@ -270,7 +259,7 @@ fn program(p: &Pens.Pen, it: [u8], plan: &Plan) -> [u8] {
 positional fn presentation(p: &Pens.Pen, it: &Plan) {
   it.present = p.word(it.present)
   it.shown = copies(&p, it.shown)
-  it.frames = made(&p, it.frames)
+  it.picture = p.digest(it.picture)
 }
 
 // What it may take, and what it needs.
@@ -280,7 +269,6 @@ positional fn budget(p: &Pens.Pen, it: &Plan) {
   it.gpu = p.long(it.gpu)
   it.gpu_need = p.long(it.gpu_need)
   it.frame_operations = p.long(it.frame_operations)
-  it.deepest = p.long(it.deepest)
   it.bake = p.long(it.bake)
   it.targets = p.list(items = it.targets, each = (t) {
     Target(profile = p.string(t.profile), tick = p.long(t.tick), frame = p.long(t.frame))
@@ -291,7 +279,7 @@ positional fn budget(p: &Pens.Pen, it: &Plan) {
 }
 
 // "PUCKPLN" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 1]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 2]
 
 // Passes one of the parts with [each]. Its size stands before all of them: [said] of one that is read, and for one that
 // is written the bytes at [size_at].
@@ -337,11 +325,12 @@ export positional fn pass(p: &Pens.Pen, it: &Plan) -> bool {
   let sizes: u64 = p.text.count
   let said = stack([u32; 4])
   for i in 0..length(said) { said[i] = p.word(0) }
-  return part(p = &p, size_at = sizes, said = said[0], each = () { simulation(&p, &it) })
-      and part(p = &p, size_at = sizes + size(u32), said = said[1], each = () { presentation(&p, &it) })
-      and part(p = &p, size_at = sizes + 2 * size(u32), said = said[2], each = () { budget(&p, &it) })
+  let step: u64 = size(u32)
+  return part(p = &p, size_at = sizes, said = said[0], each = () { rules(&p, &it) })
+      and part(p = &p, size_at = sizes + step, said = said[1], each = () { history(&p, &it) })
+      and part(p = &p, size_at = sizes + 2 * step, said = said[2], each = () { presentation(&p, &it) })
+      and part(p = &p, size_at = sizes + 3 * step, said = said[3], each = () { budget(&p, &it) })
       and it.kind != .none
-      and said[3] == 0
       and p.bytes.rest == ""
 }
 
@@ -382,22 +371,11 @@ example {
   it.family = "yard"
   it.rate = 60
   it.arena = 128
-  it.codes = one(
-    &p,
-    Code(images = one(&p, Made(target = 1, name = name)), slots = one(&p, Slot(target = cell, ordinal = 0))),
-  )
+  it.source = name
   let place: u32 = 64
   it.blocks = one(
     &p,
-    Block(
-      key = "Yard",
-      was = one(&p, "Garden"),
-      layout = name,
-      offset = place,
-      bytes = 8,
-      code = 0,
-      inputs = one(&p, place),
-    ),
+    Block(key = "Yard", was = one(&p, "Garden"), layout = name, offset = place, bytes = 8, inputs = one(&p, place)),
   )
   it.steps = one(&p, place)
   it.seats = one(&p, Seat(key = "gamepads", layout = name, offset = 0, places = 2, record = name, players = 8))
@@ -435,12 +413,13 @@ example {
       answer_at = 45,
     ),
   )
+  it.carries = one(&p, Carry(block = 0, ordinal = 2))
   it.data = one(&p, Data(key = "level", offset = 16))
   // A program with no operation is the number of them.
   it.migrations = one(&p, Migration(from = name, program = [0, 0, 0, 0]))
   it.present = 16
   it.shown = one(&p, Copy(from = 64, to = 0, bytes = 8))
-  it.frames = one(&p, Made(target = 1, name = name))
+  it.picture = name
   it.targets = one(&p, Target(profile = "deck", tick = 1000000, frame = 11000000))
   it.pools = one(&p, Pool(name = "plans", bytes = 4096))
   pass(&p, &it)
@@ -461,10 +440,10 @@ example {
   let digest = stack([u8; Sha256.digest_bytes])
   let tick = stack(Pens.Pen)
   tick.write(&arena.source)
-  let _ = tick.raw_bytes("puck.simplan.v1\0")
+  let _ = tick.raw_bytes("puck.rules.v1\0")
   let _ = (tick.word(u32(it.kind)), tick.word(it.os))
-  simulation(&tick, &it)
-  PlanDigests.simulation(plan = text, out = digest)
+  rules(&tick, &it)
+  PlanDigests.rules(plan = text, out = digest)
   is_of(digest = digest, p = &tick)
   let shows = stack(Pens.Pen)
   shows.write(&arena.source)
@@ -483,6 +462,23 @@ example {
   }
   arena_digest(it = &read, out = digest)
   is_of(digest = digest, p = &lies)
+
+  // How a world came to be, what it shows and what it may take are no part of its rules, and its rate is.
+  PlanDigests.rules(plan = text, out = digest)
+  let anew = stack([u8; Sha256.digest_bytes])
+  it.before = name
+  it.present = 32
+  it.cpu = 1
+  let changed = stack(Pens.Pen)
+  changed.write(&arena.source)
+  pass(&changed, &it)
+  PlanDigests.rules(plan = changed.text.used(), out = anew)
+  digest == anew
+  it.rate = 30
+  changed.write(&arena.source)
+  pass(&changed, &it)
+  PlanDigests.rules(plan = changed.text.used(), out = anew)
+  digest != anew
 
   // What is cut off is no plan.
   if length(text) == 0 { return false }

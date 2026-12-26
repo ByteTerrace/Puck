@@ -3,7 +3,9 @@
 /// replays are accessed directly in pages of the system.
 raw module Replays
 import Boots
-import Cas
+import Codes
+import ContentStore
+import FileAccess
 import Heads
 import Identities
 import Os
@@ -68,7 +70,7 @@ export fn open(play: &Play) -> Form {
   if length(named) == 64 and Texts.read_hex(text = named, to = play.replay) {
     if not open_kept(name = play.replay, to = &opened) { return .none }
   } else {
-    if Cas.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
+    if FileAccess.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
       Terminal.say(text = "refused: cannot read the replay ")
       Terminal.say(text = named)
       Terminal.say(text = "\n")
@@ -84,12 +86,12 @@ export fn open(play: &Play) -> Form {
     form = .text
   }
   if form != .none and lend(name = play.replay, bytes = opened.rest) { return form }
-  Cas.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return .none
 }
 
 fn open_kept(name: [u8; 32], to: &Texts.Cursor) -> bool {
-  let found = Cas.open_object(folder = .saves, name = name, to = &to)
+  let found = ContentStore.open_object(folder = .saves, name = name, to = &to)
   if found == .good { return true }
   Terminal.say_name(
     before = "refused: the replay ",
@@ -154,15 +156,13 @@ export fn worlds(
 // came to.
 fn as_made(rules: [u8; 32], to: &[u8; 32]) {
   let plan = stack([u8; 32])
-  Identities.plan_of(rules = rules, out = plan)
-  if plan == to or Views.is_zero(of = plan) { return }
-  if Cas.has(folder = .objects, name = plan) {
+  if Codes.plan_of(rules = rules, plan = plan) and (plan == to or ContentStore.has(folder = .objects, name = plan)) {
     to = plan
     return
   }
   Terminal.say_name(
     before = "the replay was made with the rules ",
-    name = plan,
+    name = rules,
     after = ", which no plan in the store has: it plays with those of this release and can come to something else\n",
   )
 }
@@ -179,7 +179,7 @@ positional fn refused(text: [u8]) -> bool {
   return false
 }
 
-fn has(folder: Cas.Folder, refusal: [u8], name: [u8; 32]) -> bool {
+fn has(folder: ContentStore.Folder, refusal: [u8], name: [u8; 32]) -> bool {
   if folder.has(name) { return true }
   Terminal.say_name(before = refusal, name = name, after = " is not in the store\n")
   return false
@@ -207,7 +207,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
   if not in_order(ticks = ticks) { return false }
   for i in 0..play.switches {
     let next = &play.schedule[i]
-    if Cas.has(folder = .objects, name = next.plan) { continue }
+    if ContentStore.has(folder = .objects, name = next.plan) { continue }
     Terminal.say_number(before = "refused: the switch at tick ", number = next.at, after = "")
     Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
     return false
@@ -222,7 +222,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
 
 fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(folder = .saves, name = checkpoint, to = &opened) != .good {
+  if ContentStore.open_object(folder = .saves, name = checkpoint, to = &opened) != .good {
     Terminal.say_name(
       before = "refused: the checkpoint ",
       name = checkpoint,
@@ -239,7 +239,7 @@ fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
       else refused(
         "refused INP01: the checkpoint is none, or is another world's than the replay's; resume a replay from a checkpoint of its world\n",
       )
-  Cas.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return good
 }
 

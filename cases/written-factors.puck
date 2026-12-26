@@ -1,0 +1,93 @@
+/// A vector that is written beside a factor of a product is of the type that its lanes say, as a name of one is: a
+/// `unit64` stands beside a `fixed64` in either order, also where only one lane of the product is taken.
+module WrittenFactors
+
+positional fn named(p: fixed64x2, q: unit64x2) -> fixed64 { return (p * q).y }
+positional fn right(a: fixed64, b: fixed64, u: unit64, w: unit64) -> fixed64 { return ((b, a) * (w, u)).y }
+positional fn left(a: fixed64, b: fixed64, u: unit64, w: unit64) -> fixed64 { return ((w, u) * (b, a)).y }
+positional fn half_named(p: fixed64x2, w: unit64, u: unit64) -> fixed64 { return (p * (w, u)).y }
+positional fn whole(p: fixed64x2, w: unit64, u: unit64) -> fixed64x2 { return p * (w, u) }
+
+example { right(3, 7, 0.5, 0.25) == 1.5 and left(3, 7, 0.5, 0.25) == 1.5 and half_named((7, 3), 0.25, 0.5) == 1.5 }
+example { all(whole((7, 3), 0.25, 0.5) == (1.75, 1.5)) }
+property(a: fixed64, b: fixed64, u: unit64, w: unit64) {
+  let one = named((b, a), (w, u))
+  right(a, b, u, w) == one
+      and left(a, b, u, w) == one
+      and half_named((b, a), w, u) == one
+      and whole((b, a), w, u).y == one
+}
+
+// `floor`, `round` and the sum of the lanes expect no type, so that nothing else says one.
+positional fn floor_named(p: fixed64x2 in -1000..=1000, q: unit64x2) -> i64 { return floor((p * (q * 0.5)).y) }
+positional fn floor_right(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) -> i64 {
+  return floor(((b, a) * ((w, u) * 0.5)).y)
+}
+positional fn floor_left(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) -> i64 {
+  return floor((((w, u) * 0.5) * (b, a)).y)
+}
+positional fn round_named(p: fixed64x2 in -1000..=1000, q: unit64x2) -> i64 { return round((p * q).y) }
+positional fn round_right(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) -> i64 {
+  return round(((b, a) * (w, u)).y)
+}
+positional fn round_left(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) -> i64 {
+  return round(((w, u) * (b, a)).y)
+}
+positional fn sum_named(p: fixed64x2 in -1000..=1000, q: unit64x2) -> i64 { return floor(sum(p * q)) }
+positional fn sum_right(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) -> i64 {
+  return floor(sum((b, a) * (w, u)))
+}
+positional fn sum_left(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) -> i64 {
+  return floor(sum((w, u) * (b, a)))
+}
+
+example {
+  floor_right(9, 7, 0.5, 0.25) == 2 and floor_left(9, 7, 0.5, 0.25) == 2 and floor_right(-9, 7, 0.5, 0.25) == -3
+}
+example { round_right(3, 7, 0.75, 0.25) == 2 and round_left(3, 7, 0.75, 0.25) == 2 }
+example { sum_right(3, 7, 0.5, 0.25) == 3 and sum_left(3, 7, 0.5, 0.25) == 3 }
+property(a: fixed64 in -1000..=1000, b: fixed64 in -1000..=1000, u: unit64, w: unit64) {
+  floor_right(a, b, u, w) == floor_named((b, a), (w, u))
+      and floor_left(a, b, u, w) == floor_named((b, a), (w, u))
+      and round_right(a, b, u, w) == round_named((b, a), (w, u))
+      and round_left(a, b, u, w) == round_named((b, a), (w, u))
+      and sum_right(a, b, u, w) == sum_named((b, a), (w, u))
+      and sum_left(a, b, u, w) == sum_named((b, a), (w, u))
+}
+
+// The same through a sum, a sign, `min`, a choice and a `wrap`.
+positional fn through(a: fixed64, b: fixed64, u: unit64 in 0..=0.5, w: unit64 in 0..=0.5, c: bool) -> fixed64 {
+  let one = ((b, a) * ((w, u) + (u, w))).y
+  let two = (((w, u) + (u, w)) * (b, a)).x
+  let low = ((b, a) * min((w, u), (u, w))).y
+  let way = ((b, a) * (if c then (w, u) else (u, w))).y
+  let cut = ((b, a) * wrap((w, u) + (u, w))).y
+  return one / 8 + two / 8 + low / 8 + way / 8 + cut / 8
+}
+positional fn through_named(
+  a: fixed64,
+  b: fixed64,
+  q: unit64x2 in 0..=0.5,
+  r: unit64x2 in 0..=0.5,
+  c: bool,
+) -> fixed64 {
+  let p: fixed64x2 = (b, a)
+  let one = (p * (q + r)).y
+  let two = ((q + r) * p).x
+  let low = (p * min(q, r)).y
+  let way = (p * (if c then q else r)).y
+  let cut = (p * wrap(q + r)).y
+  return one / 8 + two / 8 + low / 8 + way / 8 + cut / 8
+}
+
+example { through(8, 16, 0.5, 0.25, true) == 0.75 + 1.5 + 0.25 + 0.5 + 0.75 }
+property(a: fixed64, b: fixed64, u: unit64 in 0..=0.5, w: unit64 in 0..=0.5, c: bool) {
+  through(a, b, u, w, c) == through_named(a, b, (w, u), (u, w), c)
+}
+
+// A number beside such a vector hears what the place expects, and an integer keeps its type beside a `unit64`.
+positional fn times(u: unit64, w: unit64) -> fixed64x2 { return (w, u) * 3 }
+positional fn counted(q: unit64x2, n: i32 in 0..=9, m: i32 in 0..=9) -> i64 { return floor((q * (n, m)).y) }
+positional fn counted_first(q: unit64x2, n: i32 in 0..=9, m: i32 in 0..=9) -> fixed64 { return ((n, m) * q).y }
+
+example { all(times(0.5, 1) == (3, 1.5)) and counted((1, 0.5), 2, 5) == 2 and counted_first((1, 0.5), 2, 5) == 2.5 }

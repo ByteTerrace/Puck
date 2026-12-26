@@ -336,7 +336,8 @@ addEventListener('pointerdown', () => speaker.wake());
 // ---- Datagrams
 
 // What a world sends and gets (`Datagrams.Batch`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
-// Only `?network` lets a world do that. A batch has 8 bytes and then 16 datagrams of 128, whose first 8 say whom and how long.
+// Only `?network` lets a world do that, once the player took it. A batch has 8 bytes and then 16 datagrams of 128, whose first
+// 8 say whom and how long.
 const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120, again_after = 1000;
 const datagrams = {
   came: [], asked: '',
@@ -425,7 +426,7 @@ class Player {
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-      datagrams: asks.has('network') ? datagrams : undefined,
+      datagrams: is_networked() ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
@@ -449,11 +450,14 @@ class Player {
 
 // ---- What the player gives a world (`spec/release.md` §4)
 
-// The names of the data that the world in the store at [root] asks for, each with the digest of what it has.
-const data_of = (files, root) => {
-  const lines = decode(files.get(root + 'data') ?? new Uint8Array()).split('\n').filter(line => line);
+// A file of lines that have a name, a blank and what belongs to it.
+const pairs_of = bytes => {
+  const lines = decode(bytes ?? new Uint8Array()).split('\n').filter(line => line);
   return new Map(lines.map(line => line.split(' ')));
 };
+const lines_of = pairs => encode([...pairs].map(one => one.join(' ') + '\n').join(''));
+// The names of the data that the world in the store at [root] asks for, each with the digest of what it has.
+const data_of = (files, root) => pairs_of(files.get(root + 'data'));
 const digest_of = async bytes => {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return [...digest].map(one => one.toString(16).padStart(2, '0')).join('');
@@ -461,7 +465,7 @@ const digest_of = async bytes => {
 async function give(files, root, name, bytes) {
   const names = data_of(files, root), digest = bytes.length ? await digest_of(bytes) : '';
   names.set(name, digest);
-  const all = [[root + 'data', encode([...names].map(one => one.join(' ') + '\n').join(''))]];
+  const all = [[root + 'data', lines_of(names)]];
   if (digest) all.push([`${root}objects/${digest}`, bytes]);
   files.take(all);
   // A replay leaves nothing in the browser, and so does what it was given.
@@ -469,9 +473,11 @@ async function give(files, root, name, bytes) {
 }
 
 // Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name. The fields
-// begin with the words that [offered] has for them.
-const ask = (text, names, press, offered = new Map()) => new Promise(done => {
+// begin with the words that [offered] has for them. With [other] there is a second button to say no, for which this
+// resolves to null, and Enter presses that one.
+const ask = (text, names, press, offered = new Map(), other = '') => new Promise(done => {
   const panel = at('panel'), form = document.createElement('form'), button = document.createElement('button');
+  const no = document.createElement('button');
   const rows = names.map(name => {
     const row = document.createElement('label'), file = document.createElement('input');
     const words = document.createElement('input');
@@ -481,13 +487,14 @@ const ask = (text, names, press, offered = new Map()) => new Promise(done => {
     return { name, row, file, words };
   });
   button.textContent = press;
-  form.append(text, ...rows.map(one => one.row), button);
+  Object.assign(no, { type: 'button', textContent: other });
+  form.append(text, ...rows.map(one => one.row), button, ...(other ? [no] : []));
   panel.replaceChildren(form);
   panel.hidden = false;
-  button.focus();
-  const end = async more => {
-    const chosen = new Map(more);
-    for (const { name, file, words } of rows) {
+  (other ? no : button).focus();
+  const end = async (more, is_no = false) => {
+    const chosen = is_no ? null : new Map(more);
+    for (const { name, file, words } of is_no ? [] : rows) {
       if (file.files[0]) chosen.set(name, new Uint8Array(await file.files[0].arrayBuffer()));
       else if (words.value) chosen.set(name, encode(words.value));
     }
@@ -501,6 +508,10 @@ const ask = (text, names, press, offered = new Map()) => new Promise(done => {
     speaker.wake();
     end();
   };
+  no.onclick = () => {
+    speaker.wake();
+    end([], true);
+  };
   // A file that is dropped is the first one.
   panel.ondragover = event => event.preventDefault();
   panel.ondrop = async event => {
@@ -509,6 +520,22 @@ const ask = (text, names, press, offered = new Map()) => new Promise(done => {
     if (file && names.length) end([[names[0], new Uint8Array(await file.arrayBuffer())]]);
   };
 });
+
+// ---- What a link says
+
+// Anybody can write a link, so what it says of the world beside its data is asked for too, unless the player took the same
+// before. After a no the page goes on as if the link had not said it. What the player took lies beside the world as the
+// file `link`.
+const taken_by = async (text, press, other, name) => {
+  if (await ask(`The link that you followed ${text}`, [], press, undefined, other)) return true;
+  asks.delete(name);
+  return false;
+};
+// Whether worlds send and get datagrams. A replay has its own, and sends none.
+const is_networked = () => asks.has('network') && !asks.has('replay');
+const is_seed = text => /^[0-9a-f]{1,32}$/i.test(text);
+// Zeros behind a seed say nothing.
+const seed_of = text => text.toLowerCase().replace(/0+$/, '');
 
 // ---- Authoring
 
@@ -546,7 +573,7 @@ async function start() {
   // What an older release kept of its work says nothing to this one. The saves stay.
   const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
   if (is_new) {
-    kept.clear('/out/c/');
+    kept.clear('/out/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
@@ -571,13 +598,16 @@ async function start() {
   // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
   const author = async (...more) => {
     const mine = turn, own = player, { files } = await author_parts();
-    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/c/')];
+    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/cache/')];
     if (mine !== turn) return;
-    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...(card ? [] : ['--headless'])];
+    // The worlds of a store that plays here take edits of what plays.
+    if (own.program && !own.over) more.push('--joins');
+    const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
+    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...how];
     const made = await puckc(words, all, own, changed => {
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
-      kept.write(changed.filter(([path]) => path.startsWith('/out/c/')));
+      kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
       kept.write(of_store.filter(([path]) => !path.endsWith('/running')));
     });
     if (mine !== turn) { made.worker.terminate(); return; }
@@ -594,8 +624,32 @@ async function start() {
     if (mine !== turn) return;
     folder = next;
     const name = worlds.get(folder), root = `/out/run/${name}/`;
+    const files = unpack(await load(`play/${folder}`)), was_there = await kept.read(root);
+    let saved = fresh ? [] : was_there;
     if (fresh) kept.clear(root);
-    const files = unpack(await load(`play/${folder}`)), saved = fresh ? [] : await kept.read(root);
+    const replay = asks.get('replay'), took = pairs_of(was_there.find(([path]) => path === root + 'link')?.[1]);
+    const has_save = saved.some(([path]) => path.startsWith(root + 'saves/'));
+    let seed = replay ? null : asks.get('seed');
+    if (seed && !is_seed(seed)) {
+      say(wrong, `\`${seed}\` is no seed, which has 1 to 32 hexadecimal digits, so nothing begins again.\n`);
+      seed = null;
+    }
+    if (seed && has_save) {
+      const text = `begins ${name} again with the seed ${seed}. What you played of it is gone then.`;
+      if (took.get('seed') === seed_of(seed) || !await taken_by(text, 'Begin again', 'Go on', 'seed')) seed = null;
+      if (mine !== turn) return;
+    }
+    if (is_networked() && !took.has('network')) {
+      const text = `lets ${name} send datagrams to other machines and get theirs.`;
+      if (await taken_by(text, 'Allow', 'Play without', 'network')) took.set('network', 'yes');
+      if (mine !== turn) return;
+    }
+    // The save goes in one step with the word that the player took this. The data of the world stays.
+    const stays = ([path]) => !seed || path === root + 'data' || path.startsWith(root + 'objects/');
+    if (seed) took.set('seed', seed_of(seed)); else if (fresh) took.delete('seed');
+    const gone = saved.filter(one => !stays(one)).map(([path]) => [path, null]);
+    kept.write([...gone, [root + 'link', took.size ? lines_of(took) : null]]);
+    saved = saved.filter(stays);
     files.take(saved);
     const has = data_of(files, root), names = [...has.keys()], offered = new Map();
     // Anybody can write a link. What it brings for the world is only offered, unless the player took the same before.
@@ -616,13 +670,12 @@ async function start() {
     const own = player = new Player(name, files, true);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
     // A replay plays apart from the world that the browser keeps, and leaves that as it is.
-    const replay = asks.get('replay');
-    const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`)), seed = asks.get('seed');
-    if (seed && !replay) await author('--fresh', '--seed', seed);
+    const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
+    if (seed) await author('--seed', seed);
     else if (!replay && ((saved.length && is_new) || is_changed)) await author();
     else {
       const how = replay ? ['--replay', `${root}replays/${replay}.replay`]
-        : ['--follow', ...(asks.has('network') ? ['--network'] : [])];
+        : ['--follow', ...(is_networked() ? ['--network'] : [])];
       const words = ['run', `/out/run/${name}`, ...how];
       // A world that ends by itself can be played again.
       player.start(words).then(async () => {

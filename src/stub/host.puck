@@ -3,12 +3,15 @@
 /// `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
 import ChannelDownloads
+import ContentStore
+import FileAccess
 import Os
-import Cas
+import Codes
 import Map
 import Plan
 import Pkm
 import Readers
+import Release
 import Replays
 import Cpu
 import Boots
@@ -19,6 +22,7 @@ import HostTables
 import Identities
 import Saves
 import Sha256
+import StorePaths
 import Team
 import Terminal
 import Texts
@@ -66,7 +70,7 @@ export fn table(directory: ptr) -> ptr {
   HostTables.digest(out = head.digest)
   head.version = HostTables.version
   head.platform = Os.platform
-  head.isa = 1
+  head.processor = u32(Release.processor)
   head.page_bytes = 4096
   head.capabilities = 1
   head.count = HostTables.count
@@ -75,7 +79,7 @@ export fn table(directory: ptr) -> ptr {
     entries[i] = entry(call = HostTables.Call(i))
   }
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
-  Cas.set_root(at = directory)
+  StorePaths.set_root(at = directory)
   let s = &State(address(state))
   s.next = t + 4096
   s.sealed = false
@@ -125,6 +129,7 @@ fn entry(call: HostTables.Call) -> ptr {
     attempt { address(attempt) }
     each { address(each) }
     recall { address(recall) }
+    code { address(code) }
   }
 }
 
@@ -136,10 +141,48 @@ export fn prepare_calls() -> bool {
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
-/// Maps code images for [plan] ([Map.map]). On [Pkm.Refusal.unverified], fetches the missing or corrupt images from the
-/// channel and retries once.
-export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
-  let refused = Map.map(file = file, plan = &plan, out = out)
+/// Opens the code table [name] and the plan that it is of, and reads both into [plan]. Fetches from the channel what is
+/// missing or damaged. On [Pkm.Refusal.none] the files stay open for [map_code].
+export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> Pkm.Refusal {
+  let table = stack(Texts.Cursor)
+  if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &table) != .got {
+    return .unverified
+  }
+  let file = stack(Texts.Cursor)
+  let digest = Codes.plan_of_table(table = table.rest)[0..32] else { return .slot }
+  if ChannelDownloads.open_or_download(name = digest, most = ChannelDownloads.object_most, to = &file) != .got {
+    FileAccess.drop(file = table.rest)
+    return .unverified
+  }
+  let read = Plan.read(
+    file = file.rest,
+    name = digest,
+    table = table.rest,
+    platform = Os.platform,
+    processor = Release.processor,
+    plan = &plan,
+  )
+  if read == .good { return .none }
+  drop_files(plan = &plan)
+  return .slot
+}
+
+/// Closes the files that [open_table] opened.
+export fn drop_files(plan: &Plan.Plan) {
+  FileAccess.drop(file = plan.file)
+  FileAccess.drop(file = plan.table)
+}
+
+/// Maps the images of [plan], which [open_table] opened ([Map.map]), and fetches once what is missing or damaged. On
+/// [Pkm.Refusal.none] the mapping has the files of the plan, and else they are closed.
+export fn map_code(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = map_images(plan = &plan, out = out)
+  if refused != .none { drop_files(plan = &plan) }
+  return refused
+}
+
+fn map_images(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = Map.map(plan = &plan, out = out)
   if refused != .unverified { return refused }
   let codes = stack(Readers.Reader)
   codes.rest = plan.code
@@ -151,9 +194,9 @@ export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
     if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &bytes) != .got {
       return refused
     }
-    Cas.drop(file = bytes.rest)
+    FileAccess.drop(file = bytes.rest)
   }
-  return Map.map(file = file, plan = &plan, out = out)
+  return Map.map(plan = &plan, out = out)
 }
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
@@ -187,7 +230,7 @@ positional fn digest_at(p: ptr) -> [u8] where length(result) == 32 { return view
 
 // Hands the file of a store that was read to the node, which has it until release(). Returns 0, or what is wrong: 1
 // absent, 2 damaged, 4 unreadable.
-fn handed(result: Cas.Result, file: [u8], view: ptr, length: ptr) -> u32 {
+fn handed(result: FileAccess.Result, file: [u8], view: ptr, length: ptr) -> u32 {
   match result {
     good {
       store(ptr, view, address(file))
@@ -203,7 +246,7 @@ fn handed(result: Cas.Result, file: [u8], view: ptr, length: ptr) -> u32 {
 // object: opens a verified published object from the store, writes its byte length to *length, or returns null.
 fn object(digest: ptr, length: ptr) -> ptr {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(folder = .objects, name = digest_at(digest), to = &opened) != .good { return null }
+  if ContentStore.open_object(folder = .objects, name = digest_at(digest), to = &opened) != .good { return null }
   store(u64, length, length(opened.rest))
   return address(opened.rest)
 }
@@ -218,7 +261,7 @@ fn fetch(digest: ptr) -> u32 {
     most = ChannelDownloads.object_most,
     to = &bytes,
   )
-  if code == .got { Cas.drop(file = bytes.rest) }
+  if code == .got { FileAccess.drop(file = bytes.rest) }
   return if code == .got then 0
       else if code == .not_found then 1
       else if code == .wrong_digest then 2
@@ -234,30 +277,26 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
     Sha256.hash(data = all, out = view_from_pointer(&[[u8; 32]], digest, 1)[0])
     return 0
   }
-  let made = Cas.put_own(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
+  let made = ContentStore.put_save(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
   return if made == .refused then 1 else 0
 }
 
 // release: frees a view returned by object(), saved() or edit().
 fn release(view: ptr) { if not Replays.is_lent(view = view) { Os.release(at = view) } }
 
-// map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
-// Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
-fn map(plan: ptr, handle: ptr) -> u32 {
-  let opened = stack(Texts.Cursor)
-  if ChannelDownloads.open_or_download(
-    name = digest_at(plan),
-    most = ChannelDownloads.object_most,
-    to = &opened,
-  ) != .got {
-    return u32(Pkm.Refusal.unverified)
-  }
+// map: maps the code table with this digest, and the plan that it names, and writes the handle to *handle. Retains the
+// views of both files on success. Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101
+// if the code pool is full.
+fn map(table: ptr, handle: ptr) -> u32 {
   let read = stack(Plan.Plan)
-  let refused = if Plan.read(file = opened.rest, platform = Os.platform, plan = &read) == .good
-      then map_code(file = opened.rest, plan = &read, out = handle)
-      else .slot
-  if refused != .none { Cas.drop(file = opened.rest) }
-  return u32(refused)
+  let refused = open_table(name = digest_at(table), plan = &read)
+  return u32(if refused == .none then map_code(plan = &read, out = handle) else refused)
+}
+
+// code: writes the digest of the code table that this machine runs of a plan to *table ([Codes.find]). Returns 0, or 1
+// if there is none.
+fn code(plan: ptr, table: ptr) -> u32 {
+  return if Codes.find(plan = digest_at(plan), to = view_from_pointer(&[u8], table, 32)) then 0 else 1
 }
 
 // unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).
@@ -505,7 +544,7 @@ fn save(worlds: ptr, count: u32, wanted: ptr) {
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   let opened = stack(Texts.Cursor(rest = Replays.lent(name = digest_at(digest))))
-  let result = if opened.rest != "" then Cas.Result.good else Saves.open(name = digest_at(digest), to = &opened)
+  let result = if opened.rest != "" then FileAccess.Result.good else Saves.open(name = digest_at(digest), to = &opened)
   return handed(result = result, file = opened.rest, view = view, length = length)
 }
 
@@ -524,9 +563,9 @@ fn recall(identity: ptr, place: u32, saves: ptr) -> u32 {
 // edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
 fn edit(view: ptr, length: ptr) -> u32 {
-  let path = Cas.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
   let opened = stack(Texts.Cursor)
-  let result = Cas.read_file(path = path, most = 65536, to = &opened)
+  let result = FileAccess.read_file(path = path, most = 65536, to = &opened)
   return handed(
     result = if result == .wrong then .refused else result,
     file = opened.rest,

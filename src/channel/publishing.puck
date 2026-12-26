@@ -15,9 +15,10 @@ import Shell
 import Signing
 import Texts
 
-/// A file of a release: the [kind] `stub`, `node`, `world` or `object`, with a [name] unless it is an `object`.
-/// [publish] works out the [digits] of its hash.
-export struct Product { kind: [u8] = "" name: [u8] = "" bytes: [u8] = "" digits: [u8] = "" }
+/// A file of a release: the [kind] `stub`, `node`, `world`, `code` or `object`. The [name] of code is the processor
+/// that it is for, with the digest of its [plan] as text, and that of an object too, or `all`. [publish] works out the
+/// [digits] of its hash.
+export struct Product { kind: [u8] = "" name: [u8] = "" plan: [u8] = "" bytes: [u8] = "" digits: [u8] = "" }
 
 /// How the Windows stub gets the version of its release: not at all unless [stamps], and signed if [signs].
 export struct Stamping { stamps: bool = false signs: bool = false by: Signing.Settings }
@@ -192,7 +193,7 @@ positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) 
   return put.status == 200 or put.status == 201 or failed(&m, "PUT", path, &put)
 }
 
-const kinds: [[u8]] = ["stub", "node", "world"]
+const kinds: [[u8]] = ["stub", "node", "world", "code"]
 
 // Writes the signed manifest of [products] behind [parent], whose sequence is zero if there is none.
 positional fn manifest(
@@ -218,6 +219,10 @@ positional fn manifest(
       if one.kind != kind { continue }
       let line = stack(Lists.List(u8))
       m.room.push_all(&line, one.name)
+      if one.kind == "code" {
+        m.room.push_all(&line, " ")
+        m.room.push_all(&line, one.plan)
+      }
       put_product(&m, &line, &one)
       m.room.push(&lines, Shell.Path(text = line.used()))
     }
@@ -237,6 +242,7 @@ positional fn manifest(
       continue
     }
     let line = stack(Lists.List(u8))
+    m.room.push_all(&line, one.name)
     put_product(&m, &line, &one)
     m.room.push(&lines, Shell.Path(text = line.used()))
   }
@@ -246,7 +252,7 @@ positional fn manifest(
   for one in sorted {
     if one.text == last { continue }
     last = one.text
-    m.room.push_all(&to, "object")
+    m.room.push_all(&to, "object ")
     m.room.push_all(&to, one.text)
   }
   let signer = stack([u8; 32])

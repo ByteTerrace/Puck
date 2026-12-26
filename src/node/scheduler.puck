@@ -1,4 +1,4 @@
-/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §4, `spec/input.md` §6). It is
+/// Schedules worlds as their tick authority and handles hot plan updates (`spec/plan.md` §5, `spec/input.md` §6). It is
 /// raw because it invokes host functions, manages pool memory, and shares atomic handoff words across threads.
 ///
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
@@ -26,6 +26,7 @@ import Plans
 import Players
 import DatagramSockets
 import PresentBuffers
+import Processors
 import Readers
 import Refusals
 import Seats
@@ -57,13 +58,15 @@ struct Spans { from: u64 end: u64 count: u32 in 0..=spans_most all: [Piece; span
 
 // One plan generation and what it holds until it is released.
 struct Generation {
-  plan: [u8; 32] simulation: [u8; 32] schema: [u8; 32] shape: [u8; 32] frame: [u8; 32]
+  plan: [u8; 32] rules: [u8; 32] schema: [u8; 32] shape: [u8; 32] frame: [u8; 32]
   state: GenerationState
   arena: u32       // Arena size in bytes; the presentation region follows immediately.
   present: u32     // Presentation block size in bytes.
   rate: u32        // Tick rate in ticks per second.
   rest: u32        // Seconds of play after the last question until a world with a key [rests].
-  bytes: Piece     // The plan, open until the generation is released.
+  bytes: Piece     // The plan and its code table, open until the generation is released.
+  table: Piece
+  code: [u8; 32]   // The digest of that code table.
   around: u32 in 0..2  // Index (0 or 1) in World.around of what its plan runs with.
   number: u64      // Monotonic generation number starting at 1.
   mapped: u64      // Host handle for mapped code images.
@@ -261,6 +264,7 @@ state {
   heard: u32 = 0   // What host.edit answered last, or 2 for a file that names no plan of a world. Each change is logged.
   edit: [u8; 16] = 0  // The XXH3-128 of the last edit that was read, and the value of names then.
   edit_names: u64 = 0
+  code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
 // The most data that is open at once. It is open as long as the node runs.
@@ -346,10 +350,12 @@ const most_worked: u64 = 75      // Percent.
 const most_edit: u64 = 65536
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
-// Stack bytes that a world's code may need. [run] is on the launcher's first thread, which has 1 MiB on Windows, and the
-// frames of the launcher and the node below a tick take well under a quarter of that. A tick's helpers get as much.
-const world_stack: u64 = 786432
+// Stack bytes of a helper. The code of a world gets [Processors.stack_most] of them. [run] is on the launcher's first
+// thread, which has 1 MiB on Windows too, and the frames of the launcher and the node below a tick take well under a
+// quarter of that.
 const helper_stack: u64 = 1048576
+// Bytes for the index of the node's own plan ([Plans.room]).
+const own_room: u64 = 131072
 // Interval between periodic saves (ns): the most play that a crash can cost.
 const save_every: u64 = 60000000000
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
@@ -504,6 +510,11 @@ positional fn vacate(host: Host, node: &State, pool: Pool, room: &Piece) {
 }
 
 // Log lines and reports, in printable ASCII.
+
+// Whom the code is for that runs here, as [table] says, which is the host.
+positional fn processor(table: ptr) -> Processors.Processor {
+  return Processors.Processor(HostTables.Head(table).processor) else .none
+}
 
 positional fn log(host: Host, text: [u8]) { host.log(text = address(text), length = length(text)) }
 
@@ -738,6 +749,7 @@ positional fn release(host: Host, node: &State, g: &Generation) {
     }
   }
   if g.bytes.bytes != 0 { close(host, &node, g.bytes.bytes_in()) }
+  if g.table.bytes != 0 { close(host, &node, g.table.bytes_in()) }
   if g.state == .retiring { let left = atomic_add(u32, address(node.retiring), 0xffffffff) }
   if let i: u32 in 0..maps_most = wrap(g.mapping - 1) {
     let m = &node.maps[i]
@@ -758,14 +770,16 @@ positional fn assemble(
   before: u32 in 0..3?,
 ) -> Refusals.Why {
   if length(bytes) > 0x1000000 { return .room }
+  var why = tabled(host, &node, &g)
+  if why != .none { return why }
   // A first kit holds the plan alone and says how much the rest needs. The plan takes as much memory in the second one.
-  let plain = wrap(size(Kit) + Plans.room(length = length(bytes)))
-  var why = kitted(host, &node, &g, plain, bytes)
+  let plain = wrap(size(Kit) + Plans.room(length = sat(length(bytes) + g.table.bytes)))
+  why = kitted(host, &node, &g, plain, bytes)
   if why != .none { return why }
   let first = &view_from_pointer(&[Kit], kit(&g), 1)[0]
   if first.plan.kind != .world or first.plan.family != Identities.family(of = &w.identity) { return .family }
-  if first.plan.deepest > world_stack { return .deep }
-  first.plan.digests(simulated = g.simulation, present = g.schema, arena = g.shape)
+  if first.plan.deepest > Processors.stack_most { return .deep }
+  first.plan.digests(rules = g.rules, present = g.schema, arena = g.shape)
   if let i = before {
     // An arena of the same shape is copied as it is. Another one needs the plan's migration from it.
     let was = &w.generations[i]
@@ -844,13 +858,29 @@ positional fn assemble(
   return .none
 }
 
+// Opens the code table that goes with the plan of g here.
+positional fn tabled(host: Host, node: &State, g: &Generation) -> Refusals.Why {
+  if host.code(plan = address(g.plan), table = address(g.code)) != 0 { return .unpublished }
+  let table = opened(host, &node, g.code) else { return lost(host, &node, g.code) }
+  g.table = piece_of(table)
+  return .none
+}
+
 // Opens the plan in bytes in a kit of count bytes, which takes the place of the one that g has.
 positional fn kitted(host: Host, node: &State, g: &Generation, count: u64, bytes: [u8]) -> Refusals.Why {
   vacate(host, &node, .scratch, &g.kit)
   if not take(host, &node, .scratch, &g.kit, count) { return .room }
   Bytes.fill(to = kit(&g), value = 0, count = count)
   let k = view_from_pointer(&[Kit], kit(&g), 1)
-  return Plans.open(p = &k[0].plan, bytes = bytes, memory = kit(&g) + size(Kit), target = Cards.target())
+  return Plans.open(
+    p = &k[0].plan,
+    name = g.plan,
+    bytes = bytes,
+    table = g.table.bytes_in(),
+    memory = kit(&g) + size(Kit),
+    processor = processor(host),
+    target = Cards.target(),
+  )
 }
 
 // Places what a kit holds behind the layouts, from address at on, and returns where that ends.
@@ -916,7 +946,7 @@ positional fn mapped(host: Host, node: &State, g: &Generation, p: &Plans.Plan) -
   let there = place != none
   if not there {
     let handle = stack(8)
-    let refused = host.map(plan = address(g.plan), handle = handle)
+    let refused = host.map(table = address(g.code), handle = handle)
     if refused == 20 {
       // Images were verified during gathered(); re-fetch to identify which became missing, corrupt, or busy.
       let why = fetched_code(host, &node, &p)
@@ -984,7 +1014,7 @@ fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
   States.hash(
     world = w.id,
     t = t,
-    simulation = g.simulation,
+    rules = g.rules,
     arena = arena(&g),
     last = g.last_state(),
     digests = g.page_digests(),
@@ -1013,9 +1043,9 @@ positional fn has_ended(w: &World) -> bool { return w.state == .dormant or w.dam
 
 positional fn chain_first(w: &World, g: &Generation) {
   let h = stack(Sha256.Hasher)
-  h.update("puck.chain.genesis.v1\0")
+  h.update("puck.chain.genesis.v2\0")
   h.update(w.id)
-  h.update(g.plan)
+  h.update(g.rules)
   h.finish(w.chain)
 }
 
@@ -1025,11 +1055,11 @@ positional fn chain_next(w: &World, g: &Generation, t: u64, input: [u8]) {
   store(u64, words[4..], t)
   store(u32, words[12..], u32(length(input)))
   let h = stack(Sha256.Hasher)
-  h.update("puck.chain.v1\0")
+  h.update("puck.chain.v2\0")
   h.update(w.chain)
   h.update(w.id)
   h.update(words[0..12])
-  h.update(g.plan)
+  h.update(g.rules)
   h.update(words[12..])
   h.update(input)
   h.finish(w.chain)
@@ -1668,10 +1698,15 @@ positional fn find_all_data(host: Host, node: &State, w: &World, t: u64) -> Refu
     if one.at <= t { continue }
     // The launcher has seen that the plan is here.
     let bytes = product(host, &node, one.plan) else { return .unpublished }
+    other.plan = one.plan
     other.bytes = piece_of(bytes)
-    why = kitted(host, &node, &other, wrap(size(Kit) + Plans.room(length = length(bytes))), bytes)
-    let p = &view_from_pointer(&[Kit], kit(&other), 1)[0].plan
-    if why == .none { why = find_ticks_data(host, &w, &p, ticks, sat(one.at - 1), w.switch_after(one.at)) }
+    why = tabled(host, &node, &other)
+    let count = sat(length(bytes) + other.table.bytes)
+    if why == .none { why = kitted(host, &node, &other, wrap(size(Kit) + Plans.room(length = count)), bytes) }
+    if why == .none {
+      let p = &view_from_pointer(&[Kit], kit(&other), 1)[0].plan
+      why = find_ticks_data(host, &w, &p, ticks, sat(one.at - 1), w.switch_after(one.at))
+    }
     release(host, &node, &other)
   }
   return why
@@ -2048,7 +2083,7 @@ positional fn put_answers(line: &Texts.Writer, node: &State, w: &World) {
   }
 }
 
-// Tick execution on the tick thread (`spec/plan.md` §4).
+// Tick execution on the tick thread (`spec/plan.md` §5).
 
 // Seals the input of the next tick of the world at place i of node.ticking (from its own replay, or from devices and the
 // other worlds), beside those of other worlds ([host.each]). It reads their states and changes that world alone. Leaves
@@ -2155,7 +2190,7 @@ positional fn start_keeping(host: Host, node: &State, w: &World, resumed: bool) 
   Identities.init_replay(
     to = &Identities.ReplayHead(ptr(w.kept.memory.at)),
     of = &w.identity,
-    plan = w.generations[w.current].plan,
+    rules = w.generations[w.current].rules,
   )
   w.kept.length = Inputs.first
 }
@@ -2445,7 +2480,7 @@ positional fn holds_replay(host: Host, node: &State) -> bool {
     let out = stack([u8; 16])
     let no_code = stack([u8; 32])
     if not w.has_state() { continue }
-    Fingerprints.of_state(world = w.id, t = w.tick, simulation = no_code, arena = w.state_of(), out = out)
+    Fingerprints.of_state(world = w.id, t = w.tick, rules = no_code, arena = w.state_of(), out = out)
     let digits = stack(Texts.Writer(to = stack([u8; 32])))
     digits.write_hex(out)
     let is_same = digits.shortened() == one.words
@@ -2673,7 +2708,7 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
   }
 }
 
-// Switches of plan between two instants (`spec/plan.md` §4). Until a world ticks again, its state is the migrated one of
+// Switches of plan between two instants (`spec/plan.md` §5). Until a world ticks again, its state is the migrated one of
 // its last tick, which the other worlds read and a save keeps.
 
 // Returns true while w waits to switch together with the other worlds of an edit.
@@ -4132,10 +4167,22 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   let bytes = product(host, &node, boot.plan) else {
     return "PKM20 the node's own plan is not in the store, verified; fetch it again"
   }
+  // Without one the digest stays zero, which nothing has.
+  let _ = host.code(plan = address(boot.plan), table = address(node.code))
+  let table = product(host, &node, node.code) else {
+    return "PKM20 the code table of the node's own plan is not in the store, verified; fetch it again"
+  }
   let own = stack(Plans.Plan)
-  let room = Plans.room(length = length(bytes))
-  let why = if room > 65536 then Refusals.Why.room
-      else own.open(bytes = bytes, memory = stack(65536), target = Cards.target())
+  let room = Plans.room(length = sat(length(bytes) + length(table)))
+  let why = if room > own_room then Refusals.Why.room
+      else own.open(
+        name = boot.plan,
+        bytes = bytes,
+        table = table,
+        memory = stack(own_room),
+        processor = processor(host),
+        target = Cards.target(),
+      )
   if why != .none or own.kind != .node {
     return "PLN03 the node's own plan is not a node plan this node reads; recompose it"
   }
@@ -4147,8 +4194,9 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   pools.saves = reserve(host, &own, "saves")
   node.retiring_most = own.retiring
   let deepest = own.deepest
-  let table = own.worlds
+  let places = own.worlds
   close(host, &node, bytes)
+  close(host, &node, table)
   let first = size(Devices.Ring) + replaying_bytes + size(Stages.Stage) + Frames.room()      // Of the scratch pool.
   if worlds.at == 0 or pools.scratch.at == 0 or pools.scratch.bytes < first {
     return "BUD04 the node's worlds or scratch pool is missing or too small; raise it in the node's budget"
@@ -4165,7 +4213,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   // In a play a world sees that something is not given, and the replay of that says so. A text names no data itself.
   let unknown = open_all_data(host, said)
   if replays() and unknown != "" { return unknown }
-  if table != worlds_most or boot.worlds > worlds_most {
+  if places != worlds_most or boot.worlds > worlds_most {
     return "NOD10 the boot record has more worlds than this node's table; raise 'worlds' in the node and its table"
   }
   // Every world is in the table before the worker starts. [agree] takes a world that is not there for one that failed.
@@ -4194,7 +4242,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     sat(node.worlds[by].children += 1)
   }
   // The worker runs the code of a world that it brings to another plan ([catch_up]).
-  if host.thread(ordinal = wrap(boot.ordinal + 1), argument = 0, stack = sat(deepest + world_stack)) == 0 {
+  if host.thread(ordinal = wrap(boot.ordinal + 1), argument = 0, stack = sat(deepest + Processors.stack_most)) == 0 {
     return "NOD11 the stub gave no thread for the node's worker"
   }
   // The platform thread owns the HWND for its entire life, including creation and destruction.

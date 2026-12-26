@@ -1,7 +1,7 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, Cas, ChannelDownloads, Cpu, Faults, FramePrograms, Gates, HttpConnections, Keys, Lineages, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, TickEnvs
-import Cas
+raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Lineages, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, StoreLocks, StorePaths, TickEnvs
 import ChannelDownloads
+import ContentStore
 import FramePrograms
 import Keys
 import Lineages
@@ -11,6 +11,7 @@ import P384
 import Papers
 import Paths
 import Plans
+import Processors
 import Publishing
 import Readers
 import Refusals
@@ -19,6 +20,7 @@ import Serving
 import Sha256
 import Shell
 import Signing
+import StorePaths
 import Texts
 import Views
 
@@ -43,12 +45,14 @@ const usage: [[u8]] = [
   "    Sign the selector separately because releases do not carry it.",
   "puck-channel publish <ip:port> <channel> <secret-file> <certificate-file> <product>...",
   "    Publish the files and print the new head sequence and content digest.",
-  "    Use stub:<platform>=<file>, node:<platform>=<file>, world:<family>=<file> or object=<file>.",
+  "    Use stub:<platform>=<file>, node:<platform>=<file>, world:<family>=<file>, code:<processor>=<file>",
+  "    or object:<processor>=<file>. A processor is x86-64, arm64 or web, and an object can be for all.",
   "puck-channel release <ip:port> <channel> <secret-file> <certificate-file> <products-dir> <role>...",
   "    Publish compiled plans and their dependencies. Use stub:<platform>=<file>,",
   "    node:<platform>=<plan> or world:<family>=<plan>. A plan is a file or a content digest.",
-  "    Dependencies and plans named by digest are in <products-dir>/o/<digest>.",
-  "    The channel must have each plan between its last one of a world and the new one (REL36).",
+  "    Dependencies and plans named by digest are in <products-dir>/o/<digest>, and the code tables of a plan",
+  "    in <products-dir>/code/<processor>/<digest>. Each processor that has any gets all worlds (REL32).",
+  "    The channel must have each plan between its last one of a world and the new one, with its code (REL36).",
   "    Stubs must omit the public test root (REL22). Windows stubs need a manifest and version (REL24).",
   "    For Windows add signing=<settings-file> or, for development only, unsigned.",
   "    The stub gets the version of the release unless the one before can stay. Signing",
@@ -119,8 +123,8 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   }
   let path = m.whole(folder)
   Shell.make_folders(m.room.joined([path, "/"]))
-  Cas.set_root(at = address(m.room.joined([path, "\0"])))
-  if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") {
+  StorePaths.set_root(at = address(m.room.joined([path, "\0"])))
+  if ContentStore.enter(create = true) != .good or not StorePaths.make_folder("/objects", "") {
     return refuse("cannot use the store `", path, "`")
   }
   if Serving.open(start = start, root = key, ipv4 = to.ipv4, port = to.port) == none {
@@ -298,10 +302,10 @@ positional fn read_role(word: [u8], to: &Role) -> bool {
   to.kind = of.read_until(':') else {
     to.kind = role
     to.name = ""
-    return role == "object"
+    return false
   }
   to.name = of.rest
-  return to.kind == "stub" or to.kind == "node" or to.kind == "world"
+  return any(for kind in stack(["stub", "node", "world", "code", "object"]) { to.kind == kind })
 }
 
 positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -319,7 +323,9 @@ positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return 2
     }
     let bytes = m.read(role.value) else { return cannot(&m, "read", role.value) }
-    m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, bytes = bytes))
+    // A code table says itself which plan it is of.
+    let plan = if role.kind == "code" then m.room.hex(bytes[16..48] else "") else ""
+    m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, plan = plan, bytes = bytes))
   }
   let all = &products.used()
   return if p.publish(&m, &all, &stack(Publishing.Stamping)) then 0 else 1
@@ -343,20 +349,67 @@ positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
   return bytes
 }
 
-// Puts the digest [name] behind [to] unless it is empty or zero.
-positional fn need(m: &Shell.Shell, to: &Lists.List(Shell.Path), name: [u8]) {
+// Puts the digest [name] for [who] behind [to] unless it is there, or it is empty or zero.
+positional fn need(m: &Shell.Shell, to: &Lists.List(Needed), who: [u8], name: [u8]) {
   if length(name) != 32 or all(for b in name { b == 0 }) { return }
-  m.room.push(&to, Shell.Path(text = m.room.hex(name)))
+  let digits = m.room.hex(name)
+  if any(for one in to.used() { one.who == who and one.name == digits }) { return }
+  m.room.push(&to, Needed(who = who, name = digits))
 }
 
 const frame_head: u64 = 32
 const frame_pass: u64 = 84
 
-// Puts the digests of all that a plan needs behind [to]. Returns false once it said why the plan cannot be released.
-positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.List(Shell.Path)) -> bool {
+// Something that a release has to have: whom it is for, and its digest as text.
+struct Needed { who: [u8] name: [u8] }
+
+// Puts the digests of all that a plan needs behind [to], by whom it is for, and its code tables for all processors that
+// it has one for behind [tables]. Returns false once it said why the plan cannot be released.
+positional fn collect(
+  m: &Shell.Shell,
+  folder: [u8],
+  bytes: [u8],
+  to: &Lists.List(Needed),
+  tables: &Lists.List(Publishing.Product),
+) -> bool {
+  let name = stack([u8; 32])
+  Sha256.hash(data = bytes, out = name)
+  let digits = m.room.hex(name)
+  var has_code = false
+  for who in Processors.names {
+    if who == "" { continue }
+    let path = m.room.joined([folder, "/code/", who, "/", digits])
+    if not Shell.is_file(path) { continue }
+    let table = product(&m, folder, (m.read(path) else "")[0..64] else "") else { return false }
+    has_code = true
+    m.room.push(&tables, Publishing.Product(kind = "code", name = who, plan = digits, bytes = table))
+    if not collect_for(&m, folder, m.room.copy(name), bytes, table, who, &to) { return false }
+  }
+  if has_code { return true }
+  let _ = refuse("REL32 no code table of the plan `", digits, "` is in `code`. Compose it again")
+  return false
+}
+
+positional fn collect_for(
+  m: &Shell.Shell,
+  folder: [u8],
+  name: [u8],
+  bytes: [u8],
+  table: [u8],
+  who: [u8],
+  to: &Lists.List(Needed),
+) -> bool {
   let p = stack(Plans.Plan)
-  let memory: &[u64] = m.room.zeros(Plans.room(length = length(bytes)) / 8 + 1)
-  let why = p.open(bytes = bytes, memory = address(memory), target = u32(FramePrograms.Target.vulkan))
+  let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
+  let target = if who == "web" then FramePrograms.Target.web else .vulkan
+  let why = p.open(
+    name = name,
+    bytes = bytes,
+    table = table,
+    memory = address(memory),
+    processor = Processors.named(who),
+    target = u32(target),
+  )
   if why != .none {
     let w = stack(Texts.Writer(to = stack([u8; 512])))
     Refusals.explain(w = &w, why = why)
@@ -372,23 +425,23 @@ positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.Lis
     }
   }
   for one in p.codes {
-    need(&m, &to, one.image)
-    need(&m, &to, one.upper)
+    need(&m, &to, who, one.image)
+    need(&m, &to, who, one.upper)
   }
-  for one in p.blocks { need(&m, &to, one.layout.name) }
-  for one in p.seats { need(&m, &to, one.layout.name) }
-  for one in p.ports { need(&m, &to, one.layout.name) }
-  for one in p.exports { need(&m, &to, one.layout) }
+  for one in p.blocks { need(&m, &to, "all", one.layout.name) }
+  for one in p.seats { need(&m, &to, "all", one.layout.name) }
+  for one in p.ports { need(&m, &to, "all", one.layout.name) }
+  for one in p.exports { need(&m, &to, "all", one.layout) }
   for one in p.asks {
-    need(&m, &to, one.question.name)
-    need(&m, &to, one.answer.name)
+    need(&m, &to, "all", one.question.name)
+    need(&m, &to, "all", one.answer.name)
   }
   for one in p.answers {
-    need(&m, &to, one.question.name)
-    need(&m, &to, one.answer.name)
+    need(&m, &to, "all", one.question.name)
+    need(&m, &to, "all", one.answer.name)
   }
   if length(p.frame) != 32 { return true }
-  need(&m, &to, p.frame)
+  need(&m, &to, who, p.frame)
   let frame = product(&m, folder, m.room.hex(p.frame)) else { return false }
   if (frame[0..8] else "") != "PUCKFRM\u{4}" {
     let _ = refuse("FRM05 the plan of `", p.family, "` has a frame program of another version")
@@ -397,11 +450,34 @@ positional fn collect(m: &Shell.Shell, folder: [u8], bytes: [u8], to: &Lists.Lis
   var next = frame_head
   while next < length(frame) bound 16 {
     let pass = frame[next..next + frame_pass] else { break }
-    need(&m, &to, pass[0..32])
-    need(&m, &to, pass[32..64])
+    need(&m, &to, who, pass[0..32])
+    need(&m, &to, who, pass[32..64])
     next += frame_pass
   }
   return true
+}
+
+// Whether each processor that one of the [worlds] has code for can run all of them. Else a world would be there for some
+// players and not for others.
+positional fn is_complete(m: &Shell.Shell, products: [Publishing.Product], tables: [Publishing.Product]) -> bool {
+  for one in tables {
+    for other in products {
+      if other.kind != "world" { continue }
+      let digits = digest_text(&m, other.bytes)
+      if any(for it in tables { it.name == one.name and it.plan == digits }) { continue }
+      let is_of_world = any(for it in products { it.kind == "world" and digest_text(&m, it.bytes) == one.plan })
+      if not is_of_world { continue }
+      let _ = refuse(m.room.joined(["REL32 the world `", other.name, "` has no code for `"]), one.name, "`")
+      return false
+    }
+  }
+  return true
+}
+
+positional fn digest_text(m: &Shell.Shell, bytes: [u8]) -> [u8] {
+  let name = stack([u8; 32])
+  Sha256.hash(data = bytes, out = name)
+  return m.room.hex(name)
 }
 
 positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -413,7 +489,8 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   stamping.stamps = true
   var is_unsigned = false
   var is_windows = false
-  let needed = stack(Lists.List(Shell.Path))
+  let needed = stack(Lists.List(Needed))
+  let tables = stack(Lists.List(Publishing.Product))
   let roles = words[5..] else words[0..0]
   for word in roles {
     if word.text == "unsigned" {
@@ -427,7 +504,7 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       continue
     }
     let role = stack(Role)
-    if not read_role(word.text, &role) or role.kind == "object" {
+    if not read_role(word.text, &role) or role.kind == "object" or role.kind == "code" {
       Shell.warn("puck-channel: unknown role `")
       Shell.warn(word.text)
       Shell.warn("`\n")
@@ -444,7 +521,7 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if role.kind == "stub" {
       if not Publishing.may_release(&m, role.name, bytes) { return 1 }
       if role.name == "win" { is_windows = true }
-    } else if not collect(&m, folder, bytes, &needed) {
+    } else if not collect(&m, folder, bytes, &needed, &tables) {
       return 1
     }
     m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, bytes = bytes))
@@ -453,14 +530,11 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.warn("puck-channel: a Windows stub needs either `signing=<settings-file>` or `unsigned`\n")
     return 2
   }
-  let names = &needed.used()
-  m.sort_paths(&names)
-  var last: [u8] = ""
-  for one in names {
-    if one.text == last { continue }
-    last = one.text
-    let bytes = product(&m, folder, one.text) else { return 1 }
-    m.room.push(&products, Publishing.Product(kind = "object", bytes = bytes))
+  if not is_complete(&m, products.used(), tables.used()) { return 1 }
+  m.room.push_all(&products, tables.used())
+  for one in needed.used() {
+    let bytes = product(&m, folder, one.name) else { return 1 }
+    m.room.push(&products, Publishing.Product(kind = "object", name = one.who, bytes = bytes))
   }
   if not Lineages.check(&p, &m, folder, products.used()) { return 1 }
   let all = &products.used()

@@ -58,6 +58,11 @@ export positional fn remove(c: &Edited.Code) {
         if let row = &c.steps.used()[at] { row.other = 0 }
         c.changed = true
       }
+    } else if step.op == .switch {
+      let gives = c.gives(at)
+      if all(for v in gives { is_needed(&n, v) }) { continue }
+      for region in regions_of(&c, step) { trim(&c, &n, region, gives) }
+      c.set_gives(at, kept(&c, &n, gives, gives))
     } else if step.op == .loop {
       let all = stack(Lists.List(Edited.Slot))
       let slots = stack(Lists.List(Edited.Slot))
@@ -107,12 +112,24 @@ positional fn need_value(c: &Edited.Code, n: &Needed, value: u32) {
       c.room.push(&open, c.end_read(step.region, nth))
       if step.other != 0 { c.room.push(&open, c.end_read(step.other, nth)) }
     }
+    if step.op == .switch { for region in regions_of(&c, step) { c.room.push(&open, c.end_read(region, nth)) } }
     if step.op == .loop {
       c.room.push(&open, c.carried(at)[nth] else nowhere)
       c.room.push(&open, c.read_at(at, nth))
       c.room.push(&open, c.end_read(step.region, nth))
     }
   }
+}
+
+// The regions of [step], in their order.
+positional fn regions_of(c: &Edited.Code, step: Pir.Step) -> [u32] {
+  let found = stack(Lists.List(u32))
+  var region = step.region
+  while region != 0 bound nowhere {
+    c.room.push(&found, region)
+    region = Pir.next_region(step, region, c.regions.get(region) else Pir.Region())
+  }
+  return found.used()
 }
 
 // Those of [list] that stand beside a value of [by] that is needed.

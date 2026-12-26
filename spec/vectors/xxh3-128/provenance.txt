@@ -7,7 +7,7 @@ values.txt
   from     https://raw.githubusercontent.com/Cyan4973/xxHash/v0.8.3/tests/sanity_test_vectors.h
   sha256   e81b5f30744714293c511110b0b6f538516d9432153d8a1cb7dc0d8a73589af7
   The input's sequence is described in values.txt; xxHash makes it in XSUM_fillTestBuffer (cli/xsum_sanity_check.c).
-  this file  sha256 e31f25834de3744e9071985ee6d0f21ee6e8249b5a10d0fd0d724b964a928f34
+  this file  sha256 dc06a42936c8cda9d8f0fa3ea10b3633417d1f91b399d99b500c53af40a575d8
   The file states no licence of its own; the repository's LICENSE is BSD 2-Clause, Copyright (c) 2012-2021 Yann Collet.
 
 The module itself (src/std/hashing/xxh128.puck) is written from the specification, not from xxHash's source:

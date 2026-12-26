@@ -1,12 +1,12 @@
 /// What `ask`, `reference`, `uses` and `find` share: the programs that were read, what their modules say of functions
 /// and constants, and the text of the answer.
 raw module Answers
+import CachedModules
 import Checkout
 import Documents
 import Excerpts
 import Grammar
 import Interfaces
-import KeptModules
 import Kinds
 import Literals
 import Pages
@@ -206,7 +206,7 @@ export positional fn faced(a: &Answer, of: u32) -> &[Faced] {
   // Before a program with it is checked there is nothing to read.
   if not one.is_read and made != 0 {
     one.is_read = true
-    let checked = &KeptModules.made_at(made)[0]
+    let checked = &CachedModules.made_at(made)[0]
     one.is_there = read_face(&a, page(&a, of).name, checked.interface, &one.face)
     if one.is_there and checked.signatures != "" {
       let _ = read_face(&a, page(&a, of).name, checked.signatures, &one.within)
@@ -235,7 +235,7 @@ positional fn read_face(a: &Answer, name: [u8], bytes: [u8], to: &Interfaces.Int
 export positional fn effect(a: &Answer, of: u32, name: [u8]) -> u32? {
   let made = page(&a, of).made
   if made == 0 { return none }
-  let m = &KeptModules.made_at(made)[0].module
+  let m = &CachedModules.made_at(made)[0].module
   let symbol = Pir.find(of = &m, name = name) else { return none }
   let f = Pir.function(of = &m, symbol = symbol) else { return none }
   return u32(u8(f.effect))
@@ -258,9 +258,9 @@ export positional fn does(effect: u32) -> [u8] {
   return if effect & 1 != 0 then "has a simulation effect (callable from ticks)" else "is pure (callable from ticks)"
 }
 
-/// Whether [name] is a table of the module whose [KeptModules.Made] lies at [made].
+/// Whether [name] is a table of the module whose [CachedModules.Made] lies at [made].
 export positional fn is_table(made: u64, name: [u8]) -> bool {
-  let m = &KeptModules.made_at(made)[0].module
+  let m = &CachedModules.made_at(made)[0].module
   let symbol = m.find(name) else { return false }
   return any(for x in m.tables.used() { x.name == symbol })
 }

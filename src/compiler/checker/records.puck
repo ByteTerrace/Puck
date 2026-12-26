@@ -111,9 +111,23 @@ export positional fn stride(c: &Checking.Checking, type: u32) -> u32 {
   return max(Integers.align_up(x = row.bytes, to = clamp(row.align, 1, 16)) else greatest(u32), 1)
 }
 
+/// Whether the memory check knows a row of values of [type] by its type: one of structs, or of values that show
+/// something.
+export positional fn has_places(c: &Checking.Checking, type: u32) -> bool {
+  let row = c.row(type)
+  return row.is.form == .record or row.traits & (.holds_view | .holds_address) != .none
+}
+
 /// The most elements of the type [of] that a view can have, which together are at most 4294967295 bytes.
 export positional fn most_elements(c: &Checking.Checking, of: u32) -> u32 {
   return greatest(u32) / max(stride(&c, of), 1)
+}
+
+/// Whether every bit pattern of the size of [type] is a value of it, so that it can be made of bytes that nobody has
+/// checked: a whole number without a range, a vector of those or a flag set.
+export positional fn is_total(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
 }
 
 /// Whether a value of [type] is an address, or one and a length.

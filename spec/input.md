@@ -51,7 +51,7 @@ A [replay](#10-replays) in bytes has the records of one world from tick 1 on. It
 Whoever reads one goes over [all of its ticks](../src/std/contracts/identities.puck) before the first runs, also over
 those before a checkpoint and behind a scheduled switch: each has the number that comes next (`INP11`) and no flag beside
 those above (`INP02`).
-`rules` names the [rules](#what-a-replay-is-held-to) by which the world played.
+`rules` names the [rules](plan.md#the-rules) by which the world played.
 
 ```
 replay = tag("puck.replay.v1") ‖ identity[144] ‖ rules[32] ‖ TickInput_1 ‖ TickInput_2 ‖ …
@@ -60,7 +60,7 @@ replay = tag("puck.replay.v1") ‖ identity[144] ‖ rules[32] ‖ TickInput_1 �
 The node refuses a replay that holds a switch in itself (`INP21`): name each with `--switch`.
 `--record` keeps whole ticks up to 16 MiB. [Such a replay](release.md#installed-worlds-and-replays)
 needs no peers, for it has their samples, questions and answers.
-The same genesis plan, epoch and separately sealed switches reproduce the chain.
+The same [rules](plan.md#the-rules), epoch and separately sealed switches reproduce the chain.
 
 Only the final record may mark failure. That tick adds no chain link.
 Stop there even if the tick succeeds on replay. A memory fault can depend on the machine.
@@ -68,16 +68,18 @@ Stop there even if the tick succeeds on replay. A memory fault can depend on the
 ## 3. The chain
 
 ```
-chain_0 = SHA-256(tag("puck.chain.genesis.v1") ‖ world[32] ‖ genesis plan[32])
-chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ plan_t[32] ‖ u32 n ‖ TickInput_t[n])
+chain_0 = SHA-256(tag("puck.chain.genesis.v2") ‖ world[32] ‖ rules_0[32])
+chain_t = SHA-256(tag("puck.chain.v2") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ rules_t[32] ‖ u32 n ‖ TickInput_t[n])
 ```
 
 `TickInput_t` begins with the expected nonzero successor tick t (`INP11`).
-`plan_t` is the [plan that ran](plan.md#4-one-tick-in-order).
+`rules_t` are the [rules](plan.md#the-rules) of the [plan that ran](plan.md#5-one-tick-in-order), and `rules_0` those of
+the plan that the world began with. No code is named here, so the chain is the same on every machine.
 
 ## 4. Lease and checkpoint
 
-The channel tool signs leases. Local resume uses only the checkpoint.
+The channel tool signs leases. Local resume uses only the checkpoint. Nothing here verifies a lease: whoever receives
+one checks its signer, epoch, tick and checkpoint, and each previous lease back to that of the owner.
 
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
@@ -112,7 +114,7 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
   restarted or rate-changed world, or one behind that instant, takes the
   first subsequent tick at its rate. Beyond 250 ms of lag delay all worlds equally.
-- Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#6-migration-programs)).
+- Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#7-migration-programs)).
 
 ## 5. Ports
 
@@ -121,13 +123,14 @@ copies what arrives into sealed input. Worlds share no mutable state.
 
 **Instants.** Seal all due worlds before ticking any. Each sees the last completed tick
 of its peers. A world exports nothing until its first tick. Fresh worlds start together.
-A fixed run ends after the entire instant in which the first world reaches the requested count.
+A fixed run ends after the entire instant in which the first world reaches the requested count of ticks since its start
+or resume. A world that a question started counts only if it plays a replay in bytes.
 
 Bind `W.x` to the first standalone `W` in [boot order](abi.md#entry-points).
 Use its export only if the name and layouts match, else the port gets nothing (`NOD30`). Omit unchanged routes and already sampled ticks.
 A [stopped](plan.md#a-tick-that-fails) sender clears a sampled port. An ask stays bound.
 
-Apply input in [tick order](plan.md#4-one-tick-in-order).
+Apply input in [tick order](plan.md#5-one-tick-in-order).
 
 1. Clear seats and last tick's answers.
 2. Apply routes. A changed binding clears the sampled record and `sender_tick`.
@@ -243,7 +246,7 @@ it has no children and is not recorded. After saving, the
 node can release its memory and table entry. Launch skips sleeping worlds.
 
 The next question resumes the world at its next instant without counting
-time asleep. It may have lost its asker rows. Apply [missed edits](plan.md#6-migration-programs)
+time asleep. It may have lost its asker rows. Apply [missed edits](plan.md#7-migration-programs)
 before answering. If migration fails, keep the save and pending questions.
 Other worlds can still take their edits.
 
@@ -278,7 +281,7 @@ After [admission](budget.md#5-node-pools-and-admission) the worker stores a read
 acknowledgement independently of [pipeline preparation](frame.md#5-the-frame-thread).
 A live offer names the earliest switch tick. A scheduled switch requires that exact tick
 (`NOD15`). Offers at the same time are one edit: if a world refuses its plan, the others refuse theirs
-(`NOD01`), and all keep their current plans. See [plan §4](plan.md#4-one-tick-in-order)
+(`NOD01`), and all keep their current plans. See [plan §4](plan.md#5-one-tick-in-order)
 for migration refusal. A release naming the current plan gets its original activation tick.
 Rollback requires a later release.
 
@@ -311,9 +314,11 @@ The 64-aligned ring holds `u32 capacity` (4096, a power of two), four zero bytes
 bytes. Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 device, i32 value, u32 microseconds}`.
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
 ([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events, and a driver tells what it could
-not tell with the next report. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
+not tell of the sticks, triggers, buttons, touches and power of a gamepad with the next report. The events of one
+report can come in two ticks. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
 thing, as well as anybody knows: by the clock of the device, or by that of the kernel. The number of a device is the same
-whenever it comes. The keyboard, the mouse and the screen are 0.
+whenever it comes, as far as the system knows it again: by what it says of itself, else by where it is plugged in, or by
+its place in XInput or in the browser. The keyboard, the mouse and the screen are 0.
 
 | Kind | Code | Value |
 |---|---|---|
@@ -362,12 +367,12 @@ A gamepad goes to the player who had it before if that place is free, else to th
 sleeps and wakes finds its player. Each place is one local player, even without a device. The keyboard, the mouse, the
 screen and what is typed belong to the first one, who has a device once somebody uses them. With a window that one also has
 a seat for them before.
-Only a replay in bytes admits other seat types (`NOD03`).
+Only a replay in bytes and a run of counted ticks admit other seat types (`NOD03`).
 
 | Seat | What it is |
 |---|---|
 | [`Gamepads.Gamepad`](../src/std/input/gamepads.puck) | A gamepad, whatever the player holds. For the first player the arrows and WASD are the left stick, the space bar, Enter, E and Q the buttons south, east, north and west, both Shift keys the shoulders, Z and C the triggers, Backspace and Escape the small buttons; a finger, or the mouse, is a stick around the place where it went down, a short tap is south and a second finger east. |
-| [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the last eight presses with their time in the tick, a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
+| [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the first eight presses since the last tick with their time in it (`struck`, `clicked` and `pressed` have all), a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
 | [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. A replay in bytes has no key that somebody typed. |
 | [`TextInput.Text`](../src/std/input/textinput.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
 | [`Datagrams.Batch`](../src/std/datagrams.puck) | The datagrams that came (§9). No player sits there. |
@@ -486,9 +491,9 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 
 | Export | Type | Meaning |
 |---|---|---|
-| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. |
+| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. `N` is at most 4,096. Others are not heard. |
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`PlayerDevices.State`](../src/std/input/playerdevices.puck) or `Bindings.Given`, and the focus. |
-| `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). It is a part of the state, so binding anew is saved and replayed. |
+| `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). `N` is at most 128: rows behind these do nothing. It is a part of the state, so binding anew is saved and replayed. |
 | `motion` | `bool` | whether the world asks how the gamepads are held. Without it a `PlayerDevices.State` says nothing of that. |
 | `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick. Each world does this for the players that it has. Without it a light shows whose gamepad it is. |
 | `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
@@ -509,7 +514,7 @@ without a window play nothing. What is heard never comes back into a tick.
 
 A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
 come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
-`datagrams` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
+`datagrams` at which UDP port it is to be reached, and whether by this machine alone. Port 0 is none: the world then sends and gets nothing. The node opens the port, and before a
 tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
 player: a replay has them, and sends and needs none.
 
@@ -604,8 +609,8 @@ takes a keyboard.
 ### What a replay is held to
 
 To the seed, and to the *rules* of its worlds: what a world is, and never the bytes of code that were made of it, or the
-system, processor or browser that runs them. One function says what names the rules
-([`Identities.rules_of`](../src/std/contracts/identities.puck)).
+system, processor or browser that runs them. [Their digest](plan.md#the-rules) names them, in both forms. It is the same
+after an edit that was undone and by another compiler.
 
 **The same replay gives the same state on every machine.** That is one of the things that a replay is for. Two machines
 agree if both come to the states of its `holds`. Where they do not, `holds` lines along the way narrow down the tick:
@@ -615,7 +620,7 @@ Other rules do not make a replay worthless, since what players do means somethin
 elsewhere, and the first `holds` that is not so tells it, with those before it that were. A world never refuses a text for
 its rules, and refuses bytes only if they fit its seats and ports no more.
 
-- **Who watches a replay** gets it as it was. If the store has a plan with the rules that the replay names, the launcher
+- **Who watches a replay** gets it as it was. If the store [leads from the rules](release.md#the-code-of-a-plan) that the replay names to a plan, the launcher
   plays with that and not with the one of the release, so a new release breaks no replay whose plan is still kept. Else it
   says that the replay can come to something else.
 - **Who works on the world** (`puckc run`, which passes `--follow`) gets the world as it is now, and is told that its
