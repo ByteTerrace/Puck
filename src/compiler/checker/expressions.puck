@@ -4254,6 +4254,20 @@ positional fn native(
       let _ = c.draft.code.append(Pir.Step(op = of.op), c.draft.code.no_values(), c.draft.code.no_values(), c.draft.region)
       return Checking.Found()
     }
+    keep {
+      let above = c.kind(wrap(node - 1))
+      if above != .Call and above != .Value { return TellTypes.no_value(&c, node) }
+      let at = fitted(&c, first, an_address(&c))
+      if not c.goes_on() { return Checking.Found() }
+      c.leaves_simulation()
+      let _ = c.draft.code.append(
+        Pir.Step(op = of.op),
+        [Operators.held(&c, at).value],
+        c.draft.code.no_values(),
+        c.draft.region,
+      )
+      return Checking.Found()
+    }
     address { return address(&c, first, node) }
     claim { return claimed(&c, first, node) }
     share {
