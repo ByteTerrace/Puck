@@ -9,9 +9,9 @@ import Leaks
 import PassTrials
 import Secrecy
 
-// A jump by a bit of a secret, a table read at a secret byte, a comparison of two tags that leaves at the first
-// difference, a division of a secret, and a loop that turns as often as a secret says.
-const told: [u8] = """
+/// A jump by a bit of a secret, a table read at a secret byte, a comparison of two tags that leaves at the first
+/// difference, a division of a secret, and a loop that turns as often as a secret says.
+export const told: [u8] = """
 module told
 
 fn @jumps(%k: secret u64, %to: ptr 8) -> () effect sim {
@@ -104,9 +104,9 @@ property(upper: bool) {
   counts.leaks > 0 and counts.leak == .jump and counts.bytes == 0
 }
 
-// What a pass would make of good steps if nothing held it back: an `and` of all answers that leaves the loop at the
-// first `false`, which is what `Loops.leave` does for a loop without secrets.
-const guarded: [u8] = """
+/// What a pass would make of good steps if nothing held it back: an `and` of all answers that leaves the loop at the
+/// first `false`, which is what `Loops.leave` does for a loop without secrets.
+export const guarded: [u8] = """
 module guarded
 
 fn @same(%a: ptr 8 hides secret u64 by %n, %b: ptr 8 hides secret u64 by %n, %n: u64) -> (secret bool) effect sim {
