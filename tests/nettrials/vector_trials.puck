@@ -1,9 +1,10 @@
-/// The published examples of signatures, worked out with the cipher of the system: the suite of Signature Version 4,
+/// The published examples of signatures, worked out with [Hmac] in a linked program: the suite of Signature Version 4,
 /// the examples in the documents of S3, RFC 4231, and the text that Shared Key signs.
 raw module VectorTrials
 import AwsCredentials
 import AzureSignatures
 import Credentials
+import Hmac
 import Jobs
 import Lists
 import Signatures4
@@ -25,33 +26,25 @@ export positional fn all(r: &TrialRuns.Run) {
   TrialRuns.end_job(&j)
 }
 
-// RFC 4231, section 4: cases 1, 2, 4 and 6.
+// RFC 4231, section 4: cases 1, 2, 4 and 6. [Hmac] has all seven beside it, where `puckc check` tries them.
 positional fn macs(r: &TrialRuns.Run, j: &Jobs.Job) {
   let key: &[u8] = j.room.zeros(131)
-  let mac = stack([u8; 32])
+  let mac = stack([u8; Hmac.mac_bytes])
   var good: u32 = 0
   for i in 0..min(length(key), 20) { key[i] = 0x0B }
-  if Surroundings.hmac(key[0..20] else "", "Hi There", &mac)
-      and j.room.hex(mac) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" {
-    good = sat(good + 1)
-  }
-  if Surroundings.hmac("Jefe", "what do ya want for nothing?", &mac)
-      and j.room.hex(mac) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" {
-    good = sat(good + 1)
-  }
+  Hmac.mac(key[0..20] else "", "Hi There", &mac)
+  if j.room.hex(mac) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" { good = sat(good + 1) }
+  Hmac.mac("Jefe", "what do ya want for nothing?", &mac)
+  if j.room.hex(mac) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" { good = sat(good + 1) }
   let data: &[u8] = j.room.zeros(50)
   for i in 0..length(data) { data[i] = 0xCD }
   for i in 0..min(length(key), 25) { key[i] = u8(i + 1) }
-  if Surroundings.hmac(key[0..25] else "", data, &mac)
-      and j.room.hex(mac) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b" {
-    good = sat(good + 1)
-  }
+  Hmac.mac(key[0..25] else "", data, &mac)
+  if j.room.hex(mac) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b" { good = sat(good + 1) }
   for i in 0..length(key) { key[i] = 0xAA }
-  if Surroundings.hmac(key, "Test Using Larger Than Block-Size Key - Hash Key First", &mac)
-      and j.room.hex(mac) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54" {
-    good = sat(good + 1)
-  }
-  TrialRuns.hold(&r, "HMAC-SHA-256 of the system: 4 cases of RFC 4231", good == 4, "a case differs")
+  Hmac.mac(key, "Test Using Larger Than Block-Size Key - Hash Key First", &mac)
+  if j.room.hex(mac) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54" { good = sat(good + 1) }
+  TrialRuns.hold(&r, "HMAC-SHA-256 of the library: 4 cases of RFC 4231", good == 4, "a case differs")
 }
 
 positional fn sign(
@@ -64,7 +57,7 @@ positional fn sign(
   service: [u8],
 ) -> [u8] {
   let key = stack([u8; 32])
-  if not Signatures4.signing_key(&j, secret, time, region, service, &key) { return "" }
+  Signatures4.signing_key(secret, time, region, service, &key)
   return Signatures4.signature(&j, key, Signatures4.string_to_sign(&j, time, scope, request))
 }
 
@@ -219,7 +212,7 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
   let bytes: &[u8] = j.room.zeros(66560)
   for i in 0..length(bytes) { bytes[i] = 'a' }
   let key = stack([u8; 32])
-  let _ = Signatures4.signing_key(&j, example_secret, time, "us-east-1", "s3", &key)
+  Signatures4.signing_key(example_secret, time, "us-east-1", "s3", &key)
   let plain = Signatures4.in_pieces(
     &j,
     key,
