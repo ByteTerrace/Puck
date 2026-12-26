@@ -128,7 +128,9 @@ export fn rotate_vector(q: float32x4, v: float32x3) -> float32x3 {
 // At a half turn any perpendicular axis works. This is the cross product of [u] with x or y, whichever is less aligned
 // with it. That one is at least 45 degrees from [u], so the product is not zero.
 fn opposite(u: unit64x3) -> unit64x4 {
-  let axis: unit64x3 = if abs(u.x) <= abs(u.y) then (0, u.z, -u.y) else (-u.z, 0, u.x)
+  // No lane of a direction is above 1, so nothing stops at 2.
+  let a: unit64x3 = abs(u)
+  let axis: unit64x3 = if a.x <= a.y then (0, u.z, -u.y) else (-u.z, 0, u.x)
   return normalized(q = (axis, 0))
 }
 
