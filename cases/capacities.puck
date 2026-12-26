@@ -71,6 +71,14 @@ fn deep(of: &Ring(N), at: u32 in 0..N) -> i64 depth at + 1 where N in 1..=64 {
   return wrap(of.of[at] + deep(of = &of, at = at - 1))
 }
 
+// What the type of a variable says is known of it, and of what is no greater than it.
+struct Bits { of: [u64; (N + 63) / 64] } where N in 1..=9999
+
+fn clear_through(of: &Bits(N), last: u32 in 0..N) where N in 1..=9999 {
+  let end: u32 in 0..(N + 63) / 64 = last / 64
+  for k in 0..=end { of.of[k] = 0 }
+}
+
 fn small(of: &Few(3)) -> u32 { return few(of = &of) }
 
 example {
@@ -88,6 +96,11 @@ example {
   set(of = &g, x = 4, y = 2, to = 8)
   cell(of = &g, x = 4, y = 2) == 8 and alive(of = &g) == 1
   g.cells[2][4] == 8 and size(Grid(5, 3)) == 15
+  let bits = stack(Bits(130))
+  bits.of[1] = 4
+  bits.of[2] = 5
+  clear_through(of = &bits, last = 127)
+  bits.of[1] == 0 and bits.of[2] == 5
   let k = stack(Keys(2))
   take(of = &k, byte = 1) and take(of = &k, byte = 1) and not take(of = &k, byte = 1)
 }

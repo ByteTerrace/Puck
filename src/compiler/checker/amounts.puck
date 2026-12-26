@@ -136,8 +136,8 @@ export positional fn know(c: &Checking.Checking, one: u32, type: u32) {
   if all[1] != 0 { c.learned.at_most(&c.draft, one, 0, value(&c, all[1]).value) }
 }
 
-/// Proves that [one], which goes into a place of [type], lies between its ends that hang on numbers left open. Those
-/// that are known were asked before.
+/// Proves that [one], which goes into a place of [type], lies between its ends that hang on numbers left open, and notes
+/// it. Those that are known were asked before.
 export positional fn hold(c: &Checking.Checking, one: Checking.Found, type: u32, node: u32) -> Checking.Found {
   let all = Capacities.by(&c, type)
   if length(all) != 2 or not c.goes_on() { return one }
@@ -167,5 +167,7 @@ export positional fn hold(c: &Checking.Checking, one: Checking.Found, type: u32,
     own.fresh = false
     own.after = c.draft.here()
   }
+  // What was proved of it here is known of it later, where the way to the proof may be too long.
+  if own.gives == .value and c.goes_on() { know(&c, own.value, type) }
   return own
 }
