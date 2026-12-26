@@ -1,0 +1,15 @@
+module Digests
+import Sha256
+import Sha384
+// The digest of a key is a secret, and the buffer for it has to say so.
+fn digest(key: [secret u8], out: &[u8; Sha256.digest_bytes]) {
+  Sha256.hash_secret(data = key, out = out)  // says SEC04 "This buffer is public"
+}
+// A function for public bytes takes no secret ones.
+fn told(key: [secret u8], out: &[u8; Sha256.digest_bytes]) {
+  Sha256.hash(data = key, out = out)  // says SEC04 "A view of secrets goes into a place"
+}
+// The digest of secret bytes is one of secrets, whichever function makes it.
+fn long(key: [secret u8], out: &[u8; Sha384.digest_bytes]) {
+  Sha384.hash(data = key, out = out)  // says SEC04
+}

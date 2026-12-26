@@ -27,11 +27,11 @@ const end_mark: u8 = 1 << (bits(u8) - 1)
 
 /// The state of a digest whose input comes in pieces. A new one is ready for [update].
 export struct Hasher {
-  state: [u64; state_words] = initial
+  state: [secret_as(B, u64); state_words] = initial
   total_bytes: u64          /// total input bytes
   buffered: u32            /// buffered bytes, less than a block
-  buffer: [u8; block_bytes]
-}
+  buffer: [B; block_bytes]
+} where B in any
 
 // The first 64 bits after the point of the cube roots of the first 80 primes, and of the square roots of the 9th to the
 // 16th prime (FIPS 180-4, 4.2.3 and 5.3.4).
@@ -42,13 +42,13 @@ const initial: [u64; state_words] = [for i in 0..state_words {
 
 // The four functions of FIPS 180-4, 4.1.3, that mix the bits of a word, which it writes as Σ0, Σ1, σ0 and σ1. The
 // distances are the standard's choice and follow from nothing.
-positional fn mixed_a(x: u64) -> u64 { return rotr(x, 28) ^ rotr(x, 34) ^ rotr(x, 39) }
-positional fn mixed_e(x: u64) -> u64 { return rotr(x, 14) ^ rotr(x, 18) ^ rotr(x, 41) }
-positional fn stretched_early(x: u64) -> u64 { return rotr(x, 1) ^ rotr(x, 8) ^ (x >> 7) }
-positional fn stretched_late(x: u64) -> u64 { return rotr(x, 19) ^ rotr(x, 61) ^ (x >> 6) }
+positional fn mixed_a(x: W) -> W where W in u64, secret u64 { return rotr(x, 28) ^ rotr(x, 34) ^ rotr(x, 39) }
+positional fn mixed_e(x: W) -> W where W in u64, secret u64 { return rotr(x, 14) ^ rotr(x, 18) ^ rotr(x, 41) }
+positional fn stretched_early(x: W) -> W where W in u64, secret u64 { return rotr(x, 1) ^ rotr(x, 8) ^ (x >> 7) }
+positional fn stretched_late(x: W) -> W where W in u64, secret u64 { return rotr(x, 19) ^ rotr(x, 61) ^ (x >> 6) }
 
 // Goes on with one block, of which [w] has a word of the schedule at every fourth place from [lane] on.
-fn rounds_of(words: &[u64; state_words], w: [u64; 4 * rounds], lane: u64 in 0..4) {
+fn rounds_of(words: &[W; state_words], w: [W; 4 * rounds], lane: u64 in 0..4) where W in u64, secret u64 {
   var a = words[0]
   var b = words[1]
   var c = words[2]
@@ -112,28 +112,32 @@ fn rounds_of(words: &[u64; state_words], w: [u64; 4 * rounds], lane: u64 in 0..4
   wrap(words[7] += h)
 }
 
-positional fn early_of_four(x: u64x4) -> u64x4 { return ((x >> 1) | (x << 63)) ^ ((x >> 8) | (x << 56)) ^ (x >> 7) }
-positional fn late_of_four(x: u64x4) -> u64x4 { return ((x >> 19) | (x << 45)) ^ ((x >> 61) | (x << 3)) ^ (x >> 6) }
+positional fn early_of_four(x: Wx4) -> Wx4 where W in u64, secret u64 {
+  return ((x >> 1) | (x << 63)) ^ ((x >> 8) | (x << 56)) ^ (x >> 7)
+}
+positional fn late_of_four(x: Wx4) -> Wx4 where W in u64, secret u64 {
+  return ((x >> 19) | (x << 45)) ^ ((x >> 61) | (x << 3)) ^ (x >> 6)
+}
 
 // The schedules of four blocks, which do not depend on each other, a lane for each.
-fn schedule_four(data: [u8; 4 * block_bytes], w: &[u64; 4 * rounds]) {
+fn schedule_four(data: [B; 4 * block_bytes], w: &[secret_as(B, u64); 4 * rounds]) where B in u8, secret u8 {
   for i in 0..block_words {
     for lane in 0..4 { w[4 * i + lane] = bswap(load(u64, data[lane * block_bytes + i * word_bytes..])) }
   }
   for t in block_words..rounds {
-    let next = wrap(
-      load(u64x4, w[4 * (t - 16)..])
-          + early_of_four(load(u64x4, w[4 * (t - 15)..]))
-          + load(u64x4, w[4 * (t - 7)..])
-          + late_of_four(load(u64x4, w[4 * (t - 2)..])),
-    )
-    store(u64x4, w[4 * t..], next)
+    // The sum of 6.4.2, step 1, term by term: the words that are mixed have a name whose type says that they are
+    // secrets where the bytes are, and each is read where the sum comes to it.
+    let first = load(u64x4, w[4 * (t - 16)..])
+    let early: secret_as(B, u64x4) = load(u64x4, w[4 * (t - 15)..])
+    let second = wrap(first + early_of_four(early) + load(u64x4, w[4 * (t - 7)..]))
+    let late: secret_as(B, u64x4) = load(u64x4, w[4 * (t - 2)..])
+    store(u64x4, w[4 * t..], wrap(second + late_of_four(late)))
   }
 }
 
 // Does [compress] for as many blocks as go by four, and returns what is left.
-fn compress_fours(words: &[u64; state_words], data: [u8]) -> [u8] {
-  let w = stack([u64; 4 * rounds])
+fn compress_fours(words: &[secret_as(B, u64); state_words], data: [B]) -> [B] where B in u8, secret u8 {
+  let w = stack([secret_as(B, u64); 4 * rounds])
   var rest = data
   while length(rest) >= 4 * block_bytes bound Views.most {
     schedule_four(data = rest[0..4 * block_bytes], w = &w)
@@ -144,8 +148,8 @@ fn compress_fours(words: &[u64; state_words], data: [u8]) -> [u8] {
 }
 
 // Compresses the complete blocks of [data] into [words] and returns the tail.
-fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
-  let w = stack([u64; rounds])
+fn compress(words: &[secret_as(B, u64); state_words], data: [B]) -> [B] where B in u8, secret u8 {
+  let w = stack([secret_as(B, u64); rounds])
   var rest = data
   while length(rest) >= block_bytes bound 4 {
     let block = rest[0..block_bytes]
@@ -187,11 +191,27 @@ fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
   return rest
 }
 
-/// Writes the SHA-384 digest of [data] to [out].
-export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  let h = stack(Hasher)
+/// Writes the SHA-384 digest of [data] to [out]. The digest of secret bytes is a secret: then the time that it takes
+/// and the memory that it touches depend on the length of [data] alone, and nothing of [data] is left in the frame.
+export fn hash(data: [B], out: &[B; digest_bytes]) where B in u8, secret u8 {
+  let h = stack(Hasher(B))
   h.update(data)
   h.finish(out)
+}
+
+// Secret bytes give the digest of the same bytes where all may read them.
+property(seed: u64, count: u32 in 0..=longest) {
+  let known = stack([u8; longest])
+  let data = stack([B; longest])
+  for i in 0..longest {
+    known[i] = u8(wrap(seed * (i + 1)) >> (bits(u64) - bits(u8)))
+    data[i] = known[i]
+  }
+  let plain = stack([u8; digest_bytes])
+  let whole = stack([B; digest_bytes])
+  hash(data = known[0..count], out = plain)
+  hash(data = data[0..count], out = whole)
+  plain == reveal(whole)
 }
 
 workload short(n: u32 in 20..=60) {
@@ -211,14 +231,30 @@ workload long(n: u32 in 3900..=4096) {
 }
 
 /// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
-export fn begin(h: &Hasher) {
+export fn begin(h: &Hasher(B)) where B in u8, secret u8 {
   h.state = initial
   h.total_bytes = 0
   h.buffered = 0
 }
 
-/// Feeds [data] into [h]. Keep the total below 2^64 bytes so the byte count fits in `u64`.
-export fn update(h: &Hasher, data: [u8]) {
+// A hasher that begins again in the middle of a message gives what a new one gives.
+property(seed: u64, count: u32 in 0..=longest, before: u32 in 0..=longest) {
+  let data = stack([B; longest])
+  for i in 0..longest { data[i] = u8(wrap(seed * (i + 1)) >> (bits(u64) - bits(u8))) }
+  let whole = stack([B; digest_bytes])
+  let again = stack([B; digest_bytes])
+  hash(data = data[0..count], out = whole)
+  let h = stack(Hasher(B))
+  h.update(data[0..before])
+  h.begin()
+  h.update(data[0..count])
+  h.finish(again)
+  reveal(whole == again)
+}
+
+/// Feeds [data] into [h]. Keep the total below 2^64 bytes so the byte count fits in `u64`. Public bytes may go into a
+/// hasher of secret ones, and count as secrets from there on.
+export fn update(h: &Hasher(B), data: [B]) where B in u8, secret u8 {
   wrap(h.total_bytes += length(data))
   var rest = data
   let used = h.buffered % block_bytes
@@ -241,8 +277,34 @@ export fn update(h: &Hasher, data: [u8]) {
   h.buffered = left
 }
 
+// Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before: a new one,
+// one that begins again in the middle, and one that is finished are alike.
+property(seed: u64, count: u32 in 0..=longest, most: u32 in 1..=longest / 2) {
+  let data = stack([B; longest])
+  for i in 0..longest { data[i] = u8(wrap(seed * (i + 1)) >> (bits(u64) - bits(u8))) }
+  let h = stack(Hasher(B))
+  h.update(data[0..most])
+  h.begin()
+  h.update(data[0..0])
+  var at: u32 = 0
+  while at < count bound longest {
+    let next = min(at + 1 + (wrap(seed * (at + 1)) >> bits(u32)) % most, count)
+    h.update(data[at..next])
+    at = next
+  }
+  let whole = stack([B; digest_bytes])
+  let pieces = stack([B; digest_bytes])
+  hash(data = data[0..count], out = whole)
+  h.finish(pieces)
+  reveal(whole == pieces)
+
+  h.update(data[0..count])
+  h.finish(pieces)
+  reveal(whole == pieces)
+}
+
 /// Writes the digest of what [h] was given to [out], and makes [h] ready for a new one.
-export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
+export fn finish(h: &Hasher(B), out: &[B; digest_bytes]) where B in u8, secret u8 {
   let message_bits = u128(h.total_bytes) * bits(u8)
   let used = h.buffered % block_bytes
   // The end mark and zeros, up to the place of the length in this block or in the next, and the length.
@@ -256,38 +318,29 @@ export fn finish(h: &Hasher, out: &[u8; digest_bytes]) {
   h.begin()
 }
 
+// A hasher that is finished is a new one: the next digest is of what comes after.
+property(seed: u64, count: u32 in 0..=longest, first: u32 in 0..=longest) {
+  let data = stack([B; longest])
+  for i in 0..longest { data[i] = u8(wrap(seed * (i + 1)) >> (bits(u64) - bits(u8))) }
+  let whole = stack([B; digest_bytes])
+  let after = stack([B; digest_bytes])
+  let h = stack(Hasher(B))
+  h.update(data[0..first])
+  h.finish(after)
+  hash(data = data[0..first], out = whole)
+  reveal(whole == after)
+  h.update(data[0..count])
+  h.finish(after)
+  hash(data = data[0..count], out = whole)
+  reveal(whole == after)
+}
+
 // The longest message of the tests, of more than four blocks.
 const longest: u32 = 600
 
 // Whether [digest] is what [words] say, the first byte the highest of the first word, as FIPS 180-4 writes a digest.
 fn is(digest: [u8; digest_bytes], words: [u64; digest_words]) -> bool {
   return all(for i in 0..digest_words { bswap(load(u64, digest[i * word_bytes..])) == words[i] })
-}
-
-// Input in pieces of up to [most] bytes gives what the whole gives, whatever the hasher was used for before: a new one,
-// one that begins again in the middle, and one that is finished are alike.
-property(seed: u64, count: u32 in 0..=longest, most: u32 in 1..=longest / 2) {
-  let data = stack([u8; longest])
-  for i in 0..longest { data[i] = u8(wrap(seed * (i + 1)) >> (bits(u64) - bits(u8))) }
-  let h = stack(Hasher)
-  h.update(data[0..most])
-  h.begin()
-  h.update("")
-  var at: u32 = 0
-  while at < count bound longest {
-    let next = min(at + 1 + (wrap(seed * (at + 1)) >> bits(u32)) % most, count)
-    h.update(data[at..next])
-    at = next
-  }
-  let whole = stack([u8; digest_bytes])
-  let pieces = stack([u8; digest_bytes])
-  hash(data = data[0..count], out = whole)
-  h.finish(pieces)
-  whole == pieces
-
-  h.update(data[0..count])
-  h.finish(pieces)
-  whole == pieces
 }
 
 // The messages of NIST's examples for SHA-384, and what it gives for them.
@@ -316,7 +369,7 @@ example {
   hash(data = two_blocks, out = out)
   is(digest = out, words = of_two_blocks)
 
-  let h = stack(Hasher)
+  let h = stack(Hasher(u8))
   let some = stack([u8; thousand])
   for i in 0..thousand { some[i] = 'a' }
   for _ in 0..thousand { h.update(some) }
@@ -330,4 +383,25 @@ example {
   }
   h.finish(out)
   is(digest = out, words = of_each_length)
+}
+
+// The same messages as secrets, and the same digests.
+example {
+  let out = stack([secret u8; digest_bytes])
+  let some = stack([secret u8; thousand])
+  Views.copy(to = some, from = "abc")
+  hash(data = some[0..3], out = out)
+  is(digest = reveal(out), words = of_abc)
+  Views.copy(to = some, from = two_blocks)
+  hash(data = some[0..length(two_blocks)], out = out)
+  is(digest = reveal(out), words = of_two_blocks)
+
+  let h = stack(Hasher(secret u8))
+  for i in 0..thousand { some[i] = wrap(u8(i)) }
+  for n in 0..=longest {
+    hash(data = some[0..n], out = out)
+    h.update(out)
+  }
+  h.finish(out)
+  is(digest = reveal(out), words = of_each_length)
 }

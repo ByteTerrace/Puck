@@ -13,7 +13,7 @@ export const digest_bytes: u64 = 20
 const block_bytes: u64 = 64
 
 // Compresses the complete blocks of [data] into [state] and returns the tail.
-positional fn compress(state: &[u32; 5], data: [u8]) -> [u8] {
+positional fn compress(state: &[secret_as(B, u32); 5], data: [B]) -> [B] where B in u8, secret u8 {
   var rest = data
   while length(rest) >= block_bytes bound Views.most {
     mix(state, rest[0..block_bytes])
@@ -22,8 +22,8 @@ positional fn compress(state: &[u32; 5], data: [u8]) -> [u8] {
   return rest
 }
 
-positional fn mix(state: &[u32; 5], block: [u8; block_bytes]) {
-  let w = stack([u32; 80])
+positional fn mix(state: &[secret_as(B, u32); 5], block: [B; block_bytes]) where B in u8, secret u8 {
+  let w = stack([secret_as(B, u32); 80])
   for i in 0..16 { w[i] = bswap(load(u32, block[i * 4..])) }
   for i in 16..80 { w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1) }
   var a = state[0]
@@ -131,14 +131,34 @@ workload long(n: u32 in 3900..=4096) {
   hash(data = stack([u8; 4096])[0..n], out = stack([u8; digest_bytes]))
 }
 
+/// Does what [hash] does for bytes that are secrets: their digest is a secret too. The time that it takes and the
+/// memory that it touches depend on the length of [data] alone, and nothing of [data] is left in the frame. It works
+/// without the SHA instructions of the processor, which are for public bytes here.
+export fn hash_secret(data: [secret u8], out: &[secret u8; digest_bytes]) { digest(data, out) }
+
+// Secret bytes give the digest of the same bytes where all may read them.
+property(seed: u64, count: u32 in 0..=200) {
+  let data = stack([u8; 200])
+  let hidden = stack([secret u8; 200])
+  for i in 0..200 {
+    data[i] = u8(wrap(seed * (i + 1)) >> 56)
+    hidden[i] = data[i]
+  }
+  let plain = stack([u8; digest_bytes])
+  let kept = stack([secret u8; digest_bytes])
+  hash(data = data[0..count], out = plain)
+  hash_secret(data = hidden[0..count], out = kept)
+  plain == reveal(kept)
+}
+
 const start: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
 
 // Each way is a function by itself. So whatever calls the first cannot come to an instruction of SHA, and is tried as
 // machine code also where there are none.
-positional fn digest(data: [u8], out: &[u8; digest_bytes]) {
-  let state = stack([u32; 5])
+positional fn digest(data: [B], out: &[B; digest_bytes]) where B in u8, secret u8 {
+  let state = stack([secret_as(B, u32); 5])
   state = start
-  let last = stack([u8; 2 * block_bytes])
+  let last = stack([B; 2 * block_bytes])
   let end = finished(last, compress(state, data), length(data))
   let _ = compress(state, last[0..end])
   write(out, state)
@@ -154,7 +174,8 @@ positional fn digest_sha_ni(data: [u8], out: &[u8; digest_bytes]) {
 }
 
 // Writes the last one or two blocks of a message of [count] bytes, of which [rest] is left, and returns how long they are.
-positional fn finished(last: &[u8; 2 * block_bytes], rest: [u8], count: u64) -> u64 in 0..=2 * block_bytes {
+positional fn finished(last: &[B; 2 * block_bytes], rest: [B], count: u64) -> u64 in 0..=2
+    * block_bytes where B in u8, secret u8 {
   let used = length(rest) % block_bytes
   Views.copy(to = last, from = rest[0..used])
   last[used] = 0x80
@@ -163,7 +184,7 @@ positional fn finished(last: &[u8; 2 * block_bytes], rest: [u8], count: u64) -> 
   return end
 }
 
-positional fn write(out: &[u8; digest_bytes], state: [u32; 5]) {
+positional fn write(out: &[B; digest_bytes], state: [secret_as(B, u32); 5]) where B in u8, secret u8 {
   for i in 0..5 { store(u32, out[i * 4..], bswap(state[i])) }
 }
 
@@ -218,6 +239,19 @@ example {
   for nth in 0..messages {
     digest(message(nth, data), out)
     gives(nth = nth, out = out)
+  }
+}
+// The same messages as secrets, and the same digests.
+example {
+  let data = stack([u8; 640])
+  let hidden = stack([secret u8; 640])
+  let out = stack([secret u8; digest_bytes])
+  for nth in 0..messages {
+    let text = message(nth, data)
+    let count = min(length(text), length(hidden))
+    Views.copy(to = hidden, from = text[0..count])
+    hash_secret(data = hidden[0..count], out = out)
+    gives(nth = nth, out = reveal(out))
   }
 }
 example {

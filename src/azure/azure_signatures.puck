@@ -11,6 +11,7 @@ import Credentials
 import Dates
 import Http
 import HttpRequests
+import Hmac
 import Jobs
 import Lists
 import Secrets
@@ -95,12 +96,15 @@ positional fn decoded(j: &Jobs.Job, text: [u8]) -> [u8] {
   return Urls.decode(text = text, form = false, to = &to) else ""
 }
 
-/// Returns the signature of [text] under [key], both as the service has them: in Base64.
+/// Returns the signature of [text] under [key], both as the service has them: in Base64. An empty text if [key] is no
+/// Base64, or if the job has no memory.
 export positional fn sign(j: &Jobs.Job, key: [u8], text: [u8]) -> [u8] {
   let bytes: &[u8] = j.room.zeros(length(key))
   let own = Base64.decode(text = key, to = &bytes, form = .plain) else ""
-  let mac = stack([u8; 32])
-  if length(own) == 0 or not Surroundings.hmac(own, text, &mac) { return "" }
+  if length(own) == 0 { return "" }
+  // The signature goes with the request, for all to read.
+  let mac = stack([u8; Hmac.mac_bytes])
+  Hmac.mac_revealed(own, text, &mac)
   let to: &[u8] = j.room.zeros(44)
   return Base64.encode(bytes = mac, to = &to, form = .plain) else ""
 }
@@ -176,7 +180,7 @@ fn apply_key(job: ptr, own: ptr, want: ptr, request: ptr, grant: ptr) -> u32 {
   let text = string_to_sign(&j, account.name, message.method, &url, message.headers, length(message.body))
   let signature = sign(&j, Secrets.reveal(Credentials.grant_at(grant)[0].value), text)
   if signature == "" {
-    let _ = j.fail(.unsupported, ["shared key: the system has no HMAC"])
+    let _ = if j.room.short then j.short() else j.fail(.wrong, ["shared key: the key of the account is no Base64"])
     return 0
   }
   Credentials.put_header(&j, &asked, "Authorization", j.room.joined(["SharedKey ", account.name, ":", signature]))
@@ -345,7 +349,7 @@ positional fn put(j: &Jobs.Job, to: &Lists.List(u8), name: [u8], value: [u8]) {
 }
 
 /// Returns the parameters of a signature for [t], signed with [key], the key of the account or that of [d], which has
-/// no object for the first. An empty text if the system could not sign.
+/// no object for the first. An empty text if [key] is no Base64, or if the job has no memory.
 export positional fn signed(j: &Jobs.Job, t: &Terms, d: &Delegation, key: [u8]) -> [u8] {
   let is_delegated = d.object != ""
   let signature = sign(&j, key, if is_delegated then delegation_text(&j, &t, &d) else service_text(&j, &t))
