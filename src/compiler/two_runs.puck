@@ -26,7 +26,8 @@ import Supplies
 /// rsp, rbp, rsi, rdi and r8 to r15 held in front of it, in the order of their numbers in machine code.
 export const record_words: u32 = 17
 
-// Where the stack pointer and the first argument of a function stand in the words of an instruction.
+// Where rcx, the stack pointer and rdi, the first argument of a function, stand in the words of an instruction.
+const count_register: u32 = 2
 const stack_pointer: u32 = 5
 const first_given: u32 = 8
 // No memory that a program can reach lies below this address, on Windows and on Linux. A number that a `reveal` is
@@ -89,8 +90,12 @@ positional fn worked_on(i: Instructions.Step, word: u64) -> u64 {
 }
 
 // Whether [i] takes the same time in both runs, as far as the general registers say: one whose time does not depend on
-// its operands always does.
+// its operands always does, but for a shift by `cl`, which can take another time for a count of zero
+// ([Instructions.timing]).
 positional fn same_operands(i: Instructions.Step, a: [u64], b: [u64]) -> bool {
+  let row = Instructions.rows[i.row] else { return true }
+  let counts = any(for k in 0..4 { (row.operands >> (16 * k)) & 0xFF == 'c' })
+  if counts and (a[count_register] else 0) & 0xFF != (b[count_register] else 0) & 0xFF { return false }
   let timing = Instructions.timing(of = i)
   if timing == .listed or timing == .kin or timing == .none { return true }
   let reads = Instructions.uses(of = i).reads
@@ -197,8 +202,8 @@ positional fn put(to: &[u64], k: u32, at: u64, registers: [u64; 16]) {
   for number in 0..16u32 { to[from + 1 + number] = registers[number] else { return } }
 }
 
-// `mov rax, [rdi + 8*rsi]`, `div rcx`, `jne` over the next, `push rbx`, `ret`, the routine of a `reveal`, and two that
-// name memory at `[r8 + 8]` and do not touch it.
+// `mov rax, [rdi + 8*rsi]`, `div rcx`, `jne` over the next, `push rbx`, `ret`, the routine of a `reveal`, two that name
+// memory at `[r8 + 8]` and do not touch it, and a shift by `cl`.
 const sample: [u8] = [
   0x48, 0x8B, 0x04, 0xF7,                     // 0: `mov rax, [rdi + 8*rsi]`
   0x48, 0xF7, 0xF1,                           // 4: div rcx
@@ -208,7 +213,8 @@ const sample: [u8] = [
   0x48, 0x89, 0xF8,                           // 11: mov rax, rdi
   0xC3,                                       // 14: ret
   0x49, 0x8D, 0x40, 0x08,                     // 15: `lea rax, [r8 + 8]`
-  0x41, 0x0F, 0x1F, 0x40, 0x08                // 19: `nop dword ptr [r8 + 8]`
+  0x41, 0x0F, 0x1F, 0x40, 0x08,               // 19: `nop dword ptr [r8 + 8]`
+  0x48, 0xD3, 0xE0                            // 24: shl rax, cl
 ]
 
 // Two runs of the first three instructions with the same registers but for [changed], which holds [one] in the first
@@ -291,4 +297,15 @@ example {
   held[7] = 128
   put(&second, 2, base, held)
   compare(Code(bytes = sample, base = base), first, second) == Found(what = .address, at = base, compared = 3)
+  // What a shift works on can differ, and its count cannot: only the low byte of rcx is that.
+  held[0] = 1
+  held[1] = 0x103
+  put(&first, 2, base + 24, held)
+  held[0] = 2
+  held[1] = 0x203
+  put(&second, 2, base + 24, held)
+  compare(Code(bytes = sample, base = base), first, second) == Found(compared = 3)
+  held[1] = 0x204
+  put(&second, 2, base + 24, held)
+  compare(Code(bytes = sample, base = base), first, second) == Found(what = .operand, at = base + 24, compared = 3)
 }

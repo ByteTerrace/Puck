@@ -1072,9 +1072,14 @@ export positional fn hides(c: &Checking.Checking, i: &Inputs) -> bool {
 // What the seed of the secrets that are drawn anew has, so that they are others than those of the inputs.
 const anew: u64 = 1 << 57
 
-/// Has [to] be [from] with each of its secrets drawn anew ([hides]), the same ones each time for one [nth]. What is
-/// public stays, and so does the length of each view. Returns `false` if no secret came out as another number, or the
-/// facts do not allow what was drawn.
+/// In how many ways [with_other_secrets] makes other secrets.
+export const other_ways: u32 = 4
+
+/// Has [to] be [from] with other secrets ([hides]), the same ones each time for one [nth]. What is public stays, and so
+/// does the length of each view. The secrets are drawn anew, or by [nth] all of them are the first of them, as two tags
+/// are that are the same, or all are the least number of their type, or all the greatest: what a function does only for
+/// such secrets shows beside an input that was drawn. Returns `false` if no secret came out as another number, or the
+/// facts do not allow what was made.
 export positional fn with_other_secrets(
   c: &Checking.Checking,
   i: &Inputs,
@@ -1085,11 +1090,15 @@ export positional fn with_other_secrets(
 ) -> bool {
   let d = stack(Dice)
   for again in 0..most_again {
+    // The ways that draw nothing are tried once, and then the secrets are drawn.
+    let way = if again == 0 then nth % other_ways else 0
     d.chance = SplitMix64.Stream(seed = wrap(nth + (u64(again) << 40)) | anew)
     d.last = 0
     Edited.empty(&d.near, true)
     copy(&r, &from, &to)
     var differs = false
+    var is_first = true
+    var first: u256 = 0
     for k in 0..i.items.count {
       let one = i.items.get(k) else { break }
       let run = to.runs.get(k) else { break }
@@ -1098,8 +1107,14 @@ export positional fn with_other_secrets(
             else one
         if not is_hidden(&c, part) { continue }
         let at = i64(run.at) + n
-        let now = draw(&i, &r, &d, part)
-        if now != (to.numbers.get(at) else now) { differs = true }
+        let was = to.numbers.get(at) else 0
+        if is_first { first = was }
+        is_first = false
+        let now = if way == 1 then within(part, first)
+            else if way == 2 then part.low
+            else if way == 3 then wrap(part.low + part.span)
+            else draw(&i, &r, &d, part)
+        if now != was { differs = true }
         let _ = to.numbers.set(index = at, item = now)
       }
     }

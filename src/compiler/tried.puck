@@ -13,11 +13,11 @@
 ///
 /// A `property` whose parameters have secrets (`secret u8`, an array or a view of such, a struct with one) says with
 /// them what a function may not tell. So its machine code runs twice more for each of its first inputs, one instruction
-/// at a time: once with the input, and once with the same input but for its secrets, which are drawn anew. The two runs
-/// have to be the same in all that somebody could see who measures time or watches memory ([TwoRuns]). The checks of
-/// the compiler prove that of all inputs, and this tries the checks: a difference is a fault of `puckc`. It takes a
-/// host that can stop behind each instruction ([TrialCode.Host.traces]), so neither the interpreter nor WebAssembly is
-/// tried this way, and [Told.twice] counts the blocks that were.
+/// at a time: once with the input, and once with the same input but for its secrets, which are others
+/// ([Drawn.with_other_secrets]). The two runs have to be the same in all that somebody could see who measures time or
+/// watches memory ([TwoRuns]). The checks of the compiler prove that of all inputs, and this tries the checks: a
+/// difference is a fault of `puckc`. It takes a host that can stop behind each instruction ([TrialCode.Host.traces]),
+/// so neither the interpreter nor WebAssembly is tried this way, and [Told.twice] counts the blocks that were.
 module Tried
 import Checking
 import Claimed
@@ -69,10 +69,11 @@ const enough: u32 = 32
 // For how many the instructions of a block run one at a time, if they do. The same code runs for most of the others.
 const most_stepped: u64 = 4
 const most_drawn: u64 = 64 * Drawn.cases
-// How many inputs of a block that takes secrets run twice, with the secrets drawn anew for the second run. Each is
-// two calls for each instruction set, every instruction of which the system stops behind, so a few have to do: a
-// function that lets a bit of a secret decide shows it for half of them.
-const most_twice: u32 = 4
+// How many inputs of a block that takes secrets run twice, with other secrets the second time. Each is two calls for
+// each instruction set, every instruction of which the system stops behind, so a few have to do: one for each way in
+// which the secrets become others. A function that lets a bit of a secret decide shows it for half of them, and one
+// that leaves a comparison at the first difference shows it where all secrets are the same number.
+const most_twice: u32 = Drawn.other_ways
 
 // How many inputs met each condition of an `identity`, and which of them no input can meet.
 struct Met {
@@ -815,7 +816,7 @@ export positional fn try_block(
 struct Twice { differs: bool = false fails: u32 = nowhere }
 
 // Runs the machine code of the block twice in each image, one instruction at a time: with [now], for which it holds,
-// and with [other], which becomes [now] with its secrets drawn anew. The two runs have to be the same ([TwoRuns]).
+// and with [other], which becomes [now] with other secrets. The two runs have to be the same ([TwoRuns]).
 positional fn try_twice(
   c: &Checking.Checking,
   room: &Supplies.Supply,

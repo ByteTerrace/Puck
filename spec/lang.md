@@ -1474,12 +1474,13 @@ block makes with `stack` lies among others in its frame, where nobody sees an ac
 
 A `property` whose parameters have numbers of a `secret` type says what its functions may not tell. For its first
 four inputs the machine code runs twice more, one instruction at a time: with the input, and with the same input but
-for its secrets, which are drawn anew. The [two runs](../src/compiler/two_runs.puck) must take the same instructions,
-reach memory at the same addresses, and give each instruction whose time depends on its operands the same ones, up to
-20,000 instructions. A difference fails the block (`X004`) with both inputs and the instruction, and is a fault of
-`puckc`, whose checks accepted the code. What `reveal` gives is public: behind one that gives the two runs different
-numbers, or a view, nothing is compared. Neither the interpreter nor WebAssembly is tried this way, and `check` says
-how many blocks were. [A case](../cases/secrets-run-twice.puck) has such blocks.
+for its secrets, which are drawn anew, then all the same number, all the least and all the greatest of their type.
+The [two runs](../src/compiler/two_runs.puck) must take the same instructions, reach memory at the same addresses,
+and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A difference
+fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks accepted the
+code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view, nothing is
+compared. Neither the interpreter nor WebAssembly is tried this way, and `check` says how many blocks were.
+[A case](../cases/secrets-run-twice.puck) has such blocks.
 
 ### What is the same
 
