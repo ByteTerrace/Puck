@@ -160,6 +160,7 @@ positional fn is_passed(kind: Grammar.SyntaxKind) -> bool {
       or kind == .ViewType
       or kind == .ReferenceType
       or kind == .MaybeType
+      or kind == .SecretType
       or kind == .Text
 }
 

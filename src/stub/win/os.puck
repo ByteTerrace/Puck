@@ -1238,6 +1238,9 @@ export fn times_asked() -> u32 { return atomic_add(u32, address(Quit(address(qui
 const stack_pointer_at: u64 = 152
 const instruction_pointer_at: u64 = 248
 const flags_at: u64 = 68
+// Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi and R8 to R15 follow each other there, as their numbers do in machine code.
+const registers_at: u64 = 120
+const register_order: [u8] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 const context_bytes: u64 = 1232               // Behind it is a CONTEXT_EX.
 // Exception codes (winnt.h).
 enum Exception: u32 {
@@ -1286,6 +1289,8 @@ foreign win64 {
         next = registers + instruction_pointer_at,
         flags = registers + flags_at,
         free = free_below(registers = registers),
+        registers = registers + registers_at,
+        order = address(register_order),
       )
       return if is_ours then -1 else 0
     }

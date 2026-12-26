@@ -2017,7 +2017,7 @@ example {
 // Runs the step that the current call stands at, the long way.
 positional fn run(r: &Run, from: &Memory.Source) -> Stop {
   let op = (r.body.steps[r.now.at] else Pir.Step()).op
-  if u8(op) >= u8(Pir.Op.call) and op != .pause { return r.leads(&from) }
+  if u8(op) >= u8(Pir.Op.call) and op != .pause and op != .reveal { return r.leads(&from) }
   let is_worked = u8(op) < u8(Pir.Op.load) and op != .constant and op != .disjoint
   // No other thread is there to wait for.
   let stop = if op == .pause then .none else if is_worked then r.works() else r.reaches()
@@ -2144,6 +2144,12 @@ positional fn reaches(r: &Run) -> Stop {
     }
   } else if op == .keep_stores {
     // Every store is made here.
+  } else if op == .erase {
+    r.asked = x
+    let all = r.bytes(x, wrap(u64(y))) else { return .astray }
+    Views.fill(to = all, value = 0)
+  } else if op == .reveal {
+    for k in 0..u32(row.lanes) { lanes[u64(row.to) + k] = lanes[u64(row.a) + k] else 0 else { return .unknown } }
   } else if op == .stamp {
     // No processor has anything that code could ask for.
     r.asked = moved(x, row.number)

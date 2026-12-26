@@ -1,0 +1,5 @@
+module Rooms
+fn kept(key: secret u32, own: &[u32; 4]) -> secret u32 {
+  own[0] = 1
+  return wrap(key + own[0])
+}

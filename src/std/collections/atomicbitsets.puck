@@ -192,7 +192,7 @@ property(steps: [u32]) {
     let number = (step >> 1) % 128 * 37 % most
     let on = step & 1 == 0
     set.put(number = number, on = on)
-    if on { BitSets.add(to = same, number = number) } else { BitSets.remove(from = same, number = number) }
+    BitSets.set(of = same, number = number, on = on)
     set.contains(number) == on
   }
   set.is_empty() == BitSets.is_empty(of = same)

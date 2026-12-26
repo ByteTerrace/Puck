@@ -53,12 +53,12 @@ export enum Does: u8 {
   set_count = 36
   set_first = 37
   set_next = 38
-  set_meets = 39
-  set_holds = 40
-  set_shared = 41
-  set_join = 42
-  set_keep = 43
-  set_drop = 44
+  set_intersects = 39
+  set_is_subset = 40
+  set_intersection_count = 41
+  set_union = 42
+  set_intersection = 43
+  set_difference = 44
   bytes_equal = 45
   bytes_less = 46
   bytes_zero = 47
@@ -129,6 +129,13 @@ export enum Does: u8 {
   widths_back = 109  // from the end on,
   widths_crossed = 110  // or the other way round.
   widths_total = 111  // Adds up in that width.
+  // More of sets, of which only the first writes.
+  set_symmetric = 112
+  set_equal = 113
+  set_last = 114
+  set_previous = 115
+  set_first_absent = 116
+  set_next_absent = 117
 }
 
 enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swapped = 6 }
@@ -232,12 +239,12 @@ const shapes: [Shape] = [
   Shape(does = .set_count, text = "return BitSets.count(of = #a)", of = .words),
   Shape(does = .set_first, text = "return BitSets.first(of = #a) else 99999", of = .words),
   Shape(does = .set_next, text = "return BitSets.next(of = #a, after = #d * 97) else 99999", of = .words),
-  Shape(does = .set_meets, text = "return if BitSets.meets(a = #a, b = #b) then 1 else 2", of = .words),
-  Shape(does = .set_holds, text = "return if BitSets.holds(all = #a, of = #b) then 1 else 2", of = .words),
-  Shape(does = .set_shared, text = "return BitSets.shared(a = #a, b = #b)", of = .words),
-  Shape(does = .set_join, text = "BitSets.join(to = #a, more = #b)\n  return 0", of = .words),
-  Shape(does = .set_keep, text = "BitSets.keep(of = #a, only = #b)\n  return 0", of = .words),
-  Shape(does = .set_drop, text = "BitSets.drop(from = #a, those = #b)\n  return 0", of = .words),
+  Shape(does = .set_intersects, text = "return if BitSets.intersects(a = #a, b = #b) then 1 else 2", of = .words),
+  Shape(does = .set_is_subset, text = "return if BitSets.is_subset(a = #b, of = #a) then 1 else 2", of = .words),
+  Shape(does = .set_intersection_count, text = "return BitSets.intersection_count(a = #a, b = #b)", of = .words),
+  Shape(does = .set_union, text = "BitSets.union_with(to = #a, other = #b) else { return 3 }\n  return 0", of = .words),
+  Shape(does = .set_intersection, text = "BitSets.intersect_with(of = #a, other = #b)\n  return 0", of = .words),
+  Shape(does = .set_difference, text = "BitSets.difference_with(from = #a, other = #b)\n  return 0", of = .words),
   Shape(does = .bytes_equal, text = "return if Views.equal(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_less, text = "return if Views.is_less(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_zero, text = "return if Views.is_zero(of = #a) then 1 else 2", of = .bytes),
@@ -413,7 +420,17 @@ const shapes: [Shape] = [
   Shape(
     does = .widths_total,
     text = "var s: #X = 0\n  for i in 0..#m { s = wrap(s + wrap(#X(#a[i])) * 3) }\n  return wrap(u32(s)) ^ wrap(u32(s >> #E))",
-  )
+  ),
+  Shape(
+    does = .set_symmetric,
+    text = "BitSets.symmetric_difference_with(of = #a, other = #b) else { return 3 }\n  return 0",
+    of = .words,
+  ),
+  Shape(does = .set_equal, text = "return if BitSets.equal(a = #a, b = #b) then 1 else 2", of = .words),
+  Shape(does = .set_last, text = "return BitSets.last(of = #a) else 99999", of = .words),
+  Shape(does = .set_previous, text = "return BitSets.previous(of = #a, before = #d * 97) else 99999", of = .words),
+  Shape(does = .set_first_absent, text = "return BitSets.first_absent(of = #a) else 99999", of = .words),
+  Shape(does = .set_next_absent, text = "return BitSets.next_absent(of = #a, after = #d * 97) else 99999", of = .words)
 ]
 
 // What a row of another width gets, of numbers of twice the bits where the type may not hold them,
@@ -846,8 +863,12 @@ positional fn beat(p: &Program, one: Row, i: u32) -> u64 {
   return if one.pick % 4 != 2 or i & beat_bits(one) == own then p.hit else third_of(&p, one)
 }
 
-positional fn is_of_widths(does: Does) -> bool { return u8(does) >= u8(Does.widths_put) }
-positional fn is_picker(does: Does) -> bool { return u8(does) >= u8(Does.picked_total) and not is_of_widths(does) }
+positional fn is_of_widths(does: Does) -> bool {
+  return u8(does) >= u8(Does.widths_put) and u8(does) <= u8(Does.widths_total)
+}
+positional fn is_picker(does: Does) -> bool {
+  return u8(does) >= u8(Does.picked_total) and u8(does) < u8(Does.widths_put)
+}
 
 // By what the numbers of a row beside the views are multiplied, so that they fill their type.
 positional fn spread_of(one: Row) -> u32 { return 1 + 2 * (one.fixed % 60) }
@@ -891,9 +912,9 @@ positional fn nearest(p: &Program, x: i256) -> u64 {
 positional fn is_writer(does: Does) -> bool {
   let own = u8(does)
   return (own >= u8(Does.put_both) and own <= u8(Does.queued))
-      or does == .set_join
-      or does == .set_keep
-      or does == .set_drop
+      or does == .set_union
+      or does == .set_intersection
+      or does == .set_difference
       or does == .bytes_clear
       or does == .bytes_copy
       or does == .nested
@@ -905,7 +926,11 @@ positional fn is_writer(does: Does) -> bool {
       or does == .zeros
       or does == .roots
       or (own >= u8(Does.shifts) and own <= u8(Does.fields) and does != .downs_total)
-      or (own >= u8(Does.picked_put) and does != .beats_total and does != .widths_put and does != .widths_total)
+      or (own >= u8(Does.picked_put)
+          and own <= u8(Does.set_symmetric)
+          and does != .beats_total
+          and does != .widths_put
+          and does != .widths_total)
 }
 
 struct Uses { b: bool = false k: bool = false d: bool = false }
@@ -921,7 +946,9 @@ positional fn write_row(p: &Program, number: u32, one: Row) -> Uses {
   if own >= u8(Does.within_up) and own <= u8(Does.items) { p.uses_views = true }
   if own >= u8(Does.inserted) and own <= u8(Does.pushed_all) { p.uses_lists = true }
   if one.does == .queued { p.uses_queues = true }
-  if own >= u8(Does.set_is_empty) and own <= u8(Does.set_drop) { p.uses_sets = true }
+  if (own >= u8(Does.set_is_empty) and own <= u8(Does.set_difference)) or own >= u8(Does.set_symmetric) {
+    p.uses_sets = true
+  }
   if own >= u8(Does.bytes_equal) and own <= u8(Does.bytes_copy) { p.uses_views = true }
   if one.does == .bits_back { p.uses_bits = true }
   let to = &p.sheet
@@ -1154,6 +1181,18 @@ positional fn next_bit(p: &Program, from: u32) -> u32 {
   return 99999
 }
 
+// The last bit in front of [end].
+positional fn bit_below(p: &Program, end: u32) -> u32 {
+  var found: u32 = 99999
+  for i in 0..min(end, wrap(p.n * 64)) { if (of_a(&p, i / 64) >> (i % 64)) & 1 == 1 { found = i } }
+  return found
+}
+// The first bit from `from` on that is not set.
+positional fn next_gap(p: &Program, from: u32) -> u32 {
+  for i in from..wrap(p.n * 64) { if (of_a(&p, i / 64) >> (i % 64)) & 1 == 0 { return i } }
+  return 99999
+}
+
 positional fn put_of(p: &Program, one: Row, k: u64, a: u64, b: u64) -> u64 {
   if one.does == .put_both {
     return match one.puts {
@@ -1305,7 +1344,7 @@ positional fn work(p: &Program, one: Row) -> u32 {
       for i in 0..n { all = wrap(all + ones_of(of_a(&p, i))) }
       return all
     }
-    ones_shared, set_shared {
+    ones_shared, set_intersection_count {
       var all: u32 = 0
       for i in 0..pairs { all = wrap(all + ones_of(of_a(&p, i) & of_b(&p, i))) }
       return all
@@ -1553,14 +1592,29 @@ positional fn work(p: &Program, one: Row) -> u32 {
     set_is_empty, bytes_zero { return if all(for i in 0..n { of_a(&p, i) == 0 }) then 1 else 2 }
     set_first { return next_bit(&p, 0) }
     set_next { return next_bit(&p, wrap(d * 97 + 1)) }
-    set_meets { return if any(for i in 0..pairs { of_a(&p, i) & of_b(&p, i) != 0 }) then 1 else 2 }
-    set_holds {
+    set_intersects { return if any(for i in 0..pairs { of_a(&p, i) & of_b(&p, i) != 0 }) then 1 else 2 }
+    set_is_subset {
       for i in 0..p.m { if of_b(&p, i) & ~(if i < n then of_a(&p, i) else 0) != 0 { return 2 } }
       return 1
     }
-    set_join { for i in 0..pairs { put_a(&p, i, of_a(&p, i) | of_b(&p, i)) } }
-    set_keep { for i in 0..n { put_a(&p, i, if i < p.m then of_a(&p, i) & of_b(&p, i) else 0) } }
-    set_drop { for i in 0..pairs { put_a(&p, i, of_a(&p, i) & ~of_b(&p, i)) } }
+    set_union, set_symmetric {
+      if p.m > n { return 3 }
+      for i in 0..p.m {
+        let (x, y) = (of_a(&p, i), of_b(&p, i))
+        put_a(&p, i, if one.does == .set_union then x | y else x ^ y)
+      }
+    }
+    set_equal {
+      let end = max(n, p.m)
+      let same = all(for i in 0..end { (if i < n then of_a(&p, i) else 0) == (if i < p.m then of_b(&p, i) else 0) })
+      return if same then 1 else 2
+    }
+    set_last { return bit_below(&p, wrap(n * 64)) }
+    set_previous { return bit_below(&p, wrap(d * 97)) }
+    set_first_absent { return next_gap(&p, 0) }
+    set_next_absent { return next_gap(&p, wrap(d * 97 + 1)) }
+    set_intersection { for i in 0..n { put_a(&p, i, if i < p.m then of_a(&p, i) & of_b(&p, i) else 0) } }
+    set_difference { for i in 0..pairs { put_a(&p, i, of_a(&p, i) & ~of_b(&p, i)) } }
     bytes_clear { for i in 0..n { put_a(&p, i, 0) } }
     picked_total, picked_turns, picked_held, picked_beside, picked_where {
       if n < one.wheel { return 3 }
