@@ -304,6 +304,10 @@ Credentials.want_at                                   0.11                0.11  
 Cylinders.closest_point usual                         32.7                140.6               -                   jumps 0.02 0.98
 Cylinders.project_to_circle                           33.8                139.0               -
 Cylinders.shortest_exit usual                         10.1                143.9               -                   jumps 0.79 0.21 0.50 0.14 0.86 0.00 1.00, none 0.79
+Datagrams.add                                         45.5                45.5                -
+Datagrams.address_of                                  1.77 + 1.43 each    1.77 + 1.43 each    guess/guess
+Datagrams.port_of                                     8.11 + 1.72 each    8.46 + 1.72 each    turn by 128/guess
+Datagrams.text                                        1.20                1.20                -
 Dates.basic                                           1125.3 + 3.66 each  1125.3 + 3.66 each  turn/guess
 Dates.days_in                                         2.63                2.63                -
 Dates.http                                            975.1 + 8.40 each   975.1 + 8.40 each   turn/guess
@@ -815,10 +819,6 @@ Lists.set for u32                                     1.49                1.49  
 Lists.swap_remove for u32                             2.63                2.63                -
 Lists.truncate for u32                                1.71                1.71                -
 Lists.used for u32                                    1.20                1.20                -
-Mails.add                                             45.5                45.5                -
-Mails.address_of                                      1.77 + 1.43 each    1.77 + 1.43 each    guess/guess
-Mails.port_of                                         8.11 + 1.72 each    8.46 + 1.72 each    turn by 128/guess
-Mails.text                                            1.20                1.20                -
 Maps.clear for u32 to u32                             5.77                6.06                guess/guess
 Maps.contains for u32 to u32                          6.06 + 0.85 each    6.06 + 0.85 each    turn/guess
 Maps.count for u32 to u32                             1.14                1.14                -

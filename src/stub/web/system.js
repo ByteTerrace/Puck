@@ -4,8 +4,8 @@
 
 const unit = 65536;
 const never = 0xffffffffffffffffn;
-// The bytes of a `Mails.Box`.
-const box_bytes = 2056;
+// The bytes of a `Datagrams.Batch`.
+const batch_bytes = 2056;
 
 // ---- Files
 
@@ -509,8 +509,8 @@ export class Program {
       write_at: (place, height) => this.more.write_at?.(place & 0xffff, place >>> 16, height),
       rumble: (gamepad, motors) => this.more.shake?.(gamepad, ...[0, 8, 16, 24].map(k => (motors >>> k) & 255)),
       take_events: (to, most, bell) => this.more.events?.(this, to, most, bell) ?? 0,
-      mail_post: box => this.more.mail?.post(this.view(box, box_bytes)) ?? 0,
-      mail_collect: box => this.more.mail?.collect(this.view(box, box_bytes)) ?? 0,
+      send_datagrams: batch => this.more.datagrams?.send(this.view(batch, batch_bytes)) ?? 0,
+      receive_datagrams: batch => this.more.datagrams?.receive(this.view(batch, batch_bytes)) ?? 0,
       sound_room: rate => this.more.sound?.room(rate) ?? 0,
       sound: (from, count, rate) => {
         this.more.sound?.play(new Int16Array(this.view(from, 4 * count).slice().buffer), rate);

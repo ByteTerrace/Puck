@@ -1,11 +1,11 @@
-/// Carries the letters of a page (`src/std/mails.puck`), which has no UDP: a WebSocket (RFC 6455) of the page is a UDP
-/// socket of this machine. Each message is one letter: four bytes of an IPv4 address and two of a port, as the network
-/// orders them, which say where it goes to or comes from, and then its bytes. The module is raw because sockets take
-/// addresses.
-raw module LetterServing
+/// Carries the datagrams of a page (`src/std/datagrams.puck`), which has no UDP: a WebSocket (RFC 6455) of the page is
+/// a UDP socket of this machine. Each message is one datagram: four bytes of an IPv4 address and two of a port, as the
+/// network orders them, which say where it goes to or comes from, and then its bytes. The module is raw because sockets
+/// take addresses.
+raw module DatagramServing
 import Base64
 import Connections
-import Mails
+import Datagrams
 import Os
 import Sha1
 import Texts
@@ -31,7 +31,7 @@ example {
   out == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
 }
 
-/// Answers the request [h], which asks for a WebSocket, and carries letters until the page goes. A page of another
+/// Answers the request [h], which asks for a WebSocket, and carries datagrams until the page goes. A page of another
 /// place cannot use it: its browser says in `Origin` where it comes from. Returns 0, or the status with which to refuse
 /// it (§4.2.2).
 export positional fn serve(c: &Connections.Connection, h: &Connections.Head) -> u32 {
@@ -53,16 +53,16 @@ export positional fn serve(c: &Connections.Connection, h: &Connections.Head) -> 
   store(u16, place, 2)
   store(u16, place + 2, bswap(u16(port)))
   store(u32, place + 4, if near then bswap(0x7F000001u32) else 0)
-  let letters = Os.open_letters(at = place)
-  if letters == 0 { return 503 }
+  let datagrams = Os.open_datagrams(at = place)
+  if datagrams == 0 { return 503 }
   let answer = stack([u8; 28])
   accepted(key, answer)
   let w = stack(Texts.Writer(to = stack([u8; 256])))
   w.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ")
   w.write(answer)
   w.write("\r\n\r\n")
-  if c.send(w.shortened()) { carry(&c, letters) }
-  Os.close_socket(s = letters)
+  if c.send(w.shortened()) { carry(&c, datagrams) }
+  Os.close_socket(s = datagrams)
   return 0
 }
 
@@ -75,7 +75,7 @@ positional fn is_near(host: [u8]) -> bool {
 // ---- Frames (§5)
 
 const text_frame: u8 = 1
-const letter_frame: u8 = 2
+const datagram_frame: u8 = 2
 const close_frame: u8 = 8
 const ping_frame: u8 = 9
 const pong_frame: u8 = 10
@@ -84,7 +84,7 @@ const pong_frame: u8 = 10
 const goes_away: u32 = 1001
 const breaks_rules: u32 = 1002
 const wrong_type: u32 = 1003
-const no_letter: u32 = 1008
+const no_datagram: u32 = 1008
 const too_long: u32 = 1009
 
 // How far the front of a frame has come: some of it is missing, it is all there, or no page may send this.
@@ -108,7 +108,7 @@ positional fn read_front(bytes: [u8]) -> Front {
   let kind = bytes[0] & 15
   // No extension was agreed on, so these bits mean nothing. A page has to mask what it sends.
   if bytes[0] & 0x70 != 0 or bytes[1] & 0x80 == 0 { return wrong }
-  if (kind > letter_frame and kind < close_frame) or kind > pong_frame { return wrong }
+  if (kind > datagram_frame and kind < close_frame) or kind > pong_frame { return wrong }
   let short = u64(bytes[1] & 127)
   if kind >= close_frame and (not ends or short > 125) { return wrong }
   // A length has the fewest bytes that hold it, the highest first.
@@ -149,7 +149,7 @@ positional fn front_of(digits: [u8]) -> Front {
 }
 positional fn front_is(digits: [u8], long: u64) -> bool {
   let f = front_of(digits)
-  return f.reading == .read and f.ends and f.kind == letter_frame and f.long == long
+  return f.reading == .read and f.ends and f.kind == datagram_frame and f.long == long
 }
 
 // Each class of lengths at its edges, from a page.
@@ -178,7 +178,7 @@ example {
 positional fn writes(long: u64, digits: [u8]) -> bool {
   let out = stack([u8; 10])
   let bytes = stack([u8; 10])
-  let count = write_front(out, letter_frame, long)
+  let count = write_front(out, datagram_frame, long)
   return length(digits) == count * 2
       and Texts.read_hex(text = digits, to = &bytes[0..count])
       and out[0..count] == bytes[0..count]
@@ -197,10 +197,10 @@ positional fn is_reason(code: u32) -> bool {
   return (code >= 1000 and code <= 1003) or (code >= 1007 and code <= 1011) or (code >= 3000 and code <= 4999)
 }
 
-// ---- Letters
+// ---- Datagrams
 
-// A message: an address, a port and a letter.
-const most_message: u64 = Mails.bytes_most + 6
+// A message: an address, a port and a datagram.
+const most_message: u64 = Datagrams.bytes_most + 6
 const most: u64 = 4096
 
 // What has come of a message whose frames are not all there.
@@ -222,7 +222,7 @@ positional fn end(c: &Connections.Connection, code: u32 in 1000..5000) {
 }
 
 // Takes one whole frame, already without its mask. Returns the reason to end the connection, from 1000 on, or 0.
-positional fn take(c: &Connections.Connection, letters: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
+positional fn take(c: &Connections.Connection, datagrams: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
   if f.kind == ping_frame { return if send_control(&c, pong_frame, bytes) then 0 else goes_away }
   if f.kind == pong_frame { return 0 }
   if f.kind == text_frame { return wrong_type }
@@ -235,39 +235,39 @@ positional fn take(c: &Connections.Connection, letters: u64, m: &Message, f: Fro
   m.count = min(at + length(bytes), most_message)
   m.goes_on = not f.ends
   if m.goes_on { return 0 }
-  if m.count < 6 { return no_letter }
+  if m.count < 6 { return no_datagram }
   let to = stack(16)
   store(u16, to, 2)
   store(u16, to + 2, load(u16, m.bytes[4..6]))
   store(u32, to + 4, load(u32, m.bytes[0..4]))
   store(u64, to + 8, 0)
-  Os.send_letter(s = letters, to = to, bytes = m.bytes[6..m.count] else "")
+  Os.send_datagram(s = datagrams, to = to, bytes = m.bytes[6..m.count] else "")
   return 0
 }
 
-positional fn carry(c: &Connections.Connection, letters: u64) {
+positional fn carry(c: &Connections.Connection, datagrams: u64) {
   let room = stack([u8; most])
   // What came right behind the request.
   let early: [u8] = c.buffer[c.at..c.filled] else ""
   var count: u64 in 0..=most = min(length(early), most)
   Views.copy(to = room, from = early[0..count])
   let from = stack(16)
-  // A front, the address and the port, and the letter. One byte more than a letter has shows that this is none.
+  // A front, the address and the port, and the datagram. One byte more than a datagram has shows that this is none.
   let out = stack([u8; 10 + most_message + 1])
   let front = stack([u8; 10])
   let m = stack(Message)
   while Os.times_asked() == 0 unbounded {
     for turn in 0..64 {
-      let got = Os.receive_letter(s = letters, from = from, to = &out[16..])
+      let got = Os.receive_datagram(s = datagrams, from = from, to = &out[16..])
       if got < 0 {
         if Os.unfinished() { break }
         continue
       }
-      if got > Mails.bytes_most { continue }
+      if got > Datagrams.bytes_most { continue }
       let long = u64(got) + 6
       store(u32, out[10..14], load(u32, from + 4))
       store(u16, out[14..16], load(u16, from + 2))
-      let some = write_front(front, letter_frame, long)
+      let some = write_front(front, datagram_frame, long)
       for i in 0..some { out[10 - some + i] = front[i] }
       if not c.send(out[10 - some..10 + long]) { return }
     }
@@ -285,7 +285,7 @@ positional fn carry(c: &Connections.Connection, letters: u64) {
         end(&c, breaks_rules)
         return
       }
-      // Nothing that is longer than this can be a letter, so it is not waited for.
+      // Nothing that is longer than this can be a datagram, so it is not waited for.
       if f.long > most_message {
         end(&c, too_long)
         return
@@ -306,7 +306,7 @@ positional fn carry(c: &Connections.Connection, letters: u64) {
         }
         return
       }
-      let reason = take(&c, letters, &m, f, bytes)
+      let reason = take(&c, datagrams, &m, f, bytes)
       if reason != 0 {
         end(&c, max(reason, 1000))
         return

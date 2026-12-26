@@ -333,25 +333,25 @@ const speaker = {
 };
 addEventListener('pointerdown', () => speaker.wake());
 
-// ---- Letters
+// ---- Datagrams
 
-// What a world sends and gets (`Mails.Box`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
-// Only `?network` lets a world do that. A box has 8 bytes and then 16 letters of 128, whose first 8 say whom and how long.
-const letters_most = 16, letter_bytes = 128, bytes_most = 120, again_after = 1000;
-const mail = {
+// What a world sends and gets (`Datagrams.Batch`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
+// Only `?network` lets a world do that. A batch has 8 bytes and then 16 datagrams of 128, whose first 8 say whom and how long.
+const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120, again_after = 1000;
+const datagrams = {
   came: [], asked: '',
-  post(box) {
-    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), port = view.getUint16(0, true);
+  send(batch) {
+    const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), port = view.getUint16(0, true);
     const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '', now = performance.now();
     const is_gone = asked && this.socket?.readyState === WebSocket.CLOSED && now - this.since > again_after;
     if (asked !== this.asked || is_gone) this.open(asked, now);
     if (this.socket?.readyState !== WebSocket.OPEN) return 0;
-    for (let k = 0; k < Math.min(view.getUint32(4, true), letters_most); k++) {
-      const from = 8 + letter_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
+    for (let k = 0; k < Math.min(view.getUint32(4, true), datagrams_most); k++) {
+      const from = 8 + datagram_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
       const one = new Uint8Array(6 + long), head = new DataView(one.buffer);
       head.setUint32(0, view.getUint32(from, true));
       head.setUint16(4, view.getUint16(from + 4, true));
-      one.set(box.subarray(from + 8, from + 8 + long), 6);
+      one.set(batch.subarray(from + 8, from + 8 + long), 6);
       this.socket.send(one);
     }
     return 1;
@@ -360,18 +360,18 @@ const mail = {
     this.socket?.close();
     Object.assign(this, { asked, since: now, came: [], socket: null });
     if (!asked) return;
-    this.socket = new WebSocket(`ws://${location.host}/mail?${asked}`);
+    this.socket = new WebSocket(`ws://${location.host}/datagrams?${asked}`);
     this.socket.binaryType = 'arraybuffer';
     this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); };
   },
-  collect(box) {
-    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), some = this.came.splice(0, letters_most);
+  receive(batch) {
+    const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), some = this.came.splice(0, datagrams_most);
     some.forEach((one, k) => {
-      const to = 8 + letter_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
+      const to = 8 + datagram_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
       view.setUint32(to, head.getUint32(0), true);
       view.setUint16(to + 4, head.getUint16(4), true);
       view.setUint16(to + 6, one.length - 6, true);
-      box.set(one.subarray(6), to + 8);
+      batch.set(one.subarray(6), to + 8);
     });
     view.setUint32(4, some.length, true);
     return some.length;
@@ -425,7 +425,7 @@ class Player {
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-      mail: asks.has('network') ? mail : undefined,
+      datagrams: asks.has('network') ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });

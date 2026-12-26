@@ -341,7 +341,7 @@ builds, restarts and momentarily empty files.
 zeros behind it.
 
 `--network` lets the world in the window, or with `--headless` the one that would be in it, send and get
-[letters](../../spec/input.md#9-letters-between-machines) over UDP. Without it a world can ask for that and gets
+[datagrams](../../spec/input.md#9-datagrams-between-machines) over UDP. Without it a world can ask for that and gets
 nothing. `puckc page --serve --network` does the same for pages. `--find mate.local` looks this machine up before the
 start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
 `mate.local:5030`. So a world, and a replay of it, knows only addresses.

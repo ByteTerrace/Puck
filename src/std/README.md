@@ -108,7 +108,7 @@ Which of two neighbours to take:
   [Segments](physics/segments.puck) and [Cylinders](physics/cylinders.puck) have the exact nearest places.
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one.
-- [Mails](mails.puck) for datagrams between games on several machines.
+- [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
   compiler calls for a population, and no author needs it.

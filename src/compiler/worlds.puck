@@ -568,9 +568,9 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
     }
     return nothing
   }
-  // The machine takes the letters of a world as they lie, and no other world reads them.
-  let is_mail = of.tree.own_name(id, 1) == "mail" and w.type_text(shown) == "Mails.Box"
-  if what.form != .array and not is_mail and not Interfaces.is_kept(face.types, type) {
+  // The machine takes the datagrams of a world as they lie, and no other world reads them.
+  let is_batch = of.tree.own_name(id, 1) == "datagrams" and w.type_text(shown) == "Datagrams.Batch"
+  if what.form != .array and not is_batch and not Interfaces.is_kept(face.types, type) {
     if report {
       let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field."
       w.tell(.T009, at, say, [w.type_text(shown)])
@@ -818,9 +818,9 @@ positional fn export_(w: &Work, id: u32) {
 // number of the elements.
 positional struct ForNode { name: [u8] type: [u8] many: bool }
 const said_to_node: [ForNode] = [
-  ("sound", "[i16x2; ", true), ("mouse", "bool", false), ("over", "bool", false), ("mail", "Mails.Box", false),
-  ("parting", "[u8; ", true), ("motion", "bool", false), ("writing", "TextInput.Writing", false),
-  ("commands", "[Bindings.Bind; ", true), ("haptics", "Haptics.Effects", false)
+  ("sound", "[i16x2; ", true), ("mouse", "bool", false), ("over", "bool", false),
+  ("datagrams", "Datagrams.Batch", false), ("parting", "[u8; ", true), ("motion", "bool", false),
+  ("writing", "TextInput.Writing", false), ("commands", "[Bindings.Bind; ", true), ("haptics", "Haptics.Effects", false)
 ]
 
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
@@ -834,7 +834,7 @@ positional fn check_request(w: &Work, id: u32, named: [u8], of: Shared) {
     // A seat with several places can have one for each.
     if one.name == "haptics" and Texts.starts_with(text = type, front = "[Haptics.Effects; ") { return }
   }
-  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `mail` that it sends, its `parting` words, its table of `commands`, the `haptics` of the devices, whether it asks for their `motion`, and where somebody is `writing`.\nhelp: Export a field of that type, or choose another name."
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `datagrams` that it sends, its `parting` words, its table of `commands`, the `haptics` of the devices, whether it asks for their `motion`, and where somebody is `writing`.\nhelp: Export a field of that type, or choose another name."
   let wanted = if one.many then w.text([one.type, "N]"]) else one.type
   w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, wanted, type])
 }

@@ -3,7 +3,7 @@
 A page of the web is a system like Windows and Linux: the [launcher](../src/stub/README.md) and the
 [node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
 them. The files lie as those of the other systems do: what a program finds in [`src/stub/web`](../src/stub/web/os.puck),
-the window, the sound and the letters in [`src/os/web`](../src/os/web/web.puck), and the card in
+the window, the sound and the datagrams in [`src/os/web`](../src/os/web/web.puck), and the card in
 [`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it
 does what this says.
 
@@ -141,7 +141,7 @@ number is one that never comes. `~` marks what may let other threads run.
 | `rumble(gamepad, motors)` | the motors of a gamepad, a byte for each: the large and the small one, and those of its triggers |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
-| `mail_post(box)`, `mail_collect(box) -> i32` | sends the letters of a [`Mails.Box`](../src/std/mails.puck), and puts those that came into one (§10) |
+| `send_datagrams(batch)`, `receive_datagrams(batch) -> i32` | sends the datagrams of a [`Datagrams.Batch`](../src/std/datagrams.puck), and puts those that came into one (§10) |
 | `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
@@ -208,18 +208,18 @@ If a world asks for [data](lang.md#data) and has none, the page asks the player 
 can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-selector))
 and keeps them like a save, so nothing of them leaves the browser. **Data** beside the sources asks again.
 
-## 10. Letters
+## 10. Datagrams
 
 A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
 protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server, and that
-has a UDP socket for it: `/mail?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
-[letter](input.md#9-letters-between-machines): four bytes of the address and two of the port, the highest first, and
+has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
+[datagram](input.md#9-datagrams-between-machines): four bytes of the address and two of the port, the highest first, and
 then its bytes. The other side cannot tell such a player from one with a native node.
 The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
 answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
-letter, 1008 for one shorter than an address and 1003 for text. A datagram that is longer than a letter is dropped where
+datagram may be, 1008 for one shorter than an address and 1003 for text. A datagram that is longer is dropped where
 it arrives, here and in a native node.
-[`LetterServing`](../src/puckc/letterserving.puck) does this for `puckc page --serve --network`, and only for pages of
+[`DatagramServing`](../src/puckc/datagramserving.puck) does this for `puckc page --serve --network`, and only for pages of
 its own that a browser on this machine shows.
 
 ## 11. What stays

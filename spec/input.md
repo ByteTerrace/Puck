@@ -365,7 +365,7 @@ Only recordings admit other seat types (`NOD03`).
 | [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the last eight presses with their time in the tick, a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
 | [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. The recording has no key that somebody typed. |
 | [`TextInput.Text`](../src/std/input/textinput.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
-| [`Mails.Box`](../src/std/mails.puck) | The letters that came (§9). No player sits there. |
+| [`Datagrams.Batch`](../src/std/datagrams.puck) | The datagrams that came (§9). No player sits there. |
 
 The first three can also be `[T?; n]`, with one place for each of n players. A place without a player, or whose player has
 no device, gives `none`. A connected gamepad at rest is present. Omit the command of a single record that is all zeros, and
@@ -488,7 +488,7 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick. Each world does this for the players that it has. Without it a light shows whose gamepad it is. |
 | `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
 | `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
-| `mail` | [`Mails.Box`](../src/std/mails.puck) | the letters that go out after this tick, and where the world wants to be reached (§9) |
+| `datagrams` | [`Datagrams.Batch`](../src/std/datagrams.puck) | the datagrams that go out after this tick, and where the world wants to be reached (§9) |
 | `parting` | `[u8; N]` | what the world says last, as UTF-8 up to the first zero, with colors by `ESC [ ... m` if it wants. Not the node reads it but `puckc run`, which writes it to its terminal once the node has ended. |
 
 The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
@@ -500,14 +500,14 @@ that takes 21 ms at once, and more in a page. From a tick to the loudspeaker a s
 in a page, and what the system adds. Without samples there is silence. Runs of a counted number of ticks and nodes
 without a window play nothing. What is heard never comes back into a tick.
 
-## 9. Letters between machines
+## 9. Datagrams between machines
 
 A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
 come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
-`mail` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
-tick puts what came since the last one into the seat of the type `Mails.Box`. So the letters are input like that of a
+`datagrams` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
+tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
 player: a recording has them, and a replay sends and needs none.
 
 Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
 started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
-A page has no UDP. There the server of the page [carries the letters](web.md#10-letters).
+A page has no UDP. There the server of the page [carries the datagrams](web.md#10-datagrams).

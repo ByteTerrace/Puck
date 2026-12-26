@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, Linux, LinuxGamepads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebPosts, Win, WinGamepads, WinPosts, InputRequests
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, InputRequests, Linux, LinuxDatagramSockets, LinuxGamepads, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebDatagramSockets, Win, WinDatagramSockets, WinGamepads, WorldSets
 import Boots
 import Bytes
 import Cards
@@ -14,7 +14,7 @@ import Identities
 import Inputs
 import Integers
 import Layouts
-import Mails
+import Datagrams
 import HitTests
 import Migrations
 import Origins
@@ -23,7 +23,7 @@ import Focus
 import PlanMigrations
 import Plans
 import Players
-import Posts
+import DatagramSockets
 import PresentSlots
 import Readers
 import Refusals
@@ -1943,10 +1943,10 @@ positional fn seal(host: Host, node: &State, w: &World) {
     let state = arena(&g)
     put_routes(&line, &node, &p, state)
     put_players(&line, &node, &w, &p, state)
-    let mail = &Stages.Stage(stage()).box
-    let has_mail = networked()
+    let received = &Stages.Stage(stage()).received
+    let has_received = networked()
         and w.index == node.front
-        and Posts.collect(host = host, socket = &Stages.Stage(stage()).socket, box = address(mail))
+        and DatagramSockets.receive(host = host, socket = &Stages.Stage(stage()).socket, batch = address(received))
     Seats.commands(
       w = &line,
       devices = &node.connected,
@@ -1956,7 +1956,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
       held = node.leaving_players(&w),
       p = &p,
       state = state,
-      mail = if has_mail then view_from_pointer([u8], address(mail), size(Mails.Box)) else "",
+      datagrams = if has_received then view_from_pointer([u8], address(received), size(Datagrams.Batch)) else "",
       now = Devices.Ring(events()).time_at(host.now_ns()),
     )
     put_samples(&line, &node, &p, state)
@@ -2179,9 +2179,9 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
     to.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
-  let mail = Seats.exported(p = &p, state = state, name = "mail")
-  if networked() and length(mail) == size(Mails.Box) {
-    Posts.post(host = host, socket = &to.socket, box = address(mail))
+  let datagrams = Seats.exported(p = &p, state = state, name = "datagrams")
+  if networked() and length(datagrams) == size(Datagrams.Batch) {
+    DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams))
   }
   if Seats.says(p = &p, state = state, name = "over") { stop(host = host, node = &node) }
 }
