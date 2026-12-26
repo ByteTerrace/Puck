@@ -17,7 +17,8 @@ raw module Entra
 import Admissions
 import Base64
 import Credentials
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import JsonRooms
 import JsonTrees
@@ -31,7 +32,6 @@ import Surroundings
 import Texts
 import Trusted
 import Urls
-import Wires
 
 /// The host that signs in the users of the public cloud.
 export const public_authority: [u8] = "https://login.microsoftonline.com"
@@ -503,12 +503,12 @@ positional fn put_proof(
   return true
 }
 
-/// Tells why a token endpoint said no in [reply], by its JSON (RFC 6749, section 5.2).
-export positional fn refuse(j: &Jobs.Job, name: [u8], reply: &Exchanges.Reply) -> bool {
+/// Tells why a token endpoint said no in [response], by its JSON (RFC 6749, section 5.2).
+export positional fn refuse(j: &Jobs.Job, name: [u8], response: &HttpRequests.Response) -> bool {
   let d = stack(JsonTrees.Tree)
-  if not d.read_from(reply.body, &j.room) { return Exchanges.refuse(&j, &reply, name, "", "") }
+  if not d.read_from(response.body, &j.room) { return HttpRequests.fail_with_status(&j, &response, name, "", "") }
   let code = d.text_of("error")
-  let _ = Exchanges.refuse(&j, &reply, name, code, d.text_of("error_description"))
+  let _ = HttpRequests.fail_with_status(&j, &response, name, code, d.text_of("error_description"))
   if code == "interaction_required"
       or code == "login_required"
       or code == "consent_required"
@@ -549,23 +549,23 @@ positional fn ask(
   if claims != "" { put(&j, &form, "claims", claims) }
   if not put_proof(&j, &s, &want, endpoint, &form) { return false }
   if j.room.short { return j.short() }
-  let reply = stack(Exchanges.Reply)
-  if not post(&j, endpoint, form.used(), &reply) { return false }
-  if reply.status != 200 { return refuse(&j, name, &reply) }
-  return read_token(&j, &s, name, nonce, &reply, &to)
+  let response = stack(HttpRequests.Response)
+  if not post(&j, endpoint, form.used(), &response) { return false }
+  if response.status != 200 { return refuse(&j, name, &response) }
+  return read_token(&j, &s, name, nonce, &response, &to)
 }
 
-positional fn post(j: &Jobs.Job, url: [u8], body: [u8], reply: &Exchanges.Reply) -> bool {
+positional fn post(j: &Jobs.Job, url: [u8], body: [u8], response: &HttpRequests.Response) -> bool {
   let headers = j.room.copy(stack([
-    Wires.Header(name = "Content-Type", value = "application/x-www-form-urlencoded"),
-    Wires.Header(name = "Accept", value = "application/json")
+    Http.Header(name = "Content-Type", value = "application/x-www-form-urlencoded"),
+    Http.Header(name = "Accept", value = "application/json")
   ]))
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(method = "POST", url = url, body = body, is_empty = true),
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "POST", url = url, body = body, sends_zero_length = true),
     headers = headers,
     most = 1 << 20,
   ))
-  return Exchanges.send(&j, &ask, &reply)
+  return HttpRequests.send(&j, &request, &response)
 }
 
 positional fn read_token(
@@ -573,11 +573,11 @@ positional fn read_token(
   s: &Setup,
   name: [u8],
   nonce: [u8],
-  reply: &Exchanges.Reply,
+  response: &HttpRequests.Response,
   to: &Admissions.Grant,
 ) -> bool {
   let d = stack(JsonTrees.Tree)
-  if not d.read_from(reply.body, &j.room) or d.text_of("access_token") == "" {
+  if not d.read_from(response.body, &j.room) or d.text_of("access_token") == "" {
     return j.fail(.failed, [name, ": the token endpoint answered without a token"])
   }
   if not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
@@ -612,10 +612,10 @@ export fn hears() -> u64 { return u64(address(hear)) }
 
 /// Hears a service that turned a token down. With `insufficient_claims` (continuous access evaluation) it wants a new
 /// one that has the claims of the challenge. Else it may name the tenant that its tokens come from.
-export fn hear(job: ptr, own: ptr, want: ptr, reply: ptr) -> u32 {
+export fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let wanted = &Credentials.want_at(want)[0]
-  let answer = &view_from_pointer(&[Exchanges.Reply], reply, 1)[0]
+  let answer = &view_from_pointer(&[HttpRequests.Response], response, 1)[0]
   if answer.status != 401 { return 0 }
   let claims = Credentials.challenge(&answer, "Bearer", "claims")
   if claims != "" and wanted.claims == "" {
@@ -636,9 +636,9 @@ export fn hear(job: ptr, own: ptr, want: ptr, reply: ptr) -> u32 {
 }
 
 /// Returns the tenant that a challenge names in the address where its tokens come from, or an empty text.
-export positional fn challenged_tenant(reply: &Exchanges.Reply) -> [u8] {
-  var text = Credentials.challenge(&reply, "Bearer", "authorization_uri")
-  if text == "" { text = Credentials.challenge(&reply, "Bearer", "authorization") }
+export positional fn challenged_tenant(response: &HttpRequests.Response) -> [u8] {
+  var text = Credentials.challenge(&response, "Bearer", "authorization_uri")
+  if text == "" { text = Credentials.challenge(&response, "Bearer", "authorization") }
   let at = stack(Urls.Url)
   if not Urls.read(text = text, to = &at) { return "" }
   return Texts.nth_part(at.path, '/', 1)
@@ -738,13 +738,13 @@ positional fn by_device(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &A
   put(&j, &form, "scope", user_scope(&j, want.scope))
   let claims = claims_for(&j, want.claims, s.has_cae)
   if claims != "" { put(&j, &form, "claims", claims) }
-  let reply = stack(Exchanges.Reply)
-  if not post(&j, j.room.joined([s.authority, "/", tenant, "/oauth2/v2.0/devicecode"]), form.used(), &reply) {
+  let response = stack(HttpRequests.Response)
+  if not post(&j, j.room.joined([s.authority, "/", tenant, "/oauth2/v2.0/devicecode"]), form.used(), &response) {
     return false
   }
-  if reply.status != 200 { return refuse(&j, "device code", &reply) }
+  if response.status != 200 { return refuse(&j, "device code", &response) }
   let d = stack(JsonTrees.Tree)
-  if not d.read_from(reply.body, &j.room) or d.text_of("device_code") == "" {
+  if not d.read_from(response.body, &j.room) or d.text_of("device_code") == "" {
     return j.fail(.failed, ["device code: the service answered without a code"])
   }
   let place = j.room.joined(["Open ", d.text_of("verification_uri"), " and type ", d.text_of("user_code"), "\n"])

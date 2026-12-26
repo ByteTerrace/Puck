@@ -378,14 +378,6 @@ Evdevs.hear                                           27.5                27.5  
 Evdevs.open                                           30.3                30.3                -
 Evdevs.reload                                         19373.1             19373.1             -
 Evdevs.report_of                                      78.6                124.4               -
-Exchanges.header                                      2142.3 at 100 each  2142.3 at 100 each  guess by 64/guess
-Exchanges.host_of                                     130.5 + 4.98 each   130.5 + 4.98 each   turn by 128/guess
-Exchanges.may_pass                                    2.80                2.80                -
-Exchanges.once                                        70706007.0 at 100 each  70706007.0 at 100 each  turn by 128/guess
-Exchanges.pause                                       6944.8 at 100 each  6945.0 at 100 each  turn by 128/guess
-Exchanges.refuse                                      27884.3 + 13.8 each  27884.3 + 13.8 each  turn by 128/guess
-Exchanges.send                                        no limit known      no limit known      turn by 128
-Exchanges.wanted_pause                                6923.8 at 100 each  6924.0 at 100 each  turn by 128/guess
 Feels.at_rest                                         7.60                7.60                -
 Fingerprints.begin                                    12.3                12.3                -
 Fingerprints.of_state                                 204.5 at 100 each   204.5 at 100 each   guess by 4096/guess
@@ -483,6 +475,22 @@ Heaps.take                                            30239.7 at 100 each  30239
 Heaps.trim                                            1529959.1 at 100 each  1529959.1 at 100 each  turn by 32/guess
 HostTables.digest                                     3215.3 + 473.4 each  3215.3 + 473.4 each  turn by 64/guess
 HostTables.type_name                                  0.86                0.86                -
+Http.close                                            11.4 + 0.01 each    11.4 + 0.01 each    guess by 32/guess
+Http.describe                                         8.86                8.86                -
+Http.finish_response                                  14.2 + 0.01 each    14.2 + 0.01 each    guess by 32/guess
+Http.header                                           2142.2 at 100 each  2142.2 at 100 each  guess by 64/guess
+Http.initialize                                       9.71                9.71                -
+Http.read_body                                        627591.5 at 100 each  627591.5 at 100 each  turn by 128/guess
+Http.read_response_head                               5376890.7 at 100 each  5376890.7 at 100 each  turn by 128/guess
+Http.send_request                                     1677426.2 at 100 each  1677426.2 at 100 each  turn by 128/guess
+HttpRequests.fail_with_status                         27884.3 + 13.8 each  27884.3 + 13.8 each  turn by 128/guess
+HttpRequests.header                                   2142.3 at 100 each  2142.3 at 100 each  guess by 64/guess
+HttpRequests.host_of                                  130.5 + 4.98 each   130.5 + 4.98 each   turn by 128/guess
+HttpRequests.is_retryable                             2.80                2.80                -
+HttpRequests.retry_after                              6923.8 at 100 each  6924.0 at 100 each  turn by 128/guess
+HttpRequests.send                                     no limit known      no limit known      turn by 128
+HttpRequests.send_once                                70706007.0 at 100 each  70706007.0 at 100 each  turn by 128/guess
+HttpRequests.wait_to_retry                            6944.8 at 100 each  6945.0 at 100 each  turn by 128/guess
 Identities.family                                     16.3                16.3                guess
 Identities.init_checkpoint                            3.43                3.43                -
 Identities.init_recording                             3.43                3.43                -
@@ -527,7 +535,7 @@ Jobs.close                                            279980.7 at 100 each  2799
 Jobs.close_base                                       113266.6 at 100 each  113266.6 at 100 each  turn by 32/guess
 Jobs.code                                             1.20                1.20                -
 Jobs.fail                                             14474.5 at 100 each  14474.5 at 100 each  guess/guess
-Jobs.fail_wire                                        21.4 + 4.17 each    21.4 + 4.17 each    guess/guess
+Jobs.fail_connection                                  21.4 + 4.17 each    21.4 + 4.17 each    guess/guess
 Jobs.file                                             43.4 + 4.59 each    43.4 + 4.59 each    turn by 64/guess
 Jobs.left                                             6.57                6.57                -
 Jobs.limit                                            5.43                5.43                -
@@ -1486,14 +1494,6 @@ Wholes.power_of_two                                   42.3 + 0.00 each    42.3 +
 Wholes.smaller                                        146.8               146.8               guess
 Wholes.subtract                                       716.5 + 5.66 each   716.5 + 5.66 each   turn/guess
 Wholes.value                                          6.57                6.57                -
-Wires.answer                                          5376890.7 at 100 each  5376890.7 at 100 each  turn by 128/guess
-Wires.begin                                           1677426.2 at 100 each  1677426.2 at 100 each  turn by 128/guess
-Wires.close                                           11.4 + 0.01 each    11.4 + 0.01 each    guess by 32/guess
-Wires.finish                                          14.2 + 0.01 each    14.2 + 0.01 each    guess by 32/guess
-Wires.header                                          2142.2 at 100 each  2142.2 at 100 each  guess by 64/guess
-Wires.open                                            9.71                9.71                -
-Wires.read                                            627591.5 at 100 each  627591.5 at 100 each  turn by 128/guess
-Wires.words_of                                        8.86                8.86                -
 Wishes.feel                                           12.9                12.9                -
 Wishes.feel_of                                        33.2                33.2                guess
 Wishes.wish                                           6.06                6.06                -

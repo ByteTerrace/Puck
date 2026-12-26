@@ -161,12 +161,12 @@ Which of two neighbours to take:
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
-- For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,
+- For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
   [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
   [AWS](../aws/README.md) have sections of their own.
-  Behind them are [Wires](net/wires.puck), which speaks HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
+  Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
   be missing. Who writes a credential fills a [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and
   has [Pkce](net/pkce.puck) and [Jwts](net/jwts.puck) for a sign-in.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
