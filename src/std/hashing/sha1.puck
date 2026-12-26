@@ -1,6 +1,7 @@
 /// SHA-1 of FIPS 180-4. Two texts with the same digest can be made since 2017, so nothing rests on it here: it is for
 /// names that a protocol fixed long ago. Those are the thumbprint of a certificate (`x5t` of RFC 7515, and the search
 /// in the store of Windows) and the name of the file in which the tools of AWS keep a sign-in. For all else take
+/// [Sha256]. Such names are of short things that lie in memory as a whole, so there is no `Hasher` for pieces as in
 /// [Sha256].
 module Sha1
 import Cpu
@@ -11,9 +12,10 @@ export const digest_bytes: u64 = 20
 
 const block_bytes: u64 = 64
 
-// Compresses the complete blocks of [data] into [state] and returns the tail. Takes the SHA instructions with [has_sha].
-fn compress(state: &[u32; 5], data: [u8], has_sha: bool) -> [u8] {
-  if has_sha { return compress_sha_ni(state = state, data = data) }
+// Compresses the complete blocks of [data] into [state] and returns the tail. Uses the SHA instructions where [has_sha] says
+// so.
+fn compress(state: &[u32; 5], data: [u8], has_sha: fn() -> bool) -> [u8] {
+  if has_sha() { return compress_sha_ni(state = state, data = data) }
   var rest = data
   while length(rest) >= block_bytes bound Views.most {
     mix(state, rest[0..block_bytes])
@@ -117,7 +119,7 @@ fn compress_sha_ni(state: &[u32; 5], data: [u8]) -> [u8] {
 
 /// Writes the SHA-1 digest of [data] to [out].
 export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  digest(data = data, out = out, has_sha = Cpu.features() & .sha != .none)
+  digest(data = data, out = out, has_sha = () { Cpu.features() & .sha != .none })
 }
 
 // The name of a file, the certificate of a server, and a long text.
@@ -131,40 +133,69 @@ workload long(n: u32 in 3900..=4096) {
   hash(data = stack([u8; 4096])[0..n], out = stack([u8; digest_bytes]))
 }
 
-fn digest(data: [u8], out: &[u8; digest_bytes], has_sha: bool) {
+fn digest(data: [u8], out: &[u8; digest_bytes], has_sha: fn() -> bool) {
   let state = stack([0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0])
-  let rest = compress(state = state, data = data, has_sha = has_sha)
+  let rest = compress(state = state, data = data, has_sha = () { has_sha() })
   let used = length(rest) % block_bytes
   let last = stack([u8; 2 * block_bytes])
   Views.copy(to = last, from = rest[0..used])
   last[used] = 0x80
   let end = if used < 56 then block_bytes else 2 * block_bytes
   store(u64, last[end - 8..], bswap(wrap(length(data) * 8)))
-  let _ = compress(state = state, data = last[0..end], has_sha = has_sha)
+  let _ = compress(state = state, data = last[0..end], has_sha = () { has_sha() })
   for i in 0..5 { store(u32, out[i * 4..], bswap(state[i])) }
 }
 
-// Whether both ways give [words] for [data], the first byte of the digest the highest of the first word.
-fn gives(data: [u8], words: [u32; 5]) -> bool {
-  let out = stack([u8; digest_bytes])
-  digest(data = data, out = out, has_sha = false)
-  let plain = all(for i in 0..5 { bswap(load(u32, out[i * 4..])) == words[i] })
-  digest(data = data, out = out, has_sha = true)
-  return plain and all(for i in 0..5 { bswap(load(u32, out[i * 4..])) == words[i] })
+// Whether [out] has these words, the first byte of the digest the highest of the first word.
+fn is(out: [u8; digest_bytes], words: [u32]) -> bool {
+  return length(words) == 5 and all(for i in 0..5 { bswap(load(u32, out[i * 4..])) == words[i] })
 }
 
-// The messages of RFC 3174, 7.3, but for the million letters of the third. The sum of no message at all is not in it:
-// OpenSSL gives the same.
+struct Digest { bytes: u64 in 0..=640 words: [u32] }
+
+// The messages of RFC 3174, 7.3, but for the million letters of the third.
+const letters: [u8] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+const of_abc: [u32; 5] = [0xA9993E36, 0x4706816A, 0xBA3E2571, 0x7850C26C, 0x9CD0D89D]
+const of_letters: [u32; 5] = [0x84983E44, 0x1C3BD26E, 0xBAAE4AA1, 0xF95129E5, 0xE54670F1]
+const of_digits: [u32; 5] = [0xDEA356A2, 0xCDDD90C7, 0xA7ECEDC5, 0xEBB56393, 0x4F460452]
+
+// Messages whose byte i is 7 * i, about the lengths at which the end takes a block more. The numbers are of OpenSSL 3.6.5.
+const about_ends: [Digest] = [
+  Digest(bytes = 0, words = [0xDA39A3EE, 0x5E6B4B0D, 0x3255BFEF, 0x95601890, 0xAFD80709]),
+  Digest(bytes = 55, words = [0xAECD1643, 0xC9903B9B, 0xAE8CB94F, 0x53C50F8A, 0x4E18605B]),
+  Digest(bytes = 56, words = [0xF5D65C62, 0x1C02CC8E, 0x785159FE, 0xFF8088E3, 0x072DA1BC]),
+  Digest(bytes = 63, words = [0x4952F0FE, 0x097E4D64, 0x10AE9EAB, 0x4855AA83, 0x6CAF3BFF]),
+  Digest(bytes = 64, words = [0x1E17AE1F, 0xC093E5DA, 0xCA033553, 0xC97A5192, 0xCA164486]),
+  Digest(bytes = 119, words = [0xB4A4E690, 0x60D0B1E7, 0xE8EBBF70, 0x41A4211C, 0x63438B57]),
+  Digest(bytes = 120, words = [0xB651390C, 0x29964063, 0x36A3F664, 0x7E4B590C, 0x18CDD6F8])
+]
+
+// Whether one way gives all of these.
+fn gives(has_sha: fn() -> bool) -> bool {
+  let out = stack([u8; digest_bytes])
+  let data = stack([u8; 640])
+  digest(data = "abc", out = out, has_sha = () { has_sha() })
+  if not is(out = out, words = of_abc) { return false }
+  digest(data = letters, out = out, has_sha = () { has_sha() })
+  if not is(out = out, words = of_letters) { return false }
+  for i in 0..640 { data[i] = u8(0x30 + i % 8) }
+  digest(data = data, out = out, has_sha = () { has_sha() })
+  if not is(out = out, words = of_digits) { return false }
+  for i in 0..640 { data[i] = u8((i * 7) & 255) }
+  for one in about_ends {
+    digest(data = data[0..one.bytes], out = out, has_sha = () { has_sha() })
+    if not is(out = out, words = one.words) { return false }
+  }
+  return true
+}
+
+// Each way by itself: the first never comes to an instruction of SHA, so it also runs as machine code where there are none.
+example { gives(has_sha = () { false }) }
+example { gives(has_sha = () { true }) }
 example {
-  let ten = stack([u8; 640])
-  for i in 0..640 { ten[i] = u8(0x30 + i % 8) }
-  gives(data = "abc", words = [0xA9993E36, 0x4706816A, 0xBA3E2571, 0x7850C26C, 0x9CD0D89D])
-  gives(
-    data = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
-    words = [0x84983E44, 0x1C3BD26E, 0xBAAE4AA1, 0xF95129E5, 0xE54670F1],
-  )
-  gives(data = ten, words = [0xDEA356A2, 0xCDDD90C7, 0xA7ECEDC5, 0xEBB56393, 0x4F460452])
-  gives(data = "", words = [0xDA39A3EE, 0x5E6B4B0D, 0x3255BFEF, 0x95601890, 0xAFD80709])
+  let out = stack([u8; digest_bytes])
+  hash(data = letters, out = out)
+  is(out = out, words = of_letters)
 }
 
 property(seed: u64, count: u32 in 0..=200) {
@@ -172,7 +203,7 @@ property(seed: u64, count: u32 in 0..=200) {
   for i in 0..200 { data[i] = u8(wrap(seed * (i + 1)) >> 56) }
   let plain = stack([u8; digest_bytes])
   let other = stack([u8; digest_bytes])
-  digest(data = data[0..count], out = plain, has_sha = false)
-  digest(data = data[0..count], out = other, has_sha = true)
+  digest(data = data[0..count], out = plain, has_sha = () { false })
+  digest(data = data[0..count], out = other, has_sha = () { true })
   plain == other
 }
