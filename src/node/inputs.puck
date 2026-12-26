@@ -149,8 +149,8 @@ positional fn questions(p: &Plans.Plan, r: &Readers.Reader) -> Refusals.Why {
       for k in 0..min(before.askers / bits(u64) + 1, length(asked)) { asked[k] = 0 }
       last = index
     }
-    if BitSets.contains(of = asked, number = asker) { return .command_order }
-    BitSets.add(to = asked, number = asker)
+    let is_new = BitSets.add(to = asked, number = asker) else { return .absent }
+    if not is_new { return .command_order }
     let why = p.takes_question(i = index, question = question)
     if why != .none { return why }
   }
