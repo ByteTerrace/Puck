@@ -326,6 +326,12 @@ fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned where le
 }
 
 // Save the tail vectors before an overlapping store can overwrite them.
+//
+// It writes through the caches at every length. Stores that pass them by (`vmovntdq`) would pay only for what is larger
+// than the last cache: on a Steam Deck, with 4 MiB of that, a copy of 4 MiB and a reader behind it took 0.34 counts of the
+// clock a byte so and 0.48 as here, and one of 64 KiB that was in the first cache 0.31 and 0.12. Nothing here copies as
+// much, and one length would be wrong for processors with more cache. `rep movsb` won nowhere by more than 14 %, and took
+// up to 3.3 times as long from 256 KiB on.
 fn long_copy(to: &[u8], from: [u8]) where length(from) > vector and length(to) == length(from) {
   let n = length(from)
   let last = load(u64x4, from[n - vector..n])

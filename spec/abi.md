@@ -104,24 +104,26 @@ and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5
 ```
 Boot, 8-aligned
 off       field
-0         u32 version = 6
-4         u32 size                120 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
+0         u32 version = 7
+4         u32 size                152 + 280 n + 40 s + 96 g, s the scheduled switches across all worlds
 8         u32 reason              1 fresh, 2 restart, 3 switch ('run' returned 1; arena reused in place)
 12        u32 run ordinal         export ordinal 'run' was entered by (spec/plan.md §3)
 16        u64 sequence            accepted manifest sequence (spec/release.md §3)
 24        D   manifest            accepted manifest hash
 56        D   node plan           running node plan hash
 88        u32 n                   world count
-92        u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
+92        u32 g                   data that is given, at most 16
+96        u32                     zero
+100       u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
                                   bit 2 'network': the world in the window may send and get datagrams (spec/input.md §9),
-                                  bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7); all other bits zero
-96        u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
-104       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
-112       u32 g                   data that is given, at most 16
-116       u32                     zero
-120       n world entries, 280 bytes each, sorted by family then nonce, each once:
+                                  bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7),
+                                  bit 4 'apart': the worlds of a replay leave no entry in the index (spec/input.md §10); all other bits zero
+104       u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
+112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
+120       D   replay              hash of the text whose players play all worlds (spec/input.md §10), or zero for live devices
+152       n world entries, 280 bytes each, sorted by family then nonce, each once:
   0       D   plan                starting world plan hash
-  32      D   recording           recording hash (spec/input.md §2), or zero for live devices
+  32      D   replay              hash of the replay in bytes that this world plays alone (spec/input.md §2), or zero
   64      bytes[144] identity     what the WorldId is made of (spec/input.md §1)
   208     D   newer               checkpoint to resume after (spec/input.md §4), or zero for genesis
   240     D   older               fallback checkpoint that newer continued, or zero
@@ -232,7 +234,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | Calls | Contract |
 |---|---|
 | `log`, `now_ns`, `sym` | Append one atomic UTF-8 line with LF. Use monotonic nanoseconds outside simulation only. Resolve NUL-terminated ASCII library and symbol names or return null. |
-| `object`, `saved`, `edit`, `release` | Release every successful read-only view. `object` returns verified bytes or null. `saved` reads only local saves and recordings. `edit` reads the atomically replaced list of `<family> <plan digest>` lines, up to 64 KiB. |
+| `object`, `saved`, `edit`, `release` | Release every successful read-only view. `object` returns verified bytes or null. `saved` reads only local saves and replays. `edit` reads the atomically replaced list of `<family> <plan digest>` lines, up to 64 KiB. |
 | `fetch`, `saved`, `edit` | Return 0 for success, 1 for absence and 4 for store failure. `fetch` and `saved` return 2 for damage. `fetch` can contact the server and return 3 for network or response failure. Keep it off the frame thread. |
 | `store` | Write durably to `saves/` by SHA-256 and return 0, or 1 on failure. |
 | `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) the code table with this digest and the plan that it names. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |

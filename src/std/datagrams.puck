@@ -1,7 +1,6 @@
 /// Datagrams that games on several machines send each other, which can get lost, come twice or overtake each other. A
 /// world with `input received: Datagrams.Batch` on a `seat` gets those that came since its last tick, and what it
-/// exports as `datagrams` goes out after the tick (`spec/input.md` §9). So a recording has them, and a replay needs no
-/// network.
+/// exports as `datagrams` goes out after the tick (`spec/input.md` §9). So a replay has them and needs no network.
 module Datagrams
 
 /// The most bytes in a datagram, and the most datagrams in a tick.

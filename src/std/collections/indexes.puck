@@ -27,6 +27,10 @@
 /// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where with
 /// independent uniform hashes a miss reads about 8.5 slots on average and a hit 2.5. Its owner then gives it more slots
 /// with [move_into], or calls the functions of the module Growable, which do that.
+///
+/// A search takes one key, so there is no next slot that it could ask for ahead of its use. A search for many keys at a
+/// time could, and would pay from about a million slots on: there a Steam Deck took 54 ns for a key in no order and 10
+/// for one in the order of the slots, and with 262,144 slots 14.7 and 10.
 module Indexes
 import MulCrc
 

@@ -163,7 +163,7 @@ With neither copy whole, stop (`REL17`) and identify the saves directory.
 Install only with no whole record and empty `saves/`. An empty index
 beside existing world locks also stops launch because the index was lost.
 
-Keep checkpoints, snapshots and recordings under `saves/` by SHA-256.
+Keep checkpoints, snapshots and replays under `saves/` by SHA-256.
 Never request missing saves over the network. Channels can serve `objects/`.
 
 Hold `<store>/open` exclusively during object cleanup. Keep each indexed
@@ -299,13 +299,16 @@ Boot offers `newer` and `older`.
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
-A [replay](input.md#2-tickinput) uses the recording’s identity and commands.
-It takes no world lock, records nothing and creates no periodic saves.
+A [replay](input.md#10-replays) goes into `saves/` by its SHA-256, where the node reads it. A text begins the worlds that
+it names with its seed, and is the only replay of a launch. One in bytes has the identity of its world and what that was
+given. Both take no world lock and create no periodic saves. Their last checkpoint stays unindexed in the store. With
+`--follow` a text plays the worlds of the index, which have to begin with it.
 Check the federation, plans and any starting checkpoint and snapshot before
-launch. Allow up to 16 families and 16 switches per family at strictly
+launch. Take [a plan with the rules of the replay](input.md#what-a-replay-is-held-to) if the store has it.
+Allow up to 16 replays in bytes, one for a family, and 16 switches for each at strictly
 increasing positive ticks. See [resume](input.md#4-lease-and-checkpoint).
 
-Replay waits at a scheduled switch until preparation succeeds or fails.
+A replay waits at a scheduled switch until preparation succeeds or fails.
 Live play continues on the old plan if preparation misses the tick (`NOD15`).
 
 ### Selection and trial

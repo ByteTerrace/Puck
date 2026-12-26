@@ -134,8 +134,10 @@ fn allocate(of: &Reserve, bytes: u64, start: fn(one: ptr, by: ptr, first: u64) -
 }
 
 /// Resizes the allocation at [at] from [had] to [bytes] bytes and returns its address, as [Arenas.resize] does. A block
-/// in its own range grows and shrinks where it lies as long as it fits there, and zero bytes give the range back. As in
-/// [take], the most a block can hold is [Views.most] bytes.
+/// in its own range grows and shrinks where it lies as long as it fits there, and zero bytes give the range back, with
+/// the shorter ranges that the block had before. As in [take], the most a block can hold is [Views.most] bytes.
+///
+/// [Memory.Source.keeps] holds for a block that grows: what one gives back as it shrinks can be another one's at once.
 export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
   return resized(of = &of, at = at, had = had, bytes = bytes, start = system_range)
 }

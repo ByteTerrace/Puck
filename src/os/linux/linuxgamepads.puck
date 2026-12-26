@@ -9,7 +9,6 @@ import Evdevs
 import GamepadModels
 import Haptics
 import GamepadReports
-import ScriptedDevices
 import SteamInputs
 import Texts
 import Views
@@ -116,10 +115,6 @@ export struct State {
   settings_path: [u8; 256]
   app: [u8; 24]
   app_count: u32 in 0..=24
-  is_played: bool
-  script: ScriptedDevices.Script
-  text_count: u32
-  text: [u8; 16384]
   /// What is to be said in the log, one line behind the other.
   said_count: u32 in 0..=512
   says: [u8; 512]
@@ -139,19 +134,11 @@ positional fn variable_of(s: &State, name: ptr) -> [u8] {
   return text_at(variable(at = s.entries.getenv, name = name), 65536)
 }
 
-/// Begins, once [State.entries] are there. `PUCK_INPUT` names a file that plays all devices ([ScriptedDevices]), or
-/// `none` for a window that nobody at this machine plays in. `PUCK_DEVICES` names a folder that stands for `/` where
-/// devices are looked for, with files and pipes in the place of `/sys/class` and `/dev`.
+/// Begins, once [State.entries] are there. `PUCK_DEVICES` names a folder that stands for `/` where devices are looked
+/// for, with files and pipes in the place of `/sys/class` and `/dev`.
 export fn open(s: &State, now: u64) {
   s.watch = none
   for k in 0..most { s.opened[k].file = none }
-  let script = s.variable_of("PUCK_INPUT")
-  if length(script) != 0 {
-    s.is_played = true
-    s.text_count = u32(length(s.read_whole(address(script), &s.text)))
-    s.script.begin(now)
-    return
-  }
   let root = s.variable_of("PUCK_DEVICES")
   if length(root) < 127 {
     Views.copy(to = &s.root, from = root)
@@ -174,9 +161,6 @@ export fn open(s: &State, now: u64) {
   s.looks = true
   s.settles = wrap(now + 2000000000)
 }
-
-/// Whether a text plays, so that what somebody does at this machine is not heard.
-export fn is_played(s: &State) -> bool { return s.is_played }
 
 // What Steam says in its variables.
 fn read_steam(s: &State) {
@@ -629,10 +613,6 @@ positional fn ask_all(s: &State, one: &Opened) {
 /// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
 export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
   let to = &Devices.Ring(ring)
-  if s.is_played {
-    s.script.play(s.text[0..min(s.text_count, 16384)], &to, now)
-    return
-  }
   hear_changes(s = &s, now = now)
   // Steam writes its files without a word to anybody.
   if s.looks or now >= s.next_look {
@@ -657,7 +637,6 @@ export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
 
 /// Lets go of all gamepads, so that each does what it did before.
 export fn close(s: &State) {
-  if s.is_played { return }
   let nowhere = stack(Devices.Ring)
   for k in 0..most { if s.opened[k].is_used { s.drop(&s.opened[k], &nowhere, 0, true) } }
   if s.watch >= 0 { let _ = close_file(at = s.entries.close, file = s.watch) }

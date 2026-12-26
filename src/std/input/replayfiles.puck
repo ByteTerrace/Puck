@@ -1,0 +1,566 @@
+/// The readable form of a replay (`spec/input.md` §10): a text that says how the play begins and what the players do in
+/// which tick. This reads it line by line, and says what is wrong in which place. [ReplayedDevices] does what it says.
+///
+///     # Once around, with the controls of a Steam Deck.
+///     world stroll
+///     seed 1
+///
+///     1    gamepad 1 deck
+///     60   stick 1 left 0 -1
+///     120  stick 1 left 0 0
+///     180  press 1 south
+///     181  release 1 south
+///     600  holds stroll
+///     600  end
+///
+/// A line begins with its tick, from 1 on. `60+8000` is 8,000 microseconds into that tick, for what two devices do in
+/// one tick in an order. A `#` and what follows it is a remark, but for one in what `text` and `compose` write.
+module ReplayFiles
+import Controls
+import Gamepads
+import Texts
+
+/// How many gamepads a replay can have, and how many worlds that run by themselves.
+export const gamepads_most: u32 = 4
+export const worlds_most: u32 = 16
+/// The last tick that a line can name.
+export const tick_most: u64 = 1 << 40
+/// How many lines of one tick can say `seat`, `holds` or `end`.
+export const beside_most: u32 = 64
+/// The most bytes that a text can have.
+export const bytes_most: u64 = 16777216
+
+/// What a line says that the players do, or what is to be so then.
+export enum Act: u8 {
+  none = 0
+  gamepad = 1       /// [Step.player] holds a gamepad of [Step.model].
+  leave = 2
+  press = 3         /// [Step.buttons] go down.
+  release = 4
+  stick = 5         /// [Step.right] or the left one goes to [Step.at].
+  trigger = 6
+  finger = 7        /// Lies at [Step.at] of a touchpad of the gamepad, or is gone if not [Step.down].
+  turn = 8          /// The gamepad turns by [Step.at] and [Step.z] turns in a second from now on.
+  pull = 9          /// It feels that much, in g.
+  key = 10          /// The key [Step.number] goes [Step.down] or [Step.up], or both.
+  click = 11        /// The same for the button [Step.number] of the mouse.
+  mouse = 12
+  point = 13
+  wheel = 14
+  touch = 15        /// The finger [Step.number] on the screen.
+  pen = 16
+  size = 17
+  text = 18         /// [Step.words] are written.
+  compose = 19
+  blur = 20
+  seat = 21         /// The seat [Step.number] of [Step.world] gets the bytes whose digits are [Step.words].
+  holds = 22        /// The state of [Step.world] is to have the fingerprint [Step.words] once the tick is over.
+  end = 23
+}
+
+/// Which gamepad somebody holds. The reports of all but the first are made byte by byte and take the way of a real one
+/// through its driver.
+export enum Model: u8 { plain = 0 deck = 1 dualsense = 2 edge = 3 switch_pro = 4 steam = 5 triton = 6 }
+
+/// A line that says something.
+export struct Step {
+  tick: u64 = 0
+  after: u32 = 0                     /// Microseconds from the beginning of the tick on.
+  act: Act = .none
+  player: u32 in 0..gamepads_most = 0
+  model: Model = .plain
+  air: bool = false                  /// Over Bluetooth.
+  buttons: Gamepads.Buttons = .none
+  number: u32 = 0
+  right: bool = false
+  down: bool = false
+  up: bool = false
+  at: fixed64x2 = fixed64x2(0)
+  z: fixed64 = 0
+  force: fixed64 in 0..=1 = 0
+  world: [u8] = ""
+  words: [u8] = ""
+}
+
+/// How a replay begins.
+export struct Head {
+  seed: [u8]                         /// Its digits in base 16.
+  count: u32 in 0..=worlds_most
+  worlds: [[u8]; worlds_most]
+  /// The rules by which each played when the replay was made (`PlanDigests.rules`), or nothing where it does not say.
+  rules: [[u8]; worlds_most]
+}
+
+/// Reads a text from its beginning.
+export struct Reader {
+  whole: [u8] = ""
+  at: u64 = 0                        // Where the next line begins,
+  end: u64 = 0                       // where this one ends,
+  word: u64 = 0                      // and the word that is read.
+  tick: u64 = 0                      // Of the last step.
+  after: u32 = 0
+  here: u32 = 0                      // A bit for each gamepad that is there.
+  ended: bool = false
+  /// What is wrong, or nothing, with the line and the place in it from 1 on.
+  wrong: [u8] = ""
+  wrong_line: u32 = 0
+  wrong_column: u32 = 0
+}
+
+/// Whether [bytes] are the text of a replay and not one in bytes, which begins with a tag.
+export positional fn is_text(bytes: [u8]) -> bool {
+  return not Texts.starts_with(text = bytes, front = "puck.replay.") and not any(for c in bytes where c == 0)
+}
+
+export positional fn open(r: &Reader, text: [u8]) { r.whole = text }
+
+positional fn refuse(r: &Reader, why: [u8]) -> bool {
+  if r.wrong != "" { return false }
+  r.wrong = why
+  r.wrong_line = Texts.line_of(r.whole, min(r.word, length(r.whole)))
+  let start = Texts.line_start(r.whole, min(r.word, length(r.whole)))
+  r.wrong_column = u32(min(sat(r.word - start), 65534)) + 1
+  return false
+}
+
+// Goes on to the next line that says something. Returns `false` at the end.
+positional fn next_line(r: &Reader) -> bool {
+  while r.at < length(r.whole) bound greatest(u32) {
+    let rest = r.whole[r.at..]
+    let long = Texts.end_of_part(rest, '\n')
+    r.word = r.at
+    r.end = sat(r.at + long)
+    r.at = sat(r.end + 1)
+    if r.end != 0 and r.whole[r.end - 1] == '\r' { r.end -= 1 }
+    if r.skip_blanks() { return true }
+  }
+  r.word = length(r.whole)
+  return false
+}
+
+// Goes to the next word of the line. Returns `false` if there is none.
+positional fn skip_blanks(r: &Reader) -> bool {
+  while r.word < r.end bound greatest(u32) {
+    let c = r.whole[r.word] else { return false }
+    if c == '#' { r.end = r.word }
+    if c != ' ' and c != '\t' { return c != '#' }
+    r.word += 1
+  }
+  return false
+}
+
+// The word that comes next, which stays there.
+positional fn peek(r: &Reader) -> [u8] {
+  if not r.skip_blanks() { return "" }
+  let rest = r.whole[r.word..r.end] else { return "" }
+  let long = first_position(for c in rest where c == ' ' or c == '\t' or c == '#') else length(rest)
+  return rest[0..long] else ""
+}
+positional fn pass(r: &Reader, word: [u8]) { r.word = min(sat(r.word + length(word)), r.end) }
+positional fn take(r: &Reader) -> [u8] {
+  let word = r.peek()
+  r.pass(word)
+  return word
+}
+
+// A number from [least] to [most], or `none` once it said [why] not. The place stays at a word that is none.
+positional fn number(r: &Reader, least: fixed64, most: fixed64, why: [u8]) -> fixed64? {
+  let word = r.peek()
+  if let value = Texts.parse_fixed64(text = word) {
+    if value >= least and value <= most {
+      r.pass(word)
+      return value
+    }
+  }
+  let _ = r.refuse(why)
+  return none
+}
+positional fn pair(r: &Reader, least: fixed64, most: fixed64, why: [u8]) -> fixed64x2? {
+  let x = r.number(least, most, why) else { return none }
+  let y = r.number(least, most, why) else { return none }
+  return (x, y)
+}
+
+const no_place: [u8] = "a place takes two whole numbers from -32768 to 32767"
+positional fn place(r: &Reader) -> fixed64x2? {
+  let to = r.pair(-32768, 32767, no_place) else { return none }
+  let x = i32(clamp(floor(to.x), -32768, 32767))
+  let y = i32(clamp(floor(to.y), -32768, 32767))
+  if fixed64(x) == to.x and fixed64(y) == to.y { return to }
+  let _ = r.refuse(no_place)
+  return none
+}
+
+// ---- The beginning
+
+/// Reads how the replay begins, up to the first line with a tick. Returns `false` if that is wrong ([Reader.wrong]).
+export positional fn read_head(r: &Reader, head: &Head) -> bool {
+  while true bound greatest(u32) {
+    let before = r.at
+    if not r.next_line() { break }
+    let word = r.peek()
+    if Texts.is_digit(c = word[0] else ' ') {
+      r.at = before
+      break
+    }
+    if word == "world" {
+      r.pass(word)
+      let name = r.peek()
+      if name == "" or length(name) > 64 { return r.refuse("`world` takes the name of a world") }
+      if world_in(&head, name) != none { return r.refuse("this world stands here already") }
+      let nth = head.count
+      if nth >= worlds_most { return r.refuse("a replay has at most 16 worlds that run by themselves") }
+      head.worlds[nth] = name
+      head.count = nth + 1
+      r.pass(name)
+    } else if word == "seed" {
+      r.pass(word)
+      let digits = r.peek()
+      if head.seed != "" { return r.refuse("a replay has one seed") }
+      if not is_hex(digits, 32) { return r.refuse("a seed has 1 to 32 digits in base 16, with small letters") }
+      head.seed = digits
+      r.pass(digits)
+    } else if word == "rules" {
+      r.pass(word)
+      let nth = world_in(&head, r.peek()) else { return r.refuse("`rules` takes a world that stands above it") }
+      r.pass(r.peek())
+      let digest = r.peek()
+      if length(digest) != 64 or not is_hex(digest, 64) {
+        return r.refuse("the rules of a world have 64 digits in base 16")
+      }
+      head.rules[nth] = digest
+      r.pass(digest)
+    } else {
+      return r.refuse("a line begins with its tick, or with `world`, `seed` or `rules` before the first of these")
+    }
+    if not r.ends_line() { return false }
+  }
+  if head.count == 0 { return r.refuse("a replay names its worlds before its first tick: `world <name>`") }
+  if head.seed == "" { return r.refuse("a replay names its seed before its first tick: `seed <digits>`") }
+  return true
+}
+
+positional fn ends_line(r: &Reader) -> bool {
+  return r.peek() == "" or r.refuse("nothing more belongs into this line")
+}
+
+/// Which of the worlds of [head] is called [name].
+export positional fn world_in(head: &Head, name: [u8]) -> u32 in 0..worlds_most? {
+  return first(for i in 0..head.count where head.worlds[i] == name)
+}
+
+positional fn is_hex(text: [u8], most: u64) -> bool {
+  return text != "" and length(text) <= most and all(for c in text { Texts.is_lower_hex(c = c) })
+}
+
+// ---- The ticks
+
+positional struct Said { word: [u8] act: Act }
+const acts: [Said] = [
+  ("gamepad", .gamepad), ("leave", .leave), ("press", .press), ("release", .release), ("stick", .stick),
+  ("trigger", .trigger), ("finger", .finger), ("turn", .turn), ("pull", .pull), ("key", .key), ("click", .click),
+  ("mouse", .mouse), ("point", .point), ("wheel", .wheel), ("touch", .touch), ("pen", .pen), ("size", .size),
+  ("text", .text), ("compose", .compose), ("blur", .blur), ("seat", .seat), ("holds", .holds), ("end", .end)
+]
+/// The word for [act] in a text.
+export positional fn word_of(act: Act) -> [u8] { return first(for it in acts where it.act == act { it.word }) else "" }
+
+positional struct Called { word: [u8] model: Model }
+const models: [Called] = [
+  ("deck", .deck), ("dualsense", .dualsense), ("edge", .edge), ("switch", .switch_pro), ("steam", .steam),
+  ("triton", .triton)
+]
+
+/// Reads the next line with a tick into [s]. Returns `false` at the end of the text, or with the first line that is
+/// wrong ([Reader.wrong]).
+export positional fn read_step(r: &Reader, s: &Step) -> bool {
+  if r.wrong != "" or not r.next_line() { return false }
+  s = Step()
+  if r.ended { return r.refuse("nothing comes after `end`") }
+  let first_word = r.peek()
+  let plus = first_position(for c in first_word where c == '+') else length(first_word)
+  s.tick = Texts.parse_u64(text = first_word[0..plus]) else 0
+  if s.tick == 0 or s.tick > tick_most { return r.refuse("a line begins with its tick, a whole number from 1 on") }
+  if plus < length(first_word) {
+    let after = Texts.parse_u64(text = first_word[plus + 1..]) else greatest(u64)
+    if after >= 1000000 { return r.refuse("behind the `+` stands how many microseconds of the tick have passed") }
+    s.after = u32(after)
+  }
+  if s.tick < r.tick or (s.tick == r.tick and s.after < r.after) {
+    return r.refuse("this is earlier than the line before")
+  }
+  r.tick = s.tick
+  r.after = s.after
+  r.pass(first_word)
+  let word = r.peek()
+  s.act = first(for it in acts where it.word == word { it.act }) else {
+    return r.refuse("no line of a replay says this; `puckc help replay` lists all that one can")
+  }
+  r.pass(word)
+  return r.read_act(&s) and r.ends_line()
+}
+
+positional fn read_act(r: &Reader, s: &Step) -> bool {
+  match s.act {
+    gamepad, leave, press, release, stick, trigger, finger, turn, pull { return r.read_gamepad(&s) }
+    key {
+      let name = r.peek()
+      // A digit is the key that it stands on. Any other number is the place of a key that has no name.
+      let named = Controls.number(name = name)
+      let place = if named != 0 then named else (Texts.parse_u64(text = name) else 0)
+      if place == 0 or place >= Controls.keys_end {
+        return r.refuse("no key is called this; the letters go by `a` to `z`")
+      }
+      s.number = u32(place)
+      r.pass(name)
+      return r.read_ways(&s)
+    }
+    click {
+      let name = r.peek()
+      let nth = first_position(for it in clicks where it == name) else {
+        return r.refuse("the buttons of a mouse are `left`, `right`, `middle`, `back` and `forward`")
+      }
+      s.number = u32(nth) + 1
+      r.pass(name)
+      return r.read_ways(&s)
+    }
+    mouse, point { s.at = r.place() else { return false } }
+    size {
+      s.at = r.place() else { return false }
+      return (s.at.x >= 1 and s.at.y >= 1) or r.refuse("a window has a width and a height of at least 1")
+    }
+    wheel {
+      let why: [u8] = "`wheel` takes the steps that it turns, away from the player and, if it goes there, to the right"
+      let x = r.number(-200, 200, why) else { return false }
+      s.at = (x, 0)
+      if r.peek() == "" { return true }
+      let y = r.number(-200, 200, why) else { return false }
+      s.at = (x, y)
+      return true
+    }
+    touch, pen {
+      let id = r.number(0, 63, "a finger has a number from 0 to 63") else { return false }
+      s.number = u32(clamp(floor(id), 0, 63))
+      let way = r.peek()
+      s.down = way == "down"
+      s.up = way == "up"
+      if way != "down" and way != "up" and way != "move" { return r.refuse("a finger goes `down`, `move` or `up`") }
+      r.pass(way)
+      s.at = r.place() else { return false }
+      s.force = 1
+      if r.peek() == "" { return true }
+      let force = r.number(0, 1, "how hard it presses is a number from 0 to 1") else { return false }
+      s.force = clamp(force)
+      return true
+    }
+    text, compose {
+      // One blank behind the word, and then all of the line, also a `#`.
+      let start = min(sat(r.word + 1), length(r.whole))
+      r.end = sat(start + Texts.end_of_part(r.whole[start..], '\n'))
+      if (r.whole[r.word] else ' ') == '\n' { r.end = r.word }
+      s.words = r.whole[start..r.end] else ""
+      if Texts.ends_with(text = s.words, end = "\r") { s.words = s.words[0..length(s.words) - 1] else "" }
+      if s.words == "" and s.act == .text { return r.refuse("`text` takes what is written") }
+      r.word = r.end
+      return true
+    }
+    seat {
+      s.world = r.take()
+      let nth = Texts.parse_u64(text = r.peek()) else 65536
+      if nth > 65535 { return r.refuse("`seat` takes a world, the number of its seat from 0 on, and bytes in base 16") }
+      s.number = u32(nth)
+      r.pass(r.peek())
+      s.words = r.peek()
+      if not is_hex(s.words, 131070) or length(s.words) % 2 != 0 {
+        return r.refuse("the bytes of a seat are pairs of digits in base 16, with small letters")
+      }
+      r.pass(s.words)
+      return true
+    }
+    holds {
+      s.world = r.peek()
+      if s.world == "" { return r.refuse("`holds` takes a world, and the fingerprint of its state") }
+      r.pass(s.world)
+      s.words = r.peek()
+      if s.words == "" { return true }
+      if length(s.words) != 32 or not is_hex(s.words, 32) {
+        return r.refuse("a fingerprint has 32 digits in base 16; leave it out to be told the one of now")
+      }
+      r.pass(s.words)
+      return true
+    }
+    end {
+      r.ended = true
+      return true
+    }
+    blur, none { }
+  }
+  return true
+}
+
+const clicks: [[u8]] = ["left", "right", "middle", "back", "forward"]
+
+// `down`, `up`, or nothing for both.
+positional fn read_ways(r: &Reader, s: &Step) -> bool {
+  let way = r.peek()
+  s.down = way != "up"
+  s.up = way != "down"
+  if way != "" and way != "down" and way != "up" { return r.refuse("it goes `down` or `up`, or both without a word") }
+  r.pass(way)
+  return true
+}
+
+positional fn read_gamepad(r: &Reader, s: &Step) -> bool {
+  let place = Texts.parse_u64(text = r.peek()) else 0
+  if place == 0 or place > gamepads_most { return r.refuse("a gamepad has the number of its player, from 1 to 4") }
+  s.player = u32(place - 1)
+  let bit = 1u32 << s.player
+  if s.act == .gamepad {
+    if r.here & bit != 0 { return r.refuse("this gamepad is there already") }
+    r.pass(r.peek())
+    r.here = r.here | bit
+    let name = r.peek()
+    if name == "" { return true }
+    s.model = first(for it in models where it.word == name { it.model }) else {
+      return r.refuse("the gamepads are `deck`, `dualsense`, `edge`, `switch`, `steam` and `triton`, or no word for any")
+    }
+    r.pass(name)
+    s.air = r.peek() == "air"
+    if s.air { r.pass("air") }
+    return true
+  }
+  if r.here & bit == 0 { return r.refuse("no such gamepad is there; a line with `gamepad` comes first") }
+  r.pass(r.peek())
+  match s.act {
+    leave { r.here = r.here & ~bit }
+    press, release {
+      if r.peek() == "" { return r.refuse("this takes buttons, such as `south` or `left_shoulder`") }
+      while r.peek() != "" bound 33 else { return r.refuse("this takes at most 32 buttons") } {
+        let button = button_named(r.peek()) else { return r.refuse("no button of a gamepad is called this") }
+        s.buttons = s.buttons | button
+        r.pass(r.peek())
+      }
+    }
+    stick {
+      if not r.read_side(&s) { return false }
+      s.at = r.pair(-1, 1, "a stick goes to two numbers from -1 to 1, right and down") else { return false }
+    }
+    trigger {
+      if not r.read_side(&s) { return false }
+      let far = r.number(0, 1, "a trigger is pulled by a number from 0 to 1") else { return false }
+      s.at = (far, 0)
+    }
+    finger {
+      if not r.read_side(&s) { return false }
+      s.down = r.peek() != "up"
+      if not s.down {
+        r.pass("up")
+        return true
+      }
+      s.at = r.pair(0, 1, "a finger lies at two numbers from 0 to 1, or is `up`") else { return false }
+    }
+    else {
+      let why: [u8] = "this takes three numbers from -5 to 5, for the axes to the right, up, and to the player"
+      s.at = r.pair(-5, 5, why) else { return false }
+      s.z = r.number(-5, 5, why) else { return false }
+    }
+  }
+  return true
+}
+
+positional fn read_side(r: &Reader, s: &Step) -> bool {
+  let side = r.peek()
+  s.right = side == "right"
+  if side != "left" and side != "right" { return r.refuse("this is `left` or `right`") }
+  r.pass(side)
+  return true
+}
+
+// A button by the name that a file of bindings has for it, without the front of that.
+positional fn button_named(word: [u8]) -> Gamepads.Buttons? {
+  return first(for nth in 0u32..32 where button_name(nth) == word { Gamepads.Buttons(1u32 << nth) })
+}
+/// The name of the button of a gamepad with the bit [nth].
+export positional fn button_name(nth: u32 in 0..32) -> [u8] {
+  return Controls.name(Controls.first_button + nth)[8..] else ""
+}
+/// The name of the button of a mouse with the bit [nth], or nothing for one that no text names.
+export positional fn click_name(nth: u32) -> [u8] { return clicks[nth] else "" }
+
+/// Reads all of [text] and returns whether it is right. [r] then has what is wrong, or the last tick.
+export positional fn check(r: &Reader, text: [u8], head: &Head) -> bool {
+  r = Reader()
+  r.open(text)
+  if length(text) > bytes_most { return r.refuse("a replay has at most 16 MiB of text") }
+  if not r.read_head(&head) { return false }
+  let s = stack(Step)
+  var tick: u64 = 0
+  var count: u32 = 0
+  while r.read_step(&s) bound greatest(u32) {
+    if s.tick != tick { count = 0 }
+    tick = s.tick
+    if s.act == .seat or s.act == .holds or s.act == .end { count = sat(count + 1) }
+    if count > beside_most { return r.refuse("one tick has at most 64 lines with `seat`, `holds` or `end`") }
+    if (s.act == .holds or s.act == .seat) and world_in(&head, s.world) == none {
+      // A world that a question starts has no name of its own here.
+      r.word = Texts.line_start(text, min(r.word, length(text)))
+      return r.refuse("the replay names no such world above")
+    }
+  }
+  return r.wrong == ""
+}
+
+/// The tick of the last line that was read, and whether that said `end`.
+export positional fn last_tick(r: &Reader) -> u64 { return r.tick }
+export positional fn has_end(r: &Reader) -> bool { return r.ended }
+
+// ---- Tried
+
+fn wrong_at(text: [u8], line: u32, column: u32) -> bool {
+  let r = stack(Reader)
+  let head = stack(Head)
+  return not r.check(text, &head) and r.wrong != "" and r.wrong_line == line and r.wrong_column == column
+}
+
+example {
+  let r = stack(Reader)
+  let head = stack(Head)
+  let text = """
+  # Remarks and empty lines say nothing.
+  world stroll
+  seed 1f    # Its digits.
+
+  1    gamepad 1 deck air
+  60   stick 1 left 0.5 -1
+  60+8000 press 1 south left_shoulder
+  61   key left_shift down
+  62   text #1  of two
+  70   touch 3 down 100 -4 0.25
+  80   holds stroll 0123456789abcdef0123456789abcdef
+  80   end
+  """
+  r.check(text, &head) and head.count == 1 and head.worlds[0] == "stroll" and head.seed == "1f"
+  r.last_tick() == 80 and r.has_end()
+  let again = stack(Reader)
+  let s = stack(Step)
+  let begins = stack(Head)
+  again.open(text)
+  again.read_head(&begins) and again.read_step(&s)
+  s.act == .gamepad and s.model == .deck and s.air and s.player == 0 and s.tick == 1
+  again.read_step(&s) and s.act == .stick and not s.right and s.at == (0.5, -1)
+  again.read_step(&s) and s.after == 8000 and s.buttons == .south | .left_shoulder
+  again.read_step(&s) and s.number == 42 and s.down and not s.up
+  again.read_step(&s) and s.words == "#1  of two"
+  again.read_step(&s) and s.number == 3 and s.at == (100, -4) and s.force == 0.25
+}
+example {
+  wrong_at(text = "", line = 1, column = 1)
+  wrong_at(text = "world a\n1 end\n", line = 2, column = 1)
+  wrong_at(text = "world a\nseed 1\n5 press 1 south\n", line = 3, column = 9)
+  wrong_at(text = "world a\nseed 1\n5 gamepad 1\n4 leave 1\n", line = 4, column = 1)
+  wrong_at(text = "world a\nseed 1\n5 gamepad 1\n6 stick 1 left 0 2\n", line = 4, column = 18)
+  wrong_at(text = "world a\nseed 1\n5 dance\n", line = 3, column = 3)
+  wrong_at(text = "world a\nseed 1\n5 end\n6 blur\n", line = 4, column = 1)
+  wrong_at(text = "world a\nseed 1\n5 holds b\n", line = 3, column = 1)
+  wrong_at(text = "world a\nseed 1\n5 blur now\n", line = 3, column = 8)
+}

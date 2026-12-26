@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, Keeping, KeptModules, KeptTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, DatagramServing, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, Keeping, KeptModules, KeptTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler
 import Asking
 import Building
 import Changing
@@ -24,8 +24,10 @@ import Outcomes
 import PageBuilds
 import Planting
 import Prices
+import Profiling
 import Proving
 import Ranked
+import Replaying
 import Renaming
 import Running
 import Seeding
@@ -76,6 +78,11 @@ positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(She
   var at: u64 = 1
   while at < length(all) bound 1024 {
     let one = all[at]
+    // What stands behind this is for a program that the command starts.
+    if one.text == "--" {
+      m.room.push_all(&rest, all[at..])
+      break
+    }
     at += 1
     if one.text == "--take-only" {
       m.only_takes = true
@@ -124,9 +131,11 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "find" { return Finding.find(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
   if word == "run" { return Running.run(&m, rest) }
+  if word == "replay" { return Replaying.replay(&m, rest) }
   if word == "serve" { return Running.serve(&m, rest) }
   if word == "uses" { return Using.uses(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
+  if word == "profile" { return Profiling.profile(&m, rest) }
   if word == "prices" { return Prices.prices(&m, rest) }
   if word == "measure" and any(for one in rest { one.text == "--judge" }) { return Judging.judge(&m, rest) }
   if word == "measure" and any(for one in rest { one.text == "--fit" }) { return Fitting.fit(&m, rest) }

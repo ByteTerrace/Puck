@@ -106,7 +106,7 @@ input and environment storage only if B fits. With no predecessor, omit A.
 cpu need         = resting(A) + resting(B) + running(B)
                    + (running(A) if running(A) < running(B) else running(A) − running(B))
 resting(X)       = 2 × arena(X) + ⌈arena(X) / 4096⌉ × 16 + slots(X)
-slots(X)         = size of the present region, including headers
+slots(X)         = size of the present region with 3 slots, including headers
 running(X)       = envs(X) + 16 × data + max TickInput(X)
 envs(X)          = Σ instance blocks (40 + 8 × inputs)
 max TickInput(X) = 55 + Σ seats (4 + 14 × max(1, places) + command size)

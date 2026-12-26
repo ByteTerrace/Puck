@@ -100,10 +100,13 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   }
   // The worlds are apart, as the page shows them before anybody needs the rest.
   let worlds = stack(Lists.List(u8))
-  if not add_folder(&m, home, "/worlds", ".puck", &worlds) { return 1 }
+  if not add_folder(&m, home, "/worlds", ".puck", &worlds) or not add_folder(&m, home, "/worlds", ".replay", &worlds) {
+    return 1
+  }
   for folder in more {
     let own = stack(Lists.List(Shell.Path))
     m.list_all(folder.text, ".puck", &own)
+    m.list_all(folder.text, ".replay", &own)
     let name = m.room.joined(["/worlds/", Paths.name_of(folder.text)])
     for one in own.used() {
       let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
@@ -167,6 +170,13 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
       if not any(for name in of_store { Texts.starts_with(text = rest, front = name) }) { continue }
       let text = m.read(file.text) else { return Workspace.cannot(&m, "read", file.text) }
       add(&m.room, &bundle, m.room.joined([folder, rest]), text)
+    }
+    // The replays of the worlds lie beside their store, by their names.
+    let replays = stack(Lists.List(Shell.Path))
+    m.list_all(one.text, ".replay", &replays)
+    for file in replays.used() {
+      let text = m.read(file.text) else { return Workspace.cannot(&m, "read", file.text) }
+      add(&m.room, &bundle, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
     }
     let name = Paths.name_of(one.text)
     if not put(&m, m.room.joined([out, "/play/", name]), bundle.used()) { return 1 }

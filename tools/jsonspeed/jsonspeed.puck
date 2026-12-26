@@ -1,0 +1,163 @@
+/// Times [Json] on the three documents by which readers of JSON are compared: `twitter.json`, `canada.json` and
+/// `citm_catalog.json` of github.com/miloyip/nativejson-benchmark, in a folder. Such a document is too large for a
+/// `workload`; what small ones take `puckc measure JsonMessages` tells.
+///
+///     puckc link tools/jsonspeed src/puckc/shell.puck src/std src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/jsonspeed.exe
+///     out/jsonspeed.exe <folder> [twitter | tree | twitter/tree]
+///
+/// For Linux it is `src/stub/linux` and `--platform linux`. Each line has the least time of many turns, by document and
+/// by way: how many megabytes in a second. A word behind the folder leaves only the lines of one document or of one
+/// way, and two with a stroke between only that one.
+raw module JsonSpeed takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell
+import Arenas
+import Documents
+import Json
+import JsonRooms
+import JsonTrees
+import Shell
+import Supplies
+import Texts
+import Views
+
+// ---- Times
+
+positional fn tenths(n: u64, to: &[u8; Texts.longest_number]) -> [u8] { return Texts.decimal_steps(n, 1, &to) }
+
+struct Work {
+  shell: Shell.Shell arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 only: [u8] = ""
+}
+
+// Says how fast [work] goes over [bytes].
+fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
+  let dot = Texts.find(text = w.only, part = "/") else length(w.only)
+  let is_both = dot != length(w.only) and (w.only[0..dot] else "") == document and (w.only[dot + 1..] else "") == way
+  if w.only != "" and w.only != document and w.only != way and not is_both { return }
+  var best: u64 = greatest(u64)
+  var is_right = true
+  // What writes says how much that was.
+  w.bytes = bytes
+  let start = Shell.now()
+  while sat(Shell.now() - start) < 400000000 unbounded {
+    let from = Shell.now()
+    is_right = work() and is_right
+    best = min(best, sat(Shell.now() - from))
+  }
+  let l = stack(Texts.Writer(to = stack([u8; 200])))
+  l.write(document)
+  while l.used < 14 bound 14 { l.write(" ") }
+  l.write(way)
+  while l.used < 30 bound 30 { l.write(" ") }
+  if not is_right { l.write("WRONG ") }
+  let speed = tenths(sat(w.bytes * 10000) / max(best, 1), stack([u8; Texts.longest_number]))
+  for _ in length(speed)..9 { l.write(" ") }
+  l.write(speed)
+  l.write(" MB/s")
+  l.write("\n")
+  Shell.say(l.shortened())
+}
+
+fn again(w: &Work) {
+  w.arena.reset(0)
+  w.more.open(&w.arena.source)
+}
+
+// The ways that need no type.
+fn any(w: &Work, name: [u8], text: [u8]) {
+  let n = length(text)
+  time(w = &w, document = name, way = "scan", bytes = n, work = () { Json.past_value(text, 0) + 1 >= n })
+  time(w = &w, document = name, way = "check", bytes = n, work = () { stack(Json.Reader(text = text)).check() })
+  time(w = &w, document = name, way = "tree", bytes = n, work = () {
+    again(w = &w)
+    let t = stack(JsonTrees.Tree)
+    t.read(&stack(Json.Reader(text = text)), &w.more)
+  })
+  again(w = &w)
+  let t = stack(JsonTrees.Tree)
+  let _ = t.read(&stack(Json.Reader(text = text)), &w.more)
+  let mark = w.arena.mark()
+  time(w = &w, document = name, way = "write tree", bytes = n, work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = t.write(0, &to, &w.more)
+    w.bytes = to.used
+    is_written
+  })
+  w.arena.reset(mark)
+}
+
+fn twitter(w: &Work, text: [u8]) {
+  time(w = &w, document = "twitter", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Documents.Twitter)
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Documents.Twitter)
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "twitter", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  // The name of whoever wrote the last message, and two numbers of it.
+  time(w = &w, document = "twitter", way = "three fields", bytes = length(text), work = () {
+    let one = Json.look(text).member("statuses").element(99)
+    let user = one.member("user")
+    user.member("screen_name").is_there()
+        and user.member("followers_count").whole() != none
+        and one.member("retweet_count").whole() != none
+  })
+  any(w = &w, name = "twitter", text = text)
+}
+
+fn canada(w: &Work, text: [u8]) {
+  time(w = &w, document = "canada", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Documents.Canada(type = "", features = []))
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Documents.Canada(type = "", features = []))
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "canada", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "canada", text = text)
+}
+
+fn citm(w: &Work, text: [u8]) {
+  time(w = &w, document = "citm", way = "read", bytes = length(text), work = () {
+    again(w = &w)
+    let v = stack(Documents.Citm)
+    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
+  })
+  again(w = &w)
+  let kept = stack(Documents.Citm)
+  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
+  time(w = &w, document = "citm", way = "write", bytes = length(text), work = () {
+    let to = stack(Json.Writer(to = w.to))
+    let is_written = to.write(kept)
+    w.bytes = to.used
+    is_written
+  })
+  any(w = &w, name = "citm", text = text)
+}
+
+fn command(start: ptr) -> u32 {
+  let w = stack(Work)
+  let m = &w.shell
+  if not m.open(start = start) or not w.arena.open(by = &m.system, first = 1 << 30) { return 1 }
+  w.to = m.room.zeros(4 << 20)
+  let all = m.arguments() else { return 2 }
+  let folder = (all[0] else Shell.Path()).text
+  w.only = (all[1] else Shell.Path()).text
+  if let text = m.read(m.room.joined([folder, "/twitter.json"])) { twitter(w = &w, text = text) }
+  if let text = m.read(m.room.joined([folder, "/canada.json"])) { canada(w = &w, text = text) }
+  if let text = m.read(m.room.joined([folder, "/citm_catalog.json"])) { citm(w = &w, text = text) }
+  return 0
+}
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }

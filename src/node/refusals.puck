@@ -21,7 +21,7 @@ export enum Why: u32 {
   image_trailing = 5011 image_extent = 5012 image_thunk = 5013 image_split = 5014 unverified = 5020 image_slot = 5021
   image_interface = 5022 image_signature = 5023 image_raw = 5024
   // NOD: node-specific refusals and fatal display errors.
-  apart = 6001 nested = 6002 seat = 6003 recording = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
+  apart = 6001 nested = 6002 seat = 6003 replay = 6004 unpublished = 6005 network = 6006 family = 6007 exports = 6008
   pages = 6012 dormant = 6013 unacknowledged = 6014 missed = 6015 checkpoint = 6016 snapshot = 6017 unkept = 6018
   busy = 6020 unfollowed = 6021
   // Fatal display errors that stop the node.
@@ -56,7 +56,7 @@ fn said(why: Why) -> [u8] {
     }
     input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value,
         not_recorded {
-      " the recording is damaged or does not fit the seats and ports of this plan (spec/input.md)"
+      " the replay is damaged or does not fit the seats and ports of this plan (spec/input.md)"
     }
     rate { " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
     unmigrated { " the plan has no migration from the running arena; recompose it against the running plan" }
@@ -75,9 +75,9 @@ fn said(why: Why) -> [u8] {
     }
     nested { " a type of the state holds others more than 16 deep; make it flatter" }
     seat {
-      " no device of the players can fill one of the seats; give the seat the type Gamepads.Gamepad, PlayerDevices.State, Bindings.Given, TextInput.Text or Datagrams.Batch, or play a recording"
+      " no device of the players can fill one of the seats; give the seat the type Gamepads.Gamepad, PlayerDevices.State, Bindings.Given, TextInput.Text or Datagrams.Batch, or play a replay"
     }
-    recording { " the recording belongs to another world; choose a recording of this world" }
+    replay { " the replay is of another world; choose one of this world" }
     unpublished {
       " a required file is missing; publish every artifact that the plan needs, or restore a save from a backup"
     }

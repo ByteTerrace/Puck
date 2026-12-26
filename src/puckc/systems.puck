@@ -55,7 +55,7 @@ const all: [System; Programs.System] = [
     "",
     "src/os/web/node.puck",
     "src/stub/* !src/stub/root.puck !src/stub/map.puck src/stub/web/os.puck src/stub/web/launcher src/stub/test-root",
-    "src/stub/web/os.puck"
+    "src/stub/web/os.puck src/stub/web/sampler.puck"
   )
 ]
 

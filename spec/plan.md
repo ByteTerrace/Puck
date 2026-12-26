@@ -387,7 +387,7 @@ clearing precede `call`. A pending `migrate` runs only on a layout change.
 The composer sets `before` to the predecessor plan digest, and that of the code table to its code table. Equal arena digests
 allow a direct copy. Otherwise the plan needs a migration from the old arena.
 
-A sleeping world, save, boot schedule or recording can span several edits.
+A sleeping world, save, boot schedule or replay can span several edits.
 The worker follows `before` backwards to the newest plan that accepts the
 current arena, migrates a copy and repeats until it reaches the target.
 Intermediate plans never tick or answer. Their new instances run `begin`

@@ -20,7 +20,7 @@ duplicates and entries out of order.
 
 ```
 u64  tick
-u8   flags                   bit 0: a switch follows; bit 1: the tick failed, only in the last record of a recording;
+u8   flags                   bit 0: a switch follows; bit 1: the tick failed, only in the last record of a replay;
                              every other bit zero (INP02)
 D    switch plan             only with bit 0: full hash of the plan that the world took since its last tick (spec/plan.md §2)
 u16  n, routes[n]            {u16 port, D world}: the world that a port is bound to from this tick on, or zero for none (INP06);
@@ -45,16 +45,17 @@ u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}
 Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.
 
-A **recording** begins at tick 1, has no gaps and excludes switches.
+A [replay](#10-replays) in bytes has the records of one world from tick 1 on. It has no gaps and excludes switches.
+`rules` names the [rules](plan.md#the-rules) by which the world played.
 
 ```
-recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
+replay = tag("puck.replay.v1") ‖ identity[144] ‖ rules[32] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
-A replay refuses a recording that holds a switch in itself (`INP21`): name each with `--switch`.
-`puck run --record` keeps whole ticks up to 16 MiB. [Playback](release.md#installed-worlds-and-replays)
-needs no peers. The recording supplies their samples, questions and answers.
-Replay with the same rules, epoch and separately sealed switches to reproduce the chain.
+The node refuses a replay that holds a switch in itself (`INP21`): name each with `--switch`.
+`--record` keeps whole ticks up to 16 MiB. [Such a replay](release.md#installed-worlds-and-replays)
+needs no peers, for it has their samples, questions and answers.
+The same [rules](plan.md#the-rules), epoch and separately sealed switches reproduce the chain.
 
 Only the final record may mark failure. That tick adds no chain link.
 Stop there even if the tick succeeds on replay. A memory fault can depend on the machine.
@@ -214,7 +215,7 @@ The save in which the maker no longer has the question takes it out.
 | Question open | Absent | Start again from genesis |
 | No such open question | Present | Remove the world |
 
-If the maker cannot run, keep the saves and wait. A recording still plays alone.
+If the maker cannot run, keep the saves and wait. A replay in bytes still plays alone.
 
 ### A world for each key
 
@@ -234,7 +235,7 @@ incoming question and every tick with a seated player. After the
 [delay](lang.md#ports) the world stops ticking unless it awaits an answer.
 Sleeping too soon could lose its row and repeat the question.
 A save can mark it asleep only once
-it has no children or recording buffer. After saving, the
+it has no children and is not recorded. After saving, the
 node can release its memory and table entry. Launch skips sleeping worlds.
 
 The next question resumes the world at its next instant without counting
@@ -347,8 +348,7 @@ The [drivers](../src/std/input/drivers.puck) touch no system: bytes go in, event
 devices and moves bytes. On Linux [one rule](../src/std/input/steaminputs.puck) says which of the ways to a controller is
 taken, so that each is there once, and what may be written to one that Steam has.
 
-For trials the variable `PUCK_INPUT` names a file that [plays all devices](../src/std/input/scripteddevices.puck) by the
-reports that real ones would send, or `none` for no device at all. Nothing that somebody does at the machine is heard then.
+A [replay](#10-replays) can play all devices. Nothing that somebody does at the machine is heard then.
 On Linux `PUCK_DEVICES` names a folder that stands for `/` where devices are looked for, with files in the place of
 `/sys/class` and pipes in that of `/dev`.
 
@@ -358,13 +358,13 @@ A gamepad goes to the player who had it before if that place is free, else to th
 sleeps and wakes finds its player. Each place is one local player, even without a device. The keyboard, the mouse, the
 screen and what is typed belong to the first one, who has a device once somebody uses them. With a window that one also has
 a seat for them before.
-Only recordings admit other seat types (`NOD03`).
+Only a replay in bytes admits other seat types (`NOD03`).
 
 | Seat | What it is |
 |---|---|
 | [`Gamepads.Gamepad`](../src/std/input/gamepads.puck) | A gamepad, whatever the player holds. For the first player the arrows and WASD are the left stick, the space bar, Enter, E and Q the buttons south, east, north and west, both Shift keys the shoulders, Z and C the triggers, Backspace and Escape the small buttons; a finger, or the mouse, is a stick around the place where it went down, a short tap is south and a second finger east. |
 | [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the last eight presses with their time in the tick, a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
-| [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. The recording has no key that somebody typed. |
+| [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. A replay in bytes has no key that somebody typed. |
 | [`TextInput.Text`](../src/std/input/textinput.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
 | [`Datagrams.Batch`](../src/std/datagrams.puck) | The datagrams that came (§9). No player sits there. |
 
@@ -399,7 +399,7 @@ for all of them. It stands behind the ring and before every seat and every reade
   is not shown any more. A press beside every part gives it to the main place. No part can take it or ask for it.
 
 When the focus goes over, the part before gets neutral input from that tick on: a device at rest, or none if nobody holds
-one. The player keeps the place there. Its recording has that input, so a replay needs to know nothing of parts. The next
+one. The player keeps the place there. That input is what is recorded, so a replay in bytes needs to know nothing of parts. The next
 part starts with nothing in it. What was held at that moment is let go for the one and does not count for the other until
 it is pressed anew, and a stick or a trigger counts again once it was near to its rest. The release of a key goes to nobody
 then.
@@ -443,8 +443,8 @@ A player keeps one seat place across device changes. Assign new players
 to free places in plan order in the first standalone world in
 [boot order](abi.md#entry-points). If full, wait for a place there.
 Other worlds receive players by transfer. The window follows slot 0,
-defaulting to that first world. A replay uses recorded players only and
-appears only in the absence of a standalone live world.
+defaulting to that first world. A world that plays a replay in bytes has the players of that and
+appears only in the absence of a standalone world with players of this machine.
 
 `_world` stores one `u64` [mark](../src/node/players.puck) per [seat place](layout.md#6-the-world-arena).
 
@@ -507,8 +507,117 @@ A world can send datagrams of up to 120 bytes to other machines and get theirs, 
 come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
 `datagrams` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
 tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
-player: a recording has them, and a replay sends and needs none.
+player: a replay has them, and sends and needs none.
 
 Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
 started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
 A page has no UDP. There the server of the page [carries the datagrams](web.md#10-datagrams).
+
+## 10. Replays
+
+A **replay** is a play of worlds that can be played again: where it began, and what the players did in each tick. Nothing
+else is needed, since the same rules, seed and tick inputs give the same state on every machine (§3). So a save is what a
+replay has come to at a tick, and the chain in it names all that came before. A tick that failed is told by a replay that
+ends with it. A test of a world is a replay with the state that it must come to. Whoever has the replay has the play, and
+can look at any value in it with [`puckc why`](../src/puckc/README.md#asking-why).
+
+A replay does not say who made it. One that somebody wrote and nobody played before is as good as one that was recorded.
+To *record* is to make a replay by playing. Nothing else is called a recording here, a script, or a playback. (Doom called
+its replays demos. They held the controls of each tick and the number of the version, and ended elsewhere with every
+change of the rules.)
+
+### Two forms
+
+| | Text | Bytes (§2) |
+|---|---|---|
+| says | what the players do with their devices | what one world was given in each tick |
+| of | all worlds of a run together, which give each other their samples and answers | one world alone, with what the others gave it |
+| for | people, who read, write and change it | the machine, exactly as it was |
+| holds while | what the players do still means something | the layouts of its seats and ports are the same |
+
+Playing a text with `--record` gives the bytes of each world. `puckc replay` makes the text of the bytes: it writes what
+the players did, plays that again with the code that hears the devices in a node, and compares each tick. A seat that got
+something else, such as what the sensors of a gamepad felt, has its bytes in that tick (`seat`). So the text comes to the
+same state, whatever the world had for seats. What other worlds gave is not in the text: these have to play along.
+
+### The text
+
+[`ReplayFiles`](../src/std/input/replayfiles.puck) reads it for `puckc`, the launcher and the node alike, and says of a
+mistake in which line and place it is. A file ends in `.replay`.
+
+```
+# Once around with the controls of a Steam Deck.
+world stroll
+seed 7
+
+1    gamepad 1 deck
+60   stick 1 left 0 -1
+120  stick 1 left 0 0
+180  press 1 south
+180+8000 release 1 south
+600  holds stroll 4599ac53f7ea095942c386e71e1f116c
+600  end
+```
+
+- `world` names each world that runs by itself, and `seed` the first digits of their nonces. `rules <world> <digest>` can
+  say by which rules the world played when the replay was made.
+- Each line then begins with its tick. The first tick that sees it is that one. Ticks are those of the world in which
+  [players begin](#where-a-player-is). `+8000` is 8 ms into the tick, for a world that asks when somebody pressed.
+- The words are the controls of a player and not the bytes of a device or the commands of a world:
+  [`Controls`](../src/std/input/controls.puck) has their names. A gamepad has the number of its player.
+  `puckc help replay` lists all.
+- `holds <world> <state>` says what a world holds once the tick is over: the [state hash](layout.md#9-the-state-hash) with
+  zeros for the code, as `spec/states.txt` has it. So the same rules hold the same state, whatever machine code they are.
+  Without a state it asks for one.
+- `end` is the last tick.
+
+A gamepad that is named with its model (`deck`, `dualsense`, `edge`, `switch`, `steam`, `triton`) makes the reports of a
+real one, which [its driver](../src/std/input/drivers.puck) reads. Without a model no driver has a part in it. Both say the
+same to a world that asks only for a gamepad.
+
+### Time
+
+No clock has a part in a replay. The node hears its devices just before the tick, and their events and reports have the
+time that they would have if each tick took exactly its part of a second. So a replay comes to the same state in a window
+at its own speed, without a window as fast as it computes, on each system and in a page. The players of this machine are
+not heard, and neither is the window, but for closing it. The first player is there from the first tick on, where a seat
+takes a keyboard.
+
+### What a replay is held to
+
+To the seed, and to the *rules* of its worlds: what a world is, and never the bytes of code that were made of it, or the
+system, processor or browser that runs them. [Their digest](plan.md#the-rules) names them, in both forms. It is the same
+after an edit that was undone and by another compiler.
+
+**The same replay gives the same state on every machine.** That is one of the things that a replay is for. Two machines
+agree if both come to the states of its `holds`. Where they do not, `holds` lines along the way narrow down the tick:
+without a state, each has the machine say its own.
+
+Other rules do not make a replay worthless, since what players do means something with them too. They bring the play
+elsewhere, and the first `holds` that is not so tells it, with those before it that were. A world never refuses a text for
+its rules, and refuses bytes only if they fit its seats and ports no more.
+
+- **Who watches a replay** gets it as it was. If the store [leads from the rules](release.md#the-code-of-a-plan) that the replay names to a plan, the launcher
+  plays with that and not with the one of the release, so a new release breaks no replay whose plan is still kept. Else it
+  says that the replay can come to something else.
+- **Who works on the world** (`puckc run`, which passes `--follow`) gets the world as it is now, and is told that its
+  rules are others. An edit during the replay is taken as always, and its players go on with what the replay says.
+
+### A test of a world
+
+`puckc states` plays each `*.replay` beside a world of the checkout, as machine code and as both forms of WebAssembly, and
+fails if one comes to another state than its `holds` say. What the players do and what comes of it stand apart in the
+file: after a change of the rules that was meant, `--keep` writes only the states anew, and the play stays. If the play
+means nothing any more, as where a door has moved, change its lines. A few `holds` along the way say about when a world
+began to differ. From there `puckc why <path> <field> --tick n --replay <file> --against <the sources before>` finds the
+tick and the line.
+
+### Who plays them
+
+| | |
+|---|---|
+| `puckc run <path> --fresh --replay <file>` | the worlds of an author, with a window or with `--headless`. The states stay in the store, so a run without `--replay` goes on from there, played by somebody. |
+| `puck run <store> --replay <file>` | an installed world, for a player. It plays apart from the worlds of that player and leaves no save of its own in the index. |
+| `puck <file>.replay` | the same with the [selector](release.md#selection-and-trial), also for a file that is dropped on it |
+| `?play=<folder>&replay=<name>` | [a page](web.md#1-what-is-served), for a replay that lies beside the world |
+| `--record` | makes the bytes of each world, whoever plays it |
