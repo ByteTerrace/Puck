@@ -262,7 +262,7 @@ export positional fn measure(
   let f = m.functions.get(placed.piece.row - 1) else { return }
   // The back end keeps nothing of a function but its bytes, so it makes this one again.
   let l = &b.linker
-  l.bench.make(&m, l.names, l.terms.used(), f, l.target)
+  l.bench.make(&m, l.names, l.terms.used(), f, l.target, [])
   if l.bench.chosen.fault == .none { read_steps(&r, &s, &g, &m, &b, own, &to) }
   let choice = &l.bench.made.choice
   let homes = choice.homes

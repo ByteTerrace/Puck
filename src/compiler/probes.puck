@@ -333,6 +333,7 @@ positional fn stamped(room: &Supplies.Supply, by: &Memory.Source, k: [u8]) -> [u
     [],
     m.functions.get(0) else Pir.Function(),
     Backend.Target(executable = false, platform = .puck, upper = false),
+    [],
   )
   return room.copy(b.made.code.bytes)
 }
@@ -622,6 +623,15 @@ export positional fn make(
   let roots = stack(Lists.List(u32))
   for k in 0..b.asked { if let side = b.sides.get(k) { room.push(&roots, side.name) } }
   let passed = Workloads.passes(&m, &room, did.seen, did.led, roots.used(), cases.stacks.count)
+  // The price is of the code that is timed.
+  let l = &c.desk.linker
+  l.target.upper = c.host.upper and not baseline
+  let is_counted = Workloads.recount(&l, &m, &room, &cases, roots.used())
+  l.target.upper = false
+  if not is_counted {
+    told.write("the system gives no memory to run the cases")
+    return false
+  }
   if not c.link(&told) { return false }
   b.image = if baseline then sat(c.images.count - 1) else 0
   b.core = if c.host.upper then Cores.high else Cores.low

@@ -131,7 +131,8 @@ positional fn price(
         }
         Interpreter.note(&m, did.seen)
         let passed = Workloads.passes(&m, &r, did.seen, did.led, [call], from.stacks.count)
-        is_done = b.link(&by, &m, roots, stack(KeptStores.Store))
+        is_done = Workloads.recount(&b.linker, &m, &r, &from, [call])
+            and b.link(&by, &m, roots, stack(KeptStores.Store))
         if is_done {
           b.cost.tell(passed)
           to.usual = in_cycles(b.counted(call, false, 0), b.core)

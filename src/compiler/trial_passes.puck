@@ -4,8 +4,7 @@
 /// [TrialWeb]: who makes no such trial has none of it, nor other code for the passes because somebody else calls them
 /// too.
 raw module TrialPasses
-import Backend
-import Edited
+import Passed
 import Pir
 import Texts
 import TrialDesks
@@ -31,26 +30,9 @@ positional fn passed(w: &Work, d: &TrialDesks.Desk, told: &Texts.Writer) -> bool
   let room = &l.room
   let from = &d.merge.to
   let to = &w.made
-  to = from
-  Edited.own_rows(&room, &to)
-  let body = stack(Pir.Body)
-  for k in 0..from.functions.count {
-    let f = from.functions.get(k) else { break }
-    // What only a shader runs has no code of a processor.
-    if f.effect == .gpu or f.steps.count == 0 { continue }
-    if not l.bench.passed(&from, l.names, l.terms.used(), f, l.target, &body) {
-      told.write("the passes had too little memory")
-      return false
-    }
-    let rows = stack(Pir.begin(of = &to))
-    room.push_all(&to.steps, body.steps)
-    room.push_all(&to.values, body.values)
-    room.push_all(&to.regions, body.regions)
-    room.push_all(&to.operands, body.operands)
-    room.push_all(&to.numbers, body.numbers)
-    room.push_all(&to.names, body.names)
-    Pir.finish(of = &to, function = &rows)
-    if let own = &to.functions.used()[k] { own.take_code(rows) }
+  if not Passed.make(&l, &from, &to) {
+    told.write("the passes had too little memory")
+    return false
   }
   let rows: &[u32] = room.zeros(d.blocks.count)
   for nth in 0..d.blocks.count {

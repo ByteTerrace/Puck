@@ -178,7 +178,7 @@ positional fn count_constants(made: &Made, a: &Answers.Answer, w: &Images.Work, 
   let terms = &l.terms.used()[0..l.terms.count] else { return }
   for f in m.functions.used() {
     if u8(f.effect) & 8 != 0 or f.takes.count > 0 { continue }
-    l.bench.make(&m, l.names, terms, f, target)
+    l.bench.make(&m, l.names, terms, f, target, [])
     if l.bench.chosen.fault != .none {
       made.failed = wrap(made.failed + 1)
       continue

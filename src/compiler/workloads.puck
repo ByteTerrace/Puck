@@ -11,12 +11,15 @@ import Drawn
 import Edited
 import Inliner
 import Interpreter
+import Linker
 import Lists
 import Memory
 import Pages
+import Passed
 import Pir
 import PirText
 import Priced
+import Selection
 import Sessions
 import Sha256
 import Spans
@@ -500,6 +503,31 @@ export positional fn put_noted(r: &Supplies.Supply, from: &Pir.Module, seen: [In
   Interpreter.note(&to, seen)
 }
 
+/// Counts the cases [from] of the functions [roots] of [m] once more, on what the passes leave of it for the target of
+/// [l], and has the code that [l] makes next say that to the price model. The count that the passes went by is of the
+/// jumps of the source, of which they take some away, and others foresee each other then. That count stays where some
+/// case does not come to its end here: a pass may keep a claim that no longer holds where nobody reads by it. Returns
+/// `false` if the system gives no memory.
+export positional fn recount(
+  l: &Linker.Linker,
+  m: &Pir.Module,
+  r: &Supplies.Supply,
+  from: &Cases,
+  roots: [u32],
+) -> bool {
+  l.is_counted = false
+  l.names = Selection.index(&l.room, &m)
+  if not Passed.make(&l, &m, &l.counted) { return false }
+  let did = stack(Measured)
+  for root in roots {
+    let row = row_of(&m, Pir.text(of = &m, symbol = root)) else nowhere
+    if not measure(&l.counted, &r, row, &from, &did, r.zeros(0)) { return false }
+  }
+  if did.broken == 0 { Interpreter.note(&l.counted, did.seen) }
+  l.is_counted = did.broken == 0
+  return true
+}
+
 // What a run did that ended so, behind "the last one".
 positional fn words_of(why: Interpreter.Stop) -> [u8] {
   return match why {
@@ -641,7 +669,7 @@ positional fn price(
       s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
       block.shares = kept.used()
       let passed = passes(&m, &r, did.seen, did.led, [symbol], from.stacks.count)
-      is_done = b.link(&by, &m, roots, stack(KeptStores.Store))
+      is_done = recount(&b.linker, &m, &r, &from, [symbol]) and b.link(&by, &m, roots, stack(KeptStores.Store))
       if is_done { b.cost.tell(passed) }
     }
   }

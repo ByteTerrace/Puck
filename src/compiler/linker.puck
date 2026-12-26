@@ -113,6 +113,10 @@ export struct Linker {
   endless: [u8]                  /// The function in which they do not come to an end ([Edited.Endless]), or nothing.
   bench: Backend.Bench
   target: Backend.Target
+  /// If somebody counted what the code of the module does, the module of [Passed.make] whose steps say it, and whether
+  /// there is one. The code says to the price model what stands there.
+  counted: Pir.Module
+  is_counted: bool
   first: u32                     /// The function that [process_start] calls, or 0 for the entry of the program.
   /// By symbol the functions whose code is that for every processor, whatever [target] says: what runs before a program
   /// knows which one it is on.
@@ -359,7 +363,10 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     seen.symbols = m.symbols
     var target = l.target
     target.upper = l.is_upper(name)
-    b.make(&seen, l.names, l.terms.used(), f, target)
+    let own = l.counted.functions.get(what.row) else Pir.Function()
+    let is_told = l.is_counted and target.upper == l.target.upper
+    let counts: [Pir.Step] = if is_told then own.steps.each(l.counted.steps.used()) else []
+    b.make(&seen, l.names, l.terms.used(), f, target, counts)
     if not l.is_right(text, &told) { return none }
     var piece = l.keep(&m, name, &made, true, what.row + 1)
     piece.differs = b.differs

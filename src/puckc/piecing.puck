@@ -160,7 +160,7 @@ positional fn add_code(w: &Work, a: &Answers.Answer, l: &Linker.Linker, h: &Repl
   let own = unit_name(&h, code.part)
   for f in m.functions.used() {
     let body = stack(Pir.Body)
-    l.bench.make(&m, names, terms, f, l.target)
+    l.bench.make(&m, names, terms, f, l.target, [])
     if l.bench.chosen.fault != .none {
       w.failed = wrap(w.failed + 1)
     } else {

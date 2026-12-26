@@ -317,7 +317,8 @@ export positional fn passed(
 }
 
 /// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and
-/// [terms] are the rules that values go by. What is wrong stands in the faults of [Bench.chosen] and [Bench.made].
+/// [terms] are the rules that values go by. If somebody counted what the steps do that the passes leave, [counts] are
+/// those steps, and else nothing. What is wrong stands in the faults of [Bench.chosen] and [Bench.made].
 export positional fn make(
   b: &Bench,
   m: &Pir.Module,
@@ -325,6 +326,7 @@ export positional fn make(
   terms: &[Rules.Term],
   f: Pir.Function,
   target: Target,
+  counts: [Pir.Step],
 ) {
   b.differs = false
   b.emitting.reset_keeping(to = 0, spare = Edited.between)
@@ -346,6 +348,15 @@ export positional fn make(
   if b.code.endless.is_so {
     s.fault = .endless
     return
+  }
+  if length(counts) == length(body.steps) {
+    let own = &b.written.steps.used()
+    for k in 0..min(length(own), length(counts)) {
+      if own[k].op != counts[k].op { continue }
+      own[k].mean = counts[k].mean
+      own[k].wrong = counts[k].wrong
+      own[k].spread = counts[k].spread
+    }
   }
   s.b = body
   s.choose_shown(&m)
