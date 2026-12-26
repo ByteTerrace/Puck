@@ -17,7 +17,7 @@ foreign sysv "net" {
   fn more_of(number: u64, to: ptr, room: u64) -> i64
   fn end_fetch(number: u64)
   fn hmac_sha256(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32
-  fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64) -> i64
+  fn go(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
   fn kept(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
 }
 
@@ -191,8 +191,17 @@ fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
   return hmac_sha256(key = key, key_count = key_count, data = data, count = count, to = to)
 }
 
-fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64) -> i64 {
-  return go(how = how, url = url, count = count, back = back, back_count = back_count, to = to, room = space)
+fn visit(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, space: u64, patience: u32) -> i64 {
+  return go(
+    how = how,
+    url = url,
+    count = count,
+    back = back,
+    back_count = back_count,
+    to = to,
+    room = space,
+    patience = patience,
+  )
 }
 
 fn keep(how: u32, name: ptr, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {

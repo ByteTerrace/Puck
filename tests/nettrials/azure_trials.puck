@@ -1187,6 +1187,16 @@ positional fn visitors(r: &TrialRuns.Run) {
     let is_let = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
     TrialRuns.fails(&r, &j, row.what, is_let, row.why, row.word)
   }
+  Credentials.forget_all(&j)
+  TrialRuns.teach(&r, "user", "waits")
+  let from = Surroundings.now()
+  // The frame comes back at once, since the browser does not know the user, and the window does not.
+  j.limit(3)
+  let is_there = Entra.browser(&j, &who, &app, &options) and gets_in(&r, &j, &who)
+  let took = sat(Surroundings.now() - from) / 1000000
+  TrialRuns.fails(&r, &j, "a visitor who never signs in", is_there, .late, "")
+  TrialRuns.hold(&r, "ends after the 3 seconds that the job has", took >= 2900 and took < 9000, j.room.decimal(took))
+  j.limit(0)
   TrialRuns.teach(&r, "user", "")
   Credentials.forget_all(&j)
   let _ = Entra.browser(&j, &who, &app, &options)

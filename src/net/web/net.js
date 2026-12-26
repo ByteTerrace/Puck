@@ -84,18 +84,18 @@ export function net(program) {
       } catch { return 0; }
     }),
 
-    go: waits(async (how, url_at, count, back_at, back_count, to, room) => {
-      const url = text(url_at, count), back = text(back_at, back_count);
+    go: waits(async (how, url_at, count, back_at, back_count, to, room, patience) => {
+      const url = text(url_at, count), back = text(back_at, back_count), end = performance.now() + (patience >>> 0);
       let said = '';
       if (how === 1) {
         const other = window.open(url, '', 'popup,width=480,height=640');
         if (!other) return -1n;
         // A tie that was cut looks like a closed window. It is closed if the visitor is back here as well.
         let gone = 0;
-        said = await comes_back(back, () => other.location.href, () => { gone = other.closed && document.hasFocus() ? gone + 1 : 0; return gone > 20; });
+        said = await comes_back(back, () => other.location.href, () => { gone = other.closed && document.hasFocus() ? gone + 1 : 0; return gone > 20 || performance.now() > end; });
         try { other.close(); } catch { /* It is not ours any more. */ }
       } else if (how === 2) {
-        const frame = document.createElement('iframe'), end = performance.now() + 10000;
+        const frame = document.createElement('iframe');
         frame.hidden = true; frame.src = url;
         document.body.append(frame);
         said = await comes_back(back, () => frame.contentWindow.location.href, () => performance.now() > end);
