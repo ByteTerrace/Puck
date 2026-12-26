@@ -33,9 +33,10 @@ World plans have no node limits or pools (`BUD06`).
 
 ### Reading an estimate
 
-[Longest tick](../src/compiler/composer.puck) adds the ticks of all
-instances and one call per possible asker for each answer. A deferred answer
-adds one more call. [Stack depth](../src/compiler/linker.puck) follows
+[`puckc prices`](../src/puckc/ticked.puck) runs each world alone and without
+input for 600 ticks. Its line `world <name>` adds what `tick` of all instances
+takes, usually and at the longest. Calls that answer another world are not in it.
+[Stack depth](../src/compiler/linker.puck) follows
 the deepest call chain, including saved registers and return addresses.
 The composer allows 8 MiB for an unresolved system call. Frame recording
 counts five operations per pass.
@@ -56,7 +57,9 @@ through the model for each question. Beyond that, as for most functions of
 the compiler, it says so and gives the time without what the function calls.
 
 For an unknown loop length, the estimate
-compares 100, 200 and 300 iterations. `each` gives the slope per element.
+compares 100, 200 and 300 elements, or 25,600, 51,200 and 76,800 where a turn
+takes more than one. A loop that its data ends has 10 and 20 turns.
+`each` gives the slope per element.
 `at 100 each` describes nested loops without a constant slope.
 `no limit known` gives no duration. Foreign calls include only call overhead.
 A function that calls itself takes as many calls as its workload makes. Without
@@ -134,6 +137,8 @@ reclamation. A missed scheduled switch gives `NOD15`.
 
 ## 6. Outside memory
 
-The estimate for private memory outside the pools subtracts committed pool
-bytes from Windows `PrivateUsage` or Linux `Private_Clean + Private_Dirty`
-in `/proc/self/smaps_rollup`.
+Nothing here measures the private memory outside the pools. For an estimate by
+hand, subtract the committed pool bytes from Windows `PrivateUsage`. On Linux
+subtract from `Private_Clean + Private_Dirty` in `/proc/self/smaps_rollup` the
+same two of the pools' own mappings in `/proc/self/smaps`: a page that is
+committed and was never touched counts in neither.
