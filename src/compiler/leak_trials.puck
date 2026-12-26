@@ -213,3 +213,26 @@ property(upper: bool) {
   let hands = PassTrials.watched(handed, 1, .none, false, upper, "")
   hands.read and not hands.is_broken and hands.leaks == 0 and hands.bytes > 0
 }
+
+// Two lanes of each of two vectors of secrets, side by side, in a vector that goes on as one.
+const halves: [u8] = """
+module halves
+
+fn @joins(%a: secret u32x4, %b: secret u32x4) -> (secret u32x4) effect pure {
+  %p = extract %a, 2
+  %q = extract %a, 0
+  %r = extract %b, 3
+  %s = extract %b, 1
+  %v = vec u32x4, %p, %q, %r, %s
+  %w = xor %v, %a
+  %x = xor %w, %b
+  return %x
+}
+"""
+
+// One instruction does that for a function without secrets, `shufps`, which stands on no list. Here each vector is
+// shuffled by itself and the two are joined, by instructions that are listed.
+property(upper: bool) {
+  let joins = PassTrials.watched(halves, 0, .none, false, upper, "")
+  joins.read and not joins.is_broken and joins.leaks == 0 and joins.bytes > 0
+}
