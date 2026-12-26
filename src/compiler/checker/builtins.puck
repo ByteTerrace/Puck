@@ -58,6 +58,8 @@ export enum Does: u8 {
   rank = 42       /// Gives a word that has the order of the values of a type.
   rest = 43       /// Lets a little time pass, for a thread that waits for another.
   keep = 44       /// Says that somebody reads what was stored.
+  erase = 45      /// Writes zeros over a view, which no pass leaves out.
+  reveal = 46     /// Gives a secret as a value that all may know.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -155,6 +157,8 @@ export const rows: [Row] = [
   Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
   Row(text = "pause", is = BuiltIn(does = .rest, op = .pause, takes = 0)),
   Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),
+  Row(text = "erase", is = BuiltIn(does = .erase, op = .erase)),
+  Row(text = "reveal", is = BuiltIn(does = .reveal, op = .reveal)),
   Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
   Row(text = "sha256_rnds2", words = "hgdc feba words", is = BuiltIn(does = .ask, op = .sha_rounds, takes = 3)),
   Row(text = "sha256_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha_first, takes = 2)),

@@ -858,8 +858,18 @@ positional fn callee(l: &Linker, m: &Pir.Module, w: &Watch, x: Fixup) -> Leaks.C
     made.gives = l.pass(&m, &w, f, &locator, true)
     return made
   }
+  if text == Routines.reveal {
+    // It takes a secret and gives it as a public value: the one place where code says so.
+    made.callee = .function
+    let at = w.passed.count
+    l.room.push(&w.passed, Leaks.Passed(place = Operations.Place(number = 7, in_register = true), secret = true))
+    l.room.push(&w.passed, Leaks.Passed(place = Operations.Place(number = 0, in_register = true)))
+    made.takes = Spans.Span(at = at, count = 1)
+    made.gives = Spans.Span(at = at + 1, count = 1)
+    return made
+  }
   if Routines.is_one(name = text) {
-    made.callee = .routine
+    made.callee = if text == Routines.erase then .erase else .routine
     return made
   }
   if what.what == .external {

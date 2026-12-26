@@ -18,6 +18,7 @@ import Checking
 import Counts
 import Claims
 import Edited
+import Hides
 import Imports
 import Insides
 import Leads
@@ -212,6 +213,7 @@ export positional fn call(
   let made = all_made[0..results.count] else all_made
   let step = c.draft.code.append(row, reads, all_made, c.draft.region)
   c.kept.push(&c.calling, Checking.Called(step = step, at = at, node = node))
+  Hides.given(&c, shown.type, made)
   if handed != nowhere { tie(&c, handed, step, changed) }
   var found = if length(made) == 0 then Checking.Found(ease = .asked) else Records.given(&c, to.gives, made, step)
   if to.claims.count > 0 { found = Claims.known(&c, args, found) }

@@ -22,6 +22,7 @@ import Lists
 import Machine
 import Operations
 import Pir
+import Routines
 import Spans
 import Supplies
 import Texts
@@ -4127,6 +4128,17 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   }
   // It asks for nothing but the stores, which stand in front of it.
   if op == .keep_stores { return }
+  if op == .erase {
+    // A routine writes the zeros: whoever looks at the code finds each place that erases.
+    let _ = s.routine(Routines.erase, [s.one(a), s.one(b)], [])
+    return
+  }
+  if op == .reveal {
+    // A call that gives back what it gets, so that each place where a secret becomes public stands in the code.
+    let first = s.routine(Routines.reveal, [s.one(a)], [place(0)])
+    s.set(value, [register(first)])
+    return
+  }
   if op == .load or op.within(.store, .exchange_if) {
     s.select_memory(step)
     return

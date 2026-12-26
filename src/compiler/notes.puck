@@ -242,7 +242,8 @@ export struct Spot {
   symbol: u32 = 0
   at: At = .register
   register: u8 = 0     /// As in [Assembler]. For memory it is the base, or 255 with a symbol.
-  buffer: u8 = 0       /// The buffer of the frame that it lies in, from 1, where the function has to say ([Mark.reaches]).
+  /// The buffer of the frame that it lies in, from 1, where the function has to say ([Mark.reaches]).
+  buffer: u8 = 0
 }
 
 /// The register `r`.

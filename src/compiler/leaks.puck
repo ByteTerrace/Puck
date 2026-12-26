@@ -63,6 +63,8 @@ export enum Callee: u8 {
   function = 0         /// A function of this language, whose [Passed] rows are known.
   outside = 1          /// Code of another image or of the system: it gets no secret.
   routine = 2          /// A routine that the compiler wrote by hand: it gets no secret either.
+  /// The routine that writes zeros over the bytes at its first operand, as many as its second says.
+  erase = 3
 }
 
 /// The call whose four bytes of distance begin at [at] in the code.
@@ -680,6 +682,19 @@ positional fn call(w: &Work, code: &Code, found: &Lists.List(Finding), nth: u32,
   if one.callee == .routine {
     // It has its operands in rdi, rsi, rdx and rcx.
     for r in stack([7u8, 6, 2, 1]) { if w.register(0, r).secret { w.find(&found, i.at, .handed, one.symbol) } }
+  }
+  if one.callee == .erase {
+    // Zeros over so many bytes from an address on: what lay there of a buffer is gone. How many says nothing of it.
+    let to = w.register(0, 7)
+    let count = w.register(0, 6)
+    if to.secret or count.secret { w.find(&found, i.at, .address, one.symbol) }
+    if to.sort == .inside and count.known and count.sort == .number {
+      let t = w.thing(to.thing)
+      if t.is_buffer {
+        let gone = words_of(t.bytes, to.at, sat(to.at + count.at), true)
+        w.set_dirt(0, t.buffer, w.dirt_of(0, t.buffer) & ~gone)
+      }
+    }
   }
   for p in takes {
     let v = w.passed(p.place, 0)

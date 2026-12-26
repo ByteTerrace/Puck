@@ -589,7 +589,11 @@ positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
       and one.lanes == 1
       and one.kind != .ptr
   let leads = of.traits & (.hides | .leads) != .none
-  return startable | .holds_view | (of.traits & (.open | .broken)) | when(is_run, .run | .constant) | when(leads, .leads)
+  return startable
+      | .holds_view
+      | (of.traits & (.open | .broken))
+      | when(is_run, .run | .constant)
+      | when(leads, .leads)
 }
 
 positional fn know_record(t: &Table, row: &Row) -> Traits {

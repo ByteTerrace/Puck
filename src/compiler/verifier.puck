@@ -83,6 +83,7 @@ const sorts: [Sort] = [
   (.store, "store", .memory, true),
   (.store_lanes, "storelanes", .memory, false),
   (.keep_stores, "keepstores", .node, false),
+  (.erase, "erase", .memory, false),
   (.exchange_if, "atomic", .node, false),
   (.offset, "offset", .memory, false),
   (.push, "pushload", .stage, false),
@@ -102,7 +103,8 @@ const sorts: [Sort] = [
   (.yield, "yield", .nothing, true),
   (.next, "next", .nothing, true),
   (.leave, "return", .nothing, true),
-  (.rank, "rank", .nothing, true)
+  (.rank, "rank", .nothing, true),
+  (.reveal, "reveal", .nothing, false)
 ]
 
 // What is said of the steps [first] to [last] where one of the places [at] is not as it should be: an operand from `a`
@@ -293,6 +295,8 @@ const refusals: [Refusal] = [
     "requires 64 bytes, a `ptr`, a nonnegative byte offset and a mask over the lanes, found `{a}`, `{b}` and `{c}`"
   ),
   (.keep_stores, .keep_stores, "a", "requires a `ptr` address"),
+  (.erase, .erase, "a", "requires a `ptr` address"),
+  (.erase, .erase, "b", "counts the bytes to erase by a `u64`"),
   (.exchange, .exchange_if, "an", needs_place),
   (.exchange, .exchange_if, "bc", "requires operands matching its result type `{r}`"),
   (.offset, .offset, "a", "requires a `ptr` address"),

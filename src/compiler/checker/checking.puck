@@ -1405,6 +1405,14 @@ export positional fn fault(c: &Checking, at: u32) -> bool {
   return c.telling
 }
 
+/// Whether [value] is a secret, as far as the steps say that are written: a loop may still make it one. Without a
+/// secret in the function none is, and the walks that explain a program are not held to the rules for secrets.
+export positional fn is_secret(c: &Checking, value: u32) -> bool {
+  if not c.draft.secrets.is_on or c.explaining or c.witness { return false }
+  c.draft.secrets.follow_on(&c.draft.code, &c.module, [])
+  return c.draft.secrets.is_secret(c.draft.code.stand(value))
+}
+
 /// A completed declaration or a check of finished code has no body to replay.
 export positional fn final_fault(c: &Checking, node: u32) -> bool {
   if not c.goes_on() { return false }

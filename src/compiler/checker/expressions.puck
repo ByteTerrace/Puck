@@ -28,6 +28,7 @@ import Gathers
 import Grammar
 import Grants
 import Handed
+import Hides
 import HashSteps
 import Hosts
 import Imports
@@ -3342,6 +3343,13 @@ positional fn choice_between(
     if ask.ease != .always { made.ease = if ask.ease == .early and made.ease != .asked then .early else .asked }
     return if is_formula then Fixed.formula(made, plan) else made
   }
+  if ask.gives == .value and c.is_secret(ask.value) {
+    // Both sides run for a secret, and one of these cannot where the other is meant.
+    let is_choice = c.kind(node) == .Conditional
+    let first = Counts.is_free(&c, yes) and Records.is_early(&c, a)
+    TellSecrets.side(&c, if not is_choice then node else c.part(node, if first then 2 else 1))
+    return Checking.Found()
+  }
   let _ = c.draft.constant(a.kind, 0, c.labels.c)
   c.draft.end(yes, Pir.Step(op = .yield), [a.value])
   c.draft.end(no, Pir.Step(op = .yield), [b.value])
@@ -4325,6 +4333,8 @@ positional fn native(
       )
       return Checking.Found()
     }
+    erase { return erased(&c, first, node) }
+    reveal { return revealed(&c, first, node) }
     address { return address(&c, first, node) }
     claim { return claimed(&c, first, node) }
     share {
@@ -4510,6 +4520,58 @@ positional fn stored(c: &Checking.Checking, first: u32, node: u32) -> Checking.F
   if checks != from and c.checks.count != checks { c.stop(.call_where_several_things_can_fail, node) }
   Addresses.stored(&c, lies, type.type, found, node)
   return Checking.Found()
+}
+
+// `erase(v)`: zeros over all that the view shows, which stay there whoever reads them afterwards.
+positional fn erased(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
+  let above = c.kind(wrap(node - 1))
+  if above != .Call and above != .Value { return TellTypes.no_value(&c, node) }
+  let from = c.draft.here()
+  let found = located(&c, first)
+  if not c.goes_on() { return found }
+  let is = c.row(found.type).is
+  if is.form != .view or is.marks & .writes == .none { return TellSecrets.takes(&c, node, "erase") }
+  let all = seen_in(&c, found, from, first)
+  if not c.goes_on() { return Checking.Found() }
+  if not Records.is_bitwise(&c, all.of) { return TellSecrets.takes(&c, node, "erase") }
+  let bytes = Operators.held(&c, Addresses.size(&c, all.length, all.of))
+  let at = Operators.held(&c, all.at)
+  let _ = c.draft.code.append(Pir.Step(op = .erase), [at.value, bytes.value], c.draft.code.no_values(), c.draft.region)
+  // What was known of the places there is so no longer.
+  Places.forget(&c)
+  return Checking.Found()
+}
+
+// `reveal(x)`: a secret number or truth value as one that all may know, or a view of secrets as one of public values.
+positional fn revealed(c: &Checking.Checking, first: u32, node: u32) -> Checking.Found {
+  let from = c.draft.here()
+  var found = located(&c, first)
+  if not c.goes_on() { return Checking.Found() }
+  let is = c.row(found.type).is
+  if found.gives == .place and is.form == .plain { found = read(&c, found, from) }
+  if is.form == .view {
+    let all = seen_in(&c, found, from, first)
+    if not c.goes_on() { return Checking.Found() }
+    var of = c.row(all.of).is
+    if of.form != .plain { return TellSecrets.takes(&c, node, "reveal") }
+    let at = Operators.held(&c, all.at)
+    let shown = c.draft.put(Pir.Step(op = .reveal), [at.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
+    of.marks = of.marks & ~.secret
+    var view = is
+    view.of = c.entered(of)
+    var address = at
+    address.gives = .value
+    address.value = shown
+    address.after = c.draft.code.maker(shown)
+    return Places.view(&c, c.entered(view), address, all.length, true)
+  }
+  let a = Operators.held(&c, found)
+  let type = c.draft.code.type(a.value)
+  let kind = type.kind
+  let can = a.gives == .value and type.lanes == 1 and ((kind.is_integer() and kind.bytes() <= 8) or kind == .bool)
+  if not can { return TellSecrets.takes(&c, node, "reveal") }
+  let made = c.draft.put(Pir.Step(op = .reveal), [a.value], type, a.range, c.labels.r)
+  return c.value(made, c.plain(kind), c.draft.code.maker(made))
 }
 
 // `look_up(table, k)`: the byte of a table of 16 that a number names, which is proved to be one of them.
@@ -7760,6 +7822,7 @@ export positional fn started(c: &Checking.Checking, type: u32, node: u32) -> Che
   }
   if row.traits & (.holds_view | .holds_address | .open) != .none { return never(&c, .values_in_memory, node) }
   let room = frame(&c, if row.traits & .floating == .none then .sim else .node, row.bytes, c.draft.code.no_values())
+  Hides.framed(&c, room, type, 1)
   let from = if row.is.form == .array then array_at(&c, row.is, node).at.value
       else struct_at(&c, type, Checking.Found(), node)
   if not c.goes_on() { return Checking.Found() }
@@ -7883,6 +7946,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
     let at = frame(&c, room_effect(&c, of.type), sat(i64(count) * size), c.draft.code.no_values())
+    Hides.framed(&c, at, of.type, max(count, 2))
     // The memory check knows a row of structs by its type, as it knows one struct.
     if c.row(of.type).is.form == .record {
       let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
@@ -7921,6 +7985,7 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
   if is_type and is_state(&c, first, type) { return other_state(&c, node, c.word(first, 0), type) }
   if not c.goes_on() or (is_type and not starts(&c, type, node)) { return Checking.Found() }
   let at = frame(&c, room_effect(&c, type), c.row(type).bytes, c.draft.code.no_values())
+  Hides.framed(&c, at, type, 1)
   c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = type))
   if is_type { Begins.elements(&c, at, type, 1) }
   if constructed != 0 {
@@ -7992,6 +8057,7 @@ positional fn roomy(c: &Checking.Checking, count: Checking.Found, type: u32, nod
   let used = Operators.work(&c, Operators.Made(op = .multiply, range = all, ease = .asked), own, one)
   let is_plain = c.row(type).traits & (.addressed | .floating) == .none
   let at = frame(&c, if is_plain then .sim else .node, sat(i64(most) * size), [used.value])
+  Hides.framed(&c, at, type, max(clamp(u32(most)), 2))
   let view = c.entered(Types.Type(form = .view, marks = .writes, of = type))
   return if c.goes_on() then Places.view(&c, view, at, own, true) else at
 }
@@ -8364,6 +8430,7 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
     if not c.goes_on() { return Checking.Found() }
   }
   let room = frame(&c, if is_plain then .sim else .node, i64(bytes), c.draft.code.no_values())
+  Hides.framed(&c, room, of.type, max(count, 2))
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {
@@ -8452,8 +8519,13 @@ positional fn entry(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
   return TellTypes.no_entry(&c, node)
 }
 
-/// What [node] gives in a place of the type [to].
+/// What [node] gives in a place of the type [to]. Where that type says `secret`, it is one from there on ([Hides]).
 export positional fn fitted(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
+  let found = fitted_as(&c, node, to)
+  return if c.row(to.type).traits & .hides == .none then found else Hides.declared(&c, found, to.type)
+}
+
+positional fn fitted_as(c: &Checking.Checking, node: u32, to: Checking.Said) -> Checking.Found {
   let inner = ungrouped(&c, node)
   if Entries.is_one(&c, to.type) { return entry(&c, inner, to.type) }
   if is_other_array(&c, inner, to.type) { return TellTypes.array(&c, node) }

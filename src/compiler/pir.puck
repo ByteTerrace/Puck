@@ -241,41 +241,47 @@ export enum Op: u8 {
   /// Reads for whoever comes later what can be reached from an address. So no store in front of it is left out, though
   /// nobody seems to read what it wrote.
   keep_stores = 115
+  /// Writes zeros over as many bytes at the first operand as the second says. No pass leaves it out or moves a read of
+  /// those bytes behind it, whoever reads them afterwards: what was a secret there is gone (`spec/secrets.md`).
+  erase = 116
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
-  exchange = 116
-  exchange_add = 117      /// Adds the second there, and gives what was there.
+  exchange = 117
+  exchange_add = 118      /// Adds the second there, and gives what was there.
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
-  stamp = 118
-  exchange_if = 119       /// Writes the third there if the second was there, and gives what was.
+  stamp = 119
+  exchange_if = 120       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 120
-  push = 121              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 122           /// Ends a fragment without a colour.
-  shown = 123             /// Reads a word of the snapshot.
-  computed = 124          /// Reads an element of what a compute stage wrote.
-  lookup = 125            /// Reads an element of the table [Step.symbol].
-  address = 126           /// Gives the address of [Step.symbol].
+  offset = 121
+  push = 122              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 123           /// Ends a fragment without a colour.
+  shown = 124             /// Reads a word of the snapshot.
+  computed = 125          /// Reads an element of what a compute stage wrote.
+  lookup = 126            /// Reads an element of the table [Step.symbol].
+  address = 127           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 127
-  index = 128             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 129              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 130      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 128
+  index = 129             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 130              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 131      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 131
-  branch = 132            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 132
+  branch = 133            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 133
-  pause = 134             /// Lets a little time pass and leaves the core to the thread beside this one.
-  fault = 135             /// Ends the program with the message at an address.
-  yield = 136             /// Ends a region of a [Op.branch] with its results.
+  loop = 134
+  pause = 135             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 136             /// Ends the program with the message at an address.
+  yield = 137             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 137
-  leave = 138             /// Ends the function with its results.
+  next = 138
+  leave = 139             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 139
+  rank = 140
+  /// Gives its operand, which is a secret, as a value that all may know: the one step by which a secret stops being
+  /// one. The back end makes a call of each, so that every place where a program does it stands in its code.
+  reveal = 141
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.
@@ -448,8 +454,8 @@ export struct Param {
   /// Whether it is a secret: nothing that an observer of time can see may depend on it (`spec/secrets.md`).
   secret: bool = false
   /// Of an address, how what lies behind it is laid out if some of that is secret, in [Module.shapes], or 0 where all
-  /// of it is public. The leaves that [Shape.secret] says are the secret ones. Where the address leads further than
-  /// the shape is long, as that of a view does, the shape is that of each element.
+  /// of it is public. The leaves that [Shape.secret] says are the secret ones. Where the address leads further than the
+  /// shape is long, as that of a view does, the shape is that of each element.
   hides: u32 = 0
 }
 

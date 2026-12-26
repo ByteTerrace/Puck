@@ -45,6 +45,8 @@ export enum Code: u8 {
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 A015 = 175
   W018 = 176 SEC01 = 177 SEC02 = 178 SEC03 = 179 SEC04 = 180 SEC05 = 181 SEC06 = 182 SEC07 = 183
+  SEC08 = 184
+  SEC09 = 185
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -441,6 +443,8 @@ const code_names: [[u8]] = [
   "SEC05",
   "SEC06",
   "SEC07",
+  "SEC08",
+  "SEC09",
 ]
 
 /// The code as the author reads it, such as `N001`.

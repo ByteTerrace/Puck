@@ -455,7 +455,10 @@ positional fn nested_shape(c: &Checking.Checking, type: u32) -> u32 depth Checki
   }
   let types = &c.types[0] else { return 0 }
   let leaves = types.leaves(row.leaves)
-  if length(leaves) == 1 and row.traits & .holds == .none { return put(&c, Pir.Shape(type = leaves[0]), []) }
+  if length(leaves) == 1 and row.traits & .holds == .none {
+    let secret = row.is.form == .plain and row.is.marks & .secret != .none
+    return put(&c, Pir.Shape(type = leaves[0], secret = secret), [])
+  }
   let parts: &[u32] = c.kept.zeros(length(leaves))
   for k in 0..min(length(parts), length(leaves)) { parts[k] = put(&c, Pir.Shape(type = leaves[k]), []) }
   return put(&c, Pir.Shape(align = if row.is.form == .choice then row.align else 1), parts)
