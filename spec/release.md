@@ -52,6 +52,7 @@ signature ecdsa-p384-sha384 <192 hex>   by root over every byte above this line
 The root public key is compiled into the stub. `selector install <store> <server> <channel> <digest>` fetches the
 out-of-band pinned stub `<digest>`, checks its SHA-256, and runs it once to accept the channel's head (requiring its
 platform `stub` line to equal `<digest>`), which writes the install record before the selector keeps `stubs/<hash>/`.
+It fetches and places no program of more than 256 MiB.
 
 ## 3. Accepting a head
 
@@ -117,7 +118,7 @@ individually [on wake](input.md#a-world-for-each-key). Treat an identity
 or sleep flag inconsistent with its path as damage.
 
 The file `<store>/data` says what [data](lang.md#data) the worlds are given: a line for each, at most 16, with its
-name, a blank and the digest of the object that has the bytes.
+name, a blank and the digest of the object that has the bytes, or nothing behind the blank if it has none.
 
 Publishing `<store>/round` [commits all changes in a save](#installed-worlds-and-replays).
 
@@ -254,7 +255,8 @@ lock prevents periodic saving. At exit it prevents deletion only.
 An arena larger than the saves pool also waits for exit.
 
 Delete only this process's saves after two newer checkpoints continue
-them and the synced index no longer names them. Include saves inherited
+them and the `round` that takes them out of the index is synced. The index
+itself can follow later, as each start finishes the round first. Include saves inherited
 on waking a sleeping world. Delete the checkpoint before its snapshot
 so interruption leaves only unused files. Retry held files on the next save.
 
