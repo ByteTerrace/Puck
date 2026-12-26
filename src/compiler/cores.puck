@@ -383,7 +383,7 @@ const rows: [Row] = [
   (0, 0xB8, 0xBF, .always, rm_out, (0, alu), (0, alu)),
   (0, 0xC1, 0xC1, .always, rm_in | rm_out | sets, (1, alu), (1, one | two)),
   (0, 0xC6, 0xC7, .memory, rm_out, (0, 0), (0, 0)),
-  (0, 0xC7, 0xC7, .always, rm_out, (0, alu), (0, alu)),
+  (0, 0xC6, 0xC7, .always, rm_out, (0, alu), (0, alu)),
   (0, 0xD3, 0xD3, .always, rm_in | rm_out | sets | cx_in, (1, alu), (1, one | two)),
   (0, 0xF6, 0xF7, .test, rm_in | sets, (1, alu), (1, alu)),
   (0, 0xF6, 0xF7, .inverts, rm_in | rm_out, (1, alu), (1, alu)),
@@ -737,3 +737,54 @@ example {
   Instructions.read_all(code = code, at = 0, end = 7, to = steps) == 3
   all(for k in 0..3 { timing(&on[0], &steps[k]) != none and timing(&on[1], &steps[k]) != none })
 }
+
+// Whether both processors have a price for the member [member] of the row [k] of the table of instructions, with a
+// register or with [memory], as [form] writes it on vectors of [vector] bytes.
+positional fn is_priced(k: u16, member: u8, memory: bool, form: Instructions.Forms, vector: u8) -> bool {
+  let r = Instructions.rows[k] else { return false }
+  let evex = form == .evex
+  let i = stack(Instructions.Step(
+    at = 0,
+    map = r.map,
+    opcode = wrap(r.opcode + member * r.apart),
+    prefix = r.prefix,
+    reg = if r.extension == Instructions.by_member then member
+        else if r.extension < Instructions.by_member then r.extension
+        else 1,
+    first = 2,
+    rm = if r.taken.rm == 3 then r.rest & 7 else 3,
+    size = 8,
+    wide = r.is_wide(evex),
+    memory = memory,
+    vex = form != .legacy and not evex,
+    evex = evex,
+    row = k,
+    member = member,
+    vector = vector,
+  ))
+  let on = stack([low, high])
+  return timing(&on[1], &i) != none and (evex or timing(&on[0], &i) != none)
+}
+
+// Whether every way to write the row [k] has a price.
+positional fn is_row_priced(k: u16) -> bool {
+  let r = Instructions.rows[k] else { return false }
+  let any_memory: u16 = 4 | (4 << 5) | (4 << 10)
+  let has_memory = r.taken.accepts & any_memory != 0
+  for member: u8 in 0..max(r.members, 1) {
+    // The two conversions between the kinds of floating-point numbers, which stand among the arithmetic by their
+    // opcodes. Nothing that the compiler makes has one, and nobody looked up what they take.
+    if r.map == 1 and r.opcode == 0x58 and member == 2 { continue }
+    for form in stack([Instructions.Forms.legacy, .narrow, .whole, .general, .short, .evex]) {
+      if r.forms & form == .none { continue }
+      let vector: u8 = if form == .evex then 64 else if form == .whole then 32 else 16
+      if not is_priced(k, member, false, form, vector) { return false }
+      if has_memory and not is_priced(k, member, true, form, vector) { return false }
+    }
+  }
+  return true
+}
+
+// Every instruction that the compiler can write has a price on both processors, or on the upper one alone where it only
+// has a form with EVEX. One without takes the price from every function that has it.
+property(k: u16 in 0..length(Instructions.rows)) { is_row_priced(k) }
