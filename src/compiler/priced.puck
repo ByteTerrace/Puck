@@ -53,6 +53,7 @@ export struct Bench {
   answers: Lists.List(Answer)  // What the price model said so far.
   core: Cores.Core = Cores.low
   upper: bool
+  by_limits: bool      /// Whether [weave] puts in what the limits of the inliner say, and not what a program has more.
   has_cost: bool
   /// How many instructions the price model may run for a question, or 0 without a limit. Where that is not enough,
   /// [is_alone] says that all is priced without what the function calls.
@@ -131,26 +132,30 @@ export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [
   return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
 }
 
-/// Makes the code of the function [symbol] of [m] as a program has it that calls it, with that of all that it reaches:
-/// a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`). [make]
-/// has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands over,
-/// and the function goes into none. [r] has the rows of [m]. Returns `false` too for a function that is given
+/// Makes the code of the functions [symbols] of [m] as a program has them that calls them, with that of all that they
+/// reach: a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`).
+/// [make] has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands
+/// over, and none of them goes into another. [r] has the rows of [m]. Returns `false` too for a function that is given
 /// functions.
 export positional fn make_called(
   b: &Bench,
   by: &Pages.System,
   r: &Supplies.Supply,
   m: &Pir.Module,
-  symbol: u32,
+  symbols: [u32],
 ) -> bool {
-  let f = Pir.function(of = &m, symbol = symbol) else { return false }
-  if f.takes.count != 0 { return false }
-  let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
+  let callers = stack(Lists.List(u32))
+  for one in symbols {
+    let f = Pir.function(of = &m, symbol = one) else { return false }
+    if f.takes.count != 0 { return false }
+    let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
+    r.push(&callers, caller)
+  }
   let nothing = stack(KeptStores.Store)
   let told = stack(Texts.Writer(to = &b.why))
-  let is_done = Programs.weave_apart(&b.code, &b.made, &m, [caller], [symbol], &b.linker, &nothing, &told)
+  let is_done = Programs.weave_apart(&b.code, &b.made, &m, callers.used(), symbols, &b.linker, &nothing, &told)
   b.why_bytes = told.used
-  return is_done and b.link(&by, &m, [caller], &nothing)
+  return is_done and b.link(&by, &m, callers.used(), &nothing)
 }
 
 /// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
@@ -164,7 +169,8 @@ export positional fn work_out(b: &Bench, m: &Pir.Module) {
 export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, store: &KeptStores.Store) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   if not separate {
-    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
+    let is_done = if b.by_limits then Programs.weave_by_limits(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
+        else Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
     b.why_bytes = told.used
     return is_done
   }
@@ -598,11 +604,18 @@ positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -
   for k in 0..count {
     put_value(&r, &m, &own, k, closed((body.values[k] else Pir.Value()).type), nowhere)
     r.push(&m.operands, k)
-    // Whoever measures it brings what lies behind its parameters.
+    // Whoever measures it gives what the function rests on.
     let param = body.params[k] else Pir.Param()
     let behind = Closed.measure_with(&m, param.behind, Closed.Extent(bytes = 4, align = 4)).bytes
     let holds = if param.behind == 0 then param.holds else u32(min(behind, greatest(u32)))
-    r.push(&m.params, Pir.Param(holds = holds, times = param.times))
+    let says = Pir.Param(
+      holds = holds,
+      times = param.times,
+      top = param.top,
+      second_top = param.second_top,
+      ends = param.ends,
+    )
+    r.push(&m.params, says)
   }
   for k in 0..f.gives.count {
     let type = closed((gives[k] else Pir.Outcome()).type)

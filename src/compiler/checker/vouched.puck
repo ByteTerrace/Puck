@@ -10,8 +10,11 @@
 module Vouched
 import Bounds
 import Checking
+import Claims
 import Edges
+import Evaluator
 import Faces
+import Kinds
 import Limbs
 import Lists
 import Pir
@@ -63,7 +66,8 @@ export positional fn list(
 ) {
   let first = to.count
   let is_bare = which != .all and is_unasked(&c, own)
-  for param in c.params_of(own.params) {
+  for nth_param in 0..own.params.count {
+    let param = c.params.get(own.params.at + nth_param) else { break }
     let is = c.row(param.type.type).is
     // Another module sees an address of which it knows no size.
     let is_hidden = own.is_exported and (Records.is_owned(&c, param.type.type) or Faces.is_address(&c, param.type.type))
@@ -71,14 +75,35 @@ export positional fn list(
     let at = sat(to.count - first)
     let all = Records.leaves(&c, param.type.type)
     for nth in 0..all.count {
-      c.kept.push(&to, if nth == 0 and has then Places.behind(&c, is, sat(at + 1)) else Pir.Param())
+      var row = if nth == 0 and has then Places.behind(&c, is, sat(at + 1)) else Pir.Param()
       let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      if has and which != .claimed { row.ends = ends(&c, own, nth_param, nth, kind) }
+      c.kept.push(&to, row)
       for _ in 1..Limbs.count(kind) { c.kept.push(&to, Pir.Param()) }
     }
   }
   if own.is_test { c.kept.push(&to, Pir.Param()) }
   if cycle.depth > 0 { c.kept.push(&to, Pir.Param()) }
   if cycle.total > 0 { c.kept.push(&to, Pir.Param(holds = 4)) }
+}
+
+// Between which numbers the number [leaf] of [kind] of the parameter [nth] of [own] lies, by its type and by the `where`,
+// if that is less than all that [kind] has.
+positional fn ends(c: &Checking.Checking, own: Checking.Function, nth: u32, leaf: u32, kind: Kinds.Kind) -> Pir.Ends {
+  let param = c.params.get(own.params.at + nth) else { return Pir.Ends() }
+  let all = Records.leaves(&c, param.type.type)
+  let is_vector = (c.numbers.get(all.at + leaf) else param.type).lanes > 1
+  if is_vector or not Claims.is_word(Pir.single(kind = kind)) { return Pir.Ends() }
+  let full = Bounds.full(kind)
+  // That a view has no more elements than any view can have is known without a word.
+  let by_type = if Records.is_view(&c, param.type.type) or all.count != 1 then full else param.type.limits
+  let range = by_type.meet(Claims.ends(&c, own, nth, leaf)).meet(full)
+  if range.is_empty() or full.within(range) { return Pir.Ends() }
+  return Pir.Ends(
+    is_said = true,
+    low = wrap(u64(Bounds.bits(kind, range.low.near()))),
+    high = wrap(u64(Bounds.bits(kind, range.high.near()))),
+  )
 }
 
 /// Settles the calls of the function [own], whose code is done but has no names yet. With [counts] it is the one that
@@ -89,6 +114,10 @@ export positional fn settle(c: &Checking.Checking, own: Checking.Function, count
   mine.count = 0
   let cycle = c.cycles.get(own.cycle - 1) else Checking.Cycle()
   list(&c, own, if counts then cycle else Checking.Cycle(), .all, &mine)
+  // Of one that nobody asks, the verifier knows nothing.
+  if is_unasked(&c, own) {
+    for k in 0..mine.count { if let row = &mine.used()[k] { row.ends = Pir.Ends() } }
+  }
   let asked = stack(Lists.List(Pir.Param))
   for one in c.calling.used() {
     if code.place(one.step).region == nowhere or code.step(one.step).op != .call { continue }
@@ -97,6 +126,8 @@ export positional fn settle(c: &Checking.Checking, own: Checking.Function, count
     if c.kind(to.node) == .ForeignFunction { continue }
     let body = c.body_of(one.at)
     list(&c, to, if Rounds.is_within(&c, body) then Rounds.of(&c, body) else Checking.Cycle(), .asked, &asked)
+    // First the numbers, by which the bytes are counted.
+    for k in 0..asked.count { limit(&c, one.step, k, asked.get(k) else Pir.Param()) }
     for k in 0..asked.count { vouch(&c, one.step, k, asked.get(k) else Pir.Param()) }
     asked.count = 0
   }
@@ -138,6 +169,55 @@ positional fn vouch(c: &Checking.Checking, at: u32, nth: u32, asks: Pir.Param) {
   code.room.push_all(&all, code.reads(at))
   let _ = all.set(index = nth, item = made)
   code.set_reads(at, all.used())
+}
+
+// Has the call [at] say between which numbers its operand [nth] lies, if the steps in front of it do not.
+positional fn limit(c: &Checking.Checking, at: u32, nth: u32, asks: Pir.Param) {
+  if not asks.ends.is_said { return }
+  let code = &c.draft.code
+  let given = code.read_at(at, nth)
+  if given == nowhere { return }
+  let kind = code.type(given).kind
+  let range = range_of(asks.ends, kind)
+  if seen(&c, at, given).within(range) { return }
+  let made = c.draft.prove_before(given, range, at)
+  let all = stack(Lists.List(u32))
+  code.room.push_all(&all, code.reads(at))
+  let _ = all.set(index = nth, item = made)
+  code.set_reads(at, all.used())
+}
+
+positional fn range_of(ends: Pir.Ends, kind: Kinds.Kind) -> Bounds.Range {
+  return Bounds.between(Evaluator.number(kind, ends.low), Evaluator.number(kind, ends.high))
+}
+
+// Between which numbers [value] lies for whoever reads only the steps in front of the step [at], as [Verifier] does.
+positional fn seen(c: &Checking.Checking, at: u32, value: u32) -> Bounds.Range {
+  let code = &c.draft.code
+  let root = root_of(&c, at)
+  var all = Bounds.full(code.type(value).kind)
+  var here = value
+  for _ in 0..most_steps {
+    let maker = code.maker(here)
+    if maker == nowhere {
+      let own = c.vouched.get(place_of(code.params(0), here)) else { return all }
+      return if root == 0 and own.ends.is_said then all.meet(range_of(own.ends, code.type(here).kind)) else all
+    }
+    if root_of(&c, maker) != root { return all }
+    let step = code.step(maker)
+    let kind = code.type(here).kind
+    if step.op == .constant { return all.meet(c.draft.known(here)[0].range) }
+    let next = code.read_at(maker, 0)
+    if step.op == .prove {
+      all = all.meet(Bounds.between(code.claimed(maker, 0), code.claimed(maker, 1)))
+    } else if step.op == .convert and Claims.is_word(code.type(next)) and Claims.is_word(Pir.single(kind = kind)) {
+      all = all.meet(Bounds.full(code.type(next).kind))
+    } else {
+      return all
+    }
+    here = next
+  }
+  return all
 }
 
 // Whether the code of the function that has the step [at] shows it. This finds less than [Verifier] does.

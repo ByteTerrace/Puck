@@ -142,7 +142,7 @@ export positional fn forget(l: &Loop) {
   Edited.empty(&l.facts.about, false)
   Edited.empty(&l.facts.known, false)
   Edited.empty(&l.facts.always, false)
-  l.facts.tied = false
+  l.facts.claimed = false
 }
 
 // ---- Values
@@ -1035,6 +1035,7 @@ export positional fn is_ordered(op: Pir.Op) -> bool {
       or op == .call_pointer
       or op == .split
       or op == .enabled_state
+      or op == .pause
       or op == .processor
 }
 
@@ -1113,11 +1114,11 @@ positional fn learn_around(c: &Edited.Code, l: &Loop) {
   var region = c.place(l.at).region
   var here = l.at
   while region != nowhere bound nowhere {
-    if l.facts.tied {
+    if l.facts.claimed {
       // What stands in front of the loop in its region, or of what holds that.
       here = c.place(here).before
       while here != nowhere bound nowhere {
-        if c.step(here).op == .prove { l.facts.tie(&c, here) }
+        if c.step(here).op == .prove { l.facts.hold(&c, here) }
         here = c.place(here).before
       }
     }

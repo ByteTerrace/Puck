@@ -92,7 +92,7 @@ const lines: [Line] = [
   (
     "check",
     false,
-    "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--why] [--say] [--reference <dir>]"
+    "puckc check <path>... [--fix] [--json] [--each] [--web] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
   ),
   (
     "check",
@@ -127,6 +127,12 @@ const lines: [Line] = [
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
   ),
+  (
+    "check",
+    false,
+    "                                          --invited gives the code of the blocks the copies that the price"
+  ),
+  ("check", false, "                                          model puts in the place of calls, as a program has it."),
   (
     "check",
     false,
@@ -429,7 +435,17 @@ const lines: [Line] = [
   (
     "ask",
     false,
-    "                                          one caller alone would change: constants, and code that goes into it."
+    "                                          one caller alone would change: constants, and code that goes into it. A function that"
+  ),
+  (
+    "ask",
+    false,
+    "                                          takes another one, or a block, has no code by itself: then it says who calls it."
+  ),
+  (
+    "ask",
+    false,
+    "                                          With --called, a module, or `std` for the library, makes all that it exports."
   ),
   ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
   (
@@ -633,7 +649,11 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
-  ("prices", true, "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--json] [<Module | path>...]"),
+  (
+    "prices",
+    true,
+    "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--longest] [--json] [<Module | path>...]"
+  ),
   (
     "prices",
     true,
@@ -653,6 +673,11 @@ const lines: [Line] = [
     "prices",
     true,
     "                                          the model has elsewhere, by more than so many percent (25)."
+  ),
+  (
+    "prices",
+    true,
+    "                                          --longest finds the longest times too, which takes twice as long."
   ),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
   ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),

@@ -5,9 +5,12 @@
 /// The interpreter gives the numbers, so they are those of the machine code. Only what works with values and with the
 /// memory that it is handed is worked out: a function of a node may ask the processor.
 module Worked
+import Bounds
+import Edges
 import Edited
 import Evaluator
 import Interpreter
+import Kinds
 import Lists
 import Merged
 import Pir
@@ -24,7 +27,7 @@ const most_given: u32 = 64
 
 // A version for some known arguments: their numbers lie in [Work.numbers], with a span for each parameter in
 // [Work.given]. [name] is 0 where nothing would be worked out in it.
-struct Version { of: u32 given: Spans.Span name: u32 before: u32 }
+struct Version { of: u32 = nowhere given: Spans.Span = Spans.Span() name: u32 = 0 before: u32 = 0 }
 
 // What takes the place of the step [at]: the function [name] with fewer arguments, or for 0 the numbers of its results.
 struct Change { at: u32 name: u32 = 0 given: Spans.Span = Spans.Span() }
@@ -66,7 +69,7 @@ export positional fn run(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, l
     let changes = stack(Lists.List(Change))
     look(&c, &to, &m, &w, k, Spans.Span(), &changes, deepest)
     if changes.count == 0 or c.room.short { continue }
-    let made = with_changes(&c, &to, &m, &w, f, Spans.Span(), changes.used()) else { return w.calls }
+    let made = with_changes(&c, &to, &m, &w, f, Version(of = k), changes.used()) else { return w.calls }
     m.functions.used()[k] = made else { break }
   }
   return w.calls
@@ -254,7 +257,7 @@ positional fn version(
   let changes = stack(Lists.List(Change))
   look(&c, &to, &m, &w, of, span, &changes, left)
   if changes.count == 0 or c.room.short { return 0 }
-  var made = with_changes(&c, &to, &m, &w, f, span, changes.used()) else { return 0 }
+  var made = with_changes(&c, &to, &m, &w, f, Version(of = of, given = span), changes.used()) else { return 0 }
   let text = stack(Lists.List(u8))
   c.room.push_all(&text, Pir.text(of = &m, symbol = f.name))
   c.room.push_all(&text, "'")
@@ -275,16 +278,17 @@ positional fn is_same(w: &Work, one: Spans.Span, given: [Spans.Span]) -> bool {
   return true
 }
 
-// The function [f] with [changes], and without the parameters that are [given]. Its rows stand behind the others.
+// The function [f] with [changes], and without the parameters whose arguments [own] knows. Its rows stand behind the others.
 positional fn with_changes(
   c: &Edited.Code,
   to: &Edited.Written,
   m: &Pir.Module,
   w: &Work,
   f: Pir.Function,
-  given: Spans.Span,
+  own: Version,
   changes: [Change],
 ) -> Pir.Function? {
+  let given = own.given
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) { return none }
   Edited.forget(&c, &to, true)
@@ -294,9 +298,13 @@ positional fn with_changes(
     let step = c.step(one.at)
     if one.name != 0 {
       let rest = stack(Lists.List(u32))
-      let known = version_of(&w, one.name)
+      let version = version_of(&w, one.name)
       for k in 0..step.operands.count {
-        if (known.each(w.given.used())[k] else Spans.Span()).count == 0 { c.room.push(&rest, c.read_at(one.at, k)) }
+        if (version.given.each(w.given.used())[k] else Spans.Span()).count != 0 { continue }
+        let value = c.read_at(one.at, k)
+        // The call was proved to be so, and its version asks for it.
+        let ends = ends_beside(&m, &w, version, k)
+        c.room.push(&rest, if ends.is_said then proved(&c, value, ends, one.at) else value)
       }
       if let row = &c.steps.used()[one.at] { row.symbol = one.name }
       c.set_reads(one.at, rest.used())
@@ -345,6 +353,14 @@ positional fn with_changes(
           param.times = places.get(param.times) else nowhere
         }
       }
+      let kind = (body.values[k] else Pir.Value()).type.kind
+      param.ends = both(param.ends, ends_beside(&m, &w, own, wrap(u32(k))), kind)
+      param.top = moved(param.top, places.used())
+      param.second_top = moved(param.second_top, places.used())
+      if param.top.of == nowhere {
+        param.top = param.second_top
+        param.second_top = Pir.Top()
+      }
       c.rows.push(&m.params, param)
     }
   }
@@ -364,10 +380,68 @@ positional fn with_changes(
   return made
 }
 
-// The arguments that the version [name] knows.
-positional fn version_of(w: &Work, name: u32) -> Spans.Span {
-  for one in w.versions.used() { if one.name == name { return one.given } }
-  return Spans.Span()
+positional fn version_of(w: &Work, name: u32) -> Version {
+  return first(for one in w.versions.used() where one.name == name { one }) else Version()
+}
+
+// Between which numbers the parameter [nth] of [version] lies by what its function says of it beside those that are known
+// there: `%a at most %b` is a range of `%a` where `%b` is a number.
+positional fn ends_beside(m: &Pir.Module, w: &Work, version: Version, nth: u32) -> Pir.Ends {
+  let f = w.run.module.functions.get(version.of) else { return Pir.Ends() }
+  let params = f.params.each(m.params.used())
+  let values = f.values.each(m.values.used())
+  let own = params[nth] else { return Pir.Ends() }
+  let full = Bounds.whole((values[nth] else Pir.Value()).type) else { return Pir.Ends() }
+  var range = full
+  for top in stack([own.top, own.second_top]) {
+    let end = known_number(&w, version, values, top.of) else { continue }
+    range = range.meet(Bounds.up_to(Edges.of(sat(end - top.less))))
+  }
+  for k in 0..length(params) {
+    for top in stack([params[k].top, params[k].second_top]) {
+      if top.of != nth { continue }
+      let end = known_number(&w, version, values, wrap(u32(k))) else { continue }
+      range = range.meet(Bounds.from(Edges.of(sat(end + top.less))))
+    }
+  }
+  if range.is_empty() or full.within(range) { return Pir.Ends() }
+  let kind = (values[nth] else Pir.Value()).type.kind
+  return Pir.Ends(
+    is_said = true,
+    low = wrap(u64(Bounds.bits(kind, range.low.near()))),
+    high = wrap(u64(Bounds.bits(kind, range.high.near()))),
+  )
+}
+
+// The number that [version] knows of its parameter [nth], one of [values].
+positional fn known_number(w: &Work, version: Version, values: [Pir.Value], nth: u32) -> i256? {
+  let known = version.given.each(w.given.used())[nth] else { return none }
+  let bits = lanes_of(&w, known)[0] else { return none }
+  return Evaluator.number((values[nth] else Pir.Value()).type.kind, bits)
+}
+
+// [value] with a proof before the step [at] that it lies between [ends].
+positional fn proved(c: &Edited.Code, value: u32, ends: Pir.Ends, at: u32) -> u32 {
+  let extra = c.room.put_all(&c.numbers, stack([u128(ends.low), u128(ends.high)]))
+  let made = c.fresh(c.type(value), value, "'given", 0)
+  let _ = c.add(Pir.Step(op = .prove, extra = extra, mark = c.step(at).mark), [value], [made], at)
+  return made
+}
+
+// The least range that both say, which is one of them at least.
+positional fn both(a: Pir.Ends, b: Pir.Ends, kind: Kinds.Kind) -> Pir.Ends {
+  if not a.is_said { return b }
+  if not b.is_said { return a }
+  let low = if Evaluator.number(kind, a.low) >= Evaluator.number(kind, b.low) then a.low else b.low
+  let high = if Evaluator.number(kind, a.high) <= Evaluator.number(kind, b.high) then a.high else b.high
+  if Evaluator.number(kind, low) > Evaluator.number(kind, high) { return a }
+  return Pir.Ends(is_said = true, low = low, high = high)
+}
+
+// Where the parameter that [top] names stands among those that [places] keeps.
+positional fn moved(top: Pir.Top, places: [u32]) -> Pir.Top {
+  let place = places[top.of] else nowhere
+  return if place == nowhere then Pir.Top() else Pir.Top(of = place, less = top.less)
 }
 
 // Has [value] be the constant [known], before the step [at].

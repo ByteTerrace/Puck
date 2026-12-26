@@ -1,0 +1,38 @@
+/// A choice in front of a check: what the formula of the choice reads goes behind the check, and what stands in its
+/// ways stays there, also the condition of a choice in one of them with the number that it compares with.
+module LoweredChoices
+
+positional fn inner(a: fixed64, b: fixed64, u: [unit64; 2]) -> fixed64 {
+  return fixed64(if a < b then 0.25 else if a < 1 then u[0] else 0) + a / b else 9
+}
+
+positional fn first(a: fixed64, b: fixed64, u: [unit64; 2]) -> fixed64 {
+  return fixed64(if a < b then (if a < -1 then u[0] else u[1]) else 0.25) - a / b else 9
+}
+
+// The inner condition loads too, which only its way may do.
+positional fn loaded(a: fixed64, b: fixed64, u: [unit64; 2], v: [fixed64], at: u32) -> fixed64 {
+  return fixed64(if at >= length(v) then 0.25 else if v[at] < 1 then u[0] else u[1]) * (a / b) else 9
+}
+
+positional fn all(a: [fixed64; 4], b: [fixed64; 4], u: [unit64; 4]) -> fixed64 {
+  let each = stack([fixed64; 4])
+  for i in 0..4 { each[i] = fixed64(if a[i] < b[i] then u[i] else if a[i] < 1 then u[i] else 0) + a[i] / b[i] else 9 }
+  return each[0] * 1000 + each[1] * 100 + each[2] * 10 + each[3]
+}
+
+example { inner(1, 2, [0.5, 1]) == 0.75 and inner(0.5, 0.25, [0.5, 1]) == 2.5 }
+example { inner(2, 1, [0.5, 1]) == 2 and inner(2, 0, [0.5, 1]) == 9 and inner(-1, 0, [0.5, 1]) == 9 }
+example { first(-2, 1, [0.5, 1]) == 2.5 and first(0, 1, [0.5, 1]) == 1 and first(2, 1, [0.5, 1]) == -1.75 }
+example { loaded(4, 2, [0.5, 1], [0, 3], 0) == 1 and loaded(4, 2, [0.5, 1], [0, 3], 1) == 2 }
+example { loaded(4, 2, [0.5, 1], [0, 3], 2) == 0.5 and loaded(4, 0, [0.5, 1], [0, 3], 2) == 9 }
+example { all([1, 0.5, 2, 3], [2, 0.5, 1, 0], [0.5, 1, 1, 1]) == 1229 }
+
+// Each part in a name of its own gives the same.
+property(a: fixed64 in -4..4, b: fixed64 in -4..4, x: unit64, y: unit64) {
+  let u = stack([x, y])
+  let one = fixed64(if a < b then 0.25 else if a < 1 then x else 0)
+  let two = fixed64(if a < b then (if a < -1 then x else y) else 0.25)
+  let by = a / b else 0
+  inner(a, b, u) == (if b == 0 then 9 else one + by) and first(a, b, u) == (if b == 0 then 9 else two - by)
+}

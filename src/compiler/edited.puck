@@ -557,7 +557,8 @@ export positional fn known(c: &Code, value: u32) -> [u128] {
 export positional fn known_at(c: &Code, value: u32) -> Spans.Span {
   let noted = c.note(value).known
   var step = c.step(c.maker(value))
-  // A number of which something is said that a call needs stays a proof.
+  // A proof says less of a number than the number does, whatever it says, so all are looked through. It stays in the code
+  // where a call needs what it says of another value.
   while step.op == .prove and noted.count == 0 bound nowhere {
     step = c.step(c.maker(c.listed(step.operands)[0] else nowhere))
   }

@@ -94,6 +94,7 @@ const sorts: [Sort] = [
   (.split, "split", .nothing, false),
   (.branch, "if", .nothing, true),
   (.loop, "loop", .nothing, true),
+  (.pause, "pause", .node, false),
   (.fault, "fault", .memory, false),
   (.yield, "yield", .nothing, true),
   (.next, "next", .nothing, true),
@@ -997,6 +998,12 @@ positional fn between(c: &Check, number: u32) -> Known {
     if not c.type_of(next).kind.is_signed() { all.low = max(all.low, 0) }
     here = next
   }
+  let own = (c.body.params[here] else Pir.Param()).ends
+  if own.is_said {
+    let kind = c.type_of(here).kind
+    all.low = max(all.low, Literals.value(bits = own.low, kind = kind))
+    all.high = min(all.high, Literals.value(bits = own.high, kind = kind))
+  }
   return all
 }
 
@@ -1022,11 +1029,11 @@ positional fn is_below(c: &Check, low: u32, less: i64, high: u32) -> bool {
   return (own.top.of == end and own.top.less >= less) or (own.second_top.of == end and own.second_top.less >= less)
 }
 
-// Whether the function says of a parameter that it is at most another one, or how much can be read behind it, so that
-// whoever calls it has to show that.
+// Whether the function says of a parameter between which numbers it lies, that it is at most another one, or how much can
+// be read behind it, so that whoever calls it has to show that.
 positional fn asks(c: &Check, of: Pir.Function) -> bool {
   return any(for one in of.params.each(c.module.params.used()) {
-    one.top.of != Pir.nowhere or one.holds != 0 or one.behind != 0
+    one.top.of != Pir.nowhere or one.holds != 0 or one.behind != 0 or one.ends.is_said
   })
 }
 
@@ -1038,6 +1045,19 @@ positional fn check_tops(c: &Check, g: Pir.Function) {
   let params = g.params.each(c.module.params.used())
   for k in 0..g.params.count {
     let one = params[k] else { break }
+    if one.ends.is_said and c.told.used == 0 {
+      let kind = c.type_of(c.handed(k)).kind
+      let low = Literals.value(bits = one.ends.low, kind = kind)
+      let high = Literals.value(bits = one.ends.high, kind = kind)
+      let known = c.between(c.handed(k))
+      c.x = low
+      c.y = high
+      c.value = c.handed(k)
+      c.must(
+        known.low >= low and known.high <= high,
+        "PIR14 Function @{f}: call to @{s} does not prove that `{v}` lies in {x}..={y}. Give the call what `prove` says that of.",
+      )
+    }
     for top in stack([one.top, one.second_top]) {
       if top.of == Pir.nowhere or c.told.used > 0 { continue }
       let low = c.handed(k)
@@ -1685,6 +1705,15 @@ positional fn check_head(c: &Check) {
   }
   for k in 0..count {
     let param = c.body.params[k] else { break }
+    if param.ends.is_said {
+      let kind = c.type_of(k).kind
+      let is_right = is_counted(c.type_of(k))
+          and Literals.value(bits = param.ends.low, kind = kind) <= Literals.value(bits = param.ends.high, kind = kind)
+      c.must(
+        is_right,
+        "PIR10 {F} `in` gives the least and the greatest of a whole number of one lane and at most 64 bits.",
+      )
+    }
     for top in stack([param.top, param.second_top]) {
       if top.of == Pir.nowhere { continue }
       c.must(
@@ -2261,6 +2290,48 @@ positional fn said_with(others: [u8], params: [u8], steps: [u8], w: &Texts.Write
 }
 
 const three: [u8] = "%x: u64, %y: u64, %k: u32"
+
+// A function that rests on the range of its numbers, one of which has a sign.
+const ranged: [u8] = "fn @h(%i: u32 in 3 to 9, %s: i32 in -4 to 4 at most %t, %t: i32) -> (u64) effect sim {\n  %r = const u64 0\n  return %r\n}"
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let calls: [u8] = "  %r = call @h(%i, %s, %t) -> (u64)\n"
+  not said_with(ranged, "%i: u32, %s: i32, %t: i32", calls, &w)
+  w.written() == "PIR14 Function @f: call to @h does not prove that `%i` lies in 3..=9. Give the call what `prove` says that of."
+  // It was called so itself, by one more than that, and by a number.
+  said_with(ranged, "%i: u32 in 3 to 9, %s: i32 in -4 to 4 at most %t, %t: i32", calls, &w)
+  not said_with(ranged, "%i: u32 in 3 to 10, %s: i32 in -4 to 4 at most %t, %t: i32", calls, &w)
+  not said_with(ranged, "%i: u32 in 3 to 9, %s: i32 in -5 to 4 at most %t, %t: i32", calls, &w)
+  w.written() == "PIR14 Function @f: call to @h does not prove that `%s` lies in -4..=4. Give the call what `prove` says that of."
+  said_with(
+    ranged,
+    "%s: i32 in -4 to 4 at most %t, %t: i32",
+    "  %i = const u32 9\n  %r = call @h(%i, %s, %t) -> (u64)\n",
+    &w,
+  )
+  not said_with(
+    ranged,
+    "%s: i32 in -4 to 4 at most %t, %t: i32",
+    "  %i = const u32 2\n  %r = call @h(%i, %s, %t) -> (u64)\n",
+    &w,
+  )
+  // Each of two proofs gives an end, and the type of what was converted gives none here.
+  said_with(
+    ranged,
+    "%x: u32, %s: i32 in -4 to 4 at most %t, %t: i32",
+    "  %a = prove %x, 3, 100\n  %i = prove %a, 0, 9\n  %r = call @h(%i, %s, %t) -> (u64)\n",
+    &w,
+  )
+  not said_with(
+    ranged,
+    "%b: u8, %s: i32 in -4 to 4 at most %t, %t: i32",
+    "  %i = convert u32 %b\n  %r = call @h(%i, %s, %t) -> (u64)\n",
+    &w,
+  )
+  not said_with(ranged, "%i: u32 in 9 to 3, %s: i32, %t: i32", calls, &w)
+  w.written() == "PIR10 Function `@f`: `in` gives the least and the greatest of a whole number of one lane and at most 64 bits."
+}
 
 example {
   let w = stack(Texts.Writer(to = stack([u8; 512])))

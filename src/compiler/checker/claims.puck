@@ -458,7 +458,23 @@ positional fn ordered(one: Checking.Claim) -> Ordered? {
   return Ordered(low = low, high = high, less = less)
 }
 
-positional fn is_word(type: Pir.Type) -> bool {
+/// Between which numbers a `where` of the function [own] has the number [leaf] of its parameter [nth] lie.
+export positional fn ends(c: &Checking.Checking, own: Checking.Function, nth: u32, leaf: u32) -> Bounds.Range {
+  var all = Bounds.any
+  for one in of(&c, own.claims) {
+    if promises(one) { continue }
+    let names = pair(one) else { continue }
+    if names.low != nowhere and names.high != nowhere { continue }
+    let name = Checking.claimed(one, if names.low == nowhere then names.high else names.low)
+    if name.of != nth or name.leaf != leaf or name.lane != 0 { continue }
+    let end = Edges.of(one.plus)
+    all = all.meet(if names.low == nowhere then Bounds.from(end) else Bounds.up_to(Edges.of(sat(0 - one.plus))))
+  }
+  return all
+}
+
+/// Whether [type] is one whole number of at most 64 bits.
+export positional fn is_word(type: Pir.Type) -> bool {
   return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
 }
 

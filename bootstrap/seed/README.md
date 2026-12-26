@@ -4,7 +4,9 @@
 them from [its sources](../../src/puckc/README.md). They need nothing but the system.
 On a checkout they are the compiler that you call.
 
-`lines` says which lines with `=>` of those sources hold and what their sides cost, as that compiler found out. A
+`lines` says which lines with `=>` of those sources hold and what their sides cost, and what the calls in the
+compiler, the library, the node, the launcher and the worlds of the checkout cost beside a copy of what they call, as
+that compiler found out. A
 [command](../../src/puckc/README.md) takes them from here and does not prove them again. It is as good as the
 compiler beside it and goes with it: without the file all of it is worked out anew.
 

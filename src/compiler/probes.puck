@@ -24,10 +24,13 @@ import Arenas
 import Backend
 import Cores
 import Costs
+import Inliner
 import Instructions
 import Interpreter
+import Linker
 import Listing
 import Lists
+import Literals
 import Memory
 import Merged
 import Pages
@@ -75,7 +78,8 @@ export struct Side {
   chained: u64 = 0       /// where each call waits for the one before,
   longest: u64 = 0       /// and at the longest, in the first loop. The greatest number says that nobody knows,
   why: [u8] = ""         /// and this then says why, of the first of the three that has none.
-  bytes: u32 = 0         /// The bytes of its code.
+  bytes: u32 = 0         /// The bytes of its code,
+  reached: u32 = 0       /// and those with all that it calls.
 }
 
 /// The byte [at] of all records, where the address of the function [name] lies.
@@ -209,6 +213,14 @@ positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.
   let width = min(type.kind.width(), 64)
   let past = 1i128 << (if type.kind.is_signed() then sat(width - 1) else width)
   let least = if type.kind.is_signed() then -past else 0
+  let kind = type.kind
+  if param.ends.is_said {
+    let made = r.joined([now, ".r"])
+    let low = clamp(Literals.value(bits = param.ends.low, kind = kind), least(i64), greatest(u64))
+    let high = clamp(Literals.value(bits = param.ends.high, kind = kind), least(i64), greatest(u64))
+    put(&r, &t, ["    ", made, " = prove ", now, ", ", r.decimal(low), ", ", r.decimal(high), "\n"])
+    now = made
+  }
   for top in stack([param.top, param.second_top]) {
     if top.of == Pir.nowhere { continue }
     let made = r.joined([now, ".p"])
@@ -626,6 +638,7 @@ export positional fn make(
   room.push(&apart, b.none)
   c.desk.keep(Workloads.roots_of(&room, &m, &cases, []))
   if not c.weave(apart.used(), &told) { return false }
+  Inliner.end_early(&c.desk.code, &c.desk.made, &m)
   let did = stack(Workloads.Measured)
   let nothing: &[u64] = room.zeros(0)
   for k in 0..b.asked {
@@ -690,6 +703,8 @@ export positional fn make(
       } else if made.why == "" {
         made.why = trouble(&b.cost, &room)
       }
+      let linked = if c.isa(b.image) == 2 then &c.upper else &c.desk.linked
+      made.reached = wrap(u32(min(Linker.bytes_from(&room, &linked, place), 1 << 30)))
       if let one = b.cost.placed[place] { made.bytes = wrap(u32(min(length(one.piece.bytes), 1 << 30))) }
     }
     let _ = b.sides.set(index = k, item = made)

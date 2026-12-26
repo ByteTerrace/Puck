@@ -199,8 +199,14 @@ All other calls stay where the limits have them. A call that is to stay does so 
 function brings along that goes in is left to the limits. The program is that of one block, so a function is called
 from fewer places than in a large one, and `once` and `growth` let more in there. The bytes are those of that program: a
 large one has a copy for each caller. A decision has no price where the block has none, and one that the code itself
-asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
-steps together, and at least 64, so its price can differ a little from the board's.
+asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take a million
+steps together, and at least 16, so its price can differ a little from the board's. `--longest` finds the longest times
+too, which takes as long as all else.
+
+The list is of the limits alone. In a program the model then [puts more in](../../spec/plan.md#functions-inside-of-others),
+which every other price and `measure` have too, but not `measure` with `--inside`, `--apart` or `--decisions`. With
+`PUCK_KEPT=1` a `link` and a `build` say how many calls the limits left, how many of these were weighed, how many are
+worth a copy and how many got one, and how many nobody asked about.
 
 ## Measuring
 
@@ -217,6 +223,10 @@ long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
 [spec/lanes.puck](../../spec/lanes.puck) has loads and stores through a mask beside what the mask leaves out, and last turns
 that wait for their mask.
+[spec/recorded.puck](../../spec/recorded.puck) replays the lengths that puckc itself calls `Lists.push_all`,
+`Supplies.push_all` and `Views.fill` with, 1,024 in a row in the order of a run over `src/std`. The cases of a block are
+taken in a new order, so a drawn length is guessed wrong far more often than in a program, where every second call has
+the length of the one before. The lengths came from a compiler whose three functions also wrote theirs down.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
@@ -291,7 +301,8 @@ with another `--seed` each, and take two sides for different only if they are fu
 
 `--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
-processor on one that has code of its own. `--json` prints a line of JSON for each row.
+processor on one that has code of its own. `--json` prints a line of JSON for each row: `bytes` are those of the function
+alone, and `reached_bytes` those with all that it calls.
 
 ## Playing worlds
 
@@ -347,6 +358,11 @@ file that one of them wrote.
 for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
+
+Plain `check` tries the blocks with the code that the limits of the inliner give: that the sources do what they say, on
+every processor. A linked program and an image also have the copies that the [price
+model](../compiler/invited.puck) puts in the place of calls. `check --invited` tries the blocks with these, and what
+passed so is kept apart. It is for changes of the compiler, and before a merge.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that

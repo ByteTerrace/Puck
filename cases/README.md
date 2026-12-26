@@ -74,6 +74,11 @@ such as `// puckc find "y << n"`: it has to end without an error and leave
 the program as it is. A command that has to fail says so behind it, with a
 text that it has to say, as in `// puckc link --out src fails "it is a folder"`.
 
+`check` runs the tests of a case and makes no image of it, so a pass that runs
+for an image alone is not tried by them. `// puckc build` has the case built as
+well. `// puckc ask std --code --called` has all functions of the library made,
+each with a caller.
+
 ## Pages
 
 `puckc check --each <path>` checks fenced `puck` blocks in the named page

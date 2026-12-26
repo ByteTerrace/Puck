@@ -109,6 +109,7 @@ export positional fn run_operation(w: &Writer.Work) {
     packed { packed(&w) }
     enabled_state { w.run(.enabled_state) }
     clear { w.run(.zero) }
+    pause { w.run(.pause) }
     fault {
       w.takes = 8
       w.run(.fault)

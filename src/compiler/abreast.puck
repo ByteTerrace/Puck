@@ -3272,7 +3272,7 @@ export positional fn run(
   for one in params {
     c.room.push(&l.holds, one)
     // No view has more elements.
-    if one.times != nowhere { l.facts.lies(&c, one.times, Bounds.between(0, nowhere)) }
+    if one.times != nowhere { l.facts.narrow(&c, one.times, Bounds.between(0, nowhere)) }
   }
   var any = false
   for at in c.order(0) {
