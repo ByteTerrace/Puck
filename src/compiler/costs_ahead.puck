@@ -15,7 +15,11 @@ struct Asker { shared: ptr cost: Costs.Cost }
 const most: u32 = 1 << 24
 // A thread is worth starting for so many functions, which take some 0.2 ms each.
 const each: u32 = 8
-const patience: u64 = 1 << 12
+// A loop of which nobody knows how often it turns has so many turns or elements. With more the price of two versions of a
+// function goes the same way, and takes longer to find.
+export const some: u64 = 20
+// How many instructions the model runs for a function at most. One that takes more has no price.
+const patience: u64 = 1 << 16
 
 fn ask_some(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Asker], given, 1)[0]
@@ -35,10 +39,10 @@ fn ask_some(given: ptr) -> u32 {
   return 0
 }
 
-/// The usual picoseconds of the function at [place] with [Costs.few] elements and turns where nobody knows how many
-/// there are, a tenth more or less ([Costs.about]), or 0 where the model has no price.
+/// The usual picoseconds of the function at [place] with [some] elements and turns where nobody knows how many there
+/// are, a tenth more or less ([Costs.about]), or 0 where the model has no price.
 export positional fn time_of(cost: &Costs.Cost, place: u32) -> u64 {
-  cost.renew(elements = Costs.few, turns = Costs.few)
+  cost.renew(elements = some, turns = some)
   cost.patience = patience
   let time = cost.about(place)
   return if cost.is_wrong or cost.is_tired or time == greatest(u64) then 0 else time

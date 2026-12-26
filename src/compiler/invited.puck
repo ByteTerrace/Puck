@@ -7,8 +7,8 @@
 /// This comes behind the limits and before the functions are told what all calls hand over. So each function has all
 /// that goes in by the limits, and what is weighed is a call that is left. Such a function and its copy with the callee
 /// inside are made beside the callee in a small module of their own, in which all else that they call does nothing.
-/// Nobody counted how their branches and loops go. So the price is that of the dearer way, with [Costs.few] elements
-/// where nobody knows how many there are, and with every guess right ([Costs.about]).
+/// Nobody counted how their branches and loops go. So the price is that of the dearer way, with [CostsAhead.some]
+/// elements where nobody knows how many there are, and with every guess right ([Costs.about]).
 ///
 /// A program has many such calls. Those are weighed first that take the least to weigh, up to a part of the whole
 /// program, and of those that are worth it the ones go in first that save the most, up to a part of its bytes.
@@ -45,15 +45,17 @@ const nowhere: u32 = Pir.nowhere
 /// How much dearer the call has to be than the copy, in percent of that, and by how many picoseconds at least. The
 /// price is a tenth more or less, and nobody counted anything for it. In the standard library a clock found no call
 /// that it has so much dearer to be the better one.
-export const margin: u64 = 25
+export const margin: u64 = 15
 const least: u64 = u64(Cores.low.picoseconds) / Cores.low.cycles
 // What may be weighed, in sizes of the [Inliner]: a part of all functions that run, and so much more. A call takes the
 // size of its caller twice and that of its callee, and those that take the least come first. So a large program does not
 // take much longer to make, and a small one has all of its calls weighed.
 const part: u64 = 16
 const some: u64 = 8192
-// How much of the code of all functions the copies may add, in thousandths.
+// How much of the code of all functions the copies may add, in thousandths, and how many bytes more: a hundredth of a
+// small image has no room for a single copy.
 const growth: u64 = 10
+const floor: u64 = 1024
 // The bytes of code that a function has for each part of its size, about.
 const bytes_each: u64 = 7
 
@@ -550,7 +552,7 @@ export positional fn is_worth(one: Weighed) -> bool {
 }
 
 example {
-  is_worth(Weighed(apart = 12600, inside = 10000)) and not is_worth(Weighed(apart = 12500, inside = 10000))
+  is_worth(Weighed(apart = 11600, inside = 10000)) and not is_worth(Weighed(apart = 11500, inside = 10000))
   // Less than a cycle is nothing, and neither is a price that nobody has.
   not is_worth(Weighed(apart = 300, inside = 200)) and not is_worth(Weighed(apart = 9000, inside = 0))
 }
@@ -590,7 +592,7 @@ example {
 // Has the calls that [pick] marks go in.
 positional fn choose(c: &Edited.Code, m: &Pir.Module, w: &Inliner.Work, keys: &KeptSteps.Keys, told: &Told) {
   let all = &told.all.used()
-  pick(&c.rows, &all, sat(sat(told.size * bytes_each) * growth) / 1000)
+  pick(&c.rows, &all, sat(sat(sat(told.size * bytes_each) * growth) / 1000 + floor))
   w.invited = c.rows.zeros(m.symbols.count)
   w.guests = c.rows.zeros(m.symbols.count)
   // Those of one caller stand behind each other.

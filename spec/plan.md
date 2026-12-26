@@ -208,15 +208,15 @@ Small functions stand in the place of the calls of them. [Limits](../src/compile
 how many calls there are decide that first. Of the calls that are left the [price model](../src/compiler/invited.puck)
 puts more in, and it never takes one out that the limits put in. It has the calling function with the call and with a
 copy in its place, as code of ISA 1 on Zen 2, for both images and for every program. The copy goes in if the call makes
-the calling function dearer by more than a quarter and by more than a cycle.
+the calling function dearer by more than 15 percent and by more than a cycle.
 
-- Nobody counts how the branches and loops of a program go, so the price is that of the dearer way, with 100 elements
+- Nobody counts how the branches and loops of a program go, so the price is that of the dearer way, with 20 elements
   where nothing says how many there are. All else that the function calls counts as a call of nothing.
 - The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 8192
   steps more. So the calls of a world are all weighed, or nearly, and of a large program only those between small
   functions.
-- The copies add no more than about a hundredth to the code of an image or a program. Where that is not enough, those
-  go in first that save the most cycles.
+- The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
+  is not enough, those go in first that save the most cycles.
 - `check` tries its blocks with what the limits say alone.
 
 ### Loops on several cores
