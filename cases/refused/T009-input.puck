@@ -1,19 +1,19 @@
 // A seat gives zeros where nobody plays, and a value of another world is none until it is there.
 module Late
-export struct Pad { n: u32 = 3 }
+export struct Gamepad { n: u32 = 3 }
 // says T009 placeholder
-input pad: Pad
+input gamepad: Gamepad
 tick { }
 
 module Whole
-export struct Pad { n: u32 = 0 }
+export struct Gamepad { n: u32 = 0 }
 // says T009 placeholder
-input pads: [Pad; 2]
+input gamepads: [Gamepad; 2]
 tick { }
 
 module Numbers
 // says T009 placeholder
-input pads: [u32?; 2]
+input gamepads: [u32?; 2]
 tick { }
 
 module Begun

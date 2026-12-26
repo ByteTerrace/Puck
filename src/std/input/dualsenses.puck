@@ -5,10 +5,10 @@ module Dualsenses
 import Controls
 import Crcs
 import Devices
-import PadFamilies
-import Feels
+import GamepadModels
+import Haptics
 import Gamepads
-import Pads
+import GamepadReports
 
 // The calibration, the firmware and the address of Bluetooth.
 const calibration: u8 = 0x05
@@ -61,13 +61,13 @@ const third_bits: [Bit] = [
 ]
 
 positional fn stick(x: u8, y: u8) -> i32 {
-  return Controls.pair(Pads.calibrated(x, 128, 128, 127), Pads.calibrated(y, 128, 128, 127))
+  return Controls.pair(GamepadReports.calibrated(x, 128, 128, 127), GamepadReports.calibrated(y, 128, 128, 127))
 }
 
-fn touch(bytes: [u8; 4]) -> Pads.Touch {
+fn touch(bytes: [u8; 4]) -> GamepadReports.Touch {
   let x = u32(bytes[1]) | ((u32(bytes[2]) & 15) << 8)
   let y = (u32(bytes[2]) >> 4) | (u32(bytes[3]) << 4)
-  return Pads.Touch(
+  return GamepadReports.Touch(
     is_down = bytes[0] & 0x80 == 0,
     x = u16(min(x * 65535 / 1919, 65535)),
     y = u16(min(y * 65535 / 1079, 65535)),
@@ -75,7 +75,7 @@ fn touch(bytes: [u8; 4]) -> Pads.Touch {
 }
 
 /// Takes one report. Returns whether it told what the controls do.
-export positional fn hear(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8], time: u32) -> bool {
+export positional fn hear(d: &GamepadReports.Device, ring: &Devices.Ring, bytes: [u8], time: u32) -> bool {
   if length(bytes) < 10 { return false }
   if not d.is_bluetooth {
     let block = bytes[1..][0..whole] else { return false }
@@ -94,13 +94,13 @@ export positional fn hear(d: &Pads.Device, ring: &Devices.Ring, bytes: [u8], tim
   d.now.left = stick(bytes[1], bytes[2])
   d.now.right = stick(bytes[3], bytes[4])
   d.now.buttons = buttons_of(is_edge = d.is_edge, a = bytes[5], b = bytes[6], c = bytes[7])
-  d.now.left_trigger = Pads.pulled(bytes[8], 8, 255)
-  d.now.right_trigger = Pads.pulled(bytes[9], 8, 255)
+  d.now.left_trigger = GamepadReports.pulled(bytes[8], 8, 255)
+  d.now.right_trigger = GamepadReports.pulled(bytes[9], 8, 255)
   d.teller.tell(&ring, d.now, time)
   return true
 }
 
-positional fn state(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 63], time: u32) {
+positional fn state(d: &GamepadReports.Device, ring: &Devices.Ring, b: [u8; 63], time: u32) {
   let clock = load(u32, b[27..31])
   // The clock counts thirds of a microsecond. What is left over goes into the next step.
   let ticks = if d.has_clock then wrap(clock - d.clock) else 0
@@ -109,7 +109,7 @@ positional fn state(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 63], time: u32
   d.has_clock = true
   let at = d.stamp(step, time)
   let buttons = buttons_of(is_edge = d.is_edge, a = b[7], b = b[8], c = b[9])
-  // As on the console each press of the button goes over between mute and not. The pad leaves that to the machine.
+  // As on the console each press of the button goes over between mute and not. The gamepad leaves that to the machine.
   if buttons & .mute != .none and d.now.buttons & .mute == .none {
     d.flags = d.flags ^ muted
     d.stale = true
@@ -117,12 +117,12 @@ positional fn state(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 63], time: u32
   d.now.buttons = buttons
   d.now.left = stick(b[0], b[1])
   d.now.right = stick(b[2], b[3])
-  d.now.left_trigger = Pads.pulled(b[4], 8, 255)
-  d.now.right_trigger = Pads.pulled(b[5], 8, 255)
+  d.now.left_trigger = GamepadReports.pulled(b[4], 8, 255)
+  d.now.right_trigger = GamepadReports.pulled(b[5], 8, 255)
   d.now.touch = touch(bytes = b[32..36])
   d.now.touch_too = touch(bytes = b[36..40])
   let charge = u8(min((b[52] & 15) * 10 + 5, 100))
-  let power: PadFamilies.Power = match b[52] >> 4 {
+  let power: GamepadModels.Power = match b[52] >> 4 {
     0 { .battery }
     1 { .charging }
     2 { .charged }
@@ -144,7 +144,7 @@ positional fn state(d: &Pads.Device, ring: &Devices.Ring, b: [u8; 63], time: u32
   pull.y = scaled(value = pulled[1], bias = n[8], speed = 2, span = n[11], per = 1)
   pull.z = scaled(value = pulled[2], bias = n[9], speed = 2, span = n[12], per = 1)
   // The device has its axes where the stream has them.
-  d.feel_motion(&ring, rate, pull, step, at)
+  d.take_motion(&ring, rate, pull, step, at)
   // While it plays the light of its connection, which ends some 3.4 seconds after it came, it takes no color.
   if d.flags & plays != 0 and clock >= 10200000 {
     d.flags = d.flags & ~plays
@@ -159,21 +159,21 @@ fn scaled(value: i32, bias: i32, speed: i32, span: i32, per: i32 in 1..=360) -> 
   return clamp(fixed64((i64(value) - bias) * speed) / fixed64(i64(span) * per), -16, 16)
 }
 
-// What [Pads.Device.flags] says.
+// What [GamepadReports.Device.flags] says.
 const muted: u32 = 1
 const plays: u32 = 2          // The light of the connection goes on.
 const releases: u32 = 4       // That is to end now.
 const is_old: u32 = 8         // The firmware is older than 2.24, and takes rumbling in another way.
 
-/// Begins with a pad: its scales are the usual ones until it says its own.
-export positional fn begin(d: &Pads.Device) {
+/// Begins with a gamepad: its scales are the usual ones until it says its own.
+export positional fn begin(d: &GamepadReports.Device) {
   usual(&d)
   d.flags = if d.is_bluetooth then plays else 0
   d.stale = true
 }
 
 // 1/16 of a degree in a second and 1/8,192 g for each step.
-positional fn usual(d: &Pads.Device) {
+positional fn usual(d: &GamepadReports.Device) {
   for k in 0..3 {
     d.numbers[k] = 0
     d.numbers[4 + k] = 16
@@ -185,10 +185,10 @@ positional fn usual(d: &Pads.Device) {
 
 const first_tries: u8 = 12
 
-/// Says what the pad is to be told next.
-export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.Want {
+/// Says what the gamepad is to be told next.
+export positional fn wants(d: &GamepadReports.Device, now: u64, out: &[u8; 128]) -> GamepadReports.Want {
   if d.step < 3 {
-    // Right after it came a pad can refuse to answer.
+    // Right after it came a gamepad can refuse to answer.
     if now < d.due { return .nothing }
     out[0] = match d.step { 0 { calibration } 1 { firmware } else { pairing } }
     return .ask(match d.step { 0 { 41 } 1 { 64 } else { 20 } })
@@ -207,7 +207,7 @@ export positional fn wants(d: &Pads.Device, now: u64, out: &[u8; 128]) -> Pads.W
 }
 
 /// Takes the answer to what was asked for, or nothing if there was none.
-export positional fn answer(d: &Pads.Device, bytes: [u8], now: u64) {
+export positional fn answer(d: &GamepadReports.Device, bytes: [u8], now: u64) {
   if d.step >= 3 { return }
   let count: u64 = match d.step { 0 { 41 } 1 { 64 } else { 20 } }
   let report = bytes[0..count] else ""
@@ -236,9 +236,9 @@ export positional fn answer(d: &Pads.Device, bytes: [u8], now: u64) {
   d.step = min(d.step + 1, 3)
 }
 
-// The factory has measured each pad: what its gyroscope says at rest and at two speeds, and what it feels of gravity both
-// ways along each axis. Numbers that are far from the usual ones are not taken, as SDL does.
-positional fn calibrate(d: &Pads.Device, b: [u8; 41]) {
+// The factory has measured each gamepad: what its gyroscope says at rest and at two speeds, and what it feels of
+// gravity both ways along each axis. Numbers that are far from the usual ones are not taken, as SDL does.
+positional fn calibrate(d: &GamepadReports.Device, b: [u8; 41]) {
   let at = stack([i16; 17])
   for k in 0..17 { at[k] = load(i16, b[1 + k * 2..][0..2]) }
   let speed = i32(at[9]) + at[10]
@@ -266,15 +266,15 @@ positional fn calibrate(d: &Pads.Device, b: [u8; 41]) {
   for k in 0..13 { d.numbers[k] = n[k] }
 }
 
-/// Stops the motors and lets go of the triggers, for a pad that somebody else will have.
-export positional fn farewell(d: &Pads.Device, nth: u32, out: &[u8; 128]) -> Pads.Want {
+/// Stops the motors and lets go of the triggers, for a gamepad that somebody else will have.
+export positional fn farewell(d: &GamepadReports.Device, nth: u32, out: &[u8; 128]) -> GamepadReports.Want {
   if nth != 0 or d.scope != .all { return .nothing }
-  d.feel = Feels.Feel()
+  d.haptics = Haptics.Effects()
   return .write(compose(&d, &out, false))
 }
 
-// Writes one report, which has all that the pad can do, or with [begins] the end of the light of its connection.
-positional fn compose(d: &Pads.Device, out: &[u8; 128], begins: bool) -> u32 in 0..=128 {
+// Writes one report, which has all that the gamepad can do, or with [begins] the end of the light of its connection.
+positional fn compose(d: &GamepadReports.Device, out: &[u8; 128], begins: bool) -> u32 in 0..=128 {
   for i in 0..128 { out[i] = 0 }
   let at: u32 in 1..=3 = if d.is_bluetooth then 3 else 1
   if d.is_bluetooth {
@@ -290,7 +290,7 @@ positional fn compose(d: &Pads.Device, out: &[u8; 128], begins: bool) -> u32 in 
     out[at + 38] = 0x02
     out[at + 41] = 0x02
   } else {
-    let f = d.feel
+    let f = d.haptics
     let is_muted = d.flags & muted != 0
     out[at] = 0x02 | 0x04 | 0x08
     out[at + 1] = 0x01 | 0x02 | 0x04 | 0x10
@@ -322,7 +322,7 @@ positional fn compose(d: &Pads.Device, out: &[u8; 128], begins: bool) -> u32 in 
 const lamps: [u8; 8] = [0x04, 0x0A, 0x15, 0x1B, 0x1F, 0x11, 0x0E, 0x00]
 
 // Writes how a trigger pushes back: a mode, a bit for each of ten zones, and three bits of strength for each.
-positional fn push_back(out: &[u8; 11], pull: Feels.Trigger) {
+positional fn push_back(out: &[u8; 11], pull: Haptics.Trigger) {
   let strength = pull.strength
   match pull.pull {
     free { out[0] = 0x05 }
@@ -358,11 +358,11 @@ positional fn push_back(out: &[u8; 11], pull: Feels.Trigger) {
 
 example {
   let out = stack([u8; 11])
-  push_back(&out, Feels.Trigger(pull = .stiff, from = 7, strength = 8))
+  push_back(&out, Haptics.Trigger(pull = .stiff, from = 7, strength = 8))
   out == stack([0x21u8, 0x80, 0x03, 0, 0, 0xE0, 0x3F, 0, 0, 0, 0])
-  push_back(&out, Feels.Trigger(pull = .gun, from = 2, to = 5, strength = 3))
+  push_back(&out, Haptics.Trigger(pull = .gun, from = 2, to = 5, strength = 3))
   out[0..4] == stack([0x25u8, 0x24, 0, 2])
   // The band of a gun that begins where it cannot is none.
-  push_back(&out, Feels.Trigger(pull = .gun, from = 1, to = 5, strength = 3))
+  push_back(&out, Haptics.Trigger(pull = .gun, from = 1, to = 5, strength = 3))
   out[0] == 0x05
 }

@@ -1,16 +1,16 @@
 /// Linux implementation of Os: windows via libxcb, text via libxkbcommon, touch via XInput 2, and display refresh
-/// timing via kernel DRM. The gamepads are in [LinuxPads]. Libraries are loaded dynamically by name; missing libraries
-/// prevent window creation without stopping execution.
+/// timing via kernel DRM. The gamepads are in [LinuxGamepads]. Libraries are loaded dynamically by name; missing
+/// libraries prevent window creation without stopping execution.
 // Raw: calls external C libraries and reads or writes their structs directly.
 raw module Linux implements Os
 import Controls
 import Devices
-import LinuxPads
+import LinuxGamepads
 import Stages
 import Texts
 import Utf8
 import Views
-import Wishes
+import InputRequests
 
 foreign sysv {
   fn xcb_connect(display: ptr, screen: ptr) -> ptr
@@ -211,8 +211,8 @@ const type_xcb_surface: u32 = 1000005000
 enum Close { none asked destroyed lost told }
 const none: i32 = -1                     // unopened file descriptor
 
-// Where the state of the pads begins in the caller's buffer. In front of it lies the block of the window.
-const pads_at: u64 = 4096
+// Where the state of the gamepads begins in the caller's buffer. In front of it lies the block of the window.
+const gamepads_at: u64 = 4096
 
 // Per-window state stored in the caller's zero-initialized 65,536-byte buffer.
 struct Block {
@@ -327,9 +327,9 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
   open_text(host = host, w = &w)
   open_touch(host = host, w = &w)
   xcb_flush(at = w.fn_flush, c = c)
-  if LinuxPads.room() > 65536 - pads_at { return false }
-  let pads = &LinuxPads.State(address(os) + pads_at)
-  pads.entries = LinuxPads.Entries(
+  if LinuxGamepads.room() > 65536 - gamepads_at { return false }
+  let gamepads = &LinuxGamepads.State(address(os) + gamepads_at)
+  gamepads.entries = LinuxGamepads.Entries(
     open = w.fn_open,
     read = w.fn_read,
     write = libc(host, "write"),
@@ -347,7 +347,7 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
     mmap = libc(host, "mmap"),
     munmap = libc(host, "munmap"),
   )
-  LinuxPads.open(s = &pads, now = host.now_ns())
+  LinuxGamepads.open(s = &gamepads, now = host.now_ns())
   return true
 }
 
@@ -464,33 +464,33 @@ export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(os))
   let before = Devices.Ring(ring).written
   w.ring = ring
   w.now = host.now_ns()
   w.time = Devices.Ring(ring).time_at(w.now)
-  let some = if wishes == null then 0u32 else Wishes.wished(&Wishes.Wishes(wishes))
+  let some = if requests == null then 0u32 else InputRequests.requested(&InputRequests.Requests(requests))
   if not w.is_told { w.tell_size() }
-  if w.writes != (some & Wishes.text != 0) {
-    w.writes = some & Wishes.text != 0
+  if w.writes != (some & InputRequests.text != 0) {
+    w.writes = some & InputRequests.text != 0
     if w.composed != null { xkb_compose_state_reset(at = w.fn_reset, state = w.composed) }
   }
   pump_window(host = host, w = &w)
   if w.letters_untold { tell_letters(host = host, w = &w) }
-  hold(host, &w, some & Wishes.mouse != 0 and w.focused)
+  hold(host, &w, some & InputRequests.mouse != 0 and w.focused)
   wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
-  let pads = &LinuxPads.State(address(os) + pads_at)
-  LinuxPads.pump(s = &pads, ring = ring, wishes = wishes, now = host.now_ns())
-  let lines = stack(Texts.Cursor(rest = pads.says[0..pads.said_count]))
+  let gamepads = &LinuxGamepads.State(address(os) + gamepads_at)
+  LinuxGamepads.pump(s = &gamepads, ring = ring, requests = requests, now = host.now_ns())
+  let lines = stack(Texts.Cursor(rest = gamepads.says[0..gamepads.said_count]))
   for turn in 0..16 {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
     host.log(text = address(line), length = length(line))
   }
-  pads.said_count = 0
+  gamepads.said_count = 0
   return Devices.Ring(ring).written != before
 }
 
@@ -697,7 +697,7 @@ fn tell_size(w: &Block) {
 // Appends one event to the ring; returns false when the ring is full. Where a text plays all devices, the window tells
 // nothing but of itself.
 fn put(w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
-  if kind != .window and LinuxPads.is_played(s = &LinuxPads.State(address(w) + pads_at)) { return true }
+  if kind != .window and LinuxGamepads.is_played(s = &LinuxGamepads.State(address(w) + gamepads_at)) { return true }
   return Devices.put(
     ring = &Devices.Ring(w.ring),
     kind = kind,
@@ -913,7 +913,7 @@ positional fn hear_touch(w: &Block, t: &Touched) {
   let _ = w.put(kind = .contact, code = code, device = 0, value = Controls.pair(t.x >> 16, t.y >> 16))
 }
 
-// The window and its pads are asked, and a pad has room for so many of its reports.
+// The window and its gamepads are asked, and a gamepad has room for so many of its reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
@@ -926,7 +926,7 @@ export fn size(os: [u8; 65536]) -> u64 {
 export fn close(host: Host, os: &[u8; 65536]) {
   let w = &Block(address(os))
   if w.conn == null { return }
-  LinuxPads.close(s = &LinuxPads.State(address(os) + pads_at))
+  LinuxGamepads.close(s = &LinuxGamepads.State(address(os) + gamepads_at))
   w.cycle = 0
   for i in 0..4 { if w.cards[i] >= 0 { libc_close(at = w.fn_close, fd = w.cards[i]) } }
   xcb_destroy_window(at = xcb(host, "xcb_destroy_window"), c = w.conn, window = w.window)

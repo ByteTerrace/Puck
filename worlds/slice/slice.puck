@@ -24,7 +24,7 @@ pass draw: graphics(screen, clear = (0.05, 0.05, 0.08, 1)) {
 
 world slice {
   rate 60
-  seat pad
-  shape(steer = pad)
+  seat gamepad
+  shape(steer = gamepad)
   budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 }

@@ -1,19 +1,20 @@
-/// Gamepads on Windows. Those whose reports [Drivers] reads are opened as HID devices, and Xbox pads are asked for by
-/// XInput, whose triggers have motors of their own that only GameInput reaches. All goes into the stream of [Devices].
+/// Gamepads on Windows. Those whose reports [Drivers] reads are opened as HID devices, and Xbox gamepads are asked for
+/// by XInput, whose triggers have motors of their own that only GameInput reaches. All goes into the stream of
+/// [Devices]. Reads and writes of HID devices never wait.
 // Raw: calls Windows APIs and fills their structs.
-raw module WinPads
+raw module WinGamepads
 import Controls
 import Devices
 import Drivers
-import PadFamilies
-import Feels
+import GamepadModels
+import Haptics
 import Gamepads
-import Pads
-import Rehearsals
+import GamepadReports
+import ScriptedDevices
 import SteamInputs
 import Texts
 import Uuids
-import Wishes
+import InputRequests
 
 foreign c {
   fn list_size(count: ptr, class: ptr, device: ptr, flags: u32) -> u32
@@ -34,9 +35,9 @@ foreign c {
   fn hid_buffers(handle: ptr, count: u32) -> u8
   fn hid_text(handle: ptr, to: ptr, bytes: u32) -> u8
   fn hid_feature(handle: ptr, bytes: ptr, count: u32) -> u8
-  fn pad_state(index: u32, out: ptr) -> u32
-  fn pad_battery(index: u32, kind: u8, out: ptr) -> u32
-  fn pad_shake(index: u32, motors: ptr) -> u32
+  fn gamepad_state(index: u32, out: ptr) -> u32
+  fn gamepad_battery(index: u32, kind: u8, out: ptr) -> u32
+  fn gamepad_shake(index: u32, motors: ptr) -> u32
   fn make_input(out: ptr) -> i32
   fn reading(of: ptr, kind: u32, device: ptr, out: ptr) -> i32
   fn device_of(of: ptr, out: ptr)
@@ -61,8 +62,8 @@ struct Sizes { usage: u16 page: u16 input: u16 output: u16 feature: u16 rest: [u
 export struct Overlapped { inside: u64 inside_high: u64 at: u64 event: ptr }
 
 // XInput (Xinput.h), with the word that the hidden function writes behind the state.
-struct XPad { buttons: u16 = 0 triggers: [u8; 2] axes: [i16; 4] }
-struct XState { packet: u32 pad: XPad rest: u32 }
+struct XGamepad { buttons: u16 = 0 triggers: [u8; 2] axes: [i16; 4] }
+struct XState { packet: u32 gamepad: XGamepad rest: u32 }
 struct Motors { low: float32 high: float32 left: float32 right: float32 }
 
 /// The functions of Windows that are needed here, which its implementation of `Os` finds. One that is not there is
@@ -84,7 +85,7 @@ export struct Entries {
   text: ptr
   set: ptr
   get: ptr
-  pad: ptr
+  gamepad: ptr
   battery: ptr
   shake: ptr
   event: ptr
@@ -102,7 +103,7 @@ export struct Opened {
   path: u64                  // A number for the path, by which it is known when the system lists it again, or 0.
   seen: bool
   can_write: bool
-  is_quiet: bool             // Whether the same pad is on a cable too.
+  is_quiet: bool             // Whether the same gamepad is on a cable too.
   input: u16
   output: u16
   feature: u16
@@ -111,7 +112,7 @@ export struct Opened {
   write_since: u64
   reader: Overlapped
   writer: Overlapped
-  device: Pads.Device
+  device: GamepadReports.Device
   from: [u8; 600]
   to: [u8; 600]
 }
@@ -120,10 +121,10 @@ export struct Slot {
   is_there: bool
   next_look: u64
   next_battery: u64
-  teller: Pads.Teller
-  power: PadFamilies.Power
+  teller: GamepadReports.Teller
+  power: GamepadModels.Power
   charge: u8 in 0..=100
-  feel: Feels.Feel
+  haptics: Haptics.Effects
   shakes: bool
   motors: ptr                // The device of GameInput, or null.
 }
@@ -132,12 +133,12 @@ export struct Slot {
 export struct State {
   hids: [Opened; most]
   slots: [Slot; 4]
-  next_scan: u64
-  looks: bool                // The system said that something came or went.
+  next_scan: u64             // Devices are looked for once in 3 s too, in case what the system said was missed.
+  looks: bool                // The system said that something came or went (`WM_DEVICECHANGE`).
   said: SteamInputs.Said
   // A text plays all devices, or nobody has any.
   is_played: bool
-  rehearsal: Rehearsals.Rehearsal
+  script: ScriptedDevices.Script
   text_count: u32
   // GameInput, or null.
   input: ptr
@@ -154,15 +155,15 @@ export struct State {
 /// The bytes of [State].
 export fn room() -> u64 { return size(State) }
 
-/// Begins, once [State.entries] are there. `PUCK_HANDS` names a file that plays all devices ([Rehearsals]), or `none`
-/// for a window that nobody at this machine plays in.
+/// Begins, once [State.entries] are there. `PUCK_INPUT` names a file that plays all devices ([ScriptedDevices]), or
+/// `none` for a window that nobody at this machine plays in.
 export fn open(s: &State, now: u64) {
   let path = stack([u16; 512])
-  let count = variable(at = s.entries.variable, name = "PUCK_HANDS", to = address(path), count = 1024)
+  let count = variable(at = s.entries.variable, name = "PUCK_INPUT", to = address(path), count = 1024)
   if count != 0 and count < 1024 {
     s.is_played = true
     read_text(s = &s, path = address(path))
-    s.rehearsal.begin(now)
+    s.script.begin(now)
     return
   }
   let pipe = variable(at = s.entries.variable, name = "PUCK_DEVICES", to = address(path), count = 127)
@@ -220,11 +221,11 @@ export fn is_played(s: &State) -> bool { return s.is_played }
 /// Notes that a device came or went.
 export fn look(s: &State) { s.looks = true }
 
-/// Puts into the ring at [ring] what the pads did, and tells them what they are to do.
-export fn pump(s: &State, ring: ptr, wishes: ptr, now: u64) {
+/// Puts into the ring at [ring] what the gamepads did, and tells them what they are to do.
+export fn pump(s: &State, ring: ptr, requests: ptr, now: u64) {
   let to = &Devices.Ring(ring)
   if s.is_played {
-    s.rehearsal.play(s.text[0..min(s.text_count, 16384)], &to, now)
+    s.script.play(s.text[0..min(s.text_count, 16384)], &to, now)
     return
   }
   if s.looks or now >= s.next_scan {
@@ -234,12 +235,12 @@ export fn pump(s: &State, ring: ptr, wishes: ptr, now: u64) {
   }
   let time = to.time_at(now)
   for k in 0..most {
-    if s.hids[k].path != 0 and s.hids[k].handle != null { pump_hid(&s, &s.hids[k], &to, wishes, now, time) }
+    if s.hids[k].path != 0 and s.hids[k].handle != null { pump_hid(&s, &s.hids[k], &to, requests, now, time) }
   }
-  pump_slots(s = &s, ring = &to, wishes = wishes, now = now, time = time)
+  pump_slots(s = &s, ring = &to, requests = requests, now = now, time = time)
 }
 
-/// Lets go of all pads, so that each does what it did before.
+/// Lets go of all gamepads, so that each does what it did before.
 export fn close(s: &State) {
   if s.is_played { return }
   for k in 0..most { drop(&s, &s.hids[k], true) }
@@ -247,11 +248,11 @@ export fn close(s: &State) {
   for i in 0..4 {
     let slot = &s.slots[i]
     if slot.motors != null {
-      set_motors(&slot, Feels.Feel())
+      set_motors(&slot, Haptics.Effects())
       let _ = release(at = method(slot.motors, 2), of = slot.motors)
       slot.motors = null
     } else if slot.is_there and slot.shakes and s.entries.shake != null {
-      let _ = pad_shake(at = s.entries.shake, index = i, motors = address(rest))
+      let _ = gamepad_shake(at = s.entries.shake, index = i, motors = address(rest))
     }
   }
   if s.input != null { let _ = release(at = method(s.input, 2), of = s.input) }
@@ -338,12 +339,12 @@ positional fn find(s: &State, path: [u16]) {
   let product = u16(if is_cable != 0 then (number_behind(path = path, token = "pid_") else 0)
       else (number_behind(path = path, token = "pid&") else 0))
       else 0
-  let family = PadFamilies.of(vendor = vendor, product = product)
+  let family = GamepadModels.of(vendor = vendor, product = product)
   // The controls of a Steam Deck are Steam's on Windows too, which has no word for who may have them.
-  if not PadFamilies.is_read(family = family) or family == .deck { return }
-  // If Steam reads it for this game, it is there as an Xbox pad.
-  let has_pad = any(for i in 0..4 where s.slots[i].is_there)
-  if s.said.withholds(vendor = vendor, product = product) and has_pad { return }
+  if not GamepadModels.is_read(family = family) or family == .deck { return }
+  // If Steam reads it for this game, it is there as an Xbox gamepad.
+  let has_gamepad = any(for i in 0..4 where s.slots[i].is_there)
+  if s.said.withholds(vendor = vendor, product = product) and has_gamepad { return }
   let own = hash_of(path)
   var free: u32 in 0..=most = most
   for k in 0..most {
@@ -383,7 +384,7 @@ positional fn find(s: &State, path: [u16]) {
     sizes.feature = 65
   }
   if not is_good
-      or not PadFamilies.is_told_in(family = family, page = sizes.page, usage = sizes.usage)
+      or not GamepadModels.is_told_in(family = family, page = sizes.page, usage = sizes.usage)
       or sizes.input > 600
       or sizes.output > 600 {
     let _ = close_handle(at = s.entries.close, handle = handle)
@@ -412,7 +413,8 @@ positional fn find(s: &State, path: [u16]) {
   one.reads = false
   one.writes = false
   one.is_quiet = false
-  // A pad on Bluetooth says its own address, which is the same tomorrow. One on a cable is known by where it is plugged in.
+  // A gamepad on Bluetooth says its own address, which is the same tomorrow. One on a cable is known by where it is
+  // plugged in.
   let words = stack([u16; 64])
   let has_text = hid_text(at = s.entries.text, handle = handle, to = address(words), bytes = 128) != 0
   let name = stack([u8; 64])
@@ -423,10 +425,10 @@ positional fn find(s: &State, path: [u16]) {
     letters += 1
   }
   if letters < 4 { letters = 0 }
-  let number = if letters != 0 and not PadFamilies.is_receiver(vendor = vendor, product = product)
-      then Pads.number_of(vendor, product, name[0..letters])
+  let number = if letters != 0 and not GamepadModels.is_receiver(vendor = vendor, product = product)
+      then GamepadReports.number_of(vendor, product, name[0..letters])
       else max(u32(own & 0xFFFFFFFF), 1)
-  let scope: Pads.Scope = if one.can_write then .all else .nothing
+  let scope: GamepadReports.Scope = if one.can_write then .all else .nothing
   Drivers.begin(&one.device, vendor, product, is_cable == 0, scope, number)
   say(&s, family, if is_cable != 0 then " on a cable" else " by Bluetooth", " is read by its reports")
 }
@@ -444,10 +446,10 @@ positional fn open_path(s: &State, path: ptr, access: u32) -> ptr {
   )
 }
 
-positional fn say(s: &State, family: PadFamilies.Family, how: [u8], what: [u8]) {
+positional fn say(s: &State, family: GamepadModels.Family, how: [u8], what: [u8]) {
   let line = stack(Texts.Writer(to = &s.says[s.said_count..]))
   line.write("a ")
-  line.write(PadFamilies.name(family = family))
+  line.write(GamepadModels.name(family = family))
   line.write(how)
   line.write(what)
   line.write("\n")
@@ -463,7 +465,7 @@ positional fn drop(s: &State, one: &Opened, is_there: bool) {
     for nth in 0u32..4 {
       let want = Drivers.farewell(&one.device, nth, &out)
       if want == .nothing { break }
-      // This is the last word, so it waits for a moment that the pad has taken it.
+      // This is the last word, so it waits for a moment that the gamepad has taken it.
       let _ = send(&s, &one, want, out, true)
     }
   }
@@ -474,9 +476,9 @@ positional fn drop(s: &State, one: &Opened, is_there: bool) {
   one.path = 0
 }
 
-// Sends what a driver wants. [out] has the bytes with the number of the report in front, and a device gets as many as it
-// says that it takes. With [last] this waits until they are gone, at most a tenth of a second.
-positional fn send(s: &State, one: &Opened, want: Pads.Want, out: [u8; 128], last: bool) -> bool {
+// Sends what a driver wants. [out] has the bytes with the number of the report in front, and a device gets as many as
+// it says that it takes. With [last] this waits until they are gone, at most a tenth of a second.
+positional fn send(s: &State, one: &Opened, want: GamepadReports.Want, out: [u8; 128], last: bool) -> bool {
   match want {
     nothing { return false }
     ask(n) {
@@ -532,9 +534,9 @@ positional fn written(s: &State, one: &Opened) -> bool {
   return one.writes
 }
 
-positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, wishes: ptr, now: u64, time: u32) {
+positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
   let d = &one.device
-  // The same pad on a cable and by Bluetooth is the one on the cable.
+  // The same gamepad on a cable and by Bluetooth is the one on the cable.
   let is_twin = d.is_bluetooth
       and load(u32, d.name[0..4]) != 0
       and any(for k in 0..most where s.hids[k].handle != null
@@ -546,7 +548,8 @@ positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, wishes: ptr
     one.is_quiet = is_twin
   }
   var fails = false
-  // Windows keeps 64 reports for us. All that came since the last time are heard now, in their order.
+  // Windows keeps 64 reports for us, so a pump every 4 ms loses none. All that came since the last time are heard now,
+  // in their order.
   for turn in 0..64 {
     let done = stack([u32; 1])
     if not one.reads {
@@ -588,10 +591,15 @@ positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, wishes: ptr
     }
   }
   if one.is_quiet { return }
-  let feel = stack(Feels.Feel)
-  if wishes != null and d.has_state {
-    if let player = Wishes.feel_of(w = &Wishes.Wishes(wishes), device = d.teller.device, now = now, to = &feel) {
-      Drivers.feel(&d, feel, u8(player))
+  let haptics = stack(Haptics.Effects)
+  if requests != null and d.has_state {
+    if let player = InputRequests.haptics_of(
+      r = &InputRequests.Requests(requests),
+      device = d.teller.device,
+      now = now,
+      to = &haptics,
+    ) {
+      Drivers.set_haptics(&d, haptics, u8(player))
     }
   }
   if is_writing { return }
@@ -604,7 +612,7 @@ positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, wishes: ptr
   }
 }
 
-// ---- Xbox pads
+// ---- Xbox gamepads
 
 // The buttons of XInput in the order of its bits.
 const buttons_of_x: [Gamepads.Buttons; 16] = [
@@ -612,41 +620,45 @@ const buttons_of_x: [Gamepads.Buttons; 16] = [
   .south, .east, .west, .north
 ]
 
-positional fn report_of(pad: &XPad, power: PadFamilies.Power, charge: u8 in 0..=100) -> Pads.Report {
+positional fn report_of(
+  gamepad: &XGamepad,
+  power: GamepadModels.Power,
+  charge: u8 in 0..=100,
+) -> GamepadReports.Report {
   var all: Gamepads.Buttons = .none
-  for b in 0..16 { if (pad.buttons >> b) & 1 != 0 { all = all | buttons_of_x[b] } }
-  let left = Controls.pair(max(pad.axes[0], -32767), -max(i32(pad.axes[1]), -32767))
-  let right = Controls.pair(max(pad.axes[2], -32767), -max(i32(pad.axes[3]), -32767))
-  return Pads.Report(
+  for b in 0..16 { if (gamepad.buttons >> b) & 1 != 0 { all = all | buttons_of_x[b] } }
+  let left = Controls.pair(max(gamepad.axes[0], -32767), -max(i32(gamepad.axes[1]), -32767))
+  let right = Controls.pair(max(gamepad.axes[2], -32767), -max(i32(gamepad.axes[3]), -32767))
+  return GamepadReports.Report(
     buttons = all,
     left = left,
     right = right,
-    left_trigger = Pads.pulled(pad.triggers[0], 0, 255),
-    right_trigger = Pads.pulled(pad.triggers[1], 0, 255),
+    left_trigger = GamepadReports.pulled(gamepad.triggers[0], 0, 255),
+    right_trigger = GamepadReports.pulled(gamepad.triggers[1], 0, 255),
     power = power,
     charge = charge,
   )
 }
 
 example {
-  let pad = stack(XPad(buttons = 0x1009, axes = 0, triggers = 0))
-  pad.axes[1] = 32767
-  pad.triggers[1] = 255
-  let r = report_of(&pad, .battery, 50)
+  let gamepad = stack(XGamepad(buttons = 0x1009, axes = 0, triggers = 0))
+  gamepad.axes[1] = 32767
+  gamepad.triggers[1] = 255
+  let r = report_of(&gamepad, .battery, 50)
   r.buttons == .south | .up | .right
       and r.left == Controls.pair(0, -32767)
       and r.right_trigger == 32767
       and r.charge == 50
 }
 
-fn pump_slots(s: &State, ring: &Devices.Ring, wishes: ptr, now: u64, time: u32) {
-  if s.entries.pad == null { return }
+fn pump_slots(s: &State, ring: &Devices.Ring, requests: ptr, now: u64, time: u32) {
+  if s.entries.gamepad == null { return }
   for i in 0u32..4 {
     let slot = &s.slots[i]
     let state = stack(XState)
     // To ask for one that is not there takes long, so that is done once in a second.
     if not slot.is_there and now < slot.next_look { continue }
-    let is_there = pad_state(at = s.entries.pad, index = i, out = address(state)) == 0
+    let is_there = gamepad_state(at = s.entries.gamepad, index = i, out = address(state)) == 0
     if not is_there {
       slot.next_look = wrap(now + 1000000000)
       if slot.is_there and slot.teller.leave(&ring, time) {
@@ -658,35 +670,42 @@ fn pump_slots(s: &State, ring: &Devices.Ring, wishes: ptr, now: u64, time: u32) 
     }
     if not slot.is_there {
       slot.is_there = true
-      slot.teller = Pads.Teller(device = 0x58490000 | (i + 1), family = .xbox)
+      slot.teller = GamepadReports.Teller(device = 0x58490000 | (i + 1), family = .xbox)
       slot.next_battery = 0
-      slot.feel = Feels.Feel()
+      slot.haptics = Haptics.Effects()
       slot.shakes = false
       say(&s, .xbox, "", " is read by XInput")
     }
     if now >= slot.next_battery and s.entries.battery != null {
       slot.next_battery = wrap(now + 30000000000)
       let battery = stack([u8; 2])
-      let _ = pad_battery(at = s.entries.battery, index = i, kind = 0, out = address(battery))
+      let _ = gamepad_battery(at = s.entries.battery, index = i, kind = 0, out = address(battery))
       // 1 hangs on a cable and has none. 2 and 3 have one, in four steps.
       slot.power = if battery[0] == 2 or battery[0] == 3 then .battery else .unknown
       slot.charge = if slot.power == .battery then levels[battery[1] & 3] else 0
     }
-    slot.teller.tell(&ring, report_of(&state.pad, slot.power, slot.charge), time)
-    let feel = stack(Feels.Feel)
-    if wishes == null
-        or Wishes.feel_of(w = &Wishes.Wishes(wishes), device = slot.teller.device, now = now, to = &feel) == none {
+    slot.teller.tell(&ring, report_of(&state.gamepad, slot.power, slot.charge), time)
+    let haptics = stack(Haptics.Effects)
+    if requests == null
+        or InputRequests.haptics_of(
+          r = &InputRequests.Requests(requests),
+          device = slot.teller.device,
+          now = now,
+          to = &haptics,
+        ) == none {
       continue
     }
-    let was = slot.feel
-    if was.low == feel.low and was.high == feel.high and was.left == feel.left and was.right == feel.right { continue }
-    slot.feel = feel
-    slot.shakes = feel.low != 0 or feel.high != 0 or feel.left != 0 or feel.right != 0
+    let was = slot.haptics
+    if was.low == haptics.low and was.high == haptics.high and was.left == haptics.left and was.right == haptics.right {
+      continue
+    }
+    slot.haptics = haptics
+    slot.shakes = haptics.low != 0 or haptics.high != 0 or haptics.left != 0 or haptics.right != 0
     if slot.motors != null {
-      set_motors(&slot, feel)
+      set_motors(&slot, haptics)
     } else if s.entries.shake != null {
-      let motors = stack([u16(feel.low) * 257, u16(feel.high) * 257])
-      let _ = pad_shake(at = s.entries.shake, index = i, motors = address(motors))
+      let motors = stack([u16(haptics.low) * 257, u16(haptics.high) * 257])
+      let _ = gamepad_shake(at = s.entries.shake, index = i, motors = address(motors))
     }
   }
   if s.input != null and now >= s.next_match {
@@ -699,17 +718,18 @@ const levels: [u8; 4] = [5, 33, 66, 100]
 // The function [nth] of a COM object.
 positional fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
 
-positional fn set_motors(slot: &Slot, feel: Feels.Feel) {
+positional fn set_motors(slot: &Slot, haptics: Haptics.Effects) {
   let all = stack(Motors)
-  all.low = float32(feel.low) / 255
-  all.high = float32(feel.high) / 255
-  all.left = float32(feel.left) / 255
-  all.right = float32(feel.right) / 255
+  all.low = float32(haptics.low) / 255
+  all.high = float32(haptics.high) / 255
+  all.left = float32(haptics.left) / 255
+  all.right = float32(haptics.right) / 255
   shake(at = method(slot.motors, 10), of = slot.motors, motors = address(all))
 }
 
-// GameInput knows the motors of the triggers, and XInput the numbers of the pads. Which of them are the same nobody says.
-// If there is one Xbox pad, that is it, and else the one whose buttons are down as those of a single slot are.
+// GameInput knows the motors of the triggers, and XInput the numbers of the gamepads. Which of them are the same nobody
+// says. If there is one Xbox gamepad, that is it, and else the one whose buttons are down as those of a single slot
+// are.
 fn match_motors(s: &State) {
   let missing = count(for k in 0..4 where s.slots[k].is_there and s.slots[k].motors == null)
   if missing == 0 { return }
@@ -724,7 +744,7 @@ fn match_motors(s: &State) {
   let _ = release(at = method(one, 2), of = one)
   if device[0] == null { return }
   let info = info_of(at = method(device[0], 3), of = device[0])
-  let is_xbox = info != null and load(u16, info + 4) == PadFamilies.microsoft
+  let is_xbox = info != null and load(u16, info + 4) == GamepadModels.microsoft
   let all = count(for k in 0..4 where s.slots[k].is_there)
   var found: u32 in 0..=4 = 4
   var hits: u32 = 0
@@ -747,7 +767,7 @@ fn match_motors(s: &State) {
     let slot = &s.slots[found]
     if slot.motors == null {
       slot.motors = device[0]
-      if slot.shakes { set_motors(&slot, slot.feel) }
+      if slot.shakes { set_motors(&slot, slot.haptics) }
       return
     }
   }

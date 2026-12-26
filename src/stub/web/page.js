@@ -81,14 +81,14 @@ class Kept {
 
 // ---- What the player does
 
-// What the page tells of, as `WebHands.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
-// else there is to say of a pad.
-const sorts = { key: 1, touch: 2, pad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
+// What the page tells of, as `WebInput.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
+// else there is to say of a gamepad.
+const sorts = { key: 1, touch: 2, gamepad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
 const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, every_key = 0xffffffff;
 const heard = [], heard_words = 10;
-// What the world wants of the player, as `Wishes.Wishes` has it.
+// What the world wants of the player, as `InputRequests.Requests` has it.
 const wants_keys = 1, wants_mouse = 2, wants_text = 8;
-let bells = [], keys = new Map(), wishes = 0;
+let bells = [], keys = new Map(), requests = 0;
 const tell = (sort, way, id = 0, x = 0, y = 0, { more = 0, buttons = 0, triggers = 0, device = 0, at = performance.now() } = {}) => {
   heard.push([sort, way, id, at, x, y, more, buttons, triggers, device]);
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
@@ -139,17 +139,17 @@ const write_at = (x, y, height) => {
   });
 };
 const steers = target => target === canvas || target === writer || target === document.body;
-const focus = () => (wishes & wants_text ? writer : canvas).focus({ preventScroll: true });
+const focus = () => (requests & wants_text ? writer : canvas).focus({ preventScroll: true });
 
 const press = (event, way) => {
   const key = keys.get(event.code);
   // With a seat for the keyboard, Ctrl and Alt are keys as the others are.
-  const is_command = event.metaKey || (!(wishes & wants_keys) && (event.ctrlKey || event.altKey));
+  const is_command = event.metaKey || (!(requests & wants_keys) && (event.ctrlKey || event.altKey));
   if (!steers(event.target) || is_command || !key) return;
   // An input method has taken it.
   if (event.isComposing || event.key === 'Process') return;
   // What a key writes is left to the field.
-  const writes = wishes & wants_text && !event.ctrlKey && (event.key.length === 1 || event.key === 'Dead');
+  const writes = requests & wants_text && !event.ctrlKey && (event.key.length === 1 || event.key === 'Dead');
   if (!writes) event.preventDefault();
   if (event.repeat) return;
   if (way === begins) speaker.wake();
@@ -172,22 +172,22 @@ const tell_letters = async () => {
 let escaped = 0, gives_back = false;
 const has_mouse = () => document.pointerLockElement === canvas;
 const take_mouse = () => {
-  if (!(wishes & wants_mouse) || has_mouse()) return;
+  if (!(requests & wants_mouse) || has_mouse()) return;
   // Not every browser gives the way of the mouse as it is.
   canvas.requestPointerLock({ unadjustedMovement: true })?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
 };
 document.addEventListener('pointerlockchange', () => {
   const key = keys.get('Escape'), was_told = performance.now() - escaped < 100;
-  if (!has_mouse() && !gives_back && wishes & wants_mouse && document.hasFocus() && !was_told) {
+  if (!has_mouse() && !gives_back && requests & wants_mouse && document.hasFocus() && !was_told) {
     tell(sorts.key, begins, key);
     setTimeout(() => tell(sorts.key, ends, key), 60);
   }
   gives_back = false;
 });
 const use_keys = (names, wants) => {
-  const had = wishes;
+  const had = requests;
   keys = new Map(Array.from({ length: names.length >> 1 }, (_, k) => [names[2 * k], Number(names[2 * k + 1])]));
-  wishes = wants;
+  requests = wants;
   tell_size();
   if (wants & wants_keys && !(had & wants_keys)) tell_letters();
   if ((had ^ wants) & wants_text && steers(document.activeElement)) {
@@ -211,7 +211,7 @@ canvas.addEventListener('mousemove', event => {
 // A wheel that tells lines or pages has three lines, or one page, to a step, and one that tells pixels has 100.
 let wheel_x = 0, wheel_y = 0;
 canvas.addEventListener('wheel', event => {
-  if (!(wishes & wants_keys)) return;
+  if (!(requests & wants_keys)) return;
   event.preventDefault();
   const step = [100, 3, 1][event.deltaMode] ?? 100;
   wheel_x += event.deltaX / step * 120;
@@ -224,7 +224,7 @@ canvas.addEventListener('wheel', event => {
 const click = way => event => {
   event.preventDefault();
   focus();
-  if (wishes & wants_mouse && !has_mouse()) {
+  if (requests & wants_mouse && !has_mouse()) {
     if (way === begins) take_mouse();
     return;
   }
@@ -257,30 +257,30 @@ canvas.addEventListener('pointerup', point(ends));
 canvas.addEventListener('pointercancel', point(cancels));
 for (const sort of ['touchstart', 'touchend']) canvas.addEventListener(sort, event => event.preventDefault(), { passive: false });
 
-// A browser says nothing when a pad changes, so it is asked often while there is one. It says neither how a pad is held
-// nor what its battery has, and shows a pad only once one of its buttons was pressed.
-const pads = new Map();
+// A browser says nothing when a gamepad changes, so it is asked often while there is one. It says neither how a gamepad is held
+// nor what its battery has, and shows a gamepad only once one of its buttons was pressed.
+const gamepads = new Map();
 const device_of = id => {
   const [, vendor, product] = /vendor:\s*([0-9a-f]{4})\s*product:\s*([0-9a-f]{4})/i.exec(id) ?? /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(id) ?? [];
   return vendor ? (parseInt(vendor, 16) << 16) | parseInt(product, 16) : 0;
 };
 const poll = () => {
-  for (const pad of navigator.getGamepads?.() ?? []) {
-    if (!pad?.connected) continue;
-    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((pad.axes[k] ?? 0) * 32767));
-    const pressed = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
-    const [left, right] = [6, 7].map(k => Math.round((pad.buttons[k]?.value ?? 0) * 32767));
+  for (const gamepad of navigator.getGamepads?.() ?? []) {
+    if (!gamepad?.connected) continue;
+    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((gamepad.axes[k] ?? 0) * 32767));
+    const pressed = gamepad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
+    const [left, right] = [6, 7].map(k => Math.round((gamepad.buttons[k]?.value ?? 0) * 32767));
     const more = (u & 0xffff) | v << 16, now = `${x} ${y} ${more} ${pressed} ${left} ${right}`;
-    if (pads.get(pad.index) !== now) {
-      const at = Math.min(performance.now(), pad.timestamp || Infinity);
-      tell(sorts.pad, begins, pad.index, x, y, { more, buttons: pressed, triggers: left | right << 16, device: device_of(pad.id), at });
+    if (gamepads.get(gamepad.index) !== now) {
+      const at = Math.min(performance.now(), gamepad.timestamp || Infinity);
+      tell(sorts.gamepad, begins, gamepad.index, x, y, { more, buttons: pressed, triggers: left | right << 16, device: device_of(gamepad.id), at });
     }
-    pads.set(pad.index, now);
+    gamepads.set(gamepad.index, now);
   }
-  if (pads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
+  if (gamepads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
 };
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
-  if (pads.delete(gamepad.index)) tell(sorts.pad, ends, gamepad.index);
+  if (gamepads.delete(gamepad.index)) tell(sorts.gamepad, ends, gamepad.index);
 });
 // The motors stop by themselves after 5 seconds, so whoever goes on is told again before that.
 const shaking = new Map();
@@ -333,25 +333,25 @@ const speaker = {
 };
 addEventListener('pointerdown', () => speaker.wake());
 
-// ---- Letters
+// ---- Datagrams
 
-// What a world sends and gets (`Mails.Box`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
-// Only `?network` lets a world do that. A box has 8 bytes and then 16 letters of 128, whose first 8 say whom and how long.
-const letters_most = 16, letter_bytes = 128, bytes_most = 120, again_after = 1000;
-const mail = {
+// What a world sends and gets (`Datagrams.Batch`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
+// Only `?network` lets a world do that. A batch has 8 bytes and then 16 datagrams of 128, whose first 8 say whom and how long.
+const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120, again_after = 1000;
+const datagrams = {
   came: [], asked: '',
-  post(box) {
-    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), port = view.getUint16(0, true);
+  send(batch) {
+    const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), port = view.getUint16(0, true);
     const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '', now = performance.now();
     const is_gone = asked && this.socket?.readyState === WebSocket.CLOSED && now - this.since > again_after;
     if (asked !== this.asked || is_gone) this.open(asked, now);
     if (this.socket?.readyState !== WebSocket.OPEN) return 0;
-    for (let k = 0; k < Math.min(view.getUint32(4, true), letters_most); k++) {
-      const from = 8 + letter_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
+    for (let k = 0; k < Math.min(view.getUint32(4, true), datagrams_most); k++) {
+      const from = 8 + datagram_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
       const one = new Uint8Array(6 + long), head = new DataView(one.buffer);
       head.setUint32(0, view.getUint32(from, true));
       head.setUint16(4, view.getUint16(from + 4, true));
-      one.set(box.subarray(from + 8, from + 8 + long), 6);
+      one.set(batch.subarray(from + 8, from + 8 + long), 6);
       this.socket.send(one);
     }
     return 1;
@@ -360,18 +360,18 @@ const mail = {
     this.socket?.close();
     Object.assign(this, { asked, since: now, came: [], socket: null });
     if (!asked) return;
-    this.socket = new WebSocket(`ws://${location.host}/mail?${asked}`);
+    this.socket = new WebSocket(`ws://${location.host}/datagrams?${asked}`);
     this.socket.binaryType = 'arraybuffer';
     this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); };
   },
-  collect(box) {
-    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), some = this.came.splice(0, letters_most);
+  receive(batch) {
+    const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), some = this.came.splice(0, datagrams_most);
     some.forEach((one, k) => {
-      const to = 8 + letter_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
+      const to = 8 + datagram_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
       view.setUint32(to, head.getUint32(0), true);
       view.setUint16(to + 4, head.getUint16(4), true);
       view.setUint16(to + 6, one.length - 6, true);
-      box.set(one.subarray(6), to + 8);
+      batch.set(one.subarray(6), to + 8);
     });
     view.setUint32(4, some.length, true);
     return some.length;
@@ -425,7 +425,7 @@ class Player {
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-      mail: asks.has('network') ? mail : undefined,
+      datagrams: asks.has('network') ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });

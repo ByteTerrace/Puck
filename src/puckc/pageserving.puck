@@ -4,14 +4,14 @@
 raw module PageServing
 import Connections
 import KeptDigests
-import LetterServing
+import DatagramServing
 import Os
 import Shell
 import Texts
 import Workspace
 
 // What every connection finds: the arguments of the program, and the folder of the page.
-struct Server { start: ptr folder: ptr count: u64 letters: bool }
+struct Server { start: ptr folder: ptr count: u64 datagrams: bool }
 cell server
 
 const localhost: u32 = 0x7F000001
@@ -24,14 +24,14 @@ const types: [Type] = [
 // The headers that every answer has.
 const common: [u8] = "Cache-Control: no-cache\r\nCross-Origin-Opener-Policy: same-origin\r\nCross-Origin-Embedder-Policy: require-corp\r\nCross-Origin-Resource-Policy: same-origin\r\nX-Content-Type-Options: nosniff\r\n"
 
-/// Answers for the files in [folder] at [port] until the end is asked for, and with [letters] carries those of its
-/// worlds ([LetterServing]). Returns the exit code.
-export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535, letters: bool) -> u32 {
+/// Answers for the files in [folder] at [port] until the end is asked for, and with [datagrams] carries those of its
+/// worlds ([DatagramServing]). Returns the exit code.
+export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535, datagrams: bool) -> u32 {
   let own = &Server(address(server))
   own.start = m.start
   own.folder = address(folder)
   own.count = length(folder)
-  own.letters = letters
+  own.datagrams = datagrams
   let door = Connections.listen(localhost, port) else {
     return Workspace.refuse(
       first = "cannot listen on 127.0.0.1:",
@@ -77,8 +77,8 @@ positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
   if h.first != "GET" and h.first != "HEAD" {
     return c.send_head(&m, 405, m.room.joined([common, "Allow: GET, HEAD\r\n"]), 0) and stays
   }
-  if Texts.nth_part(h.second, '?', 0) == "/mail" and h.says("Upgrade", "websocket") {
-    let status = if Server(address(server)).letters then LetterServing.serve(&c, &h) else 403
+  if Texts.nth_part(h.second, '?', 0) == "/datagrams" and h.says("Upgrade", "websocket") {
+    let status = if Server(address(server)).datagrams then DatagramServing.serve(&c, &h) else 403
     if status == 0 { return false }
     // Which version is understood (RFC 6455 §4.2.2).
     let more = if status == 426 then "Sec-WebSocket-Version: 13\r\n" else ""

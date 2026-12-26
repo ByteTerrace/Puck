@@ -1,18 +1,18 @@
-/// Who has the hands, where one window shows several programs: worlds, views such as that of a chat, and the pictures
+/// Who has the focus, where one window shows several programs: worlds, views such as that of a chat, and the pictures
 /// of other programs. There is one such table for the window, and all that players do goes by it (`spec/input.md` §7).
 ///
 /// The parts are a tree: a world with a chat in its corner, or a chat with a world in it, which are the same two parts
 /// that have [trade]d their places. Whoever draws them says with [arrange] what is shown where. Each player has the
-/// hands on one part. A press of the pointer on a part takes them there, and so does the player by a control. No part
-/// can take them, and it only hears of the others that it has them no more: it gets neutral input.
+/// focus on one part. A press of the pointer on a part takes it there, and so does the player by a control. No part can
+/// take it, and it only hears of the others that it has it no more: it gets neutral input.
 ///
-/// Some controls belong to the player and not to any part ([Mine]), whatever has the hands. No part ever hears of them,
+/// Some controls belong to the player and not to any part ([Mine]), whatever has the focus. No part ever hears of them,
 /// but only while somebody [answers] them: the button that trades places is an ordinary one while there is nothing to
 /// trade.
-module Parts
+module Focus
 import Bindings
 import Controls
-import Mappings
+import HitTests
 import SplitMix64
 
 /// How many parts there are at most, and how many players.
@@ -29,7 +29,7 @@ export enum Of: u8 {
   /// The picture of another program, which gets what is done to it as if it was in front. Only the player can open one
   /// ([Part.by_player]): a world that says so gets nothing.
   window = 3
-  /// Something of the player to press: [Part.number] is the command that it stands for. It never has the hands, so who
+  /// Something of the player to press: [Part.number] is the command that it stands for. It never has the focus, so who
   /// holds the stick of a game with one finger can mute the microphone with another one.
   control = 4
 }
@@ -42,8 +42,8 @@ export struct Part {
   of: Of = .nothing
   by_player: bool = false
   number: u32 = 0
-  pane: Mappings.Pane = Mappings.Pane()
-  picture: Mappings.Picture = Mappings.Picture()
+  pane: HitTests.Pane = HitTests.Pane()
+  picture: HitTests.Picture = HitTests.Picture()
 }
 
 /// The commands of the player that every table can have. Those from 16 on are free for the program.
@@ -53,7 +53,7 @@ export enum Mine: u8 {
   talk = 6           /// Heard as long as it is on.
   trade = 7          /// This part and the one beside it trade places ([trade]).
   arrange = 8        /// Opens what moves the parts.
-  back = 9           /// Gives the hands to the part in the main place, and the pointer back from who has it alone.
+  back = 9           /// Gives the focus to the part in the main place, and the pointer back from who has it alone.
 }
 /// The set that has [one].
 export positional fn bit(one: Mine) -> u32 { return 1u32 << (u8(one) & 31) }
@@ -75,7 +75,7 @@ export const usual: [Bindings.Bind] = [
 
 /// What is kept for one player.
 export struct Own {
-  has: u32                  // The part with the hands, or 0 for the one in the main place.
+  has: u32                  // The part with the focus, or 0 for the one in the main place.
   turn: u32                 // Counts up whenever that is another one.
   down: [u64; 8]            // The controls that are down, also those that a part has.
   taken: [u64; 8]           // Those among them whose press went to no part.
@@ -85,53 +85,53 @@ export struct Own {
 }
 
 /// All parts of a window. Zeros are one that shows a single world, which has everything.
-export struct Parts {
+export struct Router {
   all: [Part; most]         /// In the order in which they are drawn. The first one is in the main place.
   count: u32 in 0..=most
   own: [Own; people]
   binds: [Bindings.Bind; binds_most]
   told: u32                 // The commands that a program answers.
-  asks_alone: bool          /// Whether who has the hands of the first player wants the pointer for itself.
+  asks_alone: bool          /// Whether who has the focus of the first player wants the pointer for itself.
   is_loose: bool            // Whether that one took it back.
   held: [u8; 65]            // For each finger, and the mouse at the end, the command that it holds down.
 }
 
-// Whether a part can have the hands.
+// Whether a part can have the focus.
 fn can_have(part: Part) -> bool {
   return part.id != 0 and (part.of == .world or part.of == .view or (part.of == .window and part.by_player))
 }
 
-fn place_of(p: &Parts, id: u32) -> u32 in 0..most? {
+fn place_of(p: &Router, id: u32) -> u32 in 0..most? {
   if id == 0 { return none }
   return first(for i in 0..p.count where p.all[i].id == id)
 }
 
-/// The part that has the hands of [player], or an empty one where the window shows a single world.
-export positional fn holder(p: &Parts, player: u32 in 0..people) -> Part {
+/// The part that has the focus of [player], or an empty one where the window shows a single world.
+export positional fn holder(p: &Router, player: u32 in 0..people) -> Part {
   if let i = place_of(p = &p, id = p.own[player].has) { return p.all[i] }
   return first(for i in 0..p.count where can_have(part = p.all[i]) { p.all[i] }) else Part()
 }
 
-/// Which of the worlds that players sit in has the hands of [player], or none if no world has them.
-export positional fn world_of(p: &Parts, player: u32 in 0..people) -> u32? {
+/// Which of the worlds that players sit in has the focus of [player], or none if no world has it.
+export positional fn world_of(p: &Router, player: u32 in 0..people) -> u32? {
   if p.count == 0 { return 0 }
   let part = p.holder(player)
   return if part.of == .world then part.number else none
 }
 
 /// The world that the window shows in front of all others, as [Part.number] says it, or none if it shows only views.
-export positional fn main_world(p: &Parts) -> u32? {
+export positional fn main_world(p: &Router) -> u32? {
   if p.count == 0 { return 0 }
   return first(for i in 0..p.count where p.all[i].of == .world { p.all[i].number })
 }
 
-/// A number that is another one whenever other hands take over. Whoever reads the hands of [player] begins anew then:
-/// nothing that was held before is held for the new one.
-export positional fn turn_of(p: &Parts, player: u32 in 0..people) -> u32 { return p.own[player].turn }
+/// A number that is another one whenever another part gets the focus. Whoever reads the input of [player] begins anew
+/// then: nothing that was held before is held for the new one.
+export positional fn turn_of(p: &Router, player: u32 in 0..people) -> u32 { return p.own[player].turn }
 
-/// Gives the hands of [player] to the part [id], or with 0 to the one in the main place. Only who acts for the player
-/// calls this. A part that cannot have them gets none.
-export positional fn give(p: &Parts, player: u32 in 0..people, id: u32) {
+/// Gives the focus of [player] to the part [id], or with 0 to the one in the main place. Only who acts for the player
+/// calls this. A part that cannot have it does not get it.
+export positional fn give(p: &Router, player: u32 in 0..people, id: u32) {
   let before = p.holder(player).id
   let to = place_of(p = &p, id = id) else {
     p.own[player].has = 0
@@ -143,7 +143,7 @@ export positional fn give(p: &Parts, player: u32 in 0..people, id: u32) {
   p.changed(player, before)
 }
 
-positional fn changed(p: &Parts, player: u32 in 0..people, before: u32) {
+positional fn changed(p: &Router, player: u32 in 0..people, before: u32) {
   if p.holder(player).id == before { return }
   wrap(p.own[player].turn += 1)
   if player == 0 {
@@ -152,24 +152,24 @@ positional fn changed(p: &Parts, player: u32 in 0..people, before: u32) {
   }
 }
 
-/// Says what the window shows, in the order in which it is drawn, with the main place first. The hands on a part that
-/// is not there any more go to the main place.
-export positional fn arrange(p: &Parts, all: [Part]) {
+/// Says what the window shows, in the order in which it is drawn, with the main place first. The focus on a part that
+/// is not there any more goes to the main place.
+export positional fn arrange(p: &Router, all: [Part]) {
   let before = stack([u32; people])
   for k in 0..people { before[k] = p.holder(k).id }
   p.count = u32(min(length(all), most))
   for i in 0..p.count { p.all[i] = all[i] }
   for k in 0..people {
     if place_of(p = &p, id = p.own[k].has) == none { p.own[k].has = 0 }
-    // One that lost its right to them has them no more.
+    // One that lost its right to the focus has it no more.
     if not can_have(part = p.holder(k)) { p.own[k].has = 0 }
     p.changed(k, before[k])
   }
 }
 
-/// Binds the controls of the player, by the table [binds] with commands of [Mine]. Keys, and the buttons of a pad and
-/// of a mouse can be bound: nothing else can be kept from a part. Until the first call there are none.
-export positional fn bind(p: &Parts, binds: [Bindings.Bind]) {
+/// Binds the controls of the player, by the table [binds] with commands of [Mine]. Keys, and the buttons of a gamepad
+/// and of a mouse can be bound: nothing else can be kept from a part. Until the first call there are none.
+export positional fn bind(p: &Router, binds: [Bindings.Bind]) {
   let was = stack([Bindings.Bind; binds_most])
   was = p.binds
   for i in 0..binds_most {
@@ -181,7 +181,7 @@ export positional fn bind(p: &Parts, binds: [Bindings.Bind]) {
 }
 
 /// Binds the controls of the player as they are without a table of the own ([usual]).
-export positional fn bind_as_usual(p: &Parts) {
+export positional fn bind_as_usual(p: &Router) {
   let all = stack([Bindings.Bind; binds_most])
   for i in 0..min(length(usual), binds_most) { all[i] = usual[i] }
   p.bind(all)
@@ -191,10 +191,10 @@ fn is_click(control: u32) -> bool { return control >= Controls.first_click and c
 
 /// Says which commands of the player the program answers beside [Mine.trade] and [Mine.back], which the parts answer
 /// themselves. The controls for all others go to the parts as ever.
-export positional fn answers(p: &Parts, some: u32) { p.told = some }
+export positional fn answers(p: &Router, some: u32) { p.told = some }
 
 // Whether the control for a command is the player's now.
-positional fn is_answered(p: &Parts, player: u32 in 0..people, command: u32 in 0..32) -> bool {
+positional fn is_answered(p: &Router, player: u32 in 0..people, command: u32 in 0..32) -> bool {
   if command == u8(Mine.trade) { return p.partner(player) != none }
   if command == u8(Mine.back) {
     let main = first(for i in 0..p.count where can_have(part = p.all[i]) { p.all[i].id }) else 0
@@ -203,15 +203,15 @@ positional fn is_answered(p: &Parts, player: u32 in 0..people, command: u32 in 0
   return (p.told >> command) & 1 != 0
 }
 
-/// Whether the part with the hands of the first player has the pointer for itself: it asked, and the player did not
+/// Whether the part with the focus of the first player has the pointer for itself: it asked, and the player did not
 /// take it back since the last press on it.
-export positional fn is_alone(p: &Parts) -> bool { return p.asks_alone and not p.is_loose }
+export positional fn is_alone(p: &Router) -> bool { return p.asks_alone and not p.is_loose }
 
 // ---- Trading places
 
 // The places of the part that comes to the main place, and of the one that goes from there.
 positional struct Pair { comes: u32 in 0..most goes: u32 in 0..most }
-positional fn partner(p: &Parts, player: u32 in 0..people) -> Pair? {
+positional fn partner(p: &Router, player: u32 in 0..people) -> Pair? {
   let main = first(for i in 0..p.count where can_have(part = p.all[i])) else { return none }
   let own = place_of(p = &p, id = p.own[player].has) else main
   if own != main { return Pair(own, main) }
@@ -219,10 +219,11 @@ positional fn partner(p: &Parts, player: u32 in 0..people) -> Pair? {
   return Pair(beside, main)
 }
 
-/// Lets the part in the main place trade with the one that has the hands of [player], or, if that is itself, with the
-/// one beside it. All hands go to the one that is in the main place then. What was drawn on the picture of the one that
-/// came is drawn on the other one: a chat in the corner of a world becomes a chat with a world in its corner.
-export positional fn trade(p: &Parts, player: u32 in 0..people) {
+/// Lets the part in the main place trade with the one that has the focus of [player], or, if that is itself, with the
+/// one beside it. The focus of all players goes to the one that is in the main place then. What was drawn on the
+/// picture of the one that came is drawn on the other one: a chat in the corner of a world becomes a chat with a world
+/// in its corner.
+export positional fn trade(p: &Router, player: u32 in 0..people) {
   let pair = p.partner(player) else { return }
   let before = stack([u32; people])
   for k in 0..people { before[k] = p.holder(k).id }
@@ -245,8 +246,8 @@ export positional fn trade(p: &Parts, player: u32 in 0..people) {
 // ---- The controls of the player
 
 /// Takes that a control of [player] goes down or up, which every part hears of only if this returns `false`. The press
-/// says that for its release too, whoever has the hands by then.
-export fn takes(p: &Parts, player: u32 in 0..people, control: u32 in 0..Controls.most, down: bool, time: u32) -> bool {
+/// says that for its release too, whoever has the focus by then.
+export fn takes(p: &Router, player: u32 in 0..people, control: u32 in 0..Controls.most, down: bool, time: u32) -> bool {
   let own = &p.own[player]
   let word = control >> 6
   let one = 1u64 << (control & 63)
@@ -273,18 +274,18 @@ positional fn has_down(own: &Own, control: u32 in 0..Controls.most) -> bool {
 }
 
 /// Whether [player] holds [control], whoever hears of it.
-export positional fn is_down(p: &Parts, player: u32 in 0..people, control: u32 in 0..Controls.most) -> bool {
+export positional fn is_down(p: &Router, player: u32 in 0..people, control: u32 in 0..Controls.most) -> bool {
   return p.own[player].has_down(control)
 }
 
 // Does at once what the parts answer themselves, so that whatever comes next in the stream goes to the right one.
-positional fn act(p: &Parts, player: u32 in 0..people) {
+positional fn act(p: &Router, player: u32 in 0..people) {
   let own = &p.own[player]
   let some = own.reader.taken(of = bit(.trade) | bit(.back)) | (own.pressed & (bit(.trade) | bit(.back)))
   own.pressed = own.pressed & ~(bit(.trade) | bit(.back))
   if some & bit(.back) != 0 and p.is_answered(player, u8(Mine.back)) {
     p.give(player, 0)
-    // The one that the hands come to does not get the pointer with them.
+    // The one that the focus comes to does not get the pointer with it.
     if player == 0 { p.is_loose = true }
   }
   if some & bit(.trade) != 0 { p.trade(player) }
@@ -292,7 +293,7 @@ positional fn act(p: &Parts, player: u32 in 0..people) {
 
 /// Returns what [player] wants by the own controls for a turn from [from] on that took [span] microseconds. The program
 /// reads the commands from it that it [answers].
-export fn told_of(p: &Parts, player: u32 in 0..people, from: u32, span: u32 in 1..=100000000) -> Bindings.Given {
+export fn told_of(p: &Router, player: u32 in 0..people, from: u32, span: u32 in 1..=100000000) -> Bindings.Given {
   let own = &p.own[player]
   let given = stack(Bindings.Given)
   own.reader.come(binds = p.binds, now = wrap(from + span))
@@ -311,7 +312,7 @@ export fn told_of(p: &Parts, player: u32 in 0..people, from: u32, span: u32 in 1
 /// The part that lies under a point of the window, and the point in the pixels of its picture. What is drawn later lies
 /// above, and a part lies above the one that it is on. An empty one if nothing is there.
 export struct Under { part: Part = Part() at: fixed64x2 = fixed64x2(0) }
-export fn under(p: &Parts, window: fixed64x2, point: fixed64x2) -> Under {
+export fn under(p: &Router, window: fixed64x2, point: fixed64x2) -> Under {
   var found = Under()
   var around = window
   var at = point
@@ -321,7 +322,7 @@ export fn under(p: &Parts, window: fixed64x2, point: fixed64x2) -> Under {
     for i in 0..p.count {
       let one = p.all[i]
       if one.within != found.part.id or one.of == .nothing or one.id == found.part.id { continue }
-      let hit = Mappings.on_pane(pane = one.pane, picture = one.picture, around = around, point = at)
+      let hit = HitTests.on_pane(pane = one.pane, picture = one.picture, around = around, point = at)
       if hit.on != .picture { continue }
       next = i
       there = hit.at
@@ -334,9 +335,9 @@ export fn under(p: &Parts, window: fixed64x2, point: fixed64x2) -> Under {
   return found
 }
 
-/// Where a [point] of the window lies on the picture of the part with the hands of the first player, in parts of it
+/// Where a [point] of the window lies on the picture of the part with the focus of the first player, in parts of it
 /// from the upper left corner on. It can lie beside it, as with something that is dragged out of it.
-export fn on_holder(p: &Parts, window: fixed64x2, point: fixed64x2) -> fixed64x2 {
+export fn on_holder(p: &Router, window: fixed64x2, point: fixed64x2) -> fixed64x2 {
   let part = p.holder(0)
   let way = stack([u32 in 0..most; most])
   var count: u32 in 0..=most = 0
@@ -352,7 +353,7 @@ export fn on_holder(p: &Parts, window: fixed64x2, point: fixed64x2) -> fixed64x2
   var at = point
   for k in 0..count {
     let one = p.all[way[count - 1 - k]]
-    at = Mappings.on_pane(pane = one.pane, picture = one.picture, around = around, point = at).at
+    at = HitTests.on_pane(pane = one.pane, picture = one.picture, around = around, point = at).at
     around = (one.picture.width, one.picture.height)
   }
   return (at.x / max(around.x, 1), at.y / max(around.y, 1))
@@ -362,9 +363,9 @@ export fn on_holder(p: &Parts, window: fixed64x2, point: fixed64x2) -> fixed64x2
 export const mouse: u32 = 64
 
 /// Takes that a finger, a pen or the first button of the mouse goes down at a [point] of the window, or lets go.
-/// Returns `true` if that was on a control of the player, so that no part hears of it. A press takes the hands of the
+/// Returns `true` if that was on a control of the player, so that no part hears of it. A press takes the focus of the
 /// first player to the part under it, or to the main place if there is none. What has the pointer for itself keeps it.
-export fn press(p: &Parts, id: u32 in 0..=mouse, down: bool, window: fixed64x2, point: fixed64x2) -> bool {
+export fn press(p: &Router, id: u32 in 0..=mouse, down: bool, window: fixed64x2, point: fixed64x2) -> bool {
   if not down {
     let command = p.held[id]
     p.held[id] = 0
@@ -397,42 +398,42 @@ export fn press(p: &Parts, id: u32 in 0..=mouse, down: bool, window: fixed64x2, 
 // A world over the whole window, a chat in its lower right corner, and in that a control that mutes.
 const world_id: u32 = 7
 const chat_id: u32 = 9
-const wide: Mappings.Pane = Mappings.Pane(extent = (1, 1))
-const corner: Mappings.Pane = Mappings.Pane(at = (0.75, 0.5), extent = (0.25, 0.5))
+const wide: HitTests.Pane = HitTests.Pane(extent = (1, 1))
+const corner: HitTests.Pane = HitTests.Pane(at = (0.75, 0.5), extent = (0.25, 0.5))
 const shown: [Part] = [
-  Part(id = 7, of = .world, pane = wide, picture = Mappings.Picture(width = 1600, height = 800)),
-  Part(id = 9, within = 7, of = .view, pane = corner, picture = Mappings.Picture(width = 400, height = 400)),
+  Part(id = 7, of = .world, pane = wide, picture = HitTests.Picture(width = 1600, height = 800)),
+  Part(id = 9, within = 7, of = .view, pane = corner, picture = HitTests.Picture(width = 400, height = 400)),
   Part(
     id = 11,
     within = 9,
     of = .control,
     number = 4,
-    pane = Mappings.Pane(extent = (0.25, 0.25)),
-    picture = Mappings.Picture(width = 10, height = 10),
+    pane = HitTests.Pane(extent = (0.25, 0.25)),
+    picture = HitTests.Picture(width = 10, height = 10),
   )
 ]
 const screen: fixed64x2 = (800, 400)
 
-fn begin(p: &Parts) {
+fn begin(p: &Router) {
   let all = stack([Part; 3])
   for i in 0..3 { all[i] = shown[i] }
   p.bind_as_usual()
   p.arrange(all)
 }
 
-fn hits(p: &Parts, x: i32 in 0..=4000, y: i32 in 0..=4000) -> bool {
+fn hits(p: &Router, x: i32 in 0..=4000, y: i32 in 0..=4000) -> bool {
   return p.press(id = mouse, down = true, window = screen, point = (x, y))
 }
 
 example {
-  let p = stack(Parts)
+  let p = stack(Router)
   // One world without any table has it all.
   p.world_of(0) == 0 and p.holder(0) == Part() and not hits(p = &p, x = 1, y = 1)
   begin(p = &p)
   p.holder(0).id == world_id and p.world_of(0) == 0
   under(p = &p, window = screen, point = (700, 300)) == Under(part = shown[1], at = (200, 200))
   under(p = &p, window = screen, point = (610, 210)).part.id == 11
-  // A press on the chat takes the hands there, and one beside it takes them back.
+  // A press on the chat takes the focus there, and one beside it takes it back.
   not hits(p = &p, x = 700, y = 300)
   p.holder(0).id == chat_id
   p.world_of(0) == none and p.turn_of(0) == 2
@@ -440,7 +441,8 @@ example {
   p.on_holder(window = screen, point = (400, 300)) == (-1, 0.5)
   p.holder(1).id == world_id
   not hits(p = &p, x = 100, y = 300) and p.holder(0).id == world_id and p.turn_of(0) == 3
-  // The chat in the world becomes the world in the chat, and all hands go to what is in the main place.
+  // The chat in the world becomes the world in the chat, and the focus of all players goes to what is in the main
+  // place.
   p.give(1, chat_id)
   p.trade(0)
   p.holder(0).id == chat_id and p.holder(1).id == chat_id
@@ -453,18 +455,18 @@ example {
 
 // The controls of the player. A program asks for the microphone; until then its button belongs to the world.
 example {
-  let p = stack(Parts)
+  let p = stack(Router)
   begin(p = &p)
   not p.takes(player = 0, control = 261, down = true, time = 0)
       and not p.takes(player = 0, control = 261, down = false, time = 9)
   p.told_of(player = 0, from = 0, span = 10) == Bindings.Given()
   p.answers(bit(.mute))
   p.takes(player = 0, control = 261, down = true, time = 20)
-  // Its release is nobody's either, though the hands have gone elsewhere.
+  // Its release is nobody's either, though the focus has gone elsewhere.
   p.give(0, chat_id)
   p.takes(player = 0, control = 261, down = false, time = 30)
   Bindings.has_begun(given = p.told_of(player = 0, from = 10, span = 30), command = 4)
-  // Pressed on the screen it takes no hands.
+  // Pressed on the screen it takes no focus.
   hits(p = &p, x = 610, y = 210) and p.holder(0).id == chat_id
   let given = p.told_of(player = 0, from = 40, span = 10)
   given.began == bit(.mute) and given.on == bit(.mute)
@@ -472,10 +474,10 @@ example {
   p.told_of(player = 0, from = 50, span = 10) == Bindings.Given()
 }
 
-// Ctrl, Alt and Escape give the hands back, or the pointer. Where there is nothing to give back the Escape is an
+// Ctrl, Alt and Escape give the focus back, or the pointer. Where there is nothing to give back the Escape is an
 // ordinary one.
 example {
-  let p = stack(Parts)
+  let p = stack(Router)
   begin(p = &p)
   not p.takes(player = 0, control = 29, down = true, time = 0)
       and not p.takes(player = 0, control = 56, down = true, time = 0)
@@ -496,7 +498,7 @@ example {
 
 // The button of the maker: a tap trades, and holding it opens the arrangement if somebody answers that.
 example {
-  let p = stack(Parts)
+  let p = stack(Router)
   begin(p = &p)
   p.answers(bit(.arrange))
   p.takes(player = 2, control = 268, down = true, time = 0)
@@ -508,9 +510,9 @@ example {
 }
 
 // Whatever shows the picture of another program gets nothing unless the player opened it. A part that goes gives the
-// hands back.
+// focus back.
 example {
-  let p = stack(Parts)
+  let p = stack(Router)
   p.bind_as_usual()
   let all = stack([shown[0], shown[1]])
   all[1].of = .window
@@ -525,10 +527,10 @@ example {
   p.holder(0).id == world_id and p.turn_of(0) == turn + 1
 }
 
-// However often the places are traded and pressed on: each player has the hands on one part that can have them, no part
+// However often the places are traded and pressed on: each player has the focus on one part that can have it, no part
 // lies on itself, and as many trades as there were lead back.
 property(seed: u64) {
-  let p = stack(Parts)
+  let p = stack(Router)
   begin(p = &p)
   for i in 0..16 {
     let drawn = SplitMix64.at(seed = seed, index = i)

@@ -61,7 +61,7 @@ struct Options {
   frames: u64 = 0
   low: bool = false
   through: Images.Through = .nothing
-  // Whether the world in the window sends and gets letters.
+  // Whether the world in the window sends and gets datagrams.
   network: bool = false
   beside: bool = false
   record: bool = false

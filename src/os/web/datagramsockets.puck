@@ -1,0 +1,37 @@
+/// Datagrams by the functions of the page, which has a WebSocket to its server for them.
+raw module WebDatagramSockets implements DatagramSockets
+import Datagrams
+
+foreign c {
+  fn find(name: ptr) -> ptr
+  // Hands on the datagrams of a [Datagrams.Batch], or puts those that came into one, whose number it returns.
+  fn move(batch: ptr) -> u32
+}
+
+// The functions of the page for datagrams, by their addresses.
+struct Socket { send: ptr receive: ptr }
+
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
+  let own = &Socket(address(socket))
+  if own.send == null {
+    let all = host.sym(library = "page", symbol = "find")
+    if all == null { return }
+    own.send = find(at = all, name = "send_datagrams")
+    own.receive = find(at = all, name = "receive_datagrams")
+  }
+  if own.send != null { let _ = move(at = own.send, batch = batch) }
+}
+
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
+  let own = &Socket(address(socket))
+  if own.receive == null { return false }
+  let came = &Datagrams.Batch(batch)
+  came = Datagrams.Batch()
+  let _ = move(at = own.receive, batch = batch)
+  // What came is of no use but as it should be.
+  came.count = min(came.count, Datagrams.datagrams_most)
+  for i in 0..Datagrams.datagrams_most {
+    came.datagrams[i].length = min(came.datagrams[i].length, Datagrams.bytes_most)
+  }
+  return came.count != 0
+}

@@ -1,0 +1,11 @@
+/// Sends and receives the datagrams of a world (`spec/input.md` §9), implemented per platform under src/os/linux,
+/// src/os/win and src/os/web. It is apart from [Os] because a node without a window has datagrams too.
+interface DatagramSockets platform {
+  /// Sends the datagrams of the [Datagrams.Batch] at [batch] over UDP, from the port and with the reach that it says,
+  /// where 0 is none. Only the tick thread calls this and [receive], always with the same [socket], zeroed before the
+  /// first call.
+  fn send(host: Host, socket: &[u8; 64], batch: ptr)
+  /// Puts the datagrams that came since the last call into the [Datagrams.Batch] at [batch]. Returns `false` if there
+  /// are none.
+  fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool
+}

@@ -1,8 +1,8 @@
 /// Says which place each player of this machine has (`spec/input.md` §7). A player is whoever holds the device in one
 /// of the machine's controller slots, and keeps the place while the slot is empty.
 ///
-/// Where the window shows several worlds that go their own ways, somebody can sit in each of them and has the hands in
-/// one at a time (`Parts`). For this table these are several players, of whom [person_of] is the same.
+/// Where the window shows several worlds that go their own ways, somebody can sit in each of them and has the focus in
+/// one at a time (`Focus`). For this table these are several players, of whom [person_of] is the same.
 ///
 /// The states of the worlds say who has their places: a seat holds a mark for each. A mark is the number of the player
 /// with how often that player has moved. Two states can name one player, because the world that a player left hears of

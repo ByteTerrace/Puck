@@ -1,6 +1,6 @@
-/// Letters by the sockets of libc.so.6.
-raw module LinuxPosts implements Posts
-import Mails
+/// Datagrams by the sockets of libc.so.6.
+raw module LinuxDatagramSockets implements DatagramSockets
+import Datagrams
 
 foreign sysv {
   fn libc_close(fd: i32)
@@ -12,13 +12,13 @@ foreign sysv {
 
 positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
-// A socket for letters, and the port that it was opened for.
-struct Postbox { socket: i32 port: u32 near: bool is_open: bool }
+// A socket for datagrams, and the port that it was opened for.
+struct Socket { socket: i32 port: u32 near: bool is_open: bool }
 struct Place { family: u16 port: u16 address: u32 zero: u64 }        // sockaddr_in
 
 // Closes what was opened for another port, and opens the one that is asked for. A port that is taken is asked for again
 // with the next tick.
-positional fn open_postbox(host: Host, b: &Postbox, port: u32, near: bool) {
+positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
   if b.port == port and b.near == near and (b.is_open or port == 0) { return }
   if b.is_open { libc_close(at = libc(host, "close"), fd = b.socket) }
   b.is_open = false
@@ -39,14 +39,14 @@ positional fn open_postbox(host: Host, b: &Postbox, port: u32, near: bool) {
   b.is_open = true
 }
 
-export fn post(host: Host, socket: &[u8; 64], box: ptr) {
-  let b = &Postbox(address(socket))
-  let letters = &Mails.Box(box)
-  open_postbox(host, &b, letters.port, letters.near)
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
+  let b = &Socket(address(socket))
+  let datagrams = &Datagrams.Batch(batch)
+  open_port(host, &b, datagrams.port, datagrams.near)
   if not b.is_open { return }
   let to = libc(host, "sendto")
-  for i in 0..letters.count {
-    let one = &letters.letters[i]
+  for i in 0..datagrams.count {
+    let one = &datagrams.datagrams[i]
     let place = stack(Place)
     place.family = 2
     place.port = bswap(one.port)
@@ -63,22 +63,22 @@ export fn post(host: Host, socket: &[u8; 64], box: ptr) {
   }
 }
 
-export fn collect(host: Host, socket: &[u8; 64], box: ptr) -> bool {
-  let b = &Postbox(address(socket))
-  let came = &Mails.Box(box)
-  came = Mails.Box()
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
+  let b = &Socket(address(socket))
+  let came = &Datagrams.Batch(batch)
+  came = Datagrams.Batch()
   if not b.is_open { return false }
   let from = libc(host, "recvfrom")
-  for i in 0..Mails.letters_most {
+  for i in 0..Datagrams.datagrams_most {
     let place = stack(Place)
     let length = stack([16u32])
-    // One byte more than a letter has: what fills it is none, and [Mails.add] refuses it.
-    let room = stack([u8; Mails.bytes_most + 1])
+    // One byte more than a datagram may have: what fills it is none, and [Datagrams.add] refuses it.
+    let room = stack([u8; Datagrams.bytes_most + 1])
     let got = libc_recvfrom(
       at = from,
       s = b.socket,
       bytes = address(room),
-      count = Mails.bytes_most + 1,
+      count = Datagrams.bytes_most + 1,
       flags = 0,
       place = address(place),
       length = address(length),

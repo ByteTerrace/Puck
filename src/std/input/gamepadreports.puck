@@ -4,38 +4,38 @@
 /// A driver here touches no system. It takes the bytes that came from a device (`Drivers.hear`) and says what is to be
 /// written to it next (`Drivers.wants`). Whoever has the device open does the rest, and a list of bytes can stand for
 /// it.
-module Pads
+module GamepadReports
 import Controls
-import Desks
+import PlayerDevices
 import Devices
-import PadFamilies
-import Feels
-import Fusions
+import GamepadModels
+import Haptics
+import Motion
 import Gamepads
 
 /// A finger on a touchpad, in 1/65,535 of it from the upper left corner on.
 export struct Touch { is_down: bool = false x: u16 = 0 y: u16 = 0 force: u16 = 65535 }
 
-/// The fingers that a pad can tell of: two on its touchpad or the right one of two, and one on the left one.
+/// The fingers that a gamepad can tell of: two on its touchpad or the right one of two, and one on the left one.
 export const touches_most: u32 = 3
 
-/// All controls of a pad at a time.
+/// All controls of a gamepad at a time.
 export struct Report {
   buttons: Gamepads.Buttons = .none
   left: i32 = 0                /// The left stick as [Controls.pair], from -32767 to 32767 and +y down.
   right: i32 = 0
   left_trigger: u16 in 0..=32767 = 0
   right_trigger: u16 in 0..=32767 = 0
-  power: PadFamilies.Power = .unknown
+  power: GamepadModels.Power = .unknown
   charge: u8 in 0..=100 = 0
   touch: Touch = Touch()
   touch_too: Touch = Touch()
   touch_left: Touch = Touch()
 }
 
-/// What somebody was told of a pad.
+/// What somebody was told of a gamepad.
 export struct Teller {
-  device: u32 = 0 is_here: bool = false family: PadFamilies.Family = .none told: Report = Report()
+  device: u32 = 0 is_here: bool = false family: GamepadModels.Family = .none told: Report = Report()
 }
 
 // The buttons that a trigger is, of which the stream makes something by itself.
@@ -45,11 +45,11 @@ positional fn put(t: &Teller, ring: &Devices.Ring, kind: Devices.Kind, code: u16
   return ring.put(kind = kind, code = code, device = t.device, value = value, time = time)
 }
 
-/// Puts into [ring] what is new in [now], and first of all that the pad is there. What has no room is told with the
+/// Puts into [ring] what is new in [now], and first of all that the gamepad is there. What has no room is told with the
 /// next report, so a button never stays down for ever.
 export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u32) {
   if not t.is_here {
-    if not t.put(&ring, .pad, u8(t.family), 1, time) { return }
+    if not t.put(&ring, .gamepad, u8(t.family), 1, time) { return }
     t.is_here = true
     t.told = Report()
   }
@@ -98,7 +98,7 @@ positional fn told_stick(t: &Teller, ring: &Devices.Ring, axis: u16 in 0..=3, wa
 positional fn told_touch(
   t: &Teller,
   ring: &Devices.Ring,
-  sort: Desks.Sort,
+  sort: PlayerDevices.Sort,
   id: u32 in 0..64,
   was: Touch,
   now: Touch,
@@ -116,10 +116,10 @@ positional fn told_touch(
   return if now.is_down then now else Touch()
 }
 
-/// Tells that the pad has left. Returns `false` if there is no room yet.
+/// Tells that the gamepad has left. Returns `false` if there is no room yet.
 export positional fn leave(t: &Teller, ring: &Devices.Ring, time: u32) -> bool {
   if not t.is_here { return true }
-  if not t.put(&ring, .pad, u8(t.family), 0, time) { return false }
+  if not t.put(&ring, .gamepad, u8(t.family), 0, time) { return false }
   t.is_here = false
   return true
 }
@@ -179,14 +179,15 @@ export enum Want { nothing write(u32 in 0..=128) set(u32 in 0..=128) ask(u32 in 
 
 /// A device that is open. Zeros and `Drivers.begin` begin with it.
 export struct Device {
-  family: PadFamilies.Family = .none
+  family: GamepadModels.Family = .none
   is_edge: bool = false
   is_bluetooth: bool = false
   scope: Scope = .all
   teller: Teller = Teller()
   now: Report = Report()
   has_state: bool = false              /// Whether it has told what its controls do.
-  is_beside: bool = false      /// Whether only its motion counts, since its buttons come from the pad that Steam makes.
+  /// Whether only its motion counts, since its buttons come from the gamepad that Steam makes.
+  is_beside: bool = false
   is_lost: bool = false                /// Whether it cannot go on, and has to be opened again.
   has_left: bool = false               /// Whether a receiver said that its controller went away.
   player: u8 = 0                   // Whose lamps it shows, from 0 on.
@@ -195,7 +196,8 @@ export struct Device {
   due: u64 = 0                     // When the next try or the next repetition is, in nanoseconds of the system.
   heard: u64 = 0                   // When it told its last state.
   wrote: u64 = 0                   // When something was written last.
-  feel: Feels.Feel = Feels.Feel()             // What it is to do, whether it was told that, and how often it has to hear of an end.
+  // What it is to do, whether it was told that, and how often it has to hear of an end.
+  haptics: Haptics.Effects = Haptics.Effects()
   stale: bool = false
   ends: u8 = 0
   left_turn: u8 = 0                // The last taps that were played.
@@ -203,7 +205,7 @@ export struct Device {
   packet: u32 = 0                  // A number that counts what goes out or comes in.
   has_packet: bool = false
   // Motion.
-  tracker: Fusions.Tracker = Fusions.Tracker()
+  tracker: Motion.Tracker = Motion.Tracker()
   pull: fixed64x3 = fixed64x3(0)
   rest: fixed64x3 = fixed64x3(0)              // What was turned and is too little to tell.
   clock: u32 = 0                   // The clock of the device as it tells it, and the sum of its steps in microseconds.
@@ -246,7 +248,7 @@ example {
 }
 
 /// Takes one sample of the motion, [step] microseconds after the last one, and tells what it comes to.
-export positional fn feel_motion(
+export positional fn take_motion(
   d: &Device,
   ring: &Devices.Ring,
   rate: fixed64x3 in -16..=16,
@@ -254,7 +256,7 @@ export positional fn feel_motion(
   step: u32,
   time: u32,
 ) {
-  let own: fixed64x3 = d.tracker.feel(rate = rate, pull = pull, micros = step) * 64 + d.rest
+  let own: fixed64x3 = d.tracker.add_sample(rate = rate, pull = pull, micros = step) * 64 + d.rest
   let x = i32(clamp(round(own.x), -32767, 32767))
   let y = i32(clamp(round(own.y), -32767, 32767))
   let z = i32(clamp(round(own.z), -32767, 32767))

@@ -1,5 +1,6 @@
 /// The loudspeakers of Windows by WASAPI (audioclient.h, mmdeviceapi.h). Windows brings the rate of a world to that of
-/// the device. A device that goes away, or that is not there yet, is looked for again every second.
+/// the device. All of it runs on the sound thread. After any failure the device is opened anew, and one that goes away,
+/// or that is not there yet, is looked for again every second.
 // Raw: calls the functions in the tables of COM objects.
 raw module Speakers
 import Stages

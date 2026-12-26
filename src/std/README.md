@@ -108,7 +108,7 @@ Which of two neighbours to take:
   [Segments](physics/segments.puck) and [Cylinders](physics/cylinders.puck) have the exact nearest places.
   [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
   [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one.
-- [Mails](mails.puck) for datagrams between games on several machines.
+- [Datagrams](datagrams.puck) for datagrams between games on several machines.
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
   compiler calls for a population, and no author needs it.
@@ -138,19 +138,19 @@ Which of two neighbours to take:
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.
-- For what players do, take the seat that says it best: a [pad](hands/gamepads.puck) whatever somebody holds,
-  [everything at hand](hands/desks.puck), the [commands](hands/bindings.puck) of a world by a table that can change, or
-  [text](hands/typings.puck). [Glyphs](hands/glyphs.puck) names and draws a control as the maker of the device does, and
-  [Feels](hands/feels.puck) says what the device does. A program with a window of its own reads [Devices](hands/devices.puck).
-  [Mappings](hands/mappings.puck) says which pixel of a picture lies under a point. [Controls](hands/controls.puck) has
-  the names of all that a player can touch, [PadFamilies](hands/padfamilies.puck) the kinds of devices,
-  [Fusions](hands/fusions.puck) how somebody holds a pad, [Wishes](hands/wishes.puck) what a window asks of the system,
-  and [Parts](hands/parts.puck) which of several programs has the hands.
-  [Rehearsals](hands/rehearsals.puck) plays devices that nobody holds.
-- [Drivers](hands/drivers.puck) reads the reports of gamepads for whoever has a device open. Behind it are
-  [Pads](hands/pads.puck), which all share, [DualSenses](hands/dualsenses.puck), [Steams](hands/steams.puck),
-  [Switches](hands/switches.puck), and the [Descriptors](hands/descriptors.puck) of HID. [Evdevs](hands/evdevs.puck) and
-  [SteamInputs](hands/steaminputs.puck) are for Linux.
+- For what players do, take the seat that says it best: a [gamepad](input/gamepads.puck) whatever somebody holds,
+  [all devices of a player](input/playerdevices.puck), the [commands](input/bindings.puck) of a world by a table that can
+  change, or [text](input/textinput.puck). [Glyphs](input/glyphs.puck) names and draws a control as the maker of the device
+  does, and [Haptics](input/haptics.puck) says what the device does. A program with a window of its own reads
+  [Devices](input/devices.puck). [HitTests](input/hittests.puck) says which pixel of a picture lies under a point.
+  [Controls](input/controls.puck) has the names of all that a player can touch, [GamepadModels](input/gamepadmodels.puck)
+  the kinds of devices, [Motion](input/motion.puck) how somebody holds a gamepad, [InputRequests](input/inputrequests.puck)
+  what a window asks of the system, and [Focus](input/focus.puck) which of several programs has the focus.
+  [ScriptedDevices](input/scripteddevices.puck) plays devices that nobody holds.
+- [Drivers](input/drivers.puck) reads the reports of gamepads for whoever has a device open. Behind it are
+  [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
+  [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
+  [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
 - [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by

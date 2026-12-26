@@ -1,9 +1,10 @@
-/// How somebody holds a pad, from what its gyroscope and its accelerometer say. The gyroscope is fast and drifts, and
-/// gravity is right in the long run and says nothing of turns around the vertical. So the turns are added up, and what
-/// they come to is drawn to gravity a little with each sample (a complementary filter as of Mahony and others, 2008).
+/// How somebody holds a gamepad, from what its gyroscope and its accelerometer say. The gyroscope is fast and drifts,
+/// and gravity is right in the long run and says nothing of turns around the vertical. So the turns are added up, and
+/// what they come to is drawn to gravity a little with each sample (a complementary filter as of Mahony and others,
+/// 2008).
 ///
 /// It is done in fixed point: the same reports give the same everywhere, and can be tried as anything else.
-module Fusions
+module Motion
 import Rotations
 import Vectors
 
@@ -24,7 +25,7 @@ const longest: u32 = 20000
 /// Takes one sample [micros] microseconds after the last one: how fast it turns around each axis in turns per second,
 /// and what it feels in g. Returns how far it was turned since then around each in 1/4,096 of a turn, without what the
 /// gyroscope says at rest.
-export fn feel(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16..=16, micros: u32) -> fixed64x3 {
+export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16..=16, micros: u32) -> fixed64x3 {
   let heavy = Vectors.magnitude(v = pull)
   if Vectors.magnitude(v = rate) < still and abs(heavy - 1) < 0.1 {
     t.bias = clamp(t.bias + (rate * 1024 - t.bias) * trust, -16384, 16384)
@@ -41,9 +42,9 @@ export fn feel(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16.
   if let by = Rotations.from_axis_angle(axis = own, turns = turns) { t.pose = Rotations.compose(a = by, b = t.pose) }
   if heavy > 0.01 {
     let up = Rotations.rotate_vector(q = Rotations.inverse(q = t.pose), v = (0, 1, 0))
-    let felt: fixed64x3 = pull / heavy
-    let along = Vectors.dot(a = felt, b = up)
-    var axis = Vectors.cross3(a = felt, b = up)
+    let measured: fixed64x3 = pull / heavy
+    let along = Vectors.dot(a = measured, b = up)
+    var axis = Vectors.cross3(a = measured, b = up)
     let far = clamp(Vectors.magnitude(v = axis), 0, 1)
     // Upside down every way is as good as the others.
     if along < 0 and far < 0.01 { axis = if abs(up.x) < 0.7 then (0, up.z, -up.y) else (up.y, -up.x, 0) }
@@ -54,11 +55,11 @@ export fn feel(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16.
   return own * step * 4096 / 1000000
 }
 
-// A quarter of a turn to the left in one second, with the pad flat on a table: it ends where z was x.
+// A quarter of a turn to the left in one second, with the gamepad flat on a table: it ends where z was x.
 example {
   let t = stack(Tracker)
   var sum: fixed64x3 = fixed64x3(0)
-  for i in 0..251 { sum = sum + t.feel(rate = (0, 0.25, 0), pull = (0, 1, 0), micros = 4000) }
+  for i in 0..251 { sum = sum + t.add_sample(rate = (0, 0.25, 0), pull = (0, 1, 0), micros = 4000) }
   abs(sum.y - 1024) < 1 and sum.x == 0 and sum.z == 0
   let front = Rotations.rotate_vector(q = t.pose, v = (0, 0, 1))
   Vectors.distance(a = front, b = (1, 0, 0)) < 0.01
@@ -67,8 +68,8 @@ example {
 // A gyroscope that says something at rest stops doing so. The pose stays.
 example {
   let t = stack(Tracker)
-  for i in 0..1000 { let _ = t.feel(rate = (0.004, -0.003, 0.002), pull = (0, 1, 0), micros = 4000) }
-  let last = t.feel(rate = (0.004, -0.003, 0.002), pull = (0, 1, 0), micros = 4000)
+  for i in 0..1000 { let _ = t.add_sample(rate = (0.004, -0.003, 0.002), pull = (0, 1, 0), micros = 4000) }
+  let last = t.add_sample(rate = (0.004, -0.003, 0.002), pull = (0, 1, 0), micros = 4000)
   all(abs(last) < 0.01)
   Vectors.distance(a = Rotations.rotate_vector(q = t.pose, v = (0, 1, 0)), b = (0, 1, 0)) < 0.01
 }
@@ -80,6 +81,6 @@ property(x: fixed64 in -1..=1, y: fixed64 in -1..=1, z: fixed64 in -1..=1) {
   let whole: fixed64x3 = (x, y, z)
   let pull: fixed64x3 = whole / far
   let t = stack(Tracker)
-  for i in 0..1200 { let _ = t.feel(rate = fixed64x3(0), pull = clamp(pull, -16, 16), micros = 4000) }
+  for i in 0..1200 { let _ = t.add_sample(rate = fixed64x3(0), pull = clamp(pull, -16, 16), micros = 4000) }
   Vectors.distance(a = Rotations.rotate_vector(q = t.pose, v = pull), b = (0, 1, 0)) < 0.05
 }

@@ -1,6 +1,6 @@
 /// A gamepad as a world gets it, whatever the player holds. A world with a seat of [Gamepad] can be played with every
-/// controller, and by the first player also with the keyboard alone or by touch: the node lets these stand for a pad
-/// (`spec/input.md` §7).
+/// controller, and by the first player also with the keyboard alone or by touch: the node lets these stand for a
+/// gamepad (`spec/input.md` §7).
 module Gamepads
 
 /// The buttons by their places and not by their letters. The first of them lie as Linux numbers them from `BTN_SOUTH`
@@ -44,8 +44,8 @@ export flags Buttons: u32 {
 /// The controls at the start of a tick, and what went down since the last one. All zeros say that nothing is touched.
 /// Of an array of `Gamepad?` only the places without a player are `none`.
 export struct Gamepad {
-  /// Where the player pushes: the left stick, and the cross as if it was one (+x right, +y down). Whoever makes the pad
-  /// adds them up, so that a world only reads it.
+  /// Where the player pushes: the left stick, and the cross as if it was one (+x right, +y down). Whoever makes the
+  /// gamepad adds them up, so that a world only reads it.
   push: fixed64x2 in -1..=1 = fixed64x2(0)
   left_stick: fixed64x2 in -1..=1 = fixed64x2(0)     /// The stick alone.
   right_stick: fixed64x2 in -1..=1 = fixed64x2(0)
@@ -57,12 +57,12 @@ export struct Gamepad {
 }
 
 /// Whether one of [some] is down.
-export fn is_down(pad: Gamepad, some: Buttons) -> bool { return pad.buttons & some != .none }
+export fn is_down(gamepad: Gamepad, some: Buttons) -> bool { return gamepad.buttons & some != .none }
 
 /// Whether one of [some] went down since the last tick.
-export fn is_pressed(pad: Gamepad, some: Buttons) -> bool { return pad.pressed & some != .none }
+export fn is_pressed(gamepad: Gamepad, some: Buttons) -> bool { return gamepad.pressed & some != .none }
 
-/// [Gamepad.push] of a pad whose left stick and [buttons] these are.
+/// [Gamepad.push] of a gamepad whose left stick and [buttons] these are.
 export fn pushed(left_stick: fixed64x2 in -1..=1, buttons: Buttons) -> fixed64x2 in -1..=1 {
   let x: fixed64 = (if buttons & .right != .none then 1 else 0) - (if buttons & .left != .none then 1 else 0)
   let y: fixed64 = (if buttons & .down != .none then 1 else 0) - (if buttons & .up != .none then 1 else 0)
@@ -70,7 +70,7 @@ export fn pushed(left_stick: fixed64x2 in -1..=1, buttons: Buttons) -> fixed64x2
 }
 
 example {
-  let pad = Gamepad(buttons = .right | .up | .south, pressed = .south)
-  pushed(left_stick = (0.5, 0), buttons = pad.buttons) == (1, -1)
-  is_pressed(pad = pad, some = .south | .east) and not is_pressed(pad = pad, some = .up)
+  let gamepad = Gamepad(buttons = .right | .up | .south, pressed = .south)
+  pushed(left_stick = (0.5, 0), buttons = gamepad.buttons) == (1, -1)
+  is_pressed(gamepad = gamepad, some = .south | .east) and not is_pressed(gamepad = gamepad, some = .up)
 }
