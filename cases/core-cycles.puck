@@ -27,12 +27,17 @@ fn spent(turns: u32 in 0..=1000, x: u64) -> u64 {
 
 fn goes_on() -> bool {
   if not CycleCounters.has_cycles() { return true }
-  // Each read stands between two `lfence`, which take cycles, so no two reads give the same.
-  let first = core_cycles()
-  let second = core_cycles()
-  let short = spent(turns = 1, x = 1)
-  // A thousand products that wait for each other take some thousand cycles, wherever the system halted the core.
-  let long = spent(turns = 1000, x = 1)
-  return first < second and short > 0 and long >= 1000 and long < 1 << 40
+  // The counter is that of one core, and the system may move the thread to another one between two reads, the more
+  // often where it stops behind each instruction (`check --scribble`). So one try of several has to stay on its core.
+  for _ in 0..16 {
+    // Each read stands between two `lfence`, which take cycles, so no two reads give the same.
+    let first = core_cycles()
+    let second = core_cycles()
+    let short = spent(turns = 1, x = 1)
+    // A thousand products that wait for each other take some thousand cycles, wherever the system halted the core.
+    let long = spent(turns = 1000, x = 1)
+    if first < second and short > 0 and long >= 1000 and long < 1 << 40 { return true }
+  }
+  return false
 }
 example { goes_on() }
