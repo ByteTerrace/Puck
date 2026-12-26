@@ -21,8 +21,9 @@ A plan has its [bytes](contracts/blueprints.puck), its [layouts](contracts/layou
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
 [Aes](crypto/aes.puck) keeps messages secret and shows whether anybody changed one: `begin` a key, `seal`, `open` and
-`wipe`. No nonce may come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they
-ask the processor what it has. [Its head](crypto/aes.puck) says where to take nonces from.
+`wipe`. A key and a message that is not sealed are `secret` by their types, and what is sealed is public. No nonce may
+come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they work with the
+instructions that a processor has for the cipher. [Its head](crypto/aes.puck) says where to take nonces from.
 
 Which of two neighbours to take:
 
