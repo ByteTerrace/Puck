@@ -71,6 +71,9 @@ struct Options {
   network: bool = false
   beside: bool = false
   record: bool = false
+  // Whether the worlds play already, in the page that gives this command: it starts none, and its edits begin from what
+  // plays.
+  joins: bool = false
   // The file of the replay that plays the worlds, its bytes, and what it says of itself if it is one for people.
   replay: [u8] = ""
   bytes: [u8] = ""
@@ -127,6 +130,7 @@ struct Play {
   code: u32
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
+  from: u64      // How much of the log lies behind it, where the worlds played before.
   through: Images.Through  // Whether the images of the worlds go through WebAssembly.
   said: u64      // The file that the launcher says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
@@ -658,6 +662,49 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
   return length(log) - min(length(rest.rest), length(log))
 }
 
+// Says in [saved] of each world of [names] that plays in the page which plan that is, whatever its save has: the last one
+// that the node said it took, or before it said any, the one that the store names. A plan that is made without that has no
+// migration for the state that is there, and the node would refuse it, and each one after it too.
+positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists.List(Saved)) {
+  let log = heard(&m, p.root)
+  p.from = length(log)
+  let objects = stack(Lists.List(Shell.Path))
+  m.list(p.objects, false, &objects)
+  for name in names {
+    // The log has the first digits.
+    var digits: [u8] = ""
+    let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, "/edit"])) else ""))
+    while length(named.rest) > 0 bound greatest(u32) {
+      let line = named.read_part('\n')
+      if Texts.nth_part(line, ' ', 0) == name.text { digits = Texts.nth_part(line, ' ', 1) }
+    }
+    let said = stack(Texts.Cursor(rest = log))
+    while length(said.rest) > 0 bound greatest(u32) {
+      let taken = taken_in(said.read_part('\n'), name.text)
+      if taken != "" { digits = taken }
+    }
+    if digits == "" { continue }
+    let plan = first(for it in objects.used() where Texts.starts_with(text = Paths.name_of(it.text), front = digits) {
+      Paths.name_of(it.text)
+    }) else { continue }
+    let _ = saved.remove_where((one) { one.world == name.text })
+    m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
+  }
+}
+
+// The first digits of the plan that the world [name] took, if [line] of the log says that it did, or nothing.
+positional fn taken_in(line: [u8], name: [u8]) -> [u8] {
+  if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 1) != name { return "" }
+  if Texts.nth_part(line, ' ', 3) != "plan" or Texts.nth_part(line, ' ', 5) != "accepted" { return "" }
+  return Texts.nth_part(line, ' ', 4)
+}
+
+example {
+  taken_in("world slice 50468e6c: plan a6fe7dc1 accepted 1274", "slice") == "a6fe7dc1"
+  taken_in("world slice 50468e6c: plan a6fe7dc1 refused prepare PLN10", "slice") == ""
+  taken_in("world slice 50468e6c: plan a6fe7dc1 accepted 1274", "sli") == ""
+}
+
 // What a run follows: the files under the paths of the command, and [others], which the last build read beside them.
 // [seen] is the digest of what that build read, so an edit made while it worked is a change too.
 struct Watch { seen: [u8; Pens.digest_bytes] arena: Arenas.Arena others: Lists.List(Shell.Path) }
@@ -842,6 +889,10 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     }
     if word == "--fresh" {
       to.fresh = true
+      continue
+    }
+    if word == "--joins" and Systems.own == .web {
+      to.joins = true
       continue
     }
     if word == "--headless" {
@@ -1091,6 +1142,7 @@ positional fn make_store(
   }
   p.seed = m.room.hex(seed)
   if not make_again(&m, &l, &p, paths, saved.used()) { return 1 }
+  if o.joins { join(&m, &p, names, &saved) }
   for one in saved.used() {
     if Building.accept(&m, &s, one.world, one.plan, p.objects) { continue }
     return Workspace.refuse(first = "cannot read the plan of `", second = one.world, third = "`")
@@ -1214,7 +1266,7 @@ positional fn play_in(
   add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
   let begun = length(heard(&m, p.root))
-  var from = begun
+  var from = if o.joins then min(p.from, begun) else begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
   let kept = stack(Supplies.Supply)
   let watch = stack(Watch)
