@@ -10,11 +10,16 @@
 /// Nobody counted how their branches and loops go. So the price is that of the dearer way, with [CostsAhead.some]
 /// elements where nobody knows how many there are, and with every guess right ([Costs.about]).
 ///
-/// A program has many such calls. Those are weighed first that take the least to weigh, up to a part of the whole
-/// program, and of those that are worth it the ones go in first that save the most, up to a part of its bytes.
+/// A program has many such calls, and most are never weighed. Those come first that take the least to weigh for how
+/// likely a copy pays: twice as likely in a loop, and twice as likely where a call hands over a lot
+/// ([Inliner.eagerness]). That goes on up to a part of the whole program. Of 11,000 calls of the compiler that were all
+/// weighed, nothing else that is known beforehand told much better which ones pay. Of those that are worth it the ones
+/// go in first that save the most, up to a part of its bytes.
 ///
 /// The price is always that of the code for every processor on [Cores.low], so that both images of a module and all
-/// programs have the same functions. What it was for code that is the same is in a [KeptStores.Store].
+/// programs have the same functions. What it was for code that is the same is kept for all commands beside what is
+/// known of the lines with `=>` ([Linker.Linker.prices]). A checkout has those of the library, the node, the launcher,
+/// the compiler and its own worlds from the seed, so nobody weighs them again before he changes them.
 raw module Invited
 import Arenas
 import Backend
@@ -27,11 +32,13 @@ import Crews
 import Edited
 import Inliner
 import KeptCode
+import KeptResults
 import KeptSteps
 import KeptStores
 import Linker
 import Lists
 import Merged
+import OwnCode
 import Pages
 import Pir
 import Selection
@@ -48,10 +55,10 @@ const nowhere: u32 = Pir.nowhere
 export const margin: u64 = 15
 const least: u64 = u64(Cores.low.picoseconds) / Cores.low.cycles
 // What may be weighed, in sizes of the [Inliner]: a part of all functions that run, and so much more. A call takes the
-// size of its caller twice and that of its callee, and those that take the least come first. So a large program does not
-// take much longer to make, and a small one has all of its calls weighed.
+// size of its caller twice and that of its callee. So a large program does not take much longer to make, and a small one
+// has nearly all of its calls weighed.
 const part: u64 = 16
-const some: u64 = 8192
+const some: u64 = 4096
 // How much of the code of all functions the copies may add, in thousandths, and how many bytes more: a hundredth of a
 // small image has no room for a single copy.
 const growth: u64 = 10
@@ -68,6 +75,7 @@ export struct Weighed {
   inside: u64 = 0
   bytes: i64 = 0
   size: u32 = 0      // What it takes to weigh it.
+  rank: u32 = 0      // The same, less where it is likely to pay: the least come first.
   is_in: bool = false
   key: [u8] = ""     // Of its price, or nothing.
 }
@@ -92,7 +100,7 @@ struct Bench {
   has_cost: bool
 }
 
-const kept_bytes: u32 = 24
+const kept_words: u32 = 6
 
 /// Weighs the calls of [m] that [Inliner.gather] left, and says in [Inliner.Work.invited] which functions go in. [l]
 /// will link [m].
@@ -110,14 +118,14 @@ export positional fn run(
   find(&c, &m, &w, &keys, &told)
   limit(&c, &told)
   if told.all.count == 0 { return }
-  let what = if keys.keeps then Selection.index(&c.rows, &m) else []
+  let what = if l.prices != null then Selection.index(&c.rows, &m) else []
   let missing = stack(Lists.List(u32))
   for k in 0..told.all.count {
     let one = &told.all.used()[k] else { break }
-    if is_kept(&c, &m, &w, &keys, what, &store, &one) and not store.proves { continue }
+    if is_kept(&c, &m, &w, &l, what, &one) and not store.proves { continue }
     c.rows.push(&missing, k)
   }
-  if missing.count != 0 { price_all(&c, &to, &m, &by, &w, &l, &store, missing.used(), &told) }
+  if missing.count != 0 { price_all(&c, &to, &m, &by, &w, &l, missing.used(), &told) }
   if c.is_short() { return }
   choose(&c, &m, &w, &keys, &told)
 }
@@ -168,7 +176,8 @@ positional fn note(
   let one = w.all[callee] else { return }
   if not is_call or one.row == 0 or one.apart or one.wide or one.circles { return }
   let size = sat(sat(from.size * 2) + one.size)
-  c.rows.push(&told.all, Weighed(caller = caller, callee = callee, size = size))
+  let rank = size / Inliner.eagerness(&w, caller, callee)
+  c.rows.push(&told.all, Weighed(caller = caller, callee = callee, size = size, rank = rank))
 }
 
 // Leaves those calls of [told] that may be weighed, in their order.
@@ -178,8 +187,8 @@ positional fn limit(c: &Edited.Code, told: &Told) {
   let order: &[u32] = c.rows.zeros(length(all))
   for k in 0..length(order) { order[k] = wrap(u32(k)) }
   c.rows.sort(items = &order, less = (a, b) {
-    let one = (all[a] else Weighed()).size
-    let other = (all[b] else Weighed()).size
+    let one = (all[a] else Weighed()).rank
+    let other = (all[b] else Weighed()).rank
     if one != other then one < other else a < b
   })
   let most = sat(told.size / part + some)
@@ -199,18 +208,20 @@ positional fn limit(c: &Edited.Code, told: &Told) {
   told.all.truncate(kept)
 }
 
-// Whether [store] has the price of [one], which gets it.
+// Whether the price of [one] is kept, which gets it then.
 positional fn is_kept(
   c: &Edited.Code,
   m: &Pir.Module,
   w: &Inliner.Work,
-  keys: &KeptSteps.Keys,
+  l: &Linker.Linker,
   what: [Selection.Entry],
-  store: &KeptStores.Store,
   one: &Weighed,
 ) -> bool {
-  if not keys.keeps { return false }
+  let keys = &l.keys.steps
+  let own = OwnCode.digest_of(OwnCode.invited, "")
+  if l.prices == null or own == "" or m.marks.count > 1 { return false }
   keys.begin(.invited)
+  for k in 0..length(own) / 4 { keys.put([load(u32, own[4 * k..])]) }
   keys.put_code(&m, row_of(&m, &w, one.caller))
   // Two that it calls can have the same code.
   keys.put(stack([keys.place(one.callee)]))
@@ -227,12 +238,17 @@ positional fn is_kept(
   }
   one.key = c.rows.copy(keys.done())
   if one.key == "" { return false }
-  let there = store.find(one.key)
-  if length(there) != kept_bytes { return false }
-  one.apart = Views.read_number(there, 0, 8, 0u64)
-  one.inside = Views.read_number(there, 8, 8, 0u64)
-  one.bytes = wrap(i64(Views.read_number(there, 16, 8, 0u64)))
+  let there = view_from_pointer(&[KeptResults.Results], l.prices, 1)[0].look(one.key) else { return false }
+  if length(there) != kept_words { return false }
+  one.apart = long_at(there, 0)
+  one.inside = long_at(there, 2)
+  one.bytes = wrap(i64(long_at(there, 4)))
+  l.room.push(&l.asked, Linker.Price(key = l.room.copy(one.key)))
   return true
+}
+
+positional fn long_at(words: [u32], at: u32 in 0..=kept_words) -> u64 {
+  return (words[at] else 0) | (u64(words[at + 1] else 0) << 32)
 }
 
 // ---- The small module
@@ -338,7 +354,7 @@ positional fn has_split(m: &Pir.Module, f: Pir.Function) -> bool {
   return any(for one in f.steps.each(m.steps.used()) { one.op == .split })
 }
 
-// Prices the calls [missing] of [told], and keeps that in [store].
+// Prices the calls [missing] of [told], and has [l] tell who keeps them.
 positional fn price_all(
   c: &Edited.Code,
   to: &Edited.Written,
@@ -346,7 +362,6 @@ positional fn price_all(
   by: &Pages.System,
   w: &Inliner.Work,
   l: &Linker.Linker,
-  store: &KeptStores.Store,
   missing: [u32],
   told: &Told,
 ) {
@@ -378,13 +393,18 @@ positional fn price_all(
   for k in missing {
     let one = told.all.get(k) else { break }
     if one.key == "" { continue }
-    let bytes = stack([u8; kept_bytes])
-    Views.write_number(&bytes, 0, 8, one.apart)
-    Views.write_number(&bytes, 8, 8, one.inside)
-    let more: u64 = wrap(one.bytes)
-    Views.write_number(&bytes, 16, 8, more)
-    let there = store.find(one.key)
-    if there == "" { store.put(one.key, bytes) } else if there != bytes { keys.wrong = one.caller }
+    let words = l.room.copy([
+      wrap(u32(one.apart)),
+      wrap(u32(one.apart >> 32)),
+      wrap(u32(one.inside)),
+      wrap(u32(one.inside >> 32)),
+      wrap(u32(one.bytes)),
+      wrap(u32(one.bytes >> 32))
+    ])
+    if let had = view_from_pointer(&[KeptResults.Results], l.prices, 1)[0].look(one.key) {
+      if had != words { l.keys.steps.wrong = one.caller }
+    }
+    l.room.push(&l.asked, Linker.Price(key = l.room.copy(one.key), words = words))
   }
 }
 

@@ -346,6 +346,7 @@ export positional fn program(
   }
   if upper { w.require_upper() }
   w.linker.crew = Commands.crew(&m)
+  w.linker.prices = Shelves.prices(&m)
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }
@@ -380,23 +381,14 @@ export positional fn program(
     if m.tells_kept {
       let l = &w.linker
       Shell.warn(m.room.joined(["made ", m.room.decimal(l.made), " functions, kept ", m.room.decimal(l.kept), "\n"]))
-      Shell.warn(m.room.joined([
-        "of ",
-        m.room.decimal(l.left),
-        " calls that the limits left weighed ",
-        m.room.decimal(l.weighed),
-        ", of which ",
-        m.room.decimal(l.priced),
-        " had no price yet, and put ",
-        m.room.decimal(l.invited),
-        " in\n"
-      ]))
+      Shell.warn(Shelves.said_of_calls(&m.room, l.left, l.weighed, l.worth, l.invited))
       Shell.warn(w.own_code.used())
     }
   } else {
     let _ = Workspace.refuse(first = if m.lacks() then no_memory else told.shortened(), second = "", third = "")
     if w.linker.endless != "" { say_place(&m, sources.used(), name_of_main, w.linker.endless) }
   }
+  Shelves.take_prices(&m, w.linker.asked.used())
   w.close()
   if made != "" and m.lacks() {
     let _ = Workspace.refuse(first = no_memory, second = "", third = "")
@@ -404,6 +396,7 @@ export positional fn program(
   }
   if made != "" {
     b.keep_program()
+    Shelves.give_prices(&m)
     m.lap("putting the machine code away")
   }
   return made

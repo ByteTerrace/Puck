@@ -135,6 +135,7 @@ export struct Build {
   // How many calls in images the limits of the inliner left, and how many the price model weighed and put in.
   left: u32
   weighed: u32
+  worth: u32
   invited: u32
   lists: bool          /// Whether to keep in [codes] what was made of each function:
   codes: Lists.List([u8])  /// the digest of its code, and the name of its module.
@@ -548,13 +549,7 @@ export positional fn say_counts(b: &Build, s: &Sessions.Session) {
     b.room.push_number(&all, times[k] / 1000000)
     b.room.push_all(&all, names[k])
   }
-  b.room.push_all(&all, "of ")
-  b.room.push_number(&all, b.left)
-  b.room.push_all(&all, " calls that the limits left weighed ")
-  b.room.push_number(&all, b.weighed)
-  b.room.push_all(&all, ", and put ")
-  b.room.push_number(&all, b.invited)
-  b.room.push_all(&all, " in\n")
+  b.room.push_all(&all, Shelves.said_of_calls(&b.room, b.left, b.weighed, b.worth, b.invited))
   Shell.warn(all.used())
 }
 
@@ -643,6 +638,7 @@ export positional fn end(b: &Build) -> bool {
     let o = &open_at(at)[0]
     if not b.end_image(&o) or not b.finish(&o) { return false }
   }
+  Shelves.give_prices(&shell_of(&b)[0])
   b.begun.count = 0
   return true
 }
@@ -870,6 +866,7 @@ positional fn join_image(
   }
   if b.rules.count == 0 { b.store.room.push_all(&b.rules, w.linker.terms.used()) }
   w.linker.crew = Commands.crew(&shell_of(&b)[0])
+  w.linker.prices = Shelves.prices(&shell_of(&b)[0])
   if b.tells { w.linker.clock = Clocks.Clock(call = u64(address(clock))) }
   w.begin(name)
   let others = parts[1..] else []
@@ -897,7 +894,9 @@ positional fn end_image(b: &Build, o: &Open) -> bool {
   wrap(b.spent.laying += w.spent.laying)
   sat(b.left += w.linker.left)
   sat(b.weighed += w.linker.weighed)
+  sat(b.worth += w.linker.worth)
   sat(b.invited += w.linker.invited)
+  Shelves.take_prices(&shell_of(&b)[0], w.linker.asked.used())
   b.close_open(&o)
   if not is_done or not o.is_sound or b.is_lean { return is_done }
   let sheet = &o.made.sheet

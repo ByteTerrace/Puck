@@ -96,6 +96,9 @@ export struct Linked {
   splits: bool                   /// Whether a loop runs on several cores.
 }
 
+/// The price of a call by its key: one that was there already has no words.
+export struct Price { key: [u8] = "" words: [u32] = [] }
+
 /// The code of a module while it is made and placed.
 export struct Linker {
   arena: Arenas.Arena
@@ -119,10 +122,15 @@ export struct Linker {
   keys: KeptCode.Keys
   made: u32                      /// How many functions of the module were made, once or for both targets,
   kept: u32                      /// and how many were there from another build.
+  /// The address of the results that commands keep for each other ([KeptResults]), or null: there [Invited] looks for
+  /// what a call costs. Nobody may change them meanwhile, so whoever has them puts those of [asked] there afterwards.
+  prices: ptr
+  asked: Lists.List(Price)
   left: u32                      /// How many calls the limits of the inliner left that could go in,
   weighed: u32                   /// how many of these the price model was asked of ([Invited]), of how many it had
   priced: u32                    /// to find the price now, and how many of them have the code of the callee in their
-  invited: u32                   /// place.
+  invited: u32                   /// place. More of them were worth it than there was room for.
+  worth: u32
   clock: Clocks.Clock
   spent: u64                     /// How much of the time of [clock] the code of functions took.
   crew: Crews.Crew               /// The threads for [CodeAhead], if somebody lends some.

@@ -271,6 +271,22 @@ export positional fn weave(
   return weave_told(&c, &to, &m, roots, [], &stack(Inliner.Order), &l, &store, &told, Watch())
 }
 
+/// The same with the limits of the inliner alone, and nothing of what the price model would put in: for a price that is
+/// asked very often and that a call more or less does not change.
+export positional fn weave_by_limits(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  roots: [u32],
+  l: &Linker.Linker,
+  store: &KeptStores.Store,
+  told: &Texts.Writer,
+) -> bool {
+  let order = stack(Inliner.Order)
+  order.by_limits = true
+  return weave_told(&c, &to, &m, roots, [], &order, &l, &store, &told, Watch())
+}
+
 /// The same, where the functions [apart] stay what they are, whoever calls them: none of them goes into another. So a
 /// clock that calls one times the code that the price model has for it.
 export positional fn weave_apart(
@@ -358,6 +374,7 @@ positional fn weave_told(
     l.left = weighed.left
     l.weighed = weighed.all.count
     l.priced = weighed.priced
+    l.worth = wrap(u32(count(for one in weighed.all.used() where Invited.is_worth(one))))
     l.invited = wrap(u32(count(for one in weighed.all.used() where one.is_in)))
   }
   Inliner.finish(&c, &to, &m, &together, &keys, &store)

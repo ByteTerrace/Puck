@@ -189,6 +189,7 @@ struct Side {
   long: i64 = 0
   why: [u8] = ""       // Why the model has no price for one of them.
   bytes: u32 = 0
+  reached: u32 = 0
 }
 
 // The second function less the first, sample by sample: the middle, the interval of that, the same of the first
@@ -913,7 +914,7 @@ positional fn clocked_side(row: &Row, listed: Decided.Told) -> ToldClock {
     model = told_number(side.usual),
     model_waiting = told_number(side.chains),
     listed = listed.usual,
-    bytes = side.bytes,
+    bytes = side.reached,
     why = side.alone.why,
   )
 }
@@ -922,7 +923,7 @@ positional fn clocked_side(row: &Row, listed: Decided.Told) -> ToldClock {
 example {
   let listed = Decided.Told(usual = 12.5, bytes = 10240)
   let row = stack(Row)
-  row.first.bytes = 9000
+  row.first.reached = 9000
   row.first.usual = nothing
   row.first.alone = unknown(0, "no sample was left")
   let silent = clocked_side(&row, listed)
@@ -1697,6 +1698,7 @@ positional fn put_side(
   to.long = w.cycles_of(model.longest)
   to.why = r.copy(model.why)
   to.bytes = model.bytes
+  to.reached = model.reached
   let alone = find(&probes, k, false, false)
   if alone != nowhere { to.alone = loop_of(&r, t, alone, 0, &middles) }
   to.longest = to.alone
@@ -2199,7 +2201,9 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     p.write(first.name)
     p.write(", ")
     p.write_number(first.bytes)
-    p.write(" bytes\n")
+    p.write(" bytes, ")
+    p.write_number(first.reached)
+    p.write(" with what it calls\n")
   }
   w.say_side(&p, &row, &first)
   if row.has_second {
@@ -2207,7 +2211,9 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     p.write(row.second.name)
     p.write(", ")
     p.write_number(row.second.bytes)
-    p.write(" bytes\n")
+    p.write(" bytes, ")
+    p.write_number(row.second.reached)
+    p.write(" with what it calls\n")
     w.say_side(&p, &row, &row.second)
     say_compared(&p, "alone", row.alone, first.alone.middle)
     say_compared(&p, "waiting", row.chained, first.chained.middle)
@@ -2326,6 +2332,7 @@ struct ToldEvents { instructions: fixed64? jumps: fixed64? wrong: fixed64? fills
 struct ToldSide {
   name: [u8]
   bytes: u32
+  reached_bytes: u32   // Those of all that it calls too.
   no_model: [u8]   // Why the model has no price for one of its loops, which has `null` there.
   alone: ToldLoop
   waiting: Json.Perhaps(ToldLoop) = Json.Perhaps(of = [])
@@ -2414,6 +2421,7 @@ positional fn told_side(w: &Work, room: &Supplies.Supply, row: &Row, side: &Side
   return ToldSide(
     name = side.name,
     bytes = side.bytes,
+    reached_bytes = side.reached,
     no_model = side.why,
     alone = told_loop(&w, side.alone, row.empty, side.usual),
     waiting = waiting,

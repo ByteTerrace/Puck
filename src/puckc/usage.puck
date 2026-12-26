@@ -92,7 +92,7 @@ const lines: [Line] = [
   (
     "check",
     false,
-    "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--why] [--say] [--reference <dir>]"
+    "puckc check <path>... [--fix] [--json] [--each] [--web] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
   ),
   (
     "check",
@@ -127,6 +127,12 @@ const lines: [Line] = [
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
   ),
+  (
+    "check",
+    false,
+    "                                          --invited gives the code of the blocks the copies that the price"
+  ),
+  ("check", false, "                                          model puts in the place of calls, as a program has it."),
   (
     "check",
     false,

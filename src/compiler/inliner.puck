@@ -126,6 +126,7 @@ export struct Own {
   circles: bool = false  // A call of it stands in what it calls itself.
   runs: bool = false    // A function that runs calls it.
   given: u32 = 0        // Where the ranges of what all calls hand over begin, from 1, or 0.
+  eager: Spans.Span = Spans.Span()  // The calls of it in [Work.eager].
   is_made: bool = false     // Whether [make] is done with it,
   is_wanted: bool = false   // and [bring] has made it again.
   was_little: bool = false  // What [grows_little] said when the function that is made again was made,
@@ -150,6 +151,7 @@ export struct Work {
   invited: &[[u32]]
   guests: &[u32]
   turn: Lists.List(u32)        /// The functions, each behind those that it calls, once [gather] is done.
+  eager: Lists.List(u32)       // By function what [note_eager] says of the calls in it: four times the symbol, and it.
 }
 
 // What [together] found out about a function, and its code.
@@ -731,6 +733,12 @@ positional fn make(
       own.hands_on = numbers.get(2) == 1
       let code = keys.codes[symbol] else KeptSteps.Code()
       if numbers.get(3) == 1 { count_copies(&m, &w.all, own, Pir.Function(), code.calls) }
+      let from = w.eager.count
+      for k in 4..numbers.count {
+        let one = numbers.get(k) else { break }
+        c.rows.push(&w.eager, wrap(4 * keys.symbol_at(one / 4)) | (one % 4))
+      }
+      own.eager = Spans.since(at = from, end = w.eager.count)
       w.asked[symbol] = Asked(
         symbols = c.rows.copy(keys.names.met.used()),
         answers = c.rows.copy(w.answers.used()),
@@ -750,8 +758,12 @@ positional fn make(
   own.hands_on = done.hands_on
   if done.everywhere { count_copies(&m, &w.all, own, done.f, []) }
   if goes_in_any(own) { keys.keep_first(&c, done.f) }
-  let numbers = stack([own.size, bit(own.leaf), bit(own.hands_on), bit(done.everywhere)])
-  keys.give(&store, &m, row, numbers, done.changed)
+  note_eager(&c, &m, &w, &own, done.f)
+  if not keys.keeps { return }
+  let numbers = stack(Lists.List(u32))
+  c.rows.push_all(&numbers, stack([own.size, bit(own.leaf), bit(own.hands_on), bit(done.everywhere)]))
+  for one in own.eager.each(w.eager.used()) { c.rows.push(&numbers, wrap(4 * keys.place(one / 4)) | (one % 4)) }
+  keys.give(&store, &m, row, numbers.used(), done.changed)
 }
 
 // Has the steps of those that may go into the function of the last key be there.
@@ -1089,6 +1101,91 @@ positional fn goes_in(w: &Caller, own: Own) -> bool {
   if size <= always or not fits { return size <= always }
   if own.leaf and size <= in_loop and w.inner != nowhere { return true }
   return not w.thin and size <= largest and (if w.again then own.was_little else grows_little(own))
+}
+
+// How many arguments make a call one that hands over a lot.
+const many: u32 = 4
+const is_turned: u32 = 1
+const is_laden: u32 = 2
+
+// Notes in [Work.eager] which calls that are left in [f] stand in a loop, and which hand over a lot: that is where a
+// copy in their place often pays. A function with neither has no row there.
+positional fn note_eager(c: &Edited.Code, m: &Pir.Module, w: &Work, own: &Own, f: Pir.Function) {
+  let from = w.eager.count
+  let steps = f.steps.each(m.steps.used())
+  let regions = f.regions.each(m.regions.used())
+  // The last step of the loop that stands around all others which go on.
+  var end: u32 = 0
+  for k in 0..length(steps) {
+    let step = steps[k]
+    if step.op == .loop and k >= end { end = (regions[step.region] else Pir.Region()).end }
+    if step.op != .call { continue }
+    let traits = (if k < end then is_turned else 0) | (if step.operands.count >= many then is_laden else 0)
+    if traits == 0 { continue }
+    var is_there = false
+    for at in from..w.eager.count {
+      let had = w.eager.get(at) else { break }
+      if had / 4 != step.symbol { continue }
+      let _ = w.eager.set(index = at, item = had | traits)
+      is_there = true
+    }
+    if not is_there { c.rows.push(&w.eager, wrap(4 * step.symbol) | traits) }
+  }
+  own.eager = Spans.since(at = from, end = w.eager.count)
+}
+
+// Calls in a loop, with many arguments, both, and neither.
+const eager_sample: [u8] = """
+module m
+
+fn @main(%n: u32) -> () effect node {
+  %one = const u32 1
+  call @plain(%n)
+  call @laden(%n, %n, %n, %n)
+  %i.3 = loop bound 8 ends carry(%i: u32 = %n) -> (u32) {
+    call @turned(%i)
+    call @both(%i, %i, %i, %i)
+    %i.2 = add.wrap %i, %one
+    %more = lt %i.2, %n
+    next %i.2 while %more
+  }
+  call @plain(%n)
+  return
+}
+
+"""
+
+/// How much more likely than another one a copy pays in the place of the calls of [callee] in [caller]: 1, twice that
+/// in a loop, and twice that where the call hands over a lot.
+export positional fn eagerness(w: &Work, caller: u32, callee: u32) -> u32 in 1..=4 {
+  let own = w.all[caller] else { return 1 }
+  for one in own.eager.each(w.eager.used()) {
+    if one / 4 != callee { continue }
+    let turned: u32 in 1..=2 = if one & is_turned != 0 then 2 else 1
+    return if one & is_laden != 0 then 2 * turned else turned
+  }
+  return 1
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let c = stack(Edited.Code)
+  c.rows.open(&arena.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  let more = "\nfn @plain(%a: u32) -> () effect node {\n  return\n}\n\nfn @turned(%a: u32) -> () effect node {\n  return\n}\n"
+  let laden = "\nfn @laden(%a: u32, %b: u32, %c: u32, %d: u32) -> () effect node {\n  return\n}\n"
+  let both = "\nfn @both(%a: u32, %b: u32, %c: u32, %d: u32) -> () effect node {\n  return\n}\n"
+  let text = c.rows.joined([eager_sample, more, laden, both])
+  PirText.read(source = text, to = &m, told = &told, from = &arena.source)
+  let w = stack(Work)
+  w.all = c.rows.zeros(m.symbols.count)
+  let main = m.find("main") else 0
+  let own = &w.all[main] else { return }
+  note_eager(&c, &m, &w, &own, m.functions.get(0) else Pir.Function())
+  eagerness(&w, main, m.find("plain") else 0) == 1 and eagerness(&w, main, m.find("both") else 0) == 4
+  eagerness(&w, main, m.find("turned") else 0) == 2 and eagerness(&w, main, m.find("laden") else 0) == 2
 }
 
 // ---- One decision against the limits

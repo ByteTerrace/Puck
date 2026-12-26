@@ -36,8 +36,8 @@ The [key of the machine code](../src/compiler/kept_code.puck) is of the steps af
 code may ask of the functions, tables and system calls that these name. Making it sees no more than
 that of the rest of the module. The pack also has the times that decide which loops run on several
 cores, each under all the code that the turns of the loop reach. A trial of such a loop takes functions
-from the same pack. And it has the prices that decide which calls get a copy of the function that they call, each
-under the steps of both functions and what these name.
+from the same pack. What decides which calls get a copy of the function that they call is
+[kept for all](#functions-inside-of-others).
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 A page of the reference is one more product of the same store. Its key is of
@@ -212,12 +212,16 @@ the calling function dearer by more than 15 percent and by more than a cycle.
 
 - Nobody counts how the branches and loops of a program go, so the price is that of the dearer way, with 20 elements
   where nothing says how many there are. All else that the function calls counts as a call of nothing.
-- The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 8192
-  steps more. So the calls of a world are all weighed, or nearly, and of a large program only those between small
-  functions.
+- The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 4096
+  steps more. A call in a loop counts as half the work, and so does one that hands over four arguments or more. So most
+  calls of a world are weighed, and of a large program about one in twenty-five. A build says how many
+  with `PUCK_KEPT=1`.
+- A price is kept under the code of both functions, for all commands and beside what is known of the lines with `=>`.
+  The [seed](../bootstrap/seed/README.md) has those of the library, the node, the launcher, the compiler and the worlds
+  of the checkout.
 - The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
   is not enough, those go in first that save the most cycles.
-- `check` tries its blocks with what the limits say alone.
+- `check` tries its blocks with what the limits say alone, and with `--invited` with the copies too.
 
 ### Loops on several cores
 

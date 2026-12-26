@@ -3,8 +3,10 @@
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
 It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too.
+With `--invited` their code has the copies that the [price model](../../src/compiler/invited.puck) puts in the place of
+calls, as a linked program has it. Without it nothing tries those, so take it before a merge.
 
-    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
+    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
