@@ -304,7 +304,7 @@ const lines: [Line] = [
   (
     "times",
     true,
-    "                                          which are slower than spec/times.txt. Exit 1 if any are slower."
+    "                                          which are slower than spec/times.txt. Exit 1 if one is slower or has no line there."
   ),
   ("times", true, "                                          --keep writes the new times instead."),
   (
