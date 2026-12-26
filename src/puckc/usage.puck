@@ -634,7 +634,7 @@ const lines: [Line] = [
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
-  ("measure", false, "              [--baseline] [--tsc] [--near] [--seed n] [--budget s] [--json]"),
+  ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
     "measure",
     false,
@@ -680,7 +680,22 @@ const lines: [Line] = [
     false,
     "                                          few calls that what they read stays in the first cache, as the model"
   ),
-  ("measure", false, "                                          has it, if one call does. --seed n draws other cases"),
+  (
+    "measure",
+    false,
+    "                                          has it, if one call does. The time of a row is the mean over"
+  ),
+  (
+    "measure",
+    false,
+    "                                          n places of its code, its records and its stack (--places, 1 to 16,"
+  ),
+  (
+    "measure",
+    false,
+    "                                          8 without it), beside how far another run may lie by how far these"
+  ),
+  ("measure", false, "                                          are apart. --seed n draws other cases and places"),
   (
     "measure",
     false,

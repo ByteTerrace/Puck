@@ -67,11 +67,16 @@ export struct Side {
   name: u32 = 0          /// Its name in the module of the bench.
   flood: u32 = 0         /// The block of the loop in which no call waits, from 1, or 0 where there is none.
   chain: u32 = 0         /// The same for the loop in which each call waits for the answer of the one before.
-  usual: u64 = 0         /// The picoseconds of a call by the price model: usually,
+  /// The picoseconds of a call by the price model, as a clock finds them: usually, where no call waits for another and
+  /// they overlap ([Costs.overlapped]), without what the loop around nothing takes,
+  usual: u64 = 0
   chained: u64 = 0       /// where each call waits for the one before,
-  longest: u64 = 0       /// and at the longest. The greatest number says that nobody knows.
+  longest: u64 = 0       /// and at the longest, in the first loop. The greatest number says that nobody knows.
   bytes: u32 = 0         /// The bytes of its code.
 }
+
+/// The byte [at] of all records, where the address of the function [name] lies.
+export struct Led { at: u64 name: [u8] }
 
 /// What is timed. It is large and stays where it is while it is open.
 export struct Bench {
@@ -103,6 +108,7 @@ export struct Bench {
   records: &[u8]                 // A record for each case, whose addresses are not yet those of a buffer.
   fixes: Lists.List(u32)         // Where records have an address of their own buffers,
   fixed: &[Spans.Span]           // and which of these are of each case.
+  led: Lists.List(Led)           // Where records have the address of a function.
 }
 
 /// Opens [b], which holds nothing. Returns `false` if the system gives no memory.
@@ -520,6 +526,14 @@ positional fn words(b: &Bench) -> u32 {
   return all
 }
 
+// The price of a turn of the loop in the block [block], usually or at the longest, or the greatest number.
+positional fn turn_of(b: &Bench, block: u32, longest: bool) -> u64 {
+  let nobody = greatest(u64)
+  let place = b.cost.place_of(b.code.desk.blocks.get(sat(i64(block) - 1)) else 0) else { return nobody }
+  let took = b.cost.overlapped(place, longest)
+  return if b.cost.is_endless or b.cost.is_wrong then nobody else took
+}
+
 /// Makes the code. What each side does for the [cases] says how its code usually goes, as a `workload` says it to the
 /// price model, and [took] gets the steps that the first side took for each case, as far as it has room. With
 /// [baseline] the code is that for every processor, also where this one has code of its own. Returns `false`, and tells
@@ -578,18 +592,22 @@ export positional fn make(
   b.cost.tell(passed)
   let nobody = greatest(u64)
   let words = min(b.words(), 63)
+  // The clock takes off what the loop around nothing takes, and so do the prices.
+  let around = (b.sides.get(b.asked) else Side()).flood
+  let empty = b.turn_of(around, false)
+  let empty_longest = b.turn_of(around, true)
   for k in 0..b.asked {
     var made = b.sides.get(k) else { break }
     made.usual = nobody
     made.chained = nobody
     made.longest = nobody
     if let place = b.cost.place_of(made.name) {
-      b.cost.renew(elements = 0, turns = 0)
-      let usual = b.cost.time(place, false)
-      if not b.cost.is_endless and not b.cost.is_wrong { made.usual = usual }
-      b.cost.renew(elements = 0, turns = 0)
-      let longest = b.cost.time(place, true)
-      if not b.cost.is_endless and not b.cost.is_wrong and usual != nobody { made.longest = max(usual, longest) }
+      let usual = b.turn_of(made.flood, false)
+      if usual != nobody and empty != nobody { made.usual = sat(usual - empty) }
+      let longest = b.turn_of(made.flood, true)
+      if longest != nobody and empty_longest != nobody and made.usual != nobody {
+        made.longest = max(made.usual, sat(longest - empty_longest))
+      }
       b.cost.renew(elements = 0, turns = 0)
       let chained = b.cost.chained(place, words)
       if not b.cost.is_endless and not b.cost.is_wrong { made.chained = chained }
@@ -673,12 +691,22 @@ export positional fn lay_out(b: &Bench, cases: &Workloads.Cases, told: &Texts.Wr
         told.write("a case hands over the address of a function that has no code here")
         return false
       }
-      Views.write_number(&record, if one.is_given then b.place_of(one.at) else sat(b.stack_at + one.at), 8, there)
+      let own = if one.is_given then b.place_of(one.at) else u32(sat(b.stack_at + one.at))
+      Views.write_number(&record, own, 8, there)
+      room.push(&b.led, Led(at = sat(begins + own), name = name))
     }
     b.fixed[k] = Spans.since(at = first, end = b.fixes.count) else { break }
   }
   if room.short { told.write("the system gives no memory for the records of the cases") }
   return not room.short
+}
+
+/// Has the records hand over the functions of [image], which has the same code as [Bench.image].
+export positional fn lead(b: &Bench, image: u32) {
+  for one in b.led.used() {
+    let there = &b.records[one.at..] else { break }
+    Views.write_number(&there, 0, 8, b.code.function_at(image, one.name))
+  }
 }
 
 // Where the number [lane] of what the call takes lies in a record.
