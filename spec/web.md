@@ -34,7 +34,8 @@ The page opens the first world of `plays`. `?world=<folder>` opens another one w
 world alone. `seed=<hex>` begins it again with that seed. `replay=<name>` shows the [replay](input.md#10-replays)
 `<name>.replay` that lies beside the world, apart from what the browser keeps of it. `alone` takes one thread and `low` the form of the code for
 every browser, as a check of both. A parameter with the name of a data input, such as `words=-warp+1+3`,
-gives the world these words.
+offers the world these words: the page asks before it gives them, as for any other data, unless the player took the same
+ones before.
 
 ## 2. Memory
 

@@ -117,7 +117,7 @@ off       field
 100       u32 flags               bit 0 'record' (spec/input.md §2), bit 1 'follow': the worlds take the plans that host.edit names,
                                   bit 2 'network': the world in the window may send and get datagrams (spec/input.md §9),
                                   bit 3 'beside': the first four worlds that run by themselves are parts of the window (spec/input.md §7),
-                                  bit 4 'apart': the worlds of a replay leave no entry in the index (spec/input.md §10); all other bits zero
+                                  bit 4 'apart': the worlds of a replay leave no entry in the index, and without bit 1 nothing at all (spec/release.md §4); all other bits zero
 104       u64 ticks               ticks the fastest world takes, with no clock, before the node ends; 0 until it is quit
 112       u64 frames              frames the window draws, without a wait for the display, before the node ends; 0 until it is quit
 120       D   replay              hash of the text whose players play all worlds (spec/input.md §10), or zero for live devices
