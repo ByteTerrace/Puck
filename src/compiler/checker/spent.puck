@@ -5976,7 +5976,8 @@ positional fn run(c: &Checking.Checking, w: &Work, by: u32) {
   c.draft.code.room.push_all(&gets, w.gets.used())
   c.draft.code.room.push_all(&given, w.given.used())
   c.draft.code.room.push_all(&runs, w.runs.used())
-  // What the function has put in place by then.
+  // What the function has put in place by then, of which the call before ended nothing.
+  w.gone = 0
   w.took.clear()
   w.took_all = 0
   w.took_some = 0
