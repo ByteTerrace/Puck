@@ -1,6 +1,6 @@
 /// Encodes, validates, and applies TickInput records and the replays that are made of them (`spec/input.md` §2).
 module Inputs
-import BitWords
+import BitSets
 import Identities
 import Plans
 import Readers
@@ -133,7 +133,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
 positional fn questions(p: &Plans.Plan, r: &Readers.Reader) -> Refusals.Why {
   let count = Readers.half(r = &r)
   if count == 0 { return .none }
-  let asked = stack([u64; (greatest(u16) + 1) / bits(u64)])      // A function has at most as many rows as a u16 counts.
+  let asked = stack(BitSets.Set(greatest(u16)))      // A function has at most as many rows as a u16 counts.
   var last: u32 = 0
   for i in 0..count {
     let index = r.half()
@@ -146,11 +146,10 @@ positional fn questions(p: &Plans.Plan, r: &Readers.Reader) -> Refusals.Why {
     if index < last { return .command_order }
     if index > last {
       let before = &p.answers[last] else { return .absent }
-      for k in 0..min(before.askers / bits(u64) + 1, length(asked)) { asked[k] = 0 }
+      asked.remove_range(at = 0, count = before.askers)
       last = index
     }
-    let is_new = BitWords.add(to = asked, number = asker) else { return .absent }
-    if not is_new { return .command_order }
+    if not asked.add(asker) { return .command_order }
     let why = p.takes_question(i = index, question = question)
     if why != .none { return why }
   }
@@ -439,7 +438,7 @@ property(functions: [u8; 3], rows: [u32; 3], numbers: [u64; 3], near: bool) {
 }
 
 // Has a plan with two functions, the first one with [tried_rows] and the other with [second] rows, judge the input of tick 1.
-fn asked_of(input: [u8], second: u32) -> Refusals.Why {
+fn asked_of(input: [u8], second: u32 in 0..=greatest(u16)) -> Refusals.Why {
   let p = stack(Plans.Plan)
   let answers = stack([Plans.Answer; 2])
   answers[0].askers = tried_rows[0]
