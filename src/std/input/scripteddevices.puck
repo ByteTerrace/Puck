@@ -475,7 +475,7 @@ positional fn put_two(out: &[u8; 128], at: u32 in 0..=100, x: i16, y: i16) {
   store(i16, &out[at..][0..2], x)
   store(i16, &out[at + 2..][0..2], y)
 }
-positional fn put_pad(out: &[u8; 128], at: u32 in 0..=100, touch: GamepadReports.Touch) {
+positional fn put_touchpad(out: &[u8; 128], at: u32 in 0..=100, touch: GamepadReports.Touch) {
   if touch.is_down { put_two(&out, at, i16(i32(touch.x) - 32768), i16(32767 - i32(touch.y))) }
 }
 positional fn put_sensors(p: &Played, out: &[u8; 128], at: u32 in 0..=90, turns_back: bool) {
@@ -498,11 +498,11 @@ positional fn compose_first(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   out[11] = u8(min(trigger_of(r.left_trigger, 8, 202), 255))
   out[12] = u8(min(trigger_of(r.right_trigger, 8, 202), 255))
   if r.touch_left.is_down {
-    put_pad(&out, 16, r.touch_left)
+    put_touchpad(&out, 16, r.touch_left)
   } else {
     put_two(&out, 16, Controls.lower(r.left), up(r.left))
   }
-  put_pad(&out, 20, r.touch)
+  put_touchpad(&out, 20, r.touch)
   put_sensors(&p, &out, 28, true)
   return 64
 }
@@ -546,9 +546,9 @@ positional fn compose_second(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
   store(u16, &out[8..10], u16(min(trigger_of(r.right_trigger, 256, 32768), 65535)))
   put_two(&out, 10, Controls.lower(r.left), up(r.left))
   put_two(&out, 14, Controls.lower(r.right), up(r.right))
-  put_pad(&out, 18, r.touch_left)
+  put_touchpad(&out, 18, r.touch_left)
   store(u16, &out[22..24], r.touch_left.force / 2)
-  put_pad(&out, 24, r.touch)
+  put_touchpad(&out, 24, r.touch)
   store(u16, &out[28..30], r.touch.force / 2)
   store(u32, &out[30..34], p.micros)
   put_sensors(&p, &out, 34, false)
@@ -569,8 +569,8 @@ positional fn compose_deck(p: &Played, out: &[u8; 128]) -> u32 in 0..=128 {
       | bit(has(&p, .right_stick_touch), 47)
       | bit(has(&p, .quick), 50)
   store(u64, &out[8..16], raw)
-  put_pad(&out, 16, r.touch_left)
-  put_pad(&out, 20, r.touch)
+  put_touchpad(&out, 16, r.touch_left)
+  put_touchpad(&out, 20, r.touch)
   put_sensors(&p, &out, 24, false)
   store(u16, &out[44..46], u16(min(trigger_of(r.left_trigger, 256, 32768), 65535)))
   store(u16, &out[46..48], u16(min(trigger_of(r.right_trigger, 256, 32768), 65535)))

@@ -44,7 +44,7 @@ export const touches_most: u32 = 12
 export const presses_most: u32 = 8
 
 /// What touches.
-export enum Sort: u8 { none = 0 mouse = 1 finger = 2 pen = 3 right_pad = 4 left_pad = 5 }
+export enum Sort: u8 { none = 0 mouse = 1 finger = 2 pen = 3 right_touchpad = 4 left_touchpad = 5 }
 
 /// A finger, the tip of a pen, or the mouse while its left button is down and the world does not have it for itself.
 /// The place is a part of the picture of the world, or of the touchpad, from its upper left corner on.
