@@ -15,11 +15,11 @@ export struct Datagram {
   bytes: [u8; bytes_most]
 }
 
-/// The datagrams of a tick. [port] is where the world wants to be reached, or 0 while it wants none, and [near] says
-/// that nobody but this machine is to reach it there. In the datagrams that came both say nothing.
+/// The datagrams of a tick. [port] is where the world wants to be reached, or 0 while it wants none, and [loopback]
+/// says that nobody but this machine is to reach it there. In the datagrams that came both say nothing.
 export struct Batch {
   port: u16 = 0
-  near: bool = false
+  loopback: bool = false
   count: u32 in 0..=datagrams_most = 0
   datagrams: [Datagram; datagrams_most]
 }

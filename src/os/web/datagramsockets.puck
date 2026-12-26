@@ -1,52 +1,87 @@
-/// Implements [DatagramSockets] in a browser through a WebSocket to the page's UDP relay. Open the page with `?network`
-/// to request networking. With `near = true`, the relay sends and receives UDP datagrams only on the server's machine
-/// (`spec/web.md` §10).
+/// Implements [DatagramSockets] in a browser through a WebSocket to the page's UDP relay (`spec/web.md` §10). Open the
+/// page with `?network` to request networking. With `loopback`, the relay sends and receives UDP datagrams only on the
+/// server's machine.
+///
+/// The page binds the port only once its WebSocket is connected, and a browser does not say why one closed. So [open]
+/// cannot tell a port that is taken: until the WebSocket is open, and after it closed, [send] says
+/// [Udp.Failure.unavailable] and its datagrams are lost. The page connects anew on the first send more than a second
+/// after its last attempt.
 raw module WebDatagramSockets implements DatagramSockets
 import Datagrams
+import Udp
 
 foreign c {
   fn find(name: ptr) -> ptr
-  // Both page callbacks take a [Datagrams.Batch]. The sender returns a success flag and the receiver a count.
-  // Neither result is needed here. Sending is best effort and the batch already contains the receive count.
+  // Both page callbacks take a [Datagrams.Batch]. The sender returns 1 if the WebSocket took the datagrams and 0 if it
+  // is not open, and the receiver a count, which the batch has too. The page connects its WebSocket to the port and
+  // the reach of the batch that it is sent, and to none for port 0.
   fn move(batch: ptr) -> u32
 }
 
-// Cache both function addresses here. The page owns the WebSocket and its queue.
-struct Socket { send: ptr receive: ptr }
+// The page callbacks, and the port and the reach of [open]. The page owns the WebSocket and its queue.
+struct Socket { send: ptr receive: ptr port: u16 loopback: bool is_open: bool }
 
-/// Passes the [Datagrams.Batch] at [batch] to the page to configure the relay and send any datagrams. Looks up both
-/// page callbacks until it finds the sender, then reuses the addresses in [socket]. Port 0 disconnects the relay.
-///
-/// If the WebSocket closes, the page automatically retries on the first [send] more than a second after the last
-/// connection attempt, provided the port is still nonzero. Changing the port or `near` takes effect immediately.
-/// Reconnecting or changing either setting clears the receive queue. Outgoing datagrams are lost while the sender is
-/// unavailable or the WebSocket is still connecting.
-export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
+// Has the page connect its WebSocket to [port] with [loopback], or to none for port 0, and send what [batch] has.
+// Returns whether the WebSocket took the datagrams.
+positional fn hand(own: &Socket, batch: ptr, port: u16, loopback: bool) -> bool {
+  let given = stack(Datagrams.Batch)
+  if batch != null { given = Datagrams.Batch(batch) }
+  given.port = port
+  given.loopback = loopback
+  return move(at = own.send, batch = address(given)) != 0
+}
+
+// The socket fits the buffer that the caller keeps for it.
+example { size(Socket) <= 64 }
+
+/// Does what [DatagramSockets.open] says. Returns [Udp.Failure.unavailable] if the page has no relay.
+export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
   let own = &Socket(address(socket))
   if own.send == null {
     let all = host.sym(library = "page", symbol = "find")
-    if all == null { return }
+    if all == null { return u32(Udp.Failure.unavailable) }
     own.send = find(at = all, name = "send_datagrams")
     own.receive = find(at = all, name = "receive_datagrams")
+    if own.send == null or own.receive == null {
+      own.send = null
+      return u32(Udp.Failure.unavailable)
+    }
   }
-  if own.send != null { let _ = move(at = own.send, batch = batch) }
+  own.port = port
+  own.loopback = loopback
+  own.is_open = true
+  let _ = hand(&own, null, port, loopback)
+  return 0
 }
 
-/// Takes up to 16 queued datagrams from the page in arrival order and returns `true` if it took any. Until [send] finds
-/// the receive callback, this returns `false` without touching [batch]. Otherwise it clears the [Datagrams.Batch] at
-/// [batch] before asking the page to fill it. The page queues up to 256 datagrams and drops new arrivals while the
-/// queue is full.
-export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
+/// Does what [DatagramSockets.send] says. The page takes the port from the batch, so a copy has that of [open].
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let own = &Socket(address(socket))
-  if own.receive == null { return false }
+  if not own.is_open { return u32(Udp.Failure.closed) }
+  return if hand(&own, batch, own.port, own.loopback) then 0 else u32(Udp.Failure.unavailable)
+}
+
+/// Does what [DatagramSockets.receive] says. The page queues up to 256 datagrams and drops new arrivals while the queue
+/// is full. It drops none for being too long, since its server sends none that is.
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let came = &Datagrams.Batch(batch)
   came = Datagrams.Batch()
+  let own = &Socket(address(socket))
+  if not own.is_open { return u32(Udp.Failure.closed) }
   let _ = move(at = own.receive, batch = batch)
-  // The page writes directly to memory, outside Puck's range checks. Restore the bounds on the count and
-  // every length, including those in unused slots, before handing the whole batch to the world.
+  // The page writes directly to memory, outside Puck's range checks. Restore the bounds on the count and every length,
+  // including those in unused slots, before handing the whole batch to the world.
   came.count = min(came.count, Datagrams.datagrams_most)
   for i in 0..Datagrams.datagrams_most {
     came.datagrams[i].length = min(came.datagrams[i].length, Datagrams.bytes_most)
   }
-  return came.count != 0
+  return 0
+}
+
+/// Does what [DatagramSockets.close] says: the page closes its WebSocket, and its server the UDP socket.
+export fn close(host: Host, socket: &[u8; 64]) {
+  let own = &Socket(address(socket))
+  if not own.is_open { return }
+  let _ = hand(&own, null, 0, false)
+  own.is_open = false
 }

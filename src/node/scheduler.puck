@@ -41,6 +41,7 @@ import Views
 import InputRequests
 import ReplayedDevices
 import ReplayFiles
+import Udp
 import Xxh128
 
 // Lifecycle states documented in src/node/README.md.
@@ -2819,10 +2820,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
     put_routes(&line, &node, &p, state)
     put_players(&line, &node, &w, &p, state)
     let received = &Stages.Stage(stage()).received
-    let has_received = networked()
-        and w.index == node.front
-        and not replays()
-        and DatagramSockets.receive(host = host, socket = &Stages.Stage(stage()).socket, batch = address(received))
+    let has_received = networked() and w.index == node.front and not replays() and take_datagrams(host, &w)
     Seats.commands(
       w = &line,
       devices = &node.connected,
@@ -3051,10 +3049,93 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
     to.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
-  let datagrams = Seats.exported(p = &p, state = state, name = "datagrams")
-  if networked() and not replays() and length(datagrams) == size(Datagrams.Batch) {
-    DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams))
+  if networked() and not replays() {
+    send_datagrams(host, &w, Seats.exported(p = &p, state = state, name = "datagrams"))
   }
+}
+
+// Opens, keeps or closes the socket as the [datagrams] that w, the world in the window, exports want it, and sends them
+// (`spec/input.md` §9). A world that exports none wants no port. The log hears what changes: that a port is open, or
+// why it is not, and when sends begin to fail or go well again.
+positional fn send_datagrams(host: Host, w: &World, datagrams: [u8]) {
+  let to = &Stages.Stage(stage())
+  let has = length(datagrams) == size(Datagrams.Batch)
+  var port: u16 = 0
+  var loopback = false
+  if has {
+    let batch = &Datagrams.Batch(address(datagrams))
+    port = batch.port
+    loopback = batch.loopback
+  }
+  let now = host.now_ns()
+  let was = to.link.port
+  match Udp.follow(&to.link, port, loopback, now) {
+    keep { }
+    close {
+      DatagramSockets.close(host = host, socket = &to.socket)
+      say(host, &w, "datagrams: port # is closed", was, 0, "", "", "")
+    }
+    open {
+      let failure = Udp.Failure(DatagramSockets.open(
+        host = host,
+        socket = &to.socket,
+        port = port,
+        loopback = loopback,
+      ))
+          else .other
+      if to.link.opened(failure, now) {
+        let reach = if loopback then "this machine alone" else "other machines"
+        if failure == .none {
+          say(host, &w, "datagrams: port # is open, for $", port, 0, reach, "", "")
+        } else {
+          say(
+            host,
+            &w,
+            "datagrams: port # cannot be opened: $; it is tried again each second",
+            port,
+            0,
+            failure.said(),
+            "",
+            "",
+          )
+        }
+      }
+    }
+  }
+  if not has or not to.link.is_open { return }
+  let failure = Udp.Failure(DatagramSockets.send(host = host, socket = &to.socket, batch = address(datagrams)))
+      else .other
+  if not to.link.sent(failure) { return }
+  if failure == .none {
+    log_world(host, &w, "datagrams: sends go out again")
+  } else {
+    say(host, &w, "datagrams: sends fail: $; those that fail are lost", 0, 0, failure.said(), "", "")
+  }
+}
+
+// Moves what came to the socket into the batch of the stage, before a tick of w, the world in the window. Returns
+// whether something came. The log hears when a poll begins to fail, and when it goes well again.
+positional fn take_datagrams(host: Host, w: &World) -> bool {
+  let to = &Stages.Stage(stage())
+  if not to.link.is_open { return false }
+  let failure = Udp.Failure(DatagramSockets.receive(host = host, socket = &to.socket, batch = address(to.received)))
+      else .other
+  if to.link.received(failure) {
+    if failure == .none {
+      log_world(host, &w, "datagrams: receives work again")
+    } else {
+      say(host, &w, "datagrams: receives fail: $; what came may wait or be lost", 0, 0, failure.said(), "", "")
+    }
+  }
+  return to.received.count != 0
+}
+
+// Closes the socket once the node ends, so that the port is free for others.
+positional fn close_datagrams(host: Host) {
+  let to = &Stages.Stage(stage())
+  if not to.link.is_open { return }
+  DatagramSockets.close(host = host, socket = &to.socket)
+  to.link.is_open = false
 }
 
 // The world where the first player is on the way [way], or would be.
@@ -5158,6 +5239,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
     }
   }
   end_console(host, &node)
+  close_datagrams(host)
   node.withdraw_saves()
   while node.ended < 4 unbounded {
     let rung = node.bell
@@ -5767,6 +5849,7 @@ export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
           ring = events(),
           requests = requests,
           waits = waits,
+          unreached = Stages.Stage(stage()).link.opening,
           gave_up = node.gave_up,
         ) {
           ring_ticks(host, &node)

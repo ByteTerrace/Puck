@@ -1,0 +1,212 @@
+/// What the systems that carry UDP datagrams for a node ([DatagramSockets]) have in common, and what the node does with
+/// them: why a call failed, an IPv4 address as the systems take it, which reads a poll makes, and when the node opens
+/// its port again ([Link]). Nothing of it reaches a world but the datagrams themselves, as recorded input
+/// (`spec/input.md` §9).
+module Udp
+import Datagrams
+
+/// Why a call of [DatagramSockets] failed, which a call returns as a `u32`. Each system says which of its errors is
+/// which, and gives [other] for the rest.
+export enum Failure: u32 {
+  none = 0
+  /// Another socket has the port (`EADDRINUSE`, `WSAEADDRINUSE`, and `WSAEACCES` from a bind). Windows says the last
+  /// where the other has the port for itself, or the system keeps it for its own. There a socket of the node has its
+  /// port for itself, so that another socket cannot have one address of it, as on Linux.
+  taken = 1
+  /// The system does not let this program have the port or send there, such as a port below 1024 on Linux or a datagram
+  /// that a firewall stops (`EACCES`, `EPERM`, `WSAEACCES`).
+  refused = 2
+  /// The system has no UDP for this program now: no library, no socket, no network, or in a page no relay that carries
+  /// datagrams.
+  unavailable = 3
+  /// No route leads to the address of a datagram (`ENETUNREACH`, `EHOSTUNREACH`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`).
+  unreachable = 4
+  /// The system had no room for a datagram now, which is lost (`EAGAIN` on a send, `ENOBUFS`, `WSAENOBUFS`).
+  full = 5
+  /// The socket is not open.
+  closed = 6
+  /// The system said something that is none of these.
+  other = 7
+}
+
+/// What [failure] is, for the log, as in "port 5029 cannot be opened: another program has it".
+export fn said(failure: Failure) -> [u8] {
+  return match failure {
+    none { "nothing is wrong" }
+    taken { "another program has it" }
+    refused { "the system does not allow it" }
+    unavailable { "the system has no UDP for the game" }
+    unreachable { "no route leads to the address" }
+    full { "the system has no room for them now" }
+    closed { "the socket is not open" }
+    other { "the system refused it" }
+  }
+}
+
+/// An IPv4 address and a port as the systems take them (`sockaddr_in`). Only the port and the address are in network
+/// order, the highest byte first. The family stays in the order of the processor.
+export struct SocketAddress { family: u16 = 2 port: u16 = 0 address: u32 = 0 zero: u64 = 0 }
+
+/// The address of this machine that no other machine reaches, 127.0.0.1 (`INADDR_LOOPBACK`).
+export const loopback_address: u32 = 0x7F000001
+
+/// The [SocketAddress] of [address] and [port], both in the order of the processor, as a [Datagrams.Datagram] has them.
+/// Address 0 is each address of this machine.
+export fn socket_address(address: u32, port: u16) -> SocketAddress {
+  return SocketAddress(port = bswap(port), address = bswap(address))
+}
+
+/// The most reads that one [DatagramSockets.receive] makes. A datagram that is longer than [Datagrams.bytes_most] is
+/// read and dropped, and counts as a read, so a flood of those cannot hold up the tick. Four times a batch leaves room
+/// for that, as `DatagramServing` reads 64 for a page between two looks at its WebSocket.
+export const reads_most: u32 = 64
+
+/// Puts what a read gave behind the datagrams of [batch]: [length] is how long the datagram was, of which [room] holds
+/// the first bytes, and [from] where it came from. One that is longer than [Datagrams.bytes_most] is dropped, as one
+/// that comes when the batch is full.
+export positional fn add(batch: &Datagrams.Batch, from: SocketAddress, room: [u8], length: u64) {
+  if length > Datagrams.bytes_most { return }
+  let bytes = room[0..length] else { return }
+  batch.add(address = bswap(from.address), port = bswap(from.port), bytes = bytes)
+}
+
+example {
+  let at = socket_address(address = loopback_address, port = 5029)
+  // On a processor that puts the lowest byte first, as x86-64 and ARM64 do, port 5029 is 0x13 0xA5 in memory.
+  size(SocketAddress) == 16 and at.family == 2 and at.port == 0xA513 and at.address == 0x0100007F
+  let batch = stack(Datagrams.Batch)
+  let room = stack([u8; Datagrams.bytes_most])
+  room[0] = 'a'
+  add(&batch, at, room, 0)
+  add(&batch, at, room, 120)
+  add(&batch, at, room, 121)
+  add(&batch, at, room, 1)
+  batch.count == 3 and batch.datagrams[0].length == 0 and batch.datagrams[1].length == 120
+  Datagrams.text(datagram = batch.datagrams[2]) == "a"
+  batch.datagrams[2].address == loopback_address and batch.datagrams[2].port == 5029
+}
+
+// ---- What the node does with its socket
+
+/// The socket of a node as the node knows it: the port that the world in the window wants, whether it is open, and what
+/// the log was told last. All zeros is a node without a socket.
+export struct Link {
+  port: u16 = 0                   /// The port that the world wants, or 0 for none,
+  loopback: bool = false          /// and whether only this machine is to reach it.
+  is_open: bool = false
+  /// When a [DatagramSockets.open] that failed is tried again, on the clock of the host.
+  again_at: u64 = 0
+  opening: Failure = .none        /// What the last [DatagramSockets.open] said, which the title and the log have.
+  sending: Failure = .none        /// What the last [DatagramSockets.send] said, which the log has.
+  receiving: Failure = .none      /// And the last [DatagramSockets.receive].
+}
+
+/// What the node does with its socket before it sends what a world asks for.
+export enum Step {
+  keep          /// Nothing: it is as the world wants it, or a failed open waits to be tried again.
+  open          /// [DatagramSockets.open] at the [Link.port], which closes what was open, then [opened].
+  close         /// [DatagramSockets.close].
+}
+
+/// How long a port that could not be opened waits to be tried again: a second, in nanoseconds. A port that another
+/// program has is usually freed by a person, and an open each tick would cost a socket each time.
+export const again_after: u64 = 1000000000
+
+/// Takes the [port] and the [loopback] that a world wants at [now], and returns what to do about it. A world that wants
+/// port 0, or exports no `datagrams`, wants none, and then the log and the title forget a failure.
+export positional fn follow(link: &Link, port: u16, loopback: bool, now: u64) -> Step {
+  let is_same = port == link.port and loopback == link.loopback
+  link.port = port
+  link.loopback = loopback
+  if port == 0 {
+    link.opening = .none
+    link.sending = .none
+    link.receiving = .none
+    if not link.is_open { return .keep }
+    link.is_open = false
+    return .close
+  }
+  if is_same and (link.is_open or now < link.again_at) { return .keep }
+  return .open
+}
+
+/// Takes what [DatagramSockets.open] said at [now]. Returns whether that is news for the log.
+export positional fn opened(link: &Link, failure: Failure, now: u64) -> bool {
+  link.is_open = failure == .none
+  link.again_at = if link.is_open then 0 else sat(now + again_after)
+  let is_news = failure != link.opening or failure == .none
+  link.opening = failure
+  if link.is_open {
+    link.sending = .none
+    link.receiving = .none
+  }
+  return is_news
+}
+
+/// Takes what [DatagramSockets.send] said. Returns whether that is news for the log: a failure that another follows, or
+/// the first send that goes well after one.
+export positional fn sent(link: &Link, failure: Failure) -> bool {
+  let is_news = failure != link.sending
+  link.sending = failure
+  return is_news
+}
+
+/// The same for [DatagramSockets.receive].
+export positional fn received(link: &Link, failure: Failure) -> bool {
+  let is_news = failure != link.receiving
+  link.receiving = failure
+  return is_news
+}
+
+// A world that wants a port gets it opened, and kept while it wants the same. Another port or another reach opens anew.
+example {
+  let link = stack(Link)
+  follow(&link, 0, false, 0) == .keep
+  follow(&link, 5029, true, 0) == .open
+  opened(&link, .none, 0) and link.is_open
+  follow(&link, 5029, true, 1) == .keep
+  follow(&link, 5029, false, 2) == .open
+  opened(&link, .none, 2)
+  follow(&link, 5030, false, 3) == .open
+  opened(&link, .none, 3)
+  follow(&link, 0, false, 4) == .close and not link.is_open
+  follow(&link, 0, false, 5) == .keep
+}
+
+// A port that another program has is tried again a second later, and the log hears of it once, and once more when it
+// is open.
+example {
+  let link = stack(Link)
+  follow(&link, 5029, true, 100) == .open
+  opened(&link, .taken, 100) and not link.is_open and link.opening == .taken
+  follow(&link, 5029, true, 100 + again_after - 1) == .keep
+  follow(&link, 5029, true, 100 + again_after) == .open
+  not opened(&link, .taken, 100 + again_after)
+  follow(&link, 5029, true, 100 + 2 * again_after) == .open
+  opened(&link, .none, 100 + 2 * again_after) and link.opening == .none
+}
+
+// Another port is tried at once, also while a failed one waits. A world that wants none forgets the failure, and its
+// socket was not open, so nothing is closed.
+example {
+  let link = stack(Link)
+  follow(&link, 5029, true, 0) == .open
+  opened(&link, .refused, 0)
+  follow(&link, 5030, true, 1) == .open
+  opened(&link, .refused, 1) == false
+  follow(&link, 0, true, 2) == .keep and link.opening == .none
+}
+
+// Sends and receives are told when they begin to fail, when the reason changes and when they go well again.
+example {
+  let link = stack(Link)
+  not sent(&link, .none)
+  sent(&link, .unreachable)
+  not sent(&link, .unreachable)
+  sent(&link, .full)
+  sent(&link, .none)
+  received(&link, .other) and not received(&link, .other) and received(&link, .none)
+  follow(&link, 5029, false, 0) == .open
+  sent(&link, .unreachable)
+  opened(&link, .none, 0) and link.sending == .none
+}

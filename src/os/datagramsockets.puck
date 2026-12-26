@@ -1,34 +1,39 @@
-/// Exchanges UDP datagrams for the world in the window. A node without a window can do the same for the world it would
-/// display, so this interface is separate from [Os]. [LinuxDatagramSockets] and [WinDatagramSockets] use local IPv4
-/// sockets. [WebDatagramSockets] uses a UDP socket on the page's server (`spec/web.md` §10).
+/// Exchanges UDP datagrams over IPv4 for the world in the window. A node without a window can do the same for the world
+/// it would display, so this interface is separate from [Os]. [LinuxDatagramSockets] and [WinDatagramSockets] use a
+/// socket of the system. [WebDatagramSockets] uses a UDP socket on the page's server (`spec/web.md` §10).
 ///
-/// Only the tick thread calls these functions. Reuse one caller-owned 64-byte `socket` buffer, zeroed before the first
-/// call. With `--network`, the node polls [receive] before a live tick and passes the world's `datagrams` export, if
-/// present, to [send] afterward. Replays skip both calls and use recorded input (`spec/input.md` §9).
+/// A socket is [open] at a port, [send]s and [receive]s a [Datagrams.Batch] at a time, and is [close]d, as with the
+/// sockets of BSD. Each call takes the same caller-owned 64-byte `socket` buffer, zeroed before the first call. Calls
+/// on one socket must not overlap, though they can come from different threads. No call waits.
 ///
-/// Each datagram is a separate message. A [Datagrams.Batch] holds up to 16 messages of at most 120 bytes each. UDP can
-/// lose, duplicate or reorder messages. Treat the contents and the sender's address as untrusted.
+/// [open], [send] and [receive] return 0, or why they failed as a [Udp.Failure]. The system's own error says which, and
+/// [Udp.Failure.other] stands for those that have no other name.
+///
+/// A datagram has at most 120 bytes and a batch at most 16 datagrams. UDP can lose, duplicate or reorder datagrams.
+/// Treat the contents and the sender's address as untrusted. With `--network`, the node polls [receive] before a live
+/// tick and passes the world's `datagrams` export, if present, to [send] afterward ([Udp.follow]). Replays skip both
+/// calls and use recorded input (`spec/input.md` §9).
 interface DatagramSockets platform {
-  /// Requests a local UDP port and tries to send the first `count` entries of the [Datagrams.Batch] at [batch]. The
-  /// batch's `port` is the source port and the port for subsequent calls to [receive]. Each entry gives its own
-  /// destination address and port. Port 0 on the batch disables both sending and receiving.
+  /// Closes what [socket] had open, and binds it to the UDP [port] of this machine. With [loopback] only programs of
+  /// this machine reach it, at 127.0.0.1. Else it takes datagrams on each IPv4 address of the machine, and other
+  /// machines reach it. On the web, this machine is the page's server.
   ///
-  /// Set `near = true` to send and receive only on the same machine. This binds [socket] to the loopback address
-  /// `127.0.0.1`. To reach other machines, set `near = false`, which also allows reception on all local IPv4
-  /// interfaces. On the web, the local machine is the page's server.
+  /// On failure [socket] is closed. A port that another socket has is [Udp.Failure.taken], also where the other has it
+  /// on another address of the machine. Datagrams that the old socket had are lost.
+  fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32
+  /// Sends the first `count` datagrams of the [Datagrams.Batch] at [batch] in order, each to its own address and port,
+  /// from the port of [open]. The batch's own `port` and `loopback` say nothing here. Returns 0 if the system took
+  /// each, or else why the last that it did not take failed: one that fails does not keep the others back. The call
+  /// borrows [batch] only until it returns.
+  fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32
+  /// Clears the [Datagrams.Batch] at [batch], then moves datagrams that came into it in the order that they came, until
+  /// it holds 16, none is left, or it has read [Udp.reads_most]. Each gives the sender's IPv4 address and port. A
+  /// datagram of 0 bytes counts, and one longer than 120 bytes is dropped. The batch's own `port` and `loopback` stay
+  /// 0. Supply writable space for a whole batch.
   ///
-  /// Even an empty batch configures [socket]. For example, to listen on `127.0.0.1:5029` without sending anything, set
-  /// `port = 5029`, `near = true` and `count = 0`.
-  ///
-  /// Changing the port or `near` can discard queued datagrams. The call borrows [batch] only until it returns and
-  /// reports neither binding failures nor individual send failures.
-  fn send(host: Host, socket: &[u8; 64], batch: ptr)
-  /// Polls [socket] without waiting and returns `true` if it wrote any datagrams to the [Datagrams.Batch] at [batch].
-  /// Supply writable space for a whole batch. On success, read the first `count` entries in receive order. Each gives
-  /// the sender's IPv4 address and port. A zero-length payload counts as a datagram. Disregard the batch's own `port`
-  /// and `near` on input.
-  ///
-  /// Ignore [batch] on `false`. The socket may be closed, a read may have failed, or no usable datagram was available.
-  /// A call can leave more datagrams queued for the next tick.
-  fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool
+  /// A failure ends the poll, and the batch keeps what came before it. A call can leave datagrams queued for the next.
+  fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32
+  /// Closes [socket] if it is open, so that the port is free for others, and releases what [open] took of the system.
+  /// Call it once the node needs no socket any more. A closed or zeroed socket stays as it is.
+  fn close(host: Host, socket: &[u8; 64])
 }

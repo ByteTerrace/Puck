@@ -236,7 +236,8 @@ and keeps them like a save, so nothing of them leaves the browser. **Data** besi
 A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
 protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server once the
 player allows it, and that has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine
-reaches. Each binary message is a [datagram](input.md#9-datagrams-between-machines): four bytes of the address and two
+reaches (`loopback`). If that port cannot be bound, the server refuses the WebSocket with 503, which a browser does not tell
+the page, so a page knows only that its datagrams do not go. Each binary message is a [datagram](input.md#9-datagrams-between-machines): four bytes of the address and two
 of the port, the highest first, and then its bytes. The other side cannot tell such a player from one with a native node.
 The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
 answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a

@@ -522,9 +522,15 @@ without a window play nothing. What is heard never comes back into a tick.
 
 A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
 come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
-`datagrams` at which UDP port it is to be reached, and whether by this machine alone. Port 0 is none: the world then sends and gets nothing. The node opens the port, and before a
+`datagrams` at which UDP port it is to be reached, and whether by this machine alone (`loopback`). Port 0 is none: the world then sends and gets nothing. The node opens the port, and before a
 tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
 player: a replay has them, and sends and needs none.
+
+What the system answers stays out of the world. A port that cannot be opened, as one that another program has, is tried
+again each second. The log says why once, and says when the port is open, and the title of the window says it while the
+world waits for it. The log also says once when sends or receives begin to fail, and when they go well again. The node
+closes its socket when it ends. [`Udp`](../src/os/udp.puck) has these rules, and each system the
+[sockets](../src/os/datagramsockets.puck) of its own.
 
 Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
 started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
