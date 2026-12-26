@@ -20,7 +20,7 @@ place, and nothing else is.
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
-| `version` | the digest of all of it |
+| `version` | the digest of `puckc.wasm`, `launcher.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
 
@@ -69,7 +69,8 @@ every call of the page, for another thread may have moved it.
 
 Only the [helpers](abi.md#8-a-loop-on-several-cores) of a tick are workers. They share the memory, never call the page,
 and wait with `memory.atomic.wait32`. They have to be there before the program begins, as a browser starts none while
-the page works.
+the page works. Nothing stops a helper: if a loop ends early, a range behind that step still goes on to its own end
+before the tick does, and nobody uses what it did.
 
 Plain loads and stores of two workers have no order. A word that says something to another worker is written and read by
 the [atomic steps](pir.md#34-words-that-threads-share), or by `store_release` and `load_acquire`, which are
@@ -95,7 +96,8 @@ A program exports `entry`, and an image `e0`, `e1` and so on in the order of its
 | `page.*` `gpu.*` | functions of the page, which only a program takes (§5, §6) |
 
 The address of a function is its place in the table. Each thread has a table and globals of its own and places the
-images there itself, by rows that all of them read ([`Map`](../src/stub/web/launcher/map.puck)). The first section of a
+images there itself, by rows that all of them read ([`Map`](../src/stub/web/launcher/map.puck)). There are 4,096 rows for
+the images of all plans that are mapped at once, and a plan that finds none free is refused (`BUD04`). The first section of a
 module is a custom one with the name `puck`, all of it `u32`:
 
 ```
@@ -132,7 +134,7 @@ number is one that never comes. `~` marks what may let other threads run.
 | `chance(to, count)` | random bytes |
 | `heap() -> i64`, `grow_to(end) -> i32` | where free memory begins, and whether it now reaches so far |
 | `argument_of(nth, to, room) -> i64`, `variable_of(name, to, room) -> i64` | writes a word of the command or a variable, and returns its bytes or −1 |
-| `~wait(at, expected, time) -> i32`, `wake_up(at, count)` | as a futex: 0 woken, 1 another value, 2 the time is over |
+| `~wait(at, expected, time) -> i32`, `wake_up(at, count)` | as a futex: 0 woken, 1 another value, 2 the time is over. A wait can end at any time, so whoever waited looks at the word again. |
 | `begin_thread(start, given, stack) -> i32`, `begin_helper(start, given, stack) -> i32` | runs the function at `start` with `given` and a stack that ends at `stack`, as §3 says |
 | `thread_with(at) -> i64`, `count_cores() -> i32`, `level() -> i32` | the thread whose stack has that address, the cores, and the form of the code (§4) |
 | `images_at(rows, count, last, split)`, `place_image(nth) -> i32`, `take_code()` | where the images stand and what runs their loops; places one or takes it away; places what other threads have placed |
@@ -144,16 +146,17 @@ number is one that never comes. `~` marks what may let other threads run.
 | `rumble(gamepad, motors)` | the motors of a gamepad, a byte for each: the large and the small one, and those of its triggers |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
-| `send_datagrams(batch)`, `receive_datagrams(batch) -> i32` | sends the datagrams of a [`Datagrams.Batch`](../src/std/datagrams.puck), and puts those that came into one (§10) |
+| `send_datagrams(batch) -> i32`, `receive_datagrams(batch) -> i32` | sends the datagrams of a [`Datagrams.Batch`](../src/std/datagrams.puck) and returns 1 if they were handed on, and puts those that came into one and returns how many (§10) |
 | `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
-| `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
+| `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over from the beginning, where what lies behind stays. 2 and 3 make a file that is not there. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
 | `file_size_of`, `file_read`, `file_write`, `file_seek`, `file_close`, `file_move`, `file_remove`, `folder_make`, `folder_is`, `entry_name` | what their names say. `entry_name(path, folders, nth, to, room)` lists a folder, from 0 until it returns −1. |
 
 ## 6. The picture
 
 The node draws by [`Cards`](../src/gpu/cards.puck) on each system, and here [`WebCard`](../src/gpu/web/card.puck) is the
-card. Without WebGPU the node says so and stops (`NOD36`). It takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
+card. If `begin` gives 0, the node says that there is no WebGPU and stops (`NOD36`). The page gives 2 instead, says so
+itself, and the worlds go on without a picture. The card takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
 each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
 WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
 frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for
@@ -161,7 +164,7 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 
 | `gpu.` | Meaning |
 |---|---|
-| `begin() -> i32` | 1 with a card, 0 without one, 2 where no picture is wanted |
+| `begin() -> i32` | 1 with a card, 0 to stop without one, 2 to go on without a picture |
 | `program(which, shown, work)` | begins the program 0 or 1 with buffers of so many bytes |
 | `pipeline(which, vertex, count, fragment, count, how)` | its next pipeline. `how` has the blend (1 over, 2 add), 4 for a program with depth, 8 for a pass that tests it, and 16 for a kernel. |
 | `~made(which) -> i32` | whether the card took all of them |
@@ -180,7 +183,8 @@ The page says what happened, 40 bytes for each thing, and [`WebInput`](../src/os
 4   u32 way      0 it begins, 1 it moves, 2 it ends, 3 a wheel turns, 4 it is taken away, 5 the pointer is there
 8   u32 id       the finger, gamepad or button of the mouse, the place of a key, where all ones stand for every key, or a character
 12  u32 age      how many microseconds ago it was: the page and the program have clocks of their own
-16  i32 x, y     a place or a way in pixels of the picture, or the left stick from -32767 to 32767, +y down
+16  i32 x, y     a place or a way in CSS pixels, as the size of the picture has them (what is drawn has these times
+                 `devicePixelRatio`), or the left stick from -32767 to 32767, +y down
 24  u32 more     the right stick, with y in the upper half, or how hard something is touched
 28  u32 buttons  those of a gamepad, by bits in the order of a browser, or 1 the mouse, 2 a finger, 3 a pen
 32  u32 triggers how far they are pulled, the right one in the upper half
