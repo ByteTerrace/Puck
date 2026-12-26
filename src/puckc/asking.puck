@@ -58,7 +58,9 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let all = stack(Lists.List(Shell.Path))
     m.room.push(&all, Shell.Path(text = asked))
     m.room.push_all(&all, paths.used())
-    return Estimates.listing(&m, all.used(), is_upper, is_called)
+    let rule = stack(Lists.List(u8))
+    let code = Estimates.listing(&m, all.used(), is_upper, is_called, &rule)
+    return if code != 0 or rule.count == 0 then code else say_callers(&m, paths.used(), asked)
   }
   let a = stack(Answers.Answer)
   if not a.open(&m, paths.used()) { return 1 }
@@ -66,6 +68,33 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   a.flush()
   a.table.close()
   return code
+}
+
+// Says who calls the function [asked], which has code only in what they make of it.
+positional fn say_callers(m: &Shell.Shell, paths: [Shell.Path], asked: [u8]) -> u32 {
+  let a = stack(Answers.Answer)
+  if not a.open(&m, paths) { return 1 }
+  let t = &a.table
+  let name = Symbols.written(asked)
+  let all = stack(Lists.List(Symbols.Name))
+  t.names(to = &all, parameters = false)
+  let own = first(for n in all.used() where n.member == "" and text_of(&a, n) == name { n }) else { return 0 }
+  if not check(&a, &m, stack([own])) { return 1 }
+  t.settle(links = false)
+  let calls = picked(&a, own, .calls)
+  if length(calls) == 0 {
+    a.say("Nothing calls it in the programs that were read.\n")
+  } else {
+    a.say("These call it, by line, and `puckc ask <caller> --code` shows the code of a function among them:\n")
+    each_page(calls, by_path(&a), (from, to) {
+      a.say("  ")
+      say_lines(&a, calls[from..to] else [], "  ", "; ")
+      a.say("\n")
+    })
+  }
+  a.flush()
+  t.close()
+  return 0
 }
 
 positional fn page(a: &Answers.Answer, at: u32) -> Symbols.Page {

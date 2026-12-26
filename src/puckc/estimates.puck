@@ -216,8 +216,15 @@ export positional fn statement_at(s: &Sessions.Session, m: &Pir.Module, placed: 
 }
 
 /// `puckc ask <Module.function> --code [--called] [--upper]`: the machine code of a function beside its source,
-/// compiled standalone or, if [called] says so, as a program has it that calls it ([Priced.make_called]).
-export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool, called: bool) -> u32 {
+/// compiled standalone or, if [called] says so, as a program has it that calls it ([Priced.make_called]). One that
+/// takes a rule has no code to show: then only its times are said, and [rule] gets the name of that parameter.
+export positional fn listing(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  upper: bool,
+  called: bool,
+  rule: &Lists.List(u8),
+) -> u32 {
   let asked = (words[0] else Shell.Path()).text
   var dot: u64 = 0
   for k in 0..length(asked) { if asked[k] == '.' and dot == 0 { dot = k } }
@@ -247,6 +254,26 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool, 
   if Messages.say(&m, &s) { return 1 }
   let part = s.find(module) else {
     return Workspace.refuse(first = "no module found in `", second = asked, third = "`")
+  }
+  let given = rule_of(&s, part, plain(name))
+  if given != "" {
+    m.room.push_all(&rule, given)
+    let p = stack(Excerpts.Page)
+    let b = stack(Priced.Bench)
+    if not p.open(&m.system) or not b.open(&m.system, upper) { return 1 }
+    let blocks = stack(Lists.List(Workloads.Block))
+    Workloads.run(&s, part, &m.system, upper, false, plain(name), &blocks)
+    p.write(module)
+    p.write(".")
+    p.write(plain(name))
+    p.write(" has no code of its own, and none is shown here: its parameter `")
+    p.write(given)
+    p.write("` is code too, and\neach call makes a version with that in it, which goes into the caller or stays beside it.\n")
+    write_blocks(&p, &b, blocks.used())
+    Shell.say(p.text.used())
+    b.close()
+    s.close()
+    return 0
   }
   let symbol = Codes.function(&s, part, name) else {
     return Workspace.refuse(
@@ -283,6 +310,55 @@ export positional fn listing(m: &Shell.Shell, words: [Shell.Path], upper: bool, 
   b.close()
   s.close()
   return 0
+}
+
+// The first parameter of the function [name] that is a function, or nothing.
+positional fn rule_of(s: &Sessions.Session, part: u32, name: [u8]) -> [u8] {
+  let item = item_of(&s, part, name)
+  if item == nowhere { return "" }
+  let tree = &s.file_of(part)[0].tree
+  let params = tree.child(item, .Parameters)
+  if params == nowhere { return "" }
+  var at = wrap(params + 1)
+  while at < tree.node(params).next bound nowhere {
+    if tree.kind(at) == .Parameter {
+      // What a call that leaves it out takes stands behind the type.
+      var part_at = wrap(at + 1)
+      while part_at < tree.node(at).next bound nowhere {
+        if (tree.text_of(part_at)[0..3] else "") == "fn(" { return tree.own_name(at, 0) }
+        part_at = tree.node(part_at).next
+      }
+    }
+    at = tree.node(at).next
+  }
+  return ""
+}
+
+// What a call takes by each `workload`. The line before them knows of no cases: a quotient has 10 bits, and of two ways
+// nobody knows which is usual.
+positional fn write_blocks(p: &Excerpts.Page, b: &Priced.Bench, blocks: [Workloads.Block]) {
+  for one in blocks {
+    p.write("Its `workload")
+    if one.name != "" {
+      p.write(" ")
+      p.write(one.name)
+    }
+    p.write("` usually takes ")
+    if one.refused != "" {
+      p.write("no time that is known: ")
+      p.write(one.refused)
+    } else {
+      CallTimes.write(&p, one.usual, " ns")
+      p.write(", as a caller has it, or ")
+      CallTimes.write_number(&p, one.chained)
+      p.write(" ns (")
+      let core = &b.core
+      write_ratio(&p, u128(one.chained) * core.cycles, max(core.picoseconds, 1), 2)
+      p.write(" cycles) where each call waits for the answer of the one before, for ")
+      p.write(if one.shares == "" then "code without jumps" else one.shares)
+    }
+    p.write("\n")
+  }
 }
 
 positional fn say_listing(
@@ -325,29 +401,7 @@ positional fn say_listing(
     Codes.write_identity(&p, &b.linked)
   }
   p.write("\n")
-  // What the line before says knows of no cases: a quotient has 10 bits, and of two ways nobody knows which is usual.
-  for one in blocks {
-    p.write("Its `workload")
-    if one.name != "" {
-      p.write(" ")
-      p.write(one.name)
-    }
-    p.write("` usually takes ")
-    if one.refused != "" {
-      p.write("no time that is known: ")
-      p.write(one.refused)
-    } else {
-      CallTimes.write(&p, one.usual, " ns")
-      p.write(", as a caller has it, or ")
-      CallTimes.write_number(&p, one.chained)
-      p.write(" ns (")
-      let core = &b.core
-      write_ratio(&p, u128(one.chained) * core.cycles, max(core.picoseconds, 1), 2)
-      p.write(" cycles) where each call waits for the answer of the one before, for ")
-      p.write(if one.shares == "" then "code without jumps" else one.shares)
-    }
-    p.write("\n")
-  }
+  write_blocks(&p, &b, blocks)
   if with.name != "" {
     p.write("Worlds call it ")
     p.write(with.said)

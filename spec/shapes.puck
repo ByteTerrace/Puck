@@ -784,6 +784,30 @@ export fn veiled(to: &[u32], with: u32, at: u32) -> u32 {
 workload steady(with: u32, at: u32 in 0..12) { veiled(to = stack([u32; 12]), with = with, at = at) }
 workload any(with: u32, n: u32 in 1..=15) { veiled(to = stack([u32; 16])[0..n], with = with, at = n - 1) }
 
+struct Counter { count: u32 }
+
+// A row and a counter, right behind each other or with 64 bytes between them.
+struct Near { row: [u32; 12] own: Counter }
+struct Far { row: [u32; 12] gap: [u32; 16] own: Counter }
+
+/// A row that is written through a mask, and then a counter that another address leads to. Where that lies within the
+/// 64 bytes behind the start of the row, its load waits for the store. No code tells, so the model has one price for
+/// both.
+export fn veiled_beside(to: &[u32], with: u32, own: &Counter) -> u32 {
+  for i in 0..length(to) { to[i] = wrap(with ^ to[i]) }
+  wrap(own.count += 1)
+  return own.count
+}
+
+workload near(with: u32, n: u32 in 1..=12) {
+  let x = stack(Near)
+  veiled_beside(to = &x.row[0..n], with = with, own = &x.own)
+}
+workload far(with: u32, n: u32 in 1..=12) {
+  let x = stack(Far)
+  veiled_beside(to = &x.row[0..n], with = with, own = &x.own)
+}
+
 /// The sum of a row: loads, additions, and at the end the lanes of one vector.
 export fn summed(of: [u32]) -> u64 { return sum(for x in of { u64(x) }) }
 
@@ -1079,3 +1103,150 @@ export fn left_from_within(n: u64, parts: u32 in 1..=3) -> u64 {
 }
 
 workload(n: u64) { left_from_within(n = n, parts = 3) }
+
+// Whether three parts pass, one after another, which most of the numbers do not.
+fn is_whole(n: u64, parts: u32 in 1..=3) -> bool {
+  for i in 0..parts { if (n >> (16 * i)) & 3 == 0 { return false } }
+  return true
+}
+
+/// A loop that is left where the one within it runs to its end, which comes in fewer than half of the turns, and that
+/// works on where it does not. How many turns it takes says how often it works, and not how often the inner one ends
+/// so.
+export fn worked_until(n: u64, parts: u32 in 1..=3) -> u64 {
+  var x = n
+  for _ in 0..4 {
+    if is_whole(n = x, parts = parts) { return x }
+    for _ in 0..60 { x = wrap((x ^ (x >> 7)) * (n | 1)) }
+  }
+  return x
+}
+
+workload(n: u64) { worked_until(n = n, parts = 3) }
+
+// Whether the lowest of 16 bits, one part of [n], are not 0.
+fn is_part(n: u64, i: u32 in 0..=3) -> bool { return (n >> (16 * i)) & 3 != 0 }
+
+/// The same loop as `all` writes it and by hand. Both end with the first part that is 0, which one of four is, and
+/// their code is the same but for how it ends.
+export fn all_parts(n: u64, parts: u32 in 1..=4) -> bool { return all(for i in 0..parts { is_part(n = n, i = i) }) }
+
+workload(n: u64) { all_parts(n = n, parts = 4) }
+
+export fn parts_by_hand(n: u64, parts: u32 in 1..=4) -> bool {
+  for i in 0..parts { if not is_part(n = n, i = i) { return false } }
+  return true
+}
+
+workload(n: u64) { parts_by_hand(n = n, parts = 4) }
+
+// Six products that wait for each other. The lowest bit stays what it is in [x].
+fn worked_out(x: u64) -> u64 {
+  var y = x
+  for _ in 0..6 { y = wrap(y * 0x9E3779B97F4A7C15) }
+  return y
+}
+
+/// Goes by a drawn bit of each number, which is known as soon as that is loaded, or with [late] only behind six
+/// products. It has the same work either way, and as many wrong guesses: each costs as much more as the bit comes
+/// later.
+export fn guessed(of: [u64], late: bool) -> u64 {
+  var sum: u64 = 0
+  var other: u64 = 1
+  for x in of {
+    let y = worked_out(x = x)
+    if (if late then y else x) & 1 != 0 { sum = wrap(sum * 3 + y) } else { other = wrap((other ^ y) * 5) }
+  }
+  return wrap(sum + other)
+}
+
+workload soon(seed: u64) {
+  let of = stack([u64; 64])
+  for i in 0..64 { of[i] = SplitMix64.at(seed = seed, index = i) }
+  guessed(of = of, late = false)
+}
+
+workload late(seed: u64) {
+  let of = stack([u64; 64])
+  for i in 0..64 { of[i] = SplitMix64.at(seed = seed, index = i) }
+  guessed(of = of, late = true)
+}
+
+/// Where each block of 64 bytes has its spaces. The loop over them has as many turns as there are, which the bytes say
+/// only behind the comparison of the block: that loop must not be foreseen by it.
+export fn spaces(of: [u8], to: &[u8]) -> u32 where length(to) >= 64 {
+  var count: u32 = 0
+  for at in 0..length(of) / 64 {
+    let block = of[at * 64..][0..64] else { return count }
+    var left = positions(for c in block where c == ' ')
+    while left != 0 bound 64 {
+      to[count & 63] = u8(tzcnt(left))
+      wrap(count += 1)
+      left = left & (left - 1)
+    }
+  }
+  return count
+}
+
+workload(seed: u64) {
+  let of = stack([u8; 2048])
+  for i in 0..2048 { of[i] = if (SplitMix64.at(seed = seed, index = i) >> 32) % 70 == 0 then ' ' else 'a' }
+  spaces(of = of, to = stack([u8; 64]))
+}
+
+// Whether a number that five products make of [n] is 0, which no run finds.
+fn is_done(n: u64) -> bool {
+  var x = n | 1
+  for i in 0..5 { x = wrap((x ^ (x >> 9)) * (n | 1)) }
+  return x == 0
+}
+
+/// Works long unless one of two things holds. The first one does in half of the runs and the second one never, so that
+/// half of the runs work: the jump on the second one is asked in the other half alone. With the call of [is_done] apart
+/// (`measure --apart unless_done is_done`) nothing but the last passes tells that.
+export fn unless_done(n: u64) -> u64 {
+  var x = n
+  if n & 1 == 0 or is_done(n = n) {
+    for i in 0..4 { x = wrap((x ^ (x >> 9)) * (n | 3)) }
+    return x
+  }
+  for _ in 0..60 { x = wrap((x ^ (x >> 7)) * (n | 1)) }
+  return x
+}
+
+workload(n: u64) { unless_done(n = n) }
+
+/// Two things that [foretold] asks.
+export struct Item { kind: u32 other: u32 }
+
+/// Asks two things of each item. Where [Item.other] is the same as [Item.kind] the first jump foretells the second one,
+/// and where it is drawn nothing does. Both jumps stay in the code though their sides only choose a number, so the
+/// count of wrong guesses must go by them.
+export fn foretold(of: [Item]) -> u32 {
+  var sum: u32 = 1
+  for item in of {
+    var rate: u32 = 0
+    if item.kind == 1 { rate = 9 } else { rate = 4 }
+    for _ in 0..4 { sum = wrap(sum * (rate | 1) + 7) }
+    if item.other == 1 { sum = wrap(sum + rate) } else { sum = sum ^ 0x5bd1 }
+  }
+  return sum
+}
+
+workload same(seed: u64) {
+  let of = stack([Item; 256])
+  for i in 0..256 {
+    let kind = u32(SplitMix64.at(seed = seed, index = i) >> 63)
+    of[i] = Item(kind = kind, other = kind)
+  }
+  foretold(of = of)
+}
+
+workload drawn(seed: u64) {
+  let of = stack([Item; 256])
+  for i in 0..256 {
+    let bits = SplitMix64.at(seed = seed, index = i)
+    of[i] = Item(kind = u32(bits >> 63), other = u32((bits >> 62) & 1))
+  }
+  foretold(of = of)
+}

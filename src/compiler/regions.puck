@@ -168,6 +168,48 @@ positional fn decided(c: &Edited.Code, at: u32, later: u32, moved: [u32], side: 
   return if truth != 0 then .yes else .no
 }
 
+// What a branch does where it is still reached.
+struct Reached { at: u32 does: Counted }
+
+/// Counts each branch without what goes past it, for the estimate alone. Where one side of a branch decides the next
+/// one and [thread] left them apart, since what that leads to is too much to stand there twice, [Shortcuts] sends that
+/// side on. What was counted of the next one is of both sides: of `is_short or is_done(x)`, where one half is short and
+/// nothing is done, it holds in one half, and yet never where it is asked. This comes behind all passes and once, since
+/// it takes the same away each time.
+export positional fn count_reached(c: &Edited.Code) {
+  let all = stack(Lists.List(Reached))
+  for at in c.order(0) {
+    let first = c.step(at)
+    if first.op != .branch or first.other == 0 or first.mean == 0 or c.give_count(at) == 0 { continue }
+    // Only such steps may stand between them as a path goes past.
+    let moved = stack([u32; between])
+    var count: u32 in 0..=between = 0
+    var here = c.place(at).after
+    for _ in 0..between {
+      let op = c.step(here).op
+      if not op.is_comparison() and op != .complement and op != .constant and op != .prove { break }
+      if op.is_comparison() or op == .complement {
+        moved[count] = here else { break }
+        count = min(count + 1, between)
+      }
+      here = c.place(here).after
+    }
+    let later = c.step(here)
+    if later.op != .branch or later.mean == 0 { continue }
+    let yes = decided(&c, at, here, moved[0..count], first.region, true)
+    let no = decided(&c, at, here, moved[0..count], first.other, false)
+    if (yes == .open) == (no == .open) { continue }
+    let known = if yes == .open then no else yes
+    c.room.push(&all, Reached(at = here, does = left_of(first, later, yes == .open, known == .yes)))
+  }
+  for one in all.used() {
+    if let row = &c.steps.used()[one.at] {
+      row.mean = one.does.mean
+      row.wrong = one.does.wrong
+    }
+  }
+}
+
 // Has the side [side] of the step [at] go on with the steps [moved] and then the branch [later], or the side of it
 // that is known to run, and end with [results]. It gets a copy if that [stays], and else the steps themselves.
 positional fn side(

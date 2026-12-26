@@ -118,6 +118,7 @@ positional fn price(
         and (order.side == .none or order.met != 0)
     if let place = row_of(&m, call) {
       let did = stack(Workloads.Measured)
+      if is_done { Inliner.end_early(&b.code, &b.made, &m) }
       is_done = is_done and Workloads.measure(&m, &r, place, &from, &did, r.zeros(0)) and did.broken == 0
       if is_done {
         for one in order.notes.used() {

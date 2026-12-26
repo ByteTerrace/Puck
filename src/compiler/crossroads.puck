@@ -84,7 +84,6 @@ struct Search {
   arms: Lists.List(u32)        // The region of each arm, 0 for a side that is not there.
   arm_of: &[u32]               // By region the number of its arm, from 1.
   stretches: Lists.List(Stretch)
-  joined: u32                  // How many of the arms are no arms of their own ([join_alike]).
 }
 
 struct Work {
@@ -486,7 +485,6 @@ positional fn gathered(c: &Edited.Code, w: &Work, s: &Search, root: u32, facts: 
   s.tree.clear()
   s.arms.clear()
   s.stretches.clear()
-  s.joined = 0
   s.root = root
   if c.step(root).op != .branch { return false }
   s.subject = subject_of(&c, &w, root)
@@ -829,7 +827,7 @@ positional fn shares(c: &Edited.Code, w: &Work) -> [fixed64] {
 // decides which arm it is in as many cases as make [wrong] of two that are alike.
 positional fn lost(w: &Work, of: Asks, often: [fixed64]) -> fixed64 in 0..=1 {
   let usual = max(for one in often { one }) else {
-    let arms = fixed64(clamp(i64(w.main.arms.count) - w.main.joined, 1, 65536))
+    let arms = fixed64(clamp(w.main.arms.count, 1, 65536))
     return clamp(2 * wrong * (1 - 1 / arms), 0, 1)
   }
   return clamp(min(of.missed, 1 - usual), 0, 1)
@@ -858,77 +856,10 @@ const chosen_at_most: u32 = 34
 positional fn found(c: &Edited.Code, w: &Work, root: u32, asked: Asked, facts: &Facts.Facts) -> Window {
   if not gathered(&c, &w, &w.main, root, &facts) or w.main.tree.count < 3 { return Window() }
   if not compose(&c, &w, &facts) { return Window() }
-  // What is told apart is only plain once arms that are alike are one. Few searches come so far.
-  if not is_wanted(&c, &w, window(&c, &w), asked) or not join_alike(&c, &w) { return Window() }
   let to = window(&c, &w)
-  return if is_wanted(&c, &w, to, asked) then to else Window()
-}
-
-positional fn is_wanted(c: &Edited.Code, w: &Work, to: Window, asked: Asked) -> bool {
-  if to.count == 0 or c.room.short { return false }
-  return asked != .usual or (pays(&c, &w, to) and not only_chooses(&c, &w))
-}
-
-// How many arms that do nothing are compared with each other one.
-const most_alike: u32 = 4
-
-// Makes one of the arms of [Work.main] that do nothing and give the same. A search for two of seven kinds of a value has
-// an arm for each of the other five, and nobody has to tell those apart.
-positional fn join_alike(c: &Edited.Code, w: &Work) -> bool {
-  let s = &w.main
-  let width = c.give_count(s.root)
-  let is: &[u32] = c.room.zeros(s.arms.count)
-  let seen = stack(Lists.List(u32))
-  let given = stack(Lists.List(u32))
-  var joined: u32 = 0
-  for k in 0..length(is) {
-    is[k] = k
-    let region = s.arms.get(k) else 0
-    // Region 0 is that of the function, and a side that is not there.
-    let is_idle = region == 0 or all(for at in c.own(region) {
-          c.step(at).op == .yield or c.step(at).op == .constant or c.step(at).op == .prove
-        })
-    if not is_idle { continue }
-    let start = given.count
-    for nth in 0..width { c.room.push(&given, out_of(&c, s.root, region, nth) else nowhere) }
-    let own = given.used()[start..] else []
-    if length(own) != width or any(for v in own { v == nowhere }) { return false }
-    var same = nowhere
-    for n in 0..seen.count {
-      let other = given.used()[n * width..(n + 1) * width] else []
-      if length(other) == width and all(for i in 0..width { is_same(&c, own[i], other[i]) }) {
-        same = seen.get(n) else nowhere
-        break
-      }
-    }
-    if same != nowhere {
-      is[k] = same
-      set(&s.arm_of, region, sat(same + 1))
-      joined = sat(joined + 1)
-    } else if seen.count < most_alike {
-      c.room.push(&seen, k)
-      continue
-    }
-    for _ in 0..width { let _ = given.pop() }
-  }
-  if joined == 0 { return not c.room.short }
-  let made = stack(Lists.List(Stretch))
-  for one in s.stretches.used() {
-    put_stretch(&c, &made, Stretch(low = one.low, high = one.high, arm = is[one.arm] else one.arm))
-  }
-  s.stretches.clear()
-  c.room.push_all(&s.stretches, made.used())
-  s.joined = joined
-  return not c.room.short
-}
-
-// Whether two values are one, or two constants of the same number.
-positional fn is_same(c: &Edited.Code, a: u32, b: u32) -> bool {
-  let x = c.stand(a)
-  let y = c.stand(b)
-  if x == y { return true }
-  let number = Facts.number_of(&c, x) else { return false }
-  return c.type(x) == c.type(y) and is_whole(&c, x) and Facts.number_of(&c, y) == number
+  if to.count == 0 or c.room.short { return Window() }
+  let is_wanted = asked != .usual or (pays(&c, &w, to) and not only_chooses(&c, &w))
+  return if is_wanted then to else Window()
 }
 
 positional fn begin(c: &Edited.Code, w: &Work, tables: [Spans.Span], asked: Asked) {

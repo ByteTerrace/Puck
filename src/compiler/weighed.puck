@@ -704,6 +704,7 @@ positional fn work(
   Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(KeptStores.Store))
   if c.is_short() or r.short { return }
   if cases.count >= enough_cases {
+    Inliner.end_early(&c, &b.made, &m)
     let seen: &[Interpreter.Seen] = r.zeros(m.steps.count)
     let is_run = all(for name in roots.used() { count_steps(&r, &m, wrap(row_of(&m, name) - 1), &cases, &seen) })
     if is_run { Interpreter.note(&m, seen) }

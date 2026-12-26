@@ -217,7 +217,7 @@ positional fn pass(
   Regions.carry(&c)
   Loops.share(&c)
   Loops.unroll(&c, false)
-  Loops.leave(&c)
+  let _ = Loops.leave(&c)
   let _ = Guards.split(&c)
   b.turn_loops(terms, body.params, upper, is_shared)
   FourWords.run(&c, is_shared)
@@ -274,6 +274,7 @@ positional fn pass(
   // Without memory that says nothing.
   if b.failed != Pir.nowhere { return not c.is_short() }
   if length(marked) != 0 { Unused.remove(&c) }
+  Regions.count_reached(&c)
   if not Edited.write(&c, 0, &b.written) { return false }
   body.steps = b.written.steps.used()
   body.values = b.written.values.used()
