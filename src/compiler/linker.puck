@@ -142,6 +142,9 @@ export struct Linker {
   leaks_told: bool
   leaks: u32
   leak: Leaks.Why                /// What the first of them does, of the function that was made last.
+  /// Each place of the program that was linked last where a secret becomes public, a line for each: the function, and
+  /// the byte of its code at which it calls for that (`reveal` of a source).
+  reveals: Lists.List(u8)
   said_leaks: Lists.List(u8)
   crew: Crews.Crew               /// The threads for [CodeAhead], if somebody lends some.
   ahead: &[bool]                 // Of each function, by its row, whether the store has it only since [CodeAhead].
@@ -1258,6 +1261,16 @@ export positional fn link(
   // A slot that only the other target calls has its thunks here too.
   for k in 0..l.platforms.count { l.slot(&m, &p, l.platforms.used()[k] else 0) }
   if l.gather(&m, &p, next, &store, &told) == none { return false }
+  l.reveals.count = 0
+  for one in p.order.used() {
+    for x in one.fixups {
+      if not x.called or Pir.text(of = &m, symbol = x.symbol) != Routines.reveal { continue }
+      l.room.push_all(&l.reveals, Pir.text(of = &m, symbol = one.name))
+      l.room.push_all(&l.reveals, " at byte ")
+      l.room.push_number(&l.reveals, x.at)
+      l.room.push(&l.reveals, '\n')
+    }
+  }
   if not l.measure(&m, &p) { return false }
   l.join(&m, &p)
   let count = p.order.count

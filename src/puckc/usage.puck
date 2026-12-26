@@ -237,7 +237,7 @@ const lines: [Line] = [
     "                                          or <n>, until Ctrl+C. --made serves what is there already."
   ),
   ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--upper] [--reference <dir>]"),
+  ("link", false, "           [--upper] [--reference <dir>] [--reveals]"),
   (
     "link",
     false,
@@ -266,6 +266,16 @@ const lines: [Line] = [
     "                                          --reference writes the pages of the program under <dir> in the same run, as"
   ),
   ("link", false, "                                          `reference` does, and so does check."),
+  (
+    "link",
+    false,
+    "                                          --reveals lists each place of the program where a secret becomes public:"
+  ),
+  (
+    "link",
+    false,
+    "                                          the function, and the byte of its code that calls for it."
+  ),
   (
     "kept",
     false,

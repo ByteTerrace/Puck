@@ -30,6 +30,7 @@ export struct Shell {
   room: Supplies.Supply
   here: [u8]      /// The folder that the command runs in.
   tells_memory: bool  /// Whether to say after each phase what memory holds.
+  tells_reveals: bool  /// Whether `link` lists each place where a secret becomes public (`--reveals`).
   tells_kept: bool    /// Whether to say what was made and what was kept, and how long each phase took ([lap]),
   proves_kept: bool   /// whether to make again what was kept, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.

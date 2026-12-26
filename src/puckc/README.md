@@ -525,6 +525,10 @@ and the options, so a second link of the same sources reads them, finds the prog
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
 
+`link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the
+function and the byte of its code that calls for it: `reveal` of a source is a call that stays one, so the list is
+whole. `puckc ask <function> --code` shows that byte under its line.
+
 With `link --upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
 processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
 the processor or its system lacks something, it says what on stderr and ends with 1. So a program made by hand can run
