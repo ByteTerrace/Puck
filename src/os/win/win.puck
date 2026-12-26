@@ -202,6 +202,9 @@ struct Block {
   fn_varying: ptr        // NvAPI_Disp_GetVRRInfo, null if unavailable
   nvidia: u32            // NVIDIA display id
   next_ask: u32          // next ms timestamp to poll VRR state
+  // How often the display was forgotten. It goes up behind the 0 in [cycle] and before the adapter, the source or
+  // the lines change, so a reader that finds the same number before and after has read those of one display.
+  changes: u32
 }
 
 positional fn user(host: Host, symbol: ptr) -> ptr { return host.sym(library = "user32.dll", symbol = symbol) }
@@ -999,6 +1002,7 @@ fn ask_varies(s: &Block) {
 
 fn forget_display(host: Host, s: &Block) {
   store_release(u64, address(s.cycle), 0)
+  atomic_add(u32, address(s.changes), 1)
   s.varies = 0
   s.fn_varying = null
   if s.adapter == 0 { return }
@@ -1012,6 +1016,7 @@ fn forget_display(host: Host, s: &Block) {
 // 63.75 Hz with times 9 ms off.
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
+  let changes = atomic_add(u32, address(s.changes), 0)
   let cycle = load_acquire(u64, address(s.cycle))
   let whole = s.lines
   if cycle == 0 or whole == 0 { return false }
@@ -1020,6 +1025,9 @@ export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   ask.source = s.source
   if adapter(at = s.fn_scan, packet = address(ask)) != 0 { return false }
   let gone = if ask.in_blank != 0 then 0 else ask.line + u64(s.blank)
+  // The window went to another display meanwhile: the line was asked of one adapter and is counted in the lines of
+  // another, or `cycle` is that of the display before.
+  if atomic_add(u32, address(s.changes), 0) != changes { return false }
   out[0] = wrap(host.now_ns() - wrap(min(gone, whole) * cycle) / whole)
   out[1] = cycle
   out[2] = s.varies
