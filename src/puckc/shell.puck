@@ -342,6 +342,9 @@ export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
   return m.placed(path, bytes, false, false, patience, "")
 }
 
+// `DurableFiles` of the launcher has a way of its own to do this. Its drafts lie under `tmp/` of one store, whose lock
+// says who may write and clears what a crash left, and are flushed with all folders above them. Here a draft lies
+// beside its file in any folder, and its bytes are never flushed. What is left to share are the three calls of [Os].
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64, aside: [u8]) -> bool {
   if m.lacks() { return false }
   let above = folders_of(path)
