@@ -134,7 +134,7 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - What operators make of numbers without a type is exact, and is rounded once by the place that takes it: `10 * 0.21`
   goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
-- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`. That holds beside anything else and in either order. A product inside a factor yields what the product around it does, whichever factor it is: `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck). Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
+- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
@@ -762,7 +762,12 @@ the place or from what stands beside it. With neither, as in
 `let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
-It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`.
+It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` a
+quotient and a `sqrt`. Those two round inside of a formula. Where the ranges let one lie past
+[-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
+that can be next to 0: an `else` is for the divisor 0 alone. `sat(w / u)` gives the end of the type
+[instead](../cases/unit64-ends.puck), and `fixed64(w) / fixed64(u)` the whole. What the place expects
+does not reach into that `sat`.
 
 `wrap` truncates a scalar integer result to the destination width or the
 widest operand. Inner arithmetic stays exact until another wrap or

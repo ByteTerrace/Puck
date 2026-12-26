@@ -55,6 +55,22 @@ fn divided(w: unit64, u: unit64, c: bool) -> fixed64 {
   return fixed64(if c then -u else (w * 0.5) / u) else 9  // says T001 placeholder "`fixed64` and `unit64`"
 }
 
+fn quotient_converted(w: unit64, u: unit64 in 0.5..=1) -> fixed64 {
+  return fixed64((w * 9) / u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn quotient_returned(w: unit64, u: unit64 in 0.5..=1) -> fixed64 {
+  return (w * 9) / u  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn compared(w: unit64, u: unit64, a: fixed64) -> bool {
+  return w * 9 + u > a  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn compared_last(w: unit64, u: unit64, a: fixed64) -> bool {
+  return a < w * 9 + u  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
 fn converted(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w * 0.5 else fixed64(-u)) }
 
 // The quotient of a `fixed64` by a `unit64` is refused on either side of another factor.

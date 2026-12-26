@@ -16,8 +16,10 @@ positional fn arm(w: unit64, a: fixed64, n: u32) -> fixed64 {
     else { (w * 0.5) / a }
   }) else 9
 }
-positional fn literal(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then 0.5 else w / u) else 9 }
-positional fn literal_last(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w / u else 0.5) else 9 }
+positional fn literal(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then 0.5 else sat(w / u)) else 9 }
+positional fn literal_last(w: unit64, u: unit64, c: bool) -> fixed64 {
+  return fixed64(if c then sat(w / u) else 0.5) else 9
+}
 
 example { quotient(1, 0.125, true) == 0.5 }
 example { quotient(1, 0.125, false) == 4 }
@@ -54,3 +56,75 @@ positional fn rooted_first(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return s
 
 example { rooted(100, 1) == 300 and rooted_first(100, 1) == 300 }
 property(a: fixed64 in 0..=1000, w: unit64 in 0..=1) { rooted(a, w) == rooted_first(a, w) }
+
+// The one rule wherever the place is: a result, a conversion and what stands beside a `fixed64`, on either side.
+positional fn root(w: unit64 in 0..=1) -> fixed64 { return sqrt(w * 9) }
+positional fn root_converted(w: unit64 in 0..=1) -> fixed64 { return fixed64(sqrt(w * 9)) }
+positional fn root_covered(w: unit64 in 0..=1, a: fixed64) -> fixed64 { return fixed64(sqrt(w * 9) / a) else 9 }
+positional fn both(w: unit64 in 0..=1) -> fixed64 { return fixed64(sqrt(w * 9) * sqrt(w * 16)) }
+
+example { root(1) == 3 and root_converted(1) == 3 and root_covered(1, 1) == 3 and root_covered(1, 0) == 9 }
+example { both(1) == 12 }
+property(w: unit64 in 0..=1) { root(w) == root_converted(w) }
+
+positional fn below(a: fixed64, w: unit64) -> bool { return a < w * 3 }
+positional fn above(a: fixed64, w: unit64) -> bool { return w * 3 > a }
+positional fn root_above(a: fixed64, w: unit64 in 0..=1) -> bool { return sqrt(w * 9) > a }
+
+example { below(2.5, 1) and above(2.5, 1) and not above(3, 1) and root_above(2.5, 1) }
+property(a: fixed64, w: unit64) { below(a, w) == above(a, w) }
+
+positional fn sums(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let first = sqrt(w * 9) + a
+  let last = a + sqrt(w * 9)
+  return if first == last then first else 99
+}
+positional fn least(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let first = min(sqrt(w * 9), 20, a)
+  let last = min(a, 20, sqrt(w * 9))
+  return if first == last then first else 99
+}
+positional fn factors(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let first = sqrt(w * 9) * a
+  let last = a * sqrt(w * 9)
+  return if first == last then first else 99
+}
+positional fn way_first(a: fixed64, w: unit64 in 0..=1, c: bool) -> fixed64 {
+  let own = if c then sqrt(w * 9) else a
+  return own
+}
+positional fn arm_first(a: fixed64, w: unit64 in 0..=1, n: u32) -> fixed64 {
+  let own = match n {
+    0 { 0 }
+    1 { sqrt(w * 9) }
+    else { a }
+  }
+  return own
+}
+
+example { sums(1, 1) == 4 and least(5, 1) == 3 and factors(100, 1) == 300 }
+example { way_first(1, 1, true) == 3 and way_first(1, 1, false) == 1 }
+example { arm_first(1, 1, 0) == 0 and arm_first(1, 1, 1) == 3 and arm_first(1, 1, 2) == 1 }
+
+// Five is no `unit64`, so the ends are of the type that the place says too.
+positional fn clamped(a: fixed64, w: unit64) -> fixed64 {
+  let own = clamp(w * 9, 0, 5) + a
+  return own
+}
+
+example { clamped(1, 1) == 6 and clamped(1, -1) == 1 }
+
+positional fn lanes(v: unit64x2, a: fixed64x2) -> fixed64x2 {
+  let own = v * 9 + a
+  return own
+}
+
+example { lanes((1, 0.5), (1, 2)) == (10, 6.5) }
+
+// A place for a vector says it to what stands beside another vector as well, and to a product inside of a factor.
+positional fn lanes_beside(v: unit64x3, a: fixed64x3) -> fixed64x3 { return max(a, v * (v * 9)) }
+positional fn lanes_inside(v: unit64x3) -> fixed64x3 { return v * (v * 9) }
+positional fn lanes_converted(v: unit64x3, a: fixed64x3) -> fixed64x3 { return fixed64(sqrt(v * (v * 9))) + a }
+
+example { lanes_beside((1, 0, -1), (0, 5, 10)) == (9, 5, 10) and lanes_inside((1, 0, -1)) == (9, 0, 9) }
+example { lanes_converted((1, 0, -1), (0, 5, 10)) == (3, 5, 13) }

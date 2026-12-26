@@ -366,7 +366,12 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
   if Judging.is_whole(&all) and text != "" {
     let files = stack(Lists.List(Shell.Path))
     Judging.told(&m, text, &files)
+    var refused: u32 = 0
     for file in files.used() {
+      if Judging.may_say(m.read(file.text) else "", Judging.word_of(Judging.told_of(text, file.text))) {
+        refused = sat(refused + 1)
+        continue
+      }
       if Judging.check(&m, wish.puckc, wish.words, m.whole(file.text), alone, &one) {
         // The compiler stopped on it, which can be for want of memory where many run at a time.
         Shell.say(Paths.name_of(file.text))
@@ -378,7 +383,7 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
       }
       wrong = sat(wrong + 1)
     }
-    if wrong == 0 and not Judging.is_right(&all) {
+    if wrong == 0 and refused == 0 and not Judging.is_right(&all) {
       Shell.say(text)
       wrong = 1
     }
@@ -387,6 +392,7 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
       if Judging.check(&m, wish.puckc, wish.words, path, alone, &one) { continue }
+      if Judging.may_say(m.read(path) else "", one.word) { continue }
       tell(path, &one)
       wrong = sat(wrong + 1)
     }
