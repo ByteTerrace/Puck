@@ -299,6 +299,19 @@ export positional fn is_given(types: [Type], at: u32) -> bool {
   return of.holds & ~(.name | .place) == .none
 }
 
+/// Whether the compiler writes the function [f] of a module with [types] for each type that somebody asks for. Then the
+/// module itself has no code of it.
+export positional fn is_derived(types: [Type], f: Function) -> bool {
+  return is_data(types, f.gives) or any(for one in f.takes { is_data(types, one) })
+}
+
+positional fn is_data(types: [Type], at: u32) -> bool {
+  let of = types[at] else { return false }
+  if of.form != .reference { return of.form == .data }
+  let shown = types[of.of] else { return false }
+  return shown.form == .data
+}
+
 /// The type in the optional of a state that the type [at] of [types] is, or `none`.
 export positional fn held_by(types: [Type], at: u32) -> u32? {
   let of = types[at] else { return none }
