@@ -14,6 +14,7 @@
 module HttpRequests
 import Dates
 import Http
+import HttpMessages
 import Jobs
 import Lists
 import Surroundings
@@ -41,8 +42,7 @@ export struct Response {
 
 /// Returns the value of the header [name] of [response], or an empty text.
 export positional fn header(response: &Response, name: [u8]) -> [u8] {
-  for one in response.headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
-  return ""
+  return Http.header_of(response.headers, name)
 }
 
 /// Returns the host of [url], for a message.
@@ -153,7 +153,13 @@ positional fn too_long(j: &Jobs.Job, host: [u8]) -> bool {
 /// Whether a request with this response, or without one because of [why], can have another one if it is sent again.
 export positional fn is_retryable(status: u32, why: Jobs.Why) -> bool {
   if status != 0 {
-    return status == 408 or status == 429 or status == 500 or status == 502 or status == 503 or status == 504
+    let known = HttpMessages.Status(status) else { return false }
+    return match known {
+      request_timeout, too_many_requests, internal_server_error, bad_gateway, service_unavailable, gateway_timeout {
+        true
+      }
+      else { false }
+    }
   }
   return why == .unreachable or why == .late
 }
@@ -220,14 +226,19 @@ export positional fn fail_with_status(
   code: [u8],
   message: [u8],
 ) -> bool {
-  let why = match response.status {
-    304 { Jobs.Why.unchanged }
-    401, 403 { .refused }
-    404, 410 { .absent }
-    409, 412 { .unmet }
-    429, 503 { .busy }
-    400, 405, 411, 413, 414, 416 { .wrong }
-    else { .failed }
+  var why = Jobs.Why.failed
+  if let known = HttpMessages.Status(response.status) {
+    why = match known {
+      not_modified { .unchanged }
+      unauthorized, forbidden { .refused }
+      not_found, gone { .absent }
+      conflict, precondition_failed { .unmet }
+      too_many_requests, service_unavailable { .busy }
+      bad_request, method_not_allowed, length_required, content_too_large, uri_too_long, range_not_satisfiable {
+        .wrong
+      }
+      else { .failed }
+    }
   }
   let _ = j.fail(why, [what, ": the service answered ", j.room.decimal(response.status)])
   if code != "" {

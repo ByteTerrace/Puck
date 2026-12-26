@@ -302,11 +302,13 @@ positional fn read_fetch_head(c: &Connection, was_head: bool, room: &Supplies.Su
   return true
 }
 
-/// Returns the value of the header [name] of the response, or an empty text. Of several with that name it is the first.
-export positional fn header(c: &Connection, name: [u8]) -> [u8] {
-  for one in c.headers.used() { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
-  return ""
+/// Returns the value of the first of [headers] that is called [name], or an empty text. Capitals do not matter.
+export positional fn header_of(headers: [Header], name: [u8]) -> [u8] {
+  return first(for one in headers where Texts.is_same_word(a = one.name, b = name) { one.value }) else ""
 }
+
+/// Returns the value of the header [name] of the response, or an empty text. Of several with that name it is the first.
+export positional fn header(c: &Connection, name: [u8]) -> [u8] { return header_of(c.headers.used(), name) }
 
 // Receives a head and reads it. Its texts lie in the room, and stay until more comes.
 positional fn receive_head(c: &Connection, most: u64, was_head: bool, head: &HttpMessages.ResponseHead) -> bool {

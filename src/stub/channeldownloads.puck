@@ -10,25 +10,44 @@ import HttpMessages
 import Texts
 import Views
 
-/// What became of a download. Values `>= 100` match the status code of the server, or are [other] (999) for one that is
-/// not listed.
-export enum Outcome: u32 {
-  got = 0
-  /// Truncated or malformed HTTP response.
-  incomplete = 1 bad_status_line = 2 bad_field_line = 3 bad_length = 4 head_too_long = 7
+/// What became of a download.
+export enum Outcome {
+  got
+  /// The connection ended within the response.
+  incomplete
+  /// Malformed HTTP response ([HttpMessages]), or one without the length of its body.
+  bad_status_line bad_field_line bad_length head_too_long
   /// Request could not be formatted, addressed, connected, or sent.
-  unsent = 8
+  unsent
   /// Response bytes failed SHA-256 verification and were discarded.
-  wrong_digest = 9
+  wrong_digest
   /// Store read or write failed; inspect [Cas.failure].
-  store_failed = 11
+  store_failed
   /// Response exceeded the caller's byte limit.
-  too_large = 12
-  not_modified = 304 bad_request = 400 unauthorized = 401 forbidden = 403 not_found = 404 request_timeout = 408
-  gone = 410
-  too_many_requests = 429 internal_server_error = 500 bad_gateway = 502 service_unavailable = 503 gateway_timeout = 504
-  /// Any other status code.
-  other = 999
+  too_large
+  not_modified
+  not_found
+  /// Any other status of the server.
+  refused(u32 in 100..=599)
+}
+
+/// Returns the number of [outcome] for the log: that of a status, or one below 100 for what went wrong here.
+export positional fn number_of(outcome: Outcome) -> u32 in 0..=599 {
+  return match outcome {
+    got { 0 }
+    incomplete { 1 }
+    bad_status_line { 2 }
+    bad_field_line { 3 }
+    bad_length { 4 }
+    head_too_long { 7 }
+    unsent { 8 }
+    wrong_digest { 9 }
+    store_failed { 11 }
+    too_large { 12 }
+    not_modified { u32(HttpMessages.Status.not_modified) }
+    not_found { u32(HttpMessages.Status.not_found) }
+    refused(status) { status }
+  }
 }
 
 // The address of the channel's server.
@@ -139,8 +158,10 @@ fn read_head(text: [u8], body: &[u64; 1]) -> Outcome? {
   if HttpMessages.is_interim(&head) { return none }
   if head.body.framing == .chunked or head.body.framing == .until_close { return .bad_length }
   body[0] = head.body.length
-  if head.status == 200 { return .got }
-  return Outcome(head.status) else .other
+  if head.status == u32(HttpMessages.Status.ok) { return .got }
+  if head.status == u32(HttpMessages.Status.not_modified) { return .not_modified }
+  if head.status == u32(HttpMessages.Status.not_found) { return .not_found }
+  return .refused(clamp(head.status, 100, 599))
 }
 
 fn receive_head(c: &Connection) -> Outcome {
@@ -194,7 +215,7 @@ example {
 // What this client asks for beyond [HttpMessages], and how it names what that refuses.
 example {
   let body = stack([u64; 1])
-  (read_head(text = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) else .other) == .got
+  (read_head(text = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) else .unsent) == .got
   (read_head(text = "HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n", body = body) else .got) == .bad_status_line
   (read_head(text = "HTTP/1.1 200 OK\nContent-Length: 5\r\n\r\n", body = body) else .got) == .bad_status_line
   (read_head(text = "HTTP/1.1 200 OK\r\nContent-Length: 5\rX: 1\r\n\r\n", body = body) else .got) == .bad_field_line
@@ -203,7 +224,7 @@ example {
   (read_head(text = "HTTP/1.1 200 OK\r\n\r\n", body = body) else .got) == .bad_length
   (read_head(text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", body = body) else .got) == .bad_length
   (read_head(text = "HTTP/1.1 304 Not Modified\r\n\r\n", body = body) else .got) == .not_modified
-  (read_head(text = "HTTP/1.1 101 A\r\n\r\n", body = body) else .got) == .other
+  (read_head(text = "HTTP/1.1 101 A\r\n\r\n", body = body) else .got) == .refused(101)
 }
 
 // Returns up to most unread bytes (valid until the next call), or none on EOF/error.

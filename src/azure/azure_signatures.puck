@@ -24,11 +24,6 @@ export const version: [u8] = "2025-07-05"
 
 struct Pair { name: [u8] = "" value: [u8] = "" }
 
-positional fn header_of(headers: [Http.Header], name: [u8]) -> [u8] {
-  for one in headers { if Texts.is_same_word(a = one.name, b = name) { return one.value } }
-  return ""
-}
-
 /// Returns what Shared Key signs of a request to the Blob service. The [account] is the name of the account, and [size]
 /// the bytes of the body.
 export positional fn string_to_sign(
@@ -56,7 +51,7 @@ export positional fn string_to_sign(
   ]) {
     let value = if name == "" then method
         else if name == "Content-Length" then (if size == 0 then "" else j.room.decimal(size))
-        else header_of(headers, name)
+        else Http.header_of(headers, name)
     j.room.push_all(&all, value)
     j.room.push(&all, '\n')
   }

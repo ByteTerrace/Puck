@@ -277,34 +277,10 @@ positional fn get(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   put_conditions(&j, &q, &c.how)
   q.request.into = c.into
   let is_there = send(&j, &s, &q)
+  if not Storage.take_range(&j, &c, &q.response, is_there, "reading an object") { return false }
+  if not is_there { return true }
   let t = &Storage.thing_of(&c)[0]
-  let range = HttpRequests.header(&q.response, "Content-Range")
-  let total = Texts.parse_u64(text = Texts.nth_part(range, '/', 1)) else greatest(u64)
-  if not is_there {
-    if q.response.status == 416 {
-      j.clear()
-      c.got = 0
-      if total != greatest(u64) { t.size = total }
-      return true
-    }
-    return false
-  }
   describe(&j, &q.response, &t)
-  t.kind = HttpRequests.header(&q.response, "Content-Type")
-  c.got = length(q.response.body)
-  if q.response.status == 206 {
-    if not Texts.starts_with(text = range, front = j.room.joined(["bytes ", j.room.decimal(c.from), "-"]))
-        or total == greatest(u64) {
-      return j.fail(.failed, ["reading an object: the service gave another range than the one asked for"])
-    }
-    t.size = total
-    if c.got != min(length(c.into), sat(total - c.from)) {
-      return j.fail(.failed, ["reading an object: the answer is shorter than it said"])
-    }
-  } else {
-    t.size = c.got
-    if c.from != 0 { return j.fail(.failed, ["reading an object: the service gave all of it and not the range"]) }
-  }
   // The checksum is that of the whole object. One with a `-` in it is made of those of its parts.
   let sum = HttpRequests.header(&q.response, "x-amz-checksum-crc64nvme")
   let is_whole = c.from == 0 and c.got == t.size

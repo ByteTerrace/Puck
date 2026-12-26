@@ -18,6 +18,7 @@ import Admissions
 import Base64
 import Credentials
 import Http
+import HttpMessages
 import HttpRequests
 import Jobs
 import JsonRooms
@@ -911,19 +912,27 @@ positional fn wait_for_answer(j: &Jobs.Job, door: u64, host: [u8], path: [u8], p
     let head: &[u8] = j.room.zeros(16384)
     var count: u64 = 0
     let limit = min(until, sat(Surroundings.now() + 10000000000))
+    let asked = stack(HttpMessages.RequestHead)
+    var fault = HttpMessages.Fault.first_line
     for _ in 0..1000 {
-      if Texts.find(text = head[0..count], part = "\r\n\r\n") != none { break }
+      match HttpMessages.find_head(head[0..min(count, length(head))], length(head)) {
+        incomplete { }
+        too_long { break }
+        complete(bytes) {
+          fault = HttpMessages.read_request_head(head[0..bytes] else "", &asked)
+          break
+        }
+      }
       let rest = &head[count..] else { break }
       let got = Surroundings.receive(link, &rest, limit) else 0
       if got == 0 { break }
       count = min(sat(count + got), length(head))
     }
-    let text: [u8] = head[0..count]
-    let line = Texts.nth_part(text, '\r', 0)
-    let target = Texts.nth_part(line, ' ', 1)
+    let target = asked.target
     // Another page in the browser could send something here under another name (DNS rebinding).
-    let is_ours = Texts.find(text = text, part = j.room.joined(["\r\nHost: ", host, "\r\n"])) != none
-        and Texts.nth_part(line, ' ', 0) == "GET"
+    let is_ours = fault == .none
+        and (HttpMessages.field(asked.fields, "Host") else "") == host
+        and asked.method == "GET"
         and Texts.nth_part(target, '?', 0) == path
     let pairs = if is_ours then Texts.nth_part(target, '?', 1) else ""
     let body = if pairs != "" then thanks else ""

@@ -65,7 +65,7 @@ fn next_release(r: &Installs.Record, head: &Texts.Cursor, m: &Release.Manifest, 
   if code != .got {
     Terminal.say_number(
       before = "the channel gave no head (",
-      number = u32(code),
+      number = ChannelDownloads.number_of(code),
       after = "); running the installed release\n",
     )
     return false
@@ -300,7 +300,11 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
   let head = stack(Texts.Cursor)
   let code = get_head(channel = channel, known = "", head = &head)
   if code != .got {
-    Terminal.say_number(before = "refused: the channel gave no head (", number = u32(code), after = ")\n")
+    Terminal.say_number(
+      before = "refused: the channel gave no head (",
+      number = ChannelDownloads.number_of(code),
+      after = ")\n",
+    )
     Terminal.explain(text = Terminal.no_files)
     return false
   }
