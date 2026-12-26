@@ -66,6 +66,10 @@ cell first                                  // u64: what happened first
 // The first hardware thread of the core of each, plus 1. Those from 64 on count as cores of their own.
 struct Cores { of: [u8; 64] }
 cell core_table
+// Bit by bit the hardware threads below 64 whose cores the system ranks lower than another one that this process may use,
+// by more than an eighth ([Os.rank]). A Zen 4 with cores of 4.8 and of 3.4 GHz has 196 and 144. Cores of one kind can lie
+// a little apart too, by what the maker found when it tried them.
+cell slower                                 // u64
 // By place, that of the core on which the caller came to its last loop, and on which a helper is that does not sleep.
 struct Seats { cores: [u8; places] }
 cell seats
@@ -78,11 +82,11 @@ struct Calls { target: ptr host: ptr own: ptr count: u64 taken: u32 }
 cell calls
 cell calls_open                             // u32: odd while a call can be taken
 cell calls_inside                           // u32: helpers that may be reading [calls] or running a call
-cell next_call                              // u64: the first call that nobody has taken
+cell next_call                              // u64: how many calls were taken from the front, and from the end << 32
 
 // What the loops took that were opened, for [tell]: those that may wake helpers, and shorter ones. Whoever has a loop open
 // writes here. Times are in nanoseconds, and [waited] is what the caller waited for the ranges of others at the end.
-struct Spent { loops: u64 time: u64 waited: u64 longest: u64 woken: u64 }
+struct Spent { loops: u64 time: u64 waited: u64 longest: u64 woken: u64 slow: u64 }
 cell long_ones
 cell short_ones
 cell alone                                  // u64: short loops that nobody looked out for
@@ -115,6 +119,12 @@ export fn begin(helpers: u32, stack: u64) -> u32 {
   if wanted == 0 { return 0 }
   let table = &Cores(address(core_table))
   for thread in 0..64 { table.of[thread] = u8(min(Os.first_beside(thread = thread), 254) + 1) }
+  let ranks = stack([u32; 64])
+  let _ = Os.rank(to = ranks)
+  let best = max(for rank in ranks { rank }) else 0
+  for thread in 0..64 {
+    if ranks[thread] < best - best / 8 { store(u64, address(slower), load(u64, address(slower)) | (1 << thread)) }
+  }
   Faults.watch(event = address(first))
   var made: u32 = 0
   for place in 1..wanted + 1 {
@@ -140,6 +150,8 @@ positional fn note(of: &Spent, began: u64, worked: u64) -> u64 {
   let ended = Os.now_ns()
   let waited = wrap(ended - worked)
   wrap(of.loops += 1)
+  let seat = Seats(address(seats)).cores[0]
+  if is_slow(seat, load(u64, address(slower))) { wrap(of.slow += 1) }
   wrap(of.time += wrap(ended - began))
   wrap(of.waited += waited)
   of.longest = max(of.longest, waited)
@@ -230,7 +242,12 @@ positional fn tell_of(w: &Texts.Writer, of: &Spent, what: [u8], last: [u8]) {
   w.write_number(of.longest)
   w.write(". ")
   w.write_number(of.woken)
-  w.write(" helpers were woken\n")
+  w.write(" helpers were woken")
+  if load(u64, address(slower)) != 0 {
+    w.write(", and the caller was on a slower core in ")
+    w.write_number(of.slow)
+  }
+  w.write("\n")
 }
 
 /// Runs [target] with [host], [own] and each number below [count], one after another on each of the threads, and
@@ -266,10 +283,10 @@ export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
     if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
     wrap(spent.woken += wanted)
   }
-  // The first call, the longest, is for whoever comes first. If it was kept for this thread, a helper that the system wakes
+  // The first call, the longest, is for whoever comes first on a core that is fast enough. If it was kept for this thread, a helper that the system wakes
   // on this processor would hold it up with all the others: 15 ticks of 20 us and one of 400 took eight slow cores of an
-  // i7-1255U 848 us so, and 526 without. In return a helper on a slow core can take it there while this one is on a fast one.
-  take_calls()
+  // i7-1255U 848 us so, and 526 without.
+  take_calls(place = 0)
   let worked = Os.now_ns()
   atomic_add(u32, address(calls_open), 1)
   // As in [split]: a helper that comes in after this finds nothing to take.
@@ -289,12 +306,19 @@ positional fn drain(word: ptr, hurries: bool) {
   }
 }
 
-fn take_calls() {
+// Runs calls until all are taken. The longest are first, and a thread on a slower core takes them from the end while
+// another one of the team is on a faster core: with 16 short ticks and one of 300 us in an instant, slow cores of an
+// i7-1255U took the long one often enough that the instant took 500 us and not 445.
+fn take_calls(place: u32 in 0..places) {
   let c = &Calls(address(calls))
+  let _ = sits(place = place)
   while true unbounded {
-    let i = atomic_add(u64, address(next_call), 1)
-    if i >= c.count { return }
-    one(at = c.target, host = c.host, own = c.own, i = wrap(u32(i)))
+    let is_last = is_outrun(place = place)
+    let was = atomic_add(u64, address(next_call), if is_last then 1 << 32 else 1)
+    let front = was & 0xFFFFFFFF
+    let back = was >> 32
+    if front + back >= c.count { return }
+    one(at = c.target, host = c.host, own = c.own, i = wrap(u32(if is_last then wrap(c.count - 1 - back) else front)))
   }
 }
 
@@ -360,7 +384,7 @@ fn help(given: ptr) -> u32 {
     Os.catch_up()
     if seen(address(calls_open)) & 1 == 1 {
       atomic_add(u32, address(calls_inside), 1)
-      if seen(address(calls_open)) & 1 == 1 { take_calls() }
+      if seen(address(calls_open)) & 1 == 1 { take_calls(place = place) }
       atomic_add(u32, address(calls_inside), 0xFFFFFFFF)
     }
     if last & 1 == 0 { continue }
@@ -388,6 +412,25 @@ fn sits(place: u32 in 0..places) -> bool {
   let core = Cores(address(core_table)).of[here] else { return false }
   if all.cores[place] != core { all.cores[place] = core }
   return any(for other in 0..places where other != place { all.cores[other] == core })
+}
+
+// Whether the thread of [place] is on a slower core while another one of the team is on a faster, by where they were seen.
+fn is_outrun(place: u32 in 0..places) -> bool {
+  let slow = load(u64, address(slower))
+  if slow == 0 { return false }
+  let all = &Seats(address(seats))
+  if not is_slow(all.cores[place], slow) { return false }
+  return any(for core in all.cores { core != 0 and not is_slow(core, slow) })
+}
+
+// Whether the core that [Seats] calls [core] is among the [slow] ones.
+positional fn is_slow(core: u8, slow: u64) -> bool {
+  return core != 0 and core <= 64 and (slow >> ((core - 1) & 63)) & 1 == 1
+}
+
+example {
+  is_slow(2, 2) and not is_slow(1, 2) and is_slow(64, 1 << 63)
+  not is_slow(0, greatest(u64)) and not is_slow(65, greatest(u64))
 }
 
 // Waits until the word is not [last] any more, and returns it. The one that waits has [place].
