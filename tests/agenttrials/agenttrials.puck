@@ -1,0 +1,550 @@
+/// Tries `puck-agents` as a whole, without any CLI, account or cost: this program is the stand-in for all three too.
+///
+///     agent-trials <folder> <puck-agents>
+///
+/// It makes a repository in <folder>, whose worktrees are the trials, and puts copies of itself under the names of the
+/// CLIs into the search path. A stand-in plays the first `script-<n>.txt` that lies in its folder, and takes it away:
+///
+///     args <text>    go on only if the arguments have <text> in them
+///     read <text>    read lines until one has <text> in it. Without one the stand-in ends with 9
+///     say <line>     write the line, with the members `id` and `uuid` of the line read last for `$id` and `$uuid`
+///     warn <line>    write it to standard error
+///     wait <ms>      do nothing
+///     child          start a program that goes on for ten minutes
+///     eof            read until nothing more comes
+///     stay           do not end, whatever comes
+///     end <code>     end with <code>
+///
+/// It takes about two and a half minutes, since a run is lost only after two.
+raw module AgentTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Processes, Shell
+import Children
+import Json
+import Lists
+import Os
+import Paths
+import Processes
+import Shell
+import Texts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 2 }
+  let all = m.arguments() else { return 2 }
+  let name = Paths.name_of(m.own_path())
+  let first = (all[0] else Shell.Path()).text
+  if first == "--sleep" {
+    let _ = m.write("child.txt", m.room.decimal(Children.own_process()), false)
+    Os.sleep_ms(milliseconds = 600000)
+    return 0
+  }
+  for one in names { if name == m.room.joined([one, Os.suffix]) { return play(&m, all) } }
+  if length(all) != 2 {
+    Shell.warn("agent-trials <folder> <puck-agents>\n")
+    return 2
+  }
+  return try_all(&m, m.whole(first), m.whole(all[1].text))
+}
+
+const names: [[u8]] = ["claude", "codex", "agy"]
+
+// ---- The stand-in
+
+struct Input { rest: Lists.List(u8) from: u32 line: [u8] is_over: bool }
+
+// Reads the next line of standard input. Returns `false` at the end.
+positional fn next_line(m: &Shell.Shell, i: &Input) -> bool {
+  while true unbounded {
+    let all: [u8] = i.rest.used()[i.from..] else ""
+    let end = first_position(for c in all where c == '\n') else greatest(u32)
+    if end != greatest(u32) {
+      i.line = m.room.copy(all[0..end] else "")
+      sat(i.from += end)
+      sat(i.from += 1)
+      return true
+    }
+    let some = stack([u8; 65536])
+    let count = Os.read(file = Os.input(), to = some) else 0
+    if count == 0 { return false }
+    let new: [u8] = some[0..count] else ""
+    m.room.push_all(&i.rest, new)
+  }
+  return false
+}
+
+fn start_child(given: ptr) -> u32 {
+  let own = stack([u8; 1024])
+  let _ = Os.own_path(to = own) else { return 1 }
+  let _ = Os.run_program(path = address(own), arguments = "--sleep\0")
+  return 0
+}
+
+positional fn play(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+  var script: [u8] = ""
+  for nth in 1..=9 {
+    let path = m.room.joined(["script-", m.room.decimal(nth), ".txt"])
+    if not Shell.is_file(path) { continue }
+    script = m.read(path) else ""
+    Shell.remove(path)
+    break
+  }
+  let i = stack(Input)
+  let lines = stack(Texts.Cursor(rest = script))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = Texts.trimmed(lines.read_part('\n'))))
+    let word = line.read_part(' ')
+    let own = line.rest
+    if word == "args" {
+      let all = stack(Lists.List(u8))
+      for one in given { m.room.push_all(&all, m.room.joined([one.text, " "])) }
+      if Texts.find(text = all.used(), part = own) == none {
+        Shell.warn(m.room.joined(["no `", own, "` in the arguments\n"]))
+        return 9
+      }
+    }
+    if word == "read" {
+      while next_line(&m, &i) unbounded { if Texts.find(text = i.line, part = own) != none { break } }
+      if Texts.find(text = i.line, part = own) == none {
+        Shell.warn(m.room.joined(["no line with `", own, "` came\n"]))
+        return 9
+      }
+    }
+    if word == "say" {
+      let v = Json.look(i.line)
+      let one = filled(&m, own, "$id", v.member("id").written_as())
+      Shell.say(m.room.joined([filled(&m, one, "$uuid", v.member("uuid").written_as()), "\n"]))
+    }
+    if word == "warn" { Shell.warn(m.room.joined([own, "\n"])) }
+    let number = Texts.parse_u64(text = own) else 0
+    if word == "wait" { Os.sleep_ms(milliseconds = wrap(u32(number))) }
+    if word == "child" {
+      let _ = Os.thread(start = address(start_child), given = null, stack = 1 << 20)
+      for _ in 0..200 {
+        if Shell.is_file("child.txt") { break }
+        Os.sleep_ms(milliseconds = 20)
+      }
+    }
+    if word == "eof" { while next_line(&m, &i) unbounded { } }
+    if word == "stay" { while true unbounded { Os.sleep_ms(milliseconds = 1000) } }
+    if word == "end" { return wrap(u32(number)) }
+  }
+  return 0
+}
+
+// [text] with [by] in the place of [part].
+positional fn filled(m: &Shell.Shell, text: [u8], part: [u8], by: [u8]) -> [u8] {
+  let at = Texts.find(text = text, part = part) else { return text }
+  return m.room.joined([text[0..at], by, text[at + length(part)..]])
+}
+
+// ---- What the CLIs send
+
+const claude_begins: [u8] = """
+args --replay-user-messages
+read pear
+say {"type":"system","subtype":"init","session_id":"s-1","model":"m-1"}
+say {"type":"user","uuid":$uuid,"isReplay":true}
+say {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}}]},"parent_tool_use_id":null}
+"""
+const claude_goes_on: [u8] = """
+args --resume s-1
+read plum
+say {"type":"system","subtype":"init","session_id":"s-1","model":"m-1"}
+say {"type":"user","uuid":$uuid,"isReplay":true}
+"""
+const claude_steered: [u8] = """
+read fig
+say {"type":"user","uuid":$uuid,"isReplay":true}
+"""
+const claude_ends: [u8] = """
+say {"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"done","total_cost_usd":0.5,"usage":{"input_tokens":2,"cache_creation_input_tokens":3,"cache_read_input_tokens":4,"output_tokens":5}}
+"""
+const codex_front: [u8] = """
+args app-server
+read "initialize"
+say {"id":$id,"result":{}}
+read "initialized"
+"""
+const codex_begins: [u8] = """
+read "thread/start"
+say {"id":$id,"result":{"thread":{"id":"s-1","model":"m-1"}}}
+read pear
+say {"id":$id,"result":{"turn":{"id":"u-1"}}}
+say {"method":"item/started","params":{"threadId":"s-1","item":{"type":"commandExecution","command":"ls"}}}
+say {"id":0,"method":"item/commandExecution/requestApproval","params":{"threadId":"s-1"}}
+read "decline"
+"""
+const codex_goes_on: [u8] = """
+read "threadId":"s-1","excludeTurns":true
+say {"id":$id,"result":{"thread":{"id":"s-1","model":"m-1"}}}
+read plum
+say {"id":$id,"result":{"turn":{"id":"u-1"}}}
+"""
+const codex_steered: [u8] = """
+read fig
+say {"id":$id,"result":{"turnId":"u-1"}}
+"""
+const codex_refused: [u8] = """
+read fig
+say {"id":$id,"error":{"code":-32600,"message":"no active turn to steer"}}
+"""
+const codex_ends: [u8] = """
+say {"method":"item/completed","params":{"threadId":"s-1","item":{"type":"agentMessage","text":"done"}}}
+say {"method":"thread/tokenUsage/updated","params":{"threadId":"s-1","turnId":"u-1","tokenUsage":{"total":{"inputTokens":6,"cachedInputTokens":4,"cacheWriteInputTokens":0,"outputTokens":5},"last":{"inputTokens":6,"cachedInputTokens":4,"cacheWriteInputTokens":0,"outputTokens":5}}}}
+say {"method":"turn/completed","params":{"threadId":"s-1","turn":{"id":"u-1","status":"completed"}}}
+"""
+const agy_front: [u8] = """
+args acp
+read "initialize"
+say {"jsonrpc":"2.0","result":{},"id":$id}
+"""
+const agy_begins: [u8] = """
+read "session/new"
+say {"jsonrpc":"2.0","result":{"sessionId":"s-1","configOptions":[{"id":"model","currentValue":"m-1"},{"id":"mode","currentValue":"default","options":[{"value":"auto"}]}]},"id":$id}
+read "auto"
+say {"jsonrpc":"2.0","result":{},"id":$id}
+read pear
+say {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"tool_call","kind":"execute","title":"ls"}}}
+"""
+const agy_goes_on: [u8] = """
+read "session/resume","params":{"sessionId":"s-1"
+say {"jsonrpc":"2.0","result":{},"id":$id}
+read plum
+"""
+const agy_steered: [u8] = """
+read fig
+say {"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":4}
+"""
+// The answer to the prompt that was read last.
+const agy_ends: [u8] = """
+say {"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"},"messageId":"1"}}}
+say {"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":2,"cachedWriteTokens":3,"cachedReadTokens":4,"outputTokens":5}},"id":$id}
+"""
+const closes: [u8] = """
+eof
+end 0
+"""
+
+// ---- The trials
+
+struct Bench {
+  folder: [u8]
+  agents: [u8]
+  wrong: u32
+  held: Lists.List(u8)
+}
+
+struct Said { code: u32 = greatest(u32) text: [u8] = "" }
+
+// Runs `puck-agents` with [words] in the worktree [at], with the stand-ins in front of all other programs.
+positional fn ask(m: &Shell.Shell, b: &Bench, at: [u8], words: [[u8]]) -> Said {
+  let all = m.room.joined(words)
+  let line = if Os.system == "win"
+      then m.room.joined([
+        "cd /d \"", b.folder, "/", at, "\" && set \"PATH=", b.folder, "/bin;%PATH%\" && \"", b.agents, "\" ", all
+      ])
+      else m.room.joined(["cd '", b.folder, "/", at, "' && PATH='", b.folder, "/bin':\"$PATH\" '", b.agents, "' ", all])
+  let to: &[u8] = m.room.zeros(1 << 20)
+  let code = stack(8)
+  let count = Processes.run(line, &to, 200000, code)
+  if count < 0 { return Said() }
+  return Said(code = load(u32, code), text = to[0..count] else "")
+}
+
+// The script that has [parts] behind each other.
+positional fn script(m: &Shell.Shell, parts: [[u8]]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for one in parts {
+    m.room.push_all(&all, one)
+    m.room.push(&all, '\n')
+  }
+  return all.used()
+}
+
+// Notes whether [is_so] holds of [name].
+positional fn expect(m: &Shell.Shell, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
+  if is_so {
+    Shell.say(m.room.joined(["ok     ", name, "\n"]))
+    return
+  }
+  sat(b.wrong += 1)
+  Shell.say(m.room.joined(["WRONG  ", name, "\n       ", said, "\n"]))
+}
+
+// Makes the worktree [name], whose stand-in plays [scripts], one after the other.
+positional fn prepare(m: &Shell.Shell, b: &Bench, name: [u8], scripts: [[u8]]) {
+  let _ = m.write(
+    m.room.joined([b.folder, "/", name, "/.git"]),
+    m.room.joined(["gitdir: ../main/.git/worktrees/", name, "\n"]),
+    false,
+  )
+  let git = m.room.joined([b.folder, "/main/.git/worktrees/", name])
+  let _ = m.write(m.room.joined([git, "/commondir"]), "../..\n", false)
+  let _ = m.write(m.room.joined([git, "/HEAD"]), "ref: refs/heads/one\n", false)
+  for k in 0..length(scripts) {
+    let path = m.room.joined([b.folder, "/", name, "/script-", m.room.decimal(k + 1), ".txt"])
+    let _ = m.write(path, scripts[k], false)
+  }
+}
+
+positional fn text_of(m: &Shell.Shell, said: Said, name: [u8]) -> [u8] {
+  return Json.look(said.text).member(name).text_of(m.room.zeros(length(said.text))) else ""
+}
+
+positional fn number_of(said: Said, name: [u8]) -> u64 { return Json.look(said.text).at_pointer(name).whole() else 0 }
+
+positional fn is_state(m: &Shell.Shell, said: Said, code: u32, state: [u8]) -> bool {
+  return said.code == code and text_of(&m, said, "state") == state
+}
+
+positional fn record(m: &Shell.Shell, b: &Bench, id: [u8], name: [u8]) -> [u8] {
+  return m.read(m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name])) else ""
+}
+
+// Waits until the run [id] has a file [name] with [part] in it.
+positional fn comes(m: &Shell.Shell, b: &Bench, id: [u8], name: [u8], part: [u8]) -> bool {
+  for _ in 0..200 {
+    if Texts.find(text = record(&m, &b, id, name), part = part) != none { return true }
+    Os.sleep_ms(milliseconds = 50)
+  }
+  return false
+}
+
+// The whole way with the CLI [cli]: a turn that a message steers, one that goes on with the session, and a message that
+// its turn did not take.
+positional fn try_cli(m: &Shell.Shell, b: &Bench, cli: [u8], first: [u8], second: [u8], third: [u8]) {
+  let name = cli
+  prepare(&m, &b, name, [first, second, third])
+  let start = ask(&m, &b, name, ["start --json --cli ", cli, " --name ", name, " --prompt \"say pear\""])
+  expect(&m, &b, m.room.joined([cli, ": start"]), is_state(&m, start, 0, "running"), start.text)
+  let is_open = comes(&m, &b, name, "turn-1.log.txt", "took the prompt")
+  expect(&m, &b, m.room.joined([cli, ": the prompt is acknowledged"]), is_open, record(&m, &b, name, "turn-1.log.txt"))
+  let late = ask(&m, &b, name, ["wait ", name, " --seconds 0 --json"])
+  expect(&m, &b, m.room.joined([cli, ": wait tells that it goes on"]), is_state(&m, late, 3, "running"), late.text)
+  let steer = ask(&m, &b, "main", ["send ", name, " --json --prompt \"rather fig\""])
+  expect(&m, &b, m.room.joined([cli, ": send from another worktree"]), steer.code == 0, steer.text)
+  let taken = comes(&m, &b, name, "message-1.taken.json", "\"turn\":1")
+  expect(
+    &m,
+    &b,
+    m.room.joined([cli, ": the running turn takes the message"]),
+    taken,
+    record(&m, &b, name, "turn-1.log.txt"),
+  )
+  let end = ask(&m, &b, "main", ["wait ", name, " --json"])
+  let is_read = is_state(&m, end, 0, "succeeded")
+      and text_of(&m, end, "message") == "done"
+      and text_of(&m, end, "session") == "s-1"
+      and text_of(&m, end, "model") == "m-1"
+      and number_of(end, "/tokens/input") == 2
+      and number_of(end, "/tokens/cache_reads") == 4
+      and number_of(end, "/tokens/output") == 5
+      and number_of(end, "/turn") == 1
+  expect(&m, &b, m.room.joined([cli, ": it succeeds, and says what it did"]), is_read, end.text)
+  let again = ask(&m, &b, "main", ["send ", name, " --json --wait --prompt \"now plum\""])
+  let is_same = is_state(&m, again, 0, "succeeded")
+      and number_of(again, "/turn") == 2
+      and number_of(again, "/waiting") == 0
+  expect(&m, &b, m.room.joined([cli, ": a message goes on with the session"]), is_same, again.text)
+}
+
+struct Pair { bench: ptr shell: ptr text: [u8] done: u32 }
+
+// One of two callers at once. It has memory of its own.
+fn call(given: ptr) -> u32 {
+  let own = &view_from_pointer(&[Pair], given, 1)[0]
+  let b = &view_from_pointer(&[Bench], own.bench, 1)[0]
+  let m = stack(Shell.Shell)
+  if m.open(start = view_from_pointer(&[Shell.Shell], own.shell, 1)[0].start) {
+    let _ = ask(&m, &b, "main", ["send two --prompt \"plum ", own.text, "\""])
+  }
+  atomic_exchange(u32, address(own.done), 1)
+  return 0
+}
+
+positional fn try_all(m: &Shell.Shell, folder: [u8], agents: [u8]) -> u32 {
+  let b = stack(Bench)
+  b.folder = folder
+  b.agents = agents
+  if Shell.is_folder(m.room.joined([folder, "/main"])) {
+    Shell.warn("that folder has the trials of another run. Name a new one\n")
+    return 2
+  }
+  let own = m.read(m.own_path()) else { return 2 }
+  for one in names { let _ = m.write(m.room.joined([folder, "/bin/", one, Os.suffix]), own, true) }
+  let _ = m.write(m.room.joined([folder, "/main/.git/HEAD"]), "ref: refs/heads/one\n", false)
+  let _ = m.write(
+    m.room.joined([folder, "/main/.git/refs/heads/one"]),
+    "0123456789abcdef0123456789abcdef01234567\n",
+    false,
+  )
+
+  // Those that take long go on beside the others.
+  prepare(&m, &b, "lost", [script(&m, [claude_begins, "stay\n"])])
+  prepare(&m, &b, "lingers", [script(&m, [claude_begins, "child\n", claude_ends, "stay\n"])])
+  prepare(&m, &b, "long", [script(&m, [claude_begins, "stay\n"])])
+  let _ = ask(&m, &b, "lost", ["start --cli claude --name lost --prompt pear"])
+  let _ = ask(&m, &b, "lingers", ["start --cli claude --name lingers --prompt pear"])
+  let _ = ask(&m, &b, "long", ["start --cli claude --name long --timeout-minutes 1 --prompt pear"])
+  let _ = comes(&m, &b, "lost", "turn-1.log.txt", "took the prompt")
+  let keeper = record(&m, &b, "lost", "turn-1.supervisor.json")
+  let worker = record(&m, &b, "lost", "turn-1.process.json")
+  let supervisor = Json.look(keeper).member("process").whole() else 0
+  Os.end_process(process = u32(supervisor) else 0)
+  Os.sleep_ms(milliseconds = 500)
+  let cli = Json.look(worker).member("process").whole() else 0
+  expect(
+    &m,
+    &b,
+    "the CLI ends with its supervisor",
+    supervisor > 0 and Children.started_at(u32(cli) else 0) == none,
+    worker,
+  )
+
+  let steers = script(&m, [claude_begins, claude_steered, "wait 300\n", claude_ends, closes])
+  let goes_on = script(&m, [claude_goes_on, claude_ends, closes])
+  try_cli(&m, &b, "claude", steers, goes_on, "")
+  let codex_first = script(&m, [codex_front, codex_begins, codex_steered, "wait 300\n", codex_ends, closes])
+  let codex_second = script(&m, [codex_front, codex_goes_on, codex_ends, closes])
+  try_cli(&m, &b, "codex", codex_first, codex_second, "")
+  let agy_first = script(&m, [agy_front, agy_begins, agy_steered, "wait 300\n", agy_ends, closes])
+  let agy_second = script(&m, [agy_front, agy_goes_on, agy_ends, closes])
+  try_cli(&m, &b, "agy", agy_first, agy_second, "")
+
+  // A message that the turn did not take opens the next one by itself.
+  let refused = script(&m, [codex_front, codex_begins, codex_refused, codex_ends, closes])
+  let opened = script(&m, [codex_front, filled(&m, codex_goes_on, "plum", "fig"), codex_ends, closes])
+  prepare(&m, &b, "refused", [refused, opened])
+  let _ = ask(&m, &b, "refused", ["start --cli codex --name refused --prompt pear"])
+  let _ = ask(&m, &b, "refused", ["send refused --prompt fig"])
+  let after = ask(&m, &b, "refused", ["wait refused --json"])
+  let is_opened = is_state(&m, after, 0, "succeeded")
+      and number_of(after, "/turn") == 2
+      and number_of(after, "/waiting") == 0
+  expect(&m, &b, "a message that a turn refused opens the next one", is_opened, after.text)
+
+  // The end that somebody asks for, with all that the agent started.
+  prepare(&m, &b, "stopped", [script(&m, [claude_begins, "child\nstay\n"]), goes_on])
+  let _ = ask(&m, &b, "stopped", ["start --cli claude --name stopped --prompt pear"])
+  var child: u32 = 0
+  for _ in 0..200 {
+    child = u32(Texts.parse_u64(text = m.read(m.room.joined([folder, "/stopped/child.txt"])) else "") else 0) else 0
+    if child != 0 { break }
+    Os.sleep_ms(milliseconds = 50)
+  }
+  expect(&m, &b, "the agent has started a program", Children.started_at(child) != none, "")
+  let stop = ask(&m, &b, "main", ["stop stopped --json"])
+  expect(&m, &b, "stop", is_state(&m, stop, 0, "stopped"), stop.text)
+  expect(&m, &b, "stop ends what the agent started", Children.started_at(child) == none, "")
+  let waited = ask(&m, &b, "main", ["wait stopped --json"])
+  expect(&m, &b, "wait ends with 6 for a run that was stopped", is_state(&m, waited, 6, "stopped"), waited.text)
+  let twice = ask(&m, &b, "main", ["stop stopped --json"])
+  expect(&m, &b, "stop refuses a run that ended", twice.code == 2 and text_of(&m, twice, "refused") != "", twice.text)
+  let onward = ask(&m, &b, "main", ["send stopped --wait --json --prompt plum"])
+  expect(&m, &b, "a message goes on behind a stop", is_state(&m, onward, 0, "succeeded"), onward.text)
+
+  // Two callers at once: one opens the turn, and the other steers it.
+  let both = script(
+    &m,
+    [
+      claude_goes_on, "wait 1000\nread plum\nsay {\"type\":\"user\",\"uuid\":$uuid,\"isReplay\":true}\n", claude_ends,
+      closes
+    ],
+  )
+  prepare(&m, &b, "two", [script(&m, [claude_begins, claude_ends, closes]), both])
+  let _ = ask(&m, &b, "two", ["start --wait --cli claude --name two --prompt pear"])
+  let pairs = stack([Pair; 2])
+  for k in 0..2 {
+    pairs[k].bench = address(b)
+    pairs[k].shell = address(m)
+    pairs[k].text = if k == 0 then "one" else "other"
+    if not Os.thread(start = address(call), given = address(pairs[k]), stack = 1 << 22) { pairs[k].done = 1 }
+  }
+  for k in 0..2 { while atomic_add(u32, address(pairs[k].done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = 10) } }
+  let two = ask(&m, &b, "two", ["wait two --json"])
+  let is_shared = is_state(&m, two, 0, "succeeded") and number_of(two, "/turn") == 2 and number_of(two, "/waiting") == 0
+  expect(&m, &b, "two callers at once share a turn", is_shared, two.text)
+
+  // The ways in which a turn goes wrong.
+  prepare(&m, &b, "dies", [script(&m, [claude_begins, "warn it broke\nend 7\n"])])
+  let dies = ask(&m, &b, "dies", ["start --wait --json --cli claude --name dies --prompt pear"])
+  let is_told = is_state(&m, dies, 1, "failed")
+      and Texts.find(text = text_of(&m, dies, "error"), part = "7") != none
+      and Texts.find(text = text_of(&m, dies, "error"), part = "it broke") != none
+  expect(&m, &b, "a CLI that dies fails, and its error is told", is_told, dies.text)
+  prepare(&m, &b, "quiet", [script(&m, [claude_begins, "end 0\n"])])
+  let quiet = ask(&m, &b, "quiet", ["start --wait --json --cli claude --name quiet --prompt pear"])
+  expect(&m, &b, "a CLI that ends well without the end of its turn fails", is_state(&m, quiet, 1, "failed"), quiet.text)
+  let limited = "say {\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"num_turns\":1,\"result\":\"You've hit your session limit\",\"api_error_status\":429}\n"
+  prepare(&m, &b, "limited", [script(&m, [claude_begins, limited, "eof\nend 1\n"])])
+  let spent = ask(&m, &b, "limited", ["start --wait --json --cli claude --name limited --prompt pear"])
+  expect(
+    &m,
+    &b,
+    "a provider that refuses the account exhausts the run",
+    is_state(&m, spent, 1, "exhausted"),
+    spent.text,
+  )
+
+  // What is refused changes nothing.
+  let before = ask(&m, &b, "main", ["list --json"])
+  for words in refusals {
+    let told = ask(&m, &b, "main", [words, " --json"])
+    let is_right = told.code == 2 and text_of(&m, told, "refused") != ""
+    expect(&m, &b, m.room.joined(["refuses `", words, "`: ", text_of(&m, told, "refused")]), is_right, told.text)
+  }
+  let since = ask(&m, &b, "main", ["list --json"])
+  expect(&m, &b, "a refusal starts no run", count_of(before) == count_of(since) and count_of(since) > 9, since.text)
+
+  // Those that took long.
+  let slow = ask(&m, &b, "main", ["wait long --json"])
+  expect(&m, &b, "a run with a limit is ended behind it", is_state(&m, slow, 1, "timed-out"), slow.text)
+  let lingers = ask(&m, &b, "main", ["wait lingers --json"])
+  let is_ended = is_state(&m, lingers, 1, "failed")
+      and text_of(&m, lingers, "message") == "done"
+      and Texts.find(text = text_of(&m, lingers, "error"), part = "still ran") != none
+  expect(&m, &b, "a CLI that lingers behind its end is ended", is_ended, lingers.text)
+  let rest = u32(Texts.parse_u64(text = m.read(m.room.joined([folder, "/lingers/child.txt"])) else "") else 0) else 0
+  expect(&m, &b, "and so is what it started", rest != 0 and Children.started_at(rest) == none, "")
+  let lost = ask(&m, &b, "main", ["wait lost --json"])
+  expect(&m, &b, "a run whose supervisor was killed is lost", is_state(&m, lost, 1, "lost"), lost.text)
+  let running = ask(&m, &b, "main", ["list --running --json"])
+  expect(&m, &b, "nothing runs any more", count_of(running) == 0 and running.code == 0, running.text)
+
+  if b.wrong == 0 {
+    Shell.say("All of it holds.\n")
+  } else {
+    Shell.say(m.room.joined([m.room.decimal(b.wrong), " do not hold.\n"]))
+  }
+  return if b.wrong == 0 then 0 else 1
+}
+
+const refusals: [[u8]] = [
+  "wait nobody",
+  "send claude",
+  "send claude --prompt \" \"",
+  "start --cli gemini --prompt pear",
+  "start --prompt pear",
+  "start --cli claude",
+  "start --cli claude --prompt pear --name claude",
+  "start --cli claude --prompt pear --name Big",
+  "start --cli claude --prompt pear --worktree nowhere",
+  "start --cli claude --prompt pear --worktree ../bin",
+  "start --cli claude --brief nothing.txt",
+  "start --cli claude --prompt pear --timeout-minutes 0",
+  "stop claude",
+  "wait claude --second 5",
+  "begin",
+]
+
+positional fn count_of(said: Said) -> u32 {
+  let all = stack(Json.look(said.text).member("runs").items())
+  return count(&all)
+}
+
+positional fn count(all: &Json.Items) -> u32 {
+  var n: u32 = 0
+  while all.next() bound 1000 { sat(n += 1) }
+  return n
+}
