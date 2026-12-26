@@ -150,7 +150,7 @@ number is one that never comes. `~` marks what may let other threads run.
 ## 6. The picture
 
 The node draws by [`Cards`](../src/gpu/cards.puck) on each system, and here [`WebCard`](../src/gpu/web/card.puck) is the
-card. It takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
+card. Without WebGPU the node says so and stops (`NOD36`). It takes the same [frame programs](frame.md) as Vulkan, with shaders in [WGSL](../src/compiler/wgsl.puck). It writes
 each frame to memory, and [`card.js`](../src/stub/web/card.js) hands it to
 WebGPU. The bind group of a pass has the shown fields at 0 and the words of the kernels at 1. What the pass reads of the
 frame ([24 bytes](frame.md#3-what-a-shader-reads)) are immediates, or the uniform buffer at binding 2 with 256 bytes for
