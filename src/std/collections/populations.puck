@@ -3,6 +3,10 @@
 ///
 /// Each slot has an occupancy bit and a generation counter. A member ID pairs the slot index with its generation at
 /// allocation. Reusing a slot increments its generation, so a removed member's ID cannot name its replacement.
+///
+/// Supply one generation counter per slot and one `u64` occupancy word per 64 slots, rounding up. Slot zero uses the
+/// low bit of the first word. Keep unused bits clear. Extra words waste work and exceeding 2^26 words can exhaust the
+/// loop bound in [clear] or [snapshot_ids].
 module Populations
 import Views
 
@@ -13,14 +17,16 @@ const word_bits: u32 = bits(u64)
 // Enough occupancy words for every slot addressable by a u32.
 const most_words: u32 = greatest(u32) / word_bits + 1
 
-// The chosen member size limit is conservative. Even at 2^32 bytes per member the last slot offset fits in u64.
+// Even at 2^32 bytes per member, the last u32 slot's byte offset fits in u64. The smaller value here is not enforced
+// by the slot operations.
 const most_size: u64 = 1 << 30
 
 // Exercise two full occupancy words plus a partial third word.
 const tried: u32 = 2 * word_bits + 2
 
-/// Claims the lowest free slot with a generation left, or returns `none` if none qualifies. Increments its generation
-/// and sets its bit in [occupancy]. Provide at least one bit per slot in [generation] and leave extra bits clear.
+/// Claims the lowest free slot whose generation can still increase, or returns `none` if no slot qualifies.
+/// Increments that counter in [generation] and sets the corresponding bit in [occupancy]. A freed slot at the maximum
+/// generation is permanently retired to prevent stale IDs from becoming valid again.
 export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
   for word in 0..length(occupancy) {
     let used = occupancy[word]

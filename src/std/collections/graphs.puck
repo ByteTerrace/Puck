@@ -1,22 +1,24 @@
 /// Directed graphs represent connections between numbered vertices. Examples include function calls, module imports and
 /// doors between rooms.
 ///
-///     let edges = stack(Lists.List(Graphs.Edge))
-///     ... push an edge for each door ...
+///     let edges = stack([Graphs.Edge(from = 0, to = 1), Graphs.Edge(from = 1, to = 2)])
 ///     let doors = stack(Graphs.Graph)
-///     if not doors.join(edges = edges.used(), count = rooms, from = &arena.source) { return false }
+///     if not doors.join(edges = edges, count = 3, from = &arena.source) { return false }
 ///
-///     let is_open: &[bool] = ...
-///     is_open[entry] = true
-///     if not doors.spread(marks = &is_open, from = &arena.source) { return false }   // All that one can walk to.
+///     let reachable = stack([true, false, false])
+///     if not doors.spread(marks = reachable, from = &arena.source) { return false }
+///
+/// From room 0 you can reach room 1 directly and room 2 through room 1, so all three marks are true. Add one directed
+/// edge for each permitted direction through a door.
 ///
 /// If destinations are already grouped by source, construct a [Graph] directly from spans and destinations. [join]
 /// filters invalid endpoints. For hand-built graphs, supply valid destination numbers. [leads] exposes the stored
 /// numbers directly.
 ///
-/// The caller manages the source used for results and scratch space. An arena lets you reset or close it after the last
-/// use of the returned views. Searches use bounded stack space independent of graph size. Building and traversing a
-/// graph generally takes time proportional to vertices plus edges.
+/// Use a source such as an arena that you can reset after the last use of the graph and any returned views. These
+/// operations leave scratch allocations in the source, even when a later allocation fails. A source that requires
+/// individual frees gives you no way to reclaim some of that storage. Searches use bounded stack space independent of
+/// graph size. Building and traversing a graph generally takes time proportional to vertices plus edges.
 module Graphs
 import Arenas
 import Lists
@@ -39,9 +41,10 @@ export fn leads(of: &Graph, at: u32) -> [u32] {
   return Spans.each(span = of.ways[at] else Spans.Span(), items = of.ends)
 }
 
-/// Builds a graph of [count] vertices from [edges] in any order. Keeps duplicates and preserves order within each
-/// source. Ignores edges with either endpoint outside `0..count`. Requests 8 bytes from [from] per vertex and 4 per
-/// input edge, including ignored edges. Allocation failure returns `false` and leaves [to] unchanged.
+/// Builds a graph of [count] vertices, returning `false` without replacing [to] if allocation fails. Supply [edges]
+/// in any order. Duplicate edges and their order within each source are preserved. Edges with an endpoint outside
+/// `0..count` are ignored. The source [from] supplies 8 bytes per vertex and 4 per input edge, including ignored
+/// edges.
 export fn join(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> bool {
   let ways = room([Spans.Span; count], &from) else { return false }
   let ends = room([u32; length(edges)], &from) else { return false }
@@ -66,9 +69,10 @@ export fn join(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> b
   return true
 }
 
-/// Reverses all valid edges, listing predecessors in ascending vertex order. Requests 8 bytes from [from] per vertex
-/// and 12 per edge including temporary storage. Returns `false` without replacing [to] if allocation fails or the
-/// vertex or edge count exceeds 4,294,967,295.
+/// Reverses all valid edges, returning `false` without replacing [to] on allocation or size failure. Each list of
+/// predecessors is in ascending vertex order. The source [from] supplies 8 bytes per vertex and 12 per edge,
+/// including temporary storage. Counts above 4,294,967,295 vertices or edges fail, and each allocation must also fit
+/// in a single view.
 export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
   let count: u32 = length(of.ways) else { return false }
   var all: u64 = 0
@@ -84,9 +88,9 @@ export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
   return to.join(edges = edges, count = count, from = &from)
 }
 
-/// Marks all vertices reachable from any initially marked vertex, keeping the original marks. A vertex outside [marks]
-/// cannot be marked or traversed. Requests 4 bytes per mark from [from]. Allocation failure returns `false` without
-/// changing any marks.
+/// Marks all vertices reachable from the initial marks, returning `false` without changes if allocation fails.
+/// Provide one flag per vertex in [marks]. A shorter view excludes vertices beyond its end, even as intermediate
+/// steps. The search keeps the original marks and requests 4 bytes per flag from the memory source [from].
 export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
   let places = room([u32; length(marks)], &from) else { return false }
   let open = stack(Lists.List(memory = places))

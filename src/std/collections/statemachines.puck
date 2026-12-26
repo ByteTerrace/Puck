@@ -18,6 +18,29 @@
 /// [plain_shift] fits six nonoverlapping fields in 32 bits or ten in 64. For overlapping fields use [StatePacking] to
 /// search for compatible shifts. Save the shifts beside the table and use [pack_symbol] to build constant words without
 /// repeating the search. [fits] checks the whole assignment. Select [Width] to match the type used by [run].
+///
+/// For example, a counter modulo six stays in its current state on symbol 0 and advances on symbol 1. Entry
+/// `table[state * symbols + symbol]` gives the next state. Row 5 is `5, 0` because advancing wraps to zero.
+///
+///     const table: [u8; 12] = [0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 0]
+///     const shifts: [u8; 6] = [0, 5, 10, 15, 20, 25]
+///
+/// For [run], build a 256-word array indexed by byte. Map byte zero to symbol 0 and every other byte to symbol 1.
+/// [pack_symbol] returns a `u64` even for `.narrow`. Convert the packed words to `u32` so [run] uses the low five
+/// bits as the shift.
+///
+///     let words = stack([u32; StateMachines.most_symbols])
+///     for b in 0..2 {
+///       let word = StateMachines.pack_symbol(
+///         table = table, symbols = 2, shifts = shifts, width = .narrow, symbol = b,
+///       ) else { return none }
+///       words[b] = wrap(u32(word))
+///     }
+///     for b in 2..StateMachines.most_symbols { words[b] = words[1] }
+///     let result = StateMachines.run(words = words, running = 0u32, bytes = "abc")
+///     return StateMachines.state_of(shifts = shifts, running = result)
+///
+/// All three bytes are nonzero, so the result decodes to state 3.
 module StateMachines
 import Bits
 

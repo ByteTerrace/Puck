@@ -1,6 +1,7 @@
 /// Stable sorts keep elements with equal keys in their original order. Use [sort] for a type's natural order or a
-/// custom comparison, such as ordering units by distance. A comparison merges sorted runs from both ends. The default
-/// uses numeric ranks and can switch to counting digits, typically faster beyond a few dozen elements.
+/// custom comparison, such as ordering units by distance. With a comparison, the algorithm merges sorted runs from
+/// both ends. The default uses numeric ranks and can switch to counting digits, typically faster beyond a few dozen
+/// elements.
 ///
 /// Choose [sort_by_number] for a computed `u64` key, [sort_by_key] for separate arrays of `u64` keys and `u32` indices,
 /// or [sort_places] to avoid a second buffer of large elements.
@@ -20,6 +21,8 @@ const first_run: u64 = 8
 // Split a lone pair into two independent merges only at or above this threshold for the left run. Below it, branch
 // mispredictions during partition search can erase the gain. The price model misses those, and the extra comparisons
 // can exceed [sort]'s budget.
+// At 100 elements, splitting took 9,011 instructions and 15 branch mispredictions versus 8,342 and 6 without the
+// split. The model favored splitting as early as 32 elements.
 const enough_to_cut: u64 = 128
 // Use insertion for one trailing element or up to one in 32 on longer inputs.
 const few_behind: u64 = 32
@@ -32,21 +35,22 @@ const most_asked: u32 = 600
 // Generate a mixed sequence by hashing distinct indices.
 fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) } }
 
-/// Stably sorts [items] in ascending order using [less] or the type's natural order. Return true from [less] only when
-/// the first argument belongs strictly before the second. Use a consistent ordering. Elements that compare neither way
-/// keep their original order.
+/// Stably sorts [items] by [less] or the type's natural order using a separate scratch buffer [room]. Return `true`
+/// from [less] only when the first argument belongs strictly before the second. Use a consistent ordering. Elements
+/// that compare neither way keep their original order.
 ///
-/// Without [less], [sort_by_number] uses `rank`. This works for integers up to 64 bits, `fixed64`, `unit64`, booleans
-/// and enums without payloads. Prefer it for numbers, especially beyond a few dozen elements. Supply a comparator for
-/// records.
+/// When you omit [less], [sort] passes each element's `rank` to [sort_by_number]. This works for integers up to 64
+/// bits, `fixed32`, `fixed64`, `unit64`, booleans and enums without payloads. Prefer it for numbers, especially
+/// beyond a few dozen elements. Supply a comparator for records.
 ///
 /// Provide separate scratch storage [room] for at least as many elements. Its contents are unspecified afterward. If
 /// the length cannot be proved, handle the call with `else`. A short buffer leaves [items] unchanged.
 ///
-/// For n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. It scans ordered or strictly
-/// reversed inputs once before any reversal and can insert a short trailing batch directly. The main merge selects
-/// elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can avoid
-/// unpredictable branches.
+/// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number
+/// of moves can be higher. A sorted or strictly descending input needs one scan and at most one reversal. A short
+/// unsorted tail can trigger insertion, which may shift most of the sorted prefix for each new element. The main
+/// merge selects elements without branching on each comparison, so a simple rule without short-circuit `and` or `or`
+/// can avoid unpredictable branches.
 ///
 ///     Sorts.sort(items = times, room = stack([u32; 300]))
 ///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })
@@ -829,7 +833,9 @@ fn place(of: &[T], from: &[u32]) where T in any where length(from) == length(of)
 
 // ---- Numeric keys
 
-// Thresholds for [sort] with and without separate IDs. Radix sort pays for 256 buckets per digit even on tiny inputs.
+// Radix sort pays for 256 buckets per digit even on tiny inputs. The price model favored switching at 129 elements
+// without IDs or 65 with IDs. Processor measurements put the crossover near 72 without IDs and below 40 with IDs,
+// hence these cutoffs for [sort].
 const few: u64 = 36
 const few_alone: u64 = 72
 

@@ -56,8 +56,9 @@ export struct Supply {
   short: bool
 }
 
-/// Runs [work] using [from] with a fresh failure flag and returns `false` if a shortage occurred. Restores the previous
-/// supply even on failure. Nested runs must check their own result. Changes to lists are never rolled back.
+/// Runs [work] using [from] with a fresh failure flag and returns `false` if a shortage occurred. Restores the
+/// previous supply even on failure. This leaves allocations and list changes in place. Check nested runs individually
+/// and call [mark_short] on the restored supply if the surrounding job depends on a failed run.
 export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
   let before = stack(Supply)
   before = of
@@ -127,8 +128,8 @@ export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where 
   return if to.count > at then at else nowhere
 }
 
-/// Appends [items] to [to] in order and returns their span. A failed allocation and an empty input both yield an empty
-/// span at the previous end. Check the job result to distinguish them.
+/// Appends [items] in order and returns their span, empty at the old end of [to] if growth fails. Empty input gives
+/// the same span. Check the job result to distinguish the two.
 export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
   let at = to.count
   of.push_all(&to, items)
@@ -153,8 +154,9 @@ export positional fn reserve(of: &Supply, list: &Lists.List(T), least: u64) wher
   if not gives(&of) or not Growable.reserve(of = &list, least = least, from = &of.from) { of.mark_short() }
 }
 
-/// Replaces [list] with a copy of its elements in supply storage, leaving it empty on failure. Use this to outlive
-/// stack storage or an arena about to reset. The caller remains responsible for the old storage.
+/// Replaces [list] with a copy of its elements in supply storage, leaving it empty on failure. You can move the list
+/// off the stack or out of an arena before reset. Views inside the elements still refer to the original data, which
+/// must remain valid. The caller remains responsible for the old storage.
 export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {
   let given = list.used()
   list = Lists.List(memory = [])
@@ -169,8 +171,9 @@ export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   return []
 }
 
-/// Stably sorts [items] by [less] or the default order as in [Sorts.sort]. If scratch space for as many elements again
-/// is unavailable, marks [of] short and leaves [items] unchanged.
+/// Stably sorts [items] or marks [of] short and leaves them unchanged if scratch space is unavailable. Uses [less] or
+/// the default order as in [Sorts.sort]. Each call requests space for as many elements again. Use an arena or another
+/// source you can reset as a whole because the scratch block is neither released nor returned to the caller.
 export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool = none) where T in zeroed {
   if let rule = less {
     Sorts.sort(items = items, room = of.zeros(length(items)), less = rule) else { of.mark_short() }
@@ -197,8 +200,8 @@ example {
   not r.short and values[0] == 0 and values[7] == 9
 }
 
-/// Returns a writable copy of [items] in supply storage, or an empty view on failure. The job's final check reports any
-/// shortage.
+/// Returns a writable copy of [items] in supply storage, or an empty view on failure. Copying an element that
+/// contains a view copies the view and shares the data it references. The job's final check reports any shortage.
 export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
   let made: &[T] = of.zeros(length(items))
   Views.copy_items(to = made, from = items) else { return [] }
