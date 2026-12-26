@@ -14,6 +14,7 @@
 raw module Programs
 import Backend
 import Blocks
+import Bounds
 import CodeAhead
 import Edited
 import Elf
@@ -300,20 +301,73 @@ export positional fn weave_ordered(
   return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(KeptStores.Store), &told, Watch())
 }
 
-/// Has the functions [roots] of [m] rest on nothing that one who calls them would have to prove of their parameters.
-/// They are called from outside of the code: by a system, a host or a page, where no verifier looks.
-export positional fn free_roots(room: &Supplies.Supply, m: &Pir.Module, roots: [u32]) {
+/// Has the functions [roots] of [m] say nothing that one who calls them would have to prove of their parameters. They
+/// are called from outside of the code: by a system, a host or a page, where no verifier looks. Each trusts whoever
+/// calls it, as it does for the bytes behind its pointers, and says so with a `prove` where it begins: what it calls
+/// rests on that.
+export positional fn free_roots(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module, roots: [u32]) {
   for k in 0..m.functions.count {
+    c.tidy(&m, false)
     let f = &m.functions.used()[k] else { break }
     let is_root = any(for one in roots { one == f.name })
-    if not is_root or not any(for one in f.params.each(m.params.used()) { one.top.of != Pir.nowhere }) { continue }
-    f.params = room.put_all(&m.params, f.params.each(m.params.used()))
+    if not is_root
+        or not any(for one in f.params.each(m.params.used()) { one.top.of != Pir.nowhere or one.ends.is_said }) {
+      continue
+    }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = f, to = &body) { continue }
+    c.renew(&to)
+    c.read(&body)
+    claim_params(&c, body.params)
+    Inliner.write(&c, &to, &m, k)
+    f.params = c.rows.put_all(&m.params, f.params.each(m.params.used()))
     for i in 0..f.params.count {
       let one = &m.params.used()[f.params.at + i] else { break }
       one.top = Pir.Top()
       one.second_top = Pir.Top()
+      one.ends = Pir.Ends()
     }
   }
+}
+
+// Has the code begin with what [params] say of their numbers, and all else read the values that this gives.
+positional fn claim_params(c: &Edited.Code, params: [Pir.Param]) {
+  let was = stack(Lists.List(u32))
+  c.room.push_all(&was, c.params(0))
+  let now = stack(Lists.List(u32))
+  c.room.push_all(&now, was.used())
+  let first = c.ends(0).first
+  let before = c.steps.count
+  for k in 0..length(params) {
+    let own = params[k]
+    let value = was.get(k) else { break }
+    if own.top.of == Pir.nowhere and not own.ends.is_said { continue }
+    let kind = c.type(value).kind
+    let full = Bounds.full(kind)
+    let low = if own.ends.is_said then u128(own.ends.low) else Bounds.bits(kind, full.low.near())
+    let high = if own.ends.is_said then u128(own.ends.high) else Bounds.bits(kind, full.high.near())
+    var here = value
+    for top in stack([own.top, own.second_top]) {
+      if top.of == Pir.nowhere and here != value { continue }
+      let end = if top.of == Pir.nowhere then Pir.nowhere else (was.get(top.of) else Pir.nowhere)
+      let row = Pir.Step(
+        op = .prove,
+        number = if end == Pir.nowhere then 0 else top.less,
+        extra = c.room.put_all(&c.numbers, stack([low, high])),
+      )
+      let made = c.fresh(c.type(value), value, "'given", 0)
+      let reads = stack([here, end])
+      let _ = c.add(row, reads[0..if end == Pir.nowhere then 1 else 2], [made], first)
+      here = made
+    }
+    let _ = now.set(index = k, item = here)
+  }
+  for k in 0..was.count {
+    let value = was.get(k) else { break }
+    let own = now.get(k) else { break }
+    if own != value { c.replace(value, own) }
+  }
+  for at in c.order(0) { if at < before { c.settle(at) } }
 }
 
 positional fn weave_told(

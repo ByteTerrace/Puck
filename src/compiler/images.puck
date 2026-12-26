@@ -159,7 +159,7 @@ export positional fn make(w: &Work, store: &KeptStores.Store, told: &Texts.Write
     if not Grains.split(&w.code, &w.made, &m, &by, w.linker.terms.used(), &store, &told) { return false }
   }
   w.spent.splitting = lap(&w)
-  Programs.free_roots(&w.merge.room, &m, w.roots.used())
+  Programs.free_roots(&w.code, &w.made, &m, w.roots.used())
   if w.system == .web { return w.make_web(&told, &by) }
   if w.through != .nothing and not w.go_through(&told, &by) { return false }
   if not Programs.weave(&w.code, &w.made, &m, w.roots.used(), &w.linker, &store, &told) { return false }

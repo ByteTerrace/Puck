@@ -399,6 +399,9 @@ export struct Binding {
 /// That a whole number and [less] more are at most the parameter [of], or nothing for [nowhere].
 export struct Top { of: u32 = nowhere less: i32 = 0 }
 
+/// Between which numbers a whole number of at most 64 bits lies, as its type has their bits, if that [is_said].
+export struct Ends { is_said: bool = false low: u64 = 0 high: u64 = 0 }
+
 /// What is said of a parameter of a function, beside its value.
 export struct Param {
   binding: Binding = Binding()
@@ -409,6 +412,7 @@ export struct Param {
   /// from where nobody asks says nothing here.
   top: Top = Top()
   second_top: Top = Top()  /// Another one, if there is a [top].
+  ends: Ends = Ends()      /// Between which numbers it lies. Each call is asked for that too.
 }
 
 /// A result of a function.

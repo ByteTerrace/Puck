@@ -29,6 +29,7 @@ import Instructions
 import Interpreter
 import Listing
 import Lists
+import Literals
 import Memory
 import Merged
 import Pages
@@ -210,6 +211,14 @@ positional fn proved(r: &Supplies.Supply, t: &Lists.List(u8), j: u32, type: Pir.
   let width = min(type.kind.width(), 64)
   let past = 1i128 << (if type.kind.is_signed() then sat(width - 1) else width)
   let least = if type.kind.is_signed() then -past else 0
+  let kind = type.kind
+  if param.ends.is_said {
+    let made = r.joined([now, ".r"])
+    let low = clamp(Literals.value(bits = param.ends.low, kind = kind), least(i64), greatest(u64))
+    let high = clamp(Literals.value(bits = param.ends.high, kind = kind), least(i64), greatest(u64))
+    put(&r, &t, ["    ", made, " = prove ", now, ", ", r.decimal(low), ", ", r.decimal(high), "\n"])
+    now = made
+  }
   for top in stack([param.top, param.second_top]) {
     if top.of == Pir.nowhere { continue }
     let made = r.joined([now, ".p"])

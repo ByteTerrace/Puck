@@ -331,8 +331,9 @@ in a separate `where`. External, foreign and question entries exclude them.
 
 What a clause says of two parameters, as `length(a) == length(b)`, `taken <= bag` or `i + 1 <= n`, the machine code
 rests on too ([PIR](pir.md#functions-that-rest-on-what-they-say-of-their-parameters)): a loop over `a` that reads `b` works in
-lanes without `if length(a) != length(b) { return false }` in front. A sum of two parameters, a multiple or a struct's
-own `where` helps the checker alone.
+lanes without `if length(a) != length(b) { return false }` in front. So it does on what one says of a parameter and a
+number, as `length(a) >= 200`. A sum of two parameters, a multiple or a struct's own `where` helps the checker alone.
+Whoever calls an `export` of an image from outside of Puck is trusted: nothing asks the `where` there.
 
 A struct's `where` follows `}`. Defaults (including zero in `stack`),
 constructors and member writes must preserve it (`R021`). For `where low <= high`,

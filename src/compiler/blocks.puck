@@ -257,7 +257,7 @@ positional fn make_row(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.M
 }
 
 // How many numbers [tell_head] writes for a parameter.
-const told_each: u32 = 8
+const told_each: u32 = 13
 
 // Puts what the function in row [row] takes behind [to], and has one of which there is only the head take that.
 positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.List(u32)) {
@@ -277,7 +277,12 @@ positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.Li
         one.top.of,
         wrap(u32(one.top.less)),
         one.second_top.of,
-        wrap(u32(one.second_top.less))
+        wrap(u32(one.second_top.less)),
+        if one.ends.is_said then 1 else 0,
+        wrap(u32(one.ends.low)),
+        wrap(u32(one.ends.low >> 32)),
+        wrap(u32(one.ends.high)),
+        wrap(u32(one.ends.high >> 32))
       ]),
     )
   }
@@ -293,7 +298,12 @@ positional fn put_head(c: &Edited.Code, m: &Pir.Module, own: Own, row: u32, told
     let kind = Kinds.Kind(wrap(u8(one[0]))) else .none
     let top = Pir.Top(of = one[4], less = wrap(i32(one[5])))
     let second = Pir.Top(of = one[6], less = wrap(i32(one[7])))
-    c.rows.push(&m.params, Pir.Param(holds = one[2], times = one[3], top = top, second_top = second))
+    let ends = Pir.Ends(
+      is_said = one[8] != 0,
+      low = u64(one[9]) | (u64(one[10]) << 32),
+      high = u64(one[11]) | (u64(one[12]) << 32),
+    )
+    c.rows.push(&m.params, Pir.Param(holds = one[2], times = one[3], top = top, second_top = second, ends = ends))
     c.rows.push(&m.values, Pir.Value(type = Pir.vector(kind = kind, lanes = wrap(u8(one[1]))), step = nowhere))
   }
   let whole = Pir.Region(params = Spans.Span(at = 0, count = count), owner = nowhere)
@@ -659,7 +669,9 @@ positional fn proved(
   if not own.tied or left == 0 {
     return note(&c, &w, value, step, [known(&c, &w, own.like, point, calls)], point, calls)
   }
-  // What it is at most was said by one of the proofs before the last, so all of them stand here again.
+  // What it is at most was said by one of the proofs before the last, so all of them stand here again. Behind the last
+  // of [most_proofs] that is left out, and a call that needs it then stops with a message of [Verifier]: nothing rests on
+  // it unasked.
   let reads = stack([u32; 2])
   let count = min(step.operands.count, 2)
   for k in 0..count {

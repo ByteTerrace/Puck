@@ -1390,4 +1390,7 @@ example {
   not compares_in_lanes("", "")
   // It says nothing of the second row that it is at most as long as the first.
   not compares_in_lanes("", " at most %n")
+  // Ranges say it too, if the highest of one is no more than the lowest of the other.
+  compares_in_lanes(" in 0 to 200", " in 200 to 4096")
+  not compares_in_lanes(" in 0 to 201", " in 200 to 4096")
 }
