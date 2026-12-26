@@ -12,10 +12,8 @@ export const digest_bytes: u64 = 20
 
 const block_bytes: u64 = 64
 
-// Compresses the complete blocks of [data] into [state] and returns the tail. Uses the SHA instructions where [has_sha] says
-// so.
-fn compress(state: &[u32; 5], data: [u8], has_sha: fn() -> bool) -> [u8] {
-  if has_sha() { return compress_sha_ni(state = state, data = data) }
+// Compresses the complete blocks of [data] into [state] and returns the tail.
+positional fn compress(state: &[u32; 5], data: [u8]) -> [u8] {
   var rest = data
   while length(rest) >= block_bytes bound Views.most {
     mix(state, rest[0..block_bytes])
@@ -71,7 +69,7 @@ positional fn read(from: [u8]) -> u32x4 where length(from) >= 16 {
 
 // Does the same with the SHA instructions of x86 (Gulley et al., Intel SHA Extensions, 2013). Check [Cpu.Features.sha]
 // first: a processor without them faults.
-fn compress_sha_ni(state: &[u32; 5], data: [u8]) -> [u8] {
+positional fn compress_sha_ni(state: &[u32; 5], data: [u8]) -> [u8] {
   var abcd: u32x4 = (state[3], state[2], state[1], state[0])
   var e = state[4]
   var rest = data
@@ -119,7 +117,7 @@ fn compress_sha_ni(state: &[u32; 5], data: [u8]) -> [u8] {
 
 /// Writes the SHA-1 digest of [data] to [out].
 export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  digest(data = data, out = out, has_sha = () { Cpu.features() & .sha != .none })
+  if Cpu.features() & .sha != .none { digest_sha_ni(data, out) } else { digest(data, out) }
 }
 
 // The name of a file, the certificate of a server, and a long text.
@@ -133,16 +131,39 @@ workload long(n: u32 in 3900..=4096) {
   hash(data = stack([u8; 4096])[0..n], out = stack([u8; digest_bytes]))
 }
 
-fn digest(data: [u8], out: &[u8; digest_bytes], has_sha: fn() -> bool) {
-  let state = stack([0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0])
-  let rest = compress(state = state, data = data, has_sha = () { has_sha() })
-  let used = length(rest) % block_bytes
+const start: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+
+// Each way is a function by itself. So whatever calls the first cannot come to an instruction of SHA, and is tried as
+// machine code also where there are none.
+positional fn digest(data: [u8], out: &[u8; digest_bytes]) {
+  let state = stack([u32; 5])
+  state = start
   let last = stack([u8; 2 * block_bytes])
+  let end = finished(last, compress(state, data), length(data))
+  let _ = compress(state, last[0..end])
+  write(out, state)
+}
+
+positional fn digest_sha_ni(data: [u8], out: &[u8; digest_bytes]) {
+  let state = stack([u32; 5])
+  state = start
+  let last = stack([u8; 2 * block_bytes])
+  let end = finished(last, compress_sha_ni(state, data), length(data))
+  let _ = compress_sha_ni(state, last[0..end])
+  write(out, state)
+}
+
+// Writes the last one or two blocks of a message of [count] bytes, of which [rest] is left, and returns how long they are.
+positional fn finished(last: &[u8; 2 * block_bytes], rest: [u8], count: u64) -> u64 in 0..=2 * block_bytes {
+  let used = length(rest) % block_bytes
   Views.copy(to = last, from = rest[0..used])
   last[used] = 0x80
   let end = if used < 56 then block_bytes else 2 * block_bytes
-  store(u64, last[end - 8..], bswap(wrap(length(data) * 8)))
-  let _ = compress(state = state, data = last[0..end], has_sha = () { has_sha() })
+  store(u64, last[end - 8..], bswap(wrap(count * 8)))
+  return end
+}
+
+positional fn write(out: &[u8; digest_bytes], state: [u32; 5]) {
   for i in 0..5 { store(u32, out[i * 4..], bswap(state[i])) }
 }
 
@@ -170,32 +191,44 @@ const about_ends: [Digest] = [
   Digest(bytes = 120, words = [0xB651390C, 0x29964063, 0x36A3F664, 0x7E4B590C, 0x18CDD6F8])
 ]
 
-// Whether one way gives all of these.
-fn gives(has_sha: fn() -> bool) -> bool {
-  let out = stack([u8; digest_bytes])
-  let data = stack([u8; 640])
-  digest(data = "abc", out = out, has_sha = () { has_sha() })
-  if not is(out = out, words = of_abc) { return false }
-  digest(data = letters, out = out, has_sha = () { has_sha() })
-  if not is(out = out, words = of_letters) { return false }
-  for i in 0..640 { data[i] = u8(0x30 + i % 8) }
-  digest(data = data, out = out, has_sha = () { has_sha() })
-  if not is(out = out, words = of_digits) { return false }
-  for i in 0..640 { data[i] = u8((i * 7) & 255) }
-  for one in about_ends {
-    digest(data = data[0..one.bytes], out = out, has_sha = () { has_sha() })
-    if not is(out = out, words = one.words) { return false }
+// The message [nth] of all these, for which [data] is the room, and below whether a digest is that of it.
+positional fn message(nth: u32, data: &[u8; 640]) -> [u8] {
+  if nth == 0 { return "abc" }
+  if nth == 1 { return letters }
+  if nth == 2 {
+    for i in 0..640 { data[i] = u8(0x30 + i % 8) }
+    return data
   }
-  return true
+  for i in 0..640 { data[i] = u8((i * 7) & 255) }
+  return data[0..if nth - 3 < length(about_ends) then about_ends[nth - 3].bytes else 0]
 }
+fn gives(nth: u32, out: [u8; digest_bytes]) -> bool {
+  let words = if nth == 0 then of_abc[..]
+      else if nth == 1 then of_letters[..]
+      else if nth == 2 then of_digits[..]
+      else if nth - 3 < length(about_ends) then about_ends[nth - 3].words
+      else of_abc[0..0]
+  return is(out = out, words = words)
+}
+const messages = 3 + length(about_ends)
 
-// Each way by itself: the first never comes to an instruction of SHA, so it also runs as machine code where there are none.
-example { gives(has_sha = () { false }) }
-example { gives(has_sha = () { true }) }
 example {
+  let data = stack([u8; 640])
   let out = stack([u8; digest_bytes])
-  hash(data = letters, out = out)
-  is(out = out, words = of_letters)
+  for nth in 0..messages {
+    digest(message(nth, data), out)
+    gives(nth = nth, out = out)
+  }
+}
+example {
+  let data = stack([u8; 640])
+  let out = stack([u8; digest_bytes])
+  for nth in 0..messages {
+    digest_sha_ni(message(nth, data), out)
+    gives(nth = nth, out = out)
+    hash(data = message(nth, data), out = out)
+    gives(nth = nth, out = out)
+  }
 }
 
 property(seed: u64, count: u32 in 0..=200) {
@@ -203,7 +236,7 @@ property(seed: u64, count: u32 in 0..=200) {
   for i in 0..200 { data[i] = u8(wrap(seed * (i + 1)) >> 56) }
   let plain = stack([u8; digest_bytes])
   let other = stack([u8; digest_bytes])
-  digest(data = data[0..count], out = plain, has_sha = () { false })
-  digest(data = data[0..count], out = other, has_sha = () { true })
+  digest(data[0..count], plain)
+  digest_sha_ni(data[0..count], other)
   plain == other
 }
