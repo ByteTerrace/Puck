@@ -26,7 +26,8 @@ world hall {
 }
 world stand {
   rate 60
-  port duel from duel.play
+  port duel from duel.play  // says W015
   Hall(duel = duel)
   budget { cpu 32 KiB, gpu 1 MiB }
 }
+// edits mend it

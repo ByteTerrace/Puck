@@ -1,2 +1,2 @@
 module Kinds
-enum Place: u8 { left = 0 right = 0 }
+enum Place: u8 { left = 0 right = 0 }  // says T028

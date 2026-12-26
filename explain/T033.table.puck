@@ -1,5 +1,6 @@
 module Kitchen
 enum Dish { soup bread pie }
-const minutes: [u32; Dish] = [20, 60, 45]
+const minutes: [u32; Dish] = [20, 60, 45]  // says T033
 fn time(of: Dish) -> u32 { return minutes[of] }
 example { time(of = .pie) == 45 }
+// edits mend it

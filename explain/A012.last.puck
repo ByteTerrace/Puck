@@ -3,6 +3,6 @@ fn level(p: u8) -> u8 {
   match p {
     0 { return 0 }
     else { return 2 }
-    1..=9 { return 1 }
+    1..=9 { return 1 }  // says A012
   }
 }

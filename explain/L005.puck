@@ -1,2 +1,2 @@
 module Name
-fn name() -> [u8] { return "a‮b" }
+fn name() -> [u8] { return "a‮b" } // says L005

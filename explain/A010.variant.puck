@@ -2,7 +2,7 @@ module Light
 enum Phase { idle busy }
 fn level(p: Phase) -> u8 {
   var n: u8 = 0
-  match p {
+  match p {  // says A010
     idle { n = 1 }
   }
   return n

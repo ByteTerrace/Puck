@@ -728,7 +728,8 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
     sheet.begin = roots.count
     b.room.push(&roots, "begin")
   }
-  if s.has_block(at, .Migrate) {
+  // The checker leaves the block out where no state is there for it to read, or none is laid out otherwise.
+  if s.has_block(at, .Migrate) and has_code(&own, "migrate") {
     sheet.migrate = roots.count
     b.room.push(&roots, "migrate")
   }
@@ -736,7 +737,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
   let zero: &[u8] = b.room.zeros(Pens.digest_bytes)
   sheet.image = zero
   sheet.upper = zero
-  if any(for e in own.externals.used() { e.convention != .puck and e.convention != .c }) or part.has_entry {
+  if any(for e in own.externals.used() { e.convention != .puck }) or part.has_entry {
     return true
   }
   let lent = stack(Lists.List(u32))
@@ -749,6 +750,12 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
     b.put_lent(&s, &KeptModules.made_at(code_of(&s, k))[0].module, &lent)
   }
   return b.begin_image(&s, &checked, lent.used(), roots.used(), &o)
+}
+
+// Whether [m] has a function with the name [name].
+positional fn has_code(m: &Pir.Module, name: [u8]) -> bool {
+  let symbol = Pir.find(of = &m, name = name) else { return false }
+  return any(for one in m.functions.used() { one.name == symbol })
 }
 
 // Begins the images of the code of [parts], of which the first is the module that they are of, with the exports

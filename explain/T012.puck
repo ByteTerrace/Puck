@@ -1,4 +1,5 @@
 raw module Main
 foreign puck {
-  fn pointer(x: u32, ...) -> u32
+  fn pointer(x: u32, ...) -> u32  // says T012
 }
+// edits mend it

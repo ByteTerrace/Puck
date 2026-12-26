@@ -1,2 +1,2 @@
 module Dice
-state { rolls: array }
+state { rolls: array }  // says T014

@@ -1,3 +1,4 @@
 module Light
 enum Phase { idle busy }
-fn busy(p: Phase) -> bool { return p == Phase.busy }
+fn busy(p: Phase) -> bool { return p == Phase.busy }  // says T037
+// edits mend it

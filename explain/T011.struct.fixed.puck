@@ -1,1 +1,3 @@
-module M struct S { a: [u8; 2] = 1 } fn f(to: &S) { to = S() }
+module M
+struct S { a: [u8; 2] = 1 }
+fn f(to: &S) { to = S() }

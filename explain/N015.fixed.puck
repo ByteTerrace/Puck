@@ -1,5 +1,0 @@
-interface Dice {
-  fn roll(seed: u32) -> u32
-}
-module Fair implements Dice
-export fn roll(seed: u32) -> u32 { return seed }

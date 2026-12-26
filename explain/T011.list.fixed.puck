@@ -1,1 +1,2 @@
-module M const a: [u8; 2] = [1, 2]
+module M
+const a: [u8; 2] = [1, 2]

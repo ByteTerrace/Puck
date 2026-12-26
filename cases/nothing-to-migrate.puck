@@ -1,0 +1,14 @@
+// A `migrate` with no state before it, or one that every world went through, is passed over, and the plan is made
+// without it.
+// puckc compose --out out/edited/nothing-to-migrate
+module Tank
+
+state { millilitres: u64 = 0 }
+
+migrate { millilitres = 5 }
+
+world Bay {
+  rate 60
+  Tank()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

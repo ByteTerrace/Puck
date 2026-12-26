@@ -1,3 +1,0 @@
-module Note
-// Returns one.
-fn one() -> u8 { return 1 }

@@ -681,7 +681,7 @@ positional fn time_workload(
   }
   if cases.stacks.count < Workloads.cases {
     row.why = m.room.joined([
-      "only ",
+      "X010 only ",
       m.room.decimal(cases.stacks.count),
       " of ",
       m.room.decimal(cases.drawn),
