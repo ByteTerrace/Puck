@@ -123,6 +123,78 @@ property(k: u32 in 0..13, was: u32) {
   own[0] == (if k < 2 then was else if k == 6 then 9 else more)
 }
 
+// One arm acts and goes on to the end, where the others return.
+fn falling(k: u32, own: &[u32]) -> u32 where length(own) == 1 {
+  if k == 0 { return 10 }
+  if k == 1 { return own[0] / 3 }
+  if k == 2 { return own[0] }
+  if k == 3 { return 13 }
+  if k == 4 { return wrap(own[0] * 3) }
+  if k == 5 { return own[0] / 7 }
+  if k == 6 { own[0] = 9 }
+  if k == 7 { return own[0] / 5 }
+  if k == 8 { return ~own[0] }
+  if k == 9 { return own[0] >> 9 }
+  if k == 10 { return own[0] / 11 }
+  return own[0] ^ 16
+}
+
+property(k: u32 in 0..13, was: u32) {
+  let own = stack([was])
+  let made = falling(k = k, own = own)
+  let all = stack([
+    10,
+    was / 3,
+    was,
+    13,
+    wrap(was * 3),
+    was / 7,
+    25,
+    was / 5,
+    ~was,
+    was >> 9,
+    was / 11,
+    was ^ 16,
+    was ^ 16
+  ])
+  made == all[k]
+  own[0] == (if k == 6 then 9 else was)
+}
+
+// Numbers far off in front of the others and behind them, among which these keep their arms.
+fn around(k: u32, x: u32) -> u32 {
+  if k == 1000003 { return x / 3 }
+  if k == 2000006 { return x / 5 }
+  if k >= 10 and k < 20 { return x / 7 }
+  if k == 4 { return x / 9 }
+  if k == 5 { return x / 11 }
+  if k == 0 or k == 7 { return x / 13 }
+  if k == 6 { return x / 15 }
+  if k == 9 { return x / 17 }
+  if k == 21 { return x / 19 }
+  if k == 23 { return x / 21 }
+  if k == 25 { return x / 23 }
+  if k == 3000009 { return x / 25 }
+  return ~x
+}
+
+property(near: u32 in 0..=30, far: u32 in 0..=4, more: u32 in 0..=2, x: u32) {
+  let wanted = if near >= 10 and near < 20 then x / 7
+      else if near == 4 then x / 9
+      else if near == 5 then x / 11
+      else if near == 0 or near == 7 then x / 13
+      else if near == 6 then x / 15
+      else if near == 9 then x / 17
+      else if near == 21 then x / 19
+      else if near == 23 then x / 21
+      else if near == 25 then x / 23
+      else ~x
+  around(k = near, x = x) == wanted
+  let k = far * 1000003 + more
+  let by: u32 = if far == 1 then 3 else if far == 2 then 5 else 25
+  if far != 0 { around(k = k, x = x) == (if more == 0 and far < 4 then x / by else ~x) }
+}
+
 // ---- Numbers of other types and places
 
 fn below_zero(k: i32) -> i32 {

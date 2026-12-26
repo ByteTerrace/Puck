@@ -313,8 +313,10 @@ Only [Crossroads](../src/compiler/crossroads.puck) makes one, behind all other p
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
 The pass reads off the branches which numbers lead to which arm. Between two constants that some branch compares with all
-answers are the same, so it hands such stretches down from branch to branch, each of which it goes through once. It looks through a search that only gives the number
-of an arm, as for arms out of order, if nobody else asks for that. A function in which a search comes to no table is made
+answers are the same, so it hands such stretches down from branch to branch, each of which it goes through once. All
+branches of a search ask for one value, and the first that asks for another one ends it. Where that value is the element of
+a constant table, or what a search in front gives that has a constant at each end, as for arms out of order, and that
+nobody else reads, the list is that of the number behind it, composed entry by entry. A function in which a search comes to no table is made
 once more without the attempt, so its code is what it would be without this pass. The interpreter runs the branches, so
 each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch of
 each target too.

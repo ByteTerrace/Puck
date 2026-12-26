@@ -704,24 +704,22 @@ fn by_chain(op: u8, x: u32) -> u32 {
 }
 ```
 
-- From eight places to go to on it can be a table, the one for all other numbers among them. In a program nobody counted
-  which arm runs how often. There it is one if that takes no more instructions than the comparisons on the way to an arm in
-  the mean, as it does for eight arms of a `match` and more. Where a [`workload`](#what-a-function-usually-gets) counted, the
-  price of the wrong guesses on the lower target decides, for both. With fewer places, or where nearly all numbers go one
-  way, comparisons cost less: a processor learns them better than one jump to many places.
-- A chain gets one if each of its questions compares the same whole number of up to 64 bits with constants, by `==`, `!=`,
-  `<` and the like, also joined by `and`, `or` and `not`, and if nothing stands between two questions but what works out
-  numbers for them. At a call, a write, a loop or a question about another number the chain ends. What is behind it can be
-  a chain of its own.
-- Numbers that lie far apart are searched: a table has up to twelve entries for each stretch of numbers, and may
-  always have 256. The largest one has 65,519, so with twelve for each it is for 5,459 stretches. Where parts of a search
-  that have at most half of its arms lie closer together, each can have a table. A chain has one however many lines it has.
+- It is a table where the comparisons tell eight stretches of numbers apart or more and ask three questions or more on the
+  way to an arm in the mean, whether a [`workload`](#what-a-function-usually-gets) counted them or not. All numbers between
+  two that are named are one stretch. With fewer, comparisons cost less: a processor learns them better than one jump to
+  many places.
+- Every question of such a search compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
+  and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
+  does a call, a write or a loop between two questions, and what stands behind that can be a search of its own.
+- A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
+  to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
+  that, the whole search stays comparisons, wherever these stand in the source.
 - A number that cannot lie outside of the table goes there without a comparison: `code[at]` of bytes with an arm for each
   of the 256, `op >> 4` of a byte, `n & 7`. Any other one is compared once, also the number of a variant and one whose type
   or function [states a range](#proofs-and-lifetimes): a [claim](pir.md#312-one-of-many-ways) leads no jump.
-- A constant table of up to 4,096 bytes whose element is asked for goes into the table of the jump, which then has two bytes
-  for each of its places: one load less in a row.
-- If an arm's number is asked for once more behind the arms, the arms stay a search, since the table would be a second one.
+- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants that
+  a search in front gives, the jump goes by the number behind that: one load or one search less. Nothing else is looked
+  through, and a search in front only if nobody else reads what it gives. Otherwise both stay comparisons.
 - A choice that only gives one of a few numbers has no jump at all.
 
 Shaders have comparisons alone.

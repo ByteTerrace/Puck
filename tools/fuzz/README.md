@@ -12,7 +12,7 @@ with `--passes` what the [passes](../../src/puckc/README.md) make of it in the i
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
 | `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
-| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, or a chain of as many questions, a number for each operation by a second `match` or a table of functions, flags, and shifts by unknown counts |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, or a chain of as many questions, a number for each operation by a second `match` or a table of functions, an operation that a table of constants has, questions that ask in turns for that and for the number itself or for what another table has, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
 | `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type, also in the arms of a `match` or the ways of an `if` with one `else` behind all |

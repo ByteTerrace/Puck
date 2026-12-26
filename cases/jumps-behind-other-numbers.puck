@@ -140,3 +140,116 @@ const second: [u32; 8] = [15, 17, 19, 21, 22, 23, 25, 26]
 property(a: u32 in 0..=9, b: u32 in 0..=9, x: u32) {
   within(a = a, b = b, x = x) == (if a < 8 then x / first[a] else (if b < 8 then x / second[b] else x))
 }
+
+// ---- Two numbers, of which some questions ask for one and some for the other
+
+const class: [u8; 32] = [0, 1, 2, 3, 4, 5, 6, 7, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]
+const other: [u8; 32] = [7, 3, 5, 1, 0, 2, 4, 6, 6, 4, 2, 0, 1, 5, 3, 7, 1, 1, 0, 0, 3, 3, 2, 2, 5, 5, 4, 4, 7, 7, 6, 6]
+
+// A few operations have an arm of their own, and the others go by their class.
+fn by_class(op: u8, y: u32) -> u32 {
+  let k = op & 31
+  let kind = class[k]
+  match k {
+    3 { return y / 3 }
+    11 { return y / 5 }
+    19 { return y / 7 }
+    27 { return y / 9 }
+    else {
+      match kind {
+        0 { return y / 11 }
+        1 { return y / 13 }
+        2 { return y / 15 }
+        3 { return y / 17 }
+        4 { return y / 19 }
+        5 { return y / 21 }
+        6 { return y / 23 }
+        else { return y ^ 0x55 }
+      }
+    }
+  }
+}
+
+property(op: u8, y: u32) {
+  let k = op & 31
+  let kind = u32(class[k])
+  let wanted = if k % 8 == 3 then y / u32((k / 8) * 2 + 3) else if kind < 7 then y / (kind * 2 + 11) else y ^ 0x55
+  by_class(op = op, y = y) == wanted
+}
+
+// The questions take turns between two numbers.
+fn in_turns(a: u32, b: u32, y: u32) -> u32 {
+  if a == 3 { return y / 3 }
+  if b == 0 { return y / 5 }
+  if a == 7 { return y / 7 }
+  if b == 1 { return y / 9 }
+  if a == 11 { return y / 11 }
+  if b == 2 { return y / 13 }
+  if a == 5 { return y / 15 }
+  if b == 3 { return y / 17 }
+  if a == 1 { return y / 19 }
+  if b == 4 { return y / 21 }
+  if a == 23 { return y / 23 }
+  if b == 5 { return y / 25 }
+  if a == 27 { return y / 27 }
+  if b == 6 { return y / 29 }
+  return y ^ 0x55
+}
+
+const for_a: [u32; 7] = [3, 7, 11, 5, 1, 23, 27]
+
+fn in_turns_slowly(a: u32, b: u32, y: u32) -> u32 {
+  for n in 0..7u32 {
+    if a == for_a[n] { return y / (n * 4 + 3) }
+    if b == n { return y / (n * 4 + 5) }
+  }
+  return y ^ 0x55
+}
+
+// The number itself and what a table has for it, what two tables have, and the number and one chosen by it.
+fn itself(x: u32, y: u32) -> u32 { return in_turns(a = x & 31, b = class[x & 31], y = y) }
+fn two_tables(x: u32, y: u32) -> u32 { return in_turns(a = other[x & 31], b = class[x & 31], y = y) }
+fn chosen(x: u32, y: u32) -> u32 { return in_turns(a = x, b = if x == 40 then 0 else if x == 41 then 1 else x, y = y) }
+
+property(x: u32, near: u32 in 0..=45, y: u32) {
+  for one in stack([x, near]) {
+    let k = one & 31
+    itself(x = one, y = y) == in_turns_slowly(a = k, b = class[k], y = y)
+    two_tables(x = one, y = y) == in_turns_slowly(a = other[k], b = class[k], y = y)
+    let b: u32 = if one == 40 then 0 else if one == 41 then 1 else one
+    chosen(x = one, y = y) == in_turns_slowly(a = one, b = b, y = y)
+  }
+}
+
+// ---- What a table has for a number, and nothing else
+
+// The arms have several ranges and stand in no order.
+fn by_element(x: u32, y: u32) -> u32 {
+  match wide[x & 31] {
+    40..=49 { return y / 3 }
+    3 { return y / 5 }
+    0, 7..=9, 60 { return y / 7 }
+    20..=29, 51 { return y / 9 }
+    1, 5 { return y / 11 }
+    50 { return y / 13 }
+    2, 30..=39 { return y / 15 }
+    else { return ~y }
+  }
+}
+
+const wide: [u8; 32] = [
+  0, 9, 45, 3, 60, 61, 255, 20, 29, 30, 39, 40, 49, 50, 51, 52, 1, 2, 4, 5, 6, 7, 10, 19, 62, 128, 200, 25, 35, 8, 3, 59
+]
+
+property(x: u32, y: u32) {
+  let e = wide[x & 31]
+  let by: u32 = if e >= 40 and e <= 49 then 3
+      else if e == 3 then 5
+      else if e == 0 or e == 60 or (e >= 7 and e <= 9) then 7
+      else if e == 51 or (e >= 20 and e <= 29) then 9
+      else if e == 1 or e == 5 then 11
+      else if e == 50 then 13
+      else if e == 2 or (e >= 30 and e <= 39) then 15
+      else 0
+  by_element(x = x, y = y) == (if by == 0 then ~y else y / by)
+}

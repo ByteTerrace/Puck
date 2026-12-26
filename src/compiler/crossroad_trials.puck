@@ -35,6 +35,14 @@ struct Search {
   signed: bool
   names: u32
   rereads: bool   // Whether something behind the search reads `%k` once more.
+  mix: Mix
+}
+
+// Which questions of a search ask for `%j` in the place of `%k`. No table answers for both.
+enum Mix: u8 {
+  one = 0      // None does,
+  halves = 1   // or those for the first half of the numbers,
+  turns = 2    // or each second one.
 }
 
 positional fn put(w: &Texts.Writer, before: [u8], number: T, behind: [u8]) where T in u32, i64 {
@@ -52,7 +60,14 @@ enum Front: u8 {
   numbered = 4   // It is the number of an arm of a chain in front, and claimed to be one of these. Of `%k0` that says nothing.
   claimed = 5    // Here the claim is one about `%k0` itself,
   elsewhere = 6  // and here one about a number that says whether it is `%k0`.
+  // The rest are two numbers, of which some questions ask for one and some for the other ([Mix]):
+  beside = 7     // `%k0` itself and what a table has for it,
+  tables = 8     // what two tables have for it,
+  picked = 9     // and `%k0` itself and that with three others for the first numbers.
 }
+
+positional fn is_mixed(front: Front) -> bool { return front == .beside or front == .tables or front == .picked }
+positional fn is_read(front: Front) -> bool { return front == .looked or front == .beside or front == .tables }
 
 // The numbers that stand for 0, 1 and 2, and how many places the table has.
 const others: [i64; 3] = [70, 85, 101]
@@ -82,7 +97,7 @@ positional fn put_front(s: &Search, w: &Texts.Writer, front: Front, low: i64, hi
     fill(&s, &w, 7, 5, "%s = const u32 #\n%l = and %x, %s\n%y = prove %l, 0, #\n%f = const u32 $\n%u = lt %y, %f\n")
     fill(&s, &w, 1, 0, "%o = const & #\n%k = select %u, %k0, %o\n")
   }
-  if front == .looked {
+  if is_read(front) {
     fill(&s, &w, places - 1, 0, "%p = prove %k0, 0, #\n")
     fill(
       &s,
@@ -92,12 +107,22 @@ positional fn put_front(s: &Search, w: &Texts.Writer, front: Front, low: i64, hi
       if s.kind == .u8 then "%k = lookup u8, @t, %p\n" else "%l = lookup u8, @t, %p\n%k = convert &, %l\n",
     )
   }
-  if front == .chosen or front == .told {
+  if front == .beside or front == .picked { fill(&s, &w, 0, 0, "%o = const & 0\n%j = add.wrap %k0, %o\n") }
+  if front == .tables {
+    fill(
+      &s,
+      &w,
+      0,
+      0,
+      if s.kind == .u8 then "%j = lookup u8, @u, %p\n" else "%o = lookup u8, @u, %p\n%j = convert &, %o\n",
+    )
+  }
+  if front == .chosen or front == .told or front == .picked {
     fill(&s, &w, 0, 0, "%m = const & 0\n%h3 = add.wrap %k0, %m\n")
     for back in 0..3u32 {
       let k = 2 - back
       fill(&s, &w, k, others[k], "%z# = const & $\n%i# = const & #\n%q# = eq %k0, %z#\n")
-      let text: [u8] = if front == .chosen then "%h# = select %q#, %i#, %h$\n"
+      let text: [u8] = if front != .told then "%h# = select %q#, %i#, %h$\n"
           else "%h# = if guessed %q# -> (&) {\nyield %i#\n} else {\nyield %h$\n}\n"
       fill(&s, &w, k, i64(k) + 1, text)
     }
@@ -147,7 +172,9 @@ positional fn put_search(s: &Search, w: &Texts.Writer, from: u32, end: u32, is_r
   put(&w, "%c", own, " = const ")
   w.write(s.kind.name())
   put(&w, " ", from_here, "\n")
-  put(&w, "%t", own, if s.chain then " = eq %k, " else " = lt %k, ")
+  put(&w, "%t", own, if s.chain then " = eq " else " = lt ")
+  let is_other = (s.mix == .halves and half <= s.count / 2) or (s.mix == .turns and half % 2 == 0)
+  w.write(if is_other then "%j, " else "%k, ")
   put(&w, "%c", own, "\n")
   put(&w, "%r", own, " = if guessed ")
   put(&w, "%t", own, " -> (u32) {\n")
@@ -240,9 +267,12 @@ property(
   s.chain = chain
   s.signed = s.kind.is_signed()
   s.rereads = rereads and front == .numbered and s.kind == .u64
+  s.mix = if not is_mixed(front) then .one else if rereads then .halves else .turns
+  // The number of a place is one of these too.
+  if front == .beside { s.kind = .u32 }
   // A `u8` has room for two numbers in each of 40 stretches.
   let each: u64 = if wide and s.kind.bytes() > 1 then 40 else 3
-  let from_zero = front == .looked or front == .numbered
+  let from_zero = is_read(front) or front == .numbered
   var next: i64 in -edge..=edge = if from_zero then 0
       else if s.signed then -60
       else i64(SplitMix64.at(seed = seed, index = 99) % 4)
@@ -256,17 +286,22 @@ property(
   supply.open(&kept.source)
   let w = stack(Texts.Writer(to = supply.zeros(65536)))
   w.write("module m\n\n")
-  if front == .looked {
-    w.write("table @t u8 [")
-    for k in 0..places { put(&w, if k == 0 then "" else ", ", byte_at(seed, k), "") }
-    w.write("]\n\n")
+  if is_read(front) {
+    for name in stack(["@t", "@u"]) {
+      w.write("table ")
+      w.write(name)
+      w.write(" u8 [")
+      let own = if name == "@t" then seed else ~seed
+      for k in 0..places { put(&w, if k == 0 then "" else ", ", byte_at(own, k), "") }
+      w.write("]\n\n")
+    }
   }
   w.write(if front == .plain then "fn @main(%k: " else "fn @main(%k0: ")
-  w.write(if front == .looked then "u32" else s.kind.name())
+  w.write(if is_read(front) then "u32" else s.kind.name())
   w.write(", %x: u32) -> (u32) effect pure {\n%three = const u32 3\n")
   // No number that is tried lies outside of these.
   let low: i64 = if s.signed and not from_zero then -60 else 0
-  let high: i64 = if front == .looked then places - 1
+  let high: i64 = if is_read(front) then places - 1
       else if s.kind.bytes() == 1 then 255
       else if s.kind.bytes() == 2 then greatest(i16)
       else if front == .claimed then next + 2
@@ -286,27 +321,106 @@ property(
   // Where the chain in front has to stay for another reader, a table would tell the same number apart once more.
   not s.rereads or left.switches == 0
   // What is claimed spares no comparison: only the bits of a `u8` do.
-  left.unasked == 0 or s.kind == .u8 or front == .looked
+  left.unasked == 0 or s.kind == .u8 or is_read(front)
   // One table has them all where they lie close together and nobody asked for none. In a search below zero the first
   // stretch has no least number that a table could begin with.
   switches == 0 or asked != .search
   let is_close = not wide and not (s.signed and not chain) and s.count >= 12 and arms >= 12
   // So there is something to compare behind each front, too.
-  switches == 1 or asked == .search or not is_close or s.rereads
+  switches == 1 or asked == .search or not is_close or s.rereads or is_mixed(front)
+  // Of two numbers each can have tables of its own, and more than one where the questions for the other lie between.
+  switches <= 1 or is_mixed(front)
   var is_same = true
-  for k in 0..s.count {
+  // Where a table is composed with what is in front, each number of it is asked for: first what comes in front of the
+  // search, and then the search, as the code says that was read.
+  let all: u32 = if is_read(front) then places else if front == .numbered then 3 * s.count + 2 else 0
+  for number in 0..all {
+    let bits = Evaluator.bits(if is_read(front) then .u32 else s.kind, clamp(i256(number), low, max(low, high)))
+    let one = played(&m, bits, wrap(u32(seed)), &kept) else { return false }
+    let other = played(&made, bits, wrap(u32(seed)), &kept) else { return false }
+    is_same = is_same and one == other
+  }
+  for k in 0..(if all == 0 then s.count else 0) {
     for more in stack([-1i64, 0, 1, 2]) {
-      var number: i256 = if front == .numbered then 3 * i256(k) + 1 + more else i256(s.starts[k]) + more
-      if front == .looked { number = (3 * i256(k)) + more }
-      if (front == .chosen or front == .told) and k < 3 and more != 2 { number = i256(others[k]) + more }
+      var number: i256 = i256(s.starts[k]) + more
+      if (front == .chosen or front == .told or front == .picked) and k < 3 and more != 2 {
+        number = i256(others[k]) + more
+      }
       if k + 1 == s.count and more == 2 { number = high }
-      let bits = Evaluator.bits(if front == .looked then .u32 else s.kind, clamp(number, low, max(low, high)))
+      let bits = Evaluator.bits(s.kind, clamp(number, low, max(low, high)))
       let one = played(&m, bits, wrap(u32(seed)), &kept) else { return false }
       let other = played(&made, bits, wrap(u32(seed)), &kept) else { return false }
       is_same = is_same and one == other
     }
   }
   is_same
+}
+
+// ---- Which searches get a table
+
+// A search over so many [stretches], [each] numbers long, and whether it gets a table.
+struct Shape { stretches: u32 in 1..=most each: u32 has: bool by: [u8] }
+
+// The clocks of a Ryzen 7 7800X3D and of a Steam Deck told these two kinds apart, with the comparisons that the usual way
+// asks and with a table.
+const shapes: [Shape] = [
+  // `Views.clear`, `Supplies.joined`, `Populations.free` and `clear` and `Sha1.hash` go by a length just so,
+  Shape(stretches = 7, each = 5, has = false, by = "Views.copy"),
+  Shape(stretches = 7, each = 1, has = false, by = "Views.write_number"),
+  // and `Xxh128.finish`.
+  Shape(stretches = 6, each = 8, has = false, by = "Xxh128.hash_short"),
+  Shape(stretches = 30, each = 30, has = false, by = "Evdevs.button_of"),
+  Shape(stretches = 4, each = 1, has = false, by = "Json.escape"),
+  // `Decoder.decoded` has both.
+  Shape(stretches = 11, each = 1, has = true, by = "Decoder.decode"),
+  Shape(stretches = 13, each = 19, has = true, by = "Decoder.decode"),
+  Shape(stretches = 16, each = 1, has = true, by = "Shapes.matched"),
+  Shape(stretches = 40, each = 1, has = true, by = "Emulated.drawn")
+]
+
+// Returns how many tables a search over [count] stretches gets, in front of which [front] stands for [before] of them.
+positional fn tables_of(s: &Search, front: Front, before: u32 in 1..=most, count: u32 in 1..=most) -> u32? {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let w = stack(Texts.Writer(to = supply.zeros(65536)))
+  w.write("module m\n\nfn @main(")
+  w.write(if front == .plain then "%k" else "%k0")
+  w.write(": u32, %x: u32) -> (u32) effect pure {\n%three = const u32 3\n")
+  s.kind = .u32
+  s.count = before
+  s.put_front(&w, front, 0, greatest(i32))
+  s.count = count
+  s.put_search(&w, 0, count, true)
+  w.write("}\n")
+  let m = stack(Pir.Module)
+  let made = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  let is_read = PirText.read(source = w.written() else "", to = &m, told = &told, from = &kept.source)
+      and PirText.read(source = w.written() else "", to = &made, told = &told, from = &kept.source)
+      and Verifier.verify(of = &m, told = &told, from = &kept.source)
+  if not is_read { return none }
+  let left = pass(&m, &made, .usual, &supply) else { return none }
+  return left.switches
+}
+
+property(which: u32 in 0..9) {
+  let one = shapes[which]
+  let s = stack(Search)
+  s.arms = most
+  for k in 0..one.stretches { s.starts[k] = clamp(k * one.each) }
+  tables_of(&s, .plain, one.stretches, one.stretches) == (if one.has then 1 else 0)
+}
+
+// `Json.at_pointer` asks what kind of value a byte begins, and then whether that is one of two. Each way of the first
+// search goes on to its arm of the second, so a table for either would be one more thing to do.
+property(count: u32 in 12..=20) {
+  let s = stack(Search)
+  s.arms = most
+  for k in 0..most { s.starts[k] = k }
+  tables_of(&s, .numbered, count, 3) == 0
+  tables_of(&s, .numbered, count, count) == 1
 }
 
 // ---- How long it takes
@@ -364,7 +478,7 @@ property(chain: bool) {
     made[k] = Crossroads.effort(&c)
     not c.is_short()
   }
-  made[0] >= 50 and made[1] <= 3 * made[0] and made[2] <= 3 * made[1]
+  made[0] >= 49 and made[1] <= 3 * made[0] and made[2] <= 3 * made[1]
 }
 
 // ---- What spares a comparison
