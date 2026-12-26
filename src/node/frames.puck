@@ -53,6 +53,8 @@ struct Area {
   left: u32            // How many of these two have ended.
   asks: u32            // Goes up when the frame thread wants something of the swapchain thread.
   size_seen: u64       // The size of the window that the platform thread saw last.
+  waits: Refusals.Why  // What the title of the window says that the game waits for, or none,
+  gave_up: bool        // and whether it says that the game waited in vain.
   scene: Scenes.Scene
   programs: [ptr; 2]   // The bytes of the program in each place, until the next one is made there.
   slowest_step: u64    // The slowest turn of the swapchain thread, such as one that made pipelines.
@@ -75,12 +77,32 @@ positional fn say(host: Host, text: [u8]) { host.log(text = address(text), lengt
 
 // ---- The platform thread
 
+// The title of the window. It is all that somebody sees while a world cannot start yet, for as long as nothing is drawn.
+positional fn title_of(waits: Refusals.Why, gave_up: bool) -> [u8] {
+  if waits == .none { return "puck" }
+  if gave_up {
+    if waits == .busy { return "puck - another program is using a file of the game; close it and start the game again" }
+    if waits == .network { return "puck - no network; check the connection and start the game again" }
+    return "puck - not enough memory; close other programs and start the game again"
+  }
+  if waits == .busy { return "puck - waiting for a file of the game that another program is using" }
+  if waits == .network { return "puck - waiting for the network" }
+  return "puck - waiting for memory; close other programs"
+}
+
 /// Opens the window, 1280 by 720 where the system asks, and the card, before the other two threads begin. With [most]
 /// frames to draw none waits for the display, and the window is not shown. If the card does not open, the window is
 /// closed again, once [ring] has what happened there.
 export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.most = most
-  if not Os.open(host = host, os = a.os, width = 1280, height = 720, title = "puck", shown = most == 0) {
+  if not Os.open(
+    host = host,
+    os = a.os,
+    width = 1280,
+    height = 720,
+    title = title_of(.none, false),
+    shown = most == 0,
+  ) {
     atomic_exchange(Window, address(a.opened), .failed)
     return .no_window
   }
@@ -99,8 +121,14 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
 }
 
 /// Puts what happened in the window into [ring], tells the card of another size, and waits for more. The
-/// [InputRequests.Requests] at [requests] are those of the world in front. Returns `true` if something happened.
-export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr) -> bool {
+/// [InputRequests.Requests] at [requests] are those of the world in front, and the title says what a world [waits] for
+/// before it can start, or that it [gave_up]. Returns `true` if something happened.
+export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr, waits: Refusals.Why, gave_up: bool) -> bool {
+  if waits != a.waits or gave_up != a.gave_up {
+    a.waits = waits
+    a.gave_up = gave_up
+    Os.rename(host = host, os = a.os, title = title_of(waits, gave_up))
+  }
   let moved = Os.pump(host = host, os = a.os, ring = ring, requests = requests)
   let now = Os.size(os = a.os)
   if now != a.size_seen {

@@ -106,8 +106,9 @@ Adopt its chain and epoch. Continue at `tick + 1`.
 
 - On damage, absence, a wrong world, an invalid arena, a state hash mismatch or a refused plan,
   try `older`. Stop if no save restores. Never silently restart a played world.
-- On a held file, network failure or shortage of pages or pool space, retry for up to 15 s.
-  Then stop with both saves intact. Falling back on a transient error could fork the world.
+- On a held file, network failure or shortage of pages or pool space, retry for up to 15 s,
+  and say in the title of the window what the game waits for. Then stop with both saves intact, and
+  say there that it waited in vain. Falling back on a transient error could fork the world.
 - A save [holds all worlds or none](release.md#installed-worlds-and-replays), so they resume at one
   instant. If one falls back to `older`, roll back every world whose last tick came after that
   instant, one save, to genesis if it has only its first save. Where that is not enough, log the

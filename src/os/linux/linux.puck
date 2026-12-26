@@ -379,8 +379,7 @@ fn make_window(host: Host, w: &Block) {
   )
 }
 
-// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
-fn describe_window(host: Host, w: &Block, title: [u8]) {
+fn set_title(host: Host, w: &Block, title: [u8]) {
   xcb_change_property(
     at = xcb(host, "xcb_change_property"),
     c = w.conn,
@@ -392,6 +391,11 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
     length = wrap(length(title)),
     data = address(title),
   )
+}
+
+// Sets window title, WM_DELETE_WINDOW, _NET_WM_PID, and (under Steam) STEAM_GAME.
+fn describe_window(host: Host, w: &Block, title: [u8]) {
+  set_title(host = host, w = &w, title = title)
   w.delete_atom = atom(host, &w, "WM_DELETE_WINDOW")
   set_number(host, &w, "WM_PROTOCOLS", .atom, w.delete_atom)
   set_number(host, &w, "_NET_WM_PID", .cardinal, wrap(u32(libc_getpid(at = libc(host, "getpid")))))
@@ -917,6 +921,12 @@ positional fn hear_touch(w: &Block, t: &Touched) {
 // The window and its gamepads are asked, and a gamepad has room for so many of its reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
+export fn rename(host: Host, os: &[u8; 65536], title: [u8]) {
+  let w = &Block(address(os))
+  set_title(host = host, w = &w, title = title)
+  xcb_flush(at = w.fn_flush, c = w.conn)
 }
 
 export fn size(os: [u8; 65536]) -> u64 {

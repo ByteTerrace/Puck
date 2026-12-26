@@ -24,6 +24,8 @@ interface Os platform {
   /// Waits as long as this system may be left alone between two calls of [pump]: until it says that something happened,
   /// or some milliseconds where it has to be asked.
   fn rest(host: Host, os: &[u8; 65536])
+  /// Gives the window another [title] of at most 255 bytes. Only the thread that calls [pump] calls it.
+  fn rename(host: Host, os: &[u8; 65536], title: [u8])
   /// Returns the window's client-area size in pixels, with width in the high 32 bits and height in the low 32 bits.
   fn size(os: [u8; 65536]) -> u64
   /// Closes the window and input devices. Call only after nothing renders to the window anymore.

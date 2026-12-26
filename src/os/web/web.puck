@@ -128,6 +128,9 @@ export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = 20000000)
 }
 
+// The page has a title of its own. Its files lie in memory, where no other program holds one.
+export fn rename(host: Host, os: &[u8; 65536], title: [u8]) { }
+
 export fn size(os: [u8; 65536]) -> u64 { return Block(address(os)).size }
 
 export fn close(host: Host, os: &[u8; 65536]) { }

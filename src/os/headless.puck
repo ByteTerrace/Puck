@@ -16,6 +16,8 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
 
 export fn rest(host: Host, os: &[u8; 65536]) { }
 
+export fn rename(host: Host, os: &[u8; 65536], title: [u8]) { }
+
 export fn size(os: [u8; 65536]) -> u64 { return 0 }
 
 export fn close(host: Host, os: &[u8; 65536]) { }
