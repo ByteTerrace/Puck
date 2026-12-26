@@ -315,8 +315,9 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // Beside the name of a function or of a module, a path only says where the program is.
   let is_named = any(for one in asks.used() { one.module != "" })
   let functions = count(for one in asks.used() where one.function != "")
-  if (against != "" or lines) and functions != 1 { return Usage.tell("measure") }
-  w.board = any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
+  if against != "" and functions != 1 { return Usage.tell("measure") }
+  // A line has two sides, which no line of a table holds.
+  w.board = not lines and any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
   if paths.count == 0 {
     return Workspace.refuse(
       first = "no module found for `",
@@ -468,7 +469,7 @@ positional fn row_of(m: &Pir.Module, name: [u8]) -> u32? {
 // ---- What is timed
 
 // Times what was asked for of the module at [at]: the `workload` blocks of [function], or of all its functions, or
-// with [lines] the lines with `=>` behind [function]. Returns how many rows that were.
+// with [lines] the lines with `=>` behind [function], or behind all of them. Returns how many rows that were.
 positional fn rows_of(
   w: &Work,
   m: &Shell.Shell,
@@ -487,7 +488,7 @@ positional fn rows_of(
     let facts = stack(Lists.List(KeptProofs.Fact))
     KeptProofs.read_facts(&m.room, KeptModules.made_at(part.made)[0].facts, &facts)
     for fact in facts.used() {
-      if plain(fact.name) != plain(function) { continue }
+      if function != "" and plain(fact.name) != plain(function) { continue }
       let row = stack(Row)
       let line = Texts.line_of(from.text, fact.start)
       row.name = m.room.joined([part.name, ".", fact.name, " at ", from.path, ":", m.room.decimal(line)])

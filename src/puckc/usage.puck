@@ -649,7 +649,7 @@ const lines: [Line] = [
   (
     "measure",
     false,
-    "                                          the function. --baseline takes the code for every processor, --tsc"
+    "                                          what is named. --baseline takes the code for every processor, --tsc"
   ),
   (
     "measure",
