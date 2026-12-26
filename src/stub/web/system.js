@@ -402,7 +402,8 @@ export class Program {
   // Places what other threads have placed since the last time, in that order: an image calls only those before it.
   catch_up() {
     if (!this.rows) return;
-    const data = this.data(), last = data.getBigUint64(Number(this.rows.last), true);
+    // The launcher writes the stamp of a row before the count. Read by `Atomics`, a new count comes with that stamp.
+    const last = Atomics.load(new BigUint64Array(this.memory.buffer, Number(this.rows.last), 1), 0), data = this.data();
     if (last === this.seen) return;
     this.seen = last;
     const changed = [];
