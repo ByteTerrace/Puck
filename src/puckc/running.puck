@@ -11,7 +11,7 @@ import Builds
 import Bytes
 import CacheDigests
 import CardTimes
-import Cas
+import ContentStore
 import Holdings
 import Identities
 import Images
@@ -247,7 +247,7 @@ positional fn clear(m: &Shell.Shell, root: [u8]) {
 positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
 
 // What the store said last of a file that it could not open or write.
-positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = Cas.failure()) }
+positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = ContentStore.failure()) }
 
 // How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
 const most_name: u64 = 32
@@ -918,19 +918,19 @@ positional fn make_store(
       third = "` are longer than the system takes; `--out` names a folder with a shorter one",
     )
   }
-  // [Cas.enter] does the same for the name of the store.
+  // [ContentStore.enter] does the same for the name of the store.
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
   let running = ended(&m, m.room.joined([p.root, "/running"]))
   let lock = Os.lock_file(path = running)
   if lock == 0 {
     if Os.in_use() { return Workspace.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
-    let _ = Cas.note(what = "lock", path = running)
+    let _ = ContentStore.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
   if o.fresh { clear(&m, p.root) }
-  Cas.set_root(at = ended(&m, p.root))
-  if Cas.enter(create = true) != .good {
+  ContentStore.set_root(at = ended(&m, p.root))
+  if ContentStore.enter(create = true) != .good {
     return Workspace.refuse(
       first = "the disk of `",
       second = p.root,

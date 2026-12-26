@@ -319,11 +319,7 @@ const lines: [Line] = [
     false,
     "puckc cache [--older <days>] [--remove]   Tell how many files lie in the build cache, by the compiler that"
   ),
-  (
-    "cache",
-    false,
-    "                                          made them and by the day they were taken last."
-  ),
+  ("cache", false, "                                          made them and by the day they were taken last."),
   (
     "cache",
     false,

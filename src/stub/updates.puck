@@ -3,8 +3,8 @@
 /// records are copied verbatim to and from disk.
 raw module Updates
 import Bytes
-import Cas
 import ChannelDownloads
+import ContentStore
 import Heads
 import Installs
 import Os
@@ -29,7 +29,7 @@ export fn update(selected: &[u8; 32]) -> bool {
     return update_alone(selected = selected, waiting = false)
   }
   // If another process holds the trial lock while testing it, defer record changes until that trial settles.
-  let trial = Cas.take_trial()
+  let trial = ContentStore.take_trial()
   if trial == 0 { return true }
   // No process is running the pending trial, so it can remain or be superseded by a newer release.
   let stays = update_alone(selected = selected, waiting = true)
@@ -48,7 +48,7 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
   let m = stack(Release.Manifest)
   let name = stack([u8; 32])
   if not next_release(r = &r, head = &head, m = &m, name = name) { return true }
-  if Cas.put(name = name, bytes = head.rest) != .good {
+  if ContentStore.put(name = name, bytes = head.rest) != .good {
     refuse_update("refused: the store could not keep the head")
     return true
   }
@@ -123,17 +123,17 @@ fn say_verdict(verdict: Release.Refusal, after: [u8]) {
 
 // Verifies and stages a new launcher binary where the selector can launch it.
 fn stage(name: [u8; 32]) -> bool {
-  if not Cas.may_follow(name = name) {
+  if not ContentStore.may_follow(name = name) {
     refuse_update("refused REL27: the new stub's signature is not as good as this one's")
     return false
   }
   let program = stack(Texts.Cursor)
-  if Cas.open_object(folder = .objects, name = name, to = &program) != .good {
+  if ContentStore.open_object(folder = .objects, name = name, to = &program) != .good {
     refuse_update("refused: the stub could not be read")
     return false
   }
-  let placed = Cas.place(name = name, program = program.rest)
-  Cas.drop(file = program.rest)
+  let placed = ContentStore.place(name = name, program = program.rest)
+  ContentStore.drop(file = program.rest)
   if not placed { refuse_update("refused: the stub could not be staged") }
   return placed
 }
@@ -328,7 +328,7 @@ export fn install(channel: [u8], own: [u8; 32]) -> bool {
   r.active = own
   Sha256.hash(data = head.rest, out = r.manifest)
   r.sequence = m.sequence
-  if Cas.put(name = r.manifest, bytes = head.rest) != .good {
+  if ContentStore.put(name = r.manifest, bytes = head.rest) != .good {
     Terminal.say_failure(text = "refused: the store could not keep the head", after = "\n")
     return false
   }

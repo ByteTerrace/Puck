@@ -25,7 +25,7 @@ folder that holds `twitter.json`, `canada.json` and `citm_catalog.json` of
 
 ```sh
 puckc measure Small design/measuring/json/small.puck src/std
-stubs=$(ls src/stub/{gates,faults,cas,installs,terminal}.puck src/stub/test-root/root.puck)
+stubs=$(ls -d src/stub/{gates,faults,installs,terminal}.puck src/stub/store src/stub/test-root/root.puck)
 puckc link design/measuring/json src/puckc/shell.puck src/std $stubs src/stub/linux --platform linux --out out/measuring/speed
 out/measuring/speed out/measuring/documents
 ```

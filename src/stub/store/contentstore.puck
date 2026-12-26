@@ -5,7 +5,7 @@
 ///
 /// Paths use UTF-8 with `/` separators; store roots are limited to 512 bytes (checked by the launcher and selector).
 /// This module is `raw` because it passes paths to OS calls and loads files into OS-reserved pages.
-raw module Cas
+raw module ContentStore
 import Boots
 import Os
 import Bytes

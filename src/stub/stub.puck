@@ -18,11 +18,11 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, ChannelDownloads, Cpu, Faults, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, Faults, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
 import ChannelDownloads
+import ContentStore
 import Os
 import Bytes
-import Cas
 import Cpu
 import Plan
 import Map
@@ -283,7 +283,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     )
   }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
-  Cas.drop(file = accepted.rest)
+  ContentStore.drop(file = accepted.rest)
   return if ready == .good then l.run_node(&asked.plays) else u32(ready)
 }
 
@@ -383,7 +383,7 @@ fn add_row(l: &Launch, of: &Installs.World, plan: [u8; 32]) -> bool {
 // Locks and appends every non-replayed world that runs by itself and that the release manifest supports.
 fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8], plays: &[Replays.Play]) -> Exit {
   var elsewhere = false
-  let until = Cas.waits_until()
+  let until = ContentStore.waits_until()
   let id = stack([u8; 32])
   let plan = stack([u8; 32])
   for i in 0..length(worlds) {
@@ -392,7 +392,7 @@ fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8], plays: &[Repla
     let family = Identities.family(of = &of)
     if not Release.plan_of(text = text, kind = "world", name = family, plan = plan) { continue }
     of.world_id(id)
-    match Cas.take_world(id = id, until = until) {
+    match ContentStore.take_world(id = id, until = until) {
       taken { }
       busy {
         say_world(
@@ -509,9 +509,9 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
 // Reads which data the worlds of this store are given (`spec/release.md` §4): the file `data` has a line for each, with
 // its name and the digest of the object with its bytes. Returns how many there are, none without the file.
 fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_most {
-  let path = Cas.path_of(after = "/data", name = "", out = stack([u8; 1024]))
+  let path = ContentStore.path_of(after = "/data", name = "", out = stack([u8; 1024]))
   let file = stack(Texts.Cursor)
-  if Cas.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
+  if ContentStore.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
   var count: u32 in 0..=Boots.given_most = 0
   var left = file.rest
   for turn in 0..1024 {
@@ -526,14 +526,14 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
     Views.copy(to = one.name, from = line[0..blank]) else { continue }
     if Texts.read_hex(text = line[blank + 1..], to = one.digest) { count += 1 }
   }
-  Cas.drop(file = file.rest)
+  ContentStore.drop(file = file.rest)
   return count
 }
 
 // Runs the node and handles hot swaps: closes gates and parks workers (Host.swap_begin), maps the new plan, switches
 // execution (Host.swap_end), and only then unmaps the previous plan.
 fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
-  let host = Host.table(directory = address(Cas.root()))
+  let host = Host.table(directory = address(ContentStore.root()))
   if host == null { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }
   // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md` §6).
   var arena = null

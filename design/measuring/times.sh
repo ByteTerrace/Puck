@@ -2,7 +2,7 @@
 # times.sh <puckc> [<puckc> ...]: seconds of a first link, a link again, a first check and a check again by each compiler,
 # on the sources of HEAD, one at a time. TURNS=n takes n turns (3); the order changes in each. Run nothing beside it.
 set -u; cd "$(git rev-parse --show-toplevel)" || exit 1
-paths="src/puckc src/compiler src/std src/stub/win src/stub/test-root src/stub/faults.puck src/stub/gates.puck src/stub/cas.puck src/stub/installs.puck src/stub/terminal.puck"
+paths="src/puckc src/compiler src/std src/stub/win src/stub/test-root src/stub/faults.puck src/stub/gates.puck src/stub/store src/stub/installs.puck src/stub/terminal.puck"
 [ $# -gt 0 ] || { sed -n 2,3p "$0"; exit 1; }
 platform=linux; case "$(uname -s)" in MINGW*|MSYS*) platform=windows;; esac
 work=out/measuring/times; rm -rf "$work"; all=(); for x in "$@"; do all+=("$(realpath "$x")"); done
