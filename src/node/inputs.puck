@@ -287,8 +287,9 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
 
 // Replays, checked and taken apart (`spec/input.md` §2).
 
-/// Validates the head of the replay [tape], world identity [world], and every record after tick [after] and before tick
-/// [until] against [p], which plays them. Other ticks belong to the plans of other switches.
+/// Validates the head of the replay [tape], world identity [world], the number and the flags of every record, and all
+/// of those after tick [after] and before tick [until] against [p], which plays them. The lists of other ticks belong
+/// to the plans of other switches.
 export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, until: u64) -> Refusals.Why {
   if not Identities.is_replay(bytes = tape) { return .input_cut }
   if not Identities.is_replay_of(bytes = tape, id = world) { return .replay }
@@ -298,18 +299,24 @@ export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
     t += 1
-    if t >= until { break }
-    if t <= after {
-      let rest = r.rest[wrap(length(lists(tape = r.rest)) + head)..] else { return .input_cut }
-      r.rest = rest
-      continue
-    }
-    let fails = has_failed(record = r.rest)
-    let why = read(r = &r, t = t, p = &p, alone = true)
+    let own = stack(r)
+    let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))
+    if found != .none { return misplaced(found) }
+    if t <= after or t >= until { continue }
+    let why = read(r = &own, t = t, p = &p, alone = true)
     if why != .none { return why }
-    if fails and length(r.rest) != 0 { return .flags }
   }
   return .none
+}
+
+positional fn misplaced(found: Identities.Misplaced) -> Refusals.Why {
+  return match found {
+    none { .none }
+    cut { .input_cut }
+    number { .tick }
+    flags, late { .flags }
+    switches { .not_recorded }
+  }
 }
 
 /// Returns the lists of the tick record starting at [tape], which has no switch: all of the record after its [head].
@@ -322,6 +329,7 @@ export fn lists(tape: [u8]) -> [u8] {
 }
 
 // The lists of a tick without any are their seven counts. Behind a command stands the next tick.
+const tick_bytes: u64 = head + 2 * Identities.tick_lists
 const quiet_tick: [u8] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]
 const busy_tick: [u8] = [
   7, 0, 0, 0, 0, 0, 0, 0, 0,  // The tick and its flags.
@@ -333,4 +341,26 @@ const busy_tick: [u8] = [
 example {
   length(lists(tape = quiet_tick)) == 14
   length(lists(tape = busy_tick)) == length(busy_tick) - head - 2
+}
+
+// The numbers and flags of all ticks count, also of those that a checkpoint has behind it, and of those behind a switch,
+// whose lists nobody can read yet.
+property(which: u64 in 0..2, numbers: bool, tick: u64, flags: u8, after: u64 in 0..=2, until: u64 in 1..=3) {
+  let tape = stack([u8; first + 2 * tick_bytes])
+  Views.copy(to = tape, from = "puck.replay.v1\0")
+  for k in 0..2 { store(u64, tape[first + k * tick_bytes..], k + 1) }
+  let changed = &tape[first + which * tick_bytes..][0..tick_bytes]
+  if numbers { store(u64, changed, tick) } else { changed[flags_at] = flags }
+  let found = judged(tape = tape, after = after, until = until)
+  found == (if numbers then (if tick == which + 1 then .none else .tick)
+          else if flags == 0 or (flags == Identities.tick_failed and which == 1) then .none
+          else if flags & ~Identities.tick_failed == Identities.tick_switches then .not_recorded
+          else .flags)
+}
+
+// Has a plan without seats and ports judge the replay [tape] of the world whose identity is all zeros.
+fn judged(tape: [u8], after: u64, until: u64) -> Refusals.Why {
+  let id = stack([u8; 32])
+  Identities.world_id(of = &stack(Identities.Identity), out = id)
+  return replayed(tape = tape, world = id, p = &stack(Plans.Plan), after = after, until = until)
 }

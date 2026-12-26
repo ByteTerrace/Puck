@@ -46,6 +46,9 @@ Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.
 
 A [replay](#10-replays) in bytes has the records of one world from tick 1 on. It has no gaps and excludes switches.
+Whoever reads one goes over [all of its ticks](../src/std/contracts/identities.puck) before the first runs, also over
+those before a checkpoint and behind a scheduled switch: each has the number that comes next (`INP11`) and no flag beside
+those above (`INP02`).
 `rules` names the [rules](#what-a-replay-is-held-to) by which the world played.
 
 ```

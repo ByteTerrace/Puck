@@ -167,9 +167,9 @@ positional fn misfit(m: &Shell.Shell, s: &Sessions.Session, ticks: [u8]) -> u64?
   var tick: u64 = 0
   while length(r.rest) != 0 bound greatest(u32) {
     tick = sat(tick + 1)
-    let flags = r.rest[8] else { return tick }
-    if not next_tick(&r, &one) or one.number != tick { return tick }
-    if flags & ~Identities.tick_failed != 0 or (flags != 0 and length(r.rest) != 0) { return tick }
+    let own = stack(r)
+    if Identities.next_tick(r = &r, t = tick, to = &stack(Identities.Tick)) != .none { return tick }
+    let _ = next_tick(&own, &one)
     for i in 0..Readers.half(r = &one.players) {
       let seat = seats[one.players.half()] else { return tick }
       if one.players.word() >= max(seat.places, 1) { return tick }

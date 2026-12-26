@@ -3700,7 +3700,7 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   if why == .none and played {
     why = saved(host, &w, w.replay, &w.tape)
     if why == .none {
-      // The records from the next scheduled switch on fit its plan, and each is checked as it is sealed.
+      // The lists from the next scheduled switch on fit its plan, and those of each tick are checked as it is sealed.
       let p = &view_from_pointer(&[Kit], kit(&g), 1)[0].plan
       var until = never
       for n in 0..length(switches) { if switches[n].at > t { until = min(until, switches[n].at) } }
