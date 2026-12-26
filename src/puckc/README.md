@@ -217,6 +217,10 @@ long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
 [spec/lanes.puck](../../spec/lanes.puck) has loads and stores through a mask beside what the mask leaves out, and last turns
 that wait for their mask.
+[spec/recorded.puck](../../spec/recorded.puck) replays the lengths that puckc itself calls `Lists.push_all`,
+`Supplies.push_all` and `Views.fill` with, 1,024 in a row in the order of a run over `src/std`. The cases of a block are
+taken in a new order, so a drawn length is guessed wrong far more often than in a program, where every second call has
+the length of the one before. The lengths came from a compiler whose three functions also wrote theirs down.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
