@@ -1,0 +1,149 @@
+/// One turn as a talk with a CLI: what it was asked, what is to be written to its standard input next, and which
+/// message it has to acknowledge. ClaudeTalks, CodexTalks and AgyTalks know the words. Nothing here asks a system, so a
+/// talk can be tried with lines alone.
+module Talks
+import Arenas
+import Json
+import JsonRooms
+import Lists
+import Readings
+import Supplies
+
+/// What a turn is asked for.
+export struct Order {
+  prompt: [u8] = ""
+  session: [u8] = ""    /// The session that it goes on with, or nothing for a new one.
+  folder: [u8] = ""     /// The folder that the agent works in, from the root on.
+  model: [u8] = ""      /// The model and
+  effort: [u8] = ""     /// the effort, or nothing for what the CLI takes by itself.
+  chance: u64 = 0       /// Two drawn numbers for the names of messages.
+  more_chance: u64 = 0
+}
+
+/// A talk. It has to stay where it is as long as it is open.
+export struct Talk {
+  more: Supplies.Supply       /// Memory for what stays until the turn is over.
+  order: Order
+  reading: Readings.Reading
+  out: Lists.List(u8)         /// What is to be written next. Whoever writes it clears it.
+  taken: Lists.List(u32)      /// The numbers of the messages that the CLI acknowledged, 0 for the prompt.
+  step: u32                   /// How far the requests before the prompt are.
+  serial: u32                 /// The number of the last request.
+  prompt: u32                 /// The request of the prompt that runs, or 0.
+  behind: u32                 /// The request of the one before it that has no answer yet, or 0.
+  mode: Lists.List(u8)        /// The mode that the session is to have, if it is to be changed.
+  number: u32                 /// The message that was written last.
+  waits: bool                 /// Whether that was not acknowledged yet.
+  is_open: bool               /// Whether the prompt was.
+  is_closed: bool             /// Whether the turn takes no more messages.
+  gave_up: bool               /// Whether nothing more can come of it.
+}
+
+/// Whether the turn is over: the CLI said so, and has no message that it did not acknowledge.
+export positional fn is_over(t: &Talk) -> bool { return t.gave_up or (t.reading.is_finished and not t.waits) }
+
+/// Whether a message can be written now.
+export positional fn takes_message(t: &Talk) -> bool {
+  return t.is_open and not t.is_closed and not t.waits and not t.gave_up and not t.reading.is_finished
+}
+
+/// Notes that the message [number] was written.
+export positional fn expect(t: &Talk, number: u32) {
+  t.number = number
+  t.waits = true
+}
+
+/// Notes that the CLI acknowledged the message that was written last.
+export positional fn acknowledge(t: &Talk) {
+  if not t.waits { return }
+  t.waits = false
+  t.is_open = true
+  t.more.push(&t.taken, t.number)
+}
+
+/// Notes that the CLI did not take the message that was written last. Without its prompt a turn is nothing. Any other
+/// message is left for the next turn.
+export positional fn refuse(t: &Talk) {
+  if not t.is_open { t.gave_up = true }
+  t.waits = false
+  t.is_closed = true
+}
+
+/// Puts all of [parts] behind what is to be written.
+export positional fn write(t: &Talk, parts: [[u8]]) { for one in parts { t.more.push_all(&t.out, one) } }
+
+/// [text] in quotes, as JSON has it, in memory of [spare].
+export positional fn quoted(text: [u8], spare: &Supplies.Supply) -> [u8] {
+  let made = stack(Lists.List(u8))
+  JsonRooms.push_text(&made, JsonRooms.as_text(text, &spare), &spare)
+  return made.used()
+}
+
+/// Writes the next request of JSON-RPC, for [method] with the object [params]. [front] stands in front of its members.
+export positional fn request(t: &Talk, front: [u8], method: [u8], params: [u8], spare: &Supplies.Supply) {
+  sat(t.serial += 1)
+  t.write(["{", front, "\"id\":", spare.decimal(t.serial), ",\"method\":\"", method, "\",\"params\":", params, "}\n"])
+}
+
+/// Answers the request [v] of the CLI with [result], or says that nobody here does what it asks if that is empty. An
+/// agent that nobody watches asks in vain.
+export positional fn answer(t: &Talk, front: [u8], v: Json.Value, result: [u8]) {
+  t.write(["{", front, "\"id\":", v.member("id").written_as(), ","])
+  if result == "" {
+    t.write(["\"error\":{\"code\":-32601,\"message\":\"nobody is here to answer this\"}}\n"])
+  } else {
+    t.write(["\"result\":", result, "}\n"])
+  }
+}
+
+/// A talk with some memory, for the examples of the modules that talk.
+export struct Trial {
+  room: [u8; 65536]
+  arena: Arenas.Arena
+  talk: Talk
+}
+
+/// Has [t] begin a talk about [order], with memory of its own.
+export positional fn begin(t: &Trial, order: Order) {
+  let fresh = stack(Talk)
+  t.talk = fresh
+  t.arena.over(&t.room)
+  t.talk.more.open(&t.arena.source)
+  t.talk.order = order
+}
+
+/// What [t] has to say since it was asked last, one line of it.
+export positional fn said(t: &Trial) -> [u8] {
+  let all = t.talk.more.copy(t.talk.out.used())
+  t.talk.out.clear()
+  return all
+}
+
+example {
+  let t = stack(Trial)
+  t.begin(Order())
+  let talk = &t.talk
+  talk.request("", "a", "{}", &talk.more)
+  talk.answer("\"x\":1,", Json.look("{\"id\":\"q\"}"), "[]")
+  talk.answer("", Json.look("{\"id\":7}"), "")
+  t.said() == "{\"id\":1,\"method\":\"a\",\"params\":{}}\n{\"x\":1,\"id\":\"q\",\"result\":[]}\n{\"id\":7,\"error\":{\"code\":-32601,\"message\":\"nobody is here to answer this\"}}\n"
+  // The prompt has to be acknowledged before anything else can be said.
+  talk.expect(0)
+  not talk.takes_message() and not talk.is_over()
+  talk.acknowledge()
+  talk.takes_message() and talk.taken.used() == stack([0u32])
+  talk.expect(3)
+  talk.reading.finish(true)
+  // The CLI can still take it behind the end, and then the turn goes on.
+  not talk.is_over()
+  talk.refuse()
+  talk.is_over() and not talk.gave_up and talk.taken.count == 1 and not talk.takes_message()
+}
+
+example {
+  let t = stack(Trial)
+  t.begin(Order())
+  t.talk.expect(0)
+  t.talk.refuse()
+  t.talk.gave_up and t.talk.is_over()
+}

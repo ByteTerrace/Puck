@@ -1,0 +1,57 @@
+/// How the messages of a console go over a connection (`spec/console.md` §3): how many bytes follow, in 32 bits, then a
+/// byte that says what the message is, and then what it holds. The launcher and the channels bring their own sockets.
+module ConsoleWires
+import Views
+
+/// The bytes before what a message holds.
+export const front_bytes: u32 = 5
+const count_bytes: u32 = 4
+
+/// Writes what goes before the [count] bytes of a message of the kind [kind].
+export positional fn put_front(to: &[u8; front_bytes], kind: u8, count: u32 in 0..=1 << 30) {
+  store(u32, to, count + 1)
+  to[count_bytes] = kind
+}
+
+/// Reads a message into [room]. [some] puts what came next into the bytes of [room] from [from] to before [end], at
+/// least one, and returns how many, or a number below 1 once nothing more comes. Returns the kind as a byte with what
+/// stands behind it, or nothing if no more comes and for a message that is empty or has no place: that is not read.
+export positional fn receive(room: &[u8], some: fn(from: u64, end: u64) -> i64) -> [u8] {
+  if not filled(length(room), 0, count_bytes, some) { return "" }
+  let count = u64(load(u32, room) else 0)
+  if count == 0 or not filled(length(room), count_bytes, count_bytes + count, some) { return "" }
+  return room[count_bytes..count_bytes + count] else ""
+}
+
+positional fn filled(room: u64, from: u64, end: u64, some: fn(from: u64, end: u64) -> i64) -> bool {
+  if end > room { return false }
+  var at = from
+  while at < end bound 1 << 30 {
+    let got: u64 = some(from = at, end = end) else { return false }
+    if got == 0 or got > end - at { return false }
+    at = sat(at + got)
+  }
+  return true
+}
+
+// A message arrives whole in pieces of any size, and one that ends too soon or is too long gives nothing.
+property(kind: u8, bytes: [u8], piece: u64 in 1..=9, cut: u64 in 0..60, short: u64 in 0..64) {
+  let count = min(length(bytes), 40)
+  let wire = stack([u8; 64])
+  let front = stack([u8; front_bytes])
+  put_front(front, kind, count)
+  Views.copy(to = wire[0..front_bytes], from = front)
+  Views.copy(to = wire[front_bytes..front_bytes + count], from = bytes[0..count])
+  let whole = front_bytes + count
+  let end = min(whole, cut)
+  let room = stack([u8; 64])
+  var at: u64 = 0
+  let got = receive(&room[0..short], (from, to) {
+    let n = min(min(sat(to - from), piece), sat(end - at))
+    for k in 0..n { room[from + k] = wire[at + k] else 0 else { break } }
+    at = sat(at + n)
+    if n == 0 then -1 else i64(n)
+  })
+  if end < whole or short < whole { return got == "" }
+  got[0] == kind and got[1..] == bytes[0..count] else false
+}
