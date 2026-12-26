@@ -5,18 +5,22 @@
 /// program writes the plans, and names them in the file `edit`, which the node reads (`spec/abi.md` §5).
 raw module Running
 import Arenas
+import Askings
 import Blueprints
 import Building
 import Builds
 import Bytes
 import CacheDigests
 import CardTimes
+import Consoles
+import Consoling
 import ContentStore
 import FileErrors
 import Holdings
 import Identities
 import Images
 import Installs
+import LineChannel
 import Linking
 import Lists
 import MachineNames
@@ -56,7 +60,15 @@ const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 export const shipped: [u8] = "/web"
 // What a store has of the worlds that play there, and of the release that it runs.
 const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
-const world_files: [[u8]] = ["/install-a", "/install-b", "/round", "/state.txt", "/process"]
+const world_files: [[u8]] = [
+  "/install-a",
+  "/install-b",
+  "/round",
+  "/state.txt",
+  "/process",
+  "/sources",
+  "/console",
+]
 
 struct Options {
   out: [u8] = ""
@@ -79,6 +91,14 @@ struct Options {
   bytes: [u8] = ""
   // Whether nothing is said but what goes wrong.
   quiet: bool = false
+  // Whether the console is open from the start ([LineChannel]), whether no world ticks before that says so, whether the
+  // answers are lines of JSON, and whether the window takes no gamepad of the machine.
+  console: bool = false
+  paused: bool = false
+  json: bool = false
+  no_gamepads: bool = false
+  // The number of an [Os.Bond]: the run ends as by Ctrl+C once the program that holds the other end is gone.
+  owner: u64 = 0
   given: Lists.List(Given) = Lists.List(memory = [])
   // The names of machines whose addresses go into the words that are given.
   hosts: Lists.List(Shell.Path) = Lists.List(memory = [])
@@ -133,6 +153,7 @@ struct Play {
   from: u64      // How much of the log lies behind it, where the worlds played before.
   through: Images.Through  // Whether the images of the worlds go through WebAssembly.
   said: u64      // The file that the launcher says things to, or 0 for where this program does.
+  channel: LineChannel.Channel  // The lines on standard input, once they are read.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
@@ -893,6 +914,11 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     }
     if word == "--joins" and Systems.own == .web {
       to.joins = true
+    } else if word == "--console" or word == "--paused" or word == "--json" or word == "--no-gamepads" {
+      to.console = to.console or word == "--console" or word == "--paused"
+      to.paused = to.paused or word == "--paused"
+      to.json = to.json or word == "--json"
+      to.no_gamepads = to.no_gamepads or word == "--no-gamepads"
       continue
     }
     if word == "--headless" {
@@ -921,6 +947,8 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.headless = true
     } else if word == "--frames" and number > 0 {
       to.frames = number
+    } else if word == "--owner" and number > 0 {
+      to.owner = number
     } else if word == "--find" and next != "" {
       m.room.push(&to.hosts, Shell.Path(text = next))
     } else if word == "--data" or word == "--text" or word == "--keep" {
@@ -953,7 +981,7 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
 
 /// `puckc run`.
 export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  return play_with(&m, words, stack(Lists.List(u8)))
+  return play_reading(&m, words)
 }
 
 /// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
@@ -969,8 +997,21 @@ export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &L
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
   let by = view_from_pointer([Watcher], watcher, if watcher == null then 0 else 1)
-  let code = play_in(&m, words, &told, any(for one in by { one.quiet }), &s, &b, &kept, by)
+  let code = play_in(&m, words, &told, any(for one in by { one.quiet }), false, &s, &b, &kept, by)
   // `puckc states` plays world after world, and some of them again.
+  kept.close()
+  b.close()
+  s.close()
+  leave(&m)
+  return code
+}
+
+// The same for the command itself, which also reads lines for the worlds on standard input.
+positional fn play_reading(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let s = stack(Sessions.Session)
+  let b = stack(Builds.Build)
+  let kept = stack(Arenas.Arena)
+  let code = play_in(&m, words, stack(Lists.List(u8)), false, true, &s, &b, &kept, [])
   kept.close()
   b.close()
   s.close()
@@ -994,7 +1035,7 @@ export positional fn recorded(m: &Shell.Shell, path: [u8], file: [u8], family: [
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
   let told = stack(Lists.List(u8))
-  let _ = play_in(&m, words.used(), &told, true, &s, &b, &kept, [])
+  let _ = play_in(&m, words.used(), &told, true, false, &s, &b, &kept, [])
   kept.close()
   b.close()
   s.close()
@@ -1197,6 +1238,7 @@ positional fn play_in(
   words: [Shell.Path],
   told: &Lists.List(u8),
   quiet: bool,
+  reads: bool,
   s: &Sessions.Session,
   b: &Builds.Build,
   kept_arena: &Arenas.Arena,
@@ -1213,6 +1255,8 @@ positional fn play_in(
     if o.replay == "" { o.ticks = no_end }
     o.headless = true
   }
+  // The answers have standard output for themselves.
+  if o.console { Shell.turn_aside() }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let p = stack(Play)
@@ -1243,6 +1287,16 @@ positional fn play_in(
   if o.network { add(&m, &p, "--network") }
   if o.beside { add(&m, &p, "--beside") }
   if o.record { add(&m, &p, "--record") }
+  if o.console { add(&m, &p, "--console") }
+  if o.paused { add(&m, &p, "--paused") }
+  if o.no_gamepads and not Os.set_variable(name = "PUCK_DEVICES", value = "none") {
+    return Workspace.refuse(first = "the system does not let a program have no gamepads", second = "", third = "")
+  }
+  // What a console needs beside the worlds. A notice of a run that was ended leads nowhere.
+  Shell.remove(m.room.joined([p.root, Consoles.notice_name]))
+  if not Askings.note_sources(&m, m.room.joined([p.root, Consoling.sources_name]), paths.used()) {
+    return Workspace.cannot(&m, "write", m.room.joined([p.root, Consoling.sources_name]))
+  }
   if o.replay != "" {
     // The launcher reads it from the store, where it also stays for `puckc replay`.
     let name = m.room.hex(Images.digest(&m.room, o.bytes))
@@ -1268,6 +1322,9 @@ positional fn play_in(
   }
   add_number(&m, &p, "--owner", p.bond.given)
   let _ = Os.listen_quit()
+  if o.owner != 0 and not Os.follow_owner(bond = o.owner) {
+    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+  }
   let begun = length(heard(&m, p.root))
   var from = if o.joins then min(p.from, begun) else begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
@@ -1310,6 +1367,9 @@ positional fn play_in(
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
   let follows = o.ticks == 0 and o.frames == 0 and by.given == null
+  if reads and not LineChannel.begin(&p.channel, &m, p.root, p.bond.kept, o.console, o.json) {
+    return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
+  }
   // The program before the last edit, or room for the next one: the two change places with each.
   let other = stack(Sessions.Session)
   var is_second = false
@@ -1367,6 +1427,7 @@ positional fn play_in(
     }
     m.arena.reset(mark)
   }
+  if reads { LineChannel.finish(&p.channel) }
   let _ = hear(&m, p.root, from, known.used())
   if p.said != 0 { Os.close(file = p.said) }
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
@@ -1590,6 +1651,8 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     if one.text == "" { continue }
     var bytes = one.text
     if one.is_file { bytes = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) == 0 } }
+    // To a world an empty file is nothing, and so it is to a page, which gives neither a digest.
+    if bytes == "" { continue }
     let name = m.room.hex(Images.digest(&m.room, bytes))
     let object = m.room.joined([p.objects, "/", name])
     if not Shell.is_file(object) and not m.write(object, bytes, false) {

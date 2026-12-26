@@ -1,0 +1,257 @@
+/// Programs that this one starts and talks with over pipes, programs that outlive this one, and whether a process is
+/// still the one that somebody wrote down (mirrors `children/linux/children.puck`). [Os] runs a program and waits for
+/// it, which most need. A path ends with a NUL, and each argument too. Raw because the system takes addresses.
+raw module Children
+import Os
+
+foreign win64 "kernel32.dll" {
+  fn CreatePipe(reader: ptr, writer: ptr, security: ptr, size: u32) -> i32
+  fn SetHandleInformation(handle: ptr, mask: u32, flags: u32) -> i32
+  fn CreateProcessW(
+    application: ptr,
+    command: ptr,
+    process_security: ptr,
+    thread_security: ptr,
+    inherit: i32,
+    flags: u32,
+    environment: ptr,
+    directory: ptr,
+    startup: ptr,
+    information: ptr,
+  ) -> i32
+  fn CreateJobObjectW(security: ptr, name: ptr) -> ptr
+  fn SetInformationJobObject(job: ptr, class: i32, information: ptr, size: u32) -> i32
+  fn AssignProcessToJobObject(job: ptr, process: ptr) -> i32
+  fn TerminateJobObject(job: ptr, code: u32) -> i32
+  fn ResumeThread(thread: ptr) -> u32
+  fn WaitForSingleObject(handle: ptr, milliseconds: u32) -> u32
+  fn GetExitCodeProcess(process: ptr, code: ptr) -> i32
+  fn GetProcessTimes(process: ptr, creation: ptr, exit: ptr, kernel: ptr, user: ptr) -> i32
+  fn OpenProcess(access: u32, inherit: i32, process: u32) -> ptr
+  fn TerminateProcess(process: ptr, code: u32) -> i32
+  fn GetCurrentProcessId() -> u32
+  fn SetStdHandle(which: u32, handle: ptr) -> i32
+  fn GetLastError() -> u32
+  fn SetLastError(code: u32)
+}
+
+/// A program that runs with pipes for its standard input and output. All that it starts belongs to it, and ends with
+/// [end_all] or when this process ends, however that ends.
+export struct Child {
+  process: u32 = 0   /// Its number,
+  started: u64 = 0   /// and when it began, by which [started_at] tells it from a later one with the same number.
+  input: u64 = 0     /// What is written here it reads. [Os.close] tells it that nothing more comes.
+  output: u64 = 0    /// What it writes is read here.
+  handle: u64 = 0    // Its process,
+  job: u64 = 0       // and the job that all of its processes are in.
+}
+
+/// A process that outlives this one.
+export struct Started {
+  process: u32
+  started: u64
+  is_apart: bool    /// Whether it also outlives a job that this process is in.
+}
+
+positional fn close(handle: ptr) { if handle != null { Os.close(file = u64(handle)) } }
+
+// Makes a pipe of which programs that this one starts inherit the end at [given]. The ends are at [ends].
+positional fn pipe(ends: ptr, given: ptr) -> bool {
+  return CreatePipe(reader = ends, writer = ends + 8, security = null, size = 1 << 16) != 0
+      and SetHandleInformation(handle = load(ptr, given), mask = 1, flags = 1) != 0
+}
+
+// A job whose processes end once nobody holds it, or null.
+fn job() -> ptr {
+  let made = CreateJobObjectW(security = null, name = null)
+  if made == null { return null }
+  // JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+  let limits = stack(144)
+  store(u32, limits + 16, 0x2000)
+  if SetInformationJobObject(job = made, class = 9, information = limits, size = 144) != 0 { return made }
+  close(made)
+  return null
+}
+
+/// Starts the program at [path] with [arguments] in [folder], and has it write its errors to the file [errors]. Returns
+/// `false` if Windows does not start it ([Os.last_error]). Otherwise [end_all] has to follow.
+export positional fn start(path: ptr, arguments: [u8], folder: ptr, errors: u64, to: &Child) -> bool {
+  to = Child()
+  let application = stack([u16; 1024])
+  let directory = stack([u16; 1024])
+  if Os.path_units(path, application) == 0 or Os.path_units(folder, directory) == 0 { return false }
+  let line = Os.reserve(bytes = Os.line_bytes)
+  if line == null { return false }
+  let command = Os.command_line(line = line, path = path, arguments = arguments)
+  let reads = stack(16)
+  let writes = stack(16)
+  let contained = job()
+  let errors_handle = ptr(errors)
+  var is_begun = false
+  let information = stack(24)
+  if command != null
+      and contained != null
+      and pipe(reads, reads)
+      and pipe(writes, writes + 8)
+      and SetHandleInformation(handle = errors_handle, mask = 1, flags = 1) != 0 {
+    // STARTUPINFOW with STARTF_USESTDHANDLES, then standard input, output and error.
+    let startup = stack(104)
+    store(u32, startup, 104)
+    store(u32, startup + 60, 0x100)
+    store(ptr, startup + 80, load(ptr, reads))
+    store(ptr, startup + 88, load(ptr, writes + 8))
+    store(ptr, startup + 96, errors_handle)
+    // It waits until it is in the job, so nothing that it starts is outside.
+    is_begun = CreateProcessW(
+      application = address(application),
+      command = command,
+      process_security = null,
+      thread_security = null,
+      inherit = 1,
+      flags = 0x08000004,       // CREATE_NO_WINDOW and CREATE_SUSPENDED
+      environment = null,
+      directory = address(directory),
+      startup = startup,
+      information = information,
+    ) != 0
+  }
+  let refused = GetLastError()
+  let _ = SetHandleInformation(handle = errors_handle, mask = 1, flags = 0)
+  Os.release(at = line)
+  close(load(ptr, reads))
+  close(load(ptr, writes + 8))
+  let process = load(ptr, information)
+  let thread = load(ptr, information + 8)
+  if is_begun
+      and AssignProcessToJobObject(job = contained, process = process) != 0
+      and ResumeThread(thread = thread) != 0xFFFFFFFF {
+    close(thread)
+    to.process = load(u32, information + 16)
+    to.started = began(process)
+    to.input = load(u64, reads + 8)
+    to.output = load(u64, writes)
+    to.handle = u64(process)
+    to.job = u64(contained)
+    return true
+  }
+  if is_begun {
+    let _ = TerminateProcess(process = process, code = 1)
+    close(thread)
+    close(process)
+  }
+  close(load(ptr, reads + 8))
+  close(load(ptr, writes))
+  close(contained)
+  SetLastError(code = refused)
+  return false
+}
+
+// When the process at [handle] began, in units of 100 ns.
+positional fn began(handle: ptr) -> u64 {
+  let times = stack(32)
+  let is_told = GetProcessTimes(
+    process = handle,
+    creation = times,
+    exit = times + 8,
+    kernel = times + 16,
+    user = times + 24,
+  ) != 0
+  return if is_told then load(u64, times) else 0
+}
+
+/// The code that [c] ended with, or `none` while it runs. What it started may still run.
+export positional fn ended(c: &Child) -> u32? {
+  if WaitForSingleObject(handle = ptr(c.handle), milliseconds = 0) != 0 { return none }
+  let code = stack(8)
+  return if GetExitCodeProcess(process = ptr(c.handle), code = code) != 0 then load(u32, code) else 0xFFFFFFFF
+}
+
+/// Ends [c] and all that it started, and gives back what it took but for [Child.input] and [Child.output]. Returns the
+/// code that the program ended with, which is 1 if this ended it.
+export positional fn end_all(c: &Child) -> u32 {
+  let _ = TerminateJobObject(job = ptr(c.job), code = 1)
+  let _ = WaitForSingleObject(handle = ptr(c.handle), milliseconds = 5000)
+  let code = ended(&c) else 0xFFFFFFFF
+  close(ptr(c.handle))
+  close(ptr(c.job))
+  return code
+}
+
+/// Starts the program at [path] with [arguments] in [folder], without a window and with nothing of this process: it
+/// goes on when this one ends, and also when the job ends that this one is in, if that lets it. Returns `none` if
+/// Windows does not start it.
+export positional fn detach(path: ptr, arguments: [u8], folder: ptr) -> Started? {
+  let application = stack([u16; 1024])
+  let directory = stack([u16; 1024])
+  if Os.path_units(path, application) == 0 or Os.path_units(folder, directory) == 0 { return none }
+  let line = Os.reserve(bytes = Os.line_bytes)
+  if line == null { return none }
+  let startup = stack(104)
+  store(u32, startup, 104)
+  let information = stack(24)
+  // CREATE_NEW_PROCESS_GROUP and CREATE_NO_WINDOW, at first with CREATE_BREAKAWAY_FROM_JOB.
+  let flags = stack([0x09000200u32, 0x08000200])
+  var is_begun = false
+  var is_apart = false
+  for k in 0..2 {
+    // Windows may write into the line.
+    let command = Os.command_line(line = line, path = path, arguments = arguments)
+    if command == null { break }
+    is_begun = CreateProcessW(
+      application = address(application),
+      command = command,
+      process_security = null,
+      thread_security = null,
+      inherit = 0,
+      flags = flags[k],
+      environment = null,
+      directory = address(directory),
+      startup = startup,
+      information = information,
+    ) != 0
+    is_apart = k == 0
+    // A job that lets nobody out denies the first.
+    if is_begun or GetLastError() != 5 { break }
+  }
+  let refused = GetLastError()
+  Os.release(at = line)
+  if not is_begun {
+    SetLastError(code = refused)
+    return none
+  }
+  let process = load(ptr, information)
+  let made = Started(process = load(u32, information + 16), started = began(process), is_apart = is_apart)
+  close(load(ptr, information + 8))
+  close(process)
+  return made
+}
+
+/// The number of this process.
+export fn own_process() -> u32 { return GetCurrentProcessId() }
+
+/// When the process with the number [process] began, or `none` if none runs with that number. Two processes that had
+/// the same number one after the other began at different times. It means nothing on another machine.
+export positional fn started_at(process: u32) -> u64? {
+  // PROCESS_QUERY_LIMITED_INFORMATION and SYNCHRONIZE.
+  let handle = OpenProcess(access = 0x101000, inherit = 0, process = process)
+  if handle == null { return none }
+  // One that has ended stays as long as somebody holds it.
+  let runs = WaitForSingleObject(handle = handle, milliseconds = 0) != 0
+  let at = began(handle)
+  close(handle)
+  return if runs then at else none
+}
+
+/// Ends the process with the number [process] if it is the one that began at [started], and nothing that it started.
+export positional fn end_same(process: u32, started: u64) {
+  let handle = OpenProcess(access = 0x101001, inherit = 0, process = process)
+  if handle == null { return }
+  if began(handle) == started {
+    let _ = TerminateProcess(process = handle, code = 1)
+    let _ = WaitForSingleObject(handle = handle, milliseconds = 5000)
+  }
+  close(handle)
+}
+
+/// Has [Os.warn], and what tells of a fault, write to [file] from now on, which stays open.
+export positional fn say_errors_to(file: u64) { let _ = SetStdHandle(which = 0xFFFFFFF4, handle = ptr(file)) }

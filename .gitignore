@@ -1,2 +1,4 @@
 # what puckc and the worlds write
 /out/
+# the runs of puck-agents
+/.claude/agents/*/

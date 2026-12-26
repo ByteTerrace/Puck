@@ -1,0 +1,22 @@
+/// Pictures of the worlds that run (`spec/console.md`, `capture`): the node leaves the pixels of a tick in the store,
+/// and this makes a PNG of them in the folder `captures` there.
+raw module Pictures
+import Consoles
+import Pngs
+import Shell
+
+/// Makes the picture [still] of the tick [tick] of the world [family] a file, unless it is one already, and takes the
+/// pixels away. Returns its path, or nothing if that cannot be.
+export positional fn keep(m: &Shell.Shell, root: [u8], family: [u8], tick: u64, still: Consoles.Still) -> [u8] {
+  let digest = m.room.hex(still.digest)
+  let name = m.room.joined([root, "/captures/", family, "-", m.room.decimal(tick), "-", (digest[0..8] else ""), ".png"])
+  if Shell.is_file(name) { return name }
+  let from = m.room.joined([root, "/saves/", digest])
+  let pixels = m.read(from) else { return "" }
+  let width: u32 in 0..=16384 = still.width else { return "" }
+  let height: u32 in 0..=16384 = still.height else { return "" }
+  let file = Pngs.png(&m.room, pixels, width, height, if still.has_blue_first then .blue_first else .red_first)
+  if file == "" or not m.write(name, file, false) { return "" }
+  Shell.remove(from)
+  return name
+}

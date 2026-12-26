@@ -148,6 +148,19 @@ export positional fn total(c: &Checking.Checking, node: u32) {
   b.more(start, start, "\nplaceholder: bound 4096 ")
 }
 
+export positional fn table(c: &Checking.Checking, node: u32) {
+  if not c.final_fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .E017,
+    at.start,
+    at.end,
+    "Calls through a table count twice, and at most 65536 can be open\nhelp: State a smaller depth.",
+    "",
+    "",
+  )
+}
+
 export positional fn grows(c: &Checking.Checking, node: u32) -> Checking.Found {
   if not c.fault(node) { return Checking.Found() }
   let at = c.tree.span(node)
