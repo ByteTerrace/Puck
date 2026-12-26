@@ -755,5 +755,8 @@ positional fn unsettled(c: &Checking.Checking, node: u32, by: Choice) {
   for k in 0..length(types) {
     if tells(&c, by.of, wrap(u32(k))) { types[k] = type_at(&c, it, wrap(u32(k))) }
   }
-  TellCalls.choose(&c, node, types, type_at(&c, it, nowhere), by.wrong == nowhere)
+  let is_unit = by.wrong != nowhere
+      and c.row(by.wrong_type).is.kind == .unit64
+      and c.row(type_at(&c, it, by.wrong)).is.kind == .fixed64
+  TellCalls.choose(&c, node, types, type_at(&c, it, nowhere), by.wrong == nowhere, is_unit)
 }

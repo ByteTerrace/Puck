@@ -256,7 +256,7 @@ positional fn height_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T where 
   let second = way_past(u > v or u > w, v >= u or v > w, w >= v or w >= u)
   let past = way_past(a, b, c)
   let words = corners3(on, wrap(2 * cell + past), first, second)
-  let sum = height3(words.x, from)
+  let sum: unit(T) = height3(words.x, from)
       + height3(words.y, from - (T(first.x), T(first.y), T(first.z)))
       + height3(words.z, from - (T(second.x), T(second.y), T(second.z)))
       + height3(words.w, from - (1, 1, 1))
@@ -301,7 +301,7 @@ positional fn slopes_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4 wher
   let second = way_past(u > v or u > w, v >= u or v > w, w >= v or w >= u)
   let past = way_past(a, b, c)
   let words = corners3(on, wrap(2 * cell + past), first, second)
-  let sum = near3(words.x, from)
+  let sum: unit(T)x4 = near3(words.x, from)
       + near3(words.y, from - (T(first.x), T(first.y), T(first.z)))
       + near3(words.z, from - (T(second.x), T(second.y), T(second.z)))
       + near3(words.w, from - (1, 1, 1))
@@ -467,7 +467,7 @@ positional fn height_in4(seed: u32, cell: i32x4, away: Tx4) -> T where T in fixe
     z = wrap(cell.z + 1),
     w = wrap(cell.w + 1),
   )
-  let sum = height4(near.x, from, (0, 0, 0, 0), 0)
+  let sum: unit(T) = height4(near.x, from, (0, 0, 0, 0), 0)
       + height4(near.y, from, one, 1)
       + height4(near.z, from, two, 2)
       + height4(near.w, from, three, 3)

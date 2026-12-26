@@ -512,6 +512,7 @@ export struct Valued {
   into: u32 = nowhere
   type: Said = Said()
   is_said: bool = false
+  is_inferred: bool = false      /// Whether nobody wrote the type, which is what the arms give.
   found: Found = Found()
   there: Found = Found()         /// The place in memory that it goes to, if it goes to one.
   checks: Spans.Span = Spans.Span()  /// In [Checking.checks].

@@ -1,0 +1,67 @@
+// edits mend it
+// A name would stop at the end of `unit64` without a word, and a formula around it goes on with the whole number.
+module Main
+fn tripled(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  // says R001 placeholder "For the whole number write `fixed64(w) * 3`"
+  let s = w * 3
+  return a * s
+}
+fn variable(a: fixed64, w: unit64) -> fixed64 {
+  // says R001 placeholder "For the whole number write `fixed64(w) + fixed64(w)`"
+  var s = w + w
+  s = w
+  return a * s
+}
+fn opposite(a: fixed64, w: unit64) -> fixed64 {
+  let s = -w  // says R001 placeholder "Cannot prove that `-w` fits `unit64`"
+  return a * s
+}
+fn lanes(a: fixed64, v: unit64x2) -> fixed64x2 {
+  let s = v * 3  // says R001 placeholder "`let s: unit64x2 = ...`"
+  return a * s
+}
+fn total(v: unit64x2) -> fixed64 {
+  let s = sum(v * v)  // says R001 placeholder "Cannot prove that `sum(v * v)` fits `unit64`"
+  return fixed64(s)
+}
+fn split(a: fixed64, v: unit64x2) -> fixed64 {
+  let (x, y) = v * 3  // says R001 placeholder "Cannot prove that `v * 3` fits `unit64x2`"
+  return a * x + a * y
+}
+fn chosen(a: fixed64, w: unit64, c: bool) -> fixed64 {
+  let s = if c then w * 3 else w  // says R001 placeholder
+  return a * s
+}
+// The arms of a `match` give what the name takes.
+fn matched(a: fixed64, w: unit64, n: u32) -> fixed64 {
+  let s = match n {
+    0 {
+      let t = w
+      t * 3  // says R001 placeholder "Cannot prove that `t * 3` fits `unit64`"
+    }
+    else { w }
+  }
+  return a * s
+}
+// An `else` stands for a divisor that is 0, and not for what is too large.
+fn covered(a: fixed64, w: unit64, u: unit64) -> fixed64 {
+  let s = sat(w / u) * 3 else 1  // says R001 placeholder "Cannot prove that `sat(w / u) * 3` fits `unit64`"
+  return a * s
+}
+fn left(a: fixed64, w: unit64, u: unit64) -> fixed64 {
+  let s = sat(w / u) * 3 else { return 7 }  // says R001 placeholder
+  return a * s
+}
+fn asked(a: fixed64, w: unit64, u: unit64) -> fixed64 {
+  if let s = sat(w / u) * 3 { return a * s }  // says R001 placeholder
+  return 7
+}
+// What a loop picks has no written type either.
+fn greatest_of(a: fixed64, v: [unit64]) -> fixed64 {
+  let s = max(for x in v { x * 3 }) else 0  // says R001 placeholder "Cannot prove that `x * 3` fits `unit64`"
+  return a * s
+}
+fn first_of(a: fixed64, v: [unit64]) -> fixed64 {
+  let s = first(for x in v where x > 0 { x * 3 }) else 0  // says R001 placeholder "Cannot prove that `x * 3` fits `unit64`"
+  return a * s
+}

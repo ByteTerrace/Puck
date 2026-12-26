@@ -1,0 +1,16 @@
+// The least and the greatest of formulas: each is rounded once, for the question and for the answer.
+module GreatestFormula
+
+fn above(v: [fixed64]) -> fixed64 { return max(for x in v { x * 0.5 + 3 }) else -1 }
+fn below(v: [unit64]) -> unit64 { return min(for x in v { x * 0.5 }) else 1 }
+fn whole(v: [u16]) -> fixed64 { return max(for n in v { fixed64(n) }) else -1 }
+fn squares(v: [fixed64]) -> fixed64 {
+  let own = max(for x in v { x * x }) else { return -1 }
+  return own
+}
+
+example { above(v = [1, -4, 2.5]) == 4.25 and above(v = []) == -1 }
+example { below(v = [1, -0.5, 0.25]) == -0.25 and below(v = []) == 1 }
+example { whole(v = [3, 9, 4]) == 9 and squares(v = [1.5, -4, 2]) == 16 and squares(v = []) == -1 }
+// The square of one step rounds to 0.
+example { squares(v = [0.00002, 0, -0.00002]) == 0 }
