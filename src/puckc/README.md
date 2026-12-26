@@ -200,26 +200,42 @@ a call finds them as the block left them.
 A sample is a loop of n calls and one of 2n. What the longer one takes more is what n calls take, so the reads of the
 counters and the first turns count for nothing. `empty` is the same sample of a function that does nothing, and for
 calls that wait of one that gives its first argument back: the call, the loads of the arguments and the way from an
-answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left. The ratio of the two is only told on
-the processor that the model has, in cycles of its core.
-Where no sample is left, or the middle one lies under the least that a call takes, so that twice the calls did not take
-twice as long, the command says that the loop was not measured. A function that only stores can hide behind the call in
-the first loop. A row is far from the model only if both
-loops are.
+answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left. For
+calls that do not wait that is the price of a turn of the same loop, whose calls overlap, less that of the loop around
+nothing ([`Costs.overlapped`](../compiler/costs.puck)): a time between two calls, and not the time of one until it is
+done, which `puckc prices` tells and which is longer. For calls that wait it is the time from one answer to the next.
+The ratio of the two is only told on the processor that the model has, in cycles of its core. Where no sample is left,
+or the middle one lies under the least that a call takes, so that twice the calls did not take twice as long, the
+command says that the loop was not measured. A function that only stores can hide behind the call in the first loop.
 
-The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does
-not move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the
+Where the code begins, in a line and in a page, where the records lie and where the stack does moves what a call
+takes, and each process and each other build has them elsewhere. So the rounds of a row are parted among eight places,
+or as many as `--places` says, from 1 to 16. At each every function begins elsewhere, in a line of code too, if it
+can, the records have pages of their own and begin at another line of a page, and the stack begins further down. The
+seed says where. The time of a row is the mean over the places, of the middle sample at each. The least and the
+greatest of these stand beside it (`places` in the table of one row, `lowest` and `highest` in JSON), without the
+empty loop, and `spread`: how far another run may lie from this one in 95 of 100, by how far the places are apart
+(Student's t), and a hundredth or 0.05 cycles more for what else differs between two processes. In a table of many
+rows the column `places` has that as a part of the call. `passes` beside it is another thing: how far the two passes
+of this one run are apart, which says nothing of other places. A call that takes so long that the time of a row is not
+enough for all places has fewer of them, and of one place there is no spread. A row is far from the model (`*`, and
+`is_far` in JSON) only if both loops are more than a quarter off by more than that spread. `fits_model` in JSON only
+says that the model is that of this processor.
+
+The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does not
+move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the
 system says that the thread did not run all the time or was moved, or if the core changed its frequency in it, and the
 command says how many. No counter of a thread shows that the other thread of its core works, and the same code then
 takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample goes if
 that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth more than
 that of the rows before. The time-stamp counter shows no change of frequency, and a slower core looks there like one
-that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took the same
-before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
+that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took the
+same before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
 is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
-pairs, between the two numbers that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval
-holds 0, where the first function is as far from itself in the two passes, where fewer than eight pairs are left, or
-where the difference is under 0.9 cycles or a hundredth: the same code at another place differs by half a cycle.
+pairs at each place and the mean of that over the places, between two numbers that say how far these are apart. With
+one place they are those that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval holds 0,
+where the first function is as far from itself in the two passes, where fewer than eight pairs are left, or where the
+difference is under 0.9 cycles or a hundredth.
 
 On Linux it also says how many instructions a call ran, how many jumps, how many of these the processor guessed wrong,
 and on Zen how many lines of memory it waited for and how many loads a store before them held up. These are read with
@@ -231,9 +247,9 @@ table of many rows says them under a row that is far from the model.
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
 
-`--seed n` draws other cases and another order, and the same `n` draws the same. `--budget s` gives each row up to
-`s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every processor
-on one that has code of its own. `--json` prints a line of JSON for each row.
+`--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
+row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
+processor on one that has code of its own. `--json` prints a line of JSON for each row.
 
 ## Playing worlds
 
