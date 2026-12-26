@@ -39,6 +39,9 @@ interface Os platform {
   /// Pauses the platform thread between calls to [pump] so it can wait for input without spinning. The platform can
   /// wake on an event, poll devices periodically or return immediately if more events may be ready.
   fn rest(host: Host, os: &[u8; 65536])
+  /// Replaces the window's [title], for example to show the player what the game is waiting for. Keep it within 255
+  /// bytes, as in [open]. Call it only on the thread that calls [pump]. The web and headless implementations ignore it.
+  fn rename(host: Host, os: &[u8; 65536], title: [u8])
   /// Returns the last known client size in pixels, with width in the high 32 bits and height in the low 32 bits. Check
   /// the size after [pump] to pick up resizes. On the web the size is in CSS pixels and stays 0 until the first canvas
   /// size event.

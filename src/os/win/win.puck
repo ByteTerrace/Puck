@@ -37,6 +37,7 @@ foreign win64 {
   ) -> ptr
   fn show_window(window: ptr, how: i32)
   fn destroy_window(window: ptr)
+  fn set_title(window: ptr, text: ptr)
   fn adjust(rect: ptr, style: u32, menu: i32, ex: u32, dpi: u32) -> i32
   fn get_dpi(window: ptr) -> u32
   fn set_pos(window: ptr, after: ptr, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32
@@ -456,6 +457,14 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
 // Poll regularly because gamepads can buffer only a limited number of reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+}
+
+export fn rename(host: Host, os: &[u8; 65536], title: [u8]) {
+  let set = user(host, "SetWindowTextW")
+  let text = stack([u16; 256])
+  if set == null or length(title) > 255 { return }
+  let _ = Utf16.from_utf8(text = title, to = &text[0..255])
+  set_title(at = set, window = Block(address(os)).window, text = address(text))
 }
 
 export fn size(os: [u8; 65536]) -> u64 {
