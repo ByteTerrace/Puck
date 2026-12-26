@@ -2,7 +2,7 @@
 /// caller buffers untouched. A headless node can still use [DatagramSockets].
 raw module Headless implements Os
 
-/// Returns `null` because a headless node does not load Vulkan.
+/// Returns `null` without trying to load Vulkan, even if a driver is installed.
 export fn vulkan(host: Host) -> ptr { return null }
 
 /// Returns an empty NUL-terminated string because no surface extension is needed.
@@ -14,19 +14,19 @@ export fn windows() -> bool { return false }
 /// Returns `false` even for a hidden window because this backend cannot open one.
 export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool { return false }
 
-/// Returns `none` because there is no window for a Vulkan surface.
+/// Returns `none` without calling the Vulkan entry point in [gipa].
 export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
 /// Returns `false` without adding events to [ring] or acting on [requests].
 export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
 
-/// Returns immediately because there are no window or device events to wait for.
+/// Returns immediately, so a loop that calls [pump] and [rest] needs its own way to wait.
 export fn rest(host: Host, os: &[u8; 65536]) { }
 
-/// Returns 0 for both width and height.
+/// Returns 0 to indicate that there is no drawable area.
 export fn size(os: [u8; 65536]) -> u64 { return 0 }
 
-/// Does nothing because [open] acquires no resources.
+/// Safe to call with an unused window buffer when the node skips [open].
 export fn close(host: Host, os: &[u8; 65536]) { }
 
 /// Returns `false` without writing to [out] because there is no display clock.
@@ -35,5 +35,5 @@ export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool { r
 /// Returns `false` to end the sound loop without consuming samples from [stage].
 export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool { return false }
 
-/// Does nothing because [sound] opens no audio device.
+/// The sound thread can call this unconditionally when [sound] ends the loop, even on a headless node.
 export fn silence(host: Host, out: &[u8; 4096]) { }
