@@ -46,6 +46,7 @@ import Supplies
 import Texts
 import TrialDesks
 import TrialPages
+import TrialPasses
 import TrialWeb
 import Views
 import WasmModules
@@ -79,7 +80,7 @@ export struct Host {
   /// overwritten: the system may do that whenever it stops the program, and nobody would see it.
   steps: u64
   web: ptr             /// [TrialWeb.make], to try the WebAssembly too, or null.
-  passes: bool         /// Whether the interpreter also runs the steps that the passes make of all blocks.
+  passes: ptr          /// [TrialPasses.make], to run what the passes make in the interpreter too, or null.
   /// What code is told that asks the processor. It also says who made that and which one it is: the approximate steps
   /// of two makers give other floating-point numbers.
   answers: Answered.Answers
@@ -166,6 +167,7 @@ foreign puck {
   fn call(target: ptr, frame: ptr, ended: ptr) -> u32
   fn enter(seat: u32)
   fn make_web(work: ptr, told: ptr) -> u32
+  fn make_passed(work: ptr, told: ptr) -> u32
 }
 
 /// The code for one instruction set.
@@ -216,7 +218,7 @@ export fn open(c: &Code, host: Host, by: &Pages.System) -> bool {
   let target = Backend.Target(executable = true, platform = platform, upper = false)
   if not c.desk.open(target = target, by = &by) { return false }
   c.ended.text = c.desk.merge.room.zeros(240)
-  if host.passes and not c.behind.open(target = target, by = &by) { return false }
+  if host.passes != null and not c.behind.open(target = target, by = &by) { return false }
   return host.web == null or c.web.open(target = target, by = &by)
 }
 
@@ -289,7 +291,7 @@ export fn close(c: &Code) {
   c.placed.take_away(c.host.browser)
   c.desk.close()
   if c.host.web != null { c.web.close() }
-  if c.host.passes { c.behind.close() }
+  if c.host.passes != null { c.behind.close() }
 }
 
 /// Begins with the module [m], which has the blocks and all that they call.
@@ -300,7 +302,7 @@ export positional fn begin(c: &Code, m: &Pir.Module) {
           }))
   Answered.tell(&c.desk.merge.to, c.host.answers, &c.desk.merge.room)
   if c.is_apart { c.web.begin(&m) }
-  if c.host.passes {
+  if c.host.passes != null {
     c.behind.begin(&m)
     Answered.tell(&c.behind.merge.to, c.host.answers, &c.behind.merge.room)
   }
@@ -316,62 +318,33 @@ export fn is_whole(c: &Code) -> bool {
 export positional fn put(c: &Code, name: [u8], leaves: [Drawn.Leaf], bytes: u32) -> u32 {
   if c.is_apart { let _ = c.web.put(name, leaves, bytes) }
   // The interpreter needs no function around the block.
-  if c.host.passes { c.behind.keep([Merged.symbol_in(&c.behind.merge.room, &c.behind.merge.to, name)]) }
+  if c.host.passes != null { c.behind.keep([Merged.symbol_in(&c.behind.merge.room, &c.behind.merge.to, name)]) }
   return c.desk.put(name, leaves, bytes)
 }
 
 /// Whether [make] had too little memory.
 export positional fn is_short(c: &Code) -> bool {
-  return c.desk.is_short() or (c.host.web != null and c.web.is_short()) or (c.host.passes and c.behind.is_short())
+  return c.desk.is_short()
+      or (c.host.web != null and c.web.is_short())
+      or (c.host.passes != null and c.behind.is_short())
 }
 
 /// Makes the code of all blocks and puts it where it can run. Returns `false`, and tells why, if there is none.
 export positional fn make(c: &Code, told: &Texts.Writer) -> bool {
   if c.host.native and not (c.weave([], &told) and c.link(&told)) { return false }
-  if c.host.passes and not c.pass_all(&told) { return false }
+  if c.host.passes != null and not c.pass_all(&told) { return false }
   return c.host.web == null or c.lay_web(&told)
 }
 
-// Makes [Code.passed]: no other trial runs the steps that a pass made without a processor, and so none would say that a
-// claim of theirs does not hold.
+// Makes [Code.passed].
 positional fn pass_all(c: &Code, told: &Texts.Writer) -> bool {
-  let d = &c.behind
-  if not d.weave([], &told) { return false }
-  d.index()
-  let room = &d.linker.room
-  let from = &d.merge.to
-  let to = &c.passed
-  to = from
-  Edited.own_rows(&room, &to)
-  let l = &d.linker
-  let body = stack(Pir.Body)
-  for k in 0..from.functions.count {
-    let f = from.functions.get(k) else { break }
-    // What only a shader runs has no code of a processor.
-    if f.effect == .gpu or f.steps.count == 0 { continue }
-    if not l.bench.passed(&from, l.names, l.terms.used(), f, l.target, &body) {
-      told.write("the passes had too little memory")
-      return false
-    }
-    let rows = stack(Pir.begin(of = &to))
-    room.push_all(&to.steps, body.steps)
-    room.push_all(&to.values, body.values)
-    room.push_all(&to.regions, body.regions)
-    room.push_all(&to.operands, body.operands)
-    room.push_all(&to.numbers, body.numbers)
-    room.push_all(&to.names, body.names)
-    Pir.finish(of = &to, function = &rows)
-    if let own = &to.functions.used()[k] { own.take_code(rows) }
-  }
-  let rows: &[u32] = room.zeros(d.blocks.count)
-  for nth in 0..d.blocks.count {
-    let name = d.blocks.get(nth) else { break }
-    for k in 0..to.functions.count {
-      if (to.functions.get(k) else Pir.Function()).name == name { rows[nth] = k + 1 else { break } }
-    }
-  }
-  c.passed_rows = rows
-  return not room.short
+  if not c.behind.weave([], &told) { return false }
+  let work = stack(TrialPasses.Work)
+  work.desk = address(c.behind)
+  if make_passed(at = c.host.passes, work = address(work), told = address(told)) == 0 { return false }
+  c.passed = work.made
+  c.passed_rows = work.rows
+  return true
 }
 
 // Has the module of WebAssembly of all blocks made. A browser runs that. Elsewhere it was read back, and the machine

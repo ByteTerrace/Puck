@@ -455,7 +455,9 @@ positional fn passed_fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, 
 // holds, or keep it for all lanes where each has an arm of its own, if nobody reads there what does not hold. So that
 // says nothing against the code, and nothing for it either: what the machine code does is asked as always.
 positional fn is_idle_claim(r: &Interpreter.Run) -> bool {
-  let step = r.module.steps.get(r.step) else { return false }
+  // Not by [Lists.get]: with a few calls more that is too much code to go into all of its callers ([Inliner]), of which
+  // each pass has many, and a link takes a tenth longer.
+  let step = r.module.steps.used()[r.step] else { return false }
   let f = r.module.functions.get(r.now.function) else { return false }
   if step.op != .prove { return false }
   return not any(for one in f.steps.each(r.module.steps.used()) {
@@ -1094,7 +1096,7 @@ positional fn tell(
 positional fn write_claim(room: &Supplies.Supply, to: &Lists.List(u8), r: &Interpreter.Run) {
   let m = &r.module
   let f = m.functions.get(r.now.function) else { return }
-  let step = m.steps.get(r.step) else { return }
+  let step = m.steps.used()[r.step] else { return }
   if step.op == .prove {
     room.push_all(&to, ": ")
     for one in r.handed() {

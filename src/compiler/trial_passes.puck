@@ -1,0 +1,64 @@
+/// Makes what the interpreter runs of the blocks that [Tried] tries with `check --passes`: the functions of a module
+/// with the steps that all passes of [Backend] leave of them. No other trial runs these without a processor, and so
+/// none would say that a claim of theirs does not hold. [TrialCode] knows this module by an address alone, as it does
+/// [TrialWeb]: who makes no such trial has none of it, nor other code for the passes because somebody else calls them
+/// too.
+raw module TrialPasses
+import Backend
+import Edited
+import Pir
+import Texts
+import TrialDesks
+
+/// What [make] works on, whose small functions are in those that call them already, and what it gives.
+export struct Work {
+  desk: ptr            /// The [TrialDesks.Desk] with the blocks.
+  made: Pir.Module     /// The module,
+  rows: [u32]          /// and for each block the place of its function there, from 1.
+}
+
+/// Makes the module of the [Work] at [work]. Returns 0, and tells the [Texts.Writer] at [told] why, if there is none.
+export positional fn make(work: ptr, told: ptr) -> u32 {
+  let w = &view_from_pointer(&[Work], work, 1)[0]
+  let d = &view_from_pointer(&[TrialDesks.Desk], w.desk, 1)[0]
+  let why = &view_from_pointer(&[Texts.Writer], told, 1)[0]
+  return if passed(&w, &d, &why) then 1 else 0
+}
+
+positional fn passed(w: &Work, d: &TrialDesks.Desk, told: &Texts.Writer) -> bool {
+  d.index()
+  let l = &d.linker
+  let room = &l.room
+  let from = &d.merge.to
+  let to = &w.made
+  to = from
+  Edited.own_rows(&room, &to)
+  let body = stack(Pir.Body)
+  for k in 0..from.functions.count {
+    let f = from.functions.get(k) else { break }
+    // What only a shader runs has no code of a processor.
+    if f.effect == .gpu or f.steps.count == 0 { continue }
+    if not l.bench.passed(&from, l.names, l.terms.used(), f, l.target, &body) {
+      told.write("the passes had too little memory")
+      return false
+    }
+    let rows = stack(Pir.begin(of = &to))
+    room.push_all(&to.steps, body.steps)
+    room.push_all(&to.values, body.values)
+    room.push_all(&to.regions, body.regions)
+    room.push_all(&to.operands, body.operands)
+    room.push_all(&to.numbers, body.numbers)
+    room.push_all(&to.names, body.names)
+    Pir.finish(of = &to, function = &rows)
+    if let own = &to.functions.used()[k] { own.take_code(rows) }
+  }
+  let rows: &[u32] = room.zeros(d.blocks.count)
+  for nth in 0..d.blocks.count {
+    let name = d.blocks.get(nth) else { break }
+    for k in 0..to.functions.count {
+      if (to.functions.get(k) else Pir.Function()).name == name { rows[nth] = k + 1 else { break } }
+    }
+  }
+  w.rows = rows
+  return not room.short
+}

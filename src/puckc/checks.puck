@@ -292,7 +292,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not has_pages and not r.write_one() { return 1 }
   if not options.json {
     if options.pages != "" { r.say_index() }
-    praise(told, m.tries_passes and s.host.passes)
+    praise(told, s.host.passes != null)
   }
   return 0
 }

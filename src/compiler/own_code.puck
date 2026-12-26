@@ -49,7 +49,9 @@ export const trial: [u8] = "puckc puts a digest here, for > Tried.try_nth"
 export const host: [u8] = "puckc puts a digest here, for > Runs.host"
 /// What makes the WebAssembly of a trial, which [Tried.make] knows by its address alone,
 export const web: [u8] = "puckc puts a digest here, for > TrialWeb.make"
-/// and what makes the code that it gets: the versions, the lines with `=>`, small functions in those that call them,
+/// what makes the steps for `check --passes`, in the same way,
+export const passes: [u8] = "puckc puts a digest here, for > TrialPasses.make"
+/// and what makes the code that both get: the versions, the lines with `=>`, small functions in those that call them,
 /// and blocks handed over ([Programs.weave_apart]). Of [Swaps] it is what reads a line, finds where it fits and puts
 /// the other side there. Which of the two sides that takes hangs on their prices, and so on all that makes machine
 /// code: a change of that has only the other side of a trial made again.
