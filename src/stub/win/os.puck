@@ -703,8 +703,8 @@ export fn random(to: &[u8]) -> bool {
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
-/// Lets another thread that waits for this processor run on it, and returns at once where none does. A thread that
-/// wakes others is put off its processor by them here, and spinning ones kept it off for 50 us each.
+/// Lets another thread that waits for this processor run on it, and returns at once where none does. If one does, it
+/// can take milliseconds until this one runs again.
 export fn step_aside() { let _ = SwitchToThread() }
 
 /// Resolves exported symbol [name] from system library [library] (System32 only; rejects paths). Returns null on
