@@ -58,8 +58,6 @@ fn bit(number: u32) -> u64 { return 1 << u64(number % word) }
 /// needs an `else`.
 export fn add(to: &[u64], number: u32) -> bool where number < 64 * length(to) {
   let at = number / word
-  // Unreachable, but the seed's checker cannot prove it.
-  if at >= length(to) { return false }
   let was = to[at]
   to[at] = was | bit(number = number)
   return was & bit(number = number) == 0
@@ -92,7 +90,6 @@ workload(seed: u64, which: u32 in 0..length(sizes), number: u32) {
 /// either case.
 export fn set(of: &[u64], number: u32, on: bool) where number < 64 * length(of) {
   let at = number / word
-  if at >= length(of) { return }  // Unreachable, as in [add].
   of[at] = (of[at] & ~bit(number = number)) | (u64(if on then 1 else 0) << (number % word))
 }
 
@@ -106,7 +103,6 @@ workload(seed: u64, which: u32 in 0..length(sizes), number: u32, on: bool) {
 /// Adds [number] if absent and removes it if present. If its bit might not exist, the call needs an `else`.
 export fn flip(of: &[u64], number: u32) where number < 64 * length(of) {
   let at = number / word
-  if at >= length(of) { return }  // Unreachable, as in [add].
   of[at] = of[at] ^ bit(number = number)
 }
 
@@ -365,15 +361,19 @@ fn run(at: u32, count: u32 in 1..) -> Run {
 /// bits might not exist, the call needs an `else`.
 export fn add_range(to: &[u64], at: u32, count: u32) where at + count <= 64 * length(to) {
   if count == 0 { return }
-  let run = run(at = at, count = count)
-  if run.high >= length(to) { return }  // Unreachable, as in [add].
-  if run.low == run.high {
-    to[run.high] = to[run.high] | (run.head & run.tail)
+  let last = u64(at) + count - 1
+  let low = u64(at / word)
+  let high = last / word
+  let head = from_bit(number = at)
+  let tail = to_bit(number = last)
+  if low >= high {
+    to[low] = to[low] | (head & tail)
     return
   }
-  to[run.low] = to[run.low] | run.head
-  for i in run.low + 1..run.high { to[i] = all_bits }
-  to[run.high] = to[run.high] | run.tail
+  to[low] = to[low] | head
+  let between = &to[low + 1..high]
+  for i in 0..length(between) { between[i] = all_bits }
+  to[high] = to[high] | tail
 }
 
 // Up to eight numbers, then any part of a set.
@@ -422,15 +422,19 @@ workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
 /// complement a set for [count] numbers. If some of the bits might not exist, the call needs an `else`.
 export fn flip_range(of: &[u64], at: u32, count: u32) where at + count <= 64 * length(of) {
   if count == 0 { return }
-  let run = run(at = at, count = count)
-  if run.high >= length(of) { return }  // Unreachable, as in [add].
-  if run.low == run.high {
-    of[run.high] = of[run.high] ^ (run.head & run.tail)
+  let last = u64(at) + count - 1
+  let low = u64(at / word)
+  let high = last / word
+  let head = from_bit(number = at)
+  let tail = to_bit(number = last)
+  if low >= high {
+    of[low] = of[low] ^ (head & tail)
     return
   }
-  of[run.low] = of[run.low] ^ run.head
-  for i in run.low + 1..run.high { of[i] = ~of[i] }
-  of[run.high] = of[run.high] ^ run.tail
+  of[low] = of[low] ^ head
+  let between = &of[low + 1..high]
+  for i in 0..length(between) { between[i] = ~between[i] }
+  of[high] = of[high] ^ tail
 }
 
 workload usual(which: u32 in 0..length(sizes), less: u32 in 0..64) {
