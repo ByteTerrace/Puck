@@ -652,6 +652,11 @@ positional fn read_into(
 
 positional fn behind(does: Does) -> [u8] { return if takes_room(does) then ", &more" else "" }
 
+// The call that reads the name of a member at `at`, which can have escapes.
+positional fn name_read(does: Does) -> [u8] {
+  return if takes_room(does) then "JsonRooms.read_name(&r, at, &more)" else "r.read_name(at)"
+}
+
 // Declares a variable for a value of [type], and returns its name.
 positional fn local(w: &Work, c: &Checking.Checking, type: u32) -> [u8] {
   let v = fresh(&w, &c, "v")
@@ -681,8 +686,7 @@ positional fn read_each(w: &Work, c: &Checking.Checking, to: [u8], of: u32, name
   let v = local(&w, &c, of)
   if is_named {
     let n = fresh(&w, &c, "n")
-    let reads = if takes_room(w.does) then "JsonRooms.read_name(&r, at, &more)" else "r.read_name(at)"
-    put(&w, &c, ["let ", n, " = ", reads, "\nif ", n, ".end == 0 { return 0 }\n"])
+    put(&w, &c, ["let ", n, " = ", name_read(w.does), "\nif ", n, ".end == 0 { return 0 }\n"])
     put(&w, &c, ["for one in ", to, ".used() { if one.name == ", n, ".text { return r.again(", n, ".text, at) } }\n"])
     put(&w, &c, [v, ".name = ", n, ".text\nat = ", n, ".end\n"])
     let part = first(for one in c.members(of) where c.text(one.name) == "value" { one.type }) else 0
@@ -715,7 +719,15 @@ positional fn read_map(
   put(
     &w,
     &c,
-    ["while not r.is_end(at) bound 4294967295 {\nlet ", n, " = r.read_name(at)\nif ", n, ".end == 0 { return 0 }\n"],
+    [
+      "while not r.is_end(at) bound 4294967295 {\nlet ",
+      n,
+      " = ",
+      name_read(w.does),
+      "\nif ",
+      n,
+      ".end == 0 { return 0 }\n"
+    ],
   )
   let k = local(&w, &c, key)
   if shape_of(&w, &c, key) == .word {
@@ -842,7 +854,7 @@ positional fn read_variant(
   }
   let n = fresh(&w, &c, "n")
   put(&w, &c, ["at = r.into_object(at)\nif at == 0 ", fails, "if r.is_end(at) ", lies_out])
-  put(&w, &c, ["let ", n, " = r.read_name(at)\nif ", n, ".end == 0 { return 0 }\n"])
+  put(&w, &c, ["let ", n, " = ", name_read(w.does), "\nif ", n, ".end == 0 { return 0 }\n"])
   put(&w, &c, ["match ", n, ".word {\n"])
   for one in all {
     if one.type == 0 { continue }
@@ -954,7 +966,8 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
     read_into(&w, &c, place, all[k].type, name) else { c.stop(.deep_types, 0) }
     put(&w, &c, [if is_view then "}\n" else "", "at = r.next_member(at)\nif at == 0 { return 0 }\nbefore = at\n}\n"])
   }
-  put(&w, &c, ["if r.is_end(at) { break }\nlet name = r.read_name(at)\nif name.end == 0 { return 0 }\nbefore = at\n"])
+  put(&w, &c, ["if r.is_end(at) { break }\nlet name = ", name_read(w.does), "\nif name.end == 0 { return 0 }\n"])
+  put(&w, &c, ["before = at\n"])
   put(&w, &c, ["at = name.end\nmatch name.word {\n"])
   for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
   if job.tag != 0 { name_arm(&w, &c, c.text(job.tag), count + 1) }
