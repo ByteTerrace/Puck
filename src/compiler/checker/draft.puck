@@ -461,6 +461,9 @@ export positional fn lower(d: &Draft, from: u32, value: u32) {
     let op = code.step(at).op
     if own == nowhere or code.place(at).region == nowhere or is_kept(&d, at) { continue }
     if op == .constant or op == .stack or not is_for(&d, at, own, value, all[0..count]) { continue }
+    // A formula also reads what stands in a way of a choice that it has, such as the condition of an inner one. That way
+    // is over, and what it does stays there, behind the constants that it reads.
+    if (d.code.regions.get(code.place(at).region) else Pir.Region(owner = nowhere)).owner != nowhere { continue }
     let moves = not is_there or code.place(at).region != d.region or is_behind(&d, last, at)
     if moves {
       code.remove(at)
