@@ -360,7 +360,12 @@ fn help(given: ptr) -> u32 {
     Os.catch_up()
     if seen(address(calls_open)) & 1 == 1 {
       atomic_add(u32, address(calls_inside), 1)
-      if seen(address(calls_open)) & 1 == 1 { take_calls() }
+      if seen(address(calls_open)) & 1 == 1 {
+        // The calls that are open now can be code that was mapped since the look above. They stay as long as this
+        // one is inside, so what is caught up with here is all that they call.
+        Os.catch_up()
+        take_calls()
+      }
       atomic_add(u32, address(calls_inside), 0xFFFFFFFF)
     }
     if last & 1 == 0 { continue }
@@ -368,6 +373,8 @@ fn help(given: ptr) -> u32 {
     atomic_add(u32, address(inside), 1)
     last = seen(open)
     if last & 1 == 1 {
+      // The same of a loop: it is another one than [opened] saw if that one shut and code was mapped in between.
+      Os.catch_up()
       work(place = place, thread = thread)
       // The caller stops the helpers once it has ended its own range, and a helper sees to it that it does.
       var until: u64 = greatest(u64)
