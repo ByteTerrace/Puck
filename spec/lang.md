@@ -134,7 +134,7 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - What operators make of numbers without a type is exact, and is rounded once by the place that takes it: `10 * 0.21`
   goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
-- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
+- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
@@ -965,6 +965,7 @@ Node entries must list all transitive raw modules and platform implementations i
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
+`pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
