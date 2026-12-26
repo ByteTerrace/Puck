@@ -11,6 +11,7 @@ import Datagrams
 import Plans
 import Players
 import Refusals
+import ReplayFiles
 import Texts
 import Views
 import InputRequests
@@ -99,10 +100,11 @@ fn binds_of(p: &Plans.Plan, state: [u8]) -> [Bindings.Bind] {
 }
 
 /// Appends the seat commands of [world] to [w] in plan seat order: what the devices of the players give who have a
-/// place there, what the first one wrote, and [datagrams] or none. The device of a player with a bit in [held] is at
-/// rest, whatever it does, and so is that of one whose focus is on another part of the window. Omits a seat of a single
-/// record that is all zeros, and one of optional records without a device (INP05). Whoever was told of something at
-/// [now] is not told of it again.
+/// place there, what the first one wrote, and [datagrams] or none. Where one of [lines] says what a seat of the world
+/// [name] gets, as a replay can, it gets that. The device of a player with a bit in [held] is at rest, whatever it
+/// does, and so is that of one whose focus is on another part of the window. Omits a seat of a single record that is
+/// all zeros, and one of optional records without a device (INP05). Whoever was told of something at [now] is not told
+/// of it again.
 export fn commands(
   w: &Texts.Writer,
   devices: &Devices.Connected,
@@ -113,6 +115,8 @@ export fn commands(
   p: &Plans.Plan,
   state: [u8],
   datagrams: [u8],
+  name: [u8],
+  lines: [ReplayFiles.Step],
   now: u32,
 ) {
   let seats = p.seats
@@ -175,6 +179,10 @@ export fn commands(
         if is_here { devices.rest(player = person, now = now) }
       }
       is_told = not Views.is_zero(of = to)
+    }
+    for one in lines {
+      if one.act != .seat or one.number != i or one.world != name { continue }
+      is_told = Texts.read_hex(text = one.words, to = to) and not Views.is_zero(of = to)
     }
     if not is_told { continue }
     w.write_value(wrap(u16(i)))

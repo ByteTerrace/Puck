@@ -11,9 +11,9 @@ const lines: [Line] = [
   (
     "run",
     false,
-    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--record] [--beside]"
+    "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--beside]"
   ),
-  ("run", false, "                                          [--keep name=file]"),
+  ("run", false, "                                          [--record] [--replay <file>] [--keep name=file]"),
   (
     "run",
     false,
@@ -65,9 +65,57 @@ const lines: [Line] = [
   ("run", false, "                                          and --end wide what one with wide arithmetic would."),
   ("run", false, "                                          --end low runs the code that every processor can run,"),
   ("run", false, "                                          also where this one has code of its own."),
+  (
+    "run",
+    false,
+    "                                          --replay has the players of a replay play the worlds from their first tick"
+  ),
+  ("run", false, "                                          on (--fresh), and says which state is not as that says."),
+  (
+    "run",
+    false,
+    "                                          --record keeps what each world was given, as a replay in bytes."
+  ),
+  (
+    "replay",
+    false,
+    "puckc replay <file> [--out <file>]        Check a replay, or write one in bytes as the text that people read:"
+  ),
+  ("replay", false, "            world stroll                  a world that runs by itself, one line for each"),
+  ("replay", false, "            seed 7                        the seed of all of them"),
+  ("replay", false, "            rules stroll <digest>         the rules it was made with, if it matters"),
+  (
+    "replay",
+    false,
+    "            60   stick 1 left 0 -1        from tick 60 on player 1 pushes up; +8000 behind a tick is 8 ms into it"
+  ),
+  ("replay", false, "            600  holds stroll <state>     what a world holds then, or nothing to be told"),
+  ("replay", false, "            600  end                      the last tick"),
+  ("replay", false, "          gamepad <player> [deck|dualsense|edge|switch|steam|triton [air]], leave <player>,"),
+  ("replay", false, "          press and release <player> <button>..., stick and finger <player> left|right <x> <y>,"),
+  (
+    "replay",
+    false,
+    "          finger <player> left|right up, trigger <player> left|right <0 to 1>, turn and pull <player> <x> <y> <z>,"
+  ),
+  (
+    "replay",
+    false,
+    "          key <name> [down|up], click left|right|middle|back|forward [down|up], mouse <x> <y>, point <x> <y>,"
+  ),
+  (
+    "replay",
+    false,
+    "          wheel <steps> [<across>], touch and pen <number> down|move|up <x> <y> [<force>], text <words>,"
+  ),
+  (
+    "replay",
+    false,
+    "          compose <words>, size <width> <height>, blur, seat <world> <number> <bytes>. A # begins a remark."
+  ),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
-  ("why", false, "          [--recording <file>] [--world <name>] [--out <dir>]"),
-  ("why", false, "puckc why <path> [--recording <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "          [--replay <file>] [--world <name>] [--out <dir>]"),
+  ("why", false, "puckc why <path> [--replay <file>] [--world <name>] [--out <dir>]"),
   (
     "why",
     false,
@@ -76,7 +124,7 @@ const lines: [Line] = [
   (
     "why",
     false,
-    "                                          Play from a save, from the start with --seed, or with recorded inputs."
+    "                                          Play from a save, from the start with --seed, or by a --replay."
   ),
   (
     "why",
@@ -306,6 +354,11 @@ const lines: [Line] = [
     "states",
     true,
     "                                          Then the same as both forms of WebAssembly, and saves into worlds that `run` plays."
+  ),
+  (
+    "states",
+    true,
+    "                                          Each *.replay beside a world plays too, and has to come to the states that it says."
   ),
   (
     "times",

@@ -1,0 +1,22 @@
+# Holds the plunger, lets the ball go, and beats the flippers for a while. Any gamepad does.
+world pinball
+seed 7
+
+1    gamepad 1
+60   press 1 south
+130  release 1 south
+260  press 1 left_shoulder
+272  release 1 left_shoulder
+300  press 1 right_shoulder
+312  release 1 right_shoulder
+330  press 1 left_shoulder right_shoulder
+345  release 1 left_shoulder right_shoulder
+380  trigger 1 left 1
+395  trigger 1 left 0
+420  press 1 right_shoulder
+432  release 1 right_shoulder
+600  holds pinball d3f86f699d24695d22f034bd3f1aede4
+900  press 1 south
+960  release 1 south
+1500 holds pinball efa24dbf34d9e1433131acb0c2ba209a
+1500 end

@@ -694,10 +694,8 @@ fn tell_size(w: &Block) {
   w.is_told = w.put(kind = .window, code = u16(Devices.Told.size), device = 0, value = value)
 }
 
-// Appends one event to the ring; returns false when the ring is full. Where a text plays all devices, the window tells
-// nothing but of itself.
+// Appends one event to the ring; returns false when the ring is full.
 fn put(w: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
-  if kind != .window and LinuxGamepads.is_played(s = &LinuxGamepads.State(address(w) + gamepads_at)) { return true }
   return Devices.put(
     ring = &Devices.Ring(w.ring),
     kind = kind,

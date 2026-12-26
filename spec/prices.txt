@@ -1058,6 +1058,7 @@ Readers.string                                        5.71                5.71  
 Readers.strings                                       3.79 + 4.62 each    3.79 + 4.62 each    turn/guess
 Readers.take                                          3.26                3.26                -
 Readers.word                                          3.77                3.77                -
+ReplayedDevices.compose                               89.8                90.5                -
 Reserves.close                                        8929634.9 at 100 each  8929634.9 at 100 each  turn by 32/guess
 Reserves.count_as                                     7.60                7.60                -
 Reserves.held                                         10299.4 at 100 each  10299.4 at 100 each  guess/guess
@@ -1103,10 +1104,6 @@ Scatters.cells                                        15.8                29.5  
 Scatters.jittered                                     10.6                12.9                -
 Scatters.jittered3                                    15.8                18.5                -
 Scatters.spaced usual                                 4922.5              37.8 + 239.5 each   -/guess             jumps 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.03 0.58 0.62 0.38 0.19 0.81 1.00 0.68 0.32 1.00 1.00 0.09 0.16 0.84 0.79 0.08 0.92 0.08 1.00 1.00 1.00 1.00 0.00 1.00 1.00, turns 25.0 200.9 4.5
-ScriptedDevices.begin                                 0.57                0.57                -
-ScriptedDevices.compose                               89.8                90.5                -
-ScriptedDevices.is_over                               1.77                1.77                -
-ScriptedDevices.play                                  491068507.6 + 4001729.8 each  501458572.8 + 4001729.8 each  turn by 128/guess
 Secrets.erase                                         2.63 + 0.09 each    2.63 + 0.09 each    guess by 4/guess
 Secrets.erase_bytes                                   7.94 + 0.04 each    7.94 + 0.04 each    guess by 32/guess
 Secrets.erase_halves                                  8.00 + 0.14 each    8.00 + 0.14 each    guess by 8/guess

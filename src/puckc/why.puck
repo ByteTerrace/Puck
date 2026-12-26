@@ -16,6 +16,7 @@ import Messages
 import Os
 import Pens
 import PlanDigests
+import ReplayFiles
 import Replays
 import Root
 import Running
@@ -352,17 +353,23 @@ positional fn find(m: &Shell.Shell, h: &Replays.History, field: [u8], to: &Locat
   return Located.find(&m.room, &h.map, field, &to) or refuse(&m, [to.wrong])
 }
 
-// The identity and the ticks of the recording in [tape].
-positional fn read_tape(m: &Shell.Shell, tape: [u8], to: &Identities.Identity) -> [u8] {
-  let bytes = m.read(tape) else {
+// The identity and the ticks of the replay that [o] names. One that people read is played by the worlds in [path] first,
+// up to the tick that is asked about, which gives the one in bytes.
+positional fn read_tape(m: &Shell.Shell, o: &Options, path: [u8], to: &Identities.Identity) -> [u8] {
+  let tape = o.tape
+  var bytes = m.read(tape) else {
     let _ = Workspace.cannot(&m, "read", tape)
     return ""
   }
-  if not Identities.is_recording(bytes = bytes) {
-    let _ = refuse(&m, ["`", tape, "` is no recording."])
+  if ReplayFiles.is_text(bytes) {
+    bytes = Running.recorded(&m, path, tape, o.world, m.room.joined([o.out, "/why"]), o.tick)
+    if bytes == "" { return "" }
+  }
+  if not Identities.is_replay(bytes = bytes) {
+    let _ = refuse(&m, ["`", tape, "` is no replay."])
     return ""
   }
-  let head = &Identities.RecordingHeader(address(bytes))
+  let head = &Identities.ReplayHead(address(bytes))
   to = &head.identity
   return bytes
 }
@@ -373,15 +380,15 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
   let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
   var tape: [u8] = ""
   if o.tape != "" {
-    tape = read_tape(&m, o.tape, &identity)
+    tape = read_tape(&m, &o, path, &identity)
     if tape == "" { return false }
   }
   var family = o.world
   if family == "" and tape != "" { family = m.room.copy(Identities.family(of = &identity)) }
   if not choose(&m, &p, family) { return false }
-  if tape != "" and o.seed != "" { return refuse(&m, ["The recording supplies the world identity. Omit --seed."]) }
+  if tape != "" and o.seed != "" { return refuse(&m, ["The replay says the seed. Omit --seed."]) }
   if tape != "" and Identities.family(of = &identity) != p.plan.family {
-    return refuse(&m, ["The recording is for ", Identities.family(of = &identity), ". Select that world."])
+    return refuse(&m, ["The replay is of ", Identities.family(of = &identity), ". Select that world."])
   }
   let last = &Identities.Checkpoint(large(&m, size(Identities.Checkpoint)))
   var is_saved = false
@@ -393,7 +400,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
       let at = m.room.decimal(last.tick)
       let nonce = seed_of(&m, &last.identity)
       if last.tick > o.tick {
-        return refuse(&m, ["The save is at tick ", at, ". Give --seed ", nonce, " or a recording to start earlier."])
+        return refuse(&m, ["The save is at tick ", at, ". Give --seed ", nonce, " or --replay to start earlier."])
       }
       if last.plan != p.world.digest {
         return refuse(
@@ -422,7 +429,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, path: [u8], field: [u8]) -> 
         &m,
         [
           "Playing ", p.plan.family,
-          " without other worlds. Give --recording for delivered samples, questions and answers."
+          " without other worlds. Give --replay for delivered samples, questions and answers."
         ],
       )
     }
@@ -489,7 +496,7 @@ positional fn compare(
   tape: [u8],
 ) -> bool {
   let by_seed = is_seed(o.against)
-  if by_seed and tape != "" { return refuse(&m, ["A recording fixes the seed. Give edited sources to --against."]) }
+  if by_seed and tape != "" { return refuse(&m, ["A replay fixes the seed. Give edited sources to --against."]) }
   let other = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
   let own = &Identities.Identity(large(&m, size(Identities.Identity)))
   own = identity
@@ -758,7 +765,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   if not compile(&m, path, o.out, &p) { return false }
   if o.tape != "" {
     let identity = &Identities.Identity(large(&m, size(Identities.Identity)))
-    let tape = read_tape(&m, o.tape, &identity)
+    let tape = read_tape(&m, &o, path, &identity)
     if tape == ""
         or not choose(&m, &p, m.room.copy(if o.world != "" then o.world else Identities.family(of = &identity))) {
       return false
@@ -771,7 +778,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
       return refuse(
         &m,
         [
-          "No tick failed in this recording of ",
+          "No tick failed in this replay of ",
           m.room.decimal(count),
           " ticks. Give a field and a tick to ask about a value."
         ],
@@ -866,7 +873,7 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       o.seed = next
     } else if word == "--against" and next != "" {
       o.against = next
-    } else if word == "--recording" and next != "" {
+    } else if word == "--replay" and next != "" {
       o.tape = next
     } else if word == "--world" and next != "" {
       o.world = next

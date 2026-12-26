@@ -1,4 +1,4 @@
-/// Encodes, validates, and applies TickInput records and recordings (`spec/input.md` §2).
+/// Encodes, validates, and applies TickInput records and the replays that are made of them (`spec/input.md` §2).
 module Inputs
 import Identities
 import Plans
@@ -7,8 +7,8 @@ import Refusals
 import Texts
 import Views
 
-/// Byte offset of the first tick record in a recording, after the recording header.
-export const first: u64 = size(Identities.RecordingHeader)
+/// Byte offset of the first tick record in a replay, behind its head.
+export const first: u64 = size(Identities.ReplayHead)
 /// Bytes of a tick record before its lists, without a switch.
 export const head: u64 = 9
 
@@ -37,11 +37,11 @@ export fn begin(w: &Texts.Writer, t: u64, plan: [u8]) {
 }
 
 /// Validates the TickInput for tick [t] at [r] against [p]'s seats and ports (`spec/input.md`). When [alone] is `true`
-/// (replay recordings), rejects any plan-switch flag ([Refusals.Why.not_recorded]) and accepts a tick that failed.
+/// (a replay), rejects any plan-switch flag ([Refusals.Why.not_recorded]) and accepts a tick that failed.
 export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refusals.Why {
   let tick = r.long()
   let flags = r.byte()
-  // Only the last record of a recording can have failed. [recorded] checks its place.
+  // Only the last record of a replay can have failed. [replayed] checks its place.
   if flags > (if alone then Identities.tick_switches | Identities.tick_failed else Identities.tick_switches) {
     return .flags
   }
@@ -285,13 +285,13 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
   }
 }
 
-// Recording validation and extraction (`spec/input.md` §2).
+// Replays, checked and taken apart (`spec/input.md` §2).
 
-/// Validates recording [tape] header, world identity [world], and every record after tick [after] and before tick
+/// Validates the head of the replay [tape], world identity [world], and every record after tick [after] and before tick
 /// [until] against [p], which plays them. Other ticks belong to the plans of other switches.
-export fn recorded(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, until: u64) -> Refusals.Why {
-  if not Identities.is_recording(bytes = tape) { return .input_cut }
-  if not Identities.is_recording_of(bytes = tape, id = world) { return .recording }
+export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, until: u64) -> Refusals.Why {
+  if not Identities.is_replay(bytes = tape) { return .input_cut }
+  if not Identities.is_replay_of(bytes = tape, id = world) { return .replay }
   let ticks = tape[first..] else { return .input_cut }
   let r = stack(Readers.Reader)
   r.open(ticks)
