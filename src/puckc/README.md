@@ -346,8 +346,15 @@ nothing. `puckc page --serve --network` does the same for pages. `--find mate.lo
 start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
 `mate.local:5030`. So a world, and a replay of it, knows only addresses.
 
-`--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
-with its launcher. It needs the first tick, so begin with `--fresh`.
+`--replay <file>` has the players of a [replay](../../spec/input.md#10-replays) play the worlds from their first tick on
+(`--fresh`). It names each state that is not as the replay says, and exits with 1. With `--headless` it runs as fast as it
+computes. `--record` keeps what each world was given as a replay in bytes in the folder `saves` of the store, as an
+installed game does with its launcher. It needs the first tick too. `puckc replay` checks a replay, and makes one that
+people read of the bytes:
+
+    puckc run worlds/stroll --fresh --record
+    puckc replay out/run/stroll/saves/<digest> --out worlds/stroll/around.replay
+    puckc run worlds/stroll --fresh --replay worlds/stroll/around.replay
 
 `--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-focus) of the
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
@@ -563,7 +570,8 @@ A module that was kept has no types and no shown interfaces any more: take what 
 step needs of these while it is checked.
 
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
-WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
+each [replay beside a world](../../spec/input.md#a-test-of-a-world). It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
@@ -575,8 +583,8 @@ A run that dies or hangs is told with its exit code and what it said last. With
 Trace the sources that ran. A write counts even if it repeats a value.
 For loops, follow the last iteration that wrote the place. A save limits
 how far back the trace can go. Across migration keep the old sources and
-the switch tick. With no recording, seats are empty and peers send nothing.
-A recording gives the question and delivery ticks but omits the remote
+the switch tick. Without `--replay` seats are empty and peers send nothing. One that people read is played first, up to
+the tick that is asked about. A replay in bytes gives the question and delivery ticks but omits the remote
 decision tick.
 
 | Target | Interpretation |

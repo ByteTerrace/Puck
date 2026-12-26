@@ -479,7 +479,7 @@ fn save(worlds: ptr, count: u32, wanted: ptr) {
   Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
 }
 
-// saved: opens a local save or recording without network access. Sets *view and *length until release().
+// saved: opens a local save or replay without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
   let opened = stack(Texts.Cursor)
