@@ -13,6 +13,8 @@ For a port, see [habits that change the result](references/habits.md).
 The [library guide](../../../src/std/README.md) explains which module to use.
 `puckc ask Name` lists module exports from syntax alone. `puckc ask Name.function` shows a declaration and its uses.
 `puckc reference src/std` indexes the library by module and type.
+To change a name, a parameter list or the module of a declaration, use `puckc rename`, `puckc change` and `puckc move`:
+they follow the declaration into every program that uses it, and leave alone what only has the same name.
 
 ## Tests
 
