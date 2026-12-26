@@ -1,0 +1,14 @@
+# A walk to the right, down and back with the controls of a Steam Deck, and a short push of the cross.
+world stroll
+seed 7
+
+1    gamepad 1 deck
+30   stick 1 left 1 0
+90   stick 1 left 0 0.5
+150  stick 1 left -0.3 -1
+210  stick 1 left 0 0
+240  press 1 up
+252  release 1 up
+300  holds stroll 4f2434795c04e2dd7b1167346774942f
+600  holds stroll ebf0941fdbda4c4e5a10a1230e9d72df
+600  end

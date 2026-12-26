@@ -27,7 +27,8 @@ the sources as `puckc why` plays them too, which nothing else does.
 `puckc explain --check` runs each program that `puckc explain` shows, and names a code
 that has none.
 `puckc states` compares each world's final state with
-[states.txt](../../../spec/states.txt) and saves into running worlds,
+[states.txt](../../../spec/states.txt), plays the
+[replays beside the worlds](../../../spec/input.md#a-test-of-a-world) and saves into running worlds,
 a mistake among the saves. For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes
 with [puckc why](../../../src/puckc/README.md#asking-why).
