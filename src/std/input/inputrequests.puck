@@ -12,7 +12,7 @@ export struct Requests {
   version: u32                 // A number that is odd while what follows is written.
   devices: [u32; 4]            // The device that each player has, or 0.
   haptics: [Haptics.Effects; 4]
-  haptics_at: u64              // When it was said last, in nanoseconds of the system.
+  haptics_at: [u64; 4]         // When that was said last for each player, in nanoseconds of the system.
   writing: TextInput.Writing     /// Where somebody writes.
 }
 /// Set if the program hears the keyboard, and not only the keys that stand for a gamepad.
@@ -35,12 +35,18 @@ export positional fn request(r: &Requests, some: u32) {
 /// Returns what is asked for.
 export positional fn requested(r: &Requests) -> u32 { return atomic_add(u32, address(r.some), 0) }
 
-/// Says what the gamepads are to do from [now] on: for each player the device, and what it does.
-export fn set_haptics(r: &Requests, devices: [u32; 4], haptics: &[Haptics.Effects; 4], now: u64) {
+/// Says what the gamepads are to do from [now] on: for each player the device, and what it does. Where [haptics] has
+/// none, what was said of that player before goes on, and ends when it would have ended.
+// Several worlds say this, each for its own players. So each player has a time, or a world that ticks would keep alive
+// what one said that has stopped.
+export fn set_haptics(r: &Requests, devices: [u32; 4], haptics: &[Haptics.Effects?; 4], now: u64) {
   let _ = atomic_add(u32, address(r.version), 1)
   r.devices = devices
-  for k in 0..4 { r.haptics[k] = haptics[k] }
-  r.haptics_at = now
+  for k in 0..4 {
+    let own = haptics[k] else { continue }
+    r.haptics[k] = own
+    r.haptics_at[k] = now
+  }
   let _ = atomic_add(u32, address(r.version), 1)
 }
 
@@ -51,7 +57,8 @@ export fn haptics_of(r: &Requests, device: u32, now: u64, to: &Haptics.Effects) 
   if turn & 1 != 0 or device == 0 { return none }
   let k: u32 in 0..4 = first(for i in 0u32..4 where r.devices[i] == device) else { return none }
   let own = r.haptics[k]
-  let is_over = now > r.haptics_at and now - r.haptics_at > lasts
+  let said_at = r.haptics_at[k]
+  let is_over = now > said_at and now - said_at > lasts
   if atomic_add(u32, address(r.version), 0) != turn { return none }
   to = if is_over then Haptics.at_rest(k) else own
   return k
@@ -60,7 +67,7 @@ export fn haptics_of(r: &Requests, device: u32, now: u64, to: &Haptics.Effects) 
 example {
   let r = stack(Requests)
   let to = stack(Haptics.Effects)
-  let haptics = stack([Haptics.Effects; 4])
+  let haptics = stack([Haptics.Effects?; 4])
   haptics[2] = Haptics.Effects(low = 200)
   set_haptics(r = &r, devices = stack([5u32, 0, 7, 0]), haptics = &haptics, now = 1000000000)
   haptics_of(r = &r, device = 7, now = 1100000000, to = &to) == 2

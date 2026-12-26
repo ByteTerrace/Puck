@@ -969,11 +969,12 @@ positional fn by_page(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
   if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
   let quiet = sign_in_address(&j, &s, &want, &a, "none")
   // A page that leaves comes back to itself, and a frame would open all of it a second time.
-  let count = if s.by_redirect then 0 else (Surroundings.visit(.frame, quiet, s.redirect, &back) else 0)
+  let count = if s.by_redirect then 0 else (Surroundings.visit(.frame, quiet, s.redirect, &back, j.left(10000)) else 0)
   if count > 0 {
     let pairs = answer_in(back[0..count] else "", s.redirect)
     if take_answer(&j, &s, &want, &a, pairs, &to) { return true }
   }
+  if j.is_over() { return j.fail(.late, ["interactive browser: there is no time left to ask the visitor"]) }
   if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
   let address = sign_in_address(&j, &s, &want, &a, "")
   if s.by_redirect {
@@ -986,11 +987,12 @@ positional fn by_page(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
     if not Surroundings.keep_text("sign-in\0", kept) {
       return j.fail(.unsupported, ["interactive browser: the page has no place to keep the sign-in while it is away"])
     }
-    let _ = Surroundings.visit(.leave, address, s.redirect, &back)
+    let _ = Surroundings.visit(.leave, address, s.redirect, &back, 0)
     return j.fail(.signed_out, ["interactive browser: the page is on its way to the sign-in"])
   }
-  let some = Surroundings.visit(.window, address, s.redirect, &back) else 0
+  let some = Surroundings.visit(.window, address, s.redirect, &back, j.left(greatest(u32))) else 0
   if some == 0 {
+    if j.is_over() { return j.fail(.late, ["interactive browser: nobody signed in in time"]) }
     return j.fail(
       .signed_out,
       ["interactive browser: the window was closed or never opened; a browser opens one only for a click"],
@@ -1004,7 +1006,7 @@ positional fn arrive(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Admi
   let kept: &[u8] = j.room.zeros(4096)
   let size = Surroundings.kept_text("sign-in\0", &kept) else { return none }
   let back: &[u8] = j.room.zeros(16384)
-  let count = Surroundings.visit(.arrived, "", s.redirect, &back) else 0
+  let count = Surroundings.visit(.arrived, "", s.redirect, &back, 0) else 0
   let pairs = answer_in(back[0..count] else "", s.redirect)
   if pairs == "" { return none }
   // It is good for one answer.

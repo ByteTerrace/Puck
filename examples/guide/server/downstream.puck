@@ -44,12 +44,11 @@ entry(start: ptr) -> u32 {
   }
   while true unbounded {
     j.begin()
-    // No caller holds it up for longer than a minute.
-    j.limit(60)
-    let until = sat(Surroundings.now() + 60000000000)
     let link = Surroundings.accept(door, sat(Surroundings.now() + 3600000000000))
     if link == 0 { continue }
-    serve(&j, &app, link, until)
+    // No caller holds it up for longer than a minute, which begins once the caller is there.
+    j.limit(60)
+    serve(&j, &app, link, j.until)
     Surroundings.hang_up(link)
   }
   return 0

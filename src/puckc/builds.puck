@@ -349,7 +349,7 @@ positional fn meaning(b: &Build, s: &Sessions.Session, at: u32) -> [u8] {
   let _ = p.long_text(one.before)
   let _ = p.long_text(one.migrated)
   let _ = p.flag(one.is_settled)
-  for kind in stack([Grammar.SyntaxKind.Tick, .Begin, .Migrate]) {
+  for kind in stack([Grammar.SyntaxKind.Tick, .Script, .Begin, .Migrate]) {
     let _ = p.flag(one.sort == .module and s.has_block(at, kind))
   }
   let _ = p.strings(s.uses(at))
@@ -737,7 +737,8 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
   sheet.uses = s.uses(at)
   // The exports: the functions that others know, those that other worlds ask, and what only a plan names.
   let roots = stack(Lists.List([u8]))
-  let ticks = s.has_block(at, .Tick)
+  // Scripts go on in the `tick`, which the checker makes for them alone if the source has none.
+  let ticks = s.has_block(at, .Tick) or s.has_block(at, .Script)
   if part.implements != "" and ticks { b.room.push(&roots, "tick") }
   let functions = face.functions
   let scripts = face.scripts

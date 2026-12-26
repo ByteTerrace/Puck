@@ -32,6 +32,7 @@ export struct Request {
   sends_zero_length: bool = false
   idle_timeout: u32 = 100000   /// How long (ms) nothing may come or go.
   connect_timeout: u32 = 30000  /// How long (ms) it may take to reach the host.
+  until: u64 = 0               /// The nanosecond of [Surroundings.now] at which all of it has to be done, or 0.
   pin: [u8] = ""               /// The thumbprint of [Surroundings.secure], for the one kind of host that has it.
   proxy: [u8] = ""             /// `http://host:port` of a proxy, or nothing. It never gets a request without TLS.
 }
@@ -52,7 +53,7 @@ export enum Error {
   expired_certificate
   wrong_certificate_pin
   connection_lost      /// The connection ended too soon.
-  timed_out            /// Nothing came or went for too long.
+  timed_out            /// Nothing came or went for too long, or all of it was not done in time.
   malformed_response   /// The response is no HTTP, or one that can be read in two ways.
   head_too_long
   out_of_memory
@@ -77,7 +78,7 @@ export positional fn describe(why: Error) -> [u8] {
     expired_certificate { "the certificate of the host is out of date" }
     wrong_certificate_pin { "the certificate has another thumbprint than the one that was given" }
     connection_lost { "the connection broke off" }
-    timed_out { "nothing came in time" }
+    timed_out { "it took longer than it may" }
     malformed_response { "the response is not well-formed HTTP" }
     head_too_long { "the head of the response is too long" }
     out_of_memory { "there is no memory" }
@@ -101,6 +102,7 @@ export struct Connection {
   at: u64 = 0
   filled: u64 = 0
   idle_timeout: u32 = 100000
+  until: u64 = 0               // That of the request.
   left: u64 = 0                // What is left of the body, or of the chunk of it.
   is_chunked: bool = false
   is_first_chunk: bool = false
@@ -137,10 +139,14 @@ export positional fn close(c: &Connection) {
   Bytes.fill(to = address(c.room), value = 0, count = length(c.room))
 }
 
-positional fn in_time(milliseconds: u32) -> u64 { return sat(Surroundings.now() + u64(milliseconds) * 1000000) }
+// Returns when [milliseconds] are over, or all the time of the request if that is sooner.
+positional fn in_time(c: &Connection, milliseconds: u32) -> u64 {
+  let own = sat(Surroundings.now() + u64(milliseconds) * 1000000)
+  return if c.until == 0 then own else min(own, c.until)
+}
 
 positional fn send(c: &Connection, bytes: [u8]) -> bool {
-  let until = in_time(c.idle_timeout)
+  let until = in_time(&c, c.idle_timeout)
   if Surroundings.send(c.link, bytes, until) { return true }
   return fail(&c, if Surroundings.now() >= until then .timed_out else .connection_lost)
 }
@@ -156,7 +162,7 @@ positional fn more(c: &Connection) -> u64? {
     c.at = 0
     c.filled = length(rest)
   }
-  let until = in_time(c.idle_timeout)
+  let until = in_time(&c, c.idle_timeout)
   let to = &c.room[c.filled..] else { return none }
   if length(to) == 0 {
     let _ = fail(&c, .head_too_long)
@@ -218,6 +224,7 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   c.status = 0
   c.headers = Lists.List(memory = [])
   c.idle_timeout = request.idle_timeout
+  c.until = request.until
   let url = stack(Urls.Url)
   if not Urls.read(text = request.url, to = &url) or url.port == 0 { return fail(&c, .bad_url) }
   if not Trusted.may_go(&url) { return fail(&c, .tls_required) }
@@ -248,7 +255,7 @@ export positional fn send_request(c: &Connection, request: &Request, room: &Supp
   if room.short { return fail(&c, .out_of_memory) }
   if not is_same(&c, origin) {
     close(&c)
-    let until = in_time(request.connect_timeout)
+    let until = in_time(&c, request.connect_timeout)
     if request.proxy != "" and is_secret and not Trusted.is_near(url.host) {
       if not open_tunnel(&c, request.proxy, whole, &room, until) { return false }
     } else {
@@ -283,7 +290,9 @@ positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supp
   for one in request.headers { for text in stack(["\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
   if room.short { return fail(&c, .out_of_memory) }
   c.is_complete = false
-  c.link = Surroundings.fetch(head.used(), request.body, request.idle_timeout)
+  // Rounded up, so that the time is over when the page says that the request is.
+  let all = if c.until == 0 then 0 else u32(min(sat(c.until - Surroundings.now()) / 1000000 + 1, greatest(u32)))
+  c.link = Surroundings.fetch(head.used(), request.body, request.idle_timeout, all)
   return c.link != 0 or fail(&c, .fetch_refused)
 }
 

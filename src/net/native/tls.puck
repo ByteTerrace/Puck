@@ -456,6 +456,7 @@ positional fn send_linux(t: &Tls, bytes: [u8], until: u64) -> bool {
   if writes == null { return false }
   var rest = bytes
   while length(rest) > 0 unbounded {
+    if Os.now_ns() >= until { return false }
     let done = move_bytes(at = writes, link = t.link, bytes = address(rest), count = i32(min(length(rest), 16384)))
     if done > 0 {
       rest = rest[done..] else { return false }
@@ -469,7 +470,7 @@ positional fn send_linux(t: &Tls, bytes: [u8], until: u64) -> bool {
 positional fn receive_linux(t: &Tls, to: &[u8], until: u64) -> u64? {
   let reads = ssl(name = "SSL_read")
   if reads == null or length(to) == 0 { return none }
-  while true unbounded {
+  while Os.now_ns() < until unbounded {
     if t.is_over { return 0 }
     let got = move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), 16384)))
     if got > 0 { return min(u64(got), length(to)) }
