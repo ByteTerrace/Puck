@@ -947,7 +947,7 @@ export fn digests(p: &Plan, simulated: &[u8; 32], present: &[u8; 32], arena: &[u
   PlanDigests.simulation(plan = p.bytes, out = simulated)
   PlanDigests.presentation(plan = p.bytes, out = present)
   let blocks = p.blocks
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   PlanDigests.begin_arena(h = &h, bytes = p.arena, count = wrap(length(blocks)))
   for i in 0..length(blocks) {
     let one = &blocks[i]

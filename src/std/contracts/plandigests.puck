@@ -13,7 +13,7 @@ const sections_at: u64 = 32
 
 /// Writes the digest of what a tick of [plan] does to [out], from all bytes of the plan.
 export fn simulation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.simplan.v1\0")
   h.update(plan[kind_at..sizes_at] else "")
   h.update(plan[sections_at..sections_at + section_bytes(plan = plan, nth = 0)] else "")
@@ -22,7 +22,7 @@ export fn simulation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
 
 /// Writes the digest of what [plan] shows to [out], from all bytes of the plan.
 export fn presentation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   let from = sections_at + section_bytes(plan = plan, nth = 0)
   h.update("puck.present.v1\0")
   h.update(plan[from..from + section_bytes(plan = plan, nth = 1)] else "")
@@ -35,14 +35,14 @@ fn section_bytes(plan: [u8], nth: u32 in 0..2) -> u64 in 0..=greatest(u32) {
 }
 
 /// Begins the digest of an arena of [bytes] bytes with [count] blocks. [h] is a new hasher, or one that is finished.
-export fn begin_arena(h: &Sha256.Hasher, bytes: u32, count: u32) {
+export fn begin_arena(h: &Sha256.Hasher(u8), bytes: u32, count: u32) {
   h.update("puck.arena.v1\0")
   add_word(h = &h, word = bytes)
   add_word(h = &h, word = count)
 }
 
 /// Adds the next block of the arena, of which [layout] is the digest.
-export fn add_block(h: &Sha256.Hasher, key: [u8], layout: [u8], offset: u32, bytes: u32) {
+export fn add_block(h: &Sha256.Hasher(u8), key: [u8], layout: [u8], offset: u32, bytes: u32) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(key)))
   h.update(count)
@@ -52,7 +52,7 @@ export fn add_block(h: &Sha256.Hasher, key: [u8], layout: [u8], offset: u32, byt
   add_word(h = &h, word = bytes)
 }
 
-fn add_word(h: &Sha256.Hasher, word: u32) {
+fn add_word(h: &Sha256.Hasher(u8), word: u32) {
   let four = stack([u8; 4])
   store(u32, four, word)
   h.update(four)

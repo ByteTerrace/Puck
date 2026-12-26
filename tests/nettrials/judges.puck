@@ -9,8 +9,8 @@ import Sha256
 export positional fn mac(key: [u8], data: [u8], to: &[u8; 32]) {
   let block = stack([u8; 64])
   for i in 0..min(length(key), 64) { block[i] = key[i] }
-  let inner = stack(Sha256.Hasher)
-  let outer = stack(Sha256.Hasher)
+  let inner = stack(Sha256.Hasher(u8))
+  let outer = stack(Sha256.Hasher(u8))
   Sha256.begin(h = &inner)
   Sha256.begin(h = &outer)
   for i in 0..64 { block[i] = block[i] ^ 0x36 }
