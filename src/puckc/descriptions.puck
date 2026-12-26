@@ -17,7 +17,8 @@ import Texts
 struct World { world: [u8] rate: u32 exports: [Export] state: [Part] }
 
 // What a world exports: a function that a line can ask for, as `form` shows it, or a value that it can read.
-struct Export { name: [u8] asks: bool form: [u8] says: [u8] = "" }
+// The types in that are those of [module], so a line writes `Meadow.Sheep(...)` for `Sheep`.
+struct Export { name: [u8] asks: bool module: [u8] form: [u8] says: [u8] = "" }
 
 // An instance of a module in a world, and the fields of its state.
 struct Part { name: [u8] module: [u8] says: [u8] = "" fields: [Field] }
@@ -50,7 +51,7 @@ export positional fn put(
       let known = realm.work.known[e.of.module] else { continue }
       let asks = e.of.is == .function or e.of.is == .script
       let name = Askings.name_of(&realm, e)
-      let one = stack(Export(name = m.room.copy(e.name), asks = asks, form = ""))
+      let one = stack(Export(name = m.room.copy(e.name), asks = asks, module = m.room.copy(known.name), form = ""))
       let at = s.find(known.name) else { continue }
       if asks {
         put_function(&m.room, &s, at, name, &one)

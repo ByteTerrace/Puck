@@ -38,6 +38,8 @@ argument that is missing, misspelt or [out of its range](lang.md#ranges) gets th
 its place in the line. The interpreter then works out what the question is. So an argument can be any expression over
 constants, and whatever a world exports can be asked for at once, with nothing to register.
 
+A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = 1.0, pace = 0.0, mark = 7))`.
+
 A parameter `asker` is not given: the node assigns it, as it does for a port. So the line for
 `export fn cast(sea: &State, asker: u32 in 0..rods, size: u32 in 1..=20)` is `tide.cast(size = 20)`.
 
@@ -73,7 +75,8 @@ needs a tick is refused, since none would come.
 A question of the console enters the [input of a tick](input.md#2-tickinput) as one of another world does:
 with a row in `askers`, whose world is the 32 bytes `puck.console.v1` with zeros behind it, and one in `questions`. No
 WorldId is that, since those are digests. The place is that of the operation at the node, and the
-number is the tick that decides. The world [decides](input.md#asking-for-a-function) it among the others of the tick,
+number is the tick that decides. It needs a row like any other: if all are taken by places that keep theirs, it waits until
+one is free, and the checker does not count it among the askers of the function. The world [decides](input.md#asking-for-a-function) it among the others of the tick,
 so it cannot tell a console from a world.
 
 So a recording has all that a console did to a world. It is replayed without a console, to the same state. What reads,

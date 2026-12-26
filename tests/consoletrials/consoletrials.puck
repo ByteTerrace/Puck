@@ -234,6 +234,11 @@ positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "an operation can be ended", has(ended, "somebody ended the operation"), ended)
   let stopped = call(&m, &t, "stop", m.room.joined(["\"run\":", member(run, "/run")]))
   expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
+  // All eight rows of this function belong to places of the other strip.
+  let strips = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\"")
+  let full = lines(&m, &t, "west.enter(sheep = Meadow.Sheep(at = 1.0, pace = 0.0, mark = 7)) west.Meadow.together")
+  let is_in = is_done(full) and member(full, "/lines/0/value") == "true"
+  expect(&m, &b, "a struct for a function whose askers are all taken", is_in, m.room.joined([strips, full]))
   let gone = call(&m, &t, "start", "\"path\":\"src/std/text\"")
   expect(&m, &b, "sources without a world do not start", has(gone, "declare no world"), gone)
   let _ = close(&t)

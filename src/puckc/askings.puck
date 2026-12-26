@@ -220,6 +220,10 @@ export positional fn answer(m: &Shell.Shell, path: [u8], script: &ConsoleLines.S
   return is_good
 }
 
+// Whether a mistake is only that a function has fewer rows than places that ask it, now that the console is one more. The
+// console holds no row for good: the node gives it one that is free, or has it wait for one.
+positional fn is_full(code: Said.Code) -> bool { return code == .T035 }
+
 // Puts what is wrong with the questions into the book of [script], each at its place there. Returns whether something is.
 positional fn tell(
   m: &Shell.Shell,
@@ -232,7 +236,7 @@ positional fn tell(
   var is_wrong = s.stops.count != 0
   var elsewhere = false
   for one in s.messages.used() {
-    if one.remark { continue }
+    if one.remark or is_full(one.said.code) { continue }
     is_wrong = true
     let from = s.sources.get(one.source) else Sessions.Source()
     if from.path != m.shown(m.whole(place)) {
@@ -256,7 +260,7 @@ positional fn tell(
     return true
   }
   for one in s.messages.used() {
-    if one.remark { continue }
+    if one.remark or is_full(one.said.code) { continue }
     let k = first_position(for spot in spots where one.said.start <= spot.end + 2) else 0
     let ask = asks[k] else { break }
     let spot = spots[k] else { break }
