@@ -78,6 +78,7 @@ import Grammar
 import Faces
 import Feeds
 import Handed
+import Hides
 import Hosts
 import Imports
 import Limbs
@@ -114,6 +115,7 @@ import TellNames
 import TellTypes
 import Versions
 import Types
+import Vouched
 import Wides
 import Witnesses
 import Workings
@@ -630,6 +632,7 @@ positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.draft.code.set_params(0, params)
   Wides.split(&c)
   if not c.goes_on() { return }
+  Vouched.settle(&c, own, false)
   c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
   if not c.draft.code.write(0, &to) { return }
   put(&c, own, &to, own.name)
@@ -1348,6 +1351,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       let _ = Records.fresh(&c, param.type, param.name, true)
     }
   }
+  Hides.begin(&c, own)
   if own.is_test {
     c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
     c.kept.push(&c.args, c.test.report)
@@ -1455,6 +1459,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   if c.learned.is_surprised { c.stop(.write_that_a_turn_did_not_say, 0) }
+  Hides.check(&c, own)
   Escapes.note(&c)
   Repeats.check(&c)
   if c.witness and c.goes_on() { Witnesses.write(&c) }
@@ -1462,6 +1467,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Carries.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
+  Vouched.settle(&c, own, Rounds.is_counted(Rounds.of(&c, at)))
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
   if not c.migrates { Feeds.settle(&c) }
   if not d.code.write(0, &to) { return }
@@ -1512,6 +1518,7 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Escapes.note(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
+  Vouched.settle(&c, own, is_through and Rounds.is_counted(Rounds.of(&c, at)))
   c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
   if not c.draft.code.write(0, &to) { return }
   let row = &c.functions.used()[at] else { return }
@@ -1748,25 +1755,11 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   }
   row.takes.count = sat(own.opens.count + Handed.open(&c, name))
   let first = m.params.count
-  for param in c.params_of(own.params) {
-    let is = c.row(param.type.type).is
-    let at = sat(m.params.count - first)
-    let all = Records.leaves(&c, param.type.type)
-    for nth in 0..all.count {
-      c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, sat(at + 1)) else Pir.Param())
-      let kind = (c.numbers.get(all.at + nth) else param.type).kind
-      for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
-    }
-  }
-  if own.is_test { c.kept.push(&m.params, Pir.Param()) }
-  let at_cycle = if name == own.name then 0 else own.cycle
-  let cycle = c.cycles.get(at_cycle - 1) else Checking.Cycle()
-  let others = m.params.used()[first..max(first, m.params.count)] else []
-  let is_said = any(for one in others {
-    one.holds != 0 or one.times != nowhere or one.behind != 0
-  })
-  if cycle.depth > 0 { c.kept.push(&m.params, Pir.Param()) }
-  if cycle.total > 0 { c.kept.push(&m.params, Pir.Param(holds = if is_said then 4 else 0)) }
+  let outcomes = m.outcomes.count
+  let is_again = name != own.name
+  let cycle = if is_again then (c.cycles.get(own.cycle - 1) else Checking.Cycle()) else Checking.Cycle()
+  Vouched.list(&c, own, cycle, if is_again then .all else .asked, &m.params)
+  if own.claims.count != 0 { if let params = &m.params.used()[first..] { Claims.note(&c, own, &params) } }
   row.params.count = sat(m.params.count - first)
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
@@ -1777,6 +1770,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   }
   if c.kind(own.node) == .Migrate { c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32))) }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
+  if own.stage == .none { Hides.sign(&c, own, first, outcomes) }
   if own.stage != .none { Passes.bind(&c, own.stage, own.node, &row) }
   let spare = stack(Handed.Spare(fillers = [], distances = []))
   if c.blocks.count > 0 {

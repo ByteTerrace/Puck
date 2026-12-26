@@ -160,7 +160,7 @@ positional fn time(m: &Shell.Shell, w: &Work, run: u32, program: u32, at: u32) -
     let out = m.room.joined([w.folder, "/puckc", name, Shell.suffix])
     m.room.push_all(&words, m.room.joined(["--platform\0", Systems.word_of(Systems.own), "\0--out\0", out, "\0"]))
   }
-  m.room.push_all(&words, m.room.joined(["--kept-at\0", kept, "\0"]))
+  m.room.push_all(&words, m.room.joined(["--cache-at\0", kept, "\0"]))
   let said = m.room.joined([w.folder, "/said.txt"])
   Shell.remove(said)
   let to = Os.open_append(path = address(m.room.joined([said, "\0"])))

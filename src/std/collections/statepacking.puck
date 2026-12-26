@@ -1,70 +1,69 @@
-/// The search for shifts under which a state machine of the module StateMachines fits in words of 32 or 64 bits, when
-/// its states do not fit side by side.
+/// Searches for bit offsets that pack a finite state machine into one 32-bit or 64-bit word per symbol.
 ///
-/// It gives the state with the fewest shifts left its shift next, and keeps a shift only while every symbol's word can
-/// still be made. Whether a word can be made under given shifts is settled exactly, a bit at a time from the top,
-/// because the bits that one shift reads and the bits that the shift above it reads share all but one (a walk in a de
-/// Bruijn graph). That a table of twelve states with rejecting moves fits in 32 bits at all is orlp's finding
-/// (orlp.net/blog/utf8-dfa, 2023).
+/// Use this when the fields from [StateMachines.plain_shift] do not fit or rejection complicates the layout. The search
+/// tries the state with the fewest remaining offsets first. It discards a candidate if any symbol cannot have a
+/// compatible word. Adjacent windows share all but one bit, so checking a word reduces to a walk through a de Bruijn
+/// graph, one bit at a time from the top.
 ///
-/// The search is long: the machine of the module Utf8 takes 47,755,244 walks. So run it once, write the shifts that it
-/// finds beside the table, and let [StateMachines.pack_symbol] make the words from them.
+/// For a 12-state UTF-8 machine with rejection in 32 bits, see orlp's A Better UTF-8 Automaton
+/// (orlp.net/blog/utf8-dfa/, 2026). The search for Puck's former Utf8 table took 47,755,244 walks. Run the search once,
+/// keep the shifts beside the table and build the words with [StateMachines.pack_symbol].
 module StatePacking
 import Bits
 import StateMachines
 
-/// What [find_shifts] came to.
+/// The result of [find_shifts], distinguishing an exhausted budget from a proof that no layout fits.
 export enum Outcome {
-  /// Every state has its shift.
+  /// The search wrote one shift per state.
   found
-  /// No shifts fit the table in words of this width: it has too many states for them, or the search has tried all. Try
-  /// the wider word, or keep the plain table.
+  /// No assignment fits this width. The state count rules it out or exhaustive search found none. Try wider words or
+  /// use the original table.
   impossible
-  /// The walks ran out first, and nothing is known.
+  /// The search exhausted its budget before deciding whether a layout exists.
   given_up
-  /// [StateMachines.states_of] knows no such table, or the view for the shifts has not one byte for each state.
+  /// The table is invalid or the output length differs from the state count. See [StateMachines.states_of].
   wrong_table
 }
 
 const most_states = StateMachines.most_states
 const most_symbols = StateMachines.most_symbols
-// The greatest number of a state or a shift. All its bits are ones, so `& last` keeps a number in an array.
+// The maximum state or shift doubles as a mask that keeps array indices in range.
 const last = most_states - 1
 
-// No state, or no shift.
+// Sentinel outside both the state and shift ranges.
 const nothing: u8 = greatest(u8)
 
-// Few enough walks for a test, and enough for the small tables here.
+// Bound test time while allowing the small test cases to finish.
 const brief: u64 = 4096
-// The states of the drawn table. With the move that rejects, three bits name them all.
+// Three bits encode the generated states plus rejection.
 const drawn: u32 = 7
 
-// The sets of windows that a set of upper halves reaches: the half `u` reaches the windows `2u` and `2u + 1`.
+// Appending either bit to upper bits u produces the two possible windows 2u and 2u + 1.
 fn doubled(halves: u64) -> u64 {
   let first = Bits.spread2(x = wrap(halves))
   return first | (first << 1)
 }
 
-// What the search holds: the moves by class of symbols, the shifts given so far, and the shifts still open to each
-// state at each depth.
+// Group identical transition columns and retain candidate shifts at each depth so backtracking restores the previous
+// choices.
 struct Search {
-  // The moves of each class of symbols with equal moves, by state. Classes are numbered as their first symbols come.
+  // States index each distinct transition column. Number classes by first occurrence in symbol order.
   columns: [[u8; most_states]; most_symbols]
   classes: u32 in 0..=most_symbols = 0
   states: u32 in 0..=most_states = 0
   width: StateMachines.Width = .narrow
-  // Whether no move rejects: then no shift has to keep a rejected run rejected.
+  // Without rejecting moves, unused shifts need no constraints.
   all: bool = false
-  // The shift of each state, and the state at each shift, or [nothing].
+  // Forward and inverse assignments. [nothing] marks unassigned entries.
   shifts: [u8; most_states]
   state_at: [u8; most_states]
-  // The shifts that a state has.
+  // Bit mask of assigned shifts.
   used: u64 = 0
-  // For the class that is walked: the values that a state which may still come to a shift could need there.
+  // For the current symbol class, possible destination values if an unassigned state later occupies this shift.
   open: [u64; most_states]
-  // The shifts open to each state at each depth: a child's are filtered from its parent's.
+  // Filter each child's candidate shifts from its parent's domain.
   domains: [[u64; most_states]; most_states + 1]
-  // The walks left, and whether they ran out.
+  // Remaining walk budget and a separate flag for an attempted walk beyond it.
   left: u64 = 0
   spent: bool = false
 }
@@ -81,10 +80,9 @@ fn lift(s: &Search, state: u32 in 0..most_states, shift: u32 in 0..most_states) 
   s.used = s.used & ~(u64(1) << shift)
 }
 
-// The values that the window of class [class] may hold at [shift] now. Under a placed state it is the shift of the
-// state that the class moves it to, or, for a rejecting move and for a state not placed yet, any shift that no state
-// has. A shift without a state needs such a value too, to keep a rejected run rejected, unless, while states are
-// still to be placed ([narrowed]), one that may come here moves to a placed state: `open` holds those.
+// At an assigned [shift] the transition for [class] fixes the target shift if known. Rejecting or unassigned targets
+// can use any unused shift. With rejection, an empty position must also lead to an unused shift unless a future
+// assignment could point to a placed state. During pruning [narrowed] includes those extra possibilities from `open`.
 fn allowed_now(s: &Search, class: u32 in 0..most_symbols, shift: u32 in 0..most_states, narrowed: bool) -> u64 {
   let state = s.state_at[shift]
   if state != nothing {
@@ -99,8 +97,8 @@ fn allowed_now(s: &Search, class: u32 in 0..most_symbols, shift: u32 in 0..most_
   return if narrowed then ~s.used | s.open[shift] else ~s.used
 }
 
-// Whether some word holds every window of class [class] now: one walk of the patience. [depth] names the open shifts
-// that count while [narrowed].
+// Spend one walk testing whether a word can satisfy all current windows of [class]. When [narrowed], use the
+// candidate domains at [depth].
 fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_states, narrowed: bool) -> bool {
   if s.left == 0 {
     s.spent = true
@@ -143,8 +141,8 @@ fn all_walk(s: &Search, depth: u32 in 0..=most_states, narrowed: bool) -> bool {
   return true
 }
 
-// Places the [left] states that have no shift yet. Of each, the shifts stay open where every class still walks with
-// the state there, and the state with the fewest goes next, lowest shift first.
+// For each of the [left] unassigned states retain only shifts compatible with every class. Branch on the smallest
+// remaining domain to limit backtracking, trying lower shifts first.
 fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound greatest(u32) {
   if left == 0 { return s.all_walk(depth = 0, narrowed = false) }
   let depth: u32 = s.states - left else { return false }
@@ -187,13 +185,13 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
   return false
 }
 
-/// Finds a shift for every state of [table] in words of [width] and writes them to [into], one for each state. States
-/// that fit side by side in a table without [StateMachines.reject] get theirs at once. Any other table is searched in
-/// at most [patience] walks, each of them a pass over the bits of a word, so the time is in proportion to it. Unless
-/// the shifts are found, [into] keeps what it held.
+/// Writes one shift per state of [table] to [into] for words of [width], leaving [into] unchanged on failure. Provide
+/// exactly one byte per state. A table without [StateMachines.reject] that fits in nonoverlapping fields needs no
+/// search.
 ///
-/// A table that does not fit mostly ends as [Outcome.given_up]: to try all shifts of more than a few states takes
-/// longer than anybody waits.
+/// [patience] limits feasibility checks, each a walk over one word's bits for one symbol class. An exhaustive search
+/// can be expensive even for a few states. [Outcome.given_up] leaves the question open. Only [Outcome.impossible] rules
+/// out this width.
 export fn find_shifts(
   table: [u8],
   symbols: u32 in 1..=most_symbols,
@@ -204,7 +202,7 @@ export fn find_shifts(
   let states = StateMachines.states_of(table = table, symbols = symbols)
   if states == 0 or length(into) != states { return .wrong_table }
   let all = all(for to in table { to != StateMachines.reject })
-  // A move that rejects needs a shift that no state has.
+  // Rejection needs at least one shift outside the assigned states.
   let needed = states + (if all then 0 else 1)
   if needed > u32(width) { return .impossible }
   if all and StateMachines.plain_shift(state = states - 1, width = width) != none {
@@ -219,7 +217,8 @@ export fn find_shifts(
   s.left = patience
   for symbol in 0..symbols {
     let class = s.classes
-    // There are at most as many classes as symbols, so neither `else` is ever taken.
+    // Each symbol adds at most one class and the table dimensions were validated, so both failure paths are
+    // unreachable.
     if class >= most_symbols { return .wrong_table }
     for state in 0..states { s.columns[class][state] = table[state * symbols + symbol] else { return .wrong_table } }
     if not any(for known in 0..class { s.columns[known] == s.columns[class] }) { s.classes = class + 1 }
@@ -234,8 +233,8 @@ export fn find_shifts(
   return .found
 }
 
-// Whether a walk of 16 symbols goes by the words where it goes by the table, and stays rejected: for seven states, more
-// than lie side by side in 32 bits, over two symbols. A move is three bits of [moves], and seven rejects.
+// Compare 16 packed transitions with the original two-symbol table, including persistent rejection. Seven states
+// exceed the six disjoint fields in 32 bits. Each three-bit value in [moves] names a state or 7 for rejection.
 property(moves: u64, wide: bool, walk: u32) {
   let table = stack([u8; 2 * drawn])
   for i in 0..2 * drawn {
@@ -269,7 +268,8 @@ property(moves: u64, wide: bool, walk: u32) {
   }
 }
 
-// Three states that go round by the symbols 1 and 2 and stay by the symbol 0, and the last rejects the symbol 2.
+// Symbol 0 preserves the state. Symbols 1 and 2 advance around a three-state cycle except that the final state
+// rejects 2.
 const round: [u8; 9] = [0, 1, 1, 1, 2, 2, 2, 0, StateMachines.reject]
 
 example {
@@ -278,7 +278,7 @@ example {
   StateMachines.fits(table = round, symbols = 3, shifts = shifts, width = .narrow)
   let live = StateMachines.mask_of(shifts = shifts, states = 7)
   let after = StateMachines.pack_symbol(table = round, symbols = 3, shifts = shifts, width = .narrow, symbol = 2) else 0
-  // The symbol 2 moves the first state to the second, and in the last it rejects, for good.
+  // Symbol 2 advances from the first state but permanently rejects from the last.
   let next: u64 = after >> (shifts[0] & 31)
   StateMachines.state_of(shifts = shifts, running = wrap(u32(next))) == 1
   let lost = (after >> (shifts[2] & 31)) & 31
@@ -287,14 +287,14 @@ example {
   (live >> ((stays >> lost) & 31)) & 1 == 0
 }
 
-// As many states as a word of 32 bits has shifts, which each symbol leaves as they are. The last rejects.
+// All 32 states need distinct shifts. The last rejects, so one more shift would be needed.
 const full: [u8; 32] = [for s in 0..32 { if s == 31 then StateMachines.reject else u8(s) }]
 
 example {
   let shifts = stack([u8; 32])
   find_shifts(table = full, symbols = 1, width = .narrow, patience = brief, into = &shifts) == .impossible
   find_shifts(table = round, symbols = 3, width = .narrow, patience = 1, into = &shifts[0..3]) == .given_up
-  // Nine moves are no rows of two, and three states have three shifts.
+  // Nine transitions cannot form rows of two. Three states require exactly three output shifts.
   find_shifts(table = round, symbols = 2, width = .narrow, patience = brief, into = &shifts[0..3]) == .wrong_table
   find_shifts(table = round, symbols = 3, width = .narrow, patience = brief, into = &shifts[0..2]) == .wrong_table
 }

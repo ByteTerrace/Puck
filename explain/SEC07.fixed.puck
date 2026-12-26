@@ -1,0 +1,6 @@
+module Finds
+positional fn known(keys: [secret u32], key: secret u32) -> bool {
+  var found: secret bool = false
+  for x in keys { found = found or x == key }
+  return reveal(found)
+}

@@ -11,25 +11,26 @@ raw module Passing
 import Arenas
 import Backend
 import BitProofs
+import BuildCaches
+import CachedModules
 import Commands
 import Crews
 import Drawn
 import Edited
-import KeptModules
-import KeptStores
 import Linker
 import Lists
 import Messages
 import Pages
 import PassProofs
+import Passed
 import Pir
 import Priced
 import Programs
 import Reserves
 import Selection
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Steps
 import Supplied
 import Supplies
@@ -75,30 +76,12 @@ positional fn make(d: &Desk, m: &Pir.Module, roots: [u32], told: &Texts.Writer) 
   let from = stack(Pir.Module)
   from = p.was
   Edited.own_rows(&rows, &from)
-  if not Programs.weave(&d.code, &d.made, &from, roots, &d.linker, stack(KeptStores.Store), &told) { return false }
-  let to = &p.now
-  to = from
-  Edited.own_rows(&rows, &to)
+  if not Programs.weave(&d.code, &d.made, &from, roots, &d.linker, stack(BuildCaches.Cache), &told) { return false }
   let l = &d.linker
   l.names = Selection.index(&l.room, &from)
-  let body = stack(Pir.Body)
-  for k in 0..from.functions.count {
-    let f = from.functions.get(k) else { break }
-    // What only a shader runs has no code of a processor.
-    if f.effect == .gpu or f.steps.count == 0 { continue }
-    if not l.bench.passed(&from, l.names, l.terms.used(), f, l.target, &body) {
-      told.write("the passes had too little memory")
-      return false
-    }
-    let made = stack(Pir.begin(of = &to))
-    rows.push_all(&to.steps, body.steps)
-    rows.push_all(&to.values, body.values)
-    rows.push_all(&to.regions, body.regions)
-    rows.push_all(&to.operands, body.operands)
-    rows.push_all(&to.numbers, body.numbers)
-    rows.push_all(&to.names, body.names)
-    Pir.finish(of = &to, function = &made)
-    if let own = &to.functions.used()[k] { own.take_code(made) }
+  if not Passed.make(&l, &from, l.target.upper, &p.now) {
+    told.write("the passes had too little memory")
+    return false
   }
   p.index(&rows)
   if rows.short { told.write("there was too little memory") }
@@ -157,7 +140,7 @@ export positional fn passes(m: &Shell.Shell, paths: [Shell.Path], upper: bool, l
   m.room.push_all(&named, paths)
   if length(paths) == 0 { m.room.push(&named, Shell.Path(text = m.room.joined([Workspace.home(&m), "/src/std"]))) }
   if not Workspace.give(&m, &library, &s, named.used()) { return 2 }
-  if not Shelves.check_here(&m, &s, false) {
+  if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
@@ -273,7 +256,7 @@ positional fn roots_of(s: &Sessions.Session, at: u32, roots: &Lists.List(u32)) -
   if rows.count == 0 {
     // Then nothing was put there. Nobody outside of the module calls its functions, but they are asked about too.
     let own = stack(Pir.Module)
-    own = KeptModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0].module
+    own = CachedModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0].module
     if own.functions.count == 0 { return true }
     Edited.own_rows(&s.room, &own)
     let _ = s.linked(at, &own, false, "")

@@ -1,0 +1,2 @@
+module Sums
+fn sum(key: secret u32) -> u32 { return wrap(key + 1) }  // says SEC04

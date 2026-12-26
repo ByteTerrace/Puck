@@ -133,7 +133,7 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
     if on { t.said[number] = t.round }
     t.set.put(number = number, on = on)
     if is_own {
-      if on { BitSets.add(to = own, number = number) } else { BitSets.remove(from = own, number = number) }
+      BitSets.set(of = own, number = number, on = on)
       if t.set.contains(number) != on { return "a thread does not find what it did to a number of its own" }
     }
     if turn % 1000 == 999 {

@@ -4,7 +4,7 @@
 ///
 ///     w.open(&from)
 ///     w.add(Module(name = "Tide", tree = u64(address(tree)), node = 1, referents = made.referents, homes = made.homes))
-///     w.begin("Tide", "", ["state", "tick"])
+///     w.begin(module = "Tide", numbers = "", order = [], names = ["state", "tick"])
 ///     let digest = w.finish()
 ///
 /// What a source calls the things that only it can see says nothing of what it does. So a name counts as what it stands
@@ -32,7 +32,7 @@ import Words
 const nowhere: u32 = Grammar.nowhere
 
 /// What a digest begins with. Another way to make it gets another number.
-export const tag = "puck.source.v2\0"
+export const tag = "puck.source.v3\0"
 
 /// A file that constants of a module name as [name], with what it has.
 export struct Neighbour { name: [u8] = "" text: [u8] = "" }
@@ -69,8 +69,9 @@ export struct Item {
 /// What is known of a module: whether its items are listed, whether it declares a type that was met, and which one it
 /// is of those that count, from 1 on.
 export struct Known { is_listed: bool = false is_home: bool = false number: u32 = 0 }
-/// A module whose ticks count, with the numbers that a world gives it.
-export struct Instance { module: [u8] = "" numbers: [u8] = "" }
+/// A module whose ticks count, with the numbers that a world gives it. [order] has what a plan names by a number alone:
+/// the inputs, and the functions that others ask for.
+export struct Instance { module: [u8] = "" numbers: [u8] = "" order: [[u8]] = [] }
 
 /// That the type [from] has something of the type [to].
 export struct Edge { from: u32 = 0 to: u32 = 0 }
@@ -205,7 +206,13 @@ positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent) -> u32 {
     let one = &w.items.used()[k] else { break }
     at = one.next
     if one.module != module { continue }
-    if found == 0 { found = wrap(k + 1) }
+    if found == 0 {
+      found = wrap(k + 1)
+    } else {
+      // Nothing here says which of them a call takes, and so which parameter an argument is for.
+      one.is_asked = true
+      if let first = &w.items.used()[found - 1] { first.is_asked = true }
+    }
     if one.number == 0 {
       wrap(w.met += 1)
       one.number = w.met
@@ -251,10 +258,10 @@ positional fn end_of(w: &Walk, tree: &Grammar.Tree, one: Item) -> u32 {
   return if body == nowhere then whole.end else tree.node(body).first
 }
 
-/// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it. The order of
-/// the calls counts too, and that of the names does not.
-export positional fn begin(w: &Walk, module: [u8], numbers: [u8], names: [[u8]]) {
-  let instance = w.room.put(&w.instances, Instance(module = module, numbers = numbers))
+/// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it, and the
+/// names in [order] ([Instance]) as they stand there. The order of the calls counts too, and that of [names] does not.
+export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u8]]) {
+  let instance = w.room.put(&w.instances, Instance(module = module, numbers = numbers, order = order))
   let of = w.module_of(module)
   if of == nowhere { return }
   let sorted = w.room.copy(names)
@@ -405,6 +412,7 @@ positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: Sou
   let name = w.number(text)
   let is_called = role == .called
   let is = if is_called or role == .taken then w.referent(&tree, one.module, at).is else Referents.Is.plain
+  var is_unclear = false
   if is == .variant {
     w.put_text(.word, text)
   } else if is_called and is != .variable {
@@ -418,6 +426,7 @@ positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: Sou
     if local != nowhere {
       w.put_variable(at, local)
       w.room.push(&w.strays, name)
+      is_unclear = true
     }
   } else {
     let local = w.read.find(name, at, role == .typed)
@@ -431,6 +440,11 @@ positional fn put_name(w: &Walk, tree: &Grammar.Tree, k: u32, at: u32, role: Sou
   let item = w.meet_text(one.module, text, extent)
   if item != 0 {
     w.put_item(k, at, item)
+    if is_unclear {
+      // Then its arguments count by their letters.
+      w.read.tie(at, 0)
+      if let to = &w.items.used()[item - 1] { to.is_asked = true }
+    }
     return wrap(at + 1)
   }
   let module = w.module_of(text)
@@ -753,6 +767,24 @@ positional fn put_kept(w: &Walk) {
   w.put(.end)
 }
 
+// Writes the scripts and the passes by their numbers in the order of the text, which says in which one after the other
+// they run. No other declaration does anything by where it stands.
+positional fn put_order(w: &Walk) {
+  let all = stack(Lists.List(Item))
+  for one in w.items.used() {
+    let kind = w.kind_of(one)
+    if one.number != 0 and (kind == .Script or kind == .Pass) { w.room.push(&all, one) }
+  }
+  let known = &w.known
+  w.room.sort(items = &all.used(), less = (a, b) {
+    let x = (known.get(a.module) else Known()).number
+    let y = (known.get(b.module) else Known()).number
+    if x != y then x < y else a.node < b.node
+  })
+  for one in all.used() { w.put_with(.named, one.number) }
+  w.put(.end)
+}
+
 /// Writes the digest of all that counts to [out]. Returns `false` if there was too little memory.
 export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
   let h = stack(Sha256.Hasher)
@@ -762,6 +794,8 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
     let of = w.module_of(one.module)
     w.put_with(.module, if of == nowhere then 0 else w.known_as(of))
     w.put_text(.text, one.numbers)
+    w.put_number(clamp(length(one.order)))
+    for name in one.order { w.put_text(.word, name) }
   }
   w.put_number(w.roots.count)
   for one in w.roots.used() {
@@ -778,6 +812,7 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
     next += 1
     w.put_words(k)
   }
+  w.put_order()
   w.put_kept()
   h.update(w.part.used())
   h.finish(out)
@@ -816,7 +851,7 @@ positional fn digest_of(text: [u8], arena: &Arenas.Arena, out: &[u8; Sha256.dige
     if tree.kind(at) == .Module { w.add(Module(name = tree.own_name(at, 1), tree = u64(address(tree)), node = at)) }
     at = tree.node(at).next
   }
-  w.begin("Game", "", ["state", "begin", "tick"])
+  w.begin(module = "Game", numbers = "", order = [], names = ["state", "begin", "tick"])
   return w.finish(out)
 }
 
@@ -940,6 +975,23 @@ const pairs: [Pair] = [
     "module Game\nstate { a: u32 = 0 }\nstruct One { x: u32 }\ntick {\nlet b = One(x = 1)\na = b.x\n}\n",
     "module Game\nstate { a: u32 = 0 }\nstruct Two { x: u32 }\ntick {\nlet b = Two(x = 1)\na = b.x\n}\n",
     true
+  ),
+  // Scripts go on one after the other, whether the state has them or a struct, and a function can stand anywhere.
+  (
+    "module Game\nstate { a: [A; 1] }\nbegin {\nb()\na[0].c()\n}\nscript b() { x = 1 }\nfn f() {}\nscript c(a: &A) {\nx = 2\nf()\n}\n",
+    "module Game\nstate { a: [A; 1] }\nbegin {\nb()\na[0].c()\n}\nscript c(a: &A) {\nx = 2\nf()\n}\nfn f() {}\nscript b() { x = 1 }\n",
+    false
+  ),
+  (
+    "module Game\nstate { a: [A; 1] }\nbegin {\nb()\na[0].c()\n}\nscript b() { x = 1 }\nfn f() {}\nscript c(a: &A) {\nx = 2\nf()\n}\n",
+    "module Game\nfn f() {}\nscript b() { x = 1 }\nscript c(a: &A) {\nx = 2\nf()\n}\nstate { a: [A; 1] }\nbegin {\nb()\na[0].c()\n}\n",
+    true
+  ),
+  // Two of one name, of which the second one has its parameters in another order.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { a = f(x = 1, y = 2) }\nfn f(x: u8, y: u8) -> u32 { return x }\nfn f(y: u32, x: u32) -> u32 { return x }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { a = f(x = 1, y = 2) }\nfn f(x: u8, y: u8) -> u32 { return x }\nfn f(x: u32, y: u32) -> u32 { return y }\n",
+    false
   ),
   // What a draw is made from, and what a script keeps.
   (

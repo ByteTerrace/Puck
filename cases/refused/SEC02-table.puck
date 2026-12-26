@@ -1,0 +1,4 @@
+// A table read at a secret byte: which line of the cache it touches shows.
+module Boxes
+const box: [u8; 256] = [for i in 0..256 { u8(i ^ 99) }]
+fn swapped(key: secret u8) -> secret u8 { return box[key] }  // says SEC02

@@ -76,12 +76,14 @@ example {
   t.numbers.get(0) == 4
 }
 
-// The old text is back in its place before the memory of the new one ends.
+// The old text is back in its place before the memory of the new one ends. One element is held for all of it, so it is
+// known to be the same one.
 positional fn longer(all: &Lists.List(Row), at: u32, name: [u8]) -> bool {
-  let was = all.get(at) else { return false }
-  if let one = &all.used()[at] { one.name = name }
-  let is_longer = length((all.get(at) else was).name) > length(was.name)
-  let _ = all.set(index = at, item = was)
+  let one = &all.used()[at] else { return false }
+  let was = one.name
+  one.name = name
+  let is_longer = length(one.name) > length(was)
+  one.name = was
   return is_longer
 }
 example {

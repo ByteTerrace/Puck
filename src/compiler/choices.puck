@@ -100,7 +100,11 @@ export positional fn run_operation(w: &Writer.Work) {
         w.n = if o.number >= 3 then o.number - 3 else max(o.number, 1) - 1
         w.run(if o.number == 0 then .stamp else if o.number < 3 then .stamp_counter else .stamp_event)
       } else {
-        w.run(if o.op == .exchange_if then .exchange_if else if o.op == .exchange_add then .exchange_add else .exchange)
+        w.run(if o.op == .exchange_if then .exchange_if
+            else if o.op == .exchange_add then .exchange_add
+            else if o.op == .load_acquire then .load_acquire
+            else if o.op == .store_release then .store_release
+            else .exchange)
       }
     }
     address { w.run(.address) }
@@ -132,7 +136,22 @@ export positional fn run_operation(w: &Writer.Work) {
           else if o.uses > 1 then .count_up
           else .count_down)
     }
-    label, jump, jump_unless, moves, parameters, leave, call { }
+    choose {
+      let own = w.f.tables[o.number] else Operations.Table(ways = [], arms = 0, by_bytes = false)
+      w.reach_table(o.number)
+      if own.by_bytes {
+        // The bytes stand behind the distances.
+        w.n = 2 * i64(own.arms)
+        w.run(.way_byte)
+        w.note_table(.bytes)
+        w.run(.way_of_byte)
+      } else {
+        w.run(.way_at)
+      }
+      w.note_table(.distances)
+      w.run(.go_way)
+    }
+    label, jump, jump_unless, moves, parameters, leave, call, way, last_way { }
   }
 }
 

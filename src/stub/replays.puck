@@ -3,14 +3,16 @@
 /// replays are accessed directly in pages of the system.
 raw module Replays
 import Boots
-import Cas
 import Codes
+import ContentStore
+import FileAccess
 import Heads
 import Identities
 import Os
 import Readers
 import Release
 import ReplayFiles
+import Sha256
 import Terminal
 import Texts
 import Views
@@ -31,26 +33,58 @@ export fn has_family(plays: &[Play], family: [u8; 64]) -> bool {
 /// What [open] found: nothing that can be played, the replay of one world in bytes, or a text for all of its worlds.
 export enum Form { none bytes text }
 
-/// Reads the file or the digest that [play] names, and has the store keep the replay, as the node reads it there. Logs
-/// any refusal.
+// The replays of this launch, open as long as it lives: their digests, and where their bytes are. The node reads them
+// here, so a replay that somebody gave the player never lies in the store.
+struct Lent { name: [u8; 32] at: ptr bytes: u64 }
+struct State { count: u32 in 0..=16 all: ptr }     // A Lent for each of 16, or null before the first.
+cell state
+
+fn all_lent() -> &[Lent] {
+  let s = &State(address(state))
+  return view_from_pointer(&[Lent], s.all, if s.all == null then 0 else 16)[0..]
+}
+example { size(State) <= 64 }      // A cell has no more.
+
+/// The bytes of the replay [name] of this launch, or nothing if it has none of that name.
+export fn lent(name: [u8; 32]) -> [u8] {
+  let all = all_lent()
+  for i in 0..length(all) {
+    let one = &all[i]
+    if one.name == name and one.at != null { return view_from_pointer([u8], one.at, min(one.bytes, greatest(u32))) }
+  }
+  return ""
+}
+
+/// Whether [view] is one that [lent] gave, which stays open.
+export fn is_lent(view: ptr) -> bool {
+  let all = all_lent()
+  return view != null and any(for i in 0..length(all) { all[i].at == view })
+}
+
+fn lend(name: [u8; 32], bytes: [u8]) -> bool {
+  let s = &State(address(state))
+  if s.all == null { s.all = Os.reserve(bytes = 16 * size(Lent)) }
+  let one = &all_lent()[s.count] else { return false }
+  one = Lent(name = name, at = address(bytes), bytes = length(bytes))
+  s.count = min(s.count + 1, 16)
+  return true
+}
+
+/// Reads the file that [play] names, or the replay of the store with that digest, and checks what it is before anybody
+/// else gets it ([lent]). It writes nothing. Logs any refusal.
 export fn open(play: &Play) -> Form {
   let named = Texts.nth_part(play.path, '\0', 0)
   let opened = stack(Texts.Cursor)
   if length(named) == 64 and Texts.read_hex(text = named, to = play.replay) {
     if not open_kept(name = play.replay, to = &opened) { return .none }
   } else {
-    if Cas.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
+    if FileAccess.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
       Terminal.say(text = "refused: cannot read the replay ")
       Terminal.say(text = named)
       Terminal.say(text = "\n")
       return .none
     }
-    let _ = Cas.put_own(head = "", bytes = opened.rest, name = play.replay, flush = .later)
-    if not Cas.has(folder = .saves, name = play.replay) {
-      Terminal.say_failure(text = "refused: the store cannot keep the replay", after = "\n")
-      Cas.drop(file = opened.rest)
-      return .none
-    }
+    Sha256.hash(data = opened.rest, out = play.replay)
   }
   var form: Form = .none
   if Identities.is_replay(bytes = opened.rest) {
@@ -59,12 +93,13 @@ export fn open(play: &Play) -> Form {
   } else if says_text(text = opened.rest) {
     form = .text
   }
-  Cas.drop(file = opened.rest)
-  return form
+  if form != .none and lend(name = play.replay, bytes = opened.rest) { return form }
+  FileAccess.drop(file = opened.rest)
+  return .none
 }
 
 fn open_kept(name: [u8; 32], to: &Texts.Cursor) -> bool {
-  let found = Cas.open_object(folder = .saves, name = name, to = &to)
+  let found = ContentStore.open_object(folder = .saves, name = name, to = &to)
   if found == .good { return true }
   Terminal.say_name(
     before = "refused: the replay ",
@@ -100,11 +135,9 @@ export fn worlds(
   name: [u8; 32],
   to: &[Boots.Entry; Boots.worlds_most],
 ) -> u32 in 0..=ReplayFiles.worlds_most {
-  let opened = stack(Texts.Cursor)
-  if not open_kept(name = name, to = &opened) { return 0 }
   let r = stack(ReplayFiles.Reader)
   let head = stack(ReplayFiles.Head)
-  r.open(opened.rest)
+  r.open(lent(name = name))
   var good = r.read_head(&head)
   for i in 0..head.count {
     let entry = &to[i]
@@ -124,7 +157,6 @@ export fn worlds(
       as_made(rules = made, to = entry.plan)
     }
   }
-  Cas.drop(file = opened.rest)
   return if good then head.count else 0
 }
 
@@ -132,7 +164,7 @@ export fn worlds(
 // came to.
 fn as_made(rules: [u8; 32], to: &[u8; 32]) {
   let plan = stack([u8; 32])
-  if Codes.plan_of(rules = rules, plan = plan) and (plan == to or Cas.has(folder = .objects, name = plan)) {
+  if Codes.plan_of(rules = rules, plan = plan) and (plan == to or ContentStore.has(folder = .objects, name = plan)) {
     to = plan
     return
   }
@@ -147,11 +179,7 @@ fn as_made(rules: [u8; 32], to: &[u8; 32]) {
 /// [followed] by an author, it gets a plan with the rules of the replay. Logs any refusal and returns `false` on
 /// failure.
 export fn world(text: [u8], play: &Play, followed: bool, to: &Boots.Entry) -> bool {
-  let opened = stack(Texts.Cursor)
-  if not open_kept(name = play.replay, to = &opened) { return false }
-  let good = playable(text = text, play = &play, followed = followed, tape = opened.rest, to = &to)
-  Cas.drop(file = opened.rest)
-  return good
+  return playable(text = text, play = &play, followed = followed, tape = lent(name = play.replay), to = &to)
 }
 
 positional fn refused(text: [u8]) -> bool {
@@ -159,7 +187,7 @@ positional fn refused(text: [u8]) -> bool {
   return false
 }
 
-fn has(folder: Cas.Folder, refusal: [u8], name: [u8; 32]) -> bool {
+fn has(folder: ContentStore.Folder, refusal: [u8], name: [u8; 32]) -> bool {
   if folder.has(name) { return true }
   Terminal.say_name(before = refusal, name = name, after = " is not in the store\n")
   return false
@@ -192,7 +220,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
   }
   for i in 0..play.switches {
     let next = &play.schedule[i]
-    if Cas.has(folder = .objects, name = next.plan) { continue }
+    if ContentStore.has(folder = .objects, name = next.plan) { continue }
     Terminal.say_number(before = "refused: the switch at tick ", number = next.at, after = "")
     Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
     return false
@@ -207,7 +235,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
 
 fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(folder = .saves, name = checkpoint, to = &opened) != .good {
+  if ContentStore.open_object(folder = .saves, name = checkpoint, to = &opened) != .good {
     Terminal.say_name(
       before = "refused: the checkpoint ",
       name = checkpoint,
@@ -224,7 +252,7 @@ fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
       else refused(
         "refused INP01: the checkpoint is none, or is another world's than the replay's; resume a replay from a checkpoint of its world\n",
       )
-  Cas.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return good
 }
 

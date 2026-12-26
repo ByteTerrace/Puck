@@ -352,7 +352,39 @@ export fn called_by(name: [u8]) -> [u8] {
   return if name == "wide float32_i128" then "wide float32_u128" else ""
 }
 
+/// The routine that gives back in rax what it gets in rdi: `reveal` of a source calls it, so that each place where a
+/// secret becomes a public value is a call in the code that anybody can list.
+export const reveal: [u8] = "wide reveal"
+const hand_back: [[u8]] = ["mov rax, rdi", "ret"]
+
+/// The routine that writes zeros over the rsi bytes from rdi on: `erase` of a source calls it. It reads nothing of what
+/// lies there, and takes as long as the count says.
+export const erase: [u8] = "wide erase"
+const zeros: [[u8]] = [
+  "xor eax, eax",
+  "cmp rsi, 8",
+  "jb few",
+  "words:",
+  "mov [rdi], rax",
+  "add rdi, 8",
+  "add rsi, -8",
+  "cmp rsi, 8",
+  "jae words",
+  "few:",
+  "test rsi, rsi",
+  "je done",
+  "bytes:",
+  "mov [rdi], al",
+  "add rdi, 1",
+  "add rsi, -1",
+  "jne bytes",
+  "done:",
+  "ret",
+]
+
 const names: [[u8]] = [
+  "wide reveal",
+  "wide erase",
   "wide divide",
   "wide mul_sat_u128",
   "wide mul_sat_i128",
@@ -387,6 +419,8 @@ export fn make(name: [u8], called: u32, made: &Emitter.Made, from: &Memory.Sourc
         put(&k, &e, t, 0)
       }
     }
+    if name == reveal { for t in hand_back { put(&k, &e, t, 0) } }
+    if name == erase { for t in zeros { put(&k, &e, t, 0) } }
     if name == "wide mul_sat_u128" { for t in multiply_unsigned { put(&k, &e, t, 0) } }
     if name == "wide float32_u128" { for t in float_unsigned { put(&k, &e, t, 0) } }
     if calls {

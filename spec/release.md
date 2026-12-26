@@ -61,6 +61,7 @@ signature ecdsa-p384-sha384 <192 hex>   by root over every byte above this line
 The root public key is compiled into the stub. `selector install <store> <server> <channel> <digest>` fetches the
 out-of-band pinned stub `<digest>`, checks its SHA-256, and runs it once to accept the channel's head (requiring its
 platform `stub` line to equal `<digest>`), which writes the install record before the selector keeps `stubs/<hash>/`.
+It fetches and places no program of more than 256 MiB.
 
 ## 3. Accepting a head
 
@@ -141,7 +142,7 @@ release that this machine skipped, the launcher goes from the code tables of its
 fetches, until one names the plan. So a save of another machine needs no more than the release.
 
 The file `<store>/data` says what [data](lang.md#data) the worlds are given: a line for each, at most 16, with its
-name, a blank and the digest of the object that has the bytes.
+name, a blank and the digest of the object that has the bytes, or nothing behind the blank if it has none.
 
 Publishing `<store>/round` [commits all changes in a save](#installed-worlds-and-replays).
 
@@ -189,7 +190,7 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On Linux a save [begins to write each file](../src/stub/cas.puck) as soon as it
+On Linux a save [begins to write each file](../src/stub/store/durablefiles.puck) as soon as it
 has its bytes, and syncs all files and then their directories before the next
 step that relies on them. So it waits for few flushes, and not for what other
 programs write, as `syncfs` would. Windows flushes each file by itself.
@@ -254,7 +255,7 @@ across worlds. The first tick to modify an uncopied page must copy it first.
    A round already applied by this process can stay until replaced.
 2. Write snapshots and checkpoints to `saves/` and draft `round` in `tmp/`.
    Sync them together with the preceding index changes.
-   Before that, [sync the objects](../src/stub/cas.puck) that this process
+   Before that, [sync the objects](../src/stub/store/contentstore.puck) that this process
    opened and has not synced yet, since `puckc run` writes plans without waiting.
    A world runs from no others, so every indexed save can be loaded.
 3. Under `lock`, recheck the predecessor of each entry. Retry on change.
@@ -278,7 +279,8 @@ lock prevents periodic saving. At exit it prevents deletion only.
 An arena larger than the saves pool also waits for exit.
 
 Delete only this process's saves after two newer checkpoints continue
-them and the synced index no longer names them. Include saves inherited
+them and the `round` that takes them out of the index is synced. The index
+itself can follow later, as each start finishes the round first. Include saves inherited
 on waking a sleeping world. Delete the checkpoint before its snapshot
 so interruption leaves only unused files. Retry held files on the next save.
 
@@ -299,10 +301,17 @@ Boot offers `newer` and `older`.
 A child of the same parent that another copy wrote was not refused at this boot and keeps its place (`REL34`).
 Recheck and log a displaced aside, leaving its objects in the store.
 
-A [replay](input.md#10-replays) goes into `saves/` by its SHA-256, where the node reads it. A text begins the worlds that
-it names with its seed, and is the only replay of a launch. One in bytes has the identity of its world and what that was
-given. Both take no world lock and create no periodic saves. Their last checkpoint stays unindexed in the store. With
-`--follow` a text plays the worlds of the index, which have to begin with it.
+A launch with a [replay](input.md#10-replays) runs the worlds of that and no other, takes no world lock and has no entry in
+the index. A text begins the worlds that it names with its seed, and is the only replay of a launch. One in bytes has the
+identity of its world and what that was given. `--replay` takes a file, or the digest of a replay in `saves/`.
+
+- **Who watches it** finds his store as it was, but for the log. Check, and write nothing: the node reads the replay from
+  the memory of the launcher. The host refuses each save (`host.save`), keeps nothing (`host.store` gives the digest
+  alone) and finds no world of the index (`host.recall`). So this holds for each world, also for one that a question
+  starts, and after a crash nothing is left to be removed. `--record` does not go with it.
+- **An author** (`--follow`) has a text play the worlds of the index, which have to begin with it. The last checkpoint of
+  one in bytes stays in the store without an entry.
+
 Check the federation, plans and any starting checkpoint and snapshot before
 launch. Take [a plan with the rules of the replay](input.md#what-a-replay-is-held-to) if the store has it.
 Allow up to 16 replays in bytes, one for a family, and 16 switches for each at strictly

@@ -16,6 +16,7 @@ import GamepadModels
 import GamepadReports
 import ReplayFiles
 import SplitMix64
+import Texts
 import Utf8
 
 /// A gamepad that is played.
@@ -697,4 +698,132 @@ example {
   t.plays(5)
   not slot.is_here and other.is_here and t.state.keys.moved[0] == 3 and t.state.keys.typed == 2
   t.replay.count == 1 and t.replay.beside[0].act == .end and not t.replay.waits
+}
+
+// ---- Lines of a stranger
+
+// Words of which a hostile text is made: those that lines have, and what lies at and beyond the ends of each number.
+const hostile: [[u8]] = [
+  "world",
+  "seed",
+  "rules",
+  "gamepad",
+  "leave",
+  "press",
+  "release",
+  "stick",
+  "trigger",
+  "finger",
+  "turn",
+  "pull",
+  "key",
+  "click",
+  "mouse",
+  "point",
+  "wheel",
+  "touch",
+  "pen",
+  "size",
+  "text",
+  "compose",
+  "blur",
+  "seat",
+  "holds",
+  "end",
+  "any",
+  "1",
+  "2",
+  "4",
+  "5",
+  "0",
+  "-1",
+  "left",
+  "right",
+  "up",
+  "down",
+  "move",
+  "deck",
+  "switch",
+  "air",
+  "south",
+  "left_trigger",
+  "a",
+  "255",
+  "256",
+  "63",
+  "64",
+  "0.5",
+  "-0.00001",
+  "1.0000001",
+  "-32768",
+  "32767",
+  "32768",
+  "4294967295",
+  "4294967296",
+  "18446744073709551615",
+  "18446744073709551616",
+  "1099511627776",
+  "1099511627777",
+  "1+999999",
+  "1+1000000",
+  "1+",
+  "+1",
+  "140737488355327.99999",
+  "-140737488355328",
+  "9999999999999999999999999999999999999999",
+  "0x10",
+  "1e9",
+  "#",
+  "",
+  "\t",
+  "\r",
+  "\u{1F41F}",
+  "ff",
+  "0123456789abcdef0123456789abcdef",
+  "00FF",
+  "fff",
+]
+
+// Writes a text that [seed] draws: a head that is right as often as not, and lines that go wrong in any word.
+positional fn write_hostile(w: &Texts.Writer, seed: u64) {
+  if SplitMix64.at(seed = seed, index = 0) & 3 != 0 { w.write("world any\nseed 1\n") }
+  var nth: u64 = 1
+  var tick: u64 = 1
+  // Few lines are often right, and many hardly ever.
+  for k in 0..1 + ((SplitMix64.at(seed = seed, index = 0) >> 8) & 7) {
+    let drawn = SplitMix64.at(seed = seed, index = nth)
+    nth += 1
+    // Most lines begin as they should, so that what comes behind the tick is read.
+    if drawn & 7 != 0 {
+      tick += (drawn >> 8) & 1
+      w.write_number(tick)
+      w.write(" ")
+    }
+    if drawn & 0x30 == 0 { w.write("gamepad 1 deck") }
+    for word in 0..(drawn >> 16) & 7 {
+      w.write(hostile[SplitMix64.at(seed = seed, index = nth) % length(hostile)])
+      nth += 1
+      if (drawn >> 24) & 15 != 0 { w.write(" ") }
+    }
+    w.write("\n")
+  }
+}
+
+// A text is right, or it is told in which line and place it is wrong. What is right plays, and what is not is refused
+// before anything of it did.
+property(seed: u64) {
+  let t = stack(Stand)
+  let w = stack(Texts.Writer(to = stack([u8; 16384])))
+  write_hostile(&w, seed)
+  let text = w.shortened()
+  let r = stack(ReplayFiles.Reader)
+  let is_right = r.check(text, stack(ReplayFiles.Head))
+  is_right == (r.wrong == "")
+  is_right or (r.wrong_line >= 1 and r.wrong_line <= Texts.line_of(text, length(text)) and r.wrong_column >= 1)
+  t.ring.open(0)
+  t.replay.begin(text) == is_right
+  if is_right { for tick in 1u64..=9 { t.plays(tick) } }
+  // Nobody counts a tick so far. The number of the last one plays all the same.
+  if is_right { t.replay.play(&t.ring, greatest(u64), greatest(u32)) }
+  true
 }

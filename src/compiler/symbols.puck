@@ -18,12 +18,12 @@
 /// The module is raw because trees and sessions are reached by their addresses.
 raw module Symbols
 import Arenas
+import CachedModules
 import Checker
 import Comments
 import Crews
 import Files
 import Grammar
-import KeptModules
 import Lists
 import Names
 import Pages
@@ -57,7 +57,7 @@ export struct Page {
   node: u32 = 0              /// In the tree of that.
   kind: Grammar.SyntaxKind = .Module
   implements: [u8] = ""      /// The interface that it implements, or nothing.
-  /// What the first program that has the module made of it: the address of its [KeptModules.Made], or 0, that of the
+  /// What the first program that has the module made of it: the address of its [CachedModules.Made], or 0, that of the
   /// session, or 0 once that is let go, and its place in [Sessions.Session.parts].
   made: u64 = 0
   session: u64 = 0
@@ -95,7 +95,7 @@ export struct Table {
   leaving: [u32]                     /// The places in [references] by [Reference.from] and then by place.
   /// Whether the sessions keep all that the checker works out ([Sessions.Session.keeps]). Set it before [check].
   keeps: bool
-  made: Lists.List(u64)              // The address of each [KeptModules.Made] whose session is let go.
+  made: Lists.List(u64)              // The address of each [CachedModules.Made] whose session is let go.
   words: Names.Names                 // The names in [references], each once.
 }
 
@@ -423,7 +423,7 @@ positional fn take(t: &Table, s: &Sessions.Session, given: [u32]) {
     let node = page.node
     var item = next_item(&tree, node, nowhere)
     var next = next_item(&tree, node, item)
-    let lines = stack(Texts.Cursor(rest = KeptModules.made_at(part.made)[0].names))
+    let lines = stack(Texts.Cursor(rest = CachedModules.made_at(part.made)[0].names))
     while length(lines.rest) > 0 bound nowhere {
       let start = number(&lines)
       let end = number(&lines)

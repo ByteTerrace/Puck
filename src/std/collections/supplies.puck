@@ -1,7 +1,7 @@
-/// Memory for a job that puts many things into many lists, and asks once, at its end, whether there was enough.
+/// A supply records allocation failures across a job so you can check once at the end.
 ///
-/// Such a job writes what it means and no more. A [Supply] takes the memory from a source, and remembers when that has
-/// none:
+/// Use a [Supply] when several lists grow during one operation. For immediate failure reporting on a single list, use
+/// [Growable].
 ///
 ///     struct Job { supply: Supplies.Supply names: Lists.List(Name) }
 ///
@@ -11,13 +11,12 @@
 ///     let fits = job.supply.run(from = &arena.source, work = () { job.read(text) })
 ///     if not fits { return none }
 ///
-/// Check the result of [run]. It restores the previous supply, so `let _ =` would lose a shortage. A supply gives
-/// memory only during a [run], or once it is [open]: otherwise the first list that has to grow ends the program with a
-/// fault that names `supply_outside_a_run`, also where there is memory enough, so the first try finds it.
+/// Always check [run]'s return value. It restores the previous supply, so discarding the result loses the failure.
+/// Requesting memory outside [run] or [open] faults in `supply_outside_a_run` even when the source has space. An append
+/// that fits existing capacity can succeed without requesting memory.
 ///
-/// Some work has no end in one place: a compiler puts rows into its tables in a hundred functions, each called when its
-/// turn comes. Whoever keeps such tables keeps an arena and a supply beside each other, and [open]s the supply on it.
-/// Then nobody makes sure that [Supply.short] is asked, so ask it wherever something is finished and handed on:
+/// For work spread across many calls, such as building compiler tables, keep the supply beside the arena and call
+/// [open]. Check [Supply.short] whenever you hand off a finished result.
 ///
 ///     struct Desk { arena: Arenas.Arena room: Supplies.Supply rows: Lists.List(Row) }
 ///
@@ -29,13 +28,12 @@
 ///
 ///     positional fn is_whole(d: &Desk) -> bool { return not d.room.short }
 ///
-/// Once the source has run out, the supply gives nothing more, and the job goes on to its end with what it has: a push
-/// that needs memory leaves the list as it was, and [zeros] gives an empty view. So a job may not trust that what it
-/// put into a list is there, and what it made is of no use if [run] returns `false`. Where one list alone is filled,
-/// the functions of [Growable] do without a supply, and say at once whether there was memory.
+/// After a shortage, work continues but the supply stops allocating. A push that needs more space leaves the list
+/// unchanged and [zeros] returns an empty view. Writes that fit can still succeed. Never assume an append succeeded.
+/// Discard incomplete results if the job failed.
 ///
-/// The error that stays until somebody asks is an old idea: `ferror` of C, `bufio.Writer` of Go, and `mallocFailed` of
-/// SQLite, which is this one.
+/// This persistent error flag follows SQLite's `mallocFailed`. Related designs include C's `ferror` and Go's
+/// `bufio.Writer`.
 module Supplies
 import Arenas
 import AsciiWords
@@ -47,19 +45,19 @@ import Spans
 import Texts
 import Views
 
-/// Where a job gets its memory. A new one gives none before [run] or [open].
+/// A memory source and failure flag for one job. Initialize with [run] or [open] before requesting storage.
 export struct Supply {
-  /// The source of the run under way, to hand on to code that takes one. Look at [short] first, and call [mark_short]
-  /// if that code had no memory.
+  /// Source for the active job. Check [short] before passing it to another allocator and call [mark_short] if that
+  /// allocator fails.
   from: Memory.Source
-  /// Whether a run is under way, or the supply was opened.
+  /// Whether [run] is active or [open] has initialized the supply.
   is_open: bool
-  /// Whether the source had no memory at some time in this run, or since the supply was opened.
+  /// Whether a shortage has been recorded in this run or since [open]. Reading the flag does not clear it.
   short: bool
 }
 
-/// Does [work], during which the supply takes memory from [from], and returns whether there was enough of it. After it
-/// the supply is as it was before, so a run may stand in another one.
+/// Runs [work] using [from] with a fresh failure flag and returns `false` if a shortage occurred. Restores the previous
+/// supply even on failure. Nested runs must check their own result. Changes to lists are never rolled back.
 export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
   let before = stack(Supply)
   before = of
@@ -72,40 +70,41 @@ export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
   return fits
 }
 
-/// Has the supply take memory from [from] from now on, for work without an end in one place. It forgets that it was
-/// short, so ask that before. An arena that [from] belongs to must stay where it is.
+/// Starts an open-ended job using [from] and clears the shortage flag. Check the previous flag first. Keep the source's
+/// arena alive at a stable address.
 export positional fn open(of: &Supply, from: &Memory.Source) { of = Supply(from = from, is_open = true, short = false) }
 
-/// Has the run under way fail, as something that it needs did not get its memory.
+/// Records a shortage for the current job, causing [run] to return `false`. Faults outside [run] or [open].
 export positional fn mark_short(of: &Supply) {
   if not of.is_open { supply_outside_a_run() }
   of.short = true
 }
 
-// Ends the program with a fault, for which a loop past its bound is the only way. What is reported is the name of this
-// function, so the name says what is wrong.
+// Exceeding a loop bound is the available way to raise a fault. The report uses the function name, so keep it
+// diagnostic.
 fn supply_outside_a_run() { while true bound 1 { } }
 
-/// Puts [item] at the end of [to].
+/// Appends [item] to [to], recording a shortage and leaving the list unchanged if growth fails.
 export positional fn push(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
   if not to.push(item) { push_grown(&of, &to, item) }
 }
 
-// Does [push] where the list is full. As a function of its own it leaves [push] small enough to stand in its callers.
+// Keep growth separate so [push] stays small enough to inline.
 positional fn push_grown(of: &Supply, to: &Lists.List(T), item: T) where T in zeroed {
   if not gives(&of) or not Growable.push(to = &to, item = item, from = &of.from) { of.mark_short() }
 }
 
-// Whether the supply still gives memory.
+// Only an active supply without a recorded shortage can allocate.
 positional fn gives(of: &Supply) -> bool { return of.is_open and not of.short }
 
-/// Puts all of [items] at the end of [to], in their order.
+/// Appends all [items] to [to] in order or records a shortage without appending any. Growth follows
+/// [Growable.push_all].
 export positional fn push_all(of: &Supply, to: &Lists.List(T), items: [T]) where T in zeroed {
   if to.push_all(items) { return }
   if not gives(&of) or not Growable.push_all(to = &to, items = items, from = &of.from) { of.mark_short() }
 }
 
-// Pieces of a text, half of them of up to 4 bytes, into room that is there.
+// Append text fragments into existing storage. Half are at most four bytes long.
 workload(n: u32 in 1..=23, part: u32 in 1..=4, had: u32 in 0..=64, short: bool) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 512]))
@@ -117,10 +116,10 @@ workload(n: u32 in 1..=23, part: u32 in 1..=4, had: u32 in 0..=64, short: bool) 
   desk.push_all(&text, stack([u8; 23])[0..if short then part else n])
 }
 
-/// The place that [put] returns where there was no memory.
+/// The failure result of [put], outside the range of valid list indices.
 export const nowhere: u32 = greatest(u32)
 
-/// Puts [item] at the end of [to] and returns its place there, or [nowhere] if there is no memory.
+/// Appends [item] to [to] and returns its zero-based index, or [nowhere] if growth fails.
 export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where T in zeroed {
   let at = to.count
   if to.push(item) { return at }
@@ -128,8 +127,8 @@ export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where 
   return if to.count > at then at else nowhere
 }
 
-/// Puts all of [items] at the end of [to], in their order, and returns where they lie there. That is an empty span if
-/// there is no memory.
+/// Appends [items] to [to] in order and returns their span. A failed allocation and an empty input both yield an empty
+/// span at the previous end. Check the job result to distinguish them.
 export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
   let at = to.count
   of.push_all(&to, items)
@@ -147,30 +146,31 @@ workload(n: u32 in 1..=8, had: u32 in 0..=16) {
   desk.put_all(&list, stack([u32; 8])[0..n])
 }
 
-/// Gives [list] room for at least [least] elements, so that it does not move until it has more.
+/// Reserves space in [list] for at least [least] elements or records a shortage. After success, appends up to that
+/// length need no relocation.
 export positional fn reserve(of: &Supply, list: &Lists.List(T), least: u64) where T in zeroed {
   if least <= length(list.memory) { return }
   if not gives(&of) or not Growable.reserve(of = &list, least = least, from = &of.from) { of.mark_short() }
 }
 
-/// Has [list] go on in memory of this supply. Its elements may lie elsewhere now, such as on the stack or in an arena
-/// that is reset soon. If there is no memory it is empty.
+/// Replaces [list] with a copy of its elements in supply storage, leaving it empty on failure. Use this to outlive
+/// stack storage or an arena about to reset. The caller remains responsible for the old storage.
 export positional fn take_in(of: &Supply, list: &Lists.List(T)) where T in zeroed {
   let given = list.used()
   list = Lists.List(memory = [])
   of.push_all(&list, given)
 }
 
-/// Returns [count] elements whose bytes are all zero, or none of them if there is no memory. The checker does not know
-/// how many came: `if length(all) != count { return }` tells it, and needs nothing else, as the supply is short then.
+/// Allocates [count] zeroed elements, returning an empty view on failure. Use `if length(all) != count { return }` to
+/// prove the length to the checker. The supply has already recorded any shortage.
 export positional fn zeros(of: &Supply, count: u64) -> &[T] where T in zeroed {
   if gives(&of) { if let all = room([T; count], &of.from) { return all } }
   of.mark_short()
   return []
 }
 
-/// Sorts [items] as [Sorts.sort] does, by [less] or else in the order that their type has of its own. If there is no
-/// memory for as many elements again, marks [of] short and leaves [items] as they were.
+/// Stably sorts [items] by [less] or the default order as in [Sorts.sort]. If scratch space for as many elements again
+/// is unavailable, marks [of] short and leaves [items] unchanged.
 export fn sort(of: &Supply, items: &[T], less: fn(a: T, b: T) -> bool = none) where T in zeroed {
   if let rule = less {
     Sorts.sort(items = items, room = of.zeros(length(items)), less = rule) else { of.mark_short() }
@@ -197,8 +197,8 @@ example {
   not r.short and values[0] == 0 and values[7] == 9
 }
 
-/// Returns a copy of [items] in memory of its own, or none of them if there is no memory. As the owner of the supply
-/// asks for that at the end, nobody else has to.
+/// Returns a writable copy of [items] in supply storage, or an empty view on failure. The job's final check reports any
+/// shortage.
 export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
   let made: &[T] = of.zeros(length(items))
   Views.copy_items(to = made, from = items) else { return [] }
@@ -214,7 +214,7 @@ workload(n: u32 in 1..=64) {
   desk.copy(stack([u8; 64])[0..n])
 }
 
-/// Returns the texts of [parts] as one text, one right behind the other, or an empty one if there is no memory.
+/// Concatenates [parts] in order without separators, returning an empty string on failure.
 export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
   var count: u64 = 0
   for part in parts { sat(count += length(part)) }
@@ -241,7 +241,8 @@ workload(count: u32 in 2..=5, n: u32 in 1..=31, m: u32 in 1..=8) {
   desk.joined(parts[0..count])
 }
 
-/// Puts [number] in decimal digits at the end of [to].
+/// Appends [number] to [to] as decimal text, including a minus sign for negative values. Failed growth records a
+/// shortage without appending digits.
 export positional fn push_number(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
   if number >= 0 and bits(T) <= 64 and write_number(&to, wrap(u64(number))) { return }
   of.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
@@ -260,8 +261,8 @@ workload(value: u32, shift: u32 in 0..32) {
 
 const eight: u64 = 100000000
 
-// Writes [number] right behind what [to] holds, by words, if it has room for the longest one. What a word writes too
-// much is no part of the list yet.
+// Write [number] in whole words directly into spare capacity in [to] only when the longest representation fits. Extra
+// bytes stay outside the live prefix.
 positional fn write_number(to: &Lists.List(u8), number: u64) -> bool {
   let free = to.memory[to.count..to.count + 24] else { return false }
   let first = if number < eight then number
@@ -269,7 +270,7 @@ positional fn write_number(to: &Lists.List(u8), number: u64) -> bool {
       else number / (eight * eight)
   let few: u32 in 0..100000000 = first else { return false }
   let digits = AsciiWords.digits_of(few)
-  // Eight of them stand there. The zeros in front go, but not the last digit.
+  // Strip leading zeros from the eight digits, retaining at least one digit for zero.
   let zeros = min(tzcnt(digits & 0x0F0F0F0F0F0F0F0F) / 8, 7)
   store(u64, free[0..8], digits >> (8 * zeros))
   var n: u32 in 0..=24 = 8 - zeros
@@ -294,8 +295,8 @@ property(value: u64, shift: u32 in 0..64) {
   text.used() == Texts.decimal(value >> shift, stack([u8; Texts.longest_number]))
 }
 
-/// Puts [number] at the end of [to] as `Readers.leb` reads it, and one with a sign as `Readers.signed_leb` does: in as
-/// few groups of 7 bits as it needs.
+/// Appends [number] to [to] in minimal unsigned LEB128 encoding for [Readers.leb]. Each byte carries seven data bits,
+/// least significant group first. A shortage can leave a partial encoding.
 export positional fn push_leb(of: &Supply, to: &Lists.List(u8), number: u64) {
   var rest = number
   while rest >= 128 bound 10 {
@@ -304,6 +305,8 @@ export positional fn push_leb(of: &Supply, to: &Lists.List(u8), number: u64) {
   }
   of.push(&to, u8(rest & 127))
 }
+/// Appends [number] to [to] in minimal signed LEB128 encoding for [Readers.signed_leb]. The final seven-bit group
+/// includes the sign. A shortage can leave a partial encoding.
 export positional fn push_signed_leb(of: &Supply, to: &Lists.List(u8), number: i64) {
   var rest = number
   while rest < -64 or rest > 63 bound 10 {
@@ -328,7 +331,7 @@ property(number: u64, shift: u32 in 0..64) {
   r.leb(64) == one and r.signed_leb(64) == two and r.rest == "" and not r.cut
 }
 
-/// Returns [number] in decimal digits, or an empty text if there is no memory.
+/// Returns [number] as decimal text, or an empty string on allocation failure.
 export positional fn decimal(of: &Supply, number: T) -> [u8] where T in integer {
   return of.copy(Texts.decimal(number, stack([u8; Texts.longest_number])))
 }
@@ -342,7 +345,7 @@ workload(value: u32, shift: u32 in 0..32) {
   desk.decimal(value >> shift)
 }
 
-/// Returns [bytes] in lowercase hexadecimal digits, two for each, or an empty text if there is no memory.
+/// Returns two lowercase hexadecimal digits per byte of [bytes] in order, or an empty string on allocation failure.
 export positional fn hex(of: &Supply, bytes: [u8]) -> [u8] {
   let made = stack(Texts.Writer(to = of.zeros(sat(2 * length(bytes)))))
   made.write_hex(bytes)
@@ -358,20 +361,21 @@ workload(whole: bool) {
   desk.hex(stack([u8; 32])[0..if whole then 32 else 8])
 }
 
-/// Returns where each line of [text] begins, or nothing if there is no memory. The number of the line of the byte `at`,
-/// as `Texts.line_of` gives it, is `Views.partition_point(items = starts, before = (it) { it <= at })`.
+/// Returns zero-based byte offsets of line starts in [text], or an empty view on allocation failure. The first offset
+/// is zero and each newline adds another, even at the end. To get the one-based line number as in [Texts.line_of], use
+/// `Views.partition_point(items = starts, before = (it) { it <= at })`.
 export positional fn line_starts(of: &Supply, text: [u8]) -> [u32] {
   let starts: &[u32] = of.zeros(Texts.line_of(text, length(text)))
   Texts.line_starts(text, &starts)
   return starts
 }
 
-// Room that is plenty for a job, a choice: at least what the lists of one with the most steps take that a property is
-// given, 40, which is less than 1,024 bytes. If it were too little the test would say so.
+// Choose 1,024 bytes to exceed the list storage for the longest generated job (40 steps). The property checks that
+// this budget always suffices.
 const plenty: u32 = 1 << 12
 
-// In an arena of [bytes] bytes, a job has either all that it put in, or the supply says that there was too little,
-// which it never does where there is plenty. A run that fails leaves the one around it as it was.
+// In a [bytes]-byte arena, require either complete output or a recorded shortage. Reject spurious shortages with
+// ample space and check that a failed nested run restores its caller.
 property(steps: [u8], bytes: u32 in 0..=plenty) {
   let small = stack(Arenas.Arena)
   small.over(stack([u8; plenty])[0..bytes])
@@ -390,7 +394,7 @@ property(steps: [u8], bytes: u32 in 0..=plenty) {
   went_on and outer and not inner and job.has(steps)
 }
 
-// An open supply goes on until its memory ends, says so from then on, and forgets it when it is opened again.
+// A shortage persists for an open supply until reopening clears it.
 example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 256]))

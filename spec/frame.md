@@ -13,6 +13,7 @@ and `VK_KHR_present_wait2` together under FIFO only when both device and surface
 
 **Acquisition.** Use FIFO (or `IMMEDIATE` for a fixed frame count when supported, §7) and one present-wait semaphore per image. Reuse the
 semaphore only after reacquiring and waiting for that image. Serialize each queue.
+A chain has at most eight images. One for which the driver makes more is not used.
 
 **Replacement.** Recheck extent on resize. Rebuild on a changed extent,
 a suboptimal chain or an out-of-date result. Acquire, present and the pacing
@@ -153,8 +154,9 @@ for a slot and acquisition. Skip on timeout and still service resizes.
 
 When the [present schema](plan.md#3-the-plans-bytes) matches, draw the new
 plan immediately with the current program. Otherwise draw the previous plan
-from its own region until the new program is ready. Skip draws that need
-missing fields.
+from its own region until the new program is ready. If the card refuses that
+program, the region is given back and the draws of the previous plan without
+fields go on. Skip draws that need missing fields.
 
 If recording or submission runs out of memory, retry with the acquired image
 and signalled semaphore. Do not acquire, wait on that fence or hand over the
@@ -189,7 +191,7 @@ An inaccurate cycle inside that range can still cost latency or refreshes.
   minimum lag to allow for compositor delay and polling uncertainty.
 - With variable refresh, space starts just beyond the shortest cycle.
   With no clock, start immediately. Present waits or acquisition set the pace
-  then, and tries that give no image wait 16 ms.
+  then, and tries after the first that give no image wait 16 ms.
 - Calibrate on an empty queue at each replacement. Then wait for `n − 2`
   or earlier as lag grows. Waiting for `n − 1` could delay the start of
   `n + 1`. With no clock use `n − 1`.
@@ -204,7 +206,8 @@ That extra tick of delay lets the frame interpolate between published states.
 
 [PassTimes](../src/gpu/vulkan/passtimes.puck) brackets each drawn pass and the
 whole frame with `ALL_COMMANDS` timestamps. The frame includes clears
-and barriers. Read the results after the frame fence signals. If the
+and barriers. Read the results after the frame fence signals, when a later
+frame takes the slot, so a fixed run leaves out its last two frames. If the
 queue lacks timestamps, report that once and omit timings.
 
 [Frame reports](../src/node/frames.puck) give the upper median, mean and longest

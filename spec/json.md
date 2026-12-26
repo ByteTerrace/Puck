@@ -120,7 +120,7 @@ A text is taken if it is one value of the grammar of RFC 8259 with nothing but b
 
 | Text | What becomes of it |
 |---|---|
-| A name twice in one object | Refused (`repeated`). With `Allows.repeated_names` the last one counts. `check` alone does not look for it, and `look` takes the first one |
+| A name twice in one object | Refused (`repeated`). With `Allows.repeated_names` the last one counts. `check` alone does not look for it, nor is it looked for in what is passed by or in a `Json.Value`, and `look` takes the first one |
 | Half of a surrogate pair, such as `"\ud83d"` | Refused. With `Allows.halves` it becomes U+FFFD, as for the messages of an editor |
 | Bytes that are no UTF-8, a byte order mark, UTF-16 | Refused |
 | Numbers of any length and size | Taken by `check` and by a tree. A type refuses what it does not hold |
@@ -210,9 +210,11 @@ target and in a constant, and costs what the same code by hand does.
   asks for. A `/` and all beyond ASCII stand as they are.
 - **In lines** with `Writer.indent`: each member and element on a line of its own, and a blank behind the colon.
 - **Canonical** by `write_canonical`, as RFC 8785 has it: the names in the order of their units of UTF-16 and the numbers as
-  JavaScript writes them, so that a digest or a signature can be made of it. A whole number that is not the same with 64 bits
-  and a floating point, such as 2^53 + 1, is a fault (`outside`), and so is one of more than 17 digits: they belong into a
-  text. So no two values that a type tells apart have one form.
+  JavaScript writes them, so that a digest or a signature can be made of it. A whole number, or one of more than
+  17 digits, is a fault (`outside`) if the nearest number with 64 bits and a floating point is another one as JavaScript
+  writes it: 2^53 + 1 and 2^56 are, and 10^17 is none. Such a number belongs into a text. So no two values that a type tells
+  apart have one form. A `Json.Value` is a fault too (`kind`), since nobody put its bytes into that form. `JsonTrees.write`
+  does so with a writer that is `is_canonical`.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
 The same value gives the same bytes on every machine and target.
@@ -234,8 +236,10 @@ A text comes from a stranger, so each of these has a number:
 | How much memory a value takes | the supply of `JsonRooms` | what its owner gives |
 | Texts with escapes, without a supply | `Reader.room` | none |
 
-Nothing calls itself, whatever the text is, and nothing reads past its end. Whether a name is there twice takes no more
-time for each name the more there are. The exception is `write_canonical` of a list of entries or a map: without memory to
+Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
+what lies in a value, at most 1,025 deep, and its stack is counted for all of that.
+Whether a name is there twice takes no more time for each name the more there are. The exception is
+`write_canonical` of a list of entries or a map: without memory to
 sort them in, it compares each with all others.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part

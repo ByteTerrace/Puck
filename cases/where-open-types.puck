@@ -1,0 +1,16 @@
+// puckc build
+// A struct or a view in front of what a `where` says is any number of values in the code.
+module Opened
+
+struct Three { a: u32 b: u64 c: u8 }
+
+export fn tell(x: T, a: u64, y: T, b: u64, c: u32) -> u32 in 1..=2 where T in any where a <= b and c < a {
+  let _ = x
+  let _ = y
+  return if b - a > c then 2 else 1
+}
+
+example {
+  let one = Three(a = 1, b = 2, c = 3)
+  tell(x = one, a = 5, y = one, b = 9, c = 2) == 2 and tell(x = "ab", a = 5, y = "cde", b = 6, c = 4) == 1
+}

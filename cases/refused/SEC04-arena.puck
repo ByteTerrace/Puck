@@ -1,0 +1,10 @@
+// An arena laid over a buffer of secrets would hand its bytes out as public ones, to be read by a second name.
+module Second
+import Arenas
+fn laid(key: secret u8) -> u8 {
+  let own = stack([secret u8; 64])
+  own[0] = key
+  let kept = stack(Arenas.Arena)
+  kept.over(own)  // says SEC04
+  return 0
+}

@@ -186,7 +186,7 @@ const lines: [Line] = [
   (
     "check",
     false,
-    "puckc check <path>... [--fix] [--json] [--each] [--web] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
+    "puckc check <path>... [--fix] [--json] [--each] [--web] [--passes] [--invited] [--scribble] [--why] [--say] [--reference <dir>]"
   ),
   (
     "check",
@@ -220,6 +220,11 @@ const lines: [Line] = [
     "check",
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
+  (
+    "check",
+    false,
+    "                                          --passes has the interpreter run what the passes make of the blocks too."
   ),
   (
     "check",
@@ -331,7 +336,7 @@ const lines: [Line] = [
     "                                          or <n>, until Ctrl+C. --made serves what is there already."
   ),
   ("link", false, "puckc link <path>... --platform windows|linux|web [--out <file>] [--subsystem gui|console]"),
-  ("link", false, "           [--upper] [--reference <dir>]"),
+  ("link", false, "           [--upper] [--reference <dir>] [--reveals]"),
   (
     "link",
     false,
@@ -361,31 +366,37 @@ const lines: [Line] = [
   ),
   ("link", false, "                                          `reference` does, and so does check."),
   (
-    "kept",
+    "link",
     false,
-    "puckc kept [--older <days>] [--remove]    Tell how many files lie where commands keep what the next one can take,"
+    "                                          --reveals lists each place of the program where a secret becomes public:"
   ),
   (
-    "kept",
+    "link",
     false,
-    "                                          by the compiler that made them and by the day they were taken last."
+    "                                          the function, and the byte of its code that calls for it."
   ),
   (
-    "kept",
+    "cache",
     false,
-    "                                          The folder is that of --kept-at, or out/c of the checkout. --older"
+    "puckc cache [--older <days>] [--remove]   Tell how many files lie in the build cache, by the compiler that"
+  ),
+  ("cache", false, "                                          made them and by the day they were taken last."),
+  (
+    "cache",
+    false,
+    "                                          The folder is that of --cache-at, or out/cache of the checkout. --older"
   ),
   (
-    "kept",
+    "cache",
     false,
     "                                          tells only of those that nobody took for so many days, and of drafts"
   ),
   (
-    "kept",
+    "cache",
     false,
     "                                          older than an hour. With --remove they go. Whatever goes is made again"
   ),
-  ("kept", false, "                                          when a command needs it."),
+  ("cache", false, "                                          when a command needs it."),
   (
     "states",
     true,
@@ -415,12 +426,12 @@ const lines: [Line] = [
   (
     "times",
     true,
-    "puckc times [--keep] [--runs n]           Time each stage of a build of std, the node and each world, with nothing kept"
+    "puckc times [--keep] [--runs n]           Time each stage of a build of std, the node and each world, with an empty"
   ),
   (
     "times",
     true,
-    "                                          from before and then with what that kept, as the least of n builds (default 7). Say"
+    "                                          cache and then with what that cached, as the least of n builds (default 7). Say"
   ),
   (
     "times",
@@ -605,6 +616,11 @@ const lines: [Line] = [
     false,
     "                                          takes another one, or a block, has no code by itself: then it says who calls it."
   ),
+  (
+    "ask",
+    false,
+    "                                          With --called, a module, or `std` for the library, makes all that it exports."
+  ),
   ("rename", false, "puckc rename <name> <new> [<path>... [--and <path>...]...]"),
   (
     "rename",
@@ -683,7 +699,7 @@ const lines: [Line] = [
   (
     "reference",
     false,
-    "                                          source directories. Start at index.md. Pages are kept, and made again"
+    "                                          source directories. Start at index.md. Pages are cached, and made again"
   ),
   (
     "reference",
@@ -912,6 +928,18 @@ const lines: [Line] = [
     false,
     "                                          Time it with the calls of one function in another inside, or apart."
   ),
+  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search"),
+  (
+    "measure",
+    false,
+    "                                          Time it with each jump that goes one of many ways through a table with"
+  ),
+  (
+    "measure",
+    false,
+    "                                          a distance for each number, through one of bytes in front of the"
+  ),
+  ("measure", false, "                                          distances, or by compared jumps alone."),
   ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
   (
     "measure",
@@ -1003,9 +1031,16 @@ Each command also takes
                                           have two threads each, and more than all of those count as all. The number
                                           changes the time and never the result. PUCK_CORES=k says so for every
                                           command.
-  --kept-at <dir>                         Keep what the next command can take in <dir> and not in the folder c beside
-                                          what is made. Several checkouts and commands can share it at the same time.
-                                          PUCK_KEPT_AT=<dir> says so for every command.
+  --cache-at <dir>                        Have the build cache, which is what the next command can take, in <dir> and
+                                          not in the folder `cache` beside what is made. Several checkouts and
+                                          commands can share it at the same time. PUCK_CACHE_AT=<dir> says so for
+                                          every command.
+  --cache-report                          Say what was made and what the cache had, and how long each phase took.
+  --cache-verify                          Make again what the cache has, compare, and stop where that differs. It says
+                                          what --cache-report does too.
+  --cache-fault                           Do the same with one word of the cache changed first, to see that this is
+                                          found out. PUCK_CACHE=report, verify or fault say these three for every
+                                          command.
 
 """
 

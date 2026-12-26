@@ -28,9 +28,13 @@ export positional fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f
   let gate = &Gate(gate_at(index))
   // Increment pins before reading closing so a swap that observes zero pins forces this call to see closing != 0.
   atomic_add(u64, address(s.pins), 1)
+  // Each of the two is read behind the pin and in this order, and the target behind both: a target that is read
+  // sooner can be one of a node that is gone.
+  let closing = load_acquire(u32, address(s.closing))
+  let open = load_acquire(u32, address(gate.open))
   let target = gate.target
   var result = gate.closed
-  if s.closing == 0 and gate.open != 0 and target != null {
+  if closing == 0 and open != 0 and target != null {
     result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
     if gate.class & 0x100 == 0 { result = 0 }
   }

@@ -220,6 +220,7 @@ state {
   maps_used: u32 in 0..=maps_most = 0  // How many of those have been in use.
   objects: [Object; objects_most] = 0
   objects_used: u32 in 0..=objects_most = 0
+  data: [Object; Boots.given_most] = 0     // What data is given ([open_all_data]).
   retiring: u32 = 0                 // Plans that wait for frames to release them.
   spans: [Spans; 2] = 0             // What is in use of each [Pool].
   retiring_most: u32 = 0            // With so many of them the next offers wait too.
@@ -266,17 +267,23 @@ state {
   code: [u8; 32] = 0  // The digest of the code table of the node itself.
 }
 
-// What the threads find without the node's state.
+// What the threads find without the node's state. The launcher has 64 bytes for a cell, and the next one is behind that
+// (`spec/abi.md` §7).
 struct Shared {
   boot: ptr        // The boot record.
   wake: ptr        // The host's [wake], for [watch].
-  data: [Object; Boots.given_most]     // What data is given, by digest. It is open as long as the node runs.
+  data: ptr        // The node's table of data.
   scratch: Piece   // The pool. It begins with the ring of device events, the [Replaying], the [Stages.Stage] and the window's `Frames.Area`.
   saves: Piece     // The pool.
 }
 cell shared
 
 fn boot() -> ptr { return Shared(address(shared)).boot }
+example { size(Shared) <= 64 }
+// What data is given, by digest. It is there from the start of [run] on, and open as long as the node runs.
+fn data_table() -> &[Object] where length(result) == Boots.given_most {
+  return view_from_pointer(&[Object], Shared(address(shared)).data, Boots.given_most)
+}
 fn follows() -> bool { return Boots.follow(boot = &Boots.Boot(boot())) }
 fn stands_beside() -> bool { return Boots.Boot(boot()).flags & Boots.beside != 0 }
 fn is_apart() -> bool { return Boots.Boot(boot()).flags & Boots.apart != 0 }
@@ -1596,14 +1603,14 @@ positional fn put_data(line: &Texts.Writer, at: u64, p: &Plans.Plan, state: [u8]
 
 // Returns the number in the shared table of the data with this digest that is open, or none.
 positional fn open_data(digest: [u8]) -> u32 in 0..Boots.given_most? {
-  let all = &Shared(address(shared)).data
+  let all = data_table()
   return first(for i in 0..Boots.given_most where all[i].users != 0 and all[i].name[..] == digest)
 }
 
 // Opens all data that is given, before any world runs. What cannot be read is as if it were not given.
 positional fn open_all_data(host: Host) {
   let given = Boots.Boot(boot()).data()
-  let all = &Shared(address(shared)).data
+  let all = data_table()
   for i in 0..min(length(given), Boots.given_most) {
     if open_data(given[i].digest) != none { continue }
     let count = stack(8)
@@ -1622,7 +1629,7 @@ positional fn open_all_data(host: Host) {
 // Has the modules of the plan see the data whose digests [state] has.
 positional fn show_data(w: &World, g: &Generation, p: &Plans.Plan, state: [u8]) {
   let data = p.data
-  let all = &Shared(address(shared)).data
+  let all = data_table()
   let envs = ptr(w.around[g.around].memory.at)
   for i in 0..length(data) bound 65535 {
     let held = state[data[i].offset..data[i].offset + 32] else { return }
@@ -4194,6 +4201,7 @@ positional fn hear_people(node: &State, now: u32) {
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot
+  Shared(address(shared)).data = address(node.data)
   let bad = begin(host, &node)
   if length(bad) != 0 {
     log(host, bad)
@@ -4266,6 +4274,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // Saves each world that advanced at least one tick during this run, as it is now (`spec/input.md` §4). Of a replay the store
 // alone keeps the checkpoint.
 positional fn save_last(host: Host, node: &State) {
+  if is_apart() and not follows() { return }      // Whoever watches a replay keeps nothing of it.
   node.saver.count = 0
   node.add_gone()
   let all = stack(AtomicBitSets.Walk)

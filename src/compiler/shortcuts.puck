@@ -179,7 +179,11 @@ positional fn shorten(r: &Revisions.Revision) -> bool? {
     var next: u32 = i + 1
     if o.code == .jump {
       next = s.place(o.number)
-    } else if s.r.at(next).code != .label or o.code == .label or o.code == .leave or o.code == .fault {
+    } else if s.r.at(next).code != .label
+        or o.code == .label
+        or o.code == .leave
+        or o.code == .fault
+        or o.code == .last_way {
       continue
     }
     let way = s.follow(i, next, false)
@@ -467,7 +471,11 @@ positional fn compared(s: &Search, o: Operations.Operation, from: u32, at: u32) 
 
 // Whether other paths come in at `i`, so that what stands before it may not have run.
 positional fn starts(o: Operations.Operation, i: u32, from: u32) -> bool {
-  return o.code == .label or o.code == .leave or o.code == .fault or (o.code == .jump and i != from)
+  return o.code == .label
+      or o.code == .leave
+      or o.code == .fault
+      or o.code == .last_way
+      or (o.code == .jump and i != from)
 }
 
 // The constant that `value` holds where the path leaves operation `from`, by its jump or past it.
@@ -592,8 +600,10 @@ positional fn drop_unread(r: &Revisions.Revision) -> bool {
         let kept = r.keep(i, (v) { BitSets.contains(of = live, number = wrap(u32(v))) })
         if kept == 0 { r.drop(i) }
         if kept != o.defines {
-          for d in r.defines(o) { BitSets.remove(from = live, number = wrap(u32(d.value))) }
-          for u in r.uses(r.at(i)) { if u.value >= 0 { BitSets.add(to = live, number = wrap(u32(u.value))) } }
+          for d in r.defines(o) { let _ = BitSets.remove(from = live, number = wrap(u32(d.value))) }
+          for u in r.uses(r.at(i)) {
+            if u.value >= 0 { let _ = BitSets.add(to = live, number = wrap(u32(u.value))) else { return false } }
+          }
           continue
         }
       }

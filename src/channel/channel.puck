@@ -1,7 +1,7 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, Cas, ChannelDownloads, Cpu, Faults, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, TickEnvs
-import Cas
+raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, StoreLocks, StorePaths, TickEnvs
 import ChannelDownloads
+import ContentStore
 import FramePrograms
 import Keys
 import Lists
@@ -19,6 +19,7 @@ import Serving
 import Sha256
 import Shell
 import Signing
+import StorePaths
 import Texts
 import Views
 
@@ -120,8 +121,8 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   }
   let path = m.whole(folder)
   Shell.make_folders(m.room.joined([path, "/"]))
-  Cas.set_root(at = address(m.room.joined([path, "\0"])))
-  if Cas.enter(create = true) != .good or not Cas.make_folder("/objects", "") {
+  StorePaths.set_root(at = address(m.room.joined([path, "\0"])))
+  if ContentStore.enter(create = true) != .good or not StorePaths.make_folder("/objects", "") {
     return refuse("cannot use the store `", path, "`")
   }
   if Serving.open(start = start, root = key, ipv4 = to.ipv4, port = to.port) == none {

@@ -1056,6 +1056,74 @@ positional fn draw_input(i: &Inputs, r: &Supplies.Supply, d: &Dice, nth: u64, is
   }
 }
 
+// ---- Secrets
+
+// Whether the number of [one] is a secret by its type.
+positional fn is_hidden(c: &Checking.Checking, one: Item) -> bool {
+  return not one.many and c.row(one.type).is.marks & .secret != .none
+}
+
+/// Whether some number of the inputs is a secret by its type: a parameter, a member of one, or an element of an array
+/// or of a view.
+export positional fn hides(c: &Checking.Checking, i: &Inputs) -> bool {
+  return any(for one in i.items.used() { is_hidden(&c, one) }) or any(for one in i.inner.used() { is_hidden(&c, one) })
+}
+
+// What the seed of the secrets that are drawn anew has, so that they are others than those of the inputs.
+const anew: u64 = 1 << 57
+
+/// In how many ways [with_other_secrets] makes other secrets.
+export const other_ways: u32 = 4
+
+/// Has [to] be [from] with other secrets ([hides]), the same ones each time for one [nth]. What is public stays, and so
+/// does the length of each view. The secrets are drawn anew, or by [nth] all of them are the first of them, as two tags
+/// are that are the same, or all are the least number of their type, or all the greatest: what a function does only for
+/// such secrets shows beside an input that was drawn. Returns `false` if no secret came out as another number, or the
+/// facts do not allow what was made.
+export positional fn with_other_secrets(
+  c: &Checking.Checking,
+  i: &Inputs,
+  r: &Supplies.Supply,
+  from: &Input,
+  nth: u64,
+  to: &Input,
+) -> bool {
+  let d = stack(Dice)
+  for again in 0..most_again {
+    // The ways that draw nothing are tried once, and then the secrets are drawn.
+    let way = if again == 0 then nth % other_ways else 0
+    d.chance = SplitMix64.Stream(seed = wrap(nth + (u64(again) << 40)) | anew)
+    d.last = 0
+    Edited.empty(&d.near, true)
+    copy(&r, &from, &to)
+    var differs = false
+    var is_first = true
+    var first: u256 = 0
+    for k in 0..i.items.count {
+      let one = i.items.get(k) else { break }
+      let run = to.runs.get(k) else { break }
+      for n in 0..run.count {
+        let part = if one.many then (i.inner.get(i64(one.element.at) + n % max(one.element.count, 1)) else Item())
+            else one
+        if not is_hidden(&c, part) { continue }
+        let at = i64(run.at) + n
+        let was = to.numbers.get(at) else 0
+        if is_first { first = was }
+        is_first = false
+        let now = if way == 1 then within(part, first)
+            else if way == 2 then part.low
+            else if way == 3 then wrap(part.low + part.span)
+            else draw(&i, &r, &d, part)
+        if now != was { differs = true }
+        let _ = to.numbers.set(index = at, item = now)
+      }
+    }
+    if differs and allows(&i, &to) { return true }
+    if r.short { return false }
+  }
+  return false
+}
+
 /// How many inputs [input] draws at first. A number alone begins with all that are known.
 export positional fn first_draws(i: &Inputs) -> u64 {
   let first = i.items.get(0) else { return 0 }

@@ -17,6 +17,7 @@ import WasmBytes
 /// and [leave] its `return`.
 export enum Op: u16 {
   unreachable = 0x00 block = 0x02 loop = 0x03 branch = 0x04 otherwise = 0x05 end = 0x0B br = 0x0C br_if = 0x0D
+  br_table = 0x0E
   leave = 0x0F call = 0x10 call_indirect = 0x11 drop = 0x1A select = 0x1B
   local_get = 0x20 local_set = 0x21 local_tee = 0x22 global_get = 0x23 global_set = 0x24
   i32_load = 0x28 i64_load = 0x29 f32_load = 0x2A i32_load8_s = 0x2C i32_load8_u = 0x2D i32_load16_s = 0x2E
@@ -63,7 +64,9 @@ export enum Op: u16 {
   i64x2_sub = 0xFDD1 i64x2_mul = 0xFDD5 i64x2_eq = 0xFDD6 i64x2_gt_s = 0xFDD9
   i64x2_extmul_low_i32x4_s = 0xFDDC i64x2_extmul_high_i32x4_s = 0xFDDD i64x2_extmul_low_i32x4_u = 0xFDDE
   i64x2_extmul_high_i32x4_u = 0xFDDF
-  i32_atomic_load = 0xFE10 i64_atomic_load = 0xFE11 i32_atomic_rmw_add = 0xFE1E i64_atomic_rmw_add = 0xFE1F
+  i32_atomic_load = 0xFE10 i64_atomic_load = 0xFE11 i32_atomic_load8_u = 0xFE12 i32_atomic_load16_u = 0xFE13
+  i32_atomic_store = 0xFE17 i64_atomic_store = 0xFE18 i32_atomic_store8 = 0xFE19 i32_atomic_store16 = 0xFE1A
+  i32_atomic_rmw_add = 0xFE1E i64_atomic_rmw_add = 0xFE1F
   i32_atomic_rmw_xchg = 0xFE41 i64_atomic_rmw_xchg = 0xFE42 i32_atomic_rmw_cmpxchg = 0xFE48
   i64_atomic_rmw_cmpxchg = 0xFE49
 }
@@ -80,6 +83,7 @@ export enum Form: u8 {
   two = 7     /// Two numbers: a type and a table.
   bytes = 8   /// Sixteen bytes: a `v128`, or the lanes of a shuffle.
   lane = 9    /// The number of a lane.
+  labels = 10  /// How many labels there are, those, and one more for all other numbers.
 }
 
 /// The type of a block without results.
@@ -93,8 +97,9 @@ export positional struct Rule { op: Op name: [u8] form: Form takes: [u8] gives: 
 export const all: [Rule] = [
   (.unreachable, "unreachable", .plain, "*", ""), (.block, "block", .block, "*", ""), (.loop, "loop", .block, "*", ""),
   (.branch, "if", .block, "*", ""), (.otherwise, "else", .plain, "*", ""), (.end, "end", .plain, "*", ""),
-  (.br, "br", .number, "*", ""), (.br_if, "br_if", .number, "*", ""), (.leave, "return", .plain, "*", ""),
-  (.call, "call", .number, "*", ""), (.call_indirect, "call_indirect", .two, "*", ""), (.drop, "drop", .plain, "*", ""),
+  (.br, "br", .number, "*", ""), (.br_if, "br_if", .number, "*", ""), (.br_table, "br_table", .labels, "*", ""),
+  (.leave, "return", .plain, "*", ""), (.call, "call", .number, "*", ""),
+  (.call_indirect, "call_indirect", .two, "*", ""), (.drop, "drop", .plain, "*", ""),
   (.select, "select", .plain, "*", ""), (.local_get, "local.get", .number, "*", ""),
   (.local_set, "local.set", .number, "*", ""), (.local_tee, "local.tee", .number, "*", ""),
   (.global_get, "global.get", .number, "*", ""), (.global_set, "global.set", .number, "*", ""),
@@ -206,6 +211,11 @@ export const all: [Rule] = [
   (.i64x2_extmul_low_i32x4_u, "i64x2.extmul_low_i32x4_u", .plain, "vv", "v"),
   (.i64x2_extmul_high_i32x4_u, "i64x2.extmul_high_i32x4_u", .plain, "vv", "v"),
   (.i32_atomic_load, "i32.atomic.load", .place, "l", "i"), (.i64_atomic_load, "i64.atomic.load", .place, "l", "l"),
+  (.i32_atomic_load8_u, "i32.atomic.load8_u", .place, "l", "i"),
+  (.i32_atomic_load16_u, "i32.atomic.load16_u", .place, "l", "i"),
+  (.i32_atomic_store, "i32.atomic.store", .place, "li", ""), (.i64_atomic_store, "i64.atomic.store", .place, "ll", ""),
+  (.i32_atomic_store8, "i32.atomic.store8", .place, "li", ""),
+  (.i32_atomic_store16, "i32.atomic.store16", .place, "li", ""),
   (.i32_atomic_rmw_add, "i32.atomic.rmw.add", .place, "li", "i"),
   (.i64_atomic_rmw_add, "i64.atomic.rmw.add", .place, "ll", "l"),
   (.i32_atomic_rmw_xchg, "i32.atomic.rmw.xchg", .place, "li", "i"),
@@ -250,7 +260,9 @@ export struct Next {
   takes: [u8] = ""  /// As its [Rule] says.
   gives: [u8] = ""
   number: u64 = 0  /// The number, or the bits of the constant.
-  more: u64 = 0  /// The second one: of a place the bytes behind the address.
+  /// The second one: of a place the bytes behind the address, and of labels how many stand in [bytes] in front of the
+  /// last one, which is the number.
+  more: u64 = 0
   bytes: [u8] = ""
 }
 
@@ -285,6 +297,15 @@ export positional fn next(b: &Readers.Reader, made: &Next) {
       made.more = b.leb(32)
     }
     bytes { made.bytes = b.take(16) }
+    labels {
+      made.more = b.leb(32)
+      made.bytes = b.rest
+      for _ in 0..made.more bound greatest(u32) {
+        if b.rest == "" or b.cut { break }
+        let _ = b.leb(32)
+      }
+      made.number = b.leb(32)
+    }
   }
 }
 

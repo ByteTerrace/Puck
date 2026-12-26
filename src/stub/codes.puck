@@ -2,7 +2,10 @@
 /// file that names the table for this processor. Nothing is trusted because such a file says it: the table has to have
 /// that digest, and to name the plan and the processor itself ([Plan.read]).
 raw module Codes
-import Cas
+import ContentStore
+import DurableFiles
+import FileAccess
+import StorePaths
 import ChannelDownloads
 import Os
 import PlanDigests
@@ -47,10 +50,10 @@ export fn note_release(text: [u8], name: ptr) -> bool {
 // Has the plan be found by its rules. One that is not here yet is not looked for by them either.
 fn note_rules(plan: [u8; 32]) -> bool {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(folder = .objects, name = plan, to = &opened) != .good { return true }
+  if ContentStore.open_object(folder = .objects, name = plan, to = &opened) != .good { return true }
   let rules = stack([u8; 32])
   PlanDigests.rules(plan = opened.rest, out = rules)
-  Cas.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return note(folder = of_rules, from = rules, to = plan)
 }
 
@@ -58,22 +61,22 @@ fn note_rules(plan: [u8; 32]) -> bool {
 fn note(folder: [u8], from: [u8; 32], to: [u8; 32]) -> bool {
   let there = stack([u8; 32])
   if leads(folder = folder, from = from, to = there) and there == to { return true }
-  let path = Cas.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; 1024]))
   let text = stack([u8; 65])
   let w = stack(Texts.Writer(to = text))
   w.write_hex(to)
   w.write("\n")
-  let has_folder = if folder == of_rules then Cas.make_folder("/rules", "")
-      else Cas.make_folder("/code", "") and Cas.make_folder(folder[0..sat(length(folder) - 1)], "")
-  return has_folder and Cas.write_file(path = path, bytes = text, runs = false)
+  let has_folder = if folder == of_rules then StorePaths.make_folder("/rules", "")
+      else StorePaths.make_folder("/code", "") and StorePaths.make_folder(folder[0..sat(length(folder) - 1)], "")
+  return has_folder and DurableFiles.write_file(path = path, bytes = text, runs = false)
 }
 
 fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
-  let path = Cas.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; 1024]))
   let file = stack(Texts.Cursor)
-  if Cas.read_file(path = path, most = 1024, to = &file) != .good { return false }
+  if FileAccess.read_file(path = path, most = 1024, to = &file) != .good { return false }
   let good = Texts.read_hex(text = file.rest[0..64] else "", to = to)
-  Cas.drop(file = file.rest)
+  FileAccess.drop(file = file.rest)
   return good
 }
 
@@ -89,7 +92,7 @@ export fn find(plan: [u8; 32], to: &[u8; 32]) -> bool {
   if release == null { return false }
   let manifest = stack(Texts.Cursor)
   let name = view_from_pointer([u8], release, 32)
-  if Cas.open_object(folder = .objects, name = name, to = &manifest) != .good { return false }
+  if ContentStore.open_object(folder = .objects, name = name, to = &manifest) != .good { return false }
   let lines = stack(Texts.Cursor(rest = manifest.rest))
   let line = stack(Release.Listed)
   var found = false
@@ -98,7 +101,7 @@ export fn find(plan: [u8; 32], to: &[u8; 32]) -> bool {
       found = walk(plan = plan, to = to)
     }
   }
-  Cas.drop(file = manifest.rest)
+  FileAccess.drop(file = manifest.rest)
   // It works without the file too, only slower.
   if found { let _ = note(folder = of_code(), from = plan, to = to) }
   return found
@@ -116,7 +119,7 @@ fn walk(plan: [u8; 32], to: &[u8; 32]) -> bool {
     let before = table.rest[before_at..after_names] else ""
     let goes_on = not is_it and length(before) == 32
     if length(before) == 32 and goes_on { Views.copy(to = to, from = before) }
-    Cas.drop(file = table.rest)
+    FileAccess.drop(file = table.rest)
     if not goes_on { return is_it }
   }
   return false

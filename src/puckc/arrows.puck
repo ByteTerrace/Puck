@@ -2,8 +2,8 @@
 /// cost, and how many calls became the right one. `puckc proofs` and the pages of `puckc reference` show it. Of the
 /// functions with such lines `puckc proofs` also shows every call, and why one stayed as it is ([Swaps.Stays]).
 raw module Arrows
-import KeptModules
-import KeptProofs
+import CachedModules
+import CachedProofs
 import Lists
 import Pir
 import Priced
@@ -50,14 +50,14 @@ export struct Called {
 /// calls.
 export positional fn list_of(
   r: &Supplies.Supply,
-  made: &KeptModules.Made,
+  made: &CachedModules.Made,
   name: [u8],
   source: u32,
   uses: [Use],
   to: &Lists.List(Row),
 ) {
-  let facts = stack(Lists.List(KeptProofs.Fact))
-  KeptProofs.read_facts(&r, made.facts, &facts)
+  let facts = stack(Lists.List(CachedProofs.Fact))
+  CachedProofs.read_facts(&r, made.facts, &facts)
   for one in facts.used() {
     let row = stack(Row)
     row.source = source
@@ -83,7 +83,7 @@ export positional fn list(r: &Supplies.Supply, s: &Sessions.Session, to: &Lists.
   count(&r, &s, &uses, true, &calls)
   for part in s.parts.used() {
     if part.made == 0 { continue }
-    list_of(&r, &KeptModules.made_at(part.made)[0], part.name, part.source, uses.used(), &to)
+    list_of(&r, &CachedModules.made_at(part.made)[0], part.name, part.source, uses.used(), &to)
   }
   for k in 0..calls.count {
     let one = calls.get(k) else { break }
@@ -127,8 +127,8 @@ positional fn count(
   let with = stack(Lists.List([u8]))
   for part in s.parts.used() {
     if part.made == 0 { continue }
-    let facts = stack(Lists.List(KeptProofs.Fact))
-    KeptProofs.read_facts(&r, KeptModules.made_at(part.made)[0].facts, &facts)
+    let facts = stack(Lists.List(CachedProofs.Fact))
+    CachedProofs.read_facts(&r, CachedModules.made_at(part.made)[0].facts, &facts)
     for one in facts.used() {
       let name = r.joined([part.name, ".", plain(one.name)])
       if not any(for it in with.used() { it == name }) { r.push(&with, name) }
@@ -137,7 +137,7 @@ positional fn count(
   for k in 0..s.parts.count {
     let part = s.parts.get(k) else { break }
     if part.made == 0 { continue }
-    let own = &KeptModules.made_at(part.made)[0]
+    let own = &CachedModules.made_at(part.made)[0]
     let m = &own.module
     var is_met = length(own.facts) != 0
     for e in m.externals.used() {

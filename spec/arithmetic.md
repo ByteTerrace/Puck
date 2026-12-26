@@ -65,7 +65,7 @@ intermediate with a typed `let` so it rounds before the surrounding expression.
   (q + ½)², breaking ties to even.
 - A quotient by a variable and a `sqrt` of `unit64` are refused where they can lie outside of
   [−2, 2) (`R007`). `sat(...)` around one, or around a sum or a product of `unit64`, says that it saturates
-  there, before the rest of the formula goes on: `a * sat(w / u)` is at most twice `a`. A `fixed64` result saturates without a word.
+  there, before the rest of the formula goes on: `a * sat(w / u)` is at most twice `a` in magnitude. A `fixed64` result saturates without a word.
 
 A stored value is a name, member, element, a lane of one of these, or the result of a call,
 conversion, `sqrt` or variable division. A constant compared with it rounds
@@ -81,7 +81,9 @@ a formula can equal, as in `x + y == 0.1`, is refused (`R017`).
 
 Only `fixed64` and `unit64` have arithmetic operators. A `fixed64` dividend
 cannot take a `unit64` divisor. Use k = 31 for `fixed32` and 63 otherwise.
-The excluded minimum of either 16-fraction-bit type gives `FIX01` or `LAY10`.
+The excluded minimum of either 16-fraction-bit type is no value, and [state](layout.md#8-restore) that has it is refused.
+The codes below are those of the checker, for source. Where a step has no result, as a division by zero, the
+[evaluator](../src/compiler/evaluator.puck) gives none, and no code.
 
 | Operation | Exact result, as a raw value |
 |---|---|
@@ -89,11 +91,11 @@ The excluded minimum of either 16-fraction-bit type gives `FIX01` or `LAY10`.
 | `sqrt a` | For `raw(a) ≥ 0`, let `n = raw(a) × S`, `r = isqrt(n)` in unbounded integers. Return `r + 1` iff `n > r × (r + 1)`, else `r`. The half-step square ends in ¼ so ties are impossible. |
 | `neg a`, `abs a` | `S_k(-raw a)`, `S_k(abs(raw a))` |
 | `mul a b` | `S_k(RNE(raw a × raw b / S))` |
-| `div a b` | `S_k(RNE(raw a × S / raw b))`; `b = 0` is refused (`FIX02`) |
+| `div a b` | `S_k(RNE(raw a × S / raw b))`; `b = 0` is refused (`R002`) |
 | `unit64 × fixed64` in either order | `fixed64` with raw `S_63(RNE(raw a × raw b / 2^62))` |
 | `wrap(a + b)`, `wrap(a - b)` on `unit64` | Keep the low 64 bits of the raw sum or difference. Crossing ±2 changes the value by four turns. |
 | `min a b`, `max a b` | the smaller, the larger |
-| `clamp x lo hi` | `min(max(x, lo), hi)`; `lo > hi` is refused (`FIX04`) |
+| `clamp x lo hi` | `min(max(x, lo), hi)`; `lo > hi` is refused (`R006`) |
 | `eq lt le gt ge ne` | scalar comparison of raw values, a `bool` |
 
 On x86, `div` and `idiv` trap if the quotient exceeds the destination range.
@@ -113,9 +115,9 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 | integer `i` → `unit64` | [Source](../src/compiler/checker/numbers.puck) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../src/compiler/evaluator.puck) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
-| fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007` in source, `FIX06` in the evaluator) or round to `i64` before `wrap` or `narrow`. |
+| fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007`) or round to `i64` before `wrap` or `narrow`. |
 | `snorm16` `v` → `fixed64` or `fixed32` | `RNE(v × 2^16 / 32767)` with `-32768` read as `-32767` (Vulkan SNORM `max(v / 32767, -1)`, so ±32767 is ±1) |
-| decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`FIX03`) |
+| decimal literal `d` (`-?[0-9]+(\.[0-9]+)?`) → fixed point | `RNE(d × S)` on the exact decimal; out of range is refused (`T002`) |
 | `fixed64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.write_fixed64` uses the shortest round-tripping decimal (up to five fractional digits), nearest with ties to even. One raw step prints `0.00002`. `Texts.rounded_fixed64` returns `RNE(value × 10^n) / 10^n` with `n` fractional digits, up to nine. `Texts.parse_fixed64` accepts up to nine fractional digits. |
 | `unit64` ↔ [decimal text](../src/std/text/texts.puck) | `Texts.decimal_unit64` does the same with up to 19 fractional digits. `Texts.parse_unit64` accepts as many and returns `RNE(d × 2^62)`. Out of range is refused. |
 | fixed point, integer or `snorm16` → `float32` | nearest `float32` to `value` (`max(v / 32767, -1)` for `snorm16`); non-`sim` only, never hashed |
@@ -152,20 +154,20 @@ The table describes individual operations. See [wide lowering](pir.md#35-integer
 `mul_wide` doubles the width of matching 64- or 128-bit source integers.
 
 Ordinary `add`, `sub` and `mul` require proof that the exact result fits
-`[MIN, MAX]` (`FIX06`). `wrap` reduces modulo 2^w and `sat` saturates to
+`[MIN, MAX]` (`R001`). `wrap` reduces modulo 2^w and `sat` saturates to
 `[MIN, MAX]`. At the signed minimum, `sat(-x)` and `sat(abs(x))` give
 `MAX` and wrapping gives `MIN`. Source `<<` keeps the low bits. PIR writes
 it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 
 | Operation | Result |
 |---|---|
-| `neg a`, `abs a` | exact `-a` and `abs(a)` on signed integers, proved in range (`FIX06` on `MIN`) |
-| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`FIX02`) and signed `MIN / -1` (`FIX07`). See [GPU remainder](pir.md#6-lowering-to-spir-v). |
+| `neg a`, `abs a` | exact `-a` and `abs(a)` on signed integers, proved in range (`R001` on `MIN`) |
+| `div a b`, `rem a b` | Quotient toward zero and `a - div(a, b) × b`. Reject zero divisors (`R002`) and signed `MIN / -1` (`R003`). See [GPU remainder](pir.md#6-lowering-to-spir-v). |
 | `min a b`, `max a b`, `clamp x lo hi` | smaller, larger, and `min(max(x, lo), hi)`. The compiler proves `lo ≤ hi` (`R006`). |
 | `and or xor not` | bitwise (or logical on `bool`) |
-| `shl.wrap a n`, `shr a n` | Keep the low `w` bits after a left shift. Right shifts extend the sign for signed integers and fill with zeros otherwise. Prove `0 ≤ n < w` (`FIX08`). |
+| `shl.wrap a n`, `shr a n` | Keep the low `w` bits after a left shift. Right shifts extend the sign for signed integers and fill with zeros otherwise. Prove `0 ≤ n < w` (`R004`). |
 | `rotl a n`, `rotr a n` | Rotate left or right by `n mod w` bits. Both operands are scalar `u32` or both `u64`. Any other type is refused, and for a number `T001` names these two. Turn a `u16` by two shifts, as in `(x << 3) \| (x >> 13)`. |
-| `isqrt a` | Return the greatest `r` of the same unsigned type with `r² ≤ a`. |
+| `isqrt a` | Return the greatest `r` of the same unsigned type with `r² ≤ a`. The type has at most 128 bits (`T001`). |
 | `bswap a` | Reverse bytes in each lane of `u16`, `u32`, `u64` or CPU `u32x4`. |
 | `popcount a`, `lzcnt a`, `tzcnt a` | Count ones, leading zeros or trailing zeros in the same unsigned type. Zero gives `0`, `w` or `w` respectively. A source can count the bits of a signed integer, which are those of the unsigned one with the same bits. |
 | `eq ne lt le gt ge` | scalar comparison (`bool`), signed or unsigned by type |
@@ -173,11 +175,11 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
 | `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
-| `rank a` | A `u64` in the order of the type of `a`. Unsigned integers keep their value, `bool` gives 0 or 1, and an enum its number. A type with a sign, also `fixed64` and `unit64`, has the sign bit of its bits turned, so its least value gives 0. |
+| `rank a` | A `u64` in the order of the type of `a`. Unsigned integers keep their value, `bool` gives 0 or 1, and an enum its number. A type with a sign, also `fixed64` and `unit64`, has the sign bit of its bits turned, and a `fixed32` is widened to `fixed64` before that. So the least signed integer and the least `unit64` give 0, the least `fixed64` gives 1 and the least `fixed32` 2^63 − 2^31 + 1. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
 | `add.carry a b c`, `sub.borrow a b c`, `mul.carry a b` | Return the low bits of `a + b + c`, `a − b − c` or `a × b` for two `u32`, `i32`, `u64` or `i64` of one type, and whether the exact result falls outside that type. Carry and borrow are `bool` in both directions. |
 | widening (`convert T`) | exact sign-extension (signed) or zero-extension (unsigned, including unsigned to wider signed) |
-| narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `FIX06`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |
+| narrowing (`wrap T`, `narrow T`) | `wrap T` keeps the low `w` bits (also emitted when a plain cast is proved in `T`'s range, `R001`); `narrow T` clamps to `[MIN, MAX]` (`sat(T(x))` in source) |
 
 ## 4. Random draws
 
@@ -214,5 +216,3 @@ The [sequential counter](../src/compiler/checker/draws.puck) faults
 before incrementing 2³² − 1. Receiver scripts partition the index by struct
 number `k`, giving `j = 65536 k + count`. Count 65535 faults. This permits
 65,536 receivers with independent per-tick draws. Timeless draws remain indexed.
-
-The draws themselves are Philox, by [Drawn](../src/compiler/drawn.puck).

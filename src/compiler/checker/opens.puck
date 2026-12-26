@@ -17,6 +17,7 @@ import Records
 import Spans
 import TellCalls
 import TellDeclared
+import TellSecrets
 import TellTypes
 import Types
 import Views
@@ -191,6 +192,14 @@ export positional fn agree(c: &Checking.Checking) {
     let to = c.functions.get(one.of) else { return }
     let has_view = has_bit(to, .compares, one.open) and c.row(one.type).traits & .holds_view != .none
     let lacks_order = has_bit(to, .ranks, one.open) and not may_rank(&c, one.type)
+    // It was checked once for all types, and would decide by what it compares: no secret is among them.
+    let asks = has_bit(to, .compares, one.open) or has_bit(to, .ranks, one.open)
+    let hides = asks and c.row(one.type).traits & (.hides | .leads) != .none
+    if hides {
+      TellSecrets.open_question(&c, one.node)
+      let _ = c.is_done((c.functions.get(one.by) else Checking.Function(outside = "")).name, false)
+      continue
+    }
     if (not has_view and not lacks_order) or not c.final_fault(one.node) { continue }
     let open = c.opens.get(to.opens.at + one.open) else 0
     if has_view {
@@ -237,6 +246,13 @@ positional fn nested_closed(
   var is = c.row(type).is
   if is.form == .open { return list(&c, with)[is.count] else type }
   if is.of != 0 { is.of = closed(&c, is.of, with) }
+  if is.form == .plain and is.marks & .follows != .none and not is_open(&c, is.of) {
+    // `secret_as(B, u32)`, where `B` is said now: a secret if that is one.
+    let hides = c.row(is.of).traits & .hides != .none
+    is.marks = is.marks & ~.follows
+    if hides { is.marks = is.marks | .secret }
+    is.of = 0
+  }
   if is.form == .maybe and Records.is_view(&c, is.of) and c.row(is.of).is.marks & .sized != .none {
     c.stop(.optional_views, 0)
   }
@@ -291,6 +307,11 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   if not c.goes_on() { return false }
   if marks & .data != .none { return true }
   if traits & .stands == .none { TellTypes.no_member_of_open(&c, node, open, type) }
+  if marks & .zeroed != .none and traits & (.hides | .leads) != .none {
+    // A function that makes zeros of an open type takes room for them from a source, which gives none for secrets.
+    TellSecrets.kept(&c, node, TellSecrets.no_room)
+    return false
+  }
   if marks & .zeroed != .none and traits & .has_zero == .none {
     TellTypes.required(&c, node, open, type, true)
   }
@@ -370,7 +391,8 @@ positional fn nested_reads(
 export positional fn bare(c: &Checking.Checking, type: u32) -> u32 {
   var is = c.row(type).is
   if is.form == .plain and is.low != 0 {
-    return c.entered(Types.Type(form = .plain, kind = is.kind, lanes = is.lanes))
+    // A secret stays one without its limits.
+    return c.entered(Types.Type(form = .plain, kind = is.kind, lanes = is.lanes, marks = is.marks & .secret))
   }
   if is.form == .view and is.marks & .sized != .none {
     is.marks = is.marks & ~.sized
@@ -455,7 +477,10 @@ positional fn nested_shape(c: &Checking.Checking, type: u32) -> u32 depth Checki
   }
   let types = &c.types[0] else { return 0 }
   let leaves = types.leaves(row.leaves)
-  if length(leaves) == 1 and row.traits & .holds == .none { return put(&c, Pir.Shape(type = leaves[0]), []) }
+  if length(leaves) == 1 and row.traits & .holds == .none {
+    let secret = row.is.form == .plain and row.is.marks & .secret != .none
+    return put(&c, Pir.Shape(type = leaves[0], secret = secret), [])
+  }
   let parts: &[u32] = c.kept.zeros(length(leaves))
   for k in 0..min(length(parts), length(leaves)) { parts[k] = put(&c, Pir.Shape(type = leaves[k]), []) }
   return put(&c, Pir.Shape(align = if row.is.form == .choice then row.align else 1), parts)

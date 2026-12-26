@@ -401,6 +401,7 @@ positional fn shape(s: &Scribe, number: u32) -> u32 depth 64 bound 1048576 {
     }
     made.align = if s.has(" align ", made.align > 1) then s.number(made.align) else 1
   } else {
+    made.secret = s.has("secret ", made.secret)
     made.type = s.type(made.type)
   }
   if s.is_writing { return number }
@@ -662,6 +663,30 @@ positional fn numbers(s: &Scribe, step: &Pir.Step, count: u32, kind: Kinds.Kind)
   }
 }
 
+// Goes over the numbers of the regions of a [Pir.Op.switch], of which equal ones beside each other stand there once.
+positional fn ways(s: &Scribe, step: &Pir.Step) {
+  let own = s.function.numbers
+  let all = s.begun(step.extra, s.module.numbers.count, own)
+  var count: u32 = 0
+  s.says("[")
+  for _ in 0..greatest(u32) {
+    if s.fault.wanted != .nothing or s.has("]", count >= all.count) { break }
+    if count > 0 { s.says(", ") }
+    let first = row(&s.module.numbers, own, wrap(all.at + count), 0)
+    var times: u32 = 1
+    while s.is_writing
+        and count + u64(times) < all.count
+        and row(&s.module.numbers, own, wrap(all.at + count + times), 0) == first bound greatest(u32) {
+      sat(times += 1)
+    }
+    let which = s.number(wrap(u32(first)))
+    if s.has(" x ", times > 1) { times = s.whole(times, 1, Pir.most_ways) }
+    for _ in 0..times { s.keep(&s.module.numbers, which) }
+    sat(count += times)
+  }
+  step.extra = Spans.Span(at = all.at, count = count)
+}
+
 // Goes over what [form] says of the step, which is number [own].
 positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
   let first = s.operand
@@ -686,6 +711,7 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
       seed { if s.marks(&step, " from ", .optional) { s.use() } }
       condition { if s.marks(&step, " while ", .optional) { s.use() } }
       other { if s.has(", ", left > 0) { s.use() } }
+      hides { if s.has(" hides ", step.shape != 0) { step.shape = s.shape(step.shape) else 0 } }
       type { s.typed(step.results.at) }
       types { s.result_types(step) }
       number { step.number = s.whole(step.number, least(i32), greatest(i32)) }
@@ -701,6 +727,12 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
         s.numbers(&step, 2, s.operand_type(first).kind)
         let _ = s.marks(&step, ", nonzero", .nonzero)
       }
+      top {
+        if s.has(" at most ", left > 0) {
+          s.use()
+          step.number = s.less(step.number)
+        }
+      }
       distances { s.distances(&step) }
       room {
         if s.value_at(step.results.at).type.kind == .ptr {
@@ -709,8 +741,12 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
         }
       }
       times {
-        if s.has(" holds ", step.holds > 0) {
-          step.holds = s.number(step.holds)
+        if s.has(" holds ", step.holds > 0 or step.shape != 0) {
+          if s.has("of ", step.shape != 0) {
+            step.shape = s.shape(step.shape) else 0
+          } else {
+            step.holds = s.number(step.holds)
+          }
           if s.has(" by ", left > 0) { s.use() }
         }
       }
@@ -739,6 +775,7 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
             else .learnt
       }
       loop { s.loop_head(&step, own) }
+      ways { s.ways(&step) }
     }
   }
 }
@@ -811,7 +848,7 @@ positional fn step(s: &Scribe, own: u32) {
   }
   let first = s.operand
   s.parts(&step, own, row.form)
-  if step.op == .branch { step.region = s.begin_region(step.region, own) }
+  if step.op == .branch or step.op == .switch { step.region = s.begin_region(step.region, own) }
   if not s.is_writing {
     step.operands = Spans.Span(at = next(first, s.function.operands), count = sat(s.operand - first))
     s.give_types(step, row.gives, first)
@@ -871,11 +908,55 @@ positional fn body(s: &Scribe) {
       owner.other = s.begin_region(owner.other, region.owner)
       let _ = s.module.steps.set(index = wrap(s.function.steps.at + region.owner), item = owner)
       s.enter(owner.other, at)
+    } else if owner.op == .switch and s.has(" or", region.beside != 0) {
+      let next = s.begin_region(region.beside, region.owner)
+      region.beside = next
+      s.set_region(own, region)
+      if not s.is_writing {
+        owner.other = next
+        let _ = s.module.steps.set(index = wrap(s.function.steps.at + region.owner), item = owner)
+      }
+      s.enter(next, at)
     } else {
       s.says("\n")
       if region.owner == Pir.nowhere { return }
     }
   }
+}
+
+// Goes over how much less than another number one is, or more for a number below 0.
+positional fn less(s: &Scribe, number: i64) -> i64 {
+  return if s.has(" less ", number != 0) then s.whole(number, least(i32), greatest(i32)) else 0
+}
+
+// Goes over a [top] of a parameter if [text] stands in front of one, or else gives none.
+positional fn top(s: &Scribe, text: [u8], top: Pir.Top) -> Pir.Top {
+  if not s.has(text, top.of != Pir.nowhere) { return Pir.Top() }
+  return Pir.Top(of = s.other_param(top.of), less = clamp(s.less(top.less)))
+}
+
+// Goes over the numbers between which a parameter of [kind] lies.
+positional fn ends(s: &Scribe, ends: Pir.Ends, kind: Kinds.Kind) -> Pir.Ends {
+  let low = s.literal(kind, ends.low)
+  s.says(" to ")
+  return Pir.Ends(is_said = true, low = wrap(u64(low)), high = wrap(u64(s.literal(kind, ends.high))))
+}
+
+// Goes over the name of the parameter [number]. It can be a later one, so where the name stands is noted until all are
+// known.
+positional fn other_param(s: &Scribe, number: u32) -> u32 {
+  if s.is_writing { return s.value(number) }
+  let there = s.at
+  s.says("%")
+  s.go(s.past(at = s.at, goes = is_name))
+  return there
+}
+
+// The parameter whose name was noted at [there] by [other_param].
+positional fn param_at(s: &Scribe, there: u32) -> u32 {
+  if there == Pir.nowhere { return there }
+  s.at = there
+  return s.value(0)
 }
 
 // Goes over parameter [number], whose row is [at].
@@ -884,6 +965,7 @@ positional fn param(s: &Scribe, at: u32) {
   var param = s.module.params.get(at) else Pir.Param()
   s.define(number, Pir.nowhere, 0)
   s.says(": ")
+  param.secret = s.has("secret ", param.secret)
   s.typed(number)
   if s.value_at(number).type.kind == .ptr {
     if s.has(" of ", param.behind != 0) {
@@ -891,17 +973,13 @@ positional fn param(s: &Scribe, at: u32) {
     } else {
       param.holds = s.holds(param.holds)
     }
+    if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) else 0 }
+    param.reads = s.has(" read", param.reads)
   }
-  if s.has(" by ", param.times != Pir.nowhere) {
-    if s.is_writing {
-      let _ = s.value(param.times)
-    } else {
-      // It can be a later parameter, so where its name stands is noted until all are known.
-      param.times = s.at
-      s.says("%")
-      s.go(s.past(at = s.at, goes = is_name))
-    }
-  }
+  if s.has(" by ", param.times != Pir.nowhere) { param.times = s.other_param(param.times) }
+  if s.has(" in ", param.ends.is_said) { param.ends = s.ends(param.ends, s.value_at(number).type.kind) }
+  param.top = s.top(" at most ", param.top)
+  if param.top.of != Pir.nowhere { param.second_top = s.top(" and ", param.second_top) }
   param.binding = s.binding(param.binding)
   s.keep(&s.module.params, param)
 }
@@ -923,17 +1001,18 @@ positional fn function(s: &Scribe, at: u32) {
     let here = s.at
     let params = s.module.params.used()
     for row in u64(f.params.at)..length(params) {
-      if params[row].times != Pir.nowhere {
-        s.at = params[row].times
-        params[row].times = s.value(0)
-      }
+      params[row].times = s.param_at(params[row].times)
+      params[row].top.of = s.param_at(params[row].top.of)
+      params[row].second_top.of = s.param_at(params[row].second_top.of)
     }
     s.at = here
   }
   s.says(" -> (")
   f.gives = s.list(span = f.gives, do = (row) {
     var outcome = s.module.outcomes.get(row) else Pir.Outcome()
+    outcome.secret = s.has("secret ", outcome.secret)
     outcome.type = s.type(outcome.type)
+    if s.has(" hides ", outcome.hides != 0) { outcome.hides = s.shape(outcome.hides) else 0 }
     outcome.binding = s.binding(outcome.binding)
     s.keep(&s.module.outcomes, outcome)
   })

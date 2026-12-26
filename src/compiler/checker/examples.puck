@@ -210,6 +210,8 @@ positional fn add(c: &Checking.Checking, test: Checking.Test, name: u32, of: Che
     row.whole = to.whole
     row.kind = to.kind
     row.lanes = to.lanes
+    // In the test of a version for a secret type the name of that type means the secret one, as in the version.
+    row.hides = to.hides
     row.type = to.type
     row.span = to.span
     own.opens = to.opens
