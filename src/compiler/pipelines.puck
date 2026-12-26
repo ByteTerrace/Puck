@@ -17,6 +17,9 @@ export struct Past { of: i64 = 0 by: i64 = 0 }
 /// The two sides of the last comparison, if `there`.
 export struct Compared { left: Past = Past() right: Past = Past() wide: bool = false there: bool = false }
 
+/// The [name] that an answer of a call has, and what it was there.
+export struct Returned { name: i64 = 0 value: Past = Past() }
+
 /// What a word of the frame holds.
 export struct Word { at: i64 = 0 value: Past = Past() there: bool = false }
 
@@ -102,6 +105,8 @@ export struct State {
   // The names of unknown values that the comparisons on the way here limit, or 0, and the most that each can be.
   limited: [i64; 32] = 0
   most_of: [i64; 32] = 0
+  returned: [Returned; 8]  // The last answers of calls,
+  returns: u32 = 0         // and how many there were.
 }
 
 /// The first name that is given out. Those before it are of the registers. An even one says nothing of its value, and
@@ -384,6 +389,25 @@ export positional fn forget(m: &Machine, s: &State) {
   s.compared = Compared()
 }
 
+/// Forgets what a call leaves in the registers that it may change, and the flags. What it returns has a name of its
+/// own, so that nothing is known of its size: that is one of this way through it, and another call can have had another
+/// one, which the counts of the jumps behind it say. As an address it stays the one that it is, so that what the caller
+/// reads there waits for the store that the call made.
+export positional fn returns(m: &Machine, s: &State) {
+  let answer = s.registers[0]
+  forget(&m, &s)
+  if is_number(answer) { return }
+  let own = there(&s, answer)
+  s.returned[s.returns % 8] = Returned(name = s.registers[0].of, value = own)
+  wrap(s.returns += 1)
+}
+
+// The address [p] by the names that the stores have.
+positional fn there(s: &State, p: Past) -> Past {
+  for one in s.returned { if one.name == p.of and p.of != 0 { return plus(one.value, p.by) } }
+  return p
+}
+
 const argument_registers: [u8; 6] = [7, 6, 2, 1, 8, 9]
 
 /// What the registers for arguments say.
@@ -443,7 +467,7 @@ export positional fn cell(s: &State, which: i64) -> Past? {
 }
 
 positional fn address(s: &State, i: &Instructions.Step) -> Where {
-  let from = if i.base == Instructions.no_register then Past(of = -1) else s.registers[i.base & 15]
+  let from = if i.base == Instructions.no_register then Past(of = -1) else there(&s, s.registers[i.base & 15])
   let by = if i.index == Instructions.no_register then Past() else s.registers[i.index & 15]
   return Where(
     of = from.of,

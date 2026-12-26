@@ -212,7 +212,7 @@ property(k: u32, near: u32 in 0..676, a: u32) {
     let nth = first_position(for end in ends where one < end) else 64
     let at = leads[nth] else 5
     let all = stack([wrap(a * 3), a >> 5, a ^ one, a / 13, ~a])
-    spread(k = one, a = a) == (if one < 20 then 1 else all[at] else 1)
+    spread(k = one, a = a) == (if one < 20 then 1 else (all[at] else 1))
   }
 }
 
