@@ -1,0 +1,434 @@
+/// Tries the console of a node as a whole (`spec/console.md`): this program is the client of `puckc mcp` and types the
+/// lines of `puckc run`. Run it at the root of the checkout, since the worlds are those of `worlds`:
+///
+///     console-trials <folder> <puckc> [--window]
+///
+/// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
+/// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about half a minute.
+raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Shell
+import Children
+import Json
+import JsonRooms
+import Lists
+import Os
+import Shell
+import Texts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+struct Bench { folder: [u8] puckc: [u8] wrong: u32 count: u32 }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 2 }
+  let all = m.arguments() else { return 2 }
+  if length(all) < 2 {
+    Shell.warn("console-trials <folder> <puckc> [--window]\n")
+    return 2
+  }
+  let b = stack(Bench)
+  b.folder = m.whole(all[0].text)
+  b.puckc = m.whole(all[1].text)
+  Shell.make_folders(m.room.joined([b.folder, "/"]))
+  try_messages(&m, &b)
+  try_worlds(&m, &b)
+  try_sessions(&m, &b)
+  try_channels(&m, &b)
+  try_replay(&m, &b)
+  try_loss(&m, &b)
+  if (all[2] else Shell.Path()).text == "--window" { try_pictures(&m, &b) }
+  Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
+  return if b.wrong == 0 then 0 else 1
+}
+
+// Notes whether [is_so] holds of [name].
+positional fn expect(m: &Shell.Shell, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
+  if is_so {
+    Shell.say(m.room.joined(["ok     ", name, "\n"]))
+    return
+  }
+  sat(b.wrong += 1)
+  let some = said[0..2000] else said
+  Shell.say(m.room.joined(["WRONG  ", name, "\n       ", some, "\n"]))
+}
+
+positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
+
+// ---- Programs with pipes
+
+struct Talk { child: Children.Child rest: Lists.List(u8) from: u32 number: u32 is_over: bool }
+
+// Starts the compiler with [words], each of which ends with a NUL. What it says to standard error goes to a file.
+positional fn begin(m: &Shell.Shell, b: &Bench, t: &Talk, words: [u8]) -> bool {
+  sat(b.count += 1)
+  let log = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt\0"])
+  let errors = Os.open_append(path = address(log))
+  let path = m.room.joined([b.puckc, "\0"])
+  let here = m.room.joined([m.here, "\0"])
+  let is_there = Children.start(address(path), words, address(here), errors, &t.child)
+  Os.close(file = errors)
+  return is_there
+}
+
+// The errors of the program that was started last.
+positional fn errors(m: &Shell.Shell, b: &Bench) -> [u8] {
+  return m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
+}
+
+positional fn put(m: &Shell.Shell, t: &Talk, line: [u8]) {
+  let _ = Os.write(file = t.child.input, bytes = m.room.joined([line, "\n"]))
+}
+
+// The next line that the program says, or nothing at its end.
+positional fn line_of(m: &Shell.Shell, t: &Talk) -> [u8] {
+  while not t.is_over unbounded {
+    let all: [u8] = t.rest.used()[t.from..] else ""
+    if let end = first_position(for c in all where c == '\n') {
+      sat(t.from += end)
+      sat(t.from += 1)
+      return m.room.copy(all[0..end])
+    }
+    let some = stack([u8; 65536])
+    let count = Os.read(file = t.child.output, to = some) else 0
+    if count == 0 { t.is_over = true }
+    let new: [u8] = some[0..count] else ""
+    m.room.push_all(&t.rest, new)
+  }
+  return ""
+}
+
+// Tells the program that nothing more comes, and returns its code. Only one that does not end by itself is ended: on
+// Linux that would take the others with it.
+positional fn close(t: &Talk) -> u32 {
+  Os.close(file = t.child.input)
+  for _ in 0..3000 {
+    if let code = Children.ended(&t.child) {
+      Os.close(file = t.child.output)
+      return code
+    }
+    Os.sleep_ms(milliseconds = 10)
+  }
+  return Children.end_all(&t.child)
+}
+
+// ---- A client of the protocol
+
+positional fn client(m: &Shell.Shell, b: &Bench, t: &Talk) -> bool {
+  if not begin(&m, &b, &t, "mcp\0") { return false }
+  let opened = ask(
+    &m,
+    &t,
+    "initialize",
+    "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"trials\",\"version\":\"1\"}}",
+  )
+  put(&m, &t, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+  return has(opened, "\"protocolVersion\":\"2025-11-25\"")
+}
+
+// Asks for [method], and returns the answer. What else comes, such as progress, is passed by.
+positional fn ask(m: &Shell.Shell, t: &Talk, method: [u8], params: [u8]) -> [u8] {
+  sat(t.number += 1)
+  let id = m.room.decimal(t.number)
+  put(
+    &m,
+    &t,
+    m.room.joined(["{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params, "}"]),
+  )
+  while true unbounded {
+    let line = line_of(&m, &t)
+    if line == "" or Json.look(line).member("id").written_as() == id { return line }
+  }
+  return ""
+}
+
+// Calls [tool] with [given] and returns the value that it answers.
+positional fn call(m: &Shell.Shell, t: &Talk, tool: [u8], given: [u8]) -> [u8] {
+  let all = ask(&m, &t, "tools/call", m.room.joined(["{\"name\":\"", tool, "\",\"arguments\":{", given, "}}"]))
+  return Json.look(all).at_pointer("/result/structuredContent").written_as()
+}
+
+// The member [name] of an argument that is a text.
+positional fn text(m: &Shell.Shell, name: [u8], of: [u8]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, m.room.joined(["\"", name, "\":"]))
+  JsonRooms.push_text(&to, of, &m.room)
+  return to.used()
+}
+
+positional fn lines(m: &Shell.Shell, t: &Talk, of: [u8]) -> [u8] { return call(&m, &t, "exec", text(&m, "lines", of)) }
+
+positional fn member(of: [u8], at: [u8]) -> [u8] { return Json.look(of).at_pointer(at).written_as() }
+
+positional fn is_done(of: [u8]) -> bool { return member(of, "/status") == "\"completed\"" }
+
+// ---- Trials
+
+const tools: [[u8]] = ["exec", "wait", "capture", "worlds", "start", "stop", "describe"]
+
+// Whatever a client sends, it gets an answer, and the next message is served.
+positional fn try_messages(m: &Shell.Shell, b: &Bench) {
+  let t = stack(Talk)
+  expect(&m, &b, "mcp: the handshake of 2025", client(&m, &b, &t), errors(&m, &b))
+  let all = ask(&m, &t, "tools/list", "{}")
+  let are_there = all(for one in tools { has(all, m.room.joined(["{\"name\":\"", one, "\""])) })
+  expect(&m, &b, "mcp: seven tools", are_there, all)
+  put(
+    &m,
+    &t,
+    "{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}",
+  )
+  let modern = line_of(&m, &t)
+  expect(&m, &b, "mcp: the revision without a handshake", has(modern, "\"supportedVersions\":[\"2026-07-28\""), modern)
+  put(&m, &t, "{\"jsonrpc\":")
+  let cut = line_of(&m, &t)
+  expect(&m, &b, "mcp: no JSON", has(cut, "-32700"), cut)
+  put(&m, &t, [0xFF, 0xFE, '{'])
+  let bytes = line_of(&m, &t)
+  expect(&m, &b, "mcp: no UTF-8", has(bytes, "-32700"), bytes)
+  let long: &[u8] = m.room.zeros(3 << 20)
+  for k in 0..length(long) { long[k] = 'a' }
+  put(&m, &t, long)
+  let most = line_of(&m, &t)
+  expect(&m, &b, "mcp: a message of 3 MiB", has(most, "longer than"), most)
+  let none_such = ask(&m, &t, "tools/call", "{\"name\":\"exce\",\"arguments\":{}}")
+  expect(&m, &b, "mcp: a tool that is not there", has(none_such, "is it `exec`?"), none_such)
+  let misspelt = call(&m, &t, "start", "\"paht\":\"worlds/slice\"")
+  expect(&m, &b, "mcp: an argument that is not there", has(misspelt, "is it `path`?"), misspelt)
+  expect(&m, &b, "mcp: it ends with its client", close(&t) == 0, errors(&m, &b))
+}
+
+positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let run = call(&m, &t, "start", "\"path\":\"worlds/harbor\",\"paused\":true,\"seed\":\"7\"")
+  expect(&m, &b, "start", is_done(run) and member(run, "/worlds/1/paused") == "true", run)
+  let own = call(&m, &t, "describe", "\"world\":\"tide\"")
+  expect(&m, &b, "describe: what a world exports", has(own, "cast(size: u32 in 1..=20)"), own)
+  let read = lines(&m, &t, "Boats.hold")
+  expect(&m, &b, "read a field", is_done(read) and member(read, "/lines/0/value") == "0", read)
+  let script = lines(&m, &t, "resume\nat(30, tide.cast(size = 20))\nwait(until = 40, world = tide)\nTide.fish")
+  let settles = is_done(script)
+      and member(script, "/lines/1/tick") == "30"
+      and member(script, "/lines/1/value") != ""
+      and member(script, "/lines/2/tick") == "40"
+      and member(script, "/lines/3/tick") == "40"
+  expect(&m, &b, "a script: at a tick, then the next", settles, script)
+  let range = lines(&m, &t, "tide.cast(size = 21)")
+  expect(&m, &b, "a number out of its range is refused as in a source", has(range, "error R015"), range)
+  let meant = lines(&m, &t, "tide.kast(size = 1)")
+  expect(&m, &b, "a name that is not there", has(meant, "is it `cast`?"), meant)
+  let over = lines(&m, &t, "at(1, tide.cast(size = 2))\nTide.fish")
+  let ends = has(over, "that tick") and has(over, "a line before it was refused")
+  expect(&m, &b, "an operation ends at what is refused", ends, over)
+  let log = lines(&m, &t, "log(20)")
+  expect(&m, &b, "the log", has(log, "accepted 0"), log)
+  let still = call(&m, &t, "capture", "")
+  expect(&m, &b, "no picture without a window", has(still, "no window"), still)
+  let late = call(&m, &t, "exec", "\"lines\":\"wait 60\\nTide.fish\",\"wait_ms\":0")
+  expect(&m, &b, "a call that outlasts its client", member(late, "/status") == "\"pending\"", late)
+  let id = member(late, "/operation")
+  let rest = call(&m, &t, "wait", m.room.joined(["\"operation\":", id]))
+  expect(&m, &b, "wait gets the rest", is_done(rest) and member(rest, "/lines/1/value") != "", rest)
+  let long = call(&m, &t, "exec", "\"lines\":\"wait 100000\\nTide.fish\",\"wait_ms\":0")
+  let ended = call(&m, &t, "wait", m.room.joined(["\"operation\":", member(long, "/operation"), ",\"cancel\":true"]))
+  expect(&m, &b, "an operation can be ended", has(ended, "somebody ended the operation"), ended)
+  let stopped = call(&m, &t, "stop", m.room.joined(["\"run\":", member(run, "/run")]))
+  expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
+  let gone = call(&m, &t, "start", "\"path\":\"src/std/text\"")
+  expect(&m, &b, "sources without a world do not start", has(gone, "declare no world"), gone)
+  let _ = close(&t)
+}
+
+// Two sessions, each with a world of its own.
+positional fn try_sessions(m: &Shell.Shell, b: &Bench) {
+  let one = stack(Talk)
+  let other = stack(Talk)
+  let _ = client(&m, &b, &one)
+  let _ = client(&m, &b, &other)
+  let first = member(call(&m, &one, "start", "\"path\":\"worlds/slice\""), "/run")
+  let second = member(call(&m, &other, "start", "\"path\":\"worlds/slice\""), "/run")
+  let all = call(&m, &one, "worlds", "")
+  let is_apart = first != second and has(all, m.room.joined(["\"run\":", first, ","])) and not has(all, second)
+  expect(&m, &b, "two sessions: neither sees the run of the other", is_apart, all)
+  let stop = call(&m, &other, "stop", m.room.joined(["\"run\":", first]))
+  expect(&m, &b, "two sessions: neither stops the run of the other", has(stop, "did not start"), stop)
+  let asked = call(&m, &other, "exec", m.room.joined(["\"lines\":\"shape.pos\",\"run\":", first]))
+  expect(&m, &b, "two sessions: nor asks it", has(asked, "no such run"), asked)
+  let _ = close(&one)
+  let still = lines(&m, &other, "shape.pos")
+  expect(&m, &b, "two sessions: one goes on when the other ends", is_done(still), still)
+  let _ = close(&other)
+}
+
+// The words of `puckc run` for the harbor, which begins at tick 0 with a known seed.
+positional fn harbor(m: &Shell.Shell, b: &Bench, out: [u8], more: [u8]) -> [u8] {
+  return m.room.joined([
+    "run\0worlds/harbor\0--headless\0--console\0--json\0--fresh\0--seed\0007\0--out\0", b.folder, "/", out, "\0", more
+  ])
+}
+
+const typed_lines: [[u8]] = [
+  "Boats.hold",
+  "step(30)",
+  "Boats",
+  "tide.water",
+  "resume at(40, tide.cast(size = 20)) pause",
+  "Boats.hold Tide.fish",
+  "tide.cast(size = 0)",
+  "nothing.here",
+  "wait(until = 3)",
+]
+
+// The same lines on standard input and by the tool come to the same, value for value.
+positional fn try_channels(m: &Shell.Shell, b: &Bench) {
+  let typed = stack(Talk)
+  let called = stack(Talk)
+  let _ = begin(&m, &b, &typed, harbor(&m, &b, "typed", "--paused\0"))
+  let _ = client(&m, &b, &called)
+  let _ = call(&m, &called, "start", "\"path\":\"worlds/harbor\",\"paused\":true,\"seed\":\"7\"")
+  for one in typed_lines {
+    put(&m, &typed, one)
+    let by_line = line_of(&m, &typed)
+    let by_tool = lines(&m, &called, one)
+    let is_same = member(by_line, "/status") == member(by_tool, "/status")
+        and member(by_line, "/lines") == member(by_tool, "/lines")
+        and member(by_line, "/why") == member(by_tool, "/why")
+        and by_line != ""
+    expect(&m, &b, m.room.joined(["both channels: ", one]), is_same, m.room.joined([by_line, "\n       ", by_tool]))
+  }
+  put(&m, &typed, "quit")
+  let _ = close(&typed)
+  let _ = close(&called)
+}
+
+// The word behind [front] in [of].
+positional fn behind(of: [u8], front: [u8]) -> [u8] {
+  let at = Texts.find(text = of, part = front) else { return "" }
+  let rest = of[at + length(front)..]
+  let end = first_position(for c in rest where c == ' ' or c == ',' or c == '\n' or c == '\r') else length(rest)
+  return rest[0..end] else ""
+}
+
+// The line of [log] that names the recording of the tide.
+positional fn tide_recording(log: [u8]) -> [u8] {
+  let all = stack(Texts.Cursor(rest = log))
+  while all.rest != "" bound greatest(u32) {
+    let line = all.read_part('\n')
+    if has(line, "world tide") and has(line, "recorded ") { return line }
+  }
+  return ""
+}
+
+// What the console asked at a tick is in the recording, so a replay with nobody at the console gives the same state.
+positional fn try_replay(m: &Shell.Shell, b: &Bench) {
+  let states = stack([[u8]; 2])
+  let chains = stack([[u8]; 2])
+  for k in 0..2 {
+    let t = stack(Talk)
+    let out = m.room.joined(["recorded-", m.room.decimal(k)])
+    let _ = begin(&m, &b, &t, harbor(&m, &b, out, "--paused\0--record\0"))
+    put(&m, &t, "resume at(5, tide.cast(size = 20)) tide.cast(size = 7) tide.cast(size = 6)")
+    let all = line_of(&m, &t)
+    expect(&m, &b, "record: the console asks beside the boats", is_done(all), all)
+    put(&m, &t, "wait(until = 100, world = tide)")
+    put(&m, &t, "quit")
+    let _ = close(&t)
+    let log = errors(&m, &b)
+    let end = behind(log, "tide tick ")
+    states[k] = behind(log, m.room.joined(["tide tick ", end, ", state "]))
+    let tape = tide_recording(log)
+    let recording = behind(tape, " ticks as ")
+    chains[k] = recording
+    if k == 1 { continue }
+    let store = m.room.joined([b.folder, "/", out, "/run/boats+tide"])
+    let to: &[u8] = m.room.zeros(1 << 16)
+    let used = replay(&m, &b, store, recording, &to)
+    expect(
+      &m,
+      &b,
+      "replay: nobody at the console, the same state",
+      states[k] != "" and has(used, m.room.joined(["state ", states[k]])),
+      m.room.joined([states[k], "\n       ", used]),
+    )
+  }
+  let is_same = states[0] == states[1] and chains[0] == chains[1]
+  expect(&m, &b, "record: the same lines at the same ticks give the same", is_same, states[1])
+}
+
+// Plays the recording [name] of the tide with the launcher in [store], longer than that goes, and returns what that said.
+positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[u8]) -> [u8] {
+  let c = stack(Children.Child)
+  let path = m.room.joined([store, "/puck", Os.suffix, "\0"])
+  let words = m.room.joined(["run\0", store, "\0--ticks\0200\0--play\0tide\0", name, "\0"])
+  let here = m.room.joined([m.here, "\0"])
+  sat(b.count += 1)
+  let log = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt\0"])
+  let errors = Os.open_append(path = address(log))
+  let is_there = Children.start(address(path), words, address(here), errors, &c)
+  Os.close(file = errors)
+  if not is_there { return "the launcher did not start" }
+  Os.close(file = c.input)
+  var used: u64 = 0
+  while true unbounded {
+    let count = Os.read(file = c.output, to = &to[min(used, length(to))..]) else 0
+    if count == 0 { break }
+    sat(used += count)
+  }
+  Os.close(file = c.output)
+  let said: [u8] = to[0..used] else ""
+  let told = m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
+  return m.room.joined([said, told])
+}
+
+// The client of a run is gone in the midst of an operation. The node keeps what came of it for the next one, and the
+// worlds that the lost session started end with it.
+positional fn try_loss(m: &Shell.Shell, b: &Bench) {
+  let node = stack(Talk)
+  let _ = begin(&m, &b, &node, "run\0worlds/harbor\0--headless\0--console\0--fresh\0--seed\0007\0")
+  put(&m, &node, "wait 1")
+  let _ = line_of(&m, &node)
+  let first = stack(Talk)
+  let _ = client(&m, &b, &first)
+  let late = call(&m, &first, "exec", "\"lines\":\"wait 100\\ntide.cast(size = 3)\",\"wait_ms\":0")
+  let own = call(&m, &first, "start", "\"path\":\"worlds/slice\"")
+  let process = Json.look(own).member("run").whole() else 0
+  let number = u32(process) else 0
+  let ran = number != 0 and Children.started_at(number) != none
+  Os.end_process(process = first.child.process)
+  let next = stack(Talk)
+  let _ = client(&m, &b, &next)
+  let id = member(late, "/operation")
+  let all = call(&m, &next, "worlds", "")
+  expect(&m, &b, "a lost session: the next one finds the operation", id != "" and has(all, id), all)
+  let rest = call(&m, &next, "wait", m.room.joined(["\"operation\":", id]))
+  expect(&m, &b, "a lost session: and what it came to", is_done(rest), rest)
+  var is_gone = false
+  for _ in 0..1500 {
+    is_gone = Children.started_at(number) == none
+    if is_gone { break }
+    Os.sleep_ms(milliseconds = 10)
+  }
+  expect(&m, &b, "a lost session: its own worlds end", ran and is_gone, own)
+  let _ = close(&next)
+  let _ = close(&first)
+  put(&m, &node, "quit")
+  let _ = close(&node)
+}
+
+// The picture of a tick is the same in two runs, and the client gets it as a PNG.
+positional fn try_pictures(m: &Shell.Shell, b: &Bench) {
+  let names = stack([[u8]; 2])
+  for k in 0..2 {
+    let t = stack(Talk)
+    let _ = client(&m, &b, &t)
+    let run = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"window\":true,\"paused\":true,\"seed\":\"7\"")
+    let _ = lines(&m, &t, "resume")
+    let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":120}}")
+    let file = member(all, "/result/structuredContent/lines/0/value/file")
+    names[k] = file[sat(length(file) - 20)..]
+    let is_picture = has(member(all, "/result/content/1/data"), "\"iVBORw0KGgo") and has(file, "slice-120-")
+    expect(&m, &b, "a picture of a tick", is_picture, m.room.joined([run, all]))
+    let _ = close(&t)
+  }
+  expect(&m, &b, "a picture: the same tick shows the same", names[0] != "" and names[0] == names[1], names[1])
+}
