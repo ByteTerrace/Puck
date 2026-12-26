@@ -27,6 +27,7 @@ import Costs
 import Instructions
 import Interpreter
 import Listing
+import Linker
 import Lists
 import Memory
 import Merged
@@ -661,7 +662,8 @@ export positional fn make(
       } else if made.why == "" {
         made.why = trouble(&b.cost, &room)
       }
-      if let one = b.cost.placed[place] { made.bytes = wrap(u32(min(length(one.piece.bytes), 1 << 30))) }
+      let linked = if c.isa(b.image) == 2 then &c.upper else &c.desk.linked
+      made.bytes = wrap(u32(min(Linker.bytes_from(&room, &linked, place), 1 << 30)))
     }
     let _ = b.sides.set(index = k, item = made)
   }

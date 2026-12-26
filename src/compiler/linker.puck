@@ -898,6 +898,63 @@ positional fn align(room: &Supplies.Supply, of: &Lists.List(u8), to: u64, with: 
   while to != 0 and of.count % max(to, 1) != 0 and not room.short bound 4096 { room.push(&of, with) }
 }
 
+/// The bytes of the function at [place] of [Linked.functions] and of all that it reaches.
+export positional fn bytes_from(room: &Supplies.Supply, linked: &Linked, place: u32) -> u64 {
+  let met: &[bool] = room.zeros(linked.functions.count)
+  let open = stack(Lists.List(u32))
+  room.push(&open, place)
+  var all: u64 = 0
+  while open.count != 0 bound nowhere {
+    let at = open.pop() else { break }
+    let was = met[at] else true
+    if was { continue }
+    met[at] = true else { continue }
+    let one = &linked.functions.used()[at] else { break }
+    all = sat(all + length(one.piece.bytes))
+    let fixups = one.piece.fixups
+    for x in fixups {
+      let next = entry(&linked.placed_at, x.symbol)
+      if x.called and next != 0 { room.push(&open, next - 1) }
+    }
+  }
+  return all
+}
+
+positional fn sample_of(bytes: [u8], fixups: [Fixup]) -> Placed {
+  let piece = Piece(
+    name = 0,
+    bytes = bytes,
+    steps = [],
+    changes = [],
+    fixups = fixups,
+    constants = [],
+    told = [],
+    line = 16,
+    frame = 0,
+    differs = false,
+    points = false,
+    row = 0,
+  )
+  return Placed(piece = piece, offset = 0, stands = true, stack = 0, outside = Spans.Span(), cycle = 0)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // The first calls the second twice, which calls itself. Nobody calls the third.
+  let call = Fixup(at = 0, next = 0, past = 0, symbol = 5, sort = .function, called = true)
+  let calls = room.copy([call, call])
+  let linked = stack(Linked)
+  room.push(&linked.functions, sample_of("eleven byte", calls))
+  room.push(&linked.functions, sample_of("four", calls[0..1]))
+  room.push(&linked.functions, sample_of("three", calls[0..0]))
+  for _ in 0..5 { room.push(&linked.placed_at, 0) }
+  room.push(&linked.placed_at, 2)
+  bytes_from(&room, &linked, 0) == 15 and bytes_from(&room, &linked, 1) == 4 and bytes_from(&room, &linked, 2) == 5
+}
+
 /// Makes and places the functions that [roots] reach, for the target that [Linker.target] says. What [store] has of
 /// their code is not made again. Returns `false` with what is wrong in [told], which begins with its code.
 export positional fn link(
