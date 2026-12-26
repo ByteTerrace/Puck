@@ -18,7 +18,7 @@
 /// [Cost.elements] is how often such loops run.
 module Costs
 import Arenas
-import BitSets
+import BitWords
 import Cores
 import Instructions
 import Linker
@@ -471,16 +471,16 @@ positional fn jumps(c: &Cost, set: u32) -> &[u64] {
 }
 
 positional fn has(c: &Cost, set: u32, number: u32) -> bool {
-  return BitSets.contains(of = c.jumps(set), number = wrap(number - 1))
+  return BitWords.contains(of = c.jumps(set), number = wrap(number - 1))
 }
 
 // A jump that comes behind as many as a set has bits for stands in none, and [rarer] asks for none of these.
 positional fn add(c: &Cost, set: u32, number: u32) {
-  let _ = BitSets.add(to = &c.jumps(set), number = wrap(number - 1)) else { return }
+  let _ = BitWords.add(to = &c.jumps(set), number = wrap(number - 1)) else { return }
 }
 
 positional fn add_all(c: &Cost, set: u32, more: u32) {
-  BitSets.union_with(to = &c.jumps(set), other = c.jumps(more)) else { return }
+  BitWords.union_with(to = &c.jumps(set), other = c.jumps(more)) else { return }
 }
 
 // A state that nobody uses, from 1. Where there is none left the last one is used twice, and without memory it is 0.
@@ -632,7 +632,7 @@ positional fn block(c: &Cost, at: u32) -> Block { return c.blocks.get(at) else B
 
 positional fn bit(c: &Cost, first: u32, base: u32, at: u32) -> bool {
   if at == nowhere or at < base { return false }
-  return BitSets.contains(of = c.bits.used()[first..] else [], number = at - base)
+  return BitWords.contains(of = c.bits.used()[first..] else [], number = at - base)
 }
 
 positional fn is_inside(c: &Cost, l: Loop, at: u32) -> bool { return c.bit(l.inside, l.base, at) }
@@ -640,7 +640,7 @@ positional fn is_inside(c: &Cost, l: Loop, at: u32) -> bool { return c.bit(l.ins
 // Without memory there is no word for it, which [graph] says.
 positional fn set_bit(c: &Cost, first: u32, base: u32, at: u32) {
   let bits = &c.bits.used()[first..] else { return }
-  let _ = BitSets.add(to = bits, number = sat(at - base)) else { return }
+  let _ = BitWords.add(to = bits, number = sat(at - base)) else { return }
 }
 
 struct Edge { from: u32 next: u32 }

@@ -235,16 +235,16 @@ const shapes: [Shape] = [
     does = .queued,
     text = "let l = stack(Queues.Queue(#t))\n  for x in #a { if not l.push(x) { break } }\n  let x = l.pop() else { return 9999 }\n  for i in 0..min(length(#a), 32) { #a[i] = l.items[i] }\n  return wrap(u32(x))",
   ),
-  Shape(does = .set_is_empty, text = "return if BitSets.is_empty(of = #a) then 1 else 2", of = .words),
-  Shape(does = .set_count, text = "return BitSets.count(of = #a)", of = .words),
-  Shape(does = .set_first, text = "return BitSets.first(of = #a) else 99999", of = .words),
-  Shape(does = .set_next, text = "return BitSets.next(of = #a, after = #d * 97) else 99999", of = .words),
-  Shape(does = .set_intersects, text = "return if BitSets.intersects(a = #a, b = #b) then 1 else 2", of = .words),
-  Shape(does = .set_is_subset, text = "return if BitSets.is_subset(a = #b, of = #a) then 1 else 2", of = .words),
-  Shape(does = .set_intersection_count, text = "return BitSets.intersection_count(a = #a, b = #b)", of = .words),
-  Shape(does = .set_union, text = "BitSets.union_with(to = #a, other = #b) else { return 3 }\n  return 0", of = .words),
-  Shape(does = .set_intersection, text = "BitSets.intersect_with(of = #a, other = #b)\n  return 0", of = .words),
-  Shape(does = .set_difference, text = "BitSets.difference_with(from = #a, other = #b)\n  return 0", of = .words),
+  Shape(does = .set_is_empty, text = "return if BitWords.is_empty(of = #a) then 1 else 2", of = .words),
+  Shape(does = .set_count, text = "return BitWords.count(of = #a)", of = .words),
+  Shape(does = .set_first, text = "return BitWords.first(of = #a) else 99999", of = .words),
+  Shape(does = .set_next, text = "return BitWords.next(of = #a, after = #d * 97) else 99999", of = .words),
+  Shape(does = .set_intersects, text = "return if BitWords.intersects(a = #a, b = #b) then 1 else 2", of = .words),
+  Shape(does = .set_is_subset, text = "return if BitWords.is_subset(a = #b, of = #a) then 1 else 2", of = .words),
+  Shape(does = .set_intersection_count, text = "return BitWords.intersection_count(a = #a, b = #b)", of = .words),
+  Shape(does = .set_union, text = "BitWords.union_with(to = #a, other = #b) else { return 3 }\n  return 0", of = .words),
+  Shape(does = .set_intersection, text = "BitWords.intersect_with(of = #a, other = #b)\n  return 0", of = .words),
+  Shape(does = .set_difference, text = "BitWords.difference_with(from = #a, other = #b)\n  return 0", of = .words),
   Shape(does = .bytes_equal, text = "return if Views.equal(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_less, text = "return if Views.is_less(a = #a, b = #b) then 1 else 2", of = .bytes),
   Shape(does = .bytes_zero, text = "return if Views.is_zero(of = #a) then 1 else 2", of = .bytes),
@@ -423,14 +423,14 @@ const shapes: [Shape] = [
   ),
   Shape(
     does = .set_symmetric,
-    text = "BitSets.symmetric_difference_with(of = #a, other = #b) else { return 3 }\n  return 0",
+    text = "BitWords.symmetric_difference_with(of = #a, other = #b) else { return 3 }\n  return 0",
     of = .words,
   ),
-  Shape(does = .set_equal, text = "return if BitSets.equal(a = #a, b = #b) then 1 else 2", of = .words),
-  Shape(does = .set_last, text = "return BitSets.last(of = #a) else 99999", of = .words),
-  Shape(does = .set_previous, text = "return BitSets.previous(of = #a, before = #d * 97) else 99999", of = .words),
-  Shape(does = .set_first_absent, text = "return BitSets.first_absent(of = #a) else 99999", of = .words),
-  Shape(does = .set_next_absent, text = "return BitSets.next_absent(of = #a, after = #d * 97) else 99999", of = .words)
+  Shape(does = .set_equal, text = "return if BitWords.equal(a = #a, b = #b) then 1 else 2", of = .words),
+  Shape(does = .set_last, text = "return BitWords.last(of = #a) else 99999", of = .words),
+  Shape(does = .set_previous, text = "return BitWords.previous(of = #a, before = #d * 97) else 99999", of = .words),
+  Shape(does = .set_first_absent, text = "return BitWords.first_absent(of = #a) else 99999", of = .words),
+  Shape(does = .set_next_absent, text = "return BitWords.next_absent(of = #a, after = #d * 97) else 99999", of = .words)
 ]
 
 // What a row of another width gets, of numbers of twice the bits where the type may not hold them,
@@ -1845,7 +1845,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.put(if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n"
       else "/// Drawn by tools/fuzz.\nmodule Made\n")
   if p.uses_bits { p.sheet.put("import Bits\n") }
-  if p.uses_sets { p.sheet.put("import BitSets\n") }
+  if p.uses_sets { p.sheet.put("import BitWords\n") }
   if p.uses_lists { p.sheet.put("import Lists\n") }
   if p.uses_queues { p.sheet.put("import Queues\n") }
   if p.uses_views { p.sheet.put("import Views\n") }
