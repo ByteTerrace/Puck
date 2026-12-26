@@ -1,0 +1,15 @@
+/// The steps of AES and SHA-1 alone, with a number in every lane: a step with one operand has no second one to take for
+/// a key. [Aes] and [Sha1] have the vectors of the standards.
+module AesAndSha1Steps
+
+fn turned(words: u32x4) -> u32x4 { return aes_inverse_mix(key = words) }
+
+example { aes_inverse_mix(key = (0x01010101, 0, 0, 0)) == (0x01010101u32, 0, 0, 0) }
+example { aes_inverse_last_round(state = (0x63636363, 0x63636363, 0x63636363, 0x63636363), key = (0, 0, 0, 0)) == (0u32, 0, 0, 0) }
+example { aes_inverse_last_round(state = (0x04030201, 0x08070605, 0x0C0B0A09, 0x100F0E0D), key = (0, 0, 0, 0)) == (0xBF9ED709u32, 0x81FB6A36, 0x7CD5A540, 0x3038A3F3) }
+example { aes_inverse_round(state = (0x04030201, 0x08070605, 0x0C0B0A09, 0x100F0E0D), key = (0, 0, 0, 0)) == (0x35F0B882u32, 0x781BDF9A, 0x57E416E9, 0x79875AFC) }
+// The fourth word of the first key of FIPS 197, A.1, and the second lane beside it, with the others drawn.
+example {
+  aes_key_words(words = (0x11223344, 0x3C4FCF09, 0x55667788, 0x3C4FCF09))
+      == (0xEB848A01u32, 0x01EB848A, 0xEB848A01, 0x01EB848A)
+}

@@ -105,6 +105,10 @@ export fn evaluate(
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
     return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
   }
+  if op.within(.sha1_choose, .sha1_msg2) {
+    return if thumbed(op, a.lanes, b.lanes, &out) then count else 0
+  }
+  if op.within(.aes_round, .aes_inverse_mix) { return if ciphered(op, a.lanes, b.lanes, &out) then count else 0 }
   for k in 0..length(out) {
     if op == .select {
       // By a mask each lane is chosen for itself.
@@ -399,6 +403,114 @@ positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) 
     made[3] = s[0]
   }
   for k in 0..4 { out[k] = made[k] else { return false } }
+  return true
+}
+
+// The steps of SHA-1 (`spec/pir.md` §3.6). The first word lies in the last lane.
+positional fn thumbed(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
+  if length(x) != 4 or length(y) != 4 or length(out) != 4 { return false }
+  let s = stack([u32; 4])
+  let w = stack([u32; 4])
+  for k in 0..4 {
+    s[k] = wrap(u32(x[3 - k]))
+    w[k] = wrap(u32(y[3 - k]))
+  }
+  let made = stack([u32; 4])
+  if op == .sha1_next_e {
+    made = w
+    made[0] = wrap(w[0] + rotl(s[0], 30))
+  } else if op == .sha1_msg1 {
+    for k in 0..4 { made[k] = s[k] ^ (if k < 2 then s[k + 2] else w[k - 2]) }
+  } else if op == .sha1_msg2 {
+    for k in 0..4 { made[k] = rotl(s[k] ^ (if k < 3 then w[k + 1] else made[0]), 1) }
+  } else {
+    let root: u32 = if op == .sha1_choose then 0x5A827999
+        else if op == .sha1_parity then 0x6ED9EBA1
+        else if op == .sha1_majority then 0x8F1BBCDC
+        else 0xCA62C1D6
+    made = s
+    // The first of the words has the fifth word of the state in it.
+    var e: u32 = 0
+    for k in 0..4 {
+      let (a, b, c, d) = (made[0], made[1], made[2], made[3])
+      let f = if op == .sha1_choose then (b & c) | (~b & d)
+          else if op == .sha1_majority then (b & c) | (b & d) | (c & d)
+          else b ^ c ^ d
+      made[0] = wrap(rotl(a, 5) + f + e + root + w[k])
+      made[1] = a
+      made[2] = rotl(b, 30)
+      made[3] = c
+      e = d
+    }
+  }
+  for k in 0..4 { out[k] = made[3 - k] else { return false } }
+  return true
+}
+
+// Twice the byte [x] in the field of AES (FIPS 197, 4.2.1), and the product of two.
+positional fn doubled(x: u32) -> u32 { return (x << 1) ^ (if x & 0x80 != 0 then 0x11B else 0) }
+positional fn product(a: u32, b: u32) -> u32 {
+  var all: u32 = 0
+  var x = a
+  for k in 0..8 {
+    if (b >> k) & 1 != 0 { all = all ^ x }
+    x = doubled(x) & 0xFF
+  }
+  return all
+}
+
+// What the cipher puts in the place of each byte (5.1.1): its inverse to the power 254, and that mixed with its own bits.
+const boxes: [u8; 256] = [for i in 0..256 {
+    var inverse: u32 = 1
+    for _ in 0..254 { inverse = product(inverse, i) }
+    var all = inverse
+    for k in 1..5 { all = all ^ (inverse << k) ^ (inverse >> (8 - k)) }
+    wrap(u8(all ^ 0x63))
+  }]
+
+// The way back.
+const unboxes: [u8; 256] = [for i in 0..256 {
+    var at: u8 = 0
+    for k in 0..256 { if boxes[k] == i { at = wrap(u8(k)) } }
+    at
+  }]
+
+// The steps of AES (`spec/pir.md` §3.6). The first byte is the lowest of the first lane.
+positional fn ciphered(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
+  if length(x) != 4 or length(out) != 4 { return false }
+  let is_back = op.within(.aes_inverse_round, .aes_inverse_last_round)
+  let has_key = op.within(.aes_round, .aes_inverse_last_round) and length(y) == 4
+  let from = stack([u32 in 0..256; 16])
+  for k in 0..16 { from[k] = wrap(u32(x[k / 4] >> (8 * (k % 4)))) & 0xFF }
+  let made = stack([u32 in 0..256; 16])
+  made = from
+  if op == .aes_key_words {
+    for k in 0..16 {
+      let lane = k / 4
+      made[k] = boxes[from[4 * (lane | 1) + (k + lane % 2) % 4]]
+    }
+  } else if op != .aes_inverse_mix {
+    for k in 0..16 {
+      let row = k % 4
+      let one = from[(k + (if is_back then 16 - 4 * row else 4 * row)) % 16]
+      made[k] = if is_back then unboxes[one] else boxes[one]
+    }
+  }
+  let is_mixed = op == .aes_round or op == .aes_inverse_round or op == .aes_inverse_mix
+  let there = stack([2u32, 3, 1, 1])
+  let back = stack([14u32, 11, 13, 9])
+  for lane in 0..4 {
+    var word: u32 = 0
+    for row in 0..4 {
+      var one = made[4 * lane + row]
+      if is_mixed {
+        one = 0
+        for k in 0..4 { one = one ^ product(made[4 * lane + (row + k) % 4], if op == .aes_round then there[k] else back[k]) }
+      }
+      word = word | (one << (8 * row))
+    }
+    out[lane] = u128(word) ^ (if has_key then y[lane] else 0)
+  }
   return true
 }
 

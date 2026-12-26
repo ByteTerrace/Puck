@@ -212,10 +212,14 @@ const exact = {
   float_u128: a => [real(pair(...a))],
   float_s128: a => { const n = d(pair(...a)); return [n < 0n ? real(-n) | 0x80000000n : real(n)]; },
 };
-// What only stands in a helper that is held here, what needs the memory of a program, and the steps of SHA-256, which
-// the library has examples for.
+// What only stands in a helper that is held here, what needs the memory of a program, and the steps of SHA-256, SHA-1
+// and AES, which the library and `cases` have examples for.
 const unheld = new Set([
   'next_word', 'guard', 'crc32', 'sha_round', 'sha_rounds', 'sha_early', 'sha_late', 'sha_first', 'sha_second',
+  'sha1_mix', 'sha1_turn', 'sha1_four', 'sha1_choose', 'sha1_parity', 'sha1_majority', 'sha1_parity_late',
+  'sha1_next_e', 'sha1_msg1', 'sha1_msg2', 'aes_double', 'aes_times', 'aes_square', 'aes_invert', 'aes_turn',
+  'aes_box', 'aes_unbox', 'aes_boxes', 'aes_unboxes', 'aes_pick', 'aes_mix', 'aes_unmix', 'aes_rows', 'aes_unrows',
+  'aes_round', 'aes_last_round', 'aes_inverse_round', 'aes_inverse_last_round', 'aes_key_words', 'aes_inverse_mix',
 ]);
 
 // ---- Inputs

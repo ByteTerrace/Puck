@@ -10,7 +10,7 @@ instruction sets. The selector and stub start on baseline x86-64.
 [Check CPU and OS support](../src/std/cpu.puck) before entering an image.
 Report the first missing baseline feature and exit 1.
 
-- ISA 1 requires x86-64-v3, `PCLMULQDQ` and `ADX`, including `OSXSAVE` and
+- ISA 1 requires x86-64-v3, `PCLMULQDQ`, `AES` and `ADX`, including `OSXSAVE` and
   `XGETBV(0)` bits 1 and 2.
 - ISA 2 adds x86-64-v4, `IFMA`, `VBMI`, `VBMI2`, `GFNI`, `VPCLMULQDQ` and `VPOPCNTDQ`.
   The OS must also save opmask and `zmm` registers (bits 5–7).

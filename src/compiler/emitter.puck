@@ -1316,6 +1316,12 @@ export positional fn emit(made: &Made, from: &Memory.Source) {
   }
 }
 
+// Whether [o] is a round of SHA-256 or a step of SHA-1.
+positional fn is_of_sha(o: Operations.Operation) -> bool {
+  if o.code != .packed { return false }
+  return o.vector == .sha_rounds or (o.vector == .cipher and o.number <= Operations.last_of_sha)
+}
+
 // Returns whether there is no reason to do it once more.
 positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Source) -> bool {
   let f = &made.function
@@ -1324,9 +1330,9 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
   w.f = f
   w.notes.broad = Registers.is_broad(f.shapes)
   // Instructions of old SSE behind vectors of 32 bytes make some processors of Intel stop for more than a hundred
-  // nanoseconds, so all functions have VEX. Those for SHA-256 have no form with it. A function with these clears the upper
+  // nanoseconds, so all functions have VEX. Those for SHA-256 and SHA-1 have no form with it. A function with these clears the upper
   // halves where it begins, and has VEX only if it has such vectors itself.
-  let hashes = any(for o in f.operations { o.code == .packed and o.vector == .sha_rounds })
+  let hashes = any(for o in f.operations { is_of_sha(o) })
   w.notes.vexed = w.notes.broad or not hashes or any(for s in f.shapes { s.slots == 4 })
   w.notes.labels = f.labels
   let operands = f.operands

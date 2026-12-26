@@ -64,6 +64,8 @@ const sorts: [Sort] = [
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
   (.sha_second, "sha256step", .node, false),
+  (.sha1_msg2, "sha1step", .node, false),
+  (.aes_inverse_mix, "aesstep", .node, false),
   (.enabled_state, "xcr0", .node, false),
   (.processor, "cpuid", .node, false),
   (.at_least, "compare", .nothing, true),
@@ -231,7 +233,7 @@ const refusals: [Refusal] = [
   (.swap_bytes, .swap_bytes, "a", "requires `u32` or `u64`, or `u16` or CPU `u32x4`, found `{a}`"),
   (.count_ones, .trailing_zeros, "a", "requires `u32` or `u64`, found `{a}`"),
   (.direction, .direction, "a", "requires a `unit64` vector for `direction`, found `{a}`"),
-  (.sha_rounds, .sha_second, "abc", "requires `{x}` operands and one result, all `u32x4`"),
+  (.sha_rounds, .aes_inverse_mix, "abc", "requires `{x}` operands and one result, all `u32x4`"),
   (.processor, .processor, "ab", "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result"),
   (
     .equal,

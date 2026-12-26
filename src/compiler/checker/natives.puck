@@ -484,20 +484,24 @@ export positional fn asked(c: &Checking.Checking, leaf: Checking.Found, below: C
   return own_only(&c, c.draft.put(step, [leaf.value, below.value], type, Bounds.full(.u32), c.name("cpu")))
 }
 
-/// What the step [op] of SHA-256 makes of its operands. Not every processor has it.
+/// What the step [op] of SHA-256, SHA-1 or AES makes of its [count] operands. Not every processor has those of the first
+/// two.
 export positional fn hashed(
   c: &Checking.Checking,
   op: Pir.Op,
+  count: u32,
   a: Checking.Found,
   b: Checking.Found,
   words: Checking.Found,
 ) -> Checking.Found {
-  let count: u64 = if words.gives == .nothing then 2 else 3
-  if a.gives != .value or b.gives != .value or (count == 3 and words.gives != .value) { c.stop(.vectors, 0) }
+  let is_wrong = a.gives != .value
+      or (count > 1 and b.gives != .value)
+      or (count > 2 and words.gives != .value)
+  if is_wrong { c.stop(.vectors, 0) }
   if not c.goes_on() { return Checking.Found() }
   let type = Pir.vector(kind = .u32, lanes = 4)
   let reads = stack([a.value, b.value, words.value])
-  return own_only(&c, c.draft.put(Pir.Step(op = op), reads[0..count], type, Bounds.full(.u32), c.labels.t))
+  return own_only(&c, c.draft.put(Pir.Step(op = op), reads[0..min(count, 3)], type, Bounds.full(.u32), c.labels.t))
 }
 
 /// Which parts of its state the system saves.

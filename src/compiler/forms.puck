@@ -407,10 +407,23 @@ export enum Form: u16 {
   whole_store_word = 351
   whole_store_half = 352
   pause = 353
+  sha1_choose = 354
+  sha1_parity = 355
+  sha1_majority = 356
+  sha1_parity_late = 357
+  sha1_next_e = 358
+  sha1_msg1 = 359
+  sha1_msg2 = 360
+  aes_round = 361
+  aes_last_round = 362
+  aes_inverse_round = 363
+  aes_inverse_last_round = 364
+  aes_key_words = 365
+  aes_inverse_mix = 366
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 354
+export const named: u32 = 367
 
 positional struct Named { form: Form text: [u8] }
 
@@ -865,7 +878,20 @@ const texts: [Named] = [
   (.whole_shortened_half, "extracti128.32 x a 1; punpcklwd.16 x a x; movd.4 d x"),
   (.whole_store_word, "extracti128.32 x b 1; punpckldq.16 x b x; movq a x"),
   (.whole_store_half, "extracti128.32 x b 1; punpcklwd.16 x b x; movd.4 a x"),
-  (.pause, "pause.4")
+  (.pause, "pause.4"),
+  (.sha1_choose, "mov d a; sha1rnds4.16 d b 0"),
+  (.sha1_parity, "mov d a; sha1rnds4.16 d b 1"),
+  (.sha1_majority, "mov d a; sha1rnds4.16 d b 2"),
+  (.sha1_parity_late, "mov d a; sha1rnds4.16 d b 3"),
+  (.sha1_next_e, "mov d a; sha1nexte.16 d b"),
+  (.sha1_msg1, "mov d a; sha1msg1.16 d b"),
+  (.sha1_msg2, "mov d a; sha1msg2.16 d b"),
+  (.aes_round, "mov d a; aesenc.16 d b"),
+  (.aes_last_round, "mov d a; aesenclast.16 d b"),
+  (.aes_inverse_round, "mov d a; aesdec.16 d b"),
+  (.aes_inverse_last_round, "mov d a; aesdeclast.16 d b"),
+  (.aes_key_words, "aeskeygenassist.16 d a 0"),
+  (.aes_inverse_mix, "aesimc.16 d a")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

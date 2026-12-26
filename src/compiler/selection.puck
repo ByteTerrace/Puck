@@ -2440,12 +2440,14 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     s.memory(row, [], s.address_at(b), step.number, [s.one(a)])
     return true
   }
-  if op.within(.sha_rounds, .sha_second) {
+  if op.within(.sha_rounds, .aes_inverse_mix) {
     let how: Operations.Vector = if op == .sha_rounds then .sha_rounds
         else if op == .sha_first then .sha_first
-        else .sha_second
+        else if op == .sha_second then .sha_second
+        else .cipher
+    let which = wrap(i32(u8(op) - u8(Pir.Op.sha1_choose)))
     let all = stack([s.one(a), s.one(b), s.one(c)])
-    s.set(value, [s.pack(.u32, how, 0, all[0..min(step.operands.count, 3)])])
+    s.set(value, [s.pack(.u32, how, if how == .cipher then which else 0, all[0..min(step.operands.count, 3)])])
     return true
   }
   if op == .processor {

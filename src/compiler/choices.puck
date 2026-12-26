@@ -28,6 +28,23 @@ const up: u8 = 4
 const down: u8 = 5
 const down_signed: u8 = 7
 
+// The forms of an [Operations.Vector.cipher], by its number.
+const ciphers: [Forms.Form; 13] = [
+  .sha1_choose,
+  .sha1_parity,
+  .sha1_majority,
+  .sha1_parity_late,
+  .sha1_next_e,
+  .sha1_msg1,
+  .sha1_msg2,
+  .aes_round,
+  .aes_last_round,
+  .aes_inverse_round,
+  .aes_inverse_last_round,
+  .aes_key_words,
+  .aes_inverse_mix
+]
+
 positional fn member_of(op: Pir.Op) -> u8 {
   return if op == .add then add_member
       else if op == .subtract then subtract_member
@@ -1295,6 +1312,10 @@ positional fn packed(w: &Writer.Work) {
     w.size = if is_broad then 64 else if whole then 32 else 16
     if is_broad { w.takes = 64 }
     w.run(.ternary)
+    return
+  }
+  if vector == .cipher {
+    w.run(ciphers[o.number] else .pause)
     return
   }
   if vector == .shortened {

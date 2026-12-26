@@ -190,12 +190,19 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = sha256.rnds2 %hgdc, %feba, %wk` | two rounds over `(h,g,d,c)`, `(f,e,b,a)`, and schedule+const in lanes 0..1 → new `(f,e,b,a)` |
 | `%x = sha256.msg1 %a, %b` | add σ0 of next word (`%b[0]` after last) |
 | `%x = sha256.msg2 %a, %b` | add σ1 of `%b[2]`, `%b[3]`, then first two results |
+| `%x = sha1.choose %abcd, %w` | four rounds of the first 20 over `(d,c,b,a)`, with four schedule words, the first in lane 3 with `e` added → new `(d,c,b,a)`. `sha1.parity`, `sha1.majority` and `sha1.parity.late` do the same for each 20 behind them |
+| `%x = sha1.nexte %abcd, %w` | `%w` with `rotl(a, 30)` added to lane 3 |
+| `%x = sha1.msg1 %a, %b` | each word xor the one two words behind it (`%b` after last) |
+| `%x = sha1.msg2 %a, %b` | each word xor the one three words before it (`%b`, then first result), `rotl` 1 |
+| `%x = aes.round %state, %key` | a round of the FIPS 197 cipher, byte 0 lowest in lane 0; `aes.last` leaves out the columns, `aes.inverse` and `aes.inverse.last` are those of the equivalent inverse cipher |
+| `%x = aes.key %w` | `SubWord` of lanes 1 and 3 in lanes 0 and 2, and the same `rotr` 8 in lanes 1 and 3 |
+| `%x = aes.inverse.mix %key` | inverse of the mixing of columns |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
 | `pause` | nothing: a little time passes, for loops that wait for another thread (interpreter, WebAssembly: no time) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
 | `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |
 
-Guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
+Guard `sha256.*` and `sha1.*` with CPUID leaf 7, `ebx` bit 29.
 
 Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and APERF, which `rdpru` reads:
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits

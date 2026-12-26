@@ -4295,10 +4295,11 @@ positional fn native(
       if of.op != .processor {
         let four = Records.said(&c, c.plain_of(Pir.vector(kind = .u32, lanes = 4)))
         let a = Lanes.opened(&c, strict_fitted(&c, first, four))
-        let b = Lanes.opened(&c, strict_fitted(&c, argument(&c, node, 1), four))
+        let b = if of.takes < 2 then Checking.Found()
+            else Lanes.opened(&c, strict_fitted(&c, argument(&c, node, 1), four))
         let words = if of.takes < 3 then Checking.Found()
             else Lanes.opened(&c, strict_fitted(&c, argument(&c, node, 2), four))
-        return Lanes.closed(&c, Natives.hashed(&c, of.op, a, b, words))
+        return Lanes.closed(&c, Natives.hashed(&c, of.op, of.takes, a, b, words))
       }
       let leaf = Operators.held(&c, strict_fitted(&c, first, half))
       let below = Operators.held(&c, strict_fitted(&c, argument(&c, node, 1), half))
