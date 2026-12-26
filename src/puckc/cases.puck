@@ -320,6 +320,7 @@ export positional fn try_all(m: &Shell.Shell, s: &Sessions.Session, alone: bool,
   s.host.invites = m.invites
   if is_there {
     if m.lessens { Runs.lessen(to = &s.host) }
+    if m.tries_passes { Runs.try_passes(to = &s.host) }
   }
   if not is_wrong and m.scribbles and s.host.steps == 0 {
     s.stop("this system keeps something of its own below the stack, or runs no machine code, so `--scribble` shows nothing")

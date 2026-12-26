@@ -320,6 +320,38 @@ positional fn open_branch(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
   w.room.push(&w.opens, WasmDesk.Open(step = k))
 }
 
+// Each region of a switch stands behind the end of a block of its own, within one for all, and `br_table` leaves as many of
+// these as lead to the region. A function table would need a function for each region, and the browser would ask at each
+// call whether that has the type that is called.
+positional fn open_switch(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
+  for j in 0..step.results.count { w.own(wrap(step.results.at + j)) }
+  let count = step.extra.count
+  let index = w.operand(step, 0)
+  let place = w.lane_of(index, 0).low
+  var arms: u32 = 0
+  var region = step.region
+  while region != 0 bound Pir.most_ways {
+    sat(arms += 1)
+    region = Pir.next_region(step, region, w.body.regions[region] else Pir.Region())
+  }
+  for _ in 0..=min(arms, Pir.most_ways) { w.begin(.block) }
+  w.get(place)
+  if w.value_type(index).kind.bytes() == 8 {
+    // A number past 32 bits is one of the others.
+    w.op(.i32_wrap_i64)
+    w.word(wrap(i32(count)))
+    w.get(place)
+    w.long(count)
+    w.op(.i64_lt_u)
+    w.op(.select)
+  }
+  w.op_to(.br_table, count)
+  for one in step.extra.each(w.body.numbers) { w.number(clamp(one)) }
+  w.number(sat(arms - 1))
+  w.op(.end)
+  w.room.push(&w.opens, WasmDesk.Open(step = k, region = step.region))
+}
+
 positional fn close_region(w: &WasmDesk.Work, yielded: Pir.Step) {
   let place: u32 = sat(w.opens.count - 1)
   var open = w.opens.get(place) else { return }
@@ -332,7 +364,21 @@ positional fn close_region(w: &WasmDesk.Work, yielded: Pir.Step) {
       w.set(w.slot_of(to, i))
     }
   }
-  if step.other != 0 and not open.is_other {
+  if step.op == .switch and open.region != step.other {
+    // The way out leaves the blocks of all regions that are still to come.
+    open.region = (w.body.regions[open.region] else Pir.Region()).beside
+    var past: u32 = 0
+    var region = open.region
+    while region != 0 bound Pir.most_ways {
+      sat(past += 1)
+      region = (w.body.regions[region] else Pir.Region()).beside
+    }
+    let _ = w.opens.set(index = place, item = open)
+    w.op_to(.br, past)
+    w.op(.end)
+    return
+  }
+  if step.op == .branch and step.other != 0 and not open.is_other {
     open.is_other = true
     let _ = w.opens.set(index = place, item = open)
     w.op(.otherwise)
@@ -682,6 +728,7 @@ positional fn take(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
   match step.op {
     loop { open_loop(&w, step, k) }
     branch { open_branch(&w, step, k) }
+    switch { open_switch(&w, step, k) }
     yield { close_region(&w, step) }
     next { close_loop(&w, step) }
     leave { leave(&w, step) }

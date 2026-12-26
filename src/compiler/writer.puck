@@ -854,6 +854,28 @@ positional fn run_lines(w: &Work, form: u32) {
   w.beside()
 }
 
+/// Puts the address of the table [number] of the function into the first register of the texts' own.
+export positional fn reach_table(w: &Work, number: i32) {
+  let to = w.named(Forms.temp)
+  if w.asking { return }
+  w.notes.reach_table(wrap(u32(number)))
+  w.notes.add(Assembler.Note(
+    row = lea,
+    size = 8,
+    a = to,
+    b = Assembler.memory,
+    count = 2,
+    base = Instructions.no_register,
+  ))
+}
+
+/// Says that the last instruction reads the table: where that gets longer distances, it reads others.
+export positional fn note_table(w: &Work, what: Notes.Reads) {
+  if w.asking { return }
+  let all = if w.notes.aside then w.notes.cold.used() else w.notes.body.used()
+  if let own = &all[i64(length(all)) - 1] { own.label = u32(what) }
+}
+
 /// Has what follows stand behind the function,
 export positional fn aside(w: &Work) {
   if w.asking or w.notes.aside { return }

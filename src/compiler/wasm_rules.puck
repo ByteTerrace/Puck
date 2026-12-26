@@ -17,6 +17,7 @@ import WasmBytes
 /// and [leave] its `return`.
 export enum Op: u16 {
   unreachable = 0x00 block = 0x02 loop = 0x03 branch = 0x04 otherwise = 0x05 end = 0x0B br = 0x0C br_if = 0x0D
+  br_table = 0x0E
   leave = 0x0F call = 0x10 call_indirect = 0x11 drop = 0x1A select = 0x1B
   local_get = 0x20 local_set = 0x21 local_tee = 0x22 global_get = 0x23 global_set = 0x24
   i32_load = 0x28 i64_load = 0x29 f32_load = 0x2A i32_load8_s = 0x2C i32_load8_u = 0x2D i32_load16_s = 0x2E
@@ -80,6 +81,7 @@ export enum Form: u8 {
   two = 7     /// Two numbers: a type and a table.
   bytes = 8   /// Sixteen bytes: a `v128`, or the lanes of a shuffle.
   lane = 9    /// The number of a lane.
+  labels = 10  /// How many labels there are, those, and one more for all other numbers.
 }
 
 /// The type of a block without results.
@@ -93,8 +95,9 @@ export positional struct Rule { op: Op name: [u8] form: Form takes: [u8] gives: 
 export const all: [Rule] = [
   (.unreachable, "unreachable", .plain, "*", ""), (.block, "block", .block, "*", ""), (.loop, "loop", .block, "*", ""),
   (.branch, "if", .block, "*", ""), (.otherwise, "else", .plain, "*", ""), (.end, "end", .plain, "*", ""),
-  (.br, "br", .number, "*", ""), (.br_if, "br_if", .number, "*", ""), (.leave, "return", .plain, "*", ""),
-  (.call, "call", .number, "*", ""), (.call_indirect, "call_indirect", .two, "*", ""), (.drop, "drop", .plain, "*", ""),
+  (.br, "br", .number, "*", ""), (.br_if, "br_if", .number, "*", ""), (.br_table, "br_table", .labels, "*", ""),
+  (.leave, "return", .plain, "*", ""), (.call, "call", .number, "*", ""),
+  (.call_indirect, "call_indirect", .two, "*", ""), (.drop, "drop", .plain, "*", ""),
   (.select, "select", .plain, "*", ""), (.local_get, "local.get", .number, "*", ""),
   (.local_set, "local.set", .number, "*", ""), (.local_tee, "local.tee", .number, "*", ""),
   (.global_get, "global.get", .number, "*", ""), (.global_set, "global.set", .number, "*", ""),
@@ -250,7 +253,9 @@ export struct Next {
   takes: [u8] = ""  /// As its [Rule] says.
   gives: [u8] = ""
   number: u64 = 0  /// The number, or the bits of the constant.
-  more: u64 = 0  /// The second one: of a place the bytes behind the address.
+  /// The second one: of a place the bytes behind the address, and of labels how many stand in [bytes] in front of the
+  /// last one, which is the number.
+  more: u64 = 0
   bytes: [u8] = ""
 }
 
@@ -285,6 +290,15 @@ export positional fn next(b: &Readers.Reader, made: &Next) {
       made.more = b.leb(32)
     }
     bytes { made.bytes = b.take(16) }
+    labels {
+      made.more = b.leb(32)
+      made.bytes = b.rest
+      for _ in 0..made.more bound greatest(u32) {
+        if b.rest == "" or b.cut { break }
+        let _ = b.leb(32)
+      }
+      made.number = b.leb(32)
+    }
   }
 }
 

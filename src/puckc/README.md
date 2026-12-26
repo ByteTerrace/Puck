@@ -126,6 +126,7 @@ on each loop iteration. Short-circuited operands can count even when skipped.
 Number counts group equal values. Name counts keep distinct constants apart.
 An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
+Behind the instructions stand the tables of its jumps, with the place for each number instead of the distance.
 
 `puckc find` matches the left side of a [rule](../std/maths/operatorrules.puck)
 before inlining. Repeated letters match equal values. `a`–`k` match only
@@ -218,6 +219,7 @@ with inputs that meet its condition.
 
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
+[spec/emulated.puck](../../spec/emulated.puck) has the loop of an emulator with 256 instructions.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
@@ -293,6 +295,11 @@ table of many rows says them under a row that is far from the model.
 
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
+
+`--ways flat`, `--ways bytes` and `--ways search` time [jumps that go one of many ways](../../spec/lang.md#many-ways-from-one-number)
+as somebody asks for them: through a table with a distance for each number, as is usual, through one with bytes in front of
+the distances where there are more than 256 numbers, or by comparisons alone. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
+and reads and writes the memory of a guest.
 
 `--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
 whatever the inliner's limits say, with the names that `puckc prices --weave --each` prints. `--decisions <file>` times
@@ -376,6 +383,17 @@ file that one of them wrote.
 for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays every world as
 that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed as machine code and
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
+
+`check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
+with the calls that they put into others, for both targets. It is for changes of the passes: a claim that a jump rests on
+and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.
+It says how many blocks did not run so, such as one that looks below its own frame once it knows that a processor is
+there. A claim that no jump rests on can be false on a way that is not taken, where nobody
+reads what it is about. The run of that input ends there, and nothing behind the claim is compared, which it says too: of
+all sources, worlds and cases that is so for seven blocks: four of
+[loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers, and three of
+[the price model](../compiler/costs.puck).
+Without anything kept it takes many times as long as `check`.
 
 Plain `check` tries the blocks with the code that the limits of the inliner give: that the sources do what they say, on
 every processor. A linked program and an image also have the copies that the [price

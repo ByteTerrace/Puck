@@ -79,6 +79,10 @@ A module is WebAssembly 3.0 as [`Wasm`](../src/compiler/wasm.puck) writes it, wi
 bulk memory, `v128` and atomic instructions. It takes no relaxed instruction, whose result can differ between machines.
 [`WasmRules`](../src/compiler/wasm_rules.puck) is the one table of the instructions, held against the index of the
 specification.
+A [`switch`](pir.md#312-one-of-many-ways) is a `br_table` in the innermost of as many blocks as it has regions, each region
+behind the end of its block. A call by the number of a function is that too, with a `call` in each region: functions in a
+table of their own would be called through `call_indirect`, which compares the type at each call and lets no call be taken
+into the caller.
 A program exports `entry`, and an image `e0`, `e1` and so on in the order of its [exports](image.md).
 
 | Import | What it is |

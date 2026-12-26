@@ -510,6 +510,7 @@ property(part: u32 in 0..parts, upper: bool) {
 }
 
 // Loops that do several turns at once: one that a turn may end, one that counts bits, and one that moves numbers down.
+// The last function is no loop: it goes one of many ways by a number, through a table.
 const loops: [u8] = """
 module m
 
@@ -574,10 +575,135 @@ fn @down(%v: ptr 8 by %n, %n: u64) -> () effect sim {
   }
   return
 }
+
+fn @ways(%k: u32, %n: u64) -> (u64) effect sim {
+  %one = const u64 1
+  %c.0 = const u32 0
+  %t.0 = eq %k, %c.0
+  %r.0 = if %t.0 -> (u64) {
+    %a.0 = const u64 3
+    %b.0 = mul.wrap %n, %a.0
+    %d.0 = xor %b.0, %a.0
+    yield %d.0
+  } else {
+    %c.1 = const u32 1
+    %t.1 = eq %k, %c.1
+    %r.1 = if %t.1 -> (u64) {
+      %a.1 = const u64 10
+      %b.1 = mul.wrap %n, %a.1
+      %d.1 = xor %b.1, %a.1
+      yield %d.1
+    } else {
+      %c.2 = const u32 2
+      %t.2 = eq %k, %c.2
+      %r.2 = if %t.2 -> (u64) {
+        %a.2 = const u64 17
+        %b.2 = mul.wrap %n, %a.2
+        %d.2 = xor %b.2, %a.2
+        yield %d.2
+      } else {
+        %c.3 = const u32 3
+        %t.3 = eq %k, %c.3
+        %r.3 = if %t.3 -> (u64) {
+          %a.3 = const u64 24
+          %b.3 = mul.wrap %n, %a.3
+          %d.3 = xor %b.3, %a.3
+          yield %d.3
+        } else {
+          %c.4 = const u32 4
+          %t.4 = eq %k, %c.4
+          %r.4 = if %t.4 -> (u64) {
+            %a.4 = const u64 31
+            %b.4 = mul.wrap %n, %a.4
+            %d.4 = xor %b.4, %a.4
+            yield %d.4
+          } else {
+            %c.5 = const u32 5
+            %t.5 = eq %k, %c.5
+            %r.5 = if %t.5 -> (u64) {
+              %a.5 = const u64 38
+              %b.5 = mul.wrap %n, %a.5
+              %d.5 = xor %b.5, %a.5
+              yield %d.5
+            } else {
+              %c.6 = const u32 6
+              %t.6 = eq %k, %c.6
+              %r.6 = if %t.6 -> (u64) {
+                %a.6 = const u64 45
+                %b.6 = mul.wrap %n, %a.6
+                %d.6 = xor %b.6, %a.6
+                yield %d.6
+              } else {
+                %c.7 = const u32 7
+                %t.7 = eq %k, %c.7
+                %r.7 = if %t.7 -> (u64) {
+                  %a.7 = const u64 52
+                  %b.7 = mul.wrap %n, %a.7
+                  %d.7 = xor %b.7, %a.7
+                  yield %d.7
+                } else {
+                  %c.8 = const u32 8
+                  %t.8 = eq %k, %c.8
+                  %r.8 = if %t.8 -> (u64) {
+                    %a.8 = const u64 59
+                    %b.8 = mul.wrap %n, %a.8
+                    %d.8 = xor %b.8, %a.8
+                    yield %d.8
+                  } else {
+                    %c.9 = const u32 9
+                    %t.9 = eq %k, %c.9
+                    %r.9 = if %t.9 -> (u64) {
+                      %a.9 = const u64 66
+                      %b.9 = mul.wrap %n, %a.9
+                      %d.9 = xor %b.9, %a.9
+                      yield %d.9
+                    } else {
+                      %c.10 = const u32 10
+                      %t.10 = eq %k, %c.10
+                      %r.10 = if %t.10 -> (u64) {
+                        %a.10 = const u64 73
+                        %b.10 = mul.wrap %n, %a.10
+                        %d.10 = xor %b.10, %a.10
+                        yield %d.10
+                      } else {
+                        %c.11 = const u32 11
+                        %t.11 = eq %k, %c.11
+                        %r.11 = if %t.11 -> (u64) {
+                          %a.11 = const u64 80
+                          %b.11 = mul.wrap %n, %a.11
+                          %d.11 = xor %b.11, %a.11
+                          yield %d.11
+                        } else {
+                          yield %one
+                        }
+                        yield %r.11
+                      }
+                      yield %r.10
+                    }
+                    yield %r.9
+                  }
+                  yield %r.8
+                }
+                yield %r.7
+              }
+              yield %r.6
+            }
+            yield %r.5
+          }
+          yield %r.4
+        }
+        yield %r.3
+      }
+      yield %r.2
+    }
+    yield %r.1
+  }
+  return %r.0
+}
 """
 
 // The passes over these, too, end without memory, and give no other code.
-property(row: u32 in 0..3, upper: bool) {
+property(row: u32 in 0..4, upper: bool) {
   let kept = stack(Arenas.Arena)
   kept.over(stack([u8; 1048576]))
   let supply = stack(Supplies.Supply)

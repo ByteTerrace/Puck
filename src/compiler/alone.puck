@@ -429,7 +429,10 @@ positional fn time(
           if one != greatest(u64) { made = one }
           if let placed = &linked.functions.used()[place] {
             bytes.bytes = sat(u32(length(placed.piece.bytes)))
-            if lists { list(&r, linked.text.used(), placed.offset, wrap(placed.offset + bytes.bytes), &listing) }
+            if lists {
+              let end = wrap(placed.offset + Linker.code_bytes(placed.piece))
+              list(&r, linked.text.used(), placed.offset, end, &listing)
+            }
           }
         }
         c.close()

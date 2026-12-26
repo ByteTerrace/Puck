@@ -36,7 +36,7 @@ positional fn count_of(number: u64, one: [u8], many: [u8]) {
   Shell.say(if number == 1 then one else many)
 }
 
-positional fn praise(told: Tried.Told) {
+positional fn praise(told: Tried.Told, passes: bool) {
   Shell.say("All checks passed.")
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
@@ -83,6 +83,7 @@ positional fn praise(told: Tried.Told) {
     if told.web { Shell.say(" and") }
   }
   Shell.say(if told.web then " as WebAssembly." else ".")
+  if passes { say_passed(told, all) }
   if told.stepped {
     Shell.say(" The memory below the stack was overwritten behind each instruction")
     if told.long > 0 {
@@ -93,6 +94,24 @@ positional fn praise(told: Tried.Told) {
     Shell.say(".")
   }
   Shell.say("\n")
+}
+
+// What `--passes` ran of [all] blocks, and what it did not.
+positional fn say_passed(told: Tried.Told, all: u32) {
+  Shell.say(" The interpreter also ran what the passes make of ")
+  if told.unpassed == 0 {
+    Shell.say("them for both targets")
+  } else {
+    count_of(sat(all - told.unpassed), "of them", "of them")
+    Shell.say(" for both targets, and not of ")
+    Shell.say_number(told.unpassed)
+  }
+  if told.idle != 0 {
+    Shell.say(". In ")
+    count_of(told.idle, "block", "blocks")
+    Shell.say(" it stopped for some inputs at a claim that no jump rests on, and compared nothing behind that")
+  }
+  Shell.say(".")
 }
 
 // Why no check does all that [options] ask for, or nothing if one does.
@@ -141,6 +160,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       options.json = true
     } else if word == "--web" {
       m.tries_web = true
+    } else if word == "--passes" {
+      m.tries_passes = true
     } else if word == "--invited" {
       m.invites = true
     } else if word == "--scribble" {
@@ -296,7 +317,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not has_pages and not r.write_one() { return 1 }
   if not options.json {
     if options.pages != "" { r.say_index() }
-    praise(told)
+    praise(told, s.host.passes != null)
   }
   return 0
 }
