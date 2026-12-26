@@ -8003,7 +8003,10 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   if not c.goes_on() { return from }
   let long = c.proved(from.length)
   let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == is.count)
-  let is_other = from.of != is.of and not (c.migrates and Heirs.moves(&c, from.of, is.of))
+  // Public numbers go into an array of secrets of their type.
+  let is_other = from.of != is.of
+      and from.of != Hides.shown(&c, is.of)
+      and not (c.migrates and Heirs.moves(&c, from.of, is.of))
   if is_other or not is_as_long or from.at.gives != .value {
     TellTypes.copy(&c, node, is_other or (long.is_one() and not is_as_long))
   }

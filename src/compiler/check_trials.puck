@@ -284,3 +284,32 @@ example {
   takes(stored)
   refuses(shown)
 }
+
+// Public numbers go into an array of secrets of their type: as what a struct begins with, also one that leaves open
+// whether its numbers are secrets, and as a whole array that is copied there. Secrets go into no public array.
+const begun: [u8] = """
+module Begun
+
+const start: [u32; 2] = [1, 2]
+
+struct Holder { state: [secret_as(B, u32); 2] = start count: u32 } where B in any
+struct Kept { state: [secret u32; 2] = start }
+
+export fn begin(h: &Holder(secret u8)) { h.state = start }
+
+export fn second() -> secret u32 {
+  let h = stack(Holder(secret u8))
+  let k = stack(Kept)
+  return h.state[1] ^ k.state[1]
+}
+"""
+const copied: [u8] = """
+module Copied
+
+export fn put(to: &[u32; 2], key: [secret u32; 2]) { to = key }
+"""
+
+example {
+  takes(begun)
+  refuses(copied)
+}
