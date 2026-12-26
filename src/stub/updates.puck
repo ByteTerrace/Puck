@@ -9,7 +9,6 @@ import Heads
 import Installs
 import Os
 import Release
-import Replays
 import Sha256
 import Terminal
 import Texts
@@ -145,7 +144,7 @@ fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [
     // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
     // yet harms nobody.
     let worlds = stack(Installs.List)
-    if not give_worlds(text = text, plays = [], after = goes_on, to = &worlds) {
+    if not give_worlds(text = text, after = goes_on, to = &worlds) {
       return true
     }
     worlds.drop()
@@ -232,17 +231,17 @@ example {
 }
 
 /// Lists the worlds of the index that run by themselves into [to], once each world family listed in manifest [text] has
-/// one there or is in [plays]. Makes those that are missing. Existing worlds keep their random nonces. Return the pages
-/// with [Installs.drop]. First ends the last save, which can have been cut short. Logs the refusal with [after]
-/// appended and returns `false` if the index cannot be read or changed or if [Os.random] fails.
-export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Installs.List) -> bool {
+/// one there. Makes those that are missing. Existing worlds keep their random nonces. Return the pages with
+/// [Installs.drop]. First ends the last save, which can have been cut short. Logs the refusal with [after] appended and
+/// returns `false` if the index cannot be read or changed or if [Os.random] fails.
+export fn give_worlds(text: [u8], after: [u8], to: &Installs.List) -> bool {
   let ended = Installs.finish_round(keeps = false)
   if ended != .whole {
     let _ = Installs.refuse_index(found = ended, name = &to.name)
     return false
   }
   if not list(to = &to) { return false }
-  if give(worlds = to.worlds, text = text, plays = &plays, after = after, make = false) { return true }
+  if give(worlds = to.worlds, text = text, after = after, make = false) { return true }
   // Another copy of the game can start at the same time, and only one may make the world of a family: look again under
   // the lock.
   to.drop()
@@ -251,7 +250,7 @@ export fn give_worlds(text: [u8], plays: &[Replays.Play], after: [u8], to: &Inst
     Installs.refuse_world(consequence = after)
     return false
   }
-  let given = list(to = &to) and give(worlds = to.worlds, text = text, plays = &plays, after = after, make = true)
+  let given = list(to = &to) and give(worlds = to.worlds, text = text, after = after, make = true)
   Os.close(file = lock)
   to.drop()
   return given and list(to = &to)
@@ -264,9 +263,9 @@ fn list(to: &Installs.List) -> bool {
   return false
 }
 
-// Returns true if each world family of the manifest text has a world in worlds or in plays, or is given one, which only
+// Returns true if each world family of the manifest text has a world in worlds, or is given one, which only
 // make allows.
-fn give(worlds: [Installs.World], text: [u8], plays: &[Replays.Play], after: [u8], make: bool) -> bool {
+fn give(worlds: [Installs.World], text: [u8], after: [u8], make: bool) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   let plan = stack([u8; 32])
   while true bound 1048576 {
@@ -274,7 +273,6 @@ fn give(worlds: [Installs.World], text: [u8], plays: &[Replays.Play], after: [u8
     let family = stack([u8; 64])
     Views.copy(to = family, from = name) else { return false }
     let there = any(for i in 0..length(worlds) { worlds[i].identity.family == family })
-        or Replays.has_family(plays = &plays, family = family)
     if not there and not (make and make_world(family = family, after = after)) { return false }
   }
   return true

@@ -2,7 +2,8 @@
 /// says, once with their machine code and once with each form of what a page would run of them, which goes through
 /// WebAssembly and back ([WasmReader]). A mistake in what the worlds use is a number like any other, and only this
 /// comparison hears it. Then it plays each `*.replay` that lies beside a world in the same three ways, and holds it to
-/// the states that it says itself (`spec/input.md` §10). It also saves into worlds that run ([Followed]).
+/// the states that it says itself (`spec/input.md` §10). It also saves into worlds that run ([Followed]), and looks at
+/// what a replay leaves that somebody watches ([Watched]).
 raw module Outcomes
 import Arenas
 import Coverage
@@ -14,6 +15,7 @@ import Running
 import Shell
 import Supplies
 import Texts
+import Watched
 import Workspace
 
 // Ten minutes at 60 ticks a second.
@@ -60,7 +62,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if Os.times_asked() != 0 { return ended() }
   let replays_hold = play_replays(&m, folders.used(), out, keep)
   if Os.times_asked() != 0 { return ended() }
-  let takes_saves = Followed.holds(&m, home)
+  let takes_saves = Watched.leaves_nothing(&m, home) and Followed.holds(&m, home)
   if Os.times_asked() != 0 { return ended() }
   Coverage.report(.worlds, now.count, 0, 0, false)
   m.sort_paths(&now.used())
