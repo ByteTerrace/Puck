@@ -1665,7 +1665,8 @@ positional fn filled(c: &Checking.Checking, type: Pir.Type, node: u32) -> Checki
   var one = fitted(&c, value, of)
   if not c.goes_on() { return one }
   if one.gives == .value and one.fresh { one.ease = .asked }
-  return Lanes.filled(&c, one, type.lanes)
+  // It ends the formula, as a conversion to a single number does.
+  return Lanes.filled(&c, rounded(one), type.lanes)
 }
 
 /// Whether the population of the test line [node], `flock.add(...)`, had room.
