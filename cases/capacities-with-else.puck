@@ -1,0 +1,32 @@
+// What a caller does with a number that may not lie below one left open: an `else` stands for that one question.
+module Tables
+
+struct Row { of: [u8; N] } where N in 1..=700
+
+fn put(of: &Row(N), at: u32 in 0..N, x: u8) -> bool extra where N in 1..=700 {
+  let was = of.of[at]
+  of.of[at] = x
+  return was != x
+}
+
+// Returns how many of [places] there are.
+fn fill(of: &Row(N), places: [u32]) -> u32 where N in 1..=700 {
+  var count: u32 = 0
+  for at in places {
+    put(of = &of, at = at, x = 7) else { continue }
+    wrap(count += 1)
+  }
+  return count
+}
+
+fn is_new(of: &Row(N), at: u64) -> bool where N in 1..=700 { return put(of = &of, at = at, x = 9) else false }
+
+fn below(of: Row(N), at: u32) -> u32 in 0..N? where N in 1..=700 { return at else none }
+
+example {
+  let row = stack(Row(3))
+  fill(of = &row, places = [0, 2, 3, 699, 700, 4000000000]) == 2
+  row.of == stack([7u8, 0, 7])
+  is_new(of = &row, at = 1) and not is_new(of = &row, at = 3) and not is_new(of = &row, at = 1 << 40)
+  below(of = row, at = 2) == 2 and below(of = row, at = 3) == none and below(of = row, at = greatest(u32)) == none
+}

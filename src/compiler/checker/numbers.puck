@@ -6,6 +6,7 @@ import Edges
 import Witnesses
 import Bounds
 import Amounts
+import Capacities
 import Checking
 import Counts
 import Elses
@@ -672,14 +673,15 @@ export positional fn placed(
     fits.type = to.type
     return TellMath.fit(&c, node, own, to.kind, fits)
   }
-  if c.fails and own.gives == .value and not range.within(to.limits) {
-    return Amounts.hold(&c, Elses.within(&c, Operators.into(&c, own, to.kind), to.limits), to.type, node)
-  }
-  // An end that hangs on a number left open is asked for behind this.
+  // An end that hangs on a number left open is asked for behind this, and once: a call has one `else` for one question.
   let open = Capacities.by(&c, to.type)
-  let is_low = (open[0] else 0) == 0 and range.low.is_below(to.limits.low)
-  let is_high = (open[1] else 0) == 0 and to.limits.high.is_below(range.high)
-  let is_out = if length(open) == 0 then not range.within(to.limits) else is_low or is_high
+  var ends = to.limits
+  if (open[0] else 0) != 0 { ends.low = Bounds.full(to.kind).low }
+  if (open[1] else 0) != 0 { ends.high = Bounds.full(to.kind).high }
+  let is_out = not range.within(ends)
+  if c.fails and own.gives == .value and is_out {
+    return Amounts.hold(&c, Elses.within(&c, Operators.into(&c, own, to.kind), ends), to.type, node)
+  }
   if is_out and not c.tries {
     TellRanges.fit(&c, node, to.kind, range, to.limits)
     return own
