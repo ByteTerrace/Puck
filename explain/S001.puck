@@ -1,2 +1,3 @@
 module Lift
-state { offset fixed64 = 0.1 }
+state { offset fixed64 = 0.1 } // says S001
+// edits mend it

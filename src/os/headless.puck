@@ -12,7 +12,7 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
 
 export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool { return false }
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
 
 export fn rest(host: Host, os: &[u8; 65536]) { }
 

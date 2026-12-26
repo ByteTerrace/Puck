@@ -1,2 +1,2 @@
-module Primes
-const primes: [u32; 3] = [2, 3]
+module Rolls
+const primes: [u32; 3] = [2, 3]  // says T016

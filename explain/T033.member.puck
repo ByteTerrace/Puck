@@ -1,1 +1,4 @@
-module M struct S { x: u8 y: u8 } fn f() { let s = S(y = 1, x = 2) }
+module M
+struct S { x: u8 y: u8 }
+fn f() { let s = S(y = 1, x = 2) }  // says T033
+// edits mend it

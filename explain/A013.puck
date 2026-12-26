@@ -1,7 +1,9 @@
 module Bell
 state { rings: u32 = 0 }
 script ring() {
-  let before = rings
+  let before = rings  // says A013
   wait 2 seconds
   rings = before
 }
+begin { ring() }
+// edits mend it

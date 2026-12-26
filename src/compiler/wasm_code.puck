@@ -540,7 +540,7 @@ positional fn across(w: &WasmDesk.Work, step: Pir.Step) {
     WasmVectors.across_packed(&w, step)
     return
   }
-  if step.op == .lanes_widened {
+  if step.op == .lanes_widened or step.op == .lanes_widened_signed {
     WasmVectors.widened(&w, step)
     return
   }
@@ -768,12 +768,25 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
     }
     // There is no processor to ask: code that does takes the way without its instructions.
     processor, enabled_state { set_nothing(&w, step) }
-    // Nobody waits there for another thread.
-    pause { }
+    // Nobody waits there for another thread, and no engine leaves out a store.
+    pause, keep_stores { }
     // The processor says that it does not have them, so only a test asks for these.
     sha_rounds { by_whole(&w, step, "sha_rounds") }
     sha_first { by_whole(&w, step, "sha_first") }
     sha_second { by_whole(&w, step, "sha_second") }
+    sha1_choose { by_whole(&w, step, "sha1_choose") }
+    sha1_parity { by_whole(&w, step, "sha1_parity") }
+    sha1_majority { by_whole(&w, step, "sha1_majority") }
+    sha1_parity_late { by_whole(&w, step, "sha1_parity_late") }
+    sha1_next_e { by_whole(&w, step, "sha1_next_e") }
+    sha1_msg1 { by_whole(&w, step, "sha1_msg1") }
+    sha1_msg2 { by_whole(&w, step, "sha1_msg2") }
+    aes_round { by_whole(&w, step, "aes_round") }
+    aes_last_round { by_whole(&w, step, "aes_last_round") }
+    aes_inverse_round { by_whole(&w, step, "aes_inverse_round") }
+    aes_inverse_last_round { by_whole(&w, step, "aes_inverse_last_round") }
+    aes_key_words { by_whole(&w, step, "aes_key_words") }
+    aes_inverse_mix { by_whole(&w, step, "aes_inverse_mix") }
     // [Deposits] and [Packs] have made other steps of these.
     deposit, gather, lanes_squeeze { w.refuse(not_lowered) }
     root {

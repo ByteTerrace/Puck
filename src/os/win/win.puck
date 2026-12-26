@@ -1,16 +1,16 @@
 /// Windows implementation of Os: Win32 windowing with text, touch and pen, and kernel/NVAPI display refresh timing. The
-/// gamepads are in [WinPads].
+/// gamepads are in [WinGamepads]. The platform thread owns the window.
 // Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Controls
-import Desks
+import PlayerDevices
 import Devices
 import Speakers
 import Texts
 import Utf16
 import Utf8
-import WinPads
-import Wishes
+import WinGamepads
+import InputRequests
 
 foreign win64 {
   fn module_handle(name: ptr) -> ptr
@@ -128,7 +128,8 @@ struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_I
 
 struct SurfaceInfo { type: u32 next: ptr flags: u32 instance: ptr window: ptr }
 
-// Process-wide window-class state needed before WM_NCCREATE binds a window's block. Owns gate 0 (spec/abi.md §6).
+// Process-wide window-class state needed before WM_NCCREATE binds a window's block through GWLP_USERDATA. Owns gate 0
+// (spec/abi.md §6), which the class shares across windows.
 cell callbacks
 struct Callbacks {
   otherwise: ptr         // DefWindowProcW
@@ -139,10 +140,10 @@ struct Callbacks {
 }
 const name: [u16] = ['P', 'u', 'c', 'k', '\0']
 
-// Where the state of the pads begins in the caller's buffer. In front of it lies the block of the window.
-const pads_at: u64 = 4096
+// Where the state of the gamepads begins in the caller's buffer. In front of it lies the block of the window.
+const gamepads_at: u64 = 4096
 
-// Per-window state stored in the caller's 65,536-byte buffer.
+// Per-window state stored in the caller's 65,536-byte buffer. It begins zeroed and is kept through [close].
 struct Block {
   window: ptr            // null when closed
   width: u32
@@ -150,7 +151,7 @@ struct Block {
   ring: ptr              // active Devices.Ring pointer during [pump], else null
   size_untold: bool      // pending size event when ring was full or null
   close_untold: bool     // pending close event when ring was full or null
-  wishes: ptr            // [Wishes.Wishes] of the current [pump], or null
+  requests: ptr          // [InputRequests.Requests] of the current [pump], or null
   pumped: u32            // `timeGetTime` ms when it began,
   time: u32              // and that as the time of the stream,
   now: u64               // and in nanoseconds of the host
@@ -210,10 +211,10 @@ positional fn kernel(host: Host, symbol: ptr) -> ptr { return host.sym(library =
 positional fn hid(host: Host, symbol: ptr) -> ptr { return host.sym(library = "hid.dll", symbol = symbol) }
 positional fn xinput(host: Host, symbol: ptr) -> ptr { return host.sym(library = "xinput1_4.dll", symbol = symbol) }
 
-positional fn entries_of(host: Host) -> WinPads.Entries {
+positional fn entries_of(host: Host) -> WinGamepads.Entries {
   // The function 100 of XInput has the button of the maker too.
   let hidden = xinput(host, ptr(u64(100)))
-  return WinPads.Entries(
+  return WinGamepads.Entries(
     list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
     list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
     create = kernel(host, "CreateFileW"),
@@ -230,7 +231,7 @@ positional fn entries_of(host: Host) -> WinPads.Entries {
     text = hid(host, "HidD_GetSerialNumberString"),
     set = hid(host, "HidD_SetFeature"),
     get = hid(host, "HidD_GetFeature"),
-    pad = if hidden != null then hidden else xinput(host, "XInputGetState"),
+    gamepad = if hidden != null then hidden else xinput(host, "XInputGetState"),
     battery = xinput(host, "XInputGetBatteryInformation"),
     shake = xinput(host, "XInputSetState"),
     event = kernel(host, "CreateEventW"),
@@ -254,7 +255,8 @@ fn acquire_class(host: Host) -> bool {
   let c = &Callbacks(address(callbacks))
   if c.windows == 0 {
     // Set per-monitor DPI awareness V2 before creating any window; Vulkan queries window size on frame/swapchain threads
-    // too. It can be set once per process, so a later first window finds it already set.
+    // too, and the swapchain worker has to see the same client extent in physical pixels. It can be set once per
+    // process, so a later first window finds it already set.
     let set = process_dpi(at = user(host, "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
     if set == 0 {
       let current = thread_dpi(at = user(host, "GetThreadDpiAwarenessContext"))
@@ -278,6 +280,7 @@ fn acquire_class(host: Host) -> bool {
   return true
 }
 
+// Only the last close unregisters the class and clears the gate.
 fn release_class(host: Host) {
   let c = &Callbacks(address(callbacks))
   wrap(c.windows -= 1)
@@ -340,14 +343,14 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
       if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = 5) }
       s.size_untold = true
       s.letters_untold = true
-      // Until somebody writes, no input method takes a key.
+      // Until somebody writes, no input method takes a key: one would take those of a game.
       if s.fn_bind_context != null {
         let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0)
       }
-      let pads = &WinPads.State(address(os) + pads_at)
-      if WinPads.room() > 65536 - pads_at { return false }
-      pads.entries = entries_of(host)
-      WinPads.open(s = &pads, now = host.now_ns())
+      let gamepads = &WinGamepads.State(address(os) + gamepads_at)
+      if WinGamepads.room() > 65536 - gamepads_at { return false }
+      gamepads.entries = entries_of(host)
+      WinGamepads.open(s = &gamepads, now = host.now_ns())
       follow_display(host = host, s = &s)
       return true
     }
@@ -399,15 +402,15 @@ export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let s = &Block(address(os))
   let before = Devices.Ring(ring).written
   s.ring = ring
-  s.wishes = wishes
+  s.requests = requests
   s.pumped = milliseconds(at = s.fn_milliseconds)
   s.now = host.now_ns()
   s.time = Devices.Ring(ring).time_at(s.now)
-  let some = if wishes == null then 0u32 else Wishes.wished(&Wishes.Wishes(wishes))
+  let some = if requests == null then 0u32 else InputRequests.requested(&InputRequests.Requests(requests))
   if s.size_untold { s.tell_size() }
   if s.close_untold { s.tell_close() }
   let msg = stack(Posted)
@@ -427,24 +430,24 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
   }
   if s.read_keys { read_keys(s = &s) }
   if s.letters_untold { s.tell_letters() }
-  s.write_or_not(some & Wishes.text != 0)
-  hold(host, &s, some & Wishes.mouse != 0 and s.focused)
+  s.write_or_not(some & InputRequests.text != 0)
+  hold(host, &s, some & InputRequests.mouse != 0 and s.focused)
   follow_display(host = host, s = &s)
   s.ask_varies()
-  let pads = &WinPads.State(address(os) + pads_at)
-  WinPads.pump(s = &pads, ring = ring, wishes = wishes, now = host.now_ns())
-  let lines = stack(Texts.Cursor(rest = pads.says[0..pads.said_count]))
+  let gamepads = &WinGamepads.State(address(os) + gamepads_at)
+  WinGamepads.pump(s = &gamepads, ring = ring, requests = requests, now = host.now_ns())
+  let lines = stack(Texts.Cursor(rest = gamepads.says[0..gamepads.said_count]))
   for turn in 0..16 {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
     host.log(text = address(line), length = length(line))
   }
-  pads.said_count = 0
+  gamepads.said_count = 0
   s.ring = null
   return Devices.Ring(ring).written != before
 }
 
-// The window and its pads are asked, and a pad has room for so many of its reports.
+// The window and its gamepads are asked, and a gamepad has room for so many of its reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
@@ -454,11 +457,12 @@ export fn size(os: [u8; 65536]) -> u64 {
   return (u64(s.width) << 32) | s.height
 }
 
+// The surface has to be drained before.
 export fn close(host: Host, os: &[u8; 65536]) {
   let s = &Block(address(os))
   if s.window == null { return }
   hold(host, &s, false)
-  WinPads.close(s = &WinPads.State(address(os) + pads_at))
+  WinGamepads.close(s = &WinGamepads.State(address(os) + gamepads_at))
   destroy_window(at = user(host, "DestroyWindow"), window = s.window)
   s.window = null
   forget_display(host = host, s = &s)
@@ -481,7 +485,7 @@ fn time_now(s: &Block) -> u32 { return wrap(s.time + wrap(milliseconds(at = s.fn
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if s.ring == null { return false }
   // Where a text plays all devices, the window tells nothing but of itself.
-  if kind != .window and WinPads.is_played(s = &WinPads.State(address(s) + pads_at)) { return true }
+  if kind != .window and WinGamepads.is_played(s = &WinGamepads.State(address(s) + gamepads_at)) { return true }
   let time = s.time_now()
   return Devices.put(
     ring = &Devices.Ring(s.ring),
@@ -528,7 +532,7 @@ fn character(s: &Block, unit: u16) {
 // tells how it was moved before it makes a way of the pointer of that.
 positional fn hold(host: Host, s: &Block, on: bool) {
   wrap(s.pumps += 1)
-  // Other windows and Windows itself end the limits of the pointer.
+  // Other windows and Windows itself end the limits of the pointer, so they are set again every 32 pumps.
   if on and (not s.held or s.pumps & 31 == 0) {
     let rect = stack([i32; 4])
     if window_rect(at = user(host, "GetWindowRect"), window = s.window, out = address(rect)) != 0 {
@@ -695,7 +699,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       if not s.focused { s.tell(kind = .window, code = u16(Devices.Told.blur), value = 0) }
     }
     display_changed { s.monitor = null }
-    devices_changed { WinPads.look(s = &WinPads.State(address(s) + pads_at)) }
+    devices_changed { WinGamepads.look(s = &WinGamepads.State(address(s) + gamepads_at)) }
     layout_changed { s.letters_untold = true }
     pointer_down, pointer_moved, pointer_up, pointer_lost { if s.contact(window, message, wide, long) { return 0 } }
     // What is not decided yet is shown where the program wants it, and not by Windows.
@@ -711,10 +715,10 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       if wide == 1 {
         if s.ring != null {
           let passed = wrap(milliseconds(at = s.fn_milliseconds) - s.pumped)
-          WinPads.pump(
-            s = &WinPads.State(address(s) + pads_at),
+          WinGamepads.pump(
+            s = &WinGamepads.State(address(s) + gamepads_at),
             ring = s.ring,
-            wishes = s.wishes,
+            requests = s.requests,
             now = wrap(s.now + u64(passed) * 1000000),
           )
         }
@@ -741,6 +745,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       let k = wrap(u32(message) - u32(Message.left_down))
       s.button(window, k / 3 + 1, k % 3 == 0)
     }
+    // The buttons that are still held come back with the next move over the window.
     mouse_lost {
       s.taken = s.buttons
       for n in 1..6 { s.button(window, n, false) }
@@ -756,7 +761,8 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
 
 // ---- Fingers and pens
 
-// Windows makes the messages of a mouse of those of a finger that nobody has answered, and signs them (MI_WP_SIGNATURE).
+// Windows makes the messages of a mouse of those of a finger or a pen that nobody has answered, so [contact] answers
+// them. Those that it makes anyway are signed (MI_WP_SIGNATURE), and dropped.
 fn is_touch(s: &Block) -> bool { return extra_info(at = s.fn_extra) & 0xFFFFFF00 == 0xFF515700 }
 
 // Tells of a finger or a pen, and returns false for anything else that points.
@@ -783,7 +789,7 @@ positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long:
       else if message == .pointer_down then .begin
       else if message == .pointer_up then .end
       else .move
-  let sort: Desks.Sort = if is_pen then .pen else .finger
+  let sort: PlayerDevices.Sort = if is_pen then .pen else .finger
   let code = Devices.contact_code(sort = sort, id = id & 63, phase = phase)
   if has_force { s.tell(kind = .force, code = code, value = i32(min(force * u64(64), 65535))) }
   s.tell(kind = .contact, code = code, value = Controls.pair(place[0], place[1]))
@@ -815,8 +821,8 @@ positional fn write_or_not(s: &Block, on: bool) {
     let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = how)
     if not on { s.tell(kind = .composing, code = 0, value = 0) }
   }
-  if not on or s.wishes == null { return }
-  let at = Wishes.Wishes(s.wishes).writing
+  if not on or s.requests == null { return }
+  let at = InputRequests.Requests(s.requests).writing
   let x = i32(u32(at.x) * min(s.width, 65535) / 65535)
   let y = i32(u32(at.y) * min(s.height, 65535) / 65535)
   let below = i32(u32(at.height) * min(s.height, 65535) / 65535)
@@ -882,7 +888,8 @@ positional fn compose(s: &Block, window: ptr, what: u64) {
   }
 }
 
-// Refreshes display timing metadata when the window moves to another monitor or the mode changes.
+// Refreshes display timing metadata when the window moves to another monitor or the mode changes (WM_DISPLAYCHANGE).
+// The monitor is the one holding most of the window.
 fn follow_display(host: Host, s: &Block) {
   let on = monitor_of(at = s.fn_monitor, window = s.window, otherwise = 2)         // MONITOR_DEFAULTTONEAREST
   if on == s.monitor { return }
@@ -902,8 +909,8 @@ fn follow_display(host: Host, s: &Block) {
 }
 
 // Stores scanline counts and returns the refresh cycle (ns) across active paths for [device]. Uses virtual mode rates
-// for Windows 11 dynamic refresh rate and picks the slowest mirrored path. Returns none if no path matches or buffers
-// (64 paths, 128 modes) overflow.
+// for Windows 11 dynamic refresh rate, which limit applications, and picks the slowest mirrored path. Returns none if
+// no path matches or buffers (64 paths, 128 modes) overflow.
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
@@ -960,7 +967,8 @@ fn same(a: [u16; 32], b: [u16; 32]) -> bool {
 }
 
 // Resolves live VRR reporting via NVAPI when available. With FIFO presentation, drivers handle VRR automatically when
-// enabled. Intel IGCL and AMD ADL report only monitor capability, not live state, so pacing treats them as fixed until
+// enabled. Without a report that it is in use the refresh counts as fixed (`spec/frame.md`). Intel IGCL and AMD ADL
+// report only monitor capability, not live state, so pacing treats them as fixed until
 // VK_EXT_present_timing (refreshInterval) is available: frames paced for a display that could vary and does not would
 // miss a refresh about every second.
 fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
@@ -1000,7 +1008,8 @@ fn forget_display(host: Host, s: &Block) {
 }
 
 // Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
-// timing is unused: on a 60 Hz display its count ran at 63.75 Hz with times 9 ms off.
+// timing is unused: it is desktop-wide and can describe the wrong monitor, and on a 60 Hz display its count ran at
+// 63.75 Hz with times 9 ms off.
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
   let cycle = s.cycle

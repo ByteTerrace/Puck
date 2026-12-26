@@ -655,7 +655,7 @@ export positional fn make(
     }
   }
   if did.broken > 0 {
-    told.write("a case does not come to its end in the interpreter either")
+    told.write("X010 a case does not come to its end in the interpreter either")
     return false
   }
   Interpreter.note(&m, did.seen)

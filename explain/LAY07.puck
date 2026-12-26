@@ -1,0 +1,8 @@
+module Tank
+state { litres: u32 = 0 }
+world Bay {
+  rate 60
+  upper: Tank()  // says LAY07 by compose
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
+// edits mend it

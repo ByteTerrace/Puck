@@ -5,7 +5,8 @@ fn level(p: Phase) -> u8 {
   match p {
     idle { n = 1 }
     busy { n = 2 }
-    else { n = 3 }
+    else { n = 3 }  // says A012
   }
   return n
 }
+// edits mend it

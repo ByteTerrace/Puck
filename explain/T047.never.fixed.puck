@@ -1,1 +1,2 @@
-module Fields fn span(low: u32, high: u32) -> u32 where low < high { return low }
+module Fields
+fn span(low: u32, high: u32) -> u32 where low < high { return low }

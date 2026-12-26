@@ -82,7 +82,11 @@ to the effect limits in §4.
 - `lanes.roots` gives the square root of each `u32` or `u64`, rounded down.
 - `lanes.reversed` puts the lanes of 32 bytes in the order from the last to the first, and `lanes.bitsturned` the bits of
   each byte of 64.
-- `lanes.widened` gives each lane of a `u32x4` as a `u64`. `lanes.spread` puts a zero behind each bit of the lower half of
+- `lanes.widened T, %v` takes whole numbers that lie side by side from the lowest bits of `%v` on, a `u32x4`, a `u64` or a `u32`,
+  and gives each in a lane of `T`, a vector of 32 bytes without a sign. `T` has as many lanes as `%v` has numbers, so the two types say
+  how wide these are. `lanes.widened.signed` fills the lane with their sign. `lanes.narrowed T, %v` goes the other way
+  and keeps the low bits of each lane.
+- `lanes.spread` puts a zero behind each bit of the lower half of
   each `u64`, over its upper half.
 - `lanes.lookup %t, %i` takes each byte from the 16 bytes of the `u8x32` or `u8x64` `%t` on its own side, by the lane of `%i`, which has to be
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
@@ -256,12 +260,24 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = sha256.rnds2 %hgdc, %feba, %wk` | two rounds over `(h,g,d,c)`, `(f,e,b,a)`, and schedule+const in lanes 0..1 → new `(f,e,b,a)` |
 | `%x = sha256.msg1 %a, %b` | add σ0 of next word (`%b[0]` after last) |
 | `%x = sha256.msg2 %a, %b` | add σ1 of `%b[2]`, `%b[3]`, then first two results |
+| `%x = sha1.choose %abcd, %w` | four rounds of the first 20 over `(d,c,b,a)`, with four schedule words, the first in lane 3 with `e` added → new `(d,c,b,a)`. `sha1.parity`, `sha1.majority` and `sha1.parity.late` do the same for each 20 behind them |
+| `%x = sha1.nexte %abcd, %w` | `%w` with `rotl(a, 30)` added to lane 3 |
+| `%x = sha1.msg1 %a, %b` | each word xor the one two words behind it (`%b` after last) |
+| `%x = sha1.msg2 %a, %b` | each word xor the one three words before it (`%b`, then first result), `rotl` 1 |
+| `%x = aes.round %state, %key` | a round of the FIPS 197 cipher, byte 0 lowest in lane 0; `aes.last` leaves out the columns, `aes.inverse` and `aes.inverse.last` are those of the equivalent inverse cipher |
+| `%x = aes.key %w` | `SubWord` of lanes 1 and 3 in lanes 0 and 2, and the same `rotr` 8 in lanes 1 and 3 |
+| `%x = aes.inverse.mix %key` | inverse of the mixing of columns |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
+| `keep.stores %p` | nothing: counts as a reader of all that can be reached from `%p`, so no store in front of it is left out, though nobody reads what it wrote. It takes no instruction |
 | `pause` | nothing: a little time passes, for loops that wait for another thread (interpreter, WebAssembly: no time) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
 | `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |
 
-Guard `sha256.*` with CPUID leaf 7, `ebx` bit 29.
+Guard `sha256.*` and `sha1.*` with CPUID leaf 7, `ebx` bit 29.
+
+The processor takes the same time for each step of AES and for `clmul`, whatever the numbers are. The interpreter looks
+bytes up in tables for the steps of AES, and both it and WebAssembly turn as often for a `clmul` as its second number has
+bits. So give no secret to these steps there: [Aes](../src/std/crypto/aes.puck) goes another way on a page.
 
 Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and APERF, which `rdpru` reads:
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits

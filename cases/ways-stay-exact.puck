@@ -139,35 +139,35 @@ example {
 example {
   unit(
     Form(.third, .quotient, .name, .times),
-    (a, b, c, k) { (match k { 0 { a / 3 } 1 { b / c } else { a } }) * 1.5 else 0.25 },
+    (a, b, c, k) { (match k { 0 { a / 3 } 1 { sat(b / c) } else { a } }) * 1.5 else 0.25 },
   ) == 0
   unit(
     Form(.product, .quotient, .quotient, .times),
-    (a, b, c, k) { (if k == 0 then a * b else if k == 1 then b / c else b / c) * 1.5 else 0.25 },
+    (a, b, c, k) { (if k == 0 then a * b else if k == 1 then sat(b / c) else sat(b / c)) * 1.5 else 0.25 },
   ) == 0
   unit(
     Form(.quotient, .third, .product, .half),
-    (a, b, c, k) { (match k { 0 { b / c } 1 { a / 3 } else { a * b } }) * 0.5 else 0.25 },
+    (a, b, c, k) { (match k { 0 { sat(b / c) } 1 { a / 3 } else { a * b } }) * 0.5 else 0.25 },
   ) == 0
   unit(
     Form(.sum, .quotient, .decimal, .half),
-    (a, b, c, k) { (if k == 0 then a + b else if k == 1 then b / c else 0.1) * 0.5 else 0.25 },
+    (a, b, c, k) { (if k == 0 then a + b else if k == 1 then sat(b / c) else 0.1) * 0.5 else 0.25 },
   ) == 0
   unit(
     Form(.quotient, .sum, .third, .beside),
-    (a, b, c, k) { (match k { 0 { b / c } 1 { a + b } else { a / 3 } }) + b / 7 else 0.25 },
+    (a, b, c, k) { (match k { 0 { sat(b / c) } 1 { a + b } else { a / 3 } }) + b / 7 else 0.25 },
   ) == 0
   unit(
     Form(.product, .decimal, .quotient, .beside),
-    (a, b, c, k) { (if k == 0 then a * b else if k == 1 then 0.1 else b / c) + b / 7 else 0.25 },
+    (a, b, c, k) { (if k == 0 then a * b else if k == 1 then 0.1 else sat(b / c)) + b / 7 else 0.25 },
   ) == 0
   unit(
     Form(.third, .third, .quotient, .times),
-    (a, b, c, k) { (match k { 0 { a / 3 } 1 { a / 3 } else { b / c } }) * 1.5 else 0.25 },
+    (a, b, c, k) { (match k { 0 { a / 3 } 1 { a / 3 } else { sat(b / c) } }) * 1.5 else 0.25 },
   ) == 0
   unit(
     Form(.decimal, .product, .quotient, .half),
-    (a, b, c, k) { (if k == 0 then 0.1 else if k == 1 then a * b else b / c) * 0.5 else 0.25 },
+    (a, b, c, k) { (if k == 0 then 0.1 else if k == 1 then a * b else sat(b / c)) * 0.5 else 0.25 },
   ) == 0
 }
 
@@ -177,7 +177,7 @@ fn times(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
 fn product(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
   return (if k == 0 then a * b else b / c) * 65536 else 1
 }
-fn unit_times(a: unit64, b: unit64, c: unit64) -> unit64 { return (if a < b then a / 2 else b / c) * 1.5 else 1 }
+fn unit_times(a: unit64, b: unit64, c: unit64) -> unit64 { return (if a < b then a / 2 else sat(b / c)) * 1.5 else 1 }
 // 128 bits do not hold a product of three, and both ways of a choice in a way are exact too.
 fn long(k: u32, a: fixed64, b: fixed64, c: fixed64) -> fixed64 {
   return (if k == 0 then a * b * c else b / c) * 65536 * 65536 else 1

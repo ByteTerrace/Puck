@@ -1,2 +1,0 @@
-module Name
-fn name() -> [u8] { return "don't" }

@@ -1,5 +1,5 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, Coded, CostsAhead, CodeKeys, Codes, Columns, Commands, Comments, Connections, Costs, Coverage, Cpu, Crews, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, Keeping, KeptModules, KeptTrials, LetterServing, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, Pages, PageServing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Shifts, Symbols, Systems, Terminal, Ticked, TickEnvs, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, WebPages, Weavings, Weighed, Why, Workloads, Workspace
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cas, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Connections, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, Files, Finding, Floats, Folders, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, Keeping, KeptModules, KeptTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, PresentSlots, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, Shell, Shelves, Shifts, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, DatagramServing, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace
 import Asking
 import Building
 import Changing
@@ -9,7 +9,9 @@ import Cpu
 import Editing
 import Explaining
 import Finding
+import Fitting
 import Formats
+import Judging
 import Keeping
 import LinkChecks
 import Linking
@@ -126,6 +128,8 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "uses" { return Using.uses(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "prices" { return Prices.prices(&m, rest) }
+  if word == "measure" and any(for one in rest { one.text == "--judge" }) { return Judging.judge(&m, rest) }
+  if word == "measure" and any(for one in rest { one.text == "--fit" }) { return Fitting.fit(&m, rest) }
   if word == "measure" { return Measuring.measure(&m, rest) }
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }

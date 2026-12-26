@@ -34,7 +34,7 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var out = m.room.joined([home, "/out/page"])
   var port: u32 = 8080
   var serves = false
-  var letters = false
+  var datagrams = false
   var makes = true
   var at: u64 = 0
   let more = stack(Lists.List(Shell.Path))
@@ -45,7 +45,7 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if word == "--serve" {
       serves = true
     } else if word == "--network" {
-      letters = true
+      datagrams = true
     } else if word == "--made" {
       makes = false
       serves = true
@@ -73,7 +73,7 @@ export positional fn page(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let code = make(&m, home, out, more.used())
     if code != 0 { return code }
   }
-  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535), letters) else 0
+  return if serves then PageServing.serve(&m, out, clamp(port, 1, 65535), datagrams) else 0
 }
 
 // Makes the page in [out]. The folders of worlds [more] count as if they were beside the others.

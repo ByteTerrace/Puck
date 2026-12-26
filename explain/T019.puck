@@ -1,2 +1,3 @@
 module Size
-fn size(n: u32) -> u32 { return abs(n) }
+fn size(n: u32) -> u32 { return abs(n) }  // says T019
+// edits mend it

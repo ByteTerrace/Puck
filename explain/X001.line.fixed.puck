@@ -1,1 +1,0 @@
-module M fn f() {} example { true and 1u8 == 1 }

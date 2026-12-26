@@ -1,3 +1,4 @@
 module Desk
 struct Seat { score: i64 }
-state { seats: [Seat; 3] = 1 }
+state { seats: [Seat; 3] = 1 }  // says A004
+// edits mend it

@@ -1,0 +1,59 @@
+// A quotient or a root of `unit64` that may lie past the end of its type is refused: it is rounded inside of a formula,
+// which would go on with another number. `sat` says that the end is meant, and `fixed64` holds the whole.
+module Unit64Ends
+
+fn stops(a: fixed64, w: unit64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+  return if deep > 0 then stops(a = a, w = w, u = u, deep = deep - 1) else a * sat(w / u)
+}
+fn whole(a: fixed64, w: unit64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+  return if deep > 0 then whole(a = a, w = w, u = u, deep = deep - 1) else a * (fixed64(w) / fixed64(u))
+}
+
+example { stops(a = 100, w = 1, u = 0.25, deep = 1) == 200 and whole(a = 100, w = 1, u = 0.25, deep = 1) == 400 }
+example { stops(a = 100, w = -1, u = 0.25, deep = 1) == -200 and stops(a = 100, w = 0.25, u = 0.5, deep = 1) == 50 }
+
+// By a constant it is a formula and rounds nowhere, so that it stops only where `sat` says so.
+fn by_constant(a: fixed64, w: unit64, deep: u32 in 0..2) -> fixed64x2 depth deep + 1 {
+  return if deep > 0 then by_constant(a = a, w = w, deep = deep - 1) else (a * (w / 0.25), a * sat(w / 0.25))
+}
+fn of_constant(a: fixed64, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> fixed64 depth deep + 1 {
+  return if deep > 0 then of_constant(a = a, u = u, deep = deep - 1) else a * sat(1 / u)
+}
+
+example {
+  by_constant(a = 100, w = 1, deep = 1) == (400, 200) and by_constant(a = 100, w = 0.25, deep = 1) == (100, 100)
+}
+example { of_constant(a = 100, u = 0.25, deep = 1) == 200 and of_constant(a = 100, u = 1, deep = 1) == 100 }
+
+// The `else` is for a divisor of 0.
+fn covered(w: unit64, u: unit64, c: bool) -> fixed64x2 {
+  return (fixed64(sat(w / u)) else 9, fixed64(if c then 0.5 else sat(w / u)) else 9)
+}
+
+example { covered(w = 1, u = 0, c = false) == (9, 9) and covered(w = 1, u = 0, c = true) == (9, 0.5) }
+example { covered(w = 1, u = 0.25, c = false) == (2, 2) and covered(w = 1, u = -1, c = false) == (-1, -1) }
+
+fn roots(a: fixed64, w: unit64, deep: u32 in 0..2) -> fixed64x2 depth deep + 1 {
+  return if deep > 0 then roots(a = a, w = w, deep = deep - 1)
+      else (a * sat(sqrt((w + w + w) * (w + w + w))), a * sqrt(fixed64((w + w + w) * (w + w + w))))
+}
+
+example { roots(a = 100, w = 1, deep = 1) == (200, 300) and roots(a = 100, w = 0.5, deep = 1) == (150, 150) }
+
+fn lanes(v: unit64x3, u: unit64 in 0.125..=1, deep: u32 in 0..2) -> unit64x3 depth deep + 1 {
+  return if deep > 0 then lanes(v = v, u = u, deep = deep - 1) else sat(v / u)
+}
+fn root_lanes(v: unit64x3, deep: u32 in 0..2) -> unit64x3 depth deep + 1 {
+  return if deep > 0 then root_lanes(v = v, deep = deep - 1) else sat(sqrt(abs(v * 100)))
+}
+
+const most: unit64 = greatest(unit64)
+
+example { lanes(v = (1, 0.125, -1), u = 0.25, deep = 1) == (most, 0.5, -2) }
+example { root_lanes(v = (1, 0.015625, -1), deep = 1) == (most, 1.25, most) }
+
+// What the ranges hold within the type needs no word.
+fn small(w: unit64 in -0.5..=0.5, u: unit64 in 0.5..=1) -> unit64 { return w / u }
+fn root(w: unit64 in 0..) -> unit64 { return sqrt(w) }
+
+example { small(w = 0.5, u = 0.5) == 1 and small(w = -0.25, u = 1) == -0.25 and root(w = 0.25) == 0.5 }

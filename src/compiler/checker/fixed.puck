@@ -726,7 +726,9 @@ export positional fn operate(
   want: Checking.Want,
   node: u32,
 ) -> Checking.Found {
-  if want.mode == .saturate { return TellTypes.cut(&c, node) }
+  // Only the quotient of two `unit64` is rounded inside of a formula and can lie past the end of its type there.
+  let is_unit = op == .divide and (left.kind == .unit64 or right.kind == .unit64)
+  if want.mode == .saturate and not is_unit { return TellTypes.cut(&c, node) }
   if not has_operators(&c, left, right, node) { return left }
   let beside: Kinds.Kind = if not left.kind.is_fixed() then right.kind else left.kind
   // Only a product can mix scales. A sum inside that product takes the scale of its own operand.
@@ -742,7 +744,9 @@ export positional fn operate(
   let x = plan_of(&c, a, node)
   let y = plan_of(&c, b, node)
   if not c.goes_on() { return a }
-  if op == .divide and not c.plans.node(y).constant { return quotient(&c, a, b, x, y, node) }
+  if op == .divide and not c.plans.node(y).constant {
+    return quotient(&c, a, b, x, y, want.mode, node)
+  }
   let what: Formulas.Op = if op == .add then .add else if op == .subtract then .subtract else .multiply
   let other = if op == .divide then c.plans.reciprocal(&c.kept, y) else y
   let plan = c.plans.binary(&c.kept, what, x, other)
@@ -806,13 +810,14 @@ positional fn between(c: &Checking.Checking, plan: u32, x: u32, y: u32) {
 }
 
 // [a] by [b], a number of the code, whose formulas are [x] and [y]. The divisor is rounded first, and what is divided
-// stays exact.
+// stays exact. One that may lie past the end of a `unit64` is refused as a root is.
 positional fn quotient(
   c: &Checking.Checking,
   a: Checking.Found,
   b: Checking.Found,
   x: u32,
   y: u32,
+  mode: Pir.Mode,
   node: u32,
 ) -> Checking.Found {
   let kind = a.kind
@@ -839,6 +844,7 @@ positional fn quotient(
   }
   let full = Bounds.full(kind)
   var range = full
+  var is_past = false
   if Planning.is_empty(f) or under.is_empty() {
     range = Bounds.nothing
   } else if first > 0 or last < 0 {
@@ -851,8 +857,13 @@ positional fn quotient(
       range = range.join(Bounds.exactly(one))
     }
     range.nonzero = false
+    is_past = not range.within(full)
     range = range.saturate(full)
+  } else {
+    // By a divisor next to 0 it can be any number.
+    is_past = true
   }
+  if is_past and kind == .unit64 and mode != .saturate { return TellMath.past_unit(&c, node, a) }
   // A formula that counts in whole steps and stays within its type is the same number once it is stored: nothing is
   // rounded and nothing stops at an end. So one step can divide it, as in `(r - x) / r`.
   let is_stored = a.digits == 0
@@ -976,8 +987,9 @@ export positional fn limited(
   return found
 }
 
-/// The root of [of], which is not negative.
-export positional fn root(c: &Checking.Checking, of: Checking.Found, node: u32) -> Checking.Found {
+/// The root of [of], which is not negative. One that may lie past the end of a `unit64` is refused, unless [mode] says
+/// that it stops there: it is rounded before the rest of a formula, which would go on with another number.
+export positional fn root(c: &Checking.Checking, of: Checking.Found, mode: Pir.Mode, node: u32) -> Checking.Found {
   if not has_operators(&c, of, of, node) { return of }
   let a = Operators.taken(&c, .root, of)
   let x = plan_of(&c, a, node)
@@ -986,7 +998,11 @@ export positional fn root(c: &Checking.Checking, of: Checking.Found, node: u32) 
   if f.low < 0 { return TellMath.root(&c, node, a, f.high < 0, f.lanes > 1) }
   let own: i256 in 1..=1 << 62 = Planning.scale(a.kind)
   if a.is_formula and not fits(&c, x, own * own, node) { return a }
-  let range = c.plans.rounded(f, own, .root).saturate(Bounds.full(a.kind))
+  let whole = c.plans.rounded(f, own, .root)
+  if mode != .saturate and a.kind == .unit64 and not whole.within(Bounds.full(a.kind)) {
+    return TellMath.past_unit(&c, node, a)
+  }
+  let range = whole.saturate(Bounds.full(a.kind))
   if f.constant and f.op != .lanes { return c.number_of(a.kind, range.low, a.after) }
   if a.is_formula {
     let what = Planning.End(f = x, how = .root, kind = a.kind, lanes = f.lanes)

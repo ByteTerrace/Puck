@@ -1,1 +1,2 @@
-module M fn f() -> u32 { return count(for i in 0..8 { i > 3 }) }
+module M
+fn f() -> u32 { return count(for i in 0..8 { i > 3 }) }  // says T018

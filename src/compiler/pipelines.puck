@@ -96,6 +96,8 @@ export struct State {
   queue: [i64; 96] = 0
   wrote_to: [i64; 16] = 0
   busy: [i64; 512] = 0  // The cycle above the units that are taken in it.
+  held: [i64; 24] = 0       // From which cycle on what takes [is_long] has each unit,
+  held_until: [i64; 24] = 0  // and from which one on no more.
   worked: [u32; 24] = 0  // How often each unit was taken, where that decides which one of several is ([Cores.Core.levels]).
   kept: [Place; 64]
   jumps: u32 = 0             // How many there are
@@ -730,6 +732,10 @@ positional fn next(s: &State, cycle: i64, counts: u32) {
 
 positional fn held(s: &State, until: i64, counts: u32) { if until > s.now { next(&s, until, counts) } }
 
+// What takes a unit for so many cycles goes by [State.held]. A few of them that wait for each other, as a `pause` does
+// for the one before, lie further apart than [State.busy] reaches.
+const is_long: u32 = 32
+
 // Takes one of the units [places] for [count] cycles, from the first cycle at which it is free from [from] on.
 // Of several it is the lowest one, or if it [levels] the one that worked the least so far.
 positional fn free(s: &State, places: u32, from: i64, count: u32, levels: bool) -> i64 {
@@ -745,8 +751,10 @@ positional fn free(s: &State, places: u32, from: i64, count: u32, levels: bool) 
         }
       }
       left = left & ~one
+      let unit = min(tzcnt(one), Cores.units - 1)
+      if s.held_until[unit] > at and s.held[unit] < wrap(at + count) { continue }
       var is_free = true
-      for k in 0..count {
+      for k in 0..min(count, is_long) {
         let cycle: i64 = wrap(at + k)
         let had = s.busy[u32(cycle & 511)]
         if had >> 24 == cycle and had & one != 0 {
@@ -755,13 +763,22 @@ positional fn free(s: &State, places: u32, from: i64, count: u32, levels: bool) 
         }
       }
       if not is_free { continue }
+      if count >= is_long {
+        // What fits between the last one and this one is given up. One that lies further apart begins anew.
+        let end: i64 = wrap(at + count)
+        let is_near = at < wrap(s.held_until[unit] + is_long) and s.held[unit] < wrap(end + is_long)
+        s.held[unit] = if is_near then min(s.held[unit], at) else at
+        s.held_until[unit] = if is_near then max(s.held_until[unit], end) else end
+        if levels { wrap(s.worked[unit] += count) }
+        return at
+      }
       for k in 0..count {
         let cycle: i64 = wrap(at + k)
         let had = s.busy[u32(cycle & 511)]
         let own: i64 = if had >> 24 == cycle then had else wrap(cycle << 24)
         s.busy[u32(cycle & 511)] = own | one
       }
-      if levels { wrap(s.worked[min(tzcnt(one), Cores.units - 1)] += count) }
+      if levels { wrap(s.worked[unit] += count) }
       return at
     }
     if places == 0 { return at }

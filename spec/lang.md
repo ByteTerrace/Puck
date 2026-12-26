@@ -114,7 +114,7 @@ Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves tak
 
 ## 3. Seats
 
-Inputs bound to `seat pad` share a command type. Use an array-free state
+Inputs bound to `seat gamepad` share a command type. Use an array-free state
 struct that accepts all zeros at rest, or an array of optional records
 for several players. See [device mappings](input.md#7-devices-and-players)
 and [player transfers](#ports).
@@ -134,7 +134,7 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - What operators make of numbers without a type is exact, and is rounded once by the place that takes it: `10 * 0.21`
   goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
-- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`. That holds beside anything else and in either order. A product inside a factor yields what the product around it does, whichever factor it is: `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck). Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
+- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
@@ -768,7 +768,12 @@ the place or from what stands beside it. With neither, as in
 `let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
-It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`.
+It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` a
+quotient and a `sqrt`. Those two round inside of a formula. Where the ranges let one lie past
+[-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
+that can be next to 0: an `else` is for the divisor 0 alone. `sat(w / u)` gives the end of the type
+[instead](../cases/unit64-ends.puck), and `fixed64(w) / fixed64(u)` the whole. What the place expects
+does not reach into that `sat`.
 
 `wrap` truncates a scalar integer result to the destination width or the
 widest operand. Inner arithmetic stays exact until another wrap or
@@ -950,8 +955,7 @@ and repeats across ticks and blocks. Receiver scripts use
 `next_random` with [separate counters](arithmetic.md#4-random-draws)
 for per-tick draws.
 
-Use one form per source. In [`T042`](../explain/says.txt), `next` means
-`next_random` and `draw` means `random_at`. Only `begin`, `tick` and scripts draw
+Use one form per source (`T042`). Only `begin`, `tick` and scripts draw
 (`E005`). A rename with `from` keeps the oldest name and thus the stream.
 Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
@@ -971,8 +975,10 @@ Node entries must list all transitive raw modules and platform implementations i
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
+`keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
+
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
-Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
+Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
 
@@ -1038,12 +1044,12 @@ for the additional `saves` pool.
 ## 8. Worlds
 
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
-An instance is the name of a module with its inputs in parentheses, `Ferry(helm = pad)`, or `Lamps()` without any.
-Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = pad)`; rename with `from` to preserve state.
+An instance is the name of a module with its inputs in parentheses, `Ferry(helm = gamepad)`, or `Lamps()` without any.
+Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = gamepad)`; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
-**For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over`, `mail`,
-`commands`, `feel` and more
+**For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over`, `datagrams`,
+`commands`, `haptics` and more
 ([types and meaning](input.md#8-what-a-world-asks-of-the-machine), `W018`).
 
 **Owner inputs.** `input keys: Keys` binds an earlier instance. With
@@ -1152,7 +1158,7 @@ before [sleep](input.md#a-world-for-each-key).
 
 **Transfer.** [Meadow](../worlds/meadow/meadow.puck) freezes an object
 while waiting and drops it only on [acceptance](input.md#handing-a-thing-over).
-With `seat pads from enter`, a question can [bring a player](input.md#players-who-go-over).
+With `seat gamepads from enter`, a question can [bring a player](input.md#players-who-go-over).
 Seat and port lengths must match. The result is `bool` or `T?` (`W017`).
 
 **Edits.** `export fish = Tide.cast from cast` preserves asker IDs.
@@ -1751,6 +1757,6 @@ distinct names.
 
 - `puckc check --fix` applies only [edits marked `fix`](words.md#messages); `--json` outputs JSON Lines (one per remaining diagnostic after `--fix`).
 - `also` groups uses of a missing name. Dependent diagnostics are suppressed until earlier errors are fixed.
-- `puckc explain` lists diagnostics. Give a code or `code.case` to see a
-  [rejected program and correction](../explain/says.txt).
+- `puckc explain` lists the codes, each with its rule in a sentence. In a checkout, give a code or
+  `code.case` to see a [rejected program and its correction](../cases/README.md#explanations).
 - `// says` marks a [diagnostic case](../cases/README.md). `--fix` leaves it untouched.

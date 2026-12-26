@@ -49,8 +49,8 @@ example {
 
 world runner {
   rate 60
-  seat hands
-  Runner(told = hands)
+  seat player
+  Runner(told = player)
   export commands = Runner.commands
   budget { cpu 32 KiB, gpu 1 MiB }
 }

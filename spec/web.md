@@ -3,7 +3,7 @@
 A page of the web is a system like Windows and Linux: the [launcher](../src/stub/README.md) and the
 [node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
 them. The files lie as those of the other systems do: what a program finds in [`src/stub/web`](../src/stub/web/os.puck),
-the window, the sound and the letters in [`src/os/web`](../src/os/web/web.puck), and the card in
+the window, the sound and the datagrams in [`src/os/web`](../src/os/web/web.puck), and the card in
 [`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/stub/web/page.js) if it
 does what this says.
 
@@ -136,12 +136,12 @@ number is one that never comes. `~` marks what may let other threads run.
 | `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
-| `use_keys(names, count, wishes)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `wishes` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
+| `use_keys(names, count, requests)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `requests` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
 | `write_at(place, height)` | where somebody writes, in 1/65,535 of the picture: x in the lower half of `place` and y in the upper one |
-| `feel(pad, motors)` | the motors of a pad, a byte for each: the large and the small one, and those of its triggers |
+| `rumble(gamepad, motors)` | the motors of a gamepad, a byte for each: the large and the small one, and those of its triggers |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
-| `mail_post(box)`, `mail_collect(box) -> i32` | sends the letters of a [`Mails.Box`](../src/std/mails.puck), and puts those that came into one (§10) |
+| `send_datagrams(batch)`, `receive_datagrams(batch) -> i32` | sends the datagrams of a [`Datagrams.Batch`](../src/std/datagrams.puck), and puts those that came into one (§10) |
 | `sound_room(rate) -> i32`, `sound(from, count, rate)` | how many samples the page takes now, and samples of two `i16` to play behind the others |
 | `file_open(path, how) -> i32` | 0 for one that is there, 1 for a new one, 2 to append, 3 to write over. Returns its number, or 0. |
 | `file_lock(path, shares) -> i32` | the same as 3, alone or shared with others until it is closed. The locks are those between the handles of one program. |
@@ -168,7 +168,7 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 
 ## 7. Input
 
-The page says what happened, 40 bytes for each thing, and [`WebHands`](../src/os/web/webhands.puck) makes the
+The page says what happened, 40 bytes for each thing, and [`WebInput`](../src/os/web/webinput.puck) makes the
 [events](input.md#7-devices-and-players) of a node of it:
 
 ```
@@ -185,10 +185,10 @@ The page says what happened, 40 bytes for each thing, and [`WebHands`](../src/os
 ```
 
 The gamepads are the devices from 100 on. A browser gives those that it can map (`standard`), and each only once one of
-its buttons was pressed. It tells neither how a pad is held nor of its touchpad, battery, lights or trigger effects, and
-of two pads of one kind nobody knows which is which after a reload.
+its buttons was pressed. It tells neither how a gamepad is held nor of its touchpad, battery, lights or trigger effects, and
+of two gamepads of one kind nobody knows which is which after a reload.
 
-- A world without a seat for the keyboard takes the keys that [stand for a pad](input.md#what-a-tick-gets), and leaves the
+- A world without a seat for the keyboard takes the keys that [stand for a gamepad](input.md#what-a-tick-gets), and leaves the
   others to the browser.
 - A hidden page tells `window` 3, and the node saves at once.
 - While a world wants the mouse for itself, a click or a key has the browser lock the pointer. Escape ends that without a
@@ -208,18 +208,18 @@ If a world asks for [data](lang.md#data) and has none, the page asks the player 
 can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-selector))
 and keeps them like a save, so nothing of them leaves the browser. **Data** beside the sources asks again.
 
-## 10. Letters
+## 10. Datagrams
 
 A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
 protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server, and that
-has a UDP socket for it: `/mail?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
-[letter](input.md#9-letters-between-machines): four bytes of the address and two of the port, the highest first, and
+has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
+[datagram](input.md#9-datagrams-between-machines): four bytes of the address and two of the port, the highest first, and
 then its bytes. The other side cannot tell such a player from one with a native node.
 The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
 answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
-letter, 1008 for one shorter than an address and 1003 for text. A datagram that is longer than a letter is dropped where
+datagram may be, 1008 for one shorter than an address and 1003 for text. A datagram that is longer is dropped where
 it arrives, here and in a native node.
-[`LetterServing`](../src/puckc/letterserving.puck) does this for `puckc page --serve --network`, and only for pages of
+[`DatagramServing`](../src/puckc/datagramserving.puck) does this for `puckc page --serve --network`, and only for pages of
 its own that a browser on this machine shows.
 
 ## 11. What stays

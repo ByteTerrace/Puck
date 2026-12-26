@@ -1,6 +1,7 @@
 module Bind
 fn f() -> u32 {
-  var n
+  var n  // says A008
   n = 1
   return n
 }
+// edits mend it

@@ -1,2 +1,0 @@
-module Size
-fn size(n: i32 in -1000..=1000) -> i32 { return abs(n) }

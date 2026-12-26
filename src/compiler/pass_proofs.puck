@@ -1,0 +1,306 @@
+/// Shows that a function gives the same behind the passes as before them, for every input there is.
+///
+///     let p = stack(Pair)
+///     p.was = before
+///     p.now = behind
+///     p.index(&room)
+///     let told = p.ask(symbol, &desk, &room, &keeps)
+///
+/// A trial runs both for some inputs. Here [BitProofs] goes through both with the same bits that nobody knows, and asks
+/// whether any input tells their results apart. What the steps claimed before the passes ([Assumed]) is known then: an
+/// input for which it does not hold is none. What those claim that the passes left has to follow, since whoever makes
+/// machine code of them trusts it.
+///
+/// Nothing is said of code that works with memory, or that calls what is not there. An input that seems to tell the two
+/// apart may be none ([BitProofs]). So the interpreter runs both with it, and only what that finds is told.
+module PassProofs
+import Arenas
+import BitProofs
+import Circuits
+import Interpreter
+import Lists
+import Merged
+import Pir
+import PirText
+import Spans
+import Supplies
+import Texts
+import Ways
+
+const nowhere: u32 = Pir.nowhere
+// The steps of the search for each way to ask, and the gates. What takes more seldom comes to an end at all.
+const patience: u64 = 20000000
+const most_gates: u32 = 200000
+// The steps of the interpreter for one input.
+const most_run: u64 = 1 << 22
+
+/// The code of the same functions before the passes and behind them, by the same symbols.
+export struct Pair {
+  was: Pir.Module
+  now: Pir.Module
+  was_rows: &[u32]           // Those of [Merged.by_symbol].
+  now_rows: &[u32]
+}
+
+/// Has [p] know where the functions of its two modules are. This lies in [room].
+export positional fn index(p: &Pair, room: &Supplies.Supply) {
+  p.was_rows = Merged.by_symbol(&room, &p.was)
+  p.now_rows = Merged.by_symbol(&room, &p.now)
+}
+
+/// What came of a function.
+export enum Came: u8 {
+  unknown = 0    /// Nothing, for the reason [Told.why].
+  same = 1       /// Every input gives the same.
+  differs = 2    /// [Told.input] gives other results.
+  breaks = 3     /// For [Told.input] a step that the passes left claims what does not hold, or does not come to an end.
+}
+
+export struct Told {
+  came: Came = .unknown
+  why: BitProofs.Why = .none
+  /// The operation for which [BitProofs.Why.loose] is so.
+  op: Pir.Op = .nothing
+  /// Of what is unknown, whether it is what the steps claim and not what the function gives.
+  is_claim: bool = false
+  input: [u128] = []         /// The bits of each lane of the parameters.
+  steps: u64 = 0             /// How many steps the search took,
+  gates: u32 = 0             /// and how many gates there were.
+}
+
+/// Whether the passes left the function [symbol] with the parameters and the results that it had, so that both can be
+/// asked for.
+export positional fn is_kept(p: &Pair, symbol: u32) -> bool {
+  let one = p.was.functions.get(i64(p.was_rows[symbol] else 0) - 1) else { return false }
+  let other = p.now.functions.get(i64(p.now_rows[symbol] else 0) - 1) else { return false }
+  if one.params.count != other.params.count or one.gives.count != other.gives.count { return false }
+  if one.takes.count != 0 or one.effect == .gpu { return false }
+  for k in 0..one.params.count { if param(&p.was, one, k) != param(&p.now, other, k) { return false } }
+  return true
+}
+
+/// The type of the parameter [k] of [f] in [m].
+export positional fn param(m: &Pir.Module, f: Pir.Function, k: u32) -> Pir.Type {
+  return (m.values.get(u64(f.values.at) + k) else Pir.Value()).type
+}
+
+/// Asks whether the function [symbol] gives the same in both modules. It works in [room] and in [desk], which is that
+/// of [BitProofs.desk_for]. What [Told] has lies in [keeps].
+export positional fn ask(p: &Pair, symbol: u32, desk: &[u8], room: &Supplies.Supply, keeps: &Supplies.Supply) -> Told {
+  let w = stack(BitProofs.Walk)
+  BitProofs.begin_at(&w, &room, BitProofs.Most(gates = most_gates), &desk)
+  let args = stack(Lists.List(Spans.Span))
+  put_params(&p, symbol, &w, &room, &args)
+  let owed = stack(Lists.List(u32))
+  if not BitProofs.enter(&p.was, &w, p.was_rows, symbol, args.used(), false, &owed) { return given_up(&w) }
+  let first = stack(Lists.List(Spans.Span))
+  room.push_all(&first, w.out.used())
+  if not BitProofs.enter(&p.now, &w, p.now_rows, symbol, args.used(), true, &owed) { return given_up(&w) }
+  var gives = Circuits.yes
+  for k in 0..max(first.count, w.out.count) {
+    let x = first.get(k) else Spans.Span()
+    let y = w.out.get(k) else Spans.Span()
+    gives = Circuits.both(&w.c, gives, if x.count == y.count then Circuits.same(&w.c, x, y) else Circuits.no)
+  }
+  var claims = Circuits.yes
+  for bit in owed.used() { claims = Circuits.both(&w.c, claims, bit) }
+  let told = stack(Told)
+  // What is claimed mostly hangs on little of the code, and shows a mistake before the results do.
+  for is_claim in stack([true, false]) {
+    let line = BitProofs.settle(&w, if is_claim then claims else gives, patience)
+    sat(told.steps += line.steps)
+    told.gates = w.c.gates.count
+    if line.outcome == .proved { continue }
+    if told.why == .none {
+      told.why = line.why
+      told.op = line.op
+      told.is_claim = is_claim
+    }
+    if line.outcome == .unknown { continue }
+    for at in stack([line.input, line.other]) {
+      let numbers = at.of(w.numbers.used()) else []
+      if length(numbers) != w.params.count { continue }
+      let input: &[u128] = keeps.zeros(length(numbers))
+      for k in 0..length(input) { input[k] = wrap(u128(numbers[k] else 0)) }
+      let came = tried(&p, symbol, input, &room)
+      if came == .unknown { continue }
+      told.came = came
+      told.input = input
+      return told
+    }
+  }
+  // Where something did not fit nothing is proved, whatever came out ([BitProofs.is_short]).
+  if BitProofs.is_short(&w) or room.short { return Told(why = .gates, gates = told.gates) }
+  if told.why == .none { told.came = .same }
+  return told
+}
+
+positional fn given_up(w: &BitProofs.Walk) -> Told {
+  let why = if w.c.is_full or w.c.room.short then BitProofs.Why.gates
+      else if w.left == 0 then BitProofs.Why.turns
+      else w.why
+  return Told(why = why, gates = w.c.gates.count)
+}
+
+// Puts a word that nobody knows behind [args] for each parameter of the function [symbol], and its lanes into
+// [BitProofs.Walk.params].
+positional fn put_params(
+  p: &Pair,
+  symbol: u32,
+  w: &BitProofs.Walk,
+  room: &Supplies.Supply,
+  args: &Lists.List(Spans.Span),
+) {
+  let f = p.was.functions.get(i64(p.was_rows[symbol] else 0) - 1) else { return }
+  for k in 0..f.params.count {
+    let type = param(&p.was, f, k)
+    let wide = type.kind.width()
+    let word = Circuits.inputs(&w.c, wrap(wide * type.lanes))
+    room.push(&args, word)
+    for lane in 0..u32(type.lanes) {
+      let own = Circuits.part(word, wrap(lane * wide), wide)
+      room.push(&w.params, own)
+      if not type.kind.is_fixed() or type.kind == .unit64 { continue }
+      // No fixed-point number is the least that its bits could be.
+      let least = Circuits.number(&w.c, 1u256 << (sat(wide - 1) & 255), wide)
+      Ways.say(&w.here, &w.c, .types, Circuits.same(&w.c, own, least) ^ 1)
+    }
+  }
+}
+
+// ---- The input
+
+// Runs the function in both modules with [input]. One for which a claim does not hold before the passes is none.
+positional fn tried(p: &Pair, symbol: u32, input: [u128], room: &Supplies.Supply) -> Came {
+  let first = stack(Lists.List(u128))
+  let second = stack(Lists.List(u128))
+  if run(&p.was, p.was_rows[symbol] else 0, input, &room, &first) != .done { return .unknown }
+  let stop = run(&p.now, p.now_rows[symbol] else 0, input, &room, &second)
+  if stop == .tired or stop == .full { return .unknown }
+  if stop != .done { return .breaks }
+  return if first.used() == second.used() then .unknown else .differs
+}
+
+// Runs the function in the row [row] of [m], from 1. What it gives comes behind [to].
+positional fn run(
+  m: &Pir.Module,
+  row: u32,
+  input: [u128],
+  room: &Supplies.Supply,
+  to: &Lists.List(u128),
+) -> Interpreter.Stop {
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.base = 4096
+  r.weight = 1
+  if row == 0 or not r.open(from = &room.from) { return .full }
+  let given = r.arguments(wrap(u32(length(input))), &room.from) else { return .full }
+  for k in 0..length(given) { given[k] = input[k] else 0 }
+  r.left = most_run
+  var stop = r.enter(row - 1, &room.from)
+  if stop == .none { stop = r.go(&room.from) }
+  room.push_all(&to, r.handed())
+  return stop
+}
+
+// ---- Trials
+
+struct Case { was: [u8] now: [u8] came: Came why: BitProofs.Why = .none }
+
+// The bodies of a function of the numbers `%x` and `%y`, which may be what a pass made one of the other.
+const cases: [Case] = [
+  Case(
+    was = "%c = const u32 8\n%r = mul.wrap %x, %c\nreturn %r",
+    now = "%c = const u32 3\n%r = shl.wrap %x, %c\nreturn %r",
+    came = .same,
+  ),
+  // A comparison that is another one at the end of its range.
+  Case(
+    was = "%c = const u32 9\n%t = le %x, %c\n%r = select %t, %x, %y\nreturn %r",
+    now = "%c = const u32 9\n%t = lt %x, %c\n%r = select %t, %x, %y\nreturn %r",
+    came = .differs,
+  ),
+  // What was claimed is known behind the passes, and nothing else is.
+  Case(
+    was = "%n = prove %x, 0, 7\n%c = const u32 8\n%r = rem %n, %c\nreturn %r",
+    now = "%r = prove %x, 0, 7\nreturn %r",
+    came = .same,
+  ),
+  Case(
+    was = "%c = const u32 7\n%r = min %x, %c\nreturn %r",
+    now = "%c = const u32 7\n%n = prove %x, 0, 9\n%r = min %n, %c\nreturn %r",
+    came = .breaks,
+  ),
+  // A sum that fits on one way may wrap where both ways are gone through.
+  Case(
+    was = "%t = lt %x, %y\n%r = if %t -> (u32) {\n%c = const u32 1\n%s = add %x, %c\nyield %s\n} else {\nyield %y\n}\nreturn %r",
+    now = "%t = lt %x, %y\n%c = const u32 1\n%s = add.wrap %x, %c\n%r = select %t, %s, %y\nreturn %r",
+    came = .same,
+  ),
+  Case(
+    was = "%t = lt %x, %y\n%r = if %t -> (u32) {\n%c = const u32 1\n%s = add %x, %c\nyield %s\n} else {\nyield %y\n}\nreturn %r",
+    now = "%t = lt %x, %y\n%c = const u32 1\n%s = add %x, %c\n%r = select %t, %s, %y\nreturn %r",
+    came = .breaks,
+  ),
+  // No square has these ten bits, which the walk does not know. What the function gives is asked all the same.
+  Case(
+    was = "return %x",
+    now = "%p = mul.wrap %x, %x\n%c = const u32 1023\n%b = and %p, %c\n%d = const u32 512\n%k = xor %b, %d\n%n = prove %k, 1, 1023\nreturn %y",
+    came = .differs,
+  ),
+  Case(
+    was = "return %x",
+    now = "%p = mul.wrap %x, %x\n%c = const u32 1023\n%b = and %p, %c\n%d = const u32 512\n%k = xor %b, %d\n%n = prove %k, 1, 1023\nreturn %x",
+    came = .unknown,
+    why = .loose,
+  ),
+  // The same product and quotient, of which the walk knows little.
+  Case(
+    was = "%c = const u32 1\n%d = or %y, %c\n%q = div %x, %d\n%p = mul.wrap %q, %d\n%r = sub.wrap %x, %p\nreturn %r",
+    now = "%c = const u32 1\n%d = or %y, %c\n%r = rem %x, %d\nreturn %r",
+    came = .same,
+  ),
+  // A loop and its turns one after another, and one turn too few.
+  Case(
+    was = "%z = const u32 0\n%r = loop %i bound 3 carry(%s: u32 = %z) -> (u32) {\n%a = add.wrap %s, %x\n%b = xor %a, %i\nnext %b\n}\nreturn %r",
+    now = "%o = const u32 1\n%t = const u32 2\n%a = add.wrap %x, %x\n%b = xor %a, %o\n%c = add.wrap %b, %x\n%r = xor %c, %t\nreturn %r",
+    came = .same,
+  ),
+  Case(
+    was = "%z = const u32 0\n%r = loop %i bound 3 carry(%s: u32 = %z) -> (u32) {\n%a = add.wrap %s, %x\nnext %a\n}\nreturn %r",
+    now = "%r = add.wrap %x, %x\nreturn %r",
+    came = .differs,
+  ),
+  Case(
+    was = "%s = stack 16\nstore %x, %s + 0\n%r = load u32, %s + 0\nreturn %r",
+    now = "return %x",
+    came = .unknown,
+    why = .memory,
+  )
+]
+
+positional fn read(body: [u8], to: &Pir.Module, room: &Supplies.Supply) -> bool {
+  let head = "module m\n\nfn @f(%x: u32, %y: u32) -> (u32) effect sim {\n"
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  return PirText.read(source = room.joined([head, body, "\n}\n"]), to = &to, told = &told, from = &room.from)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let desk = stack([u8; 1 << 19])
+  for one in cases {
+    arena.reset(to = 0)
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let p = stack(Pair)
+    if not read(one.was, &p.was, &room) or not read(one.now, &p.now, &room) { return false }
+    p.index(&room)
+    let symbol = Pir.find(of = &p.was, name = "f") else 0
+    p.is_kept(symbol)
+    let told = p.ask(symbol, desk, &room, &room)
+    told.came != .unknown or told.why == one.why
+    told.came == one.came
+    (length(told.input) == 2) == (one.came == .differs or one.came == .breaks)
+  }
+}

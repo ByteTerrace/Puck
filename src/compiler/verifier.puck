@@ -58,12 +58,14 @@ const sorts: [Sort] = [
   (.lanes_roots, "matchlanes", .nothing, false),
   (.lanes_reversed, "matchlanes", .nothing, false),
   (.lanes_bits_turned, "matchlanes", .nothing, false),
-  (.lanes_widened, "widelanes", .nothing, false),
+  (.lanes_narrowed, "sizelanes", .nothing, false),
   (.lanes_spread, "matchlanes", .nothing, false),
   (.disjoint, "disjoint", .nothing, false),
   (.checksum, "checksum", .nothing, false),
   (.direction, "unary", .nothing, false),
   (.sha_second, "sha256step", .node, false),
+  (.sha1_msg2, "sha1step", .node, false),
+  (.aes_inverse_mix, "aesstep", .node, false),
   (.enabled_state, "xcr0", .node, false),
   (.processor, "cpuid", .node, false),
   (.at_least, "compare", .nothing, true),
@@ -80,6 +82,7 @@ const sorts: [Sort] = [
   (.load_lanes, "loadlanes", .memory, false),
   (.store, "store", .memory, true),
   (.store_lanes, "storelanes", .memory, false),
+  (.keep_stores, "keepstores", .node, false),
   (.exchange_if, "atomic", .node, false),
   (.offset, "offset", .memory, false),
   (.push, "pushload", .stage, false),
@@ -207,7 +210,18 @@ const refusals: [Refusal] = [
   ),
   (.lanes_reversed, .lanes_reversed, "an", "expects a vector of 32 bytes and gives one, found `({a}) -> {r}`"),
   (.lanes_bits_turned, .lanes_bits_turned, "an", "expects a vector of 64 bytes and gives one, found `({a}) -> {r}`"),
-  (.lanes_widened, .lanes_widened, "ar", "expects a `u32x4` and gives a `u64x4`, found `({a}) -> {r}`"),
+  (
+    .lanes_widened,
+    .lanes_widened_signed,
+    "arn",
+    "expects a `u32x4`, a `u64` or a `u32` and gives a vector of 32 bytes without a sign, whose lanes are 2, 4 or 8 times as wide as what they take, found `({a}) -> {r}`"
+  ),
+  (
+    .lanes_narrowed,
+    .lanes_narrowed,
+    "arn",
+    "expects a vector of 32 bytes without a sign and gives a `u32x4`, a `u64` or a `u32`, which holds a half, a quarter or an eighth of each lane, found `({a}) -> {r}`"
+  ),
   (
     .lanes_spread,
     .lanes_spread,
@@ -220,7 +234,7 @@ const refusals: [Refusal] = [
   (.swap_bytes, .swap_bytes, "a", "requires `u32` or `u64`, or `u16` or CPU `u32x4`, found `{a}`"),
   (.count_ones, .trailing_zeros, "a", "requires `u32` or `u64`, found `{a}`"),
   (.direction, .direction, "a", "requires a `unit64` vector for `direction`, found `{a}`"),
-  (.sha_rounds, .sha_second, "abc", "requires `{x}` operands and one result, all `u32x4`"),
+  (.sha_rounds, .aes_inverse_mix, "abc", "requires `{x}` operands and one result, all `u32x4`"),
   (.processor, .processor, "ab", "requires a `u32` leaf, a `u32` subleaf and a `u32x4` result"),
   (
     .equal,
@@ -279,6 +293,7 @@ const refusals: [Refusal] = [
     "abcn",
     "requires 64 bytes, a `ptr`, a nonnegative byte offset and a mask over the lanes, found `{a}`, `{b}` and `{c}`"
   ),
+  (.keep_stores, .keep_stores, "a", "requires a `ptr` address"),
   (.exchange, .exchange_if, "an", needs_place),
   (.exchange, .exchange_if, "bc", "requires operands matching its result type `{r}`"),
   (.offset, .offset, "a", "requires a `ptr` address"),
@@ -661,6 +676,8 @@ positional fn is_whole(c: &Check, row: Steps.Row) -> bool {
   if op == .lanes_lookup { return c.operand(0).kind == .u8 }
   if op == .lanes_roots { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
   if op == .lanes_zeros { return c.operand(0).kind == .u32 or c.operand(0).kind == .u64 }
+  if op == .lanes_widened or op == .lanes_widened_signed { return Pir.narrow_bytes(c.result(), c.operand(0)) != 0 }
+  if op == .lanes_narrowed { return Pir.narrow_bytes(c.operand(0), c.result()) != 0 }
   if op == .lanes_spread { return c.operand(0).kind == .u64 }
   if op == .lanes_reversed { return u32(c.operand(0).lanes) * c.operand(0).kind.bytes() == 32 }
   if op == .lanes_bits_turned { return u32(c.operand(0).lanes) * c.operand(0).kind.bytes() == 64 }

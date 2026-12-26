@@ -1,5 +1,6 @@
 module Lift
 state {
   height: fixed64 = 0
-  offset: fixed64 = 0 from height
+  offset: fixed64 = 0 from height  // says F001
 }
+// edits mend it

@@ -1,1 +1,2 @@
-module M example { true }
+module M
+example { true }  // says X001

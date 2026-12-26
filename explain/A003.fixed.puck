@@ -1,2 +1,0 @@
-module Score
-state { count: i32 = 0 }
