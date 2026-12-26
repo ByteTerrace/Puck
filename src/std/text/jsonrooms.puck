@@ -95,6 +95,18 @@ export positional fn names_differ(r: &Json.Reader, from: u64, more: &Supplies.Su
   return is_so
 }
 
+/// Does what [Json.keep_last] does, with room of [more] for as many entries as there are.
+export positional fn keep_last(
+  r: &Json.Reader,
+  to: &Lists.List(Json.Entry(T)),
+  from: u64,
+  more: &Supplies.Supply,
+) -> bool where T in any {
+  var is_done = r.keep_last(&to, from)
+  while gives_names(&r, &more) bound 32 { is_done = r.keep_last(&to, from) }
+  return is_done
+}
+
 /// Returns whether the rest of the text is one value and nothing else, as [Json.check] does, with room of [more] for as
 /// many names as it has.
 export positional fn check(r: &Json.Reader, more: &Supplies.Supply) -> bool {

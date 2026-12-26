@@ -4,12 +4,16 @@ module JsonRepeated
 import Arenas
 import Json
 import JsonRooms
+import Lists
+import Maps
 import SplitMix64
 import Supplies
 import Texts
 
 struct Point { x: u32 = 0 y: u32 = 0 }
 struct Held { a: u32 = 0 p: Point = Point() raw: Json.Value = Json.Value() }
+struct Entries { all: Lists.List(Json.Entry(Point)) }
+struct Views { all: [Json.Entry(Point)] = [] }
 
 struct Tried { arena: Arenas.Arena more: Supplies.Supply room: &[u8] = [] }
 
@@ -87,6 +91,94 @@ positional fn put_many(to: &[u8], n: u32, again: u32) -> [u8] {
   return w.written() else ""
 }
 
+// ---- Lists of entries and maps
+
+// The names and members of [all], each as `name:x,y `.
+positional fn entries_say(all: [Json.Entry(Point)], to: &[u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  for one in all {
+    w.write(one.name)
+    w.write(":")
+    w.write_number(one.value.x)
+    w.write(",")
+    w.write_number(one.value.y)
+    w.write(" ")
+  }
+  return w.shortened()
+}
+
+// What a list of entries has that is read from [text] with and without a supply, or what is wrong.
+positional fn entries_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let own = stack(Entries)
+  own.all = Lists.List(memory = stack([Json.Entry(Point); 8]))
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let is_right = r.read(&own)
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let other = stack(Views)
+  let s = stack(Json.Reader(text = text, allows = allows))
+  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
+  if not is_right { return if r.fault_at == s.fault_at then r.message(&to) else "with a supply it is another" }
+  let said = entries_say(own.all.used(), &to)
+  return if said == entries_say(other.all, stack([u8; 200])) then said else "with a supply it is another"
+}
+
+example {
+  let to = stack([u8; 200])
+  let text = "{\"all\":{\"a\":{\"x\":1},\"b\":{\"x\":2},\"\\u0061\":{\"y\":3},\"\\\\\":{},\"a\":{\"y\":4},\"\\u005c\":{\"x\":5}}}"
+  entries_of(text, .none, &to) == "1:33: /all: `\\u0061` is there twice"
+  entries_of(text, .repeated_names, &to) == "b:2,0 a:0,4 \\:5,0 "
+  entries_of("{\"all\":{\"b\":{},\"a\":{\"x\":1}}}", .none, &to) == "b:0,0 a:1,0 "
+  entries_of("{\"all\":{}}", .repeated_names, &to) == ""
+}
+
+// A map that allows it holds the last one whole.
+struct Mapped { all: Maps.Map(u32, Point) }
+
+positional fn read_map(text: [u8], allows: Json.Allows, t: &Tried, to: &Mapped) -> bool {
+  return JsonRooms.read_in(r = &stack(Json.Reader(text = text, allows = allows)), to = &to, more = &t.more)
+}
+
+example {
+  let text = "{\"all\":{\"7\":{\"x\":1},\"8\":{},\"\\u0037\":{\"y\":3}}}"
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let own = stack(Mapped)
+  not read_map(text, .none, &t, &own)
+  read_map(text, .repeated_names, &t, &own) and own.all.count() == 2 and own.all.get(7) == Point(y = 3)
+}
+
+// ---- Many names
+
+// Writes [n] entries, of which the first half have the names of the others.
+positional fn put_entries(to: &[u8], n: u32) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  w.write("{\"all\":{")
+  for i in 0..n {
+    w.write(if i == 0 then "\"beginning" else ",\"beginning")
+    let name: u64 = 100000 + i % max(n / 2, 1)
+    w.write_number(name)
+    w.write("the ending\":{\"x\":")
+    w.write_number(i)
+    w.write("}")
+  }
+  w.write("}}")
+  return w.written() else ""
+}
+
+// Whether a list of entries that is read from what [put_entries] wrote has the last [n] of these.
+positional fn has_last_half(text: [u8], n: u32, t: &Tried) -> bool {
+  let own = stack(Views)
+  let r = stack(Json.Reader(text = text, allows = .repeated_names))
+  if not JsonRooms.read_in(r = &r, to = &own, more = &t.more) or length(own.all) != n { return false }
+  var next = n
+  for one in own.all {
+    if one.value != Point(x = next) { return false }
+    next = sat(next + 1)
+  }
+  return true
+}
+
 // Without memory there is a limit, and with it none but that.
 example {
   let room = stack([u8; 320000])
@@ -108,6 +200,9 @@ example {
   begin(&t, stack([u8; 1000]))
   let short = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
   not JsonRooms.check(&short, &t.more) and short.fault == .room
+  // So it is with entries, of which each name alone comes twice.
+  begin(&t, memory)
+  has_last_half(put_entries(&room, 6000), 3000, &t)
   // Whoever reads without a supply can give the memory too.
   stack(Json.Reader(text = put_many(&room, 9000, greatest(u32)), names = stack([u64; 20000]))).check()
 }

@@ -655,6 +655,16 @@ positional fn passed(does: Does) -> [u8] {
   return if takes_room(does) then "JsonRooms.pass(&r, at, &more)" else "r.pass(at)"
 }
 
+// The call that says whether all names of the object at [from], a variable, differ.
+positional fn differ(c: &Checking.Checking, does: Does, from: [u8]) -> [u8] {
+  return c.kept.joined([
+    if takes_room(does) then "JsonRooms.names_differ(&r, " else "r.names_differ(",
+    from,
+    behind(does),
+    ")"
+  ])
+}
+
 positional fn behind(does: Does) -> [u8] { return if takes_room(does) then ", &more" else "" }
 
 // The call that reads the name of a member at `at`, which can have escapes.
@@ -686,13 +696,14 @@ positional fn push_all(w: &Work, c: &Checking.Checking, place: [u8], text: [u8])
 // Reads the elements of a list, or the members of an object into a list of values with names, behind the list [to].
 positional fn read_each(w: &Work, c: &Checking.Checking, to: [u8], of: u32, name: [u8], fails: [u8]) {
   let is_named = is_entry(&c, of)
+  let from = if is_named then fresh(&w, &c, "from") else ""
+  if is_named { put(&w, &c, ["let ", from, " = at\n"]) }
   put(&w, &c, ["at = r.into_", if is_named then "object" else "list", "(at)\nif at == 0 ", fails])
   put(&w, &c, ["while not r.is_end(at) bound 4294967295 {\n"])
   let v = local(&w, &c, of)
   if is_named {
     let n = fresh(&w, &c, "n")
     put(&w, &c, ["let ", n, " = ", name_read(w.does), "\nif ", n, ".end == 0 { return 0 }\n"])
-    put(&w, &c, ["for one in ", to, ".used() { if one.name == ", n, ".text { return r.again(", n, ".text, at) } }\n"])
     put(&w, &c, [v, ".name = ", n, ".text\nat = ", n, ".end\n"])
     let part = first(for one in c.members(of) where c.text(one.name) == "value" { one.type }) else 0
     read_into(&w, &c, c.kept.joined([v, ".value"]), part, name)
@@ -705,6 +716,14 @@ positional fn read_each(w: &Work, c: &Checking.Checking, to: [u8], of: u32, name
     put(&w, &c, ["if not ", to, ".push(", v, ") { return r.stop(.room, at) }\n"])
   }
   put(&w, &c, ["at = r.next_", if is_named then "member" else "element", "(at)\nif at == 0 { return 0 }\n}\n"])
+  if is_named {
+    let keep = if takes_room(w.does) then "JsonRooms.keep_last(&r, &" else "r.keep_last(&"
+    put(
+      &w,
+      &c,
+      ["if not ", differ(&c, w.does, from), " or not ", keep, to, ", ", from, behind(w.does), ") { return 0 }\n"],
+    )
+  }
   put(&w, &c, ["at = r.out_of(at)\n"])
 }
 
@@ -983,8 +1002,7 @@ positional fn read_by_name(w: &Work, c: &Checking.Checking, job: Job, all: [Type
   put(&w, &c, [if job.tag != 0 then "}\n" else "", "if at == 0 { return 0 }\n"])
   put(&w, &c, ["at = r.next_member(at)\nif at == 0 { return 0 }\nnth = ", many, "\nbefore = at\n}\n}\n"])
   // Those that the type has are counted above. Of others only the text says whether one is there twice.
-  let differ = if takes_room(w.does) then "JsonRooms.names_differ(&r, from, &more)" else "r.names_differ(from)"
-  put(&w, &c, ["if has_others and not ", differ, " { return 0 }\n"])
+  put(&w, &c, ["if has_others and not ", differ(&c, w.does, "from"), " { return 0 }\n"])
   for word in 0..(count + 63) / 64 {
     var needs: u64 = 0
     let missing = stack(Lists.List(u8))

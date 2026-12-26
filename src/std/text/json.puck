@@ -31,6 +31,7 @@ module Json
 import AsciiWords
 import ByteWords
 import Decimals
+import Lists
 import Sorts
 import Spellings
 import SplitMix64
@@ -1109,6 +1110,58 @@ positional fn differ_in(r: &Reader, from: u64, memory: &[u64]) -> bool {
   return end_object(&r, &names)
 }
 
+/// Takes each entry out of [to] whose name comes again behind it, if the reader allows a name twice. [to] is what the
+/// object at [from] has. Returns `false`, and notes it, if there are more than there is room to compare.
+export positional fn keep_last(r: &Reader, to: &Lists.List(Entry(T)), from: u64) -> bool where T in any {
+  if r.allows & .repeated_names == .none or to.count < 2 { return true }
+  let is_done = if length(r.names) != 0 then last_in(&to, r.names)
+      else last_in(&to, stack([u64; 2 * few_names])) or last_of_many(&to)
+  if not is_done { let _ = stop(&r, .many, from) }
+  return is_done
+}
+
+positional fn last_of_many(to: &Lists.List(Entry(T))) -> bool where T in any {
+  return last_in(&to, stack([u64; 2 * most_names]))
+}
+
+// Does that with a word for each entry in one half of [memory], or returns `false` if they do not fit there.
+positional fn last_in(to: &Lists.List(Entry(T)), memory: &[u64]) -> bool where T in any {
+  let all = to.used()
+  let half = length(memory) / 2
+  if length(all) > half { return false }
+  let words = &memory[0..length(all)]
+  let room = &memory[half..half + length(all)]
+  for i in 0..length(all) { words[i] = numbered(all[i].name, i) }
+  var is_twice = false
+  each_twice(all = words, room = room, is_before = (a, b) { is_entry_before(all, a, b) }, twice = (_, _) {
+    is_twice = true
+  })
+  if not is_twice { return true }
+  // Those that are the same stand beside each other in `words`, the last one behind the others.
+  for i in 0..length(room) { room[i] = 0 }
+  for i in 1..length(words) {
+    let a: u32 = wrap(u32(words[i - 1]))
+    let b: u32 = wrap(u32(words[i]))
+    if (words[i - 1] ^ words[i]) & high_half == 0 and not is_entry_before(all, a, b) {
+      room[a] = 1 else { return true }
+    }
+  }
+  var kept: u32 = 0
+  for i in 0..length(all) {
+    if room[i] != 0 { continue }
+    all[kept] = all[i] else { return true }
+    kept = sat(kept + 1)
+  }
+  to.truncate(kept)
+  return true
+}
+
+positional fn is_entry_before(all: [Entry(T)], a: u32, b: u32) -> bool where T in any {
+  let one = all[a] else { return false }
+  let other = all[b] else { return false }
+  return is_plain_before(one.name, other.name)
+}
+
 // A reader for a second way through a part of the text, where no names are compared.
 positional fn over_again(r: &Reader) -> Reader {
   return Reader(text = r.text, allows = r.allows | .repeated_names, most_deep = r.most_deep)
@@ -1161,14 +1214,18 @@ positional fn word_said(raw: [u8], allows: Allows) -> u64 {
   return if n <= 8 then first else word_of_ends(first, last, n)
 }
 
+/// Returns whether the name [a] comes before [b] in the order of their bytes, both without escapes: a rule for
+/// [each_twice].
+export positional fn is_plain_before(a: [u8], b: [u8]) -> bool {
+  let at = Texts.shared_prefix_length(a = a, b = b)
+  let y = b[at] else { return false }
+  let x = a[at] else { return true }
+  return x < y
+}
+
 // Whether the name that [a] says comes before the one that [b] says, in the order of their bytes.
 positional fn is_said_before(a: [u8], b: [u8], allows: Allows) -> bool {
-  if not has_escape(a) and not has_escape(b) {
-    let at = Texts.shared_prefix_length(a = a, b = b)
-    let y = b[at] else { return false }
-    let x = a[at] else { return true }
-    return x < y
-  }
+  if not has_escape(a) and not has_escape(b) { return is_plain_before(a, b) }
   let one = stack(saying(a, allows))
   let other = stack(saying(b, allows))
   while true bound Views.most {

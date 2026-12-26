@@ -142,6 +142,10 @@ second one does. RFC 7493 (I-JSON, 2015) forbids such names for that reason. A r
 stands: in a struct, a map, a list of entries or a tree, in a `Json.Value`, in the value of a member that the type has not,
 among such members, and in `check`. Two names are the same if they say the same: `"a"` and `"\u0061"` are.
 
+With `Allows.repeated_names` the last one counts, as if those before it were not there. Each value before it is read as one
+of the type nevertheless, and one that is none of it is refused. Without a supply a list of entries has to have room for
+all of them.
+
 `Json.look` compares no names, and of two that are the same it takes the first one. After `check` there are none.
 
 The names come from a stranger too. They are sorted by a number made of each and then by themselves, so n names of one
@@ -254,8 +258,9 @@ A text comes from a stranger, so each of these has a number:
 | Texts with escapes, without a supply | `Reader.room` | none |
 | Names to compare in what is open at once, without a supply | `Reader.names` | 2,048 with their objects |
 
-Nothing calls itself, whatever the text is, and nothing reads past its end. Whether a name is there twice takes no more
-time for each name the more there are. The exception is `write_canonical` of a list of entries or a map: without memory to
+Nothing calls itself, whatever the text is, and nothing reads past its end. [Whether a name is there
+twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
+[Maps](../src/std/collections/maps.puck) says what that promises. The exception is `write_canonical` of a list of entries or a map: without memory to
 sort them in, it compares each with all others.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part
