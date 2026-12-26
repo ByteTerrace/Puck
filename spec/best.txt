@@ -107,16 +107,16 @@ Transforms.point_to_local          -        -  78.7     -             -       c4
 Transforms.point_to_parent         -        -  76.7     -             -       44bf500362cb.b2e3      -      -  as Rotations.rotate_vector
 Transforms.direction_to_local      -        -  65.6     -             -       314e94a73808.eaaf      -      -  as Transforms.direction_to_parent
 Transforms.direction_to_parent     -        -  64.9  55.3             -       fffe4e55db55.215b      -      -  by hand, best.s: the same formula held at the same ends; behind: the Deck: 265 instructions with its call against 214, and the turn goes by the stack, since the place that it never reads takes three of six registers
-PresentSlots.current_state         -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.previous_state        -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.half                  -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.both_states           -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.try_pin_slot          -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.try_acquire_write_slot -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.pin_latest            -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.publish               -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.region_bytes          -        -     -     -             -                  -           -      -  the engine's own step
-PresentSlots.unpin                 -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.current_state       -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.previous_state      -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.half_bytes          -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.both_states         -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.try_pin_slot        -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.try_acquire_write_slot -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.pin_latest          -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.publish             -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.region_bytes        -        -     -     -             -                  -           -      -  the engine's own step
+PresentBuffers.unpin               -        -     -     -             -                  -           -      -  the engine's own step
 Primes.prime_factor                -        -     -     -             -                  -           -      -  Pollard's rho as Brent, two primes of 32 bits, numbers of 2 to 64 bits; behind: always takes 128 steps before it looks for a divisor, where Brent takes as many as the round has
 Primes.is_prime                    -        -     -     -             -                  -           -      -  Sinclair's seven bases, a prime of 64 bits, numbers of 2 to 64 bits, few of them primes
 Primes.next_prime                  -        -     -     -             -                  -           -      -  the same, after numbers of 2 to 64 bits

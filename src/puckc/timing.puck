@@ -59,7 +59,7 @@ const edits: [Edit] = [
   (
     "edit-sentence",
     "node",
-    "/src/std/contracts/presentslots.puck",
+    "/src/std/contracts/presentbuffers.puck",
     "-> u64 in 0..=greatest(u32) + 7 {",
     "-> u64 in 0..=greatest(u32) + 8 {"
   )

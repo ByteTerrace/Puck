@@ -237,9 +237,9 @@ Verify a fetched snapshot by its SHA-256 name before checking this fingerprint.
 
 ## 10. Present blocks and snapshot tags
 
-A world's present region is `64 + 3 × stride` bytes (64-aligned, `stride = round(64 + round(P, 8) + P, 64)`):
-`u64 latest = (publication << 2) | slot` at offset 0 (zero before the first publish), followed by three slots at
-`64 + k × stride`:
+A world's present region has a count `S` of 2, 3 or 4 slots and is `64 + S × stride` bytes (64-aligned,
+`stride = round(64 + round(P, 8) + P, 64)`). It begins with `u64 latest = (publication << 2) | slot` at offset 0 (zero
+before the first publish) and `u64 S` at offset 8, and 48 zero bytes follow. Slot `k` lies at `64 + k × stride`:
 
 ```
 off              size  field
@@ -253,11 +253,34 @@ off              size  field
 64 + round(P, 8) P     current: present fields after tick
 ```
 
-Zero the region initially. With `n = latest >> 2`, the tick thread tries the two slots following `latest & 3` cyclically.
-Exchange `publication` with zero before checking pins. Skip pinned slots and skip publication if both are pinned.
+Whoever makes the region zeros it and then writes `S`, before another thread can see it. `S` never changes. A region
+whose `S` is 0 is not made: it has no slot to write and nothing to read.
+
+With `n = latest >> 2`, the tick thread tries the `S − 1` slots following `latest & 3` cyclically.
+Exchange `publication` with zero before checking pins. Skip pinned slots and skip publication if all are pinned.
 Write both halves from the arena before and after the tick, the tick number, schema and flags. Clear bit 0 on
 schema change. Release-store `publication = n + 1`, then `latest = ((n + 1) << 2) | s`. Simulation never waits.
 The reader acquire-loads `latest` and stops if `n = 0`. Pin slot `s` atomically before rechecking `publication == n`.
 The exchange and pin are sequentially consistent so either the writer sees the pin or the reader sees the closure.
 Copy both halves only on a matching schema (`FRM09`) and release the pin on every path. Try up to three times.
-For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6).
+For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6), from the slot before
+`latest & 3` cyclically downwards. It lies in the first of these unless a pin has held the writer up. Pass over a slot
+whose `publication` is not `n − 1` without pinning it. That look is a plain load, since it decides nothing: the pin and
+the recheck follow.
+
+What a reader copies is whole for any `S`. The count decides how often a tick is not published and how long publication
+`n − 1` stays:
+
+| `S` | The writer finds a slot | Publication `n − 1` |
+|---|---|---|
+| 2 | unless a reader has a pin on the only other slot | stays between ticks, and is gone from the start of the next one |
+| 3 | beside one reader | stays while the next one is written, unless the other slot has a pin |
+| 4 | beside two readers | stays while the next one is written, unless both other slots have pins |
+
+A reader has one pin at a time. With 3 slots a tick beside one reader is not published only if that reader lags and
+holds the first slot that the writer tries, mostly because that was the newest two publications ago. It then has to
+release that, copy the newest and pin the second, all between the writer's looks at the two. With 4 slots two readers
+can do so too.
+
+The [node](../src/node/scheduler.puck) says how many slots its worlds have: 3, for which the [composer](budget.md)
+counts the memory too.

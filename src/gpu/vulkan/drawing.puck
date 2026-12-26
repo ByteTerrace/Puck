@@ -7,7 +7,7 @@ import Device
 import FramePrograms
 import Integers
 import PassTimes
-import PresentSlots
+import PresentBuffers
 import Texts
 import Vk
 
@@ -171,7 +171,7 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 }
 
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
-fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return PresentSlots.half(count = fields) + fields }
+fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return PresentBuffers.half_bytes(count = fields) + fields }
 fn shown_room(fields: u32) -> u64 { return Integers.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
 
 // Makes the buffer of a binding of set. Binding zero is written by the host at the address put at mapped, binding one
@@ -553,9 +553,9 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   if v.commands == null { return 0 }
   let s = &w.programs[which & 1]
   if s.program == null { return 0 }
-  let copy = stack(PresentSlots.Copied)
+  let copy = stack(PresentBuffers.Copied)
   let room = wrap(shown_room(fields = s.fields) * (v.frame & 1))
-  PresentSlots.copy_covering(
+  PresentBuffers.copy_for_time(
     region = region,
     schema = s.schema,
     count = s.fields,
@@ -594,8 +594,8 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
     height = float32(v.height),
     work = first,
   )
-  a.base = wrap(room + PresentSlots.half(count = s.fields))
-  a.half = if copy.previous then PresentSlots.half(count = s.fields) else 0
+  a.base = wrap(room + PresentBuffers.half_bytes(count = s.fields))
+  a.half = if copy.previous then PresentBuffers.half_bytes(count = s.fields) else 0
   a.layout = w.layout
   // Kernels never depend on draws. Dispatch them in declaration order outside dynamic rendering.
   // If any input is missing, skip the chain so no consumer sees another frame's elements.

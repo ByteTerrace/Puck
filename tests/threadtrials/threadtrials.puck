@@ -1,0 +1,111 @@
+/// Trials of what threads share without a lock: they run several threads against each such module of the library.
+///
+///     puckc link tests/threadtrials src/std src/puckc/shell.puck src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/threadtrials.exe
+///     out/threadtrials.exe
+///
+/// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
+/// command says. On Linux take `src/stub/linux` and `--platform linux`. An example runs on one thread, so nothing else
+/// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell
+import AtomicBitSets
+import Crews
+import Os
+import PresentBuffers
+import RegionTrials
+import SetTrials
+import Shell
+import Texts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not Shell.open(m = &m, start = start) { return 1 }
+  let given = Shell.arguments(&m) else { return 2 }
+  let milliseconds = u32(min(Texts.parse_u64(text = given[0].text else "") else 500, 3600000))
+  var is_right = true
+  for slots in 2u64..=PresentBuffers.most_slots {
+    for readers in 1u32..=3 {
+      // Small halves have the writer come back to a slot soonest, and large ones keep a reader in it longest.
+      for size in stack([24u32, 1003]) {
+        let count = min(size, RegionTrials.most_bytes)
+        if not region(slots = slots, readers = readers, count = count, milliseconds = milliseconds) { is_right = false }
+      }
+    }
+  }
+  for walkers in 1u32..=2 { if not set(walkers = walkers, milliseconds = milliseconds) { is_right = false } }
+  Shell.say(if is_right then "All held.\n" else "Not all held.\n")
+  return if is_right then 0 else 1
+}
+
+positional fn tell(number: u64, what: [u8]) {
+  Shell.say_number(number)
+  Shell.say(what)
+}
+
+// Ends the line of a trial. Returns whether all was right.
+fn told(wrong: [u8], crew: &Crews.Crew) -> bool {
+  if wrong == "" {
+    Shell.say("\n")
+    return true
+  }
+  Shell.say("\n  WRONG after ")
+  tell(crew.wrong_after / 1000, " us: ")
+  Shell.say(wrong)
+  Shell.say("\n")
+  return false
+}
+
+fn region(
+  slots: u64 in 2..=PresentBuffers.most_slots,
+  readers: u32 in 1..=3,
+  count: u32 in 0..=RegionTrials.most_bytes,
+  milliseconds: u32,
+) -> bool {
+  let bytes = size(RegionTrials.Trial)
+  let memory = Os.reserve(bytes = sat(bytes + 64 + PresentBuffers.region_bytes(slots = slots, count = count)))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[RegionTrials.Trial], memory, 1)[0]
+  t.region = memory + (bytes + 63) / 64 * 64
+  PresentBuffers.make(region = t.region, slots = slots)
+  t.slots = slots
+  t.count = count
+  tell(slots, " slots, ")
+  tell(readers, if readers == 1 then " reader, halves of " else " readers, halves of ")
+  tell(count, " bytes: ")
+  if not RegionTrials.begin(t = &t, readers = readers, milliseconds = milliseconds) {
+    Shell.say("the system gives no thread\n")
+    return false
+  }
+  let all = stack(RegionTrials.Counts)
+  let wrong = RegionTrials.end(t = &t, all = &all)
+  tell(all.published, " published, ")
+  tell(all.skipped, " skipped, ")
+  tell(all.pinned, " pinned, ")
+  tell(all.copied, " copied (")
+  tell(all.before, " or more of the one before, ")
+  tell(all.late, " later than asked), ")
+  tell(all.nothing, " found nothing, ")
+  tell(all.refused, " refused")
+  return told(wrong = wrong, crew = &t.crew)
+}
+
+fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(SetTrials.Trial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[SetTrials.Trial], memory, 1)[0]
+  Shell.say("atomic bit set, ")
+  tell(SetTrials.changers, " threads that change it, ")
+  tell(walkers, if walkers == 1 then " that walks: " else " that walk: ")
+  if not SetTrials.begin(t = &t, walkers = walkers, milliseconds = milliseconds) {
+    Shell.say("the system gives no thread\n")
+    return false
+  }
+  let all = stack(SetTrials.Counts)
+  let wrong = SetTrials.end(t = &t, all = &all)
+  tell(all.rounds, " rounds, ")
+  tell(all.changes, " changes, ")
+  tell(all.walks, " walks that found ")
+  tell(all.found, " numbers")
+  return told(wrong = wrong, crew = &t.crew)
+}

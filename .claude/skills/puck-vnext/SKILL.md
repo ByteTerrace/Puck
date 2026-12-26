@@ -33,6 +33,9 @@ a mistake among the saves. For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes
 with [puckc why](../../../src/puckc/README.md#asking-why).
 
+After a change to a module that threads share without a lock, link and run
+[threadtrials](../../../tests/threadtrials/threadtrials.puck), whose head has the commands.
+
 Run no suite unless the owner asks. This includes records, the price board,
 planted mistakes, timings and a second platform, even at merge or in the background.
 Say what you did not check.

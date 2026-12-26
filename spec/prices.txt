@@ -1004,17 +1004,17 @@ Populations.snapshot_ids by the worlds                5.03                10.0 +
 Powers.exp2                                           110.1               110.1               guess
 Powers.log2                                           166.9               166.9               -
 Powers.pow usual                                      175.5               281.0               -                   jumps 0.00 1.00 1.00 1.00 0.24 0.76 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 0.00 1.00 0.96 0.96 1.00 1.00, turns 57.0 28.4
-PresentSlots.both_states                              1.49                1.49                -
-PresentSlots.copy_covering                            93.1 + 0.22 each    93.1 + 0.22 each    guess by 16/guess
-PresentSlots.current_state                            1.20                1.20                -
-PresentSlots.half                                     0.57                0.57                -
-PresentSlots.pin_latest                               25.3                25.3                guess
-PresentSlots.previous_state                           0.34                0.34                -
-PresentSlots.publish                                  7.66                15.4                -
-PresentSlots.region_bytes                             2.57                2.57                -
-PresentSlots.try_acquire_write_slot                   11.7                11.7                guess
-PresentSlots.try_pin_slot                             14.2                14.2                -
-PresentSlots.unpin                                    6.06                6.06                -
+PresentBuffers.both_states                            1.49                1.49                -
+PresentBuffers.copy_for_time                          93.1 + 0.22 each    93.1 + 0.22 each    guess by 16/guess
+PresentBuffers.current_state                          1.20                1.20                -
+PresentBuffers.half_bytes                             0.57                0.57                -
+PresentBuffers.pin_latest                             25.3                25.3                guess
+PresentBuffers.previous_state                         0.34                0.34                -
+PresentBuffers.publish                                7.66                15.4                -
+PresentBuffers.region_bytes                           2.57                2.57                -
+PresentBuffers.try_acquire_write_slot                 11.7                11.7                guess
+PresentBuffers.try_pin_slot                           14.2                14.2                -
+PresentBuffers.unpin                                  6.06                6.06                -
 Primes.is_prime                                       4969.1              4978.0              guess
 Primes.next_prime usual                               931.1               0.00 + 2499.9 each  -/guess             jumps 0.00 1.00 0.00 1.00 0.00 1.00 0.10 0.71 0.29 0.00 1.00 1.00 0.52 0.40 0.60 0.68 0.29 0.71 0.64 0.38 0.62 0.35 0.10 0.90 0.00, none 0.00, turns 9.8 6.9 4.0 1.7 28.1 1.9
 Primes.nth                                            8775443.7           8818773.7           guess
