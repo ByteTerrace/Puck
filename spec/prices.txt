@@ -1504,7 +1504,7 @@ world gloves                                          63.4                no lim
 world marks                                           5.83                5.83                -
 world moon                                            9.83                12.2                -
 world nightshift                                      42429.0             13025192.3          -
-world nightshift on 4 cores                           15624.2             11649313.9          guess
+world nightshift on 4 cores                           15624.7             11649318.9          guess
 world pinball                                         992.5               23572832.9          -
 world shoal                                           35.9                211.1               -
 world slice                                           11.1                11.1                -
