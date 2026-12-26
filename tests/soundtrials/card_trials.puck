@@ -1,0 +1,335 @@
+/// Trials of the sound of the engine on a sound card that is none ([Cards]), with the code that each system really uses
+/// ([SoundWays], `WinSounds`, `LinuxSounds`), as a node plays by it and as the voice program does:
+///
+///     puckc link tests/soundtrials/card_trials.puck tests/soundtrials/cards.puck tests/soundtrials/win src/os/soundlinks.puck
+///         src/os/soundways.puck src/os/win/winsounds.puck src/std src/stub/gates.puck src/stub/faults.puck src/stub/win
+///         --platform windows --out out/card_trials.exe
+///
+/// and for Linux with `linux` in the place of `win`. No device of the machine is opened. It says how long the samples of a
+/// world and those of a voice take from where they are made to the card, in microseconds, and ends with 1 if one thing
+/// does not hold.
+raw module CardTrials takes Arenas, Bytes, Cards, CardStand, Cpu, Faults, Gates, LinuxSounds, Memory, Os, Pages, SoundWays, WinSounds
+import Bytes
+import Cards
+import CardStand
+import Mixes
+import Os
+import SoundRings
+import SoundWays
+import Texts
+
+const block: u32 = Mixes.block
+
+struct Trial {
+  ways: SoundWays.Ways
+  other: SoundWays.Ways
+  mix: Mixes.Mix
+  world: SoundRings.Ring
+  far: SoundRings.Ring
+  tick: [u64; 1]
+  checked: u32
+  failed: u32
+}
+struct Case { rate: u32 tick: u32 in 1..=4096 asks: u32 in 1..=8192 drift: i64 in -1000..=1000 late: u64 }
+
+positional fn say(text: [u8]) { let _ = Os.out(text = text) }
+positional fn number(n: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 24])))
+  w.write(" ")
+  w.write_number(n)
+  say(w.written() else "")
+}
+positional fn check(t: &Trial, holds: bool, what: [u8]) {
+  t.checked = sat(t.checked + 1)
+  if holds { return }
+  t.failed = sat(t.failed + 1)
+  say("DOES NOT HOLD: ")
+  say(what)
+  say("\n")
+}
+
+positional fn card() -> ptr { return Cards.own() }
+
+// The tick that is due now.
+positional fn tick_at(c: Cards.Card) -> u64 { return min(c.now / 1000, 1 << 40) * c.rate / c.tick / 1000000 }
+
+// Begins anew, with a card that is there.
+positional fn begin(t: &Trial, hears: bool, talks: bool) -> bool {
+  let c = &Cards.Card(card())
+  let now = c.now
+  Bytes.fill(to = card(), value = 0, count = size(Cards.Card))
+  c.now = sat(now + 1000000000)
+  c.base = c.now
+  c.asks = 480
+  c.rate = 44100
+  c.tick = 735
+  c.is_there = true
+  Bytes.fill(to = address(t.ways), value = 0, count = size(SoundWays.Ways))
+  Bytes.fill(to = address(t.world), value = 0, count = size(SoundRings.Ring))
+  t.tick[0] = tick_at(c)
+  t.ways.hears = hears
+  Mixes.hush(&t.mix)
+  if talks { t.mix.has_voices = true }
+  return CardStand.begin(&t.ways)
+}
+
+// One turn of the thread that has the devices, as a node and the voice program have it.
+positional fn turn(t: &Trial, talks: bool, late: u64) {
+  let c = &Cards.Card(card())
+  let w = &t.ways
+  Cards.give_ticks(&c, &t.world, &t.tick, late)
+  let rest = SoundWays.wait(&w, c.now)
+  if rest != 0 { Cards.go(&c, sat(c.now + min(rest, 10000000))) }
+  Cards.give_ticks(&c, &t.world, &t.tick, late)
+  let out = stack([float32x2; block])
+  for _ in 0..16 {
+    let hungry = SoundWays.hungry(&w)
+    if hungry == 0 { return }
+    if talks and Mixes.wants_voices(t.mix) {
+      let left = stack([float32; block])
+      let right = stack([float32; block])
+      for i in 0..block { right[i] = Cards.stamp(c) }
+      Mixes.speak(&t.mix, left, right)
+    }
+    let count = t.mix.next(
+      world = &t.world,
+      to = &out[0..min(hungry, block)],
+      hungry = hungry,
+      ahead = w.ahead,
+      between = w.between,
+      spare = w.spare,
+    )
+    if count == 0 { return }
+    SoundWays.play(&w, out[0..count])
+  }
+}
+
+positional fn turns(t: &Trial, talks: bool, late: u64, milliseconds: u32) {
+  let c = &Cards.Card(card())
+  let until = sat(c.now + u64(milliseconds) * 1000000)
+  while c.now < until bound 1 << 24 { turn(&t, talks, late) }
+}
+
+positional fn tell(what: [u8], t: Cards.Times) {
+  say(what)
+  number(t.least)
+  number(Cards.mean(t))
+  number(t.most)
+}
+
+// ---- The trials
+
+// A world, with voices or without, for 20 seconds.
+positional fn plays(t: &Trial, talks: bool, one: Case) {
+  check(&t, begin(&t, talks, talks), "the sound begins")
+  let c = &Cards.Card(card())
+  c.asks = one.asks
+  c.drift = one.drift
+  c.rate = one.rate
+  c.tick = one.tick
+  t.tick[0] = tick_at(c)
+  turns(&t, talks, one.late, 2500)
+  c.counts = true
+  turns(&t, talks, one.late, 20000)
+  say(if talks then "  voices and a world of" else "  a world of")
+  number(one.rate)
+  say(" /")
+  number(one.tick)
+  say(", the card takes")
+  number(one.asks)
+  say(", late ms")
+  number(one.late / 1000000)
+  tell("; the world takes", c.world)
+  if talks { tell(", a voice", c.voice) }
+  say(", holes")
+  number(c.holes)
+  say("\n")
+  check(&t, c.holes == 0, "the card never wants more than there is")
+  check(&t, c.strays == 0, "no sample comes out of its order")
+  check(&t, c.world.count > 700000, "nearly all that is played is the world")
+  // Between silence and sound a stamp is halved by nothing: the voices are there from the first to the last.
+  if talks { check(&t, c.voice.count > 900000, "the voices are in all that is played") }
+  check(&t, c.mic_opens == (if talks then 1 else 0), "only who talks opens the microphone")
+  check(&t, c.role == (if talks and Os.system == "win" then 2 else 0), "the device is that for talking, or that for all else")
+  SoundWays.end(&t.ways)
+  check(&t, c.objects == 0, "all is given back")
+}
+
+positional fn hears(t: &Trial) {
+  check(&t, begin(&t, true, true), "the sound begins")
+  let c = &Cards.Card(card())
+  let to = stack([float32; block])
+  var at: u64 = 0
+  var is_whole = true
+  for _ in 0..2000 {
+    turn(&t, true, 0)
+    for _ in 0..8 {
+      if not SoundWays.take(&t.ways, &to) { break }
+      for one in to {
+        if abs(one * 1000.0 - float32(i32(at % 1000))) > 0.01 { is_whole = false }
+        at = sat(at + 1)
+      }
+    }
+  }
+  check(&t, is_whole and at > 48000 * 5, "the microphone gives every sample once, in its order")
+  check(&t, sat(c.now / 10000000 * 480) > at, "and none before its time")
+  SoundWays.close(&t.ways)
+  check(&t, not c.mic_open and not c.is_open and c.objects == 0, "nothing listens after the talk")
+}
+
+// The device goes away and comes back.
+positional fn goes(t: &Trial) {
+  let _ = begin(&t, true, true)
+  let c = &Cards.Card(card())
+  turns(&t, true, 0, 1000)
+  check(&t, t.ways.speaker.is_open and t.ways.mic.is_open, "both devices are open")
+  c.is_there = false
+  let tries = c.opens
+  turns(&t, true, 0, 5000)
+  let to = stack([float32; block])
+  while SoundWays.take(&t.ways, &to) bound 32 { }
+  let _ = SoundWays.take(&t.ways, &to)
+  check(&t, not t.ways.speaker.is_open, "a device that goes away is let go")
+  check(&t, not t.ways.mic.is_open, "the microphone too")
+  check(&t, c.opens > tries and sat(c.opens - tries) <= 20, "it is looked for about once a second, and not all the time")
+  c.is_there = true
+  turns(&t, true, 0, 2500)
+  check(&t, t.ways.speaker.is_open and t.ways.mic.is_open, "it is taken again when it is back")
+  c.counts = true
+  c.last = 0
+  turns(&t, true, 0, 5000)
+  check(&t, c.holes == 0 and c.world.count > 100000 and c.voice.count > 100000, "and it sounds as before")
+  check(&t, c.world.most < 90000, "without what waited meanwhile")
+  SoundWays.end(&t.ways)
+  check(&t, c.objects == 0, "all is given back")
+}
+
+positional fn chooses(t: &Trial) {
+  let _ = begin(&t, true, true)
+  let c = &Cards.Card(card())
+  let name = stack(SoundWays.Name)
+  let none = stack(SoundWays.Name)
+  var count: u32 = 0
+  while SoundWays.list(&t.ways, false, count, &name) bound 16 { count = sat(count + 1) }
+  check(&t, count == 2, "two loudspeakers are there")
+  check(&t, SoundWays.list(&t.ways, false, 1, &name) and name.count > 6, "the second has a name")
+  check(&t, c.objects == 0, "a list leaves nothing behind")
+  turns(&t, true, 0, 100)
+  let first = c.nth
+  SoundWays.choose(&t.ways, none, name)
+  turns(&t, true, 0, 100)
+  check(&t, c.nth == 1 and t.ways.speaker.is_open, "the one that was chosen plays")
+  let _ = SoundWays.list(&t.ways, false, 0, &name)
+  SoundWays.choose(&t.ways, none, name)
+  turns(&t, true, 0, 100)
+  check(&t, c.nth == 0 and t.ways.speaker.is_open, "and then the other one")
+  name.bytes[0] = '?'
+  SoundWays.choose(&t.ways, none, name)
+  turns(&t, true, 0, 2000)
+  check(&t, c.nth == first and t.ways.speaker.is_open, "for one that is not there the usual one plays")
+  SoundWays.end(&t.ways)
+  check(&t, c.objects == 0, "all is given back")
+}
+
+// The sound of a node goes into the mix of another program, and comes back.
+positional fn hands_on(t: &Trial) {
+  let _ = begin(&t, false, false)
+  Bytes.fill(to = address(t.other), value = 0, count = size(SoundWays.Ways))
+  Bytes.fill(to = address(t.far), value = 0, count = size(SoundRings.Ring))
+  let _ = CardStand.begin(&t.other)
+  let c = &Cards.Card(card())
+  var now: u64 in 0..=1 << 60 = min(c.now, 1 << 59)
+  let tick = stack([u8; 1280])
+  for i in 0..320 { store(i16, tick[i * 4..][0..2], i16(i32(i))) }
+  t.world.give(samples = tick, rate = 60)
+  check(&t, not SoundWays.give(&t.ways, &t.world, now) and t.world.read == 0, "without another program a node plays by itself")
+  SoundWays.mix_for(&t.other, CardStand.process())
+  SoundWays.collect(&t.other, &t.far, now)
+  now = min(now + 150000000, 1 << 60)
+  SoundWays.collect(&t.other, &t.far, now)
+  check(&t, SoundWays.give(&t.ways, &t.world, now), "a program that mixes is found")
+  SoundWays.collect(&t.other, &t.far, now)
+  check(&t, t.far.written == 320 and t.far.samples[319].x == 319 and t.far.rate == 19200, "and has the very samples")
+  for i in 0..200 {
+    now = min(now + 16000000, 1 << 60)
+    t.world.give(samples = tick, rate = 60)
+    check(&t, SoundWays.give(&t.ways, &t.world, now), "it goes on")
+    SoundWays.collect(&t.other, &t.far, now)
+    t.far.read = t.far.written
+  }
+  check(&t, t.far.written == 201 * 320, "none is lost")
+  t.world.give(samples = tick, rate = 60)
+  check(&t, not SoundWays.give(&t.ways, &t.world, now + 150000000), "of one that hangs the node hears soon")
+  SoundWays.collect(&t.other, &t.far, now + 160000000)
+  now = min(now + 400000000, 1 << 60)
+  SoundWays.collect(&t.other, &t.far, now)
+  let is_back = SoundWays.give(&t.ways, &t.world, now) or SoundWays.give(&t.ways, &t.world, now + 1000000)
+  check(&t, is_back, "and when it is back")
+  SoundWays.mix_for(&t.other, 0)
+  SoundWays.collect(&t.other, &t.far, now)
+  check(&t, t.far.rate == 0, "a world that was let go is silent there")
+  t.world.give(samples = tick, rate = 60)
+  check(&t, not SoundWays.give(&t.ways, &t.world, now), "and plays by itself at once")
+  // Another program that mixes, after the first has gone.
+  now = min(now + 400000000, 1 << 60)
+  let _ = SoundWays.give(&t.ways, &t.world, now)
+  SoundWays.mix_for(&t.other, CardStand.process())
+  SoundWays.collect(&t.other, &t.far, now)
+  now = min(now + 90000000, 1 << 60)
+  SoundWays.collect(&t.other, &t.far, now)
+  now = min(now + 90000000, 1 << 60)
+  SoundWays.collect(&t.other, &t.far, now)
+  check(&t, SoundWays.give(&t.ways, &t.world, now), "it can be let in again")
+  SoundWays.close(&t.other)
+  check(&t, not SoundWays.give(&t.ways, &t.world, now), "who closes lets go")
+  SoundWays.end(&t.ways)
+  SoundWays.end(&t.other)
+}
+
+// A machine without a sound card.
+positional fn is_mute(t: &Trial) {
+  let _ = begin(&t, false, false)
+  let c = &Cards.Card(card())
+  c.is_there = false
+  turns(&t, false, 0, 5000)
+  check(&t, not t.ways.speaker.is_open and c.opens <= 12, "without a device nobody asks more than once a second")
+  check(&t, SoundWays.wait(&t.ways, c.now) > 20000000, "and the thread can rest")
+  SoundWays.end(&t.ways)
+  check(&t, c.objects == 0, "all is given back")
+}
+
+const cases: [Case] = [
+  Case(rate = 44100, tick = 1260, asks = 480, drift = 0, late = 0),
+  Case(rate = 44100, tick = 1260, asks = 480, drift = 300, late = 15000000),
+  Case(rate = 44100, tick = 735, asks = 480, drift = -300, late = 15000000),
+  Case(rate = 48000, tick = 800, asks = 480, drift = 0, late = 15000000),
+  Case(rate = 11025, tick = 315, asks = 480, drift = 200, late = 10000000),
+  Case(rate = 96000, tick = 1600, asks = 480, drift = -200, late = 10000000),
+  Case(rate = 44100, tick = 1260, asks = 1024, drift = 300, late = 10000000)
+]
+
+entry(start: ptr) -> u32 {
+  let place = Os.reserve(bytes = size(Trial))
+  let card_place = Os.reserve(bytes = size(Cards.Card))
+  if place == null or card_place == null { return 2 }
+  Cards.take(c = card_place)
+  let t = &Trial(place)
+  Mixes.begin(&t.mix)
+  say("microseconds from where a sample is made to the card: least, mean, most\n")
+  for talks in stack([false, true]) {
+    for one in cases {
+      // WASAPI takes its 10 ms alone.
+      if one.asks == 480 or Os.system != "win" { plays(&t, talks, one) }
+    }
+  }
+  hears(&t)
+  goes(&t)
+  chooses(&t)
+  hands_on(&t)
+  is_mute(&t)
+  number(t.checked)
+  say(" things tried,")
+  number(t.failed)
+  say(" do not hold\n")
+  return if t.failed == 0 then 0 else 1
+}

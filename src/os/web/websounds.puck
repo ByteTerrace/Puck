@@ -1,0 +1,137 @@
+/// The microphone and the loudspeaker of a page for [SoundWays], by an audio worklet, which `Sound` in
+/// [system.js](../../stub/web/system.js) has (`spec/web.md` §8).
+// Raw: the page takes addresses.
+raw module WebSounds
+import SoundRings
+import SoundWays
+
+foreign c {
+  fn page_open(is_mic: u32, name: ptr, count: u64, bell: ptr) -> u32
+  fn page_close(is_mic: u32)
+  fn page_level() -> i32
+  fn page_play(from: ptr, count: u32)
+  fn page_hear(to: ptr) -> u32
+  fn page_name(is_mic: u32, nth: u32, to: ptr, room: u64) -> i64
+  fn page_give(from: ptr, count: u32, rate: u32, tick: u32) -> u32
+  fn page_collect(who: u32, to: ptr, most: u32, told: ptr) -> u32
+}
+
+/// As in the module for Windows. The functions are those of the page.
+export const needs: u32 in 0..=SoundWays.entries_most = 8
+
+export positional fn name_of(nth: u32) -> ptr {
+  return match nth {
+    0 { "sound_open" }
+    1 { "sound_close" }
+    2 { "sound_level" }
+    3 { "sound_play" }
+    4 { "sound_hear" }
+    5 { "sound_name" }
+    6 { "sound_give" }
+    else { "sound_collect" }
+  }
+}
+
+/// Has [w] use the sound of the page. Returns `false` if it has none.
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  for i in 0..needs { if w.entries[i] == null { return false } }
+  SoundWays.put(&w, .open, address(open))
+  SoundWays.put(&w, .close, address(close))
+  SoundWays.put(&w, .rest, address(rest))
+  SoundWays.put(&w, .hear, address(hear))
+  SoundWays.put(&w, .level, address(level))
+  SoundWays.put(&w, .play, address(play))
+  SoundWays.put(&w, .name, address(name))
+  SoundWays.put(&w, .give, address(give))
+  SoundWays.put(&w, .collect, address(collect))
+  // Everything in a page takes turns in one thread. So a world keeps 80 ms, and a talk 20 for less delay.
+  w.target = if w.hears then 960 else 3840
+  w.between = 384
+  w.spare = if w.hears then 600 else 360
+  w.begun = true
+  return true
+}
+
+const most: u32 = 1024
+
+foreign puck {
+  fn open(ways: ptr, is_mic: u32) -> u32 {
+    let w = &SoundWays.Ways(ways)
+    let s = if is_mic != 0 then &w.mic else &w.speaker
+    // The page takes any number.
+    s.frames = 1 << 20
+    return page_open(
+      at = w.entries[0],
+      is_mic = is_mic,
+      name = address(s.wanted.bytes),
+      count = s.wanted.count,
+      bell = address(w.bell),
+    )
+  }
+  fn close(ways: ptr, is_mic: u32) { page_close(at = SoundWays.Ways(ways).entries[1], is_mic = is_mic) }
+  fn rest(ways: ptr) -> u64 { return 20000000 }
+  fn hear(ways: ptr) {
+    let w = &SoundWays.Ways(ways)
+    let one = stack([float32; SoundWays.block])
+    for _ in 0..8 {
+      if page_hear(at = w.entries[4], to = address(one)) == 0 { return }
+      for sound in one { SoundWays.hear(&w, sound) }
+    }
+  }
+  fn level(ways: ptr) -> i64 { return max(page_level(at = SoundWays.Ways(ways).entries[2]), 0) }
+  fn play(ways: ptr, from: ptr, count: u32) {
+    page_play(at = SoundWays.Ways(ways).entries[3], from = from, count = count)
+  }
+  fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
+    let out = &SoundWays.Name(to)
+    let count = page_name(
+      at = SoundWays.Ways(ways).entries[5],
+      is_mic = is_mic,
+      nth = nth,
+      to = address(out.bytes),
+      room = SoundWays.name_most,
+    )
+    if count < 0 { return 0 }
+    out.count = u32(clamp(count, 0, SoundWays.name_most))
+    return 1
+  }
+
+  // A page has no memory that two programs share, so samples go from one to the other by copies.
+  fn give(ways: ptr, ring: ptr) -> u32 {
+    let hands_on = SoundWays.Ways(ways).entries[6]
+    let from = &SoundRings.Ring(ring)
+    let some = stack([i16x2; most])
+    if page_give(at = hands_on, from = address(some), count = 0, rate = from.rate, tick = from.tick) == 0 { return 0 }
+    for _ in 0..16 {
+      let count = min(wrap(from.written - from.read), most)
+      if count == 0 { break }
+      for i in 0..count { some[i] = from.samples[wrap(from.read + i) % SoundRings.samples_most] }
+      wrap(from.read += count)
+      let _ = page_give(
+        at = hands_on,
+        from = address(some),
+        count = u32(count),
+        rate = from.rate,
+        tick = from.tick,
+      )
+    }
+    return 1
+  }
+  fn collect(ways: ptr, ring: ptr, who: u32) {
+    let gets = SoundWays.Ways(ways).entries[7]
+    let some = stack([i16x2; most])
+    let told = stack([u32; 2])
+    if who == 0 or ring == null {
+      let _ = page_collect(at = gets, who = 0, to = address(some), most = 0, told = address(told))
+      return
+    }
+    let to = &SoundRings.Ring(ring)
+    for _ in 0..16 {
+      let came = page_collect(at = gets, who = who, to = address(some), most = most, told = address(told))
+      let count = min(came, most, SoundRings.room(s = to))
+      if count == 0 or not to.tell(rate = told[0], tick = told[1]) { return }
+      for i in 0..count { to.put(nth = i, sample = some[i]) }
+      to.came(count = count)
+    }
+  }
+}

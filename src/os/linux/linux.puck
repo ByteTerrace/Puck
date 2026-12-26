@@ -7,7 +7,8 @@ import Controls
 import Desks
 import Devices
 import LinuxPads
-import Stages
+import LinuxSounds
+import SoundWays
 import Texts
 import Utf8
 import Views
@@ -125,15 +126,6 @@ foreign sysv {
   ) -> u32
   fn xcb_ungrab_pointer(c: ptr, time: u32)
   fn xcb_warp_pointer(c: ptr, from: u32, to: u32, x: i16, y: i16, w: u16, h: u16, to_x: i16, to_y: i16)
-  fn snd_pcm_open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32
-  fn snd_pcm_set_params(pcm: ptr, format: i32, access: i32, channels: u32, rate: u32, resample: i32, long: u32) -> i32
-  fn snd_pcm_get_params(pcm: ptr, buffer: ptr, period: ptr) -> i32
-  fn snd_pcm_avail_update(pcm: ptr) -> i64
-  fn snd_pcm_writei(pcm: ptr, samples: ptr, count: u64) -> i64
-  fn snd_pcm_state(pcm: ptr) -> i32
-  fn snd_pcm_start(pcm: ptr) -> i32
-  fn snd_pcm_recover(pcm: ptr, why: i32, silent: i32) -> i32
-  fn snd_pcm_close(pcm: ptr) -> i32
   fn vk_get_instance_proc_addr(instance: ptr, name: ptr) -> ptr
   fn vk_create_xcb_surface(instance: ptr, info: ptr, alloc: ptr, out: ptr) -> i32
 }
@@ -1182,110 +1174,12 @@ fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
   return Texts.parse_u64(text = digits)
 }
 
-// ---- Sound, by ALSA (pcm.h), which PipeWire and PulseAudio take the place of where they run
+// ---- Sound
 
-struct Speaker { pcm: ptr rate: u32 buffer: u64 way: Stages.Way samples: [i16x2; 960] }
-
-positional fn alsa(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libasound.so.2", symbol = symbol) }
-
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
-  let own = &Speaker(address(out))
-  let s = &Stages.Stage(stage)
-  let rung = atomic_add(u32, address(s.bell), 0)
-  if s.rate == 0 {
-    let _ = host.wait(word = address(s.bell), expected = rung, timeout = 1000000000)
-    return true
+export fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  for i in 0..LinuxSounds.needs {
+    w.entries[i] = host.sym(library = LinuxSounds.library_of(i), symbol = LinuxSounds.name_of(i))
   }
-  if own.rate != s.rate {
-    silence(host = host, out = &out)
-    if alsa(host, "snd_pcm_open") == null { return false }
-    if not open_speaker(host, &own, s.rate) {
-      let _ = host.wait(word = address(s.bell), expected = wrap(rung + 1000), timeout = 1000000000)
-      return true
-    }
-  }
-  let room = snd_pcm_avail_update(at = alsa(host, "snd_pcm_avail_update"), pcm = own.pcm)
-  if room < 0 {
-    let why = i32(clamp(room, -100000, 0))
-    if snd_pcm_recover(at = alsa(host, "snd_pcm_recover"), pcm = own.pcm, why = why, silent = 1) < 0 { own.rate = 1 }
-    return true
-  }
-  let hungry = hunger(own.rate, own.buffer, u64(room))
-  let count = min(hungry, 960)
-  var done: i64 = 0
-  if count != 0 {
-    let waits = sat(own.buffer - u64(room))
-    let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
-    if some != 0 {
-      done = snd_pcm_writei(
-        at = alsa(host, "snd_pcm_writei"),
-        pcm = own.pcm,
-        samples = address(own.samples),
-        count = some,
-      )
-    }
-  }
-  // `snd_pcm_set_params` has a stream begin by itself once its buffer is almost full, which it never is here. So it is
-  // begun once it has all that it is to have ahead, at first and after each [snd_pcm_recover].
-  if done >= 0 and u64(done) == hungry and snd_pcm_state(at = alsa(host, "snd_pcm_state"), pcm = own.pcm) == prepared {
-    let _ = snd_pcm_start(at = alsa(host, "snd_pcm_start"), pcm = own.pcm)
-  }
-  let _ = host.wait(word = address(s.bell), expected = atomic_add(u32, address(s.bell), 0), timeout = 5000000)
-  return true
-}
-
-// SND_PCM_STATE_PREPARED: open, but not begun.
-const prepared: i32 = 2
-
-// How many samples a device with room for [room] in a buffer of [buffer] is to get: never more than 30 ms ahead.
-positional fn hunger(rate: u32, buffer: u64, room: u64) -> u64 {
-  let waits = sat(buffer - room)
-  return min(sat(u64(rate) * 3 / 100 - waits), room)
-}
-example {
-  // One of 60 ms gets half of that, then nothing until some of it was played. One of 20 ms is filled.
-  hunger(44100, 2646, 2646) == 1323 and hunger(44100, 2646, 1323) == 0 and hunger(44100, 2646, 1984) == 661
-  hunger(48000, 960, 960) == 960 and hunger(48000, 960, 0) == 0
-}
-
-positional fn open_speaker(host: Host, own: &Speaker, rate: u32) -> bool {
-  let place = stack([u64; 1])
-  if snd_pcm_open(at = alsa(host, "snd_pcm_open"), out = address(place), name = "default", stream = 0, mode = 1) < 0 {
-    return false
-  }
-  own.pcm = ptr(place[0])
-  own.rate = rate
-  let sizes = stack([u64; 2])
-  // SND_PCM_FORMAT_S16_LE, SND_PCM_ACCESS_RW_INTERLEAVED, and 60 ms.
-  if snd_pcm_set_params(
-    at = alsa(host, "snd_pcm_set_params"),
-    pcm = own.pcm,
-    format = 2,
-    access = 3,
-    channels = 2,
-    rate = rate,
-    resample = 1,
-    long = 60000,
-  ) < 0
-      or snd_pcm_get_params(
-        at = alsa(host, "snd_pcm_get_params"),
-        pcm = own.pcm,
-        buffer = address(sizes),
-        period = address(sizes) + 8,
-      ) < 0 {
-    let _ = snd_pcm_close(at = alsa(host, "snd_pcm_close"), pcm = own.pcm)
-    own.pcm = null
-    own.rate = 0
-    return false
-  }
-  own.buffer = sizes[0]
-  own.way = Stages.Way()
-  return true
-}
-
-export fn silence(host: Host, out: &[u8; 4096]) {
-  let own = &Speaker(address(out))
-  if own.pcm != null { let _ = snd_pcm_close(at = alsa(host, "snd_pcm_close"), pcm = own.pcm) }
-  own.pcm = null
-  own.rate = 0
+  return LinuxSounds.begin(&w)
 }

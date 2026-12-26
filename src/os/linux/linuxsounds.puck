@@ -1,0 +1,303 @@
+/// The microphone and the loudspeaker of Linux for [SoundWays], by ALSA (pcm.h), which PipeWire and PulseAudio take the
+/// place of where they run.
+// Raw: the library takes addresses.
+raw module LinuxSounds
+import Bytes
+import SoundLinks
+import SoundWays
+import Texts
+
+foreign c {
+  fn snd_pcm_open(out: ptr, name: ptr, stream: i32, mode: i32) -> i32
+  fn snd_pcm_set_params(pcm: ptr, format: i32, access: i32, channels: u32, rate: u32, resample: i32, long: u32) -> i32
+  fn snd_pcm_get_params(pcm: ptr, buffer: ptr, period: ptr) -> i32
+  fn snd_pcm_avail_update(pcm: ptr) -> i64
+  fn snd_pcm_move(pcm: ptr, samples: ptr, count: u64) -> i64
+  fn snd_pcm_state(pcm: ptr) -> i32
+  fn snd_pcm_do(pcm: ptr) -> i32
+  fn snd_pcm_recover(pcm: ptr, why: i32, silent: i32) -> i32
+  fn snd_device_name_hint(card: i32, kind: ptr, out: ptr) -> i32
+  fn snd_device_name_get_hint(hint: ptr, id: ptr) -> ptr
+  fn snd_device_name_free_hint(hints: ptr) -> i32
+  fn give_back(place: ptr)
+  fn process_number() -> i32
+  fn open_shared(name: ptr, flags: i32, mode: u32) -> i32
+  fn drop_shared(name: ptr) -> i32
+  fn set_size(file: i32, bytes: i64) -> i32
+  fn set_mode(file: i32, mode: u32) -> i32
+  fn go_to(file: i32, by: i64, from: i32) -> i64
+  fn map_file(near: ptr, count: u64, how: i32, flags: i32, file: i32, from: i64) -> ptr
+  fn unmap_file(of: ptr, count: u64) -> i32
+  fn close_file(file: i32) -> i32
+}
+
+// ---- The functions of the system
+
+enum Entry: u32 {
+  open = 0 set = 1 get = 2 avail = 3 write = 4 read = 5 state = 6 start = 7 recover = 8 close = 9 hints = 10 hint = 11
+  free_hints = 12 free = 13 process = 14 open_file = 15 drop = 16 set_size = 17 set_mode = 18 seek = 19 map = 20 unmap = 21
+  close_file = 22
+}
+/// As in the module for Windows.
+export const needs: u32 in 0..=SoundWays.entries_most = 23
+
+export positional fn library_of(nth: u32) -> ptr { return if nth < 13 then "libasound.so.2" else "libc.so.6" }
+
+export positional fn name_of(nth: u32) -> ptr {
+  return match nth {
+    0 { "snd_pcm_open" }
+    1 { "snd_pcm_set_params" }
+    2 { "snd_pcm_get_params" }
+    3 { "snd_pcm_avail_update" }
+    4 { "snd_pcm_writei" }
+    5 { "snd_pcm_readi" }
+    6 { "snd_pcm_state" }
+    7 { "snd_pcm_start" }
+    8 { "snd_pcm_recover" }
+    9 { "snd_pcm_close" }
+    10 { "snd_device_name_hint" }
+    11 { "snd_device_name_get_hint" }
+    12 { "snd_device_name_free_hint" }
+    13 { "free" }
+    14 { "getpid" }
+    15 { "open" }
+    16 { "unlink" }
+    17 { "ftruncate" }
+    18 { "fchmod" }
+    19 { "lseek" }
+    20 { "mmap" }
+    21 { "munmap" }
+    else { "close" }
+  }
+}
+
+/// Has [w] use the devices of Linux. Returns `false` if the system has no sound.
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  // Memory for a world needs no sound card, so both go by themselves.
+  let has_memory = all(for i in 13..needs { w.entries[i] != null })
+  if has_memory {
+    SoundWays.put(&w, .map, address(map))
+    SoundWays.put(&w, .unmap, address(unmap))
+  }
+  // PipeWire can take 21 ms at once. A program that only plays keeps 30, and one with a microphone 25 for less delay.
+  w.target = if w.hears then 1200 else 1440
+  w.spare = if w.hears then 600 else 320
+  // Two devices have no event in common here, so somebody looks every 3 ms.
+  w.between = 144
+  w.begun = true
+  if not all(for i in 0..13 { w.entries[i] != null }) { return has_memory }
+  SoundWays.put(&w, .open, address(open))
+  SoundWays.put(&w, .close, address(close))
+  SoundWays.put(&w, .rest, address(rest))
+  SoundWays.put(&w, .hear, address(hear))
+  SoundWays.put(&w, .level, address(level))
+  SoundWays.put(&w, .play, address(play))
+  SoundWays.put(&w, .name, address(name))
+  return true
+}
+
+positional fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
+
+// ---- The devices
+
+// SND_PCM_STATE_PREPARED: open, but not begun.
+const prepared: i32 = 2
+
+// Brings a stream back that ran dry or was put to sleep. Returns `false` if it has gone.
+positional fn brings_back(w: SoundWays.Ways, pcm: ptr, why: i64) -> bool {
+  return snd_pcm_recover(at = entry(w, .recover), pcm = pcm, why = i32(clamp(why, -100000, 0)), silent = 1) >= 0
+}
+
+foreign puck {
+  fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
+    let w = &SoundWays.Ways(ways)
+    let out = &SoundWays.Name(to)
+    let list = stack([u64; 1])
+    if snd_device_name_hint(at = entry(w, .hints), card = -1, kind = "pcm", out = address(list)) < 0 { return 0 }
+    var number: u32 = 0
+    var is_found = false
+    for i in 0..512 {
+      let hint = load(ptr, ptr(list[0]) + 8 * u64(i))
+      if hint == null or is_found { break }
+      let own_name = snd_device_name_get_hint(at = entry(w, .hint), hint = hint, id = "NAME")
+      let way = snd_device_name_get_hint(at = entry(w, .hint), hint = hint, id = "IOID")
+      if own_name != null {
+        // Without a word it goes in both directions.
+        let sort: [u8] = if way == null then "" else Bytes.borrow_c_string(p = way)
+        let own = Bytes.borrow_c_string(p = own_name)
+        let is_of_that = sort == "" or sort == (if is_mic != 0 then "Input" else "Output")
+        if is_of_that and own != "null" and length(own) < SoundWays.name_most {
+          if number == nth {
+            for k in 0..length(own) { out.bytes[k] = own[k] }
+            out.count = u32(length(own))
+            is_found = true
+          }
+          number = sat(number + 1)
+        }
+        give_back(at = entry(w, .free), place = own_name)
+      }
+      if way != null { give_back(at = entry(w, .free), place = way) }
+    }
+    let _ = snd_device_name_free_hint(at = entry(w, .free_hints), hints = ptr(list[0]))
+    return if is_found then 1 else 0
+  }
+
+  fn open(ways: ptr, is_mic: u32) -> u32 {
+    let w = &SoundWays.Ways(ways)
+    let s = if is_mic != 0 then &w.mic else &w.speaker
+    let place = stack([u64; 1])
+    let wanted = stack([u8; SoundWays.name_most + 1])
+    for i in 0..s.wanted.count { wanted[i] = s.wanted.bytes[i] }
+    // SND_PCM_STREAM_CAPTURE is 1, and SND_PCM_NONBLOCK is 1. One that was chosen and is not there leaves the usual one.
+    let usual: ptr = "default"
+    let stream: i32 = if is_mic != 0 then 1 else 0
+    let is_there = s.wanted.count != 0
+        and snd_pcm_open(
+          at = entry(w, .open),
+          out = address(place),
+          name = address(wanted),
+          stream = stream,
+          mode = 1,
+        ) >= 0
+    if not is_there
+        and snd_pcm_open(at = entry(w, .open), out = address(place), name = usual, stream = stream, mode = 1) < 0 {
+      return 0
+    }
+    s.device = ptr(place[0])
+    let sizes = stack([u64; 2])
+    // SND_PCM_FORMAT_FLOAT_LE, SND_PCM_ACCESS_RW_INTERLEAVED and 40 ms.
+    if snd_pcm_set_params(
+      at = entry(w, .set),
+      pcm = s.device,
+      format = 14,
+      access = 3,
+      channels = if is_mic != 0 then 1 else 2,
+      rate = SoundWays.block * 100,
+      resample = 1,
+      long = 40000,
+    ) < 0
+        or snd_pcm_get_params(
+          at = entry(w, .get),
+          pcm = s.device,
+          buffer = address(sizes),
+          period = address(sizes) + 8,
+        ) < 0 {
+      return 0
+    }
+    s.frames = u32(min(sizes[0], 1 << 20))
+    if is_mic != 0 { let _ = snd_pcm_do(at = entry(w, .start), pcm = s.device) }
+    return 1
+  }
+
+  fn close(ways: ptr, is_mic: u32) {
+    let w = &SoundWays.Ways(ways)
+    let s = if is_mic != 0 then &w.mic else &w.speaker
+    if s.device != null { let _ = snd_pcm_do(at = entry(w, .close), pcm = s.device) }
+    s.device = null
+  }
+
+  fn rest(ways: ptr) -> u64 { return 3000000 }
+
+  fn hear(ways: ptr) {
+    let w = &SoundWays.Ways(ways)
+    let room = stack([float32; SoundWays.block])
+    for _ in 0..8 {
+      let got = snd_pcm_move(at = entry(w, .read), pcm = w.mic.device, samples = address(room), count = length(room))
+      // EAGAIN is 11.
+      if got == -11 or got == 0 { return }
+      if got < 0 {
+        if brings_back(w, w.mic.device, got) {
+          let _ = snd_pcm_do(at = entry(w, .start), pcm = w.mic.device)
+        } else {
+          SoundWays.lost(&w, true)
+        }
+        return
+      }
+      for i in 0..min(u64(got), length(room)) { SoundWays.hear(&w, room[i]) }
+    }
+  }
+
+  fn level(ways: ptr) -> i64 {
+    let w = &SoundWays.Ways(ways)
+    let s = &w.speaker
+    let room = snd_pcm_avail_update(at = entry(w, .avail), pcm = s.device)
+    if room < 0 { return if brings_back(w, s.device, room) then 0 else -1 }
+    return i64(sat(s.frames - u64(room)))
+  }
+
+  fn play(ways: ptr, from: ptr, count: u32) {
+    let w = &SoundWays.Ways(ways)
+    let s = &w.speaker
+    let done = snd_pcm_move(at = entry(w, .write), pcm = s.device, samples = from, count = count)
+    if done < 0 {
+      if done != -11 and not brings_back(w, s.device, done) { SoundWays.lost(&w, false) }
+      return
+    }
+    // `snd_pcm_set_params` has a stream begin by itself once its buffer is almost full, which it never is here. So it is
+    // begun once it has all that it is to have ahead, at first and after each [snd_pcm_recover].
+    if sat(w.ahead + u32(min(done, 1 << 20))) >= min(w.target, s.frames)
+        and snd_pcm_state(at = entry(w, .state), pcm = s.device) == prepared {
+      let _ = snd_pcm_do(at = entry(w, .start), pcm = s.device)
+    }
+  }
+}
+
+// ---- Memory that two programs have
+
+const name_bytes: u32 = 40
+// Writes the path of the memory for the program [number] to [to].
+positional fn write_name(number: u32, to: &[u8; name_bytes]) {
+  let w = stack(Texts.Writer(to = to))
+  w.write("/dev/shm/puck.sound.")
+  w.write_number(number)
+  w.write("\0")
+}
+example {
+  let to = stack([u8; name_bytes])
+  write_name(4711, &to)
+  to[0..25] == "/dev/shm/puck.sound.4711\0"
+}
+
+// O_RDWR | O_NOFOLLOW | O_CLOEXEC, and with O_CREAT | O_EXCL.
+const uses: i32 = 0xA0002
+const makes: i32 = 0xA00C2
+
+foreign puck {
+  fn map(ways: ptr, who: u32) -> ptr {
+    let w = &SoundWays.Ways(ways)
+    let bytes = size(SoundLinks.Shared)
+    let name = stack([u8; name_bytes])
+    write_name(if who == 0 then u32(max(process_number(at = entry(w, .process)), 0)) else who, &name)
+    let opens = entry(w, .open_file)
+    if who != 0 { let _ = drop_shared(at = entry(w, .drop), name = address(name)) }
+    let file = open_shared(at = opens, name = address(name), flags = if who == 0 then uses else makes, mode = 0x180)
+    if file < 0 { return null }
+    // Everybody can make files there. The mode can be set by the one alone whose file it is, and one that is too short
+    // would end the program that reads behind its end.
+    var is_good = set_mode(at = entry(w, .set_mode), file = file, mode = 0x180) == 0
+    if who != 0 { is_good = is_good and set_size(at = entry(w, .set_size), file = file, bytes = bytes) == 0 }
+    is_good = is_good and go_to(at = entry(w, .seek), file = file, by = 0, from = 2) >= bytes
+    // PROT_READ | PROT_WRITE and MAP_SHARED.
+    let place = if is_good then map_file(
+          at = entry(w, .map),
+          near = null,
+          count = bytes,
+          how = 3,
+          flags = 1,
+          file = file,
+          from = 0,
+        ) else null
+    let _ = close_file(at = entry(w, .close_file), file = file)
+    // MAP_FAILED is all ones.
+    return if place == ptr(greatest(u64)) then null else place
+  }
+
+  fn unmap(ways: ptr, place: ptr, who: u32) {
+    let w = &SoundWays.Ways(ways)
+    let _ = unmap_file(at = entry(w, .unmap), of = place, count = size(SoundLinks.Shared))
+    if who == 0 { return }
+    let name = stack([u8; name_bytes])
+    write_name(who, &name)
+    let _ = drop_shared(at = entry(w, .drop), name = address(name))
+  }
+}

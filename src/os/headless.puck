@@ -22,6 +22,4 @@ export fn close(host: Host, os: &[u8; 65536]) { }
 
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool { return false }
 
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool { return false }
-
-export fn silence(host: Host, out: &[u8; 4096]) { }
+export fn sounds(host: Host, ways: ptr) -> bool { return false }

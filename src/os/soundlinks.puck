@@ -1,0 +1,114 @@
+/// How the sound of a world comes into the mix of another program. While a world is beside the circle, the voice program
+/// plays both, so the node hands its samples on instead of playing them. Both have a [Shared] in memory of the system
+/// (`SoundWays.give` and `SoundWays.collect`).
+///
+/// Whoever mixes makes it and says all the time that it is still there. As soon as it does not, because it let the world
+/// go, ended or hangs, the node plays by itself again. Neither believes a number that the other wrote.
+module SoundLinks
+import SoundRings
+
+const samples_most: u32 = SoundRings.samples_most
+// Says that it is one of these and with these members. Another build of either program has none for this one.
+const form_of_this: u64 = 0x31306B6E694C4B50
+
+export struct Shared {
+  form: u64
+  taken: u64           /// When the one who mixes was here last, by the clock of the system, or 0 once it has gone.
+  rate: u32            /// As in [SoundRings.Ring].
+  tick: u32
+  written: u64
+  read: u64
+  samples: [i16x2; samples_most]
+}
+
+/// After so many nanoseconds without a word the one who mixes counts as gone.
+export const patience: u64 = 100000000
+
+/// Begins it for the one who mixes. What lay there of an earlier time is not played.
+export fn begin(s: &Shared, now: u64) {
+  s.read = s.written
+  s.taken = now
+  s.form = form_of_this
+}
+
+/// Says that nobody takes any more.
+export fn leave(s: &Shared) { s.taken = 0 }
+
+/// Whether somebody mixes what is given here.
+export fn is_taken(s: Shared, now: u64) -> bool {
+  return s.form == form_of_this and s.taken != 0 and sat(now - s.taken) < patience
+}
+
+/// Hands on all that waits in [from]. Returns `false` if nobody takes it, and then nothing has changed.
+export fn give(s: &Shared, from: &SoundRings.Ring, now: u64) -> bool {
+  if not is_taken(s = s, now = now) { return false }
+  let waits = min(wrap(from.written - from.read), samples_most)
+  let room = samples_most - min(wrap(s.written - s.read), samples_most)
+  // What finds no room is lost, as it is when nobody takes any from a ring.
+  let count = min(waits, room)
+  let first = s.written
+  for i in 0..count { s.samples[wrap(first + i) % samples_most] = from.samples[wrap(from.read + i) % samples_most] }
+  wrap(from.read += waits)
+  s.rate = from.rate
+  s.tick = from.tick
+  s.written = wrap(first + count)
+  return true
+}
+
+/// Puts all that was given behind what lies in [to], and says that it is taken.
+export fn collect(s: &Shared, to: &SoundRings.Ring, now: u64) {
+  s.taken = now
+  let written = s.written
+  let waits = min(wrap(written - s.read), samples_most)
+  let first = wrap(written - waits)
+  if waits != 0 and to.tell(rate = s.rate, tick = s.tick) {
+    let count = min(waits, SoundRings.room(s = to))
+    for i in 0..count { to.put(nth = i, sample = s.samples[wrap(first + i) % samples_most]) }
+    to.came(count = count)
+  }
+  s.read = written
+}
+
+example {
+  let s = stack(Shared)
+  let node = stack(SoundRings.Ring)
+  let mix = stack(SoundRings.Ring)
+  let tick = stack([u8; 1280])
+  for i in 0..320 { store(i16, tick[i * 4..][0..2], i16(i32(i))) }
+  node.give(samples = tick, rate = 60)
+  // Nobody takes it yet, so it stays where it is.
+  not s.give(from = &node, now = 1000) and node.read == 0
+  s.begin(now = 1000)
+  s.give(from = &node, now = 2000) and node.read == 320
+  s.collect(to = &mix, now = 3000)
+  mix.written == 320 and mix.rate == 19200 and mix.tick == 320 and mix.samples[319] == (319, 0)
+  // It is told once.
+  s.collect(to = &mix, now = 4000)
+  mix.written == 320
+  // Whoever mixes has gone, by its word or without one.
+  not s.give(from = &node, now = 4000 + patience)
+  s.collect(to = &mix, now = 5000 + patience)
+  s.give(from = &node, now = 6000 + patience)
+  s.leave()
+  not s.give(from = &node, now = 6000 + patience)
+}
+
+// Numbers that make no sense play nothing, and lead nowhere.
+example {
+  let s = stack(Shared)
+  let mix = stack(SoundRings.Ring)
+  s.begin(now = 5)
+  s.written = greatest(u64)
+  s.rate = greatest(u32)
+  s.tick = 7
+  s.collect(to = &mix, now = 6)
+  mix.written == 0 and s.read == s.written
+  s.written = 3
+  s.rate = 48000
+  s.tick = 800
+  s.collect(to = &mix, now = 7)
+  mix.written == 4 and mix.rate == 48000
+  s.written = wrap(s.read - 5)
+  s.collect(to = &mix, now = 8)
+  mix.written == 4 + SoundRings.room(s = stack(SoundRings.Ring)) - 4
+}

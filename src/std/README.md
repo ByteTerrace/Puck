@@ -19,6 +19,9 @@ What takes a secret key goes to the library of the system by [Surroundings](net/
 agreement and signatures with P-256. On top of that stand [HKDF](crypto/hkdf.puck), [HPKE](crypto/hpke.puck) and
 [groups that share keys](crypto/mls/mlsgroups.puck) (Messaging Layer Security, RFC 9420).
 
+[Mixes](sounds/mixes.puck) makes what is heard of the sound of a world and of voices, and
+[SoundRings](sounds/soundrings.puck) brings the samples of a world from its clock and rate to those of a sound card.
+
 [Voice](voice/) has what a room of friends is made of ([contract](../../spec/voice.md)): [Opus](voice/opus/opusdecoder.puck),
 the [sound of a room](voice/sounds/talks.puck) with echo and noise taken out, a [circle](voice/circles/circles.puck) and its
 [host](voice/circles/relays.puck), and [Nearby](voice/nearby.puck) for a world in which friends hear each other by where

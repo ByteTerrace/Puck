@@ -1,0 +1,229 @@
+/// The part of WASAPI that [WinSounds] uses, for a [Cards.Card] in the place of a device: objects with tables of
+/// functions as Windows has them, which are counted, so that one that nobody gives back is found.
+// Raw: makes COM objects.
+raw module CardStand
+import Cards
+import Os
+import SoundWays
+import WinSounds
+
+foreign win64 "kernel32.dll" { fn GetCurrentProcessId() -> u32 }
+
+/// The number of this process.
+export fn process() -> u32 { return GetCurrentProcessId() }
+
+// An object: its table comes first, as COM has it.
+struct Thing { table: ptr kind: Kind nth: u32 }
+enum Kind: u32 { all = 0 devices = 1 device = 2 store = 3 client = 4 speaker = 5 mic = 6 }
+const kinds: u32 = 7
+const table_most: u32 = 32
+
+struct Room { tables: [[ptr; table_most]; kinds] things: [Thing; 256] next: u32 names: [[u16; 24]; 2] frames: [float32x2; 4096] heard: [float32; 960] }
+cell room
+
+// Those that were given with the one that was asked for, by their names.
+const names: [[u8]; 2] = ["Desk", "Headset ä"]
+const device_gone: i32 = -2004287484        // AUDCLNT_E_DEVICE_INVALIDATED
+
+positional fn thing(kind: Kind, nth: u32) -> ptr {
+  let r = &Room(load(ptr, address(room)))
+  let at = r.next % 256
+  r.next = wrap(r.next + 1)
+  r.things[at] = Thing(table = address(r.tables[u32(kind)]), kind = kind, nth = nth)
+  let c = &Cards.Card(Cards.own())
+  c.objects = sat(c.objects + 1)
+  return address(r.things[at])
+}
+positional fn give(out: ptr, kind: Kind, nth: u32) -> i32 {
+  store(ptr, out, thing(kind, nth))
+  return 0
+}
+positional fn kind_of(p: ptr) -> Kind { return Thing(p).kind }
+
+foreign win64 {
+  fn begin_com(reserved: ptr, how: u32) -> i32 { return 0 }
+  fn end_com() { }
+  fn create(class: ptr, outer: ptr, context: u32, id: ptr, out: ptr) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    c.opens = sat(c.opens + 1)
+    // {bcde0395-e52f-467c-8e3d-c4579291692e} asked for as {a95664d2-9614-4f35-a746-de8db63617e6}.
+    if load(u32, class) != 0xBCDE0395 or load(u32, id) != 0xA95664D2 { return -1 }
+    return give(out, .all, 0)
+  }
+  fn clear(variant: ptr) -> i32 { return 0 }
+  fn make_event(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr { return ptr(77) }
+  // Time passes up to the next event of a device, or until the wait is over.
+  fn wait_for(object: ptr, milliseconds: u32) -> u32 {
+    let c = &Cards.Card(Cards.own())
+    var until = sat(c.now + u64(milliseconds) * 1000000)
+    if c.is_open and c.is_begun { until = min(until, max(c.next, c.now)) }
+    if c.mic_open { until = min(until, max(c.mic_next, c.now)) }
+    Cards.go(&c, until)
+    return 0
+  }
+  fn release(of: ptr) -> u32 {
+    let c = &Cards.Card(Cards.own())
+    if c.objects == 0 { c.objects = 1000000 }
+    c.objects = sat(c.objects - 1)
+    if kind_of(of) == .client {
+      if Thing(of).nth >= 16 { c.mic_open = false } else { c.is_open = false }
+    }
+    return 0
+  }
+  fn list(of: ptr, flow: u32, mask: u32, out: ptr) -> i32 { return give(out, .devices, (flow & 1) * 16) }
+  fn usual(of: ptr, flow: u32, role: u32, out: ptr) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    if not c.is_there { return -1 }
+    c.role = role
+    // For talking the headset is the usual one.
+    return give(out, .device, (flow & 1) * 16 + (if role == 2 then 1 else 0))
+  }
+  fn item(of: ptr, nth: u32, out: ptr) -> i32 {
+    if nth >= 2 or not Cards.Card(Cards.own()).is_there { return -1 }
+    return give(out, .device, (Thing(of).nth & 16) + nth)
+  }
+  fn activate(of: ptr, id: ptr, context: u32, given: ptr, out: ptr) -> i32 {
+    if load(u32, id) != 0x1CB9AD4C { return -1 }
+    return give(out, .client, Thing(of).nth)
+  }
+  fn open_store(of: ptr, how: u32, out: ptr) -> i32 { return give(out, .store, Thing(of).nth) }
+  fn value(of: ptr, key: ptr, to: ptr) -> i32 {
+    if load(u32, key) != 0xA45C254E or load(u32, key + 16) != 14 { return -1 }
+    store(u16, to, 31)
+    store(ptr, to + 8, address(Room(load(ptr, address(room))).names[Thing(of).nth & 1]))
+    return 0
+  }
+  fn initialize(of: ptr, shared: u32, flags: u32, long: i64, period: i64, format: ptr, session: ptr) -> i32 {
+    // Floats of 32 bits with an event, 48,000 in a second.
+    let is_fit = shared == 0 and flags & 0x40000 != 0 and load(u16, format) == 3 and load(u32, format + 4) == 48000
+    if not is_fit { return -1 }
+    let c = &Cards.Card(Cards.own())
+    if Thing(of).nth >= 16 {
+      c.mic_opens = sat(c.mic_opens + 1)
+    } else {
+      c.nth = Thing(of).nth
+      Cards.begin(&c, u32(clamp(long, 0, 800000) * 48 / 10000))
+    }
+    return if load(u16, format + 2) == (if Thing(of).nth >= 16 then 1 else 2) then 0 else -1
+  }
+  fn set_event(of: ptr, event: ptr) -> i32 { return if event == ptr(77) then 0 else -1 }
+  fn buffer_of(of: ptr, out: ptr) -> i32 {
+    store(u32, out, Cards.Card(Cards.own()).buffer)
+    return 0
+  }
+  fn padding(of: ptr, out: ptr) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    if not c.is_there { return device_gone }
+    store(u32, out, Cards.level(c))
+    return 0
+  }
+  fn start(of: ptr) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    if Thing(of).nth >= 16 {
+      c.mic_open = true
+      c.mic_next = sat(c.now + 10000000)
+      c.mic_has = 0
+    } else {
+      Cards.start(&c)
+    }
+    return 0
+  }
+  fn stop(of: ptr) -> i32 { return 0 }
+  fn service(of: ptr, id: ptr, out: ptr) -> i32 {
+    let is_mic = Thing(of).nth >= 16
+    if load(u32, id) != (if is_mic then 0xC8ADBD64 else 0xF294ACFCu32) { return -1 }
+    return give(out, if is_mic then .mic else .speaker, Thing(of).nth)
+  }
+  fn get_buffer(of: ptr, frames: u32, out: ptr) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    if not c.is_there { return device_gone }
+    // AUDCLNT_E_BUFFER_TOO_LARGE.
+    if frames > 4096 or frames > sat(c.buffer - Cards.level(c)) { return -2004287482 }
+    store(ptr, out, address(Room(load(ptr, address(room))).frames))
+    return 0
+  }
+  fn release_buffer(of: ptr, frames: u32, flags: u32) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    Cards.put(&c, Room(load(ptr, address(room))).frames[0..min(frames, 4096)])
+    return 0
+  }
+  fn take_buffer(of: ptr, data: ptr, frames: ptr, flags: ptr, place: ptr, time: ptr) -> i32 {
+    let c = &Cards.Card(Cards.own())
+    if not c.is_there { return device_gone }
+    let count = min(c.mic_has, 480)
+    store(u32, frames, count)
+    store(u32, flags, 0)
+    if count == 0 { return 0x08890001 }        // AUDCLNT_S_BUFFER_EMPTY
+    let to = &Room(load(ptr, address(room))).heard
+    for i in 0..count { to[i] = Cards.hear(&c) }
+    store(ptr, data, address(to))
+    return 0
+  }
+  fn done_buffer(of: ptr, frames: u32) -> i32 { return 0 }
+}
+
+// The nth function that [WinSounds.name_of] names, or null for those that have nothing to do with sound.
+positional fn entry(nth: u32) -> ptr {
+  return match nth {
+    0 { address(begin_com) }
+    1 { address(end_com) }
+    2 { address(create) }
+    3 { address(clear) }
+    4 { address(make_event) }
+    5 { address(wait_for) }
+    else { null }
+  }
+}
+
+/// Has [w] use the stand-in, and the memory of the system.
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  if not make_tables() { return false }
+  for i in 0..WinSounds.needs {
+    w.entries[i] = entry(i)
+    if w.entries[i] == null {
+      w.entries[i] = Os.symbol(library = WinSounds.library_of(i), name = WinSounds.name_of(i))
+    }
+  }
+  return WinSounds.begin(&w)
+}
+
+// Makes the tables.
+fn make_tables() -> bool {
+  let at = Os.reserve(bytes = size(Room))
+  if at == null { return false }
+  store(ptr, address(room), at)
+  let r = &Room(at)
+  for k in 0..2 {
+    var to: u32 in 0..=20 = 0
+    let text = names[k]
+    for i in 0..length(text) {
+      let one = u16(text[i])
+      // "ä" is the only one of two bytes.
+      if one == 0xC3 { continue }
+      if to < 20 {
+        r.names[k][to] = if one == 0xA4 then 0xE4 else one
+        to = to + 1
+      }
+    }
+  }
+  for k in 0..kinds { r.tables[k][2] = address(release) }
+  r.tables[0][3] = address(list)
+  r.tables[0][4] = address(usual)
+  r.tables[1][4] = address(item)
+  r.tables[2][3] = address(activate)
+  r.tables[2][4] = address(open_store)
+  r.tables[3][5] = address(value)
+  let client = &r.tables[4]
+  client[3] = address(initialize)
+  client[4] = address(buffer_of)
+  client[6] = address(padding)
+  client[10] = address(start)
+  client[11] = address(stop)
+  client[13] = address(set_event)
+  client[14] = address(service)
+  r.tables[5][3] = address(get_buffer)
+  r.tables[5][4] = address(release_buffer)
+  r.tables[6][3] = address(take_buffer)
+  r.tables[6][4] = address(done_buffer)
+  return true
+}

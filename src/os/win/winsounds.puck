@@ -1,0 +1,397 @@
+/// The microphone and the loudspeaker of Windows for [SoundWays], by WASAPI (audioclient.h, mmdeviceapi.h). Both tell by
+/// one event when they want something, so nobody waits longer than the device does. Windows brings 48,000 samples in a
+/// second to the rate of a device that has another one.
+// Raw: calls the functions in the tables of COM objects.
+raw module WinSounds
+import SoundLinks
+import SoundWays
+import Texts
+import Uuids
+
+foreign c {
+  fn begin_com(reserved: ptr, how: u32) -> i32
+  fn end_com()
+  fn create(class: ptr, outer: ptr, context: u32, id: ptr, out: ptr) -> i32
+  fn clear(variant: ptr) -> i32
+  fn release(of: ptr) -> u32
+  fn all_devices(of: ptr, flow: u32, mask: u32, out: ptr) -> i32
+  fn default_device(of: ptr, flow: u32, role: u32, out: ptr) -> i32
+  fn default_store(of: ptr, how: u32, out: ptr) -> i32
+  fn item(of: ptr, nth: u32, out: ptr) -> i32
+  fn activate(of: ptr, id: ptr, context: u32, given: ptr, out: ptr) -> i32
+  fn property(of: ptr, key: ptr, to: ptr) -> i32
+  fn initialize(of: ptr, shared: u32, flags: u32, long: i64, period: i64, format: ptr, session: ptr) -> i32
+  fn number_of(of: ptr, out: ptr) -> i32
+  fn start_or_stop(of: ptr) -> i32
+  fn service(of: ptr, id: ptr, out: ptr) -> i32
+  fn set_handle(of: ptr, event: ptr) -> i32
+  fn get_buffer(of: ptr, frames: u32, out: ptr) -> i32
+  fn release_buffer(of: ptr, frames: u32, flags: u32) -> i32
+  fn take_buffer(of: ptr, data: ptr, frames: ptr, flags: ptr, place: ptr, time: ptr) -> i32
+  fn done_buffer(of: ptr, frames: u32) -> i32
+  fn make_event(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
+  fn wait_for(object: ptr, milliseconds: u32) -> u32
+  fn close_handle(handle: ptr) -> i32
+  fn process_number() -> u32
+  fn make_mapping(file: ptr, security: ptr, protection: u32, high: u32, low: u32, name: ptr) -> ptr
+  fn open_mapping(access: u32, inherits: i32, name: ptr) -> ptr
+  fn map_view(mapping: ptr, access: u32, high: u32, low: u32, bytes: u64) -> ptr
+  fn unmap_view(place: ptr) -> i32
+}
+
+// ---- The functions of the system
+
+enum Entry: u32 {
+  begin_com = 0 end_com = 1 create = 2 clear = 3 make_event = 4 wait_for = 5 close = 6 process = 7 make_mapping = 8
+  open_mapping = 9 map = 10 unmap = 11
+}
+/// How many functions of the system this needs. The program puts the nth one, which [library_of] and [name_of] name,
+/// into [SoundWays.Ways.entries] before [begin].
+export const needs: u32 in 0..=SoundWays.entries_most = 12
+
+export positional fn library_of(nth: u32) -> ptr { return if nth < 4 then "ole32.dll" else "kernel32.dll" }
+
+export positional fn name_of(nth: u32) -> ptr {
+  return match nth {
+    0 { "CoInitializeEx" }
+    1 { "CoUninitialize" }
+    2 { "CoCreateInstance" }
+    3 { "PropVariantClear" }
+    4 { "CreateEventW" }
+    5 { "WaitForSingleObject" }
+    6 { "CloseHandle" }
+    7 { "GetCurrentProcessId" }
+    8 { "CreateFileMappingW" }
+    9 { "OpenFileMappingW" }
+    10 { "MapViewOfFile" }
+    else { "UnmapViewOfFile" }
+  }
+}
+
+/// Has [w] use the devices of Windows. Returns `false` if the system has no sound.
+export positional fn begin(w: &SoundWays.Ways) -> bool {
+  for i in 0..needs { if w.entries[i] == null { return false } }
+  w.own = make_event(at = entry(w, .make_event), security = null, manual = 0, initial = 0, name = null)
+  if w.own == null { return false }
+  SoundWays.put(&w, .open, address(open))
+  SoundWays.put(&w, .close, address(close))
+  SoundWays.put(&w, .rest, address(rest))
+  SoundWays.put(&w, .hear, address(hear))
+  SoundWays.put(&w, .level, address(level))
+  SoundWays.put(&w, .play, address(play))
+  SoundWays.put(&w, .name, address(name))
+  SoundWays.put(&w, .finish, address(finish))
+  SoundWays.put(&w, .map, address(map))
+  SoundWays.put(&w, .unmap, address(unmap))
+  // The device takes 10 ms at each event. 20 ms are there after it, and 10 just before the next.
+  w.target = 960
+  w.between = 0
+  w.spare = 360
+  w.begun = true
+  return true
+}
+
+positional fn entry(w: SoundWays.Ways, which: Entry) -> ptr { return w.entries[u32(which)] }
+
+// ---- The devices
+
+// The names of the classes and interfaces (mmdeviceapi.h, audioclient.h).
+const device_enumerator: [u32; 4] = [for i in 0..4 { Uuids.guid("bcde0395-e52f-467c-8e3d-c4579291692e", i) }]
+const enumerator_id: [u32; 4] = [for i in 0..4 { Uuids.guid("a95664d2-9614-4f35-a746-de8db63617e6", i) }]
+const client_id: [u32; 4] = [for i in 0..4 { Uuids.guid("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2", i) }]
+const render_id: [u32; 4] = [for i in 0..4 { Uuids.guid("f294acfc-3146-4483-a7bf-addca7c260e2", i) }]
+const capture_id: [u32; 4] = [for i in 0..4 { Uuids.guid("c8adbd64-e71e-48a0-a4de-185c395cd317", i) }]
+// PKEY_Device_FriendlyName with its number 14 behind it.
+const friendly_name: [u32; 5] = [for i in 0..5 {
+  if i == 4 then 14 else Uuids.guid("a45c254e-df1c-4efd-8020-67d146a850e0", i)
+}]
+
+const event_flags: u32 = 0x88040000        // AUTOCONVERTPCM, SRC_DEFAULT_QUALITY and EVENTCALLBACK.
+
+// WAVEFORMATEX for floats of 32 bits.
+struct Format { tag: u16 = 3 channels: u16 rate: u32 = 48000 bytes: u32 frame: u16 bits: u16 = 32 more: u16 = 0 }
+
+positional fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
+positional fn let_go(of: ptr) { if of != null { let _ = release(at = method(of, 2), of = of) } }
+
+positional fn enumerator(w: SoundWays.Ways) -> ptr {
+  let found = stack([u64; 1])
+  let is_made = create(
+    at = entry(w, .create),
+    class = address(device_enumerator),
+    outer = null,
+    context = 23,        // CLSCTX_ALL
+    id = address(enumerator_id),
+    out = address(found),
+  ) >= 0
+  return if is_made then ptr(found[0]) else null
+}
+
+positional fn read_name(w: SoundWays.Ways, device: ptr, to: &SoundWays.Name) {
+  to.count = 0
+  let store = stack([u64; 1])
+  // IMMDevice::OpenPropertyStore to be read, and IPropertyStore::GetValue, which gives a text of 16 bits as VT_LPWSTR.
+  if default_store(at = method(device, 4), of = device, how = 0, out = address(store)) < 0 { return }
+  let own = ptr(store[0])
+  let variant = stack(24)
+  if property(at = method(own, 5), of = own, key = address(friendly_name), to = variant) >= 0
+      and load(u16, variant) == 31 {
+    let text = load(ptr, variant + 8)
+    for i in 0..SoundWays.name_most {
+      let c = load(u16, text + 2 * u64(i))
+      if c == 0 { break }
+      let at = to.count
+      if c < 0x80 {
+        if at < SoundWays.name_most {
+          to.bytes[at] = u8(c & 0x7F)
+          to.count = at + 1
+        }
+      } else if at + 3 <= SoundWays.name_most {
+        to.bytes[at] = u8(0xE0 | (c >> 12))
+        to.bytes[at + 1] = u8(0x80 | ((c >> 6) & 63))
+        to.bytes[at + 2] = u8(0x80 | (c & 63))
+        to.count = at + 3
+      }
+    }
+  }
+  let _ = clear(at = entry(w, .clear), variant = variant)
+  let_go(own)
+}
+
+foreign puck {
+  fn name(ways: ptr, is_mic: u32, nth: u32, to: ptr) -> u32 {
+    let w = &SoundWays.Ways(ways)
+    // Another thread than that with the devices can ask.
+    let has_com = begin_com(at = entry(w, .begin_com), reserved = null, how = 0) >= 0
+    let is_found = read_nth(w, is_mic, nth, &SoundWays.Name(to))
+    if has_com { end_com(at = entry(w, .end_com)) }
+    return if is_found then 1 else 0
+  }
+}
+
+positional fn read_nth(w: SoundWays.Ways, flow: u32, nth: u32, to: &SoundWays.Name) -> bool {
+  let all = enumerator(w)
+  if all == null { return false }
+  let found = stack([u64; 1])
+  let has = all_devices(at = method(all, 3), of = all, flow = flow, mask = 1, out = address(found)) >= 0
+  let_go(all)
+  if not has { return false }
+  let devices = ptr(found[0])
+  let is_there = item(at = method(devices, 4), of = devices, nth = nth, out = address(found)) >= 0
+  let_go(devices)
+  if not is_there { return false }
+  read_name(w, ptr(found[0]), &to)
+  let_go(ptr(found[0]))
+  return true
+}
+
+// The device with the name that was chosen, or the usual one: for talking (eCommunications) if somebody talks, or else
+// for all that plays (eConsole).
+positional fn find(w: &SoundWays.Ways, is_mic: bool, wanted: SoundWays.Name) -> ptr {
+  // COINIT_MULTITHREADED. A thread that has COM already in another way uses that.
+  if w.more[0] == 0 and begin_com(at = entry(w, .begin_com), reserved = null, how = 0) >= 0 { w.more[0] = 1 }
+  let all = enumerator(w)
+  if all == null { return null }
+  let flow: u32 = if is_mic then 1 else 0
+  let found = stack([u64; 1])
+  if wanted.count > 0 and all_devices(at = method(all, 3), of = all, flow = flow, mask = 1, out = address(found)) >= 0 {
+    let devices = ptr(found[0])
+    let name = stack(SoundWays.Name)
+    for i in 0..64 {
+      if item(at = method(devices, 4), of = devices, nth = i, out = address(found)) < 0 { break }
+      read_name(w, ptr(found[0]), &name)
+      if name.bytes[0..name.count] == wanted.bytes[0..wanted.count] {
+        let_go(devices)
+        let_go(all)
+        return ptr(found[0])
+      }
+      let_go(ptr(found[0]))
+    }
+    let_go(devices)
+  }
+  let role: u32 = if w.hears then 2 else 0
+  let has = default_device(at = method(all, 4), of = all, flow = flow, role = role, out = address(found)) >= 0
+  let_go(all)
+  return if has then ptr(found[0]) else null
+}
+
+foreign puck {
+  fn open(ways: ptr, is_mic: u32) -> u32 {
+    let w = &SoundWays.Ways(ways)
+    let s = if is_mic != 0 then &w.mic else &w.speaker
+    let device = find(&w, is_mic != 0, s.wanted)
+    if device == null { return 0 }
+    let found = stack([u64; 1])
+    let is_client = activate(
+      at = method(device, 3),
+      of = device,
+      id = address(client_id),
+      context = 23,
+      given = null,
+      out = address(found),
+    ) >= 0
+    let_go(device)
+    if not is_client { return 0 }
+    s.device = ptr(found[0])
+    let channels: u16 = if is_mic != 0 then 1 else 2
+    let format = stack(Format(channels = channels, bytes = 192000 * u32(channels), frame = 4 * channels))
+    let frames = stack([u32; 2])
+    // The buffer has 40 ms.
+    if initialize(
+      at = method(s.device, 3),
+      of = s.device,
+      shared = 0,
+      flags = event_flags,
+      long = 400000,
+      period = 0,
+      format = address(format),
+      session = null,
+    ) < 0
+        or set_handle(at = method(s.device, 13), of = s.device, event = w.own) < 0
+        or number_of(at = method(s.device, 4), of = s.device, out = address(frames)) < 0
+        or service(
+          at = method(s.device, 14),
+          of = s.device,
+          id = if is_mic != 0 then address(capture_id) else address(render_id),
+          out = address(found),
+        ) < 0 {
+      return 0
+    }
+    s.service = ptr(found[0])
+    s.frames = frames[0]
+    return if start_or_stop(at = method(s.device, 10), of = s.device) >= 0 then 1 else 0
+  }
+
+  fn close(ways: ptr, is_mic: u32) {
+    let w = &SoundWays.Ways(ways)
+    let s = if is_mic != 0 then &w.mic else &w.speaker
+    if s.is_open { let _ = start_or_stop(at = method(s.device, 11), of = s.device) }
+    let_go(s.service)
+    let_go(s.device)
+    s.service = null
+    s.device = null
+  }
+
+  fn rest(ways: ptr) -> u64 {
+    let w = &SoundWays.Ways(ways)
+    let _ = wait_for(at = entry(w, .wait_for), object = w.own, milliseconds = 20)
+    return 0
+  }
+
+  fn hear(ways: ptr) {
+    let w = &SoundWays.Ways(ways)
+    let s = &w.mic
+    while s.is_open bound 64 else { return } {
+      let data = stack([u64; 1])
+      let frames = stack([u32; 2])
+      let flags = stack([u32; 2])
+      let got = take_buffer(
+        at = method(s.service, 3),
+        of = s.service,
+        data = address(data),
+        frames = address(frames),
+        flags = address(flags),
+        place = null,
+        time = null,
+      )
+      if got < 0 {
+        SoundWays.lost(&w, true)
+        return
+      }
+      // AUDCLNT_S_BUFFER_EMPTY.
+      if got != 0 or frames[0] == 0 { return }
+      let sound = view_from_pointer([float32], ptr(data[0]), min(frames[0], 48000))
+      // AUDCLNT_BUFFERFLAGS_SILENT says that the bytes mean nothing.
+      let is_still = flags[0] & 2 != 0
+      for one in sound { SoundWays.hear(&w, if is_still then 0.0 else one) }
+      let _ = done_buffer(at = method(s.service, 4), of = s.service, frames = frames[0])
+    }
+  }
+
+  fn level(ways: ptr) -> i64 {
+    let s = &SoundWays.Ways(ways).speaker
+    let waits = stack([u32; 2])
+    return if number_of(at = method(s.device, 6), of = s.device, out = address(waits)) < 0 then -1 else i64(waits[0])
+  }
+
+  fn play(ways: ptr, from: ptr, count: u32) {
+    let w = &SoundWays.Ways(ways)
+    let s = &w.speaker
+    let to = stack([u64; 1])
+    if get_buffer(at = method(s.service, 3), of = s.service, frames = count, out = address(to)) < 0 {
+      SoundWays.lost(&w, false)
+      return
+    }
+    let frames = min(count, s.frames, 1 << 20)
+    let sound = view_from_pointer([float32x2], from, frames)
+    let out = view_from_pointer(&[float32x2], ptr(to[0]), frames)
+    for i in 0..frames { out[i] = sound[i] }
+    let _ = release_buffer(at = method(s.service, 4), of = s.service, frames = count, flags = 0)
+  }
+
+  fn finish(ways: ptr) {
+    let w = &SoundWays.Ways(ways)
+    let _ = close_handle(at = entry(w, .close), handle = w.own)
+    if w.more[0] != 0 { end_com(at = entry(w, .end_com)) }
+    w.own = null
+    w.more[0] = 0
+  }
+}
+
+// ---- Memory that two programs have
+
+// Writes `Local\puck.sound.<number>`, a name of this session, to [to].
+positional fn write_name(number: u32, to: &[u16; 40]) {
+  let bytes = stack([u8; 40])
+  let w = stack(Texts.Writer(to = bytes))
+  w.write("Local\\puck.sound.")
+  w.write_number(number)
+  for i in 0..40 { to[i] = bytes[i] }
+}
+example {
+  let to = stack([u16; 40])
+  write_name(10807, &to)
+  to[5] == '\\' and to[16] == '.' and to[17] == '1' and to[21] == '7' and to[22] == 0
+}
+
+foreign puck {
+  fn map(ways: ptr, who: u32) -> ptr {
+    let w = &SoundWays.Ways(ways)
+    let name = stack([u16; 40])
+    write_name(if who == 0 then process_number(at = entry(w, .process)) else who, &name)
+    // PAGE_READWRITE in the memory of the system, and FILE_MAP_READ | FILE_MAP_WRITE.
+    let bytes = size(SoundLinks.Shared)
+    let mapping = if who == 0 then open_mapping(
+          at = entry(w, .open_mapping),
+          access = 6,
+          inherits = 0,
+          name = address(name),
+        )
+        else make_mapping(
+          at = entry(w, .make_mapping),
+          file = ptr(greatest(u64)),
+          security = null,
+          protection = 4,
+          high = 0,
+          low = bytes,
+          name = address(name),
+        )
+    if mapping == null { return null }
+    // One that is smaller than this cannot be mapped so.
+    let place = map_view(at = entry(w, .map), mapping = mapping, access = 6, high = 0, low = 0, bytes = bytes)
+    if place == null {
+      let _ = close_handle(at = entry(w, .close), handle = mapping)
+      return null
+    }
+    w.more[1] = u64(mapping)
+    return place
+  }
+
+  // The memory is gone once neither program has it.
+  fn unmap(ways: ptr, place: ptr, who: u32) {
+    let w = &SoundWays.Ways(ways)
+    let _ = unmap_view(at = entry(w, .unmap), place = place)
+    if w.more[1] != 0 { let _ = close_handle(at = entry(w, .close), handle = ptr(w.more[1])) }
+    w.more[1] = 0
+  }
+}

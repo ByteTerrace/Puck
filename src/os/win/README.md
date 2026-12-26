@@ -47,9 +47,10 @@ way of a pointer of it.
 
 ## Sound
 
-[Speakers](speakers.puck) uses WASAPI on the sound thread, with the conversion of
-Windows from the rate of the world. It fills 25 ms ahead. After any failure it
-opens the device anew, once a second.
+[WinSounds](winsounds.puck) uses WASAPI in shared mode, for nodes and for the voice
+program. The device wakes the thread by its event each time it has taken 10 ms, and
+then gets as much as makes 20 ms again. After any failure the device is opened anew,
+once a second. Who only plays uses the usual device, and who talks that for talking.
 
 ## The display
 

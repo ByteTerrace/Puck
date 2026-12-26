@@ -5,11 +5,12 @@ raw module Win implements Os
 import Controls
 import Desks
 import Devices
-import Speakers
+import SoundWays
 import Texts
 import Utf16
 import Utf8
 import WinPads
+import WinSounds
 import Wishes
 
 foreign win64 {
@@ -1017,16 +1018,10 @@ export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   return true
 }
 
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
-  return Speakers.sound(host = host, entries = com(host = host), out = &out, stage = stage)
-}
-
-export fn silence(host: Host, out: &[u8; 4096]) { Speakers.silence(entries = com(host = host), out = &out) }
-
-fn com(host: Host) -> Speakers.Entries {
-  return Speakers.Entries(
-    begin = host.sym(library = "ole32.dll", symbol = "CoInitializeEx"),
-    end = host.sym(library = "ole32.dll", symbol = "CoUninitialize"),
-    create = host.sym(library = "ole32.dll", symbol = "CoCreateInstance"),
-  )
+export fn sounds(host: Host, ways: ptr) -> bool {
+  let w = &SoundWays.Ways(ways)
+  for i in 0..WinSounds.needs {
+    w.entries[i] = host.sym(library = WinSounds.library_of(i), symbol = WinSounds.name_of(i))
+  }
+  return WinSounds.begin(&w)
 }

@@ -483,14 +483,37 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `mail` | [`Mails.Box`](../src/std/mails.puck) | the letters that go out after this tick, and where the world wants to be reached (§9) |
 | `parting` | `[u8; N]` | what the world says last, as UTF-8 up to the first zero, with colors by `ESC [ ... m` if it wants. Not the node reads it but `puckc run`, which writes it to its terminal once the node has ended. |
 
-The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
-them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or
-slower. It goes by what is left in the ring once the device has all that it has room for, however much that takes at
-once: 8 to 16 ms are to be left just before the next tick. The device has another 25 ms ahead on Windows, 30 on Linux and
-80 in a page. If a tick is late, that shrinks before anything is heard: a tick can be about 15 ms late, or 8 for a device
-that takes 21 ms at once, and more in a page. From a tick to the loudspeaker a sample takes 45 to 60 ms, or 100 to 110
-in a page, and what the system adds. Without samples there is silence. Runs of a counted number of ticks and nodes
-without a window play nothing. What is heard never comes back into a tick.
+The tick thread puts the samples into a ring of 16,384 ([`SoundRings`](../src/std/sounds/soundrings.puck)). The sound
+thread takes them as the device wants them, brings them from the rate of the world to 48,000 in a second, and hands them to
+the [mix](#the-mix). Without samples there is silence. Runs of a counted number of ticks and nodes without a window play
+nothing. What is heard never comes back into a tick.
+
+Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or slower. It
+goes by what is left in the ring once the device has all that it has room for, however much that takes at once. That and
+what the device holds are how late a tick may be before anything is heard, 13 ms at least:
+
+| | The device holds | Left in the ring just before the next tick |
+|---|---|---|
+| Windows | 20 ms, filled at its own event | 7.5 to 15 ms |
+| Linux | 30 ms, or 25 with a microphone; somebody looks every 3 ms | 7 to 15 ms, or 12 to 20 |
+| a page | 80 ms, or 20 in a talk | 7.5 to 15 ms, or 12 to 20 |
+
+From a tick to the card a sample takes on the average 46 to 53 ms on Windows and 57 to 65 on Linux, more for longer ticks,
+and what the card adds. [Trials](../tests/soundtrials/card_trials.puck) with a made-up card measure that.
+
+### The mix
+
+What is heard is made in one place, [`Mixes`](../src/std/sounds/mixes.puck): the sound of a world and the
+[voices](voice.md#7-sound) of friends, 48,000 frames of two floats in a second. It goes to the one device layer of the engine,
+[`SoundWays`](../src/os/soundways.puck), which each system fills in: [Windows](../src/os/win/winsounds.puck),
+[Linux](../src/os/linux/linuxsounds.puck) and [the web](../src/os/web/websounds.puck). A node never opens a microphone.
+
+A node has a world and no voices. While its world is [beside a circle](presenter.md#4-sound) and somebody talks, the voice
+program takes the samples of the world into its own mix, and the node plays nothing itself. Both share memory for that
+([`SoundLinks`](../src/os/soundlinks.puck)): `Local\puck.sound.<process>` on Windows and `/dev/shm/puck.sound.<process>`
+on Linux, with the number of the process of the node. Whoever mixes makes it, for this user alone, and says all the time that
+it is there. If it does not for 100 ms, the node plays by itself again. In a page the frame of the world gives its samples
+to the page around it. The numbers in there are believed by neither side.
 
 ## 9. Letters between machines
 

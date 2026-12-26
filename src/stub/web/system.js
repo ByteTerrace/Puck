@@ -168,6 +168,145 @@ const most_helpers = 7;
 // Whether threads of this page can share memory, which its server decides by two headers.
 export const isolated = globalThis.crossOriginIsolated === true && typeof SharedArrayBuffer === 'function';
 
+// ---- Sound
+
+// The loudspeaker takes pairs of floats as it plays them, and says how many it has played. The microphone gives pieces of
+// 10 ms. A worklet is another world with functions of its own, so it lies here as text.
+const worklet = `registerProcessor('puck', class extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    Object.assign(this, { out: [], at: 0, mic: new Float32Array(480), count: 0, played: 0 });
+    this.port.onmessage = ({ data }) => this.out.push(data);
+  }
+  process([from], [to]) {
+    const heard = from[0];
+    if (heard) for (const one of heard) {
+      this.mic[this.count++] = one;
+      if (this.count === 480) { this.port.postMessage({ heard: this.mic }); this.mic = new Float32Array(480); this.count = 0; }
+    }
+    for (let i = 0; i < to[0].length && this.out.length; i++) {
+      const one = this.out[0];
+      for (let c = 0; c < to.length; c++) to[c][i] = one[2 * this.at + (c & 1)];
+      this.played++;
+      if (2 * ++this.at >= one.length) { this.out.shift(); this.at = 0; }
+    }
+    if (this.played >= 384 || this.played && !this.out.length) { this.port.postMessage({ played: this.played }); this.played = 0; }
+    return true;
+  }
+})`;
+// So long a program counts as one that mixes after it was here last, in milliseconds, and so many pieces of a world wait.
+const mix_patience = 1000, gifts_most = 64;
+
+// The loudspeaker and the microphone of a page for one program (`SoundWays`), at 48,000 samples in a second.
+export class Sound {
+  constructor() {
+    this.names = { mic: [], speaker: [] };
+    this.came = [];
+    this.gifts = [];
+    this.wanted = {};
+    this.put = this.played = this.taken = 0;
+  }
+
+  // Looks which devices there are, now and whenever that changes. A browser tells names only once somebody has let the page
+  // hear.
+  async list_names() {
+    const media = navigator.mediaDevices, bytes = new TextEncoder();
+    if (!this.listens) { this.listens = true; media?.addEventListener?.('devicechange', () => this.list_names().catch(() => {})); }
+    const all = await media?.enumerateDevices?.() ?? [];
+    const short = label => { let own = label; while (bytes.encode(own).length > 96) own = own.slice(0, -1); return own; };
+    const of = kind => all.filter(one => one.kind === kind && one.label && one.deviceId !== 'default' && one.deviceId !== 'communications')
+      .map(one => ({ label: short(one.label), deviceId: one.deviceId }));
+    this.names = { mic: of('audioinput'), speaker: of('audiooutput') };
+  }
+
+  // A browser plays nothing before the player has touched the page.
+  wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); }
+
+  // Opens the microphone or the loudspeaker with this name, or the usual one. [ring] is told of all that comes.
+  open(is_mic, name, ring) {
+    this.wanted[is_mic ? 'mic' : 'speaker'] = name;
+    this.ring = ring;
+    try { this.ready ??= this.begin(); } catch { return 0; }
+    const now = this.ready;
+    now.then(() => { if (this.ready === now) return is_mic ? this.open_mic(name) : this.turn_to(name); }).catch(() => {});
+    return 1;
+  }
+
+  async begin() {
+    const context = this.context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    this.put = this.played = 0;
+    this.came = [];
+    const url = URL.createObjectURL(new Blob([worklet], { type: 'text/javascript' }));
+    try { await context.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+    if (this.context !== context) return;
+    this.node = new AudioWorkletNode(context, 'puck', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    this.node.port.onmessage = ({ data }) => {
+      if (this.context !== context) return;
+      if (data.heard) { this.came.push(data.heard); if (this.came.length > 20) this.came.shift(); } else this.played += data.played;
+      this.ring?.();
+    };
+    this.node.connect(context.destination);
+    this.ring?.();
+  }
+
+  async turn_to(name) {
+    if (name && !this.listens) await this.list_names();
+    const one = this.names.speaker.find(it => it.label === name);
+    if (one) await this.context?.setSinkId?.(one.deviceId);
+  }
+
+  async open_mic(name) {
+    // The program takes echo and noise away itself, alike on every system.
+    if (name && !this.listens) await this.list_names();
+    const wish = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+    const one = this.names.mic.find(it => it.label === name), { context } = this;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: one ? { ...wish, deviceId: { exact: one.deviceId } } : wish });
+    if (this.context !== context || this.wanted.mic === undefined) { stream.getTracks().forEach(track => track.stop()); return; }
+    this.stream = stream;
+    context.createMediaStreamSource(stream).connect(this.node);
+    this.list_names().catch(() => {});
+  }
+
+  close(is_mic) {
+    delete this.wanted[is_mic ? 'mic' : 'speaker'];
+    if (is_mic) { this.stream?.getTracks().forEach(track => track.stop()); this.stream = undefined; this.came = []; }
+    if (this.wanted.mic !== undefined || this.wanted.speaker !== undefined) return;
+    this.context?.close().catch(() => {});
+    this.context = this.node = this.ready = undefined;
+  }
+
+  // How many frames wait to be played. While the browser plays nothing it is full.
+  level() { return this.node && this.context?.state === 'running' ? Math.max(this.put - this.played, 0) : 1 << 20; }
+  play(samples) {
+    if (!this.node) return;
+    this.put += samples.length / 2;
+    this.node.port.postMessage(samples, [samples.buffer]);
+  }
+  hear() { return this.came.shift(); }
+  name(is_mic, nth) {
+    if (!this.listens) this.list_names().catch(() => {});
+    return this.names[is_mic ? 'mic' : 'speaker'][nth]?.label;
+  }
+
+  // Hands samples of a world to the page around this one, if that mixes them. [samples] makes a copy of them.
+  give(samples, count, rate, tick) {
+    let mix;
+    try { mix = parent === self ? undefined : parent.puck_mix; } catch { return 0; }
+    if (!mix || performance.timeOrigin + performance.now() - mix.taken > mix_patience) return 0;
+    if (count) { mix.gifts.push({ samples: samples(), rate, tick }); if (mix.gifts.length > gifts_most) mix.gifts.shift(); }
+    return 1;
+  }
+  // The next samples of the world in a frame of this page, at most [most], or nothing. With 0 nobody mixes here any more.
+  collect(who, most) {
+    if (!who) { this.gifts = []; if (globalThis.puck_mix === this) globalThis.puck_mix = undefined; return undefined; }
+    this.taken = performance.timeOrigin + performance.now();
+    globalThis.puck_mix = this;
+    const one = this.gifts.shift();
+    if (one && one.samples.length > 2 * most) this.gifts.unshift({ ...one, samples: one.samples.subarray(2 * most) });
+    return one && { ...one, samples: one.samples.subarray(0, 2 * most) };
+  }
+}
+
 // ---- Programs
 
 // Where the members of a row lie (`Map.Image`), and how long one is.
@@ -176,7 +315,7 @@ const row_bytes = 64;
 
 // A program in memory of its own, of at most `most` pages of 64 KiB, else 4 GiB. [more] can have `say(kind, text)`,
 // `run(path, words)`, `end(hard)`, `events(program, to, most, bell)`, `keys(names)`, `variables`,
-// `imports`, `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
+// `imports`, `sound` (a `Sound`), `low` for the code that every browser takes, and `shared` for one whose helpers work beside it.
 export class Program {
   constructor(files, args, more = {}) {
     this.files = files;
@@ -511,9 +650,28 @@ export class Program {
       take_events: (to, most, bell) => this.more.events?.(this, to, most, bell) ?? 0,
       mail_post: box => this.more.mail?.post(this.view(box, box_bytes)) ?? 0,
       mail_collect: box => this.more.mail?.collect(this.view(box, box_bytes)) ?? 0,
-      sound_room: rate => this.more.sound?.room(rate) ?? 0,
-      sound: (from, count, rate) => {
-        this.more.sound?.play(new Int16Array(this.view(from, 4 * count).slice().buffer), rate);
+      sound_open: (is_mic, name, count, bell) => this.more.sound?.open(is_mic !== 0, this.decode(name, count), () => this.ring(bell)) ?? 0,
+      sound_close: is_mic => this.more.sound?.close(is_mic !== 0),
+      sound_level: () => this.more.sound?.level() ?? 0,
+      sound_play: (from, count) => this.more.sound?.play(new Float32Array(this.view(from, 8 * count).slice().buffer)),
+      sound_hear: to => {
+        const some = this.more.sound?.hear();
+        if (some) this.view(to, some.byteLength).set(new Uint8Array(some.buffer));
+        return some ? 1 : 0;
+      },
+      sound_name: (is_mic, nth, to, room) => {
+        const name = this.more.sound?.name(is_mic !== 0, nth);
+        return name === undefined ? -1n : this.put(to, room, name);
+      },
+      sound_give: (from, count, rate, tick) =>
+        this.more.sound?.give(() => new Int16Array(this.view(from, 4 * count).slice().buffer), count, rate, tick) ?? 0,
+      sound_collect: (who, to, most, told) => {
+        const one = this.more.sound?.collect(who, most);
+        if (!one) return 0;
+        this.view(to, one.samples.byteLength).set(new Uint8Array(one.samples.buffer, one.samples.byteOffset, one.samples.byteLength));
+        this.data().setUint32(Number(told), one.rate, true);
+        this.data().setUint32(Number(told) + 4, one.tick, true);
+        return one.samples.length / 2;
       },
 
       folder_make: path => {

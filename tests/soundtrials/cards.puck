@@ -1,0 +1,159 @@
+/// A sound card that is none, for the `CardStand` of each system: a clock that only moves when somebody waits, a
+/// loudspeaker that takes its samples by a clock of its own and measures them, and a microphone that hears a slope.
+///
+/// Whoever plays says in the left sample which one of a world it is and in the right one when it was made. So each one
+/// that is played tells how long it was on its way.
+// Raw: samples and functions lie at addresses.
+raw module Cards
+import SoundRings
+import Spectra
+
+const kept: u32 = 16384
+/// The slope of a world has so many steps, and then it begins again.
+export const steps: u32 = 30000
+
+/// How long samples took, in microseconds.
+export struct Times { least: u64 most: u64 sum: u64 count: u64 }
+
+export positional fn note(t: &Times, one: u64) {
+  t.least = if t.count == 0 then one else min(t.least, one)
+  t.most = max(t.most, one)
+  t.sum = sat(t.sum + one)
+  t.count = sat(t.count + 1)
+}
+export positional fn mean(t: Times) -> u64 { return t.sum / max(t.count, 1) }
+
+export struct Card {
+  now: u64                     /// The clock, in nanoseconds.
+  asks: u32 in 1..=8192 = 480  /// How many frames it takes at once.
+  drift: i64 in -1000..=1000 = 0       /// How much slower its clock goes, in a millionth.
+  next: u64
+  is_there: bool = true        /// Whether there is a device at all.
+  is_open: bool
+  is_begun: bool
+  role: u32
+  mic_opens: u32
+  opens: u32                   /// How often somebody tried, and how many objects are out.
+  objects: u32
+  nth: u32                     /// Which one of the devices was opened.
+  buffer: u32
+  written: u64
+  played: u64
+  holes: u32                   /// How often it wanted more than there was, once [counts] is set.
+  counts: bool
+  is_played: bool              // Whether the stream ever had something to play.
+  frames: [float32x2; kept]
+  // The world.
+  rate: u32 = 44100
+  tick: u32 in 1..=4096 = 735
+  given: u64                   /// How many samples the world gave,
+  told: [u64; 1024]            /// and when each tick was given.
+  world: Times
+  voice: Times
+  strays: u32                  /// Samples that came out of their order.
+  last: u64
+  quiet: u32
+  base: u64                    /// From when on voices say their time.
+  // The microphone.
+  mic_open: bool
+  mic_next: u64
+  mic_has: u32
+  mic_at: u64
+}
+
+cell card
+export fn take(c: ptr) { store(ptr, address(card), c) }
+export fn own() -> ptr { return load(ptr, address(card)) }
+
+// The nanoseconds from one time that it takes samples to the next.
+positional fn step(c: Card) -> u64 { return u64(max(i64(c.asks) * (1000000 + c.drift) / 48, 1)) }
+
+positional fn observe(c: &Card, at: u64, sound: float32x2) {
+  if not c.counts { return }
+  // Around the place where the slope begins again, the way from one rate to the other goes through all that lies between and
+  // swings for a while, which says nothing.
+  let place = i64(Spectra.nearest(sound.x * 32768.0)) + 15000
+  if place < 400 or place > i64(steps) - 400 { c.quiet = 200 }
+  c.quiet = sat(c.quiet - 1)
+  if c.quiet == 0 and c.given > steps {
+    let one = u64(max(place, 0))
+    let back = (c.given % steps + steps - one % steps) % steps
+    let index = sat(c.given - back)
+    // Two of the device are one of the world at 24,000, so the same can come twice, and never one from before.
+    if c.last != 0 and index + 2 < c.last { c.strays = sat(c.strays + 1) }
+    c.last = index
+    note(&c.world, sat(at - c.told[index / c.tick % 1024]) / 1000)
+  }
+  if sound.y > 0.0 {
+    // The time in 1/64 ms, which a float still has after a minute.
+    note(&c.voice, sat(sat(at - c.base) - u64(max(Spectra.nearest(sound.y), 0)) * 15625) / 1000)
+  }
+}
+
+/// How a voice says when it was made.
+export positional fn stamp(c: Card) -> float32 { return float32(i32(min(sat(c.now - c.base) / 15625, 3999999))) }
+
+/// Lets time pass up to [until], in which the device takes what is due.
+export positional fn go(c: &Card, until: u64) {
+  while c.is_open and c.is_begun and c.next <= until bound 100000 {
+    let waits = sat(c.written - c.played)
+    let some = min(waits, c.asks)
+    if some < c.asks and c.is_played and c.counts { c.holes = sat(c.holes + 1) }
+    if some != 0 { c.is_played = true }
+    for i in 0..some { observe(&c, sat(c.next + i * 20833), c.frames[(c.played + i) % kept]) }
+    c.played = sat(c.played + some)
+    c.next = sat(c.next + step(c))
+  }
+  while c.mic_open and c.mic_next <= until bound 100000 {
+    c.mic_has = min(sat(c.mic_has + 480), 48000)
+    c.mic_next = sat(c.mic_next + 10000000)
+  }
+  c.now = max(c.now, until)
+}
+
+/// Opens the loudspeaker with room for [buffer] frames.
+export positional fn begin(c: &Card, buffer: u32) {
+  c.is_open = true
+  c.is_begun = false
+  c.is_played = false
+  c.buffer = buffer
+  c.written = 0
+  c.played = 0
+}
+export positional fn start(c: &Card) {
+  c.is_begun = true
+  c.next = sat(c.now + step(c))
+}
+
+export positional fn level(c: Card) -> u32 { return u32(min(sat(c.written - c.played), kept)) }
+
+/// Takes [sound] for the loudspeaker.
+export positional fn put(c: &Card, sound: [float32x2]) {
+  for i in 0..length(sound) { c.frames[wrap(c.written + i) % kept] = sound[i] }
+  c.written = wrap(c.written + length(sound))
+}
+
+/// What the microphone hears next, a slope that shows whether one is missing.
+export positional fn hear(c: &Card) -> float32 {
+  let one = float32(i32(c.mic_at % 1000)) / 1000.0
+  c.mic_at = sat(c.mic_at + 1)
+  c.mic_has = sat(c.mic_has - 1)
+  return one
+}
+
+/// Gives the ticks of a world that are due, of which one in 97 comes [late] nanoseconds late.
+export positional fn give_ticks(c: &Card, to: &SoundRings.Ring, nth: &[u64; 1], late: u64) {
+  while true bound 1024 else { return } {
+    let due = sat(min(nth[0], 1 << 20) * c.tick * 1000000 / max(c.rate, 1) * 1000 + (if nth[0] % 97 == 96 then late else 0))
+    if due > c.now { return }
+    let samples = stack([u8; 16384])
+    for i in 0..c.tick {
+      store(i16, samples[4 * i..][0..2], i16(clamp(i64(wrap(c.given + i) % steps) - 15000, -32768, 32767)))
+      store(i16, samples[4 * i + 2..][0..2], 0)
+    }
+    c.told[c.given / c.tick % 1024] = c.now
+    to.give(samples = samples[0..4 * c.tick], rate = c.rate / c.tick)
+    c.given = sat(c.given + c.tick)
+    nth[0] = sat(nth[0] + 1)
+  }
+}

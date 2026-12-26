@@ -1,0 +1,46 @@
+/// The functions of a page for sound, which `WebSounds` asks for by their names (`spec/web.md` §5). They are apart from
+/// `Pictures` because the voice program has them as well and no launcher.
+raw module PageSounds
+
+foreign sysv "page" {
+  fn sound_open(is_mic: u32, name: ptr, count: u64, bell: ptr) -> u32
+  fn sound_close(is_mic: u32)
+  fn sound_level() -> i32
+  fn sound_play(from: ptr, count: u32)
+  fn sound_hear(to: ptr) -> u32
+  fn sound_name(is_mic: u32, nth: u32, to: ptr, room: u64) -> i64
+  fn sound_give(from: ptr, count: u32, rate: u32, tick: u32) -> u32
+  fn sound_collect(who: u32, to: ptr, most: u32, told: ptr) -> u32
+}
+
+foreign sysv {
+  fn to_open(is_mic: u32, name: ptr, count: u64, bell: ptr) -> u32 {
+    return sound_open(is_mic = is_mic, name = name, count = count, bell = bell)
+  }
+  fn to_close(is_mic: u32) { sound_close(is_mic = is_mic) }
+  fn to_level() -> i32 { return sound_level() }
+  fn to_play(from: ptr, count: u32) { sound_play(from = from, count = count) }
+  fn to_hear(to: ptr) -> u32 { return sound_hear(to = to) }
+  fn to_name(is_mic: u32, nth: u32, to: ptr, room: u64) -> i64 {
+    return sound_name(is_mic = is_mic, nth = nth, to = to, room = room)
+  }
+  fn to_give(from: ptr, count: u32, rate: u32, tick: u32) -> u32 {
+    return sound_give(from = from, count = count, rate = rate, tick = tick)
+  }
+  fn to_collect(who: u32, to: ptr, most: u32, told: ptr) -> u32 {
+    return sound_collect(who = who, to = to, most = most, told = told)
+  }
+}
+
+/// The address of the function [name], or null.
+export positional fn find(name: [u8]) -> ptr {
+  return if name == "sound_open" then address(to_open)
+      else if name == "sound_close" then address(to_close)
+      else if name == "sound_level" then address(to_level)
+      else if name == "sound_play" then address(to_play)
+      else if name == "sound_hear" then address(to_hear)
+      else if name == "sound_name" then address(to_name)
+      else if name == "sound_give" then address(to_give)
+      else if name == "sound_collect" then address(to_collect)
+      else null
+}

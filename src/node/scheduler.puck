@@ -4,7 +4,7 @@
 /// The [run] thread executes ticks, seals inputs, switches plans, updates hashes, and publishes presentation slots. The
 /// [worker] thread prepares plans, retires displaced plans, and stores reports. Each handoff has one writer per phase;
 /// writing the handoff field last transfers ownership (see `src/node/README.md` for state diagrams).
-raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, Linux, LinuxPads, LinuxPosts, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, Speakers, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebPosts, Win, WinPads, WinPosts, Wishes
+raw module Scheduler takes Boots, Bytes, Cpu, Device, Drawing, FramePrograms, FrameTimes, Frames, Headless, Identities, Linux, LinuxPads, LinuxPosts, LinuxSounds, Pacer, PassTimes, PlanMigrations, Plans, PresentSlots, Scenes, Seats, WorldSets, Snapshots, SoundWays, Swapchains, TickEnvs, Vk, VulkanCard, Web, WebCard, WebPosts, WebSounds, Win, WinPads, WinPosts, WinSounds, Wishes
 import Boots
 import Bytes
 import Cards
@@ -17,6 +17,7 @@ import Layouts
 import Mails
 import Mappings
 import Migrations
+import Mixes
 import Origins
 import Os
 import Parts
@@ -30,6 +31,8 @@ import Refusals
 import Seats
 import Sha256
 import Snapshots
+import SoundRings
+import SoundWays
 import Sorts
 import Stages
 import States
@@ -2168,7 +2171,7 @@ positional fn stage_of(host: Host, node: &State, w: &World) {
   let to = &Stages.Stage(stage())
   let sound = Seats.exported(p = &p, state = state, name = "sound")
   if sound != "" {
-    to.give(samples = sound, rate = w.rate_of())
+    to.sound.give(samples = sound, rate = w.rate_of())
     ring_stage(host)
   }
   let mail = Seats.exported(p = &p, state = state, name = "mail")
@@ -2205,7 +2208,7 @@ positional fn wish_of(host: Host, node: &State, w: &World) {
 }
 
 positional fn ring_stage(host: Host) {
-  let bell = address(Stages.Stage(stage()).bell)
+  let bell = address(Stages.Stage(stage()).sound.bell)
   let _ = atomic_add(u32, bell, 1)
   host.wake(word = bell, count = 1)
 }
@@ -4700,11 +4703,50 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
   return 0
 }
 
+// Has the loudspeakers get what they want of the mix, which has the world in the window and no voices here. A program
+// that mixes both gets the sound of the world instead, as long as there is one ([SoundWays.give]).
+positional fn play_sound(host: Host, ways: &SoundWays.Ways, mix: &Mixes.Mix, world: &SoundRings.Ring) {
+  let rung = atomic_add(u32, address(world.bell), 0)
+  let now = host.now_ns()
+  if world.rate == 0 or SoundWays.give(&ways, &world, now) {
+    let time: u64 = if world.rate == 0 then 1000000000 else 100000000
+    let _ = host.wait(word = address(world.bell), expected = rung, timeout = time)
+    return
+  }
+  let before = atomic_add(u32, address(ways.bell), 0)
+  let rest = SoundWays.wait(&ways, now)
+  if rest > 20000000 {
+    // No loudspeaker is there now.
+    let _ = host.wait(word = address(world.bell), expected = rung, timeout = rest)
+    return
+  }
+  if rest != 0 { let _ = host.wait(word = address(ways.bell), expected = before, timeout = rest) }
+  let out = stack([float32x2; Mixes.block])
+  for _ in 0..16 {
+    let hungry = SoundWays.hungry(&ways)
+    if hungry == 0 { return }
+    let count = mix.next(
+      world = &world,
+      to = &out[0..min(hungry, Mixes.block)],
+      hungry = hungry,
+      ahead = ways.ahead,
+      between = ways.between,
+      spare = ways.spare,
+    )
+    if count == 0 { return }
+    SoundWays.play(&ways, out[0..count])
+  }
+}
+
 /// Runs the thread that hands the sound of the world in the window to the loudspeakers. A machine without any plays on.
 export fn sound_thread(host: Host, node: &State, argument: u64) -> u32 {
-  let out = stack([u8; 4096])
-  while node.control == .run unbounded { if not Os.sound(host = host, out = &out, stage = stage()) { break } }
-  Os.silence(host = host, out = &out)
+  let ways = stack(SoundWays.Ways)
+  let mix = stack(Mixes.Mix)
+  if Os.sounds(host = host, ways = address(ways)) {
+    Mixes.begin(&mix)
+    while node.control == .run unbounded { play_sound(host, &ways, &mix, &Stages.Stage(stage()).sound) }
+    SoundWays.end(&ways)
+  }
   let done = atomic_add(u32, address(node.ended), 1)
   ring_ticks(host, &node)
   return 0

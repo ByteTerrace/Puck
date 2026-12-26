@@ -3,7 +3,7 @@
 // an author does is `puckc`, in a worker for each command, and `puckc run` takes edits into the world that plays.
 
 import { Card } from './card.js';
-import { Files, Program, isolated, unpack } from './system.js';
+import { Files, Program, Sound, isolated, unpack } from './system.js';
 
 const at = id => document.getElementById(id), log = at('log'), canvas = at('canvas');
 const asks = new URLSearchParams(location.search), only = asks.get('play');
@@ -299,38 +299,7 @@ const shake = (index, low, high, left, right) => {
 
 // ---- What the player hears
 
-// The samples of the world, one piece behind the other. A browser plays nothing before the player has touched the page.
-const speaker = {
-  ahead: 0.08,         // Known to src/os/web/web.puck too.
-  end: 0,
-  wake() { if (this.context?.state === 'suspended') this.context.resume().catch(() => {}); },
-  open(rate) {
-    if (this.context?.sampleRate === rate) return;
-    this.context?.close();
-    this.context = new AudioContext({ sampleRate: rate, latencyHint: 'interactive' });
-    this.end = 0;
-  },
-  // How many samples are to come, so that so much of a second waits.
-  room(rate) {
-    try { this.open(rate); } catch { return 0; }
-    if (this.context.state !== 'running') return 0;
-    const waits = Math.max(0, this.end - this.context.currentTime);
-    return Math.max(0, Math.round((this.ahead - waits) * rate));
-  },
-  play(samples, rate) {
-    const count = samples.length / 2, { context } = this, buffer = context.createBuffer(2, count, rate);
-    for (let side = 0; side < 2; side++) {
-      const to = buffer.getChannelData(side);
-      for (let k = 0; k < count; k++) to[k] = samples[2 * k + side] / 32768;
-    }
-    if (this.end < context.currentTime) this.end = context.currentTime + 0.02;
-    const source = context.createBufferSource();
-    source.buffer = buffer;
-    source.connect(context.destination);
-    source.start(this.end);
-    this.end += count / rate;
-  },
-};
+const speaker = new Sound();
 addEventListener('pointerdown', () => speaker.wake());
 
 // ---- Letters
