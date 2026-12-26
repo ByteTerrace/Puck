@@ -79,9 +79,9 @@ export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u3
   }
   was.left = t.told_stick(&ring, 0, was.left, now.left, time)
   was.right = t.told_stick(&ring, 3, was.right, now.right, time)
-  was.touch = t.told_touch(&ring, .right_pad, 0, was.touch, now.touch, time)
-  was.touch_too = t.told_touch(&ring, .right_pad, 1, was.touch_too, now.touch_too, time)
-  was.touch_left = t.told_touch(&ring, .left_pad, 0, was.touch_left, now.touch_left, time)
+  was.touch = t.told_touch(&ring, .right_touchpad, 0, was.touch, now.touch, time)
+  was.touch_too = t.told_touch(&ring, .right_touchpad, 1, was.touch_too, now.touch_too, time)
+  was.touch_left = t.told_touch(&ring, .left_touchpad, 0, was.touch_left, now.touch_left, time)
 }
 
 positional fn told_stick(t: &Teller, ring: &Devices.Ring, axis: u16 in 0..=3, was: i32, now: i32, time: u32) -> i32 {
