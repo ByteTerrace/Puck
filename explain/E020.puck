@@ -1,4 +1,4 @@
 raw module Launch
 struct Shared { boot: ptr digests: [[u8; 32]; 2] }
 cell shared
-fn boot() -> ptr { return Shared(address(shared)).boot }
+fn boot() -> ptr { return Shared(address(shared)).boot }  // says E020
