@@ -136,9 +136,9 @@ number is one that never comes. `~` marks what may let other threads run.
 | `place_trial(bytes, count, base, to, exports) -> i64`, `drop_trial(module)` | places a module that `puckc check` tries, and takes it away |
 | `attempt(call, target, context, from, to, place, cause, text) -> i32`, `end_attempt(call)` | calls `target(context, from, to, place)`. A fault in it writes its [cause](abi.md#9-a-fault-in-the-code-of-a-world) and returns 0. The second leaves the call. |
 | `~run_program_at(path, words, count, started) -> i64` | has the page play a store: what `puckc run` starts |
-| `use_keys(names, count, wishes)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `wishes` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
+| `use_keys(names, count, requests)` | the keys that the program wants, by their names in a browser and their places, with a blank behind each. The others do what they always do. `requests` has 1 for a world with a seat for the keyboard, 2 for one that wants the mouse for itself, 4 for one that asks for motion and 8 while somebody writes. |
 | `write_at(place, height)` | where somebody writes, in 1/65,535 of the picture: x in the lower half of `place` and y in the upper one |
-| `feel(pad, motors)` | the motors of a pad, a byte for each: the large and the small one, and those of its triggers |
+| `rumble(gamepad, motors)` | the motors of a gamepad, a byte for each: the large and the small one, and those of its triggers |
 | `hear_end(quit)`, `end_of(process, hard) -> i32` | where to say that the page ends, and ends what `run_program_at` began |
 | `take_events(to, most, bell) -> i32` | writes what the player did since, at most so many (§7). What comes later wakes `bell`. |
 | `mail_post(box)`, `mail_collect(box) -> i32` | sends the letters of a [`Mails.Box`](../src/std/mails.puck), and puts those that came into one (§10) |
@@ -168,7 +168,7 @@ each pass where a browser has none. The canvas shows sRGB. Depth is `depth32floa
 
 ## 7. Input
 
-The page says what happened, 40 bytes for each thing, and [`WebHands`](../src/os/web/webhands.puck) makes the
+The page says what happened, 40 bytes for each thing, and [`WebInput`](../src/os/web/webinput.puck) makes the
 [events](input.md#7-devices-and-players) of a node of it:
 
 ```
@@ -185,10 +185,10 @@ The page says what happened, 40 bytes for each thing, and [`WebHands`](../src/os
 ```
 
 The gamepads are the devices from 100 on. A browser gives those that it can map (`standard`), and each only once one of
-its buttons was pressed. It tells neither how a pad is held nor of its touchpad, battery, lights or trigger effects, and
-of two pads of one kind nobody knows which is which after a reload.
+its buttons was pressed. It tells neither how a gamepad is held nor of its touchpad, battery, lights or trigger effects, and
+of two gamepads of one kind nobody knows which is which after a reload.
 
-- A world without a seat for the keyboard takes the keys that [stand for a pad](input.md#what-a-tick-gets), and leaves the
+- A world without a seat for the keyboard takes the keys that [stand for a gamepad](input.md#what-a-tick-gets), and leaves the
   others to the browser.
 - A hidden page tells `window` 3, and the node saves at once.
 - While a world wants the mouse for itself, a click or a key has the browser lock the pointer. Escape ends that without a

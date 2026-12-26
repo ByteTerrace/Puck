@@ -349,8 +349,8 @@ start and puts its IPv4 address in the place of that word in what `--text` gives
 `--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
 with its launcher. It needs the first tick, so begin with `--fresh`.
 
-`--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-hands) of the
-window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a pad with the sign of its maker, trades
+`--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-focus) of the
+window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
 their places.
 
 ## A page of the web

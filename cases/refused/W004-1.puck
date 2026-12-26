@@ -5,6 +5,6 @@ input lever: Lever
 world Hall {
   rate 60
   // says W004 suggestion
-  Lift(levre = pad)
+  Lift(levre = gamepad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }

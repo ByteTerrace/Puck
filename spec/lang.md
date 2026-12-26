@@ -114,7 +114,7 @@ Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves tak
 
 ## 3. Seats
 
-Inputs bound to `seat pad` share a command type. Use an array-free state
+Inputs bound to `seat gamepad` share a command type. Use an array-free state
 struct that accepts all zeros at rest, or an array of optional records
 for several players. See [device mappings](input.md#7-devices-and-players)
 and [player transfers](#ports).
@@ -972,7 +972,7 @@ Node entries must list all transitive raw modules and platform implementations i
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
-Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
+Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
 
@@ -1038,12 +1038,12 @@ for the additional `saves` pool.
 ## 8. Worlds
 
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
-An instance is the name of a module with its inputs in parentheses, `Ferry(helm = pad)`, or `Lamps()` without any.
-Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = pad)`; rename with `from` to preserve state.
+An instance is the name of a module with its inputs in parentheses, `Ferry(helm = gamepad)`, or `Lamps()` without any.
+Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = gamepad)`; rename with `from` to preserve state.
 `begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
 
 **For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over`, `mail`,
-`commands`, `feel` and more
+`commands`, `haptics` and more
 ([types and meaning](input.md#8-what-a-world-asks-of-the-machine), `W018`).
 
 **Owner inputs.** `input keys: Keys` binds an earlier instance. With
@@ -1152,7 +1152,7 @@ before [sleep](input.md#a-world-for-each-key).
 
 **Transfer.** [Meadow](../worlds/meadow/meadow.puck) freezes an object
 while waiting and drops it only on [acceptance](input.md#handing-a-thing-over).
-With `seat pads from enter`, a question can [bring a player](input.md#players-who-go-over).
+With `seat gamepads from enter`, a question can [bring a player](input.md#players-who-go-over).
 Seat and port lengths must match. The result is `bool` or `T?` (`W017`).
 
 **Edits.** `export fish = Tide.cast from cast` preserves asker IDs.

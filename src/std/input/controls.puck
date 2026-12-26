@@ -9,7 +9,7 @@ export const most: u32 = 512
 export const nothing: u32 = 0
 /// The keys are the numbers below 256, by their places: KEY_A of `input-event-codes.h` is 30 on every system.
 export const keys_end: u32 = 256
-/// The first button of a pad. The others follow as the bits of [Gamepads.Buttons].
+/// The first button of a gamepad. The others follow as the bits of [Gamepads.Buttons].
 export const first_button: u32 = 256
 /// The first button of the mouse. The others follow: left, right, middle, and what else it has.
 export const first_click: u32 = 320
@@ -27,7 +27,7 @@ export const right_trigger: u32 = 361
 export const left_stick: u32 = 368
 export const right_stick: u32 = 369
 export const mouse: u32 = 370          /// How far the mouse went.
-export const turning: u32 = 371        /// How the pad was turned in the hands: to the right, and down.
+export const turning: u32 = 371        /// How the gamepad was turned: to the right, and down.
 export const right_pad: u32 = 372      /// How far a finger went on the touchpad, or on the right one of two.
 export const left_pad: u32 = 373
 /// The fingers on the screen in the order in which they came, and the tip of a pen.
@@ -35,7 +35,7 @@ export const first_finger: u32 = 384
 export const fingers: u32 = 10
 export const pen: u32 = 394
 
-/// Returns the number of the button [one] of a pad, which is a single one.
+/// Returns the number of the button [one] of a gamepad, which is a single one.
 export positional fn button(one: Gamepads.Buttons) -> u32 in 256..=320 { return first_button + tzcnt(u32(one)) }
 
 /// Something that a control did at [time], which counts microseconds and begins again after 71 minutes. A button has 1
@@ -78,24 +78,26 @@ const named: [Named] = [
   (111, "delete"), (113, "mute"), (114, "volume_down"), (115, "volume_up"), (119, "pause"), (125, "left_super"),
   (126, "right_super"), (127, "menu"), (163, "media_next"), (164, "media_play"), (165, "media_previous"), (183, "f13"),
   (184, "f14"), (185, "f15"), (186, "f16"), (187, "f17"), (188, "f18"), (189, "f19"), (190, "f20"), (191, "f21"),
-  (192, "f22"), (193, "f23"), (194, "f24"), (256, "pad.south"), (257, "pad.east"), (258, "pad.capture"),
-  (259, "pad.north"), (260, "pad.west"), (261, "pad.mute"), (262, "pad.left_shoulder"), (263, "pad.right_shoulder"),
-  (264, "pad.left_trigger"), (265, "pad.right_trigger"), (266, "pad.back"), (267, "pad.start"), (268, "pad.guide"),
-  (269, "pad.left_stick.press"), (270, "pad.right_stick.press"), (271, "pad.quick"), (272, "pad.up"), (273, "pad.down"),
-  (274, "pad.left"), (275, "pad.right"), (276, "pad.left_paddle"), (277, "pad.right_paddle"),
-  (278, "pad.left_paddle_low"), (279, "pad.right_paddle_low"), (280, "pad.left_function"), (281, "pad.right_function"),
-  (282, "pad.touchpad.press"), (283, "pad.touchpad_left.press"), (284, "pad.left_stick.touch"),
-  (285, "pad.right_stick.touch"), (286, "pad.left_grip.touch"), (287, "pad.right_grip.touch"), (320, "mouse.left"),
-  (321, "mouse.right"), (322, "mouse.middle"), (323, "mouse.back"), (324, "mouse.forward"), (325, "mouse.6"),
-  (326, "mouse.7"), (327, "mouse.8"), (328, "mouse.9"), (329, "mouse.10"), (330, "mouse.11"), (331, "mouse.12"),
-  (332, "mouse.13"), (333, "mouse.14"), (334, "mouse.15"), (335, "mouse.16"), (336, "mouse.wheel.up"),
-  (337, "mouse.wheel.down"), (338, "mouse.wheel.left"), (339, "mouse.wheel.right"), (352, "pad.left_stick.left"),
-  (353, "pad.left_stick.right"), (354, "pad.left_stick.up"), (355, "pad.left_stick.down"),
-  (356, "pad.right_stick.left"), (357, "pad.right_stick.right"), (358, "pad.right_stick.up"),
-  (359, "pad.right_stick.down"), (360, "pad.left_trigger.pull"), (361, "pad.right_trigger.pull"),
-  (368, "pad.left_stick"), (369, "pad.right_stick"), (370, "mouse.motion"), (371, "pad.turning"), (372, "pad.touchpad"),
-  (373, "pad.touchpad_left"), (384, "touch.1"), (385, "touch.2"), (386, "touch.3"), (387, "touch.4"), (388, "touch.5"),
-  (389, "touch.6"), (390, "touch.7"), (391, "touch.8"), (392, "touch.9"), (393, "touch.10"), (394, "pen.tip")
+  (192, "f22"), (193, "f23"), (194, "f24"), (256, "gamepad.south"), (257, "gamepad.east"), (258, "gamepad.capture"),
+  (259, "gamepad.north"), (260, "gamepad.west"), (261, "gamepad.mute"), (262, "gamepad.left_shoulder"),
+  (263, "gamepad.right_shoulder"), (264, "gamepad.left_trigger"), (265, "gamepad.right_trigger"), (266, "gamepad.back"),
+  (267, "gamepad.start"), (268, "gamepad.guide"), (269, "gamepad.left_stick.press"), (270, "gamepad.right_stick.press"),
+  (271, "gamepad.quick"), (272, "gamepad.up"), (273, "gamepad.down"), (274, "gamepad.left"), (275, "gamepad.right"),
+  (276, "gamepad.left_paddle"), (277, "gamepad.right_paddle"), (278, "gamepad.left_paddle_low"),
+  (279, "gamepad.right_paddle_low"), (280, "gamepad.left_function"), (281, "gamepad.right_function"),
+  (282, "gamepad.touchpad.press"), (283, "gamepad.touchpad_left.press"), (284, "gamepad.left_stick.touch"),
+  (285, "gamepad.right_stick.touch"), (286, "gamepad.left_grip.touch"), (287, "gamepad.right_grip.touch"),
+  (320, "mouse.left"), (321, "mouse.right"), (322, "mouse.middle"), (323, "mouse.back"), (324, "mouse.forward"),
+  (325, "mouse.6"), (326, "mouse.7"), (327, "mouse.8"), (328, "mouse.9"), (329, "mouse.10"), (330, "mouse.11"),
+  (331, "mouse.12"), (332, "mouse.13"), (333, "mouse.14"), (334, "mouse.15"), (335, "mouse.16"),
+  (336, "mouse.wheel.up"), (337, "mouse.wheel.down"), (338, "mouse.wheel.left"), (339, "mouse.wheel.right"),
+  (352, "gamepad.left_stick.left"), (353, "gamepad.left_stick.right"), (354, "gamepad.left_stick.up"),
+  (355, "gamepad.left_stick.down"), (356, "gamepad.right_stick.left"), (357, "gamepad.right_stick.right"),
+  (358, "gamepad.right_stick.up"), (359, "gamepad.right_stick.down"), (360, "gamepad.left_trigger.pull"),
+  (361, "gamepad.right_trigger.pull"), (368, "gamepad.left_stick"), (369, "gamepad.right_stick"), (370, "mouse.motion"),
+  (371, "gamepad.turning"), (372, "gamepad.touchpad"), (373, "gamepad.touchpad_left"), (384, "touch.1"),
+  (385, "touch.2"), (386, "touch.3"), (387, "touch.4"), (388, "touch.5"), (389, "touch.6"), (390, "touch.7"),
+  (391, "touch.8"), (392, "touch.9"), (393, "touch.10"), (394, "pen.tip")
 ]
 
 /// The name of a control, as a file of bindings has it, or an empty text for a number that nobody uses.
@@ -122,8 +124,8 @@ property(control: u32 in 0..most) {
   text == "" or number(name = text) == control
 }
 example {
-  number(name = "key.w") == 17 and number(name = "pad.south") == button(.south) and number(name = "elbow") == 0
-  name(button(.right_grip_touch)) == "pad.right_grip.touch" and name(first_click + 1) == "mouse.right"
+  number(name = "key.w") == 17 and number(name = "gamepad.south") == button(.south) and number(name = "elbow") == 0
+  name(button(.right_grip_touch)) == "gamepad.right_grip.touch" and name(first_click + 1) == "mouse.right"
   is_way(turning) and not is_motion(right_stick) and is_motion(right_pad)
 }
 

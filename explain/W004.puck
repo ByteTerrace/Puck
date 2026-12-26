@@ -3,8 +3,8 @@ struct Lever { held: u16 }
 input lever: Lever
 world Hall {
   rate 60
-  seat pad
-  Lift(levre = pad)  // says W004
+  seat gamepad
+  Lift(levre = gamepad)  // says W004
   budget { cpu 32 KiB, gpu 1 MiB }
 }
 // edits mend it

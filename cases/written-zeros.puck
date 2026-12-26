@@ -14,7 +14,7 @@ tick {
 
 world written_zeros {
   rate 60
-  seat pad
-  WrittenZeros(stick = pad)
+  seat gamepad
+  WrittenZeros(stick = gamepad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }

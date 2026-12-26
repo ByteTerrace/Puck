@@ -1,8 +1,7 @@
-/// What a world lets the hands of a player feel and see on the device: rumbling, triggers that push back, lights, and
-/// pulses of a touchpad. A world exports `feel` as a [Feel], or as an array with one for each place of its seat, and
-/// the node hands it to the devices after each tick (`spec/input.md` §8). A device takes what it has and leaves the
-/// rest.
-module Feels
+/// What a world lets a player feel and see on the device: rumbling, triggers that push back, lights, and pulses of a
+/// touchpad. A world exports `haptics` as [Effects], or as an array with one for each place of its seat, and the node
+/// hands it to the devices after each tick (`spec/input.md` §8). A device takes what it has and leaves the rest.
+module Haptics
 
 /// How a trigger of a DualSense pushes back. The way of the trigger has ten zones, 0 at the top.
 export enum Pull: u8 {
@@ -35,12 +34,12 @@ export enum Play: u8 {
 export struct Tap { turn: u8 = 0 play: Play = .nothing gain: i8 = 0 first: u16 = 0 second: u16 = 0 count: u16 = 0 }
 
 /// All of it for one player. It goes on as long as the state says so and the world ticks.
-export struct Feel {
+export struct Effects {
   low: u8 = 0              /// The large motor on the left, or the low tone where a device plays tones.
   high: u8 = 0             /// The small one on the right.
-  left: u8 = 0             /// The motors in the triggers of an Xbox pad.
+  left: u8 = 0             /// The motors in the triggers of an Xbox gamepad.
   right: u8 = 0
-  low_tone: u16 = 0        /// In hertz, for a Switch pad: 41 to 626, or 0 for 160.
+  low_tone: u16 = 0        /// In hertz, for a Switch gamepad: 41 to 626, or 0 for 160.
   high_tone: u16 = 0       /// 82 to 1253, or 0 for 320.
   light: u32 = 0           /// 0xRRGGBB. A lamp of one color takes the brightest of the three.
   number: u8 in 0..=7 = 0  /// Which lamps tell the player, or 0 for the number that the node gives.
@@ -51,5 +50,5 @@ export struct Feel {
 }
 
 /// What a device does while no world says anything: it shows whose it is.
-export positional fn at_rest(player: u32 in 0..4) -> Feel { return Feel(light = colors[player]) }
+export positional fn at_rest(player: u32 in 0..4) -> Effects { return Effects(light = colors[player]) }
 const colors: [u32; 4] = [0x000040, 0x400000, 0x004000, 0x200020]

@@ -1,23 +1,23 @@
-/// What the player does in a page: the browser tells of keys, fingers, pads and text in its own way, and here that
+/// What the player does in a page: the browser tells of keys, fingers, gamepads and text in its own way, and here that
 /// becomes the events that a node takes from each system (`spec/web.md` §7).
-module WebHands
+module WebInput
 import Controls
-import Desks
+import PlayerDevices
 import Devices
-import PadFamilies
-import Feels
+import GamepadModels
+import Haptics
 import Gamepads
-import Pads
+import GamepadReports
 import Texts
 import Utf8
-import Wishes
+import InputRequests
 
 /// What the page tells of. An end is that somebody let a thing go, or that it left.
 export enum Sort: u32 {
   none = 0
   key = 1       /// The key at the place [Heard.id], or all that is held for an end of [every_key].
   touch = 2     /// The finger, pen or mouse [Heard.id] at a place of the picture. [Heard.buttons] says which of them.
-  pad = 3       /// All that the pad [Heard.id] has now, as the browser orders it where it knows the pad.
+  gamepad = 3   /// All that the gamepad [Heard.id] has now, as the browser orders it where it knows the gamepad.
   leave = 4     /// The page may not come back.
   mouse = 5     /// The button [Heard.id] of the mouse, how far that went, how far its wheel turned, or where it is.
   text = 6      /// The character [Heard.id] was written.
@@ -37,7 +37,7 @@ export struct Heard {
   y: i32 = 0
   /// The right stick, whose y is in the upper half, or how hard something is touched, up to 65,535.
   more: u32 = 0
-  buttons: u32 = 0     /// Those of a pad.
+  buttons: u32 = 0     /// Those of a gamepad.
   triggers: u32 = 0    /// How far they are pulled, the right one in the upper half, up to 32,767.
   device: u32 = 0      /// The two numbers of the maker, the one of the device in the lower half.
 }
@@ -67,11 +67,11 @@ const places: [Place] = [
 ]
 
 /// Writes the names that a browser has for all keys that do something, each with its place behind it: `KeyA 30 KeyB 48
-/// `. With the others it does what it always does. [wishes] is what the world wants ([Wishes.Wishes.some]). One without
-/// a seat for the keyboard takes the keys that stand for a pad.
-export fn names(wishes: u32, w: &Texts.Writer) {
+/// `. With the others it does what it always does. [requests] is what the world wants ([InputRequests.Requests.some]).
+/// One without a seat for the keyboard takes the keys that stand for a gamepad.
+export fn names(requests: u32, w: &Texts.Writer) {
   for one in places {
-    if wishes & Wishes.keys == 0 and not Devices.is_stand(one.number) { continue }
+    if requests & InputRequests.keys == 0 and not Devices.is_stand(one.number) { continue }
     w.write(one.name)
     w.write(" ")
     w.write_number(one.number)
@@ -79,24 +79,24 @@ export fn names(wishes: u32, w: &Texts.Writer) {
   }
 }
 
-// The buttons of a pad in the order of the browser, up to its touchpad.
+// The buttons of a gamepad in the order of the browser, up to its touchpad.
 const standard: [Gamepads.Buttons; 18] = [
   .south, .east, .west, .north, .left_shoulder, .right_shoulder, .none, .none, .back, .start, .left_stick, .right_stick,
   .up, .down, .left, .right, .guide, .touchpad
 ]
 
-// The first number of a pad, which the page knows it by too.
-const first_pad: u32 = 100
-const most_pads: u32 = 8
+// The first number of a gamepad, which the page knows it by too.
+const first_gamepad: u32 = 100
+const most_gamepads: u32 = 8
 
 /// What was told so far.
-export struct Hands {
-  pads: [Pads.Teller; most_pads]
-  feels: [Feels.Feel; most_pads]
+export struct State {
+  gamepads: [GamepadReports.Teller; most_gamepads]
+  haptics: [Haptics.Effects; most_gamepads]
 }
 
 /// Puts what [one] says into [ring]. [now] is the time of the stream.
-export positional fn hear(h: &Hands, one: Heard, ring: &Devices.Ring, now: u32) {
+export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) {
   let time = wrap(now - one.age)
   let on = one.way == .begin or one.way == .move
   match one.sort {
@@ -110,7 +110,7 @@ export positional fn hear(h: &Hands, one: Heard, ring: &Devices.Ring, now: u32) 
       }
     }
     touch {
-      let sort: Desks.Sort = match one.buttons { 1 { .mouse } 3 { .pen } else { .finger } }
+      let sort: PlayerDevices.Sort = match one.buttons { 1 { .mouse } 3 { .pen } else { .finger } }
       let phase: Devices.Phase = match one.way { begin { .begin } end { .end } cancel { .cancel } else { .move } }
       let code = Devices.contact_code(sort = sort, id = one.id & 63, phase = phase)
       if one.more < 65535 {
@@ -118,7 +118,7 @@ export positional fn hear(h: &Hands, one: Heard, ring: &Devices.Ring, now: u32) 
       }
       let _ = ring.put(kind = .contact, code = code, device = 0, value = Controls.pair(one.x, one.y), time = time)
     }
-    pad { h.hold_pad(one, &ring, time) }
+    gamepad { h.hold_gamepad(one, &ring, time) }
     mouse { tell_mouse(one, &ring, time) }
     text { if one.id < Utf8.scalar_end { let _ = ring.put_scalar(kind = .text, scalar = one.id, time = time) } }
     compose {
@@ -165,21 +165,24 @@ positional fn tell_mouse(one: Heard, ring: &Devices.Ring, time: u32) {
   }
 }
 
-positional fn hold_pad(h: &Hands, one: Heard, ring: &Devices.Ring, time: u32) {
-  let own = &h.pads[one.id] else { return }
+positional fn hold_gamepad(h: &State, one: Heard, ring: &Devices.Ring, time: u32) {
+  let own = &h.gamepads[one.id] else { return }
   if one.way == .end {
     let _ = own.leave(&ring, time)
     return
   }
   if not own.is_here {
-    let family = PadFamilies.of(vendor = u16(one.device >> 16), product = u16(one.device & 0xFFFF))
-    own = Pads.Teller(device = wrap(first_pad + one.id), family = if family == .none then .pad else family)
+    let family = GamepadModels.of(vendor = u16(one.device >> 16), product = u16(one.device & 0xFFFF))
+    own = GamepadReports.Teller(
+      device = wrap(first_gamepad + one.id),
+      family = if family == .none then .gamepad else family,
+    )
   }
   var all: Gamepads.Buttons = .none
   for k in 0..length(standard) { if (one.buttons >> k) & 1 != 0 { all = all | standard[k] } }
   own.tell(
     &ring,
-    Pads.Report(
+    GamepadReports.Report(
       buttons = all,
       left = Controls.pair(one.x, one.y),
       right = Controls.pair(Controls.lower(wrap(i32(one.more))), Controls.upper(wrap(i32(one.more)))),
@@ -190,24 +193,29 @@ positional fn hold_pad(h: &Hands, one: Heard, ring: &Devices.Ring, time: u32) {
   )
 }
 
-/// The pad with the number [nth] of the browser, if it does something else now than it was told to. A page has no more
-/// than the motors of it.
-export positional fn next_feel(h: &Hands, nth: u32 in 0..most_pads, wishes: &Wishes.Wishes, now: u64) -> bool {
-  let own = &h.pads[nth]
+/// The gamepad with the number [nth] of the browser, if it does something else now than it was told to. A page has no
+/// more than the motors of it.
+export positional fn next_haptics(
+  h: &State,
+  nth: u32 in 0..most_gamepads,
+  requests: &InputRequests.Requests,
+  now: u64,
+) -> bool {
+  let own = &h.gamepads[nth]
   if not own.is_here { return false }
-  let feel = stack(Feels.Feel)
-  if Wishes.feel_of(w = &wishes, device = own.device, now = now, to = &feel) == none { return false }
-  let was = h.feels[nth]
-  if was.low == feel.low and was.high == feel.high and was.left == feel.left and was.right == feel.right {
+  let haptics = stack(Haptics.Effects)
+  if InputRequests.haptics_of(r = &requests, device = own.device, now = now, to = &haptics) == none { return false }
+  let was = h.haptics[nth]
+  if was.low == haptics.low and was.high == haptics.high and was.left == haptics.left and was.right == haptics.right {
     return false
   }
-  h.feels[nth] = feel
+  h.haptics[nth] = haptics
   return true
 }
-/// How many pads a browser tells of here.
-export const pads_most: u32 = most_pads
+/// How many gamepads a browser tells of here.
+export const gamepads_most: u32 = most_gamepads
 
-struct Trial { h: Hands ring: Devices.Ring state: Devices.Connected }
+struct Trial { h: State ring: Devices.Ring state: Devices.Connected }
 positional fn says(t: &Trial, one: Heard) {
   t.h.hear(one, &t.ring, 1000000)
   let _ = t.ring.take(&t.state)
@@ -220,29 +228,29 @@ example {
   t.says(Heard(sort = .key, way = .begin, id = 32))
   t.says(Heard(sort = .key, way = .begin, id = 106))
   t.says(Heard(sort = .key, way = .begin, id = 57))
-  t.state.pad_of(player = 0, now = 0, all = true).left_stick == (1, 0)
-  t.state.pad_of(player = 0, now = 0, all = true).buttons == .south
+  t.state.gamepad_of(player = 0, now = 0, all = true).left_stick == (1, 0)
+  t.state.gamepad_of(player = 0, now = 0, all = true).buttons == .south
   t.says(Heard(sort = .key, way = .end, id = every_key))
-  t.state.pad_of(player = 0, now = 0, all = true).left_stick == 0
-  t.state.pad_of(player = 0, now = 0, all = true).pressed == .south      // No tick took it yet.
+  t.state.gamepad_of(player = 0, now = 0, all = true).left_stick == 0
+  t.state.gamepad_of(player = 0, now = 0, all = true).pressed == .south  // No tick took it yet.
   let w = stack(Texts.Writer(to = stack([u8; 2048])))
-  names(wishes = 0, w = &w)
+  names(requests = 0, w = &w)
   let few = w.used
   Texts.find(text = w.to, part = "KeyW 17 ") != none and Texts.find(text = w.to, part = "KeyP") == none
-  names(wishes = Wishes.keys, w = &w)
+  names(requests = InputRequests.keys, w = &w)
   w.used > 3 * few and w.written() != ""
 }
 
-// All that a pad says comes at once. Its cross is one, its triggers go all the way, and one that leaves gives its place
-// back.
+// All that a gamepad says comes at once. Its cross is one, its triggers go all the way, and one that leaves gives its
+// place back.
 example {
   let t = stack(Trial)
   t.ring.open(0)
-  t.says(Heard(sort = .pad, id = 2, device = 0x054C0CE6))
+  t.says(Heard(sort = .gamepad, id = 2, device = 0x054C0CE6))
   let slot = &t.state.entries[0]
-  slot.is_here and slot.device == first_pad + 2 and slot.family == .dualsense
+  slot.is_here and slot.device == first_gamepad + 2 and slot.family == .dualsense
   t.says(Heard(
-    sort = .pad,
+    sort = .gamepad,
     id = 2,
     x = 32767,
     more = 0x80004000,
@@ -251,7 +259,7 @@ example {
   ))
   slot.buttons == .up | .west | .left_trigger | .right_trigger and slot.sticks[0] == 32767
   slot.sticks[1] == Controls.pair(0x4000, -32767) and slot.triggers[1] == 0x4000
-  t.says(Heard(sort = .pad, way = .end, id = 2))
+  t.says(Heard(sort = .gamepad, way = .end, id = 2))
   not slot.is_here
   // A finger and what is written with it.
   t.says(Heard(sort = .size, x = 400, y = 800))

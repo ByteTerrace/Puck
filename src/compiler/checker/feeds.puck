@@ -4,7 +4,7 @@
 ///
 ///     input keys: Keys                       // the state of the module Keys
 ///     input speed: u32 in 0..=9 = 3          // a number, which is 3 where the world says nothing
-///     input pads: [Gamepads.Gamepad?; 2]     // a seat with two places
+///     input gamepads: [Gamepads.Gamepad?; 2]     // a seat with two places
 ///     input level: [u8]                      // the bytes of a file that is given at the start
 module Feeds
 import Asks

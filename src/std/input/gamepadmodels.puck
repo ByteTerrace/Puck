@@ -1,12 +1,12 @@
 /// The kinds of devices that people hold, and which of them a pair of numbers of USB or Bluetooth names.
-module PadFamilies
+module GamepadModels
 
-/// What a player has in the hands. It says which pictures and words stand on the controls (`Glyphs`).
+/// What a player holds or touches. It says which pictures and words stand on the controls (`Glyphs`).
 export enum Family: u8 {
   none = 0
   keys = 1        /// Keyboard and mouse.
   touch = 2       /// A screen that is touched, or a pen.
-  pad = 3         /// A gamepad that nobody knows more of. Its buttons are named as those of an Xbox.
+  gamepad = 3     /// A gamepad that nobody knows more of. Its buttons are named as those of an Xbox.
   xbox = 4
   dualsense = 5   /// With the DualSense Edge.
   switch_pro = 6
@@ -21,7 +21,7 @@ export const nintendo: u16 = 0x057E
 export const valve: u16 = 0x28DE
 /// The DualSense Edge, which has four buttons more than a DualSense.
 export const edge: u16 = 0x0DF2
-/// The pad that Steam makes in software for a game, whatever the player holds.
+/// The gamepad that Steam makes in software for a game, whatever the player holds.
 export const steam_virtual: u16 = 0x11FF
 
 positional struct Known { vendor: u16 product: u16 family: Family receives: bool = false }

@@ -1,16 +1,16 @@
 /// Windows implementation of Os: Win32 windowing with text, touch and pen, and kernel/NVAPI display refresh timing. The
-/// gamepads are in [WinPads].
+/// gamepads are in [WinGamepads].
 // Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Controls
-import Desks
+import PlayerDevices
 import Devices
 import Speakers
 import Texts
 import Utf16
 import Utf8
-import WinPads
-import Wishes
+import WinGamepads
+import InputRequests
 
 foreign win64 {
   fn module_handle(name: ptr) -> ptr
@@ -139,8 +139,8 @@ struct Callbacks {
 }
 const name: [u16] = ['P', 'u', 'c', 'k', '\0']
 
-// Where the state of the pads begins in the caller's buffer. In front of it lies the block of the window.
-const pads_at: u64 = 4096
+// Where the state of the gamepads begins in the caller's buffer. In front of it lies the block of the window.
+const gamepads_at: u64 = 4096
 
 // Per-window state stored in the caller's 65,536-byte buffer.
 struct Block {
@@ -150,7 +150,7 @@ struct Block {
   ring: ptr              // active Devices.Ring pointer during [pump], else null
   size_untold: bool      // pending size event when ring was full or null
   close_untold: bool     // pending close event when ring was full or null
-  wishes: ptr            // [Wishes.Wishes] of the current [pump], or null
+  requests: ptr          // [InputRequests.Requests] of the current [pump], or null
   pumped: u32            // `timeGetTime` ms when it began,
   time: u32              // and that as the time of the stream,
   now: u64               // and in nanoseconds of the host
@@ -210,10 +210,10 @@ positional fn kernel(host: Host, symbol: ptr) -> ptr { return host.sym(library =
 positional fn hid(host: Host, symbol: ptr) -> ptr { return host.sym(library = "hid.dll", symbol = symbol) }
 positional fn xinput(host: Host, symbol: ptr) -> ptr { return host.sym(library = "xinput1_4.dll", symbol = symbol) }
 
-positional fn entries_of(host: Host) -> WinPads.Entries {
+positional fn entries_of(host: Host) -> WinGamepads.Entries {
   // The function 100 of XInput has the button of the maker too.
   let hidden = xinput(host, ptr(u64(100)))
-  return WinPads.Entries(
+  return WinGamepads.Entries(
     list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
     list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
     create = kernel(host, "CreateFileW"),
@@ -230,7 +230,7 @@ positional fn entries_of(host: Host) -> WinPads.Entries {
     text = hid(host, "HidD_GetSerialNumberString"),
     set = hid(host, "HidD_SetFeature"),
     get = hid(host, "HidD_GetFeature"),
-    pad = if hidden != null then hidden else xinput(host, "XInputGetState"),
+    gamepad = if hidden != null then hidden else xinput(host, "XInputGetState"),
     battery = xinput(host, "XInputGetBatteryInformation"),
     shake = xinput(host, "XInputSetState"),
     event = kernel(host, "CreateEventW"),
@@ -344,10 +344,10 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
       if s.fn_bind_context != null {
         let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0)
       }
-      let pads = &WinPads.State(address(os) + pads_at)
-      if WinPads.room() > 65536 - pads_at { return false }
-      pads.entries = entries_of(host)
-      WinPads.open(s = &pads, now = host.now_ns())
+      let gamepads = &WinGamepads.State(address(os) + gamepads_at)
+      if WinGamepads.room() > 65536 - gamepads_at { return false }
+      gamepads.entries = entries_of(host)
+      WinGamepads.open(s = &gamepads, now = host.now_ns())
       follow_display(host = host, s = &s)
       return true
     }
@@ -399,15 +399,15 @@ export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let s = &Block(address(os))
   let before = Devices.Ring(ring).written
   s.ring = ring
-  s.wishes = wishes
+  s.requests = requests
   s.pumped = milliseconds(at = s.fn_milliseconds)
   s.now = host.now_ns()
   s.time = Devices.Ring(ring).time_at(s.now)
-  let some = if wishes == null then 0u32 else Wishes.wished(&Wishes.Wishes(wishes))
+  let some = if requests == null then 0u32 else InputRequests.requested(&InputRequests.Requests(requests))
   if s.size_untold { s.tell_size() }
   if s.close_untold { s.tell_close() }
   let msg = stack(Posted)
@@ -427,24 +427,24 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
   }
   if s.read_keys { read_keys(s = &s) }
   if s.letters_untold { s.tell_letters() }
-  s.write_or_not(some & Wishes.text != 0)
-  hold(host, &s, some & Wishes.mouse != 0 and s.focused)
+  s.write_or_not(some & InputRequests.text != 0)
+  hold(host, &s, some & InputRequests.mouse != 0 and s.focused)
   follow_display(host = host, s = &s)
   s.ask_varies()
-  let pads = &WinPads.State(address(os) + pads_at)
-  WinPads.pump(s = &pads, ring = ring, wishes = wishes, now = host.now_ns())
-  let lines = stack(Texts.Cursor(rest = pads.says[0..pads.said_count]))
+  let gamepads = &WinGamepads.State(address(os) + gamepads_at)
+  WinGamepads.pump(s = &gamepads, ring = ring, requests = requests, now = host.now_ns())
+  let lines = stack(Texts.Cursor(rest = gamepads.says[0..gamepads.said_count]))
   for turn in 0..16 {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
     host.log(text = address(line), length = length(line))
   }
-  pads.said_count = 0
+  gamepads.said_count = 0
   s.ring = null
   return Devices.Ring(ring).written != before
 }
 
-// The window and its pads are asked, and a pad has room for so many of its reports.
+// The window and its gamepads are asked, and a gamepad has room for so many of its reports.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
@@ -458,7 +458,7 @@ export fn close(host: Host, os: &[u8; 65536]) {
   let s = &Block(address(os))
   if s.window == null { return }
   hold(host, &s, false)
-  WinPads.close(s = &WinPads.State(address(os) + pads_at))
+  WinGamepads.close(s = &WinGamepads.State(address(os) + gamepads_at))
   destroy_window(at = user(host, "DestroyWindow"), window = s.window)
   s.window = null
   forget_display(host = host, s = &s)
@@ -481,7 +481,7 @@ fn time_now(s: &Block) -> u32 { return wrap(s.time + wrap(milliseconds(at = s.fn
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if s.ring == null { return false }
   // Where a text plays all devices, the window tells nothing but of itself.
-  if kind != .window and WinPads.is_played(s = &WinPads.State(address(s) + pads_at)) { return true }
+  if kind != .window and WinGamepads.is_played(s = &WinGamepads.State(address(s) + gamepads_at)) { return true }
   let time = s.time_now()
   return Devices.put(
     ring = &Devices.Ring(s.ring),
@@ -695,7 +695,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       if not s.focused { s.tell(kind = .window, code = u16(Devices.Told.blur), value = 0) }
     }
     display_changed { s.monitor = null }
-    devices_changed { WinPads.look(s = &WinPads.State(address(s) + pads_at)) }
+    devices_changed { WinGamepads.look(s = &WinGamepads.State(address(s) + gamepads_at)) }
     layout_changed { s.letters_untold = true }
     pointer_down, pointer_moved, pointer_up, pointer_lost { if s.contact(window, message, wide, long) { return 0 } }
     // What is not decided yet is shown where the program wants it, and not by Windows.
@@ -711,10 +711,10 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       if wide == 1 {
         if s.ring != null {
           let passed = wrap(milliseconds(at = s.fn_milliseconds) - s.pumped)
-          WinPads.pump(
-            s = &WinPads.State(address(s) + pads_at),
+          WinGamepads.pump(
+            s = &WinGamepads.State(address(s) + gamepads_at),
             ring = s.ring,
-            wishes = s.wishes,
+            requests = s.requests,
             now = wrap(s.now + u64(passed) * 1000000),
           )
         }
@@ -783,7 +783,7 @@ positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long:
       else if message == .pointer_down then .begin
       else if message == .pointer_up then .end
       else .move
-  let sort: Desks.Sort = if is_pen then .pen else .finger
+  let sort: PlayerDevices.Sort = if is_pen then .pen else .finger
   let code = Devices.contact_code(sort = sort, id = id & 63, phase = phase)
   if has_force { s.tell(kind = .force, code = code, value = i32(min(force * u64(64), 65535))) }
   s.tell(kind = .contact, code = code, value = Controls.pair(place[0], place[1]))
@@ -815,8 +815,8 @@ positional fn write_or_not(s: &Block, on: bool) {
     let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = how)
     if not on { s.tell(kind = .composing, code = 0, value = 0) }
   }
-  if not on or s.wishes == null { return }
-  let at = Wishes.Wishes(s.wishes).writing
+  if not on or s.requests == null { return }
+  let at = InputRequests.Requests(s.requests).writing
   let x = i32(u32(at.x) * min(s.width, 65535) / 65535)
   let y = i32(u32(at.y) * min(s.height, 65535) / 65535)
   let below = i32(u32(at.height) * min(s.height, 65535) / 65535)

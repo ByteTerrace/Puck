@@ -331,23 +331,16 @@ Decisions.is_so                                       27.9                27.9  
 Decisions.open                                        20.9                20.9                -
 Decisions.word                                        23.5                23.5                -
 Descriptors.read                                      1112228.9           1112228.9           guess
-Desks.is_down                                         5.26                5.26                -
-Desks.is_struck                                       4.86                4.86                -
-Desks.packed                                          3.43                3.43                -
-Desks.press                                           7.03                7.03                -
-Desks.pressed                                         0.57                0.57                -
-Desks.touch                                           11.7                11.7                -
-Desks.with_key                                        8.00                8.00                -
 Devices.contact_code                                  0.86                0.86                -
-Devices.desk_of                                       23621.7             36986.9             guess
+Devices.devices_of                                    23621.7             36986.9             guess
 Devices.forget_words                                  0.29                0.29                -
+Devices.gamepad_of                                    160.6               171.8               -
 Devices.given_of                                      13341054.3 + 43711.0 each  13354573.5 + 43711.0 each  guess/guess
 Devices.has                                           2.57                2.57                -
 Devices.hover                                         26880.5             42241.0             guess
 Devices.is_stand                                      6.74                6.74                guess
 Devices.mine_of                                       42563.4             55953.0             guess
 Devices.open                                          0.57                0.57                -
-Devices.pad_of                                        160.6               171.8               -
 Devices.put                                           4.86                4.86                -
 Devices.put_scalar                                    10.7                10.7                -
 Devices.rest                                          81.9                81.9                -
@@ -363,11 +356,11 @@ Directions.on_sphere usual                            19.8                31.8  
 Drivers.answer                                        87.7 + 4.19 each    87.7 + 4.19 each    turn/guess
 Drivers.begin                                         29.1                29.1                guess
 Drivers.farewell                                      170.6               170.6               guess
-Drivers.feel                                          22.0                22.0                -
 Drivers.hear                                          1197.6 + 4.14 a turn  1865.5            guess
 Drivers.is_silent                                     3.26                3.26                -
 Drivers.leave                                         37.8                37.8                -
 Drivers.patience                                      2.63                2.63                -
+Drivers.set_haptics                                   22.0                22.0                -
 Drivers.wants                                         221.4               221.4               guess
 Dualsenses.answer                                     85.4 + 4.18 each    85.4 + 4.18 each    turn/guess
 Dualsenses.begin                                      3.14                3.14                -
@@ -386,7 +379,6 @@ Exchanges.pause                                       6944.8 at 100 each  6945.0
 Exchanges.refuse                                      27884.3 + 13.8 each  27884.3 + 13.8 each  turn by 128/guess
 Exchanges.send                                        no limit known      no limit known      turn by 128
 Exchanges.wanted_pause                                6923.8 at 100 each  6924.0 at 100 each  turn by 128/guess
-Feels.at_rest                                         7.60                7.60                -
 Fingerprints.begin                                    12.3                12.3                -
 Fingerprints.of_state                                 204.5 at 100 each   204.5 at 100 each   guess by 4096/guess
 Fingerprints.page_count                               0.57                0.57                -
@@ -413,9 +405,41 @@ Flows.bent3 usual                                     180.5               182.0 
 Flows.curl usual                                      87.8                87.8                -                   jumps 0.51 0.51 0.51 0.51
 Flows.curl3 usual                                     225.3               232.1               -
 Fnv.word                                              1.14                1.14                -
+Focus.answers                                         0.29                0.29                -
+Focus.arrange                                         375.7               375.7               guess
+Focus.bind                                            4170.0              4170.0              guess
+Focus.bind_as_usual                                   4230.3              4230.3              guess
+Focus.bit                                             0.34                0.34                -
+Focus.give                                            67.1                67.1                guess
+Focus.holder                                          27.3                27.3                guess
+Focus.is_alone                                        1.49                1.49                -
+Focus.is_down                                         3.43                3.43                -
+Focus.main_world                                      11.9                11.9                guess
+Focus.on_holder                                       1834.6              2913.3              guess
+Focus.press                                           27235.6             42838.0             guess
+Focus.takes                                           14356.9             14356.9             guess
+Focus.told_of                                         10261.6             13807.4             guess
+Focus.trade                                           261.0               261.0               guess
+Focus.turn_of                                         2.29                2.29                -
+Focus.under                                           26870.3             42639.0             guess
+Focus.world_of                                        30.0                30.0                guess
 FramePrograms.check                                   10.1 + 2.00 each    10.1 + 2.00 each    guess/guess
 FramePrograms.pass_at                                 1.43                1.43                -
-Fusions.feel                                          275.7               400.0               -
+GamepadModels.is_read                                 2.40                2.40                -
+GamepadModels.is_receiver                             2.69                2.69                -
+GamepadModels.is_told_in                              4.91                4.91                -
+GamepadModels.name                                    1.71                1.71                -
+GamepadModels.of                                      8.91                8.91                guess
+GamepadReports.brightness                             1.94                1.94                -
+GamepadReports.calibrated                             8.57                16.3                -
+GamepadReports.centred                                9.20                16.9                -
+GamepadReports.comes_and_goes                         2.06                2.06                -
+GamepadReports.leave                                  7.20                7.20                -
+GamepadReports.number_of                              3.57 + 1.14 each    3.57 + 1.14 each    guess/guess
+GamepadReports.pulled                                 8.69                16.4                -
+GamepadReports.stamp                                  5.43                5.43                -
+GamepadReports.take_motion                            313.8               438.3               -
+GamepadReports.tell                                   78.6 + 3.89 a turn  197.9               guess
 Gamepads.is_down                                      2.57                2.57                -
 Gamepads.is_down by the worlds                        2.57                2.57                -                   2.00 a tick
 Gamepads.is_pressed                                   2.57                2.57                -
@@ -469,6 +493,7 @@ Growable.reserve for u32                              10.9                10.9  
 Growable.reserve_numbers                              6073.4 at 100 each  6073.4 at 100 each  turn/guess
 Growable.reserve_ring for u32                         10.00 + 0.09 each   10.00 + 0.09 each   guess by 8/guess
 Growable.shrink_room for u32                          3.49                3.49                -
+Haptics.at_rest                                       7.60                7.60                -
 Headings.compose for unit64                           4.74                6.69                -
 Headings.from_angle for unit64                        15.2                15.2                -
 Headings.from_to for fixed64                          46.9                77.8                -
@@ -481,6 +506,10 @@ Heaps.open                                            24.0                24.0  
 Heaps.resize                                          31220.3 at 100 each  31220.3 at 100 each  turn by 64/guess
 Heaps.take                                            30239.7 at 100 each  30239.7 at 100 each  turn by 64/guess
 Heaps.trim                                            1529959.1 at 100 each  1529959.1 at 100 each  turn by 32/guess
+HitTests.is_whole                                     3.20                3.20                -
+HitTests.on_face                                      69.5                103.0               -
+HitTests.on_pane                                      103.8               167.5               -
+HitTests.on_surface                                   113.7               188.1               -
 HostTables.digest                                     3215.3 + 473.4 each  3215.3 + 473.4 each  turn by 64/guess
 HostTables.type_name                                  0.86                0.86                -
 Identities.family                                     16.3                16.3                guess
@@ -501,6 +530,10 @@ Indexes.capacity                                      0.97                0.97  
 Indexes.clear                                         5.71                6.00                guess/guess
 Indexes.close_gap                                     13.0                13.5                guess/guess
 Indexes.move_into                                     6334.1 at 100 each  6352.5 at 100 each  turn/guess
+InputRequests.haptics_of                              33.2                33.2                guess
+InputRequests.request                                 6.06                6.06                -
+InputRequests.requested                               6.06                6.06                -
+InputRequests.set_haptics                             12.9                12.9                -
 Integers.align_down for u64                           4.91                12.6                -
 Integers.align_down usual                             0.34                0.34                -
 Integers.align_up for u64                             5.49                13.2                -
@@ -786,10 +819,6 @@ Mails.add                                             45.5                45.5  
 Mails.address_of                                      1.77 + 1.43 each    1.77 + 1.43 each    guess/guess
 Mails.port_of                                         8.11 + 1.72 each    8.46 + 1.72 each    turn by 128/guess
 Mails.text                                            1.20                1.20                -
-Mappings.is_whole                                     3.20                3.20                -
-Mappings.on_face                                      69.5                103.0               -
-Mappings.on_pane                                      103.8               167.5               -
-Mappings.on_surface                                   113.7               188.1               -
 Maps.clear for u32 to u32                             5.77                6.06                guess/guess
 Maps.contains for u32 to u32                          6.06 + 0.85 each    6.06 + 0.85 each    turn/guess
 Maps.count for u32 to u32                             1.14                1.14                -
@@ -834,6 +863,7 @@ Morton.level2                                         1.14                1.14  
 Morton.level3                                         2.00                2.00                -
 Morton.next_in_box2                                   11.0                11.0                -
 Morton.next_in_box3                                   14.6                14.6                -
+Motion.add_sample                                     275.7               400.0               -
 MulCrc.fold_word usual                                2.86                2.86                -
 MulCrc.hash usual name                                8.51                17.3 + 0.05 each    -/guess             jumps 0.33 0.00 0.64 1.00, turns 0.0 0.0
 Names.find                                            1075.1 at 100 each  1075.1 at 100 each  turn by 64/guess
@@ -877,21 +907,6 @@ P384.lower                                            11.9                11.9  
 P384.on_curve                                         328.6               328.6               -
 P384.signature_form                                   14.1                14.1                -
 P384.verify                                           736941.9 + 2.28 each  736941.9 + 2.28 each  guess by 512/guess
-PadFamilies.is_read                                   2.40                2.40                -
-PadFamilies.is_receiver                               2.69                2.69                -
-PadFamilies.is_told_in                                4.91                4.91                -
-PadFamilies.name                                      1.71                1.71                -
-PadFamilies.of                                        8.91                8.91                guess
-Pads.brightness                                       1.94                1.94                -
-Pads.calibrated                                       8.57                16.3                -
-Pads.centred                                          9.20                16.9                -
-Pads.comes_and_goes                                   2.06                2.06                -
-Pads.feel_motion                                      313.8               438.3               -
-Pads.leave                                            7.20                7.20                -
-Pads.number_of                                        3.57 + 1.14 each    3.57 + 1.14 each    guess/guess
-Pads.pulled                                           8.69                16.4                -
-Pads.stamp                                            5.43                5.43                -
-Pads.tell                                             78.6 + 3.89 a turn  197.9               guess
 Pages.commit                                          2.57                2.57                -
 Pages.decommit                                        13.0 + 0.04 each    13.0 + 0.04 each    guess by 32/guess
 Pages.left                                            6.69                6.69                -
@@ -902,24 +917,6 @@ Pages.reserve                                         23.7 + 10.3 each    23.7 +
 Pages.unnote                                          6.57                6.57                -
 Pages.whole                                           2.11                2.11                -
 Pages.windows                                         14.2                14.2                -
-Parts.answers                                         0.29                0.29                -
-Parts.arrange                                         375.7               375.7               guess
-Parts.bind                                            4170.0              4170.0              guess
-Parts.bind_as_usual                                   4230.3              4230.3              guess
-Parts.bit                                             0.34                0.34                -
-Parts.give                                            67.1                67.1                guess
-Parts.holder                                          27.3                27.3                guess
-Parts.is_alone                                        1.49                1.49                -
-Parts.is_down                                         3.43                3.43                -
-Parts.main_world                                      11.9                11.9                guess
-Parts.on_holder                                       1834.6              2913.3              guess
-Parts.press                                           27235.6             42838.0             guess
-Parts.takes                                           14356.9             14356.9             guess
-Parts.told_of                                         10261.6             13807.4             guess
-Parts.trade                                           261.0               261.0               guess
-Parts.turn_of                                         2.29                2.29                -
-Parts.under                                           26870.3             42639.0             guess
-Parts.world_of                                        30.0                30.0                guess
 Paths.folder_of                                       3.57 + 0.92 each    3.57 + 0.92 each    guess/guess
 Paths.is_whole                                        2.17                2.17                -
 Paths.name_of                                         3.23 + 0.92 each    3.23 + 0.92 each    guess/guess
@@ -966,6 +963,13 @@ PlanDigests.add_block                                 3619.7 + 6.24 each  3619.7
 PlanDigests.begin_arena                               2588.4              2588.4              -
 PlanDigests.presentation                              2219.8 + 3.12 each  2219.8 + 3.12 each  guess by 64/guess
 PlanDigests.simulation                                3106.1 + 3.12 each  3106.1 + 3.12 each  guess by 64/guess
+PlayerDevices.is_down                                 5.26                5.26                -
+PlayerDevices.is_struck                               4.86                4.86                -
+PlayerDevices.packed                                  3.43                3.43                -
+PlayerDevices.press                                   7.03                7.03                -
+PlayerDevices.pressed                                 0.57                0.57                -
+PlayerDevices.touch                                   11.7                11.7                -
+PlayerDevices.with_key                                8.00                8.00                -
 Populations.allocate                                  2.47 + 57.7 each    7.61 + 57.7 each    guess/guess
 Populations.allocate by the worlds                    14.7                7.61 + 57.7 each    -/guess             0.01 a tick
 Populations.clear                                     379614.7 at 100 each  379614.7 at 100 each  turn/guess
@@ -1034,10 +1038,6 @@ Readers.string                                        5.71                5.71  
 Readers.strings                                       3.79 + 4.62 each    3.79 + 4.62 each    turn/guess
 Readers.take                                          3.26                3.26                -
 Readers.word                                          3.77                3.77                -
-Rehearsals.begin                                      0.57                0.57                -
-Rehearsals.compose                                    89.8                90.5                -
-Rehearsals.is_over                                    1.77                1.77                -
-Rehearsals.play                                       491069326.9 + 4001729.8 each  501459392.0 + 4001729.8 each  turn by 128/guess
 Reserves.close                                        8929634.9 at 100 each  8929634.9 at 100 each  turn by 32/guess
 Reserves.count_as                                     7.60                7.60                -
 Reserves.held                                         10299.4 at 100 each  10299.4 at 100 each  guess/guess
@@ -1081,6 +1081,10 @@ Scatters.cells                                        15.8                29.5  
 Scatters.jittered                                     10.6                12.9                -
 Scatters.jittered3                                    15.8                18.5                -
 Scatters.spaced usual                                 4922.5              37.8 + 239.5 each   -/guess             jumps 0.00 1.00 1.00 0.00 1.00 0.00 1.00 1.00 1.00 0.00 1.00 0.03 0.58 0.62 0.38 0.19 0.81 1.00 0.68 0.32 1.00 1.00 0.09 0.16 0.84 0.79 0.08 0.92 0.08 1.00 1.00 1.00 1.00 0.00 1.00 1.00, turns 25.0 200.9 4.5
+ScriptedDevices.begin                                 0.57                0.57                -
+ScriptedDevices.compose                               89.8                90.5                -
+ScriptedDevices.is_over                               1.77                1.77                -
+ScriptedDevices.play                                  491069326.9 + 4001729.8 each  501459392.0 + 4001729.8 each  turn by 128/guess
 Secrets.erase                                         2.63 + 0.09 each    2.63 + 0.09 each    guess by 4/guess
 Secrets.erase_bytes                                   7.94 + 0.04 each    7.94 + 0.04 each    guess by 32/guess
 Secrets.erase_halves                                  8.00 + 0.14 each    8.00 + 0.14 each    guess by 8/guess
@@ -1306,6 +1310,10 @@ Switches.hear                                         1188.7 + 4.11 a turn  1805
 Switches.relight                                      1.43                1.43                -
 Switches.wants                                        217.7               217.7               guess
 SystemErrors.why                                      209.2 + 0.36 each   209.2 + 0.37 each   turn/guess
+TextInput.composed                                    1.20                1.20                -
+TextInput.type                                        12.2                12.2                -
+TextInput.typed                                       1.20                1.20                -
+TextInput.typed by the worlds                         1.20                1.20                -                   1.00 a tick
 Texts.clear                                           0.34                0.34                -
 Texts.consume_prefix                                  13.1 + 0.01 each    13.1 + 0.01 each    guess by 64/guess
 Texts.decimal usual                                   18.9                226.6               -                   jumps 0.44 0.51 1.00 0.00 0.46 1.00 1.00 0.00 0.00 0.00, turns 2.2 1.0
@@ -1378,10 +1386,6 @@ Transforms.point_to_parent by the worlds              23.4                24.1  
 Transforms.point_to_parent usual attached             23.4                24.7                -                   jumps 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00 1.00
 Trusted.is_near                                       84.4 + 25.9 each    84.4 + 25.9 each    turn/guess
 Trusted.may_go                                        75.1 + 26.0 each    75.1 + 26.0 each    turn by 32/guess
-Typings.composed                                      1.20                1.20                -
-Typings.type                                          12.2                12.2                -
-Typings.typed                                         1.20                1.20                -
-Typings.typed by the worlds                           1.20                1.20                -                   1.00 a tick
 Urls.decode                                           3.29 + 3.20 each    3.29 + 3.20 each    guess/guess
 Urls.encoded                                          4.29                4.29                -
 Urls.has_scheme                                       12.3 + 0.03 each    12.3 + 0.03 each    guess by 64/guess
@@ -1494,10 +1498,6 @@ Wires.header                                          2142.2 at 100 each  2142.2
 Wires.open                                            9.71                9.71                -
 Wires.read                                            627591.5 at 100 each  627591.5 at 100 each  turn by 128/guess
 Wires.words_of                                        8.86                8.86                -
-Wishes.feel                                           12.9                12.9                -
-Wishes.feel_of                                        33.2                33.2                guess
-Wishes.wish                                           6.06                6.06                -
-Wishes.wished                                         6.06                6.06                -
 Xml.child                                             919.7 at 100 each   919.7 at 100 each   turn by 64/guess
 Xml.child_behind                                      919.7 at 100 each   919.7 at 100 each   turn by 64/guess
 Xml.find                                              832.9 at 100 each   832.9 at 100 each   guess by 64/guess

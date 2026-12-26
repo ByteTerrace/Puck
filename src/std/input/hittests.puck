@@ -3,7 +3,7 @@
 /// picture and whoever asks for what a finger touched take the same [Pane] and [Picture].
 ///
 /// All of it is in fixed point, so a world can ask in its tick, and every machine gets the same pixel.
-module Mappings
+module HitTests
 import Vectors
 
 /// How a picture is turned or mirrored on its face.

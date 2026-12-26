@@ -72,7 +72,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.size_seen = Os.size(os = a.os)
   let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
   if why != 0 {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
     Os.close(host = host, os = a.os)
     atomic_exchange(Window, address(a.opened), .failed)
     return Refusals.Why(why) else .gpu_refused
@@ -83,9 +83,9 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
 }
 
 /// Puts what happened in the window into [ring], tells the card of another size, and waits for more. The
-/// [Wishes.Wishes] at [wishes] are those of the world in front. Returns `true` if something happened.
-export fn platform(host: Host, a: &Area, ring: ptr, wishes: ptr) -> bool {
-  let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = wishes)
+/// [InputRequests.Requests] at [requests] are those of the world in front. Returns `true` if something happened.
+export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr) -> bool {
+  let moved = Os.pump(host = host, os = a.os, ring = ring, requests = requests)
   let now = Os.size(os = a.os)
   if now != a.size_seen {
     a.size_seen = now
@@ -121,7 +121,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     let limit = if asked_quit then sat(longest + sat(a.slowest_step * 2)) else longest
     if wrap(host.now_ns() - since) > limit { break }
     if not asked_quit { Cards.stop(card = card(&a)) }
-    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
     let _ = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
@@ -132,7 +132,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   if not Cards.close(host = host, card = card(&a)) {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
     return false
   }
   for bytes in a.programs { if bytes != null { host.release(object = bytes) } }

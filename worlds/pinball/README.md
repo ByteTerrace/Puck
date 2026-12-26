@@ -9,7 +9,7 @@ for the flippers. Catch a slow return by holding a flipper up. Lower it
 to let the ball roll towards the tip, then press again. An early contact
 sends the ball across the table. A later one aims up the middle.
 
-Connecting a pad ends the demonstration and takes over the current ball.
+Connecting a gamepad ends the demonstration and takes over the current ball.
 Disconnecting releases the controls without restarting the demonstration.
 
 ## Collision model

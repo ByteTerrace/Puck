@@ -30,8 +30,8 @@ of them. Those that it makes anyway are signed, and dropped.
 
 ## Gamepads
 
-[WinPads](winpads.puck) opens the HID devices of the families that have a
-[driver](../../std/hands/drivers.puck), with reads and writes that never wait. Windows
+[WinGamepads](wingamepads.puck) opens the HID devices of the families that have a
+[driver](../../std/input/drivers.puck), with reads and writes that never wait. Windows
 keeps 64 reports for each, so a pump every 4 ms loses none. Looking for devices
 goes by `WM_DEVICECHANGE`, and once in 3 s in case that was missed.
 

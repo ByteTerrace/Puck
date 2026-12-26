@@ -6,7 +6,7 @@
 /// slower than the samples say, by as much as keeps the same number of them waiting, and by never more than one in 200.
 module Stages
 import Mails
-import Wishes
+import InputRequests
 
 /// One sample for the left and the right loudspeaker.
 export const sample_bytes: u32 = 4
@@ -28,7 +28,7 @@ export struct Stage {
   socket: [u8; 64]
   box: Mails.Box
   /// What it asks of the devices of the players.
-  wishes: Wishes.Wishes
+  requests: InputRequests.Requests
 }
 /// Where the way through the samples stands, in 1/65,536 of one, for the thread that takes them.
 export struct Way {
