@@ -856,9 +856,20 @@ export fn rank(to: &[u32]) {
 /// Returns the hardware thread that the calling thread runs on now.
 export fn processor() -> u32 { return u32(max(sys_sched_getcpu(), 0)) }
 
+/// Returns the number of this process, as [end_process] takes it.
+export fn process_id() -> u32 { return wrap(u32(sys_syscall(39))) }          // getpid
+
 /// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
 /// of a world asks ([Faults.run_tick]).
 export fn thread_id() -> u64 { return sys_pthread_self() }
+
+/// Gives the calling thread a [name] of up to 15 bytes of ASCII, by which a debugger and `puckc profile` tell it from
+/// the others. Threads that it starts from then on have it too, until they get their own.
+export fn name_thread(name: [u8]) {
+  let text = stack([u8; 16])
+  for i in 0..15 { text[i] = name[i] else 0 }
+  let _ = sys_syscall(157, 15, address(text), 0, 0, 0)       // prctl(PR_SET_NAME)
+}
 
 /// Keeps this thread on one processor, so that what it counts there is of one core: the one that it runs on now, or,
 /// where the kernel ranks another one higher that the process may use, the first of the highest rank ([rank]). Returns

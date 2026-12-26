@@ -8,6 +8,10 @@ The [selector](../selector/selector.puck) and stub share the
 Match `--selected` to a marked trial before recording its start. `tried`
 can survive rollback. Keep file I/O off the thread calling `ready`.
 
+Threads get [names](win/os.puck) as they start, by which a debugger and
+[`puckc profile`](../puckc/README.md#where-the-time-goes) tell them apart. The sampler of that lies beside each OS module
+and is only in `puckc`.
+
 A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
 for those of a disk ([Web](../../spec/web.md)). Its launcher takes a [map](web/launcher/map.puck) of its own for the one
 here, since code there is placed in a table and not in memory.

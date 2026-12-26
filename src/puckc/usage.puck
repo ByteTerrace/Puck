@@ -113,6 +113,52 @@ const lines: [Line] = [
     false,
     "          compose <words>, size <width> <height>, blur, seat <world> <number> <bytes>. A # begins a remark."
   ),
+  (
+    "profile",
+    false,
+    "puckc profile <path>... [--seconds n] [--code | --function <Module.function>] [--json] [<option of run>...] [-- <word>...]"
+  ),
+  (
+    "profile",
+    false,
+    "                                          Tell where the time of a run goes: about every millisecond where each"
+  ),
+  (
+    "profile",
+    false,
+    "                                          thread is, by function and by line of the source. Worlds play as `run`"
+  ),
+  (
+    "profile",
+    false,
+    "                                          plays them, for 10 or n seconds with ticks as fast as they compute, or"
+  ),
+  (
+    "profile",
+    false,
+    "                                          as --headless, --ticks or --frames says. A program is linked, gets the"
+  ),
+  (
+    "profile",
+    false,
+    "                                          words behind -- and runs to its end, or for n seconds. --code adds the"
+  ),
+  (
+    "profile",
+    false,
+    "                                          machine code of each function with a tenth of the time or more, and the"
+  ),
+  (
+    "profile",
+    false,
+    "                                          share at each instruction; --function that of one. --json prints how"
+  ),
+  (
+    "profile",
+    false,
+    "                                          often each function and line was met, as JSON Lines. A --replay is"
+  ),
+  ("profile", false, "                                          played again and again until the seconds are over."),
   ("why", false, "puckc why <path> <instance.field> --tick n [--seed s] [--deeper] [--against <seed|path>]"),
   ("why", false, "          [--replay <file>] [--world <name>] [--out <dir>]"),
   ("why", false, "puckc why <path> [--replay <file>] [--world <name>] [--out <dir>]"),
@@ -376,6 +422,38 @@ const lines: [Line] = [
     "                                          which are slower than spec/times.txt. Exit 1 if one is slower or has no line there."
   ),
   ("times", true, "                                          --keep writes the new times instead."),
+  ("times", true, "puckc times --commands [link] [check] [cases] [--against <puckc>] [--runs n] [--json]"),
+  (
+    "times",
+    true,
+    "                                          Time whole commands as somebody waits for them, each in a process of its own:"
+  ),
+  (
+    "times",
+    true,
+    "                                          a link of the compiler and a check of std, first with nothing kept but"
+  ),
+  (
+    "times",
+    true,
+    "                                          what lies beside the seed and then again, and `check --each cases` by the"
+  ),
+  (
+    "times",
+    true,
+    "                                          number of its processes. Say the least, the middle and the most of n runs (3)."
+  ),
+  (
+    "times",
+    true,
+    "                                          Name groups to time only these. --against has another puckc in turn with this"
+  ),
+  (
+    "times",
+    true,
+    "                                          one, and says as `measure --judge` does which takes less. --json prints a"
+  ),
+  ("times", true, "                                          line for each run, which that takes too."),
   (
     "hashes",
     true,

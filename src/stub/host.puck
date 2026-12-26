@@ -386,6 +386,11 @@ fn worker_loop(record: ptr) -> u32 {
   let r = &Run(address(run))
   let w = &Worker(record)
   atomic_exchange(u64, address(w.thread), Os.thread_id())
+  // The plan has no names, and whoever made the node knows what its export of this number is called.
+  let name = stack(Texts.Writer(to = stack([u8; 16])))
+  name.write("export ")
+  name.write_number(w.ordinal)
+  Os.name_thread(name = name.shortened())
   for round in 0..4294967295 {
     see(record = record)
     let swaps = atomic_add(u32, address(r.swaps), 0)

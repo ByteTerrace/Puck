@@ -45,6 +45,8 @@ const ended_hard: u32 = 6
 // What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
 // to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
 const one_asking: u64 = 1000000000
+// More ticks than any run comes to, which so ends when somebody asks for that.
+const no_end: u64 = 1 << 62
 const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 /// Where the sources in a page have its launcher, its node and the objects of that ([WebPages]), since they have not
 /// what these are made of.
@@ -80,6 +82,35 @@ struct Options {
 // Data that the worlds are given: how they call it, and the file or the words that it is.
 struct Given { name: [u8] text: [u8] is_file: bool }
 
+/// Who looks at a run from outside, such as `puckc profile`, by the addresses of functions that all get [given]. Such a
+/// run takes no edits, since the code would be another one then.
+export struct Watcher {
+  given: ptr
+  begun: ptr           /// A `fn(given: ptr, process: u32)` for when the launcher runs, with the number of its process,
+  stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
+  ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the [Run].
+  seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
+  quiet: bool          /// Whether neither this command nor the launcher says anything of the run.
+}
+
+/// What a run was made of, for [Watcher.ended].
+export struct Run {
+  library: ptr         /// The address of the [Workspace.Library],
+  session: ptr         /// and of the [Sessions.Session] with the worlds.
+  home: [u8]
+  out: [u8]
+  objects: [u8]        /// The folder with the files of the plans.
+  launcher: [u8]       /// The path of the launcher.
+  headless: bool
+  through: Images.Through
+}
+
+foreign puck {
+  fn watch_begun(given: ptr, process: u32)
+  fn watch_stopped(given: ptr)
+  fn watch_ended(given: ptr, run: ptr)
+}
+
 // What plays: its store, and the program that runs it on a thread of its own.
 struct Play {
   out: [u8]
@@ -94,6 +125,8 @@ struct Play {
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
   through: Images.Through  // Whether the images of the worlds go through WebAssembly.
+  lock: u64      // The file that says that the worlds of the store run. It goes with this program, if not before.
+  said: u64      // The file that the launcher says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the launcher hears that this program ends, or wants it to.
 }
 
@@ -161,6 +194,22 @@ export positional fn node(
   headless: bool,
   system: Programs.System,
 ) -> [u8] {
+  return asked_node(&m, &l, home, out, objects, headless, system, null, stack(Lists.List([u8])))
+}
+
+/// Does the same, and answers the [CodeMaps.Asked] at [asked], if that is not null. [exports] gets the names of the
+/// functions of its scheduler, in their order.
+export positional fn asked_node(
+  m: &Shell.Shell,
+  l: &Workspace.Library,
+  home: [u8],
+  out: [u8],
+  objects: [u8],
+  headless: bool,
+  system: Programs.System,
+  asked: ptr,
+  exports: &Lists.List([u8]),
+) -> [u8] {
   if let there = m.read(m.room.joined([home, shipped, "/node"])) { return shipped_node(&m, home, there, objects) }
   let declared = m.room.joined([home, "/", Systems.declared_of(system)])
   let text = Workspace.text_at(&m, &l, declared) else { return "" }
@@ -182,11 +231,13 @@ export positional fn node(
     return ""
   }
   b.system = system
+  b.asked = asked
   let name = Systems.node_of(system)
   var digest: [u8] = ""
   for k in 0..s.parts.count {
     let one = s.parts.get(k) else { break }
     if one.sort != .node or one.name != name { continue }
+    put_scheduler(&m, &s, one.realm, &exports)
     let made = stack(Builds.World)
     if b.compose(&s, k, false, &made) { digest = m.room.copy(made.digest) }
   }
@@ -194,6 +245,20 @@ export positional fn node(
   b.close()
   s.close()
   return digest
+}
+
+// Puts the names of what the scheduler of the node at [realm] shows behind [to]: of its instances the one that has a
+// `run`.
+positional fn put_scheduler(m: &Shell.Shell, s: &Sessions.Session, realm: u64, to: &Lists.List([u8])) {
+  let known = s.known()
+  for one in Sessions.realm_at(realm)[0].work.world.instances.used() {
+    let part = s.parts.get(known[one.module] else 0xFFFFFFFF) else { continue }
+    let face = part.face[0] else { continue }
+    let functions = face.functions
+    if not any(for f in functions { f.name == "run" }) { continue }
+    for f in functions { m.room.push(&to, m.room.copy(f.name)) }
+    return
+  }
 }
 
 // Copies the objects of the node that came along to [objects], and returns the digest of its plan, whose digits are
@@ -526,7 +591,7 @@ fn play(given: ptr) -> u32 {
   let code = Os.run_program_told(
     path = address(p.launcher),
     arguments = p.arguments.used(),
-    to = 0,
+    to = p.said,
     started = address(p.process),
   )
       else 0xFFFFFFFF
@@ -808,10 +873,17 @@ export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 /// Does what `puckc run` does with [words], and puts what it says of each world at the end of a run with `--ticks`
 /// behind [told] too.
 export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  return play_watched(&m, words, &told, null)
+}
+
+/// The same with the [Watcher] at [watcher], or null for none. Unless [words] say how the run goes, its ticks come as
+/// fast as they compute.
+export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8), watcher: ptr) -> u32 {
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
-  let code = play_in(&m, words, &told, false, &s, &b, &kept)
+  let by = view_from_pointer([Watcher], watcher, if watcher == null then 0 else 1)
+  let code = play_in(&m, words, &told, any(for one in by { one.quiet }), &s, &b, &kept, by)
   // `puckc states` plays world after world.
   kept.close()
   b.close()
@@ -835,7 +907,7 @@ export positional fn recorded(m: &Shell.Shell, path: [u8], file: [u8], family: [
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
   let told = stack(Lists.List(u8))
-  let _ = play_in(&m, words.used(), &told, true, &s, &b, &kept)
+  let _ = play_in(&m, words.used(), &told, true, &s, &b, &kept, [])
   kept.close()
   b.close()
   s.close()
@@ -928,6 +1000,7 @@ positional fn make_store(
     let _ = Cas.note(what = "lock", path = running)
     return Workspace.refuse(first = "cannot ", second = failure(), third = "")
   }
+  p.lock = lock
   if o.fresh { clear(&m, p.root) }
   Cas.set_root(at = ended(&m, p.root))
   if Cas.enter(create = true) != .good {
@@ -1034,12 +1107,19 @@ positional fn play_in(
   s: &Sessions.Session,
   b: &Builds.Build,
   kept_arena: &Arenas.Arena,
+  watcher: [Watcher],
 ) -> u32 {
   let o = stack(Options(out = "out", quiet = quiet))
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
   let replay = stack(ReplayFiles.Head)
   if o.replay != "" and not read_replay(&m, &o, &replay) { return 2 }
+  let by = watcher[0] else Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
+  if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
+    // A replay without a window comes as fast as it computes too, and ends by itself.
+    if o.replay == "" { o.ticks = no_end }
+    o.headless = true
+  }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let p = stack(Play)
@@ -1124,10 +1204,15 @@ positional fn play_in(
   // Read now, since an edit closes the session that the plans lie in.
   let drawn = stack(Lists.List(CardTimes.Known))
   if o.frames != 0 { for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) } }
+  if by.quiet {
+    let path = m.room.joined([p.root, "/said.txt"])
+    Shell.remove(path)
+    p.said = Os.open_append(path = ended(&m, path))
+  }
   if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  let follows = o.ticks == 0 and o.frames == 0
+  let follows = o.ticks == 0 and o.frames == 0 and by.given == null
   // The program before the last edit, or room for the next one: the two change places with each.
   let other = stack(Sessions.Session)
   var is_second = false
@@ -1137,8 +1222,12 @@ positional fn play_in(
   var asked_at: u64 = 0
   var asked: u32 = 0
   var is_hard = false
+  // When the launcher ran, for [Watcher.seconds].
+  var started_at: u64 = 0
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = wait)
+    // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
+    let is_soon = by.begun != null and started_at == 0
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else wait)
     let began = Shell.now()
     let times = Os.times_asked()
     if times != 0 and asked_at == 0 {
@@ -1152,6 +1241,17 @@ positional fn play_in(
     let process = atomic_add(u32, address(p.process), 0)
     if process != 0 and not is_told {
       is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)
+    }
+    if process != 0 and started_at == 0 {
+      started_at = began
+      if by.begun != null { watch_begun(at = by.begun, given = by.given, process = process) }
+    }
+    let is_over = by.seconds != 0 and started_at != 0 and sat(began - started_at) / 1000000000 >= by.seconds
+    if is_over and asked_at == 0 {
+      if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
+      asked_at = began
+      Os.close(file = p.bond.kept)
+      p.bond.kept = 0
     }
     if times != asked and process != 0 and not is_hard {
       is_hard = true
@@ -1171,6 +1271,8 @@ positional fn play_in(
     m.arena.reset(mark)
   }
   let _ = hear(&m, p.root, from, known.used())
+  if p.said != 0 { Os.close(file = p.said) }
+  if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""
   let is_held = hold(&m, &p, log, o.quiet, &told)
   other.close()
@@ -1192,6 +1294,23 @@ positional fn play_in(
   }
   if p.code > 255 {
     Shell.warn("puckc: something ended the node; the last save of the worlds may be the one before\n")
+  }
+  if by.ended != null {
+    let run = stack(Run(
+      library = address(l),
+      session = address(s),
+      home = Workspace.home(&m),
+      out = p.out,
+      objects = p.objects,
+      launcher = p.launcher[0..sat(length(p.launcher) - 1)] else "",
+      headless = o.headless,
+      through = o.through,
+    ))
+    watch_ended(at = by.ended, given = by.given, run = address(run))
+    // The next round plays the same worlds.
+    Os.close(file = p.lock)
+    if p.code != 0 { return p.code }
+    return if is_held then 0 else 1
   }
   if p.code != 0 { return p.code }
   if o.headless and not o.quiet and not say_all(&m, &p, names, known.used(), log, &told) { return 1 }
