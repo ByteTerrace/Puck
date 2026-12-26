@@ -38,6 +38,7 @@
 /// SQLite, which is this one.
 module Supplies
 import Arenas
+import AsciiWords
 import Growable
 import Lists
 import Memory
@@ -242,6 +243,7 @@ workload(count: u32 in 2..=5, n: u32 in 1..=31, m: u32 in 1..=8) {
 
 /// Puts [number] in decimal digits at the end of [to].
 export positional fn push_number(of: &Supply, to: &Lists.List(u8), number: T) where T in integer {
+  if number >= 0 and bits(T) <= 64 and write_number(&to, wrap(u64(number))) { return }
   of.push_all(&to, Texts.decimal(number, stack([u8; Texts.longest_number])))
 }
 
@@ -254,6 +256,40 @@ workload(value: u32, shift: u32 in 0..32) {
   let text = stack(Lists.List(u8))
   desk.reserve(&text, 64)
   desk.push_number(&text, value >> shift)
+}
+
+const eight: u64 = 100000000
+
+// Writes [number] right behind what [to] holds, by words, if it has room for the longest one. What a word writes too
+// much is no part of the list yet.
+positional fn write_number(to: &Lists.List(u8), number: u64) -> bool {
+  let free = to.memory[to.count..to.count + 24] else { return false }
+  let first = if number < eight then number else if number < eight * eight then number / eight else number / (eight * eight)
+  let few: u32 in 0..100000000 = first else { return false }
+  let digits = AsciiWords.digits_of(few)
+  // Eight of them stand there. The zeros in front go, but not the last digit.
+  let zeros = min(tzcnt(digits & 0x0F0F0F0F0F0F0F0F) / 8, 7)
+  store(u64, free[0..8], digits >> (8 * zeros))
+  var n: u32 in 0..=24 = 8 - zeros
+  if number >= eight {
+    if number >= eight * eight {
+      store(u64, free[n..n + 8], AsciiWords.digits_of(u32(number / eight % eight)))
+      n = n + 8 else { return false }
+    }
+    store(u64, free[n..n + 8], AsciiWords.digits_of(u32(number % eight)))
+    n = n + 8 else { return false }
+  }
+  let count = to.count + n else { return false }
+  if count > length(to.memory) { return false }
+  to = Lists.List(memory = to.memory, count = count)
+  return true
+}
+
+property(value: u64, shift: u32 in 0..64) {
+  let text = stack(Lists.List(u8))
+  text = Lists.List(memory = stack([u8; 64]), count = 0)
+  write_number(&text, value >> shift)
+  text.used() == Texts.decimal(value >> shift, stack([u8; Texts.longest_number]))
 }
 
 /// Puts [number] at the end of [to] as `Readers.leb` reads it, and one with a sign as `Readers.signed_leb` does: in as
