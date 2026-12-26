@@ -701,14 +701,12 @@ positional fn room_text(b: &Build, first: [u8], second: [u8]) -> [u8] {
   return all.used()
 }
 
-// Puts the modules whose code that of [m] may take into its own behind [to], and those that it hands a secret to or gets
-// one from.
+// Puts the modules whose code that of [m] may take into its own behind [to], also those that such a module calls.
 positional fn put_lent(b: &Build, s: &Sessions.Session, m: &Pir.Module, to: &Lists.List(u32)) {
   for e in m.externals.used() {
     if e.convention != .puck { continue }
     let other = s.find(Pir.text(of = &m, symbol = e.library)) else { continue }
-    if any(for x in to.used() { x == other }) { continue }
-    if not s.travels(other) and not s.goes_along(other, Pir.text(of = &m, symbol = e.symbol)) { continue }
+    if any(for x in to.used() { x == other }) or not s.travels(other) { continue }
     b.room.push(&to, other)
   }
 }

@@ -131,10 +131,7 @@ code does.
 - Whether a value is a secret at all is public: the lengths of views, the
   counts of loops, which function runs.
 - A function of another image, of the system or of a host takes no secret. A
-  call that hands one out is refused. So the code that takes a secret goes
-  [into the image of its caller](plan.md#1-products-and-their-keys), unless its
-  module is `raw`, implements an interface or has a cell. `SEC10` names the
-  function then. A linked program is one image.
+  call that hands one out is refused.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
 - The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands

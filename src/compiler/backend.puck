@@ -79,7 +79,6 @@ export struct Bench {
   broke: [u8]
   is_broken: bool
   why: Secrecy.Why
-  handed: u32               /// The function that such a step hands a secret to, by its symbol, or 0 for another step.
   flow: Secrecy.Flow
   rows: Lists.List(u32)
   /// The steps of the function, as the passes left them, that make a buffer which a secret may come to though no type
@@ -238,8 +237,6 @@ positional fn watch(b: &Bench, m: &Pir.Module, params: [Pir.Param], gives: [Pir.
   b.is_broken = true
   b.broke = stage
   b.why = first.why
-  let step = c.step(first.at)
-  b.handed = if step.op == .call then step.symbol else 0
 }
 
 // Notes in [Bench.kept] the buffers of a function with secrets that a secret may come to though no type says so, by the

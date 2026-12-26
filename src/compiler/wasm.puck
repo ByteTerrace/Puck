@@ -337,7 +337,7 @@ positional fn put_functions(
       return false
     }
     if l.bench.is_broken {
-      l.tell_broken(&m, Pir.text(of = &m, symbol = f.name), &told)
+      l.tell_broken(Pir.text(of = &m, symbol = f.name), &told)
       return false
     }
     WasmCode.write(&c, f, &body, &w.codes)

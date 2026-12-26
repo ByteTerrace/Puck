@@ -35,7 +35,6 @@ import Excerpts
 import Files
 import Grammar
 import Growable
-import Hidden
 import Indexes
 import Interfaces
 import Lists
@@ -1302,19 +1301,6 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
   }
   one.travels = true
   return true
-}
-
-/// Whether the code of the module at [at] of [Session.parts] goes along with that of one which calls its function
-/// [name], though it does not travel: no secret goes to a function of another image (`spec/secrets.md`), so what takes
-/// or gives one comes to its callers. What it calls itself can stay in an image of its own, as `Cpu` does, which has a
-/// cell.
-export positional fn goes_along(s: &Session, at: u32, name: [u8]) -> bool {
-  let one = s.parts.get(at) else { return false }
-  if one.state != .checked or one.sort != .module or one.is_raw or one.implements != "" { return false }
-  let m = &CachedModules.made_at(one.made)[0].module
-  if m.cells.count > 0 or any(for e in m.externals.used() { e.convention != .puck }) { return false }
-  let symbol = Pir.find(of = &m, name = name) else { return false }
-  return Hidden.is_signed(&m, Pir.function(of = &m, symbol = symbol) else Pir.Function())
 }
 
 // Copies what stays of what the checker made at [place], which is [CachedModules.Made.whole] then. With [cleans] the

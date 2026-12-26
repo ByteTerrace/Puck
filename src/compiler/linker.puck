@@ -389,7 +389,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     var target = l.target
     target.upper = l.is_upper(name)
     b.make(&seen, l.names, l.terms.used(), f, target)
-    if not l.is_right(&m, text, &told) { return none }
+    if not l.is_right(text, &told) { return none }
     var piece = l.keep(&m, name, &made, true, what.row + 1)
     piece.differs = b.differs
     piece.points = any(for step in f.steps.each(m.steps.used()) { step.op == .call_pointer })
@@ -448,22 +448,11 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
   return l.keep(&m, name, &made, false, 0)
 }
 
-/// Tells that a step of the function [name] of [m], the last one on the bench, would tell of a secret, and behind which
-/// pass. One that hands a secret to another image came from a source that is right, and is no fault of the compiler.
-export positional fn tell_broken(l: &Linker, m: &Pir.Module, name: [u8], told: &Texts.Writer) {
+/// Tells that a step of the function [name], the last one on the bench, would tell of a secret, and behind which pass.
+export positional fn tell_broken(l: &Linker, name: [u8], told: &Texts.Writer) {
   let b = &l.bench
   told.write("SEC10 The steps of `")
   told.write(name)
-  if b.why == .handed and b.broke == "" {
-    if let to = first(for one in m.externals.used() where one.name == b.handed and one.convention == .puck { one }) {
-      told.write("` hand a secret to `")
-      told.write(Pir.text(of = &m, symbol = to.library))
-      told.write(".")
-      told.write(Pir.text(of = &m, symbol = to.symbol))
-      told.write("`, whose code stays in an image of its own, and no secret goes to another image. The code of a module goes along with what hands it a secret unless the module is `raw`, implements an interface or has a cell (`spec/secrets.md`)")
-      return
-    }
-  }
   told.write("` would tell of a secret: ")
   told.write(match b.why {
     asks { "a branch or the turns of a loop go by one" }
@@ -520,8 +509,8 @@ positional fn say_fault(name: [u8], chosen: Selection.Fault, made: &Emitter.Made
   told.write(")")
 }
 
-// Whether the function [name] of [m] was made. Otherwise [told] gets why not.
-positional fn is_right(l: &Linker, m: &Pir.Module, name: [u8], told: &Texts.Writer) -> bool {
+// Whether the function [name] was made. Otherwise [told] gets why not.
+positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
   let chosen = l.bench.chosen.fault
   let code = &l.bench.made.code
   if chosen == .none and code.fault == .none { return true }
@@ -536,7 +525,7 @@ positional fn is_right(l: &Linker, m: &Pir.Module, name: [u8], told: &Texts.Writ
   } else if chosen == .endless {
     l.tell_endless(name, &told)
   } else if chosen == .secret {
-    l.tell_broken(&m, name, &told)
+    l.tell_broken(name, &told)
   } else if chosen == .frame or code.fault == .frame {
     told.write("R008 The stack frame of `")
     told.write(name)
