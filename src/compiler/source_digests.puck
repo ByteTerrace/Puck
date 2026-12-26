@@ -195,6 +195,24 @@ positional fn kind_of(w: &Walk, one: Item) -> Grammar.SyntaxKind {
 
 positional fn is_type(kind: Grammar.SyntaxKind) -> bool { return kind == .Struct or kind == .Enum }
 
+// Whether two functions of a module have parameters of the same names in the same order.
+positional fn takes_same(w: &Walk, one: Item, other: Item) -> bool {
+  let tree = &w.tree_of(one.module)[0] else { return false }
+  let mine = tree.child(one.node, .Parameters)
+  let theirs = tree.child(other.node, .Parameters)
+  if mine == nowhere or theirs == nowhere { return false }
+  var a = wrap(mine + 1)
+  var b = wrap(theirs + 1)
+  while a < tree.node(mine).next and b < tree.node(theirs).next bound nowhere {
+    if tree.kind(a) != .Parameter or tree.kind(b) != .Parameter or tree.own_name(a, 0) != tree.own_name(b, 0) {
+      return false
+    }
+    a = tree.node(a).next
+    b = tree.node(b).next
+  }
+  return a >= tree.node(mine).next and b >= tree.node(theirs).next
+}
+
 // Has [extent] of what the module [module] declares as [name] count. Returns 1 + the first item that it is, or 0 if there
 // is none. A function for fixed-point numbers and the one for floats have one name, and both count.
 positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent) -> u32 {
@@ -208,7 +226,7 @@ positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent) -> u32 {
     if one.module != module { continue }
     if found == 0 {
       found = wrap(k + 1)
-    } else {
+    } else if not w.takes_same(one, w.items.get(found - 1) else Item()) {
       // Nothing here says which of them a call takes, and so which parameter an argument is for.
       one.is_asked = true
       if let first = &w.items.used()[found - 1] { first.is_asked = true }
@@ -998,7 +1016,12 @@ const pairs: [Pair] = [
     "module Game\nfn f() {}\nscript b() { x = 1 }\nscript c(a: &A) {\nx = 2\nf()\n}\nstate { a: [A; 1] }\nbegin {\nb()\na[0].c()\n}\n",
     true
   ),
-  // Two of one name, of which the second one has its parameters in another order.
+  // Two of one name with new names for what both take, and two of which the second one has them in another order.
+  (
+    "module Game\nstate { a: u32 = 0 }\ntick { a = f(x = 1, y = 2) }\nfn f(x: u8, y: u8) -> u32 { return x }\nfn f(x: u32, y: u32) -> u32 { return y }\n",
+    "module Game\nstate { a: u32 = 0 }\ntick { a = f(p = 1, q = 2) }\nfn f(p: u8, q: u8) -> u32 { return p }\nfn f(p: u32, q: u32) -> u32 { return q }\n",
+    true
+  ),
   (
     "module Game\nstate { a: u32 = 0 }\ntick { a = f(x = 1, y = 2) }\nfn f(x: u8, y: u8) -> u32 { return x }\nfn f(y: u32, x: u32) -> u32 { return x }\n",
     "module Game\nstate { a: u32 = 0 }\ntick { a = f(x = 1, y = 2) }\nfn f(x: u8, y: u8) -> u32 { return x }\nfn f(x: u32, y: u32) -> u32 { return y }\n",
