@@ -770,7 +770,11 @@ positional fn summary(a: &Answers.Answer, j: &Job, one: Place, folder: [u8]) -> 
   }
   let type = wrap(one.node + 1)
   let is = tree.kind(type)
-  let has_type = is == .NamedType or is == .RangedType or is == .ArrayType or is == .ViewType or is == .MaybeType
+  let has_type = is == .NamedType
+      or is == .RangedType
+      or is == .ArrayType
+      or is == .ViewType
+      or is == .MaybeType
       or is == .SecretType
   if kind == .Constant and has_type {
     let at = tree.span(type)

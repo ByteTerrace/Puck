@@ -1,0 +1,162 @@
+/// What the checks for secrets say of code that would tell of one (`spec/secrets.md`): each fault here is refused
+/// twice, by the back end, which looks at the steps behind each pass, and by the check of the bytes alone, with the
+/// back end switched off.
+///
+/// The functions are written as steps, so the checker of sources has no say: these are the faults that only a fault of
+/// the compiler can bring. What a source with the same faults is told is in `cases/refused`.
+raw module LeakTrials
+import Leaks
+import PassTrials
+import Secrecy
+
+// A jump by a bit of a secret, a table read at a secret byte, a comparison of two tags that leaves at the first
+// difference, a division of a secret, and a loop that turns as often as a secret says.
+const told: [u8] = """
+module told
+
+fn @jumps(%k: secret u64, %to: ptr 8) -> () effect sim {
+  %one = const u64 1
+  %zero = const u64 0
+  %bit = and %k, %one
+  %set = ne %bit, %zero
+  if %set {
+    store %one, %to + 0
+    yield
+  }
+  return
+}
+
+fn @looks(%k: secret u64, %table: ptr 256) -> (secret u8) effect sim {
+  %at = index %table, %k, 1
+  %b = load u8, %at + 0
+  return %b
+}
+
+fn @leaves(%a: ptr 16 hides [secret u8, 16], %b: ptr 16 hides [secret u8, 16]) -> (bool) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %count = const u64 16
+  %yes = const bool true
+  %i.3, %r.3 = loop bound 16 ends carry(%i: u64 = %zero, %r: bool = %yes) -> (u64, bool) {
+    %x = index %a, %i, 1
+    %y = index %b, %i, 1
+    %p = load u8, %x + 0
+    %q = load u8, %y + 0
+    %same = eq %p, %q
+    %i.2 = add %i, %one
+    %more = lt %i.2, %count
+    %on = and %more, %same
+    next %i.2, %same while %on
+  }
+  return %r.3
+}
+
+fn @divides(%k: secret u64, %n: u64) -> (secret u64) effect pure {
+  %one = const u64 1
+  %by = or %n, %one
+  %q = div %k, %by
+  return %q
+}
+
+fn @counts(%k: secret u64) -> (secret u64) effect pure {
+  %zero = const u64 0
+  %one = const u64 1
+  %some = lt %zero, %k
+  %all = if %some -> (u64) {
+    %i.3 = loop bound 4294967295 ends carry(%i: u64 = %zero) -> (u64) {
+      %i.2 = add %i, %one
+      %more = lt %i.2, %k
+      next %i.2 while %more
+    }
+    yield %i.3
+  } else {
+    yield %zero
+  }
+  return %all
+}
+"""
+
+// The back end refuses each as it came, and says what it does.
+example {
+  let jumps = PassTrials.watched(told, 0, .none, false, false, "")
+  jumps.read and jumps.is_broken and jumps.named and jumps.why == .asks and jumps.bytes == 0
+  let looks = PassTrials.watched(told, 1, .none, false, false, "")
+  looks.is_broken and looks.named and looks.why == .address and looks.bytes == 0
+  let leaves = PassTrials.watched(told, 2, .none, false, false, "")
+  leaves.is_broken and leaves.named and leaves.why == .asks and leaves.bytes == 0
+  let divides = PassTrials.watched(told, 3, .none, false, false, "")
+  divides.is_broken and divides.named and divides.why == .timing and divides.bytes == 0
+  let counts = PassTrials.watched(told, 4, .none, false, false, "")
+  counts.is_broken and counts.named and counts.why == .asks and counts.bytes == 0
+}
+
+// With the back end switched off, the check of the bytes refuses each by itself, for both targets.
+property(upper: bool) {
+  let jumps = PassTrials.watched(told, 0, .unguarded, false, upper, "")
+  jumps.read and not jumps.is_broken and jumps.leaks > 0 and jumps.leak == .jump and jumps.bytes == 0
+  let looks = PassTrials.watched(told, 1, .unguarded, false, upper, "")
+  looks.leaks > 0 and looks.leak == .address and looks.bytes == 0
+  let leaves = PassTrials.watched(told, 2, .unguarded, false, upper, "")
+  leaves.leaks > 0 and leaves.leak == .jump and leaves.bytes == 0
+  let divides = PassTrials.watched(told, 3, .unguarded, false, upper, "")
+  divides.leaks > 0 and divides.leak == .timing and divides.bytes == 0
+  let counts = PassTrials.watched(told, 4, .unguarded, false, upper, "")
+  counts.leaks > 0 and counts.leak == .jump and counts.bytes == 0
+}
+
+// What a pass would make of good steps if nothing held it back: an `and` of all answers that leaves the loop at the
+// first `false`, which is what `Loops.leave` does for a loop without secrets.
+const guarded: [u8] = """
+module guarded
+
+fn @same(%a: ptr 8 hides secret u64 by %n, %b: ptr 8 hides secret u64 by %n, %n: u64) -> (secret bool) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %yes = const bool true
+  %some = lt %zero, %n
+  %all = if %some -> (bool) {
+    %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: bool = %yes) -> (u64, bool) {
+      %x = index %a, %i, 8
+      %y = index %b, %i, 8
+      %p = load u64, %x + 0
+      %q = load u64, %y + 0
+      %t = eq %p, %q
+      %r.2 = and %r, %t
+      %i.2 = add %i, %one
+      %more = lt %i.2, %n
+      next %i.2, %r.2 while %more
+    }
+    yield %r.3
+  } else {
+    yield %yes
+  }
+  return %all
+}
+
+fn @kept(%k: secret u64) -> (secret u64) effect sim {
+  %own = stack 32 hides [secret u64, 4]
+  store %k, %own + 8
+  %back = load u64, %own + 8
+  return %back
+}
+"""
+
+// The steps are good, and the code that is made of them is too.
+property(upper: bool) {
+  let same = PassTrials.watched(guarded, 0, .none, false, upper, "")
+  same.read and not same.is_broken and same.leaks == 0 and same.bytes > 0
+  let kept = PassTrials.watched(guarded, 1, .none, false, upper, "")
+  not kept.is_broken and kept.leaks == 0 and kept.bytes > 0
+}
+
+// Without the guards the loop leaves early, and the check of the bytes refuses the jump that does it.
+property(upper: bool) {
+  let same = PassTrials.watched(guarded, 0, .unguarded, false, upper, "")
+  same.read and same.leaks > 0 and same.leak == .jump and same.bytes == 0
+}
+
+// A buffer that held a secret and is left so when the function returns is refused by the check of the bytes too.
+property(upper: bool) {
+  let kept = PassTrials.watched(guarded, 1, .unerased, false, upper, "")
+  kept.read and kept.leaks > 0 and kept.leak == .kept and kept.bytes == 0
+}

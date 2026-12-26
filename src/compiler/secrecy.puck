@@ -375,7 +375,7 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
     // A secret that goes into a buffer without a shape is held there from then on.
     let value = f.known(&c, reads[if op == .store or op == .store_lanes then 0 else 1] else nowhere)
     let to = f.known(&c, reads[if op == .store or op == .store_lanes then 1 else 0] else nowhere)
-    if value.secret and to.leads == .inside {
+    if value.secret and to.leads == .inside and not f.strict {
       let root = f.known(&c, to.root)
       if root.shape == 0 and not root.holds {
         var held = root
@@ -390,7 +390,7 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
     for k in 0..length(reads) {
       let param = own.params[k] else Pir.Param()
       let to = f.known(&c, reads[k])
-      if param.hides == 0 or to.leads != .inside { continue }
+      if param.hides == 0 or to.leads != .inside or f.strict { continue }
       let root = f.known(&c, to.root)
       if root.shape == 0 and not root.holds {
         var held = root

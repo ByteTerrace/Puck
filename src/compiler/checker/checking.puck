@@ -637,6 +637,7 @@ export struct Function {
   whole: u32 = nowhere          /// The function that it is an instance of, or [Pir.nowhere].
   kind: Kinds.Kind = .none      /// The type and
   lanes: u32 = 0                /// the number of lanes that it is for, where the `where` lists them,
+  hides: bool = false           /// and whether that type is the `secret` one of its kind,
   with: u32 = 0                 /// or a run of the types for those that are left open, and then it has no code.
   type: u32 = 0                 /// The name of the type in its body, or 0,
   span: u32 = 0                 /// and that of the number of lanes, or 0.

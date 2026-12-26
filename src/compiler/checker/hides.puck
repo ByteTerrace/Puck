@@ -206,6 +206,11 @@ export positional fn check(c: &Checking.Checking, own: Checking.Function) {
   let found = stack(Lists.List(Secrecy.Found))
   c.draft.secrets.find(&code, &c.module, outcomes.used(), [], false, &found)
   calls(&c, &found)
+  for at in c.draft.publics.used() {
+    if code.step(at).op == .store and c.draft.secrets.is_secret(code.stand(code.read_at(at, 0))) {
+      code.room.push(&found, Secrecy.Found(at = at, why = .stored))
+    }
+  }
   // The first in the order of the source is the one to mend.
   var first = Secrecy.Found(at = nowhere, why = .asks)
   var least = nowhere

@@ -31,6 +31,7 @@ import Regions
 import Rooms
 import Rules
 import Searches
+import Secrecy
 import Selection
 import Spans
 import StructCopies
@@ -65,6 +66,18 @@ export struct Bench {
   /// Whether the function on the bench has to do with a secret ([holds]). Every pass and every check that knows of
   /// secrets asks this first, so a function without any is made as if the language had none.
   hides: bool
+  /// Whether the passes treat a function with secrets as any other, and nobody looks at what they made of it. Only a
+  /// trial sets it, to see that the check of the bytes refuses by itself what comes of that (`LeakTrials`).
+  unguarded: bool
+  /// Whether the buffers that held a secret are left as they are when the function returns: for a trial too.
+  unerased: bool
+  /// The pass behind which a step of the function would tell of a secret, or nothing: "" before the first pass, where
+  /// the steps came so. [why] says what the step does.
+  broke: [u8]
+  is_broken: bool
+  why: Secrecy.Why
+  flow: Secrecy.Flow
+  rows: Lists.List(u32)
   members: Lists.List(Member)
   tables: Lists.List(Spans.Span)
 }
@@ -202,7 +215,27 @@ positional fn holds(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, b
   return false
 }
 
+// Looks at the steps of a function with secrets as they are behind the pass [stage], and notes the first pass that
+// left one which would tell of a secret (`spec/secrets.md`). [gives] is what the function returns.
+positional fn watch(b: &Bench, m: &Pir.Module, params: [Pir.Param], gives: [Pir.Outcome], stage: [u8]) {
+  if not b.hides or b.unguarded or b.is_broken { return }
+  let c = &b.code
+  b.flow.begin(&c.room)
+  b.flow.follow(&c, &m, params, b.rows.used())
+  let found = stack(Lists.List(Secrecy.Found))
+  b.flow.find(&c, &m, gives, b.rows.used(), true, &found)
+  let first = found.get(0) else { return }
+  b.is_broken = true
+  b.broke = stage
+  b.why = first.why
+}
+
 // Runs all passes over [body], and shows in it what they made. Returns `false` if there is no room.
+//
+// A function with secrets gets no pass that makes a jump of a choice, leaves a loop early, joins what lies side by side
+// in memory into one wider number, or takes a buffer out of the frame: each could make its time or the memory that it
+// touches depend on a secret, and [watch] would refuse the function for it. What such a function is made of is then
+// what the source says, with equal values named once and what nobody reads taken out.
 positional fn pass(
   b: &Bench,
   m: &Pir.Module,
@@ -211,6 +244,7 @@ positional fn pass(
   upper: bool,
   is_shared: bool,
   body: &Pir.Body,
+  gives: [Pir.Outcome],
 ) -> bool {
   let c = &b.code
   c.arena.reset_keeping(to = 0, spare = Edited.between)
@@ -218,31 +252,45 @@ positional fn pass(
   Edited.forget(&c, &b.written, false)
   Edited.empty(&b.members, false)
   Edited.empty(&b.tables, false)
+  Edited.empty(&b.rows, false)
   c.read(&body)
   for k in 0..c.steps.count {
     let row = c.steps.used()[k] else { break }
     let number = b.member(&m, names, row)
     if let step = &c.steps.used()[k] { step.member = number }
   }
+  let plain = not b.hides or b.unguarded
+  b.is_broken = false
+  b.broke = ""
+  if b.hides and not b.unguarded {
+    for one in names { c.room.push(&b.rows, if one.what == .function then sat(one.row + 1) else 0) }
+  }
+  b.watch(&m, body.params, gives, "")
   Regions.carry(&c)
   Loops.share(&c)
   Loops.unroll(&c, false)
-  let _ = Loops.leave(&c)
-  let _ = Guards.split(&c)
-  b.turn_loops(terms, body.params, upper, is_shared)
-  FourWords.run(&c, is_shared)
+  b.watch(&m, body.params, gives, "Loops.unroll")
+  if plain {
+    let _ = Loops.leave(&c)
+    let _ = Guards.split(&c)
+    b.turn_loops(terms, body.params, upper, is_shared)
+    FourWords.run(&c, is_shared)
+  }
   Unused.remove(&c)
   Loops.unroll(&c, true)
-  if Limits.may_spend(&c) {
+  if plain and Limits.may_spend(&c) {
     // How a loop goes on is plain once its exits are threaded.
     Regions.thread(&c)
     if Limits.spend(&c) { Unused.remove(&c) }
   }
   Counters.join(&c)
   Regions.thread(&c)
-  Guards.lift(&c)
-  Regions.choose(&c)
-  Searches.settle(&c)
+  b.watch(&m, body.params, gives, "Regions.thread")
+  if plain {
+    Guards.lift(&c)
+    Regions.choose(&c)
+    Searches.settle(&c)
+  }
   if any(for step in body.steps { step.op == .lanes_squeeze }) {
     b.differs = true
     if not upper { let _ = Packs.lower(&c) }
@@ -258,6 +306,7 @@ positional fn pass(
   given.tables = b.tables.used()
   Values.number(&c, &given, &found, &b.loop.facts)
   Unused.remove(&c)
+  b.watch(&m, body.params, gives, "Values.number")
   // Places are compared by their addresses, so equal ones have one name before this. What it leaves of buffers and of
   // structs is for the two behind it. Other threads may look at what code of a node writes, one word after the other.
   if Contents.run(&c, body.params, is_shared) {
@@ -265,21 +314,29 @@ positional fn pass(
     Values.number(&c, &given, &found, &b.loop.facts)
     Unused.remove(&c)
     // A side that read what a register has costs nothing now.
-    Regions.choose(&c)
+    if plain { Regions.choose(&c) }
   }
-  let _ = Rooms.run(&c)
-  // Numbers that memory held are chosen now.
-  FourWords.run(&c, is_shared)
+  b.watch(&m, body.params, gives, "Contents.run")
+  if plain {
+    let _ = Rooms.run(&c)
+    // Numbers that memory held are chosen now.
+    FourWords.run(&c, is_shared)
+  }
   Unused.remove(&c)
-  if Packed.whole(&c) { Unused.remove(&c) }
-  if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
+  if plain {
+    if Packed.whole(&c) { Unused.remove(&c) }
+    if StructCopies.run(&c, is_shared, if upper then 64 else 32) { b.differs = true }
+  }
   Regions.group(&c)
-  Packed.widen(&c)
-  if Packed.tabulate(&c, false) {
-    b.differs = true
-    if upper { let _ = Packed.tabulate(&c, true) }
+  if plain {
+    Packed.widen(&c)
+    if Packed.tabulate(&c, false) {
+      b.differs = true
+      if upper { let _ = Packed.tabulate(&c, true) }
+    }
   }
   Regions.count_reached(&c)
+  b.watch(&m, body.params, gives, "Regions.group")
   if not Edited.write(&c, 0, &b.written) { return false }
   body.steps = b.written.steps.used()
   body.values = b.written.values.used()
@@ -303,7 +360,7 @@ export positional fn passed(
 ) -> bool {
   if not Pir.show(of = &m, function = f, to = &to) { return false }
   b.hides = holds(&m, names, f, &to)
-  return b.pass(&m, names, terms, target.upper, f.effect == .node, &to)
+  return b.pass(&m, names, terms, target.upper, f.effect == .node, &to, f.gives.each(m.outcomes.used()))
 }
 
 /// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and
@@ -336,8 +393,13 @@ export positional fn make(
     s.fault = .endless
     return
   }
+  if b.is_broken {
+    s.fault = .secret
+    return
+  }
   s.b = body
   s.hides = b.hides
+  s.unerased = b.unerased
   s.choose_shown(&m)
   if s.fault != .none { return }
   s.show(ordered = f.effect == .node, to = &made.function)

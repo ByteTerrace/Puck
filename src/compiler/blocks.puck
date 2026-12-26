@@ -23,6 +23,7 @@
 /// `spec/abi.md` says.
 module Blocks
 import Edited
+import Hidden
 import Inliner
 import KeptSteps
 import Kinds
@@ -315,13 +316,15 @@ positional fn place_for(type: Pir.Type, end: u32) -> u32 {
 positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
   let params = (w.body.regions[0] else Pir.Region()).params
   let at = w.parts.count
+  // What takes or gives a secret says so of each number by itself (`spec/secrets.md`): it stays as it is.
+  let signed = Hidden.is_signed(&m, f)
   var k: u32 = 0
   while k < params.count bound nowhere {
     let first = (w.body.values[wrap(params.at + k)] else Pir.Value()).type
     var words = words_of(first)
     var bytes = bytes_of(first)
     var count: u32 = 1
-    while wrap(k + count) < params.count bound nowhere {
+    while not signed and wrap(k + count) < params.count bound nowhere {
       let value = wrap(params.at + k + count)
       if not Pir.joins(&w.body, value) { break }
       let type = (w.body.values[value] else Pir.Value()).type
@@ -342,7 +345,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     wrap(words += words_of(one.type))
     bytes = wrap(place_for(one.type, bytes) + bytes_of(one.type))
   }
-  if words >= least_given {
+  if words >= least_given and not signed {
     own.gives = bytes
     own.changes = true
   }
@@ -369,14 +372,24 @@ positional fn raise(w: &Work, m: &Pir.Module, keys: &KeptSteps.Keys) {
 
 // ---- One function
 
+// The function that [symbol] names, or one that takes and gives nothing where it is of another module.
+positional fn callee(w: &Work, m: &Pir.Module, symbol: u32) -> Pir.Function {
+  let row = (w.all[symbol] else Own()).row
+  return m.functions.get(i64(row) - 1) else Pir.Function()
+}
+
 positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Module, own: Own) {
   c.renew(&to)
   c.read(&w.body)
   Regions.carry(&c)
   Regions.thread(&c)
-  Regions.choose(&c)
+  // A choice by a secret has no jump, so one that holds a secret keeps its choices as they are.
+  let hides = any(for s in w.body.steps {
+    (s.op == .stack and s.shape != 0) or (s.op == .call and Hidden.is_signed(&m, callee(&w, &m, s.symbol)))
+  })
+  if not hides { Regions.choose(&c) }
   Unused.remove(&c)
-  for region in 0..c.regions.count { divide(&c, region) }
+  if not hides { for region in 0..c.regions.count { divide(&c, region) } }
   w.homes = c.room.zeros(c.values.count)
   w.aims = c.room.zeros(c.values.count)
   w.others = c.room.zeros(c.values.count)

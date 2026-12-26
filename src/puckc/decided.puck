@@ -68,6 +68,7 @@ positional fn word_of(limit: Inliner.Limit) -> [u8] {
     growth_of_leaf { "growth_of_leaf" }
     aside { "aside" }
     part { "part" }
+    secret { "secret" }
   }
 }
 

@@ -61,6 +61,7 @@ export enum Fault: u32 {
   kind = 3             /// A kind that no processor here works on.
   frame = 4            /// A buffer that does not fit a frame.
   endless = 5          /// The rules of the operators do not come to an end ([Edited.Code.endless]).
+  secret = 6           /// A step would tell of a secret (`Backend.Bench.broke`).
 }
 
 export struct Note {
@@ -179,6 +180,7 @@ export struct Work {
   buffers: Lists.List(u32)
   /// Whether the function has to do with secrets, which whoever begins it says ([Hidden.is_signed]).
   hides: bool
+  unerased: bool             /// Whether no buffer is erased before a return: only a trial says so (`LeakTrials`).
   hidden: Lists.List(Operations.Hidden)  /// The secret bytes of its buffers, as the source declares them.
   /// The buffers that are erased before each return: those that the source declares to hold a secret, and the [kept]
   /// ones, the steps that whoever begins it found a secret to go into.
@@ -3366,7 +3368,7 @@ positional fn buffer_bytes(step: Pir.Step) -> u32 {
 positional fn leave(s: &Work, step: Pir.Step) {
   // No secret outlives the function in a buffer of its frame: zeros go over each, as when it was made.
   for one in s.erased.used() {
-    s.add(Operations.Operation(number = wrap(i32(one.buffer)), code = .buffer), [], [])
+    if not s.unerased { s.add(Operations.Operation(number = wrap(i32(one.buffer)), code = .buffer), [], []) }
   }
   let entry = s.b.regions[0] else { return }
   let takes = stack(Lists.List(Kinds.Kind))

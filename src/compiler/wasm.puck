@@ -336,6 +336,10 @@ positional fn put_functions(
       l.tell_endless(Pir.text(of = &m, symbol = f.name), &told)
       return false
     }
+    if l.bench.is_broken {
+      l.tell_broken(Pir.text(of = &m, symbol = f.name), &told)
+      return false
+    }
     WasmCode.write(&c, f, &body, &w.codes)
     if c.refusal != "" {
       told.write("WEB01 Function `@")

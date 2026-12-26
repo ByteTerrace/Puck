@@ -110,7 +110,7 @@ positional fn is_told(c: &Checking.Checking, node: u32, name: [u8]) -> bool {
 }
 
 // The types that a `where` lists.
-struct Listed { kinds: [Kinds.Kind; 16] count: u32 = 0 }
+struct Listed { kinds: [Kinds.Kind; 16] hides: [bool; 16] count: u32 = 0 }
 
 // Whether a parameter of the function [node] says `float32`.
 positional fn floats(c: &Checking.Checking, node: u32) -> bool {
@@ -281,33 +281,37 @@ positional fn list(c: &Checking.Checking, at: u32, own: Checking.Function, node:
       if is_group and (group == "integer" or group == "signed" or group == "unsigned" or group == "number") {
         for kind in wholes {
           let is_so = group == "integer" or group == "number" or (group == "signed") == kind.is_signed()
-          if is_so and not (is_wide and kind.bytes() > 16) { add(&all, kind) }
+          if is_so and not (is_wide and kind.bytes() > 16) { add(&all, kind, false) }
         }
       }
       if is_group and (group == "fractional" or group == "number") {
-        for kind in fractions { if not (is_ranged and kind == .float32) { add(&all, kind) } }
+        for kind in fractions { if not (is_ranged and kind == .float32) { add(&all, kind, false) } }
       }
       var one = first
       while all.count == 0 or one != first bound nowhere {
         if one == nowhere { break }
-        let kind = c.kind_named(one)
+        // `secret u8` is a type of its own beside `u8`: whole numbers of up to 128 bits can be one.
+        let hides = c.kind(one) == .SecretType
+        let kind = c.kind_named(if hides then c.part(one, 0) else one)
         let is_known = any(for k in 0..length(wholes) { wholes[k] == kind })
-            or any(for k in 0..length(fractions) { fractions[k] == kind })
-        if not is_known or any(for k in 0..min(all.count, 16) { all.kinds[k] == kind }) {
+            or (not hides and any(for k in 0..length(fractions) { fractions[k] == kind }))
+        let is_twice = any(for k in 0..min(all.count, 16) { all.kinds[k] == kind and all.hides[k] == hides })
+        if not is_known or is_twice or (hides and kind.bytes() > 16) {
           TellCalls.choices(&c, part, if is_known then .repeated else if c.count(part) > 1 then .group else .list)
         }
-        add(&all, kind)
+        add(&all, kind, hides)
         one = c.after(part, one)
       }
     }
     part = c.after(node, part)
   }
-  if row.type == 0 { add(&all, alone) }
+  if row.type == 0 { add(&all, alone, false) }
   if not c.goes_on() { return }
   for k in 0..min(all.count, 16) {
     for n in low..min(high, 4) + 1 {
-      row.name = called(&c, own.name, all.kinds[k], n)
+      row.name = called(&c, own.name, all.kinds[k], n, all.hides[k])
       row.kind = all.kinds[k]
+      row.hides = all.hides[k]
       row.lanes = n
       if c.meaning(row.name).means != .nothing { c.stop(.versions_that_a_call_can_tell_apart, node) }
       c.mean(row.name, .function, c.kept.put(&c.functions, row))
@@ -315,18 +319,21 @@ positional fn list(c: &Checking.Checking, at: u32, own: Checking.Function, node:
   }
 }
 
-positional fn add(to: &Listed, kind: Kinds.Kind) {
+positional fn add(to: &Listed, kind: Kinds.Kind, hides: bool) {
   if to.count >= 16 { return }
   to.kinds[to.count] = kind
+  to.hides[to.count] = hides
   to.count += 1
 }
 
-// The name `f'u32x3` of the version for [kind] and [lanes] of the function [name].
-positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: u32) -> u32 {
+// The name `f'u32x3` of the version for [kind] and [lanes] of the function [name], and `f'u8'secret` of the one for a
+// type that [hides].
+positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: u32, hides: bool) -> u32 {
   let line = stack(Lists.List(u8))
   c.kept.push_all(&line, c.names.text(name))
   c.kept.push(&line, '\'')
   c.kept.push_all(&line, kind.name())
+  if hides { c.kept.push_all(&line, "'secret") }
   if lanes != 0 {
     c.kept.push(&line, 'x')
     c.kept.push_number(&line, lanes)
@@ -338,10 +345,12 @@ positional fn called(c: &Checking.Checking, name: u32, kind: Kinds.Kind, lanes: 
 /// them.
 export positional fn again(c: &Checking.Checking, at: u32) {
   c.chosen = nowhere
+  c.hides = 0
   c.span = Checking.Span()
   let own = c.functions.get(at) else { return }
   if own.whole == nowhere { return }
   c.chosen = at
+  if own.hides { c.hides = own.type }
   c.span = Checking.Span(name = own.span, lanes = own.lanes)
   if own.type != 0 { c.mean(own.type, .kind, Kinds.number(own.kind)) }
   if own.span != 0 { c.mean(own.span, .lanes, own.lanes) }

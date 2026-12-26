@@ -141,6 +141,7 @@ export struct Linker {
   /// function taken all the same: for whoever asks what a pass does to code with secrets. [leaks] counts them.
   leaks_told: bool
   leaks: u32
+  leak: Leaks.Why                /// What the first of them does, of the function that was made last.
   said_leaks: Lists.List(u8)
   crew: Crews.Crew               /// The threads for [CodeAhead], if somebody lends some.
   ahead: &[bool]                 // Of each function, by its row, whether the store has it only since [CodeAhead].
@@ -433,6 +434,31 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
   return l.keep(&m, name, &made, false, 0)
 }
 
+/// Tells that a step of the function [name], the last one on the bench, would tell of a secret, and behind which pass.
+export positional fn tell_broken(l: &Linker, name: [u8], told: &Texts.Writer) {
+  let b = &l.bench
+  told.write("SEC10 The steps of `")
+  told.write(name)
+  told.write("` would tell of a secret: ")
+  told.write(match b.why {
+    asks { "a branch or the turns of a loop go by one" }
+    address { "an index or an address is made from one" }
+    timing { "an operation takes one whose time depends on its operands" }
+    handed { "one is handed to a function that takes it as public" }
+    returned { "one is returned as public" }
+    stored { "one is written to memory that is public" }
+    through { "a function is called by its address where one is at hand" }
+  })
+  if b.broke == "" {
+    told.write(". They came so: a function that leaves a type open was given a secret for it, or the checker let it through, which is a fault of puckc")
+  } else {
+    told.write(". The pass `")
+    told.write(b.broke)
+    told.write("` or one before it made them so, which is a fault of puckc")
+  }
+  told.write(" (`spec/secrets.md`)")
+}
+
 /// Tells that the rules came to no end in the function [name], the last one on the bench.
 export positional fn tell_endless(l: &Linker, name: [u8], told: &Texts.Writer) {
   l.endless = l.room.copy(name)
@@ -484,6 +510,8 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
     told.write("`; use `float32` or convert on the GPU")
   } else if chosen == .endless {
     l.tell_endless(name, &told)
+  } else if chosen == .secret {
+    l.tell_broken(name, &told)
   } else if chosen == .frame or code.fault == .frame {
     told.write("R008 The stack frame of `")
     told.write(name)
@@ -972,6 +1000,7 @@ positional fn admit(l: &Linker, m: &Pir.Module, made: Piece, told: &Texts.Writer
   let leaks = stack(Lists.List(Leaks.Finding))
   if l.is_tight(&m, made, &leaks) { return true }
   wrap(l.leaks += leaks.count)
+  l.leak = (leaks.get(0) else Leaks.Finding(at = 0, why = .endless)).why
   if not l.leaks_told {
     l.tell_leak(&m, made, leaks.get(0) else Leaks.Finding(at = 0, why = .endless), &told)
     return false

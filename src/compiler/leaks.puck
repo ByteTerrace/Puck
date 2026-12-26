@@ -490,9 +490,12 @@ positional fn reads_secret(w: &Work, code: &Code, s: Spot, size: u8) -> bool {
   if w.is_shown(0, s.thing) { return true }
   let end = sat(s.at + size)
   if not t.is_buffer { return if s.exact then declares(&code, t, s.at, end, false) else t.hides != .nothing }
+  // A buffer whose type says where its secrets lie is read by that, as what a parameter shows is: a secret that an
+  // index puts there is taken to land where the type has secrets, which the checker proves of the source.
+  if t.declared { return if s.exact then declares(&code, t, s.at, end, false) else t.hides != .nothing }
   let held = w.dirt_of(0, t.buffer)
-  if not s.exact { return held != 0 or (t.declared and t.hides != .nothing) }
-  return held & words_of(t.bytes, s.at, end, false) != 0 or (t.declared and declares(&code, t, s.at, end, false))
+  if not s.exact { return held != 0 }
+  return held & words_of(t.bytes, s.at, end, false) != 0
 }
 
 // What a read of [size] bytes at [s] gives.
@@ -823,7 +826,13 @@ positional fn step(w: &Work, code: &Code, found: &Lists.List(Finding), nth: u32)
   let first = operand(r, i, 0)
   let second = operand(r, i, 1)
   if name == address_of {
-    if let to = general(first, i) { w.set_register(0, to, w.address(s, i)) }
+    if let to = general(first, i) {
+      // `lea rsp, [rsp - n]` makes room in the frame and leaves the flags: the stack pointer stays one, also where a
+      // buffer begins at its new place.
+      let base = if i.base == Instructions.no_register then Held() else w.register(0, i.base)
+      let moves = to == rsp and base.sort == .frame and i.index == Instructions.no_register
+      w.set_register(0, to, if moves then Held(at = wrap(base.at + i.disp), sort = .frame) else w.address(s, i))
+    }
     return
   }
   // The instructions that give zeros whatever their operands hold.

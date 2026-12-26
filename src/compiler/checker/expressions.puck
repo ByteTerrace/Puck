@@ -5022,6 +5022,7 @@ export positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
     let count = count_of(&c, c.part(node, 1), Records.most_elements(&c, of.type))
     return if c.goes_on() then c.entered(Types.Type(form = .array, of = of.type, count = count)) else 0
   }
+  if c.kind(node) == .SecretType { return said(&c, node).type }
   if c.kind(node) != .Name and c.kind(node) != .Select { return 0 }
   let what = c.meant(node)
   if what.means == .later { c.follow(what.why, node) }
@@ -5030,7 +5031,14 @@ export positional fn type_named(c: &Checking.Checking, node: u32) -> u32 {
     let vector = Lanes.named(c.word(node, 0))
     return if vector.lanes > 1 then c.plain_of(vector) else 0
   }
-  return if what.means == .kind then c.plain(c.kind_named(node)) else 0
+  return if what.means == .kind then kind_type(&c, node, c.kind_named(node)) else 0
+}
+
+// The type of the numbers of [kind] that the name [node] stands for: the secret one where it is the name that the
+// instance of a function at hand has for a secret type.
+positional fn kind_type(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> u32 {
+  if c.hides == 0 or c.kind(node) != .Name or not names_hidden(&c, c.word(node, 0)) { return c.plain(kind) }
+  return c.entered(Types.Type(form = .plain, kind = kind, lanes = 1, marks = .secret))
 }
 
 // The type [node] names of what is read or written as one number.
@@ -5768,6 +5776,7 @@ positional fn of_family(c: &Checking.Checking, name: u32, want: Checking.Want, n
 // The type that the expression [node] names, or 0 if it names none.
 positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
+  if kind == .SecretType { return (nested_said(&c, node) else Checking.Said()).type }
   if kind == .Name or kind == .Select {
     let what = c.meant(node)
     if what.means == .type { return (c.structs.get(what.at) else Checking.Struct()).type }
@@ -5778,7 +5787,7 @@ positional fn type_in(c: &Checking.Checking, node: u32) -> u32 depth Checking.mo
     if is_beyond and what.means == .nothing and not c.is_shown(c.word(node, 0)) { c.follow(.fault, node) }
     let own = c.kind_named(node)
     let is_plain = what.means == .kind and (own.is_integer() or own.is_fixed() or own == .bool)
-    return if is_plain then c.plain(own) else 0
+    return if is_plain then kind_type(&c, node, own) else 0
   }
   if kind == .List and c.count(node) == 1 {
     let of = given_type(&c, c.first(node))

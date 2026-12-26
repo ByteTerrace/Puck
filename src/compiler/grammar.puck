@@ -770,8 +770,13 @@ positional fn name(p: &Parser, what: [u8], sample: [u8]) {
 positional fn names(p: &Parser, what: [u8], called: bool) {
   while true bound Views.most {
     let one = p.mark()
+    // `where B in u8, secret u8`: the second is the type whose numbers nothing may tell of.
+    let hides = not called and p.secret_type()
+    if hides { p.take() }
+    let inner = p.mark()
     p.one_name(what, "name")
-    p.close(one, .Name)
+    p.close(inner, .Name)
+    if hides { p.close(one, .SecretType) }
     p.drop_name()
     if called and not p.fresh and p.accept(.OpenParen) { p.need(.CloseParen) }
     if p.constrains() or not p.accept(.Comma) { break }
@@ -1160,6 +1165,12 @@ positional fn nested_operand(p: &Parser, negates: bool) depth max_depth bound Vi
   if negates { let _ = p.climb(compares - 1) } else { p.prefix() }
 }
 
+// Whether the word `secret` here says of the type behind it that its numbers are secrets, as in `secret u8`: a name
+// that stands on the same line and is no word of the language. A variable may be called `secret` too.
+positional fn secret_type(p: &Parser) -> bool {
+  return p.word == "secret" and p.next == .Name and not p.next_fresh and not is_reserved(p.text(wrap(p.at + 1)))
+}
+
 // Parses a value, and then the members, calls and indices after it.
 positional fn postfix(p: &Parser) {
   let from = p.mark()
@@ -1179,6 +1190,10 @@ positional fn postfix(p: &Parser) {
     p.take()
     callable = true
     p.close(from, .Dotted)
+  } else if kind == .Name and p.word == "secret" and p.secret_type() and p.follows_bracket() {
+    // `Hasher(secret u8)` and `stack([secret u8; 32])`: a type where a value stands.
+    p.type_of(false)
+    return
   } else if kind == .Name and p.word != "if" and p.starts_expr() {
     p.take()
     p.close(from, .Name)
@@ -1363,7 +1378,7 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
   } else if p.kind != .Name or is_reserved(p.word) {
     p.wants("a type", "fixed64")
     p.close(from, .Missing)
-  } else if p.word == "secret" and p.next == .Name {
+  } else if p.secret_type() {
     // `secret u8`: a number that nothing may tell of.
     p.take()
     let inner = p.mark()
@@ -1471,7 +1486,7 @@ positional fn lacks_name(p: &Parser) -> bool {
   if p.kind == .Ampersand or p.kind == .OpenBracket { return true }
   // A word such as `let` is no type, and who took it for one would read nothing.
   if p.kind != .Name or p.next == .Colon or is_reserved(p.word) { return false }
-  if p.word == "secret" and p.next == .Name { return true }
+  if p.secret_type() { return true }
   let first = p.word[0] else { return false }
   // A vector such as `u32x4` goes by the kind of its lanes.
   let kind = first(for k in 1..length(p.word) where p.word[k] == 'x' { p.word[0..k] }) else p.word
