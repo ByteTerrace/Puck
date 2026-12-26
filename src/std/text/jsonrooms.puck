@@ -197,7 +197,7 @@ const usual_text: u64 = 512
 ///
 ///     pieces.add(bytes, &supply)
 ///     while true bound Views.most {
-///       let one = pieces.next() else { break }
+///       let one = pieces.next(false) else { break }
 ///       let r = stack(Json.Reader(text = one))
 ///       ...
 ///     }

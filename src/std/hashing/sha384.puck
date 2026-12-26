@@ -131,8 +131,8 @@ fn schedule_four(data: [u8; 4 * block_bytes], w: &[u64; 4 * rounds]) {
   }
 }
 
-// Compresses the complete blocks of [data] into [words] and returns the tail.
-fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
+// Does [compress] for as many blocks as go by four, and returns what is left.
+fn compress_fours(words: &[u64; state_words], data: [u8]) -> [u8] {
   let w = stack([u64; 4 * rounds])
   var rest = data
   while length(rest) >= 4 * block_bytes bound Views.most {
@@ -140,16 +140,48 @@ fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
     for lane in 0..4 { rounds_of(words = &words, w = w, lane = lane) }
     rest = rest[4 * block_bytes..]
   }
+  return rest
+}
+
+// Compresses the complete blocks of [data] into [words] and returns the tail.
+fn compress(words: &[u64; state_words], data: [u8]) -> [u8] {
+  let w = stack([u64; rounds])
+  var rest = data
   while length(rest) >= block_bytes bound 4 {
     let block = rest[0..block_bytes]
-    for i in 0..block_words { w[4 * i] = bswap(load(u64, block[i * word_bytes..])) }
+    for i in 0..block_words { w[i] = bswap(load(u64, block[i * word_bytes..])) }
     // The schedule (6.4.2, step 1). The word made last is added last, so that the rest of the sum does not wait for it.
     for t in block_words..rounds {
-      w[4 * t] = wrap(
-        w[4 * (t - 16)] + stretched_early(w[4 * (t - 15)]) + w[4 * (t - 7)] + stretched_late(w[4 * (t - 2)]),
-      )
+      w[t] = wrap(w[t - 16] + stretched_early(w[t - 15]) + w[t - 7] + stretched_late(w[t - 2]))
     }
-    rounds_of(words = &words, w = w, lane = 0)
+    var a = words[0]
+    var b = words[1]
+    var c = words[2]
+    var d = words[3]
+    var e = words[4]
+    var f = words[5]
+    var g = words[6]
+    var h = words[7]
+    for i in 0..rounds {
+      let t1 = wrap(h + mixed_e(e) + ((e & f) ^ (~e & g)) + k[i] + w[i])
+      let t2 = wrap(mixed_a(a) + ((a & b) ^ (a & c) ^ (b & c)))
+      h = g
+      g = f
+      f = e
+      e = wrap(d + t1)
+      d = c
+      c = b
+      b = a
+      a = wrap(t1 + t2)
+    }
+    wrap(words[0] += a)
+    wrap(words[1] += b)
+    wrap(words[2] += c)
+    wrap(words[3] += d)
+    wrap(words[4] += e)
+    wrap(words[5] += f)
+    wrap(words[6] += g)
+    wrap(words[7] += h)
     rest = rest[block_bytes..]
   }
   return rest
@@ -160,6 +192,22 @@ export fn hash(data: [u8], out: &[u8; digest_bytes]) {
   let h = stack(Hasher)
   h.update(data)
   h.finish(out)
+}
+
+workload short(n: u32 in 20..=60) {
+  let out = stack([u8; digest_bytes])
+  hash(data = stack([u8; 60])[0..n], out = &out)
+}
+
+// What a signature is over.
+workload usual(n: u32 in 100..=300) {
+  let out = stack([u8; digest_bytes])
+  hash(data = stack([u8; 300])[0..n], out = &out)
+}
+
+workload long(n: u32 in 3900..=4096) {
+  let out = stack([u8; digest_bytes])
+  hash(data = stack([u8; 4096])[0..n], out = &out)
 }
 
 /// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
@@ -185,6 +233,8 @@ export fn update(h: &Hasher, data: [u8]) {
     let _ = compress(words = h.state, data = h.buffer)
     rest = rest[length(room)..]
   }
+  // Fewer blocks do not pay for the room of four schedules, nor for words that stand apart.
+  if length(rest) >= 4 * block_bytes { rest = compress_fours(words = h.state, data = rest) }
   let over = compress(words = h.state, data = rest)
   let left = length(over) % block_bytes
   Views.copy(to = h.buffer, from = over[0..left])

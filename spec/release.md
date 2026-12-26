@@ -10,8 +10,8 @@ The root, publishers and nodes use separate keys under `ecdsa-p384-sha384` (P-38
   scalar. A key's name (owner, `NodeId`, lease signer) is the SHA-256 of those 97 bytes, while `signer` in a manifest or
   build association is the SHA-256 of the entire signed certificate text.
 - Coordinates and scalars occupy 48 unsigned big-endian bytes each, including leading zeros. A signature is IEEE P1363
-  `r ‖ s` (96 bytes, 192 lowercase hex digits in text). For subgroup order `n`, require `1 ≤ r, s < n` (`REL20`, `INP20`).
-  Signers write `min(s, n − s)`. Readers reject high S before verifying (`REL19`, `INP19`). Names hash the signature too,
+  `r ‖ s` (96 bytes, 192 lowercase hex digits in text). For subgroup order `n`, require `1 ≤ r, s < n` (`REL20`).
+  Signers write `min(s, n − s)`. Readers reject high S before verifying (`REL19`). Names hash the signature too,
   so accepting both forms would give a head two names and break the next parent link.
 
 ## 1. The manifest

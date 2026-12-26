@@ -473,8 +473,8 @@ example {
   not is_zen(0) and not is_modelled(0, false) and not is_modelled(0, true)
 }
 
-// The name that the processor gives itself.
-positional fn brand(r: &Supplies.Supply) -> [u8] {
+/// The name that the processor gives itself.
+export positional fn brand(r: &Supplies.Supply) -> [u8] {
   if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000004 { return "a processor without a name" }
   let text: &[u8] = r.zeros(48)
   for k in 0..3u32 {

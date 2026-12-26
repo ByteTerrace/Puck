@@ -4,7 +4,6 @@ raw module Signing
 import Arenas
 import Lists
 import Os
-import Papers
 import Paths
 import Pe
 import Shell

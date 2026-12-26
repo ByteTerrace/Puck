@@ -4,7 +4,7 @@
 # (Zen 2), then a name. "-" was not timed. Under it the bytes of the whole loop,
 # and its source without the last three instructions, which every loop has: lea rdi, [rdi+0x28]; sub ebx, 1; jne to the start.
 # The Deck timed them on 2026-12-22: 256 turns a walk over zeroed places of 40 bytes, 4 walks a sample, less a call without walks; the middle of two runs, which are 0.1 % apart in most
-# loops and 18 % at most (8 cmp r,imm32). The Steam Machine timed them that evening in the same way: the mean of two runs, 0.3 % apart in most loops and 2 % at most (2 stores). r12, r13, r14 and r15 hold 1, 2, 3 and 65536. What timed them is design/prices on the branch deck-prices-tools, which does not land.
+# loops and 18 % at most (8 cmp r,imm32). The Steam Machine timed them that evening in the same way: the mean of two runs, 0.3 % apart in most loops and 2 % at most (2 stores). r12, r13, r14 and r15 hold 1, 2, 3 and 65536. What timed them is not in this repository.
 # x86/model holds the models to them: the mean error of each may not be greater than on the day its loops were timed. Who mends a model writes what it says now.
 
 ## A store takes an ALU for a cycle beside its store unit; a load or a nop does not.

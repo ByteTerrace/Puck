@@ -52,7 +52,7 @@ name appears in fault messages.
 Bodies travel into callers unless the module is raw, implements an interface, has a
 cell or calls code whose body cannot travel.
 
-[PUCKIFC v17](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v20](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
@@ -188,7 +188,7 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 [Seal all due inputs](input.md#5-ports) before running any tick.
 
 1. Switch to the prepared plan before sealing input. Migrate into a fresh arena
-   unless the worker already did so. On `PLN20`, keep the running plan and arena,
+   unless the worker already did so. If `migrate` refuses, keep the running plan and arena,
    [report refusal](input.md#6-prepare-switch-and-report) and seal without switching.
    Co-edited worlds switch atomically.
 2. Stage `prev` copies in a copy of `_world` and validate it. If a present slot is
@@ -259,7 +259,7 @@ Each program starts with `u32 count`, then `count` operations. Each starts with 
 | 2 `sext` / 3 `zext` | `u32 from, u32 to, u32 count, u8 from_size, u8 to_size, u16 0` | sign-/zero-extend `count` ints (`1,2,4,8,16` → wider `2,4,8,16,32`) |
 | 4 `shrink` | `u32 old_pool, u32 old_capacity, u32 new_capacity, str path` | refuse switch if any slot `≥ new_capacity` is live |
 | 5 `nullh` | `u32 new_block` | zero handles beyond their pool's new capacity |
-| 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | call `migrate(old, new, env)`; return 1 refuses switch (`PLN20`) |
+| 7 `call` | `u32 new_block, u32 old_offset, u32 old_size` | call `migrate(old, new, env)`; return 1 refuses the switch, and the reason is logged |
 | 8 `begin` | `u32 new_block, u32 ordinal` | call `ordinal` at start of this tick (§4) |
 | 9 `unless` | `u32 from, u32 size, u64 number, u32 ops` | skip next `ops` ops unless `1,2,4,8`-byte value at `from` equals `number` |
 | 10 `put` | `u32 to, u32 length, bytes` | write literal bytes to new arena |

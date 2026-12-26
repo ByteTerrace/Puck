@@ -12,7 +12,6 @@ import Merged
 import Pir
 import PirText
 import Spans
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 const deepest: u32 = 256

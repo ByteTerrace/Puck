@@ -44,6 +44,11 @@ Scalars can broadcast in arithmetic. Integer `add sub mul shl` and `unit64`
 `add sub` accept `.wrap`. Integer `add sub mul` also accept `.sat`.
 Only `const ptr null` denotes a literal address.
 
+Reading the text refuses a malformed line (`PIR01`), a name that stands twice (`PIR02`) and a value that nothing
+defines (`PIR03`). The verifier refuses the last too, for a value that is not defined on every way to its use. Arguments,
+results and carried values must match what is declared in number and type (`PIR06`). Functions, externals, tables, cells
+and push blocks need names of their own (`PIR12`).
+
 Conversions preserve lane count. The verifier accepts these pairs, subject
 to the effect limits in §4.
 
@@ -203,7 +208,7 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 ```
 
 `takes` declares open `call` or `type` (§3.8) params filled in order by `with`. Supplied functions take open params, `carried`, then `shared`, returning open results then updated `carried`.
-After linking, [Versions](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
+After linking, [Supplied](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
 
 ### 3.8 Types left open
 
@@ -218,12 +223,12 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 
 `open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, `rank`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
-Before [Versions](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
+Before [Supplied](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
 
 ### 3.9 Steps on several cores
 
 `%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) in ranges of `g ≥ 1` steps, and shorter ones at the end.
-See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Split](../src/compiler/shares.puck) for loop eligibility.
+See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Shares](../src/compiler/shares.puck) for loop eligibility.
 
 ### 3.10 Byte loops
 
@@ -233,6 +238,8 @@ In `node` code it does so for buffers of the frame alone, and in a loop that is 
 `node` code, taken into its caller.
 [Limits](../src/compiler/limits.puck) asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
 [Drains](../src/compiler/drains.puck) splits a loop that takes one of something in each turn where nothing is left.
+[Closings](../src/compiler/closings.puck) counts the turns of a loop whose two indexes close in on each other.
+[Reeled](../src/compiler/reeled.puck) has a loop that does one thing to several neighbours do it to one of them a turn.
 
 [Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
 All four support `const load store add.wrap sub.wrap min max and or xor`

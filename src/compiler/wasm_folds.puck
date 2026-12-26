@@ -7,7 +7,6 @@ module WasmFolds
 import Arenas
 import Lists
 import Readers
-import Spans
 import Supplies
 import WasmBytes
 import WasmRules
