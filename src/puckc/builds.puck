@@ -737,7 +737,7 @@ positional fn make(b: &Build, s: &Sessions.Session, at: u32, from: u64, o: &Open
   let zero: &[u8] = b.room.zeros(Pens.digest_bytes)
   sheet.image = zero
   sheet.upper = zero
-  if any(for e in own.externals.used() { e.convention != .puck and e.convention != .c }) or part.has_entry {
+  if any(for e in own.externals.used() { e.convention != .puck }) or part.has_entry {
     return true
   }
   let lent = stack(Lists.List(u32))
