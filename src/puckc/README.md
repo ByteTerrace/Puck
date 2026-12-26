@@ -154,6 +154,10 @@ than `--by` percent (1), the most first, with how many they are. `puckc prices -
 same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
 are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
 
+Each module says on the error output when it is done, with its lines and how many instructions the price model ran for
+them. That number is the same on every computer. A question that runs a billion of them is given up: then the board names
+the line that has no price, and `--keep` keeps nothing.
+
 `each` is one element of what the caller gives, such as a byte of a text, also where a turn of the loop takes several:
 the model finds how many by what the loop counts and what it compares that with. Then the mark says so: `guess by 64`
 is a loop of 64 elements a turn, the most of any in the function. Its time comes from 25,600 elements and more, since a

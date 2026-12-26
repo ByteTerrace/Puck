@@ -384,9 +384,12 @@ export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Sup
     cost.lines(of.place, &all)
   } else {
     // With an unknown loop only the times with so many elements say something.
-    cost.is_probe = of.elements == 0 and of.turns == 0 and of.cores == 0
+    cost.asks = if of.turns != 0 or of.cores != 0 then .time
+        else if of.elements == 0 then .limit
+        else if of.elements == Costs.few then .few
+        else .time
     time = cost.time(of.place, of.longest)
-    cost.is_probe = false
+    cost.asks = .time
   }
   to.of = of
   to.time = time
@@ -542,7 +545,9 @@ export positional fn counted(b: &Bench, symbol: u32, longest: bool, cores: u32) 
   let place = b.cost.place_of(symbol) else { return greatest(u64) }
   b.cost.renew(elements = 0, turns = 0)
   b.cost.cores = cores
+  b.cost.asks = .counted
   let time = b.cost.time(place, longest)
+  b.cost.asks = .time
   return if b.cost.is_endless then greatest(u64) else time
 }
 

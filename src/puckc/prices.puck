@@ -130,13 +130,19 @@ positional fn say(
   let lines = stack(Lists.List(Boards.Line))
   let refusals = stack(Lists.List([u8]))
   let names = stack(Lists.List(Ticked.Name))
+  let work = stack(Work)
   // The lines of functions with a `workload`, whose price without one nobody needs.
   let said = stack(Lists.List([u8]))
   for at in 0..s.parts.count {
     let part = s.parts.get(at) else { break }
     if part.sort != .module or part.made == 0 { continue }
-    let refused = price_module(&m, &s, &lines, &names, &said, at, part.name)
+    let had = lines.count
+    work.ran = 0
+    let refused = price_module(&m, &s, &lines, &names, &said, &work, at, part.name)
     if refused != "" { m.room.push(&refusals, refused) }
+    // The list comes only at the end, minutes later. How much the model ran is the same on every computer.
+    let count = m.room.decimal(sat(lines.count - had))
+    Shell.warn(m.room.joined([part.name, ": ", count, " lines, ", m.room.decimal(work.ran), " instructions run\n"]))
   }
   let stored = stack(Lists.List(Boards.Line))
   Boards.read(&m.room, m.read(m.room.joined([home, board])) else "", &stored)
@@ -358,6 +364,9 @@ positional fn text_of(m: &Shell.Shell, parts: [[u8]]) -> [u8] {
   return all.used()
 }
 
+// How many instructions the price model ran.
+struct Work { ran: u64 = 0 }
+
 // Prices one function of [from], a module that stays as it is.
 positional fn price_alone(
   s: &Sessions.Session,
@@ -365,6 +374,7 @@ positional fn price_alone(
   symbol: u32,
   counted: bool,
   to: &Boards.Line,
+  work: &Work,
 ) -> [u8] {
   let own = stack(Pir.Module)
   own = from
@@ -380,7 +390,9 @@ positional fn price_alone(
       to.mark = b.mark()
       if to.mark == .depth { to.usual = CallTimes.deep }
     } else {
+      b.patience = Workloads.patience
       let price = b.price(symbol)
+      if b.is_alone { why = Workloads.too_much }
       to.usual = price.usual
       to.longest = price.longest
       to.mark = price.mark
@@ -391,6 +403,7 @@ positional fn price_alone(
     s.room.push_all(&said, b.trouble())
     why = said.used()
   }
+  work.ran = sat(work.ran + b.cost.ran_in_all())
   b.close()
   return why
 }
@@ -402,6 +415,7 @@ positional fn price_module(
   to: &Lists.List(Boards.Line),
   names: &Lists.List(Ticked.Name),
   said: &Lists.List([u8]),
+  work: &Work,
   at: u32,
   name: [u8],
 ) -> [u8] {
@@ -424,10 +438,15 @@ positional fn price_module(
       b.close()
       return why
     }
+    b.patience = Workloads.patience
     for row in rows.used() {
       // One that has no code of its own has no time either.
       if not row.is_plain or row.symbol == 0 or not b.has_code(row.symbol) { continue }
       let price = b.price(row.symbol)
+      if b.is_alone {
+        b.close()
+        return text_of(&m, ["`", row.line, "` has no price: ", Workloads.too_much, "\n"])
+      }
       m.room.push(
         &to,
         Boards.Line(
@@ -439,14 +458,15 @@ positional fn price_module(
         ),
       )
     }
+    work.ran = sat(work.ran + b.cost.ran_in_all())
     b.close()
   }
   for row in rows.used() {
     if row.is_plain or not row.is_widest or row.symbol == 0 { continue }
     let line = stack(Boards.Line)
     line.name = row.line
-    let why = price_alone(&s, &whole, row.symbol, false, &line)
-    if why != "" { return text_of(&m, ["`", row.line, "` has no machine code: ", why, "\n"]) }
+    let why = price_alone(&s, &whole, row.symbol, false, &line, &work)
+    if why != "" { return text_of(&m, ["`", row.line, "` has no price: ", why, "\n"]) }
     m.room.push(&to, line)
   }
   let end = to.count
@@ -454,7 +474,7 @@ positional fn price_module(
     if row.symbol == 0 { continue }
     m.room.push(&names, Ticked.Name(full = Measured.full(&m.room, row.name, name), line = row.line))
   }
-  return price_workloads(&m, &s, &to, &said, at, name, rows.used(), mark, end)
+  return price_workloads(&m, &s, &to, &said, &work, at, name, rows.used(), mark, end)
 }
 
 // The longest time of the line [name] among those from [mark] to [end].
@@ -480,6 +500,7 @@ positional fn price_workloads(
   s: &Sessions.Session,
   to: &Lists.List(Boards.Line),
   said: &Lists.List([u8]),
+  work: &Work,
   at: u32,
   module: [u8],
   rows: [Priced.Row],
@@ -489,6 +510,7 @@ positional fn price_workloads(
   let blocks = stack(Lists.List(Workloads.Block))
   Workloads.run(&s, at, &s.system()[0], false, false, "", &blocks)
   for one in blocks.used() {
+    work.ran = sat(work.ran + one.ran)
     if one.refused != "" { return refusal(&m, module, one) }
     let line = stack(Boards.Line)
     line.name = text_of(&m, [module, ".", one.function, " usual", if one.name == "" then "" else " ", one.name])

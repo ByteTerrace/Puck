@@ -77,6 +77,7 @@ export positional fn run(
       sat(world += 1)
       price_called(&m.room, &m.system, &h, names, world, &called)
       h.close()
+      Shell.warn(m.room.joined([line.name, " priced\n"]))
     }
     c.histories.count = 0
     a.table.let_go(program = program)
