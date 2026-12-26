@@ -29,7 +29,6 @@ import Pir
 import Rows
 import Said
 import Scripts
-import Spans
 import TellTypes
 import Texts
 import Types

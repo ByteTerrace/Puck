@@ -5,7 +5,6 @@ raw module Seats
 import Bindings
 import Desks
 import Devices
-import PadFamilies
 import Feels
 import Gamepads
 import Mails

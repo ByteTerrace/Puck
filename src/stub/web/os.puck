@@ -13,7 +13,6 @@ import Cpu
 import Faults
 import Pages
 import Spaces
-import Texts
 
 foreign sysv "page" {
   fn say(kind: u32, text: ptr, count: u64)

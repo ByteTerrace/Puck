@@ -17,16 +17,11 @@ import Checking
 import Counts
 import Claims
 import Copies
-import Draft
-import Draws
-import Edited
 import Elses
 import Enums
 import Equations
-import Examples
 import Expressions
 import Gathers
-import Grammar
 import Handed
 import Heirs
 import Insides
@@ -38,7 +33,6 @@ import Lanes
 import Learned
 import Lists
 import Matches
-import Natives
 import Numbers
 import Peopled
 import Pir
@@ -54,7 +48,6 @@ import Rows
 import Repeats
 import Reports
 import Scripts
-import Shading
 import SnapshotReads
 import Stands
 import Operators

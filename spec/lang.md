@@ -1303,6 +1303,10 @@ Views can nest in structs within views. State, inputs, cells and foreign
 calls exclude views. [Constant tables](#built-ins) can supply static views.
 
 Local buffers cannot escape through returns, stores or calls (`E011`).
+Memory that an [arena](../src/std/memory/arenas.puck) or a
+[buffer](../src/std/memory/buffers.puck) gives over such a buffer cannot either,
+and no allocator of a caller may be left over one. In a block that is not found:
+the memory counts as the function's until that returns.
 The checker follows each parameter and its nested views through calls,
 including cycles. It records which can reach a result, another parameter
 or room. A temporary list in `w.said(form = "$ of $", with = [a, b])`

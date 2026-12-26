@@ -175,7 +175,8 @@ positional fn in_turn(all: &[Desk]) -> u32 {
 
 example {
   let h = stack(Hall)
-  for k in 0..3 { h.desks[k].a.over(stack([u8; 64])) }
+  let rooms = stack([[u8; 64]; 3])
+  for k in 0..3 { h.desks[k].a.over(&rooms[k]) }
   other_desk(&h) == 5
   in_turn(&h.desks) == 6
 }

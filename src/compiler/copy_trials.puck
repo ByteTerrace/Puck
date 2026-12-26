@@ -12,7 +12,6 @@ import Pir
 import PirText
 import SplitMix64
 import StructCopies
-import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
