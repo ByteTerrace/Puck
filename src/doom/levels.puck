@@ -220,7 +220,7 @@ positional fn group(g: &Games.Game) -> u32? {
   for i in 0..g.sector_count {
     let s = &g.sectors[i]
     if used + s.lines_count >= Games.group_most { return none }
-    s.lines_at = u16(used) else 0
+    s.lines_at = u16(used)
     wrap(used += s.lines_count)
     s.lines_count = 0
   }
