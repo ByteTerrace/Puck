@@ -257,7 +257,8 @@ export positional fn open_beside(c: &Code, of: &Code, seat: u32, room: &Supplies
 /// Has the thread that calls this make the calls of [c], which stays with it. Without that a fault can end the program.
 export positional fn enter_seat(c: &Code) { if c.host.enter != null { enter(at = c.host.enter, seat = c.ended.seat) } }
 
-/// Gives back what [open_beside] took, and has [c] hold nothing. What a browser has stays with who placed it.
+/// Gives back what [open_beside] took, if anything, and has [c] hold nothing. What a browser has stays with who placed
+/// it.
 export positional fn close_beside(c: &Code) {
   c.release_all()
   clear(&c)
