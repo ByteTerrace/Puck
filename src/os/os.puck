@@ -19,7 +19,7 @@ interface Os platform {
   fn windows() -> bool
   /// Opens a window or connects to the page's canvas and returns `false` if setup fails. On Windows and Linux this also
   /// initializes gamepad input. The platform may limit the requested client area of [width] by [height] pixels. Use
-  /// [size] to track changes. See [Win.open] for the byte limit on [title].
+  /// [size] to track changes. Keep [title] within 255 bytes, since a platform can refuse a longer one.
   ///
   /// Set [shown] to `false` to render to a hidden window. Linux still shows it under gamescope, which needs a visible
   /// window to present frames. The web implementation ignores the requested size, title and visibility.
