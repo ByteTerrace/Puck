@@ -36,6 +36,9 @@ signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
 ```
 
+The manifest leaves out the plans that a plan leads back to through [`before`](plan.md#6-migration-programs), which a
+node fetches on demand when a save has to pass them.
+
 ## 2. The signer certificate
 
 Each publisher has its own key. The owner's root certifies that key for the listed channels.
@@ -334,7 +337,12 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
-4. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
+4. [Follow `before`](../src/channel/lineages.puck) from each world plan, itself included, to the first that the server has with
+   its layouts and images. Refuse the release if the server lacks one on the way (`REL36`), since a save from before it could
+   not go on, or if one cannot be read. Upload nothing before that. Release what lies between first, or compose again from
+   the plan that the server has. Nothing is missing on a channel without a head, or where `before` ends at zero without
+   such a plan, as in the first release of a family. Follow at most 65,536 plans. A node plan has no saves to bring over.
+5. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
