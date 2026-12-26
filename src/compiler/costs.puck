@@ -695,7 +695,8 @@ positional fn arms_of(c: &Cost, offset: u32, ways: Notes.Ways, told: [Linker.Tol
   }
   for k in 0..length(arms) {
     arms[k].is_told = is_said
-    if k == most { continue }
+    // Without counts no way is the rarer one ([go_ways]).
+    if k == most or not is_said { continue }
     c.room.push(&c.shares, arms[k].share)
     arms[k].number = c.shares.count
   }
@@ -1399,8 +1400,8 @@ positional fn walk(
   return made
 }
 
-// Goes the ways of the jump through a table at the end of [b]: all of them for the longest time, and else the one that it
-// goes most often, or another one that is asked for. Nobody foresees some of them, whichever it is. Those that leave the
+// Goes the ways of the jump through a table at the end of [b]: all of them for the longest time or where nobody counted
+// them, as both sides of a jump then, and else the one that it goes most often, or another one that is asked for. Nobody foresees some of them, whichever it is. Those that leave the
 // loop [within] are ends of that, of which its turns tell, and stand beside the one that stays.
 positional fn go_ways(c: &Cost, made: &Walked, within: u32, loop: Loop, b: Block, way: u32, leaves: bool) {
   let last = c.rows.get(wrap(b.first + b.count - 1)) else { return }
@@ -1419,6 +1420,7 @@ positional fn go_ways(c: &Cost, made: &Walked, within: u32, loop: Loop, b: Block
     }
   }
   let usual = asked
+  let all = c.longest or not (b.arms.get(c.arms.used(), 0) else Arm(to = 0)).is_told
   for k in 0..b.arms.count {
     let arm = b.arms.get(c.arms.used(), k) else { break }
     if c.longest or k == usual or arm.number == 0 or not (within == 0 or c.is_inside(loop, arm.to)) { continue }
@@ -1431,7 +1433,7 @@ positional fn go_ways(c: &Cost, made: &Walked, within: u32, loop: Loop, b: Block
   for k in 0..b.arms.count {
     let arm = b.arms.get(c.arms.used(), k) else { break }
     let stays = within == 0 or c.is_inside(loop, arm.to)
-    if stays and not c.longest and k != asked { continue }
+    if stays and not all and k != asked { continue }
     if not stays and (not leaves or (not c.longest and (c.block(arm.to).faults or c.block(arm.to).seldom))) {
       made.dropped = made.dropped or not leaves
       continue
@@ -2915,3 +2917,56 @@ example {
       Linker.Told(at = 20, mark = .taken, number = always / 8)
     ]) > 12000
 }
+
+// Where nobody counted the ways of a table, one walk of the code prices all of them, however many such jumps come one after
+// the other. When each way was a case of its own beside those of the next jumps, the prices of a module did not end.
+example {
+  let ran = stack([u64; 2])
+  for which in 0..2 {
+    let jumps: u32 = if which == 0 then 1 else 3
+    let own = 16 + ways_there * 6
+    let end = jumps * own
+    let code = stack([u8; 3 * 16 + 3 * ways_there * 8 + 1])
+    let told = stack([Linker.Told; 4])
+    told[0] = Linker.Told(at = end + 1, mark = .data, number = 0)
+    for k in 0..jumps {
+      let from = k * own
+      let table = end + 1 + k * ways_there * 2
+      // lea rax, [rip+table]; movzx ecx, word [rax+2*rdi]; sub rax, rcx; jmp rax; and each way: imul rdi, rdi; jmp on
+      let begins: [u8] = [0x48, 0x8D, 0x05, 0, 0, 0, 0, 0x0F, 0xB7, 0x0C, 0x78, 0x48, 0x29, 0xC8]
+      for i in 0..14 { code[from + i] = begins[i] else { break } }
+      code[from + 3] = u8(sat(table - from - 7) & 255) else { return false }
+      code[from + 4] = u8(sat(table - from - 7) >> 8) else { return false }
+      let ways = from + 16
+      code[from + 14] = 0xFF else { return false }
+      code[from + 15] = 0xE0 else { return false }
+      for nth in 0..ways_there {
+        let at = ways + nth * 6
+        let way: [u8] = [0x48, 0x0F, 0xAF, 0xFF, 0xEB]
+        for i in 0..5 { code[at + i] = way[i] else { break } }
+        code[at + 5] = u8((ways_there - 1 - nth) * 6) else { return false }
+        code[table + 2 * nth] = u8(sat(table - at) & 255) else { return false }
+        code[table + 2 * nth + 1] = u8(sat(table - at) >> 8) else { return false }
+      }
+      let ways_told = Notes.Ways(at = table, count = ways_there, each = 2)
+      told[k + 1] = Linker.Told(at = from + 14, mark = .ways, number = Notes.number_of(ways_told))
+    }
+    code[end] = 0xC3 else { return false }
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1048576]))
+    let c = stack(Cost)
+    c.work_arena.over(stack([u8; 65536]))
+    c.states[0] = stack([Pipelines.State; 48])
+    let placed = stack([Linker.Placed; 1])
+    placed[0].piece.bytes = code
+    placed[0].piece.line = 16
+    placed[0].piece.told = told[0..=jumps]
+    c.open_over(&arena, code, placed)
+    c.renew(elements = 0, turns = 0)
+    let _ = c.time(0, false)
+    ran[which] = c.ran
+    not c.is_wrong
+  }
+  ran[0] > 0 and ran[1] <= 4 * ran[0]
+}
+const ways_there: u32 = 12
