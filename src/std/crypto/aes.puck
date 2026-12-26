@@ -1,0 +1,1147 @@
+/// AES of FIPS 197 with keys of 128 and 256 bits: single blocks, the counter mode of NIST SP 800-38A, and GCM of SP
+/// 800-38D, which also proves that nobody changed a message.
+///
+///     let key = stack(Aes.Key)
+///     if not Aes.begin(&key, secret) { ... }        // not 16 or 32 bytes
+///     Aes.seal(key, nonce, extra, data, tag)
+///     Aes.open(key, nonce, extra, data, tag)        // `.opened`, or what is in the way
+///     Aes.wipe(&key)
+///
+/// Take [seal] and [open] for messages. Each takes a whole one: whoever got the first half of a message before the tag
+/// was looked at would work with what nobody has proved.
+///
+/// **Never use a nonce twice under one key**: that gives away the difference of both messages and the key of the tags.
+/// So nothing of this belongs in a tick: a replay, a save that is read again and a second machine with the same world
+/// all come to the same tick with the same state, and would take the nonce of that tick again, perhaps for other data.
+/// The checker does not know of nonces. It refuses these calls in a tick (E002) since they ask the processor what it
+/// has, and since they erase their own buffers, neither of which a tick may do. Take one of these:
+///
+/// - 12 bytes from the randomness of the system. Then seal at most 2^32 messages with a key, on all machines together
+///   (SP 800-38D, 8.3).
+/// - A number that counts messages, whose next value is on the disk before it is used, beside a number that no other
+///   machine with this key has. Then the count is the limit.
+///
+/// The time of all of it depends on lengths alone, never on a key or on data. On a page of the web that rests on the
+/// browser, which has to take the same time for the product of any two `i64`.
+///
+/// A [Key] is the memory of whoever made it, and the wall around this module is none inside one program: its other
+/// modules can read the words of a key that they are handed, and a raw one can read everything. They can write them
+/// too: [is_ready] only says that somebody set the rounds, so a key whose members another module wrote counts as ready
+/// and encrypts under whatever stands in it. A [Key] in the state of a world goes into every save; keep none there.
+/// Wipe a key when it is no longer needed, and each copy of it. What this module writes down on the way is erased
+/// before it returns ([Secrets.erase]). What the compiler puts aside from registers for a moment stays on the stack
+/// until something else is written there.
+module Aes
+import Bits
+import Cpu
+import Secrets
+import Sha256
+import Views
+
+/// Bytes of a block, of a nonce for [seal] and of a tag.
+export const block_bytes: u64 = 16
+export const nonce_bytes: u64 = 12
+export const tag_bytes: u64 = 16
+
+const most_rounds = 14
+const most_words = 4 * (most_rounds + 1)
+const slices = 8 * (most_rounds + 1)
+
+/// A key that [begin] made ready. A new one is none, as is one after [wipe], and nothing is encrypted with it.
+export struct Key {
+  rounds: u32 in 0..=most_rounds   /// 0 if this is none.
+  fast: bool                       /// Whether the instructions of the processor do the work.
+  words: [u32; most_words]         /// Four for each round and one more, the first byte the lowest of its word.
+  /// For the equivalent inverse cipher, if [fast]. The first and last four are not used.
+  back: [u32; most_words]
+  sliced: [u64; slices]            /// The words for four blocks at once, if not [fast].
+  powers: [u64; 8]                 /// The key of the tags in their field, and its square, third and fourth power.
+}
+
+// Whether the processor has instructions for this. A page of the web has none.
+fn has_aes() -> bool { return Cpu.features() & .aes != .none }
+
+/// Makes [key] ready from a [secret] of 16 or 32 bytes. Returns `false`, and leaves none, for another length, also for
+/// the 24 bytes of AES-192.
+export positional fn begin(key: &Key, secret: Secrets.Secret) -> bool {
+  return key.made(Secrets.reveal(secret), has_aes())
+}
+
+positional fn made(key: &Key, secret: [u8], fast: bool) -> bool {
+  let bytes = length(secret)
+  if bytes != 16 and bytes != 32 {
+    wipe(&key)
+    return false
+  }
+  // What a longer key left behind the shorter schedule would give the longer one away.
+  wipe(&key)
+  key.fast = fast
+  key.expand(secret)
+  return true
+}
+
+// A shorter key over a longer one is the shorter one and nothing else, by both ways.
+example {
+  let secret = stack([u8; 32])
+  for i in 0..32 { secret[i] = u8(i + 1) }
+  for way in 0..2 {
+    let fast = way == 1
+    let key = stack(Key)
+    let fresh = stack(Key)
+    key.made(secret, fast)
+    key.made(secret[0..16], fast)
+    fresh.made(secret[0..16], fast)
+    all(for i in 0..most_words { key.words[i] == fresh.words[i] and key.back[i] == fresh.back[i] })
+    all(for i in 0..slices { key.sliced[i] == fresh.sliced[i] })
+    wipe(&key)
+    wipe(&fresh)
+  }
+}
+
+/// Whether [key] is one: [begin] made it ready and nobody has wiped it.
+export positional fn is_ready(key: Key) -> bool { return key.rounds != 0 }
+
+/// Writes zeros over [key], which is none from then on.
+export positional fn wipe(key: &Key) {
+  key.rounds = 0
+  key.fast = false
+  Secrets.erase_halves(&key.words)
+  Secrets.erase_halves(&key.back)
+  Secrets.erase(&key.sliced)
+  Secrets.erase(&key.powers)
+}
+
+positional fn expand(to: &Key, secret: [u8]) {
+  let count: u32 in 4..=8 = if length(secret) == 16 then 4 else 8
+  for i in 0..count { to.words[i] = load(u32, secret[i * 4..]) else { return } }
+  // The constant of FIPS 197, 5.2: a byte that doubles in the field.
+  var constant: u32 in 0..256 = 1
+  for k in 0..3 * count + 28 {
+    let i = k + count
+    var word = to.words[i - 1]
+    if i % count == 0 {
+      word = rotr(boxed(word = word, fast = to.fast), 8) ^ constant
+      constant = ((constant << 1) & 0xFF) ^ (if constant >= 0x80 then 0x1B else 0)
+    } else if count == 8 and i % 8 == 4 {
+      word = boxed(word = word, fast = to.fast)
+    }
+    to.words[i] = to.words[k] ^ word
+  }
+  to.rounds = count + 6
+  if to.fast {
+    for i in 1..count + 6 { store(u32x4, to.back[4 * i..], aes_inverse_mix(key = round_key(to.words, i))) }
+  } else {
+    slice_keys(&to)
+  }
+  let zero = stack([u64; 2])
+  to.one(block = zero, back = false)
+  powers(to = &to.powers, of = Element(low = bswap(zero[1]), high = bswap(zero[0])), fast = to.fast)
+  Secrets.erase(zero)
+}
+
+// The four bytes of a word through the box of the cipher.
+fn boxed(word: u32, fast: bool) -> u32 {
+  if fast { return aes_key_words(words = (0, word, 0, 0)).x }
+  let columns = stack([u64; 8])
+  columns[0] = word
+  let q = stack([u64; 8])
+  slice(q, columns)
+  box(q)
+  join(columns, q)
+  let all = wrap(u32(columns[0]))
+  Secrets.erase(columns)
+  Secrets.erase(q)
+  return all
+}
+
+/// Encrypts one block. For anything longer take [seal]. Returns `false` if [key] is none, and writes zeros over [block]
+/// then, so that it does not go out as it was.
+export fn encrypt(key: Key, block: &[u8; block_bytes]) -> bool {
+  if not key.is_ready() {
+    Views.clear(of = block)
+    return false
+  }
+  key.over_block(block, false)
+  return true
+}
+
+/// Decrypts one block. Returns `false`, and leaves [block] as it is, if [key] is none.
+export fn decrypt(key: Key, block: &[u8; block_bytes]) -> bool {
+  if not key.is_ready() { return false }
+  key.over_block(block, true)
+  return true
+}
+
+positional fn over_block(key: Key, block: &[u8; block_bytes], back: bool) {
+  let own = stack([load(u64, block), load(u64, block[8..])])
+  key.one(block = own, back = back)
+  store(u64, block, own[0])
+  store(u64, block[8..], own[1])
+  Secrets.erase(own)
+}
+
+fn one(s: Key, block: &[u64; 2], back: bool) {
+  if s.fast {
+    let from = load(u32x4, block)
+    store(u32x4, block, if back then s.decrypted(from) else s.encrypted(from))
+    return
+  }
+  let columns = stack([u64; 8])
+  columns[0] = block[0]
+  columns[1] = block[1]
+  if back { s.decrypt_sliced(columns) } else { s.encrypt_sliced(columns) }
+  block[0] = columns[0]
+  block[1] = columns[1]
+  Secrets.erase(columns)
+}
+
+// ---- With the instructions of the processor
+
+positional fn round_key(words: [u32; most_words], round: u32 in 0..=most_rounds) -> u32x4 {
+  return load(u32x4, words[4 * round..][0..4])
+}
+
+positional fn encrypted(s: Key, block: u32x4) -> u32x4 {
+  var x = block ^ round_key(s.words, 0)
+  for i in 1..s.rounds { x = aes_round(state = x, key = round_key(s.words, i)) }
+  return aes_last_round(state = x, key = round_key(s.words, s.rounds))
+}
+
+// The equivalent inverse cipher (FIPS 197, 5.3.5).
+positional fn decrypted(s: Key, block: u32x4) -> u32x4 {
+  var x = block ^ round_key(s.words, s.rounds)
+  for i in 1..s.rounds {
+    x = aes_inverse_round(state = x, key = round_key(s.back, sat(s.rounds - i)))
+  }
+  return aes_inverse_last_round(state = x, key = round_key(s.words, 0))
+}
+
+// As many blocks as keep the unit for a round busy while it works on the first.
+struct Eight { a: u32x4 b: u32x4 c: u32x4 d: u32x4 e: u32x4 f: u32x4 g: u32x4 h: u32x4 }
+
+positional fn encrypted_eight(s: Key, from: Eight) -> Eight {
+  let first = round_key(s.words, 0)
+  var x = Eight(
+    a = from.a ^ first,
+    b = from.b ^ first,
+    c = from.c ^ first,
+    d = from.d ^ first,
+    e = from.e ^ first,
+    f = from.f ^ first,
+    g = from.g ^ first,
+    h = from.h ^ first,
+  )
+  for i in 1..s.rounds {
+    let k = round_key(s.words, i)
+    x = Eight(
+      a = aes_round(state = x.a, key = k),
+      b = aes_round(state = x.b, key = k),
+      c = aes_round(state = x.c, key = k),
+      d = aes_round(state = x.d, key = k),
+      e = aes_round(state = x.e, key = k),
+      f = aes_round(state = x.f, key = k),
+      g = aes_round(state = x.g, key = k),
+      h = aes_round(state = x.h, key = k),
+    )
+  }
+  let last = round_key(s.words, s.rounds)
+  return Eight(
+    a = aes_last_round(state = x.a, key = last),
+    b = aes_last_round(state = x.b, key = last),
+    c = aes_last_round(state = x.c, key = last),
+    d = aes_last_round(state = x.d, key = last),
+    e = aes_last_round(state = x.e, key = last),
+    f = aes_last_round(state = x.f, key = last),
+    g = aes_last_round(state = x.g, key = last),
+    h = aes_last_round(state = x.h, key = last),
+  )
+}
+
+// ---- Without them
+//
+// Four blocks at once, each bit of a byte in a word of its own, so that no byte is ever the index of a table. Bit
+// 16 * row + 4 * column + block of word k is bit k of that byte.
+
+// Every byte of [x] with a zero byte above it, and the way back.
+positional fn apart(x: u32) -> u64 {
+  let halves = (u64(x) | (u64(x) << 16)) & 0x0000FFFF0000FFFF
+  return (halves | (halves << 8)) & 0x00FF00FF00FF00FF
+}
+positional fn together(x: u64) -> u32 {
+  let bytes = x & 0x00FF00FF00FF00FF
+  let halves = (bytes | (bytes >> 8)) & 0x0000FFFF0000FFFF
+  return wrap(u32(halves | (halves >> 16)))
+}
+
+// Swaps bit i of byte n of word k with bit k of byte n of word i.
+positional fn cross(q: &[u64; 8]) {
+  for step in 0..3 {
+    let by = 1u32 << step
+    let low: u64 = if step == 0 then 0x5555555555555555
+        else if step == 1 then 0x3333333333333333
+        else 0x0F0F0F0F0F0F0F0F
+    for k in 0..8 {
+      if k & by != 0 { continue }
+      let other = (k | by) % 8
+      let (a, b) = (q[k], q[other])
+      q[k] = (a & low) | ((b & low) << by)
+      q[other] = ((a & ~low) >> by) | (b & ~low)
+    }
+  }
+}
+
+// The four columns of each of four blocks, two in a word, as eight slices, and the way back.
+positional fn slice(q: &[u64; 8], columns: [u64; 8]) {
+  for j in 0..4 {
+    let (a, b) = (columns[2 * j], columns[2 * j + 1])
+    q[j] = apart(wrap(u32(a))) | (apart(wrap(u32(b))) << 8)
+    q[j + 4] = apart(u32(a >> 32)) | (apart(u32(b >> 32)) << 8)
+  }
+  cross(q)
+}
+positional fn join(columns: &[u64; 8], q: &[u64; 8]) {
+  cross(q)
+  for j in 0..4 {
+    columns[2 * j] = together(q[j]) | (u64(together(q[j + 4])) << 32)
+    columns[2 * j + 1] = together(q[j] >> 8) | (u64(together(q[j + 4] >> 8)) << 32)
+  }
+}
+
+// The same key for all four blocks.
+positional fn slice_keys(s: &Key) {
+  let columns = stack([u64; 8])
+  let q = stack([u64; 8])
+  for i in 0..=s.rounds {
+    for k in 0..8 { columns[k] = load(u64, s.words[4 * i + 2 * (k % 2)..][0..2]) }
+    slice(q, columns)
+    for k in 0..8 { s.sliced[8 * i + k] = q[k] }
+  }
+  Secrets.erase(columns)
+  Secrets.erase(q)
+}
+
+// The box of the cipher on all bytes: 115 operations on bits, 32 of them `&` (Boyar and Peralta, "A new combinational
+// logic minimization technique with applications to cryptology", 2010).
+positional fn box(q: &[u64; 8]) {
+  let (x0, x1, x2, x3) = (q[7], q[6], q[5], q[4])
+  let (x4, x5, x6, x7) = (q[3], q[2], q[1], q[0])
+  let y14 = x3 ^ x5
+  let y13 = x0 ^ x6
+  let y9 = x0 ^ x3
+  let y8 = x0 ^ x5
+  let t0 = x1 ^ x2
+  let y1 = t0 ^ x7
+  let y4 = y1 ^ x3
+  let y12 = y13 ^ y14
+  let y2 = y1 ^ x0
+  let y5 = y1 ^ x6
+  let y3 = y5 ^ y8
+  let t1 = x4 ^ y12
+  let y15 = t1 ^ x5
+  let y20 = t1 ^ x1
+  let y6 = y15 ^ x7
+  let y10 = y15 ^ t0
+  let y11 = y20 ^ y9
+  let y7 = x7 ^ y11
+  let y17 = y10 ^ y11
+  let y19 = y10 ^ y8
+  let y16 = t0 ^ y11
+  let y21 = y13 ^ y16
+  let y18 = x0 ^ y16
+  let t2 = y12 & y15
+  let t3 = y3 & y6
+  let t4 = t3 ^ t2
+  let t5 = y4 & x7
+  let t6 = t5 ^ t2
+  let t7 = y13 & y16
+  let t8 = y5 & y1
+  let t9 = t8 ^ t7
+  let t10 = y2 & y7
+  let t11 = t10 ^ t7
+  let t12 = y9 & y11
+  let t13 = y14 & y17
+  let t14 = t13 ^ t12
+  let t15 = y8 & y10
+  let t16 = t15 ^ t12
+  let t17 = t4 ^ t14
+  let t18 = t6 ^ t16
+  let t19 = t9 ^ t14
+  let t20 = t11 ^ t16
+  let t21 = t17 ^ y20
+  let t22 = t18 ^ y19
+  let t23 = t19 ^ y21
+  let t24 = t20 ^ y18
+  let t25 = t21 ^ t22
+  let t26 = t21 & t23
+  let t27 = t24 ^ t26
+  let t28 = t25 & t27
+  let t29 = t28 ^ t22
+  let t30 = t23 ^ t24
+  let t31 = t22 ^ t26
+  let t32 = t31 & t30
+  let t33 = t32 ^ t24
+  let t34 = t23 ^ t33
+  let t35 = t27 ^ t33
+  let t36 = t24 & t35
+  let t37 = t36 ^ t34
+  let t38 = t27 ^ t36
+  let t39 = t29 & t38
+  let t40 = t25 ^ t39
+  let t41 = t40 ^ t37
+  let t42 = t29 ^ t33
+  let t43 = t29 ^ t40
+  let t44 = t33 ^ t37
+  let t45 = t42 ^ t41
+  let z0 = t44 & y15
+  let z1 = t37 & y6
+  let z2 = t33 & x7
+  let z3 = t43 & y16
+  let z4 = t40 & y1
+  let z5 = t29 & y7
+  let z6 = t42 & y11
+  let z7 = t45 & y17
+  let z8 = t41 & y10
+  let z9 = t44 & y12
+  let z10 = t37 & y3
+  let z11 = t33 & y4
+  let z12 = t43 & y13
+  let z13 = t40 & y5
+  let z14 = t29 & y2
+  let z15 = t42 & y9
+  let z16 = t45 & y14
+  let z17 = t41 & y8
+  let t46 = z15 ^ z16
+  let t47 = z10 ^ z11
+  let t48 = z5 ^ z13
+  let t49 = z9 ^ z10
+  let t50 = z2 ^ z12
+  let t51 = z2 ^ z5
+  let t52 = z7 ^ z8
+  let t53 = z0 ^ z3
+  let t54 = z6 ^ z7
+  let t55 = z16 ^ z17
+  let t56 = z12 ^ t48
+  let t57 = t50 ^ t53
+  let t58 = z4 ^ t46
+  let t59 = z3 ^ t54
+  let t60 = t46 ^ t57
+  let t61 = z14 ^ t57
+  let t62 = t52 ^ t58
+  let t63 = t49 ^ t58
+  let t64 = z4 ^ t59
+  let t65 = t61 ^ t62
+  let t66 = z1 ^ t63
+  let t67 = t64 ^ t65
+  let s3 = t53 ^ t66
+  q[7] = t59 ^ t63
+  q[6] = t64 ^ ~s3
+  q[5] = t55 ^ ~t67
+  q[4] = s3
+  q[3] = t51 ^ t66
+  q[2] = t47 ^ t65
+  q[1] = t56 ^ ~t62
+  q[0] = t48 ^ ~t60
+}
+
+// The way back is the same circuit between two turns of the bits: the box is an inverse and then such a turn.
+positional fn unbox(q: &[u64; 8]) {
+  unturn(q)
+  box(q)
+  unturn(q)
+}
+
+positional fn unturn(q: &[u64; 8]) {
+  let s = stack([u64; 8])
+  s = q
+  for k in 0..8 {
+    let one = s[(k + 2) % 8] ^ s[(k + 5) % 8] ^ s[(k + 7) % 8]
+    q[k] = if k == 0 or k == 2 then ~one else one
+  }
+  Secrets.erase(s)
+}
+
+// Each row turned by its number of columns to the left, and back.
+positional fn shift(x: u64) -> u64 {
+  return (x & 0xFFFF)
+      | ((x >> 4) & 0x0FFF0000)
+      | ((x << 12) & 0xF0000000)
+      | ((x >> 8) & 0x00FF00000000)
+      | ((x << 8) & 0xFF0000000000)
+      | ((x >> 12) & 0x000F000000000000)
+      | ((x << 4) & 0xFFF0000000000000)
+}
+positional fn unshift(x: u64) -> u64 {
+  return (x & 0xFFFF)
+      | ((x << 4) & 0xFFF00000)
+      | ((x >> 12) & 0x000F0000)
+      | ((x >> 8) & 0x00FF00000000)
+      | ((x << 8) & 0xFF0000000000)
+      | ((x << 12) & 0xF000000000000000)
+      | ((x >> 4) & 0x0FFF000000000000)
+}
+
+// Mixes the columns: twice this row and the next, and the other three.
+positional fn blend(q: &[u64; 8]) {
+  let s = stack([u64; 8])
+  let below = stack([u64; 8])
+  for k in 0..8 {
+    below[k] = rotr(q[k], 16)
+    s[k] = q[k] ^ below[k]
+  }
+  for k in 0..8 {
+    let twice = (if k > 0 then s[(k + 7) % 8] else 0) ^ (if k == 0 or k == 1 or k == 3 or k == 4 then s[7] else 0)
+    q[k] = twice ^ below[k] ^ rotr(s[k], 32)
+  }
+  Secrets.erase(s)
+  Secrets.erase(below)
+}
+
+// And back: four times each row and the one after the next, and then the same.
+positional fn unblend(q: &[u64; 8]) {
+  let s = stack([u64; 8])
+  for k in 0..8 { s[k] = q[k] ^ rotr(q[k], 32) }
+  for _ in 0..2 {
+    let top = s[7]
+    for k in 0..7 { s[7 - k] = s[6 - k] ^ (if k == 3 or k == 4 or k == 6 then top else 0) }
+    s[0] = top
+  }
+  for k in 0..8 { q[k] = q[k] ^ s[k] }
+  Secrets.erase(s)
+  blend(q)
+}
+
+positional fn encrypt_sliced(s: Key, columns: &[u64; 8]) {
+  let q = stack([u64; 8])
+  slice(q, columns)
+  for k in 0..8 { q[k] = q[k] ^ s.sliced[k] }
+  for i in 1..=s.rounds {
+    box(q)
+    for k in 0..8 { q[k] = shift(q[k]) }
+    if i < s.rounds { blend(q) }
+    for k in 0..8 { q[k] = q[k] ^ s.sliced[8 * i + k] }
+  }
+  join(columns, q)
+  Secrets.erase(q)
+}
+
+positional fn decrypt_sliced(s: Key, columns: &[u64; 8]) {
+  let q = stack([u64; 8])
+  slice(q, columns)
+  for j in 0..s.rounds {
+    let i = sat(s.rounds - j)
+    for k in 0..8 { q[k] = q[k] ^ s.sliced[8 * i + k] }
+    if j > 0 { unblend(q) }
+    for k in 0..8 { q[k] = unshift(q[k]) }
+    unbox(q)
+  }
+  for k in 0..8 { q[k] = q[k] ^ s.sliced[k] }
+  join(columns, q)
+  Secrets.erase(q)
+}
+
+// ---- Counter mode
+
+/// Encrypts [data] by the blocks that [key] makes of [counter], of the number in all its bytes plus 1, and so on (SP
+/// 800-38A, 6.5). [count_back] takes that back. It says nothing of whether somebody else changed the data: [seal] does.
+/// Never use a number twice under one key, neither as a counter nor on the way from one. Returns `false` if [key] is
+/// none, and writes zeros over [data] then, so that it does not go out as it was.
+export fn count_over(key: Key, counter: [u8; block_bytes], data: &[u8]) -> bool {
+  if not key.is_ready() {
+    Views.clear(of = data)
+    return false
+  }
+  key.stream(first = number_of(counter), data = data)
+  return true
+}
+
+/// Decrypts what [count_over] made with the same [key] and [counter]. Returns `false`, and leaves [data] as it is, if
+/// [key] is none.
+export fn count_back(key: Key, counter: [u8; block_bytes], data: &[u8]) -> bool {
+  if not key.is_ready() { return false }
+  key.stream(first = number_of(counter), data = data)
+  return true
+}
+
+positional fn number_of(counter: [u8; block_bytes]) -> u128 {
+  return (u128(bswap(load(u64, counter))) << 64) | bswap(load(u64, counter[8..]))
+}
+
+// A counter as four words, the highest first, and as the bytes of a block.
+positional fn as_words(x: u128) -> u32x4 {
+  return (wrap(u32(x >> 96)), wrap(u32(x >> 64)), wrap(u32(x >> 32)), wrap(u32(x)))
+}
+positional fn as_block(x: u128) -> u32x4 { return bswap(as_words(x)) }
+
+fn stream(s: Key, first: u128, data: &[u8]) {
+  if not s.fast {
+    s.stream_sliced(first = first, data = data)
+    return
+  }
+  var rest = &data[0..]
+  var at: u64 = 0
+  while length(rest) >= 8 * block_bytes bound Views.most {
+    let now = wrap(first + at)
+    let x = as_words(now)
+    var eight = Eight(
+      a = bswap(x),
+      b = bswap(wrap(x + (0, 0, 0, 1))),
+      c = bswap(wrap(x + (0, 0, 0, 2))),
+      d = bswap(wrap(x + (0, 0, 0, 3))),
+      e = bswap(wrap(x + (0, 0, 0, 4))),
+      f = bswap(wrap(x + (0, 0, 0, 5))),
+      g = bswap(wrap(x + (0, 0, 0, 6))),
+      h = bswap(wrap(x + (0, 0, 0, 7))),
+    )
+    // The last word counts for all eight, unless it runs over into the others.
+    if wrap(u32(now)) > greatest(u32) - 7 {
+      eight = Eight(
+        a = as_block(now),
+        b = as_block(wrap(now + 1)),
+        c = as_block(wrap(now + 2)),
+        d = as_block(wrap(now + 3)),
+        e = as_block(wrap(now + 4)),
+        f = as_block(wrap(now + 5)),
+        g = as_block(wrap(now + 6)),
+        h = as_block(wrap(now + 7)),
+      )
+    }
+    let made = s.encrypted_eight(eight)
+    store(u32x4, rest, load(u32x4, rest) ^ made.a)
+    store(u32x4, rest[16..], load(u32x4, rest[16..]) ^ made.b)
+    store(u32x4, rest[32..], load(u32x4, rest[32..]) ^ made.c)
+    store(u32x4, rest[48..], load(u32x4, rest[48..]) ^ made.d)
+    store(u32x4, rest[64..], load(u32x4, rest[64..]) ^ made.e)
+    store(u32x4, rest[80..], load(u32x4, rest[80..]) ^ made.f)
+    store(u32x4, rest[96..], load(u32x4, rest[96..]) ^ made.g)
+    store(u32x4, rest[112..], load(u32x4, rest[112..]) ^ made.h)
+    rest = &rest[8 * block_bytes..]
+    wrap(at += 8)
+  }
+  while length(rest) >= block_bytes bound 8 {
+    let made = s.encrypted(as_block(wrap(first + at)))
+    store(u32x4, rest, load(u32x4, rest) ^ made)
+    rest = &rest[block_bytes..]
+    wrap(at += 1)
+  }
+  if length(rest) > 0 {
+    let made = stack([u64; 2])
+    store(u32x4, made, s.encrypted(as_block(wrap(first + at))))
+    for i in 0..min(length(rest), block_bytes) { rest[i] = rest[i] ^ wrap(u8(made[i / 8] >> (8 * (i % 8)))) }
+    Secrets.erase(made)
+  }
+}
+
+fn stream_sliced(s: Key, first: u128, data: &[u8]) {
+  let columns = stack([u64; 8])
+  var rest = &data[0..]
+  var at: u64 = 0
+  while length(rest) > 0 bound Views.most {
+    for i in 0..4 {
+      let one = as_block(wrap(first + at + i))
+      columns[2 * i] = one.x | (u64(one.y) << 32)
+      columns[2 * i + 1] = one.z | (u64(one.w) << 32)
+    }
+    s.encrypt_sliced(columns)
+    let count = min(length(rest), 4 * block_bytes)
+    for i in 0..count { rest[i] = rest[i] ^ wrap(u8(columns[i / 8] >> (8 * (i % 8)))) }
+    rest = &rest[count..]
+    wrap(at += 4)
+  }
+  Secrets.erase(columns)
+}
+
+// ---- GCM
+//
+// The tag is a polynomial over a field of 2^128 numbers whose bits SP 800-38D counts from the other end. With the bytes of
+// each block turned around and the key times x, the same numbers come out of ordinary products (Gueron and Lindell, RFC
+// 8452, appendix A).
+
+struct Element { low: u64 high: u64 }
+
+positional fn plus(a: Element, b: Element) -> Element { return Element(low = a.low ^ b.low, high = a.high ^ b.high) }
+
+positional fn read(block: [u8]) -> Element where length(block) >= block_bytes {
+  return Element(low = bswap(load(u64, block[8..])), high = bswap(load(u64, block)))
+}
+
+// The product of two words without carries. The one of `clmul` takes a time that depends on them where the processor has
+// no instruction for it.
+fn product(a: u64, b: u64, fast: bool) -> u128 {
+  if fast { return clmul(a, b) }
+  return (u128(Bits.reverse(x = lower(Bits.reverse(x = a), Bits.reverse(x = b))) >> 1) << 64) | lower(a, b)
+}
+
+// The lower half: of each four bits one, so that the carries of a product end in the holes between them.
+positional fn lower(a: u64, b: u64) -> u64 {
+  let one = 0x1111111111111111u64
+  let (a0, a1, a2, a3) = (a & one, a & (one << 1), a & (one << 2), a & (one << 3))
+  let (b0, b1, b2, b3) = (b & one, b & (one << 1), b & (one << 2), b & (one << 3))
+  let z0 = wrap(a0 * b0) ^ wrap(a1 * b3) ^ wrap(a2 * b2) ^ wrap(a3 * b1)
+  let z1 = wrap(a0 * b1) ^ wrap(a1 * b0) ^ wrap(a2 * b3) ^ wrap(a3 * b2)
+  let z2 = wrap(a0 * b2) ^ wrap(a1 * b1) ^ wrap(a2 * b0) ^ wrap(a3 * b3)
+  let z3 = wrap(a0 * b3) ^ wrap(a1 * b2) ^ wrap(a2 * b1) ^ wrap(a3 * b0)
+  return (z0 & one) | (z1 & (one << 1)) | (z2 & (one << 2)) | (z3 & (one << 3))
+}
+
+// A product before it is brought back to 128 bits, so that several can be added first: the lower, the upper and the
+// middle part, which has the other two in it.
+struct Wide { low: u128 = 0 high: u128 = 0 middle: u128 = 0 }
+
+fn with(sum: Wide, a: Element, b: Element, fast: bool) -> Wide {
+  return Wide(
+    low = sum.low ^ product(a = a.low, b = b.low, fast = fast),
+    high = sum.high ^ product(a = a.high, b = b.high, fast = fast),
+    middle = sum.middle ^ product(a = a.low ^ a.high, b = b.low ^ b.high, fast = fast),
+  )
+}
+
+// The bits 57, 62 and 63 are what x^128 + x^127 + x^126 + x^121 + 1 leaves of itself in a word.
+positional fn folded(x: u64) -> u128 { return (u128(x) << 57) ^ (u128(x) << 62) ^ (u128(x) << 63) }
+
+// The sum divided by x^128, in the field.
+positional fn reduced(sum: Wide) -> Element {
+  let middle = sum.middle ^ sum.low ^ sum.high
+  let first = wrap(u64(sum.low))
+  let once = folded(first)
+  let second = wrap(u64(sum.low >> 64)) ^ wrap(u64(middle)) ^ wrap(u64(once))
+  let twice = folded(second)
+  return Element(
+    low = wrap(u64(sum.high)) ^ wrap(u64(middle >> 64)) ^ first ^ wrap(u64(once >> 64)) ^ wrap(u64(twice)),
+    high = wrap(u64(sum.high >> 64)) ^ second ^ wrap(u64(twice >> 64)),
+  )
+}
+
+// Fills [Key.powers] from the key of the tags.
+fn powers(to: &[u64; 8], of: Element, fast: bool) {
+  // What runs over at the top comes back as those bits and the lowest one.
+  let over = wrap(0 - (of.high >> 63))
+  let one = Element(
+    low = (of.low << 1) | (over & 1),
+    high = ((of.high << 1) | (of.low >> 63)) ^ (over & (0xC2u64 << 56)),
+  )
+  let two = Wide().with(a = one, b = one, fast = fast).reduced()
+  let three = Wide().with(a = two, b = one, fast = fast).reduced()
+  let four = Wide().with(a = two, b = two, fast = fast).reduced()
+  store(u64x4, to, (one.low, one.high, two.low, two.high))
+  store(u64x4, to[4..], (three.low, three.high, four.low, four.high))
+}
+
+// The power [nth] of it, from 1.
+positional fn power(by: [u64; 8], nth: u32 in 1..=4) -> Element {
+  return Element(low = by[2 * nth - 2], high = by[2 * nth - 1])
+}
+
+// The tag so far, [from], with [data], and zeros behind it up to the end of its last block.
+fn absorbed(from: Element, by: [u64; 8], data: [u8], fast: bool) -> Element {
+  var all = from
+  var rest = data
+  while length(rest) >= 4 * block_bytes bound Views.most {
+    var sum = Wide().with(a = plus(all, read(rest)), b = power(by, 4), fast = fast)
+    sum = sum.with(a = read(rest[16..]), b = power(by, 3), fast = fast)
+    sum = sum.with(a = read(rest[32..]), b = power(by, 2), fast = fast)
+    all = sum.with(a = read(rest[48..]), b = power(by, 1), fast = fast).reduced()
+    rest = rest[4 * block_bytes..]
+  }
+  while length(rest) >= block_bytes bound 4 {
+    all = Wide().with(a = plus(all, read(rest)), b = power(by, 1), fast = fast).reduced()
+    rest = rest[block_bytes..]
+  }
+  if length(rest) > 0 {
+    let last = stack([u8; block_bytes])
+    Views.copy(to = last, from = rest[0..min(length(rest), block_bytes)])
+    all = Wide().with(a = plus(all, read(last)), b = power(by, 1), fast = fast).reduced()
+  }
+  return all
+}
+
+fn tag_of(s: Key, nonce: [u8; nonce_bytes], extra: [u8], data: [u8]) -> Element {
+  let fast = s.fast
+  var all = absorbed(from = Element(low = 0, high = 0), by = s.powers, data = extra, fast = fast)
+  all = absorbed(from = all, by = s.powers, data = data, fast = fast)
+  let sizes = Element(low = wrap(length(data) * 8), high = wrap(length(extra) * 8))
+  all = Wide().with(a = plus(all, sizes), b = power(s.powers, 1), fast = fast).reduced()
+  // Whoever knew what covers the tag could make tags.
+  let cover = stack([load(u64, nonce), load(u32, nonce[8..]) | (u64(bswap(1u32)) << 32)])
+  s.one(block = cover, back = false)
+  let tag = plus(all, Element(low = bswap(cover[1]), high = bswap(cover[0])))
+  Secrets.erase(cover)
+  return tag
+}
+
+// The counter of the first block of data: the one behind that of the tag. In GCM only the last 32 bits count on, and no view
+// is long enough for them to run over.
+positional fn first_counter(nonce: [u8; nonce_bytes]) -> u128 {
+  return (u128(bswap(load(u64, nonce))) << 64) | (u64(bswap(load(u32, nonce[8..]))) << 32) | 2
+}
+
+/// Encrypts [data] where it lies, and writes the [tag] with which [open] sees whether anybody changed it or [extra],
+/// which stays as it is. No two messages under one key may have the same [nonce]: the head of the module says where to
+/// take one from. Returns `false` if [key] is none, and writes zeros over [data] and [tag] then, so that it does not go
+/// out as it was.
+export fn seal(key: Key, nonce: [u8; nonce_bytes], extra: [u8], data: &[u8], tag: &[u8; tag_bytes]) -> bool {
+  if not key.is_ready() {
+    Views.clear(of = data)
+    Views.clear(of = tag)
+    return false
+  }
+  key.stream(first = first_counter(nonce), data = data)
+  let made = key.tag_of(nonce = nonce, extra = extra, data = data)
+  store(u64, tag, bswap(made.high))
+  store(u64, tag[8..], bswap(made.low))
+  return true
+}
+
+// Whole messages under a key that is ready.
+workload seal_4k(seed: u64) {
+  let s = stack(Key)
+  let data = stack([u8; 4096])
+  let tag = stack([u8; tag_bytes])
+  s.rounds = 10
+  s.fast = true
+  s.words[7] = wrap(u32(seed))
+  s.powers[0] = seed
+  s.powers[7] = seed
+  seal(key = s, nonce = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], extra = "", data = data, tag = tag)
+}
+
+/// What [open] says of a message.
+export enum Opened: u8 {
+  opened = 0       /// It is as [seal] left it, and decrypted.
+  changed = 1      /// Somebody changed it, or it was sealed with another key, nonce or extra data.
+  no_key = 2       /// Nobody looked at it, for the key is none ([is_ready]).
+}
+
+/// Decrypts what [seal] made of a message under the same [key], [nonce] and [extra]. Leaves [data] as it is where it
+/// does not say `.opened`.
+export fn open(key: Key, nonce: [u8; nonce_bytes], extra: [u8], data: &[u8], tag: [u8; tag_bytes]) -> Opened {
+  if not key.is_ready() { return .no_key }
+  let made = key.tag_of(nonce = nonce, extra = extra, data = data)
+  let given = read(tag)
+  if (made.low ^ given.low) | (made.high ^ given.high) != 0 { return .changed }
+  key.stream(first = first_counter(nonce), data = data)
+  return .opened
+}
+
+// ---- What the standards and another library give
+
+// The words of a published number as bytes, the highest first.
+positional fn fill(to: &[u8], words: [u32]) {
+  for i in 0..min(length(words), length(to) / 4) {
+    let one = &to[4 * i..] else { return }
+    store(u32, one, bswap(words[i]))
+  }
+}
+positional fn is(bytes: [u8], words: [u32]) -> bool {
+  return length(bytes) <= 4 * length(words)
+      and all(for i in 0..length(bytes) { bytes[i] == wrap(u8((words[i / 4] else 0) >> (24 - 8 * (i % 4)))) })
+}
+
+// Has [key] be the first [bytes] of the published [words].
+fn keyed(key: &Key, words: [u32], bytes: u64 in 0..=32, fast: bool) {
+  let secret = stack([u8; 32])
+  fill(secret, words)
+  let _ = key.made(secret[0..bytes], fast)
+}
+
+// FIPS 197, C.1 and C.3 of the edition of 2001. That of 2023 leaves the examples to a page of NIST.
+const counting: [u32] = [0x00010203, 0x04050607, 0x08090a0b, 0x0c0d0e0f, 0x10111213, 0x14151617, 0x18191a1b, 0x1c1d1e1f]
+const doubles: [u32] = [0x00112233, 0x44556677, 0x8899aabb, 0xccddeeff]
+const of_128: [u32] = [0x69c4e0d8, 0x6a7b0430, 0xd8cdb780, 0x70b4c55a]
+const of_256: [u32] = [0x8ea2b7ca, 0x516745bf, 0xeafc4990, 0x4b496089]
+
+example {
+  let key = stack(Key)
+  let block = stack([u8; block_bytes])
+  for way in 0..4 {
+    let bytes: u64 in 0..=32 = if way < 2 then 16 else 32
+    keyed(key = &key, words = counting, bytes = bytes, fast = way % 2 == 1)
+    fill(block, doubles)
+    encrypt(key = key, block = block)
+    is(block, if bytes == 16 then of_128 else of_256)
+    decrypt(key = key, block = block)
+    is(block, doubles)
+  }
+}
+
+// The same by the way that everybody takes. What is no key encrypts nothing and lets nothing through: what nobody has
+// encrypted goes, and what somebody has stays.
+example {
+  let key = stack(Key)
+  let secret = stack([u8; 32])
+  fill(secret, counting)
+  let block = stack([u8; block_bytes])
+  let tag = stack([u8; tag_bytes])
+  let data = stack([u8; 40])
+  let nonce = secret[0..nonce_bytes]
+  for bytes in stack([32u64, 0, 15, 17, 24, 31, 16]) {
+    let is_one = bytes == 32 or bytes == 16
+    begin(&key, Secrets.lying(secret[0..bytes] else "")) == is_one
+    is_ready(key) == is_one
+    if is_one {
+      fill(block, doubles)
+      encrypt(key = key, block = block)
+      is(block, if bytes == 16 then of_128 else of_256)
+      // A copy is a key by itself.
+      let copy = stack(Key)
+      copy = key
+      wipe(&key)
+      is_ready(copy)
+      decrypt(key = copy, block = block)
+      is(block, doubles)
+      wipe(&copy)
+    }
+    not is_ready(key)
+    all(for one in key.words { one == 0 })
+    all(for one in key.back { one == 0 })
+    all(for one in key.sliced { one == 0 })
+    all(for one in key.powers { one == 0 })
+    fill(block, doubles)
+    not decrypt(key = key, block = block)
+    is(block, doubles)
+    not encrypt(key = key, block = block)
+    all(for one in block { one == 0 })
+    fill(data, mode_text)
+    not count_back(key = key, counter = block, data = data)
+    is(data, mode_text)
+    not count_over(key = key, counter = block, data = data)
+    all(for one in data { one == 0 })
+    fill(data, mode_text)
+    fill(tag, doubles)
+    open(key = key, nonce = nonce, extra = "", data = data, tag = tag) == .no_key
+    is(data, mode_text)
+    not seal(key = key, nonce = nonce, extra = "", data = data, tag = tag)
+    all(for one in data { one == 0 })
+    all(for one in tag { one == 0 })
+  }
+}
+
+// SP 800-38A, F.5.1 and F.5.5: the key of each length, the counter, four blocks, and what each key makes of them.
+const mode_key_128: [u32] = [0x2b7e1516, 0x28aed2a6, 0xabf71588, 0x09cf4f3c]
+const mode_key_256: [u32] = [
+  0x603deb10, 0x15ca71be, 0x2b73aef0, 0x857d7781, 0x1f352c07, 0x3b6108d7, 0x2d9810a3, 0x0914dff4
+]
+const mode_counter: [u32] = [0xf0f1f2f3, 0xf4f5f6f7, 0xf8f9fafb, 0xfcfdfeff]
+const mode_text: [u32] = [
+  0x6bc1bee2, 0x2e409f96, 0xe93d7e11, 0x7393172a, 0xae2d8a57, 0x1e03ac9c, 0x9eb76fac, 0x45af8e51, 0x30c81c46,
+  0xa35ce411, 0xe5fbc119, 0x1a0a52ef, 0xf69f2445, 0xdf4f9b17, 0xad2b417b, 0xe66c3710
+]
+const mode_made_128: [u32] = [
+  0x874d6191, 0xb620e326, 0x1bef6864, 0x990db6ce, 0x9806f66b, 0x7970fdff, 0x8617187b, 0xb9fffdff, 0x5ae4df3e,
+  0xdbd5d35e, 0x5b4f0902, 0x0db03eab, 0x1e031dda, 0x2fbe03d1, 0x792170a0, 0xf3009cee
+]
+const mode_made_256: [u32] = [
+  0x601ec313, 0x775789a5, 0xb7a7f504, 0xbbf3d228, 0xf443e3ca, 0x4d62b59a, 0xca84e990, 0xcacaf5c5, 0x2b0930da,
+  0xa23de94c, 0xe87017ba, 0x2d84988d, 0xdfc9c58d, 0xb67aada6, 0x13c2dd08, 0x457941a6
+]
+
+example {
+  let key = stack(Key)
+  let counter = stack([u8; block_bytes])
+  let data = stack([u8; 64])
+  fill(counter, mode_counter)
+  for way in 0..4 {
+    let is_short = way < 2
+    keyed(
+      key = &key,
+      words = if is_short then mode_key_128 else mode_key_256,
+      bytes = if is_short then 16 else 32,
+      fast = way % 2 == 1,
+    )
+    fill(data, mode_text)
+    count_over(key = key, counter = counter, data = data)
+    is(data, if is_short then mode_made_128 else mode_made_256)
+    count_back(key = key, counter = counter, data = data)
+    is(data, mode_text)
+  }
+}
+
+// The message whose byte i is 7 * i.
+positional fn seventh(to: &[u8]) { for i in 0..length(to) { to[i] = u8((i * 7) & 255) } }
+
+// The first eight bytes of the SHA-256 of [bytes], as people write it.
+positional fn sum(bytes: [u8]) -> u64 {
+  let out = stack([u8; Sha256.digest_bytes])
+  // [Sha256.hash] can come to instructions that not every processor has, and then all that calls it is tried in the
+  // interpreter alone where they are missing.
+  Sha256.hash_software(data = bytes, out = out)
+  return bswap(load(u64, out))
+}
+
+// Counter mode at lengths about its blocks and its eight at a time, from 0x000102..0F, and from that with the last 32 or
+// 64 bits, or all, one below their greatest number, so that they run over at the third block: with 33 bytes in the rest
+// behind whole blocks, with 49 where blocks go one at a time, with 200 where eight do. The numbers are the sums of what
+// OpenSSL 3.6.5 made with the keys 0x00..0F and 0x00..1F.
+struct Counted { bytes: u64 in 0..=200 over: u32 of_128: u64 of_256: u64 }
+const counts: [Counted] = [
+  Counted(bytes = 0, over = 0, of_128 = 0xe3b0c44298fc1c14, of_256 = 0xe3b0c44298fc1c14),
+  Counted(bytes = 1, over = 0, of_128 = 0x01ba4719c80b6fe9, of_256 = 0xbbeebd879e1dff69),
+  Counted(bytes = 15, over = 0, of_128 = 0xa06efcadeb3f2e30, of_256 = 0xd453932e222a80c6),
+  Counted(bytes = 17, over = 0, of_128 = 0x3b034fee315acbf9, of_256 = 0x4788b04fa7cf1ee8),
+  Counted(bytes = 129, over = 0, of_128 = 0x19dec1a4bf52a4ea, of_256 = 0x08c300749b34ae2d),
+  Counted(bytes = 200, over = 0, of_128 = 0x0f07dab50872daf6, of_256 = 0xf54808bd8b04b212),
+  Counted(bytes = 33, over = 32, of_128 = 0xc7947513324bef1f, of_256 = 0x8dfa9db9c6d0486c),
+  Counted(bytes = 49, over = 32, of_128 = 0xaebb4009838226b1, of_256 = 0x1295c2a691a60cdf),
+  Counted(bytes = 200, over = 32, of_128 = 0x35790be6551be41b, of_256 = 0xf39011df708ab541),
+  Counted(bytes = 33, over = 64, of_128 = 0x2407e39c5ab4dbdd, of_256 = 0xc0512f360728bf81),
+  Counted(bytes = 49, over = 64, of_128 = 0xf531886ff99ada21, of_256 = 0x16b92eba46b4707f),
+  Counted(bytes = 200, over = 64, of_128 = 0x2457b14c6af49e91, of_256 = 0x26ad5bf5c3d7e861),
+  Counted(bytes = 33, over = 128, of_128 = 0x0fd8ac2bbf028e67, of_256 = 0xafec130418b4546b),
+  Counted(bytes = 49, over = 128, of_128 = 0xef4374d712a6826e, of_256 = 0x8ae5eb3176a5751b),
+  Counted(bytes = 200, over = 128, of_128 = 0x8805154f7fcb1edd, of_256 = 0xdd2615f612b669ba)
+]
+
+example {
+  let key = stack(Key)
+  let counter = stack([u8; block_bytes])
+  let data = stack([u8; 200])
+  for way in 0..4 {
+    let is_short = way < 2
+    keyed(key = &key, words = counting, bytes = if is_short then 16 else 32, fast = way % 2 == 1)
+    for one in counts {
+      fill(counter, counting)
+      for i in 0..block_bytes { if i >= 16 - u64(min(one.over, 128)) / 8 { counter[i] = 0xFF } }
+      if one.over > 0 { counter[15] = 0xFE }
+      seventh(data)
+      count_over(key = key, counter = counter, data = data[0..one.bytes])
+      sum(data[0..one.bytes]) == (if is_short then one.of_128 else one.of_256)
+    }
+  }
+}
+
+// SP 800-38D has no examples. These are the test cases 1 to 4 and 13 to 16 of the proposal that it names as [6] (McGrew and
+// Viega, "The Galois/Counter Mode of Operation (GCM)", appendix B). OpenSSL gives the same.
+const gcm_key: [u32] = [0xfeffe992, 0x8665731c, 0x6d6a8f94, 0x67308308, 0xfeffe992, 0x8665731c, 0x6d6a8f94, 0x67308308]
+const gcm_nonce: [u32] = [0xcafebabe, 0xfacedbad, 0xdecaf888]
+const gcm_extra: [u32] = [0xfeedface, 0xdeadbeef, 0xfeedface, 0xdeadbeef, 0xabaddad2]
+const gcm_text: [u32] = [
+  0xd9313225, 0xf88406e5, 0xa55909c5, 0xaff5269a, 0x86a7a953, 0x1534f7da, 0x2e4c303d, 0x8a318a72, 0x1c3c0c95,
+  0x95680953, 0x2fcf0e24, 0x49a6b525, 0xb16aedf5, 0xaa0de657, 0xba637b39, 0x1aafd255
+]
+const gcm_made_128: [u32] = [
+  0x42831ec2, 0x21777424, 0x4b7221b7, 0x84d0d49c, 0xe3aa212f, 0x2c02a4e0, 0x35c17e23, 0x29aca12e, 0x21d514b2,
+  0x5466931c, 0x7d8f6a5a, 0xac84aa05, 0x1ba30b39, 0x6a0aac97, 0x3d58e091, 0x473f5985
+]
+const gcm_made_256: [u32] = [
+  0x522dc1f0, 0x99567d07, 0xf47f37a3, 0x2a84427d, 0x643a8cdc, 0xbfe5c0c9, 0x7598a2bd, 0x2555d1aa, 0x8cb08e48,
+  0x590dbb3d, 0xa7b08b10, 0x56828838, 0xc5f61e63, 0x93ba7a0a, 0xbcc9f662, 0x898015ad
+]
+const zeros: [u32; 16] = [for _ in 0..16 { 0 }]
+
+example {
+  let key = stack(Key)
+  let nonce = stack([u8; nonce_bytes])
+  let extra = stack([u8; 20])
+  let data = stack([u8; 64])
+  let tag = stack([u8; tag_bytes])
+  fill(extra, gcm_extra)
+  for way in 0..16 {
+    let is_short = way < 8
+    let which = (way / 2) % 4
+    keyed(
+      key = &key,
+      words = if which < 2 then zeros[..] else gcm_key,
+      bytes = if is_short then 16 else 32,
+      fast = way % 2 == 1,
+    )
+    let bytes: u64 in 0..=64 = if which == 0 then 0 else if which == 1 then 16 else if which == 2 then 64 else 60
+    let more = extra[0..if which == 3 then 20 else 0]
+    let text = if which < 2 then zeros[..] else gcm_text
+    fill(nonce, if which < 2 then zeros[..] else gcm_nonce)
+    fill(data, text)
+    seal(key = key, nonce = nonce, extra = more, data = data[0..bytes], tag = tag)
+    is(data[0..bytes], text_words(is_short = is_short, which = which))
+    is(tag, tag_words(is_short = is_short, which = which))
+    // One bit of any part, and it stays closed.
+    for part in 0..5 {
+      let was = data[0]
+      if part == 0 { tag[15] = tag[15] ^ 1 }
+      if part == 1 { nonce[11] = nonce[11] ^ 128 }
+      if part == 2 { extra[3] = extra[3] ^ 16 }
+      if part == 3 { data[0] = data[0] ^ 1 }
+      if part == 4 { tag[0] = tag[0] ^ 128 }
+      let is_open = open(key = key, nonce = nonce, extra = more, data = data[0..bytes], tag = tag) == .opened
+      is_open == ((part == 2 and which != 3) or (part == 3 and bytes == 0))
+      if part == 0 { tag[15] = tag[15] ^ 1 }
+      if part == 1 { nonce[11] = nonce[11] ^ 128 }
+      if part == 2 { extra[3] = extra[3] ^ 16 }
+      if part == 3 { data[0] = was }
+      if part == 4 { tag[0] = tag[0] ^ 128 }
+      // What was open is closed again for the next one.
+      if is_open { seal(key = key, nonce = nonce, extra = more, data = data[0..bytes], tag = tag) }
+    }
+    open(key = key, nonce = nonce, extra = more, data = data[0..bytes], tag = tag) == .opened
+    is(data[0..bytes], text)
+  }
+}
+
+const block_made_128: [u32] = [0x0388dace, 0x60b6a392, 0xf328c2b9, 0x71b2fe78]
+const block_made_256: [u32] = [0xcea7403d, 0x4d606b6e, 0x074ec5d3, 0xbaf39d18]
+
+fn text_words(is_short: bool, which: u32) -> [u32] {
+  if which == 1 { return if is_short then block_made_128 else block_made_256 }
+  return if is_short then gcm_made_128 else gcm_made_256
+}
+
+const tags_128: [[u32; 4]; 4] = [
+  [0x58e2fcce, 0xfa7e3061, 0x367f1d57, 0xa4e7455a],
+  [0xab6e47d4, 0x2cec13bd, 0xf53a67b2, 0x1257bddf],
+  [0x4d5c2af3, 0x27cd64a6, 0x2cf35abd, 0x2ba6fab4],
+  [0x5bc94fbc, 0x3221a5db, 0x94fae95a, 0xe7121a47],
+]
+const tags_256: [[u32; 4]; 4] = [
+  [0x530f8afb, 0xc74536b9, 0xa963b4f1, 0xc4cb738b],
+  [0xd0d1c8a7, 0x99996bf0, 0x265b98b5, 0xd48ab919],
+  [0xb094dac5, 0xd93471bd, 0xec1a5022, 0x70e3cc6c],
+  [0x76fc6ece, 0x0f4e1768, 0xcddf8853, 0xbb2d551b],
+]
+fn tag_words(is_short: bool, which: u32 in 0..4) -> [u32] {
+  let all = if is_short then tags_128[..] else tags_256[..]
+  return all[which][..]
+}
+
+// A longer message, for the loops of many blocks: 1,000 bytes, a key of 256 bits, and the tag and the sum of all that
+// OpenSSL 3.6.5 made of it.
+example {
+  let key = stack(Key)
+  let nonce = stack([u8; nonce_bytes])
+  let extra = stack([u8; 20])
+  let data = stack([u8; 1000])
+  let tag = stack([u8; tag_bytes])
+  fill(nonce, counting)
+  fill(extra, counting)
+  for way in 0..2 {
+    keyed(key = &key, words = counting, bytes = 32, fast = way == 1)
+    seventh(data)
+    seal(key = key, nonce = nonce, extra = extra, data = data, tag = tag)
+    is(tag, [0x6a09a813, 0x66067adc, 0x0615b860, 0x811fb33a])
+    sum(data) == 0xa55ce2f10f658fea
+    open(key = key, nonce = nonce, extra = extra, data = data, tag = tag) == .opened
+    all(for i in 0..1000 { data[i] == u8((i * 7) & 255) })
+  }
+}
+
+// Both ways make the same of any message, also where the counter runs over.
+property(seed: u64, count: u32 in 0..=200, from: u32 in 0..=16, is_long: bool) {
+  let key = stack(Key)
+  let secret = stack([u8; 32])
+  let plain = stack([u8; 200])
+  let other = stack([u8; 200])
+  for i in 0..32 { secret[i] = u8(wrap(seed * (2 * i + 1)) >> 56) }
+  for i in 0..200 { plain[i] = u8(wrap(seed * (i + 77)) >> 56) }
+  other = plain
+  let own = secret[0..if is_long then 32 else 16]
+  let fast = stack(Key)
+  key.made(own, false)
+  fast.made(own, true)
+  let counter = stack([u8; block_bytes])
+  store(u64, counter, seed)
+  store(u64, counter[8..], bswap(greatest(u64) - u64(from)))
+  count_over(key = key, counter = counter, data = plain[0..count])
+  count_over(key = fast, counter = counter, data = other[0..count])
+  plain == other
+  let tag = stack([u8; tag_bytes])
+  let nonce = secret[0..nonce_bytes]
+  seal(key = key, nonce = nonce, extra = secret[0..from], data = plain[0..count], tag = tag)
+  open(key = fast, nonce = nonce, extra = secret[0..from], data = plain[0..count], tag = tag) == .opened
+  plain == other
+}

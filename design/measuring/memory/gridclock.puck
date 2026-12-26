@@ -1,0 +1,142 @@
+/// What [BroadPhase] and [Indexes] would win if their data came in the order in which they ask for it. No prefetch can
+/// win more. [README](README.md) says how to link this, and what it told.
+raw module GridClock takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell, GridClock
+import BroadPhase
+import Faults
+import Indexes
+import Os
+import Shell
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+const most: u64 = 1 << 20
+
+fn say_per(what: [u8], ns: u64, n: u64) {
+  Shell.say(what)
+  Shell.say_number(wrap(ns * 10) / max(n, 1))
+}
+
+fn found(of: &Indexes.Index, keys: [u64], asked: [u32]) -> u64 {
+  var sum: u64 = 0
+  for q in asked {
+    let key = keys[q] else { continue }
+    let at = Indexes.find(
+      of = &of,
+      hash = (seed) { hash(key, seed) },
+      same = (number) { (keys[number] else 0) == key },
+    ) else { continue }
+    sum = wrap(sum + at)
+  }
+  return sum
+}
+
+fn grids(pages: ptr) {
+  let balls = view_from_pointer(&[BroadPhase.BoundingSphere], pages, most)
+  let other = view_from_pointer(&[BroadPhase.BoundingSphere], pages + (1 << 27), most)
+  let sweep = view_from_pointer(&[u64], pages + (1 << 28), most)
+  let cells = view_from_pointer(&[u64], pages + (1 << 28) + (1 << 24), most)
+  let members = view_from_pointer(&[u32], pages + (1 << 28) + (2 << 24), most)
+  let room = view_from_pointer(&[u64], pages + (1 << 28) + (3 << 24), most)
+  let ids = view_from_pointer(&[u32], pages + (1 << 28) + (4 << 24), most)
+  let out = view_from_pointer(&[BroadPhase.Pair], pages + (1 << 28) + (5 << 24), 8 * most)
+  Shell.say("spheres: tenths of ns a sphere, scattered then in order\n")
+  for bits_n in stack([10u32, 12, 14, 16, 18, 20]) {
+    let n = min(u64(1) << (bits_n & 31), most)
+    // About one sphere of radius 0.5 in 4 cubic meters, in a box as wide as it is deep.
+    var side: u64 = 1
+    while side * side * side < n * 4 bound 1000 { side += 1 }
+    for i in 0..n {
+      let h = hash(i, 7u64)
+      let x = (h & 0xFFFF) * side
+      let y = ((h >> 16) & 0xFFFF) * side
+      let z = ((h >> 32) & 0xFFFF) * side
+      balls[i] = BroadPhase.BoundingSphere(
+        center = (from_raw(i64(x)), from_raw(i64(y)), from_raw(i64(z))),
+        radius = 0.5,
+        active = true,
+      ) else { return }
+    }
+    Shell.say_number(n)
+    for way in 0..2 {
+      let use = if way == 0 then balls else other
+      var build: u64 = greatest(u64)
+      var pairs: u64 = greatest(u64)
+      var count: u64 = 0
+      for r in 0..7 {
+        let grid = stack(BroadPhase.Grid)
+        grid = BroadPhase.Grid(balls = use[0..n], sweep = &sweep, cells = &cells, members = &members)
+        let a = Os.now_ns()
+        if not grid.build(least = 0, again = false, room = &room, room_ids = &ids) { Shell.say(" no grid") }
+        let b = Os.now_ns()
+        let got = grid.pairs(budget = 32, out = &out) else { return }
+        let c = Os.now_ns()
+        count = got.count
+        build = min(build, wrap(b - a))
+        pairs = min(pairs, wrap(c - b))
+      }
+      if way == 0 { for k in 0..n { other[k] = balls[sweep[k] & 0xFFFFFF] else { return } } }
+      say_per(what = "  build ", ns = build, n = n)
+      say_per(what = " pairs ", ns = pairs, n = n)
+      say_per(what = " pairs a sphere x10 ", ns = count, n = n)
+    }
+    Shell.say("\n")
+  }
+}
+
+fn indexes(pages: ptr) {
+  let keys = view_from_pointer(&[u64], pages, 4 * most)
+  let other = view_from_pointer(&[u64], pages + (1 << 25), 4 * most)
+  let asked = view_from_pointer(&[u32], pages + (2 << 25), 4 * most)
+  let all = view_from_pointer(&[u64], pages + (3 << 25), 4 * most)
+  Shell.say("index: slots, tenths of ns a look-up, scattered then in order\n")
+  for bits_n in stack([10u32, 13, 16, 18, 20, 22]) {
+    let count = u64(1) << (bits_n & 31)
+    let n = count * 5 / 8
+    let slots = &all[0..count] else { return }
+    for i in 0..n { keys[i] = hash(i, 11u64) }
+    Shell.say_number(count)
+    var sum: u64 = 0
+    for way in 0..2 {
+      for i in 0..count { slots[i] = 0 }
+      let index = stack(Indexes.Index)
+      index = Indexes.Index(slots = &slots, seed = 5)
+      let use = if way == 0 then keys else other
+      for i in 0..n {
+        let key = use[i]
+        let _ = Indexes.insert(into = &index, hash = (seed) { hash(key, seed) }, number = u32(min(i, 1 << 30)))
+      }
+      for i in 0..n {
+        asked[i] = if way == 0 then u32((hash(i, 3u64) % max(n, 1)) & 0xFFFFFFFF) else u32(i & 0xFFFFFFFF)
+      }
+      var best: u64 = greatest(u64)
+      for r in 0..7 {
+        let a = Os.now_ns()
+        sum = wrap(sum + found(of = &index, keys = use, asked = asked[0..n]))
+        best = min(best, wrap(Os.now_ns() - a))
+      }
+      say_per(what = "  ", ns = best, n = n)
+      if way == 0 {
+        var k: u64 = 0
+        for word in slots {
+          if word == 0 { continue }
+          other[k] = keys[wrap(word - 1) & 0xFFFFFFFF] else 0 else { break }
+          k = wrap(k + 1)
+        }
+      }
+    }
+    Shell.say(if sum == 1 then " \n" else "\n")
+  }
+}
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not Shell.open(m = &m, start = start) { return 1 }
+  let memory = Os.reserve(bytes = Faults.room)
+  let pages = Os.reserve(bytes = 1 << 29)
+  if memory == null or pages == null { return 1 }
+  Faults.begin(memory = memory)
+  if not Os.protect(at = memory, bytes = Faults.code_room, executable = true) { return 1 }
+  grids(pages = pages)
+  indexes(pages = pages)
+  return 0
+}

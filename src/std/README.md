@@ -20,6 +20,10 @@ A plan has its [bytes](contracts/blueprints.puck), its [layouts](contracts/layou
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
+[Aes](crypto/aes.puck) keeps messages secret and shows whether anybody changed one: `begin` a key, `seal`, `open` and
+`wipe`. No nonce may come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they
+ask the processor what it has. [Its head](crypto/aes.puck) says where to take nonces from.
+
 Which of two neighbours to take:
 
 - The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
@@ -71,7 +75,8 @@ Which of two neighbours to take:
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
-  by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
+  by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck), and
+  [Sha1](hashing/sha1.puck) only for names that a protocol fixed long ago.
   For a test, [`SplitMix64.at`](procedural/splitmix64.puck) gives the numbers of its cases, a `SplitMix64.Stream` one
   after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
   [Multipliers](hashing/multipliers.puck) has the factors that several of these share.

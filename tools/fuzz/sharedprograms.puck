@@ -62,7 +62,24 @@ export enum Does: u8 {
   few = 18          // Goes over the first few of a view and changes some, with a read of one of them before and after.
   keep = 19         // Writes one place in each turn of a loop, in one of [keeps] ways, next to other reads and writes.
   borrow = 20       // Calls a function of its own that reads rows of its frame through a view that it chose before.
+  widths = 21       // Calls one of its own that reads numbers of one width and writes another, over the same bytes.
 }
+
+// The loop of [Does.widths]: [most] turns, or fewer that it does not know, over two parts of one row of bytes.
+export struct Widths {
+  to: u32 in 0..=8 = 0             // The bytes of a number that is written,
+  from: u32 in 0..=8 = 0           // and of one that is read.
+  most: u32 in 0..=widest_turns = 0
+  less: u32 in 0..=widest_turns = 0
+  is_known: bool = false
+  to_at: u32 in 0..=widest_row = 0
+  from_at: u32 in 0..=widest_row = 0
+  to_back: bool = false            // Whether it goes from the last number to the first,
+  from_back: bool = false          // each row by itself.
+  how: u32 in 0..5 = 0             // Cut, held, added to what is there, turned over with it, or only where that is odd.
+}
+const widest_turns: u32 = 300
+const widest_row: u32 = 2 * 2500
 
 // The steps from the next one up to [mid] belong to it, and those from there to [end] to its `else`.
 export struct Step {
@@ -78,6 +95,7 @@ export struct Step {
   view: Base = .v
   second: Base = .v
   bytes: Base = .y
+  widths: Widths = Widths()
   mid: u32 = 0
   end: u32 = 0
 }
@@ -235,9 +253,41 @@ positional fn draw_word(p: &Program) -> Place {
   return Place(base = if q == 7 then .p else if q == 8 then .q else .s, member = part_cell)
 }
 
+// How far the two rows lie from each other: around no byte, a number, a block, or anywhere.
+const distances: [u32] = [0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 128]
+
+positional fn draw_widths(p: &Program) -> Widths {
+  let to: u32 in 1..=8 = 1u32 << p.drawn.below(4)
+  let from: u32 in 1..=8 = 1u32 << p.drawn.below(4)
+  let most = 1 + p.drawn.below(match p.drawn.below(4) { 0 { 20 } 1, 2 { 140 } 3 { widest_turns } })
+  let far = distances[p.drawn.below(length(distances))]
+  // The one that is written begins there after the start or the end of the other, or before it.
+  let where = p.drawn.below(5)
+  let middle = 2500
+  let to_at = match where {
+    0 { middle + far }
+    1 { middle - far }
+    2 { middle + from * most - min(far, from * most) }
+    3 { middle - to * most + min(far, to * most) }
+    4 { middle + p.drawn.below(from * most) }
+  }
+  return Widths(
+    to = to,
+    from = from,
+    most = most,
+    less = p.drawn.below(1 + min(most, 9)),
+    is_known = p.drawn.is_so(30),
+    to_at = min(to_at, widest_row),
+    from_at = middle,
+    to_back = p.drawn.is_so(50),
+    from_back = p.drawn.is_so(50),
+    how = p.drawn.below(5),
+  )
+}
+
 positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
   let group = p.drawn.open()
-  let q = p.drawn.below(52)
+  let q = p.drawn.below(54)
   // The second and the third function are called in loops, so they have none within another.
   let is_deep = level >= 2 or (p.own != 0 and p.is_in_loop)
   let does: Does = if q < 8 then .put
@@ -260,7 +310,8 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
       else if q < 42 then (if is_deep then .either else .race)
       else if q < 44 then .few
       else if q < 50 then (if is_deep then .add else .keep)
-      else .borrow
+      else if q < 52 then .borrow
+      else .widths
   let at = p.room.put(&p.steps, Step(does = does))
   let one = stack(Step)
   one.does = does
@@ -301,6 +352,10 @@ positional fn draw_step(p: &Program, level: u32 in 0..=2) depth 6 bound 100000 {
     one.view = draw_view(&p)
     one.value = draw_value(&p)
     one.other = Value(n = p.drawn.below(6))
+  } else if does == .widths {
+    one.value = draw_value(&p)
+    one.other = Value(n = p.drawn.below(6))
+    one.widths = draw_widths(&p)
   } else if does == .keep {
     one.view = draw_view(&p)
     one.bytes = match p.drawn.below(3) { 0 { .y } 1 { .p_small } else { .q_small } }
@@ -650,6 +705,15 @@ positional fn write_step(p: &Program, at: u32, level: u32 in 0..=2) depth 5 - le
       to.put(" % 4 != 0)\n")
       write_own(&p, one, at)
     }
+    widths {
+      let r = one.other.n % locals
+      to.count("r", r)
+      to.count(" = own", at)
+      to.put("(n = wrap(u32(")
+      put_value(&p, one.value)
+      to.put(")))\n")
+      write_widths(&p, one.widths, at)
+    }
     either {
       put_both_reads(&p, one, 0, level)
       let whole = one.place
@@ -904,6 +968,95 @@ positional fn write_own(p: &Program, one: Step, at: u32) {
     to.put(read_texts[read_of(one)] else "")
   }
   to.put("  }\n  return wrap(made * 5)\n}\n")
+}
+
+// The bytes of number `i`, of [bytes] each, of the row [name].
+positional fn put_number(to: &Sheets.Sheet, name: [u8], bytes: u32, back: bool, all: [u8]) {
+  to.put(name)
+  to.count("[", bytes)
+  to.put(" * ")
+  if back {
+    to.put("(")
+    to.put(all)
+    to.put(" - 1 - i)")
+  } else {
+    to.put("i")
+  }
+  to.put("..]")
+}
+
+positional fn write_widths(p: &Program, one: Widths, at: u32) {
+  let to = &p.own_ones
+  to.count("fn turns", at)
+  to.count("(to: &[u8; ", one.to * one.most)
+  to.count("], from: [u8; ", one.from * one.most)
+  to.count("], n: u32 in 0..=", one.most)
+  to.put(", deep: u32 in 0..2) depth deep + 1 {\n  if deep > 0 {\n")
+  to.count("    turns", at)
+  to.put("(to = &to, from = from, n = n, deep = deep - 1)\n    return\n  }\n")
+  if one.is_known { to.count("  let all: u32 = ", one.most) } else { to.put("  let all = n") }
+  to.put("\n  for i in 0..all {\n")
+  to.count("    let x = load(u", one.from * 8)
+  to.put(", ")
+  put_number(&to, "from", one.from, one.from_back, "all")
+  to.put(")\n")
+  if one.how >= 2 {
+    to.count("    let was = load(u", one.to * 8)
+    to.put(", ")
+    put_number(&to, "to", one.to, one.to_back, "all")
+    to.put(")\n")
+  }
+  to.put(if one.how == 4 then "    if was & 1 == 1 { " else "    ")
+  to.count("store(u", one.to * 8)
+  to.put(", ")
+  put_number(&to, "to", one.to, one.to_back, "all")
+  let is_cut = one.to < one.from
+  to.put(match one.how { 2 { ", wrap(was + " } 3 { ", was ^ " } else { ", " } })
+  to.count(if not is_cut then "u" else if one.how == 1 then "sat(u" else "wrap(u", one.to * 8)
+  to.put(if is_cut then "(x))" else "(x)")
+  to.put(if one.how == 2 then "))" else ")")
+  to.put(if one.how == 4 then " }\n  }\n}\n" else "\n  }\n}\n")
+
+  to.count("fn own", at)
+  to.count("(n: u32) -> u64 {\n  let row = stack([u8; ", 2 * widest_row)
+  to.count("])\n  for i: u32 in 0..", 2 * widest_row)
+  to.put(" { row[i] = wrap(u8(wrap(wrap(n + i) * 0x9E3779B1) >> 24)) }\n")
+  to.count("  turns", at)
+  to.count("(to = &row[", one.to_at)
+  to.count("..", one.to_at + one.to * one.most)
+  to.count("], from = row[", one.from_at)
+  to.count("..", one.from_at + one.from * one.most)
+  to.count("], n = ", one.most - min(one.less, one.most))
+  to.put(", deep = 1)\n  var made: u32 = 0\n  for x in row { made = wrap(made * 31 + x) }\n  return made\n}\n")
+}
+
+// What that returns: a byte after the other, so that no loop here is like the one that is tried.
+positional fn run_widths(n: u32, one: Widths) -> u64 {
+  let row = stack([u8; 2 * widest_row])
+  for i: u32 in 0..2 * widest_row { row[i] = wrap(u8(wrap(wrap(n + i) * 0x9E3779B1) >> 24)) }
+  let all = if one.is_known then one.most else one.most - min(one.less, one.most)
+  for i: u32 in 0..all {
+    let x = number_in(row, one.from_at + one.from * (if one.from_back then all - 1 - i else i), one.from)
+    let at = one.to_at + one.to * (if one.to_back then all - 1 - i else i)
+    let was = number_in(row, at, one.to)
+    let low = cut(x, 8 * one.to)
+    let made = match one.how {
+      0 { low }
+      1 { if low == x then x else cut(greatest(u64), 8 * one.to) }
+      2 { wrap(was + low) }
+      3 { was ^ low }
+      4 { if was & 1 == 1 then low else was }
+    }
+    for k: u32 in 0..one.to { row[at + k] = wrap(u8(made >> (8 * k))) }
+  }
+  var made: u32 = 0
+  for x in row { made = wrap(made * 31 + x) }
+  return made
+}
+positional fn number_in(row: [u8; 2 * widest_row], at: u32 in 0..=2 * widest_row - 8, bytes: u32 in 0..=8) -> u64 {
+  var made: u64 = 0
+  for k: u32 in 0..bytes { made = made | (u64(row[at + k]) << (8 * k)) }
+  return made
 }
 
 positional fn small_of(one: Step) -> Place {
@@ -1412,6 +1565,7 @@ positional fn run_step(
       let r = one.other.n % locals
       n.held[r] = run_own(&p, view_of(&n, one.view), wrap(u32(work(&p, &n, one.value))), n.held[r] % 4 != 0, one)
     }
+    widths { n.held[one.other.n % locals] = run_widths(wrap(u32(work(&p, &n, one.value))), one.widths) }
     either {
       add_read(&p, &n, one.n, one.other.one, 0)
       if n.held[one.n % locals] % 2 == (one.n / 3) % 2 { write(&p, &n, one.place, work(&p, &n, one.value)) }

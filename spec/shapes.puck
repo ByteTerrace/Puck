@@ -1250,3 +1250,17 @@ workload drawn(seed: u64) {
   }
   foretold(of = of)
 }
+
+/// Waits a hundred times and once more, with a product between: 66 cycles each on Zen 2 and on Zen 4, however many of
+/// them wait for their turn.
+export fn paused(turns: u32 in 0..=100, x: u64) -> u64 {
+  var sum = x
+  for k in 0..turns {
+    pause()
+    sum = wrap(sum * 31 + k)
+  }
+  pause()
+  return sum
+}
+
+workload(turns: u32 in 100..=100, x: u64) { paused(turns = turns, x = x) }
