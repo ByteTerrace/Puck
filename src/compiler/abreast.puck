@@ -3631,11 +3631,14 @@ positional fn yield_starts(c: &Edited.Code, b: &Block, starts: [u32]) {
 // what does few turns, and behind the first question the branch [inner] with those that only blocks ask, or [nowhere].
 struct Ways { main: u32 laned: u32 few: u32 inner: u32 = nowhere final: u32 }
 
-// In how many of its runs a turn leaves the loop before its count ends it. The comparison that ends it holds in all other
-// turns, if it was counted. Without that it is none.
-positional fn left_early(c: &Edited.Code, l: &Apart.Loop) -> fixed64 in 0..=1 {
+// In how many of its runs a turn leaves a loop before its count ends it, if that is known.
+struct Early { known: bool = false share: fixed64 in 0..=1 = 0 }
+
+// The same of this loop. The comparison that ends it holds in all other turns. Where nobody counted that one, a branch on
+// whether a turn left is priced by its dearer way.
+positional fn left_early(c: &Edited.Code, l: &Apart.Loop) -> Early {
   let mean = c.step(l.at).mean
-  if not l.leaves or mean < 1 { return 0 }
+  if not l.leaves or mean < 1 { return Early() }
   let turns = clamp(mean - 1, 0, 1 << 24)
   for value in l.counting.used() {
     let at = c.maker(value)
@@ -3646,29 +3649,22 @@ positional fn left_early(c: &Edited.Code, l: &Apart.Loop) -> fixed64 in 0..=1 {
     let ends: fixed64 = if c.place(at).region == l.body then turns * (1 - holds)
         else if holds == 0 then 1
         else max(turns - 1, 0) * (1 - holds) / holds
-    return clamp(1 - ends, 0, 1)
+    return Early(known = true, share = clamp(1 - ends, 0, 1))
   }
-  return 0
+  return Early()
 }
 
-// The runs of the loop [step]: [all], those with fewer turns than [line] in [few], and the others in [many]. Where most
-// leave early, their turns say nothing of the count, and it is taken to be large.
-positional fn part_runs(
-  step: Pir.Step,
-  early: fixed64 in 0..=1,
-  line: u32,
-  all: &Spreads.Runs,
-  few: &Spreads.Runs,
-  many: &Spreads.Runs,
-) {
+// What a branch does whose condition is that a turn left the loop.
+positional fn left_share(runs: &Spreads.Runs, early: Early) -> Spreads.Asked {
+  return if early.known then runs.drawn(early.share) else Spreads.Asked()
+}
+
+// The runs of the loop [step]: [all], those with fewer turns than [line] in [few], and the others in [many]. A run that
+// a turn left early counts as one of so many, though the count that code asks for is larger.
+positional fn part_runs(step: Pir.Step, line: u32, all: &Spreads.Runs, few: &Spreads.Runs, many: &Spreads.Runs) {
   all.read(step)
   few.read(step)
   many.read(step)
-  if early > 0.5 {
-    all.become((taken) { max(taken, line) })
-    few.become((taken) { max(taken, line) })
-    many.become((taken) { max(taken, line) })
-  }
   few.keep(1, (taken) { taken < line })
   many.keep(line, (taken) { taken >= line })
 }
@@ -3899,7 +3895,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let all_runs = stack(Spreads.Runs)
   let few_runs = stack(Spreads.Runs)
   let runs = stack(Spreads.Runs)
-  part_runs(step, early, u32(enough), &all_runs, &few_runs, &runs)
+  part_runs(step, u32(enough), &all_runs, &few_runs, &runs)
   let ways = part_ways(&c, &l, &b, known, enough, most, &all_runs)
   let laned = ways.laned
   b.to = laned
@@ -4105,7 +4101,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     let on = two(&c, &b, .equal, leave, count(&c, &b, 0))
     let rest = two(&c, &b, .bits_and, on, two(&c, &b, .at_most, past, last))
     let whole_blocks = clamp(runs.asked((taken) { rounds.behind(taken) == 0 }).mean - 1, 0, 1)
-    let (often, wrong) = runs.drawn((1 - whole_blocks) * (1 - early))
+    let (often, wrong) = runs.drawn((1 - whole_blocks) * (1 - early.share))
     let tail = fork(&c, &b, rest, Pir.Step(wrong = wrong, mark = step.mark, mean = often))
     b.to = c.step(tail).region
     b.skip = end_block.skip
@@ -4164,7 +4160,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   if l.leaves {
     let exits = stack(Lists.List(Apart.Line))
     if ends_whole and same_exit(&c, &l, &exits) {
-      let (often, wrong) = runs.drawn(early)
+      let (often, wrong) = left_share(&runs, early)
       let row = Pir.Step(wrong = wrong, mark = step.mark, mean = often)
       let hit = fork(&c, &b, two(&c, &b, .unequal, leave, count(&c, &b, 0)), row)
       b.to = c.step(hit).region
@@ -4645,7 +4641,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let all_runs = stack(Spreads.Runs)
   let few_runs = stack(Spreads.Runs)
   let runs = stack(Spreads.Runs)
-  part_runs(step, early, u32(line), &all_runs, &few_runs, &runs)
+  part_runs(step, u32(line), &all_runs, &few_runs, &runs)
   let ways = part_ways(&c, &l, &b, known, line, most, &all_runs)
   let laned = ways.laned
   b.to = laned
@@ -4723,7 +4719,10 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   if few_left != 0 {
     // The block of the turns that are left, if none left before.
     let asks = if l.leaves and (not known or wholes != 0) then two(&c, &b, .equal, leave, word(&c, &b, 0)) else nowhere
-    let (often, wrong) = runs.drawn(1 - early * clamp(runs.asked((taken) { taken > width + own }).mean - 1, 0, 1))
+    // Without blocks in front of it no turn can have left.
+    let goes_round = clamp(runs.asked((taken) { taken > width + own }).mean - 1, 0, 1)
+    let gone = early.share * goes_round
+    let (often, wrong) = if not early.known and goes_round > 0 then Spreads.Asked() else runs.drawn(1 - gone)
     let row = Pir.Step(wrong = wrong, mark = step.mark, mean = often)
     let only = if asks == nowhere then nowhere else fork(&c, &b, asks, row)
     if only != nowhere { b.to = c.step(only).region }
@@ -4753,7 +4752,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     let some = two(&c, &b, .unequal, leave, word(&c, &b, 0))
     let exits = stack(Lists.List(Apart.Line))
     let direct = not stays and b.from == 0 and same_exit(&c, &l, &exits)
-    let (often, wrong) = runs.drawn(early)
+    let (often, wrong) = left_share(&runs, early)
     let hit = fork(&c, &b, some, Pir.Step(wrong = wrong, mark = step.mark, mean = often))
     b.to = c.step(hit).region
     let lane = put(&c, &b, Pir.Step(op = .trailing_zeros), [leave], Pir.single(kind = .u64))
