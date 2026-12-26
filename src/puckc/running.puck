@@ -914,7 +914,9 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
     }
     if word == "--joins" and Systems.own == .web {
       to.joins = true
-    } else if word == "--console" or word == "--paused" or word == "--json" or word == "--no-gamepads" {
+      continue
+    }
+    if word == "--console" or word == "--paused" or word == "--json" or word == "--no-gamepads" {
       to.console = to.console or word == "--console" or word == "--paused"
       to.paused = to.paused or word == "--paused"
       to.json = to.json or word == "--json"
