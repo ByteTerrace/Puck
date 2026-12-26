@@ -433,11 +433,24 @@ positional fn take_record(h: &History, r: &Readers.Reader, to: &Record) -> bool 
   if flags & Identities.tick_switches != 0 {
     return h.refuse(["The replay takes another plan at tick ", h.scratch.decimal(to.tick), "."])
   }
+  if flags > (Identities.tick_switches | Identities.tick_failed) {
+    return h.refuse(["Tick ", h.scratch.decimal(to.tick), " of the replay has a flag without a meaning."])
+  }
   let from = r.rest
   Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
   if r.cut { return h.refuse(["The replay is cut off."]) }
   to.lists = from[0..sat(length(from) - length(r.rest))]
   return true
+}
+
+// A record of a tick without any lists. A bit of the flags that has no meaning yet is refused, as the node does (INP02).
+property(flags: u8) {
+  let h = stack(History)
+  h.scratch_arena.over(stack([u8; 1024]))
+  h.scratch.open(&h.scratch_arena.source)
+  let record = stack([1u8, 0, 0, 0, 0, 0, 0, 0, flags, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+  let is_known = flags == 0 or flags == Identities.tick_failed
+  h.take_record(&stack(Readers.Reader(rest = record)), &stack(Record)) == is_known
 }
 
 /// How many ticks the replay has, and whether the last of them failed.
