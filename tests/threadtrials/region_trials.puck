@@ -8,7 +8,6 @@ import PresentBuffers
 /// The most bytes of a half.
 export const most_bytes: u32 = 1024
 const most_copied: u32 = 2 * most_bytes
-const slots: u64 = 3
 // The ticks of which [Trial.numbers] says with which number they were published: the last ones.
 const known: u64 = 4096
 const number_bits: u32 = 40
@@ -23,7 +22,7 @@ export struct Counts {
   copied: u64
   before: u64         /// copies that certainly are of the publication before the newest
   late: u64           /// copies of a tick later than the time that was asked for, since the one before was gone
-  nothing: u64        /// times that a reader found no slot, as the writer was faster three times
+  nothing: u64        /// times that a reader found no slot behind its first one, as the writer was faster three times
   refused: u64        /// copies that another schema prevented
   apart: [u64; 8]
 }
@@ -31,14 +30,16 @@ export struct Counts {
 /// What the threads of this trial share.
 export struct Trial {
   crew: Crews.Crew
-  region: ptr         /// zeros, of [PresentBuffers.region_bytes]
+  region: ptr         /// one of [slots] slots that is made and has nothing yet
+  slots: u64 in 0..=PresentBuffers.most_slots
   count: u32          /// the bytes of a half
   last: u64           // the last tick that was published
   counts: [Counts; Crews.most]
   numbers: [u64; known]     // by tick, the number of its publication, and above that `tick / known`
 }
 
-/// Starts the writer and [readers] threads that read. The trial begins as zeros but for its region and its count.
+/// Starts the writer and [readers] threads that read. The trial begins as zeros but for its region, its slots and its
+/// count.
 export fn begin(t: &Trial, readers: u32 in 1..Crews.most, milliseconds: u32) -> bool {
   return Crews.begin(
     crew = &t.crew,
@@ -70,8 +71,8 @@ export fn end(t: &Trial, all: &Counts) -> [u8] {
   if PresentBuffers.Slot(slot).tick != t.last { return "at the end the newest slot has another tick than the last" }
   if PresentBuffers.Slot(slot).publication != all.published { return "at the end the publications are miscounted" }
   PresentBuffers.unpin(slot = slot)
-  let stride = sat(PresentBuffers.region_bytes(count = t.count) - size(PresentBuffers.Region)) / slots
-  for k in 0..slots {
+  let stride = sat(PresentBuffers.region_bytes(slots = 1, count = t.count) - size(PresentBuffers.Region))
+  for k in 0..t.slots {
     let one = &PresentBuffers.Slot(t.region + size(PresentBuffers.Region) + wrap(stride * k))
     if one.pins != 0 { return "at the end a pin is left" }
   }
@@ -153,7 +154,7 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
     if turn % 2 == 0 {
       let slot = PresentBuffers.pin_latest(region = t.region, count = count)
       if slot == null {
-        wrap(mine.nothing += 1)
+        if last != 0 { wrap(mine.nothing += 1) }
       } else {
         let newest = PresentBuffers.Slot(slot).tick
         let before = address(PresentBuffers.previous_state(slot = slot, count = count))
@@ -184,7 +185,7 @@ fn read_all(t: &Trial, mine: &Counts) -> [u8] {
       found = &found,
     )
     if found.read == .nothing {
-      wrap(mine.nothing += 1)
+      if last != 0 { wrap(mine.nothing += 1) }
       continue
     }
     if is_other {

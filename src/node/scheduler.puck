@@ -312,6 +312,9 @@ const objects_most: u32 = 4096
 const spans_most: u32 = 6 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
 const fault_text = 256
+// The slots of the present region of each world (`spec/layout.md` §10): 2, 3 or 4. The budget that the composer checks
+// counts the usual number, so one that is larger here takes memory that no plan says it needs.
+const present_slots: u64 = PresentBuffers.default_slots
 const kept_most: u64 = 16777216      // 16 MiB recording cap: 23 B/tick idle, 51 B/tick with stick (>1.5 h at 60 Hz).
 // Startup retry window and poll interval (`spec/input.md` §4). Exceeds Microsoft Defender's 10 s cloud-check hold
 // (learn.microsoft.com: configure-cloud-block-timeout-period-microsoft-defender-antivirus).
@@ -395,7 +398,9 @@ positional fn state_of(w: &World) -> &[u8] { return arena(&w.generations[w.curre
 positional fn region(g: &Generation) -> ptr { return ptr(g.memory.at) + g.arena }
 // The last hashed state, and the digest of each of its pages (States.hash), behind the presentation region.
 positional fn last_state(g: &Generation) -> &[u8] {
-  return view_from_pointer(&[u8], g.region() + PresentBuffers.region_bytes(count = g.present), u64(g.arena))
+  let slots = PresentBuffers.Region(g.region()).slots
+  let shown = PresentBuffers.region_bytes(slots = slots, count = g.present)
+  return view_from_pointer(&[u8], g.region() + shown, u64(g.arena))
 }
 positional fn page_digests(g: &Generation) -> &[u8] {
   return view_from_pointer(&[u8], address(g.last_state()) + g.arena, States.digests_room(arena = g.arena))
@@ -741,9 +746,11 @@ positional fn assemble(
   g.present = p.present
   g.rate = p.rate
   g.rest = p.rest
-  let need = wrap(PresentBuffers.region_bytes(count = g.present) + g.arena + States.room(arena = g.arena))
+  let shown = PresentBuffers.region_bytes(slots = present_slots, count = g.present)
+  let need = wrap(shown + g.arena + States.room(arena = g.arena))
   if not take(host, &node, .worlds, &g.memory, need) { return .room }
   Bytes.fill(to = ptr(g.memory.at), value = 0, count = need)
+  PresentBuffers.make(region = g.region(), slots = present_slots)
   var at = kit(&g) + index
   for i in 0..4294967295 {
     let one = &p.shape(i)[0] else { break }
@@ -2070,7 +2077,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   let p = &k.plan
   let state = arena(&g)
   // Claim the slot before stepping so both before and after halves copy straight from the arena without extra buffers.
-  // If both other slots are pinned by readers, skip publication instead of blocking.
+  // If readers have pins on all slots but the newest, skip publication instead of blocking.
   let slot = PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present)
   if slot != null {
     Plans.copies(list = p.shown, source = state, to = PresentBuffers.previous_state(slot = slot, count = g.present))
