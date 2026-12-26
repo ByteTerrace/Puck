@@ -29,6 +29,15 @@ example {
         0x79875AFC
       )
 }
+// A column of its own in each lane. The way there gives other numbers, and so does no change at all.
+example {
+  aes_inverse_mix(key = (0x04030201, 0xBCA14D8E, 0xDEADBEEF, 0x00000001)) == (
+        0x32213C2Bu32,
+        0x455313DB,
+        0x0E712A77,
+        0x0B0D090E
+      )
+}
 // The fourth word of the first key of FIPS 197, A.1, and the second lane beside it, with the others drawn.
 example {
   aes_key_words(words = (0x11223344, 0x3C4FCF09, 0x55667788, 0x3C4FCF09)) == (

@@ -204,6 +204,10 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 
 Guard `sha256.*` and `sha1.*` with CPUID leaf 7, `ebx` bit 29.
 
+The processor takes the same time for each step of AES and for `clmul`, whatever the numbers are. The interpreter looks
+bytes up in tables for the steps of AES, and both it and WebAssembly turn as often for a `clmul` as its second number has
+bits. So give no secret to these steps there: [Aes](../src/std/crypto/aes.puck) goes another way on a page.
+
 Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and APERF, which `rdpru` reads:
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits
 as that has: the system has to let the thread read it. Each read stands between two `lfence`, so that nothing
