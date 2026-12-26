@@ -1235,6 +1235,8 @@ const asks_first: [u8] = [0x48, 0x85, 0xFF, 0x74, 0x03, 0x48, 0x89, 0xF0, 0xC3]
 const reads_by_first: [u8] = [0x48, 0x8B, 0x04, 0x3E, 0xC3]
 // mov rax, rdi; xor edx, edx; div rsi; ret: a division of the first parameter.
 const divides_first: [u8] = [0x48, 0x89, 0xF8, 0x31, 0xD2, 0x48, 0xF7, 0xF6, 0xC3]
+// push rbx; cpuid; pop rbx; ret: what a processor says goes to rax, rbx, rcx and rdx, and the stack stays where it is.
+const asks_processor: [u8] = [0x53, 0x0F, 0xA2, 0x5B, 0xC3]
 
 // How often the check finds [why] in [bytes], whose first parameter is a secret in rdi if [secret], and whose result is
 // one in rax if [gives].
@@ -1269,4 +1271,5 @@ example {
   finds(bytes = reads_by_first, secret = false, gives = false, why = .address) == 0
   finds(bytes = divides_first, secret = true, gives = true, why = .timing) == 1
   finds(bytes = divides_first, secret = false, gives = false, why = .timing) == 0
+  finds(bytes = asks_processor, secret = true, gives = false, why = .frame) == 0
 }
