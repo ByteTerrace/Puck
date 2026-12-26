@@ -1,7 +1,7 @@
 /// Programs that are interpreters of small machines, and a model that knows what each gives. A loop takes an operation
-/// of a code from turn to turn, and a `match` with up to a hundred arms does it: on three registers, some words of
-/// memory and five flags. The flags are worked out in the many ways that such programs have for it. The model works
-/// with one bit after the other, so it has none of these ways itself.
+/// of a code from turn to turn, and a `match` with up to a hundred arms does it, or a chain of as many questions: on
+/// three registers, some words of memory and five flags. The flags are worked out in the many ways that such programs
+/// have for it. The model works with one bit after the other, so it has none of these ways itself.
 module MachinePrograms
 import Decisions
 import Lists
@@ -70,6 +70,15 @@ const flags: u32 = 5
 const flag_names: [[u8]] = ["carry", "half", "over", "zero", "minus"]
 const cells: u32 = 8
 
+// What a program asks to find an operation, where these are whole numbers.
+export enum Mix: u8 {
+  none = 0      // The operation,
+  looked = 1    // which a table of constants has for the number in the code. The compiler makes one table of both.
+  beside = 2    // Some questions ask for that number itself,
+  tables = 3    // or for what another table has for it. No one table answers for two numbers.
+  picked = 4    // Here three numbers in the code stand for others, and some questions ask for the number itself.
+}
+
 /// A drawn program.
 export struct Program {
   room: Supplies.Supply
@@ -77,7 +86,9 @@ export struct Program {
   bits: u32 in 0..=32         // 8, 16 or 32, and 0 before it is drawn.
   style: Style
   is_far: bool                // Whether the examples call it through a function that calls itself.
-  is_worth: bool              // Whether a second `match` gives a number for each operation.
+  is_worth: bool              // Whether a second `match` gives a number for each operation,
+  is_called: bool             // or a table of functions.
+  is_chain: bool              // Whether the arms stand behind questions, one after the other, and not in a `match`.
   steps: Lists.List(Step)
   arms: Lists.List(Arm)       // For each operation.
   worth: Lists.List(u32)
@@ -85,6 +96,10 @@ export struct Program {
   given: Lists.List(u32)
   turns: u32
   is_apart: bool              // Whether the numbers of the operations have gaps.
+  is_made: bool               // Whether the code has other numbers, of which an operation is worked out first:
+  raws: Lists.List(u32)       // these.
+  mix: Mix
+  step: [u32; 2]              // How the numbers in each of two tables go on.
   names: [u8]                 // The type of an operation: an enum, or whole numbers.
   // The machine that the model runs.
   regs: [u32; 3]
@@ -452,6 +467,7 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.worth = Lists.List(memory = [])
   p.code = Lists.List(memory = [])
   p.given = Lists.List(memory = [])
+  p.raws = Lists.List(memory = [])
   p.sheet.begin(room)
   p.asks.begin(room)
   p.body.begin(room)
@@ -461,6 +477,8 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.is_far = not p.drawn.is_so(25)
   p.is_worth = p.drawn.is_so(40)
   p.turns = 1 + p.drawn.below(60)
+  p.is_chain = not p.drawn.is_so(70)
+  p.is_called = not p.drawn.is_so(50)
   let how = p.drawn.below(4)
   let count: u32 = if how == 0 then 2 + p.drawn.below(15)
       else if how < 3 then 17 + p.drawn.below(24)
@@ -473,9 +491,29 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
       else if type == 5 then "u16"
       else if type == 6 then "u32"
       else "i32"
+  p.is_made = not p.drawn.is_so(70)
+  let mix = p.drawn.below(12)
+  p.mix = if is_enum(&p) or mix < 6 then .none
+      else if mix < 8 then .looked
+      else if mix < 10 then .beside
+      else if mix == 10 then .tables
+      else .picked
+  for k in 0..2 {
+    let from = p.drawn.below(4)
+    p.step[k] = steps[from]
+    // It has to come by all of them.
+    if count % p.step[k] == 0 { p.step[k] = 101 }
+  }
+  if p.mix != .none { p.is_made = p.mix == .picked }
+  if asks_two(&p) {
+    p.is_chain = true
+    if p.style == .lent { p.style = .held }
+  }
   for _ in 0..places {
-    p.room.push(&p.code, p.drawn.below(count))
+    let op = p.drawn.below(count)
+    p.room.push(&p.code, op)
     p.room.push(&p.given, draw_number(&p))
+    p.room.push(&p.raws, if p.is_made then draw_raw(&p, op, count) else 0)
   }
   draw_arms(&p, count)
   p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
@@ -488,11 +526,17 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
     p.sheet.put(" }\n")
   }
   p.sheet.put("const code: [")
-  p.sheet.put(p.names)
+  p.sheet.put(if p.is_made and is_enum(&p) then "u32" else p.names)
   p.sheet.put("] = [")
   for k in 0..places {
     p.sheet.put(if k == 0 then "" else ", ")
-    put_operation(&p, &p.sheet, p.code.get(k) else 0, true)
+    if is_looked(&p) {
+      p.sheet.count("", place_of(&p, p.code.get(k) else 0, count))
+    } else if p.is_made {
+      p.sheet.count("", p.raws.get(k) else 0)
+    } else {
+      put_operation(&p, &p.sheet, p.code.get(k) else 0, true)
+    }
   }
   p.sheet.count("]\nconst given: [u", p.bits)
   p.sheet.put("] = [")
@@ -511,9 +555,43 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.put("}\n")
 }
 
+positional fn is_looked(p: &Program) -> bool { return p.mix == .looked or p.mix == .beside or p.mix == .tables }
+
+// Whether the questions ask for two numbers.
+positional fn asks_two(p: &Program) -> bool { return p.mix == .beside or p.mix == .tables or p.mix == .picked }
+
+const steps: [u32; 4] = [7, 11, 13, 1]
+
+// The operation that the table [k] has at [place].
+positional fn operation_at(p: &Program, k: u32 in 0..2, place: u32, count: u32) -> u32 {
+  return wrap(place * p.step[k] + k) % max(count, 1)
+}
+
+// Where the first table has the operation [op].
+positional fn place_of(p: &Program, op: u32, count: u32) -> u32 {
+  return first(for r in 0..count where operation_at(&p, 0, r, count) == op) else 0
+}
+
 positional fn is_enum(p: &Program) -> bool { return p.names == "Op" }
 
+// Three numbers behind those of all operations stand for the first three of these where whole numbers are worked out.
+positional fn other_number(k: u32) -> u32 { return 204 + 16 * (k % 3) }
+
+// Draws a number in the code for the operation [op]. An enum has the last one for all numbers that are no other's.
+positional fn draw_raw(p: &Program, op: u32, count: u32) -> u32 {
+  let q = p.drawn.below(6)
+  if not is_enum(&p) { return if op < 3 and q < 3 then other_number(op) else number_of(&p, op) }
+  if op + 1 != count or q == 0 { return op }
+  return if q == 1 then greatest(u32) else if q == 2 then sat((1 << 16) + op) else sat(op + p.drawn.below(300))
+}
+
 positional fn number_of(p: &Program, k: u32) -> u32 { return if p.is_apart then sat(sat(k * 2) + 3) else k }
+
+// Whether functions in a table give the number for each operation, which their numbers are the places of. The compiler has to
+// know nothing of the number, since the call says what holds where there is none.
+positional fn calls(p: &Program) -> bool {
+  return p.is_called and not is_enum(&p) and not p.is_apart and not is_looked(&p)
+}
 
 // Writes the operation [k], as a value or as an arm names it.
 positional fn put_operation(p: &Program, to: &Sheets.Sheet, k: u32, as_value: bool) {
@@ -535,6 +613,30 @@ positional fn put_arm(p: &Program, first: u32, more: u32, count: u32) {
   }
 }
 
+// Writes the question whether the operation is one of those from [first] on, [more] beside the first one.
+positional fn put_question(p: &Program, first: u32, more: u32, count: u32) {
+  let last = sat(first + more)
+  p.body.put("if ")
+  if not is_enum(&p) and not p.is_apart and more != 0 and last < count {
+    p.body.count("op >= ", first)
+    p.body.count(if first % 2 == 0 then " and op <= " else " and op < ", if first % 2 == 0 then last else sat(last + 1))
+    return
+  }
+  if more == 0 and asks_two(&p) and p.drawn.is_so(50) and (p.mix != .picked or first > 2) {
+    let place = place_of(&p, first, count)
+    if p.mix == .tables {
+      p.body.count("other == ", number_of(&p, operation_at(&p, 1, place, count)))
+    } else {
+      p.body.count("raw == ", if p.mix == .beside then place else number_of(&p, first))
+    }
+    return
+  }
+  for j in 0..=min(more, 8) {
+    p.body.put(if j == 0 then "op == " else " or op == ")
+    put_operation(&p, &p.body, (sat(first + j)) % clamp(count, 1, 200), true)
+  }
+}
+
 // Draws the arms and writes them to the body. An arm can stand for more than one operation, and be empty.
 positional fn draw_arms(p: &Program, count: u32) {
   for _ in 0..count { p.room.push(&p.arms, Arm()) }
@@ -547,8 +649,11 @@ positional fn draw_arms(p: &Program, count: u32) {
     let more = if q == 9 then min(1 + p.drawn.below(3), count - k - 1) else 0
     p.body.put("      ")
     let arm = stack(Arm(first = p.steps.count))
-    if not is_enum(&p) and k + more + 1 >= count {
-      p.body.put("else")
+    if p.is_chain and k != 0 { p.body.put("else ") }
+    if not is_enum(&p) and k + more + 1 >= count and (k != 0 or not p.is_chain) {
+      p.body.put(if p.is_chain then "" else "else")
+    } else if p.is_chain {
+      put_question(&p, (first + k) % clamp(count, 1, 200), more, count)
     } else {
       put_arm(&p, (first + k) % clamp(count, 1, 200), more, count)
     }
@@ -588,6 +693,16 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     put_type(&p, " memory: [u")
     p.sheet.put("; 8] }\n")
   }
+  if is_enum(&p) and p.is_made {
+    s.put("fn made(k: u32) -> Op {\n")
+    for k in 0..sat(count - 1) {
+      p.sheet.count("  if k == ", k)
+      p.sheet.count(" { return .o", k)
+      p.sheet.put(" }\n")
+    }
+    p.sheet.count("  return .o", sat(count - 1))
+    p.sheet.put("\n}\n")
+  }
   if not is_enum(&p) {
     // The compiler knows which numbers stand in the code, and refuses an arm for others. It knows nothing of what a
     // function gives.
@@ -596,6 +711,20 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.sheet.put(") -> ")
     p.sheet.put(p.names)
     p.sheet.put(" { return op }\n")
+  }
+  if is_looked(&p) {
+    for k in 0..2 {
+      p.sheet.put(if k == 0 then "const numbers: [" else "const others: [")
+      p.sheet.put(p.names)
+      p.sheet.put("] = [")
+      for r in 0..128 {
+        p.sheet.count(
+          if r == 0 then "" else ", ",
+          number_of(&p, if r < count then operation_at(&p, k, r, count) else 0),
+        )
+      }
+      p.sheet.put("]\n")
+    }
   }
   for k in 0..3 {
     p.sheet.count("fn called", k)
@@ -611,7 +740,17 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     for i in 0..cells { p.sheet.count(if i == 0 then "" else ", ", table_at(&p, k, i)) }
     p.sheet.put("]\n")
   }
-  if p.is_worth {
+  if p.is_worth and calls(&p) {
+    for k in 0..25 {
+      p.sheet.count("fn worth", k)
+      p.sheet.count("(x: u32) -> u32 { return wrap(x + ", k)
+      p.sheet.put(") }\n")
+    }
+    p.sheet.count("const worths: [fn(x: u32) -> u32; ", count)
+    p.sheet.put("] = [")
+    for k in 0..count { p.sheet.count(if k == 0 then "worth" else ", worth", p.worth.get(k) else 0) }
+    p.sheet.put("]\n")
+  } else if p.is_worth {
     p.sheet.put("fn worth(op: ")
     p.sheet.put(p.names)
     p.sheet.put(") -> u32 {\n  return match op {")
@@ -627,9 +766,9 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.sheet.put("enum After: u8 { on = 0 next = 1 leave = 2 }\nfn step(s: &State, op: ")
     p.sheet.put(p.names)
     put_type(&p, ", k: u")
-    p.sheet.put(") -> After {\n    match op {\n")
+    p.sheet.put(if p.is_chain then ") -> After {\n" else ") -> After {\n    match op {\n")
     p.sheet.put(p.body.text.used())
-    p.sheet.put("    }\n  return .on\n}\n")
+    p.sheet.put(if p.is_chain then "  return .on\n}\n" else "    }\n  return .on\n}\n")
   }
   write_head(&p, "fn all(", false)
   p.sheet.put(" {\n")
@@ -642,25 +781,44 @@ positional fn write_functions(p: &Program, count: u32, places: u32) {
     p.sheet.put("  let s = stack(State)\n  s.a = a_in\n  s.b = b_in\n  s.c = c_in\n  s.at = at_in\n")
   }
   p.sheet.count("  var h: u32 = 0\n  for _ in 0..", p.turns)
-  put_name(&p, if is_enum(&p) then " {\n    let op = code[" else " {\n    let op = taken(op = code[", "at")
+  let is_raw = p.is_made and not is_enum(&p)
+  let front = if is_raw or is_looked(&p) then " {\n    let raw = taken(op = code["
+      else if not is_enum(&p) then " {\n    let op = taken(op = code["
+      else if p.is_made then " {\n    let op = made(k = code["
+      else " {\n    let op = code["
+  put_name(&p, front, "at")
   p.sheet.put("] else ")
-  put_operation(&p, &p.sheet, 0, true)
-  if not is_enum(&p) { p.sheet.put(")") }
+  if p.is_made and is_enum(&p) { p.sheet.put("0") } else { put_operation(&p, &p.sheet, 0, true) }
+  if p.is_made or not is_enum(&p) { p.sheet.put(")") }
+  if is_looked(&p) {
+    p.sheet.put("\n    let op = numbers[raw & 127]")
+    if p.mix == .tables { p.sheet.put("\n    let other = others[raw & 127]") }
+  }
+  if is_raw {
+    p.sheet.put("\n    let op = ")
+    for k in 0..min(count, 3) {
+      p.sheet.count("if raw == ", other_number(k))
+      p.sheet.count(" then ", number_of(&p, k))
+      p.sheet.put(" else ")
+    }
+    p.sheet.put("raw")
+  }
   put_name(&p, "\n    let k = given[", "at")
   put_name(&p, "] else 0\n    ", "at")
   put_name(&p, " = if ", "at")
   p.sheet.count(" >= ", sat(places - 1))
   put_name(&p, " then 0 else ", "at")
   p.sheet.put(" + 1\n    h = wrap(h * 5 + u32(k)")
-  if p.is_worth { p.sheet.put(" + worth(op = op)") }
+  if p.is_worth and not calls(&p) { p.sheet.put(" + worth(op = op)") }
   p.sheet.put(")\n")
+  if p.is_worth and calls(&p) { p.sheet.put("    h = worths[op](x = h) else h\n") }
   if p.style == .lent {
     p.sheet.put("    let after = step(s = &s, op = op, k = k)\n")
     p.sheet.put("    if after == .leave { break }\n    if after == .next { continue }\n")
   } else {
-    p.sheet.put("    match op {\n")
+    if not p.is_chain { p.sheet.put("    match op {\n") }
     p.sheet.put(p.body.text.used())
-    p.sheet.put("    }\n")
+    if not p.is_chain { p.sheet.put("    }\n") }
   }
   put_name(&p, "    h = h ^ u32(", "a")
   p.sheet.put(")\n  }\n  var bad: u32 = 0\n")

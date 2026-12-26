@@ -6,13 +6,14 @@
 module Linker
 import Arenas
 import Backend
+import BuildCaches
+import CachedCode
 import Clocks
 import CodeKeys
 import Conventions
 import Crews
 import Depths
 import Emitter
-import KeptCode
 import Kinds
 import Lists
 import Merged
@@ -27,7 +28,6 @@ import Routines
 import Rules
 import Selection
 import Spans
-import KeptStores
 import Supplies
 import Texts
 import Unwinding
@@ -66,12 +66,18 @@ export struct Piece {
   changes: [Unwinding.Change]    /// and where in the code how much of that stands.
   fixups: [Fixup]
   constants: [Constant]
-  told: [Told]           /// One that was kept from another build says nothing of where statements begin.
+  told: [Told]           /// One that was cached by another build says nothing of where statements begin.
   line: u32              /// What it begins on a multiple of.
   frame: u64
   differs: bool          /// Whether the other target has code of its own.
   points: bool           /// Whether it calls a function by an address.
   row: u32               /// Its function in the module, from 1, or 0 for one that the linker made.
+}
+
+/// How many bytes of [of] are code: what stands behind them are the tables of its jumps.
+export positional fn code_bytes(of: Piece) -> u32 {
+  let all = u32(min(length(of.bytes), nowhere))
+  return min(first(for one in of.told where one.mark == .data { one.at }) else all, all)
 }
 
 /// A function that has its place.
@@ -119,11 +125,11 @@ export struct Linker {
   upper: Lists.List(Piece)
   low_at: Lists.List(u32)        // By symbol, from 1.
   upper_at: Lists.List(u32)
-  keys: KeptCode.Keys
+  keys: CachedCode.Keys
   made: u32                      /// How many functions of the module were made, once or for both targets,
-  kept: u32                      /// and how many were there from another build.
-  /// The address of the results that commands keep for each other ([KeptResults]), or null: there [Invited] looks for
-  /// what a call costs. Nobody may change them meanwhile, so whoever has them puts those of [asked] there afterwards.
+  cached: u32                    /// and how many the cache had from another build.
+  /// The address of the results that commands share ([ResultCaches]), or null: there [Invited] looks for what a call
+  /// costs. Nobody may change them meanwhile, so whoever has them puts those of [asked] there afterwards.
   prices: ptr
   asked: Lists.List(Price)
   left: u32                      /// How many calls the limits of the inliner left that could go in,
@@ -134,7 +140,7 @@ export struct Linker {
   clock: Clocks.Clock
   spent: u64                     /// How much of the time of [clock] the code of functions took.
   crew: Crews.Crew               /// The threads for [CodeAhead], if somebody lends some.
-  ahead: &[bool]                 // Of each function, by its row, whether the store has it only since [CodeAhead].
+  ahead: &[bool]                 // Of each function, by its row, whether the cache has it only since [CodeAhead].
 }
 
 /// Opens [l] for code of [target]. Returns `false` if the system gives no memory.
@@ -308,7 +314,12 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
       let at = (made.function.operations[one.number] else Revisions.no_operation).at
       if at != 0 { l.room.push(&told, Told(at = one.at, mark = .begin, number = at)) }
     }
-    if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width {
+    let is_place = one.mark == .ways
+        or one.mark == .data
+        or one.mark == .often
+        or one.mark == .missed
+        or one.mark == .by_bytes
+    if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width or is_place {
       l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
     }
     if one.mark == .taken or one.mark == .untaken or one.mark == .usual {
@@ -480,18 +491,18 @@ positional fn is_right(l: &Linker, name: [u8], told: &Texts.Writer) -> bool {
   return false
 }
 
-// What is kept of the code [one], or nothing for code that cannot be kept. It is for the function of the last key, and
-// can be read until the next one is made.
+// What is cached of the code [one], or nothing for code that cannot be cached. It is for the function of the last key,
+// and can be read until the next one is made.
 positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
   let work = &l.bench.emitting
   work.reset(0)
   let room = stack(Supplies.Supply)
   room.open(&work.source)
-  let links = stack(Lists.List(KeptCode.Link))
+  let links = stack(Lists.List(CachedCode.Link))
   let fixups = one.fixups
   for x in fixups {
-    let link = stack(KeptCode.Link)
-    if not KeptCode.tell(&l.keys, &m, l.names, x.symbol, &link) { return "" }
+    let link = stack(CachedCode.Link)
+    if not CachedCode.tell(&l.keys, &m, l.names, x.symbol, &link) { return "" }
     link.at = x.at
     link.next = x.next
     link.past = x.past
@@ -499,17 +510,17 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
     link.called = x.called
     room.push(&links, link)
   }
-  let constants = stack(Lists.List(KeptCode.Constant))
+  let constants = stack(Lists.List(CachedCode.Constant))
   let own = one.constants
   for x in own {
-    room.push(&constants, KeptCode.Constant(name = Pir.text(of = &m, symbol = x.symbol), bytes = x.bytes))
+    room.push(&constants, CachedCode.Constant(name = Pir.text(of = &m, symbol = x.symbol), bytes = x.bytes))
   }
-  let told = stack(Lists.List(KeptCode.Told))
+  let told = stack(Lists.List(CachedCode.Told))
   let said = one.told
   for x in said {
-    if x.mark != .begin { room.push(&told, KeptCode.Told(at = x.at, mark = x.mark, number = x.number)) }
+    if x.mark != .begin { room.push(&told, CachedCode.Told(at = x.at, mark = x.mark, number = x.number)) }
   }
-  let all = stack(KeptCode.Stored)
+  let all = stack(CachedCode.Stored)
   all.bytes = one.bytes
   all.steps = one.steps
   all.changes = one.changes
@@ -522,17 +533,17 @@ positional fn written(l: &Linker, m: &Pir.Module, one: Piece) -> [u8] {
   all.points = one.points
   let p = stack(Pens.Pen)
   p.write(&room.from)
-  KeptCode.pass(&p, &all)
+  CachedCode.pass(&p, &all)
   if not p.is_whole() or room.short { return "" }
   return p.text.used()
 }
 
 // The code of the function [name] that [written] made [text] of, or `none` for a text that is something else.
 positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? {
-  let all = stack(KeptCode.Stored)
+  let all = stack(CachedCode.Stored)
   let p = stack(Pens.Pen)
   p.read(text, &l.room.from)
-  KeptCode.pass(&p, &all)
+  CachedCode.pass(&p, &all)
   if not p.is_whole() { return none }
   let fixups = stack(Lists.List(Fixup))
   let links = all.links
@@ -540,7 +551,7 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
     let own = l.keys.symbol_at(x.place)
     let symbol = if x.how == .text then l.named(&m, x.text)
         else if x.how == .symbol then own
-        else l.joined(&m, KeptCode.front_of(x.how), Pir.text(of = &m, symbol = own))
+        else l.joined(&m, CachedCode.front_of(x.how), Pir.text(of = &m, symbol = own))
     if x.how != .text and own == 0 { return none }
     let one = Fixup(at = x.at, next = x.next, past = x.past, symbol = symbol, sort = x.sort, called = x.called)
     l.room.push(&fixups, one)
@@ -571,31 +582,31 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
 positional fn key_of(l: &Linker, m: &Pir.Module, row: u32, upper: bool) -> [u8] {
   let f = m.functions.used()[row] else { return "" }
   let t = l.target
-  let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if upper then 1 else 0])
+  let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if upper then 1 else 0, u32(u8(t.ways))])
   return l.keys.key_of(&m, l.names, f, target)
 }
 
-/// Has [l] know what the functions of [m] may ask of each other, for [is_kept].
+/// Has [l] know what the functions of [m] may ask of each other, for [is_cached].
 export positional fn prepare(l: &Linker, m: &Pir.Module) {
   l.names = Selection.index(&l.room, &m)
   l.keys.begin(&m, &l.room)
   l.ahead = l.room.zeros(m.functions.count)
 }
 
-/// Whether [store] has the code of the function in row [row] of [m], for each target that an image has code for. Then
+/// Whether [cache] has the code of the function in row [row] of [m], for each target that an image has code for. Then
 /// [link] does not need its steps.
-export positional fn is_kept(l: &Linker, m: &Pir.Module, row: u32, store: &KeptStores.Store) -> bool {
+export positional fn is_cached(l: &Linker, m: &Pir.Module, row: u32, cache: &BuildCaches.Cache) -> bool {
   let is_upper = l.is_upper((m.functions.get(row) else Pir.Function()).name)
-  let low = store.find(l.key_of(&m, row, is_upper))
+  let low = cache.find(l.key_of(&m, row, is_upper))
   if low == "" or l.target.executable or l.target.upper { return low != "" }
   let mark = l.arena.mark()
-  let all = stack(KeptCode.Stored)
+  let all = stack(CachedCode.Stored)
   let p = stack(Pens.Pen)
   p.read(low, &l.room.from)
-  KeptCode.pass(&p, &all)
+  CachedCode.pass(&p, &all)
   let is_enough = p.is_whole() and not all.differs
   l.arena.reset(mark)
-  return is_enough or (p.is_whole() and all.differs and store.find(l.key_of(&m, row, true)) != "")
+  return is_enough or (p.is_whole() and all.differs and cache.find(l.key_of(&m, row, true)) != "")
 }
 
 /// Opens [l] to make code beside [of], which is about to link [m], on a thread of its own. [own] becomes [m] with names
@@ -655,8 +666,8 @@ export positional fn key_ahead(l: &Linker, m: &Pir.Module, row: u32) -> [u8] {
   return l.key_of(&m, row, l.is_upper(f.name))
 }
 
-/// What the store of [link] gets for the function in row [row] of [m], in memory of [stays], or nothing if that cannot
-/// be made or not kept. [open_beside] opened [l] for it.
+/// What the cache of [link] gets for the function in row [row] of [m], in memory of [stays], or nothing if that cannot
+/// be made or not cached. [open_beside] opened [l] for it.
 export positional fn text_of(l: &Linker, m: &Pir.Module, row: u32, stays: &Supplies.Supply) -> [u8] {
   let name = (m.functions.get(row) else Pir.Function()).name
   if l.key_of(&m, row, l.is_upper(name)) == "" { return "" }
@@ -676,30 +687,30 @@ export positional fn text_of(l: &Linker, m: &Pir.Module, row: u32, stays: &Suppl
 /// Whether [l] had too little memory for something. Then it makes nothing for [text_of] any more.
 export positional fn is_short(l: &Linker) -> bool { return l.room.short or l.keys.steps.room.short }
 
-/// Says that the store has the code of the function in row [row] only since it was made for this link.
+/// Says that the cache has the code of the function in row [row] only since it was made for this link.
 export positional fn note_ahead(l: &Linker, row: u32) {
   l.ahead[row] = true else { return }
 }
 
-// Takes the function [name] from [store], or makes it and puts it there.
-positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.Store, told: &Texts.Writer) -> Piece? {
+// Takes the function [name] from [cache], or makes it and puts it there.
+positional fn found(l: &Linker, m: &Pir.Module, name: u32, cache: &BuildCaches.Cache, told: &Texts.Writer) -> Piece? {
   let what = l.names[name] else Selection.Entry()
   if what.what != .function { return l.make(&m, name, &told) }
-  let key = if store.is_open then l.key_of(&m, what.row, l.is_upper(name)) else ""
-  let there = if key == "" then "" else store.find(key)
+  let key = if cache.is_open then l.key_of(&m, what.row, l.is_upper(name)) else ""
+  let there = if key == "" then "" else cache.find(key)
   if there != "" {
     let one = l.read(&m, name, there) else {
-      told.write("the code that was kept cannot be read")
+      told.write("the code that was cached cannot be read")
       return none
     }
     let is_new = l.ahead[what.row] else false
-    if is_new { wrap(l.made += 1) } else { wrap(l.kept += 1) }
-    if not store.proves { return one }
+    if is_new { wrap(l.made += 1) } else { wrap(l.cached += 1) }
+    if not cache.verifies { return one }
   }
   if (m.functions.used()[what.row] else Pir.Function()).sound == .gone {
     told.write("the code of `")
     told.write(Pir.text(of = &m, symbol = name))
-    told.write("` is neither kept nor can it be made, which is a fault of puckc")
+    told.write("` is neither cached nor can it be made, which is a fault of puckc")
     return none
   }
   let made = l.make(&m, name, &told) else { return none }
@@ -709,15 +720,15 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.St
   if there != "" and there != text {
     told.write("the code of `")
     told.write(Pir.text(of = &m, symbol = name))
-    told.write("` that was kept is not what is made now. Something reads what its key leaves out")
+    told.write("` that was cached is not what is made now. Something reads what its key leaves out")
     return none
   }
-  if there == "" and text != "" { store.put(key, text) }
+  if there == "" and text != "" { cache.put(key, text) }
   return made
 }
 
 // The piece of [name] for the target, made now if it is not there.
-positional fn piece(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.Store, told: &Texts.Writer) -> Piece? {
+positional fn piece(l: &Linker, m: &Pir.Module, name: u32, cache: &BuildCaches.Cache, told: &Texts.Writer) -> Piece? {
   let upper = l.target.upper
   let low = l.low_at.get(name) else 0
   if low != 0 {
@@ -727,7 +738,7 @@ positional fn piece(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.St
     if there != 0 { return l.upper.get(there - 1) }
   }
   let began = Clocks.now(l.clock)
-  let made = l.found(&m, name, &store, &told) else { return none }
+  let made = l.found(&m, name, &cache, &told) else { return none }
   wrap(l.spent += Clocks.now(l.clock) - began)
   if low != 0 {
     enter(&l.room, &l.upper_at, name, wrap(l.room.put(&l.upper, made) + 1))
@@ -765,7 +776,7 @@ positional fn gather(
   m: &Pir.Module,
   p: &Plan,
   from: u32,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> u32? {
   var next = from
@@ -773,7 +784,7 @@ positional fn gather(
     let name = p.waiting.used()[next] else { break }
     next += 1
     if entry(&p.at, name) != 0 { continue }
-    let one = l.piece(&m, name, &store, &told) else { return none }
+    let one = l.piece(&m, name, &cache, &told) else { return none }
     enter(&l.room, &p.at, name, wrap(l.room.put(&p.order, one) + 1))
     let fixups = one.fixups
     for x in fixups { if x.sort == .function { l.room.push(&p.waiting, x.symbol) } }
@@ -964,23 +975,23 @@ example {
   bytes_from(&room, &linked, 0) == 15 and bytes_from(&room, &linked, 1) == 4 and bytes_from(&room, &linked, 2) == 5
 }
 
-/// Makes and places the functions that [roots] reach, for the target that [Linker.target] says. What [store] has of
+/// Makes and places the functions that [roots] reach, for the target that [Linker.target] says. What [cache] has of
 /// their code is not made again. Returns `false` with what is wrong in [told], which begins with its code.
 export positional fn link(
   l: &Linker,
   m: &Pir.Module,
   roots: [u32],
   to: &Linked,
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   told: &Texts.Writer,
 ) -> bool {
   let p = stack(Plan)
   l.keys.begin(&m, &l.room)
   l.room.push_all(&p.waiting, roots)
-  let next = l.gather(&m, &p, 0, &store, &told) else { return false }
+  let next = l.gather(&m, &p, 0, &cache, &told) else { return false }
   // A slot that only the other target calls has its thunks here too.
   for k in 0..l.platforms.count { l.slot(&m, &p, l.platforms.used()[k] else 0) }
-  if l.gather(&m, &p, next, &store, &told) == none { return false }
+  if l.gather(&m, &p, next, &cache, &told) == none { return false }
   if not l.measure(&m, &p) { return false }
   l.join(&m, &p)
   let count = p.order.count

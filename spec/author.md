@@ -14,11 +14,11 @@ function puckc { bootstrap/seed/puckc.exe @args }
 
 In a Linux shell use `puckc() { bootstrap/seed/puckc "$@"; }`.
 
-Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), set `PUCK_KEPT_AT` to a
+Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), set `PUCK_CACHE_AT` to a
 folder outside the worktrees, so that they build on what each other made.
 
 `check` tries the blocks of a module once and takes them as passing as long as nothing that they reach changes.
-`PUCK_KEPT=prove puckc check <path>` tries all of them again and compares.
+`puckc check <path> --cache-verify` tries all of them again and compares.
 
 ## The ferry
 
@@ -98,6 +98,6 @@ specific write with [`why`](../src/puckc/README.md#asking-why).
 
 Check the reported inputs before raising an iteration limit. A loop that
 makes no progress will fail again. Save the correction in the live run to
-[retry the tick](plan.md#a-tick-that-fails). A script still at `wait until`
-after 600 ticks can also appear in the end report. That wait suspends only
-the [script](lang.md#scripts).
+[retry the tick](plan.md#a-tick-that-fails). Asked for a
+[script](lang.md#scripts), `puckc why` says at which `wait` it is and since
+when. That wait suspends only the script.

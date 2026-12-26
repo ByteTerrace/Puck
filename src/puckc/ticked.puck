@@ -3,6 +3,7 @@
 raw module Ticked
 import Answers
 import Boards
+import BuildCaches
 import CallTimes
 import Grains
 import Lists
@@ -13,7 +14,6 @@ import Pir
 import Priced
 import Replays
 import Shell
-import KeptStores
 import Supplies
 import Texts
 import Workloads
@@ -197,7 +197,7 @@ positional fn price(r: &Supplies.Supply, by: &Pages.System, h: &Replays.History,
     if is_open { b.work_out(&own) }
     if is_open and cores > 0 {
       let why = stack(Texts.Writer(to = stack([u8; 256])))
-      let _ = Grains.split(&b.code, &b.made, &own, &by, [], stack(KeptStores.Store), &why)
+      let _ = Grains.split(&b.code, &b.made, &own, &by, [], stack(BuildCaches.Cache), &why)
     }
     let is_there = is_open and b.make(&by, &own, roots, false)
     if is_there {

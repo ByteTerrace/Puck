@@ -1312,9 +1312,11 @@ positional fn beside(c: &Checking.Checking, want: Checking.Want, found: Checking
   if Lanes.count(&c, found.type) > 1 and Lanes.count(&c, want.type) > 1 { other.yields = yielded(&c, want) }
   other.type = part_type(&c, other)
   other.is_factor = false
+  other.is_multiplied = false
   if want.type != 0 and other.type == part_type(&c, want) {
     other = want
     other.is_factor = false
+    other.is_multiplied = false
     return other
   }
   other.is_beside = other.type != 0
@@ -1457,8 +1459,11 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   if let known = exact(&c, op, left, right, node, want) { return known }
   let is_bare = is_untyped(&c, left)
   if op == .multiply and not is_bare and not is_untyped(&c, right) { asked.is_aside = true }
+  let is_scaling = op == .multiply or op == .divide
+  var first = if shifts(op) then asked else facing(&c, asked, own, left, right)
+  if is_scaling { first.is_multiplied = true }
   let from = c.draft.here()
-  var one = if_there(&c, expression(&c, left, if shifts(op) then asked else facing(&c, asked, own, left, right)))
+  var one = if_there(&c, expression(&c, left, first))
   if Addresses.is_one(&c, one) and (op == .add or op == .subtract) {
     let by = expression(&c, right, Checking.Want())
     return Addresses.past(&c, one, by, op == .subtract, node)
@@ -1468,6 +1473,7 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   // qualifier on an independently typed operand redundant.
   if one.gives == .parts and Enums.is_choice(&c, one.type) and independent(&c, left, right) { other = asked }
   other.is_factor = are_typed
+  other.is_multiplied = op == .multiply
   if op != .multiply and not is_bare { other.is_aside = false }
   let two = if_there(&c, expression(&c, right, other))
   if shifts(op) and one.gives == .whole and two.gives != .whole { one = shifted(&c, one, own, left) }
@@ -1578,7 +1584,7 @@ positional fn multiplies(c: &Checking.Checking, node: u32) -> bool {
 positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let count = c.count(node)
   let lanes = Lanes.count(&c, want.type)
-  let has_type = lanes > 1
+  let has_type = lanes > 1 and not (want.is_multiplied and has_own(&c, node, c.row(want.type).is.kind))
   if count < 2 or count > Lanes.most { return never(&c, .vectors, node) }
   // Where the place says nothing, the first number that has a type says it.
   var kind: Kinds.Kind = if has_type then c.row(want.type).is.kind else .none
@@ -1629,6 +1635,22 @@ positional fn tuple(c: &Checking.Checking, node: u32, want: Checking.Want) -> Ch
     return TellTypes.mismatch(&c, node, found, want.type)
   }
   return found
+}
+
+// Whether the lanes of the vector [node], a factor, say by themselves that it is none of [kind], which the place has or
+// the other factor: each factor is of its own type, as a number is. An integer becomes a `fixed64` beside others and
+// keeps its type beside a `unit64`. A product of a `unit64` is of the [kind] that its place takes.
+positional fn has_own(c: &Checking.Checking, node: u32, kind: Kinds.Kind) -> bool {
+  var are_whole = kind == .unit64
+  var has_integer = false
+  for k in 0..c.count(node) {
+    let own = Lanes.opened(&c, weighed(&c, c.part(node, k), kind))
+    if not c.goes_on() { return false }
+    if own.kind.is_fixed() and own.kind != kind { return true }
+    if own.gives != .whole and not own.kind.is_integer() { are_whole = false }
+    if own.kind.is_integer() { has_integer = true }
+  }
+  return are_whole and has_integer
 }
 
 // The struct of what stands in [Checking.Checking.given] from [first] on, all of the type [of].
@@ -4044,7 +4066,8 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     c.lanes = lanes
     c.lane_kind = kind_of
     if not c.goes_on() { return Checking.Found() }
-    let to = if own.is_fixed() then Records.said(&c, c.plain(own)) else of
+    let is_whole = own.is_integer() and of.kind == .unit64 and (want.is_multiplied or want.kind == own)
+    let to = if own.is_fixed() or is_whole then Records.said(&c, c.plain(own)) else of
     return fitted(&c, c.part(node, nth), to)
   }
   let fills = if kind == .Invoke then filled_with(&c, node) else nowhere
@@ -5621,7 +5644,8 @@ positional fn low_of(
     return if own.gives == .fraction then Numbers.settled(&c, own, place, at) else cut(&c, own, place)
   }
   if Lanes.opened(&c, own).kind.is_fixed() {
-    let fixed = cutting(&c, node, Checking.Want(type = want.type, kind = want.kind, several = true))
+    let asked = Checking.Want(type = want.type, kind = want.kind, is_multiplied = want.is_multiplied, several = true)
+    let fixed = cutting(&c, node, asked)
     let one = Lanes.opened(&c, fixed)
     if one.kind != .unit64 or place != .none {
       return if place == .none then TellTypes.cut(&c, at) else TellTypes.no_cut(&c, at)
@@ -8091,8 +8115,8 @@ positional fn buffer(c: &Checking.Checking, first: u32, want: Checking.Want, nod
     if not c.goes_on() { return Checking.Found() }
     if not starts(&c, of.type, node) { return Checking.Found() }
     let at = frame(&c, room_effect(&c, of.type), sat(i64(count) * size), c.draft.code.no_values())
-    // The memory check knows a row of structs by its type, as it knows one struct.
-    if c.row(of.type).is.form == .record {
+    // The memory check knows a row of structs or of views by its type, as it knows one struct.
+    if Records.has_places(&c, of.type) {
       let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
       c.kept.push(&c.roomed, Checking.Roomed(value = at.value, type = row))
     }
@@ -8572,6 +8596,10 @@ positional fn laid(c: &Checking.Checking, node: u32, type: u32, of: Checking.Sai
     if not c.goes_on() { return Checking.Found() }
   }
   let room = frame(&c, if is_plain then .sim else .node, i64(bytes), c.draft.code.no_values())
+  if Records.has_places(&c, of.type) {
+    let row = c.entered(Types.Type(form = .array, of = of.type, count = count))
+    c.kept.push(&c.roomed, Checking.Roomed(value = room.value, type = row))
+  }
   let _ = c.draft.constant(.ptr, 0, c.labels.c)
   var at = c.first(node)
   for nth in 0..count {

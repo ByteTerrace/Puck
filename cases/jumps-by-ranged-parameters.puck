@@ -1,0 +1,59 @@
+// A `match` over a parameter with a range. What the range says trims the table: it has no arm for a number that no call
+// may give. It does not spare the comparison, since a number can break its claim, and then has to go to an arm all the
+// same. Only instructions do that: here the mask, and the load of a byte.
+module RangedParameters
+
+fn by_range(k: u64 in 200..=207, x: u32, y: u32) -> u32 {
+  match k {
+    200 { return x ^ y }
+    201 { return wrap(x * y) }
+    202 { return x / (y | 1) }
+    203 { return x & y }
+    204 { return x % (y | 1) }
+    205 { return x | y }
+    206 { return x >> 3 }
+    else { return wrap(x - y) }
+  }
+}
+
+fn by_masked(k: u64 in 200..=1000, x: u32, y: u32) -> u32 {
+  match k & 7 {
+    0 { return x ^ y }
+    1 { return wrap(x * y) }
+    2 { return x / (y | 1) }
+    3 { return x & y }
+    4 { return x % (y | 1) }
+    5 { return x | y }
+    6 { return x >> 3 }
+    7 { return wrap(x - y) }
+  }
+}
+
+// What a `where` says of two parameters together.
+fn by_two(k: u32, count: u32 in 1..=9, x: u32, y: u32) -> u32 where k < count {
+  match k {
+    0 { return x ^ y }
+    1 { return wrap(x * y) }
+    2 { return x / (y | 1) }
+    3 { return x & y }
+    4 { return x % (y | 1) }
+    5 { return x | y }
+    6 { return x >> 3 }
+    7 { return wrap(x - y) }
+    else { return wrap(x + count) }
+  }
+}
+
+property(k: u64, near: u64 in 190..=220, x: u32, y: u32) {
+  for one in stack([k, near]) {
+    let all = stack([x ^ y, wrap(x * y), x / (y | 1), x & y, x % (y | 1), x | y, x >> 3, wrap(x - y)])
+    if one >= 200 and one <= 207 { by_range(k = one, x = x, y = y) == all[one - 200] }
+    if one >= 200 and one <= 1000 { by_masked(k = one, x = x, y = y) == all[one & 7] }
+  }
+}
+
+property(k: u32 in 0..9, more: u32 in 1..=9, x: u32, y: u32) {
+  let count = min(k + more, 9)
+  let all = stack([x ^ y, wrap(x * y), x / (y | 1), x & y, x % (y | 1), x | y, x >> 3, wrap(x - y), wrap(x + count)])
+  by_two(k = k, count = count, x = x, y = y) == all[k]
+}

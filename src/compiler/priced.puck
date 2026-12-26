@@ -10,8 +10,11 @@
 /// The code is that of the baseline target on the processor of a Steam Deck (Zen 2), or that of the upper target on Zen
 /// 4.
 raw module Priced
+import Closed
 import Arenas
 import Backend
+import BuildCaches
+import CachedModules
 import CallTimes
 import CodeKeys
 import Cores
@@ -19,7 +22,6 @@ import Costs
 import Edited
 import Inliner
 import Interfaces
-import KeptModules
 import Kinds
 import Linker
 import Lists
@@ -32,7 +34,6 @@ import Reserves
 import Selection
 import Sessions
 import Spans
-import KeptStores
 import Supplied
 import Supplies
 import Texts
@@ -127,30 +128,34 @@ export fn trouble(b: &Bench) -> [u8] { return b.why[0..b.why_bytes] else "" }
 /// Makes the code of what the functions [roots] of [m] reach, once and in this order: [weave] and then [link]. With
 /// [separate] no function goes into another.
 export positional fn make(b: &Bench, by: &Pages.System, m: &Pir.Module, roots: [u32], separate: bool) -> bool {
-  let nothing = stack(KeptStores.Store)
+  let nothing = stack(BuildCaches.Cache)
   return b.weave(&m, roots, separate, &nothing) and b.link(&by, &m, roots, &nothing)
 }
 
-/// Makes the code of the function [symbol] of [m] as a program has it that calls it, with that of all that it reaches:
-/// a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`). [make]
-/// has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands over,
-/// and the function goes into none. [r] has the rows of [m]. Returns `false` too for a function that is given
+/// Makes the code of the functions [symbols] of [m] as a program has them that calls them, with that of all that they
+/// reach: a struct of many words comes by its address, and such a one goes back to where the caller says (`Blocks`).
+/// [make] has a root of its own keep what `spec/abi.md` says. No caller is known, so nothing is known of what one hands
+/// over, and none of them goes into another. [r] has the rows of [m]. Returns `false` too for a function that is given
 /// functions.
 export positional fn make_called(
   b: &Bench,
   by: &Pages.System,
   r: &Supplies.Supply,
   m: &Pir.Module,
-  symbol: u32,
+  symbols: [u32],
 ) -> bool {
-  let f = Pir.function(of = &m, symbol = symbol) else { return false }
-  if f.takes.count != 0 { return false }
-  let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
-  let nothing = stack(KeptStores.Store)
+  let callers = stack(Lists.List(u32))
+  for one in symbols {
+    let f = Pir.function(of = &m, symbol = one) else { return false }
+    if f.takes.count != 0 { return false }
+    let caller = Pir.find(of = &m, name = put_caller(&r, &m, f)) else { return false }
+    r.push(&callers, caller)
+  }
+  let nothing = stack(BuildCaches.Cache)
   let told = stack(Texts.Writer(to = &b.why))
-  let is_done = Programs.weave_apart(&b.code, &b.made, &m, [caller], [symbol], &b.linker, &nothing, &told)
+  let is_done = Programs.weave_apart(&b.code, &b.made, &m, callers.used(), symbols, &b.linker, &nothing, &told)
   b.why_bytes = told.used
-  return is_done and b.link(&by, &m, [caller], &nothing)
+  return is_done and b.link(&by, &m, callers.used(), &nothing)
 }
 
 /// Works out the calls of [m] whose arguments are known, as [Images.make] does before all else for the code of a world.
@@ -160,12 +165,12 @@ export positional fn work_out(b: &Bench, m: &Pir.Module) {
 }
 
 /// Puts small functions of [m] into those that call them. [m] can be a copy of a module that is priced again: the rows
-/// of that one stay as they are. What [store] has is not made again, if functions go into each other.
-export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, store: &KeptStores.Store) -> bool {
+/// of that one stay as they are. What [cache] has is not made again, if functions go into each other.
+export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, cache: &BuildCaches.Cache) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   if not separate {
-    let is_done = if b.by_limits then Programs.weave_by_limits(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
-        else Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
+    let is_done = if b.by_limits then Programs.weave_by_limits(&b.code, &b.made, &m, roots, &b.linker, &cache, &told)
+        else Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &cache, &told)
     b.why_bytes = told.used
     return is_done
   }
@@ -175,7 +180,7 @@ export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bo
   let _ = Merged.keep_shared(&c, &m, roots, false)
   let says: &[Inliner.Says] = c.rows.zeros(m.functions.count)
   Views.fill(to = says, value = .kept | .stays)
-  Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(KeptStores.Store))
+  Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(BuildCaches.Cache))
   c.holder = holder
   return not c.room.short and not c.rows.short
 }
@@ -201,7 +206,7 @@ example {
     let own = stack(Pir.Module)
     own = m
     let symbol = Pir.find(of = &m, name = name) else 0
-    b.weave(&own, [symbol], false, stack(KeptStores.Store))
+    b.weave(&own, [symbol], false, stack(BuildCaches.Cache))
     let made = stack(Lists.List(u8))
     PirText.write(to = &made, of = &own, from = &arena.source)
     made.used() == room.joined(["module m\n", if name == "f" then first else last])
@@ -259,13 +264,13 @@ fn @wide(%p'0: u32, %p'1: u32, %p'2: u32, %p'3: u32, %p'4: u32, %p'5: u32, %p'6:
 
 """
 
-// Weaves [sample], where [now] stands for the first [was], with what [store] has. Puts the digest of each function that
+// Weaves [sample], where [now] stands for the first [was], with what [cache] has. Puts the digest of each function that
 // is left behind [to].
 positional fn woven(
   room: &Supplies.Supply,
   was: [u8],
   now: [u8],
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
   to: &Lists.List(u8),
 ) -> bool {
   let source = stack(Lists.List(u8))
@@ -281,14 +286,14 @@ positional fn woven(
   b.code.arena.over(stack([u8; 262144]))
   b.code.room.open(&b.code.arena.source)
   b.code.rows.open(&room.from)
-  // No machine code is kept, so what is kept of the steps has to lead to the same steps again.
+  // No machine code is cached, so what is cached of the steps has to lead to the same steps again.
   b.linker.room.open(&room.from)
   let keys = &b.linker.keys.steps
   keys.room.open(&room.from)
   let main = m.find("main") else 0
   let other = m.find("other") else 0
   let roots = stack([main, other])
-  if not b.weave(&m, roots, false, &store) { return false }
+  if not b.weave(&m, roots, false, &cache) { return false }
   for f in m.functions.used() {
     keys.know(&m, f)
     room.push(&to, u8(f.effect))
@@ -313,13 +318,13 @@ const changes: [[u8]] = [
 ]
 
 example {
-  // What is kept of the first module must not be taken for one with another text.
+  // What is cached of the first module must not be taken for one with another text.
   for k in 0..length(changes) / 2 {
     let arena = stack(Arenas.Arena)
     arena.over(stack([u8; 1048576]))
     let room = stack(Supplies.Supply)
     room.open(&arena.source)
-    let s = stack(KeptStores.Store)
+    let s = stack(BuildCaches.Cache)
     s.arena.over(stack([u8; 262144]))
     s.room.open(&s.arena.source)
     s.is_open = true
@@ -328,26 +333,26 @@ example {
     woven(&room, "", "", &s, &first)
     let was = changes[2 * k]
     let now = changes[2 * k + 1]
-    let kept = stack(Lists.List(u8))
+    let cached = stack(Lists.List(u8))
     let anew = stack(Lists.List(u8))
-    woven(&room, was, now, &s, &kept)
-    woven(&room, was, now, stack(KeptStores.Store), &anew)
-    kept.used() == anew.used() and kept.used() != first.used()
+    woven(&room, was, now, &s, &cached)
+    woven(&room, was, now, stack(BuildCaches.Cache), &anew)
+    cached.used() == anew.used() and cached.used() != first.used()
   }
 }
 
-/// Makes the machine code of [m], but for what [store] has, and opens the price model for it.
+/// Makes the machine code of [m], but for what [cache] has, and opens the price model for it.
 export positional fn link(
   b: &Bench,
   by: &Pages.System,
   m: &Pir.Module,
   roots: [u32],
-  store: &KeptStores.Store,
+  cache: &BuildCaches.Cache,
 ) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   let l = &b.linker
   l.names = Selection.index(&l.room, &m)
-  let is_done = Linker.link(&l, &m, roots, &b.linked, &store, &told)
+  let is_done = Linker.link(&l, &m, roots, &b.linked, &cache, &told)
   b.why_bytes = told.used
   if not is_done { return false }
   b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = b.core, by = &by)
@@ -599,7 +604,18 @@ positional fn put_caller(r: &Supplies.Supply, m: &Pir.Module, f: Pir.Function) -
   for k in 0..count {
     put_value(&r, &m, &own, k, closed((body.values[k] else Pir.Value()).type), nowhere)
     r.push(&m.operands, k)
-    r.push(&m.params, Pir.Param())
+    // Whoever measures it gives what the function rests on.
+    let param = body.params[k] else Pir.Param()
+    let behind = Closed.measure_with(&m, param.behind, Closed.Extent(bytes = 4, align = 4)).bytes
+    let holds = if param.behind == 0 then param.holds else u32(min(behind, greatest(u32)))
+    let says = Pir.Param(
+      holds = holds,
+      times = param.times,
+      top = param.top,
+      second_top = param.second_top,
+      ends = param.ends,
+    )
+    r.push(&m.params, says)
   }
   for k in 0..f.gives.count {
     let type = closed((gives[k] else Pir.Outcome()).type)
@@ -713,7 +729,7 @@ export positional fn rows(s: &Sessions.Session, at: u32, to: &Lists.List(Row)) -
   let part = s.parts.get(at) else { return false }
   if part.made == 0 { return false }
   let r = &s.room
-  let checked = &KeptModules.made_at(part.made)[0]
+  let checked = &CachedModules.made_at(part.made)[0]
   let face = stack(Interfaces.Interface)
   if not s.read_face(checked.interface, &face) { return false }
   let own = &checked.module
@@ -765,7 +781,7 @@ example {
 }
 
 positional fn module_of(s: &Sessions.Session, at: u32) -> &[Pir.Module] where length(result) == 1 {
-  let made = &KeptModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0]
+  let made = &CachedModules.made_at((s.parts.get(at) else Sessions.Part()).made)[0]
   return view_from_pointer(&[Pir.Module], address(made.module), 1)
 }
 
@@ -901,7 +917,7 @@ positional fn is_caller(name: [u8]) -> bool {
 export positional fn alone(s: &Sessions.Session, at: u32, name: [u8]) -> u32? {
   let part = s.parts.get(at) else { return none }
   if part.made == 0 { return none }
-  if not linked(&s, at, &KeptModules.made_at(part.made)[0].module, name) { return none }
+  if not linked(&s, at, &CachedModules.made_at(part.made)[0].module, name) { return none }
   let symbol = Pir.find(of = &s.merge.to, name = name) else { return none }
   let f = Pir.function(of = &s.merge.to, symbol = symbol) else { return none }
   if f.effect == .gpu or any(for x in f.takes.each(s.merge.to.openings.used()) { x.is_type }) { return none }

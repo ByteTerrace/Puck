@@ -1,0 +1,121 @@
+/// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4).
+/// `puckc states` asks this too, since no build and no run of an author shows it: only a launcher that nobody follows
+/// plays a replay apart from the worlds of the store.
+///
+/// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
+/// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them.
+raw module Watched
+import CacheDigests
+import Lists
+import Os
+import Running
+import Shell
+import Systems
+import Texts
+
+const seed: [u8] = "7"
+const text: [u8] = """
+world left
+world right
+world dungeon
+seed 7
+1 blur
+60 end
+
+"""
+
+// A replay that is watched: its name, and whether the launcher takes it.
+positional struct Try { name: [u8] is_taken: bool }
+const tries: [Try] = [("junk", false), ("cut", false), ("text", true), ("left", true), ("dungeon", true)]
+
+/// Tries it with a store of its own under the checkout at [home]. Says what went wrong, and returns whether nothing
+/// did.
+export positional fn leaves_nothing(m: &Shell.Shell, home: [u8]) -> bool {
+  let mark = m.arena.mark()
+  let why = tried(&m, home)
+  if why == "" {
+    Shell.say("a replay that somebody watches leaves nothing in his store\n")
+  } else if Os.times_asked() == 0 {
+    Shell.say(m.room.joined(["watching a replay: ", why, "\n"]))
+  }
+  m.arena.reset(mark)
+  return why == ""
+}
+
+// Returns what went wrong, or nothing.
+positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let told = stack(Lists.List(u8))
+  if play(&m, home, m.room.joined([root, "/made"]), true, &told) != 0 { return "the worlds did not play" }
+  let folder = m.room.joined([root, "/files/"])
+  Shell.make_folders(folder)
+  let left = recorded(&m, told.used(), "left")
+  let all = stack([
+    m.room.joined(["no replay, but what somebody wants kept"]),
+    left[0..length(left) - min(length(left), 5)],
+    text,
+    left,
+    recorded(&m, told.used(), "dungeon")
+  ])
+  if left == "" or all[4] == "" { return "the worlds recorded nothing" }
+  if play(&m, home, m.room.joined([root, "/own"]), false, stack(Lists.List(u8))) != 0 {
+    return "the worlds did not play"
+  }
+  let stores = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([root, "/own/run"]), true, &stores)
+  let store = (stores.get(0) else Shell.Path()).text
+  let before = held(&m, store)
+  if before == "" { return "there is no store" }
+  for k in 0..length(tries) {
+    let one = tries[k]
+    let file = m.room.joined([folder, one.name, ".replay"])
+    if not m.write(file, all[k], false) { return m.room.joined(["cannot write `", file, "`: ", m.why()]) }
+    let program = m.room.joined([store, Running.launcher_name, Systems.suffix_of(Systems.own), "\0"])
+    let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0--ticks\0", "100\0"])
+    let code = Os.run_program(path = address(program), arguments = arguments) else {
+      return "cannot start the launcher"
+    }
+    if Os.times_asked() != 0 { return "ended as asked" }
+    if (code == 0) != one.is_taken {
+      return m.room.joined(["the launcher ends with ", m.room.decimal(code), " for the one called `", one.name, "`"])
+    }
+    if held(&m, store) != before {
+      return m.room.joined(["the one called `", one.name, "` changed the store `", store, "`"])
+    }
+  }
+  return ""
+}
+
+positional fn play(m: &Shell.Shell, home: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(Shell.Path))
+  let world = m.room.joined([home, "/cases/keyed.puck"])
+  for word in stack([world, "--fresh", "--ticks", "30", "--seed", seed, "--out", out]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  if records { m.room.push(&all, Shell.Path(text = "--record")) }
+  return Running.play_with(&m, all.used(), &told)
+}
+
+// The replay in bytes of the world [name] that a run told of, or nothing.
+positional fn recorded(m: &Shell.Shell, told: [u8], name: [u8]) -> [u8] {
+  let front = m.room.joined(["recorded ", name, " "])
+  let rest = stack(Texts.Cursor(rest = told))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if Texts.starts_with(text = line, front = front) { return m.read(line[length(front)..] else "") else "" }
+  }
+  return ""
+}
+
+// The files of [store] with the digests of what they hold, but for the log.
+positional fn held(m: &Shell.Shell, store: [u8]) -> [u8] {
+  let files = stack(Lists.List(Shell.Path))
+  m.list_all(store, "", &files)
+  let all = stack(Lists.List(u8))
+  for file in files.used() {
+    if Texts.ends_with(text = file.text, end = "/log.txt") { continue }
+    let digest = m.room.hex(CacheDigests.digest(&m.room, m.read(file.text) else ""))
+    m.room.push_all(&all, m.room.joined([file.text, " ", digest, "\n"]))
+  }
+  return all.used()
+}

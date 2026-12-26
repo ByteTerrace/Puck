@@ -414,7 +414,8 @@ export positional fn enter(c: &Checking.Checking, at: u32, extra: Spans.Span) ->
   let gives = Records.fresh(&c, own.gives, c.labels.r, false)
   let made = Checking.args_of(&c, gives.at, gives.end())
   let row = Pir.Step(op = .call, extra = extra, symbol = c.symbol(again(&c, own.name)))
-  let _ = c.draft.code.append(row, reads, made, c.draft.region)
+  let step = c.draft.code.append(row, reads, made, c.draft.region)
+  c.kept.push(&c.calling, Checking.Called(step = step, at = at))
   c.draft.end(0, Pir.Step(op = .leave), made)
   return gives
 }

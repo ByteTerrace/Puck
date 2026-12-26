@@ -23,7 +23,7 @@ The author decides permissions, overflow policy and data loss.
 ## Comments
 
 The reference index and module
-listings in `puckc ask` use only the first sentence of the first line of `///`.
+listings in `puckc ask` use only the first sentence of `///`, which can go over several lines.
 Make it stand alone. Include units, rounding, special values, capacity, side
 effects and failure where callers need them. See [name links](lang.md#documentation).
 

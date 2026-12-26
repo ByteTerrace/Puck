@@ -42,7 +42,8 @@ export fn begin(s: &Scene) {
 
 /// The scene whose program is to be made now, or 0.
 export fn wanted(s: &Scene) -> u64 {
-  let want = s.asked
+  // What the frame thread wrote before it asked is seen behind this.
+  let want = load_acquire(u64, address(s.asked))
   return if want == s.ready or want == s.refused or s.spare_free != 1 then 0 else want
 }
 
@@ -82,7 +83,8 @@ export flags Did: u32 {
 /// the scene before stays until that is there.
 export fn follow(s: &Scene, number: u64, region: ptr, schema: [u8; 32], program: [u8; 32], present: u32) -> Did {
   var did: Did = .none
-  let prepared = s.ready
+  // The place and its schema were written before this, and are seen behind it.
+  let prepared = load_acquire(u64, address(s.ready))
   let same = s.drawing != none and s.schemas[s.drawing & 1] == schema
   if number != s.asked and not same and (s.asked == prepared or s.asked == s.refused) {
     // A scene can come before any frame showed the program of the last one.

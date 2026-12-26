@@ -1,0 +1,22 @@
+/// A question about two values among those about one: `k == 1 or b == 4` is no arm of a table over `k`, since `b` can
+/// make it true for any `k`. The interpreter asks the questions one after the other, so `check --each` compares the
+/// two.
+module JumpsBesideTwoValues
+
+fn way(k: u32, b: u32, x: u32) -> u32 {
+  if k == 0 { return x / 3 }
+  if k == 1 or b == 4 { return x / 5 }
+  if k == 2 { return x / 7 }
+  if k == 3 { return x / 9 }
+  if k == 4 { return x / 11 }
+  if k == 5 { return x / 13 }
+  if k == 6 { return x / 15 }
+  if k == 7 { return x / 17 }
+  if k == 8 { return x / 19 }
+  return x / 21
+}
+
+property(k: u32 in 0..=10, b: u32 in 0..=10, x: u32) {
+  let of: u32 = if k == 0 then 3 else if k == 1 or b == 4 then 5 else if k <= 8 then 3 + 2 * k else 21
+  way(k = k, b = b, x = x) == x / of
+}
