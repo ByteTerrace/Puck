@@ -87,7 +87,7 @@ export positional fn listed_by(c: &Checking.Checking, by: u32) -> u32 {
 export positional fn enum_of(c: &Checking.Checking, type: u32) -> u32 {
   let types = &c.types[0] else { return 0 }
   let is = types.row(type).is
-  return if is.form != .array and is.form != .table then 0 else types.types(is.given)[0] else 0
+  return if is.form != .array and is.form != .table then 0 else (types.types(is.given)[0] else 0)
 }
 
 /// Makes the table [name] of [rows] elements of the type [of], and returns 1 more than its number. In [values] a text
