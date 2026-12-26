@@ -261,6 +261,7 @@ positional fn pass(
     b.differs = true
     if upper { let _ = Packed.tabulate(&c, true) }
   }
+  Regions.count_reached(&c)
   if not Edited.write(&c, 0, &b.written) { return false }
   body.steps = b.written.steps.used()
   body.values = b.written.values.used()

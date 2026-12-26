@@ -876,3 +876,25 @@ workload(seed: u64) {
   for i in 0..2048 { of[i] = if (SplitMix64.at(seed = seed, index = i) >> 32) % 70 == 0 then ' ' else 'a' }
   spaces(of = of, to = stack([u8; 64]))
 }
+
+// Whether a number that five products make of [n] is 0, which no run finds.
+fn is_done(n: u64) -> bool {
+  var x = n | 1
+  for i in 0..5 { x = wrap((x ^ (x >> 9)) * (n | 1)) }
+  return x == 0
+}
+
+/// Works long unless one of two things holds. The first one does in half of the runs and the second one never, so that
+/// half of the runs work: the jump on the second one is asked in the other half alone. With the call of [is_done] apart
+/// (`measure --apart unless_done is_done`) nothing but the last passes tells that.
+export fn unless_done(n: u64) -> u64 {
+  var x = n
+  if n & 1 == 0 or is_done(n = n) {
+    for i in 0..4 { x = wrap((x ^ (x >> 9)) * (n | 3)) }
+    return x
+  }
+  for _ in 0..60 { x = wrap((x ^ (x >> 7)) * (n | 1)) }
+  return x
+}
+
+workload(n: u64) { unless_done(n = n) }
