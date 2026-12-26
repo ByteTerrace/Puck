@@ -3,6 +3,7 @@
 /// raw addresses.
 raw module Map
 import ContentStore
+import FileAccess
 import Os
 import Bytes
 import Cpu
@@ -35,7 +36,7 @@ positional fn entries_of(mapping: ptr) -> &[Entry] {
 }
 
 /// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of [file] (opened via
-/// [ContentStore.open_object] or [ContentStore.read_file]) transfers to the mapping until [unmap]; on failure, [file]
+/// [ContentStore.open_object] or [FileAccess.read_file]) transfers to the mapping until [unmap]; on failure, [file]
 /// remains the caller's.
 export fn map(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
@@ -218,9 +219,9 @@ export fn unmap(mapping: ptr) {
     if e.unwinds { let _ = Os.remove_unwind(rows = e.at + e.image.unwind_at) }
     if e.at != null { Pool.give(at = e.at, bytes = e.image.extent) }
     if e.cells != null { Os.release(at = e.cells) }
-    if length(e.file) > 0 { ContentStore.drop(file = e.file) }
+    if length(e.file) > 0 { FileAccess.drop(file = e.file) }
   }
   let file = header(mapping)[0].file
-  if length(file) > 0 { ContentStore.drop(file = file) }
+  if length(file) > 0 { FileAccess.drop(file = file) }
   Os.release(at = mapping)
 }

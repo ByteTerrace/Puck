@@ -5,12 +5,15 @@ raw module Updates
 import Bytes
 import ChannelDownloads
 import ContentStore
+import FileAccess
 import Heads
 import Installs
+import LauncherPrograms
 import Os
 import Release
 import Replays
 import Sha256
+import StoreLocks
 import Terminal
 import Texts
 import Views
@@ -29,7 +32,7 @@ export fn update(selected: &[u8; 32]) -> bool {
     return update_alone(selected = selected, waiting = false)
   }
   // If another process holds the trial lock while testing it, defer record changes until that trial settles.
-  let trial = ContentStore.take_trial()
+  let trial = StoreLocks.take_trial()
   if trial == 0 { return true }
   // No process is running the pending trial, so it can remain or be superseded by a newer release.
   let stays = update_alone(selected = selected, waiting = true)
@@ -123,7 +126,7 @@ fn say_verdict(verdict: Release.Refusal, after: [u8]) {
 
 // Verifies and stages a new launcher binary where the selector can launch it.
 fn stage(name: [u8; 32]) -> bool {
-  if not ContentStore.may_follow(name = name) {
+  if not LauncherPrograms.may_follow(name = name) {
     refuse_update("refused REL27: the new stub's signature is not as good as this one's")
     return false
   }
@@ -132,8 +135,8 @@ fn stage(name: [u8; 32]) -> bool {
     refuse_update("refused: the stub could not be read")
     return false
   }
-  let placed = ContentStore.place(name = name, program = program.rest)
-  ContentStore.drop(file = program.rest)
+  let placed = LauncherPrograms.place(name = name, program = program.rest)
+  FileAccess.drop(file = program.rest)
   if not placed { refuse_update("refused: the stub could not be staged") }
   return placed
 }

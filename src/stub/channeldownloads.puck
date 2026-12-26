@@ -4,6 +4,7 @@
 /// modules.
 raw module ChannelDownloads
 import ContentStore
+import FileAccess
 import Os
 import Bytes
 import HttpMessages
@@ -21,7 +22,7 @@ export enum Outcome {
   unsent
   /// Response bytes failed SHA-256 verification and were discarded.
   wrong_digest
-  /// Store read or write failed; inspect [ContentStore.failure].
+  /// Store read or write failed; inspect [FileErrors.last].
   store_failed
   /// Response exceeded the caller's byte limit.
   too_large
@@ -311,12 +312,12 @@ fn read_body(c: &Connection, to: &[u8]) -> Outcome {
 }
 
 /// Opens verified object [name] from the store, fetching it first if it is absent or corrupt and there is a [server].
-/// Returns [Outcome.too_large] if the object exceeds [most] bytes. Call [ContentStore.drop] on [to.rest] when done.
+/// Returns [Outcome.too_large] if the object exceeds [most] bytes. Call [FileAccess.drop] on [to.rest] when done.
 export fn open_or_download(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Outcome {
   let held = opened(name = name, to = &to)
   if held == .got {
     if length(to.rest) <= most { return .got }
-    ContentStore.drop(file = to.rest)
+    FileAccess.drop(file = to.rest)
     return .too_large
   }
   if held == .store_failed or length(server()) == 0 { return held }
@@ -326,7 +327,7 @@ export fn open_or_download(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Outc
   return if opened(name = name, to = &to) == .got then .got else .store_failed
 }
 
-fn outcome_of(kept: ContentStore.Result) -> Outcome {
+fn outcome_of(kept: FileAccess.Result) -> Outcome {
   return match kept {
     good { .got }
     absent { .not_found }

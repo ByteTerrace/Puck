@@ -3,7 +3,9 @@
 raw module Terminal
 import Bytes
 import ContentStore
+import FileErrors
 import Os
+import StorePaths
 import Texts
 
 /// Shows a message box and returns `true` if the CPU lacks required features; otherwise returns `false`.
@@ -180,17 +182,14 @@ fn open_log() {
   let at = ending_at()
   if at == null { return }
   let e = &Ending(at)
-  e.root_used = append(to = &e.root, used = 0, text = ContentStore.root())
-  let path = ContentStore.path_of(after = "/log.txt", name = "", out = stack([u8; 1024]))
+  e.root_used = append(to = &e.root, used = 0, text = StorePaths.root())
+  let path = StorePaths.path_of(after = "/log.txt", name = "", out = stack([u8; 1024]))
   e.log = Os.open_append(path = path)
   if e.log == 0 { return }
   let there = Os.file_size(file = e.log) else { return }
   if there <= log_aside { return }
   Os.close(file = e.log)
-  let _ = Os.rename(
-    from = path,
-    to = ContentStore.path_of(after = "/log-before.txt", name = "", out = stack([u8; 1024])),
-  )
+  let _ = Os.rename(from = path, to = StorePaths.path_of(after = "/log-before.txt", name = "", out = stack([u8; 1024])))
   e.log = Os.open_append(path = path)
 }
 
@@ -249,10 +248,10 @@ export fn argument(index: u32, to: &[u8; 1024]) -> [u8]? {
   return text
 }
 
-/// Makes the directory [root] (NUL-terminated) the store of this process ([ContentStore.set_root]). Logs a refusal and
+/// Makes the directory [root] (NUL-terminated) the store of this process ([StorePaths.set_root]). Logs a refusal and
 /// returns `false` unless it has 1..=512 bytes, so that the paths in it fit in 1,024-byte buffers.
 export fn take_store(root: [u8]) -> bool {
-  ContentStore.set_root(at = address(root))
+  StorePaths.set_root(at = address(root))
   if length(root) > 0 and length(root) <= 512 { return true }
   say(
     text = if length(root) == 0 then "refused: the store's path is empty\n"
@@ -322,12 +321,12 @@ export fn say_number(before: [u8], number: u64, after: [u8]) {
   say_written(w = &w)
 }
 
-/// Writes [text], optional parenthesized [ContentStore.failure] details, and [after], setting a disk-error explanation
-/// if a store failure string was present.
+/// Writes [text], optional parenthesized [FileErrors.last] details, and [after], setting a disk-error explanation if a
+/// store failure string was present.
 export fn say_failure(text: [u8], after: [u8]) {
   let w = stack(Texts.Writer(to = stack([u8; 4096])))
   w.write(text)
-  let why = Bytes.borrow_c_string(p = ContentStore.failure())
+  let why = Bytes.borrow_c_string(p = FileErrors.last())
   if length(why) > 0 {
     w.write(" (")
     w.write(why)

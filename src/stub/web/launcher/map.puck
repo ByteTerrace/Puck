@@ -5,6 +5,7 @@
 raw module Map
 import ContentStore
 import Cpu
+import FileAccess
 import ModuleHeads
 import Os
 import Pictures
@@ -248,11 +249,11 @@ export fn unmap(mapping: ptr) {
         image.bytes = null
       }
     }
-    if length(e.file) > 0 { ContentStore.drop(file = e.file) }
+    if length(e.file) > 0 { FileAccess.drop(file = e.file) }
   }
   if m.memory != null { Os.release(at = m.memory) }
   if m.slots != null { Os.release(at = m.slots) }
   let file = m.file
-  if length(file) > 0 { ContentStore.drop(file = file) }
+  if length(file) > 0 { FileAccess.drop(file = file) }
   Os.release(at = mapping)
 }

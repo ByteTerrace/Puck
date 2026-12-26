@@ -165,7 +165,7 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On Linux a save [begins to write each file](../src/stub/store/contentstore.puck) as soon as it
+On Linux a save [begins to write each file](../src/stub/store/durablefiles.puck) as soon as it
 has its bytes, and syncs all files and then their directories before the next
 step that relies on them. So it waits for few flushes, and not for what other
 programs write, as `syncfs` would. Windows flushes each file by itself.

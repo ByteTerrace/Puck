@@ -4,6 +4,7 @@
 raw module Host
 import ChannelDownloads
 import ContentStore
+import FileAccess
 import Os
 import Map
 import Plan
@@ -17,6 +18,7 @@ import Gates
 import HostTables
 import Identities
 import Saves
+import StorePaths
 import Team
 import Terminal
 import Texts
@@ -73,7 +75,7 @@ export fn table(directory: ptr) -> ptr {
     entries[i] = entry(call = HostTables.Call(i))
   }
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
-  ContentStore.set_root(at = directory)
+  StorePaths.set_root(at = directory)
   let s = &State(address(state))
   s.next = t + 4096
   s.sealed = false
@@ -149,7 +151,7 @@ export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
     if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &bytes) != .got {
       return refused
     }
-    ContentStore.drop(file = bytes.rest)
+    FileAccess.drop(file = bytes.rest)
   }
   return Map.map(file = file, plan = &plan, out = out)
 }
@@ -185,7 +187,7 @@ positional fn digest_at(p: ptr) -> [u8] where length(result) == 32 { return view
 
 // Hands the file of a store that was read to the node, which has it until release(). Returns 0, or what is wrong: 1
 // absent, 2 damaged, 4 unreadable.
-fn handed(result: ContentStore.Result, file: [u8], view: ptr, length: ptr) -> u32 {
+fn handed(result: FileAccess.Result, file: [u8], view: ptr, length: ptr) -> u32 {
   match result {
     good {
       store(ptr, view, address(file))
@@ -216,7 +218,7 @@ fn fetch(digest: ptr) -> u32 {
     most = ChannelDownloads.object_most,
     to = &bytes,
   )
-  if code == .got { ContentStore.drop(file = bytes.rest) }
+  if code == .got { FileAccess.drop(file = bytes.rest) }
   return if code == .got then 0
       else if code == .not_found then 1
       else if code == .wrong_digest then 2
@@ -227,7 +229,7 @@ fn fetch(digest: ptr) -> u32 {
 // keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = view_from_pointer([u8], bytes, count) else { return 1 }
-  let made = ContentStore.put_own(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
+  let made = ContentStore.put_save(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
   return if made == .refused then 1 else 0
 }
 
@@ -249,7 +251,7 @@ fn map(plan: ptr, handle: ptr) -> u32 {
   let refused = if Plan.read(file = opened.rest, platform = Os.platform, plan = &read) == .good
       then map_code(file = opened.rest, plan = &read, out = handle)
       else .slot
-  if refused != .none { ContentStore.drop(file = opened.rest) }
+  if refused != .none { FileAccess.drop(file = opened.rest) }
   return u32(refused)
 }
 
@@ -512,9 +514,9 @@ fn recall(identity: ptr, place: u32, saves: ptr) -> u32 {
 // edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
 fn edit(view: ptr, length: ptr) -> u32 {
-  let path = ContentStore.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
   let opened = stack(Texts.Cursor)
-  let result = ContentStore.read_file(path = path, most = 65536, to = &opened)
+  let result = FileAccess.read_file(path = path, most = 65536, to = &opened)
   return handed(
     result = if result == .wrong then .refused else result,
     file = opened.rest,

@@ -4,6 +4,7 @@
 raw module Replays
 import Boots
 import ContentStore
+import FileAccess
 import Heads
 import Identities
 import Os
@@ -38,16 +39,16 @@ export fn open(play: &Play) -> Form {
   if length(named) == 64 and Texts.read_hex(text = named, to = play.replay) {
     if not open_kept(name = play.replay, to = &opened) { return .none }
   } else {
-    if ContentStore.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
+    if FileAccess.read_file(path = address(play.path), most = ReplayFiles.bytes_most, to = &opened) != .good {
       Terminal.say(text = "refused: cannot read the replay ")
       Terminal.say(text = named)
       Terminal.say(text = "\n")
       return .none
     }
-    let _ = ContentStore.put_own(head = "", bytes = opened.rest, name = play.replay, flush = .later)
+    let _ = ContentStore.put_save(head = "", bytes = opened.rest, name = play.replay, flush = .later)
     if not ContentStore.has(folder = .saves, name = play.replay) {
       Terminal.say_failure(text = "refused: the store cannot keep the replay", after = "\n")
-      ContentStore.drop(file = opened.rest)
+      FileAccess.drop(file = opened.rest)
       return .none
     }
   }
@@ -58,7 +59,7 @@ export fn open(play: &Play) -> Form {
   } else if says_text(text = opened.rest) {
     form = .text
   }
-  ContentStore.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return form
 }
 
@@ -123,7 +124,7 @@ export fn worlds(
       as_made(rules = made, to = entry.plan)
     }
   }
-  ContentStore.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return if good then head.count else 0
 }
 
@@ -151,7 +152,7 @@ export fn world(text: [u8], play: &Play, followed: bool, to: &Boots.Entry) -> bo
   let opened = stack(Texts.Cursor)
   if not open_kept(name = play.replay, to = &opened) { return false }
   let good = playable(text = text, play = &play, followed = followed, tape = opened.rest, to = &to)
-  ContentStore.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return good
 }
 
@@ -225,7 +226,7 @@ fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
       else refused(
         "refused INP01: the checkpoint is none, or is another world's than the replay's; resume a replay from a checkpoint of its world\n",
       )
-  ContentStore.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return good
 }
 

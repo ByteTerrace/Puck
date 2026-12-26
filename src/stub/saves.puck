@@ -3,10 +3,12 @@
 /// threads.
 raw module Saves
 import ContentStore
+import FileAccess
 import Os
 import Boots
 import Identities
 import Installs
+import StoreLocks
 import Terminal
 import Texts
 import Views
@@ -264,7 +266,7 @@ positional fn save_all(list: &[Identities.Save], works: &[Work], wanted: ptr) ->
       break
     }
     // First what the plans of the worlds need, without which nobody could load them.
-    let drafted = written and r.count != 0 and ContentStore.keep_opened() and r.draft_round()
+    let drafted = written and r.count != 0 and ContentStore.sync_opened() and r.draft_round()
     written = written and (drafted or r.count == 0) and Installs.settle()
     let withdrawn = not last and turn == 0 and atomic_compare_exchange(u32, at = wanted, expected = 1, value = 2) != 1
     if withdrawn or not written {
@@ -301,7 +303,7 @@ positional fn place(r: &Installs.Round) -> Installs.Replaced {
 positional fn prepare(one: &Identities.Save, work: &Work, last: bool) -> Identities.Kept {
   let w = &work.entry
   let r = &Installs.Round(address(round))
-  work.locked = ContentStore.can_save(id = work.name.id) and ContentStore.can_save(id = work.name.maker)
+  work.locked = StoreLocks.can_save(id = work.name.id) and StoreLocks.can_save(id = work.name.maker)
   if one.state == 0 {      // It leaves the index.
     let found = work.name.read_world(&w)
     if found != .whole and found != .missing { return .refused }
@@ -371,13 +373,13 @@ positional fn write_files(one: &Identities.Save, work: &Work) -> bool {
   let head = stack([u8; 53])
   Identities.write_snapshot_head(to = head, of = &one.body)
   let files = &work.files
-  let first = ContentStore.put_own(head = head, bytes = bytes, name = &one.body.snapshot, flush = .later)
+  let first = ContentStore.put_save(head = head, bytes = bytes, name = &one.body.snapshot, flush = .later)
   if first == .refused { return false }
   files.id = work.name.id
   files.snapshot = one.body.snapshot
   files.snapshot_own = work.locked and first == .made
   let body = view_from_pointer([u8], address(one.body), size(Identities.Checkpoint))
-  let second = ContentStore.put_own(head = "", bytes = body, name = &files.name, flush = .later)
+  let second = ContentStore.put_save(head = "", bytes = body, name = &files.name, flush = .later)
   if second == .refused {
     files.snapshot_own = false      // The index can name a checkpoint that needs this snapshot, so it stays.
     return false
@@ -528,7 +530,7 @@ positional fn snapshot_of(name: [u8; 32], world: [u8; 32], out: &[u8; 32]) -> bo
   if Views.is_zero(of = name) or open(name = name, to = &opened) != .good { return false }
   let whole = Identities.is_checkpoint(bytes = opened.rest, id = world)
   if whole { out = Identities.Checkpoint(address(opened.rest)).snapshot }
-  ContentStore.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return whole
 }
 
@@ -537,13 +539,13 @@ fn is_whole(name: [u8; 32], world: [u8; 32]) -> bool {
   let snapshot = stack([u8; 32])
   let opened = stack(Texts.Cursor)
   if not snapshot_of(name, world, snapshot) or open(name = snapshot, to = &opened) != .good { return false }
-  ContentStore.drop(file = opened.rest)
+  FileAccess.drop(file = opened.rest)
   return true
 }
 
-/// Opens a local save or replay identified by [name] into [to] without querying the network. Call [ContentStore.drop]
-/// on [to.rest] when finished.
-export fn open(name: [u8; 32], to: &Texts.Cursor) -> ContentStore.Result {
+/// Opens a local save or replay identified by [name] into [to] without querying the network. Call [FileAccess.drop] on
+/// [to.rest] when finished.
+export fn open(name: [u8; 32], to: &Texts.Cursor) -> FileAccess.Result {
   return ContentStore.open_object(folder = .saves, name = name, to = &to)
 }
 
