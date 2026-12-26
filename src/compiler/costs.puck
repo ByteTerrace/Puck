@@ -939,6 +939,8 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
   var most_come: u32 = 0
   var count: u32 in 0..=most_ends = 0
   var said: u64 = 0
+  // Whether a way out was counted, if only to say that no run took it.
+  var is_told = false
   var missed: u64 = 0
   for nth in 0..loop.order.count {
     let own = c.order.get(wrap(loop.order.at + nth)) else { break }
@@ -973,6 +975,7 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
       missed = sat(missed + part_of(missed_of(b.wrong), max(loop.usual, 65536), 16))
     }
     shares[at] = sat(shares[at] + part)
+    is_told = true
     said = sat(said + part)
     c.ends_by(own, which, part)
   }
@@ -980,7 +983,7 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     to.is_said = said >= always - least
     to.missed = u32(min(missed, always))
   }
-  if said == 0 { return }
+  if not is_told { return }
   if rest != nowhere { c.ends_by(rest, which, sat(always - said)) }
   var most: u32 in 0..most_ends = 0
   for k in 1..count { if shares[k] > shares[most] { most = k } }
@@ -2580,4 +2583,26 @@ example {
   let waits = called(whole, 17)
   let goes = called(half, 17)
   goes > 0 and waits > goes + 1500
+}
+
+// A way out of a loop that was counted and that no run took leads nowhere, though it stands before the end of the turn.
+example {
+  // xor ecx, ecx; again: test dil, 1; je found; add ecx, 1; cmp ecx, 4; jb again; ret; found: imul rdi, rdi, 20 times; ret
+  let code = stack([u8; 98])
+  let begins: [u8] = [
+    0x31, 0xC9, 0x40, 0xF6, 0xC7, 0x01, 0x74, 0x09, 0x83, 0xC1, 0x01, 0x83, 0xF9, 0x04, 0x72, 0xF2, 0xC3
+  ]
+  let multiplies: [u8] = [0x48, 0x0F, 0xAF, 0xFF]
+  for i in 0..17 { code[i] = begins[i] }
+  for i in 0..80 { code[17 + i] = multiplies[i % 4] }
+  code[97] = 0xC3
+  let times = stack([u64; 2])
+  for k in 0..2 {
+    times[k] = alone(code, 0, [
+        Linker.Told(at = 2, mark = .loop, number = 4),
+        Linker.Told(at = 2, mark = .usual, number = 4 << 16),
+        Linker.Told(at = 6, mark = .taken, number = if k == 0 then 0 else always / 8)
+      ])
+  }
+  times[0] > 0 and times[0] < 5000 and times[1] > times[0] + 5000
 }

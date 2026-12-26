@@ -718,3 +718,24 @@ export fn left_at_head(n: u64) -> u64 {
 }
 
 workload(n: u64) { left_at_head(n = n) }
+
+// The first of 16 digits that is 0.
+fn first_empty(n: u64) -> u32? {
+  for i in 0..16 { if (n >> (4 * i)) & 15 == 0 { return u32(i) } }
+  return none
+}
+
+fn is_plain(n: u64) -> bool {
+  if let at = first_empty(n = n) { return at == 3 }
+  return n % 3 != 0
+}
+
+/// Looks for what no caller gives it, and behind a way out that no run took lies the work of the rarer runs.
+export fn never_found(n: u64) -> u64 {
+  if is_plain(n = n) { return n }
+  var x = n
+  for _ in 0..100 { x = wrap((x ^ (x >> 7)) * (n | 1)) }
+  return x
+}
+
+workload(n: u64) { never_found(n = n | 0x1111111111111111) }
