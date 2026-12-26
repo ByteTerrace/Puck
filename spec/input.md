@@ -366,6 +366,7 @@ taken, so that each is there once, and what may be written to one that Steam has
 A [replay](#10-replays) can play all devices. Nothing that somebody does at the machine is heard then.
 On Linux `PUCK_DEVICES` names a folder that stands for `/` where devices are looked for, with files in the place of
 `/sys/class` and pipes in that of `/dev`.
+On both systems `none` has a window take no gamepad of the machine, which is what `puckc run --no-gamepads` asks for.
 
 ### What a tick gets
 
