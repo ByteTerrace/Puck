@@ -33,7 +33,6 @@ import Payloads
 import Spans
 import Spent
 import Supplies
-import Texts
 import Tied
 import Types
 import Views
@@ -327,7 +326,7 @@ positional fn type(
   if it.form == .table {
     let of = before[it.of] else Checking.Known()
     if of.why != .none { return of }
-    let by = if length(it.given) == 0 then Checking.Known() else before[it.given[0]] else Checking.Known()
+    let by = if length(it.given) == 0 then Checking.Known() else (before[it.given[0]] else Checking.Known())
     if by.why != .none { return by }
     return Checking.Known(type = Tables.type_of(&c, of.type, it.count, by.type).type)
   }

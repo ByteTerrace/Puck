@@ -1155,15 +1155,30 @@ fn by_digits(
   for pair in 0..(count + 1) / 2 {
     let first = firsts[count - 1 - pair * 2]
     let is_last = pair * 2 + 1 == count
-    let next = if is_last then first else firsts[count - 2 - pair * 2] else first
+    let next = if is_last then first else (firsts[count - 2 - pair * 2] else first)
     let starts = stack([u32; buckets])
     let next_starts = stack([u32; buckets])
-    for i in 0..length(all.keys) {
+    // Four keys are read before anything is stored, for the reason that [scatter] has.
+    let n = length(all.keys)
+    for k in 0..n / 4 {
+      let own = all.keys[4 * k..4 * k + 4]
+      let one = number(it = own[0])
+      let two = number(it = own[1])
+      let three = number(it = own[2])
+      let four = number(it = own[3])
+      wrap(starts[digit(key = one, first = first)] += 1)
+      wrap(starts[digit(key = two, first = first)] += 1)
+      wrap(starts[digit(key = three, first = first)] += 1)
+      wrap(starts[digit(key = four, first = first)] += 1)
+      wrap(next_starts[digit(key = one, first = next)] += 1)
+      wrap(next_starts[digit(key = two, first = next)] += 1)
+      wrap(next_starts[digit(key = three, first = next)] += 1)
+      wrap(next_starts[digit(key = four, first = next)] += 1)
+    }
+    for i in n - n % 4..n {
       let key = number(it = all.keys[i])
-      let d = digit(key = key, first = first)
-      let e = digit(key = key, first = next)
-      wrap(starts[d] += 1)
-      wrap(next_starts[e] += 1)
+      wrap(starts[digit(key = key, first = first)] += 1)
+      wrap(next_starts[digit(key = key, first = next)] += 1)
     }
     scatter(from = all, to = spare, first = first, starts = &starts, number = number, carries = carries)
     if is_last {
@@ -1333,6 +1348,11 @@ fn digit(key: u64, first: u64 in 0..bits(u64)) -> u64 in 0..buckets { return (ke
 
 // Moves the elements to the places of their digit, those of one digit in their order. [starts] has how many keys have
 // each digit, and is of no use then.
+//
+// It reads four elements, then looks up their four places, and only then stores them. A processor compares a load with
+// the stores before it by a part of their addresses, and in one of some sixteen pairs of pages these are the same where
+// the offsets in the page are. Then it has loads wait until it knows where each store before them goes. If each
+// place hangs on a load behind the last store, all elements wait for one another, for up to three times the time.
 fn scatter(
   from: Pairs(T, I),
   to: Pairs(T, I),
@@ -1347,12 +1367,47 @@ fn scatter(
     starts[d] = sum
     wrap(sum += count)
   }
-  for i in 0..length(from.keys) {
+  let n = length(from.keys)
+  // Larger elements are not in registers, and go one by one.
+  let is_large = size(from.keys[0..1] else []) > most_in_registers
+  for k in 0..n / 4 {
+    if is_large { break }
+    let own = from.keys[4 * k..4 * k + 4]
+    let one = own[0]
+    let two = own[1]
+    let three = own[2]
+    let four = own[3]
+    let at_one = taken(starts = starts, d = digit(key = number(it = one), first = first))
+    let at_two = taken(starts = starts, d = digit(key = number(it = two), first = first))
+    let at_three = taken(starts = starts, d = digit(key = number(it = three), first = first))
+    let at_four = taken(starts = starts, d = digit(key = number(it = four), first = first))
+    to.keys[at_one] = one else { return }
+    to.keys[at_two] = two else { return }
+    to.keys[at_three] = three else { return }
+    to.keys[at_four] = four else { return }
+    if carries() {
+      let ids = from.ids[4 * k..4 * k + 4]
+      let id_one = ids[0]
+      let id_two = ids[1]
+      let id_three = ids[2]
+      let id_four = ids[3]
+      to.ids[at_one] = id_one
+      to.ids[at_two] = id_two
+      to.ids[at_three] = id_three
+      to.ids[at_four] = id_four
+    }
+  }
+  for i in (if is_large then 0 else n - n % 4)..n {
     let key = from.keys[i]
-    let d = digit(key = number(it = key), first = first)
-    let at = starts[d]
-    starts[d] = wrap(at + 1)
+    let at = taken(starts = starts, d = digit(key = number(it = key), first = first))
     to.keys[at] = key else { return }
     if carries() { to.ids[at] = from.ids[i] }
   }
+}
+
+// The next place of the digit [d], which is taken then.
+fn taken(starts: &[u32; buckets], d: u64 in 0..buckets) -> u32 {
+  let at = starts[d]
+  starts[d] = wrap(at + 1)
+  return at
 }

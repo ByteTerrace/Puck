@@ -304,7 +304,7 @@ const lines: [Line] = [
   (
     "times",
     true,
-    "                                          which are slower than spec/times.txt. Exit 1 if any are slower."
+    "                                          which are slower than spec/times.txt. Exit 1 if one is slower or has no line there."
   ),
   ("times", true, "                                          --keep writes the new times instead."),
   (
@@ -341,14 +341,33 @@ const lines: [Line] = [
   (
     "proofs",
     true,
-    "puckc proofs <path>...                    List each line with `=>` of an `identity` in these sources and in what they use, or without a"
+    "puckc proofs <path>... [--calls]          List each line with `=>` of an `identity` in these sources and in what they use, or without a"
   ),
   (
     "proofs",
     true,
     "                                          path of the library behind the rules: how it was shown, what both sides cost, how many calls use"
   ),
-  ("proofs", true, "                                          it and how many do not. Exit 1 if one costs too much."),
+  (
+    "proofs",
+    true,
+    "                                          it and how many do not. Exit 1 if one costs too much. Then count"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          the calls of each function with such a line, by version, and by the reason why a call stays"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          as it is. --calls lists them: where each stands, what is known of its numbers, which condition"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          of the line that came furthest is not known, or both prices."
+  ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
     "edits",
@@ -592,7 +611,7 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "                                          time nobody counted has a mark behind its times (guess or depth), and"
+    "                                          time nobody counted has a mark behind its times (guess, turn or depth), and"
   ),
   ("prices", true, "                                          those come behind the others."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
@@ -614,8 +633,29 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
+  ("prices", true, "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--json] [<Module | path>...]"),
+  (
+    "prices",
+    true,
+    "                                          List each decision of the inliner for the `workload` blocks: which limit"
+  ),
+  (
+    "prices",
+    true,
+    "                                          made it, and the model's price of the block with the calls of that"
+  ),
+  (
+    "prices",
+    true,
+    "                                          function inside and with them apart. --opposed leaves only those that"
+  ),
+  (
+    "prices",
+    true,
+    "                                          the model has elsewhere, by more than so many percent (25)."
+  ),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
-  ("measure", false, "              [--baseline] [--tsc] [--near] [--seed n] [--budget s] [--json]"),
+  ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
     "measure",
     false,
@@ -649,7 +689,7 @@ const lines: [Line] = [
   (
     "measure",
     false,
-    "                                          the function. --baseline takes the code for every processor, --tsc"
+    "                                          what is named. --baseline takes the code for every processor, --tsc"
   ),
   (
     "measure",
@@ -661,13 +701,41 @@ const lines: [Line] = [
     false,
     "                                          few calls that what they read stays in the first cache, as the model"
   ),
-  ("measure", false, "                                          has it, if one call does. --seed n draws other cases"),
+  (
+    "measure",
+    false,
+    "                                          has it, if one call does. The time of a row is the mean over"
+  ),
+  (
+    "measure",
+    false,
+    "                                          n places of its code, its records and its stack (--places, 1 to 16,"
+  ),
+  (
+    "measure",
+    false,
+    "                                          8 without it), beside how far another run may lie by how far these"
+  ),
+  ("measure", false, "                                          are apart. --seed n draws other cases and places"),
   (
     "measure",
     false,
     "                                          and --budget s gives each row s seconds (2). --json prints JSON"
   ),
   ("measure", false, "                                          Lines."),
+  ("measure", false, "puckc measure <Module.function>... --inside|--apart <caller> <callee>"),
+  (
+    "measure",
+    false,
+    "                                          Time it with the calls of one function in another inside, or apart."
+  ),
+  ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
+  (
+    "measure",
+    false,
+    "                                          Time both sides of each line that prices --weave --each --json"
+  ),
+  ("measure", false, "                                          wrote, and print JSON Lines."),
   ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
   (
     "facts",
@@ -736,8 +804,8 @@ export positional fn is_command(name: [u8]) -> bool {
   return name != "" and any(for k in 0..length(lines) { lines[k].command == name })
 }
 
-/// Says what the command [name] takes, or that there is none.
-export positional fn say(name: [u8]) {
+/// Says what the command [name] takes, or that there is none. Returns whether there is one.
+export positional fn say(name: [u8]) -> bool {
   if is_command(name) {
     for k in 0..length(lines) {
       if lines[k].command != name { continue }
@@ -745,7 +813,7 @@ export positional fn say(name: [u8]) {
       Shell.say("\n")
     }
     Shell.say(always)
-    return
+    return true
   }
   Shell.say("puckc: there is no command `")
   Shell.say(name)
@@ -759,11 +827,12 @@ export positional fn say(name: [u8]) {
   }
   Shell.say("\n")
   all(false)
+  return false
 }
 
 /// Says what the command [name] takes to somebody who called it otherwise. Returns the exit code for that.
 export positional fn tell(name: [u8]) -> u32 {
-  say(name)
+  let _ = say(name)
   return 2
 }
 
@@ -774,6 +843,6 @@ export fn unknown(command: [u8], option: [u8]) -> u32 {
   Shell.warn("` for `")
   Shell.warn(command)
   Shell.warn("`\n")
-  say(command)
+  let _ = say(command)
   return 2
 }

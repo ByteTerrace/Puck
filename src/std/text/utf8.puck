@@ -70,6 +70,23 @@ const tried = 2 * size(u64x4) + 2 * size(u64)
 // The high bit of each byte in a word, which ASCII has not.
 const high: u64 = greatest(u64) / greatest(u8) * from_two
 
+// The first place at or after [from] with fewer than four words of 32 bytes behind it, or with one past ASCII in them.
+// Mixed texts, and short ones, seldom come here, so it stands apart from [past_ascii].
+fn past_blocks(bytes: [u8], from: u64) -> u64 {
+  let n = length(bytes)
+  var at = min(from, n)
+  while at + 4 * size(u64x4) <= n bound greatest(u32) {
+    let block = bytes[at..at + 4 * size(u64x4)]
+    let some = load(u64x4, block[0..32])
+        | load(u64x4, block[32..64])
+        | load(u64x4, block[64..96])
+        | load(u64x4, block[96..128])
+    if some & u64x4(high) != 0 { break }
+    at += 4 * size(u64x4)
+  }
+  return at
+}
+
 /// Returns the first place at or after [from] whose byte is past ASCII, or the length of [bytes].
 export fn past_ascii(bytes: [u8], from: u32) -> u32 {
   let n = length(bytes)
@@ -95,6 +112,26 @@ property(plain: [u8], at: u32 in 0..tried, from: u32 in 0..=tried) {
   for i in 0..tried { text[i] = (plain[i] else 0) % from_two }
   text[at] = from_two
   past_ascii(bytes = text, from = from) == (if from <= at then at else tried)
+}
+
+// From how many bytes on a text is long: two turns of [past_blocks].
+const long: u64 = 8 * size(u64x4)
+
+// Three turns and some.
+const tried_long = 3 * 4 * size(u64x4) + 40
+
+/// Returns how many bytes of ASCII [bytes] begin with, as [past_ascii] from the start does. Four words of 32 bytes are
+/// asked as one in a long text, and a shorter one pays nothing for that.
+export positional fn ascii_front(bytes: [u8]) -> u32 {
+  if length(bytes) < long { return past_ascii(bytes = bytes, from = 0) }
+  return past_ascii(bytes = bytes, from = wrap(u32(past_blocks(bytes = bytes, from = 0))))
+}
+
+property(plain: [u8], at: u32 in 0..tried_long, count: u32 in 0..=tried_long) {
+  let text = stack([u8; tried_long])
+  for i in 0..tried_long { text[i] = (plain[i] else 0) % from_two }
+  text[at] = from_two
+  ascii_front(text[0..count]) == min(at, count)
 }
 
 // What can be wrong with a byte and the one before it, a bit for each. Two tails are only wrong where no lead of three or
@@ -211,7 +248,7 @@ fn is_sound(bytes: [u8]) -> bool where length(bytes) < before + size_of_block {
 /// that the end cuts short begins there too.
 export fn fault(bytes: [u8]) -> u32? {
   let n = length(bytes)
-  var at: u64 = past_ascii(bytes = bytes, from = 0)
+  var at: u64 = ascii_front(bytes)
   if at >= n { return none }
   // Of a short word each scalar is read sooner than a block is made of it.
   if n < 8 { return fault_from(bytes = bytes, from = wrap(u32(at))) }
@@ -337,7 +374,7 @@ export fn count(bytes: [u8]) -> u32 {
     // The first, the middle and the last of three bytes, which are fewer for fewer.
     if bytes[0] | bytes[n / 2] | bytes[n - 1] < from_two { return u32(n) }
   }
-  var at = past_ascii(bytes = bytes, from = 0)
+  var at = ascii_front(bytes)
   if at >= n { return u32(n) }
   if n >= before + size_of_block and valid(bytes = bytes) {
     return u32(count(for byte in bytes where not is_tail(byte)))

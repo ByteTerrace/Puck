@@ -68,6 +68,7 @@ export positional struct Block {
   nodes: Spans.Span
   merge: u32 = nowhere           /// Where its ways meet again, or [nowhere].
   turn: u32 = nowhere  /// For the first block of a loop the one that ends each turn, or [nowhere].
+  unrolled: bool = false         /// Whether the driver is asked to write out all turns of the loop that begins here.
   exit: Exit = .open
   condition: u32 = 0
   to: u32 = nowhere
@@ -164,11 +165,12 @@ export positional fn flatten(g: &Graph, before: u32) -> bool {
 }
 
 /// Says where the ways from the current block meet again: at [merge], and for the first block of a loop with [turn],
-/// which ends each turn.
-export positional fn meet(g: &Graph, merge: u32, turn: u32) {
+/// which ends each turn. [unrolled] asks the driver to write out all turns.
+export positional fn meet(g: &Graph, merge: u32, turn: u32, unrolled: bool) {
   let block = &g.blocks.used()[g.current] else { return }
   block.merge = merge
   block.turn = turn
+  block.unrolled = unrolled
 }
 
 /// Number [k] of [of].

@@ -114,7 +114,8 @@ export struct Core {
   forward: Forward
   divide_least: i32    /// The cycles of a division,
   divide_bits: i32     /// one more for so many bits of the quotient,
-  divide_held: i32     /// and how much longer it holds its unit.
+  divide_held: i32     /// how much longer it holds its unit,
+  divide_rest: u32 in 0..=8      /// and how much later than the quotient the remainder comes.
   high_places: u32     /// Which units the upper half of a product takes,
   high_holds: u32      /// and how long.
   again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
@@ -158,7 +159,9 @@ export const units: u32 = 24
 /// where fewer than 160 were, and 3 or 4 from there on (2026-12-24). 16 loads and 8 stores took 8 cycles, and 11.8
 /// where the stores had an index, a vector that had just been loaded was stored 3 cycles later than a number, and the
 /// end of a loop of one cycle a turn took 3 to 5 more from the sixth turn on, up to 12 at 32 turns, also where it
-/// always came after as many, and 2 from the third turn on if a jump leaves from its middle (2026-12-25).
+/// always came after as many, and 2 from the third turn on if a jump leaves from its middle. A quotient came 8 cycles
+/// after its division began and one more for every two bits by which the divisor is shorter, the remainder 2 cycles
+/// after that, and the next division could begin 6 after the quotient, all the same for 32 and 64 bits (2026-12-25).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -192,9 +195,10 @@ export const low: Core = Core(
     plain = 7,
     vector = 8,
   ),
-  divide_least = 12,
+  divide_least = 8,
   divide_bits = 2,
-  divide_held = 2,
+  divide_held = 6,
+  divide_rest = 2,
   high_places = 0xF,
   high_holds = 1,
   again = 17,
@@ -255,6 +259,7 @@ export const high: Core = Core(
   divide_least = 9,
   divide_bits = 8,
   divide_held = -5,
+  divide_rest = 0,
   high_places = 9,
   high_holds = 2,
   again = 18,
@@ -378,7 +383,7 @@ const rows: [Row] = [
   (0, 0xB8, 0xBF, .always, rm_out, (0, alu), (0, alu)),
   (0, 0xC1, 0xC1, .always, rm_in | rm_out | sets, (1, alu), (1, one | two)),
   (0, 0xC6, 0xC7, .memory, rm_out, (0, 0), (0, 0)),
-  (0, 0xC7, 0xC7, .always, rm_out, (0, alu), (0, alu)),
+  (0, 0xC6, 0xC7, .always, rm_out, (0, alu), (0, alu)),
   (0, 0xD3, 0xD3, .always, rm_in | rm_out | sets | cx_in, (1, alu), (1, one | two)),
   (0, 0xF6, 0xF7, .test, rm_in | sets, (1, alu), (1, alu)),
   (0, 0xF6, 0xF7, .inverts, rm_in | rm_out, (1, alu), (1, alu)),
@@ -408,6 +413,8 @@ const rows: [Row] = [
   (1, 0xB9, 0xB9, .always, nothing, (0, 0), (0, 0)),
   (1, 0x01, 0x01, .always, cx_in | ax_out | dx_out, (40, alu, 40), (40, alu, 40)),
   (1, 0x31, 0x31, .always, ax_out | dx_out, (36, alu, 36), (36, alu, 36)),
+  // `rdpmc`, one every so many cycles (uops.info, 2026-12-25).
+  (1, 0x33, 0x33, .always, cx_in | ax_out | dx_out, (21, alu, 21), (22, alu, 22)),
   (1, 0xA2, 0xA2, .always, ax_in | cx_in | ax_out | bx_out | cx_out | dx_out, (126, alu, 126), (146, alu, 146)),
   (1, 0xAE, 0xAE, .always, nothing, (8, f0 | f1, 8), (8, f0 | f1, 8)),
   (1, 0xA4, 0xA4, .always, reg_in | rm_in | rm_out | sets, (3, two, 3, 10), (2, one | two, 3, 7)),
@@ -721,3 +728,63 @@ export positional fn time(on: &Core, cycles: u64) -> u64 {
   let all = u128(cycles) * on.picoseconds / max(on.cycles, 1)
   return u64(min(all, greatest(u64)))
 }
+
+// The three ways to read a counter: `rdpru`, `rdtsc` and `rdpmc`, one of which is in every loop that a clock times.
+example {
+  let code: [u8] = [0x0F, 0x01, 0xFD, 0x0F, 0x31, 0x0F, 0x33]
+  let steps = stack([Instructions.Step; 3])
+  let on = stack([low, high])
+  Instructions.read_all(code = code, at = 0, end = 7, to = steps) == 3
+  all(for k in 0..3 { timing(&on[0], &steps[k]) != none and timing(&on[1], &steps[k]) != none })
+}
+
+// Whether both processors have a price for the member [member] of the row [k] of the table of instructions, with a
+// register or with [memory], as [form] writes it on vectors of [vector] bytes.
+positional fn is_priced(k: u16, member: u8, memory: bool, form: Instructions.Forms, vector: u8) -> bool {
+  let r = Instructions.rows[k] else { return false }
+  let evex = form == .evex
+  let i = stack(Instructions.Step(
+    at = 0,
+    map = r.map,
+    opcode = wrap(r.opcode + member * r.apart),
+    prefix = r.prefix,
+    reg = if r.extension == Instructions.by_member then member
+        else if r.extension < Instructions.by_member then r.extension
+        else 1,
+    first = 2,
+    rm = if r.taken.rm == 3 then r.rest & 7 else 3,
+    size = 8,
+    wide = r.is_wide(evex),
+    memory = memory,
+    vex = form != .legacy and not evex,
+    evex = evex,
+    row = k,
+    member = member,
+    vector = vector,
+  ))
+  let on = stack([low, high])
+  return timing(&on[1], &i) != none and (evex or timing(&on[0], &i) != none)
+}
+
+// Whether every way to write the row [k] has a price.
+positional fn is_row_priced(k: u16) -> bool {
+  let r = Instructions.rows[k] else { return false }
+  let any_memory: u16 = 4 | (4 << 5) | (4 << 10)
+  let has_memory = r.taken.accepts & any_memory != 0
+  for member: u8 in 0..max(r.members, 1) {
+    // The two conversions between the kinds of floating-point numbers, which stand among the arithmetic by their
+    // opcodes. Nothing that the compiler makes has one, and nobody looked up what they take.
+    if r.map == 1 and r.opcode == 0x58 and member == 2 { continue }
+    for form in stack([Instructions.Forms.legacy, .narrow, .whole, .general, .short, .evex]) {
+      if r.forms & form == .none { continue }
+      let vector: u8 = if form == .evex then 64 else if form == .whole then 32 else 16
+      if not is_priced(k, member, false, form, vector) { return false }
+      if has_memory and not is_priced(k, member, true, form, vector) { return false }
+    }
+  }
+  return true
+}
+
+// Every instruction that the compiler can write has a price on both processors, or on the upper one alone where it only
+// has a form with EVEX. One without takes the price from every function that has it.
+property(k: u16 in 0..length(Instructions.rows)) { is_row_priced(k) }

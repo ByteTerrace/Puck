@@ -8,7 +8,6 @@
 module SteamInputs
 import PadFamilies
 import Texts
-import Views
 
 /// Up to how many controllers a list of Steam can name, and how many pads it makes.
 export const named_most: u32 = 512
@@ -87,9 +86,15 @@ export fn read_behind(s: &Said, text: [u8]) {
 }
 positional fn number(text: [u8]) -> u64 {
   let is_hex = Texts.starts_with(text = text, front = "0x")
-  let value = if is_hex then Texts.parse_hexadecimal(text = text[2..] else "") else 0
+  let value = if is_hex then (Texts.parse_hexadecimal(text = text[2..] else "") else 0)
       else (Texts.parse_u64(text = text) else 0)
   return wrap(u64(value))
+}
+example {
+  number("0x28de") == 0x28DE
+  number("1205") == 1205
+  number("0xno") == 0
+  number("") == 0
 }
 // A controller that no list here has is told by what Steam calls it, so that a pad of a PlayStation 4 has its shapes.
 fn type_of(word: [u8]) -> PadFamilies.Family {

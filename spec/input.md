@@ -51,6 +51,7 @@ A **recording** begins at tick 1, has no gaps and excludes switches.
 recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
+A replay refuses a recording that holds a switch in itself (`INP21`): name each with `--switch`.
 `puck run --record` keeps whole ticks up to 16 MiB. [Playback](release.md#installed-worlds-and-replays)
 needs no peers. The recording supplies their samples, questions and answers.
 Replay with the same genesis plan, epoch and separately sealed switches to reproduce the chain.
@@ -117,7 +118,7 @@ of its peers. A world exports nothing until its first tick. Fresh worlds start t
 A fixed run ends after the entire instant in which the first world reaches the requested count.
 
 Bind `W.x` to the first standalone `W` in [boot order](abi.md#entry-points).
-Use its export only if the name and layouts match. Omit unchanged routes and already sampled ticks.
+Use its export only if the name and layouts match, else the port gets nothing (`NOD30`). Omit unchanged routes and already sampled ticks.
 A [stopped](plan.md#a-tick-that-fails) sender clears a sampled port. An ask stays bound.
 
 Apply input in [tick order](plan.md#4-one-tick-in-order).
@@ -194,6 +195,7 @@ Take the first 16 bytes of this digest for the nonce. `source` is the text `W.x`
 SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place ‖ u64 number ‖ source)
 ```
 
+- While the world cannot start, the question waits and the log says why (`NOD33`).
 - The standalone `W` serves as a pattern. It takes edits with its instances
   and resumes ticking when no port starts worlds from it.
 - The first tick comes with the [next instant](#4-lease-and-checkpoint) of its own rate. Fixed runs wait for preparation.
@@ -262,7 +264,7 @@ The local node stores unsigned prepare and report bodies with node ID zero.
 
 ```
 prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] ‖ predecessor[32] ‖ candidate[32] ‖
-               u32 status (1 ready with '' reason, 2 refused with non-empty reason; INP13) ‖ str reason
+               u32 status (1 ready with '' reason, 2 refused with non-empty reason) ‖ str reason
 prepare      = prepare body ‖ str scheme ‖ u32 n ‖ sig[n]
 ```
 
@@ -274,9 +276,12 @@ A live offer names the earliest switch tick. A scheduled switch requires that ex
 for migration refusal. A release naming the current plan gets its original activation tick.
 Rollback requires a later release.
 
+`puckc run` offers plans by the file `edit` in the store. While that is missing, cannot be read or lacks a plan for one
+of the worlds, they take no edits, and the log says so once (`NOD35`).
+
 The report signature covers the first seven ASCII lines including each LF.
 Hex is lowercase and decimal has no leading zeros. A refusal needs a nonempty
-printable ASCII reason (`0x20..0x7e`). Check bytes before decoding (`INP12`).
+printable ASCII reason (`0x20..0x7e`). Check bytes before decoding (`INP12`). The last line holds the signature (`INP17`).
 
 ```
 puck-report 1

@@ -4,14 +4,19 @@
 raw module Timing
 import Builds
 import Columns
+import Commands
 import Lists
+import Measuring
 import Messages
+import Os
 import Paths
 import Sessions
 import Shell
 import Shelves
+import Supplies
 import Texts
 import Twice
+import Views
 import Workspace
 
 // Reading the sources, checking them, making the code of the modules, composing the worlds, and all of it.
@@ -93,7 +98,13 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let file = m.room.joined([home, "/spec/times.txt"])
   let board = m.read(file) else ""
   let written = stack(Lists.List(u8))
-  m.room.push_all(&written, "# milliseconds to compile: the least of ")
+  m.room.push_all(&written, "# milliseconds to compile on ")
+  m.room.push_number(&written, Commands.cores(&m))
+  m.room.push_all(&written, " of the ")
+  m.room.push_number(&written, Os.threads())
+  m.room.push_all(&written, " threads of ")
+  m.room.push_all(&written, Measuring.brand(&m.room))
+  m.room.push_all(&written, "\n# the least of ")
   m.room.push_number(&written, runs)
   m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
   m.room.push_all(&written, "# a line is slower if one of its numbers is more than half as large again and 5 ms more\n")
@@ -102,8 +113,11 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     "# each edit-... is the program before the edit, then a save of it with what the session and the files kept\n",
   )
   let jobs = stack(Lists.List(Job))
-  list_jobs(&m, home, &jobs)
+  if not list_jobs(&m, home, &jobs) { return 1 }
   var slower: u32 = 0
+  // The lines that only one of the two has.
+  var new: u32 = 0
+  var gone = count_lines(board)
   for job in jobs.used() {
     let cold: &[u64] = m.room.zeros(length(stages))
     let warm: &[u64] = m.room.zeros(length(stages))
@@ -122,7 +136,11 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       first.close()
       second.close()
       m.arena.reset(mark)
-      if not is_built { return 1 }
+      if not is_built {
+        let last = if keep then "` was not built, so spec/times.txt stays as it is"
+            else "` was not built, so it has no time"
+        return Workspace.refuse(first = "`", second = job.name, third = last)
+      }
     }
     Twice.clear(&m, out)
     for k in 0..length(stages) {
@@ -140,6 +158,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       Shell.say(line.used())
       let before = stack([u64; 2])
       if find(board, job.name, stages[k], &before) {
+        gone = sat(gone - 1)
         Shell.say("   before ")
         Shell.say(milliseconds(&m, before[0]))
         Shell.say(" ")
@@ -150,15 +169,25 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         }
       } else {
         Shell.say("   new")
+        wrap(new += 1)
       }
       Shell.say("\n")
     }
   }
-  if not keep { return if slower == 0 then 0 else 1 }
-  if not m.write(file, written.used(), false) {
-    return Workspace.cannot(&m, "write", file)
+  if keep {
+    if not m.write(file, written.used(), false) { return Workspace.cannot(&m, "write", file) }
+    return 0
   }
-  return 0
+  Shell.say_number(slower)
+  Shell.say(if slower == 1 then " line is slower than spec/times.txt says\n"
+      else " lines are slower than spec/times.txt says\n")
+  if new != 0 or gone != 0 {
+    Shell.say_number(new)
+    Shell.say(" new, and ")
+    Shell.say_number(gone)
+    Shell.say(" of spec/times.txt gone, were compared with nothing: `puckc times --keep` writes those of today\n")
+  }
+  return if slower == 0 and new == 0 and gone == 0 then 0 else 1
 }
 
 positional fn is_slower(now: u64, before: u64) -> bool {
@@ -170,8 +199,9 @@ example {
   not is_slower(6000, 1000) and is_slower(6001, 1000)
 }
 
-// The programs: the standard library, the node, each world, and the edits of them.
-positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
+// The programs: the standard library, the node, each world, and the edits of them. Returns `false` once it said which
+// edit has no program.
+positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) -> bool {
   m.room.push(&to, Job(name = "std", paths = one_path(&m, m.room.joined([home, "/src/std"]))))
   let node = stack(Lists.List(Shell.Path))
   for part in node_parts { m.room.push(&node, Shell.Path(text = m.room.joined([home, part]))) }
@@ -184,6 +214,7 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
   }
   let count = to.count
   for one in edits {
+    let had = to.count
     for k in 0..count {
       let job = to.used()[k] else { break }
       if job.name != one.program { continue }
@@ -192,7 +223,16 @@ positional fn list_jobs(m: &Shell.Shell, home: [u8], to: &Lists.List(Job)) {
         Job(name = one.name, paths = job.paths, file = m.room.joined([home, one.file]), was = one.was, now = one.now),
       )
     }
+    if to.count == had {
+      let _ = Workspace.refuse(
+        first = "there is no `",
+        second = one.program,
+        third = m.room.joined(["` for `", one.name, "`"]),
+      )
+      return false
+    }
   }
+  return true
 }
 
 positional fn one_path(m: &Shell.Shell, path: [u8]) -> [Shell.Path] {
@@ -301,6 +341,19 @@ example {
   not find("std check x.0 2.3", "std", "check", times)
   not find("std check 10.0 2.34", "std", "check", times)
 }
+
+// How many lines of [board] have times.
+positional fn count_lines(board: [u8]) -> u32 {
+  var count: u32 = 0
+  let lines = stack(Texts.Cursor(rest = board))
+  while lines.rest != "" bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if (line[0] else '#') != '#' { wrap(count += 1) }
+  }
+  return count
+}
+
+example { count_lines("# a head\nstd check 10.0 2.3\n\nstd make 1.0 0.0\n") == 2 and count_lines("") == 0 }
 
 // The next word of [line] between blanks.
 positional fn word_of(line: &Texts.Cursor) -> [u8] {

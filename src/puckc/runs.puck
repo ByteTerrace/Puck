@@ -223,7 +223,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let needed = if to.steps == 0 or to.stack == 0 then to.stack else sat(to.stack + step_stack)
   if to.is_first or needed >= s.laid { let _ = lay_stack(&s, needed) }
   to.is_first = false
-  let high = if s.laid == 0 then 0 else u64(s.space) + (space_bytes - behind_stack) else 0
+  let high = if s.laid == 0 then 0 else (u64(s.space) + (space_bytes - behind_stack) else 0)
   let low = sat(high - s.laid)
   // The other thread may end the call after the one that it meant. That is then made again.
   for _ in 0..100 {

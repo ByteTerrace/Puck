@@ -5,6 +5,7 @@ module TrialDesks
 import Backend
 import Drawn
 import Edited
+import Inliner
 import Linker
 import Lists
 import Merged
@@ -27,6 +28,7 @@ export struct Desk {
   linker: Linker.Linker
   linked: Linker.Linked
   blocks: Lists.List(u32)        /// The names of the functions around the blocks.
+  order: Inliner.Order           /// What [weave] is to do otherwise than a program has it, or nothing.
 }
 
 /// Opens [d], which holds nothing, for code of [target]. Returns `false` if the system gives no memory.
@@ -138,7 +140,7 @@ export positional fn keep(d: &Desk, symbols: [u32]) { d.merge.room.push_all(&d.b
 /// Returns `false`, and tells why, where the code is wrong then.
 export positional fn weave(d: &Desk, apart: [u32], told: &Texts.Writer) -> bool {
   let m = &d.merge.to
-  return Programs.weave_apart(&d.code, &d.made, &m, d.blocks.used(), apart, &d.linker, stack(KeptStores.Store), &told)
+  return Programs.weave_ordered(&d.code, &d.made, &m, d.blocks.used(), apart, &d.order, &d.linker, &told)
 }
 
 /// Makes the machine code of all blocks to [to]. Returns `false`, and tells why, if there is none.

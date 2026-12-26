@@ -13,7 +13,6 @@ import Pir
 import Priced
 import Replays
 import Shell
-import Slices
 import KeptStores
 import Supplies
 import Texts
@@ -38,14 +37,15 @@ struct Called {
 }
 
 /// Puts a line for each world behind [to], and behind [silent] those that cannot be played, with why. [stored] are the
-/// lines that the list had.
+/// lines that the list had. Returns `false` if a program or the code of a world cannot be made, which has been said or
+/// stands in [silent].
 export positional fn run(
   m: &Shell.Shell,
   stored: [Boards.Line],
   names: [Name],
   to: &Lists.List(Boards.Line),
   silent: &Lists.List(Boards.Line),
-) {
+) -> bool {
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([Workspace.home(&m), "/worlds"]), true, &folders)
   let words = stack(Lists.List(Shell.Path))
@@ -114,6 +114,7 @@ export positional fn run(
     let why: [u8] = if shares then "no loop is shared by several cores in this code" else "no such world played"
     m.room.push(&silent, Boards.Line(name = one.name, said = why))
   }
+  return is_whole and c.unmade == 0
 }
 
 // Adds what the world in [h] did with the functions [names]: each is priced as its calls went there.

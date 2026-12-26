@@ -1,0 +1,40 @@
+// An index that is one number alone, and lies below something else than the length of the view. Each module is a program
+// of its own, and has to be refused.
+module OneNumber1
+fn f(b: [u32], c: [u32], d: [u32], i: u64) -> u32 {
+  // says R011 placeholder
+  if i < min(length(c), length(d)) { if i == 5 { return b[i] } }
+  return 0
+}
+module OneNumber2
+fn f(b: [u32], c: [u32], i: u64) -> u32 {
+  // says R011 placeholder
+  if i < max(length(b), length(c)) { if i == 5 { return b[i] } }
+  return 0
+}
+module OneNumber3
+fn f(b: [u32], c: [u32], i: u64) -> u32 {
+  // says R011 placeholder
+  if i <= min(length(b), length(c)) { if i == 5 { return b[i] } }
+  return 0
+}
+module OneNumber4
+fn f(b: [u32], c: [u32], i: u64 in 0..9) -> u32 {
+  // says R011 placeholder
+  if i < min(length(b), length(c)) { if i == 5 { return b[i + 1] } }
+  return 0
+}
+module OneNumber5
+fn f(b: [u32], c: [u32], d: [u32]) -> u32 {
+  let shared = b[0..min(length(b), length(c), length(d))]
+  // says R011 placeholder
+  if length(b) > 2 and length(d) > 2 { return shared[2] }
+  return 0
+}
+module OneNumber6
+fn f(i: u64, j: u64, k: u64) -> u32 {
+  let row = stack([10u32, 11, 12, 13])
+  // says R011 placeholder
+  if max(i, k) < 4 { return row[max(k, j, i)] }
+  return 0
+}

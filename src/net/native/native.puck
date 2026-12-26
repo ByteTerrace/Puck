@@ -18,7 +18,6 @@ import Sha256
 import Sockets
 import Texts
 import Tls
-import Views
 
 // What an address in the calls of the table points to.
 struct Number { bytes: [u8; 32] }

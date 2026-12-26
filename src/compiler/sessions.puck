@@ -3,7 +3,7 @@
 /// author.
 ///
 ///     session.open(by = &by)
-///     session.give(path = "game.puck", text = text, standard = false)
+///     session.give(path = "game.puck", text = text, standard = false, named = true)
 ///     session.check()
 ///     for one in session.messages.used() { ... }
 ///     session.close()
@@ -3275,7 +3275,7 @@ export positional fn begin_again(x: &Exam) {
 export positional fn weight(s: &Session, x: &Exam) -> u64 {
   var all: u64 = 0
   for k in 0..s.parts.count {
-    let is_one = if length(x.marks) == 0 then k == x.at else x.marks[k] else false
+    let is_one = if length(x.marks) == 0 then k == x.at else (x.marks[k] else false)
     let one = s.parts.get(k) else { break }
     if is_one and one.file != 0 { sat(all += length(file_at(one.file)[0].tree.tokens.source)) }
   }
@@ -3462,7 +3462,6 @@ export struct Bench {
   keeps: Supplies.Supply
   trial: Tried.Trial
   code: TrialCode.Code
-  is_on: bool                           // Whether it has the code of a module.
 }
 
 /// Opens [b], which is empty, as the one with the number [seat]. Returns `false` if the system gives no memory.
@@ -3486,10 +3485,7 @@ export fn close_bench(b: &Bench) {
 }
 
 /// Has [b] have nothing of the module whose blocks it tried last, which can go then.
-export positional fn leave_module(b: &Bench) {
-  if b.is_on { b.code.close_beside() }
-  b.is_on = false
-}
+export positional fn leave_module(b: &Bench) { b.code.close_beside() }
 
 /// Has [b] try blocks of the module that [s] has [prepare]d in [code]. Returns `false` if the system gives no memory.
 export positional fn take_module_of(b: &Bench, s: &Session, code: &TrialCode.Code) -> bool {
@@ -3498,7 +3494,6 @@ export positional fn take_module_of(b: &Bench, s: &Session, code: &TrialCode.Cod
   b.room.open(&b.arena.source)
   let nothing = stack(Tried.Trial)
   b.trial = nothing
-  b.is_on = true
   return b.code.open_beside(&code, b.seat, &b.room) and Tried.open(&b.room, &s.merge.to, &b.trial)
 }
 

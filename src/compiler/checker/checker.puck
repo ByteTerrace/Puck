@@ -45,9 +45,8 @@
 /// `Checking.valued` until the statement takes it, behind what asks whether the function was left.
 ///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
-/// a line where `Natives.operated` asks for the kind. A new kind of node gets a line in [Expressions] or [Statements],
-/// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
-/// be proved says so with `Checking.unproved` and nowhere else.
+/// a line where `Natives.operated` asks for the kind. A new kind of node gets a line in [Expressions] or [Statements].
+/// What proves something asks `Learned`, and what cannot be proved says so with `Checking.unproved` and nowhere else.
 module Checker
 import Looks
 import Afresh
@@ -532,7 +531,21 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
+  if c.stops.count == 0 { keep_places(&c, functions) }
   return ""
+}
+
+// The compiler writes the functions that leave a type open as data for each type, in the module that asks ([Derived]).
+// Here they have no code, but others can name them, so each keeps its place among the exports of an image.
+positional fn keep_places(c: &Checking.Checking, functions: u32) {
+  for k in 0..functions {
+    let one = c.functions.get(k) else { break }
+    if not one.is_exported or one.whole != nowhere or one.versions.count != 0 or not Derived.is_one(&c, one) {
+      continue
+    }
+    let named = Pir.Function(name = c.symbol(one.name))
+    c.kept.push(&c.module.functions, Closed.hollow(&c.kept, &c.module, named))
+  }
 }
 
 // Whether the parser could not read all of [node], and has told so.
@@ -1611,7 +1624,9 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
       }
     }
     let own = c.functions.get(test.function) else { break }
-    if c.goes_on() and Examples.reaches(&c, test.function) { TellDeclared.test_cannot_run(&c, test) }
+    if c.goes_on() and not shades(&c, own) and Examples.reaches(&c, test.function) {
+      TellDeclared.test_cannot_run(&c, test)
+    }
     if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
     c.test = Checking.Test()
     c.forget(meanings)
@@ -1621,6 +1636,8 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
       if is_whole {
         ask_more(&c, test.function, &to)
         let _ = add(&c, test.function, 0, c.functions.count)
+        let known = c.functions.get(test.function) else own
+        if c.goes_on() and known.needs_gpu and shades(&c, known) { c.module.functions.truncate(count) }
       }
       let effect = (c.functions.get(test.function) else own).effect
       for k in count..max(count, end) {
@@ -1791,6 +1808,20 @@ positional fn leaving(c: &Checking.Checking, node: u32) -> u32 {
   return nowhere
 }
 
+// Tells it if [own], which no shader runs, calls what only a shader can, at that call. Returns whether it did.
+positional fn shades(c: &Checking.Checking, own: Checking.Function) -> bool {
+  for nth in 0..own.calls.count {
+    let at: u32 = wrap(own.calls.at + nth)
+    let to = c.functions.get(c.calls.get(at) else nowhere) else { continue }
+    if not to.needs_gpu and to.effect != .gpu { continue }
+    let node = c.called_at.get(at) else 0
+    TellEffects.shaded(&c, if node == 0 then own.node else node)
+    let _ = c.is_done(own.name, false)
+    return true
+  }
+  return false
+}
+
 // Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
 positional fn effects(c: &Checking.Checking, count: u32) {
   var changed = true
@@ -1806,6 +1837,7 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let row = &c.module.functions.used()[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
+    if own.needs_gpu and is_played(&c, own) and shades(&c, own) { continue }
     if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
       TellEffects.shader(&c, k)
       let _ = c.is_done(own.name, false)

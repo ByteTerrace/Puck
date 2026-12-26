@@ -1,0 +1,13 @@
+// A world with a tick that no other core can help with ([InstantsWork]).
+module Whole
+import InstantsWork
+
+state { mixed: u64 = 1 }
+tick { mixed = InstantsWork.worked(x = mixed, turns = 120000) }
+
+// By its name it is the last one that the node lists, so an instant takes long unless the node puts it first.
+world whole {
+  rate 60
+  Whole()
+  budget { cpu 256 KiB, gpu 1 MiB }
+}

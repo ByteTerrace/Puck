@@ -34,6 +34,7 @@ import Shelves
 import Supplies
 import Systems
 import Texts
+import Usage
 import Views
 import Workspace
 
@@ -79,6 +80,7 @@ struct Play {
   root: [u8]
   objects: [u8]
   launcher: [u8]
+  made_of: [u8]  // The first digits of the launcher's digest, and the folder with the stub that it was made of.
   arguments: Lists.List(u8)
   process: u32
   done: u32
@@ -974,7 +976,9 @@ positional fn make_store(
     }
   }
   if not give_data(&m, &p, o.given.used(), Sessions.data_of(&s), system == .web) { return 1 }
-  if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
+  let digest = Images.digest(&m.room, program)
+  p.made_of = m.room.joined([m.room.hex(digest[0..min(length(digest), 4)]), " of ", home])
+  if not install(&m, &p, plan, &s, worlds.used(), digest, &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
   return 0
@@ -1009,6 +1013,8 @@ positional fn play_in(
   }
   Shell.say("seed ")
   Shell.say(text[0..digits])
+  Shell.say(", launcher ")
+  Shell.say(p.made_of)
   Shell.say(", store ")
   Shell.say(p.root)
   Shell.say(if p.goes_on then " (goes on from its save; --fresh begins again)\n" else "\n")
@@ -1327,6 +1333,14 @@ positional fn say_all(
 /// `puckc serve`: composes the worlds of some paths into the folder of `--out` after each change.
 export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let o = stack(Options(out = "out"))
+  // Of the options of `run` it has this one.
+  var is_folder = false
+  for one in words {
+    if not is_folder and (one.text[0..2] else "") == "--" and one.text != "--out" {
+      return Usage.unknown(command = "serve", option = one.text)
+    }
+    is_folder = not is_folder and one.text == "--out"
+  }
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
   let _ = Os.listen_quit()

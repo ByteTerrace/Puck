@@ -13,13 +13,20 @@ import Paths
 import Sessions
 import Shell
 import Shelves
-import Texts
 import Tried
 import Usage
 import Workspace
 
 // [worker] is the file for the records of a process that `--each` started ([Each.work]), which nobody else asks for.
-struct Options { fix: bool json: bool each: bool say: bool why: bool pages: [u8] worker: [u8] }
+struct Options {
+  fix: bool = false
+  json: bool = false
+  each: bool = false
+  say: bool = false
+  why: bool = false
+  pages: [u8] = ""
+  worker: [u8] = ""
+}
 
 const most_rounds: u32 = 20
 
@@ -88,6 +95,28 @@ positional fn praise(told: Tried.Told) {
   Shell.say("\n")
 }
 
+// Why no check does all that [options] ask for, or nothing if one does.
+positional fn unmatched(options: Options) -> [u8] {
+  if options.say and options.fix {
+    return "`--say` writes down what is wrong with a file, and `--fix` would mend that: take one of them"
+  }
+  if not options.each and not options.say { return "" }
+  // The files can have modules of one name.
+  if options.pages != "" {
+    return "`--reference` writes the pages of one program, and with `--each` or `--say` each file is one of its own"
+  }
+  if options.why { return "`--why` checks one program: leave out `--each` and `--say`" }
+  // Several processes check the files, and a case among them keeps its mistakes.
+  if options.fix { return "`--fix` writes the files of one program: leave out `--each`" }
+  return ""
+}
+
+example {
+  unmatched(Options(each = true)) == "" and unmatched(Options(fix = true, why = true)) == ""
+  unmatched(Options(fix = true, each = true)) != "" and unmatched(Options(fix = true, say = true)) != ""
+  unmatched(Options(each = true, why = true)) != "" and unmatched(Options(say = true, pages = "a")) != ""
+}
+
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
@@ -130,13 +159,12 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if options.worker != "" and options.each and paths.count == 0 and not is_folder and not options.say {
     return Each.work(&m, options.worker, options.json)
   }
-  // The programs of `--each` can have modules of one name, and their pages would lie in the place of each other.
-  if paths.count == 0
-      or is_folder
-      or is_worker
-      or options.worker != ""
-      or (options.pages != "" and (options.each or options.say))
-      or (options.why and (options.each or options.say)) {
+  let why = unmatched(options)
+  if why != "" {
+    let _ = Workspace.refuse(first = why, second = "", third = "")
+    return 2
+  }
+  if paths.count == 0 or is_folder or is_worker or options.worker != "" {
     return Usage.tell("check")
   }
   // The workers read the library, each for itself.

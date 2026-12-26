@@ -110,7 +110,7 @@ export positional fn move_at(file: u64, place: u64, bytes: ptr, count: u64, writ
         place = overlapped,
       ) != 0
       let moved = load(u32, got)
-      if not is_moved or moved == 0 { return if writes then -1 else i64(done) else -1 }
+      if not is_moved or moved == 0 { return if writes then -1 else (i64(done) else -1) }
       done = sat(done + moved)
       if not writes { break }
     }
@@ -127,7 +127,7 @@ export positional fn move_at(file: u64, place: u64, bytes: ptr, count: u64, writ
       count = min(count - done, 1 << 24),
       place = i64(wrap(place + done) & 0x7FFFFFFFFFFFFFFF),
     )
-    if moved <= 0 { return if writes or moved < 0 then -1 else i64(done) else -1 }
+    if moved <= 0 { return if writes or moved < 0 then -1 else (i64(done) else -1) }
     done = sat(done + u64(moved))
     if not writes { break }
   }

@@ -1,7 +1,8 @@
 /// Why the checker stops at something.
 ///
-/// Add reasons only for unfinished work or lack of room. A proved fault belongs to its subject, which tells it on the
-/// second walk. Remove an old reason when the last place that uses it can tell its fault.
+/// A fault with a message of its own belongs to its subject, which tells it, and the checker stops there with `fault`.
+/// All else is told by `R013` in the words of its reason: what the checker cannot work out, and what a module has to
+/// prove. A reason goes when the last place that uses it can tell its fault.
 module Reasons
 
 /// Why the checker stops.

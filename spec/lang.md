@@ -126,6 +126,7 @@ and [player transfers](#ports).
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
+Statements and expressions nest up to 100 deep, and at most 1,000 lines of one block may leave it (`R013`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -204,7 +205,8 @@ facts. Comparisons narrow names and
 can exclude zero. `x != c` takes the number `c` from the range of `x` where it is
 one of its ends, and where `a <= b` is known `a != b` proves `a < b`.
 Boolean operators propagate constraints. A true `all`
-or false `any` bounds every lane.
+or false `any` bounds every lane. What is below `min(a, b, c)` is [below each of
+them](../cases/least-of-several.puck), and what is above a `max` is above each.
 
 Where a condition cannot hold by what is known of its numbers, nothing gets
 behind it. No range, index, count or divisor [has to be proved
@@ -316,6 +318,7 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 ```
 
 Callers prove parameter facts (`R020`) or take `else` outside shaders.
+A fact counts at most four different names, a length among them.
 The callee assumes those facts and proves `result` facts at each `return`.
 Callers know the latter on return, for `T?` only when present.
 `-> u32 in 0..n` means `result < n`.
@@ -438,7 +441,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 - Arguments determine `T` and must agree (`T001`). The expected result comes
   next, then literals. Decimals exclude integers. Bare numbers prefer
   `fixed64` to `unit64`. An ordinary call with only bare numbers needs a
-  result type. Ticks, migrations, examples, constants and properties exclude
+  result type. Ticks, `begin`, migrations, scripts, examples, constants and properties exclude
   `float32`. A numeric property covers each remaining type.
 
 `bits(T)` gives a bare integer usable in ranges. `least(T)` and `greatest(T)`
@@ -957,7 +960,7 @@ Node entries must list all transitive raw modules and platform implementations i
 
 ### Memory and processors
 
-- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each; entire x86-64 frame must fit signed 32-bit bytes).
+- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each, at most 64 in a function, `R013`; entire x86-64 frame must fit signed 32-bit bytes).
 - `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
@@ -1098,7 +1101,7 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - One instance runs at a time. The wait point, deadline and live locals
   contribute to the state hash and survive saves and replay. Those locals need declared types (`A013`) and
   cannot hold views or references. State proofs expire across a wait.
-  Loop bounds count iterations per tick. Only scripts wait (`E015`),
+  Loop bounds count iterations per tick. A script has at most 254 waits (`R013`). Only scripts wait (`E015`),
   outside callees, `else`, population loops and handed blocks.
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
@@ -1258,7 +1261,9 @@ Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck
 operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
 Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
 
-If a `match` or an `if ... then ... else` stands before `else`, as all of the value or
+An `if ... then ... else` is put in brackets before an `else` with a value, since the two could be read in two ways
+(`S010`): `(if a then b else c) else d` is for both ways, and `if a then b else (c else d)` for the last one.
+If a `match` or such an `if` stands before `else`, as all of the value or
 [as a part of it](../cases/else-behind-a-match.puck), the `else` is for the value that each arm or way ends in, to any
 depth. A number there is exact until the whole value has to fit, and whatever else fails there gives the fallback. That
 holds for what a `T?` can hold. In a view, a reference or a floating-point number each arm needs its own proof.
@@ -1302,6 +1307,10 @@ Views can nest in structs within views. State, inputs, cells and foreign
 calls exclude views. [Constant tables](#built-ins) can supply static views.
 
 Local buffers cannot escape through returns, stores or calls (`E011`).
+Memory that an [arena](../src/std/memory/arenas.puck) or a
+[buffer](../src/std/memory/buffers.puck) gives over such a buffer cannot either,
+and no allocator of a caller may be left over one. In a block that is not found:
+the memory counts as the function's until that returns.
 The checker follows each parameter and its nested views through calls,
 including cycles. It records which can reach a result, another parameter
 or room. A temporary list in `w.said(form = "$ of $", with = [a, b])`
@@ -1316,7 +1325,10 @@ the call, whatever the caller puts there behind it. What a function puts into a
 struct and gives back before it returns is over for its caller, and so is a
 view that it copies there from a place of the struct whose memory had ended.
 Memory that a function took counts from the call on: it ends with a reset to a
-mark from before the call, and not with one to a mark from behind it. A view
+mark from before the call, and not with one to a mark from behind it. What a
+block takes for a function that then goes back to a mark of its own ends in that
+call, and what the function was handed is over for it once a block gave that
+back. A view
 that is copied onto itself, or elsewhere and back, stays the same view. In a
 loop a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
@@ -1352,11 +1364,22 @@ the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
 `puckc check` names each function where it let go of a view. It can lose track
-of a member, or of what lies more than two views deep in what a function is
-handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
+of a member, or of what lies more than four views deep, or reach a limit on
+loops or calls. A function tells its callers of what lies up to two views deep
+in what it is handed. `link`, `compose` and `run` leave
 that to `check`.
-Nor does a [growing](../src/std/collections/growable.puck) list that moves end
-the views of its old block. An element that is put back into its list counts as
+A [growing](../src/std/collections/growable.puck) list ends the views of its old
+block where the struct around the source says in the default of that member that
+it [`frees`](../src/std/memory/memory.puck), as a
+[heap](../src/std/memory/heaps.puck) and a
+[buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
+`keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
+stay. A copy of a source, as a supply has it, does what the source does that it
+was made of ([`E019`](../cases/refused/E019-grown-in-a-supply.puck)), also where
+another function made it, if both lie in one struct
+([`E019`](../cases/refused/E019-opened-elsewhere.puck)) or the caller hands over
+the supply itself. Nothing is refused behind a copy of a source that is not
+known. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
 known to be a mark ends nothing.
 
@@ -1559,7 +1582,8 @@ count steps and gates, never time, so every machine makes the same code.
 `puckc proofs` asks the same of the rules of the built-in operators, and then lists the
 lines with `=>` of the library. `puckc proofs <path>...` lists those of these sources and
 those that they use: for each version whether it was proved or tried, what both sides cost,
-and how many calls have the right side now or keep the left one.
+and how many calls have the right side now or keep the left one. Then it counts all calls of the
+functions with these lines and says [why each stays](../src/puckc/README.md) as it is.
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.

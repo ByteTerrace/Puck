@@ -6,7 +6,8 @@
 ///     state = Crcs.update(state = state, data = part, kind = .crc64nvme)
 ///     let sum = Crcs.end(state, .crc64nvme)
 ///
-/// It goes by tables of eight bytes at a time (Kounavis and Berry, 2008).
+/// Long data goes by carry-less products, 64 bytes at a time, and the rest by tables of eight bytes at a time (Kounavis
+/// and Berry, 2008).
 module Crcs
 
 /// Which one.
@@ -45,7 +46,62 @@ export positional fn begin(kind: Kind) -> u64 { return all_ones(kind) }
 /// Returns the checksum of what [state] was given, as a number.
 export positional fn end(state: u64, kind: Kind) -> u64 { return state ^ all_ones(kind) }
 
-positional fn over(state: u64, data: [u8], rows: [[u64; 256]; 8]) -> u64 {
+// The remainder of x^[n], a power of x, as a word whose lowest bit is that of x^63.
+positional fn power(n: u32 in 0..=1024, polynomial: u64, is_short: bool) -> u64 {
+  var v: u64 = 1 << 63
+  // The first power past those of a remainder.
+  let past: u64 = if is_short then 1 << 31 else 0
+  for _ in 0..n {
+    let is_past = if is_short then v & (past << 1) != 0 else v & 1 != 0
+    v = v >> 1
+    if is_past { v = v ^ (if is_short then past | (polynomial << 32) else polynomial) }
+  }
+  return v
+}
+
+// What 16 bytes are multiplied by to stand some bits further on: their first half and their second.
+struct Fold { first: u64 second: u64 }
+positional fn fold_by(by: u32 in 1..=512, polynomial: u64, is_short: bool) -> Fold {
+  return Fold(first = power(by + 63, polynomial, is_short), second = power(by - 1, polynomial, is_short))
+}
+const ieee_far = fold_by(512, ieee, true)
+const ieee_near = fold_by(128, ieee, true)
+const castagnoli_far = fold_by(512, castagnoli, true)
+const castagnoli_near = fold_by(128, castagnoli, true)
+const nvme_far = fold_by(512, nvme, false)
+const nvme_near = fold_by(128, nvme, false)
+
+// How many bytes a turn takes, and from how many on it is worth it.
+const stride: u64 = 64
+
+positional fn moved(x: u128, by: Fold) -> u128 { return clmul(wrap(u64(x)), by.first) ^ clmul(u64(x >> 64), by.second) }
+
+// Goes on over whole [stride]s by carry-less products (Gopal et al., Fast CRC Computation for Generic Polynomials Using
+// PCLMULQDQ, 2009): four sums of 16 bytes stand for all that lies before them. What they come to at last goes
+// through the tables, as any 16 bytes.
+positional fn over(state: u64, data: [u8], rows: [[u64; 256]; 8], far: Fold, near: Fold) -> u64 {
+  if length(data) < 2 * stride { return by_rows(state, data, rows) }
+  var a = load(u128, data[0..16]) ^ state
+  var b = load(u128, data[16..32])
+  var c = load(u128, data[32..48])
+  var d = load(u128, data[48..64])
+  var rest = data[stride..]
+  while length(rest) >= stride bound greatest(u32) {
+    a = moved(a, far) ^ load(u128, rest[0..16])
+    b = moved(b, far) ^ load(u128, rest[16..32])
+    c = moved(c, far) ^ load(u128, rest[32..48])
+    d = moved(d, far) ^ load(u128, rest[48..64])
+    rest = rest[stride..]
+  }
+  b = b ^ moved(a, near)
+  c = c ^ moved(b, near)
+  d = d ^ moved(c, near)
+  let last = stack([u8; 16])
+  store(u128, last, d)
+  return by_rows(by_rows(0, last, rows), rest, rows)
+}
+
+positional fn by_rows(state: u64, data: [u8], rows: [[u64; 256]; 8]) -> u64 {
   var crc = state
   let whole = length(data) / 8
   for k in 0..whole {
@@ -66,9 +122,9 @@ positional fn over(state: u64, data: [u8], rows: [[u64; 256]; 8]) -> u64 {
 /// Goes on from [state] over [data].
 export fn update(state: u64, data: [u8], kind: Kind) -> u64 {
   return match kind {
-    crc32 { over(state, data, ieee_rows) }
-    crc32c { over(state, data, castagnoli_rows) }
-    crc64nvme { over(state, data, nvme_rows) }
+    crc32 { over(state, data, ieee_rows, ieee_far, ieee_near) }
+    crc32c { over(state, data, castagnoli_rows, castagnoli_far, castagnoli_near) }
+    crc64nvme { over(state, data, nvme_rows, nvme_far, nvme_near) }
   }
 }
 
@@ -83,6 +139,16 @@ example {
   of(data = "", kind = .crc64nvme) == 0
 }
 
+// The two ways agree at every length around the turns.
+property(seed: u64, count: u32 in 0..=300) {
+  let data = stack([u8; 300])
+  for i in 0..300 { data[i] = u8(hash(i, seed) >> 56) }
+  let some = data[0..count]
+  over(77, some, ieee_rows, ieee_far, ieee_near) == by_rows(77, some, ieee_rows)
+  over(77, some, castagnoli_rows, castagnoli_far, castagnoli_near) == by_rows(77, some, castagnoli_rows)
+  over(seed, some, nvme_rows, nvme_far, nvme_near) == by_rows(seed, some, nvme_rows)
+}
+
 property(data: [u8], at: u32 in 0..=40) {
   for kind in stack([Kind.crc32, .crc32c, .crc64nvme]) {
     let cut = min(at, length(data))
@@ -91,4 +157,22 @@ property(data: [u8], at: u32 in 0..=40) {
       return false
     }
   }
+}
+
+workload short(n: u32 in 20..=60, seed: u64) {
+  let data = stack([u8; 60])
+  for i in 0..60 { data[i] = u8(hash(i, seed) >> 56) }
+  of(data = data[0..n], kind = .crc64nvme)
+}
+
+workload usual(n: u32 in 100..=300, seed: u64) {
+  let data = stack([u8; 300])
+  for i in 0..300 { data[i] = u8(hash(i, seed) >> 56) }
+  of(data = data[0..n], kind = .crc64nvme)
+}
+
+workload long(n: u32 in 3900..=4096, seed: u64) {
+  let data = stack([u8; 4096])
+  for i in 0..4096 { data[i] = u8(hash(i, seed) >> 56) }
+  of(data = data[0..n], kind = .crc64nvme)
 }

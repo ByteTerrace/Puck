@@ -60,7 +60,7 @@ export fn close_all() { atomic_exchange(u32, address(State(address(state)).closi
 export fn pinned() -> u64 { return atomic_add(u64, address(State(address(state)).pins), 0) }
 
 /// Clears all 64 gate targets and marks them closed after a swap, then clears the closing flag. Each gate stays closed
-/// until the new node registers a target with `flags`.
+/// until the new node registers a target with [set].
 export fn reset() {
   for i in 0..64 {
     let gate = &Gate(gate_at(i))

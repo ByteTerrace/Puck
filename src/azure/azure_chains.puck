@@ -12,7 +12,6 @@
 ///
 /// The module is raw because a credential has the addresses of its functions.
 raw module AzureChains
-import Admissions
 import AzureTools
 import Credentials
 import Entra

@@ -2,7 +2,7 @@
 /// simplest choice, and takes nothing else into account. So the same numbers give the same program, and a program is
 /// made smaller by leaving out some of them and making others 0 ([Smaller.run]), without a word about what it is.
 ///
-///     d.begin(seed = 7, number = 12)
+///     d.begin(room, 7, 12)                 // the program 12 of the seed 7
 ///     let count = 1 + d.below(4)
 ///     let group = d.open()
 ///     ...
