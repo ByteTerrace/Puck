@@ -418,6 +418,22 @@ const edits: [Edit] = [
     now = "script add(car: &Car) { x = wrap(x + 3) }\n",
   ),
   Edit(what = "another order of the passes", leaves = .rules, source = .dance, swaps = true, was = under, now = over),
+  Edit(
+    what = "another order of the number inputs",
+    leaves = .plan,
+    source = .dance,
+    swaps = true,
+    was = "input first: u32 = 1\n",
+    now = "input second: u32 = 1\n",
+  ),
+  Edit(
+    what = "another order of the inputs with seats",
+    leaves = .plan,
+    source = .dance,
+    swaps = true,
+    was = "input left: Gamepads.Gamepad\n",
+    now = "input right: Gamepads.Gamepad\n",
+  ),
   // Each is given or asked for in the place of the other.
   Edit(
     what = "numbers for each other's inputs",

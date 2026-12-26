@@ -193,7 +193,6 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
   put(&c, env, TickEnvs.draw_at(nth = 1), c.number(.u32, own.b, c.draft.here()))
   put(&c, env, TickEnvs.draw_at(nth = 2), c.number(.u32, own.c, c.draft.here()))
   put(&c, env, TickEnvs.inputs_at(), c.number(.u32, count, c.draft.here()))
-  var next: u32 = 0
   for k in 0..length(places) {
     let one = c.inputs.get(k) else { break }
     if one.is_number { continue }
@@ -209,8 +208,7 @@ positional fn world(c: &Checking.Checking, given: [u32], nth: u32) -> u32 {
       }
     }
     if not c.goes_on() { return nowhere }
-    put(&c, env, wrap(u32(TickEnvs.input_at(nth = next))), at)
-    wrap(next += 1)
+    put(&c, env, wrap(u32(TickEnvs.input_at(nth = c.place_of(k)))), at)
   }
   return env.value
 }

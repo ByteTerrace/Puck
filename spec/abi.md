@@ -93,7 +93,7 @@ off       field
 28        u32 0
 32        u32 inputs              n, the number of input pointers
 36        u32 0
-40        ptr input[n]            seats, records of ports and asks, and owners' blocks, in interface order (spec/plan.md §4)
+40        ptr input[n]            seats, records of ports and asks, and owners' blocks, in the order of their names (spec/plan.md §4)
 
 MigrateEnv, 8-aligned
 0         u64 tick                the switch tick

@@ -388,12 +388,7 @@ positional fn write_passes(c: &Checking.Checking, to: &Lists.List(u8)) {
       if one.owner == 0 {
         c.kept.push_all(&w, "-1")
       } else {
-        var input_nth: u32 = 0
-        for k in 0..sat(one.owner - 1) {
-          let inp = c.inputs.get(k) else { break }
-          if not inp.is_number { wrap(input_nth += 1) }
-        }
-        c.kept.push_number(&w, input_nth)
+        c.kept.push_number(&w, c.place_of(sat(one.owner - 1)))
       }
       c.kept.push(&w, ':')
       c.kept.push_number(&w, one.nth)

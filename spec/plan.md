@@ -147,8 +147,8 @@ bracket, where a declaration stands and the file of each do not count, nor does 
 **The order of the declarations.** It counts only where it says what is done. [Scripts](lang.md#scripts) go on one after the
 other, whether the state has them or a struct, and each pass draws over the ones before. So the digest has the order of
 both. The rest of the plan has a place and no name for each input of an instance and for each function or script that
-other worlds ask for, so the digest has their names in the order of these places. The members of a state, a struct or an
-enum have an order too, but that lies within one declaration.
+other worlds ask for, so the digest has their names in the order of these places. The places of inputs follow from their
+names. The members of a state, a struct or an enum have an order too, but that lies within one declaration.
 
 ```
 source = SHA-256(tag("puck.source.v3") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
@@ -156,11 +156,12 @@ source = SHA-256(tag("puck.source.v3") ‖ u32 instances ‖ {module, text numbe
                  {u32 item, word}* ‖ end ‖ {u32 item, u32 variable, word}* ‖ end)
 ```
 
-`numbers` are the [number inputs](lang.md#8-worlds) that the world gives, and the names behind them are those
-of the inputs, of the number inputs and of what other worlds ask for. A root is one of the names above with the number
-that its declaration got. `order` has the scripts and the passes of each module as they stand in it, by their numbers.
-The declarations follow in the order in which they were met. Extent 1 is the head of a function alone, as an input asks
-for it, and 2 is all of it. Behind them come the letters that count of declarations and of variables. Each part of `words` begins with a byte:
+`numbers` are the [number inputs](lang.md#8-worlds) that the world gives, and the names behind them are those of the
+inputs, of the number inputs and of what other worlds ask for. A root is one of the names above with the number that its
+declaration got. `order` has the scripts and the passes of each module as they stand in it, by their numbers. The
+declarations follow in the order in which they were met. Extent 1 is the head of a function alone, as an input asks for
+it, and 2 is all of it. Behind them come the letters that count of declarations and of variables. Each part of `words`
+begins with a byte:
 
 | | What it is | What follows |
 |---|---|---|

@@ -229,11 +229,9 @@ export positional fn alone(c: &Checking.Checking, of: u32) -> [Interfaces.Type] 
 
 positional fn inputs(c: &Checking.Checking, f: &Face) -> [Interfaces.Input] {
   let all: &[Interfaces.Input] = c.kept.zeros(count(for one in c.inputs.used() where not one.is_number))
-  var at: u32 = 0
-  for one in c.inputs.used() {
-    if one.is_number { continue }
-    all[at] = Interfaces.Input(name = c.names.text(one.name), type = type(&c, &f, one.type)) else { break }
-    wrap(at += 1)
+  for k in 0..length(all) {
+    let one = c.inputs.get(c.input_in(clamp(k), false)) else { break }
+    all[k] = Interfaces.Input(name = c.names.text(one.name), type = type(&c, &f, one.type))
   }
   return all
 }
@@ -241,15 +239,13 @@ positional fn inputs(c: &Checking.Checking, f: &Face) -> [Interfaces.Input] {
 // The numbers, each with what it is where the world says nothing, if the source says so.
 positional fn numbers(c: &Checking.Checking, f: &Face) -> [Interfaces.Constant] {
   let all: &[Interfaces.Constant] = c.kept.zeros(count(for one in c.inputs.used() where one.is_number))
-  var at: u32 = 0
-  for one in c.inputs.used() {
-    if not one.is_number { continue }
-    all[at] = Interfaces.Constant(
+  for k in 0..length(all) {
+    let one = c.inputs.get(c.input_in(clamp(k), true)) else { break }
+    all[k] = Interfaces.Constant(
       name = c.names.text(one.name),
       type = type(&c, &f, one.type),
       lanes = if one.is_begun then lanes(&c, one.start) else [],
-    ) else { break }
-    wrap(at += 1)
+    )
   }
   return all
 }
