@@ -34,12 +34,13 @@
 /// Where they store, they begin at an address that is a multiple of 32, behind one block that may lie anywhere.
 ///
 /// The upper target has 64 bytes and masks too, and there a loop has no turns left at all ([masked]). Its last turns
-/// are one more block that ends with the row and does some turns again, and where all turns are fewer than a block, two
-/// blocks of 32 bytes that may overlap. Where a loop reads what it writes, both are worked out before one stores. A
-/// mask that says how many turns there are is for the rest: a sum, which may count no turn twice, elements that move
-/// together, and turns too few for 32 bytes. A lane that it leaves out neither reads nor writes, so nothing is asked of
-/// the memory behind the last turn. But the processor has a load wait for a fresh store to such a lane all the same.
-/// What only some lanes load or store goes through the mask of their condition in the same way.
+/// are one more block that ends with the row and does some turns again. Where a loop reads what it writes, that one and
+/// the one before it are worked out before one stores. A mask that says how many turns there are is for no more turns
+/// than a block has, for a sum, which may count no turn twice, and for elements that move together. A lane that it
+/// leaves out neither reads nor writes, so nothing is asked of the memory behind the last turn. But the processor has a
+/// load wait for a fresh store to such a lane all the same, so where one comes right behind a short row ([is_brief])
+/// two blocks of 32 bytes that may overlap take its place. What only some lanes load or store goes through the mask of
+/// their condition in the same way.
 module Abreast
 import Apart
 import Bounds
@@ -4450,6 +4451,92 @@ positional fn blocks(
   b.to = around
 }
 
+// How many steps behind a loop a load still meets its store through a mask, and through how many branches it is looked
+// for. The wait is over some 17 to 20 cycles behind the store.
+const soon: u32 = 40
+const ways_followed: u32 = 6
+
+// Whether no more turns than a block has are better done by short forms than by one block with a mask, for a loop that
+// stores. A mask never goes astray, but a load from the 64 bytes behind its address waits for the store, also for bytes
+// that the mask leaves out. A Steam Machine timed both (2026-12-26): copies of 1 to 63 bytes, drawn anew each time, take
+// 2.3 cycles through a mask and 19 by short forms, and those of one length 2.3 and 1.2. A load close behind a mask costs
+// 17 to 27. So the short forms are for where every count that can come takes the same one, or two blocks of 32 bytes if
+// the loop does not only copy or fill ([forms]), and for where something close is loaded right behind. What a call loads
+// is not known, and there a mask is right: in the library a count that nobody foresees is much more frequent.
+positional fn is_brief(c: &Edited.Code, l: &Apart.Loop, b: &Block, ends: Bounds.Range, most: i64, forms: bool) -> bool {
+  let bytes = clamp(i64(b.bytes), 1, 8)
+  let fewest = clamp(sat(ends.low.near() + 1), 1, 1 << 40) * bytes
+  let longest = clamp(min(sat(ends.high.near() + 1), most), 1, 1 << 40) * bytes
+  let is_one = any(for one in few_bytes where one > b.bytes and (forms or one == 32) {
+    fewest >= one and longest <= 2 * i64(one)
+  })
+  if is_one { return true }
+  let at = c.place(l.at)
+  return any(for to in l.accesses.used() where to.writes {
+    loads_close(&c, &l, to, at.after, at.region, soon, ways_followed)
+  })
+}
+
+// Whether a load that may lie close behind the address of [to] comes on a way that goes on at the step [at] of the
+// region [region], within [left] steps and past no loop or call. The first turn of a loop there counts too.
+positional fn loads_close(
+  c: &Edited.Code,
+  l: &Apart.Loop,
+  to: Apart.Access,
+  at: u32,
+  region: u32,
+  left: u32 in 0..=soon,
+  ways: u32 in 0..=ways_followed,
+) -> bool depth ways_followed + 1 bound 65536 {
+  var here = at
+  var within = region
+  for _ in 0..left {
+    if here == nowhere {
+      // What ends a region goes on behind its branch, or with the next turn of its loop.
+      let owner = (c.regions.get(within) else Pir.Region(owner = nowhere)).owner
+      if owner == nowhere { return false }
+      here = if c.step(owner).op == .loop then c.ends(within).first else c.place(owner).after
+      if c.step(owner).op != .loop { within = c.place(owner).region }
+      continue
+    }
+    let step = c.step(here)
+    if step.op == .loop {
+      return ways != 0 and loads_close(&c, &l, to, c.ends(step.region).first, step.region, left, ways - 1)
+    }
+    if step.op.within(.call, .split) or step.op == .leave or step.op == .fault { return false }
+    if (step.op == .load or step.op == .load_lanes) and is_close(&c, &l, to, here) { return true }
+    if step.op == .branch and ways != 0 {
+      let after = c.place(here).after
+      for side in stack([step.region, step.other]) {
+        if side == 0 {
+          if loads_close(&c, &l, to, after, within, left, ways - 1) { return true }
+        } else if loads_close(&c, &l, to, c.ends(side).first, side, left, ways - 1) {
+          return true
+        }
+      }
+      return false
+    }
+    here = c.place(here).after
+  }
+  return false
+}
+
+// Whether the load [at] can read from the 64 bytes behind the first address of [to]. Two buffers of the frame lie beside
+// each other, and so may what two references of a caller lead to. What an address leads to that was loaded lies
+// elsewhere.
+positional fn is_close(c: &Edited.Code, l: &Apart.Loop, to: Apart.Access, at: u32) -> bool {
+  let from = l.address(&c, c.read_at(at, 0), false)
+  let one = c.step(c.maker(to.whole.base)).op
+  let other = c.step(c.maker(from.base)).op
+  if to.whole.base == from.base {
+    let gap = l.sum(&c, from, to.whole, -1)
+    return gap.terms.count != 0 or (gap.plus < 64 and gap.plus > -64)
+  }
+  if one == .stack { return other == .stack }
+  let given = c.maker(to.whole.base) == nowhere
+  return given and c.maker(from.base) == nowhere
+}
+
 // Where a loop with masks begins its blocks, whose last turn is [last]: at the turn [first], or where it is long and
 // stores at the first one whose store begins at a multiple of 64 bytes. A Steam Machine filled 4,096 bytes in 136 cycles
 // from there, in 146 from the middle of a line and in 183 from anywhere else (2026-12-25).
@@ -4499,7 +4586,7 @@ positional fn begin_aligned(
 // How the last turns of a loop with 64 bytes are done where no mask is needed.
 struct Ends {
   whole: bool = false   // A block that ends with the last turn does them, and some turns before them again,
-  halves: bool = false  // and where all turns are fewer than a block, two of 32 bytes do.
+  halves: bool = false  // and where there are no more turns than a block has, two of 32 bytes do.
   again: bool = false   // Whether a turn may be done again behind the store of the first time,
   shares: bool = false  // or two blocks may do the same turn where both are worked out before one stores.
 }
@@ -4570,7 +4657,7 @@ struct Given {
 struct Reached { past: u32 leave: u32 }
 
 // Does whole blocks from the first turn on as long as more than [left] turns are left. Where their number is known they
-// are [wholes]. [runs] are those that come here, each with its turns for blocks.
+// are [wholes], and else [least] turns or more come here. [runs] are those that do, each with its turns for blocks.
 positional fn whole_blocks(
   c: &Edited.Code,
   l: &Apart.Loop,
@@ -4579,6 +4666,7 @@ positional fn whole_blocks(
   ends: Ends,
   wholes: i64 in 0..=1 << 32,
   left: i64 in 1..=128,
+  least: i64 in 0..=1 << 32,
   runs: &Spreads.Runs,
 ) -> Reached {
   let step = c.step(l.at)
@@ -4610,16 +4698,13 @@ positional fn whole_blocks(
   } else {
     let around = b.to
     let (often, wrong) = runs.asked((taken) { taken > left })
-    let more = fork(
-      &c,
-      &b,
-      two(&c, &b, .less, count(&c, &b, left - 1), given.last),
-      Pir.Step(wrong = wrong, mark = step.mark, mean = often),
-    )
+    let asks = Pir.Step(wrong = wrong, mark = step.mark, mean = often)
+    let more = if least > left then nowhere
+        else fork(&c, &b, two(&c, &b, .less, count(&c, &b, left - 1), given.last), asks)
     let several = stack(Spreads.Runs)
     several = runs
     several.keep(u32(left + 1), (taken) { taken > left })
-    b.to = c.step(more).region
+    if more != nowhere { b.to = c.step(more).region }
     let from = begin_aligned(&c, &l, &b, ends, given.last, past, &several)
     let first = stack(Lists.List(u32))
     c.room.push_all(&first, begun.used())
@@ -4627,12 +4712,14 @@ positional fn whole_blocks(
     several.become((taken) { u32(max(i64(taken) - 1 - left, 0) / width) + 1 })
     row = several.noted(row)
     blocks(&c, &l, &b, row, first.used(), two(&c, &b, .subtract, given.last, count(&c, &b, left)), &made)
-    yields(&c, &b, made.used())
-    b.to = c.step(more).other
-    yields(&c, &b, begun.used())
-    join(&c, &b, more, around)
-    made.count = 0
-    c.room.push_all(&made, c.gives(more))
+    if more != nowhere {
+      yields(&c, &b, made.used())
+      b.to = c.step(more).other
+      yields(&c, &b, begun.used())
+      join(&c, &b, more, around)
+      made.count = 0
+      c.room.push_all(&made, c.gives(more))
+    }
   }
   gather_on(&l, &b, made.used())
   return Reached(
@@ -4723,7 +4810,7 @@ positional fn fork_from(
   l: &Apart.Loop,
   b: &Block,
   given: Given,
-  turns: i64 in 1..=64,
+  turns: i64 in 1..=65,
   runs: &Spreads.Runs,
   more: &Spreads.Runs,
   fewer: &Spreads.Runs,
@@ -4756,13 +4843,15 @@ positional fn by_whole(
 ) {
   let width = i64(b.width)
   let around = b.to
-  let has_many = given.most >= width
-  let has_few = least < width
+  // One block with a mask does as many turns as it has lanes, and so do two halves. Then the others go round at once.
+  let line = if given.known then width else width + 1
+  let has_many = given.most >= line
+  let has_few = least < line
   let many_runs = stack(Spreads.Runs)
   let few_runs = stack(Spreads.Runs)
   many_runs = runs
   few_runs = runs
-  let many = if has_many and has_few then fork_from(&c, &l, &b, given, width, &runs, &many_runs, &few_runs) else nowhere
+  let many = if has_many and has_few then fork_from(&c, &l, &b, given, line, &runs, &many_runs, &few_runs) else nowhere
   if many != nowhere { b.to = c.step(many).region }
   if has_many {
     begin_gathering(&c, &l, &b, starts)
@@ -4770,7 +4859,17 @@ positional fn by_whole(
     let is_even = given.known and turns % width == 0
     let two = not ends.again and not is_even
     let wholes = if not given.known then 0 else max(turns / width - (if two then 1 else 0), 0)
-    let at = whole_blocks(&c, &l, &b, given, ends, wholes, if two then 2 * width else width, &many_runs)
+    let at = whole_blocks(
+      &c,
+      &l,
+      &b,
+      given,
+      ends,
+      wholes,
+      if two then 2 * width else width,
+      max(least, line),
+      &many_runs,
+    )
     if two {
       two_blocks(&c, &l, &b, given, at.past, false)
     } else if not is_even {
@@ -4816,11 +4915,10 @@ positional fn by_whole(
 }
 
 // The same as [turns] with 64 bytes and masks. Behind whole blocks the last turns are one more that ends with the last
-// turn, and fewer turns than a block has are two blocks of 32 bytes ([by_whole]). Where that cannot be ([ends_of]), and
-// where turns are too few for these and many for one after the other, a block has a mask of the turns that are left. So
-// the loop itself has nothing to do behind them but the turn that leaves, where what it hands on is not known, and the
-// last one, where that is one of its own. It does all turns where nobody knows that there is one, where two views may
-// overlap, or where a few are faster so.
+// turn ([by_whole]). Where that cannot be ([ends_of]), and where there are no more turns than a block has, one block has a
+// mask of the turns that are left, unless that is dear ([is_brief]). So the loop itself has nothing to do behind them but
+// the turn that leaves, where what it hands on is not known, and the last one, where that is one of its own. It does all
+// turns where nobody knows that there is one, where two views may overlap, or where a few are faster so.
 positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let at = l.at
   let step = c.step(at)
@@ -4867,18 +4965,16 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   b.within = nowhere
   let front = c.region(at)
   b.to = front
-  let last_turns = ends_of(&c, &l, &b, known, stays, limit)
+  var last_turns = ends_of(&c, &l, &b, known, stays, limit)
   let is_whole = last_turns.whole and not l.leaves
-  // A copy or a fill of less than a block goes by short forms that touch no other bytes.
-  let is_short = not known
-      and not stays
-      and is_whole
-      and (copies(&c, &l, &b) or fills(&c, &l, &b))
-      and last_is(&c, &l, &b, .less, 1) != nowhere
-  // From so many turns on blocks do them. Below two halves of a block a mask alone would, which holds up what comes
-  // behind it for some 17 cycles.
+  // No more turns than a block has go through a mask, or by short forms that touch no other bytes ([is_brief]): those of a
+  // copy or a fill, or two halves of a block, below which a few turns go one after the other.
+  let has_forms = not stays and (copies(&c, &l, &b) or fills(&c, &l, &b)) and last_is(&c, &l, &b, .less, 1) != nowhere
+  let brief = is_whole and not known and is_brief(&c, &l, &b, ends, most, has_forms)
+  let is_short = brief and has_forms
+  if not known and not brief { last_turns.halves = false }
   let enough = if is_short then width
-      else if is_whole and not known then max(pays - own, min(width / 2, few_singly)) + own
+      else if brief and last_turns.halves then max(pays - own, min(width / 2, few_singly)) + own
       else pays
   if not is_short and most < enough { return false }
   let starts = stack(Lists.List(u32))
@@ -4918,22 +5014,22 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
     begin_gathering(&c, &l, &b, starts.used())
     let wholes = if known then given.most / width else 0
     let is_even = known and given.most % width == 0
-    let has_many = given.most >= width
+    let has_many = given.most > width
     var left = Reached(past = nowhere, leave = nowhere)
     if last_turns.whole and not known and has_many {
-      // Only fewer turns than a block has need a mask.
+      // Only no more turns than a block has need a mask.
       let many_runs = stack(Spreads.Runs)
       let short_runs = stack(Spreads.Runs)
-      let many = fork_from(&c, &l, &b, given, width, &runs, &many_runs, &short_runs)
+      let many = fork_from(&c, &l, &b, given, width + 1, &runs, &many_runs, &short_runs)
       b.to = c.step(many).region
       left = last_block(
         &c,
         &l,
         &b,
         given,
-        whole_blocks(&c, &l, &b, given, last_turns, 0, width, &many_runs),
+        whole_blocks(&c, &l, &b, given, last_turns, 0, width, width + 1, &many_runs),
         false,
-        given.most > width,
+        true,
         &many_runs,
         early,
       )
@@ -4945,7 +5041,7 @@ positional fn masked(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
       join(&c, &b, many, laned)
       left = Reached(past = c.give_at(many, 0), leave = c.give_at(many, 1))
     } else {
-      left = whole_blocks(&c, &l, &b, given, last_turns, wholes, width, &runs)
+      left = whole_blocks(&c, &l, &b, given, last_turns, wholes, width, 0, &runs)
       if not is_even {
         let by_mask = not last_turns.whole or not has_many
         let asks = l.leaves and (if known then wholes != 0 else given.most > width)

@@ -175,6 +175,10 @@ workload long(n: u32 in 1000..=1024) {
   copy_items(to = stack([u32; 1024]), from = stack([u32; 1024])[0..n])
 }
 
+// Less than 64 bytes, of a length that nobody foresees and of one that is always the same.
+workload short(n: u32 in 1..=63) { copy_items(to = stack([u8; 64]), from = stack([u8; 64])[0..n]) }
+workload same(n: u32 in 40..=40) { copy_items(to = stack([u8; 64]), from = stack([u8; 64])[0..n]) }
+
 /// Copies [count] elements in [items] from [from] to [to] as they were on entry, even on overlap. Takes at most linear
 /// time in [count]. Returns `false` without writing if either range is outside [items] or [count] is negative. An empty
 /// range may start just past the last element.
@@ -242,6 +246,8 @@ property(of: [T; most_tried], value: T, from: u32 in 0..=most_tried, end: u32 in
 
 workload usual(n: u32 in 0..=24, value: u32) { fill(to = stack([u32; 24])[0..n], value = value) }
 workload long(n: u32 in 1000..=1024, value: u32) { fill(to = stack([u32; 1024])[0..n], value = value) }
+workload short(n: u32 in 1..=63, value: u8) { fill(to = stack([u8; 64])[0..n], value = value) }
+workload same(n: u32 in 40..=40, value: u8) { fill(to = stack([u8; 64])[0..n], value = value) }
 
 // ---- Bytes
 
