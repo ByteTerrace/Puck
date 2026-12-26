@@ -1101,6 +1101,8 @@ positional fn add_fact(c: &Checking.Checking, said: Checking.Fact) -> bool {
     let there = inside(&c, one.type, to)
     let other = inside(&c, one.type, of)
     if there.type == 0 or there.at != other.at or c.row(there.type).is.form != .record { break }
+    // What begins where a member does can be the struct around that.
+    if one.within == Checking.itself and of == there.at { break }
     one.type = there.type
     to = sat(to - there.at)
     of = sat(of - there.at)
@@ -1497,7 +1499,7 @@ positional fn lay_fact(c: &Checking.Checking, type: u32, by: u32, rows: u32, one
   there = Twin(body = one.type, here = type)
   var own = one
   own.to = lifted(shifted(by, walk_in(&c, &there, one.to)), rows)
-  if one.within != nowhere { own.within = step_in(&c, &there, one.within) }
+  if one.within != nowhere and one.within != Checking.itself { own.within = step_in(&c, &there, one.within) }
   there = Twin(body = one.type, here = type)
   own.of = lifted(shifted(by, walk_in(&c, &there, one.of)), rows)
   own.rows = rows
@@ -3220,7 +3222,7 @@ positional fn said_within(
     let takes = k < length(ended)
     let at = if takes then ended[k] else shown[k - length(ended)]
     for one in facts_by(&c, held, facts, at) {
-      if one.within == nowhere or one.takes != takes { continue }
+      if one.within == nowhere or one.within == Checking.itself or one.takes != takes { continue }
       let to = said_of(&c, held, one, at)
       if to == nowhere or any(for x in all.used() { x.of == to and x.at == one.within }) { continue }
       put(&c, &all, Place(of = to, at = one.within))
@@ -5565,6 +5567,9 @@ positional fn note(c: &Checking.Checking, w: &Work, one: Checking.Told) {
       // they have made by then. They also hear of a view that shows what another one of the struct showed as the
       // function began: that may be over where it is called. Of all others they hear where that can be one of several.
       w.fills = true
+      if one.does == .shows and one.from.deep == 0 and one.into.deep == 1 and not one.during {
+        note_allocator(&c, &w, own, one.into.at, one.from.at)
+      }
       if one.from.deep != 1 { return }
       let is_own = one.does == .takes or not one.anew
       if is_own or (one.into.deep == 1 and is_split(&c, own, one.into.at)) { tell(&c, &w, one) }
@@ -5581,6 +5586,15 @@ positional fn note(c: &Checking.Checking, w: &Work, one: Checking.Told) {
     }
   }
   tell(&c, &w, one)
+}
+
+// Notes that the source which has the address at [to] in the struct [own] leads to what lies [at] into that, if it is a
+// source and its struct does not say what it does with the old place of a block.
+positional fn note_allocator(c: &Checking.Checking, w: &Work, own: Thing, to: u32, at: u32) {
+  if to >= loose or at >= loose or to < Loans.allocator { return }
+  if moves(&c, own, to - Loans.allocator) != .silent { return }
+  let fact = Checking.Fact(type = own.type, to = to, within = Checking.itself, of = at)
+  if not any(for x in w.facts.used() { x == fact }) { put(&c, &w.facts, fact) }
 }
 
 // How many heads there are at first.
@@ -6297,8 +6311,120 @@ positional fn taken(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
   if let to = &w.leads[one.to] { to = Lead(set = bit(made), born = w.at) }
 }
 
-// What a source does with a block that moved as it grew, as far as the struct says in which it lies.
-enum Moves { keeps frees asks }
+// What a source does with a block that moved as it grew, as far as the struct says in which it lies. A copy is silent.
+enum Moves { keeps frees asks silent }
+
+// What the sources at some places do with a block that moved: whether one [frees] it, and [asks], the places in what
+// parameters show of which only callers know that.
+struct Doing { frees: bool asks: Lists.List(Place) }
+
+// Finds what the source at [from] does. A copy does what the source did that it was made of, and leads to the same
+// allocator, by which that is found.
+positional fn trace(c: &Checking.Checking, w: &Work, from: Place, to: &Doing) {
+  let all = stack(Lists.List(Place))
+  put(&c, &all, from)
+  var next: u32 = 0
+  while next < all.count and all.count < most_copies bound most_copies {
+    let place = all.get(next) else { break }
+    next += 1
+    match moves(&c, w.thing(place.of), place.at) {
+      keeps { continue }
+      frees {
+        to.frees = true
+        continue
+      }
+      asks {
+        put(&c, &to.asks, place)
+        continue
+      }
+      silent { }
+    }
+    let gap = w.gap
+    let seen = content(&c, &w, place.of, plus(place.at, Loans.allocator))
+    w.gap = gap
+    let left = stack(PlaceSets.walk(possible(&w, known(&w, seen.set))))
+    while w.sets.next(&left) bound nowhere {
+      let there = place_at(&w, left.at, seen.at)
+      let one = w.thing(there.of)
+      if not is_shown(one) {
+        if allocates(&c, one.type, there.at) == .frees { to.frees = true }
+        continue
+      }
+      if one.at == anywhere or one.at & (loose - 1) < Loans.allocator { continue }
+      let source = Place(of = one.of, at = one.at - Loans.allocator)
+      if source != place {
+        add_copy(&c, &all, source)
+        continue
+      }
+      // What the function put there itself is known, and stands beside this.
+      let cell = w.now.cells.get(cell_at(&w.now, one.of, one.at)) else Cell(of = one.of, at = one.at, is_later = true)
+      if one.sort == .later and not cell.is_later { continue }
+      // It is the one that lay there as the function began, or that a call put there. Whoever opened it for all such
+      // structs says what it is, and else callers may know.
+      let is_told = said_copy(&c, &w, place, &all, &to)
+      let held = w.thing(place.of)
+      if is_told or one.sort != .behind or held.sort != .param { continue }
+      // Callers are asked where they are handed the copy itself, as a supply is, and not of one deep in what they hand
+      // on: they seldom know it either, and each function on the way would say it of all its lists.
+      if Loans.is_source(&c, inside(&c, held.type, place.at).type) { put(&c, &to.asks, place) }
+    }
+  }
+}
+
+positional fn add_copy(c: &Checking.Checking, to: &Lists.List(Place), one: Place) {
+  if not any(for x in to.used() { x == one }) { put(&c, &to, one) }
+}
+
+// Puts behind [all] the sources that the one at [place] is a copy of by what is known of the members of its struct, and
+// notes in [to] what it does if it leads to its allocator there. Returns whether anything is known of it.
+positional fn said_copy(c: &Checking.Checking, w: &Work, place: Place, all: &Lists.List(Place), to: &Doing) -> bool {
+  let held = w.thing(place.of)
+  if held.type == 0 { return false }
+  let like = first_like(&c, held, plus(place.at, Loans.allocator))
+  var is_told = false
+  for one in facts_in(&c, held.type) {
+    if one.takes or first_like(&c, held, one.to) != like { continue }
+    if one.within == Checking.itself {
+      is_told = true
+      if allocates(&c, held.type, one.of & (loose - 1)) == .frees { to.frees = true }
+    }
+    if one.within != nowhere or one.of == anywhere or one.of & (loose - 1) < Loans.allocator { continue }
+    is_told = true
+    add_copy(&c, &all, Place(of = place.of, at = one.of - Loans.allocator))
+  }
+  return is_told
+}
+
+// Over how many copies a source is followed.
+const most_copies: u32 = 16
+
+// What the allocator [at] into a struct of [type] says of its source.
+positional fn allocates(c: &Checking.Checking, type: u32, at: u32) -> Loans.Says {
+  if at >= anywhere { return .nothing }
+  var own = type
+  var far = at
+  var made: Loans.Says = .nothing
+  for _ in 0..Checking.most_nested {
+    if own == 0 { break }
+    let is = c.row(own).is
+    if is.form == .array {
+      far = far % max(Records.stride(&c, is.of), 1)
+      own = is.of
+      continue
+    }
+    if far == 0 {
+      // The innermost struct there is the allocator.
+      for one in c.members(own) {
+        if not Loans.is_source(&c, one.type) or Loans.begins(&c, one) == .nothing { continue }
+        made = Loans.begins(&c, one)
+      }
+    }
+    let there = inside(&c, own, far)
+    own = there.type
+    far = sat(far - there.at)
+  }
+  return made
+}
 
 // What the source does that lies [at] into the thing [one]. Of one that a parameter shows by itself callers know that.
 positional fn moves(c: &Checking.Checking, one: Thing, at: u32) -> Moves {
@@ -6323,15 +6449,16 @@ positional fn moves(c: &Checking.Checking, one: Thing, at: u32) -> Moves {
   }
   if type == 0 { return .keeps }
   let source = type
-  if around == 0 { return if one.sort == .param then .asks else .keeps }
+  if around == 0 { return if one.sort == .param then .asks else .silent }
   // The struct says that of its own source, in what the member begins with.
   let all = c.members(around)
   let offsets = c.offsets(around)
   for k in 0..length(all) {
     if (offsets[k] else nowhere) != from or all[k].type != source { continue }
-    if Loans.begins(&c, all[k]) == .frees { return .frees }
+    let says = Loans.begins(&c, all[k])
+    return if says == .frees then .frees else if says == .keeps then .keeps else .silent
   }
-  return .keeps
+  return .silent
 }
 
 // Notes for who calls this function that the things [all] moved, by a source that only they know: [into], as
@@ -6366,13 +6493,12 @@ positional fn end_maybe(c: &Checking.Checking, w: &Work, by: u64) {
 // that of some, the things [set], [first] into which the memory lay, are said to them.
 positional fn is_freed(c: &Checking.Checking, w: &Work, one: Checking.Told, set: u64, first: u32) -> bool {
   let given = w.leads[argument(&w, one.into.key).from] else { return false }
-  var frees = false
+  let doing = stack(Doing)
   let left = stack(PlaceSets.walk(possible(&w, known(&w, given.set))))
   while w.sets.next(&left) bound nowhere {
-    let place = place_at(&w, left.at, shifted(given.at, one.into.within))
-    let what = moves(&c, w.thing(place.of), place.at)
-    if what == .frees { frees = true }
-    if what != .asks { continue }
+    trace(&c, &w, place_at(&w, left.at, shifted(given.at, one.into.within)), &doing)
+  }
+  for place in doing.asks.used() {
     let into = Checking.Spot(key = w.thing(place.of).of, at = w.asks, within = place.at)
     var by: u64 = 0
     let params = stack(PlaceSets.walk(known(&w, set)))
@@ -6397,7 +6523,7 @@ positional fn is_freed(c: &Checking.Checking, w: &Work, one: Checking.Told, set:
     }
     end_maybe(&c, &w, by)
   }
-  return frees
+  return doing.frees
 }
 
 // Has the memory [Checking.Flow.from] be over but for [Checking.Flow.to], which came for it.
@@ -6417,19 +6543,15 @@ positional fn replace(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
   w.asks_here = 0
   let source = w.leads[one.by] else { return }
   let from_there = stack(PlaceSets.walk(possible(&w, known(&w, source.set))))
-  var is_freed = false
+  let doing = stack(Doing)
   while w.sets.next(&from_there) bound nowhere {
-    let place = place_at(&w, from_there.at, source.at)
-    match moves(&c, w.thing(place.of), place.at) {
-      keeps { }
-      frees { is_freed = true }
-      asks {
-        let into = Checking.Spot(key = w.thing(place.of).of, at = w.asks, within = place.at)
-        end_maybe(&c, &w, note_moved(&c, &w, gone, into))
-      }
-    }
+    trace(&c, &w, place_at(&w, from_there.at, source.at), &doing)
   }
-  if not is_freed { return }
+  for place in doing.asks.used() {
+    let into = Checking.Spot(key = w.thing(place.of).of, at = w.asks, within = place.at)
+    end_maybe(&c, &w, note_moved(&c, &w, gone, into))
+  }
+  if not doing.frees { return }
   give_back(&c, &w, Ending(gone = gone, by = note_held_ends(&c, &w, gone, Checking.moved)), 0)
 }
 
