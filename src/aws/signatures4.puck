@@ -226,6 +226,40 @@ export positional fn signing_key(
   }
 }
 
+// The key of a day is the MAC of `aws4_request` under the key of the service, which is that of its name under the key
+// of the region, and so on down to the day under `AWS4` and the secret key in a row.
+property(seed: u64, count: u32 in 0..=60) {
+  let secret = stack([secret u8; 60])
+  let joined = stack([secret u8; 64])
+  for i in 0..60 { secret[i] = u8(wrap(seed * (i + 1)) >> 56) }
+  Views.copy(to = joined, from = "AWS4")
+  Views.copy(to = joined[4..], from = secret[0..count])
+  let one = stack([secret u8; Hmac.mac_bytes])
+  let other = stack([secret u8; Hmac.mac_bytes])
+  Hmac.mac(joined[0..4 + count], "20120215", one)
+  Hmac.mac(one, "us-east-1", other)
+  Hmac.mac(other, "iam", one)
+  Hmac.mac(one, "aws4_request", other)
+  let key = stack([secret u8; Hmac.mac_bytes])
+  signing_key(secret[0..count], "20120215T000000Z", "us-east-1", "iam", key)
+  reveal(key == other)
+}
+
+// The example of "Examples of how to derive a signing key for Signature Version 4" in the documents of AWS.
+const example_key: [u8] = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
+const of_example: [u8; Hmac.mac_bytes] = [
+  0xf4, 0x78, 0x0e, 0x2d, 0x9f, 0x65, 0xfa, 0x89, 0x5f, 0x9c, 0x67, 0xb3, 0x2c, 0xe1, 0xba, 0xf0, 0xb0, 0xd8, 0xa4,
+  0x35, 0x05, 0xa0, 0x00, 0xa1, 0xa9, 0xe0, 0x90, 0xd4, 0x14, 0xdb, 0x40, 0x4d
+]
+
+example {
+  let secret = stack([secret u8; length(example_key)])
+  let key = stack([secret u8; Hmac.mac_bytes])
+  Views.copy(to = secret, from = example_key)
+  signing_key(secret, "20120215T000000Z", "us-east-1", "iam", key)
+  of_example == reveal(key)
+}
+
 /// Returns the signature of [text] under [key] in hexadecimal digits. It goes with the request, for all to read.
 export positional fn signature(j: &Jobs.Job, key: [secret u8; Hmac.mac_bytes], text: [u8]) -> [u8] {
   let mac = stack([u8; Hmac.mac_bytes])
