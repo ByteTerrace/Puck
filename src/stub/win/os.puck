@@ -1094,6 +1094,22 @@ export fn threads() -> u32 in 1.. {
   return max(popcount(load(u64, masks)), 1)
 }
 
+/// Returns the first hardware thread of the core of [thread], or [thread] where Windows does not say.
+export fn first_beside(thread: u32) -> u32 {
+  let rows = stack([Shared; 64 * 6])
+  let bytes = stack(4)
+  store(u32, bytes, u32(size(rows)))
+  if thread >= 64 or GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 { return thread }
+  let used = rows[0..load(u32, bytes) / u32(size(Shared))] else { return thread }
+  for i in 0..length(used) {
+    if used[i].relation == is_core and (used[i].threads >> thread) & 1 == 1 { return u32(tzcnt(used[i].threads)) }
+  }
+  return thread
+}
+
+/// Returns the hardware thread that the calling thread runs on now.
+export fn processor() -> u32 { return GetCurrentProcessorNumber() }
+
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
