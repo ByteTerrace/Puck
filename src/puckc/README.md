@@ -345,7 +345,8 @@ process of its own from its start to its end:
 
 A first one has an empty folder for what is kept, so it finds nothing but the lines beside the
 [seed](../../bootstrap/seed/README.md). Those are the times that a landing message calls the cold link and the first
-check. Name the groups that you want: the cases take most of the time by far. Each time is of so many runs (`--runs`, 3)
+check. They are of a compiler that `puckc seed` has put there: any other whose prover differs settles the lines of the
+library again, which takes a second or two of a first check. Name the groups that you want: the cases take most of the time by far. Each time is of so many runs (`--runs`, 3)
 that take turns. Read the least one, and how far the others lie from it, since other work only makes a run longer.
 
 `--against <puckc>` has another compiler in turn with this one, such as that of `git show <commit>:bootstrap/seed/puckc.exe`,
