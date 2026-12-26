@@ -2435,7 +2435,7 @@ positional fn edits(node: &State) -> bool {
 }
 
 // Returns true while a world has yet to take an answer that another one decided. An edit can change the types of both, so
-// it waits, and no question is decided meanwhile (`seal`).
+// it waits, and no question is decided meanwhile ([seal_world]).
 positional fn answers_wait(node: &State) -> bool {
   node.link()
   let all = stack(WorldSets.Walk)
@@ -3858,7 +3858,7 @@ positional fn reserve(host: Host, p: &Plans.Plan, key: [u8]) -> Piece {
   return Piece(at = u64(host.reserve(pool = pool.number, bytes = pool.bytes)), bytes = pool.bytes)
 }
 
-// Checks the boot record, loads the node plan, reserves the pools, and starts the worker, platform and save threads.
+// Checks the boot record, loads the node plan, reserves the pools, and starts the worker, platform, save and sound threads.
 // Returns why the node cannot start, or nothing.
 positional fn begin(host: Host, node: &State) -> [u8] {
   let boot = &Boots.Boot(boot())
@@ -4369,7 +4369,7 @@ positional fn go_back(host: Host, node: &State, w: &World, to: &World) {
   call_worker(host, &node, &w)
 }
 
-// Exported thread entry points. Order after run is load-bearing: begin() computes ordinals as run_ordinal + 1..=5.
+// Exported thread entry points. Order after run is load-bearing: begin() computes ordinals as run_ordinal + 1..=6.
 
 // Reads the edit that the composer renamed into place after publishing all its objects, and offers each world its plan. One
 // edit is settled before the next is read. Logs when there is none to read, and when there is one again.
