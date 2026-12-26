@@ -209,7 +209,7 @@ positional fn pass(
   Regions.carry(&c)
   Loops.share(&c)
   Loops.unroll(&c, false)
-  Loops.leave(&c)
+  let _ = Loops.leave(&c)
   let _ = Guards.split(&c)
   b.turn_loops(terms, body.params, upper, is_shared)
   FourWords.run(&c, is_shared)

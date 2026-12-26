@@ -79,11 +79,12 @@ positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
 ///     %r = if %any { yield true } else { ..; yield %t }
 ///
 /// So a truth value that a turn sets and none takes back is looked for, in a loop that then does nothing but count and
-/// hands nothing else on. Turns that leave may stand beside each other in lanes ([Abreast]).
-export positional fn leave(c: &Edited.Code) {
+/// hands nothing else on. Turns that leave may stand beside each other in lanes ([Abreast]). Returns whether there was
+/// one.
+export positional fn leave(c: &Edited.Code) -> bool {
   let order = c.order(0)
   if not any(for at in order { c.step(at).op == .loop and any(for p in c.carried(at) { c.type(p).kind == .bool }) }) {
-    return
+    return false
   }
   let read: &[bool] = c.room.zeros(c.values.count)
   for at in order { for v in c.reads(at) { if v < length(read) { read[v] = true } } }
@@ -105,6 +106,7 @@ export positional fn leave(c: &Edited.Code) {
     has_any = true
   }
   if has_any { for at in c.order(0) { c.settle(at) } }
+  return has_any
 }
 
 // What the constant [value] of a truth value says, or `none` for any other value.
@@ -182,7 +184,8 @@ positional fn end_at(c: &Edited.Code, at: u32, slot: Edited.Slot, nth: u32, trut
   let gives = stack(Lists.List(u32))
   for v in own { c.room.push(&gives, c.fresh(c.type(v), v, "^e", c.copies)) }
   c.room.push(&gives, c.fresh(type, slot.param, "^goes", c.copies))
-  // Where the turns were counted all of them ran. How soon one now leaves was not, so the estimate has none that does.
+  // Where the turns were counted all of them ran, unless [Inliner.end_early] was asked before. How soon one now leaves was
+  // not counted, so the estimate has none that does.
   let mean: fixed64 = if step.mean == 0 then 0 else if truth then 1 else 2
   let ask = c.add(Pir.Step(op = .branch, mark = step.mark, mean = mean), [found], gives.used(), last)
   let sides = stack([c.region(ask), c.region(ask)])

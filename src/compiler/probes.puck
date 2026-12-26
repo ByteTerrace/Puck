@@ -24,6 +24,7 @@ import Arenas
 import Backend
 import Cores
 import Costs
+import Inliner
 import Instructions
 import Interpreter
 import Listing
@@ -597,6 +598,7 @@ export positional fn make(
   room.push(&apart, b.none)
   c.desk.keep(Workloads.roots_of(&room, &m, &cases, []))
   if not c.weave(apart.used(), &told) { return false }
+  Inliner.end_early(&c.desk.code, &c.desk.made, &m)
   let did = stack(Workloads.Measured)
   let nothing: &[u64] = room.zeros(0)
   for k in 0..b.asked {

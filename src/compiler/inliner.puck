@@ -22,6 +22,7 @@ import Lists
 import Loops
 import Pir
 import PirText
+import Regions
 import Spans
 import KeptStores
 import Texts
@@ -751,6 +752,24 @@ export positional fn write(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module,
   let made = written(&c, &to, &m) else { return }
   let row = &m.functions.used()[number] else { return }
   Pir.take_code(function = &row, rows = made)
+}
+
+/// Has the loops of [m] that only ask for a truth value end where the code of them will ([Loops.leave]), by the same
+/// passes in the same order. Whoever runs a function to count how its code goes asks this before.
+export positional fn end_early(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) {
+  let body = stack(Pir.Body)
+  for k in 0..m.functions.count {
+    c.tidy(&m, false)
+    if not Pir.show(of = &m, function = m.functions.get(k) else Pir.Function(), to = &body) { continue }
+    if not any(for step in body.steps { step.op == .loop }) { continue }
+    if not any(for value in body.values { value.type.kind == .bool }) { continue }
+    c.renew(&to)
+    c.read(&body)
+    Regions.carry(&c)
+    Loops.share(&c)
+    Loops.unroll(&c, false)
+    if Loops.leave(&c) and not c.is_short() { write(&c, &to, &m, k) }
+  }
 }
 
 // Puts the code that [c] has behind that of [m], and returns the rows of it.

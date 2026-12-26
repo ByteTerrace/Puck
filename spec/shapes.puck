@@ -806,3 +806,19 @@ export fn worked_until(n: u64, parts: u32 in 1..=3) -> u64 {
 }
 
 workload(n: u64) { worked_until(n = n, parts = 3) }
+
+// Whether the lowest of 16 bits, one part of [n], are not 0.
+fn is_part(n: u64, i: u32 in 0..=3) -> bool { return (n >> (16 * i)) & 3 != 0 }
+
+/// The same loop as `all` writes it and by hand. Both end with the first part that is 0, which one of four is, and
+/// their code is the same but for how it ends.
+export fn all_parts(n: u64, parts: u32 in 1..=4) -> bool { return all(for i in 0..parts { is_part(n = n, i = i) }) }
+
+workload(n: u64) { all_parts(n = n, parts = 4) }
+
+export fn parts_by_hand(n: u64, parts: u32 in 1..=4) -> bool {
+  for i in 0..parts { if not is_part(n = n, i = i) { return false } }
+  return true
+}
+
+workload(n: u64) { parts_by_hand(n = n, parts = 4) }
