@@ -1,0 +1,7 @@
+# The one play of two programs, `scripts-without-a-tick.puck` and `scripts-behind-an-empty-tick.puck`. They hold the same.
+world order
+seed 7
+
+1    holds order 5f231d967bcadf9f48063d5447de6949
+9    holds order ffb2a7630de60c4aaf65cd8019b44514
+9    end
