@@ -32,7 +32,8 @@ export struct Boot {
   /// the window may send and get datagrams; [beside]: the first four worlds that run by themselves are parts of the
   /// window, with places that the players can trade; [apart]: a replay leaves no save; other bits must be zero
   flags: u32
-  ticks: u64           /// unpaced tick limit for the fastest world, or 0 until quit
+  /// unpaced ticks since its start or resume at which the first world ends the run, or 0 until quit
+  ticks: u64
   /// frames that the window draws without waiting for the display before the node ends, or 0 until quit
   frames: u64
   replay: [u8; 32]     /// digest of the text whose players play all worlds, or zeros for live devices
@@ -86,6 +87,7 @@ export fn is_valid(boot: &Boot) -> bool {
       or boot.reason < 1
       or boot.reason > in_place
       or boot.given > given_most
+      or boot.zero != 0
       or boot.flags & ~(records | following | networked | beside | apart) != 0 {
     return false
   }
@@ -151,7 +153,7 @@ example {
 }
 
 // Each of these alone makes the record invalid.
-property(kind: u32 in 0..=16) {
+property(kind: u32 in 0..=17) {
   let room = stack([u64; tried_bytes / size(u64)])
   try(room = room)
   let boot = &Boot(address(room))
@@ -177,6 +179,7 @@ property(kind: u32 in 0..=16) {
   if kind == 14 { second.plan[0] = 0 }
   if kind == 15 { boot.given = 2 }
   if kind == 16 { boot.given = given_most + 1 }
+  if kind == 17 { boot.zero = 1 }
   not boot.is_valid()
 }
 

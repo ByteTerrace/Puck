@@ -1,5 +1,6 @@
 /// Encodes, validates, and applies TickInput records and the replays that are made of them (`spec/input.md` §2).
 module Inputs
+import BitWords
 import Identities
 import Plans
 import Readers
@@ -105,17 +106,8 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
     if key < least { return .command_order }
     least = wrap(key + 1)
   }
-  for i in 0..Readers.half(r = &r) {
-    let index = r.half()
-    let asker = r.word()
-    r.skip(16)
-    let question = r.long_text()
-    if r.cut { return .input_cut }
-    let answer = &p.answers[index] else { return .absent }
-    if asker >= answer.askers { return .absent }
-    let why = p.takes_question(i = index, question = question)
-    if why != .none { return why }
-  }
+  let asked = questions(&p, &r)
+  if asked != .none { return asked }
   least = 0
   for i in 0..Readers.half(r = &r) {
     let index = r.half()
@@ -133,6 +125,36 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
   }
   if r.cut { return .input_cut }
   return if tick != t then .tick else .none
+}
+
+// Validates the questions at [r]. They stand in the order in which they are decided, which only the world that decides
+// them drew. So all that can be asked is that those to one function stand together, the functions in their order, and
+// that none is asked twice by the same row.
+positional fn questions(p: &Plans.Plan, r: &Readers.Reader) -> Refusals.Why {
+  let count = Readers.half(r = &r)
+  if count == 0 { return .none }
+  let asked = stack([u64; (greatest(u16) + 1) / bits(u64)])      // A function has at most as many rows as a u16 counts.
+  var last: u32 = 0
+  for i in 0..count {
+    let index = r.half()
+    let asker = r.word()
+    r.skip(16)
+    let question = r.long_text()
+    if r.cut { return .input_cut }
+    let answer = &p.answers[index] else { return .absent }
+    if asker >= answer.askers { return .absent }
+    if index < last { return .command_order }
+    if index > last {
+      let before = &p.answers[last] else { return .absent }
+      for k in 0..min(before.askers / bits(u64) + 1, length(asked)) { asked[k] = 0 }
+      last = index
+    }
+    let is_new = BitWords.add(to = asked, number = asker) else { return .absent }
+    if not is_new { return .command_order }
+    let why = p.takes_question(i = index, question = question)
+    if why != .none { return why }
+  }
+  return .none
 }
 
 /// Validates that [input] is a well-formed TickInput for tick [t] with no trailing bytes.
@@ -287,8 +309,9 @@ export fn decide(input: [u8], p: &Plans.Plan, arena: &[u8], room: &[u8]) {
 
 // Replays, checked and taken apart (`spec/input.md` §2).
 
-/// Validates the head of the replay [tape], world identity [world], and every record after tick [after] and before tick
-/// [until] against [p], which plays them. Other ticks belong to the plans of other switches.
+/// Validates the head of the replay [tape], world identity [world], the number and the flags of every record, and all
+/// of those after tick [after] and before tick [until] against [p], which plays them. The lists of other ticks belong
+/// to the plans of other switches.
 export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, until: u64) -> Refusals.Why {
   if not Identities.is_replay(bytes = tape) { return .input_cut }
   if not Identities.is_replay_of(bytes = tape, id = world) { return .replay }
@@ -298,18 +321,52 @@ export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
     t += 1
-    if t >= until { break }
-    if t <= after {
-      let rest = r.rest[wrap(length(lists(tape = r.rest)) + head)..] else { return .input_cut }
-      r.rest = rest
-      continue
-    }
-    let fails = has_failed(record = r.rest)
-    let why = read(r = &r, t = t, p = &p, alone = true)
+    let own = stack(r)
+    let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))
+    if found != .none { return misplaced(found) }
+    if t <= after or t >= until { continue }
+    let why = read(r = &own, t = t, p = &p, alone = true)
     if why != .none { return why }
-    if fails and length(r.rest) != 0 { return .flags }
   }
   return .none
+}
+
+/// What [next_data] has come to in a replay, and the [digest] of what it found last.
+export struct DataWalk { ticks: Readers.Reader routes: Readers.Reader left: u32 t: u64 digest: [u8] }
+
+/// Finds the next data that a tick of a replay after tick [after] and before tick [until], all of which [p] plays,
+/// gives its world. Begins with [w.ticks] at the first tick. Returns its number in the plan, or none after the last
+/// one.
+export fn next_data(w: &DataWalk, p: &Plans.Plan, after: u64, until: u64) -> u32? {
+  let before = length(p.ports) + length(p.asks)
+  let all = length(p.data)
+  for _ in 0..4294967295 {
+    while w.left != 0 bound greatest(u16) {
+      sat(w.left -= 1)
+      let index = w.routes.half()
+      w.digest = w.routes.take(32)
+      if let i = index - before { if i < all and not Views.is_zero(of = w.digest) { return i } }
+    }
+    if length(w.ticks.rest) == 0 { return none }
+    let one = stack(Identities.Tick)
+    wrap(w.t += 1)
+    if Identities.next_tick(r = &w.ticks, t = w.t, to = &one) != .none { return none }
+    if w.t <= after { continue }
+    if w.t >= until { return none }
+    w.routes.open(one.lists)
+    w.left = Readers.half(r = &w.routes)
+  }
+  return none
+}
+
+positional fn misplaced(found: Identities.Misplaced) -> Refusals.Why {
+  return match found {
+    none { .none }
+    cut { .input_cut }
+    number { .tick }
+    flags, late { .flags }
+    switches { .not_recorded }
+  }
 }
 
 /// Returns the lists of the tick record starting at [tape], which has no switch: all of the record after its [head].
@@ -322,6 +379,7 @@ export fn lists(tape: [u8]) -> [u8] {
 }
 
 // The lists of a tick without any are their seven counts. Behind a command stands the next tick.
+const tick_bytes: u64 = head + 2 * Identities.tick_lists
 const quiet_tick: [u8] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]
 const busy_tick: [u8] = [
   7, 0, 0, 0, 0, 0, 0, 0, 0,  // The tick and its flags.
@@ -333,4 +391,87 @@ const busy_tick: [u8] = [
 example {
   length(lists(tape = quiet_tick)) == 14
   length(lists(tape = busy_tick)) == length(busy_tick) - head - 2
+}
+
+// The numbers and flags of all ticks count, also of those that a checkpoint has behind it, and of those behind a switch,
+// whose lists nobody can read yet.
+property(which: u64 in 0..2, numbers: bool, tick: u64, flags: u8, after: u64 in 0..=2, until: u64 in 1..=3) {
+  let tape = stack([u8; first + 2 * tick_bytes])
+  Views.copy(to = tape, from = "puck.replay.v1\0")
+  for k in 0..2 { store(u64, tape[first + k * tick_bytes..], k + 1) }
+  let changed = &tape[first + which * tick_bytes..][0..tick_bytes]
+  if numbers { store(u64, changed, tick) } else { changed[flags_at] = flags }
+  let found = judged(tape = tape, after = after, until = until)
+  found == (if numbers then (if tick == which + 1 then .none else .tick)
+          else if flags == 0 or (flags == Identities.tick_failed and which == 1) then .none
+          else if flags & ~Identities.tick_failed == Identities.tick_switches then .not_recorded
+          else .flags)
+}
+
+// Has a plan without seats and ports judge the replay [tape] of the world whose identity is all zeros.
+fn judged(tape: [u8], after: u64, until: u64) -> Refusals.Why {
+  let id = stack([u8; 32])
+  Identities.world_id(of = &stack(Identities.Identity), out = id)
+  return replayed(tape = tape, world = id, p = &stack(Plans.Plan), after = after, until = until)
+}
+
+// Three questions to two functions with many rows. They are taken if the functions come in their order and no row asks
+// one of them twice.
+const tried_rows: [u32; 2] = [greatest(u16), 100]
+property(functions: [u8; 3], rows: [u32; 3], numbers: [u64; 3], near: bool) {
+  let input = stack([u8; tick_bytes + 3 * 26])
+  input[0] = 1
+  input[head + 2 * Identities.questions_at] = 3
+  let function = stack([u32; 3])
+  let row = stack([u32; 3])
+  for k in 0..3 {
+    function[k] = functions[k] & 1
+    row[k] = rows[k] % (if near then 3 else max(tried_rows[function[k]], 1))
+    let to = &input[head + 2 * Identities.questions_at + 2 + k * 26..][0..14]
+    store(u16, to, wrap(function[k]))
+    store(u32, to[2..], row[k])
+    store(u64, to[6..], numbers[k])
+  }
+  var fits = function[0] <= function[1] and function[1] <= function[2]
+  for k in 0..3 { for i in 0..k { fits = fits and (function[i] != function[k] or row[i] != row[k]) } }
+  asked_of(input = input, second = tried_rows[1]) == (if fits then .none else .command_order)
+  function[2] == 0 or asked_of(input = input, second = 0) != .none
+}
+
+// Has a plan with two functions, the first one with [tried_rows] and the other with [second] rows, judge the input of tick 1.
+fn asked_of(input: [u8], second: u32) -> Refusals.Why {
+  let p = stack(Plans.Plan)
+  let answers = stack([Plans.Answer; 2])
+  answers[0].askers = tried_rows[0]
+  answers[1].askers = second
+  p.answers = answers
+  return check(input = input, t = 1, p = &p)
+}
+
+// Two ticks that each route a port, the first of two data and a number that a plan does not have. The walk finds the data
+// alone, only in the ticks that it was asked for, and passes over a digest of zeros.
+property(byte: u8, after: u64 in 0..=2, until: u64 in 0..=4) {
+  let ticks = stack([u8; 2 * (tick_bytes + 3 * 34)])
+  for k in 0..2 {
+    let one = &ticks[k * (tick_bytes + 3 * 34)..]
+    store(u64, one, k + 1)
+    one[head] = 3
+    let routes = &one[head + 2..][0..3 * 34]
+    for i in 0..3 {
+      routes[i * 34] = if i == 2 then 3 else wrap(i)
+      routes[i * 34 + 33] = if i == 1 then byte else 1
+    }
+  }
+  let p = stack(Plans.Plan)
+  p.ports = stack([Plans.Port; 1])
+  p.data = stack([Plans.Data; 2])
+  let w = stack(DataWalk)
+  w.ticks.open(ticks)
+  var found: u32 = 0
+  for _ in 0..3 {
+    let i = next_data(w = &w, p = &p, after = after, until = until) else { break }
+    i == 0 and (w.digest[31] else 0) == byte
+    found += 1
+  }
+  found == (if byte == 0 then 0 else count(for t in 1u64..=2 where t > after and t < until))
 }

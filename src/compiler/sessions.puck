@@ -290,6 +290,7 @@ export positional fn open_beside(s: &Session, of: &Session, by: &Pages.System) -
   s.by = address(by)
   s.own = of.own
   s.sources = of.sources
+  s.files = of.files
   s.parts = of.parts
   s.names = of.names
   s.links = of.links

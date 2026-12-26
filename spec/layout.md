@@ -124,6 +124,11 @@ For canonical bytes (`LAY99`), visit members in declaration order and emit each 
 first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's
 sizes, alignments and offsets (`LAY05`).
 
+A layout has one name only if it has one form, so that form is the duty of the [writer](../src/compiler/layout_writer.puck).
+The [release tool](../src/channel/channel.puck) holds a plan to it: it writes each layout that the plan names again and
+refuses the release if other bytes come out. A node checks what a layout says before it uses it, but not that form: it
+[takes no plan](release.md#which-plans-a-machine-takes) that no release goes back to.
+
 ## 5. Field identity and lineage
 
 Keys contain 1 to 64 ASCII characters from `[A-Za-z0-9_]` (`LAY11`).
@@ -148,8 +153,7 @@ in that order, sorted within each group by key. Prefix keys with `seat_`,
   port renames. Asks follow [export renames](lang.md#ports).
 - A seat contains `record` (the command visible to modules) and `players`
   (a [mark](input.md#where-a-player-is) per place).
-- `prev_<i>` shadows follow in plan order with their source field's path
-  as name and its type. All `_world` defaults are zero.
+- All `_world` defaults are zero.
 
 Module instances follow in plan order at 64-byte boundaries.
 
@@ -219,8 +223,9 @@ Seats must accept all zeros.
   admits all bits and `snorm16` excludes −32768.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
-- Enforce §7’s zeros, including padding inside live slots. Occupied slots
-  require nonzero generation.
+- Enforce §7’s zeros, including padding inside live slots and the four bytes
+  between the generations of a pool and its number where `N` is odd.
+  Occupied slots require nonzero generation.
 
 ## 9. The state hash
 

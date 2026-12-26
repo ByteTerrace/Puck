@@ -1,0 +1,288 @@
+/// Whether the saves of a channel reach a release. A plan has a migration from the plan before it alone, so a node
+/// brings an older save over each plan between the two, which it fetches (`spec/plan.md` §7). It runs each of them too,
+/// so it needs their code for its processor, to which it comes from code table to code table (`src/stub/codes.puck`).
+/// Where the author composed one of them and never released it, that save goes no further and its world stops. The
+/// module is raw because a plan is opened in memory that its reader has by address.
+raw module Lineages
+import Arenas
+import CodeTables
+import FramePrograms
+import Lists
+import Pens
+import PlanDigests
+import Plans
+import Processors
+import Publishing
+import Sha256
+import Shell
+import Supplies
+
+/// The most plans that [check] follows from one of a release.
+export const most_plans: u32 = 65536
+
+// Where the way back from a plan ended: at one that the channel [met], at one that [began] with nothing before it, at one
+// that the channel lacks and nobody can read, at [most_plans], or at a question without an answer.
+enum End { met began lost endless unanswered }
+
+// A plan and its code table for one processor, or zero for a table if there is none. The digests are numbers here, as a
+// block takes no view.
+positional struct Stand { plan: u256 table: u256 }
+
+// Goes from [first] to the plan before it and so on, up to one that the channel [has]. Each goes behind [way]. [before]
+// gives the one before, whose plan is zero if a plan begins anew, or `none` if it cannot be read.
+positional fn walk(
+  room: &Supplies.Supply,
+  first: Stand,
+  way: &Lists.List(Stand),
+  has: fn(at: Stand) -> bool?,
+  before: fn(at: Stand) -> Stand?,
+) -> End {
+  var at = first
+  for _ in 0..most_plans {
+    room.push(&way, at)
+    let is_there = has(at = at) else { return .unanswered }
+    if is_there { return .met }
+    at = before(at = at) else { return .lost }
+    if at.plan == 0 { return .began }
+  }
+  return .endless
+}
+
+// What of [way] a save has to pass and the channel lacks, the newest first. Where no plan of the channel lies behind it,
+// no save does either.
+positional fn gap(way: [Stand], end: End) -> [Stand] {
+  if end != .met { return [] }
+  return way[1..sat(length(way) - 1)] else []
+}
+
+// Each plan is made of the one with the number below it, and 1 begins anew. Its table has the same number.
+positional fn below(at: Stand) -> Stand { return Stand(sat(at.plan - 1), sat(at.table - 1)) }
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  // Only 1 was released, so 4 needs 2 and 3.
+  let far = stack(Lists.List(Stand))
+  let end = walk(&room, Stand(4, 4), &far, (at) { at.plan == 1 }, (at) { below(at) })
+  end == .met and gap(far.used(), end) == stack([Stand(3, 3), Stand(2, 2)])[..]
+  // Released again, or the next one.
+  let near = stack(Lists.List(Stand))
+  let next = walk(&room, Stand(4, 4), &near, (at) { at.plan == 3 }, (at) { below(at) })
+  next == .met and length(gap(near.used(), next)) == 0
+  // 3 is there with a table that the channel lacks, so nobody can run it.
+  let bare = stack(Lists.List(Stand))
+  let ran = walk(&room, Stand(4, 4), &bare, (at) { at.plan <= 3 and at.table != 3 }, (at) { below(at) })
+  ran == .met and gap(bare.used(), ran) == stack([Stand(3, 3)])[..]
+  // The first release of a world has any number of plans before it that nobody got.
+  let new = stack(Lists.List(Stand))
+  let began = walk(&room, Stand(4, 4), &new, (_) { false }, (at) { below(at) })
+  began == .began and length(gap(new.used(), began)) == 0
+  // What lies before a plan that is gone cannot be known.
+  let lost = stack(Lists.List(Stand))
+  walk(&room, Stand(4, 4), &lost, (_) { false }, (at) { if at.plan == 3 then none else below(at) }) == .lost
+  lost.used() == stack([Stand(4, 4), Stand(3, 3)])[..]
+}
+
+/// Whether each save with a plan that the channel has can go on with the worlds of [products], on each processor for
+/// which they have a code table. The channel has to have each plan on the way for that, with its code table and images.
+/// Says what is missing. It asks and changes nothing, so it comes before the first upload.
+export positional fn check(
+  p: &Publishing.Publisher,
+  m: &Shell.Shell,
+  folder: [u8],
+  products: [Publishing.Product],
+) -> bool {
+  let head_path = m.room.joined(["/c/", p.channel, "/head"])
+  let head = stack(Publishing.Answer)
+  if not p.ask(m = &m, method = "GET", target = head_path, headers = "", body = "", to = &head) { return false }
+  // Nobody has a save of a channel without a release.
+  if head.status == 404 { return true }
+  if head.status != 200 { return Publishing.failed(&m, "GET", head_path, &head) }
+  for one in products {
+    // A node keeps no state in a save, so it follows no `before`.
+    if one.kind != "world" { continue }
+    let plan = number_of(one.bytes)
+    let digits = digits_of(&m, plan)
+    for table in products {
+      if table.kind != "code" or table.plan != digits { continue }
+      if not reaches(&p, &m, folder, one, plan, table) { return false }
+    }
+  }
+  return true
+}
+
+// Whether each save with a plan that the channel has can go on with the plan of [world] on the processor of [table].
+positional fn reaches(
+  p: &Publishing.Publisher,
+  m: &Shell.Shell,
+  folder: [u8],
+  world: Publishing.Product,
+  plan: u256,
+  table: Publishing.Product,
+) -> bool {
+  let who = table.name
+  let first = Stand(plan, number_of(table.bytes))
+  let way = stack(Lists.List(Stand))
+  let end = walk(&m.room, first, &way, (at) { is_held(&p, &m, folder, who, at) }, (at) {
+    if at == first then before(&m, world.bytes, table.bytes) else earlier(&p, &m, folder, at)
+  })
+  let last = way.last() else first
+  match end {
+    began { return true }
+    unanswered { return false }
+    met {
+      let lacks = gap(way.used(), end)
+      if length(lacks) == 0 { return true }
+      tell_gap(&m, folder, world.name, who, last, lacks)
+    }
+    lost {
+      let has_plan = read(&p, &m, folder, digits_of(&m, last.plan)) != none
+      let name = digits_of(&m, if has_plan then last.table else last.plan)
+      Shell.warn(
+        m.room.joined([
+          "puck-channel: REL36 cannot tell which saves reach the new plan of `", world.name, "` on `", who,
+          "`: the channel lacks the ", if has_plan then "code table" else "plan", " `", name, "` before it, and `",
+          folder, "/o/", name, "` is missing, damaged or of another version. Put that file back\n"
+        ]),
+      )
+    }
+    endless {
+      Shell.warn(
+        m.room.joined([
+          "puck-channel: REL36 the channel has none of the ",
+          m.room.decimal(most_plans),
+          " plans before that of `",
+          world.name,
+          "`\n"
+        ]),
+      )
+    }
+  }
+  return false
+}
+
+positional fn tell_gap(m: &Shell.Shell, folder: [u8], world: [u8], who: [u8], from: Stand, lacks: [Stand]) {
+  let last = digits_of(&m, from.plan)
+  Shell.warn(
+    m.room.joined([
+      "puck-channel: REL36 a save of a plan that the channel has cannot reach the new one of `", world, "` on `", who,
+      "`, because the channel lacks what lies between them, or its code. Release these plans first, from the top, or write `",
+      last, "` into `", folder, "/w/", world, "` and compose again:\n"
+    ]),
+  )
+  for i in 0..length(lacks) {
+    Shell.warn(digits_of(&m, lacks[length(lacks) - 1 - i].plan))
+    Shell.warn("\n")
+  }
+}
+
+// Whether the channel has the plan of [at] with all that a node of [who] opens to bring a save over it: its layouts, its
+// code table and the images. Without them the plan is no way, as after an upload that was cut off. A plan without a table
+// was never made for [who], so no save there waits for its code. It is `none` once it said that no answer came.
+positional fn is_held(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], who: [u8], at: Stand) -> bool? {
+  let name = digits_of(&m, at.plan)
+  let is_there = has(&p, &m, name) else { return none }
+  if not is_there { return false }
+  if at.table == 0 { return true }
+  let code = digits_of(&m, at.table)
+  let has_code = has(&p, &m, code) else { return none }
+  if not has_code { return false }
+  let bytes = read(&p, &m, folder, name) else { return false }
+  let table = read(&p, &m, folder, code) else { return false }
+  let plan = stack(Plans.Plan)
+  if not open(&m, at.plan, bytes, table, who, &plan) { return false }
+  let needed = stack(Lists.List(Shell.Path))
+  for one in plan.codes {
+    m.room.push(&needed, Shell.Path(text = m.room.hex(one.image)))
+    if one.upper != "" { m.room.push(&needed, Shell.Path(text = m.room.hex(one.upper))) }
+  }
+  for i in 0..greatest(u32) {
+    let one = &plan.shape(i)[0] else { break }
+    m.room.push(&needed, Shell.Path(text = m.room.hex(one.name)))
+  }
+  let names = &needed.used()
+  m.sort_paths(&names)
+  var last: [u8] = ""
+  for one in names {
+    if one.text == last { continue }
+    last = one.text
+    let is_object_there = has(&p, &m, last) else { return none }
+    if not is_object_there { return false }
+  }
+  return true
+}
+
+// Whether the server has the object [name].
+positional fn has(p: &Publishing.Publisher, m: &Shell.Shell, name: [u8]) -> bool? {
+  let path = m.room.joined(["/o/", name])
+  let there = stack(Publishing.Answer)
+  if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return none }
+  if there.status == 200 { return true }
+  if there.status == 404 { return false }
+  let _ = Publishing.failed(&m, "HEAD", path, &there)
+  return none
+}
+
+// The bytes of the plan [name] from [folder], or from the server where the file there is missing or damaged.
+positional fn read(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
+  let bytes = m.read(m.room.joined([folder, "/o/", name])) else ""
+  if is_named(&m, bytes, name) { return bytes }
+  let held = stack(Publishing.Answer)
+  let path = m.room.joined(["/o/", name])
+  if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
+  if held.status != 200 or not is_named(&m, held.body, name) { return none }
+  return held.body
+}
+
+positional fn is_named(m: &Shell.Shell, bytes: [u8], name: [u8]) -> bool {
+  let hash = stack([u8; 32])
+  Sha256.hash(data = bytes, out = hash)
+  return m.room.hex(hash) == name
+}
+
+positional fn open(m: &Shell.Shell, name: u256, bytes: [u8], table: [u8], who: [u8], to: &Plans.Plan) -> bool {
+  let digest: &[u8] = m.room.zeros(32)
+  store(u256, digest, name) else { return false }
+  let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
+  let target = if who == "web" then FramePrograms.Target.web else .vulkan
+  return to.open(
+    name = digest,
+    bytes = bytes,
+    table = table,
+    memory = address(memory),
+    processor = Processors.named(who),
+    target = u32(target),
+  ) == .none
+}
+
+// What stands before [at], which is not the first one.
+positional fn earlier(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], at: Stand) -> Stand? {
+  let bytes = read(&p, &m, folder, digits_of(&m, at.plan)) else { return none }
+  if at.table == 0 { return before(&m, bytes, "") }
+  let table = read(&p, &m, folder, digits_of(&m, at.table)) else { return none }
+  return before(&m, bytes, table)
+}
+
+// What stands before the plan [bytes] with its code table [table], or with none.
+positional fn before(m: &Shell.Shell, bytes: [u8], table: [u8]) -> Stand? {
+  let plan = load(u256, PlanDigests.before(plan = bytes)) else { return none }
+  if table == "" { return Stand(plan, 0) }
+  let pen = stack(Pens.Pen)
+  let read = stack(CodeTables.Table)
+  pen.read(table, &m.arena.source)
+  if not CodeTables.pass(&pen, &read) { return none }
+  return Stand(plan, load(u256, read.before) else 0)
+}
+
+positional fn number_of(bytes: [u8]) -> u256 {
+  let hash = stack([u8; 32])
+  Sha256.hash(data = bytes, out = hash)
+  return load(u256, hash)
+}
+
+positional fn digits_of(m: &Shell.Shell, name: u256) -> [u8] {
+  let bytes = stack([u8; 32])
+  store(u256, bytes, name)
+  return m.room.hex(bytes)
+}

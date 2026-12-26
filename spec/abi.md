@@ -83,7 +83,7 @@ digest of that interface ([mapping](image.md#5-the-two-phase-map-hostmap)). No s
 | `tick` | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the module instance’s arena block and `env` is its `TickEnv` |
 | `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#5-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
-| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display or for a world that stopped in the window, and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
+| `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display, for a world that stopped in the window or for a replay in bytes whose world was refused, and 5 for startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
 | `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
 
 ```
@@ -240,7 +240,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 30 attempt fn(u64,ptr,ptr,ptr)->u32
 31 each fn(u32,u64,ptr,ptr,ptr)->()
 32 recall fn(ptr,u32,ptr)->u32
-33 code fn(ptr,ptr)->u32
+33 code fn(ptr,u64,ptr,ptr)->u32
 ```
 
 | Calls | Contract |
@@ -250,7 +250,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `fetch`, `saved`, `edit` | Return 0 for success, 1 for absence and 4 for store failure. `fetch` and `saved` return 2 for damage. `fetch` can contact the server and return 3 for network or response failure. Keep it off the frame thread. |
 | `store` | Write durably to `saves/` by SHA-256 and return 0, or 1 on failure. |
 | `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) the code table with this digest and the plan that it names. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
-| `code` | Write the digest of the [code table](plan.md#the-code-table) that this machine has for a plan, given by its digest. Return 0, or 1 without one. It can contact the server. |
+| `code` | Ask for a plan of a world family, or of the node without one, before anything of it is opened or fetched: whether the [release goes back to it](release.md#which-plans-a-machine-takes). Write the digest of its [code table](plan.md#the-code-table). Return 0, 5 if the release does not, or 1 to 4 as `fetch` does if that cannot be told. It can contact the server. |
 | `reserve`, `seal` | Reserve once per sorted pool index below 64. Return null for `code`, unknown pools, excess size, failure or after sealing. |
 | `commit`, `decommit` | Charge Windows commit or open Linux pages, which take memory only once they are touched. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
 | `thread` | Start a worker by export ordinal with at least 64 KiB of stack. Return ID 1–64 or 0 on failure. |

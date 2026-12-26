@@ -7,23 +7,29 @@
 ///     if seen.contains(cell) { ... }
 ///     seen.each(do = (number) { ... })
 ///
-/// Number `n` occupies bit `n % 64` of word `n / 64`. A set for `N` numbers takes `N / 64` words of 64 bits, rounded up:
-/// 8 bytes for up to 64 numbers and 48 for 361. Single-number operations take constant time. For numbers below 64
-/// without the operations here, use a `u64` with `|`, `&`, `^`, `popcount` and `tzcnt` directly.
+/// Number `n` occupies bit `n % 64` of word `n / 64`. A set for `N` numbers takes `N / 64` words of 64 bits, rounded
+/// up: 8 bytes for up to 64 numbers and 48 for 361. Adding, testing or changing one number takes constant time. Choose
+/// a bit set when `N` is small enough to afford a bit for every number below it. For sparse keys spread over a wide
+/// range, consider [Sets]. For a few flags without the operations here, use a `u64` with `|`, `&`, `^`, `popcount` and
+/// `tzcnt`.
 ///
-/// Operations that add a number require one below `N`: declare it as `u32 in 0..N`, or handle a larger one with `else`
-/// before the call. Larger numbers are never members, so testing or removing them is valid.
+/// [add], [set] and [flip] take a number below `N`. Declare it as `u32 in 0..N`, or handle a larger one with `else`
+/// behind the call, which then leaves the set unchanged. [contains] and [remove] treat larger numbers as absent.
 ///
-/// Searches return numbers below `N`. On a full board of 361 cells, [first_absent] returns `none`. To complement a set,
-/// use [flip_range] from zero with a count of `N`.
+/// The type knows how many numbers there are, not only how many bits. On a full board of 361 cells [first_absent]
+/// returns `none`, though the words have bits for 384. To complement a set, use [flip_range] from zero with a count of
+/// `N`.
 ///
 /// Each operation is the one of [BitWords] with the same name, applied to [Set.words]. Call [BitWords] directly for a
-/// size known only at run time, to combine sets of different sizes, or to use a set with [Grids]:
+/// size known only at run time, to combine sets of different sizes, or with [Grids], whose sets are views of words:
 ///
 ///     BitWords.union_with(to = seen.words, other = small.words)
-///     grid.flood(cells = group.words, through = open.words)
+///     grid.flood(cells = &group.words, through = open.words)
 ///
-/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them.
+/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them. This
+/// also concerns saved state. An edit from `Set(100)` to `Set(70)` keeps both words and the members in them. If there
+/// can be some from 70 on, clear them with `BitWords.remove_range(from = seen.words, at = 70, count = 58)` in a
+/// `migrate`.
 ///
 /// Two sets with the same members are equal under `==`. For sets that threads share, [AtomicBitSets] provides the same
 /// operations.
@@ -88,8 +94,10 @@ export fn count(of: Set(N)) -> u32 where N in 1..=most { return BitWords.count(o
 /// Removes all members.
 export fn clear(of: &Set(N)) where N in 1..=most { BitWords.clear(of = of.words) }
 
-/// Calls [do] once per member in ascending order. The scan reads one word at a time, so a change made by [do] affects
-/// only the words after the current one. To stop early or see every change, use [first_from].
+/// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect the
+/// remaining visits in that word. For example, removing 5 while visiting 3 still leaves 5 scheduled if it was present.
+/// Removing 70 can skip it because the second word has yet to be read. Use [first_from] to stop early or to recheck
+/// membership after the current number.
 export fn each(of: Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
   BitWords.each(of = of.words, do = (number) { if number < N { do(number = number) } })
 }
@@ -108,8 +116,8 @@ export fn next(of: Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
   return number else none
 }
 
-/// Returns the smallest member at or above [from], or `none` if there is none. A loop that can stop early or change the
-/// set keeps the number after the last member:
+/// Returns the smallest member at or above [from], or `none` if there is none. A walk that can stop early or that
+/// changes the set keeps the number after the last member:
 ///
 ///     var from: u32 = 0
 ///     for _ in 0..length(orders) {
@@ -128,7 +136,8 @@ export fn last(of: Set(N)) -> u32 in 0..N? where N in 1..=most {
   return number else none
 }
 
-/// Returns the largest member strictly less than [before], or `none` if there is none. [before] can be greater than `N`.
+/// Returns the largest member strictly less than [before], or `none` if there is none. [before] can be greater than
+/// `N`.
 export fn previous(of: Set(N), before: u32) -> u32 in 0..N? where N in 1..=most {
   let number = BitWords.previous(of = of.words, before = before) else { return none }
   return number else none
@@ -142,7 +151,7 @@ export fn first_absent(of: Set(N)) -> u32 in 0..N? where N in 1..=most {
 }
 
 /// Returns the smallest number below `N` that is strictly greater than [after] and not a member, or `none` if there is
-/// none. Starting from a member, this finds the end of its run of consecutive members.
+/// none. Starting at a member finds the exclusive end of its run unless the run reaches `N`.
 export fn next_absent(of: Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
   let number = BitWords.next_absent(of = of.words, after = after) else { return none }
   return number else none
@@ -164,7 +173,8 @@ example {
 
 // ---- Ranges of consecutive numbers
 
-/// Adds [count] consecutive numbers starting at [at].
+/// Adds [count] consecutive numbers starting at [at]. The exclusive end `at + count` must not exceed `N`, even for an
+/// empty range. Handle an unproved bound with `else`.
 export fn add_range(to: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
   BitWords.add_range(to = to.words, at = at, count = count)
 }
@@ -174,8 +184,8 @@ export fn remove_range(from: &Set(N), at: u32, count: u32) where N in 1..=most {
   BitWords.remove_range(from = from.words, at = at, count = count)
 }
 
-/// Adds the absent and removes the present among [count] consecutive numbers starting at [at]. Start at zero with a
-/// count of `N` to complement a set.
+/// Toggles membership of [count] consecutive numbers starting at [at]. Start at zero with a count of `N` to complement
+/// a set. The bound is that of [add_range].
 export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
   BitWords.flip_range(of = of.words, at = at, count = count)
 }
@@ -185,8 +195,8 @@ export fn count_range(of: Set(N), at: u32, count: u32) -> u32 where N in 1..=mos
   return BitWords.count_range(of = of.words, at = at, count = count)
 }
 
-/// Returns whether all [count] consecutive numbers starting at [at] are members, which is `true` for an empty range and
-/// `false` for one that extends beyond `N`.
+/// Tests whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`,
+/// even beyond `N`. A nonempty range extending beyond it returns `false`.
 export fn contains_range(of: Set(N), at: u32, count: u32) -> bool where N in 1..=most {
   return BitWords.contains_range(of = of.words, at = at, count = count)
 }
@@ -232,7 +242,7 @@ export fn union_with(to: &Set(N), other: Set(N)) where N in 1..=most {
   BitWords.union_with(to = to.words, other = other.words)
 }
 
-/// Removes every member that is not in [other].
+/// Keeps only members common to both sets.
 export fn intersect_with(of: &Set(N), other: Set(N)) where N in 1..=most {
   BitWords.intersect_with(of = of.words, other = other.words)
 }
@@ -266,12 +276,14 @@ example {
   low.count() == 40
   low.clear()
   low.equal(both) and low == both
-  // Sets of different sizes combine by their words.
+  // Sets of different sizes combine by their words, and an edit that lowers the count needs the numbers past it removed.
   let small = stack(Set(64))
   small.add(63)
   BitWords.union_with(to = low.words, other = small.words)
   low.first() == 63
 }
+
+positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
 
 // Compare each operation with one flag per number.
 property(steps: [u32]) {
@@ -306,7 +318,7 @@ property(steps: [u32]) {
   met == set.count()
   for number in 0..130 {
     set.contains(number) == flags[number]
-    set.first_from(number) == first(for i in number..130 where flags[i] { i })
-    set.next_absent(number) == first(for i in number + 1..130 where not flags[i] { i })
+    is_same(set.first_from(number), first(for i in number..130 where flags[i] { i }))
+    is_same(set.next_absent(number), first(for i in number + 1..130 where not flags[i] { i }))
   }
 }

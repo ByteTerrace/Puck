@@ -6,7 +6,7 @@
 /// the set are known at the end of a round. The module is `raw` because the set lies in memory that threads share.
 raw module SetTrials
 import AtomicBitSets
-import BitSets
+import BitWords
 import Bytes
 import Crews
 
@@ -133,7 +133,7 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
     if on { t.said[number] = t.round }
     t.set.put(number = number, on = on)
     if is_own {
-      BitSets.set(of = own, number = number, on = on)
+      BitWords.set(of = own, number = number, on = on)
       if t.set.contains(number) != on { return "a thread does not find what it did to a number of its own" }
     }
     if turn % 1000 == 999 {
@@ -155,11 +155,11 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
 fn compare(t: &Trial, place: u32 in 0..changers) -> [u8] {
   let own = &t.own[place]
   let walk = stack(AtomicBitSets.Walk)
-  var wanted = BitSets.first(of = own) else most
+  var wanted = BitWords.first(of = own) else most
   while t.set.next(&walk) bound most {
     if kind_of(number = walk.at) != .own or walk.at & 7 != place { continue }
     if walk.at != wanted { return "a walk of a thread misses a number of its own, or has one too many" }
-    wanted = BitSets.next(of = own, after = walk.at) else most
+    wanted = BitWords.next(of = own, after = walk.at) else most
   }
   if wanted != most { return "a walk of a thread misses the last of its own numbers" }
   return ""
@@ -198,7 +198,7 @@ fn check(t: &Trial) -> [u8] {
   var members: u32 = 0
   for number in 0..most {
     let is_in = match kind_of(number = number) {
-      own { BitSets.contains(of = t.own[(number & 7) % changers], number = number) }
+      own { BitWords.contains(of = t.own[(number & 7) % changers], number = number) }
       shared { ends_in(number = number, round = t.round) }
       always { true }
       never { false }
