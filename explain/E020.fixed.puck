@@ -1,0 +1,4 @@
+raw module Launch
+struct Shared { boot: ptr digests: ptr }
+cell shared
+fn boot() -> ptr { return Shared(address(shared)).boot }

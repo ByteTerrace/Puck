@@ -2334,6 +2334,22 @@ export positional fn raw_record(c: &Checking.Checking, node: u32, type: u32) -> 
   return Checking.Found()
 }
 
+/// What lies behind a cell is another one, so nothing passes the end of it. This is told where a type shows what the
+/// cell holds, since the cell itself names none.
+export positional fn past_cell(c: &Checking.Checking, node: u32, type: u32, bytes: u32) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  c.told.book.number = bytes
+  c.told.book.tell(
+    .E020,
+    at.start,
+    at.end,
+    "`{a}` can reach {number} bytes behind the start of a cell, which has 64\nhelp: Keep it in the state or in memory of its own, and only its address in the cell.",
+    name(&c, type),
+    "",
+  )
+}
+
 export positional fn unnumbered(c: &Checking.Checking, node: u32, value: u32) {
   if not start(&c, node) { return }
   let at = c.tree.span(value)

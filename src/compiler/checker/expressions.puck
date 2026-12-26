@@ -5407,6 +5407,8 @@ positional fn at_address(c: &Checking.Checking, node: u32) -> Checking.Found {
     return Checking.Found()
   }
   if c.row(type).traits & .holds_view != .none { return TellTypes.raw_record(&c, node, type) }
+  Addresses.in_cell(&c, at, c.row(type).bytes, type, node)
+  if not c.goes_on() { return Checking.Found() }
   c.reaches()
   at = Operators.held(&c, at)
   at.writes = true

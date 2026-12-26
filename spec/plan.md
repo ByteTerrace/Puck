@@ -26,18 +26,18 @@ values, and for an image the order of declarations. Which parameters are the mem
 stands in it, since a call hands these over together.
 
 An image that has to be made takes what it can of single functions from a pack of its last build.
-Three passes [keep what they find out](../src/compiler/kept_steps.puck): putting others into a function,
+Three passes [cache what they find out](../src/compiler/cache/cached_steps.puck): putting others into a function,
 telling it what all calls hand over, and handing large values on by address. The key is of the steps
 before, of those of each function that may go in, and of what the pass asks about any other. What is
-kept is the digest of the steps, what these name and call, and what others ask of the function. Where
+cached is the digest of the steps, what these name and call, and what others ask of the function. Where
 somebody needs the steps themselves, the passes make them again from those before, and the digest has
 to be the same.
-The [key of the machine code](../src/compiler/kept_code.puck) is of the steps after that, and of what
+The [key of the machine code](../src/compiler/cache/cached_code.puck) is of the steps after that, and of what
 code may ask of the functions, tables and system calls that these name. Making it sees no more than
 that of the rest of the module. The pack also has the times that decide which loops run on several
 cores, each under all the code that the turns of the loop reach. A trial of such a loop takes functions
 from the same pack. What decides which calls get a copy of the function that they call is
-[kept for all](#functions-inside-of-others).
+[cached for all](#functions-inside-of-others).
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
 A page of the reference is one more product of the same store. Its key is of
@@ -158,9 +158,9 @@ source = SHA-256(tag("puck.source.v3") ‖ u32 instances ‖ {module, text numbe
 
 `numbers` are the [number inputs](lang.md#8-worlds) that the world gives, and the names behind them are those
 of the inputs, of the number inputs and of what other worlds ask for. A root is one of the names above with the number
-that its declaration got. `order` has the scripts and the passes of each module as they stand in it, by their numbers. The declarations follow in the order in which they were met. Extent 1 is the head of a
-function alone, as an input asks for it, and 2 is all of it. Behind them come the letters that count of declarations and
-of variables. Each part of `words` begins with a byte:
+that its declaration got. `order` has the scripts and the passes of each module as they stand in it, by their numbers.
+The declarations follow in the order in which they were met. Extent 1 is the head of a function alone, as an input asks
+for it, and 2 is all of it. Behind them come the letters that count of declarations and of variables. Each part of `words` begins with a byte:
 
 | | What it is | What follows |
 |---|---|---|
@@ -349,8 +349,8 @@ the calling function dearer by more than 15 percent and by more than a cycle.
 - The calls that are the least work to weigh come first, until that is a sixteenth of the size of the program and 4096
   steps more. A call in a loop counts as half the work, and so does one that hands over four arguments or more. So most
   calls of a world are weighed, and of a large program about one in twenty-five. A build says how many
-  with `PUCK_KEPT=1`.
-- A price is kept under the code of both functions, for all commands and beside what is known of the lines with `=>`.
+  with `--cache-report`.
+- A price is cached under the code of both functions, for all commands and beside what is known of the lines with `=>`.
   The [seed](../bootstrap/seed/README.md) has those of the library, the node, the launcher, the compiler and the worlds
   of the checkout.
 - The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
