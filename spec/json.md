@@ -210,9 +210,10 @@ target and in a constant, and costs what the same code by hand does.
   asks for. A `/` and all beyond ASCII stand as they are.
 - **In lines** with `Writer.indent`: each member and element on a line of its own, and a blank behind the colon.
 - **Canonical** by `write_canonical`, as RFC 8785 has it: the names in the order of their units of UTF-16 and the numbers as
-  JavaScript writes them, so that a digest or a signature can be made of it. A whole number that is not the same with 64 bits
-  and a floating point, such as 2^53 + 1, is a fault (`outside`), and so is one of more than 17 digits: they belong into a
-  text. So no two values that a type tells apart have one form.
+  JavaScript writes them, so that a digest or a signature can be made of it. A whole number is taken if the shortest
+  decimal of the nearest binary64 is the same number: all up to 2^53 are, and 10^17 is. Any other is a fault (`outside`)
+  and belongs into a text, such as 2^53 + 1 and 2^56, for which JavaScript writes 72057594037927940. So no two values that a
+  type tells apart have one form.
 - **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
 
 The same value gives the same bytes on every machine and target.

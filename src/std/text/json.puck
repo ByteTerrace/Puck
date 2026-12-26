@@ -64,7 +64,8 @@ export fn write(w: &Writer, value: T) -> bool where T in data { }
 
 /// Writes [value] in the canonical form of RFC 8785: without blanks, with the names of each object in order, and with
 /// the numbers as JavaScript writes them. So one value has one text everywhere, of which a digest or a signature can be
-/// made. Returns `false` for a number that is not the same with 64 bits and a floating point, such as one past 2^53.
+/// made. A whole number is taken if the shortest decimal of the nearest binary64 is the same number, as with all up to
+/// 2^53 and with 10^17. Returns `false` for any other, such as 2^53 + 1 and 2^56, which belong into a text.
 export fn write_canonical(w: &Writer, value: T) -> bool where T in data { }
 
 /// Returns the value that [text] is, for a constant, which it is all of. The text is one in quotes or a file beside the
@@ -1346,10 +1347,11 @@ workload(digits: u32) {
   put_number(&w, 0, Texts.decimal(digits, stack([u8; Texts.longest_number])))
 }
 
-// Writes the number that [digits] are as RFC 8785 has it, which is as the language JavaScript writes the nearest number
-// with 64 bits. A number with a point or an exponent is rounded to that, as long as it has no more than the 17 digits
-// that such a number needs at most. Any other that is not the same, such as a whole one past 2^53, is a fault and belongs
-// into a text: two documents that say different things would else have one form, and one signature.
+// Writes the number that [digits] are as RFC 8785 has it, which is as the language JavaScript writes the nearest
+// binary64: its shortest decimal. A number with a point or an exponent is rounded to that, as long as it has no more than
+// the 17 digits that such a number needs at most. Any other has to be the same number as that decimal. So 10^17 is taken,
+// and 2^56 is not, whose decimal is 72057594037927940. It belongs into a text: two documents that say different things
+// would else have one form, and one signature.
 positional fn put_canonical(w: &Writer, at: u64, digits: [u8]) -> u64 {
   let own = Decimals.read(digits, 0)
   let bits = Decimals.bits_of(digits, own, Decimals.double) else {
@@ -1491,6 +1493,21 @@ example {
   c.used = c.put_whole(0, 9007199254740992u64)
   c.written() == "9007199254740992"
   c.put_whole(0, 9007199254740993u64) != 0 and c.fault == .outside
+}
+
+// A whole number has a canonical form if the shortest decimal of the nearest binary64 is the same number. How many digits
+// it has does not decide that, nor whether a binary64 holds it: one does hold 2^56 and 2^63.
+fn has_canonical_form(value: u64) -> bool {
+  let w = stack(Writer(to = stack([u8; 100]), is_canonical = true))
+  w.used = w.put_whole(0, value)
+  let text = w.written() else { return false }
+  return text == Texts.decimal(value, stack([u8; Texts.longest_number]))
+}
+
+example {
+  has_canonical_form(value = 100000000000000000) and has_canonical_form(value = 9007199254740991)
+  not has_canonical_form(value = 9007199254740993) and not has_canonical_form(value = 100000000000000001)
+  not has_canonical_form(value = 1 << 56) and not has_canonical_form(value = 1 << 63)
 }
 
 // ---- A few values of a long text
