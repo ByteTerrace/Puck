@@ -1,0 +1,267 @@
+/// Programs that this one starts and talks with over pipes, programs that outlive this one, and whether a process is
+/// still the one that somebody wrote down (mirrors `children/win/children.puck`). [Os] runs a program and waits for it,
+/// which most need. A path ends with a NUL, and each argument too. Raw because the system takes addresses.
+raw module Children
+import Bytes
+import Os
+import Texts
+
+foreign sysv "libc.so.6" {
+  fn sys_pipe2(fds: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+  fn sys_fork() -> i32 as "fork" version "GLIBC_2.2.5"
+  fn sys_execv(path: ptr, argv: ptr) as "execv" version "GLIBC_2.2.5"
+  fn sys_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+  fn sys_waitpid(pid: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+  fn sys_kill(pid: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
+  fn sys_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
+  fn sys_chdir(path: ptr) -> i32 as "chdir" version "GLIBC_2.2.5"
+  fn sys_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+  fn sys_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn sys_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+  fn sys_close(fd: i32) as "close" version "GLIBC_2.2.5"
+  fn sys_setsid() -> i32 as "setsid" version "GLIBC_2.2.5"
+  fn sys_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
+  fn sys_getppid() -> i32 as "getppid" version "GLIBC_2.2.5"
+  fn sys_prctl(option: i32, ...) -> i32 as "prctl" version "GLIBC_2.2.5"
+  fn sys_signal(signal: i32, handler: ptr) -> ptr as "signal" version "GLIBC_2.2.5"
+  fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+  fn sys_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+}
+
+/// A program that runs with pipes for its standard input and output. All that it starts belongs to it, and ends with
+/// [end_all]. If this process ends before that, the program ends too, and what it started may go on.
+export struct Child {
+  process: u32 = 0   /// Its number,
+  started: u64 = 0   /// and when it began, by which [started_at] tells it from a later one with the same number.
+  input: u64 = 0     /// What is written here it reads. [Os.close] tells it that nothing more comes.
+  output: u64 = 0    /// What it writes is read here.
+  is_over: bool = false  // Whether it has ended,
+  code: u32 = 0          // and with what.
+}
+
+/// A process that outlives this one.
+export struct Started {
+  process: u32
+  started: u64
+  is_apart: bool    /// Whether it also outlives a job that this process is in. Linux has none.
+}
+
+const kill: i32 = 9
+
+// The most arguments of a program.
+const most_arguments: u32 = 255
+
+// Puts the program at [path] and [arguments] where execv wants them. Returns `false` if there are too many.
+positional fn put_arguments(path: ptr, arguments: [u8], to: &[ptr; most_arguments + 2]) -> bool {
+  to[0] = path
+  var rest = arguments
+  for i in 1..=most_arguments {
+    if length(rest) == 0 { return true }
+    to[i] = address(rest)
+    rest = rest[Bytes.c_string_length(text = address(rest), limit = greatest(u32)) + 1..] else { return true }
+  }
+  return length(rest) == 0
+}
+
+// What a new process does that has its files where they belong: it becomes the program, or writes why not to [told].
+positional fn become(folder: ptr, path: ptr, argv: ptr, told: i32) {
+  if sys_chdir(path = folder) == 0 {
+    // All files but the first three close with what follows: close_range with CLOSE_RANGE_CLOEXEC.
+    let _ = sys_syscall(436, 3, u64(greatest(u32)), 4)
+    sys_execv(path = path, argv = argv)
+  }
+  let _ = sys_write(fd = told, bytes = sys_errno(), count = 4)
+  sys_exit_now(code = 127)
+}
+
+// Reads from the pipe [told] whether [process] became its program. If not, this waits for it and has [Os.last_error]
+// say why.
+positional fn became(process: i32, told: i32) -> bool {
+  let why = stack(8)
+  let count = sys_read(fd = told, bytes = why, count = 4)
+  sys_close(fd = told)
+  if count != 4 { return true }
+  let _ = sys_waitpid(pid = process, status = stack(8), options = 0)
+  store(u32, sys_errno(), load(u32, why))
+  return false
+}
+
+/// Starts the program at [path] with [arguments] in [folder], and has it write its errors to the file [errors]. Returns
+/// `false` if Linux does not start it ([Os.last_error]). Otherwise [end_all] has to follow. The thread that calls this
+/// has to live as long as the program: Linux ends the program with it.
+export positional fn start(path: ptr, arguments: [u8], folder: ptr, errors: u64, to: &Child) -> bool {
+  to = Child()
+  let argv = stack([ptr; most_arguments + 2])
+  if not put_arguments(path, arguments, argv) { return false }
+  let reads = stack(8)
+  let writes = stack(8)
+  let told = stack(8)
+  for ends in stack([reads, writes, told]) { if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return false } }    // O_CLOEXEC
+  // PR_SET_CHILD_SUBREAPER: what loses its parent below this process becomes a child of it, so [end_all] finds it.
+  let _ = sys_prctl(36, 1, 0, 0, 0)
+  // SIG_IGN for SIGPIPE: a program that ended reads no more, and [Os.write] says that. The program gets SIG_DFL.
+  let _ = sys_signal(signal = 13, handler = ptr(1))
+  let own = sys_getpid()
+  let process = sys_fork()
+  if process == 0 {
+    let _ = sys_signal(signal = 13, handler = null)
+    // A session of its own, without a terminal, and PR_SET_PDEATHSIG for the end of this process.
+    let _ = sys_setsid()
+    let _ = sys_prctl(1, kill, 0, 0, 0)
+    if sys_getppid() != own { sys_exit_now(code = 127) }
+    let _ = sys_dup2(from = load(i32, reads), to = 0)
+    let _ = sys_dup2(from = load(i32, writes + 4), to = 1)
+    let _ = sys_dup2(from = descriptor(errors), to = 2)
+    become(folder, path, address(argv), load(i32, told + 4))
+  }
+  sys_close(fd = load(i32, reads))
+  sys_close(fd = load(i32, writes + 4))
+  sys_close(fd = load(i32, told + 4))
+  if process < 0 or not became(process, load(i32, told)) {
+    sys_close(fd = load(i32, reads + 4))
+    sys_close(fd = load(i32, writes))
+    return false
+  }
+  to.process = wrap(u32(process))
+  to.started = started_at(to.process) else 0
+  to.input = file_of(load(i32, reads + 4))
+  to.output = file_of(load(i32, writes))
+  return true
+}
+
+// Files are counted from 1 on ([Os]).
+positional fn file_of(descriptor: i32) -> u64 { return u64(max(descriptor, 0)) + 1 }
+positional fn descriptor(file: u64) -> i32 { return wrap(i32(wrap(u32(wrap(file - 1))))) & 0x7FFFFFFF }
+
+// What the status of a process that ended says: its code, or 128 and the signal, as a shell does.
+positional fn code_of(status: u32) -> u32 {
+  return if status & 0x7F != 0 then 128 + (status & 0x7F) else (status >> 8) & 255
+}
+
+example { code_of(0) == 0 and code_of(0x300) == 3 and code_of(9) == 137 }
+
+positional fn is_reaped(c: &Child, options: i32) -> bool {
+  if c.is_over { return true }
+  let status = stack(8)
+  let got = sys_waitpid(pid = wrap(i32(c.process)), status = status, options = options)
+  if got == 0 or (got < 0 and Os.last_error() == 4) { return false }
+  c.is_over = true
+  c.code = if got < 0 then 0xFFFFFFFF else code_of(load(u32, status))
+  return true
+}
+
+/// The code that [c] ended with, 128 and the signal if one ended it, or `none` while it runs. What it started may still
+/// run.
+export positional fn ended(c: &Child) -> u32? { return if is_reaped(&c, 1) then c.code else none }      // WNOHANG
+
+/// Ends [c] and all that it started, and gives back what it took but for [Child.input] and [Child.output]. Returns the
+/// code that the program ended with, which is 137 if this ended it. This process must have started nothing else.
+export positional fn end_all(c: &Child) -> u32 {
+  if not is_reaped(&c, 1) {
+    let _ = sys_kill(pid = wrap(i32(c.process)), signal = kill)
+    while not is_reaped(&c, 0) bound greatest(u32) { }
+  }
+  // What a process that ended had started is a child of this one then, also in a session of its own.
+  for _ in 0..1000 {
+    let own = stack(Below(parent = wrap(u32(sys_getpid())), count = 0))
+    let _ = Os.each_directory(path = "/proc", given = address(own), visit = address(end_below))
+    while sys_waitpid(pid = -1, status = stack(8), options = 1) > 0 bound greatest(u32) { }
+    if own.count == 0 { break }
+    Os.sleep_ms(milliseconds = 2)
+  }
+  return c.code
+}
+
+struct Below { parent: u32 count: u32 }
+
+fn end_below(given: ptr, name: ptr) {
+  let own = &Below(given)
+  let process = Texts.parse_u64(text = Bytes.borrow_c_string(p = name)) else { return }
+  if process == 0 or process > 0x7FFFFFFF { return }
+  let told = stat(u32(process))
+  if not told.is_there or told.parent != own.parent { return }
+  sat(own.count += 1)
+  let _ = sys_kill(pid = i32(process), signal = kill)
+}
+
+/// Starts the program at [path] with [arguments] in [folder], in a session of its own and with nothing of this process:
+/// it goes on when this one ends. Returns `none` if Linux does not start it.
+export positional fn detach(path: ptr, arguments: [u8], folder: ptr) -> Started? {
+  let argv = stack([ptr; most_arguments + 2])
+  if not put_arguments(path, arguments, argv) { return none }
+  let told = stack(8)
+  if sys_pipe2(fds = told, flags = 0x80000) != 0 { return none }
+  let nothing = sys_open("/dev/null", 0x80002)
+  let process = sys_fork()
+  if process == 0 {
+    let _ = sys_setsid()
+    for k in 0..3 { let _ = sys_dup2(from = nothing, to = k) }
+    become(folder, path, address(argv), load(i32, told + 4))
+  }
+  sys_close(fd = load(i32, told + 4))
+  if nothing >= 0 { sys_close(fd = nothing) }
+  if process < 0 or not became(process, load(i32, told)) { return none }
+  let number = wrap(u32(process))
+  return Started(process = number, started = started_at(number) else 0, is_apart = true)
+}
+
+// What `/proc` says of a process.
+struct Stat { is_there: bool = false ended: bool = false parent: u32 = 0 started: u64 = 0 }
+
+positional fn stat(process: u32) -> Stat {
+  let path = stack(Texts.Writer(to = stack([u8; 40])))
+  path.write("/proc/")
+  path.write_number(process)
+  path.write("/stat")
+  let file = Os.open_read(path = address(path.to))
+  if file == 0 { return Stat() }
+  let bytes = stack([u8; 1024])
+  let count = Os.read(file = file, to = bytes) else 0
+  Os.close(file = file)
+  return stat_of(bytes[0..count] else "")
+}
+
+// The name of the program stands in parentheses, and can hold any of them itself.
+positional fn stat_of(text: [u8]) -> Stat {
+  var from: u64 = 0
+  for i in 0..length(text) { if text[i] == ')' { from = i + 2 } }
+  let fields = text[from..] else ""
+  if from == 0 or fields == "" { return Stat() }
+  let state = fields[0] else 'X'
+  let parent = Texts.parse_u64(text = Texts.nth_part(fields, ' ', 1)) else 0
+  return Stat(
+    is_there = true,
+    ended = state == 'Z' or state == 'X',
+    parent = u32(min(parent, greatest(u32))),
+    started = Texts.parse_u64(text = Texts.nth_part(fields, ' ', 19)) else 0,
+  )
+}
+
+example {
+  let told = stat_of("71 (a ) b) S 7 71 71 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 4242 1 1")
+  told.is_there and not told.ended and told.parent == 7 and told.started == 4242
+  stat_of("71 (a) Z 7 71").ended and not stat_of("").is_there
+}
+
+/// The number of this process.
+export fn own_process() -> u32 { return wrap(u32(sys_getpid())) }
+
+/// When the process with the number [process] began, or `none` if none runs with that number. Two processes that had
+/// the same number one after the other began at different times. It means nothing on another machine.
+export positional fn started_at(process: u32) -> u64? {
+  let told = stat(process)
+  return if told.is_there and not told.ended then told.started else none
+}
+
+/// Ends the process with the number [process] if it is the one that began at [started], and nothing that it started.
+export positional fn end_same(process: u32, started: u64) {
+  if process == 0 or process > 0x7FFFFFFF or started_at(process) != started { return }
+  let _ = sys_kill(pid = i32(process), signal = kill)
+  for _ in 0..500 {
+    if started_at(process) != started { return }
+    Os.sleep_ms(milliseconds = 10)
+  }
+}
+
+/// Has [Os.warn], and what tells of a fault, write to [file] from now on, which stays open.
+export positional fn say_errors_to(file: u64) { let _ = sys_dup2(from = descriptor(file), to = 2) }

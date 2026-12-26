@@ -151,9 +151,9 @@ positional fn wide(text: ptr, to: &[u16]) -> ptr {
   return address(to)
 }
 
-// Converts a UTF-8 path to UTF-16 replacing '/' with '\\' (required by \\?\ paths). Returns unit count including NUL, or 0
-// and says that it is no path ([last_error]).
-positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
+/// Converts a UTF-8 path to UTF-16 replacing `/` with `\\` (required by extended paths). Returns unit count including
+/// NUL, or 0 and says that it is no path ([last_error]).
+export positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
   if wide(text, &to) == null {
     SetLastError(code = if Bytes.c_string_length(text = text, limit = 1024) >= 1024 then too_long else 123)
     return 0
@@ -889,14 +889,19 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   if to != 0 and SetHandleInformation(handle = ptr(to), mask = 1, flags = 1) == 0 { return none }
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
-  let line = reserve(bytes = 32768 + 65536)
+  let line = reserve(bytes = line_bytes)
   if line == null { return none }
   let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to, started = started)
   release(at = line)
   return code
 }
 
-fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+/// The bytes that [command_line] works in.
+export const line_bytes: u64 = 32768 + 65536
+
+/// Writes the command line that starts the program at [path] with [arguments], each NUL-terminated and of at most 4,095
+/// bytes, into the [line_bytes] at [line]. Returns where it lies in UTF-16, or null if it is too long.
+export fn command_line(line: ptr, path: ptr, arguments: [u8]) -> ptr {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
   while length(rest) > 0 and at < 32766 bound 32768 {
@@ -904,10 +909,14 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
     at = quote(line = line, from = at + 1, text = address(rest))
     rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
   }
-  if at >= 32766 { return none }
+  if at >= 32766 { return null }
   store(u8, line + at, '\0')
+  return wide(line, view_from_pointer(&[u16], line + 32768, 32767))
+}
+
+fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   let application = stack([u16; 1024])
-  let command = wide(line, view_from_pointer(&[u16], line + 32768, 32767))
+  let command = command_line(line = line, path = path, arguments = arguments)
   if command == null or path_units(path, application) == 0 { return none }
   // STARTUPINFOW with STARTF_USESTDHANDLES, then standard input, output and error.
   let startup = stack(104)
