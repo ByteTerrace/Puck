@@ -3,16 +3,18 @@
 /// Each of the three threads that change the set has numbers of its own, of which it knows at any time whether they are
 /// in, and all of them add and remove a few that they share. Numbers of all kinds lie in the same words. In each round
 /// the threads first do so in any order, and then all do the same last thing to each shared number. So the numbers in
-/// the set are known at the end of a round. The module is `raw` because the set lies in memory that threads share.
+/// the set are known at the end of a round. Each thread also counts how often it was told that it added or removed a
+/// number. Together that is once more added than removed for each that is in, and as often for any other. The module is
+/// `raw` because the set lies in memory that threads share.
 raw module SetTrials
 import AtomicBitSets
-import BitWords
+import BitSets
 import Bytes
 import Crews
 
 /// The threads that change the set.
 export const changers: u32 = 3
-const most: u32 = AtomicBitSets.most
+const most: u32 = 4096      // as many as the scheduler has worlds
 // The changes of a thread in a round.
 const changes: u32 = 4000
 // From this number on nobody ever adds one, so that whole words stay as they were.
@@ -28,12 +30,13 @@ export struct Counts { rounds: u64 changes: u64 walks: u64 found: u64 apart: [u6
 /// What the threads of this trial share.
 export struct Trial {
   crew: Crews.Crew
-  set: AtomicBitSets.Set
+  set: AtomicBitSets.Set(most)
   round: u64                                   // from 1 on
   is_last: bool                                // the round that ends now is the last one
   changing: u32                                // the threads that still change something in this round
   said: [u64; most]                            // by number, the round in which a thread was about to add it
-  own: [[u64; 64]; changers]                   // which of its own numbers each has in the set
+  own: [BitSets.Set(most); changers]           // which of its own numbers each has in the set
+  added: [[i32; most]; changers]               // by number, how often each added it less how often it removed it
   counts: [Counts; Crews.most]
 }
 
@@ -107,7 +110,7 @@ fn note(t: &Trial, what: [u8]) { if what != "" { Crews.wrong(&t.crew, what) } }
 
 // Makes the set anew while nobody else is at it, so that each word gets its first member again.
 fn prepare(t: &Trial) {
-  Bytes.fill(to = address(t.set), value = 0, count = size(AtomicBitSets.Set))
+  Bytes.fill(to = address(t.set), value = 0, count = size(AtomicBitSets.Set(most)))
   wrap(t.round += 1)
   t.changing = changers
   for number in 0..most {
@@ -121,7 +124,9 @@ fn prepare(t: &Trial) {
 // Changes the set for a round. This and the three behind it return what was wrong, or an empty text.
 fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
   let own = &t.own[place]
-  Bytes.fill(to = address(own), value = 0, count = size([u64; 64]))
+  own.clear()
+  let added = &t.added[place]
+  for number in 0..most { added[number] = 0 }
   var chance = hash(t.round, place)
   for turn in 0..changes {
     chance = hash(chance, turn)
@@ -131,9 +136,24 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
     let on = chance & 4 == 0
     let number: u32 in 0..most = row * 8 + (if is_own then place else 3 + u32((chance >> 3) & 1))
     if on { t.said[number] = t.round }
-    t.set.put(number = number, on = on)
+    match if is_own then turn % 4 else 0 {
+      1 { if t.set.contains(number) != on { t.set.flip(number) } }
+      2 { t.set.set(number = number, on = on) }
+      // One number of a word, by the masks of a range.
+      3 {
+        if on { t.set.add_range(at = number, count = 1) } else { t.set.remove_range(at = number, count = 1) }
+      }
+      else {
+        // Of the shared ones nobody else may be told the same.
+        if on {
+          if t.set.add(number) { wrap(added[number] += 1) }
+        } else if t.set.remove(number) {
+          wrap(added[number] -= 1)
+        }
+      }
+    }
     if is_own {
-      BitWords.set(of = own, number = number, on = on)
+      own.set(number = number, on = on)
       if t.set.contains(number) != on { return "a thread does not find what it did to a number of its own" }
     }
     if turn % 1000 == 999 {
@@ -145,7 +165,11 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
   for number in 0..most {
     if kind_of(number = number) == .shared {
       t.said[number] = t.round
-      t.set.put(number = number, on = ends_in(number = number, round = t.round))
+      if ends_in(number = number, round = t.round) {
+        if t.set.add(number) { wrap(added[number] += 1) }
+      } else if t.set.remove(number) {
+        wrap(added[number] -= 1)
+      }
     }
   }
   return ""
@@ -154,31 +178,34 @@ fn change(t: &Trial, mine: &Counts, place: u32 in 0..changers) -> [u8] {
 // Whether a walk finds of the numbers of the thread at [place] just those that it has in the set.
 fn compare(t: &Trial, place: u32 in 0..changers) -> [u8] {
   let own = &t.own[place]
-  let walk = stack(AtomicBitSets.Walk)
-  var wanted = BitWords.first(of = own) else most
-  while t.set.next(&walk) bound most {
-    if kind_of(number = walk.at) != .own or walk.at & 7 != place { continue }
-    if walk.at != wanted { return "a walk of a thread misses a number of its own, or has one too many" }
-    wanted = BitWords.next(of = own, after = walk.at) else most
+  var next: u32 = 0
+  var wanted: u32 = 0     // The first number that its own set still has to be asked for.
+  for _ in 0..most {
+    let number = t.set.first_from(next) else { break }
+    next = number + 1
+    if kind_of(number = number) != .own or number & 7 != place { continue }
+    let own_one = own.first_from(wanted) else { return "a walk of a thread has a number of its own too many" }
+    if number != own_one { return "a walk of a thread misses a number of its own, or has one too many" }
+    wanted = number + 1
   }
-  if wanted != most { return "a walk of a thread misses the last of its own numbers" }
+  if own.first_from(wanted) != none { return "a walk of a thread misses the last of its own numbers" }
   return ""
 }
 
 // Walks over the set while others change it.
 fn walk(t: &Trial, mine: &Counts) -> [u8] {
-  let walk = stack(AtomicBitSets.Walk)
-  var from: u32 = 0
+  var next: u32 = 0
   var always: u32 = 0
-  while t.set.next(&walk) bound most {
-    if walk.at < from { return "a walk goes back" }
-    from = walk.at + 1
+  for _ in 0..most {
+    let number = t.set.first_from(next) else { break }
+    if number < next { return "a walk goes back" }
+    next = number + 1
     wrap(mine.found += 1)
-    match kind_of(number = walk.at) {
+    match kind_of(number = number) {
       never { return "a walk finds a number that nobody added" }
       always { wrap(always += 1) }
       own, shared {
-        if t.said[walk.at] != t.round {
+        if t.said[number] != t.round {
           return "a walk finds a number, and not what its thread wrote before it added that"
         }
       }
@@ -198,7 +225,7 @@ fn check(t: &Trial) -> [u8] {
   var members: u32 = 0
   for number in 0..most {
     let is_in = match kind_of(number = number) {
-      own { BitWords.contains(of = t.own[(number & 7) % changers], number = number) }
+      own { t.own[(number & 7) % changers].contains(number) }
       shared { ends_in(number = number, round = t.round) }
       always { true }
       never { false }
@@ -207,9 +234,14 @@ fn check(t: &Trial) -> [u8] {
       return "at the end of a round the set is not what was done to it"
     }
     if is_in { wrap(members += 1) }
+    if kind_of(number = number) == .shared {
+      let times = sum(for place in 0..changers { i64(t.added[place][number]) })
+      if times != (if is_in then 1 else 0) { return "two threads were told that they added or removed the same number" }
+    }
   }
-  let walk = stack(AtomicBitSets.Walk)
-  while t.set.next(&walk) bound most { wrap(members -= 1) }
-  if members != 0 { return "at the end of a round a walk finds more or fewer numbers than the set has" }
+  if t.set.count() != members { return "at the end of a round the set counts more or fewer numbers than it has" }
+  var found: u32 = 0
+  t.set.each(do = (number) { if t.set.contains(number) { wrap(found += 1) } })
+  if found != members { return "at the end of a round a walk finds more or fewer numbers than the set has" }
   return ""
 }

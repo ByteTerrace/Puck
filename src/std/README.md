@@ -164,12 +164,13 @@ Which of two neighbours to take:
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
-  changed, or which places are taken, of which `first_absent` gives the first free one. They go over their numbers up
-  and down, take or ask many that follow each other, and unite, intersect, subtract and compare whole sets, several words
-  at a time. What would put a number where there is no word for it needs an `else`.
-- [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
-  walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
-  `first_absent` for the least number that is not in the set.
+  changed, or which places are taken, of which `first_absent` gives the first free one. `BitSets.Set(361)` lies in state
+  and takes a number of the type `u32 in 0..361` without a check. They go over their numbers up and down, take or ask
+  many that follow each other, and unite, intersect, subtract and compare whole sets, several words at a time.
+  [BitWords](collections/bitwords.puck) does the same with a view of `u64`, for a set whose size only the program knows.
+  There a number that may have no word needs an `else`.
+- [Atomic bit sets](collections/atomicbitsets.puck) for the same sets where several threads change and walk them without a
+  lock. `add` and `remove` tell which thread made the change.
 - [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
   the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
   `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the

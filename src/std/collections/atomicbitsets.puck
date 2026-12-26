@@ -1,214 +1,769 @@
-/// Threads can update and scan sets of integers from 0 through 4,095 without a lock. Use [clear] only when no other
-/// thread is modifying the set.
+/// Bit sets that threads change and read without a lock. A set stores the numbers below a fixed count using one bit per
+/// possible value, and its operations have the names and arguments of those in [BitSets].
 ///
-///     let seen = stack(AtomicBitSets.Set)        // or a field of what the threads share
-///     seen.add(70)
-///     if seen.contains(70) { ... }
-///     let walk = stack(AtomicBitSets.Walk)
-///     while seen.next(&walk) bound AtomicBitSets.most { ... walk.at ... }
+///     awake: AtomicBitSets.Set(4096)                  // a field of what the threads share
 ///
-/// A walk reads the shared set as it goes. Give each reader its own [Walk]. For example, if a walk has just yielded 70,
-/// adding 65 cannot make it go back, but adding 75 can affect the next step.
+///     if awake.add(70) { ... }                        // this thread added 70, and no other did
+///     if awake.contains(70) { ... }
+///     awake.each(do = (number) { ... })
 ///
-/// Writers retry when another thread changes the same word. They can fault if contention exhausts the loop bound of
-/// 4,294,967,295 attempts.
+/// Each change of one number is a single atomic step on one word. Of several threads that add the same number exactly
+/// one gets `true` from [add]. On x86-64 a call that ignores this result is one locked instruction. One that uses it
+/// exchanges the word again until no other thread changed it in between. [add] also publishes. A thread that sees the
+/// number finds what the adding thread wrote before it added that.
 ///
-/// For single-threaded use, [BitSets] provides similar operations with caller-selected capacity, comparisons and set
-/// algebra. This module is `raw` because threads share its storage.
+/// No other operation is one step. A scan reads one word after the other and works on numbers that others add or remove
+/// meanwhile, so its answer need not have been true at any one moment. That applies to [is_empty], [count], [equal],
+/// [intersects], [is_subset], [intersection_count], the searches and the range queries. A change of many numbers, such
+/// as [add_range], [union_with] or [clear], goes word by word. Other threads can see half of it. Each word changes in
+/// one step, so what they do to its other numbers stays. Synchronize separately if you need one picture of the whole
+/// set.
+///
+/// A set for `N` numbers takes `N / 64` words of 64 bits, rounded up. That is 8 bytes for up to 64 numbers and 64 bytes
+/// for 512. A larger set has summary words in addition, one bit per word of the set: 520 bytes in total for 4,096
+/// numbers. Bit `k` of the summary means that word `k` has had a member at some time. A walk skips the words that never
+/// had one: [each], [first], [next], [first_from], [is_empty] and [clear] do. A set bit promises no member, because the
+/// word can have become empty again.
+///
+/// The bit is never cleared. Suppose that a thread takes the last member out of a word and then clears the bit. Another
+/// thread can put a member there just before that, find the bit still set and leave it. The first thread then clears
+/// it, and every later walk skips a number that is in the set. So the summary saves work only while high words stay
+/// unused, as when slots are taken from the lowest one on. After every word has had a member, a walk reads them all. To
+/// start afresh, zero the set while no other thread uses it.
+///
+/// A set of up to 512 numbers has no summary because its words fit in one cache line, which a walk loads in any case.
+///
+/// Use [BitSets] for a set that one thread changes at a time. It is faster, and `==` compares two of its sets. This
+/// module is `raw` because threads share its storage.
 raw module AtomicBitSets
-import BitWords
+import BitSets
 
-const all: u64 = 0xffffffffffffffff
-// Retry a failed compare-and-exchange while another writer changes the same word. Use the largest u32 loop bound.
-const patience: u32 = 0xffffffff
+const all_bits: u64 = greatest(u64)
+// The most numbers that a set can have without summary words.
+const dense: u32 = 512
 
-/// A set can contain up to 4,096 numbers, starting at zero. One summary word covers 64 words of 64 bits each.
-export const most: u32 = 4096
+/// The largest number of possible values, as in [BitSets].
+export const most: u32 = BitSets.most
 
-/// A shared bit set that starts empty when zero-initialized. Use the operations here to access its fields.
+/// A shared set of the numbers below `N`. It starts empty when zero-initialized. Use the operations here to access it.
 export struct Set {
-  /// One bit per word that has ever held a member. A set bit can indicate an empty word.
-  blocks: u64          // Never clear a summary bit. A racing add could otherwise become invisible to walks.
-  /// Membership bits. Number `n` occupies bit `n % 64` in word `n / 64`.
-  words: [u64; 64]
+  /// Membership bits, followed by the summary in sets of more than 512 numbers. Number `n` occupies bit `n % 64` in
+  /// word `n / 64`. Word `k` of these has bit `k % 64` in summary word `k / 64`.
+  words: [u64; (N + 63) / 64 + (N + 4095) / 4096 * min((N - 1) / dense, 1)]
+} where N in 1..=most
+
+fn bit(number: u32) -> u64 { return 1 << u64(number & 63) }
+
+// The bits at [number] and above in its word.
+fn from_bit(number: u32) -> u64 { return all_bits << u64(number & 63) }
+
+// The bits of word [at] that belong to the numbers from [first] through [last], which reach into it.
+fn part(at: u32, first: u32, last: u32) -> u64 {
+  return (if at == first / 64 then from_bit(number = first) else all_bits)
+      & (if at == last / 64 then all_bits >> u64(63 - (last & 63)) else all_bits)
 }
 
-/// The position of one ascending scan. Start with a zeroed walk and keep a separate walk for each reader.
-export struct Walk {
-  at: u32 in 0..most       /// The member found by the last successful [next].
-  /// The first number still eligible for the scan, or [most] when exhausted.
-  from: u32 in 0..=most
+// The summary words, or none in a set that is dense enough without them.
+fn summary(of: &Set(N)) -> &[u64] where N in 1..=most { return &of.words[(N + 63) / 64..] }
+
+// Every word is read as one that other threads write. Whoever sees a number sees what was written before it was added.
+fn word(of: &Set(N), at: u32 in 0..(N + 63) / 64) -> u64 where N in 1..=most {
+  return load_acquire(u64, address(of.words[at]))
 }
 
-fn bit(number: u32 in 0..most) -> u64 { return 1 << (number & 63) }
-
-/// Adds [number] and publishes prior writes to a reader that observes the addition. If the bit was already set, a
-/// reader cannot tell which addition it observed. Use separate synchronization to signal a fresh update in that case.
-export fn add(to: &Set, number: u32 in 0..most) {
-  gain(at = address(to.words[number >> 6]), bits = bit(number = number))
-  gain(at = address(to.blocks), bits = 1 << (number >> 6))
-}
-
-/// Removes [number] if present. If this call observes the addition, the removing thread sees the writes that preceded
-/// it.
-export fn remove(from: &Set, number: u32 in 0..most) {
-  let at = address(from.words[number >> 6])
-  var seen = atomic_add(u64, at, 0)
-  while seen & bit(number = number) != 0 bound patience {
-    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = seen & ~bit(number = number))
-    if was == seen { return }
-    seen = was
+// Notes in the summary that word [at] has had a member. The word is written before that, so a walk that sees the bit sees
+// the member. The bit is read first because it is set as a rule, and reading leaves its cache line with all threads.
+fn note(of: &Set(N), at: u32 in 0..(N + 63) / 64) where N in 1..=most {
+  let blocks = summary(of = &of)
+  let block = u64(at) / 64
+  if block >= length(blocks) { return }
+  if load_acquire(u64, address(blocks[block])) & bit(number = at) == 0 {
+    atomic_or(u64, address(blocks[block]), bit(number = at))
   }
 }
 
-fn gain(at: ptr, bits: u64) {
-  var seen = atomic_add(u64, at, 0)
-  while seen & bits != bits bound patience {
-    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = seen | bits)
-    if was == seen { return }
-    seen = was
+// The first word from [from] on that may have a member, or the number of words if there is none.
+fn used_word(of: &Set(N), from: u32 in 0..=(N + 63) / 64) -> u32 in 0..=(N + 63) / 64 where N in 1..=most {
+  let blocks = summary(of = &of)
+  if length(blocks) == 0 { return from }
+  let first = u64(from) / 64
+  for block in first..length(blocks) {
+    let some = load_acquire(u64, address(blocks[block]))
+        & (if block == first then from_bit(number = from) else all_bits)
+    if some != 0 {
+      // Only a word of the set has a bit, so this is the first one that a walk has to read.
+      return min(64 * block + tzcnt(some), (N + 63) / 64)
+    }
   }
+  return (N + 63) / 64
+}
+
+// ---- One number
+
+/// Adds [number]. Returns `true` if this call added it and `false` if it was a member. A caller can ignore the result.
+///
+/// The step writes the word even if the bit is set. That matters when a thread writes data, adds a number to announce
+/// it and finds the number there, while another thread removes the number and then reads the data. The removing thread
+/// either sees that data or leaves the number in the set. A thread that finds a number cannot tell which addition it
+/// sees.
+export fn add(to: &Set(N), number: u32 in 0..N) -> bool extra where N in 1..=most {
+  let was = atomic_or(u64, address(to.words[number / 64]), bit(number = number))
+  note(of = &to, at = number / 64)
+  return was & bit(number = number) == 0
+}
+
+workload(seed: u64, number: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  add(to = &set, number = number)
+}
+
+/// Removes [number]. Returns `true` if this call removed it and `false` if it was no member. A caller can ignore the
+/// result. If the call removes the number, this thread sees what the adding thread wrote before it added that.
+export fn remove(from: &Set(N), number: u32) -> bool extra where N in 1..=most {
+  if number >= N { return false }
+  let was = atomic_and(u64, address(from.words[number / 64]), ~bit(number = number))
+  return was & bit(number = number) != 0
+}
+
+workload(seed: u64, number: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  remove(from = &set, number = number)
 }
 
 /// Adds [number] when [on] is true and removes it otherwise.
-export fn put(to: &Set, number: u32 in 0..most, on: bool) {
-  if on { to.add(number) } else { to.remove(number) }
+export fn set(of: &Set(N), number: u32 in 0..N, on: bool) where N in 1..=most {
+  if on { add(to = &of, number = number) } else { remove(from = &of, number = number) }
 }
 
-/// Tests whether [number] is present at the time its word is read.
-export fn contains(of: &Set, number: u32 in 0..most) -> bool {
-  // This load and those in [next] and [first_absent] rely on x86 ordering for aligned loads after atomic updates.
-  return of.words[number >> 6] & bit(number = number) != 0
+workload(seed: u64, number: u32 in 0..usual, on: bool) {
+  let some = stack(Set(usual))
+  draw(to = &some, seed = seed)
+  set(of = &some, number = number, on = on)
 }
 
-/// Returns whether a scan found no members. Concurrent changes can affect different words at different times.
-export fn is_empty(of: &Set) -> bool {
-  let walk = stack(Walk)
-  return not of.next(&walk)
+/// Adds [number] if absent and removes it if present.
+export fn flip(of: &Set(N), number: u32 in 0..N) where N in 1..=most {
+  atomic_xor(u64, address(of.words[number / 64]), bit(number = number))
+  note(of = &of, at = number / 64)
 }
 
-/// Advances [walk] in ascending order, returning `true` for each member and `false` at the end. Read `walk.at` only on
-/// success. Changes ahead of the cursor can affect the result. The scan never revisits earlier numbers or takes a
-/// snapshot.
-export fn next(of: &Set, walk: &Walk) -> bool {
-  let from: u32 in 0..most = walk.from else { return false }
-  var word: u32 in 0..64 = from >> 6
-  var rest = of.words[word] & (all << (from & 63))
-  var more = of.blocks & (all << word << 1)
-  while rest == 0 bound 64 {
-    if more == 0 {
-      walk.from = most
-      return false
-    }
-    word = tzcnt(more) & 63
-    rest = of.words[word]
-    more = more & (more - 1)
+workload(seed: u64, number: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  flip(of = &set, number = number)
+}
+
+/// Returns whether [number] is a member at the time its word is read, which is `false` for `N` and above.
+export fn contains(of: &Set(N), number: u32) -> bool where N in 1..=most {
+  if number >= N { return false }
+  return word(of = &of, at = number / 64) & bit(number = number) != 0
+}
+
+workload(seed: u64, number: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  contains(of = &set, number = number)
+}
+
+// ---- All of a set
+
+/// Returns whether a scan finds no members.
+export fn is_empty(of: &Set(N)) -> bool where N in 1..=most { return first_from(of = &of, from = 0) == none }
+
+workload(number: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  add(to = &set, number = number)
+  is_empty(of = &set)
+}
+
+/// Counts the members.
+export fn count(of: &Set(N)) -> u32 where N in 1..=most {
+  var found: u32 = 0
+  for at in 0..(N + 63) / 64 { wrap(found += popcount(word(of = &of, at = at))) }
+  return found
+}
+
+workload(seed: u64) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  count(of = &set)
+}
+
+/// Removes all members, word by word. It is safe while other threads use the set. A number that they add meanwhile is
+/// removed if the call has yet to reach its word. The summary stays as it is.
+export fn clear(of: &Set(N)) where N in 1..=most {
+  var at: u32 in 0..=(N + 63) / 64 = used_word(of = &of, from = 0)
+  for _ in 0..(N + 63) / 64 {
+    if at >= (N + 63) / 64 { return }
+    if word(of = &of, at = at) != 0 { atomic_and(u64, address(of.words[at]), 0) }
+    at = used_word(of = &of, from = at + 1)
   }
-  if rest == 0 { return false }
-  walk.at = word * 64 + (tzcnt(rest) & 63)
-  walk.from = walk.at + 1
-  return true
 }
 
-/// Returns the lowest number observed absent, or `none` if every word appeared full. This reserves nothing. Two threads
-/// can find the same number.
-export fn first_absent(of: &Set) -> u32 in 0..most? {
-  for k in 0..64 {
-    let left = ~of.words[k]
-    if left != 0 { return k * 64 + (tzcnt(left) & 63) }
+workload(seed: u64) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  clear(of = &set)
+}
+
+/// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect the
+/// remaining visits in that word, whether [do] or another thread makes them. For example, removing 5 while visiting 3
+/// still leaves 5 scheduled if it was present. Removing 70 can skip it because the second word has yet to be read. Use
+/// [first_from] to stop early or to read each word anew.
+export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
+  var at: u32 in 0..=(N + 63) / 64 = used_word(of = &of, from = 0)
+  for _ in 0..(N + 63) / 64 {
+    if at >= (N + 63) / 64 { return }
+    var left = word(of = &of, at = at)
+    while left != 0 bound 64 {
+      let number = 64 * u64(at) + tzcnt(left)
+      if number < N { do(number = number) }
+      left = left & (left - 1)
+    }
+    at = used_word(of = &of, from = at + 1)
+  }
+}
+
+workload(seed: u64) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  each(of = &set, do = (number) { tries(number = number) })
+}
+
+// ---- From one number to another
+
+/// Returns the smallest member, or `none` if a scan finds none.
+export fn first(of: &Set(N)) -> u32 in 0..N? where N in 1..=most { return first_from(of = &of, from = 0) }
+
+workload(seed: u64) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  first(of = &set)
+}
+
+/// Returns the smallest member strictly greater than [after], or `none` if there is none.
+export fn next(of: &Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
+  if after >= N { return none }
+  return first_from(of = &of, from = after + 1)
+}
+
+workload(seed: u64, after: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  next(of = &set, after = after)
+}
+
+/// Returns the smallest member at or above [from], or `none` if there is none. A walk that can stop early or that
+/// changes the set keeps the number after the last member:
+///
+///     var from: u32 = 0
+///     for _ in 0..worlds {
+///       let i = awake.first_from(from) else { break }
+///       from = i + 1
+///       ...
+///     }
+///
+/// It never goes back. After it has found 70, it misses an added 65 and finds an added 75.
+export fn first_from(of: &Set(N), from: u32) -> u32 in 0..N? where N in 1..=most {
+  if from >= N { return none }
+  var at: u32 in 0..=(N + 63) / 64 = from / 64
+  var some = word(of = &of, at = from / 64) & from_bit(number = from)
+  for _ in 0..(N + 63) / 64 {
+    if some != 0 { return 64 * u64(at) + tzcnt(some) else none }
+    if at >= (N + 63) / 64 { return none }
+    at = used_word(of = &of, from = at + 1)
+    if at >= (N + 63) / 64 { return none }
+    some = word(of = &of, at = at)
   }
   return none
 }
 
-/// Removes all members. Ensure no other thread modifies the set during this call.
-export fn clear(of: &Set) {
-  let walk = stack(Walk)
-  while of.next(&walk) bound most { of.words[walk.at >> 6] = 0 }
+workload(seed: u64, from: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  first_from(of = &set, from = from)
 }
+
+/// Returns the largest member, or `none` if a scan finds none. This scan and that of [previous] read every word on the
+/// way down, without the summary.
+export fn last(of: &Set(N)) -> u32 in 0..N? where N in 1..=most { return previous(of = &of, before = N) }
+
+workload(seed: u64) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  last(of = &set)
+}
+
+/// Returns the largest member strictly less than [before], or `none` if there is none. [before] can be greater than
+/// `N`.
+export fn previous(of: &Set(N), before: u32) -> u32 in 0..N? where N in 1..=most {
+  if before == 0 { return none }
+  let top: u32 = min(before, N) - 1
+  let end = top / 64
+  for down in 0..=end {
+    let at = end - down
+    let some = word(of = &of, at = at) & (if down == 0 then all_bits >> u64(63 - (top & 63)) else all_bits)
+    if some != 0 { return 64 * u64(at) + 63 - lzcnt(some) else none }
+  }
+  return none
+}
+
+workload(seed: u64, before: u32 in 0..=usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  previous(of = &set, before = before)
+}
+
+/// Returns the smallest number below `N` that a scan finds absent, or `none`. This reserves nothing, so two threads can
+/// find the same one. To claim it, [add] it and search again if that returns `false`.
+export fn first_absent(of: &Set(N)) -> u32 in 0..N? where N in 1..=most { return absent_from(of = &of, from = 0) }
+
+workload(count: u32 in 0..=usual) {
+  let set = stack(Set(usual))
+  add_range(to = &set, at = 0, count = count)
+  first_absent(of = &set)
+}
+
+/// Returns the smallest number below `N` that is strictly greater than [after] and that a scan finds absent, or `none`.
+export fn next_absent(of: &Set(N), after: u32) -> u32 in 0..N? where N in 1..=most {
+  if after >= N { return none }
+  return absent_from(of = &of, from = after + 1)
+}
+
+workload(seed: u64, after: u32 in 0..usual) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  next_absent(of = &set, after = after)
+}
+
+fn absent_from(of: &Set(N), from: u32) -> u32 in 0..N? where N in 1..=most {
+  if from >= N { return none }
+  for at: u32 in from / 64..(N + 63) / 64 {
+    let free = ~word(of = &of, at = at) & (if at == from / 64 then from_bit(number = from) else all_bits)
+    if free != 0 { return 64 * u64(at) + tzcnt(free) else none }
+  }
+  return none
+}
+
+// ---- Ranges of consecutive numbers
+
+/// Adds [count] consecutive numbers starting at [at], word by word.
+export fn add_range(to: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
+  let past = min(u64(at) + count, N)
+  if at >= past { return }
+  let last = u32(past - 1)
+  for k: u32 in at / 64..(N + 63) / 64 {
+    if k > last / 64 { break }
+    atomic_or(u64, address(to.words[k]), part(at = k, first = at, last = last))
+    note(of = &to, at = k)
+  }
+}
+
+workload(at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
+  let set = stack(Set(usual))
+  add_range(to = &set, at = at, count = count)
+}
+
+/// Removes [count] consecutive numbers starting at [at], word by word. The range can extend beyond `N`.
+export fn remove_range(from: &Set(N), at: u32, count: u32) where N in 1..=most {
+  let past = min(u64(at) + count, N)
+  if at >= past { return }
+  let last = u32(past - 1)
+  for k: u32 in at / 64..(N + 63) / 64 {
+    if k > last / 64 { break }
+    atomic_and(u64, address(from.words[k]), ~part(at = k, first = at, last = last))
+  }
+}
+
+workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  remove_range(from = &set, at = at, count = count)
+}
+
+/// Toggles membership of [count] consecutive numbers starting at [at], word by word. Start at zero with a count of `N`
+/// to complement a set.
+export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where at + count <= N {
+  let past = min(u64(at) + count, N)
+  if at >= past { return }
+  let last = u32(past - 1)
+  for k: u32 in at / 64..(N + 63) / 64 {
+    if k > last / 64 { break }
+    atomic_xor(u64, address(of.words[k]), part(at = k, first = at, last = last))
+    note(of = &of, at = k)
+  }
+}
+
+workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  flip_range(of = &set, at = at, count = count)
+}
+
+/// Counts the members among [count] consecutive numbers starting at [at]. The range can extend beyond `N`.
+export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=most {
+  let past = min(u64(at) + count, N)
+  if at >= past { return 0 }
+  let last: u32 in 0..N = past - 1
+  var found: u32 = 0
+  let end: u32 in 0..(N + 63) / 64 = last / 64
+  for k: u32 in at / 64..(N + 63) / 64 {
+    if k > last / 64 { break }
+    wrap(found += popcount(word(of = &of, at = k) & part(at = k, first = at, last = last)))
+  }
+  return found
+}
+
+workload(seed: u64, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
+  let set = stack(Set(usual))
+  draw(to = &set, seed = seed)
+  count_range(of = &set, at = at, count = count)
+}
+
+/// Tests whether all [count] consecutive numbers starting at [at] are members. An empty range always returns `true`. A
+/// nonempty range extending beyond `N` returns `false`.
+export fn contains_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1..=most {
+  if count == 0 { return true }
+  let past = u64(at) + count
+  if past > N { return false }
+  let last = u32(past - 1)
+  for k: u32 in at / 64..(N + 63) / 64 {
+    if k > last / 64 { break }
+    let numbers = part(at = k, first = at, last = last)
+    if word(of = &of, at = k) & numbers != numbers { return false }
+  }
+  return true
+}
+
+workload(at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
+  let set = stack(Set(usual))
+  add_range(to = &set, at = 0, count = usual)
+  contains_range(of = &set, at = at, count = count)
+}
+
+/// Returns whether any of [count] consecutive numbers starting at [at] is a member, which is `false` for an empty
+/// range. The range can extend beyond `N`.
+export fn intersects_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1..=most {
+  let past = min(u64(at) + count, N)
+  if at >= past { return false }
+  let last = u32(past - 1)
+  for k: u32 in at / 64..(N + 63) / 64 {
+    if k > last / 64 { break }
+    if word(of = &of, at = k) & part(at = k, first = at, last = last) != 0 { return true }
+  }
+  return false
+}
+
+workload(number: u32 in 0..usual, at: u32 in 0..usual / 2, count: u32 in 0..=usual / 2) {
+  let set = stack(Set(usual))
+  add(to = &set, number = number)
+  intersects_range(of = &set, at = at, count = count)
+}
+
+// ---- Two sets
+
+/// Returns whether a scan finds the same members in both sets. Use this and not `==`, which also compares the
+/// summaries.
+export fn equal(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
+  for at in 0..(N + 63) / 64 { if word(of = &a, at = at) != word(of = &b, at = at) { return false } }
+  return true
+}
+
+workload(seed: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = seed)
+  equal(a = &a, b = &b)
+}
+
+/// Returns whether a scan finds a member that both sets have.
+export fn intersects(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
+  for at in 0..(N + 63) / 64 { if word(of = &a, at = at) & word(of = &b, at = at) != 0 { return true } }
+  return false
+}
+
+workload(seed: u64, other: u32 in 0..usual) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  add(to = &b, number = other)
+  intersects(a = &a, b = &b)
+}
+
+/// Returns whether a scan finds every member of [a] in [of]. An empty set is a subset of every set.
+export fn is_subset(a: &Set(N), of: &Set(N)) -> bool where N in 1..=most {
+  for at in 0..(N + 63) / 64 { if word(of = &a, at = at) & ~word(of = &of, at = at) != 0 { return false } }
+  return true
+}
+
+workload(seed: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  add_range(to = &b, at = 0, count = usual)
+  is_subset(a = &a, of = &b)
+}
+
+/// Counts members common to both sets.
+export fn intersection_count(a: &Set(N), b: &Set(N)) -> u32 where N in 1..=most {
+  var found: u32 = 0
+  for at in 0..(N + 63) / 64 { wrap(found += popcount(word(of = &a, at = at) & word(of = &b, at = at))) }
+  return found
+}
+
+workload(seed: u64, more: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = more)
+  intersection_count(a = &a, b = &b)
+}
+
+/// Adds every member of [other], word by word.
+export fn union_with(to: &Set(N), other: &Set(N)) where N in 1..=most {
+  for at in 0..(N + 63) / 64 {
+    let numbers = word(of = &other, at = at)
+    if numbers != 0 {
+      atomic_or(u64, address(to.words[at]), numbers)
+      note(of = &to, at = at)
+    }
+  }
+}
+
+workload(seed: u64, more: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = more)
+  union_with(to = &a, other = &b)
+}
+
+/// Keeps only members common to both sets, word by word.
+export fn intersect_with(of: &Set(N), other: &Set(N)) where N in 1..=most {
+  for at in 0..(N + 63) / 64 {
+    let numbers = word(of = &other, at = at)
+    if numbers != all_bits { atomic_and(u64, address(of.words[at]), numbers) }
+  }
+}
+
+workload(seed: u64, more: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = more)
+  intersect_with(of = &a, other = &b)
+}
+
+/// Removes every member of [other], word by word.
+export fn difference_with(from: &Set(N), other: &Set(N)) where N in 1..=most {
+  for at in 0..(N + 63) / 64 {
+    let numbers = word(of = &other, at = at)
+    if numbers != 0 { atomic_and(u64, address(from.words[at]), ~numbers) }
+  }
+}
+
+workload(seed: u64, more: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = more)
+  difference_with(from = &a, other = &b)
+}
+
+/// Keeps the members that are in exactly one of the two sets, word by word.
+export fn symmetric_difference_with(of: &Set(N), other: &Set(N)) where N in 1..=most {
+  for at in 0..(N + 63) / 64 {
+    let numbers = word(of = &other, at = at)
+    if numbers != 0 {
+      atomic_xor(u64, address(of.words[at]), numbers)
+      note(of = &of, at = at)
+    }
+  }
+}
+
+workload(seed: u64, more: u64) {
+  let a = stack(Set(usual))
+  let b = stack(Set(usual))
+  draw(to = &a, seed = seed)
+  draw(to = &b, seed = more)
+  symmetric_difference_with(of = &a, other = &b)
+}
+
+// ---- Tests
 
 // These tests are single-threaded. The program in `tests/threadtrials` exercises concurrent updates and scans.
 
-example {
-  let set = stack(Set)
-  set.is_empty()
-  (set.first_absent() else most - 1) == 0
-  set.add(0)
-  set.add(most - 1)
-  set.add(most - 1)
-  set.contains(0) and set.contains(most - 1) and not set.contains(1) and not set.is_empty()
-  (set.first_absent() else most - 1) == 1
-  set.put(number = 0, on = false)
-  set.put(number = 70, on = true)
-  let walk = stack(Walk)
-  set.next(&walk) and walk.at == 70
-  set.next(&walk) and walk.at == most - 1
-  not set.next(&walk) and not set.next(&walk)
+// What a walk is measured with.
+fn tries(number: u32) { }
+
+// The size of the workloads: the sets of the scheduler, which have a number for each world.
+const usual: u32 = 4096
+
+// Adds 16 numbers, most of them low, as slots are that are taken from the lowest one on.
+fn draw(to: &Set(usual), seed: u64) {
+  for turn in 0..16 {
+    let chance = hash(seed, turn)
+    add(to = &to, number = u32(chance & 0xFFF) >> u64((chance >> 32) & 7))
+  }
 }
 
-// Changes ahead of the cursor affect the walk. It never backtracks.
 example {
-  let set = stack(Set)
+  size(Set(1)) == 8 and size(Set(64)) == 8 and size(Set(65)) == 16
+  size(Set(512)) == 64 and size(Set(513)) == 80 and size(Set(4096)) == 520 and size(Set(4097)) == 536
+  let set = stack(Set(4096))
+  set.is_empty() and set.first_absent() == 0
+  set.add(0) and set.add(4095) and not set.add(4095)
+  set.contains(0) and set.contains(4095) and not set.contains(1) and not set.contains(5000) and not set.is_empty()
+  set.first_absent() == 1
+  set.set(number = 0, on = false)
+  set.set(number = 70, on = true)
+  set.first() == 70 and set.next(70) == 4095 and set.next(4095) == none and set.previous(4095) == 70
+  set.remove(70) and not set.remove(70) and not set.remove(greatest(u32))
+  set.flip(4095)
+  set.is_empty()
+}
+
+// Changes ahead of a walk affect it. It never goes back.
+example {
+  let set = stack(Set(1000))
   set.add(5)
   set.add(9)
-  let walk = stack(Walk)
-  set.next(&walk) and walk.at == 5
+  set.first_from(0) == 5
   set.add(3)
   set.remove(9)
   set.add(700)
-  set.next(&walk) and walk.at == 700
-  not set.next(&walk)
+  set.first_from(6) == 700 and set.first_from(701) == none and set.last() == 700
 }
 
+// All numbers of a set that ends within a word are taken. None beyond them shows.
 example {
-  let set = stack(Set)
-  for number in 0..most { set.add(number) }
-  set.first_absent() == none
-  set.remove(1000)
-  (set.first_absent() else most - 1) == 1000
+  let set = stack(Set(130))
+  set.add_range(at = 0, count = 130)
+  set.first_absent() == none and set.next_absent(60) == none and set.count() == 130 and set.last() == 129
+  set.contains_range(at = 0, count = 130) and not set.contains_range(at = 0, count = 131)
+  set.remove(100)
+  set.first_absent() == 100
+  set.flip_range(at = 0, count = 130)
+  set.count() == 1 and set.first() == 100
   set.clear()
   set.is_empty()
 }
 
-// Check ascending traversal of the surviving additions.
-property(a: u32 in 0..most, b: u32 in 0..most, gone: u32 in 0..most) {
-  let set = stack(Set)
-  set.add(gone)
-  set.add(a)
-  set.add(b)
-  set.remove(gone)
-  let walk = stack(Walk)
-  var found: u32 = 0
-  while set.next(&walk) bound 4 {
-    found += 1
-    (walk.at == a or walk.at == b) and walk.at != gone and set.contains(walk.at)
-  }
-  found == (if a == gone then 0 else 1) + (if b == gone or b == a then 0 else 1)
-  set.is_empty() == (found == 0)
-  (set.first_absent() else 0) == (if min(a, b) != 0 or gone == 0 then 0
-          else if max(a, b) == 1 and gone != 1 then 2
-          else 1)
-  set.clear()
-  set.is_empty()
-}
+positional fn is_same(a: u32?, b: u32?) -> bool { return a == b }
 
-// Compare arbitrary updates and the resulting walk with a single-threaded [BitSets] reference.
-property(steps: [u32]) {
-  let set = stack(Set)
-  let same = stack([u64; 64])
+// Compares a set after arbitrary changes with a [BitSets.Set] that got the same ones.
+fn agrees(
+  steps: [u32],
+  set: &Set(N),
+  same: &BitSets.Set(N),
+  other: &Set(N),
+  beside: &BitSets.Set(N),
+) -> bool where N in 1..=most {
   for step in steps {
-    // Reuse a small pool of numbers across all words so removals often hit.
-    let number = (step >> 1) % 128 * 37 % most
-    let on = step & 1 == 0
-    set.put(number = number, on = on)
-    BitWords.set(of = same, number = number, on = on)
-    set.contains(number) == on
+    let number: u32 = (step >> 8) % N
+    let count: u32 = min(step & 0xFF, N - number)
+    match (step >> 4) & 15 {
+      0, 1, 2, 3 { if set.add(number) != same.add(number) { return false } }
+      4, 5 { if set.remove(step >> 8) != same.remove(step >> 8) { return false } }
+      6 {
+        set.flip(number)
+        same.flip(number)
+      }
+      7 {
+        set.set(number = number, on = step & 1 != 0)
+        same.set(number = number, on = step & 1 != 0)
+      }
+      8 {
+        set.add_range(at = number, count = count)
+        same.add_range(at = number, count = count)
+      }
+      9 {
+        set.remove_range(at = number, count = step & 0xFF)
+        same.remove_range(at = number, count = step & 0xFF)
+      }
+      10 {
+        set.flip_range(at = number, count = count)
+        same.flip_range(at = number, count = count)
+      }
+      11 {
+        other.add(number)
+        beside.add(number)
+        set.union_with(&other)
+        same.union_with(beside)
+      }
+      12 {
+        set.symmetric_difference_with(&other)
+        same.symmetric_difference_with(beside)
+      }
+      13 {
+        set.difference_with(&other)
+        same.difference_with(beside)
+      }
+      14 {
+        other.add_range(at = number, count = count)
+        beside.add_range(at = number, count = count)
+        set.intersect_with(&other)
+        same.intersect_with(beside)
+      }
+      else {
+        if set.count_range(at = number, count = step & 0xFF) != same.count_range(at = number, count = step & 0xFF)
+            or set.contains_range(at = number, count = count) != same.contains_range(at = number, count = count)
+            or set.intersects_range(at = number, count = count) != same.intersects_range(at = number, count = count) {
+          return false
+        }
+        if step & 15 == 3 {
+          other.clear()
+          beside.clear()
+        }
+      }
+    }
+    if set.contains(number) != same.contains(number) { return false }
+    let is_alike = is_same(set.first_from(number), same.first_from(number))
+        and is_same(set.next(number), same.next(number))
+        and is_same(set.previous(number), same.previous(number))
+        and is_same(set.next_absent(number), same.next_absent(number))
+    if not is_alike { return false }
   }
-  set.is_empty() == BitWords.is_empty(of = same)
-  let walk = stack(Walk)
-  var wanted = BitWords.first(of = same) else most
-  while set.next(&walk) bound most {
-    walk.at == wanted
-    wanted = BitWords.next(of = same, after = walk.at) else most
-  }
-  wanted == most
+  var sum: u32 = 0
+  set.each(do = (number) { sum = wrap(sum * 31 + number) })
+  var wanted: u32 = 0
+  same.each(do = (number) { wanted = wrap(wanted * 31 + number) })
+  return sum == wanted
+      and set.count() == same.count()
+      and set.is_empty() == same.is_empty()
+      and is_same(set.first(), same.first())
+      and is_same(set.last(), same.last())
+      and is_same(set.first_absent(), same.first_absent())
+      and set.equal(&other) == same.equal(beside)
+      and set.intersects(&other) == same.intersects(beside)
+      and set.is_subset(&other) == same.is_subset(beside)
+      and set.intersection_count(&other) == same.intersection_count(beside)
+}
+
+property(steps: [u32]) {
+  agrees(
+    steps = steps,
+    set = &stack(Set(100)),
+    same = &stack(BitSets.Set(100)),
+    other = &stack(Set(100)),
+    beside = &stack(BitSets.Set(100)),
+  )
+  // One with a summary word, and one with two.
+  agrees(
+    steps = steps,
+    set = &stack(Set(4096)),
+    same = &stack(BitSets.Set(4096)),
+    other = &stack(Set(4096)),
+    beside = &stack(BitSets.Set(4096)),
+  )
+  agrees(
+    steps = steps,
+    set = &stack(Set(5000)),
+    same = &stack(BitSets.Set(5000)),
+    other = &stack(Set(5000)),
+    beside = &stack(BitSets.Set(5000)),
+  )
 }

@@ -953,7 +953,7 @@ example {
 ```
 
 - `positions(for b in block where c)` is a [query](#queries). Its number is a set as
-  [BitSets](../src/std/collections/bitsets.puck) has them: `tzcnt` finds the first place, `popcount` counts them and
+  [BitWords](../src/std/collections/bitwords.puck) has them: `tzcnt` finds the first place, `popcount` counts them and
   `bits & (bits - 1)` drops the lowest.
 - `look_up(table, k)` gives the byte `k` of a `[u8; 16]`. It is `table[k]` for a table that one instruction can hold
   (`T018`), and `k` is proved to be in `0..=15` (`R005`), also before an `else`: `b & 15`, or `b >> 4` of a `u8`. Outside of
