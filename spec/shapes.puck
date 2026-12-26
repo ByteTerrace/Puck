@@ -156,6 +156,323 @@ workload(first: u32) {
   learned(program = program, steps = 256, first = first)
 }
 
+/// The same machine as [interpreted], whose numbers a `match` tells apart. The compiler makes the same code of both.
+export fn matched(program: [u8], steps: u32 in 0..=256, first: u32) -> u32 where length(program) == 256 {
+  let registers = stack([u32; 16])
+  var sum = first
+  var carry: u32 in 0..=1 = 0
+  for at in 0..steps {
+    let word = program[at]
+    let r = word & 15
+    let own = registers[r]
+    match word >> 4 {
+      0 { registers[r] = sum }
+      1 { sum = own }
+      2 {
+        carry = if own > ~sum then 1 else 0
+        wrap(sum += own)
+      }
+      3 {
+        carry = if own > sum then 1 else 0
+        wrap(sum -= own)
+      }
+      4 { sum = sum & own }
+      5 { sum = sum | own }
+      6 { sum = sum ^ own }
+      7 { registers[r] = wrap(own + 1) }
+      8 { registers[r] = wrap(own - 1) }
+      9 { sum = (sum << 1) | carry }
+      10 { sum = (sum >> 1) | (carry << 31) }
+      11 { wrap(sum += carry) }
+      12 { registers[r] = (own << 4) | (own >> 28) }
+      13 { if carry != 0 { wrap(sum += r) } }
+      14 { registers[r] = ~own }
+      15 { carry = 1 - carry }
+    }
+  }
+  return sum
+}
+
+property(seed: u64, steps: u32 in 0..=256, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) & 255) }
+  matched(program = program, steps = steps, first = first) == interpreted(
+        program = program,
+        steps = steps,
+        first = first,
+      )
+}
+
+workload(seed: u64, first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8(SplitMix64.at(seed = seed, index = k) & 255) }
+  matched(program = program, steps = 256, first = first)
+}
+
+/// The same with a program of eight instructions, again and again, which the processor learns.
+export fn matched_learned(program: [u8], steps: u32 in 0..=256, first: u32) -> u32 where length(program) == 256 {
+  return matched(program = program, steps = steps, first = first)
+}
+
+workload(first: u32) {
+  let program = stack([u8; 256])
+  for k in 0..256 { program[k] = u8((k % 8) * 0x21) }
+  matched_learned(program = program, steps = 256, first = first)
+}
+
+// A machine of 32 bits whose instructions are found by twelve bits, as those of an ARM7TDMI are: 4,096 numbers lead to 32
+// functions, some of which read and write the memory of the guest. That lies in the caches too, so the table that finds the
+// function takes room from it: `--ways bytes` has a byte for each number, which the compiler chooses, and `--ways flat`
+// a distance of two bytes.
+struct Guest { registers: [u32; 16] carry: u32 in 0..=1 = 0 taken: u32 = 0 }
+
+struct Room { bytes: [u8; 65536] }
+
+positional fn second(g: &Guest, op: u32) -> u32 { return g.registers[op & 15] >> ((op >> 7) & 31) }
+positional fn number(op: u32) -> u32 { return rotated(op & 255, (op >> 7) & 30) }
+positional fn rotated(x: u32, by: u32 in 0..32) -> u32 { return (x >> by) | (x << ((32 - by) & 31)) }
+positional fn base(g: &Guest, op: u32) -> u32 { return g.registers[(op >> 16) & 15] }
+positional fn give(g: &Guest, op: u32, value: u32) { g.registers[(op >> 12) & 15] = value }
+positional fn place(g: &Guest, op: u32) -> u32 in 0..=65532 { return wrap(base(&g, op) + (op & 0xFFF)) & 0xFFFC }
+fn and_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a & b)
+}
+fn xor_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a ^ b)
+}
+fn subtract_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(a - b))
+}
+fn reversed_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(b - a))
+}
+fn add_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(a + b))
+}
+fn add_carry_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(wrap(a + b) + g.carry))
+}
+fn subtract_carry_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, wrap(wrap(a - b) - (1 - g.carry)))
+}
+fn or_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a | b)
+}
+fn move_by(g: &Guest, memory: &Room, op: u32) {
+  let b = second(&g, op)
+  give(&g, op, b)
+}
+fn clear_by(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = second(&g, op)
+  give(&g, op, a & ~b)
+}
+fn not_by(g: &Guest, memory: &Room, op: u32) {
+  let b = second(&g, op)
+  give(&g, op, ~b)
+}
+fn and_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a & b)
+}
+fn xor_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a ^ b)
+}
+fn subtract_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(a - b))
+}
+fn reversed_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(b - a))
+}
+fn add_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(a + b))
+}
+fn add_carry_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(wrap(a + b) + g.carry))
+}
+fn subtract_carry_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, wrap(wrap(a - b) - (1 - g.carry)))
+}
+fn or_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a | b)
+}
+fn move_with(g: &Guest, memory: &Room, op: u32) {
+  let b = number(op)
+  give(&g, op, b)
+}
+fn clear_with(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  let b = number(op)
+  give(&g, op, a & ~b)
+}
+fn not_with(g: &Guest, memory: &Room, op: u32) {
+  let b = number(op)
+  give(&g, op, ~b)
+}
+fn compare(g: &Guest, memory: &Room, op: u32) {
+  let a = base(&g, op)
+  g.carry = if a >= second(&g, op) then 1 else 0
+}
+fn test(g: &Guest, memory: &Room, op: u32) {
+  g.carry = if base(&g, op) & number(op) == 0 then 1 else 0
+}
+fn multiply(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, wrap(g.registers[op & 15] * g.registers[(op >> 8) & 15]))
+}
+fn load_word(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, load(u32, memory.bytes[place(&g, op)..]))
+}
+fn load_byte(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, memory.bytes[place(&g, op)])
+}
+fn load_half(g: &Guest, memory: &Room, op: u32) {
+  give(&g, op, load(u16, memory.bytes[place(&g, op)..]))
+}
+fn store_word(g: &Guest, memory: &Room, op: u32) {
+  store(u32, &memory.bytes[place(&g, op)..], g.registers[(op >> 12) & 15])
+}
+fn store_byte(g: &Guest, memory: &Room, op: u32) {
+  memory.bytes[place(&g, op)] = wrap(g.registers[(op >> 12) & 15])
+}
+fn branch(g: &Guest, memory: &Room, op: u32) {
+  if g.carry != 0 { wrap(g.taken += op & 0xFFF) }
+}
+fn stop(g: &Guest, memory: &Room, op: u32) {
+  g.carry = 1 - g.carry
+}
+
+// Which of them the bits 20 to 27 and 4 to 7 of an instruction name: half of the numbers are sums and the like, a quarter
+// loads and stores, and the rest calls and jumps, with a few numbers between them that name another one.
+const which: [u8 in 0..32; 4096] = [for k in 0..4096 {
+    let (high, low) = (k >> 4, k & 15)
+    if high < 64 {
+      if low == 9 { if high < 8 then 24 else 27 } else { if high % 32 == 21 then 22 else (high >> 1) % 11 }
+    } else if high < 128 {
+      if high % 32 == 17 then 23 else 11 + (high >> 1) % 11
+    } else if high < 192 {
+      if high % 2 == 1 then (if high & 4 != 0 then 26 else 25) else (if high & 4 != 0 then 29 else 28)
+    } else if high < 240 {
+      30
+    } else {
+      31
+    }
+  }]
+
+/// Runs [steps] instructions of [program] on the memory of a guest.
+export fn dispatched(
+  program: [u32],
+  memory: &Room,
+  steps: u32 in 0..=2048,
+  first: u32,
+) -> u32 where length(program) == 2048 {
+  let g = stack(Guest)
+  for k in 0..16 { g.registers[k] = wrap(first * (2 * k + 1)) }
+  for at in 0..steps {
+    let op = program[at]
+    let number = ((op >> 16) & 0xFF0) | ((op >> 4) & 15)
+    match which[number] {
+      0 { and_by(g = &g, memory = &memory, op = op) }
+      1 { xor_by(g = &g, memory = &memory, op = op) }
+      2 { subtract_by(g = &g, memory = &memory, op = op) }
+      3 { reversed_by(g = &g, memory = &memory, op = op) }
+      4 { add_by(g = &g, memory = &memory, op = op) }
+      5 { add_carry_by(g = &g, memory = &memory, op = op) }
+      6 { subtract_carry_by(g = &g, memory = &memory, op = op) }
+      7 { or_by(g = &g, memory = &memory, op = op) }
+      8 { move_by(g = &g, memory = &memory, op = op) }
+      9 { clear_by(g = &g, memory = &memory, op = op) }
+      10 { not_by(g = &g, memory = &memory, op = op) }
+      11 { and_with(g = &g, memory = &memory, op = op) }
+      12 { xor_with(g = &g, memory = &memory, op = op) }
+      13 { subtract_with(g = &g, memory = &memory, op = op) }
+      14 { reversed_with(g = &g, memory = &memory, op = op) }
+      15 { add_with(g = &g, memory = &memory, op = op) }
+      16 { add_carry_with(g = &g, memory = &memory, op = op) }
+      17 { subtract_carry_with(g = &g, memory = &memory, op = op) }
+      18 { or_with(g = &g, memory = &memory, op = op) }
+      19 { move_with(g = &g, memory = &memory, op = op) }
+      20 { clear_with(g = &g, memory = &memory, op = op) }
+      21 { not_with(g = &g, memory = &memory, op = op) }
+      22 { compare(g = &g, memory = &memory, op = op) }
+      23 { test(g = &g, memory = &memory, op = op) }
+      24 { multiply(g = &g, memory = &memory, op = op) }
+      25 { load_word(g = &g, memory = &memory, op = op) }
+      26 { load_byte(g = &g, memory = &memory, op = op) }
+      27 { load_half(g = &g, memory = &memory, op = op) }
+      28 { store_word(g = &g, memory = &memory, op = op) }
+      29 { store_byte(g = &g, memory = &memory, op = op) }
+      30 { branch(g = &g, memory = &memory, op = op) }
+      31 { stop(g = &g, memory = &memory, op = op) }
+    }
+  }
+  var sum = g.taken
+  for k in 0..16 { sum = sum ^ g.registers[k] }
+  return sum
+}
+
+// Every instruction is as likely as any other, so that nobody foresees the next one.
+workload drawn(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  for k in 0..2048 { program[k] = wrap(SplitMix64.at(seed = seed, index = k)) }
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
+// What compilers make for such a machine, as far as numbers go: runs of a few loads, sums and a comparison with a jump
+// behind it, most of them ones that came shortly before.
+workload mixed(seed: u64, first: u32) {
+  let program = stack([u32; 2048])
+  let memory = stack(Room)
+  for k in 0..2048 {
+    let drawn = SplitMix64.at(seed = seed, index = k)
+    let again = k >= 16 and drawn >> 61 < 6
+    let kind = (drawn >> 56) & 31
+    let high: u32 = if kind < 9 then 0x59
+        else if kind < 13 then 0x58
+        else if kind < 17 then 0x28
+        else if kind < 20 then 0x3A
+        else if kind < 22 then 0x08
+        else if kind < 25 then 0x35
+        else if kind < 28 then 0xA0
+        else if kind < 30 then 0x18
+        else 0x5D
+    let other = wrap(u32(drawn)) & 0xFFF0F
+    program[k] = if again then (program[k - 16] & 0xFF000F0) | other else (high << 20) | other
+  }
+  dispatched(program = program, memory = &memory, steps = 2048, first = first)
+}
+
 // Two jumps that are taken where [x] is above 2, each at a place of its own wherever this stands.
 positional fn passed(to: &[u32], x: u8, k: u32 in 0..128) where length(to) == 128 {
   if x == 1 { to[k] = wrap(to[k] * 3) } else if x == 2 { to[k] = wrap(to[k] + 7) }
