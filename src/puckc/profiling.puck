@@ -489,12 +489,15 @@ struct Piece { at: u64 bytes: u64 question: u32 origin: u32 }
 // Where a sample was: at a place of the question [question], or in a function that is called [outside].
 struct Place { question: u32 = nowhere offset: u32 = 0 }
 
+// The images that the code of a question can be of.
+struct Source { digests: [[u8]] }
+
 struct Work {
   shell: ptr
   options: ptr
   look: ptr
   pieces: Lists.List(Piece)
-  digests: Lists.List([u8])      // Those of the questions.
+  sources: Lists.List(Source)    // Those of the questions.
   places: &[Place]               // By sample.
   asked: CodeMaps.Asked
   exports: Lists.List([u8])      // The names of what the scheduler of the node shows, by their numbers.
@@ -543,9 +546,19 @@ positional fn find_images(w: &Work, images: [Image]) {
       for image in images {
         if (rest[0..length(image.text)] else "") != image.text { continue }
         bytes = length(image.text)
-        var question = first(for k in 0..w.digests.count where (w.digests.get(k) else "") == image.digest { k })
-            else nowhere
-        if question == nowhere { question = m.room.put(&w.digests, image.digest) }
+        // The first image with this code stands for all that have it.
+        var question = nowhere
+        for k in 0..w.sources.count {
+          if ((w.sources.get(k) else Source(digests = [])).digests[0] else "") == image.digest { question = k }
+        }
+        if question == nowhere {
+          let same = stack(Lists.List([u8]))
+          m.room.push(&same, image.digest)
+          for other in images {
+            if other.digest != image.digest and other.text == image.text { m.room.push(&same, other.digest) }
+          }
+          question = m.room.put(&w.sources, Source(digests = same.used()))
+        }
         m.room.push(&w.pieces, Piece(at = sat(region.at + at), bytes = bytes, question = question, origin = 0))
         break
       }
@@ -573,7 +586,9 @@ positional fn find_program(w: &Work, p: &Program) {
       let at = u64(step) * 16
       let there = region.text[at..sat(at + few)] else { break }
       if any(for k in 0..few { not (is_filled[k] else true) and there[k] != code[k] }) { continue }
-      let question = m.room.put(&w.digests, "")
+      let own = stack(Lists.List([u8]))
+      m.room.push(&own, "")
+      let question = m.room.put(&w.sources, Source(digests = own.used()))
       m.room.push(&w.pieces, Piece(at = sat(region.at + at), bytes = length(code), question = question, origin = 0))
       return
     }
@@ -597,7 +612,7 @@ positional fn count(w: &Work) {
       break
     }
   }
-  for q in 0..w.digests.count {
+  for q in 0..w.sources.count {
     let offsets = stack(Lists.List(u32))
     for one in all { if one.question == q { m.room.push(&offsets, one.offset) } }
     m.room.sort(items = &offsets.used(), less = (a, b) { a < b })
@@ -615,7 +630,7 @@ positional fn count(w: &Work) {
     m.room.push(
       &w.asked.questions,
       CodeMaps.Question(
-        digest = w.digests.get(q) else "",
+        digests = (w.sources.get(q) else Source(digests = [])).digests,
         offsets = each.used(),
         counts = counts.used(),
         spots = m.room.zeros(each.count),
