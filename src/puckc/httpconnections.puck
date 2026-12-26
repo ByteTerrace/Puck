@@ -1,0 +1,305 @@
+/// One HTTP/1.1 connection (RFC 9112), for a server and for a client: a head at a time, and bodies by their
+/// `Content-Length` (`spec/channel.md` §1). The server of a channel and that of a page respond over it. Every call
+/// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread. The module
+/// is raw because sockets take addresses.
+raw module HttpConnections
+import HttpMessages
+import Lists
+import Os
+import Shell
+import Texts
+import Views
+
+/// Nanoseconds after which a connection on which nothing comes or goes is over.
+export const idle_timeout: u64 = 300000000000
+
+const most_head: u64 = 8192
+
+/// A connection. [connect] or [use_socket] begins it.
+export struct Connection {
+  socket: u64
+  filled: u64
+  at: u64
+  buffer: [u8; 65536]
+}
+
+/// What came in the place of a head.
+export enum Fault {
+  none
+  closed               /// The other end closed the connection between two messages.
+  incomplete           /// It closed the connection within a head.
+  first_line
+  field_line
+  body_length          /// A length is missing or malformed, or the body has a transfer coding.
+  too_long
+}
+
+/// The head of a request or a response. It borrows from the room that [read_head] got.
+export struct Head {
+  method: [u8] = ""    /// Empty in a response.
+  target: [u8] = ""
+  status: u32 = 0      /// 0 in a request.
+  fields: [u8] = ""    /// The lines behind the first one.
+  length: u64? = none  /// The bytes of the body, or none.
+}
+
+/// Connects to [ipv4] and [port]. Returns `false` if it cannot.
+export positional fn connect(c: &Connection, ipv4: u32, port: u32 in 0..=65535) -> bool {
+  let place = stack(16)
+  write_place(place, ipv4, port)
+  let socket = Os.open_socket()
+  if socket == 0 { return false }
+  c.use_socket(socket)
+  if Os.connect(s = socket, to = place) or (Os.unfinished() and c.waits(true) and Os.connected(s = socket)) {
+    return true
+  }
+  c.close()
+  return false
+}
+
+// Writes a `sockaddr_in` to the 16 bytes at [to].
+positional fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
+  store(u16, to, 2)      // AF_INET
+  store(u16, to + 2, bswap(u16(port)))
+  store(u32, to + 4, bswap(ipv4))
+}
+
+/// A socket that listens, and the port that it got.
+export struct Listener { socket: u64 port: u32 }
+
+/// Listens at [ipv4] and [port], or at a port that is free for 0. Returns `none` if it cannot.
+export positional fn listen(ipv4: u32, port: u32 in 0..=65535) -> Listener? {
+  let at = stack(16)
+  write_place(at, ipv4, port)
+  let socket = Os.listen(at = at)
+  if socket == 0 { return none }
+  return Listener(socket = socket, port = bswap(load(u16, at + 2)))
+}
+
+/// Has each who comes to the [socket] of a [Listener] served by the function [converse], a `fn(socket: ptr) -> u32`, on
+/// a thread of its own with [stack] bytes. Returns once the end was asked for, if the program listens for that
+/// (`Os.listen_quit`), and else never.
+export positional fn serve_connections(socket: u64, converse: ptr, stack: u64) {
+  while Os.times_asked() == 0 unbounded {
+    let _ = Os.poll(s = socket, sends = false, milliseconds = 200)
+    while true unbounded {
+      let one = Os.accept(s = socket)
+      if one == 0 { break }
+      if not Os.thread(start = converse, given = ptr(one), stack = stack) { Os.close_socket(s = one) }
+    }
+  }
+}
+
+/// Begins with a [socket] that is connected already.
+export positional fn use_socket(c: &Connection, socket: u64) {
+  c.socket = socket
+  c.filled = 0
+  c.at = 0
+  Os.send_at_once(s = socket)
+}
+
+export positional fn close(c: &Connection) {
+  if c.socket != 0 { Os.close_socket(s = c.socket) }
+  c.socket = 0
+}
+
+/// Ends the connection of a server so that its response arrives: a reset could take away what the other end has not
+/// read, so this waits up to 5 s until the other end closes too (RFC 9112 §9.6).
+export positional fn close_gracefully(c: &Connection) {
+  Os.end_sending(s = c.socket)
+  let until = sat(Os.now_ns() + 5000000000)
+  while Os.now_ns() < until unbounded {
+    let is_there = Os.poll(s = c.socket, sends = false, milliseconds = 100) else { break }
+    if is_there and Os.receive(s = c.socket, to = c.buffer) <= 0 { break }
+  }
+  c.close()
+}
+
+// Waits until the socket can send, or has something.
+positional fn waits(c: &Connection, sends: bool) -> bool {
+  let until = sat(Os.now_ns() + idle_timeout)
+  while Os.now_ns() < until unbounded {
+    let is_there = Os.poll(s = c.socket, sends = sends, milliseconds = 1000) else { return false }
+    if is_there { return true }
+  }
+  return false
+}
+
+/// Sends all of [bytes].
+export positional fn send(c: &Connection, bytes: [u8]) -> bool {
+  var rest = bytes
+  while length(rest) > 0 unbounded {
+    let done = Os.send(s = c.socket, bytes = rest)
+    if done > 0 {
+      rest = rest[done..] else { return false }
+    } else if done == 0 or not Os.unfinished() or not c.waits(true) {
+      return false
+    }
+  }
+  return true
+}
+
+/// Sends the head of a response: its [status], the lines [headers], each with its end, and the length of the body
+/// unless that is none. The head is put together in room of [m].
+export positional fn send_response_head(
+  c: &Connection,
+  m: &Shell.Shell,
+  status: u32,
+  headers: [u8],
+  bytes: u64?,
+) -> bool {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, "HTTP/1.1 ")
+  m.room.push_number(&to, status)
+  m.room.push_all(&to, " ")
+  m.room.push_all(&to, HttpMessages.reason_phrase(status))
+  m.room.push_all(&to, "\r\n")
+  m.room.push_all(&to, headers)
+  if let n = bytes {
+    m.room.push_all(&to, "Content-Length: ")
+    m.room.push_number(&to, n)
+    m.room.push_all(&to, "\r\n")
+  }
+  m.room.push_all(&to, "\r\n")
+  return c.send(to.used())
+}
+
+// Reads more behind what the buffer has.
+positional fn more(c: &Connection) -> bool {
+  if c.at > 0 {
+    let left = c.buffer[c.at..c.filled] else { return false }
+    Views.copy(to = c.buffer, from = left)
+    c.filled = length(left)
+    c.at = 0
+  }
+  let room = &c.buffer[c.filled..] else { return false }
+  if length(room) == 0 { return false }
+  while true unbounded {
+    let got = Os.receive(s = c.socket, to = &room)
+    if got > 0 {
+      c.filled = min(sat(c.filled + u64(got)), length(c.buffer))
+      return true
+    }
+    if got == 0 or not Os.unfinished() or not c.waits(false) { return false }
+  }
+  return false
+}
+
+/// Returns up to [most] bytes of a body, which stay until the next call, or `none` if no more come.
+export positional fn read_body_part(c: &Connection, most: u64) -> [u8]? {
+  if c.at >= c.filled and not c.more() { return none }
+  let come = c.buffer[c.at..c.filled] else { return none }
+  let part = come[0..min(length(come), most)]
+  sat(c.at += length(part))
+  return part
+}
+
+/// Reads [count] bytes of a body into room of [m].
+export positional fn read_body(c: &Connection, m: &Shell.Shell, count: u64) -> [u8]? {
+  let made: &[u8] = m.room.zeros(count)
+  if length(made) != count { return none }
+  var at: u64 = 0
+  while at < count unbounded {
+    let part = c.read_body_part(count - at) else { return none }
+    let to = &made[at..at + length(part)] else { return none }
+    Views.copy(to = to, from = part)
+    sat(at += length(part))
+  }
+  return made
+}
+
+/// Reads [count] bytes of a body for nothing.
+export positional fn skip_body(c: &Connection, count: u64) -> bool {
+  var left = count
+  while left > 0 unbounded {
+    let part = c.read_body_part(left) else { return false }
+    sat(left -= length(part))
+  }
+  return true
+}
+
+/// Reads the next head to [to], in room of [m]. After [Fault.body_length] [to.fields] has all that came, for [header].
+export positional fn read_head(c: &Connection, m: &Shell.Shell, to: &Head) -> Fault {
+  to = Head()
+  while true unbounded {
+    let come: [u8] = c.buffer[c.at..max(c.at, c.filled)] else ""
+    match HttpMessages.find_head(come, most_head) {
+      incomplete { if not c.more() { return if length(come) == 0 then .closed else .incomplete } }
+      too_long { return .too_long }
+      complete(bytes) {
+        let text = m.room.copy(come[0..bytes] else "")
+        sat(c.at += bytes)
+        return read(text, &to)
+      }
+    }
+  }
+  return .incomplete
+}
+
+// Reads a head that ends with an empty line.
+positional fn read(text: [u8], to: &Head) -> Fault {
+  var fault = HttpMessages.Fault.none
+  var body = HttpMessages.Body()
+  // The other end speaks 1.1 as well.
+  var is_1_0 = false
+  if Texts.starts_with(text = text, front = "HTTP/") {
+    let head = stack(HttpMessages.ResponseHead)
+    fault = HttpMessages.read_response_head(text, false, &head)
+    to.status = head.status
+    to.fields = head.fields
+    body = head.body
+    is_1_0 = head.is_1_0
+  } else {
+    let head = stack(HttpMessages.RequestHead)
+    fault = HttpMessages.read_request_head(text, &head)
+    to.method = head.method
+    to.target = head.target
+    to.fields = head.fields
+    body = head.body
+    is_1_0 = head.is_1_0
+  }
+  if fault == .first_line or is_1_0 { return .first_line }
+  if fault == .field_line { return .field_line }
+  if fault == .body_length or body.framing == .chunked { return .body_length }
+  if body.framing == .length {
+    if body.length > greatest(i64) { return .body_length }
+    to.length = body.length
+  } else if to.method == "PUT" or to.method == "POST" {
+    return .body_length
+  }
+  return .none
+}
+
+example {
+  let head = stack(Head)
+  read("GET /a HTTP/1.1\r\nHost: b\r\n\r\n", &head) == .none and (head.header("host") else "") == "b"
+  head.method == "GET" and head.target == "/a" and head.status == 0 and head.length == none
+  read("GET /a HTTP/1.0\r\nHost: b\r\n\r\n", &stack(Head)) == .first_line
+  read("GET /a HTTP/1.1\r\nHost: b\rC: d\r\n\r\n", &stack(Head)) == .field_line
+  read("PUT /a HTTP/1.1\r\nHost: b\r\n\r\n", &stack(Head)) == .body_length
+  read("PUT /a HTTP/1.1\r\nContent-Length: 9223372036854775808\r\n\r\n", &stack(Head)) == .body_length
+  let coded = stack(Head)
+  read("PUT /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", &coded) == .body_length
+  (coded.header("Transfer-Encoding") else "") == "chunked"
+}
+
+// A body with two lengths ends at another place for another reader.
+example {
+  let two = "PUT /a HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 50\r\n\r\n"
+  read(two, &stack(Head)) == .body_length
+}
+
+example {
+  let head = stack(Head)
+  read("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n", &head) == .none
+  head.status == 201 and head.method == "" and (head.length else 1) == 0
+}
+
+/// The value of the header [name], without the blanks around it.
+export positional fn header(h: &Head, name: [u8]) -> [u8]? { return HttpMessages.field(h.fields, name) }
+
+/// Whether [h] has the header [name] with the value [value], in small or capital letters.
+export positional fn header_is(h: &Head, name: [u8], value: [u8]) -> bool {
+  let own = h.header(name) else { return false }
+  return Texts.is_same_word(a = own, b = value)
+}

@@ -130,25 +130,27 @@ example {
 // to avoid cancellation at small angles.
 fn ticked(speed: fixed64, bounce: unit64 in 0..=most_bounce, eager: unit64, hz: u32 in 1..) -> Tick {
   let calm = 1 - bounce
-  let drag = calm + calm
+  // Without bounce it stops a step below 2. Of [Tick.cross], which is at most 1 / e then, that step is less than half of
+  // one, and so the motion is the same.
+  let drag: unit64 = calm + calm
   // Use at least 0.01 Hz. Truncate radians / hz before multiplying. The step saturates just below 2 radians.
   let a = unit_from_raw(sat(raw(max(speed, slowest)) * (radians / hz)))
   let x = calm * a
   let q = bend(x = x)
-  let near = 1 - x * q
-  let fade = 1 - x * near
+  let near: unit64 = 1 - x * q
+  let fade: unit64 = 1 - x * near
   let calm2 = calm * calm
   let w2 = 1 - calm2
   // (w*a)^2 / 16 scaled by 2^64, with a and w^2 scaled by 2^63.
   let angle = u64(raw(a)) << 1
   let turned = swung(t = Integers.high_product(a = raw(w2) << 1, b = Integers.high_product(a = angle, b = angle)) >> 1)
   // exp(-x)*(1+x) = 1 - x^2*(near-q). Oscillation subtracts fade*w^2*a^2*(even + x*odd).
-  let both = turned.even + x * turned.odd
+  let both: unit64 = turned.even + x * turned.odd
   let shared = w2 * fade
-  let gone = a * (calm2 * (near - q) + shared * both)
-  let slope = fade * turned.sine
-  let cross = a * slope
-  let way = 1 - a * gone
+  let gone: unit64 = a * (calm2 * (near - q) + shared * both)
+  let slope: unit64 = fade * turned.sine
+  let cross: unit64 = a * slope
+  let way: unit64 = 1 - a * gone
   let start = calm * eager
   return Tick(
     way = way,
@@ -157,6 +159,13 @@ fn ticked(speed: fixed64, bounce: unit64 in 0..=most_bounce, eager: unit64, hz: 
     way_share = start * gone,
     motion_share = start * slope,
   )
+}
+
+example {
+  for hz in 1..=240u32 {
+    let t = ticked(speed = 1, bounce = 0, eager = 0, hz = hz)
+    t.motion == t.way - 2 * t.cross
+  }
 }
 
 /// Returns the updated spring after one tick of tracking [target] at [ticks_per_second] ticks per second. Pass the

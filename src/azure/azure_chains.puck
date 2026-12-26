@@ -15,14 +15,14 @@ raw module AzureChains
 import AzureTools
 import Credentials
 import Entra
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import JsonTrees
 import ManagedIdentities
 import Secrets
 import Surroundings
 import Texts
-import Wires
 
 /// Which credentials the chain has.
 export flags Without: u32 {
@@ -157,22 +157,22 @@ fn give_job_token(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let p = &view_from_pointer(&[Pipeline], own, 1)[0]
   let headers = j.room.copy(stack([
-    Wires.Header(name = "Authorization", value = j.room.joined(["Bearer ", Secrets.reveal(p.token)])),
-    Wires.Header(name = "Content-Type", value = "application/json"),
+    Http.Header(name = "Authorization", value = j.room.joined(["Bearer ", Secrets.reveal(p.token)])),
+    Http.Header(name = "Content-Type", value = "application/json"),
     // Else the service answers a wrong token with a way to a sign-in page.
-    Wires.Header(name = "X-TFS-FedAuthRedirect", value = "Suppress")
+    Http.Header(name = "X-TFS-FedAuthRedirect", value = "Suppress")
   ]))
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(method = "POST", url = p.url, is_empty = true),
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = "POST", url = p.url, sends_zero_length = true),
     headers = headers,
     most = 1 << 20,
   ))
-  let reply = stack(Exchanges.Reply)
-  if not Exchanges.send(&j, &ask, &reply) { return 0 }
+  let response = stack(HttpRequests.Response)
+  if not HttpRequests.send(&j, &request, &response) { return 0 }
   let d = stack(JsonTrees.Tree)
-  let token = if d.read_from(reply.body, &j.room) then d.text_of("oidcToken") else ""
-  if reply.status != 200 or token == "" {
-    let _ = Exchanges.refuse(&j, &reply, "Azure Pipelines", "", "there is no token in the answer")
+  let token = if d.read_from(response.body, &j.room) then d.text_of("oidcToken") else ""
+  if response.status != 200 or token == "" {
+    let _ = HttpRequests.fail_with_status(&j, &response, "Azure Pipelines", "", "there is no token in the answer")
     if j.why == .refused { j.why = .signed_out }
     return 0
   }

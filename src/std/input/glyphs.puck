@@ -220,7 +220,7 @@ fn word_of_trigger(right: bool, family: GamepadModels.Family) -> [u8] {
 positional struct Other { number: u16 word: [u8] }
 const others: [Other] = [
   (Controls.left_stick, "Left stick"), (Controls.right_stick, "Right stick"), (Controls.mouse, "Mouse"),
-  (Controls.turning, "Gyro"), (Controls.right_pad, "Touchpad"), (Controls.left_pad, "Left touchpad"),
+  (Controls.turning, "Gyro"), (Controls.right_touchpad, "Touchpad"), (Controls.left_touchpad, "Left touchpad"),
   (Controls.first_click, "Left button"), (Controls.first_click + 1, "Right button"),
   (Controls.first_click + 2, "Middle button"), (Controls.wheel_up, "Wheel up"), (Controls.wheel_down, "Wheel down"),
   (Controls.pen, "Pen"), (1, "Esc"), (14, "Backspace"), (15, "Tab"), (28, "Enter"), (29, "Ctrl"), (42, "Shift"),
@@ -352,7 +352,7 @@ fn signs_of(control: u32, family: GamepadModels.Family) -> Look {
     Controls.left_stick { Look(shape = .stick, sign = 'L', color = plain) }
     Controls.right_stick { Look(shape = .stick, sign = 'R', color = plain) }
     Controls.turning { Look(shape = .pill, sign = turn, color = plain) }
-    Controls.right_pad, Controls.left_pad { Look(shape = .plate, sign = 0, color = plain) }
+    Controls.right_touchpad, Controls.left_touchpad { Look(shape = .plate, sign = 0, color = plain) }
     Controls.first_click { Look(shape = .mouse, sign = 'L', color = plain) }
     321 { Look(shape = .mouse, sign = 'R', color = plain) }
     322 { Look(shape = .mouse, sign = 'M', color = plain) }

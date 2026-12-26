@@ -21,6 +21,7 @@
 ///
 /// The module is raw because threads and services take addresses.
 raw module Storage
+import HttpRequests
 import Jobs
 import Lists
 import Surroundings
@@ -122,6 +123,42 @@ export positional fn call_at(at: ptr) -> &[Call] where length(result) == 1 { ret
 /// The thing that [call] fills, for a service.
 export positional fn thing_of(call: &Call) -> &[Thing] where length(result) == 1 {
   return view_from_pointer(&[Thing], call.thing, 1)
+}
+
+/// Takes what a service answered to a request for the bytes of [call] with a `Range` (RFC 9110, section 14): how many
+/// came, how large the whole is, and its kind. [is_there] says whether the status was a good one, and [what] what was
+/// asked for. Behind the end there is nothing, which is no mistake of whoever reads on. Returns `false` once the job
+/// says why it is no good.
+export positional fn take_range(
+  j: &Jobs.Job,
+  call: &Call,
+  response: &HttpRequests.Response,
+  is_there: bool,
+  what: [u8],
+) -> bool {
+  let t = &thing_of(&call)[0]
+  let range = HttpRequests.header(&response, "Content-Range")
+  let total = Texts.parse_u64(text = Texts.nth_part(range, '/', 1)) else greatest(u64)
+  if not is_there {
+    if response.status != 416 { return false }
+    j.clear()
+    call.got = 0
+    if total != greatest(u64) { t.size = total }
+    return true
+  }
+  t.kind = HttpRequests.header(&response, "Content-Type")
+  call.got = length(response.body)
+  if response.status == 206 {
+    if not Texts.starts_with(text = range, front = j.room.joined(["bytes ", j.room.decimal(call.from), "-"]))
+        or total == greatest(u64) {
+      return j.fail(.failed, [what, ": the service gave another range than the one asked for"])
+    }
+    t.size = total
+    return call.got == min(length(call.into), sat(total - call.from))
+        or j.fail(.failed, [what, ": the answer is shorter than it said"])
+  }
+  t.size = call.got
+  return call.from == 0 or j.fail(.failed, [what, ": the service gave all of it and not the range"])
 }
 
 /// The page that [call] fills, for a service.

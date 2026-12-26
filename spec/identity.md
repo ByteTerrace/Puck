@@ -14,8 +14,8 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | Function | Signature | Meaning |
 |---|---|---|
 | `gives` | `(job, own, want, to) -> u32` | gets a grant for what is wanted, or notes in the job why not. 1 if it did. |
-| `applies` | `(job, own, want, ask, grant) -> u32` | puts the grant on a request. 0 stands for `Authorization: Bearer`. |
-| `hears` | `(job, own, want, reply) -> u32` | reads a refusal (400, 401 or 403). 1 if a changed want is worth one more request. |
+| `applies` | `(job, own, want, request, grant) -> u32` | puts the grant on a request. 0 stands for `Authorization: Bearer`. |
+| `hears` | `(job, own, want, response) -> u32` | reads a refusal (400, 401 or 403). 1 if a changed want is worth one more request. |
 
 - A grant holds for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
   scheme, host and port, on every try. No redirect is followed.

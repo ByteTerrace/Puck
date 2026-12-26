@@ -14,11 +14,11 @@
 ///     selector setup <dir> <server> <channel> <digest>
 ///
 /// Copies this selector into <dir>, then performs an initial install there.
-raw module Selector takes Boots, Bytes, Cas, Cpu, Faults, Gates, Http, Identities, Installs, Os, Pages, Terminal
+raw module Selector takes Boots, Bytes, Cas, ChannelDownloads, Cpu, Faults, Gates, Identities, Installs, Os, Pages, Terminal
+import ChannelDownloads
 import Os
 import Bytes
 import Cas
-import Http
 import Installs
 import Terminal
 import Texts
@@ -51,7 +51,7 @@ fn ready_stub(name: [u8; 32]) -> bool {
     return true
   }
   let program = stack(Texts.Cursor)
-  if Http.open(name = name, most = program_most, to = &program) != .got { return false }
+  if ChannelDownloads.open_or_download(name = name, most = program_most, to = &program) != .got { return false }
   let placed = Cas.place(name = name, program = program.rest)
   Cas.drop(file = program.rest)
   if not placed or not is_named(path = path, name = name) { return false }
@@ -74,7 +74,7 @@ fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   let w = stack(Texts.Writer(to = stack([u8; 2048])))
   put(&w, "run")
   put(&w, Cas.root())
-  if Terminal.given(index = 2) { put(&w, Http.server()) }
+  if Terminal.given(index = 2) { put(&w, ChannelDownloads.server()) }
   if trial { put(&w, "--trial") }
   // Guards against another selector promoting between this read and the child's own read.
   put(&w, "--selected")
@@ -132,10 +132,10 @@ fn first_install(alone: bool) -> u32 {
   let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
   let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
   if not Terminal.take_store(root = store) { return 1 }
-  if not Http.is_server(text = server) or not Http.is_channel(text = channel) {
+  if not ChannelDownloads.is_server_address(text = server) or not ChannelDownloads.is_channel_name(text = channel) {
     return refused(text = "refused: give an IPv4 address and port and a channel of 1 to 32 of a-z, 0-9 and -")
   }
-  Http.set_server(at = address(server))
+  ChannelDownloads.set_server(at = address(server))
   let name = stack([u8; 32])
   if not Texts.read_hex(text = digest, to = name) {
     return refused(text = "refused REL03: the digest is not 64 lowercase hex digits")
@@ -260,10 +260,10 @@ fn launch() -> u32 {
   let r = stack(Installs.Record)
   let given = Terminal.given(index = 2)
   let server = (Terminal.argument(index = 2, to = stack([u8; 1024])) else "")
-  if given and not Http.is_server(text = server) {
+  if given and not ChannelDownloads.is_server_address(text = server) {
     return refused(text = "refused: give an IPv4 address and port")
   }
-  Http.set_server(at = if given then address(server) else address(r.server))
+  ChannelDownloads.set_server(at = if given then address(server) else address(r.server))
   if not Terminal.enter(create = false, who = "the selector") { return 1 }
   for round in 0..16 {
     let found = r.read()
@@ -306,11 +306,11 @@ fn launch() -> u32 {
 // Initial install: fetches and verifies the pinned stub, runs it once from <store>/tmp to accept the channel head and
 // write the record, and places it under stubs/<digest>/ only after exit 0. Refusal leaves no record or stub.
 fn install(channel: [u8], name: [u8; 32]) -> u32 {
-  let code = Http.object(name = name, most = program_most)
-  if code == .store { return refused(text = "refused: the store could not keep the stub of the pinned digest") }
+  let code = ChannelDownloads.download_object(name = name, most = program_most)
+  if code == .store_failed { return refused(text = "refused: the store could not keep the stub of the pinned digest") }
   if code != .got {
     Terminal.refuse(
-      text = if code == .wrong then "refused: the channel's bytes for the pinned digest do not hash to it\n"
+      text = if code == .wrong_digest then "refused: the channel's bytes for the pinned digest do not hash to it\n"
           else "refused: the channel gave no stub for the pinned digest\n",
       plain = Terminal.no_files,
     )
@@ -343,7 +343,7 @@ fn accepts(path: ptr, channel: [u8], name: [u8; 32]) -> bool {
   let w = stack(Texts.Writer(to = stack([u8; 4096])))
   put(&w, "first")
   put(&w, Cas.root())
-  put(&w, Http.server())
+  put(&w, ChannelDownloads.server())
   put(&w, channel)
   w.write_hex(name)
   put(&w, "")

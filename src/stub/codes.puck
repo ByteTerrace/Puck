@@ -3,7 +3,7 @@
 /// that digest, and to name the plan and the processor itself ([Plan.read]).
 raw module Codes
 import Cas
-import Http
+import ChannelDownloads
 import Os
 import PlanDigests
 import Release
@@ -108,7 +108,7 @@ export fn find(plan: [u8; 32], to: &[u8; 32]) -> bool {
 fn walk(plan: [u8; 32], to: &[u8; 32]) -> bool {
   let table = stack(Texts.Cursor)
   for _ in 0..65536 {
-    if Views.is_zero(of = to) or Http.open(name = to, most = Http.object_most, to = &table) != .got { return false }
+    if Views.is_zero(of = to) or ChannelDownloads.open_or_download(name = to, most = ChannelDownloads.object_most, to = &table) != .got { return false }
     let is_it = plan_of_table(table = table.rest) == plan[..]
     let before = table.rest[before_at..after_names] else ""
     let goes_on = not is_it and length(before) == 32

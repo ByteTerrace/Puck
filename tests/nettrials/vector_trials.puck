@@ -4,6 +4,7 @@ raw module VectorTrials
 import AwsCredentials
 import AzureSignatures
 import Credentials
+import Http
 import Jobs
 import Lists
 import Signatures4
@@ -12,7 +13,6 @@ import Surroundings
 import Texts
 import TrialRuns
 import Urls
-import Wires
 
 /// Runs them all.
 export positional fn all(r: &TrialRuns.Run) {
@@ -84,27 +84,27 @@ positional fn suite(r: &TrialRuns.Run, j: &Jobs.Job) {
     let target = first[length(method) + 1..sat(length(first) - 9)] else ""
     let path = Texts.nth_part(target, '?', 0)
     let query = target[length(path) + 1..] else ""
-    let headers = stack(Lists.List(Wires.Header))
+    let headers = stack(Lists.List(Http.Header))
     var name = ""
     while lines.rest != "" bound 1000 {
       let line = lines.read_part('\n')
       if Texts.is_blank(c = line[0] else 'a') {
         // Folded lines are one value with blanks between.
         let last = headers.pop() else { break }
-        j.room.push(&headers, Wires.Header(name = name, value = j.room.joined([last.value, " ", Texts.trimmed(line)])))
+        j.room.push(&headers, Http.Header(name = name, value = j.room.joined([last.value, " ", Texts.trimmed(line)])))
         continue
       }
       name = Texts.nth_part(line, ':', 0)
-      j.room.push(&headers, Wires.Header(name = name, value = line[length(name) + 1..] else ""))
+      j.room.push(&headers, Http.Header(name = name, value = line[length(name) + 1..] else ""))
     }
     let digest = Signatures4.digest(&j, body)
     let how = if row.normalizes then Signatures4.Path.encoded else .encoded_alone
     let plain = headers.count
     if true {
-      j.room.push(&headers, Wires.Header(name = "X-Amz-Date", value = time))
-      if row.signs_body { j.room.push(&headers, Wires.Header(name = "x-amz-content-sha256", value = digest)) }
+      j.room.push(&headers, Http.Header(name = "X-Amz-Date", value = time))
+      if row.signs_body { j.room.push(&headers, Http.Header(name = "x-amz-content-sha256", value = digest)) }
       if row.token != "" and not row.omits_token {
-        j.room.push(&headers, Wires.Header(name = "X-Amz-Security-Token", value = row.token))
+        j.room.push(&headers, Http.Header(name = "X-Amz-Security-Token", value = row.token))
       }
       let request = Signatures4.canonical_request(&j, method, path, how, query, headers.used(), digest)
       let signature = sign(&j, scope, time, request, SigningSuite.secret, "us-east-1", "service")
@@ -198,14 +198,14 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
   let scope = Signatures4.scope_of(&j, time, "us-east-1", "s3")
   var good: u32 = 0
   for row in requests {
-    let headers = stack(Lists.List(Wires.Header))
+    let headers = stack(Lists.List(Http.Header))
     let digest = Signatures4.digest(&j, row.body)
-    j.room.push(&headers, Wires.Header(name = "Host", value = "examplebucket.s3.amazonaws.com"))
-    j.room.push(&headers, Wires.Header(name = "x-amz-date", value = time))
-    j.room.push(&headers, Wires.Header(name = "x-amz-content-sha256", value = digest))
-    if row.name != "" { j.room.push(&headers, Wires.Header(name = row.name, value = row.value)) }
+    j.room.push(&headers, Http.Header(name = "Host", value = "examplebucket.s3.amazonaws.com"))
+    j.room.push(&headers, Http.Header(name = "x-amz-date", value = time))
+    j.room.push(&headers, Http.Header(name = "x-amz-content-sha256", value = digest))
+    if row.name != "" { j.room.push(&headers, Http.Header(name = row.name, value = row.value)) }
     if row.method == "PUT" {
-      j.room.push(&headers, Wires.Header(name = "x-amz-storage-class", value = "REDUCED_REDUNDANCY"))
+      j.room.push(&headers, Http.Header(name = "x-amz-storage-class", value = "REDUCED_REDUNDANCY"))
     }
     let request = Signatures4.canonical_request(&j, row.method, row.path, .as_is, row.query, headers.used(), digest)
     if sign(&j, scope, time, request, example_secret, "us-east-1", "s3") == row.signature { good = sat(good + 1) }
@@ -272,8 +272,8 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
 positional fn shared_key(r: &TrialRuns.Run, j: &Jobs.Job) {
   let url = stack(Urls.Url)
   let headers = stack([
-    Wires.Header(name = "x-ms-version", value = "2015-02-21"),
-    Wires.Header(name = "x-ms-date", value = "Fri, 26 Jun 2015 23:39:12 GMT")
+    Http.Header(name = "x-ms-version", value = "2015-02-21"),
+    Http.Header(name = "x-ms-date", value = "Fri, 26 Jun 2015 23:39:12 GMT")
   ])
   let _ = Urls.read(
     text = "https://myaccount.blob.core.windows.net/mycontainer?comp=metadata&restype=container&timeout=20",

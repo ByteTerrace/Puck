@@ -28,8 +28,8 @@ export const left_stick: u32 = 368
 export const right_stick: u32 = 369
 export const mouse: u32 = 370          /// How far the mouse went.
 export const turning: u32 = 371        /// How the gamepad was turned: to the right, and down.
-export const right_pad: u32 = 372      /// How far a finger went on the touchpad, or on the right one of two.
-export const left_pad: u32 = 373
+export const right_touchpad: u32 = 372  /// How far a finger went on the touchpad, or on the right one of two.
+export const left_touchpad: u32 = 373
 /// The fingers on the screen in the order in which they came, and the tip of a pen.
 export const first_finger: u32 = 384
 export const fingers: u32 = 10
@@ -114,10 +114,10 @@ export fn number(name: [u8]) -> u32 in 0..most {
 }
 
 /// Whether a control gives two numbers, as a stick does.
-export positional fn is_way(control: u32) -> bool { return control >= left_stick and control <= left_pad }
+export positional fn is_way(control: u32) -> bool { return control >= left_stick and control <= left_touchpad }
 
 /// Whether a control only ever adds to what it did, as the mouse does, and has no place where it rests.
-export positional fn is_motion(control: u32) -> bool { return control >= mouse and control <= left_pad }
+export positional fn is_motion(control: u32) -> bool { return control >= mouse and control <= left_touchpad }
 
 property(control: u32 in 0..most) {
   let text = name(control)
@@ -126,7 +126,7 @@ property(control: u32 in 0..most) {
 example {
   number(name = "key.w") == 17 and number(name = "gamepad.south") == button(.south) and number(name = "elbow") == 0
   name(button(.right_grip_touch)) == "gamepad.right_grip.touch" and name(first_click + 1) == "mouse.right"
-  is_way(turning) and not is_motion(right_stick) and is_motion(right_pad)
+  is_way(turning) and not is_motion(right_stick) and is_motion(right_touchpad)
 }
 
 /// From where on a stick or a trigger counts as a button that is down, and below which it is up again, so that a hand

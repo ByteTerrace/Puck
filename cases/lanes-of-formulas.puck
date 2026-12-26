@@ -1,0 +1,90 @@
+// A lane that is taken of a formula of vectors is the formula of the numbers in that lane: exact, and with the type that
+// the place expects. So each of these is the same as its twin of numbers.
+module LanesOfFormulas
+
+fn number(a: fixed64, w: unit64) -> fixed64 { return a * (w * 3) }
+fn lane(a: fixed64, v: unit64x2) -> fixed64 { return a * (v * 3).x }
+fn lane_first(a: fixed64, v: unit64x2) -> fixed64 { return (v * 3).y * a }
+fn fixed_index(a: fixed64, v: unit64x2) -> fixed64 { return a * (v * 3)[1] }
+fn index(a: fixed64, v: unit64xN, n: u32 in 0..2) -> fixed64 where N in 2..=4 { return a * (v * 3)[n] }
+fn tuple(a: fixed64, w: unit64) -> fixed64 { return a * (w * 3, w).x }
+fn tuple_index(a: fixed64, w: unit64, n: u32 in 0..2) -> fixed64 { return a * (w, w * 3)[n] }
+
+example {
+  number(a = 100, w = 1) == 300 and lane(a = 100, v = (1, 0)) == 300 and lane_first(a = 100, v = (0, 1)) == 300
+}
+example { fixed_index(a = 100, v = (0, 1)) == 300 and tuple(a = 100, w = 1) == 300 }
+example { tuple_index(a = 100, w = 1, n = 0) == 100 and tuple_index(a = 100, w = 1, n = 1) == 300 }
+example { index(a = 100, v = (1, 0.5), n = 0) == 300 and index(a = 100, v = (1, 0.5), n = 1) == 150 }
+example { index(a = 100, v = (0, 1, 0, 0), n = 1) == 300 }
+
+// The place says its type through the lane, and through a sum of lanes.
+fn returned(v: unit64x2) -> fixed64 { return (v * 3).x }
+fn converted(v: unit64x2) -> fixed64 { return fixed64((v * 3).x) }
+fn beside(a: fixed64, v: unit64x2) -> fixed64 { return (v * 3).x + a }
+fn above(a: fixed64, v: unit64x2) -> bool { return (v * 3).x > a and a < (v * 3).x }
+fn all_above(a: fixed64, v: unit64x2) -> bool { return all(v * 3 > a) and all(a < v * 3) }
+fn root(a: fixed64, v: unit64x2 in 0..=1) -> fixed64x2 { return (a * sqrt(v * 9).x, a * sqrt((v * 9).x)) }
+fn total(v: unit64x2) -> fixed64 { return sum(v * 3) }
+fn added(a: fixed64, v: unit64x2) -> fixed64 { return a + sum(v * 3) }
+fn times(a: fixed64, v: unit64x2) -> fixed64 { return a * sum(v * 3) }
+
+example { returned(v = (1, 0)) == 3 and converted(v = (1, 0)) == 3 and beside(a = 100, v = (1, 0)) == 103 }
+example { above(a = 2.5, v = (1, 0)) and all_above(a = 2.5, v = (1, 1)) and not all_above(a = 2.5, v = (1, 0)) }
+example { root(a = 100, v = (1, 0)) == (300, 300) }
+example { total(v = (1.5, 1.5)) == 9 and added(a = 100, v = (1, 1)) == 106 and times(a = 100, v = (1, 1)) == 600 }
+
+// What needs no type of the place is exact too.
+fn twice(a: fixed64, v: unit64x2) -> fixed64 { return a * (v + v).x }
+fn thirds(v: fixed64x2) -> fixed64 { return (v / 3).x * 3 }
+fn names(a: fixed64, v: unit64x2) -> fixed64x4 {
+  return (a * (-(v * 3)).x, a * abs(v * 3).x, a * max(v * 3, 0).x, a * clamp(v * 3, 0, 1.5).x)
+}
+fn way(a: fixed64, v: unit64x2, c: bool) -> fixed64 { return a * (if c then v + v else v).x }
+fn covered(a: fixed64, v: unit64x2, n: u32) -> fixed64 { return a * (v * 3)[n] else 7 }
+
+example { twice(a = 100, v = (1.5, 0)) == 300 and thirds(v = (1, 0)) == 1 }
+example { names(a = 100, v = (1, 0)) == (-300, 300, 300, 150) }
+example { way(a = 100, v = (1.5, 0), c = true) == 300 and way(a = 100, v = (1.5, 0), c = false) == 150 }
+example { covered(a = 100, v = (0, 1), n = 1) == 300 and covered(a = 100, v = (0, 1), n = 2) == 7 }
+
+// A call in the vector runs once.
+struct Counter { n: u32 = 0 }
+fn next(count: &Counter) -> unit64 {
+  count.n = wrap(count.n + 1)
+  return 1
+}
+fn once(a: fixed64) -> fixed64x2 {
+  let count = stack(Counter)
+  let own = a * ((next(count = &count), 0.5) * 3).x
+  return (own, count.n)
+}
+
+example { once(a = 100) == (300, 1) }
+
+// A name holds what it stored, and so does a lane of it. `sat` stops the vector or the lane.
+fn named(a: fixed64, v: unit64x2) -> fixed64 {
+  let s: unit64x2 = v * 3
+  return a * s.x
+}
+fn typed(a: fixed64, v: unit64x2) -> fixed64 {
+  let s: unit64 = (v * 3).x
+  return a * s
+}
+fn cut(a: fixed64, v: unit64x2) -> fixed64x2 {
+  let s = sat(v * 3).x
+  let t = sat((v * 3).x)
+  return (a * s, a * t)
+}
+fn whole(a: fixed64, v: unit64x2) -> fixed64 {
+  let s = (fixed64(v) * 3).x
+  return a * s
+}
+
+example { named(a = 100, v = (1, 0)) == 200 and typed(a = 100, v = (1, 0)) == 200 }
+example { cut(a = 100, v = (1, 0)) == (200, 200) and whole(a = 100, v = (1, 0)) == 300 }
+
+property(a: fixed64 in -1000..=1000, v: unit64x2) {
+  lane(a = a, v = v) == number(a = a, w = v.x)
+  index(a = a, v = v, n = 1) == number(a = a, w = v.y)
+}

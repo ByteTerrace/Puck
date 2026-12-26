@@ -1,0 +1,12 @@
+// `fixed64x2(x)` rounds what stands in each lane, as `fixed64(x)` does, and a formula around it goes on with that.
+module FilledLanes
+
+fn one(a: fixed64) -> fixed64 { return fixed64(a / 3) * 3 }
+fn two(a: fixed64) -> fixed64x2 { return fixed64x2(a / 3) * 3 }
+fn turned(a: fixed64, w: unit64) -> fixed64 { return a * unit64(w * 3) }
+fn both(a: fixed64, w: unit64) -> fixed64x2 { return a * unit64x2(w * 3) }
+fn whole(a: fixed64) -> fixed64x2 { return (a / 3, a / 3) * 3 }
+
+example { one(a = 1) == 0.99998 and two(a = 1) == (0.99998, 0.99998) and whole(a = 1) == (1, 1) }
+example { turned(a = 100, w = 1) == 200 and both(a = 100, w = 1) == (200, 200) }
+example { both(a = 100, w = 0.5) == (150, 150) }

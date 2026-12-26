@@ -3,6 +3,7 @@
 raw module BlobStand
 import Dates
 import EntraStand
+import Http
 import JsonRooms
 import JsonTrees
 import Judges
@@ -12,7 +13,6 @@ import Texts
 import ThingStand
 import Urls
 import Views
-import Wires
 import Xml
 
 /// The account. As with other stand-ins on one machine it is the first part of the path.
