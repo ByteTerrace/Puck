@@ -137,6 +137,14 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
+`secret` before the type of a whole number of up to 128 bits or of a truth value says that
+[nothing may tell of it](secrets.md#1-in-a-source): `secret u8`, `[secret u8; 32]`, `[secret u8]`.
+Code that holds a secret takes the same time and touches the same memory whatever it is, which `puckc` checks of the
+source (`SEC01` to `SEC09`), of its steps and of the machine code. What is worked out of a secret is a secret.
+A public value goes where a secret is due, and only `reveal(x)` goes the other way. `secret_as(B, u32)` is a `u32`
+that is a secret if `B` is, for a [function for several types](#functions-for-several-types) such as
+`fn update(h: &Hasher(B), bytes: [B]) where B in u8, secret u8`.
+
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
 A constant number has a type only if one is written, and any other value keeps its own. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
 It may contain whatever a typed constant may, except a block. `wrap(n)`, `sat(n)` and `~n` need a type, so write one there (`const n: u32 = ...`).
@@ -970,6 +978,11 @@ Node entries must list all transitive raw modules and platform implementations i
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
+
+`erase(&v)` writes zeros over all that a view shows, in any module, and no pass leaves them out, whoever reads them
+afterwards. A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
+`reveal(x)` gives a secret as a public value, a whole number of up to 64 bits, a truth value or a view of whole numbers.
+It stays a call in the machine code, so each place where a secret becomes public can be found there.
 
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
 

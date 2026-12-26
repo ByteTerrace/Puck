@@ -307,6 +307,11 @@ positional fn fits(c: &Checking.Checking, open: u32, type: u32, node: u32) -> bo
   if not c.goes_on() { return false }
   if marks & .data != .none { return true }
   if traits & .stands == .none { TellTypes.no_member_of_open(&c, node, open, type) }
+  if marks & .zeroed != .none and traits & (.hides | .leads) != .none {
+    // A function that makes zeros of an open type takes room for them from a source, which gives none for secrets.
+    TellSecrets.kept(&c, node, TellSecrets.no_room)
+    return false
+  }
   if marks & .zeroed != .none and traits & .has_zero == .none {
     TellTypes.required(&c, node, open, type, true)
   }
