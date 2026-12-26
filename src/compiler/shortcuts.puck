@@ -8,7 +8,7 @@
 /// but the copies that are still read. A test right behind such a comparison or choice asks it too. A path never passes
 /// the head of a loop, which would then have two.
 module Shortcuts
-import BitSets
+import BitWords
 import Lists
 import Lives
 import Machine
@@ -592,17 +592,17 @@ positional fn drop_unread(r: &Revisions.Revision) -> bool {
       let o = r.at(i)
       var s = m.steps[i] else { return false }
       let idles = o.code == .compare or (o.code == .select and o.defines == 1)
-      if idles and not BitSets.contains(of = live, number = wrap(u32(r.define(o, 0)))) {
+      if idles and not BitWords.contains(of = live, number = wrap(u32(r.define(o, 0)))) {
         r.drop(i)
         continue
       }
       if o.code == .moves {
-        let kept = r.keep(i, (v) { BitSets.contains(of = live, number = wrap(u32(v))) })
+        let kept = r.keep(i, (v) { BitWords.contains(of = live, number = wrap(u32(v))) })
         if kept == 0 { r.drop(i) }
         if kept != o.defines {
-          for d in r.defines(o) { let _ = BitSets.remove(from = live, number = wrap(u32(d.value))) }
+          for d in r.defines(o) { BitWords.remove(from = live, number = wrap(u32(d.value))) }
           for u in r.uses(r.at(i)) {
-            if u.value >= 0 { let _ = BitSets.add(to = live, number = wrap(u32(u.value))) else { return false } }
+            if u.value >= 0 { Lives.hold(live, wrap(u32(u.value))) }
           }
           continue
         }

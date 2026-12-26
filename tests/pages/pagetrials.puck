@@ -2,7 +2,7 @@
 /// does, with nothing before it. The pages beside it are reserved and not committed, so one byte read or written past
 /// the view stops the program, also where the answer would be right. See the [README](README.md).
 raw module PageTrials takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell
-import BitSets
+import BitWords
 import Lists
 import Pages
 import Shell
@@ -52,32 +52,32 @@ fn moves(a: &[T], b: [T], it: T) where T in unsigned {
   for i in 0..length(a) { if a[i] == it { a[i] = 0 } }
 }
 
-// The functions of [BitSets], as a set of one word less or more reads another last block.
+// The functions of [BitWords], as a set of one word less or more reads another last block.
 fn sets(a: &[u64], b: [u64]) -> u32 {
-  var h: u32 = BitSets.count(of = a)
-  h = wrap(h * 3 + BitSets.intersection_count(a = a, b = b))
-  h = wrap(h * 3 + (BitSets.first(of = a) else 5))
-  h = wrap(h * 3 + (BitSets.next(of = a, after = 70) else 5))
-  h = wrap(h * 3 + (BitSets.last(of = a) else 5))
-  h = wrap(h * 3 + (BitSets.previous(of = a, before = 5000) else 5))
-  h = wrap(h * 3 + (BitSets.first_absent(of = a) else 5))
-  h = wrap(h * 3 + (BitSets.next_absent(of = a, after = 70) else 5))
-  h = wrap(h * 3 + (if BitSets.intersects(a = a, b = b) then 1 else 0))
-  h = wrap(h * 3 + (if BitSets.is_subset(a = b, of = a) then 1 else 0))
-  h = wrap(h * 3 + (if BitSets.equal(a = a, b = b) then 1 else 0))
-  h = wrap(h * 3 + BitSets.count_range(of = a, at = 3, count = greatest(u32)))
-  h = wrap(h * 3 + (if BitSets.intersects_range(of = a, at = 130, count = greatest(u32)) then 1 else 0))
+  var h: u32 = BitWords.count(of = a)
+  h = wrap(h * 3 + BitWords.intersection_count(a = a, b = b))
+  h = wrap(h * 3 + (BitWords.first(of = a) else 5))
+  h = wrap(h * 3 + (BitWords.next(of = a, after = 70) else 5))
+  h = wrap(h * 3 + (BitWords.last(of = a) else 5))
+  h = wrap(h * 3 + (BitWords.previous(of = a, before = 5000) else 5))
+  h = wrap(h * 3 + (BitWords.first_absent(of = a) else 5))
+  h = wrap(h * 3 + (BitWords.next_absent(of = a, after = 70) else 5))
+  h = wrap(h * 3 + (if BitWords.intersects(a = a, b = b) then 1 else 0))
+  h = wrap(h * 3 + (if BitWords.is_subset(a = b, of = a) then 1 else 0))
+  h = wrap(h * 3 + (if BitWords.equal(a = a, b = b) then 1 else 0))
+  h = wrap(h * 3 + BitWords.count_range(of = a, at = 3, count = greatest(u32)))
+  h = wrap(h * 3 + (if BitWords.intersects_range(of = a, at = 130, count = greatest(u32)) then 1 else 0))
   // All of the numbers that it has a bit for, less the first few and the last few.
   let count: u32 = sat(u32(64 * length(a))) - 7 else 0
-  BitSets.flip_range(of = a, at = 3, count = count) else { h = wrap(h + 1) }
-  BitSets.union_with(to = a, other = b) else { h = wrap(h + 2) }
-  BitSets.symmetric_difference_with(of = a, other = b) else { h = wrap(h + 3) }
-  BitSets.intersect_with(of = a, other = b)
-  BitSets.difference_with(from = a, other = b)
-  BitSets.add_range(to = a, at = 3, count = count) else { h = wrap(h + 4) }
-  h = wrap(h * 3 + (if BitSets.contains_range(of = a, at = 3, count = count) then 1 else 0))
-  BitSets.remove_range(from = a, at = 5, count = greatest(u32))
-  BitSets.clear(of = a)
+  BitWords.flip_range(of = a, at = 3, count = count) else { h = wrap(h + 1) }
+  BitWords.union_with(to = a, other = b) else { h = wrap(h + 2) }
+  BitWords.symmetric_difference_with(of = a, other = b) else { h = wrap(h + 3) }
+  BitWords.intersect_with(of = a, other = b)
+  BitWords.difference_with(from = a, other = b)
+  BitWords.add_range(to = a, at = 3, count = count) else { h = wrap(h + 4) }
+  h = wrap(h * 3 + (if BitWords.contains_range(of = a, at = 3, count = count) then 1 else 0))
+  BitWords.remove_range(from = a, at = 5, count = greatest(u32))
+  BitWords.clear(of = a)
   return h
 }
 
