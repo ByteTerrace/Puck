@@ -4636,8 +4636,8 @@ positional fn whole_blocks(
   }
   gather_on(&l, &b, made.used())
   return Reached(
-    past = if counted then count(&c, &b, b.from + wholes * width) else made.get(0) else nowhere,
-    leave = if l.leaves then made.get(made.count - 1) else nowhere else nowhere,
+    past = (if counted then count(&c, &b, b.from + wholes * width) else made.get(0)) else nowhere,
+    leave = (if l.leaves then made.get(made.count - 1) else nowhere) else nowhere,
   )
 }
 

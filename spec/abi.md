@@ -310,8 +310,12 @@ grain size and a range function `fn(ptr,u32,u32,u32)->u32`. Its arguments
 are context, start, exclusive end and a unique concurrent place in `0..16`.
 Both return the earliest exit or the exclusive end.
 
-- Claim ranges in order with atomic add. Small, nested or concurrent loops
-  can run entirely on the caller. Join every started range before returning.
+- Claim ranges in order with atomic add. Near the end of a loop a range may be
+  shorter than the grain size, so that a slow core cannot hold it up for long.
+  Small, nested or concurrent loops can run entirely on the caller. Join every
+  started range before returning.
+- The number of ranges says whether a loop is worth waking a helper for. A short
+  one is shared with the helpers that look out, and only with them.
 - Earlier exits take precedence over later faults. Discard speculative
   writes after the first exit. A later range can encounter an arbitrarily
   long loop on a path the serial program skips. After 50 µs, interrupt it

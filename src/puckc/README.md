@@ -149,13 +149,27 @@ than `--by` percent (1), the most first, with how many they are. `puckc prices -
 same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
 are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
 
+`each` is one element of what the caller gives, such as a byte of a text, also where a turn of the loop takes several:
+the model finds how many by what the loop counts and what it compares that with. Then the mark says so: `guess by 64`
+is a loop of 64 elements a turn, the most of any in the function. Its time comes from 25,600 elements and more, since a
+hundred would be two turns, so what stands before the `+` also has the turns for the elements that are left over. Where
+a loop has several ends, as one that writes to another view than it reads, the last test in it counts. Where the code
+does not say how many elements a turn takes, `each` is a turn, and the mark is `turn`.
+
 Each line has four fields and what the counts were, with two blanks or more between them: the name, the usual time, the
 longest one, and a mark. The mark is `-` where the usual time was counted, by a `workload`, by the worlds or by the code
-itself. `guess` stands where a loop that nobody counted got 100 turns, 10 or its limit, also in a function that is
-called, and `depth` where a function calls itself as often as nobody knows. `/guess` behind either says that the longest
-time has such a loop. Marked times that rose or fell are listed behind the others and counted by themselves. A board
-without the fourth field can still be compared: there a time by turns or elements with nothing behind it counts as a
-guess.
+itself. `guess` stands where a loop that nobody counted got 100 elements, 10 turns or its limit, also in a function that
+is called, `turn` where that is so and nobody knows how many elements a turn takes, and `depth` where a function calls
+itself as often as nobody knows. `/guess` behind any of them says that the longest time has such a loop. Marked times
+that rose or fell are listed behind the others and counted by themselves.
+
+Lines whose `each` is not the same thing are not compared. They stand last, in a list of their own without a percentage:
+those with the mark `turn`, and those that take several elements a turn where the other board is from the time when
+`each` was a turn, which its first lines say. A board without the fourth field can still be compared: there a time by
+turns or elements with nothing behind it counts as a guess.
+
+A function that has no code of its own has no line, such as one that stands only for what the compiler puts in its
+place.
 
 A function with a `workload` has no line without one, but for its versions for other types whose time the code says. The
 lines `by the worlds` come from the worlds that the command plays: each function of the library that one called is priced
@@ -163,8 +177,8 @@ by the calls, branches and turns of that run, and of several worlds it is the me
 
 A line can move though its code is not slower:
 
-- `each` is a turn of the dearest loop, and not one thing that a caller gives. A loop that takes four words a turn where
-  it took one has a dearer turn and is faster.
+- A loop that takes more elements a turn than it did leaves more of them over. The time before the `+` rises with that,
+  and `each` falls. Only a `workload` says what a short input costs.
 - A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %. Loops within
   others, and those that settle in one of several rhythms, can differ by up to a tenth.
 - A function without a `workload` has the time of its dearer way. Where a choice becomes a jump, the ways are priced
@@ -281,6 +295,8 @@ processor on one that has code of its own. `--json` prints a line of JSON for ea
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
+The launcher and the node come from the checkout above the current folder, or else above the program. The first
+line of a run names that folder and the digest of the launcher, so start each side of a comparison in its own.
 Use separate output directories for unrelated runs with the same world names.
 Resume from the checkpoint’s plan. On edits migrate from what the node
 [actually runs](running.puck). A refused field never enters the lineage

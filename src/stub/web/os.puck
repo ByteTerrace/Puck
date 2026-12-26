@@ -471,6 +471,9 @@ export fn sleep_ms(milliseconds: u32) {
   let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
 }
 
+/// Would let another thread run on this processor. A page has no way to say so.
+export fn step_aside() { }
+
 // ---- Threads
 
 // Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
@@ -544,6 +547,10 @@ export fn cores() -> u32 in 1.. { return max(count_cores(), 1) }
 
 /// The same: a page is told of threads alone.
 export fn threads() -> u32 in 1.. { return cores() }
+
+/// A page is not told which threads share a core, nor where one runs: all seem to be on the first.
+export fn first_beside(thread: u32) -> u32 { return thread }
+export fn processor() -> u32 { return 0 }
 
 /// The number of the thread.
 export fn thread_id() -> u64 {

@@ -187,6 +187,7 @@ struct Side {
   usual: i64 = 0
   chains: i64 = 0
   long: i64 = 0
+  why: [u8] = ""       // Why the model has no price for one of them.
   bytes: u32 = 0
 }
 
@@ -1669,6 +1670,7 @@ positional fn put_side(
   to.usual = w.cycles_of(model.usual)
   to.chains = w.cycles_of(model.chained)
   to.long = w.cycles_of(model.longest)
+  to.why = r.copy(model.why)
   to.bytes = model.bytes
   let alone = find(&probes, k, false, false)
   if alone != nowhere { to.alone = loop_of(&r, t, alone, 0, &middles) }
@@ -1991,6 +1993,7 @@ positional fn say_side(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   w.say_loop(&p, "alone", side.alone, row.empty.middle, side.usual)
   if side.has_chain { w.say_loop(&p, "waiting", side.chained, row.link.middle, side.chains) }
   w.say_loop(&p, "longest cases", side.longest, row.empty.middle, side.long)
+  say_no_price(&p, &side)
   w.say_events(&p, &row, &side)
 }
 
@@ -2044,6 +2047,14 @@ positional fn say_unknown(p: &Excerpts.Page, name: [u8], loop: Loop, empty: i64)
   p.write(name)
   p.write(": not measured, ")
   p.write(why)
+  p.write("\n")
+}
+
+// Says why the model has no price of [side], if it has none.
+positional fn say_no_price(p: &Excerpts.Page, side: &Side) {
+  if side.why == "" { return }
+  p.write("  no price of the model: ")
+  p.write(side.why)
   p.write("\n")
 }
 
@@ -2117,6 +2128,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     say_unknown(&p, "the empty loop of calls that wait", row.link, 0)
     say_unknown(&p, "waiting", first.chained, row.link.middle)
     say_unknown(&p, "longest cases", first.longest, row.empty.middle)
+    say_no_price(&p, &first)
     if is_far and counts_any(&w) {
       p.write("  a call alone:")
       for e in 0..Probes.most_events {
@@ -2289,6 +2301,7 @@ struct ToldEvents { instructions: fixed64? jumps: fixed64? wrong: fixed64? fills
 struct ToldSide {
   name: [u8]
   bytes: u32
+  no_model: [u8]   // Why the model has no price for one of its loops, which has `null` there.
   alone: ToldLoop
   waiting: Json.Perhaps(ToldLoop) = Json.Perhaps(of = [])
   longest: ToldLoop
@@ -2376,6 +2389,7 @@ positional fn told_side(w: &Work, room: &Supplies.Supply, row: &Row, side: &Side
   return ToldSide(
     name = side.name,
     bytes = side.bytes,
+    no_model = side.why,
     alone = told_loop(&w, side.alone, row.empty, side.usual),
     waiting = waiting,
     longest = told_loop(&w, side.longest, row.empty, side.long),

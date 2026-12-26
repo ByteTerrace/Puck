@@ -215,10 +215,13 @@ stage writes in a stack buffer and copy after the loop so later iterations
 cannot commit. This case excludes carried counters.
 
 [Splitting](../src/compiler/shares.puck) requires a bound of at
-most 2²⁰ and an estimate of at least 40 µs on Zen 2 at that bound. Each range
-targets 5 µs and at least 1/64 of the iterations. Overlap, a busy or absent
-[helper team](../src/stub/team.puck), or `sat(to - from) / 2 <= grain`
-keeps the loop on one core.
+most 2²⁰ and an estimate of at least 15 µs on Zen 2 at that bound. Each range
+targets 5 µs and at least 1/64 of the iterations, so the number of ranges tells
+the team what the loop takes. A loop of fewer than 4 wakes no helper: those that
+still look out take ranges, and without any the caller runs the loop as if it was
+not split. A longer loop wakes at most one helper for each two ranges.
+Overlap, a busy or absent [helper team](../src/stub/team.puck), or
+`sat(to - from) / 2 <= grain` keeps the loop on one core.
 
 ### A tick that fails
 
