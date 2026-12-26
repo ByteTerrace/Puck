@@ -8020,7 +8020,10 @@ export positional fn array_at(c: &Checking.Checking, is: Types.Type, node: u32) 
   if not c.goes_on() { return from }
   let long = c.proved(from.length)
   let is_as_long = c.learned.is_idle or (long.is_one() and long.low.near() == is.count)
-  let is_other = from.of != is.of and not (c.migrates and Heirs.moves(&c, from.of, is.of))
+  // Public numbers go into an array of secrets of their type.
+  let is_other = from.of != is.of
+      and from.of != Checking.shown(&c, is.of)
+      and not (c.migrates and Heirs.moves(&c, from.of, is.of))
   if is_other or not is_as_long or from.at.gives != .value {
     TellTypes.copy(&c, node, is_other or (long.is_one() and not is_as_long))
   }
@@ -8451,7 +8454,8 @@ positional fn lent(c: &Checking.Checking, node: u32, to: Checking.Said, leads: b
   if want.marks & .sized != .none and not is_as_long {
     return TellRanges.size(&c, node, long, want.count)
   }
-  var made = Places.view(&c, to.type, Places.address(&c, all.at), all.length, was_kept)
+  // A text without bytes lies nowhere, and its address is a number until a step holds it.
+  var made = Places.view(&c, to.type, Places.address(&c, Operators.held(&c, all.at)), all.length, was_kept)
   made.fresh = true
   made.writes = all.at.writes and not writes
   return made

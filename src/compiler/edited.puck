@@ -955,6 +955,21 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
   return not c.room.short
 }
 
+/// Puts behind [to], for each of the steps [of] that stand in [root], the row that [write] gives it among the steps
+/// that it writes.
+export positional fn written_at(c: &Code, root: u32, of: [u32], to: &Lists.List(u32)) {
+  var walk = c.walk(root)
+  var here: u32 = 0
+  while walk.at != nowhere bound nowhere {
+    // A step with regions is written where the walk comes to it first.
+    if c.step(walk.at).region == 0 or not walk.done {
+      if any(for one in of { one == walk.at }) { c.room.push(&to, here) }
+      wrap(here += 1)
+    }
+    walk = c.next(walk)
+  }
+}
+
 // Gives the values of a list their numbers, one after another.
 positional fn numbered(
   c: &Code,

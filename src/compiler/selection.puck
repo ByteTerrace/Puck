@@ -1726,6 +1726,21 @@ positional fn pack(
   return to
 }
 
+// The vector that [how] makes of the lanes of two. In a function with secrets, two lanes of each side by side are not
+// the one instruction that does it, `shufps`, which stands on no list of instructions whose time says nothing of their
+// operands. There each vector is shuffled by itself, the first with its two lanes at the top and the second with its
+// two at the bottom, and the sixteen bytes in the middle of the two are taken: `pshufd`, `pshufd` and `palignr`, which
+// are listed.
+positional fn shuffled_two(s: &Work, kind: Kinds.Kind, how: Shuffled) -> Operations.Operand {
+  if how.vector != .halves or not s.hides {
+    return s.pack(kind, how.vector, how.number, [s.one(how.a), s.one(how.b)])
+  }
+  let lanes: u32 = wrap(u32(how.number))
+  let first = s.pack(kind, .shuffle, wrap(i32(0x04 | ((lanes & 15) << 4))), [s.one(how.a)])
+  let second = s.pack(kind, .shuffle, wrap(i32(0xE0 | ((lanes >> 4) & 15))), [s.one(how.b)])
+  return s.pack(kind, .align, 8, [first, second])
+}
+
 positional fn lane_of(s: &Work, kind: Kinds.Kind, vector: Operations.Operand, lane: u32) -> Operations.Operand {
   let to = s.new(kind)
   // What CPUID gave is read before it is known whether the processor has SSE4.1.
@@ -2426,7 +2441,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
       } else if how.b == nowhere {
         s.set(value, [s.pack(kind, how.vector, how.number, [s.one(how.a)])])
       } else {
-        s.set(value, [s.pack(kind, how.vector, how.number, [s.one(how.a), s.one(how.b)])])
+        s.set(value, [s.shuffled_two(kind, how)])
       }
       return true
     }
@@ -3685,12 +3700,12 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
   if op == .swap_bytes
       and from.kind != .u16
       and from.lanes == 1
+      and not s.hides
       and s.note(a).uses == 1
       and s.last == a
-      and s.last_count == s.operations.count
-      and not s.hides {
-    // Behind a load it is part of that. `movbe` stands on no list of instructions that take the same time for all
-    // operands, so a function with secrets loads with `mov` and turns the bytes with `bswap`.
+      and s.last_count == s.operations.count {
+    // Behind a load it is part of that. In a function with secrets it stays `bswap`, which is on Intel's list of
+    // instructions whose time says nothing of their operands: `movbe` is not.
     if let load = &s.operations.used()[s.operations.count - 1] {
       if load.code == .load {
         s.define(value)

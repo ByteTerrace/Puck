@@ -248,3 +248,53 @@ property(upper: bool) {
   let alone = PassTrials.watched(promised, 0, .unguarded, false, upper, "")
   not alone.is_broken and alone.leaks > 0 and alone.leak == .stored and alone.bytes == 0
 }
+
+// A buffer of public bytes that a function hands to one which takes them as secrets.
+const lent: [u8] = """
+module lent
+
+fn @sums(%from: ptr 16 hides [secret u8, 16]) -> (secret u8) effect sim {
+  %a = load u8, %from + 0
+  %b = load u8, %from + 15
+  %s = xor %a, %b
+  return %s
+}
+
+fn @hands(%n: u8) -> (secret u8) effect sim {
+  %own = stack 16
+  store %n, %own + 0
+  store %n, %own + 15
+  %s = call @sums(%own) -> (u8)
+  return %s
+}
+"""
+
+// Nothing says what the other function left in the buffer, so zeros go over it before the function returns, and the
+// check of the bytes finds no secret left in the frame.
+property(upper: bool) {
+  let hands = PassTrials.watched(lent, 1, .none, false, upper, "")
+  hands.read and not hands.is_broken and hands.leaks == 0 and hands.bytes > 0
+}
+
+// Two lanes of each of two vectors of secrets, side by side, in a vector that goes on as one.
+const halves: [u8] = """
+module halves
+
+fn @joins(%a: secret u32x4, %b: secret u32x4) -> (secret u32x4) effect pure {
+  %p = extract %a, 2
+  %q = extract %a, 0
+  %r = extract %b, 3
+  %s = extract %b, 1
+  %v = vec u32x4, %p, %q, %r, %s
+  %w = xor %v, %a
+  %x = xor %w, %b
+  return %x
+}
+"""
+
+// One instruction does that for a function without secrets, `shufps`, which stands on no list. Here each vector is
+// shuffled by itself and the two are joined, by instructions that are listed.
+property(upper: bool) {
+  let joins = PassTrials.watched(halves, 0, .none, false, upper, "")
+  joins.read and not joins.is_broken and joins.leaks == 0 and joins.bytes > 0
+}
