@@ -1,6 +1,6 @@
 /// Stable sorts keep elements with equal keys in their original order. Use [sort] for a type's natural order or a
-/// custom comparison, such as ordering units by distance. With a comparison, the algorithm merges sorted runs from
-/// both ends. The default uses numeric ranks and can switch to counting digits, typically faster beyond a few dozen
+/// custom comparison, such as ordering units by distance. With a comparison, the algorithm merges sorted runs from both
+/// ends. The default uses numeric ranks and can switch to counting digits, typically faster beyond a few dozen
 /// elements.
 ///
 /// Choose [sort_by_number] for a computed `u64` key, [sort_by_key] for separate arrays of `u64` keys and `u32` indices,
@@ -40,17 +40,17 @@ fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) 
 /// that compare neither way keep their original order.
 ///
 /// When you omit [less], [sort] passes each element's `rank` to [sort_by_number]. This works for integers up to 64
-/// bits, `fixed32`, `fixed64`, `unit64`, booleans and enums without payloads. Prefer it for numbers, especially
-/// beyond a few dozen elements. Supply a comparator for records.
+/// bits, `fixed32`, `fixed64`, `unit64`, booleans and enums without payloads. Prefer it for numbers, especially beyond
+/// a few dozen elements. Supply a comparator for records.
 ///
 /// Provide separate scratch storage [room] for at least as many elements. Its contents are unspecified afterward. If
 /// the length cannot be proved, handle the call with `else`. A short buffer leaves [items] unchanged.
 ///
-/// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number
-/// of moves can be higher. A sorted or strictly descending input needs one scan and at most one reversal. A short
-/// unsorted tail can trigger insertion, which may shift most of the sorted prefix for each new element. The main
-/// merge selects elements without branching on each comparison, so a simple rule without short-circuit `and` or `or`
-/// can avoid unpredictable branches.
+/// For a nonempty input of n elements the comparison path calls [less] at most `n * ceil(log2(n))` times. The number of
+/// moves can be higher. A sorted or strictly descending input needs one scan and at most one reversal. A short unsorted
+/// tail can trigger insertion, which may shift most of the sorted prefix for each new element. The main merge selects
+/// elements without branching on each comparison, so a simple rule without short-circuit `and` or `or` can avoid
+/// unpredictable branches.
 ///
 ///     Sorts.sort(items = times, room = stack([u32; 300]))
 ///     Sorts.sort(items = hand, room = stack([Card; 8]), less = (a, b) { a.suit < b.suit })

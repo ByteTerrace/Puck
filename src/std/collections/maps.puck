@@ -92,9 +92,9 @@ export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in a
 }
 
 /// Updates [key] by applying [next] to its value or to [first], returning `false` if a new entry cannot fit. Starting
-/// at zero and adding one stores one on the first call. A new key goes last as in [put]. The entry already exists
-/// when [next] runs. Leave the map unchanged inside the callback because the result goes back to that position. A
-/// failed insertion skips the callback.
+/// at zero and adding one stores one on the first call. A new key goes last as in [put]. The entry already exists when
+/// [next] runs. Leave the map unchanged inside the callback because the result goes back to that position. A failed
+/// insertion skips the callback.
 export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> bool where K in any, V in any {
   let at = into.find_or_put(key = key, first = first) else { return false }
   let entries = into.entries.used()
@@ -102,8 +102,8 @@ export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> b
   return true
 }
 
-/// Returns the position of [key], or `none` without changes if a new entry cannot fit. Appends a missing key with
-/// value [first]. Use the position to edit part of a large value in place.
+/// Returns the position of [key], or `none` without changes if a new entry cannot fit. Appends a missing key with value
+/// [first]. Use the position to edit part of a large value in place.
 export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
   let entries = into.entries.used()
   let at = into.entries.count

@@ -56,9 +56,9 @@ export struct Supply {
   short: bool
 }
 
-/// Runs [work] using [from] with a fresh failure flag and returns `false` if a shortage occurred. Restores the
-/// previous supply even on failure. This leaves allocations and list changes in place. Check nested runs individually
-/// and call [mark_short] on the restored supply if the surrounding job depends on a failed run.
+/// Runs [work] using [from] with a fresh failure flag and returns `false` if a shortage occurred. Restores the previous
+/// supply even on failure. This leaves allocations and list changes in place. Check nested runs individually and call
+/// [mark_short] on the restored supply if the surrounding job depends on a failed run.
 export fn run(of: &Supply, from: &Memory.Source, work: fn()) -> bool {
   let before = stack(Supply)
   before = of
@@ -128,8 +128,8 @@ export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where 
   return if to.count > at then at else nowhere
 }
 
-/// Appends [items] in order and returns their span, empty at the old end of [to] if growth fails. Empty input gives
-/// the same span. Check the job result to distinguish the two.
+/// Appends [items] in order and returns their span, empty at the old end of [to] if growth fails. Empty input gives the
+/// same span. Check the job result to distinguish the two.
 export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
   let at = to.count
   of.push_all(&to, items)
@@ -200,8 +200,8 @@ example {
   not r.short and values[0] == 0 and values[7] == 9
 }
 
-/// Returns a writable copy of [items] in supply storage, or an empty view on failure. Copying an element that
-/// contains a view copies the view and shares the data it references. The job's final check reports any shortage.
+/// Returns a writable copy of [items] in supply storage, or an empty view on failure. Copying an element that contains
+/// a view copies the view and shares the data it references. The job's final check reports any shortage.
 export positional fn copy(of: &Supply, items: [T]) -> &[T] where T in zeroed {
   let made: &[T] = of.zeros(length(items))
   Views.copy_items(to = made, from = items) else { return [] }

@@ -187,8 +187,7 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
 
 /// Writes one shift per state of [table] to [into] for words of [width], leaving [into] unchanged on failure. Provide
 /// exactly one byte per state. A table without [StateMachines.reject] that fits in nonoverlapping fields needs no
-/// search.
-/// See [StateMachines] for a worked example of using shifts to build a table of packed words.
+/// search. See [StateMachines] for a worked example of using shifts to build a table of packed words.
 ///
 /// [patience] limits feasibility checks, each a walk over one word's bits for one symbol class. An exhaustive search
 /// can be expensive even for a few states. [Outcome.given_up] leaves the question open. Only [Outcome.impossible] rules

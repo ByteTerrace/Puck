@@ -26,8 +26,8 @@
 ///     const shifts: [u8; 6] = [0, 5, 10, 15, 20, 25]
 ///
 /// For [run], build a 256-word array indexed by byte. Map byte zero to symbol 0 and every other byte to symbol 1.
-/// [pack_symbol] returns a `u64` even for `.narrow`. Convert the packed words to `u32` so [run] uses the low five
-/// bits as the shift.
+/// [pack_symbol] returns a `u64` even for `.narrow`. Convert the packed words to `u32` so [run] uses the low five bits
+/// as the shift.
 ///
 ///     let words = stack([u32; StateMachines.most_symbols])
 ///     for b in 0..2 {

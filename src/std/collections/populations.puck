@@ -24,9 +24,9 @@ const most_size: u64 = 1 << 30
 // Exercise two full occupancy words plus a partial third word.
 const tried: u32 = 2 * word_bits + 2
 
-/// Claims the lowest free slot whose generation can still increase, or returns `none` if no slot qualifies.
-/// Increments that counter in [generation] and sets the corresponding bit in [occupancy]. A freed slot at the maximum
-/// generation is permanently retired to prevent stale IDs from becoming valid again.
+/// Claims the lowest free slot whose generation can still increase, or returns `none` if no slot qualifies. Increments
+/// that counter in [generation] and sets the corresponding bit in [occupancy]. A freed slot at the maximum generation
+/// is permanently retired to prevent stale IDs from becoming valid again.
 export fn allocate(occupancy: &[u64], generation: &[u32]) -> u64 in 0..length(generation)? {
   for word in 0..length(occupancy) {
     let used = occupancy[word]

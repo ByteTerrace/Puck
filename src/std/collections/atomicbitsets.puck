@@ -7,8 +7,8 @@
 ///     let walk = stack(AtomicBitSets.Walk)
 ///     while seen.next(&walk) bound AtomicBitSets.most { ... walk.at ... }
 ///
-/// A walk reads the shared set as it goes. Give each reader its own [Walk]. For example, if a walk has just yielded
-/// 70, adding 65 cannot make it go back, but adding 75 can affect the next step.
+/// A walk reads the shared set as it goes. Give each reader its own [Walk]. For example, if a walk has just yielded 70,
+/// adding 65 cannot make it go back, but adding 75 can affect the next step.
 ///
 /// Writers retry when another thread changes the same word. They can fault if contention exhausts the loop bound of
 /// 4,294,967,295 attempts.

@@ -47,9 +47,9 @@ import Views
 ///     let count = ring.pop_into(more)
 ///     ring = Rings.Ring(memory = more, count = count)
 export struct Ring {
-  /// Backing storage, including free slots that may contain removed elements. Read through [used] because the queue
-  /// can start anywhere. For [Growable], start empty or use a whole allocation from the same source. When growing
-  /// into an arena, [Arenas.resize] can also copy an existing stack array.
+  /// Backing storage, including free slots that may contain removed elements. Read through [used] because the queue can
+  /// start anywhere. For [Growable], start empty or use a whole allocation from the same source. When growing into an
+  /// arena, [Arenas.resize] can also copy an existing stack array.
   memory: &[T]
   /// Index of the oldest element, or the next insertion point if empty. A [head] at the end represents the start. Ring
   /// operations use indices within [memory] or zero for zero capacity.
@@ -172,9 +172,9 @@ workload(head: u32 in 0..32, held: u32 in 0..=32, item: u32) {
   push(to = &ring, item = item)
 }
 
-/// Appends [item] and returns whatever the ring could not keep, or `none` if there was space. A full ring replaces
-/// its oldest element and returns it. A ring with no slots returns [item] itself. To maintain a running sum over the
-/// most recent elements, subtract the value that left.
+/// Appends [item] and returns whatever the ring could not keep, or `none` if there was space. A full ring replaces its
+/// oldest element and returns it. A ring with no slots returns [item] itself. To maintain a running sum over the most
+/// recent elements, subtract the value that left.
 ///
 ///     wrap(sum += item - (ring.push_latest(item) else 0))
 export fn push_latest(to: &Ring(T), item: T) -> T? where T in any {

@@ -7,8 +7,8 @@
 ///
 /// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the table.
 /// The first insertion determines which view [text] returns. Looking up the same bytes in another buffer leaves the
-/// original view in the table. Keep the list and index storage alive too. An arena lets you release both together
-/// when the table is no longer needed.
+/// original view in the table. Keep the list and index storage alive too. An arena lets you release both together when
+/// the table is no longer needed.
 module Names
 import Arenas
 import Growable

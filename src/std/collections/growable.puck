@@ -81,15 +81,15 @@ export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
   if length(block) != 0 { let _ = room([T; 0], &from, block) }
 }
 
-/// Returns at most the first [count] elements of [block], even if the source cannot reclaim the suffix. Pass the
-/// whole `room` allocation and its original source [from]. A count at least as large as the length returns the
-/// original block. After shortening, use only the returned view. An arena can reclaim only its tail. A reserve can
-/// reclaim the tail of each large block.
+/// Returns at most the first [count] elements of [block], even if the source cannot reclaim the suffix. Pass the whole
+/// `room` allocation and its original source [from]. A count at least as large as the length returns the original
+/// block. After shortening, use only the returned view. An arena can reclaim only its tail. A reserve can reclaim the
+/// tail of each large block.
 ///
-/// For a heap allocation larger than [Heaps.largest] that must shrink to a nonzero size at or below that threshold,
-/// use `room` directly and handle failure. If resizing fails here, the result is a shorter view of the original
-/// allocation. The heap needs the actual allocation size to free or resize it, and this function does not tell you
-/// which size to use.
+/// For a heap allocation larger than [Heaps.largest] that must shrink to a nonzero size at or below that threshold, use
+/// `room` directly and handle failure. If resizing fails here, the result is a shorter view of the original allocation.
+/// The heap needs the actual allocation size to free or resize it, and this function does not tell you which size to
+/// use.
 export fn shrink_room(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
   if count >= length(block) { return block }
   return room([T; count], &from, block) else block[0..count]
@@ -505,9 +505,9 @@ export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> 
   return update(into = &into, key = key, first = value, next = (_) { value }, from = &from)
 }
 
-/// Updates [key] by applying [next] to its value or to [first], returning `false` if growth fails. Growth uses
-/// [from]. As in [Maps.update], the entry already exists when [next] runs. Leave the map unchanged during the
-/// callback. Failed growth preserves all entries and skips the callback.
+/// Updates [key] by applying [next] to its value or to [first], returning `false` if growth fails. Growth uses [from].
+/// As in [Maps.update], the entry already exists when [next] runs. Leave the map unchanged during the callback. Failed
+/// growth preserves all entries and skips the callback.
 ///
 ///     if not Growable.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) {
 ///       return none
@@ -525,8 +525,8 @@ export fn update(
   return true
 }
 
-/// Returns the position of [key] or `none` if [from] cannot grow the map. As in [Maps.find_or_put], a new entry
-/// starts with [first]. Failure preserves all entries.
+/// Returns the position of [key] or `none` if [from] cannot grow the map. As in [Maps.find_or_put], a new entry starts
+/// with [first]. Failure preserves all entries.
 export fn find_or_put(
   into: &Maps.Map(K, V),
   key: K,

@@ -16,8 +16,8 @@
 ///
 /// Use [BitSets] with one bit per cell number. For a complete result, give each set as many words as the shape's cell
 /// mask. [shift] and [trace] skip destinations outside the output buffer. [expand] also requires enough words to copy
-/// the input. Set bits only for existing cells. Use [complement] instead of `~` to exclude holes and padding. A
-/// [Shape] describes cells and their neighbors and lives outside saved state.
+/// the input. Set bits only for existing cells. Use [complement] instead of `~` to exclude holes and padding. A [Shape]
+/// describes cells and their neighbors and lives outside saved state.
 ///
 /// For grids that fit in a `u64` or `u128`, functions ending in `_small` take and return integers. For example, on an 8
 /// by 8 board, expand twice to reach cells within two steps.
@@ -71,13 +71,12 @@ const most_crossings: u32 = 4
 
 /// A cell mask and shift tables describing at most one neighbor per cell in each direction. Use [lay_out] for
 /// rectangles. Most neighbors in a given direction have the same offset in bits. Wrapping across an edge can require
-/// additional offsets and therefore additional shifts.
-/// Copies share both masks and shift tables, so [keep_only] affects every copy.
+/// additional offsets and therefore additional shifts. Copies share both masks and shift tables, so [keep_only] affects
+/// every copy.
 ///
 /// For a custom shape, each destination bit must identify an existing cell whose source also exists at the specified
-/// offset. Arrange straight paths so that repeated steps in one direction reach an edge or return to the starting
-/// cell. [trace] checks for a return to the start without tracking every visited cell and follows at most 2^30 steps
-/// per ray.
+/// offset. Arrange straight paths so that repeated steps in one direction reach an edge or return to the starting cell.
+/// [trace] checks for a return to the start without tracking every visited cell and follows at most 2^30 steps per ray.
 export struct Shape {
   /// One set bit per existing cell. Use [keep_only] to remove cells and update the shift tables together.
   cells: &[u64]
@@ -86,8 +85,8 @@ export struct Shape {
   shifts: &[u64]
   /// Number of directions, numbered from zero.
   directions: u32 = 0
-  /// Number of shift records per direction, from 1 through 64. Pad shorter groups with records whose destination
-  /// masks are empty.
+  /// Number of shift records per direction, from 1 through 64. Pad shorter groups with records whose destination masks
+  /// are empty.
   shifts_each: u32 in 1..=most_shifts = 1
 }
 
@@ -529,8 +528,8 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
 
 /// Adds rays from [cells] in [direction] to [to], including the first cell in [taken] on each ray. A ray stops at a
 /// missing neighbor or after returning to its start, which it then includes. Cells beyond a short destination are
-/// omitted, but the ray continues and can reach cells that fit. Keep the output separate from the sources and
-/// blockers. Work includes scanning the source words and following each ray step by step.
+/// omitted, but the ray continues and can reach cells that fit. Keep the output separate from the sources and blockers.
+/// Work includes scanning the source words and following each ray step by step.
 export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) {
   var next: u32 = 0    // Next source word to load.
   var before: u64 = 0  // Cell number of the low bit in the current word.

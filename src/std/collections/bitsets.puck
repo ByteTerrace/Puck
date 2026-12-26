@@ -7,15 +7,15 @@
 ///     if BitSets.contains(of = seen, number = 70) { ... }
 ///     BitSets.each(of = seen, do = (number) { ... })
 ///
-/// Supply a view of `u64` words, zeroed for an empty set. The backing array can be part of saved state, a larger
-/// array or an arena allocation. Choose a bit set when the largest possible number is small enough to afford a bit
-/// for every number up to it. For sparse keys spread over a wide range, consider [Sets]. For numbers below 64, use a
-/// single `u64` with `|`, `&`, `^`, `popcount` and `tzcnt`.
+/// Supply a view of `u64` words, zeroed for an empty set. The backing array can be part of saved state, a larger array
+/// or an arena allocation. Choose a bit set when the largest possible number is small enough to afford a bit for every
+/// number up to it. For sparse keys spread over a wide range, consider [Sets]. For numbers below 64, use a single `u64`
+/// with `|`, `&`, `^`, `popcount` and `tzcnt`.
 ///
-/// A set of `w` words covers `0..64 * w`. Adding, testing or changing one bit takes constant time. For operations
-/// that can add members, the checker must prove that the destination has room. It can often do this for a constant
-/// and a fixed array. Otherwise handle the call with `else`. A failed check leaves the set unchanged. [contains] and
-/// [remove] treat numbers outside the storage as absent. [set] requires a valid bit even when clearing it.
+/// A set of `w` words covers `0..64 * w`. Adding, testing or changing one bit takes constant time. For operations that
+/// can add members, the checker must prove that the destination has room. It can often do this for a constant and a
+/// fixed array. Otherwise handle the call with `else`. A failed check leaves the set unchanged. [contains] and [remove]
+/// treat numbers outside the storage as absent. [set] requires a valid bit even when clearing it.
 ///
 /// The storage does not record how many numbers the caller uses. A board of 361 cells takes six words with bits for 384
 /// numbers, so on a full board [first_absent] returns 361, not `none`. Compare its result with the count of cells. To
@@ -186,10 +186,10 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   clear(of = a[0..sizes[which]])
 }
 
-/// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect
-/// the remaining visits in that word. For example, removing 5 while visiting 3 still leaves 5 scheduled if it was
-/// present. Removing 70 can skip it because the second word has yet to be read. Use [first] and [next] to stop early
-/// or to recheck membership after the current number.
+/// Calls [do] for members in ascending order, reading one word at a time. Changes to the current word do not affect the
+/// remaining visits in that word. For example, removing 5 while visiting 3 still leaves 5 scheduled if it was present.
+/// Removing 70 can skip it because the second word has yet to be read. Use [first] and [next] to stop early or to
+/// recheck membership after the current number.
 export fn each(of: [u64], do: fn(number: u32)) {
   for i in 0..length(of) {
     var left = of[i]
