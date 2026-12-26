@@ -4452,6 +4452,20 @@ positional fn native(
     }
     erase { return erased(&c, first, node) }
     reveal { return revealed(&c, first, node) }
+    stamp, cycles {
+      c.leaves_simulation()
+      if not c.goes_on() { return Checking.Found() }
+      // The step writes what it reads to a place, as the loops of `puckc measure` want it: here a word of the frame
+      // that nothing else reads, of which no byte counts as in use, so that it is not cleared first.
+      let at = frame(&c, .node, 8, [c.draft.constant(.u64, 0, c.labels.c)])
+      // Counter 0 of the step is the time-stamp counter, and counter 2 is APERF, which `rdpru` reads.
+      let counter = c.draft.constant(.u64, if of.does == .cycles then 2 else 0, c.labels.c)
+      let type = Pir.single(kind = .u64)
+      let value = c.draft.put(Pir.Step(op = of.op), [at.value, counter], type, Bounds.full(.u64), c.name("stamp"))
+      var own = c.value(value, c.plain(.u64), c.draft.code.maker(value))
+      own.ease = .asked
+      return own
+    }
     address { return address(&c, first, node) }
     claim { return claimed(&c, first, node) }
     share {
