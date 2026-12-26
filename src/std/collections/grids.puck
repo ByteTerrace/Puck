@@ -5,7 +5,7 @@
 ///     let grid = stack(Grids.Shape)
 ///     if not grid.lay_out(rectangle = map, memory = stack([u64; 64])) { return }
 ///     let group = stack([u64; 6])
-///     BitSets.add(to = group, number = map.cell(row = 3, column = 15))
+///     let _ = BitSets.add(to = group, number = map.cell(row = 3, column = 15)) else { return }
 ///     grid.flood(cells = group, through = open)
 ///
 /// Now `group` is every cell of `open` that is connected to the one at row 3 and column 15. What one cell reaches to
@@ -15,8 +15,9 @@
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
 ///
 /// The sets are those of the module BitSets, with the numbers of cells in them. They hold only cells that exist: where
-/// you would make one with `~`, call [complement] instead, which keeps the others out. A [Shape] says which cells exist
-/// and which lie next to each other. It lies outside the state.
+/// you would make one with `~`, call [complement] instead, which keeps the others out. Give each set a word for every
+/// cell, as `BitSets.words_for` counts them: cells that a set `to` has no word for are left out. A [Shape] says which
+/// cells exist and which lie next to each other. It lies outside the state.
 ///
 /// Where the grid has at most 128 cells, a set also fits into a `u64` or a `u128`. The functions whose names end in
 /// `_small` take and return such a number, so that calls can stand in each other. These are the cells at most two steps
@@ -25,10 +26,9 @@
 ///     let start: u128 = Grids.single_small(cell = map.cell(row = 5, column = 5))
 ///     let near = grid.expand_small(grid.expand_small(start))
 ///
-/// If the grid has more cells than the number has bits, no cell has a neighbor in them. To join, intersect and count
+/// If the grid has more cells than the number has bits, no cell has a neighbor in them. To unite, intersect and count
 /// numbers, use `|`, `&` and `popcount`. For one cell on 8x8 cells the tables of the module BitGrids take less time.
 module Grids
-import Bits
 import BitSets
 import SplitMix64
 
@@ -120,18 +120,6 @@ export fn cell(of: Rectangle, row: u32 in 0..longest_side, column: u32 in 0..lon
   return row * of.columns + column
 }
 
-// Puts the cells from [first] up to [past] into [to]. What lies past the end of [to] is left out.
-fn add_run(to: &[u64], first: u32 in 0..=most_cells, past: u32 in 0..=most_cells) {
-  if first >= past { return }
-  let last = past - 1
-  let after_first = ~0u64 << (first % word)
-  let before_past: u64 = Bits.low_mask(count = last % word + 1)
-  for i in first / word..last / word + 1 {
-    let cells = (if i == first / word then after_first else ~0u64) & (if i == last / word then before_past else ~0u64)
-    to[i] = to[i] | cells else { return }
-  }
-}
-
 // The rows or the columns that a step leads to, from [first] up to [past].
 struct Span { first: u32 in 0..=longest_side past: u32 in 0..=longest_side }
 
@@ -149,14 +137,15 @@ fn span(size: u32 in 1..=longest_side, step: i32 in -1..=1, joined: bool) -> Spa
 export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
   let (rows, columns) = (rectangle.rows, rectangle.columns)
   let (joins_rows, joins_columns) = (rectangle.joins_rows, rectangle.joins_columns)
-  let words = u64(rows * columns + word - 1) / word
+  let count = rows * columns
+  let words = BitSets.words_for(count = count)
   let each: u32 in 1..=most_crossings = if not (joins_rows or joins_columns) then 1
       else (if joins_rows and joins_columns and rectangle.directions > sides then most_crossings else 2)
   let cells = &memory[0..words] else { return false }
   let shifts = &memory[words..words + rectangle.directions * each * (words + 1)] else { return false }
   for i in 0..words { cells[i] = 0 }
   for i in 0..length(shifts) { shifts[i] = 0 }
-  add_run(to = cells, first = 0, past = rows * columns)
+  BitSets.add_range(to = cells, at = 0, count = count)
   for direction in 0..rectangle.directions {
     let (down_by, right_by) = (row_steps[direction], column_steps[direction])
     var start = direction * each * (words + 1)
@@ -172,7 +161,9 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
       shifts[start] = wrap(u64(distance)) else { return false }
       let landings = &shifts[start + 1..start + 1 + words] else { return false }
       for row in along.first..along.past {
-        add_run(to = landings, first = row * columns + across.first, past = row * columns + across.past)
+        // These are cells, so there is a word for them.
+        let first = row * columns + across.first
+        BitSets.add_range(to = landings, at = first, count = sat(across.past - across.first)) else { return false }
       }
       start += words + 1
     }
@@ -186,7 +177,7 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
 
 /// Takes every cell out of the shape that is not in [cells]. No step leads to such a cell any more.
 export fn keep_only(of: &Shape, cells: [u64]) {
-  BitSets.keep(of = &of.cells, only = cells)
+  BitSets.intersect_with(of = &of.cells, other = cells)
   of.leave_out_landings()
 }
 
@@ -194,7 +185,7 @@ export fn keep_only(of: &Shape, cells: [u64]) {
 fn leave_out_landings(of: &Shape) {
   for number in 0..of.shift_count() {
     let shift = of.shift_at(number) else { return }
-    BitSets.keep(of = shift.landings, only = of.cells)
+    BitSets.intersect_with(of = shift.landings, other = of.cells)
   }
 }
 
@@ -213,7 +204,7 @@ export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory
     // The columns whose sum with the row is at least [radius] and at most three times that.
     let first = if row < radius then radius - row else 0
     let past = if row > radius then side - (row - radius) else side
-    add_run(to = cells, first = row * side + first, past = row * side + past)
+    BitSets.add_range(to = cells, at = row * side + first, count = sat(past - first)) else { return false }
   }
   of.leave_out_landings()
   return true
@@ -270,7 +261,7 @@ property(by: Drawn, direction: u32 in 0..=most_directions) {
 
 const tried_rows = 20
 const tried_columns = 70  // More than a word, and most widths up to it do not divide one.
-const tried_words: u32 = (tried_rows * tried_columns + word - 1) / word
+const tried_words: u32 = BitSets.words_for(count = tried_rows * tried_columns)
 const tried_memory = tried_words + most_directions * most_crossings * (tried_words + 1)
 // Its rows and columns have fewer cells than [tried_words] hold.
 const tried_radius = 16
@@ -279,12 +270,12 @@ const tried_steps = 5
 // A board for Go, on which the workloads play.
 const board: Rectangle = Rectangle(rows = 19, columns = 19)
 const board_cells: u32 = 19 * 19
-const board_words: u32 = (board_cells + word - 1) / word
+const board_words: u32 = BitSets.words_for(count = board_cells)
 // Words for [lay_out], which needs 34 for the board.
 const board_memory: u32 = 64
 // The most rows and columns of a small grid, and the most words of a set on it.
 const small_side: u32 = 22
-const small_words: u32 = (small_side * small_side + word - 1) / word
+const small_words: u32 = BitSets.words_for(count = small_side * small_side)
 
 // Fills a set with about every other cell.
 fn fill_half(to: &[u64], seed: u64) { for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * 0x9E3779B97F4A7C15) } }
@@ -469,8 +460,8 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
 }
 
 /// Adds [cells] and all their neighbors to [to]. The two must not overlap.
-export fn expand(on: &Shape, to: &[u64], cells: [u64]) {
-  BitSets.join(to = to, more = cells)
+export fn expand(on: &Shape, to: &[u64], cells: [u64]) where length(cells) <= length(to) {
+  BitSets.union_with(to = to, other = cells)
   for number in 0..on.shift_count() {
     let shift = on.shift_at(number) else { return }
     let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)
@@ -542,7 +533,8 @@ export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u
     var cell = u32(start)
     for _ in 0..most_cells {
       cell = on.neighbor(cell = cell, direction = direction) else { break }
-      BitSets.add(to = to, number = cell)
+      // Without a word for it the cell is left out, and those behind it still count.
+      let _ = BitSets.add(to = to, number = cell) else false
       if cell == start or BitSets.contains(of = taken, number = cell) { break }
     }
   }
@@ -580,7 +572,7 @@ workload usual(
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let one = stack([u64; board_words])
-  BitSets.add(to = one, number = cell)
+  let _ = BitSets.add(to = one, number = cell)
   let x = taken & also
   let y = more & last
   trace(
@@ -605,12 +597,12 @@ workload short(
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
   let words = (rows * columns + word - 1) / word
   let one = stack([u64; small_words])
-  BitSets.add(to = one, number = cell % (rows * columns))
+  let _ = BitSets.add(to = one, number = cell % (rows * columns))
   let taken = stack([u64; small_words])
   fill_half(to = taken, seed = seed)
   let more = stack([u64; small_words])
   fill_half(to = more, seed = ~seed)
-  BitSets.keep(of = taken, only = more)
+  BitSets.intersect_with(of = taken, other = more)
   trace(
     on = &grid,
     to = stack([u64; small_words])[0..words],
@@ -673,7 +665,7 @@ workload usual(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
   let grid = stack(Shape)
   if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
   let group = stack([u64; board_words])
-  BitSets.add(to = group, number = cell)
+  let _ = BitSets.add(to = group, number = cell)
   flood(on = &grid, cells = group, through = [through.x, through.y, through.z, more.x, more.y, more.z])
 }
 
@@ -684,7 +676,7 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   if not grid.lay_out(rectangle = small, memory = stack([u64; board_memory])) { return }
   let words = (rows * columns + word - 1) / word
   let group = stack([u64; small_words])
-  BitSets.add(to = group, number = cell % (rows * columns))
+  let _ = BitSets.add(to = group, number = cell % (rows * columns))
   let through = stack([u64; small_words])
   fill_half(to = through, seed = seed)
   flood(on = &grid, cells = group[0..words], through = through[0..words])
@@ -840,13 +832,16 @@ example {
   // The four corners of the grid are connected through the edge and not through the rest.
   let edge = stack([u64; board_words])
   for i in 0..19 {
-    BitSets.add(to = edge, number = board.cell(row = 0, column = i))
-    BitSets.add(to = edge, number = board.cell(row = 18, column = i))
-    BitSets.add(to = edge, number = board.cell(row = i, column = 0))
-    BitSets.add(to = edge, number = board.cell(row = i, column = 18))
+    let four: [u32] = [
+      board.cell(row = 0, column = i),
+      board.cell(row = 18, column = i),
+      board.cell(row = i, column = 0),
+      board.cell(row = i, column = 18)
+    ]
+    for cell in four { let _ = BitSets.add(to = edge, number = cell) else { return false } }
   }
   let group = stack([u64; board_words])
-  BitSets.add(to = group, number = 0)
+  BitSets.add(to = group, number = 0)  // It is new there.
   grid.flood(cells = group, through = edge)
   BitSets.count(of = group) == 72
   grid.expand_small(1u64) == 1

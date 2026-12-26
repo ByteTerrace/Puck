@@ -54,9 +54,10 @@ change places while it works, so try the small program on the compiler that you 
 A change to a kind gives other programs for the same seed. Keep a program that found
 a fault as a file in [cases](../../cases), not as a seed and a number.
 For `rows` one more shape is such a change for every seed, since each program draws its
-first shape among all of them: the six for rows of two widths moved all seeds from before
-26 December 2026. A program begins at one of the first 128 shapes, of which there are 112.
-Raise that limit in `draw_row` with the 129th, or the rest come only where none before them fits.
+first shape among all of them: the six for rows of two widths and the six for more of sets moved
+all seeds from before 27 December 2026. A program begins at one of the first 128 shapes, of which
+there are 118. Raise that limit in `draw_row` with the 129th, or the rest come only where none
+before them fits.
 
 ## Code that runs
 

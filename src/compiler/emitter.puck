@@ -916,10 +916,12 @@ positional fn hold(k: &Walk) {
   if not flow.flow(&f, &supply) { return }
   let own: &[u64] = supply.zeros(flow.words)
   if supply.short { return }
-  for v: u32 in 0..length(w.f.shapes) { if need_of_home(&w.choice, v) != 0 { BitSets.add(to = own, number = v) } }
+  for v: u32 in 0..length(w.f.shapes) {
+    if need_of_home(&w.choice, v) != 0 { let _ = BitSets.add(to = own, number = v) else { return } }
+  }
   for b in 0..flow.count {
     let set = flow.before[b * flow.words..] else { return }
-    let is_held = any(for word in 0..min(length(own), length(set)) { own[word] & set[word] != 0 })
+    let is_held = BitSets.intersects(a = own, b = set)
     if let one = &k.ways.all[flow.start(b)] { one.is_held = is_held }
   }
 }

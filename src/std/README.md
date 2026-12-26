@@ -154,8 +154,10 @@ Which of two neighbours to take:
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
-- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
-  changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
+  changed, or which places are taken, of which `first_absent` gives the first free one. They go over their numbers up
+  and down, take or ask many that follow each other, and unite, intersect, subtract and compare whole sets, several words
+  at a time. What would put a number where there is no word for it needs an `else`.
 - [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
   walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
   `first_absent` for the least number that is not in the set.
