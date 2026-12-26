@@ -4,6 +4,7 @@ module JsonRepeated
 import Arenas
 import Json
 import JsonRooms
+import JsonTrees
 import Lists
 import Maps
 import SplitMix64
@@ -230,6 +231,40 @@ example {
   ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"gone\"},\"n\":1}"
 }
 
+// ---- Trees
+
+// What a tree of [text] writes, or what is wrong.
+positional fn tree_of(text: [u8], allows: Json.Allows, is_canonical: bool, to: &[u8]) -> [u8] {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 8192]))
+  let tree = stack(JsonTrees.Tree)
+  let r = stack(Json.Reader(text = text, allows = allows))
+  if not tree.read(&r, &t.more) { return r.message(&to) }
+  let w = stack(Json.Writer(to = &to, is_canonical = is_canonical))
+  let _ = tree.write(0, &w, &t.more)
+  return w.written() else ""
+}
+
+example {
+  let to = stack([u8; 200])
+  let text = "[{\"p\":{\"x\":1},\"n\":3,\"\\u0070\":{\"y\":2,\"y\":4},\"n\":[]}]"
+  tree_of(text, .none, false, &to) == "1:37: /0/\\u0070: `y` is there twice"
+  tree_of("{\"p\":1,\"n\":3,\"\\u0070\":2}", .none, false, &to) == "1:14: `p` is there twice"
+  let loose = Json.Allows.repeated_names
+  tree_of(text, loose, false, &to) == "[{\"p\":{\"y\":4},\"n\":[]}]"
+      and tree_of(text, loose, true, &to) == "[{\"n\":[],\"p\":{\"y\":4}}]"
+  let t = stack(Tried)
+  begin(&t, stack([u8; 8192]))
+  let tree = stack(JsonTrees.Tree)
+  tree.read(&stack(Json.Reader(text = text, allows = loose)), &t.more)
+  tree.find(0, "/0/p/x") == JsonTrees.nowhere and tree.whole(tree.find(0, "/0/p/y")) == 4
+  let all = tree.element(0, 0)
+  let first = tree.first_of(all)
+  let second = tree.next(all, first)
+  tree.count_of(all) == 2 and tree.name_of(first) == "p" and tree.name_of(second) == "n"
+  tree.next(all, second) == JsonTrees.nowhere
+}
+
 // ---- What else a reader compares
 
 // At the greatest depth that the reader takes.
@@ -343,12 +378,15 @@ example {
   begin(&t, memory)
   JsonRooms.check(&stack(Json.Reader(text = text)), &t.more)
   begin(&t, memory)
-  let twice = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
+  let text_of_twice = put_many(&room, 9000, 8999)
+  let twice = stack(Json.Reader(text = text_of_twice))
   not JsonRooms.check(&twice, &t.more) and twice.fault == .repeated
   begin(&t, stack([u8; 1000]))
   let short = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
   not JsonRooms.check(&short, &t.more) and short.fault == .room
   // So it is with entries, of which each name alone comes twice.
+  begin(&t, memory)
+  not stack(JsonTrees.Tree).read_from(text_of_twice, &t.more)
   begin(&t, memory)
   has_last_half(put_entries(&room, 6000), 3000, &t)
   // Whoever reads without a supply can give the memory too.

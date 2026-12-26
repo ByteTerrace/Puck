@@ -145,7 +145,7 @@ among such members, and in `check`. Two names are the same if they say the same:
 With `Allows.repeated_names` the last one counts, as if those before it were not there: nothing of them stays. So of
 `{"p": {"x": 1}, "p": {"y": 2}}` the `x` of `p` is what it was before the text was read. The values before the last one have
 to be JSON. In a list of entries and a map they also have to be of the type, and without a supply the list has to have
-room for all of them.
+room for all of them. A tree has the last member of each name and no other.
 
 `Json.look` compares no names, and of two that are the same it takes the first one. After `check` there are none.
 
