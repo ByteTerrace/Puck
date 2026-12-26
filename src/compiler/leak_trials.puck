@@ -160,3 +160,29 @@ property(upper: bool) {
   let kept = PassTrials.watched(guarded, 1, .unerased, false, upper, "")
   kept.read and kept.leaks > 0 and kept.leak == .kept and kept.bytes == 0
 }
+
+// A number whose bytes lie the other way round in memory, read and written.
+const turned: [u8] = """
+module turned
+
+fn @reads(%from: ptr 4 hides [secret u8, 4]) -> (secret u32) effect sim {
+  %x = load u32, %from + 0
+  %y = bswap %x
+  return %y
+}
+
+fn @writes(%k: secret u32, %to: ptr 4 hides [secret u8, 4]) -> () effect sim {
+  %y = bswap %k
+  store %y, %to + 0
+  return
+}
+"""
+
+// Each is a plain move and `bswap`, which Intel lists among the instructions whose time says nothing of their
+// operands. `movbe` does both at once and stands on no such list, so only a function without secrets gets it.
+property(upper: bool) {
+  let reads = PassTrials.watched(turned, 0, .none, false, upper, "")
+  reads.read and not reads.is_broken and reads.leaks == 0 and reads.bytes > 0
+  let writes = PassTrials.watched(turned, 1, .none, false, upper, "")
+  not writes.is_broken and writes.leaks == 0 and writes.bytes > 0
+}

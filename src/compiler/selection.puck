@@ -3685,10 +3685,12 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
   if op == .swap_bytes
       and from.kind != .u16
       and from.lanes == 1
+      and not s.hides
       and s.note(a).uses == 1
       and s.last == a
       and s.last_count == s.operations.count {
-    // Behind a load it is part of that.
+    // Behind a load it is part of that. In a function with secrets it stays `bswap`, which is on Intel's list of
+    // instructions whose time says nothing of their operands: `movbe` is not.
     if let load = &s.operations.used()[s.operations.count - 1] {
       if load.code == .load {
         s.define(value)
@@ -3943,7 +3945,7 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
       s.memory(row, [], p, step.number, [from])
       return
     }
-    if before.code == .unary and before.op == .swap_bytes {
+    if before.code == .unary and before.op == .swap_bytes and not s.hides {
       let _ = s.operations.pop()
       let from = s.operands.get(before.first + 1) else no_operand
       s.memory(Operations.Operation(traits = .swapped, code = .store, kind = kind), [], p, step.number, [from])
