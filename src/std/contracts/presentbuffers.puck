@@ -8,10 +8,10 @@
 /// of it only then, so none asks for one that is still being written. The count has no part in this: it says how often
 /// the writer finds a slot, and how long the publication before the newest stays.
 ///
-/// The writer tries the slots upwards from the newest and a reader downwards. So with 3 slots a lone reader comes from
-/// the writer's first to its second only over the newest, and the writer skips only if all of that falls between its
-/// two looks. Mostly such a reader lags: the slot that it took as the newest is the writer's first two publications
-/// later.
+/// The writer tries the slots upwards from the newest. A reader looks downwards from there, and pins only the newest
+/// and the one before it. So beside a lone reader and with 3 slots the writer skips a tick only if the reader lags,
+/// mostly by two publications, and so holds the writer's first slot, and then lets go of it, copies the newest and pins
+/// the second, all between the two looks of the writer.
 raw module PresentBuffers
 import Bytes
 import Integers
@@ -164,6 +164,11 @@ export fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u64, into
       let slots = Region(region).slots
       for k in 1..slots {
         let i = downwards(newest = newest & in_slot, k = k, slots = slots)
+        let there = slot_at(region = region, i = i, count = count)
+        // This one load is deliberately plain, on ARM64 too, since it is only a hint and needs no order of its own. One
+        // that sees an old number makes the reader pass over a slot that it could have had, or pin one that the re-check
+        // then refuses, and neither lets it read a half that changes.
+        if load(u64, address(Slot(there).publication)) != n - 1 { continue }
         let before = stack(Copied)
         copy_slot(region = region, schema = schema, count = count, i = i, n = n - 1, into = into, found = &before)
         if before.read == .whole {
