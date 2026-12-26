@@ -5,7 +5,7 @@
 /// Where a step comes from, what a `workload` measured and the text of a stop do not count here.
 module Meanings
 import Arenas
-import Edited
+import Emptied
 import Graphs
 import Lists
 import Merged
@@ -50,7 +50,7 @@ export positional fn read(m: &Pir.Module, room: &Supplies.Supply, to: &Known) {
   r.place = room.zeros(u64(m.symbols.count) + 1)
   to.references = room.zeros(m.functions.count)
   to.spans = room.zeros(m.functions.count)
-  Edited.empty(&to.met, true)
+  Emptied.empty(&to.met, true)
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
@@ -86,7 +86,8 @@ positional fn same_shape(m: &Pir.Module, x: u32, n: &Pir.Module, y: u32) -> bool
   let a = m.shapes.get(x) else { return false }
   let b = n.shapes.get(y) else { return false }
   if a.type != b.type or a.count != b.count or a.align != b.align or a.parts.count != b.parts.count { return false }
-  if a.secret != b.secret { return false }
+  if a.secret != b.secret or a.op != b.op { return false }
+  if not (same_shape(&m, a.many, &n, b.many) else false) { return false }
   if a.each != 0 and not (same_shape(&m, a.each, &n, b.each) else false) { return false }
   if a.each == 0 and b.each != 0 { return false }
   let first = a.parts.each(m.parts.used())
@@ -179,6 +180,9 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
     let p = f.takes.each(m.openings.used())[k] else { return false }
     let q = opens[k]
     if p.is_type != q.is_type
+        or p.is_number != q.is_number
+        or p.least != q.least
+        or p.greatest != q.greatest
         or p.takes.each(m.types.used()) != q.takes.each(n.types.used())
         or p.gives.each(m.types.used()) != q.gives.each(n.types.used()) {
       return false

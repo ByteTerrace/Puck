@@ -1,0 +1,31 @@
+// A number that a type takes lies where its declaration says, also one that is left open, and so does what lies below it.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+fn takes(r: &Rows(N)) where N in 3..=64 { }
+fn list(r: &[u8; N]) where N in 2..=64 { }
+// says R015
+fn past(r: &Rows(65)) { }
+// says R015
+fn wide(r: &Rows(N)) where N in 2..=65 { }
+// says R015
+fn hands_on(r: &Rows(N)) where N in 2..=64 { takes(r = &r) }
+// says R015
+fn long() { list(r = stack([u8; 65])) }
+// says R015
+fn gives(r: &Rows(N), n: u32) -> u32 in 0..N where N in 2..=64 { return n }
+fn keeps(r: &Rows(N), n: u32) -> u32 in 0..N where N in 2..=64 {
+  var at: u32 in 0..N = 0
+  // says R015
+  at = n
+  return at
+}
+// says R015
+struct Empty { at: u32 in 1..N = 1 } where N in 1..=64
+// says R015
+struct Tight { at: u32 in 0..N = 5 of: [u8; N] } where N in 1..=64
+// says R015
+struct Middle { at: u32 in 0..N = N / 2 of: [u8; N] } where N in 1..=64
+// says R015
+struct Below { at: u32 in 0..=3 = N of: [u8; N] } where N in 1..=64
+// says R015
+struct Truth { at: bool = N of: [u8; N] } where N in 1..=64

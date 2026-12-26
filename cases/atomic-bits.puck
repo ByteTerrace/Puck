@@ -1,0 +1,52 @@
+/// `atomic_and`, `atomic_or` and `atomic_xor` change the bits of a word in one step for all threads and give what was
+/// there. Where nobody asks for that, the machine code is one `lock and`, `lock or` or `lock xor`.
+// puckc build
+raw module AtomicBits
+
+export struct Was { both: u32 either: u32 other: u32 now: u32 }
+
+/// Changes a word of 4 bytes three times and gives what each found there.
+export fn narrow(p: ptr, first: u32, mask: u32) -> Was {
+  store(u32, p, first)
+  let both = atomic_and(u32, p, mask)
+  let either = atomic_or(u32, p, mask)
+  let other = atomic_xor(u32, p, mask)
+  return Was(both = both, either = either, other = other, now = load(u32, p))
+}
+
+property(first: u32, mask: u32) {
+  let p = stack(16)
+  store(u32, p + 4, 0x55555555)
+  let was = narrow(p = p, first = first, mask = mask)
+  was.both == first and was.either == first & mask
+  was.other == (first & mask) | mask
+  was.now == ((first & mask) | mask) ^ mask
+  load(u32, p + 4) == 0x55555555
+}
+
+/// The same of a word of 8 bytes, of which nobody asks what was there.
+export fn wide(p: ptr, first: u64, mask: u64) -> u64 {
+  store(u64, p, first)
+  atomic_or(u64, p, mask)
+  atomic_xor(u64, p, 1)
+  atomic_and(u64, p, ~(mask << 1))
+  return load(u64, p)
+}
+
+property(first: u64, mask: u64) {
+  let p = stack(24)
+  wide(p = p + 8, first = first, mask = mask) == ((first | mask) ^ 1) & ~(mask << 1)
+  load(u64, p) == 0 and load(u64, p + 16) == 0
+}
+
+/// Sets the bit [at], and returns whether nobody had set it before.
+export fn claims(p: ptr, at: u32 in 0..64) -> bool {
+  let bit = 1u64 << at
+  return atomic_or(u64, p, bit) & bit == 0
+}
+
+example {
+  let p = stack(8)
+  claims(p = p, at = 63) and not claims(p = p, at = 63) and claims(p = p, at = 0)
+  load(u64, p) == (1u64 << 63) | 1
+}

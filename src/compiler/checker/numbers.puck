@@ -5,6 +5,8 @@ module Numbers
 import Edges
 import Witnesses
 import Bounds
+import Amounts
+import Capacities
 import Checking
 import Counts
 import Elses
@@ -671,15 +673,21 @@ export positional fn placed(
     fits.type = to.type
     return TellMath.fit(&c, node, own, to.kind, fits)
   }
-  if c.fails and own.gives == .value and not range.within(to.limits) {
-    return Elses.within(&c, Operators.into(&c, own, to.kind), to.limits)
+  // An end that hangs on a number left open is asked for behind this, and once: a call has one `else` for one question.
+  let open = Capacities.by(&c, to.type)
+  var ends = to.limits
+  if (open[0] else 0) != 0 { ends.low = Bounds.full(to.kind).low }
+  if (open[1] else 0) != 0 { ends.high = Bounds.full(to.kind).high }
+  let is_out = not range.within(ends)
+  if c.fails and own.gives == .value and is_out {
+    return Amounts.hold(&c, Elses.within(&c, Operators.into(&c, own, to.kind), ends), to.type, node)
   }
-  if not range.within(to.limits) and not c.tries {
+  if is_out and not c.tries {
     TellRanges.fit(&c, node, to.kind, range, to.limits)
     return own
   }
   if c.witness { Witnesses.within(&c, .stored, own, to.limits) }
-  return Operators.into(&c, own, to.kind)
+  return Amounts.hold(&c, Operators.into(&c, own, to.kind), to.type, node)
 }
 
 /// Whether [found] is a number without a type.

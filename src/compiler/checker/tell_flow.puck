@@ -280,7 +280,7 @@ export positional fn raw_only(c: &Checking.Checking, node: u32) -> Checking.Foun
     if op == .share or op == .swap_if {
       pointer(&c, node)
       let type = c.first(c.first(c.part(node, 1)))
-      if c.word(node, 0) == "atomic_add" and c.meant(type).means == .type { TellTypes.atomic_type(&c, node) }
+      if TellTypes.counts(c.word(node, 0)) and c.meant(type).means == .type { TellTypes.atomic_type(&c, node) }
     }
     if op == .claim or op == .share {
       let p = c.first(c.part(c.part(node, 1), 1))

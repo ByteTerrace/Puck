@@ -1,0 +1,5 @@
+module Prices
+
+// Returns the first price, or `none` without one.
+fn first(prices: [u32]) -> u32? extra { return prices[0] else none }  // says T022
+// edits mend it

@@ -31,6 +31,7 @@ import Crews
 import Derived
 import Checking
 import Edited
+import Emptied
 import Excerpts
 import Files
 import Grammar
@@ -1247,7 +1248,8 @@ positional fn is_left_open(written: [Pir.Function], name: u32) -> bool {
 positional fn reach(s: &Session, to: &Lists.List(u32), name: [u8]) {
   let first = find(&s, name) else { return }
   let from = to.count
-  s.put_lent(&to, first)
+  let raw = (s.parts.get(first) else Part()).is_raw
+  s.put_lent(&to, first, raw)
   var next = from
   while next < to.count bound nowhere {
     let one = s.parts.get(to.used()[next] else 0) else { break }
@@ -1255,13 +1257,13 @@ positional fn reach(s: &Session, to: &Lists.List(u32), name: [u8]) {
     let m = &CachedModules.made_at(one.made)[0].module
     for e in m.externals.used() {
       if e.convention != .puck { continue }
-      if let other = find(&s, Pir.text(of = &m, symbol = e.library)) { s.put_lent(&to, other) }
+      if let other = find(&s, Pir.text(of = &m, symbol = e.library)) { s.put_lent(&to, other, raw) }
     }
   }
 }
 
-positional fn put_lent(s: &Session, to: &Lists.List(u32), at: u32) {
-  if any(for k in to.used() { k == at }) or not s.is_there(at) or not travels(&s, at) { return }
+positional fn put_lent(s: &Session, to: &Lists.List(u32), at: u32, raw: bool) {
+  if any(for k in to.used() { k == at }) or not s.is_there(at) or not travels(&s, at, raw) { return }
   s.room.push(&to, at)
 }
 
@@ -1284,11 +1286,14 @@ export positional fn has_block(s: &Session, at: u32, kind: Grammar.SyntaxKind) -
   return tree.child(tree.child(0, .Module), kind) != nowhere
 }
 
-/// Whether other modules may take the code of the module at [at] of [Session.parts] into their own.
-export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhere {
+/// Whether other modules may take the code of the module at [at] of [Session.parts] into their own. That of a raw one
+/// goes into another [raw] one alone, and only where it exports a function that leaves something open: whoever calls
+/// that makes a version of it. So no other module ever has raw code in its image.
+export positional fn travels(s: &Session, at: u32, raw: bool) -> bool depth 200 bound nowhere {
   let one = &s.parts.used()[at] else { return false }
-  if one.state != .checked or one.sort != .module or one.is_raw or one.implements != "" { return false }
+  if one.state != .checked or one.sort != .module or one.implements != "" { return false }
   if one.travels { return true }
+  if one.is_raw and not (raw and CachedModules.made_at(one.made)[0].is_open) { return false }
   let m = &CachedModules.made_at(one.made)[0].module
   if m.cells.count > 0 { return false }
   // The functions of one module often stand together.
@@ -1298,9 +1303,9 @@ export positional fn travels(s: &Session, at: u32) -> bool depth 200 bound nowhe
     if e.library == last { continue }
     last = e.library
     let other = find(&s, Pir.text(of = &m, symbol = last)) else { return false }
-    if other != at and not travels(&s, other) { return false }
+    if other != at and not travels(&s, other, raw) { return false }
   }
-  one.travels = true
+  if not raw { one.travels = true }
   return true
 }
 
@@ -1438,6 +1443,7 @@ positional fn put_constants(s: &Session, made: &CachedModules.Made, room: &Suppl
   let face = stack(Interfaces.Interface)
   if Interfaces.read(made.interface, [], &s.room.from, &face) {
     made.constants = room.copy(ShownConstants.apart(&face, &s.room))
+    made.is_open = any(for f in face.functions { is_open(f, face.types) })
   }
   s.arena.reset(mark)
 }
@@ -2135,8 +2141,8 @@ fn finish_check(given: ptr, work: u32, desk: u32, thread: u32) {
   // What it said is told in the order of the modules.
   s.room.push_all(&x.messages, s.messages.used())
   s.room.push_all(&x.stops, s.stops.used())
-  Edited.empty(&s.messages, false)
-  Edited.empty(&s.stops, false)
+  Emptied.empty(&s.messages, false)
+  Emptied.empty(&s.stops, false)
   x.is_ended = true
 }
 
@@ -2247,8 +2253,8 @@ positional fn check_with(own: u64, by: u64, arena: &Arenas.Arena) -> bool {
   let stops = stack(Lists.List(u8))
   s.room.push_all(&messages, s.messages.used())
   s.room.push_all(&stops, s.stops.used())
-  Edited.empty(&s.messages, false)
-  Edited.empty(&s.stops, false)
+  Emptied.empty(&s.messages, false)
+  Emptied.empty(&s.stops, false)
   if room.short or s.room.short { return false }
   let _ = Shifts.run(&j, &room, stack(Lists.List(Shifts.Share)))
   // What had no memory beside the others is done once more alone, with all that needs it, so none of that counts.
@@ -2490,6 +2496,12 @@ positional fn note_lines(s: &Session, at: u32, lines: &[Settled.Line]) {
   )
 }
 
+// Whether the function [f] leaves something open, so that it has no numbers of its own to be called by.
+positional fn is_open(f: Interfaces.Function, types: [Interfaces.Type]) -> bool {
+  if f.signature != "fn()->()" or f.effect == u8(Pir.Effect.gpu) { return false }
+  return length(f.takes) > 0 or (types[f.gives].name else "nothing") != "nothing"
+}
+
 const unshared: [u8] = "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined."
 
 positional fn needs_body(form: Interfaces.Form) -> bool {
@@ -2509,22 +2521,28 @@ positional fn tell_open(s: &Session, at: u32) -> bool {
   // A reading that is made now is needed only until this returns.
   s.code.arena.reset(0)
   Edited.forget(&s.code, &s.made, false)
+  one.state = .checked
+  let is_free = travels(&s, at, one.is_raw)
+  one.state = .failed
+  if is_free and not one.is_raw { return false }
   let face = stack(Interfaces.Interface)
   if not Interfaces.read(one.shown, one.face, &s.code.room.from, &face) { return false }
   let types = face.types
   var name: [u8] = ""
+  // Whether its callers would have to be raw to take it, so that something else keeps the body here.
+  var is_lent = false
   if let several = face.generics[0] { name = several.name }
   for f in face.functions {
+    if is_free and is_open(f, types) { continue }
     let takes = f.takes
-    let is_open = any(for k in takes { needs_body(types[k].form else .none) })
-    if name == "" and is_open { name = f.name }
+    let needs = is_open(f, types) or any(for k in takes { needs_body(types[k].form else .none) })
+    if name == "" and needs {
+      name = f.name
+      is_lent = is_open(f, types)
+    }
   }
   if name == "" { return false }
-  one.state = .checked
-  let is_free = travels(&s, at)
-  one.state = .failed
-  if is_free { return false }
-  let why: [u8] = if one.is_raw then "this module is `raw`"
+  let why: [u8] = if one.is_raw and not is_lent then "this module is `raw`"
       else if one.implements != "" then "this module implements an interface"
       else "this module has cells or calls one whose bodies stay there"
   let tree = &file_at(one.file)[0].tree
@@ -2932,7 +2950,7 @@ export fn settle(s: &Session) {
   if not any(for one in s.messages.used() { not one.remark }) { return }
   let kept = stack(Lists.List(Message))
   for one in s.messages.used() { if one.said.code != .E018 { s.room.push(&kept, one) } }
-  Edited.empty(&s.messages, true)
+  Emptied.empty(&s.messages, true)
   s.room.push_all(&s.messages, kept.used())
   for source in 0..s.sources.count {
     if not (s.sources.get(source) else Source()).named { continue }
@@ -3323,7 +3341,7 @@ export positional fn open_desks(s: &Session, count: u32, arena: &Arenas.Arena, r
   let all = stack(Lists.List(u64))
   room.push(&all, u64(address(s)))
   // Whoever finds that out changes a part, and it hangs only on those that this one calls.
-  if count > 1 { for k in 0..s.parts.count { let _ = travels(&s, k) } }
+  if count > 1 { for k in 0..s.parts.count { let _ = travels(&s, k, false) } }
   for _ in 1..max(count, 1) {
     let at = new_desk(u64(address(s)), &arena)
     if at == 0 { break }

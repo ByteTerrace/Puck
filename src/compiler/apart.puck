@@ -9,6 +9,7 @@
 module Apart
 import Bounds
 import Edited
+import Emptied
 import Facts
 import Lists
 import Pir
@@ -129,19 +130,19 @@ export struct Loop {
 
 /// Has [l] hold nothing, for the arena that had its lists is empty.
 export positional fn forget(l: &Loop) {
-  Edited.empty(&l.terms, false)
-  Edited.empty(&l.holds, false)
-  Edited.empty(&l.accesses, false)
-  Edited.empty(&l.carries, false)
-  Edited.empty(&l.meetings, false)
-  Edited.empty(&l.crossings, false)
-  Edited.empty(&l.rows, false)
+  Emptied.empty(&l.terms, false)
+  Emptied.empty(&l.holds, false)
+  Emptied.empty(&l.accesses, false)
+  Emptied.empty(&l.carries, false)
+  Emptied.empty(&l.meetings, false)
+  Emptied.empty(&l.crossings, false)
+  Emptied.empty(&l.rows, false)
   l.crosses = false
-  Edited.empty(&l.counting, false)
-  Edited.empty(&l.summing, false)
-  Edited.empty(&l.facts.about, false)
-  Edited.empty(&l.facts.known, false)
-  Edited.empty(&l.facts.always, false)
+  Emptied.empty(&l.counting, false)
+  Emptied.empty(&l.summing, false)
+  Emptied.empty(&l.facts.about, false)
+  Emptied.empty(&l.facts.known, false)
+  Emptied.empty(&l.facts.always, false)
   l.facts.claimed = false
 }
 

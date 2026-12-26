@@ -267,6 +267,22 @@ Module declarations are visible throughout the module. Names are distinct, excep
 Functions cannot read state fields or inputs by name and may reuse those names; ticks, migrations, and passes reserve them.
 
 - `let` binds once; `var` reassigns. Every path assigns before reading. `let (s, c) = pair` evaluates once and unpacks lanes/members (`_` skips). `let _ = f()` discards any result, including `T?`.
+- A result is used. A call alone on its line is refused (`T022`) if its function gives something, unless that says that
+  it is `extra`: information that a caller asks for or leaves.
+
+  ```puck
+  /// Adds [number]. Returns whether it is new.
+  export fn add(of: &[bool], number: u64) -> bool extra where number < length(of) {
+    let is_new = not of[number]
+    of[number] = true
+    return is_new
+  }
+  ```
+
+  So `add(of = &seen, number = 7)` stands alone, and `if add(of = &seen, number = 7) { ... }` asks. The word stands right
+  behind the result. A `T?` cannot have it, since a `none` that nobody asks for would hide what failed, and what a
+  `where` asks stays asked: `add(of = &seen, number = n) else { return }`. In a test a truth value alone on its line has
+  to hold, also that of such a call.
 - An untyped integer `let` without `else` can defer overflow for `+ - *` or negation
   on one type. It computes once, but each use chooses exact width or wrapping.
   With unsigned `n`, `let d = n - 9` can still satisfy `d < 0`.
@@ -478,8 +494,12 @@ fn mix(a: TxN, b: TxN, t: T) -> TxN where T in fractional, N in 1..=4 {
 
 Arguments and expected result determine `N` (arguments must agree); inside, `N` is a bare integer.
 A struct can take just a lane parameter, as in `Box(3)`.
+`N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
+and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).
-Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions.
+Only modules whose [bodies travel](plan.md#1-products-and-their-keys) may export generic functions,
+also where only a type around `T` is a parameter, as in `&List(T)` (`T040`). A `raw` module
+exports [one that leaves something open](#a-type-left-open) to other raw modules.
 
 ### Behaviour handed to a function
 
@@ -623,7 +643,49 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
   Only [facts](#facts) may accompany them. The body is checked once.
   A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
   share one version, including in shaders.
-- Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`). `raw` modules cannot export open-type functions.
+- Generic structs (`export struct Queue { items: [T; 32] ... } where T in any`) work as ordinary state/save/export types (`Queue(Order)`).
+- Each caller makes the code for its types, so only a `raw` module can call such a function of a `raw` module (`T040`).
+
+### A number that a type takes
+
+A type can take whole numbers, beside types or without one. The `where` gives each its range, from one constant to
+another, up to 4294967295:
+
+```puck
+export struct Queue {
+  items: [T; N]
+  head: u32 in 0..N = 0
+  count: u32 in 0..=N = 0
+} where T in any, N in 1..=4096
+
+export fn push(to: &Queue(T, N), item: T) -> bool extra where T in any, N in 1..=4096 {
+  if to.count == N { return false }
+  to.items[(to.head + to.count) % N] = item
+  to.count += 1
+  return true
+}
+
+state { orders: Queue(Order, 32) }
+```
+
+- `Queue(Order, 32)` is an ordinary struct with an array of 32. It lies in state, in other structs, in arrays and in a
+  frame, and is saved, copied and compared as one. `Queue(Order, 64)` is another type. Going from one to the other in a
+  plan is [a change of an array's length](layout.md#7-zeroing-and-what-migrations-derive).
+- In brackets stands a number, the name of a constant or, where a number is left open, a formula of these with
+  `+ - * / %`, `min` and `max`: `Queue(T, 2 * N)`. It is worked out as the type is made, so nothing may come out below
+  zero (`T040`).
+- The number can say how many elements an array has, a view shows or `stack` makes room for, where a range ends and how a
+  member begins: `words: [u64; (N + 63) / 64]`, `of: [u8; N]`, `stack([u32; N])`, `number: u32 in 0..N`,
+  `at: u32 in 0..N = N - 1`. In code and in facts `N` is a `u64` that nobody assigns.
+- The body is checked once, for every number of the range. What is so of all of them needs no proof: `items[head]`, and
+  `words[number / 64]` for a `number` below `N`. What fails for one is refused, as `items[1]` if `N` can be 1.
+- Arguments determine `N` by the lengths and limits in their types, then the expected result (`T041`). A number outside
+  its range is refused at the call (`R015`), also one that the caller has left open itself.
+- An array whose length is left open is written one element at a time (`T049`): no copy, no fill and no constructor.
+  `==` compares two of them as it does any others. A `u32 in 0..N?` is a result or a member, and code that leaves `N`
+  open keeps a `u32?` in its place (`T049`).
+- A property stands for `N = 100`, or the nearest number that is allowed. Each number has [code of its
+  own](../src/compiler/closed.puck).
 
 ### Values as JSON
 
@@ -1034,7 +1096,7 @@ Node entries must list all transitive raw modules and platform implementations i
 
 - `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each, at most 64 in a function, `R013`; entire x86-64 frame must fit signed 32-bit bytes).
 - `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
-- `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
+- `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, `atomic_and(u64, p, x)`, `atomic_or(u64, p, x)`, `atomic_xor(u64, p, x)` and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` change a `u32` or a `u64` in one step for all threads and give what was there. See [PIR atomics](pir.md#34-words-that-threads-share).
 - `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: a store with a load behind it that has to come later needs an atomic step. Both are `raw` only and make the function `node`.
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.

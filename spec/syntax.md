@@ -77,11 +77,13 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 | `if (a) x = 1;` | `if a { x = 1 }`, always with braces and without semicolons |
 | `switch (op) { case 0: case 1: f(); break; default: g(); }` | `match op { 0, 1 { f() } 0x40..=0x7F { h() } else { g() } }`, where one arm runs |
 | `null`, `nil`, `Some(x)`, exceptions | `none` in a `T?`, and plain `x` |
+| `@discardableResult`, `(void)f()` | `-> bool extra` behind a result that callers may leave, and `let _ = f()` for any other |
 | `x!`, `x?.y`, `x ?? 0` | `x else 0`, `let y = x else { return }`, `if let y = x { ... }` |
 | `f(1, 2)` | `f(a = 1, b = 2)`, in the order of the declaration. The one before the dot and a last single one go without |
 | `struct S { a: u32, b: u32 }`, `S { a: 1 }` | members without commas, `S(a = 1, b = 2)` |
 | `[]T`, `Vec<T>`, `&mut T` | `[T]` to read, `&[T]` to write, `&T` for one thing to change |
 | `List<u32>` | `Lists.List(u32)` |
+| `template<class T, int N>`, `[T; N]` by a const generic | `struct Queue { items: [T; N] } where T in any, N in 1..=4096`, then `Queue(Order, 32)` ([numbers that types take](lang.md#a-number-that-a-type-takes)) |
 | `fn f<T>(x: T)` | `fn f(x: T) where T in any`, or `in integer`, `in zeroed` ([groups](lang.md#functions-for-several-types)) |
 | `JSON.parse(text)`, `serde`, `#[serde(rename = "by-id")]` | `r.read(&item)` of a `Json.Reader`, by the type of `item` alone, and `by_id: u32 as "by-id"` ([JSON](json.md)) |
 | `include_str!("a.txt")` | `const text: [u8] = file("a.txt")`, and `Json.constant(file("a.json"))` for a value |

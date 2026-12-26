@@ -8,7 +8,7 @@ raw module Planted
 import Arenas
 import Checking
 import Drawn
-import Edited
+import Emptied
 import Examples
 import Interpreter
 import Lists
@@ -813,8 +813,8 @@ positional fn ends_without(
   // Draws of what the sentence takes besides.
   for n in 0..8 {
     if not Drawn.input(&i, &b.work, n, &drawn) { continue }
-    Edited.empty(&put_in.numbers, true)
-    Edited.empty(&put_in.runs, true)
+    Emptied.empty(&put_in.numbers, true)
+    Emptied.empty(&put_in.runs, true)
     for k in 0..length(own) {
       let there = param_of(&c, q.f, own[k].name)
       let mine = items_of(&b, &c, test.function, wrap(u32(k)))
@@ -858,8 +858,8 @@ positional fn make_smaller(
   while b.home.trial.spent < most_steps bound most_steps {
     if not Drawn.smaller(&q.takes, &b.work, &found, &steps, &next) { break }
     if not differs(&b, &now, &q, &next) or passes_over(&b, &c, &m, &q, &next) { continue }
-    Edited.empty(&found.numbers, true)
-    Edited.empty(&found.runs, true)
+    Emptied.empty(&found.numbers, true)
+    Emptied.empty(&found.runs, true)
     b.work.push_all(&found.numbers, next.numbers.used())
     b.work.push_all(&found.runs, next.runs.used())
     let again = stack(Drawn.Steps)

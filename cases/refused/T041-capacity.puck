@@ -1,0 +1,13 @@
+// Something says which number a function is called for, and one name is one number.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+fn gives(n: u32) -> u32 in 0..N where N in 2..=64 { return n % N }
+fn same(r: &Rows(N), s: &Rows(N)) where N in 2..=64 { }
+// says T041
+fn calls() -> u32 { return gives(n = 3) }
+fn differ() {
+  let a = stack(Rows(3))
+  let b = stack(Rows(4))
+  // says T001
+  same(r = &a, s = &b)
+}

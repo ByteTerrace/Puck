@@ -13,6 +13,7 @@ import Assigned
 import Borrows
 import Bounds
 import Carriers
+import Amounts
 import Checking
 import Counts
 import Claims
@@ -1061,12 +1062,21 @@ positional fn first_part(c: &Checking.Checking, node: u32) -> Rest {
     let _ = Expressions.changed(&c, c.part(node, 0), false)
   } else if kind == .Call or kind == .Value {
     let is_step = is_step_for_all(&c, c.part(node, 0))
-    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step))
-    if found.gives != .nothing and not is_step { TellTypes.unused(&c, node, found) }
+    let is_call = c.kind(c.part(node, 0)) == .Invoke
+    let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = is_step or is_call))
+    if found.gives != .nothing and not is_step and not is_extra_call(&c, node) { TellTypes.unused(&c, node, found) }
   } else {
     c.stop(Expressions.not_yet(kind), node)
   }
   return Rest()
+}
+
+// Whether the statement [node] is the call that was checked last, of a function that says of its result that whoever
+// calls it may leave it.
+positional fn is_extra_call(c: &Checking.Checking, node: u32) -> bool {
+  let last = c.calling.get(c.calling.count - 1) else { return false }
+  let own = c.functions.get(last.at) else { return false }
+  return own.is_extra and last.node == Expressions.ungrouped(&c, c.part(node, 0))
 }
 
 // Whether [node] calls one of those that change memory in one step for all threads: what was there is often of no use.
@@ -1622,11 +1632,11 @@ positional fn guarded(c: &Checking.Checking, node: u32, other: u32) {
   let from = c.checks.count
   let fails = c.fails
   c.fails = true
-  let found = Expressions.expression(&c, c.part(node, 0), Checking.Want())
+  let found = Expressions.expression(&c, c.part(node, 0), Checking.Want(several = c.kind(c.part(node, 0)) == .Invoke))
   c.fails = fails
   // The blocks belong to the call, before the other path can leave or change a captured name.
   hand_over(&c)
-  if found.gives != .nothing { TellTypes.unasked(&c, node, other, found) }
+  if found.gives != .nothing and not is_extra_call(&c, node) { TellTypes.unasked(&c, node, other, found) }
   if c.checks.count > wrap(from + 1) { c.stop(.call_where_several_things_can_fail, node) }
   Elses.stay(&c, from)
   if not c.goes_on() { return }
@@ -3241,6 +3251,7 @@ positional fn revives(c: &Checking.Checking, node: u32, merged: Spans.Span, know
     let row = Pir.Step(op = .select)
     let range = local.limits.meet(Bounds.full(type.kind))
     let value = c.draft.put(row, [always, local.value, local.value], type, range, local.label)
+    Amounts.know(&c, value, local.type)
     if let own = &c.draft.about.used()[value] { own.partial = c.draft.known(local.value)[0].partial }
     set(&c, at, value)
   }
@@ -4044,6 +4055,7 @@ positional fn fresh(c: &Checking.Checking, merged: Spans.Span) {
     let local = c.locals.get(at) else { return }
     let type = c.draft.code.type(local.value)
     let value = c.draft.value(type, local.limits.meet(Bounds.full(type.kind)), local.label)
+    Amounts.know(&c, value, local.type)
     if c.witness and (is_result(&c, at) or at == c.left) {
       // The unfilled return slots travel through a turn too. They are checked where they are filled.
       if let known = &c.draft.about.used()[value] { known.partial = true }

@@ -22,11 +22,13 @@ positional fn name_of(i: Instructions.Step, to: &[u8; longest_name]) -> [u8] {
   let row = Instructions.rows[i.row] else { return "" }
   let w = stack(Texts.Writer(to = to))
   if row.prefix == 0xF0 { w.write("lock ") }
+  // One of these is called `lockor` in the table, since `or` is another row there.
+  let skips: u32 = if row.name & 0xFFFFFFFF == Instructions.letters("lock") then 4 else 0
   // A form with VEX that is not one on general registers or masks alone.
   if (i.vex or i.evex or row.forms & .short != .none) and row.forms & (.general | .masks) == .none { w.write("v") }
   // Behind a `$` stands the family that [Instructions.Step.member] picks one of.
   var family = false
-  for k in 0..16 {
+  for k in skips..16 {
     let letter = u8((row.name >> (8 * k)) & 0xFF)
     if family {
       w.write(Instructions.member_name(letter, i.member))

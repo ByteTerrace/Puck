@@ -44,6 +44,7 @@ const fractions: [Kinds.Kind] = [.fixed64, .unit64, .float32]
 /// Whether the `where` [node] lists types to choose from, or says numbers of lanes.
 export positional fn chooses(c: &Checking.Checking, node: u32) -> bool {
   if c.kind(node) != .Where { return false }
+  if Families.is_range(&c, node) and not Families.is_lanes(&c, c.tree.parent(node), node) { return false }
   let first = if c.count(node) == 1 then c.word(c.part(node, 0), 0) else ""
   return first != "any" and first != "zeroed" and first != "data"
 }
@@ -360,6 +361,10 @@ export positional fn again(c: &Checking.Checking, at: u32) {
 /// call [node] asks for it.
 export positional fn closed(c: &Checking.Checking, of: u32, with: u32, node: u32) -> u32 {
   let own = c.functions.get(of) else { return nowhere }
+  if own.stays and not c.is_raw {
+    TellCalls.raw_body(&c, node, own.name)
+    return nowhere
+  }
   var row = own
   row.whole = of
   row.with = with

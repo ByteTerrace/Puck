@@ -1,0 +1,118 @@
+// Types that take a number, in the state of a world and across modules.
+/// Queues with room for a number of items that their type says.
+module OpenQueues
+
+/// The most items that one can have room for.
+export const most: u32 = 4096
+
+/// A queue of up to `N` items.
+export struct Queue {
+  items: [T; N]
+  head: u32 in 0..N = 0
+  /// How many there are.
+  count: u32 in 0..=N = 0
+} where T in any, N in 1..=most
+
+/// Puts [item] behind the others. Returns `false` if there is no room.
+export fn push(to: &Queue(T, N), item: T) -> bool extra where T in any, N in 1..=most {
+  if to.count == N { return false }
+  to.items[(to.head + to.count) % N] = item
+  to.count += 1
+  return true
+}
+
+/// Takes the first item, or `none`.
+export fn pop(from: &Queue(T, N)) -> T? where T in any, N in 1..=most {
+  if from.count == 0 { return none }
+  let item = from.items[from.head]
+  from.head = (from.head + 1) % N
+  from.count -= 1
+  return item
+}
+
+/// For how many more there is room.
+export fn room(of: &Queue(T, N)) -> u32 in 0..=N where T in any, N in 1..=most { return N - of.count }
+
+/// The first items in memory.
+export fn first_part(of: &Queue(T, N)) -> [T] where T in any, N in 1..=most {
+  return of.items[of.head..min(of.head + of.count, N)]
+}
+
+/// Counts those that are [item].
+export fn count_of(of: Queue(T, N), item: T) -> u32 in 0..=N where T in any, N in 1..=most {
+  var found: u32 in 0..=N = 0
+  for k in 0..of.count {
+    if of.items[(of.head + k) % N] == item { found += 1 }
+  }
+  return found
+}
+
+/// Two queues that take turns.
+export struct Pair { left: Queue(T, N) right: Queue(T, 2 * N) } where T in any, N in 1..=100
+
+/// Pushes to that which has more room.
+export fn push_either(to: &Pair(T, N), item: T) -> bool extra where T in any, N in 1..=100 {
+  return if room(of = &to.left) > room(of = &to.right) then push(to = &to.left, item = item)
+      else push(to = &to.right, item = item)
+}
+
+/// A number below `N` that begins as the highest.
+export struct Dial { at: u32 in 0..N = N - 1 turns: u32 = 0 } where N in 1..=1000
+
+/// Goes on by one.
+export fn turn(of: &Dial(N)) -> u32 in 0..N extra where N in 1..=1000 {
+  if of.at == N - 1 {
+    of.at = 0
+    wrap(of.turns += 1)
+  } else {
+    of.at += 1
+  }
+  return of.at
+}
+
+/// A dial at its end.
+export fn fresh(like: Dial(N)) -> Dial(N) where N in 1..=1000 { return Dial(turns = like.turns) }
+
+module Wards
+import OpenQueues
+
+struct Patient { id: u32 = 0 ill: fixed64 = 0 }
+
+state {
+  waits: OpenQueues.Queue(Patient, 5)
+  beds: OpenQueues.Queue(u32, 3)
+  both: OpenQueues.Pair(u8, 2)
+  dial: OpenQueues.Dial(7)
+  day: u32 = 0
+}
+
+tick {
+  day = wrap(day + 1)
+  dial = dial.fresh()
+  waits.push(Patient(id = day, ill = 0.5))
+  if day % 2 == 0 {
+    if let one = waits.pop() { beds.push(one.id) }
+  }
+  if beds.room() == 0 { let _ = beds.pop() }
+  both.push_either(wrap(u8(day)))
+}
+
+example {
+  let q = stack(OpenQueues.Queue(u16, 3))
+  q.push(7u16) and q.push(8u16) and q.push(9u16) and not q.push(10u16)
+  q.pop() == 7
+  q.push(11u16) and q.count_of(11u16) == 1 and length(q.first_part()) == 2
+  q.room() == 0
+  q.pop() == 8 and q.pop() == 9 and q.pop() == 11 and q.pop() == none
+  q.room() == 3
+  size(OpenQueues.Queue(u16, 3)) == 16
+}
+
+example {
+  let own = stack(State)
+  own.dial.at == 6
+  let dial = stack(OpenQueues.Dial(7))
+  dial.turn() == 0 and dial.turns == 1
+  dial.fresh() == OpenQueues.Dial(at = 6, turns = 1)
+  size(OpenQueues.Queue(u8, 2)) == 12 and size(OpenQueues.Queue(u8, 4)) == 12 and size(OpenQueues.Pair(u8, 2)) == 24
+}

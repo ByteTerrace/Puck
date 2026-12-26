@@ -74,6 +74,22 @@ export positional fn room_for(c: &Checking.Checking, node: u32, most: i256) -> C
   return Checking.Found()
 }
 
+/// Tells that the room which [node] makes can take more than a frame has, for some number that the callers choose.
+export positional fn open_room(c: &Checking.Checking, node: u32) -> Checking.Found {
+  if c.fault(node) {
+    let at = c.tree.span(node)
+    c.told.book.tell(
+      .R008,
+      at.start,
+      at.end,
+      "This can take more than 1048576 bytes for the greatest number that a caller can choose\nhelp: Lower that in the `where`, or use a buffer supplied by the caller.",
+      "",
+      "",
+    )
+  }
+  return Checking.Found()
+}
+
 export positional fn view(c: &Checking.Checking, node: u32, value: u32, text: bool) {
   if not c.final_fault(value) { return }
   let at = c.tree.span(value)
@@ -291,6 +307,28 @@ export positional fn given(c: &Checking.Checking, value: u32) {
     c.names.text(own.name),
     "",
   )
+}
+
+/// Tells `T022` where the function [node] says `extra` and gives [nothing], or what may be none.
+export positional fn no_extra(c: &Checking.Checking, node: u32, nothing: bool) {
+  if not c.fault(node) { return }
+  let token = first(for at in c.tree.node(node).first..max(
+    c.tree.node(node).first,
+    c.tree.node(node).end,
+  ) where c.tree.tokens.text(at) == "extra") else { return }
+  let at = c.tree.tokens.token(token)
+  let before = c.tree.tokens.token(sat(token - 1)).end
+  let b = &c.told.book
+  b.tell(
+    .T022,
+    at.start,
+    at.end,
+    if nothing then "`{a}` gives nothing that a caller could leave\nhelp: Remove `extra`."
+        else "`{a}` may give `none`, which no caller may leave\nhelp: Remove `extra`.",
+    c.tree.declared(node),
+    "",
+  )
+  b.more(before, at.end, "\nfix: ")
 }
 
 export positional fn result(c: &Checking.Checking, node: u32) {

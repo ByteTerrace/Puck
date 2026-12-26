@@ -3934,6 +3934,12 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
   }
   if op != .store {
     let p = s.address_at(s.read_at(step, 0))
+    if op.within(.exchange_and, .exchange_xor) and s.note(value).uses == 0 {
+      // One instruction does it where nobody asks what was there.
+      let row = Operations.Operation(code = .atomic, kind = s.kind_of(value), op = op)
+      s.memory(row, [], p, step.number, [s.one(s.read_at(step, 1))])
+      return
+    }
     s.define(value)
     if op == .load_acquire {
       // A load of x86-64 is made before every later one of its thread (Intel SDM 3A §11.2.2).

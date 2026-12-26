@@ -11,6 +11,7 @@
 module Merged
 import Arenas
 import Edited
+import Emptied
 import Growable
 import Lists
 import Pages
@@ -64,13 +65,13 @@ export positional fn clear(g: &Merge, c: &Edited.Code, to: &Edited.Written) {
   c.room.open(&c.arena.source)
   c.forget(&to, false)
   c.rows.open(&g.memory.source)
-  Edited.empty(&c.aside, false)
+  Emptied.empty(&c.aside, false)
   c.hold(&g.to)
   g.to = empty
-  Edited.empty(&g.linked, false)
-  Edited.empty(&g.origins, false)
-  Edited.empty(&g.text, false)
-  Edited.empty(&g.parts, false)
+  Emptied.empty(&g.linked, false)
+  Emptied.empty(&g.origins, false)
+  Emptied.empty(&g.text, false)
+  Emptied.empty(&g.parts, false)
 }
 
 /// Has [g] hold nothing but the name of its first module.
@@ -97,7 +98,7 @@ export positional fn symbol_in(room: &Supplies.Supply, m: &Pir.Module, name: [u8
 
 // The symbol of the name [last] behind the name [first] and a dot.
 positional fn dotted(g: &Merge, first: [u8], last: [u8]) -> u32 {
-  Edited.empty(&g.text, true)
+  Emptied.empty(&g.text, true)
   g.room.push_all(&g.text, first)
   g.room.push_all(&g.text, ".")
   g.room.push_all(&g.text, last)
@@ -250,7 +251,8 @@ positional fn types(g: &Merge, m: &Pir.Module, span: Spans.Span) -> Spans.Span {
 positional fn shape(g: &Merge, m: &Pir.Module, n: &Names, like: Pir.Shape) -> u32 {
   var made = like
   made.each = n.shapes[like.each] else 0
-  Edited.empty(&g.parts, true)
+  made.many = n.shapes[like.many] else 0
+  Emptied.empty(&g.parts, true)
   for part in like.parts.each(m.parts.used()) {
     g.room.push(&g.parts, n.shapes[part] else 0)
   }
@@ -306,6 +308,9 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     let opening = Pir.Opening(
       name = name,
       is_type = one.is_type,
+      is_number = one.is_number,
+      least = one.least,
+      greatest = one.greatest,
       takes = g.types(&m, one.takes),
       gives = g.types(&m, one.gives),
     )

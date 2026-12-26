@@ -36,6 +36,7 @@ import Selection
 import Spans
 import StructCopies
 import Crossroads
+import Emptied
 import TwoCarries
 import Unused
 import Values
@@ -279,10 +280,10 @@ positional fn pass(
   c.arena.reset_keeping(to = 0, spare = Edited.between)
   c.room.open(&c.arena.source)
   Edited.forget(&c, &b.written, false)
-  Edited.empty(&b.members, false)
-  Edited.empty(&b.tables, false)
-  Edited.empty(&b.rows, false)
-  Edited.empty(&b.kept, false)
+  Emptied.empty(&b.members, false)
+  Emptied.empty(&b.tables, false)
+  Emptied.empty(&b.rows, false)
+  Emptied.empty(&b.kept, false)
   c.read(&body)
   for k in 0..c.steps.count {
     let row = c.steps.used()[k] else { break }

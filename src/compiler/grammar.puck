@@ -191,6 +191,18 @@ export positional fn is_positional(of: &Tree, id: u32) -> bool {
   return of.own_name(id, if of.is_exported(id) then 1 else 0) == "positional"
 }
 
+/// Whether the function [id] says `extra` behind its result: a caller may leave that, as `seen.add(70)` alone does.
+export positional fn is_extra(of: &Tree, id: u32) -> bool {
+  if of.kind(id) != .Function and of.kind(id) != .InterfaceFunction { return false }
+  let name = of.name_token(id) else { return false }
+  // What it takes and gives are parts of it, and no other word of its own stands between the name and the mark.
+  for nth in 0..5 {
+    let at = of.own_token_of(id = id, kind = .Name, nth = nth) else { return false }
+    if at > name { return of.tokens.text(at) == "extra" }
+  }
+  return false
+}
+
 // Whether an item of the kind [kind] is a block that has a word and no name.
 positional fn is_nameless(kind: SyntaxKind) -> bool {
   return kind == .Begin or kind == .Tick or kind == .Migrate or kind == .Entry or kind == .State
@@ -1460,6 +1472,7 @@ positional fn declared_range(p: &Parser) {
   let ends = p.word == "where"
       or (p.word == "depth" and (p.next == .Name or p.next == .Number or p.next == .OpenParen))
       or (p.word == "ends" and p.next == .Name)
+      or p.word == "extra"
       or (p.kind == .Name and p.next == .Colon)
   if open or inclusive or (p.starts_expr() and not ends) { p.expression() }
 }
@@ -2265,6 +2278,9 @@ positional fn head(p: &Parser, what: [u8], sample: [u8]) {
   p.signature(false)
 }
 
+// Parses the word behind a result that callers may leave, if it is there.
+positional fn leaves(p: &Parser) { if not p.fresh { let _ = p.accept_word("extra") } }
+
 positional fn foreign_block(p: &Parser) {
   let from = p.mark()
   let what = "a foreign function (`fn Name(...) -> type`)"
@@ -2534,6 +2550,7 @@ positional fn exportable(p: &Parser) {
     p.close(from, .Rules)
   } else {
     p.head("the function", "f")
+    p.leaves()
     p.clause("depth", .Depth)
     p.clause("bound", .Bound)
     p.given_back()
@@ -2651,6 +2668,7 @@ positional fn interface_block(p: &Parser) {
     p.resume(2)
     if p.word == "fn" or p.word == "positional" {
       p.head("the function", "f")
+      p.leaves()
       if p.word == "node" or p.word == "pure" { p.take() }
       p.close(one, .InterfaceFunction)
     } else {

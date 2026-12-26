@@ -105,7 +105,8 @@ const sorts: [Sort] = [
   (.leave, "return", .nothing, true),
   (.rank, "rank", .nothing, true),
   (.switch, "switch", .nothing, true),
-  (.reveal, "reveal", .nothing, false)
+  (.reveal, "reveal", .nothing, false),
+  (.amount, "amount", .nothing, false)
 ]
 
 // What is said of the steps [first] to [last] where one of the places [at] is not as it should be: an operand from `a`
@@ -1562,6 +1563,7 @@ positional fn check_shape(c: &Check, number: u32) depth Pir.most_nested bound 10
   c.type = shape.type
   c.must(shape.type.kind != .open or shape.type.open < c.types, "PIR04 {F} the shape `{t}` is not open here.")
   if shape.each != 0 { check_shape(&c, shape.each) else { return } }
+  if shape.many != 0 { check_shape(&c, shape.many) else { return } }
   for k in 0..shape.parts.count {
     check_shape(&c, c.module.parts.get(shape.parts.at + k) else 0) else { return }
   }

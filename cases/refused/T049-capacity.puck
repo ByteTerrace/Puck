@@ -1,0 +1,20 @@
+// An array whose length is left open is written one element at a time.
+module Wrong
+struct Rows { of: [u8; N] } where N in 2..=64
+// says T049
+fn copies(r: &Rows(N), s: &Rows(N)) where N in 2..=64 { r.of = s.of }
+// says T049
+fn copies_all(r: &Rows(N), s: &Rows(N)) where N in 2..=64 { r = s }
+// says T049
+fn fills(r: &Rows(N)) where N in 2..=64 { r.of = 0 }
+// says T049
+fn begins(r: &Rows(N)) where N in 2..=64 { r = Rows() }
+struct Mixed { of: [u8; N] count: u32 } where N in 2..=64
+// says T011
+fn between(a: Mixed(N), b: Mixed(N)) -> bool where N in 2..=64 { return a == b }
+fn last(r: Rows(N)) -> u32 in 0..N? where N in 2..=64 {
+  // says T049 suggestion "ends at a number left open"
+  var best: u32 in 0..N? = none
+  for i in 0..N { if r.of[i] != 0 { best = i } }
+  return best
+}

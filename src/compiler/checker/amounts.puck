@@ -1,0 +1,173 @@
+/// The numbers that types take ([Capacities]) in the code of a function that leaves them open. The code is checked once
+/// for all of them. In it `N` is a variable that nobody changes, and what is made of it is worked out where the
+/// function begins ([begin]), so that a proof knows of it what it knows of any sum. An array has that many elements
+/// ([many]), and a number that lies in `0..N` is less than `N` wherever it is read ([know]) and proved to be where it
+/// is written ([hold]). What a call hands over makes a version of the code later (`Closed`), in which all of them are
+/// constants.
+module Amounts
+import Bounds
+import Capacities
+import Checking
+import Elses
+import Kinds
+import Learned
+import Operators
+import Pir
+import Spans
+import Sums
+import TellRanges
+import Types
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// Has the numbers that the function [own] leaves open, and what the types of its parameters and of its result make of
+/// them, stand where it begins. The names of the numbers stand for variables from here on.
+export positional fn begin(c: &Checking.Checking, own: Checking.Function) {
+  c.amounts = Spans.Span(at = c.locals.count)
+  let opens = own.opens.of(c.opens.used()) else { return }
+  if own.is_test or not any(for one in opens { Capacities.is_one(&c, one) }) { return }
+  for one in opens {
+    if not Capacities.is_one(&c, one) { continue }
+    let is = c.row(one).is
+    let name = c.name(c.text(is.name))
+    let step = Pir.Step(op = .amount, shape = Capacities.shape(&c, one))
+    let value = c.draft.put(step, c.draft.code.no_values(), Pir.single(kind = .u64), Capacities.ends(&c, one), name)
+    let local = Checking.Local(
+      label = name,
+      type = c.entered(Types.Type(form = .plain, kind = .u64, lanes = 1, low = is.low, high = is.high)),
+      value = value,
+      limits = Capacities.ends(&c, one),
+      is_named = true,
+      own = c.learned.new_name(),
+      amount = one,
+    )
+    let at = c.kept.put(&c.locals, local)
+    if let row = &c.locals.used()[at] { row.root = row.own }
+    c.mean(name, .local, at)
+    c.amounts.count = sat(c.locals.count - c.amounts.at)
+  }
+  for param in c.params_of(own.params) { gather(&c, param.type.type) else { c.stop(.deep_types, 0) } }
+  gather(&c, own.gives.type) else { c.stop(.deep_types, 0) }
+}
+
+// Has all numbers by which something in [type] goes stand here.
+positional fn gather(c: &Checking.Checking, type: u32) depth Checking.most_nested bound Views.most {
+  let row = c.row(type)
+  if type == 0 or row.traits & .open == .none or not c.goes_on() { return }
+  for one in Capacities.listing(&c, row.is.by) {
+    if one == 0 or Capacities.known(&c, one) != none or found(&c, one) != nowhere { continue }
+    let made = value(&c, one)
+    let end = c.limits(c.plain(.u64))
+    c.kept.push(&c.locals, Checking.Local(type = c.plain(.u64), value = made.value, limits = end, amount = one))
+    c.amounts.count = sat(c.locals.count - c.amounts.at)
+  }
+  if row.is.of != 0 { gather(&c, row.is.of) }
+  if row.is.form == .record or row.is.form == .behaviour {
+    for part in c.members_of(row.is.parts) { gather(&c, part.type) }
+  }
+  if row.is.form == .choice { for part in c.variants(type) { gather(&c, part.type) } }
+}
+
+// The value that the number [type] is in this function, or [nowhere] if none is there yet.
+positional fn found(c: &Checking.Checking, type: u32) -> u32 {
+  let all = c.amounts.of(c.locals.used()) else { return nowhere }
+  return first(for one in all where one.amount == type { one.value }) else nowhere
+}
+
+/// The number [type] as a `u64` of the code.
+export positional fn value(c: &Checking.Checking, type: u32) -> Checking.Found {
+  return nested_value(&c, type) else Checking.Found()
+}
+
+positional fn nested_value(
+  c: &Checking.Checking,
+  type: u32,
+) -> Checking.Found depth Checking.most_nested bound Views.most {
+  if let count = Capacities.known(&c, type) { return c.number(.u64, count, c.draft.here()) }
+  let had = found(&c, type)
+  if had != nowhere { return c.value(had, c.plain(.u64), c.draft.here()) }
+  let is = c.row(type).is
+  let of = Capacities.listing(&c, is.by)
+  if is.form != .measure or length(of) != 2 {
+    // No function but one that leaves it open has such a type.
+    c.stop(.type_whose_size_is_known, 0)
+    return Checking.Found()
+  }
+  let a = nested_value(&c, of[0]) else Checking.Found()
+  let b = nested_value(&c, of[1]) else Checking.Found()
+  if not c.goes_on() { return Checking.Found() }
+  var made = Operators.work(&c, Operators.Made(op = Capacities.op_of(is), range = Capacities.ends(&c, type)), a, b)
+  made.fresh = false
+  return made
+}
+
+/// How many elements the array or the view [is] has, which says that.
+export positional fn many(c: &Checking.Checking, is: Types.Type, after: u32) -> Checking.Found {
+  if is.by == 0 { return c.number(.u64, is.count, after) }
+  return value(&c, Capacities.listing(&c, is.by)[0] else 0)
+}
+
+// Whether [a] is at most [b].
+positional fn is_inside(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> bool {
+  if c.learned.is_idle or c.proved(a).high.is_within(c.proved(b).low) { return true }
+  if b.gives != .value {
+    return a.gives == .value and Sums.is_at_most(&c.learned, &c.draft, a.value, c.proved(b).low.near())
+  }
+  if a.gives == .number {
+    let (of, plus) = Learned.term(&c.draft, b.value)
+    let least = a.range.low.near()
+    return if of == nowhere then least <= plus else Sums.is_reached(&c.learned, &c.draft, least, b.value)
+  }
+  return a.gives == .value and Sums.is_below(&c.learned, &c.draft, a.value, 0, b.value)
+}
+
+/// Whether [a] and [b] are the same number.
+export positional fn are_same(c: &Checking.Checking, a: Checking.Found, b: Checking.Found) -> bool {
+  return is_inside(&c, a, b) and is_inside(&c, b, a)
+}
+
+/// Takes the value [one], which is read as one of [type], as what that says: it lies between the ends that hang on
+/// numbers left open.
+export positional fn know(c: &Checking.Checking, one: u32, type: u32) {
+  let all = Capacities.by(&c, type)
+  if length(all) != 2 or one == nowhere or not c.goes_on() { return }
+  if all[0] != 0 { c.learned.at_most(&c.draft, value(&c, all[0]).value, 0, one) }
+  if all[1] != 0 { c.learned.at_most(&c.draft, one, 0, value(&c, all[1]).value) }
+}
+
+/// Proves that [one], which goes into a place of [type], lies between its ends that hang on numbers left open, and
+/// notes it. Those that are known were asked before.
+export positional fn hold(c: &Checking.Checking, one: Checking.Found, type: u32, node: u32) -> Checking.Found {
+  let all = Capacities.by(&c, type)
+  if length(all) != 2 or not c.goes_on() { return one }
+  c.asked = true
+  if c.amounts.count == 0 {
+    // In a declaration, where a member begins, it has to be right whatever number is chosen.
+    let from = if all[0] == 0 then c.limits(type).low else Capacities.ends(&c, all[0]).high
+    let to = if all[1] == 0 then c.limits(type).high else Capacities.ends(&c, all[1]).low
+    let range = c.range(one)
+    if range.low.is_below(from) or to.is_below(range.high) { TellRanges.open_start(&c, node) }
+    return one
+  }
+  var own = one
+  for nth in 0..2 {
+    if all[nth] == 0 { continue }
+    let end = value(&c, all[nth])
+    let is_so = if nth == 0 then is_inside(&c, end, own) else is_inside(&c, own, end)
+    if is_so or not c.goes_on() { continue }
+    if not c.fails {
+      if not c.tries { TellRanges.open_end(&c, node, Capacities.text(&c, all[nth]), nth == 0) }
+      return own
+    }
+    let kind: Kinds.Kind = if c.range(own).within(Bounds.full(.u64)) then .u64 else .i128
+    let a = Operators.turn(&c, own, kind)
+    let b = Operators.turn(&c, end, kind)
+    Elses.compare(&c, if nth == 0 then .at_least else .at_most, a, b)
+    own.fresh = false
+    own.after = c.draft.here()
+  }
+  // What was proved of it here is known of it later, where the way to the proof may be too long.
+  if own.gives == .value and c.goes_on() { know(&c, own.value, type) }
+  return own
+}

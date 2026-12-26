@@ -97,6 +97,7 @@ export positional fn take(c: &Checking.Checking, it: &Interfaces.Interface, rows
     let want = asked[k] else { return }
     made[k] = shown[k] else { return }
     made[k].positional = want.positional
+    made[k].extra = want.extra
     made[k].names = want.names
     made[k].effect = want.effect
     declared(&made[k])

@@ -9,6 +9,7 @@
 /// An array in memory and a view that says how many it shows are compared the same way, without a question where both
 /// have as many, and so is a struct that stays in memory: it stands here for a view of the one.
 module Alike
+import Addresses
 import Bounds
 import Checking
 import Handed
@@ -16,6 +17,7 @@ import Imports
 import Kinds
 import Lanes
 import Numbers
+import Opens
 import Operators
 import Pir
 import Places
@@ -191,7 +193,10 @@ positional fn shows(c: &Checking.Checking, a: &Side, b: &Side, is_sized: bool, n
   }
   let size = Records.stride(&c, a.seen.of)
   var count = if two.gives == .number then two else one
-  if count.gives == .number {
+  if Opens.is_open(&c, a.seen.of) {
+    // How long one of them is hangs on a number left open.
+    count = Addresses.size(&c, count, a.seen.of)
+  } else if count.gives == .number {
     let known = sat(count.range.low.near() * size)
     if known <= (if is_sized then in_place_of_type else in_place) {
       return words(&c, &a, &b, clamp(u32(clamp(known, 0, in_place_of_type)), 0, in_place_of_type))

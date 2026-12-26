@@ -619,8 +619,9 @@ const rules: [[u8]; Code] = [
   value: An expression with no value cannot be used where a value is required.
   block: A constant whose value is a block says its type: its last expression gives the value.
   arm: Each arm of a `match` that is a value ends with its value.
+  extra: A function says `extra` behind a result that its callers may leave. A `T?` is none of these, since a `none` that nobody asks for would hide what failed.
   """,
-  T024 = "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `add` only on the integers. `load_acquire` and `store_release` take `u8` and `u16` too.",
+  T024 = "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `atomic_add`, `atomic_and`, `atomic_or` and `atomic_xor` only on the integers. `load_acquire` and `store_release` take `u8` and `u16` too.",
   T025 = "Each function in an interface implementation must match the interface's parameters and return type.",
   T026 = "A reference `&T` is to a struct, an array or a view, and is passed, never stored where it could outlive what it names.",
   T027 = "An enum or flag set is backed by an integer type that can hold its numbers.",
@@ -646,7 +647,11 @@ const rules: [[u8]; Code] = [
   T037 = "Write `.name` when the enum type is known; qualify with the enum name only when it cannot be inferred.",
   T038 = "An enum without a backing type has no numbers to convert to or from.",
   T039 = "The type of a decimal, vector, binding or operand cannot be inferred from where it stands; give it one.",
-  T040 = "A `where` clause names a known family or lane count for each type parameter, and a `raw` module exports no generic function.",
+  T040 = """
+  family: A `where` clause names a known group of types or number of lanes for each type parameter.
+  number: A type is written with all that it takes, in the order of its `where`: a type for `T in ...`, and a constant or a number left open for `N in 1..=64`.
+  raw: A function that leaves a type or a number open has its code made by each caller, so one of a `raw` module is for `raw` modules. One with a version for each type of a list is exported by no `raw` module.
+  """,
   T041 = "No choice of a generic type or lane count fits every argument and the result together.",
   T042 = "A module draws from a source either by count, with `next_random`, or by index, with `random_at`; a timeless source only by index.",
   T043 = "`==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.",
@@ -664,7 +669,7 @@ const rules: [[u8]; Code] = [
   never: Comparisons in a `where` that cannot hold together leave a function that nothing can call.
   """,
   T048 = "A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.",
-  T049 = "Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size.",
+  T049 = "Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size. Where a number is left open, an array with that many elements is written one element at a time.",
   T050 = "`wrap`, `sat`, `~` and `<<` in the middle of a formula work in the type of their operands, and what they give becomes no wider by itself.",
   W001 = "A world or node states its tick rate with `rate`.",
   W002 = "A tick rate must be a positive integer dividing 50,400.",

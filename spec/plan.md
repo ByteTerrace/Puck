@@ -51,16 +51,17 @@ printed [PIR](pir.md) including the function's push block, and what it calls. Th
 name appears in fault messages.
 
 Bodies travel into callers unless the module is raw, implements an interface, has a
-cell or calls code whose body cannot travel.
+cell or calls code whose body cannot travel. Those of a raw module that exports a function which
+[leaves something open](lang.md#a-type-left-open) travel into raw modules.
 
-[PUCKIFC v20](../src/compiler/interfaces.puck) writes the module name,
+[PUCKIFC v22](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,
 exported type indices, constants and optional number inputs with defaults.
 Flags mark raw (1), implementation (2), raw contract (4), numbers (8), lane parameters
 (16), asker parameters (32) and scripts (64). Implementations bind by interface hash.
 
 Export order gives ordinals. Each entry carries the name, signature, parameter and
-result types, effect, positional flag, names, shader restriction, facts and retained views.
+result types, effect, flags for positional arguments and for a result that may be left, names, shader restriction, facts and retained views.
 A byte counts the views (255 means all). Each uses four bytes for `Of, Deep, Into, At`.
 The rows about memory are part of the same bytes and the same key. For an
 allocation, `from_in` names it within the function. Two views with the same

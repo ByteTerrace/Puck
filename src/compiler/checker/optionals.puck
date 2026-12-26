@@ -10,6 +10,7 @@
 /// Optional values that are kept, in a variable or a member, are words instead ([Payloads]).
 module Optionals
 import Bounds
+import Capacities
 import Checking
 import Operators
 import Pir
@@ -153,10 +154,10 @@ export positional fn widened(c: &Checking.Checking, found: Checking.Found, type:
   let a = c.row(from).is
   let b = c.row(to).is
   if a.form != .plain or b.form != .plain or a.kind != b.kind or a.lanes != b.lanes { return found }
-  if not c.limits(from).within(c.limits(to)) {
+  if not Capacities.is_narrower(&c, from, to) {
     // A loop is tried with more than may be true, and asks again later.
     c.asked = true
-    if not c.range(Records.leaf(&c, found, 0)).within(c.limits(to)) { return found }
+    if c.row(to).is.by != 0 or not c.range(Records.leaf(&c, found, 0)).within(c.limits(to)) { return found }
   }
   var own = found
   own.type = type
