@@ -905,7 +905,7 @@ fn follow_display(host: Host, s: &Block) {
   s.adapter = opened.handle
   s.source = opened.source
   find_driver(host = host, s = &s, device = info.device)
-  s.cycle = cycle
+  store_release(u64, address(s.cycle), cycle)
 }
 
 // Stores scanline counts and returns the refresh cycle (ns) across active paths for [device]. Uses virtual mode rates
@@ -998,7 +998,7 @@ fn ask_varies(s: &Block) {
 }
 
 fn forget_display(host: Host, s: &Block) {
-  s.cycle = 0
+  store_release(u64, address(s.cycle), 0)
   s.varies = 0
   s.fn_varying = null
   if s.adapter == 0 { return }
@@ -1012,7 +1012,7 @@ fn forget_display(host: Host, s: &Block) {
 // 63.75 Hz with times 9 ms off.
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
-  let cycle = s.cycle
+  let cycle = load_acquire(u64, address(s.cycle))
   let whole = s.lines
   if cycle == 0 or whole == 0 { return false }
   let ask = stack(Scan)
