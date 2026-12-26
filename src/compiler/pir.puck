@@ -103,6 +103,8 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
+  /// The [Op.call] stays one, which only who weighs a decision of the inliner asks for ([Inliner.Order]).
+  apart = 128
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.

@@ -268,7 +268,7 @@ export positional fn weave(
   store: &KeptStores.Store,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, [], &l, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, [], &stack(Inliner.Order), &l, &store, &told, Watch())
 }
 
 /// The same, where the functions [apart] stay what they are, whoever calls them: none of them goes into another. So a
@@ -283,7 +283,22 @@ export positional fn weave_apart(
   store: &KeptStores.Store,
   told: &Texts.Writer,
 ) -> bool {
-  return weave_told(&c, &to, &m, roots, apart, &l, &store, &told, Watch())
+  return weave_told(&c, &to, &m, roots, apart, &stack(Inliner.Order), &l, &store, &told, Watch())
+}
+
+/// The same with nothing kept, where the calls that [order] names go where it says, and all others where the limits
+/// have them. [order] gets the notes that it asks for and how many calls it met.
+export positional fn weave_ordered(
+  c: &Edited.Code,
+  to: &Edited.Written,
+  m: &Pir.Module,
+  roots: [u32],
+  apart: [u32],
+  order: &Inliner.Order,
+  l: &Linker.Linker,
+  told: &Texts.Writer,
+) -> bool {
+  return weave_told(&c, &to, &m, roots, apart, &order, &l, stack(KeptStores.Store), &told, Watch())
 }
 
 positional fn weave_told(
@@ -292,6 +307,7 @@ positional fn weave_told(
   m: &Pir.Module,
   roots: [u32],
   apart: [u32],
+  order: &Inliner.Order,
   l: &Linker.Linker,
   store: &KeptStores.Store,
   told: &Texts.Writer,
@@ -322,7 +338,19 @@ positional fn weave_told(
   let keys = &l.keys.steps
   keys.open(&m, &store)
   let together = stack(Inliner.Work)
+  if order.side != .none {
+    // What the limits say of all calls, in a copy that goes: a call that goes elsewhere changes sizes and counts.
+    let twin = stack(Pir.Module)
+    twin = m
+    Edited.own_rows(&c.rows, &twin)
+    let first = stack(Inliner.Work)
+    first.order.is_noted = true
+    Inliner.run(&c, &to, &twin, says, &first, &stack(KeptSteps.Keys), stack(KeptStores.Store))
+    order.others = first.order.notes.used()
+  }
+  together.order = order
   Inliner.run(&c, &to, &m, says, &together, &keys, &store)
+  order = together.order
   // Many went into all of their callers.
   keys.keep(&c, &m, roots)
   if not is_sound(&c, &m, keys.calls(&m), "inlining", &told) {
@@ -406,7 +434,8 @@ export fn write(
   // The code of the entry is that of the upper target, so it is no part of what asks whether that can run.
   let own: [u32] = stack([entry])
   let apart = own[0..if is_upper then 1 else 0]
-  if not weave_told(&w.code, &w.made, &m, roots.used(), apart, &w.linker, &store, &told, w.watch) {
+  let order = stack(Inliner.Order)
+  if not weave_told(&w.code, &w.made, &m, roots.used(), apart, &order, &w.linker, &store, &told, w.watch) {
     return none
   }
   if is_upper { w.mark_plain(entry) }
@@ -441,7 +470,9 @@ positional fn write_web(w: &Work, main: u32, by: &Pages.System, told: &Texts.Wri
   let m = &w.merge.to
   let roots = stack([u32; 1])
   roots[0] = main
-  if not weave_told(&w.code, &w.made, &m, roots, [], &w.linker, stack(KeptStores.Store), &told, w.watch) { return none }
+  let as_limits = stack(Inliner.Order)
+  let nothing = stack(KeptStores.Store)
+  if not weave_told(&w.code, &w.made, &m, roots, [], &as_limits, &w.linker, &nothing, &told, w.watch) { return none }
   tell(w.watch, .verified)
   let exports = stack([Wasm.Export(name = "entry", symbol = main)])
   let made = stack(Wasm.Made)

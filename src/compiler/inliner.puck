@@ -53,6 +53,56 @@ export flags Says: u8 {
   stays = 2  /// Its calls stay, since what they do is written down.
 }
 
+/// Where a call goes that somebody asked about: the function that it calls goes into the caller, or stays apart.
+export enum Side: u8 { none = 0 inside = 1 apart = 2 }
+
+/// What decided that a call goes in or stays.
+export enum Limit: u8 {
+  none = 0
+  kept = 1             /// [Says.stays]: the caller of the pass wants its calls.
+  recursive = 2        /// It calls itself, or its depth counts its calls.
+  buffers = 3          /// It has buffers, which would live as long as the caller.
+  wide = 4             /// It takes or gives what no call has registers for.
+  always = 5           /// It is no larger than a call.
+  whole = 6            /// The caller would be larger than any may be.
+  in_loop = 7          /// It has no loops and calls, and the call stands in an innermost loop.
+  thin = 8             /// The caller goes into others itself.
+  largest = 9          /// It is larger than any that goes in.
+  once = 10            /// There is one call of it, so that no copy is added.
+  growth = 11          /// What all copies add,
+  growth_of_leaf = 12  /// and that of a function without loops and calls.
+  aside = 13           /// It only calls others, on the side of a branch that seldom runs ([stays_aside]).
+  part = 14            /// The caller needs few of its results ([narrow]).
+}
+
+/// What the limits said of the calls of one function in another: how many went in at once, and how many of those that
+/// stayed went in by [narrow], with the last limit of either sort. A call that a copy brought is one of its new caller.
+export struct Note {
+  caller: u32 = 0
+  callee: u32 = 0
+  taken: u32 = 0
+  left: u32 = 0
+  parts: u32 = 0
+  for_taken: Limit = .none
+  for_left: Limit = .none
+}
+
+/// For who weighs a decision of the limits against its opposite: the calls of the function [callee] in the function
+/// [caller], both by name, that go to [side], whatever the limits say. Those that are to stay do so in each copy of the
+/// caller too. All other calls go where [others] has them, so that one decision changes alone. No program is made with
+/// one.
+export struct Order {
+  caller: [u8] = ""
+  callee: [u8] = ""
+  side: Side = .none
+  is_noted: bool = false     /// Whether to note in [notes] what the limits say.
+  notes: Lists.List(Note)
+  others: [Note] = []
+  met: u32 = 0               /// How many calls went where the order says.
+  from: u32 = 0              // The symbols of [caller] and [callee].
+  of: u32 = 0
+}
+
 /// How far [list] is with a function: it is open while those that it calls come before it.
 export enum Met: u8 { new = 0 open = 1 done = 2 }
 
@@ -61,6 +111,7 @@ export struct Own {
   row: u32 = 0      // Its row in the module, from 1, or 0 for a function of another module.
   kept: bool = false
   apart: bool = false   // It is never put into another: its buffers would live as long as that, or its depth counts its calls.
+  bar: Limit = .none    // Why it is.
   wide: bool = false    // It takes or gives a `u64x4`, for which a call has no registers, and has to go in.
   met: Met = .new
   leaf: bool = false    // It has no loops and calls, once short loops are written out.
@@ -89,6 +140,7 @@ export struct Work {
   places: &[u32]               // Where each function stands in the order of [make].
   answers: Lists.List(u32)     // Those of the key that is under way.
   again: bool                  // Whether [together] makes a function again, for which the answers are those of then.
+  order: Order                 /// What somebody asked for, or nothing.
 }
 
 // What [together] found out about a function, and its code.
@@ -103,6 +155,7 @@ struct Done {
 
 // The function that others are put into.
 struct Caller {
+  symbol: u32
   size: u32
   thin: bool    // It will go into others itself, and nothing goes into it that would go in twice then.
   inner: u32    // The innermost loop that the pass is in, or [nowhere].
@@ -124,6 +177,10 @@ export positional fn run(
 ) {
   w.all = c.rows.zeros(m.symbols.count)
   let all = &w.all
+  if w.order.side != .none {
+    w.order.from = Pir.find(of = &m, name = w.order.caller) else 0
+    w.order.of = Pir.find(of = &m, name = w.order.callee) else 0
+  }
   let body = stack(Pir.Body)
   for k in 0..m.functions.count {
     let one = m.functions.used()[k] else { break }
@@ -134,7 +191,11 @@ export positional fn run(
     own.params = length(body.params)
     own.kept = said & .kept == .kept
     own.wide = is_wide(&body)
-    own.apart = said & .stays == .stays or one.depth != 0 or any(for s in body.steps { s.op == .stack })
+    own.bar = if said & .stays == .stays then .kept
+        else if one.depth != 0 then .recursive
+        else if any(for s in body.steps { s.op == .stack }) then .buffers
+        else .none
+    own.apart = own.bar != .none
     count_calls(&all, &body)
   }
   let order = stack(Lists.List(u32))
@@ -650,13 +711,19 @@ positional fn together(
   c.renew(&to)
   c.read(&body)
   let size = size_of(&c)
-  let w = stack(Caller(size = size, thin = size <= always and not own.kept, inner = nowhere, again = work.again))
+  let w = stack(Caller(
+    symbol = f.name,
+    size = size,
+    thin = size <= always and not own.kept,
+    inner = nowhere,
+    again = work.again,
+  ))
   var walk = c.walk(0)
   while walk.at != nowhere and not c.room.short bound nowhere {
     let at = walk.at
     let place = c.place(at)
     if walk.done and at == w.inner { w.inner = nowhere }
-    if (walk.done and c.step(at).region != 0) or not visit(&c, &m, &all, &w, at, &keys) {
+    if (walk.done and c.step(at).region != 0) or not visit(&c, &m, &work, &w, at, &keys) {
       walk = c.next(walk)
     } else {
       // Others stand in its place, which are looked at in turn.
@@ -665,7 +732,7 @@ positional fn together(
   }
   if c.is_short() { return Done(f = f) }
   Unused.remove(&c)
-  if narrow(&c, &m, &all, &w, &keys) { Unused.remove(&c) }
+  if narrow(&c, &m, &work, &w, &keys) { Unused.remove(&c) }
   let done = stack(Done(f = f, changed = c.changed))
   if done.changed { Pir.take_code(function = &done.f, rows = written(&c, &to, &m) else f) }
   done.size = size_of(&c)
@@ -716,7 +783,8 @@ positional fn written(c: &Edited.Code, to: &Edited.Written, m: &Pir.Module) -> P
 // Puts a function without calls in the place of each call that needs only some of its results, where what gives those is
 // no larger than [small_part]: `c.step(at).op` reads one number then and does not copy the whole row. Returns whether there was
 // one.
-positional fn narrow(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, keys: &KeptSteps.Keys) -> bool {
+positional fn narrow(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, keys: &KeptSteps.Keys) -> bool {
+  let all = &work.all
   let order = c.order(0)
   if not any(for at in order { c.step(at).op == .call and c.give_count(at) >= most_whole }) { return false }
   let read: &[bool] = c.room.zeros(c.values.count)
@@ -730,6 +798,7 @@ positional fn narrow(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, k
     let own = all[step.symbol] else { continue }
     if length(gives) < most_whole or length(gives) > 128 or own.row == 0 or own.apart or not own.leaf { continue }
     if w.size + small_part > whole or not any(for v in gives { not (read[v] else true) }) { continue }
+    if is_ordered(&work) and not may_narrow(&work, &w, step) { continue }
     var needed: u128 = 0
     for k in 0..min(length(gives), 128) {
       let is_read = read[gives[k]] else true
@@ -738,6 +807,10 @@ positional fn narrow(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, k
     let size = size_for(&c, &m, steps_of(&c, &m, own, step.symbol, &keys), needed)
     if size > small_part { continue }
     if not put_in(&c, &m, &all, &w, at, &keys) { continue }
+    if work.order.is_noted {
+      let nth = note_of(&c, &work, &w, step.symbol)
+      if let one = &work.order.notes.used()[nth] { sat(one.parts += 1) }
+    }
     wrap(w.size -= own.size)
     wrap(w.size += size)
     found = true
@@ -790,15 +863,17 @@ positional fn size_for(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, needed:
 }
 
 // Looks at the step [at], and returns whether others stand in its place now.
-positional fn visit(c: &Edited.Code, m: &Pir.Module, all: &[Own], w: &Caller, at: u32, keys: &KeptSteps.Keys) -> bool {
+positional fn visit(c: &Edited.Code, m: &Pir.Module, work: &Work, w: &Caller, at: u32, keys: &KeptSteps.Keys) -> bool {
+  let all = &work.all
   c.settle(at)
   let step = c.step(at)
   let first = c.read_at(at, 0)
   if step.op == .call {
     let own = all[step.symbol] else { return false }
-    if own.row == 0 or own.apart or not goes_in(&w, own) { return false }
-    if own.hands_on and stays_aside(&c, all, &w, at) { return false }
-    return put_in(&c, &m, &all, &w, at, &keys)
+    if own.row == 0 { return false }
+    var goes = not own.apart and goes_in(&w, own) and not (own.hands_on and stays_aside(&c, all, &w, at))
+    if is_ordered(&work) { goes = ordered(&c, &work, &w, at, own, goes) }
+    return goes and put_in(&c, &m, &all, &w, at, &keys)
   }
   if step.op == .branch {
     let truth = c.known(first)[0] else { return false }
@@ -885,6 +960,75 @@ positional fn goes_in(w: &Caller, own: Own) -> bool {
   if size <= always or not fits { return size <= always }
   if own.leaf and size <= in_loop and w.inner != nowhere { return true }
   return not w.thin and size <= largest and (if w.again then own.was_little else grows_little(own))
+}
+
+// ---- One decision against the limits
+
+positional fn is_ordered(work: &Work) -> bool { return work.order.is_noted or work.order.side != .none }
+
+// Why the limits have a call of [own] go in or stay, which [goes] says.
+positional fn limit_of(w: &Caller, own: Own, goes: bool) -> Limit {
+  if own.apart { return own.bar }
+  if own.wide { return if goes then .wide else .whole }
+  let aside = if goes then Limit.none else Limit.aside
+  if own.size <= always { return if goes then .always else aside }
+  if w.size + own.size > whole { return .whole }
+  let is_small = own.leaf and own.size <= in_loop
+  if is_small and w.inner != nowhere { return if goes then .in_loop else aside }
+  if w.thin { return .thin }
+  if own.size > largest { return .largest }
+  if not goes and grows_little(own) { return aside }
+  if goes and not own.kept and own.calls <= 1 { return .once }
+  return if is_small then .growth_of_leaf else .growth
+}
+
+// The place of the note about the calls of [callee] in the function that others are put into, a new one if there is none.
+positional fn note_of(c: &Edited.Code, work: &Work, w: &Caller, callee: u32) -> u32 {
+  let notes = &work.order.notes
+  for k in 0..notes.count { if is_of(notes.get(k) else Note(), w.symbol, callee) { return k } }
+  return c.rows.put(&notes, Note(caller = w.symbol, callee = callee))
+}
+
+positional fn is_of(one: Note, caller: u32, callee: u32) -> bool {
+  return one.caller == caller and one.callee == callee
+}
+
+// Whether the call [at] of [own] goes in where somebody asked about calls. [goes] is what the limits say.
+positional fn ordered(c: &Edited.Code, work: &Work, w: &Caller, at: u32, own: Own, goes: bool) -> bool {
+  let o = &work.order
+  let step = c.step(at)
+  // A copy of a call that is to stay.
+  if step.traits & .apart == .apart { return false }
+  if o.is_noted {
+    // The list may move for a new one.
+    let nth = note_of(&c, &work, &w, step.symbol)
+    if let one = &o.notes.used()[nth] {
+      if goes {
+        sat(one.taken += 1)
+        one.for_taken = limit_of(&w, own, true)
+      } else {
+        sat(one.left += 1)
+        one.for_left = limit_of(&w, own, false)
+      }
+    }
+  }
+  if own.apart or own.wide or o.side == .none { return goes }
+  if o.from == w.symbol and o.of == step.symbol {
+    sat(o.met += 1)
+    if o.side == .inside { return true }
+    if let row = &c.steps.used()[at] { row.traits = row.traits | .apart }
+    c.changed = true
+    return false
+  }
+  let was = first(for one in o.others where is_of(one, w.symbol, step.symbol) { one }) else { return goes }
+  return if was.left == 0 then true else if was.taken == 0 then false else goes
+}
+
+// Whether [narrow] may take the call [step], where somebody asked about calls.
+positional fn may_narrow(work: &Work, w: &Caller, step: Pir.Step) -> bool {
+  if step.traits & .apart == .apart { return false }
+  let was = first(for one in work.order.others where is_of(one, w.symbol, step.symbol) { one }) else { return true }
+  return was.parts != 0
 }
 
 // Whether the step [at] is a call and stays one as far as that is known: only a function without calls may still go in.
