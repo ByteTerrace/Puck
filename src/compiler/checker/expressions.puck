@@ -4342,6 +4342,12 @@ positional fn argument(c: &Checking.Checking, node: u32, nth: u32) -> u32 {
   return if one == nowhere then one else c.part(one, 0)
 }
 
+// Whether the name [node] would stand for a variable if no `(` came behind it.
+positional fn is_variable(c: &Checking.Checking, node: u32) -> bool {
+  let means = c.meaning(c.name(c.word(node, 0))).means
+  return means == .local or means == .sampled
+}
+
 positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> Checking.Found {
   let callee = c.part(node, 0)
   if c.kind(callee) == .Dotted { return filling(&c, want.type, c.word(callee, 1), node) }
@@ -4351,13 +4357,23 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
     if what.means == .type and type == want.type and node != c.says_type {
       return TellTypes.redundant(&c, node, callee)
     }
-    if what.means == .type { return filling(&c, type, Records.selected(&c, callee), node) }
+    if what.means == .type {
+      References.stands(&c, callee, .member)
+      return filling(&c, type, Records.selected(&c, callee), node)
+    }
   }
   let is_name = c.kind(callee) == .Name
-  if Leads.given(&c, callee) != 0 { return given_call(&c, callee, node) }
+  if Leads.given(&c, callee) != 0 {
+    References.stands(&c, callee, if is_name then .variable else .member)
+    return given_call(&c, callee, node)
+  }
   if c.has_entries {
     let to = Entries.called(&c, node)
-    if to != nowhere { return through(&c, to, callee, want, node) }
+    if to != nowhere {
+      if not is_name { References.stands(&c, callee, .member) }
+      if is_name and is_variable(&c, callee) { References.stands(&c, callee, .variable) }
+      return through(&c, to, callee, want, node)
+    }
     if Entries.is_one(&c, Entries.place(&c, callee).type) {
       // What says of which constant it is was refused before.
       if c.told.book.mistakes.count == 0 { return TellTypes.element(&c, callee) }
@@ -4373,6 +4389,7 @@ positional fn invoke(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   }
   let script = Scripts.called(&c, node)
   if script != nowhere { return begun(&c, script, node) }
+  if is_name and is_variable(&c, callee) { References.stands(&c, callee, .item) }
   if c.is_beside(callee) {
     let kind = c.number_named(callee)
     if kind == .none { return TellCalls.beside(&c, callee) }
@@ -4484,6 +4501,8 @@ positional fn begun(c: &Checking.Checking, script: u32, node: u32) -> Checking.F
   if there.gives != .place { in_copy(&c, script, own, starts, node) }
   if not c.goes_on() { return Checking.Found() }
   if starts or c.kind(script) == .Name { References.called(&c, References.last(&c, script), "", name) }
+  if starts and c.kind(script) == .Select { References.leads(&c, script, 0) }
+  if not starts { References.stands(&c, c.part(node, 0), .member) }
   Scripts.set(&c, there, starts, held)
   if starts { Rows.started(&c, there.value) }
   c.kept.push(&c.sets, Checking.Set(by = c.function, script = Scripts.numbered(&c, name), node = node))
@@ -6331,7 +6350,10 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
   let own = if first == 0 then Leads.leader(&c, x) else first
   let type = if Leads.is_owner(&c, own) then own else Leads.led(&c, own)
   if not c.goes_on() { return Checking.Found() }
-  if Hosts.is_one(&c, type) { return hosted(&c, callee, node) }
+  if Hosts.is_one(&c, type) {
+    References.stands(&c, callee, .member)
+    return hosted(&c, callee, node)
+  }
   // Of what a mistake left without a value nothing is known.
   if c.row(own).is.form == .special { return never(&c, .name_before_its_value, x) }
   if Peopled.is_one(&c, type) { return changed(&c, node, true) }
@@ -6364,6 +6386,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
       and (if taken.form == .reference then Records.may_change(&c, takes)
           else taken.form == .view and taken.marks & .writes != .none)
   if length(c.notes) != 0 { References.led(&c, callee, type, lends) }
+  References.leads(&c, callee, type)
   return call(&c, what.at, x, want, node)
 }
 
@@ -6372,6 +6395,7 @@ positional fn led(c: &Checking.Checking, callee: u32, want: Checking.Want, node:
 export positional fn changed(c: &Checking.Checking, node: u32, is_told: bool) -> Checking.Found {
   let does = Peopled.change(&c, node)
   if does == .none { return never(&c, .function_that_a_population_has, node) }
+  References.stands(&c, c.part(node, 0), .member)
   let at = located(&c, c.part(c.part(node, 0), 0))
   if not c.goes_on() { return at }
   if at.gives != .place { return never(&c, .populations, node) }

@@ -17,6 +17,7 @@ import Pages
 import Pens
 import Pir
 import Reached
+import Referents
 import Reserves
 import Said
 import Supplies
@@ -55,6 +56,8 @@ export struct Made {
   /// What the names in it stand for, those in its blocks of tests too, as [References.write] has it, in a session that
   /// asks for them and if nothing is wrong.
   names: [u8]
+  referents: [Referents.Referent]  /// What only the checker knows of its names,
+  homes: [u8]                      /// with the names of the modules that some lead to.
   /// How many bytes of the arena hold all that is above, all of them in its first range. What is below lies behind
   /// them, or elsewhere.
   bytes: u64
@@ -231,6 +234,8 @@ positional fn is_settled(p: &Place) -> bool {
       and is_in(&arena, &none_of, made.edits)
       and is_in(&arena, &none_of, made.words)
       and is_in(&arena, &none_of, made.names)
+      and is_in(&arena, &none_of, made.referents)
+      and is_in(&arena, &none_of, made.homes)
 }
 
 // Has each address in [made], which lies [by] bytes further than it says, say so.
@@ -277,6 +282,8 @@ positional fn move(made: &Made, by: u64) {
   made.edits = moved(made.edits, by)
   made.words = moved_text(made.words, by)
   made.names = moved_text(made.names, by)
+  made.referents = moved(made.referents, by)
+  made.homes = moved_text(made.homes, by)
 }
 
 positional fn moved(of: [T], by: u64) -> &[T] where T in any {

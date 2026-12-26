@@ -818,7 +818,9 @@ positional fn answer_function(h: &History, of: Seated, answer: Blueprints.Answer
   // An interface has `tick` first where the module that implements it ticks.
   let b = h.plan.blocks[of.block] else { return nowhere }
   let starts: u32 = if b.tick == 0 and not any(for f in unit.shown.functions { f.name == "tick" }) then 1 else 0
-  let name = h.root_name(&unit, starts, answer.ordinal)
+  let nth = first_position(for one in h.plan.answers where one.key == answer.key) else { return nowhere }
+  let ordinal = h.plan.entries[nth] else { return nowhere }
+  let name = h.root_name(&unit, starts, ordinal)
   return function_of(&c, name)
 }
 

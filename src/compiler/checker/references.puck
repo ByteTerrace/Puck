@@ -10,6 +10,8 @@ import Checking
 import Grammar
 import Lists
 import Pir
+import Referents
+import Supplies
 
 const nowhere: u32 = Pir.nowhere
 
@@ -90,6 +92,67 @@ export positional fn led(c: &Checking.Checking, callee: u32, type: u32, lends: b
   let name = if is_asked then declared_name(c.text(is.name)) else c.tree.tokens.text(last(&c, callee))
   to = Checking.Note(use = .calls, home = homed(&c, home), name = c.name(name))
   to.lends = lends and not is_asked
+}
+
+// ---- What only the checker knows of a name, whoever asks
+
+// What [Checking.Checking.referred] has where a name leads to a module: [first_home] and the number of its name. Below
+// that stands a [Referents.Is], or [several].
+const several: u32 = 15
+const first_home: u32 = 16
+
+// Notes that the last name of [node] is [what]. A body is checked for each type that a `where` lets it have, so one name
+// can stand for several things.
+positional fn put(c: &Checking.Checking, node: u32, what: u32) {
+  let to = c.referred[last(&c, node)] else { return }
+  c.referred[last(&c, node)] = if to == 0 or to == what then what else several else { return }
+}
+
+/// Notes that the last name of [node] is [what], and nothing else that has the same name.
+export positional fn stands(c: &Checking.Checking, node: u32, what: Referents.Is) { put(&c, node, u8(what)) }
+
+/// Notes that [callee], such as `x.f`, calls the `f` of the module that declares [type], or for 0 of this one.
+export positional fn leads(c: &Checking.Checking, callee: u32, type: u32) {
+  let is = c.row(type).is
+  // What another world answers is declared in no module by the name that the input has.
+  if is.marks & .asks != .none {
+    stands(&c, callee, .member)
+    return
+  }
+  let home = if type == 0 then "" else c.text(if is.form == .owner then is.name else is.home)
+  put(&c, callee, wrap(c.name(home) + first_home))
+}
+
+/// Puts all of that behind [to], in the order of the tokens, and the names of the modules behind [homes].
+export positional fn referents(
+  c: &Checking.Checking,
+  to: &Lists.List(Referents.Referent),
+  homes: &Lists.List(u8),
+  room: &Supplies.Supply,
+) {
+  // The file of the module can have something in front of it.
+  let first = c.tree.node(c.child(0, .Module)).first
+  for at in first..max(first, u32(length(c.referred))) {
+    let one = c.referred[at] else { break }
+    if one == 0 or one == several { continue }
+    // What the compiler wrote lies in no source of the author.
+    if c.derived_at != 0 and c.tree.tokens.token(at).start >= c.derived_at { break }
+    var made = Referents.Referent(token = wrap(at - first), is = Referents.Is(clamp(one)) else .plain)
+    if one >= first_home {
+      let said = c.names.text(wrap(one - first_home))
+      let home = if said == "" then c.own_name() else said
+      made.is = .led
+      made.count = wrap(u32(length(home)))
+      made.from = homes.count
+      // Most calls lead to the same few modules as those before them.
+      for back in 1..=min(to.count, 8) {
+        let had = to.get(to.count - back) else { break }
+        if had.is == .led and had.home(homes.used()) == home { made.from = had.from }
+      }
+      if made.from == homes.count { room.push_all(&homes, home) }
+    }
+    room.push(&to, made)
+  }
 }
 
 /// The last token of [node], such as the name of the member in `x.member`.

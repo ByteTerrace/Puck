@@ -47,7 +47,7 @@ export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
   var is_good = same_plans(&m, home, out)
   is_good = same_refusals(&m, home, out) and is_good
   is_good = same_by_seed(&m, home, out) and is_good
-  is_good = are_told_apart(&m, m.room.joined([out, "/edits"])) and is_good
+  is_good = are_told_apart(&m, home, m.room.joined([out, "/edits"])) and is_good
   for name in played {
     if Os.times_asked() != 0 { return false }
     let mark = m.arena.mark()
@@ -221,10 +221,51 @@ positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
 
 // ---- What of a source counts
 
-// A world that says the same or something else after an edit. Its scripts and its passes do something else in another
-// order. Its inputs and the functions that others ask for do not, but the plan has only the place of each.
+// A world with something of each that a name can stand for, and two modules that have the same functions.
 const walk = """
 module Walk
+import Fast
+import Gamepads
+import Slow
+input stick: Gamepads.Gamepad
+state {
+  at: u32 = 0
+  total: u32 = 0
+}
+tick {
+  let held = if stick.push.x > 0 then 1u32 else 0
+  let from = wrap(at + 16)
+  at = done(do = near, from = from, by = held)
+  total = Slow.next(at)
+  let pace = Slow.Pace(steps = at)
+  total = pace.turn(total)
+}
+const most = 9
+fn far(at: u32) -> u32 { return at % most }
+fn near(at: u32) -> u32 { return at % 3 }
+fn done(do: fn(at: u32) -> u32, from: u32, by: u32) -> u32 { return ended(do = far, of = do(at = wrap(from - by))) }
+fn ended(do: fn(at: u32) -> u32, of: u32) -> u32 { return do(at = of) }
+module Slow
+export struct Pace { steps: u32 }
+export positional fn next(at: u32) -> u32 { return wrap(at + 1) }
+export positional fn turn(p: Pace, by: u32) -> u32 { return wrap(p.steps + by) }
+module Fast
+export struct Pace { steps: u32 }
+export positional fn next(at: u32) -> u32 { return wrap(at + 2) }
+export positional fn turn(p: Pace, by: u32) -> u32 { return wrap(p.steps + 2 * by) }
+world walk {
+  rate 60
+  seat pad
+  Walk(stick = pad)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+"""
+
+// A world whose scripts and passes do something else in another order. Its inputs and the functions that others ask for do
+// not, but the plan has only the place of each.
+const dance = """
+module Dance
 import Gamepads
 input left: Gamepads.Gamepad
 input right: Gamepads.Gamepad
@@ -257,13 +298,13 @@ pass over: graphics(screen) {
   fragment -> color0 { (0, 1, 0, 1) }
   draw 3
 }
-world walk {
+world dance {
   rate 60
   seat one
   seat two
-  Walk(left = one, right = two, first = 5, second = 7)
-  export more = Walk.more
-  export less = Walk.less
+  Dance(left = one, right = two, first = 5, second = 7)
+  export more = Dance.more
+  export less = Dance.less
   budget { cpu 64 KiB, gpu 1 MiB }
 }
 
@@ -274,108 +315,258 @@ const over = "pass over: graphics(screen) {\n  vertex(i: vertex_index) -> positi
 // What an edit leaves as it was: the plan, the rules and not the plan, or neither.
 enum Leaves { plan rules nothing }
 
-// An edit of [walk]: [one] and [other] change places, and then [now] comes wherever [was] stands.
-positional struct Edit { leaves: Leaves what: [u8] one: [u8] other: [u8] was: [u8] now: [u8] }
+// What is edited: one of the two above, or [edited] beside a copy of [copied_module].
+enum Edited: u32 { walk = 0 dance = 1 library = 2 }
+const copied_module = "/src/std/physics/springs.puck"
+
+// An edit of a source: [now] comes wherever [was] stands, and then [last] for [next]. If it [swaps], [was] comes for [now]
+// too.
+struct Edit {
+  what: [u8]
+  leaves: Leaves
+  source: Edited = .walk
+  swaps: bool = false
+  was: [u8] = ""
+  now: [u8] = ""
+  next: [u8] = ""
+  last: [u8] = ""
+}
+
 const edits: [Edit] = [
-  (
-    .plan,
-    "another order of the functions",
-    "fn raised(of: u32) -> u32 { return wrap(of + 1) }\n",
-    "tick { x = wrap(raised(of = x) + first + 2 * second) }\n",
-    "",
-    ""
+  Edit(what = "another name of a variable", leaves = .plan, was = "held", now = "pushed"),
+  Edit(what = "another name of a parameter", leaves = .plan, was = "from", now = "start"),
+  Edit(what = "another name of a function", leaves = .plan, was = "near", now = "close"),
+  Edit(what = "another name of a constant", leaves = .plan, was = "most", now = "rest"),
+  Edit(what = "another name of a module", leaves = .plan, was = "Slow", now = "Idle"),
+  Edit(what = "a number in another base", leaves = .plan, was = "+ 16", now = "+ 0x10"),
+  Edit(what = "a comment", leaves = .plan, was = "tick {", now = "// One tick.\ntick {"),
+  Edit(
+    what = "another order of the declarations",
+    leaves = .plan,
+    was = "const most = 9\n",
+    now = "",
+    next = "module Slow\n",
+    last = "const most = 9\nmodule Slow\n",
   ),
-  (.plan, "a comment", "", "", "tick {", "// One tick.\ntick {"),
-  (.nothing, "a number one greater", "", "", "x + 3", "x + 4"),
+  // The function that was handed on by its name is now the parameter.
+  Edit(
+    what = "a parameter took the name of a function",
+    leaves = .nothing,
+    was = "done(do",
+    now = "done(far",
+    next = "= do(",
+    last = "= far(",
+  ),
+  Edit(what = "a number one greater", leaves = .nothing, was = "+ 16", now = "+ 17"),
+  Edit(what = "another name of a field of the state", leaves = .nothing, was = "total", now = "score"),
+  Edit(
+    what = "another name of a seat",
+    leaves = .nothing,
+    was = "seat pad",
+    now = "seat left",
+    next = "= pad",
+    last = "= left",
+  ),
+  Edit(what = "a call of another module", leaves = .nothing, was = "Slow.next", now = "Fast.next"),
+  Edit(what = "a call that a type leads to another module", leaves = .nothing, was = "Slow.Pace(", now = "Fast.Pace("),
+  Edit(
+    what = "another name of a variable of the library",
+    leaves = .plan,
+    source = .library,
+    was = "slope",
+    now = "tilt",
+  ),
+  Edit(
+    what = "another name of a private function of the library",
+    leaves = .plan,
+    source = .library,
+    was = "ticked",
+    now = "stepped",
+  ),
+  Edit(
+    what = "another name of a function of the library",
+    leaves = .plan,
+    source = .library,
+    was = "follow",
+    now = "track",
+  ),
+  // Each has the value that the other one had.
+  Edit(
+    what = "two variables changed places",
+    leaves = .nothing,
+    source = .library,
+    was = "let cosine = full - (Integers.high_product(a = t, b = even)",
+    now = "let sine = full - (Integers.high_product(a = t, b = even)",
+    next = "let sine = full - (Integers.high_product(a = t, b = odd)",
+    last = "let cosine = full - (Integers.high_product(a = t, b = odd)",
+  ),
+  Edit(
+    what = "a function behind the tick",
+    leaves = .plan,
+    source = .dance,
+    swaps = true,
+    was = "fn raised(of: u32) -> u32 { return wrap(of + 1) }\n",
+    now = "tick { x = wrap(raised(of = x) + first + 2 * second) }\n",
+  ),
   // They go on one after the other, and only one of them is a field of the state.
-  (
-    .nothing,
-    "another order of the scripts",
-    "script double() { x = wrap(x * 2) }\n",
-    "script add(car: &Car) { x = wrap(x + 3) }\n",
-    "",
-    ""
+  Edit(
+    what = "another order of the scripts",
+    leaves = .nothing,
+    source = .dance,
+    swaps = true,
+    was = "script double() { x = wrap(x * 2) }\n",
+    now = "script add(car: &Car) { x = wrap(x + 3) }\n",
+  ),
+  Edit(what = "another order of the passes", leaves = .rules, source = .dance, swaps = true, was = under, now = over),
+  Edit(
+    what = "another order of the number inputs",
+    leaves = .plan,
+    source = .dance,
+    swaps = true,
+    was = "input first: u32 = 1\n",
+    now = "input second: u32 = 1\n",
+  ),
+  Edit(
+    what = "another order of the inputs with seats",
+    leaves = .plan,
+    source = .dance,
+    swaps = true,
+    was = "input left: Gamepads.Gamepad\n",
+    now = "input right: Gamepads.Gamepad\n",
+  ),
+  Edit(
+    what = "another order of the functions that are asked for",
+    leaves = .rules,
+    source = .dance,
+    swaps = true,
+    was = "export fn more(own: &State, who: asker in 0..2) { own.x = wrap(own.x + 1) }\n",
+    now = "export fn less(own: &State, who: asker in 0..2) { own.x = wrap(own.x - 1) }\n",
+  ),
+  Edit(
+    what = "one more function that nobody asks for",
+    leaves = .rules,
+    source = .dance,
+    was = "tick {",
+    now = "export fn never(own: &State, who: asker in 0..2) { own.x = 0 }\nexport fn alone(of: u32) -> u32 { return of }\ntick {",
   ),
   // Each is given or asked for in the place of the other.
-  (
-    .nothing,
-    "numbers for each other's inputs",
-    "input first: u32 = 1\n",
-    "input second: u32 = 1\n",
-    "first = 5, second = 7",
-    "second = 5, first = 7"
+  Edit(
+    what = "numbers for each other's inputs",
+    leaves = .nothing,
+    source = .dance,
+    swaps = true,
+    was = "input first: u32 = 1\n",
+    now = "input second: u32 = 1\n",
+    next = "first = 5, second = 7",
+    last = "second = 5, first = 7",
   ),
-  (
-    .nothing,
-    "seats for each other's inputs",
-    "input left: Gamepads.Gamepad\n",
-    "input right: Gamepads.Gamepad\n",
-    "left = one, right = two",
-    "right = one, left = two"
+  Edit(
+    what = "seats for each other's inputs",
+    leaves = .nothing,
+    source = .dance,
+    swaps = true,
+    was = "input left: Gamepads.Gamepad\n",
+    now = "input right: Gamepads.Gamepad\n",
+    next = "left = one, right = two",
+    last = "right = one, left = two",
   ),
-  (
-    .nothing,
-    "functions asked for by each other's names",
-    "export fn more(own: &State, who: asker in 0..2) { own.x = wrap(own.x + 1) }\n",
-    "export fn less(own: &State, who: asker in 0..2) { own.x = wrap(own.x - 1) }\n",
-    "export more = Walk.more\n  export less = Walk.less",
-    "export more = Walk.less\n  export less = Walk.more"
-  ),
-  (.rules, "another order of the passes", under, over, "", "")
+  Edit(
+    what = "functions asked for by each other's names",
+    leaves = .nothing,
+    source = .dance,
+    swaps = true,
+    was = "export fn more(own: &State, who: asker in 0..2) { own.x = wrap(own.x + 1) }\n",
+    now = "export fn less(own: &State, who: asker in 0..2) { own.x = wrap(own.x - 1) }\n",
+    next = "export more = Dance.more\n  export less = Dance.less",
+    last = "export more = Dance.less\n  export less = Dance.more",
+  )
 ]
 
 // The plan of a world and its rules.
 struct Made { plan: [u8] = "" rules: [u8] = "" }
 
-// Makes a plan of [walk] after each edit, and compares it with that of [walk] itself.
-positional fn are_told_apart(m: &Shell.Shell, out: [u8]) -> bool {
-  let first = made_with(&m, out, Edit(.plan, "", "", "", "", ""))
-  if first.rules == "" { return say(&m, ["the world to edit has no plan\n"]) }
+// Makes a plan of each source and one after each edit, and compares the two.
+positional fn are_told_apart(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+  let library: [Text] = [
+    Text(path = source, bytes = m.read(m.room.joined([home, "/worlds/", edited, source])) else ""),
+    Text(path = "/library.puck", bytes = m.read(m.room.joined([home, copied_module])) else "")
+  ]
+  let walks: [Text] = [Text(path = "/walk.puck", bytes = walk)]
+  let dances: [Text] = [Text(path = "/dance.puck", bytes = dance)]
+  let before = stack([Made; 3])
   var is_good = true
+  var kept: u32 = 0
   for one in edits {
     if Os.times_asked() != 0 { return false }
+    let files = match one.source {
+      walk { walks[..] }
+      dance { dances[..] }
+      library { library[..] }
+    }
+    let name = match one.source {
+      walk { "walk" }
+      dance { "dance" }
+      library { edited }
+    }
+    let first = &before[u32(one.source)]
+    if first.rules == "" { first = made_with(&m, out, name, files, Edit(what = "", leaves = .plan)) }
+    if first.rules == "" { return say(&m, [name, ", which is edited, has no plan\n"]) }
     let mark = m.arena.mark()
-    let made = made_with(&m, out, one)
+    let made = made_with(&m, out, name, files, one)
     let leaves: Leaves = if made.plan == first.plan then .plan
         else if made.rules == first.rules then .rules
         else .nothing
+    if one.leaves == .plan { sat(kept += 1) }
     if made.rules == "" {
-      is_good = say(&m, ["no plan after an edit: ", one.what, "\n"])
+      is_good = say(&m, [name, " has no plan after an edit: ", one.what, "\n"])
     } else if leaves != one.leaves {
       let is = match leaves {
         plan { "the same world and picture" }
-        rules { "the same world with another picture" }
+        rules { "the same world with another plan" }
         nothing { "another world" }
       }
-      is_good = say(&m, [is, " after an edit: ", one.what, "\n"])
+      is_good = say(&m, [name, " is ", is, " after an edit: ", one.what, "\n"])
     }
     m.arena.reset(mark)
   }
   if not is_good { return false }
-  let count: u32 = length(edits)
+  let others: u32 = sat(length(edits) - kept)
   let _ = say(
     &m,
-    ["a world is another one after an edit only where it does something else, by ", m.room.decimal(count), " edits\n"],
+    [
+      "a world is the same after ",
+      m.room.decimal(kept),
+      " edits that only change how it is written, and another or shown in another way after ",
+      m.room.decimal(others),
+      " others\n"
+    ],
   )
   return true
 }
 
-// What the compiler makes of [walk] after [edit], or nothing if it makes nothing or there is nothing to change.
-positional fn made_with(m: &Shell.Shell, out: [u8], edit: Edit) -> Made {
-  // No text has this byte.
-  let aside = replaced(&m, walk, edit.one, "\0")
-  let swapped = replaced(&m, replaced(&m, aside, edit.other, edit.one), "\0", edit.other)
-  let text = replaced(&m, swapped, edit.was, edit.now)
-  if text == walk and edit.what != "" { return Made() }
-  let path = m.room.joined([out, "/walk.puck"])
+// What the compiler makes of the world [name] after [edit] in its [files], or nothing if it makes nothing or there is
+// nothing to change.
+positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], edit: Edit) -> Made {
+  let folder = m.room.joined([out, "/", name])
   let plans = m.room.joined([out, "/plans"])
-  Shell.make_folders(path)
   // Without the plan before, which would stand in the next one.
   Twice.clear(&m, m.room.joined([plans, "/w"]))
-  if not m.write(path, text, false) { return Made() }
-  let words: [[u8]] = ["compose", path, "--out", plans]
-  if run_program(&m, m.own_path(), words, m.room.joined([out, "/said.txt"])) != 0 { return Made() }
-  return Made(plan = m.read(m.room.joined([plans, "/w/walk"])) else "", rules = rules_in(&m, plans, "walk"))
+  var is_changed = edit.was == ""
+  for file in files {
+    // No text has this byte.
+    let aside = if edit.swaps then replaced(&m, file.bytes, edit.now, "\0") else file.bytes
+    let once = replaced(&m, aside, edit.was, edit.now)
+    let whole = if edit.swaps then replaced(&m, once, "\0", edit.was) else once
+    let bytes = replaced(&m, whole, edit.next, edit.last)
+    if bytes != file.bytes { is_changed = true }
+    let path = m.room.joined([folder, file.path])
+    Shell.make_folders(path)
+    if not m.write(path, bytes, false) { return Made() }
+  }
+  let words: [[u8]] = ["compose", folder, "--out", plans]
+  let ended = run_program(&m, m.own_path(), words, m.room.joined([out, "/said.txt"]))
+  if ended != 0 or not is_changed { return Made() }
+  return Made(plan = m.read(m.room.joined([plans, "/w/", name])) else "", rules = rules_in(&m, plans, name))
 }
 
 // [text] with [other] wherever [part] stands in it.

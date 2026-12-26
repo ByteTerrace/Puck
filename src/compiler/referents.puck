@@ -1,0 +1,52 @@
+/// What a name in a source stands for where the grammar does not say it, as the checker found it: which module has the
+/// `f` that `x.f(...)` calls, for the type of `x` says that. It is all that [SourceDigests] takes of the checker. It
+/// follows from the source and is no proof, so a checker that proves more finds the same.
+///
+/// Each is known by its token, in the order of these:
+///
+///     let one = Referents.at(all, token)
+///     if one.is == .led { let module = one.home(homes) ... }
+module Referents
+import Views
+
+/// What a name stands for.
+export enum Is: u8 {
+  plain = 0     /// Nobody noted it: the grammar says it, or nobody came there.
+  variable = 1  /// In front of a `(`: a variable, and no function of the same name,
+  item = 2      /// or no variable, though there is one.
+  variant = 3   /// In an arm of a `match`: a variant, and no constant.
+  member = 4    /// Behind a dot in front of a `(`: a member, or what the language has there.
+  led = 5       /// Behind a dot: a function or a script of the module [home].
+}
+
+/// What the name at one token stands for.
+export struct Referent {
+  token: u32      /// Counted from the first token of the module.
+  is: Is = .plain
+  from: u32 = 0   /// Where the name of the module lies in the text that goes with the list, and
+  count: u32 = 0  /// how many bytes it has.
+}
+
+/// The name of the module that [one] leads to, out of the text [homes].
+export positional fn home(one: Referent, homes: [u8]) -> [u8] {
+  return homes[one.from..u64(one.from) + one.count] else ""
+}
+
+/// What [all] says of the token [token].
+export positional fn at(all: [Referent], token: u32) -> Referent {
+  let k = Views.partition_point(items = all, before = (it) { it.token < token })
+  let one = all[k] else { return Referent(token = token) }
+  return if one.token == token then one else Referent(token = token)
+}
+
+example {
+  let homes: [u8] = "ListsTexts"
+  let all = stack([
+    Referent(token = 3, is = .variable),
+    Referent(token = 8, is = .led, from = 5, count = 5),
+    Referent(token = 9, is = .variant)
+  ])
+  at(all, 3).is == .variable and at(all, 9).is == .variant
+  at(all, 2).is == .plain and at(all, 10).is == .plain
+  at(all, 8).home(homes) == "Texts"
+}

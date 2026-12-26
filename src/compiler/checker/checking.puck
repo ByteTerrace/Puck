@@ -1144,6 +1144,7 @@ export struct Checking {
   faces: &[Entered]              /// What is known of that already, or nothing where each module finds it out by itself.
   faces_room: Supplies.Supply    /// Where that lies.
   notes: &[Note]                 /// One for each token, or none at all where nobody asks what names stand for.
+  referred: &[u32]               /// By token what [References.referents] tells of it, or 0.
   /// Whether the module is only ever a part of a program for one system, so that it may name what that has.
   reaches_os: bool
   implements: u32                /// The name in [shown] of the interface that the module implements, or 0,
@@ -1724,6 +1725,24 @@ export positional fn name_at(c: &Checking, node: u32, at: u32) -> u32 {
 export positional fn reads(c: &Checking, node: u32, name: u32) -> bool {
   let text = c.names.text(name)
   return any(for at in node..max(node, c.tree.node(node).next) { c.kind(at) == .Name and c.word(at, 0) == text })
+}
+
+/// Which place the input [k] has among the numbers, or among all other inputs if it is none. A plan and an instance
+/// have them by their places, and these follow from the names, so that it does nothing where a source declares each.
+export positional fn place_of(c: &Checking, k: u32) -> u32 {
+  let one = c.inputs.get(k) else { return 0 }
+  let name = c.names.text(one.name)
+  return count(for other in c.inputs.used() where other.is_number == one.is_number
+      and Views.is_less(a = c.names.text(other.name), b = name))
+}
+
+/// The input that has the place [at] among those, or [nowhere].
+export positional fn input_in(c: &Checking, at: u32, is_number: bool) -> u32 {
+  for k in 0..c.inputs.count {
+    let one = c.inputs.get(k) else { break }
+    if one.is_number == is_number and place_of(&c, k) == at { return k }
+  }
+  return nowhere
 }
 
 /// The first input that is a number, that `begin` reads and that has no value without a world, or [nowhere]. A test
