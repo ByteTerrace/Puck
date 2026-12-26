@@ -35,6 +35,7 @@ export enum Part: u8 {
   convention = 'C'     // win64 variadic
   answers = 'a'        // guessed, mostly or apart
   loop = 'L'           // a loop from its counter to where its body begins
+  ways = 'y'           // [0, 1 x 64, 2], the region for each number
 }
 
 /// Which type the result of a step has.
@@ -234,7 +235,8 @@ export const all: [Row] = [
   ("yield", .yield, "S", .nothing, "."),
   ("next", .next, "Sw", .nothing, "."),
   ("return", .leave, "S", .nothing, "."),
-  ("rank", .rank, " v", .word, "H")
+  ("rank", .rank, " v", .word, "H"),
+  ("switch", .switch, " v, yT", .listed, "W")
 ]
 
 // Whether each row of [all] stands at the place that its operation numbers, from 1.

@@ -53,11 +53,21 @@ export struct Exit {
 
 export struct Item { type: u8 = 0 value: u32 = nowhere truth: bool = false }
 
-export enum Sort: u8 { function = 0 block = 1 loop = 2 branch = 3 other = 4 }
+export enum Sort: u8 {
+  function = 0
+  block = 1
+  loop = 2
+  branch = 3
+  other = 4
+  way = 5              // A block behind whose end stands the code for some numbers of a `br_table`,
+  ways = 6             // and the one around all of these.
+}
 
 export struct Frame {
   sort: Sort = .function
   base: u32 = 0        // How many items lie below it.
+  label: u32 = 0       // How many others that code can leave for stand around it: all but a [Sort.way].
+  chosen: u32 = 0      // Of a [Sort.way] or [Sort.ways] the row in [Work.chosen].
   dead: bool = false   // Whether nothing gets to what stands there, by the rules of the types.
   live: bool = true    // Whether anything gets to its beginning.
   written: Spans.Span = Spans.Span()  // The locals that it writes.
@@ -69,6 +79,16 @@ export struct Frame {
   again: u32 = nowhere  // Of a loop, the condition for another turn where that stands at its end.
   first: Exit = Exit()  // How the first arm ended, and its region.
   first_region: u32 = nowhere
+}
+
+// The ways of a `br_table`: the branches that ask for them, the outermost first, the region of each, what the locals had
+// in front of them, and the way whose code is read, from 1.
+export struct Chosen {
+  asks: Spans.Span
+  regions: Spans.Span
+  written: Spans.Span
+  saved: Spans.Span
+  now: u32
 }
 
 // A branch around the code that a way which leaves does not take.
@@ -109,6 +129,7 @@ export struct Work {
   items: Lists.List(Item)
   frames: Lists.List(Frame)
   guards: Lists.List(Guard)
+  chosen: Lists.List(Chosen)
   writes: Lists.List(Spans.Span)  // For each block in its order, the locals that it writes, in [list].
   opened: u32
   list: Lists.List(u32)
@@ -288,8 +309,12 @@ positional fn number_here(w: &Work, c: &Edited.Code, number: u128, type: Pir.Typ
   return made
 }
 
-// The way goes to the label [to], which counts from the outermost.
-positional fn go_to(w: &Work, c: &Edited.Code, to: u32) {
+// The number of the label at the end of the frame [at].
+positional fn label_of(w: &Work, at: u32) -> u32 { return (w.frames.get(at) else Frame()).label }
+
+// The way goes to the end of the frame [frame], which counts from the outermost.
+positional fn go_to(w: &Work, c: &Edited.Code, frame: u32) {
+  let to = w.label_of(frame)
   if w.live {
     w.must(to < most_labels, "a jump leaves a block that stands in too many others")
     w.exit = Exit(to = 1u64 << min(to, 63), tag = w.constant(&c, u128(to) + 1, half))
@@ -394,6 +419,16 @@ positional fn go_on(w: &Work, c: &Edited.Code, exit: Exit, depth: u32) {
 
 // ---- Blocks
 
+positional fn next_label(w: &Work) -> u32 {
+  var at = w.frames.count
+  while at > 0 bound nowhere {
+    at -= 1
+    let one = w.frames.get(at) else { break }
+    if one.sort != .way { return sat(one.label + 1) }
+  }
+  return 0
+}
+
 positional fn open(w: &Work, c: &Edited.Code, sort: Sort) {
   let written = w.writes.get(w.opened) else Spans.Span()
   w.opened = sat(w.opened + 1)
@@ -401,6 +436,7 @@ positional fn open(w: &Work, c: &Edited.Code, sort: Sort) {
   var frame = Frame(
     sort = sort,
     base = w.items.count,
+    label = w.next_label(),
     live = w.live,
     written = written,
     region = w.here,
@@ -457,10 +493,14 @@ positional fn close(w: &Work, c: &Edited.Code) {
   let frame = w.frames.last() else Frame()
   w.must(w.items.count == frame.base, "a block leaves numbers on the stack")
   if frame.live { w.close_guards(&c, frame) }
-  let depth = sat(w.frames.count - 1)
+  let depth = frame.label
   let _ = w.frames.pop()
   if not frame.live {
     w.live = false
+    return
+  }
+  if frame.sort == .way or frame.sort == .ways {
+    w.close_way(&c, frame)
     return
   }
   let own = w.way()
@@ -496,6 +536,155 @@ positional fn close(w: &Work, c: &Edited.Code) {
   w.join(&c, frame.step, frame.region, frame.written, Exit(falls = falls, to = to))
   let exit = w.exit
   w.go_on(&c, exit, depth)
+}
+
+// Goes one of several ways by a number. [WasmCode] has the code of each behind the end of one of the innermost blocks, and
+// each leaves the block around these. PIR gets a search for them.
+positional fn choose(w: &Work, c: &Edited.Code, n: &WasmRules.Next) {
+  let index = w.take_whole(&c, 'i')
+  let count = u32(min(n.number, 65536)) + 1
+  let outer = u32(i64(w.frames.count) - 1 - count) else {
+    w.refuse("a jump leads to a label that is not there")
+    return
+  }
+  let around = w.frames.get(outer) else Frame()
+  if not w.live {
+    w.end_way()
+    return
+  }
+  for at in outer..w.frames.count {
+    let one = w.frames.get(at) else Frame()
+    let is_bare = one.sort == .block
+        and one.base == w.items.count
+        and one.guards == w.guards.count
+        and one.region == w.here
+    w.must(is_bare, "a table of labels leaves a block with other code in front of it")
+  }
+  // Where each stretch of numbers begins, and its way.
+  let starts = stack(Lists.List(u32))
+  let ways = stack(Lists.List(u32))
+  let b = stack(Readers.Reader(rest = n.bytes))
+  for k: u32 in 0..=min(n.more, 65536) {
+    let way: u32 = clamp(if k == n.more then n.number else b.leb(32))
+    w.must(way < count, "a table of labels has one that is none of its blocks")
+    if ways.count > 0 and (ways.last() else count) == way { continue }
+    c.room.push(&starts, k)
+    c.room.push(&ways, way)
+  }
+  if w.refusal != "" { return }
+  let own = w.put_way(&c, index, starts.used(), ways.used())
+  let row = c.room.put(
+    &w.chosen,
+    Chosen(
+      asks = Spans.Span(at = w.saved.count),
+      regions = Spans.Span(),
+      written = around.written,
+      saved = Spans.Span(),
+      now = 0,
+    ),
+  )
+  let asks = stack(Lists.List(u32))
+  let regions = stack(Lists.List(u32))
+  w.part(&c, own, 0, count, &asks, &regions)
+  if let one = &w.chosen.used()[row] {
+    one.asks = c.room.put_all(&w.saved, asks.used())
+    one.regions = c.room.put_all(&w.saved, regions.used())
+    one.saved = w.save(&c, around.written)
+  }
+  for at in outer..w.frames.count {
+    if let frame = &w.frames.used()[at] {
+      frame.sort = if at == outer then .ways else .way
+      frame.chosen = row
+    }
+  }
+  w.exit = Exit()
+  w.end_way()
+}
+
+// The way of [index], by where the stretches of numbers begin.
+positional fn put_way(w: &Work, c: &Edited.Code, index: u32, starts: [u32], ways: [u32]) -> u32 depth 20 bound 1 << 20 {
+  if length(ways) <= 1 { return w.constant(&c, ways[0] else 0, half) }
+  let middle = length(ways) / 2
+  let is_below = w.put(&c, .less, stack([index, w.constant(&c, starts[middle] else 0, half)]), truth)
+  let first = w.put_way(&c, index, starts[0..middle] else [], ways[0..middle])
+  let second = w.put_way(&c, index, starts[middle..] else [], ways[middle..])
+  return w.put(&c, .select, stack([is_below, first, second]), half)
+}
+
+// Asks for the ways from [from] to before [end], here and in the regions within.
+positional fn part(
+  w: &Work,
+  c: &Edited.Code,
+  way: u32,
+  from: u32,
+  end: u32,
+  asks: &Lists.List(u32),
+  regions: &Lists.List(u32),
+) depth 20 bound 1 << 20 {
+  if sat(end - from) <= 1 {
+    c.room.push(&regions, w.here)
+    return
+  }
+  let middle: u32 = wrap(from + sat(end - from) / 2)
+  let is_below = w.put(&c, .less, stack([way, w.constant(&c, middle, half)]), truth)
+  let step = c.append(Pir.Step(op = .branch, answers = .guessed), stack([is_below]), [], w.here)
+  let own = c.region(step)
+  let other = c.region(step)
+  set_regions(&c, step, own, other)
+  c.room.push(&asks, step)
+  let here = w.here
+  w.here = own
+  w.part(&c, way, from, middle, &asks, &regions)
+  w.here = other
+  w.part(&c, way, middle, end, &asks, &regions)
+  w.here = here
+}
+
+// Ends the code of a way, and begins that of the next one or goes on behind all of them.
+positional fn close_way(w: &Work, c: &Edited.Code, frame: Frame) {
+  let own = w.chosen.get(frame.chosen) else { return }
+  if own.now > 0 {
+    let out = 1u64 << min(if frame.sort == .ways then frame.label else w.around_ways(), 63)
+    w.must(not w.live or frame.sort == .ways, "the code for some numbers of a table runs into that for others")
+    w.must(w.exit.to & ~out == 0 or w.live, "the code for some numbers of a table leaves for another label")
+    let values = stack(Lists.List(u32))
+    w.current(&c, own.written, &values)
+    yield(&c, w.here, values.used(), false, 0)
+  }
+  if frame.sort == .way {
+    for k in 0..own.written.count {
+      let which = w.list.get(wrap(own.written.at + k)) else nowhere
+      w.put_local(which, w.saved.get(wrap(own.saved.at + k)) else nowhere)
+    }
+    w.here = own.regions.get(w.saved.used(), own.now) else 0
+    if let one = &w.chosen.used()[frame.chosen] { sat(one.now += 1) }
+    w.live = true
+    w.exit = Exit()
+    return
+  }
+  // Each branch gives what its regions do, the innermost first.
+  let asks = own.asks.each(w.saved.used())
+  for back in 1..length(asks) {
+    let step = asks[length(asks) - back]
+    let gives = stack(Lists.List(u32))
+    w.renew(&c, own.written, &gives)
+    c.set_gives(step, gives.used())
+    yield(&c, c.place(step).region, gives.used(), false, 0)
+  }
+  w.join(&c, asks[0] else nowhere, frame.region, own.written, Exit(falls = true))
+  let exit = w.exit
+  w.go_on(&c, exit, frame.label)
+}
+
+// The label behind the innermost ways that are open.
+positional fn around_ways(w: &Work) -> u32 {
+  var at = w.frames.count
+  while at > 0 bound nowhere {
+    at -= 1
+    let one = w.frames.get(at) else { break }
+    if one.sort == .ways { return one.label }
+  }
+  return most_labels
 }
 
 // Ends a loop, whose last turn ended as [own] and [tag] say, and returns the labels that it leaves for.
@@ -785,6 +974,7 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmR
     // Whoever reads the function closes its blocks.
     end { }
     br, br_if { w.jump(&c, &b, &n) }
+    br_table { w.choose(&c, &n) }
     leave { w.leave(&c) }
     call { w.call(&c, &n) }
     call_indirect {
@@ -1023,6 +1213,16 @@ positional fn jump(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmRules.
   let is_plain = to != 0 or length((w.functions.get(w.at) else Function()).shape.gives) == 0
   w.must(is_plain, "a jump leaves a function with results, for which there is `return`")
   if n.op == .br {
+    let own = w.frames.last() else Frame()
+    if own.sort == .way
+        and w.guards.count == own.guards
+        and (w.frames.get(to) else Frame()).sort == .ways
+        and (w.frames.get(to) else Frame()).chosen == own.chosen {
+      // The code for some numbers of a table ends here ([close_way]).
+      w.exit = Exit()
+      w.end_way()
+      return
+    }
     w.go_to(&c, to)
     return
   }
@@ -1037,8 +1237,9 @@ positional fn jump(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WasmRules.
   }
   let goes = w.holds(&c, item)
   let is_free = w.put(&c, .complement, stack([goes]), truth)
-  w.must(to < most_labels, "a jump leaves a block that stands in too many others")
-  let exit = Exit(to = 1u64 << min(to, 63), tag = w.constant(&c, u128(to) + 1, half))
+  let label = w.label_of(to)
+  w.must(label < most_labels, "a jump leaves a block that stands in too many others")
+  let exit = Exit(to = 1u64 << min(label, 63), tag = w.constant(&c, u128(label) + 1, half))
   w.guard_with(&c, frame, exit, is_free)
 }
 
@@ -1154,6 +1355,7 @@ export positional fn read_function(
   w.items = Lists.List(memory = [])
   w.frames = Lists.List(memory = [])
   w.guards = Lists.List(memory = [])
+  w.chosen = Lists.List(memory = [])
   w.writes = Lists.List(memory = [])
   w.list = Lists.List(memory = [])
   w.saved = Lists.List(memory = [])

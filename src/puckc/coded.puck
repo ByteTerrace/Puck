@@ -363,6 +363,7 @@ positional fn begin(w: &Worker, a: &Shared, one: &Wanted, p: &Piece) -> bool {
     if byte != nowhere { now = byte }
     Codes.write_step(&page, &b.core, i, placed.offset, Estimates.name_in(&b, &m, i), one.constants, placed.piece.told)
   }
+  Codes.write_tables(&page, placed.piece)
   if page.text.count > from { room.push(&rows, Row(byte = now, text = room.copy(written_from(&page, from)))) }
   p.shown.rows = rows.used()
   p.shown.worlds = room.copy(one.worlds)

@@ -300,7 +300,7 @@ positional fn is_nothing(k: &Walk, i: u32) -> bool {
   return true
 }
 
-positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .jump_unless or c == .turn }
+positional fn is_jump(c: Operations.Code) -> bool { return Operations.is_jump(c) }
 
 // The first operation from `i` on for which something is written.
 positional fn next(k: &Walk, i: u32) -> u32 {
@@ -348,7 +348,7 @@ positional fn follow(k: &Walk, waiting: &[u32]) {
           }
         }
       }
-      if o.code == .jump or o.code == .leave or o.code == .fault { break }
+      if o.code == .jump or o.code == .leave or o.code == .fault or o.code == .last_way { break }
     }
     if open == 0 { break }
     sat(open -= 1)
@@ -875,10 +875,11 @@ positional fn part(k: &Walk, all: i64) {
       needs = if (k.reached[i] else false) then k.needs_of(i) else 0,
       goes = if is_jump(o.code) then k.last_label(to) else Frames.nowhere,
       share = if o.code == .jump_unless then o.share else Frames.unknown,
-      falls = o.code != .jump and o.code != .leave and o.code != .fault,
+      falls = o.code != .jump and o.code != .leave and o.code != .fault and o.code != .last_way,
       is_label = o.code == .label,
       returns = o.code == .leave,
       is_seldom = o.code == .label and o.traits & .seldom != .none,
+      is_way = o.code == .way or o.code == .last_way,
     ) else {
       return
     }
@@ -1178,6 +1179,9 @@ positional fn write(k: &Walk, i: u32) -> u32 {
     k.put_label()
   } else if o.code == .jump_unless {
     Choices.branch(&w, to, false)
+  } else if o.code == .way or o.code == .last_way {
+    if o.bits == 0 { n.mark(.missed, clamp(k.operation(i - 1 else 0).bits)) }
+    n.may_go(to, o.call, clamp(o.bits), o.share, o.code == .last_way)
   } else if o.code == .moves {
     k.copy()
   } else if o.code == .parameters {
@@ -1329,6 +1333,7 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
   let hashes = any(for o in f.operations { o.code == .packed and o.vector == .sha_rounds })
   w.notes.vexed = w.notes.broad or not hashes or any(for s in f.shapes { s.slots == 4 })
   w.notes.labels = f.labels
+  w.notes.tables = f.tables
   let operands = f.operands
   let asked = room([Machine.Operand; length(operands)], &from) else { return true }
   w.steps = room([Machine.Step; count], &from) else { return true }
@@ -1432,39 +1437,160 @@ positional fn finish(k: &Walk, made: &Code, from: &Memory.Source) {
     made.step = sat(k.cramped - 1)
     return
   }
-  for copied in stack([false, true]) {
+  let tables = room([Assembler.Table; length(n.tables)], &from) else { return }
+  for nth in 0..min(length(tables), length(n.tables)) {
+    let of = n.tables[nth] else { break }
+    tables[nth] = Assembler.Table(ways = of.ways, arms = of.arms, by_bytes = of.by_bytes)
+  }
+  var copied = false
+  for _ in 0..4 {
     let notes = n.body.used()
     // An instruction has 15 bytes at most, and the gap in front of a loop 63.
-    let code = room([u8; 64 * u64(length(notes))], &from) else { return }
+    var all = 64 * u64(length(notes))
+    for one in tables { all += u64(Assembler.bytes_of(one)) + 4 }
+    let code = room([u8; all], &from) else { return }
     let placed = room([Assembler.Placed; length(notes)], &from) else { return }
     let labels = room([u32; n.labels], &from) else { return }
-    let own = Assembler.assemble(notes = notes, vexed = n.vexed, to = &code, placed = &placed, labels = &labels)
+    let own = Assembler.assemble(
+      notes = notes,
+      vexed = n.vexed,
+      to = &code,
+      placed = &placed,
+      labels = &labels,
+      tables = &tables,
+    )
+    if own.is_far {
+      lengthen(notes, tables)
+      continue
+    }
     if own.wrong != 0 {
       made.fault = .instruction
       made.wrong = notes[own.wrong - 1] else Assembler.Note()
       return
     }
-    if not copied and Jumps.copy_ends(&n, k.prologue, placed) { continue }
-    made.bytes = code[0..own.length] else { return }
+    if not copied {
+      copied = true
+      if Jumps.copy_ends(&n, k.prologue, placed) { continue }
+    }
     made.line = own.line
-    tell(&k, &made, own, placed)
+    if not reach_tables(&n, &code, placed, tables) { return }
+    made.bytes = code[0..own.length] else { return }
+    tell(&k, &made, own, placed, labels, tables)
     return
   }
 }
 
+// Has all tables have distances of four bytes, and the instructions read those.
+positional fn lengthen(notes: &[Assembler.Note], tables: &[Assembler.Table]) {
+  for k in 0..length(tables) { tables[k].is_long = true }
+  for i in 0..length(notes) {
+    let one = notes[i]
+    if one.what != .instruction or one.frame != 0 { continue }
+    if one.label == u32(Notes.Reads.bytes) { notes[i].disp = sat(i32(2 * i64(one.disp))) }
+    if one.label == u32(Notes.Reads.distances) {
+      notes[i].row = Notes.mov
+      notes[i].member = 0
+      notes[i].size = 4
+      notes[i].scale = 4
+    }
+  }
+}
+
+example {
+  // movzx eax, byte ptr [rcx + rax + 6]; movzx eax, word ptr [rcx + 2*rax]
+  let byte = Notes.reading(1, false)
+  let notes = stack([
+    Assembler.Note(
+      disp = 6,
+      label = 2,
+      row = byte,
+      size = 1,
+      a = 0,
+      b = Assembler.memory,
+      count = 2,
+      base = 1,
+      index = 0,
+    ),
+    Assembler.Note(
+      label = 1,
+      row = byte,
+      size = 2,
+      a = 0,
+      b = Assembler.memory,
+      count = 2,
+      base = 1,
+      index = 0,
+      scale = 2,
+    )
+  ])
+  let tables = stack([Assembler.Table(ways = [], arms = 3, by_bytes = true)])
+  lengthen(notes, tables)
+  // The three distances in front of the bytes take twelve, and mov eax, dword ptr [rcx + 4*rax] reads one of them.
+  tables[0].is_long and notes[0].disp == 12 and notes[0].size == 1
+  notes[1].row == Notes.mov and notes[1].size == 4 and notes[1].scale == 4 and Assembler.fits(notes[1])
+}
+
+// Writes how far the tables lie from the instructions that take their addresses.
+positional fn reach_tables(
+  n: &Notes.Notes,
+  code: &[u8],
+  placed: [Assembler.Placed],
+  tables: [Assembler.Table],
+) -> bool {
+  for one in n.outside.used() {
+    if not one.table { continue }
+    let own = placed[one.note] else { return false }
+    let to = tables[one.symbol] else { return false }
+    let past = to.at - (own.at + own.size) else { return false }
+    let place = &code[u64(own.at) + own.field..] else { return false }
+    store(u32, place, past) else { return false }
+  }
+  return true
+}
+
 // Says where in the code everything is that was marked.
-positional fn tell(k: &Walk, made: &Code, own: Assembler.Finished, placed: [Assembler.Placed]) {
+positional fn tell(
+  k: &Walk,
+  made: &Code,
+  own: Assembler.Finished,
+  placed: [Assembler.Placed],
+  labels: [u32],
+  tables: [Assembler.Table],
+) {
   let n = &k.w.notes
   let notes = n.body.used()
-  let end = Assembler.Placed(at = own.length, size = 0, field = 0)
+  let end = Assembler.Placed(at = own.code, size = 0, field = 0)
   made.body = (placed[n.split] else end).at
   for i in 0..n.marks.count {
     let s = n.marks.used()[i] else { break }
     let item = Told(at = (placed[s.note] else end).at, mark = s.mark, number = s.number)
     n.supply.push(&made.told, item)
   }
+  var jump = end
+  for i in 1..length(notes) {
+    let one = notes[i]
+    if one.what != .jump or one.row != Notes.table_way { continue }
+    let bits: u64 = wrap(one.number)
+    if bits & 0xFFFFFFFF == 0 {
+      // The first way of a jump stands behind it.
+      let to = tables[one.disp] else { continue }
+      let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
+      jump = placed[i - 1] else end
+      n.supply.push(&made.told, Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+      if to.by_bytes { n.supply.push(&made.told, Told(at = jump.at, mark = .by_bytes, number = length(to.ways))) }
+    }
+    if bits >> 32 > Operations.always { continue }
+    let bound_ = labels[one.label] else { continue }
+    let there = placed[bound_] else end
+    let item = Told(at = jump.at, mark = .often, number = there.at | ((bits >> 32) << 32))
+    n.supply.push(&made.told, item)
+  }
+  if own.length != own.code {
+    n.supply.push(&made.told, Told(at = own.code, mark = .data, number = own.length - own.code else 0))
+  }
   for i in 0..n.outside.count {
     let o = n.outside.used()[i] else { break }
+    if o.table { continue }
     let p = placed[o.note] else end
     let item = Fixup(
       at = sat(p.at + p.field),

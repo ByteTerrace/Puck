@@ -126,6 +126,7 @@ on each loop iteration. Short-circuited operands can count even when skipped.
 Number counts group equal values. Name counts keep distinct constants apart.
 An instruction annotation matches a value among constants the function or
 its callees read. It cannot establish which constant supplied the bits.
+Behind the instructions stand the tables of its jumps, with the place for each number instead of the distance.
 
 `puckc find` matches the left side of a [rule](../std/maths/operatorrules.puck)
 before inlining. Repeated letters match equal values. `a`–`k` match only
@@ -212,6 +213,7 @@ with inputs that meet its condition.
 
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
+[spec/emulated.puck](../../spec/emulated.puck) has the loop of an emulator with 256 instructions.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
@@ -282,6 +284,12 @@ table of many rows says them under a row that is far from the model.
 
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
+
+`--ways flat`, `--ways bytes` and `--ways search` time [jumps that go one of many ways](../../spec/lang.md#many-ways-from-one-number)
+as somebody asks for them: through a table with a distance for each number, also where a table of bytes in the source of
+the number says which arm it is, through bytes in front of the distances where there are more than 256 numbers, or by
+comparisons alone. `Shapes.dispatched` is a loop to clock them with, which goes one of 32 ways by a number of twelve bits
+and reads and writes the memory of a guest.
 
 `--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
 whatever the inliner's limits say, with the names that `puckc prices --weave --each` prints. `--decisions <file>` times

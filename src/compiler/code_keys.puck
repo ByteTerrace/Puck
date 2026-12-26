@@ -214,7 +214,11 @@ export positional fn put_function(
   }
   for one in body.values { put(&room, &to, stack([word_of(one.type), one.step, one.region])) }
   for one in body.regions {
-    put(&room, &to, stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent]))
+    put(
+      &room,
+      &to,
+      stack([one.params.at, one.params.count, one.first, one.end, one.owner, one.parent, one.beside, one.often]),
+    )
   }
   put(&room, &to, body.operands)
   for one in body.numbers { put_number(&room, &to, one) }

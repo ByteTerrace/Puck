@@ -184,6 +184,10 @@ positional fn read_all(w: &Work, room: &Supplies.Supply, code: [u8], effects: [E
         if n.op == .end { let _ = w.opened.pop() }
       }
       br, leave, unreachable { w.is_dead = true }
+      br_table {
+        w.take(1)
+        w.is_dead = true
+      }
       br_if, drop, global_set { w.take(1) }
       global_get { w.height = sat(w.height + 1) }
       select {

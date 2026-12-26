@@ -74,6 +74,12 @@ export struct Piece {
   row: u32               /// Its function in the module, from 1, or 0 for one that the linker made.
 }
 
+/// How many bytes of [of] are code: what stands behind them are the tables of its jumps.
+export positional fn code_bytes(of: Piece) -> u32 {
+  let all = u32(min(length(of.bytes), nowhere))
+  return min(first(for one in of.told where one.mark == .data { one.at }) else all, all)
+}
+
 /// A function that has its place.
 export struct Placed {
   piece: Piece
@@ -296,7 +302,12 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
       let at = (made.function.operations[one.number] else Revisions.no_operation).at
       if at != 0 { l.room.push(&told, Told(at = one.at, mark = .begin, number = at)) }
     }
-    if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width {
+    let is_place = one.mark == .ways
+        or one.mark == .data
+        or one.mark == .often
+        or one.mark == .missed
+        or one.mark == .by_bytes
+    if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width or is_place {
       l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
     }
     if one.mark == .taken or one.mark == .untaken or one.mark == .usual {
@@ -559,7 +570,7 @@ positional fn read(l: &Linker, m: &Pir.Module, name: u32, text: [u8]) -> Piece? 
 positional fn key_of(l: &Linker, m: &Pir.Module, row: u32, upper: bool) -> [u8] {
   let f = m.functions.used()[row] else { return "" }
   let t = l.target
-  let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if upper then 1 else 0])
+  let target = stack([u32(u8(t.platform)), if t.executable then 1 else 0, if upper then 1 else 0, u32(u8(t.ways))])
   return l.keys.key_of(&m, l.names, f, target)
 }
 

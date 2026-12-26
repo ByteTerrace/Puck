@@ -50,6 +50,11 @@ export enum Code: u8 {
   accumulate = 30      /// Adds the product of its last two operands to the pair before them, or takes it away.
   bits = 31            /// Does [Operation.bit].
   clear = 32           /// Gives 0, with neither a carry nor an overflow in the flags.
+  /// Goes to the way behind it that the table [Operation.number] has for its operand, a number below that of its rows.
+  choose = 33
+  /// A way of the [choose] in front of it: goes on at the label [Operation.number], or at the next way.
+  way = 34
+  last_way = 35        /// The same for the last of them, behind which nothing goes on.
 }
 
 /// What a [Code.bits] gives of its first operand. Numbers of 4 bytes or fewer, and the result, have zeros above them.
@@ -283,6 +288,13 @@ export struct Call {
   through: bool = false          /// Whether the address of the target lies at the symbol.
 }
 
+/// Which way a [Code.choose] goes for each number from 0 on, by their places behind it.
+export struct Table {
+  ways: [u32]
+  arms: u32            /// How many ways there are.
+  by_bytes: bool       /// Whether bytes say which way it is, and not each number has a distance of its own.
+}
+
 /// A function: its operations with their operands, the shapes of its values, and what these speak of by number.
 export struct Function {
   operations: [Operation]
@@ -291,6 +303,7 @@ export struct Function {
   calls: [Call]
   places: [Place]
   buffers: [u32]       /// The bytes of each buffer, a multiple of 16.
+  tables: [Table]
   labels: u32          /// Its labels have the numbers below this one.
   outgoing: u32        /// The most slots that a call takes for its operands.
   ordered: bool        /// Whether other threads see the order of its reads.
@@ -313,7 +326,8 @@ export positional fn used(o: Operation, f: &Function) -> [Operand] {
 export positional fn what_of(code: Code) -> Machine.What {
   return if code == .label then .label
       else if code == .jump then .jump
-      else if code == .jump_unless then .branch
+      else if code == .jump_unless or code == .way then .branch
+      else if code == .last_way then .jump
       else if code == .turn then .turn
       else if code == .leave then .leave
       else if code == .fault then .stop
@@ -322,6 +336,9 @@ export positional fn what_of(code: Code) -> Machine.What {
       else if code == .call then .call
       else .plain
 }
+
+/// Whether an operation can go on at the label that its number is.
+export positional fn is_jump(code: Code) -> bool { return Machine.jumps(what_of(code)) }
 
 /// What the operation compares.
 export positional fn compares(o: Operation) -> Kinds.Kind { return if o.code == .select then o.from else o.kind }

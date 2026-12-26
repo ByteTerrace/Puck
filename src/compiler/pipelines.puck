@@ -1100,9 +1100,9 @@ export positional fn passes(s: &State, count: u32, mark: u32) {
   }
 }
 
-/// The last jump was guessed wrong.
-export positional fn missed(m: &Machine, s: &State) {
-  held(&s, wrap(s.judged + m.core.again), 0)
+/// The last jump was guessed wrong, and the right code comes [more] cycles later than behind others.
+export positional fn missed(m: &Machine, s: &State, more: u32) {
+  held(&s, wrap(s.judged + m.core.again + more), 0)
   // Nothing waits then.
   s.arrives = wrap(s.now - 1)
   s.lines = 0
@@ -1111,11 +1111,20 @@ export positional fn missed(m: &Machine, s: &State) {
 
 /// A jump was met that is guessed wrong in [share] of 2^31 runs, and here if [State.fooled]. What comes behind it
 /// counts for [weighed] by that share.
-export positional fn expect(m: &Machine, s: &State, share: u32) {
+export positional fn expect(m: &Machine, s: &State, share: u32) { expect_later(&m, &s, share, 0) }
+
+positional fn expect_later(m: &Machine, s: &State, share: u32, more: u32) {
   s.weighed = weighed(&s)
   s.begun = cycles(&s)
   s.share = share >> 15
-  if s.fooled { missed(&m, &s) }
+  if s.fooled { missed(&m, &s, more) }
+}
+
+/// The same for a jump to an address. Where it is foreseen, the code behind it arrives later than behind others.
+export positional fn expect_way(m: &Machine, s: &State, share: u32) {
+  expect_later(&m, &s, share, m.core.astray)
+  s.arrives = wrap(max(s.arrives, wrap(s.now - m.core.ahead)) + m.core.found)
+  held(&s, s.arrives, 0)
 }
 
 /// The same for a jump that data decides, of which nobody knows how often it goes each way.

@@ -33,6 +33,7 @@ import Searches
 import Selection
 import Spans
 import StructCopies
+import Crossroads
 import TwoCarries
 import Unused
 import Values
@@ -47,6 +48,8 @@ export struct Target {
   executable: bool          /// Whether it is a program, which calls the functions of the system by itself.
   platform: Pir.Convention  /// The convention of the system.
   upper: bool               /// Whether the processor has what the upper target has.
+  /// Where jumps go through a table, if somebody asks for something else than what costs least.
+  ways: Crossroads.Asked = .usual
 }
 
 // A name that steps read by, and the number that it has for [Values].
@@ -190,10 +193,11 @@ positional fn pass(
   m: &Pir.Module,
   names: [Selection.Entry],
   terms: &[Rules.Term],
-  upper: bool,
+  target: Target,
   is_shared: bool,
   body: &Pir.Body,
 ) -> bool {
+  let upper = target.upper
   let c = &b.code
   c.arena.reset_keeping(to = 0, spare = Edited.between)
   c.room.open(&c.arena.source)
@@ -223,6 +227,7 @@ positional fn pass(
   Counters.join(&c)
   Regions.thread(&c)
   Guards.lift(&c)
+  Crossroads.mark(&c, b.tables.used(), target.ways)
   Regions.choose(&c)
   Searches.settle(&c)
   if any(for step in body.steps { step.op == .lanes_squeeze }) {
@@ -261,6 +266,7 @@ positional fn pass(
     b.differs = true
     if upper { let _ = Packed.tabulate(&c, true) }
   }
+  if Crossroads.form(&c, b.tables.used(), target.ways, &b.loop.facts) { Unused.remove(&c) }
   if not Edited.write(&c, 0, &b.written) { return false }
   body.steps = b.written.steps.used()
   body.values = b.written.values.used()
@@ -282,7 +288,7 @@ export positional fn passed(
   target: Target,
   to: &Pir.Body,
 ) -> bool {
-  return Pir.show(of = &m, function = f, to = &to) and b.pass(&m, names, terms, target.upper, f.effect == .node, &to)
+  return Pir.show(of = &m, function = f, to = &to) and b.pass(&m, names, terms, target, f.effect == .node, &to)
 }
 
 /// Makes the code of [f], which [Bench.made] has then. [names] says what the symbols of [m] are ([Selection.index]) and
@@ -306,6 +312,7 @@ export positional fn make(
   s.executable = target.executable
   s.upper = target.upper
   s.platform = target.platform
+  s.asked = target.ways
   let body = stack(Pir.Body)
   if not b.passed(&m, names, terms, f, target, &body) {
     s.fault = .room

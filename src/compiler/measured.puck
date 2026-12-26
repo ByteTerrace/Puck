@@ -277,7 +277,8 @@ export positional fn measure(
   let targets = stack(Lists.List(i64))
   let told = placed.piece.told
   var at: u32 = 0
-  while at < length(code) bound nowhere {
+  let end = Linker.code_bytes(placed.piece)
+  while at < end bound nowhere {
     let i = Instructions.read(code, at) else { break }
     at = i.next
     sat(to.instructions += 1)
@@ -285,7 +286,7 @@ export positional fn measure(
       if i.stores { sat(to.spills += 1) } else { sat(to.reloads += 1) }
     }
     if i.is_call() { sat(to.calls += 1) }
-    if i.is_conditional() { sat(to.branches += 1) }
+    if i.is_conditional() or i.is_way() { sat(to.branches += 1) }
     if i.size >= 16 { to.vector = max(to.vector, i.size) }
     if i.is_jump() and i.target() <= i.at {
       let target = i.target()

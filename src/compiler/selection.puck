@@ -23,6 +23,7 @@ import Operations
 import Pir
 import Spans
 import Supplies
+import Crossroads
 import Texts
 import Views
 
@@ -165,6 +166,8 @@ export struct Work {
   upper: bool              /// Whether the processor has what the upper target has.
   executable: bool         /// Whether `c` functions are called as the platform does, not through slots of the image.
   platform: Pir.Convention
+  asked: Crossroads.Asked  /// Which tables somebody asked for.
+  tables: Lists.List(Operations.Table)
   names: [Entry]           /// What each symbol of the module is ([index]).
   operations: Lists.List(Operations.Operation)
   operands: Lists.List(Operations.Operand)
@@ -228,6 +231,7 @@ export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
   to.calls = s.calls.used()
   to.places = s.places.used()
   to.buffers = s.buffers.used()
+  to.tables = s.tables.used()
   to.labels = s.labels
   to.outgoing = s.outgoing
   to.ordered = ordered
@@ -4107,6 +4111,10 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     s.choice(&m, step)
     return
   }
+  if op == .switch {
+    s.switch_step(&m, step)
+    return
+  }
   if op == .loop {
     s.loop_step(&m, step)
     return
@@ -4189,6 +4197,61 @@ positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
   s.jump(end)
   s.mark(otherwise, step.answers == .mostly)
   s.arm(&m, step.other, results.used())
+  s.mark(end, false)
+}
+
+// A number that is not proved to be in the table is compared with its length, and goes to the last way then.
+positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
+  let index = s.read_at(step, 0)
+  let count = step.extra.count
+  let arms = stack(Lists.List(u32))
+  var region = step.region
+  while region != 0 bound Pir.most_ways {
+    s.room.push(&arms, region)
+    region = Pir.next_region(step, region, s.b.regions[region] else Pir.Region())
+  }
+  let labels: &[u32] = s.room.zeros(arms.count)
+  let ways: &[u32] = s.room.zeros(count)
+  if s.room.short { return }
+  let end = s.label()
+  for k in 0..length(labels) { labels[k] = s.label() }
+  let numbers = step.extra.of(s.b.numbers) else []
+  for k in 0..min(length(ways), length(numbers)) { ways[k] = wrap(u32(numbers[k])) }
+  let last = labels[i64(length(labels)) - 1] else end
+  if not s.limits(index).within(Bounds.between(0, i256(count) - 1)) {
+    let row = Operations.Operation(number = wrap(i32(last)), code = .jump_unless, kind = s.kind_of(index), op = .less)
+    s.add(row, [], [s.one(index), number(count)])
+  }
+  let table = Operations.Table(
+    ways = ways,
+    arms = arms.count,
+    by_bytes = Crossroads.is_by_bytes(count, arms.count, s.asked),
+  )
+  let at = s.room.put(&s.tables, table)
+  let row = Operations.Operation(number = wrap(i32(at)), bits = step.wrong, code = .choose, kind = .u64)
+  s.add(row, [], [s.one(index)])
+  for k in 0..length(labels) {
+    let region_of = arms.get(k) else 0
+    let often = (s.b.regions[region_of] else Pir.Region()).often
+    let way = Operations.Operation(
+      number = wrap(i32(labels[k])),
+      bits = wrap(i32(k)),
+      call = at,
+      share = if often == 0 then Operations.unknown else often - 1,
+      code = if k + 1 < length(labels) then .way else .last_way,
+    )
+    s.add(way, [], [])
+  }
+  let results = stack(Lists.List(Operations.Operand))
+  for k in 0..step.results.count {
+    s.define(wrap(step.results.at + k))
+    s.list_lanes(wrap(step.results.at + k), &results)
+  }
+  for k in 0..length(labels) {
+    s.mark(labels[k], false)
+    s.arm(&m, arms.get(k) else 0, results.used())
+    if k + 1 < length(labels) { s.jump(end) }
+  }
   s.mark(end, false)
 }
 

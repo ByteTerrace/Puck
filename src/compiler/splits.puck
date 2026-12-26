@@ -51,8 +51,6 @@ struct Work {
   entries: [u32; Frames.most_parts + 1]  // By part the label in front of it, or [Frames.nowhere].
 }
 
-positional fn is_jump(c: Operations.Code) -> bool { return c == .jump or c == .jump_unless or c == .turn }
-
 // Says to the ways what the operations are.
 positional fn show(r: &Revisions.Revision, w: &Work) -> bool {
   let all = r.operations.used()
@@ -67,12 +65,13 @@ positional fn show(r: &Revisions.Revision, w: &Work) -> bool {
     w.ways.all[i] = Frames.Operation(
       needs = (if o.code == .call then Frames.calls else 0)
           | (if (reaches[i] else true) then Frames.memory | Frames.buffer else 0),
-      goes = if is_jump(o.code) then (at[o.number] else Frames.nowhere) else Frames.nowhere,
+      goes = if Operations.is_jump(o.code) then (at[o.number] else Frames.nowhere) else Frames.nowhere,
       share = if o.code == .jump_unless then o.share else Frames.unknown,
-      falls = o.code != .jump and o.code != .leave and o.code != .fault,
+      falls = o.code != .jump and o.code != .leave and o.code != .fault and o.code != .last_way,
       is_label = o.code == .label,
       returns = o.code == .leave,
       is_seldom = o.code == .label and o.traits & .seldom != .none,
+      is_way = o.code == .way or o.code == .last_way,
     ) else {
       return false
     }

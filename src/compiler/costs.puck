@@ -23,12 +23,14 @@ import Cores
 import Instructions
 import Linker
 import Lists
+import Notes
 import Operations
 import Pages
 import Pipelines
 import Pir
 import Spans
 import Supplies
+import Views
 
 const nowhere: u32 = Pir.nowhere
 const deepest: u32 = 4096
@@ -98,6 +100,7 @@ export struct Block {
   count: u32 = 0
   jumps: u32 = nowhere     // Where the jump at its end goes,
   falls: u32 = nowhere     // and what comes else.
+  arms: Spans.Span = Spans.Span()  // Where a jump through a table at its end can go, in [Cost.arms].
   loop: u32 = 0            // The loop that begins here, from 1.
   way: u32 = 0             // The state that waits to go on here, from 1.
   seen: u32 = 0
@@ -111,6 +114,10 @@ export struct Block {
   guessed: bool = false
   seldom: bool = false
 }
+
+/// A place to which a jump through a table can go: the block, how often it does so in parts of 2^31, and the number of
+/// that among the jumps with a share, from 1, or 0 for the one that it goes to most often.
+export struct Arm { to: u32 share: u32 = 0 number: u32 = 0 }
 
 /// A loop of a function.
 export struct Loop {
@@ -200,6 +207,7 @@ export struct Cost {
   splits: Lists.List(Split)
   rows: Lists.List(Row)
   blocks: Lists.List(Block)
+  arms: Lists.List(Arm)
   loops: Lists.List(Loop)
   graphs: Lists.List(Graph)
   order: Lists.List(u32)
@@ -597,11 +605,60 @@ positional fn graph(c: &Cost, place: u32) -> Graph {
   return made
 }
 
+// The byte of the function at [offset] to which the distance [nth] of a table leads.
+positional fn arm_at(c: &Cost, offset: u32, ways: Notes.Ways, nth: u32) -> u32 {
+  let at = u64(offset) + ways.at + u64(nth) * ways.each
+  let bits = Views.read_number(c.text[at..] else "", 0, ways.each, 0u32)
+  return ways.at - bits else nowhere
+}
+
+// The places to which the jump at [here] goes through the table [ways], each once and as places in the code, and how often
+// by what was [told].
+positional fn arms_of(c: &Cost, offset: u32, ways: Notes.Ways, told: [Linker.Told], here: u32) -> Spans.Span {
+  let from = c.arms.count
+  for nth in 0..ways.count {
+    let to = c.arm_at(offset, ways, nth)
+    let had = c.arms.used()[from..] else []
+    if any(for one in had { one.to == to }) { continue }
+    c.room.push(&c.arms, Arm(to = to))
+  }
+  let span = Spans.since(at = from, end = c.arms.count)
+  let arms = span.writable_of(c.arms.used()) else { return span }
+  var is_said = false
+  for one in told {
+    if one.mark != .often or one.at != here { continue }
+    let to: u32 = wrap(one.number)
+    for k in 0..length(arms) {
+      if arms[k].to != to { continue }
+      arms[k].share = min(sat(arms[k].share + u32(one.number >> 32)), u32(always))
+      is_said = true
+    }
+  }
+  var most: u64 = 0
+  for k in 0..length(arms) {
+    // Where nobody counted, all are alike.
+    if not is_said { arms[k].share = u32(always / max(length(arms), 1)) }
+    if arms[k].share > (arms[most] else Arm(to = 0)).share { most = k }
+  }
+  for k in 0..length(arms) {
+    if k == most { continue }
+    c.room.push(&c.shares, arms[k].share)
+    arms[k].number = c.shares.count
+  }
+  return span
+}
+
+// Where [b] leads as its way [side]: by its jump, behind it, or through its table.
+positional fn behind(c: &Cost, b: Block, side: u32) -> u32 {
+  if side < 2 { return if side == 0 then b.jumps else b.falls }
+  return (b.arms.get(c.arms.used(), side - 2) else Arm(to = nowhere)).to
+}
+
 positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let own = c.placed[place] else { return Graph() }
   let offset = own.offset
   let size: u32 = wrap(length(own.piece.bytes))
-  let end: u32 = sat(offset + size)
+  let end: u32 = sat(offset + Linker.code_bytes(own.piece))
   let mark = c.work_arena.mark()
   // The instructions, and where blocks begin.
   let first_row = c.rows.count
@@ -636,6 +693,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let seldom: &[bool] = c.work.zeros(u64(size) + 1)
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
   let lines: &[u32] = c.work.zeros(u64(size) + 1)
+  let tables: &[u64] = c.work.zeros(u64(size) + 1)
   if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
@@ -649,6 +707,12 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     if one.mark == .guessed { guessed[one.at] = true else { continue } }
     if one.mark == .seldom { seldom[one.at] = true else { continue } }
     if one.mark == .width { widths[one.at] = number else { continue } }
+    if one.mark == .missed { wrong[one.at] = number else { continue } }
+    if one.mark == .ways {
+      tables[one.at] = one.number else { continue }
+      let ways = Notes.ways_at(one.number)
+      for nth in 0..ways.count { starts[c.arm_at(offset, ways, nth)] = true else { break } }
+    }
   }
   // Prices. A comparison takes the jump behind it with it.
   var line: u32 = 0
@@ -696,7 +760,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     let row = &c.rows.used()[first_row + k] else { break }
     let step = &row.step
     let next_at: u32 = sat(step.next - offset)
-    let ends = step.is_last() or step.is_jump()
+    let ends = step.is_last() or step.is_jump() or step.is_way()
     let is_end = k + 1 == count or ends or (starts[next_at] else true)
     if not is_end { continue }
     let head = c.rows.used()[first_row + from] else { break }
@@ -709,7 +773,12 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     made.faults = step.is_last() and not made.returns
     let to: i64 = wrap(Instructions.target(of = step) - offset)
     if step.is_jump() and to >= 0 and to < size { made.jumps = u32(to) }
-    let falls = not step.is_last() and not (step.is_jump() and not made.asks) and k + 1 < count
+    let goes = step.is_last() or step.is_way() or (step.is_jump() and not made.asks)
+    let falls = not goes and k + 1 < count
+    if step.is_way() {
+      made.arms = c.arms_of(offset, Notes.ways_at(tables[here] else 0), told, here)
+      made.wrong = wrong[next_at] else 0
+    }
     if falls { made.falls = next_at }
     made.guessed = guessed[here] else false
     made.seldom = seldom[head_at] else false
@@ -727,6 +796,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     let one = &c.blocks.used()[k] else { break }
     if one.jumps != nowhere { one.jumps = sat((block_at[one.jumps] else 0) - 1) }
     if one.falls != nowhere { one.falls = sat((block_at[one.falls] else 0) - 1) }
+    let arms = one.arms.writable_of(c.arms.used()) else { continue }
+    for nth in 0..length(arms) { arms[nth].to = sat((block_at[arms[nth].to] else 0) - 1) }
   }
   // The order in which they run: each before those behind it, but for the ways back.
   let blocks = c.blocks.count - min(first, c.blocks.count)
@@ -750,8 +821,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     state[next.x - min(first, next.x)] = 1 else { continue }
     c.work.push(&waiting, (next.x, 1))
     let one = c.block(next.x)
-    for side in 0..2 {
-      let to = if side == 0 then one.jumps else one.falls
+    for side in 0..sat(one.arms.count + 2) {
+      let to = c.behind(one, side)
       if to == nowhere or to < first { continue }
       let last = before[to - first] else { continue }
       before[to - first] = c.work.put(&edges, Edge(from = next.x, next = last)) else { continue }
@@ -839,6 +910,12 @@ positional fn reached_in(c: &Cost, which: u32, loops: u32) -> [u32] {
     let b = c.block(own)
     let here = often[sat(own - loop.base)] else 0
     passed[sat(own - loop.base)] = true else { continue }
+    for arm in b.arms.each(c.arms.used()) {
+      if (passed[sat(arm.to - loop.base)] else true) { continue }
+      let before = often[arm.to - loop.base] else { continue }
+      often[arm.to - loop.base] = u32(min(sat(u64(before) + part_of(here, arm.share, 31)), always))
+    }
+    if b.arms.count != 0 { continue }
     let back_jumps = b.jumps != nowhere and (passed[sat(b.jumps - loop.base)] else false)
     let back_falls = b.falls != nowhere and (passed[sat(b.falls - loop.base)] else false)
     var jumps: u64 = always / 2
@@ -1027,6 +1104,10 @@ positional fn walk(
       c.go(&made, within, loop, nowhere, here)
       continue
     }
+    if b.arms.count != 0 {
+      c.go_ways(&made, within, loop, b, here, leaves)
+      continue
+    }
     let s = &c.state(here)[0] else { break }
     if not b.asks {
       if b.jumps != nowhere {
@@ -1106,6 +1187,37 @@ positional fn walk(
     }
   }
   return made
+}
+
+// Goes the ways of the jump through a table at the end of [b]: all of them for the longest time, and else the one that it
+// goes most often, or another one that is asked for. Nobody foresees some of them, whichever it is.
+positional fn go_ways(c: &Cost, made: &Walked, within: u32, loop: Loop, b: Block, way: u32, leaves: bool) {
+  let last = c.rows.get(wrap(b.first + b.count - 1)) else { return }
+  if let s = &c.state(way)[0] {
+    // Every switch says how often ([Crossroads]).
+    Pipelines.expect_way(&c.machine, &s, missed_of(b.wrong))
+  }
+  var asked: u32 = 0
+  for k in 0..b.arms.count {
+    let arm = b.arms.get(c.arms.used(), k) else { break }
+    if arm.number == 0 { continue }
+    if not c.longest { c.add(c.met, arm.number) }
+    if c.is_flipped(arm.number) { asked = arm.number }
+  }
+  for k in 0..b.arms.count {
+    let arm = b.arms.get(c.arms.used(), k) else { break }
+    if not c.longest and arm.number != asked { continue }
+    if not leaves and within != 0 and not c.is_inside(loop, arm.to) {
+      made.dropped = true
+      if not c.longest { continue }
+      continue
+    }
+    let on = c.copy(way)
+    let own = &c.state(on)[0] else { break }
+    Pipelines.goes(&c.machine, &own, last.step.at)
+    c.go(&made, within, loop, arm.to, on)
+  }
+  c.drop(way)
 }
 
 // Whether [to] lies in [loop] and all other places to which the ways from [first] on lead do not.
@@ -1895,10 +2007,8 @@ positional fn is_always(c: &Cost, loop: Loop, tests: u32, which: u32, only: bool
       c.waiting.count = min(c.waiting.count, mark)
       return false
     }
-    let jumps = own.jumps
-    let falls = own.falls
-    c.room.push(&c.waiting, jumps)
-    c.room.push(&c.waiting, falls)
+    let one = own
+    for side in 0..sat(one.arms.count + 2) { c.room.push(&c.waiting, c.behind(one, side)) }
   }
   return true
 }

@@ -50,6 +50,8 @@ export struct Operation {
   is_seldom: bool = false  /// whether what stands from here on seldom runs,
   /// and whether something lies in the frame or a saved register when it is reached. No part begins there.
   is_held: bool = false
+  /// Whether it is a way of the jump in front of it, and no instruction. So no frame is made or given back there.
+  is_way: bool = false
 }
 
 /// Operations that run one after another.
@@ -459,7 +461,7 @@ positional fn decide(w: &Ways, supply: &Supplies.Supply) {
     if all == 0 { continue }
     if row.own != 0 or buffers > 1 or parts > most_parts { sum = no_way }
     sum = min(sum + beside * u64(clamp(i64(parts) - 1, 0, most_parts)), no_way)
-    let is_open = k == 0 or not (row.in_loop or w.at(row.first).is_held)
+    let is_open = k == 0 or not (row.in_loop or w.at(row.first).is_held or w.at(row.first).is_way)
     let one = if is_open then alone(row) else no_way
     // One that costs the same begins as late as it can, but at the start of the function rather than behind that.
     // Where every way that returns needs a frame, one for all of them is made once: several are more code, and spare
@@ -487,7 +489,9 @@ positional fn head_of(w: &Ways, k: u32, touches: bool) -> u32 {
   if any(for one in w.blocks.used() { (one.goes == k or one.falls == k) and one.order >= own.order }) {
     return own.first
   }
-  let first = first(for i: u32 in own.first..own.last where w.at(i).needs != 0) else own.last
+  // A way belongs to the jump in front of it.
+  let last = if w.at(own.last).is_way then max(own.last, 1) - 1 else own.last
+  let first = first(for i: u32 in own.first..last where w.at(i).needs != 0) else last
   let start = if starts.is_label and own.first < own.last then own.first + 1 else own.first
   return if touches then start else max(first, start)
 }
@@ -533,7 +537,7 @@ export positional fn find(w: &Ways, touches: bool, supply: &Supplies.Supply) -> 
     let i: u32 = wrap(length(part) - 1 - back)
     let own = w.at(i)
     let mine = w.part_at(i)
-    if mine == 0 or own.needs != 0 or own.is_label or (not own.falls and own.goes == nowhere) { continue }
+    if mine == 0 or own.needs != 0 or own.is_label or own.is_way or (not own.falls and own.goes == nowhere) { continue }
     if own.falls and not w.leaves(mine, u64(i) + 1) { continue }
     if own.goes != nowhere and not w.leaves(mine, own.goes) { continue }
     done[i] = true else { return false }

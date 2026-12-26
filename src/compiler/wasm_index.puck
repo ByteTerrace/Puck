@@ -10,6 +10,7 @@ import WasmRules
 // more than the instruction.
 const lines: [u8] = """
 unreachable 00 * _; block 02 * _; loop 03 * _; if 04 * _; else 05 * _; end 0B * _; br 0C * _; br_if 0D * _;
+br_table 0E * _;
 return 0F * _; call 10 * _; call_indirect 11 * _; drop 1A * _; select 1B * _;
 local.get 20 * _; local.set 21 * _; local.tee 22 * _; global.get 23 * _; global.set 24 * _;
 i32.load 28 l i; i64.load 29 l l; f32.load 2A l f; i32.load8_s 2C l i; i32.load8_u 2D l i; i32.load16_s 2E l i;

@@ -2195,10 +2195,26 @@ export positional fn variant(c: &Checking.Checking, node: u32, found: Checking.F
   } else {
     // What is no variable is worked out once, before all arms.
     if not is_variable { of = kept_apart(&c, found) }
-    if not Payloads.is_one(&c, of.type) { return Subject(of = of, one = Records.leaf(&c, of, 0)) }
+    if not Payloads.is_one(&c, of.type) {
+      return Subject(of = of, one = as_variant(&c, of.type, Records.leaf(&c, of, 0)))
+    }
     tag = Payloads.tag(&c, of)
   }
-  return if c.goes_on() then Subject(of = of, one = Records.leaf(&c, kept_apart(&c, tag), 0)) else Subject()
+  if not c.goes_on() { return Subject() }
+  let one = Records.leaf(&c, kept_apart(&c, tag), 0)
+  return Subject(of = of, one = if found.gives == .sampled then one else as_variant(&c, of.type, one))
+}
+
+// The number [one] of a variant of the enum [type], with a step that says between which numbers those lie: a jump through a
+// table asks for no other. Of a few variants no table is made.
+positional fn as_variant(c: &Checking.Checking, type: u32, one: Checking.Found) -> Checking.Found {
+  let all = c.variants(type)
+  if length(all) < Matches.least_told or one.gives != .value or not one.kind.is_integer() { return one }
+  var range = Bounds.nothing
+  for variant in all { range = range.join(Bounds.exactly(c.limit_of(variant.number))) }
+  var own = one
+  own.value = c.draft.prove(one.value, range, true, nowhere)
+  return own
 }
 
 // The numbers of [found] as those of a new variable.

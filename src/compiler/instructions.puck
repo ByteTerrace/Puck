@@ -144,6 +144,7 @@ const lines = [
   "j$c t4 0F80+1 >?",
   "jmp t1 EB >",
   "jmp t4 E9 >",
+  "jmp m8 FF/4 >",
   "jrcxz t1 E3 >?",
   "call t4 E8 >*!",
   "call m8 FF/2 >*!",
@@ -821,8 +822,11 @@ export fn is_conditional(of: Step) -> bool {
 /// Whether [of] goes to another place in the code, always or under a condition.
 export fn is_jump(of: Step) -> bool {
   let name = name_of(of)
-  return name == jump or name == jump_if or name == jump_at_none
+  return (name == jump and of.opcode != 0xFF) or name == jump_if or name == jump_at_none
 }
+
+/// Whether [of] goes to the address that a register or memory has.
+export fn is_way(of: Step) -> bool { return name_of(of) == jump and of.opcode == 0xFF }
 
 /// Whether [of] calls a function, by its place or through a register or memory.
 export fn is_call(of: Step) -> bool { return name_of(of) == call }

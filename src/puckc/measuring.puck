@@ -22,6 +22,7 @@ import Bytes
 import Checking
 import Columns
 import Commands
+import Crossroads
 import Decided
 import Excerpts
 import Inliner
@@ -252,7 +253,8 @@ struct Work {
   near: bool           // Whether the records of each loop are to stay in the first cache,
   turns: u32           // and how many times a sample then takes its two loops, or else once.
   board: bool          // Whether each row is one line.
-  order: Order         // Which calls go elsewhere than the inliner has them.
+  order: Order         // Which calls go elsewhere than the inliner has them,
+  ways: Crossroads.Asked         // and how jumps with many ways go if not as the compiler would have them.
   core: i32            // The processor that the thread stays on, or -1.
   is_preferred: bool
   // By event the address of what says its counter, and the number of that from 1 on, or 0 for one that nobody counts.
@@ -323,6 +325,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if callee == "" { return Usage.unknown(command = "measure", option = one) }
       at += 2
       w.order = Order(caller = caller, callee = callee, side = if one == "--inside" then .inside else .apart)
+    } else if one == "--ways" {
+      let next = (words[at] else Shell.Path()).text
+      at += 1
+      w.ways = if next == "flat" then .flat
+          else if next == "bytes" then .bytes
+          else if next == "search" then .search
+          else .usual
+      if w.ways == .usual { return Usage.unknown(command = "measure", option = one) }
     } else if one == "--decisions" {
       let path = (words[at] else Shell.Path()).text
       at += 1
@@ -758,6 +768,7 @@ positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]
   order.caller = w.order.caller
   order.callee = w.order.callee
   order.side = w.order.side
+  b.code.desk.linker.target.ways = w.ways
   var is_made = is_begun and b.make(&m.system, &cases, &took, w.baseline, &told) and b.lay_out(&cases, &told)
   if is_made and order.side != .none and order.met == 0 {
     told.write("the inliner met no such call that can go in or stay")

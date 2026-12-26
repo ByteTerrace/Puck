@@ -69,9 +69,40 @@ export struct Placed {
   field: u32
 }
 
+/// A table behind the code of a function: for each of its ways how many bytes the label of that lies in front of the
+/// table, in two bytes, or in four if [is_long]. The numbers of [ways] choose among them. If [by_bytes] they stand
+/// behind the distances, a byte each, and else there is a distance for each of them.
+///
+/// Distances count from the table, so nobody who loads the code has to change them, and it can lie anywhere. They lead
+/// back, since all tables stand behind all code, and mostly fit two bytes. The table lies beside the code and not among
+/// the constants, so that it is a part of the function, wherever that is placed, kept or found equal to another one.
+export struct Table { ways: [u32] arms: u32 by_bytes: bool = false is_long: bool = false at: u32 = 0 }
+
+/// The bytes of each distance.
+export positional fn each_of(t: Table) -> u32 in 2..=4 { return if t.is_long then 4 else 2 }
+
+/// How many distances [t] has.
+export positional fn distances(t: Table) -> u32 in 0..=most_distances {
+  return clamp(if t.by_bytes then t.arms else length(t.ways))
+}
+
+// More than [Pir.most_ways].
+const most_distances: u32 = 1 << 20
+
+/// How many bytes it takes.
+export positional fn bytes_of(t: Table) -> u32 {
+  return t.distances() * t.each_of()
+      + (if t.by_bytes then min(u32(min(length(t.ways), most_distances)), most_distances) else 0)
+}
+
+// The row of a note that stands for no instruction: a way of the jump through a table in front of it.
+const way: u16 = Instructions.no_row
+
 /// The code of a function.
 export struct Finished {
-  length: u32
+  length: u32          /// With its tables,
+  code: u32            /// and without them.
+  is_far: bool         /// Whether a table has a distance that it has no room for, and there is no code.
   line: u32            /// What its first byte has to lie on a multiple of: 16, or 64 if a loop asks for it.
   wrong: u32           /// If not 0, the note before this one fits no row or leads nowhere, and there is no code.
 }
@@ -385,7 +416,7 @@ const most_behind: u64 = 8
 positional fn is_unread(notes: [Note], from: u64, left: &Left) -> bool {
   for k in from..min(sat(from + most_ahead), length(notes)) {
     let n = notes[k]
-    if n.what == .jump { return n.row == jmp }
+    if n.what == .jump { return n.row == jmp or n.row == way }
     if n.what == .sign { return not tells(&left, n) }
     if n.what != .instruction { continue }
     let r = Instructions.rows[n.row] else { return false }
@@ -500,14 +531,22 @@ positional fn weight(notes: [Note], placed: &[Placed], first: u32, last: u32, fr
 }
 
 /// Writes the code of [notes] to [to], and to [placed] where that of each lies. A [vexed] function has VEX wherever
-/// there is a form with it. In [labels], which has room for each, it keeps the notes that bind them.
-export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], labels: &[u32]) -> Finished {
+/// there is a form with it. In [labels], which has room for each, it keeps the notes that bind them. Behind the code
+/// come the [tables], which learn where.
+export fn assemble(
+  notes: [Note],
+  vexed: bool,
+  to: &[u8],
+  placed: &[Placed],
+  labels: &[u32],
+  tables: &[Table],
+) -> Finished {
   let count = min(length(notes), length(placed))
   let t = stack(Tape)
   t.to = to
   let left = stack(Left)
   left.sign = Instructions.no_register
-  var made = Finished(length = 0, line = 16, wrong = 0)
+  var made = Finished(length = 0, code = 0, is_far = false, line = 16, wrong = 0)
   for n in notes[0..count] { if n.what == .jump and n.label < length(labels) { labels[n.label] = wanted } }
   for i in 0..count {
     let n = notes[i]
@@ -532,7 +571,8 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       let beside = t.put_note(&left, n, vexed) else { return made }
       field = sat(beside - begins)
     }
-    placed[i] = Placed(at = begins, size = if n.what == .jump then 2 else sat(t.used - begins), field = field)
+    let is_jump = n.what == .jump and n.row != way
+    placed[i] = Placed(at = begins, size = if is_jump then 2 else sat(t.used - begins), field = field)
   }
   var raw = t.used
   // Every jump takes its place, until none is too short for its distance.
@@ -566,6 +606,11 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       let n = notes[i]
       if n.what != .jump { continue }
       made.wrong = i + 1
+      if n.row == way {
+        let there = labels[n.label] else { return made }
+        if (notes[there] else Note()).what != .bind { return made }
+        continue
+      }
       let place = labels[n.label] else { return made }
       if place >= count or notes[place].what != .bind or notes[place].label != n.label { return made }
       if placed[i].size == 2 and not is_small(i64(placed[place].at) - placed[i].at - 2) {
@@ -574,6 +619,17 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       }
     }
     if not grown { break }
+  }
+  made.code = made.length
+  for k in 0..length(tables) {
+    let own = &tables[k]
+    if not any(for n in notes[0..count] { is_way_of(n, k) }) {
+      own.at = 0
+      continue
+    }
+    let past = made.length % 4
+    own.at = sat(made.length + (if past == 0 then 0 else 4 - past))
+    made.length = sat(own.at + bytes_of(own))
   }
   if made.length > length(to) { return made }
   // The instructions move up to their places, the last one first, and the jumps and the gaps come between them.
@@ -590,6 +646,8 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
         let code = idle[rest - 1] else { return made }
         t.put_number(code, u8(rest))
       }
+    } else if n.what == .jump and n.row == way {
+      continue
     } else if n.what == .jump {
       let place = labels[n.label] else { return made }
       n.number = i64(if place < count then placed[place].at else 0) - p.at - p.size
@@ -605,11 +663,91 @@ export fn assemble(notes: [Note], vexed: bool, to: &[u8], placed: &[Placed], lab
       }
     }
   }
+  // Between the code and a table, and behind one, stands what stops who gets there.
+  for at in made.code..made.length { to[at] = 0xCC else { break } }
+  for k in 0..length(tables) {
+    let own = tables[k]
+    if own.at == 0 { continue }
+    let ways = own.ways
+    let last = distances(own)
+    let each = each_of(own)
+    for i in 0..count {
+      let n = notes[i]
+      if not is_way_of(n, k) { continue }
+      let place = labels[n.label] else { return made }
+      let past = own.at - (if place < count then placed[place].at else 0) else { return made }
+      if not own.is_long and past > greatest(u16) {
+        made.is_far = true
+        return made
+      }
+      for nth: u32 in 0..last {
+        let which = if own.by_bytes then nth else (ways[nth] else 0)
+        let own_nth: u32 = wrap(n.number)
+        if which != own_nth { continue }
+        t.used = sat(own.at + nth * each)
+        t.put_number(past, u8(each))
+      }
+    }
+    if not own.by_bytes { continue }
+    t.used = sat(own.at + last * each)
+    for one in ways { t.put(u8(one & 0xFF)) }
+  }
   made.wrong = 0
   return made
 }
 
+// Over so many bytes as two of a distance cannot say there is no code, but with four there is.
+example {
+  let notes: &[Note] = stack([Note; 6600])
+  notes[0] = Note(label = 0, what = .jump, row = way, member = 1)
+  notes[1] = Note(label = 0, what = .bind)
+  // Ten bytes each.
+  for k in 2..6600 { notes[k] = Note(number = i64(k) << 40, what = .load, a = 1) }
+  let to = stack([u8; 66100])
+  let placed = stack([Placed; 6600])
+  for is_long in stack([false, true]) {
+    let tables = stack([Table(ways = stack([0u32]), arms = 1, is_long = is_long)])
+    let labels = stack([u32; 1])
+    let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
+    if made.is_far == is_long { return false }
+    if is_long and (tables[0].at < 65980 or (load(u32, to[tables[0].at..]) else 0) != tables[0].at) { return false }
+  }
+  true
+}
+
+// Whether [n] is a way of the table [table].
+positional fn is_way_of(n: Note, table: u64) -> bool { return n.what == .jump and n.row == way and n.disp == table }
+
 example { size(Note) == 32 }
+
+// Three ways of which the second one has all numbers but two, once with a distance for each number and once with a byte.
+example {
+  let ways = stack([0u32, 1, 1, 2, 1])
+  for by_bytes in stack([false, true]) {
+    let notes: &[Note] = stack([
+      Note(number = 0, label = 0, what = .jump, row = way),
+      Note(number = 1, label = 1, what = .jump, row = way),
+      Note(number = 2, label = 2, what = .jump, row = way, member = 1),
+      Note(label = 0, what = .bind),
+      Note(row = ret),
+      Note(label = 1, what = .bind),
+      Note(row = ret),
+      Note(label = 2, what = .bind),
+      Note(row = ret)
+    ])
+    let to = stack([u8; 64])
+    let placed = stack([Placed; 9])
+    let tables = stack([Table(ways = ways, arms = 3, by_bytes = by_bytes)])
+    let labels = stack([u32; 3])
+    let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = labels, tables = tables)
+    // Three returns and a byte that nobody runs, and then the distances from byte 4 back to 0, 1 and 2.
+    if made.wrong != 0 or made.is_far or made.code != 3 or tables[0].at != 4 { return false }
+    let far: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 3, 0, 2, 0, 3, 0]
+    let near: [u8] = [0xC3, 0xC3, 0xC3, 0xCC, 4, 0, 3, 0, 2, 0, 0, 1, 1, 2, 1]
+    if to[0..min(made.length, 64)] != (if by_bytes then near else far) { return false }
+  }
+  true
+}
 
 // add rax, qword ptr [rbp + rcx], with the base and the index in each other's place; and a loop of add ecx, -1; jne; jmp.
 example {
@@ -622,7 +760,7 @@ example {
   ])
   let to = stack([u8; 64])
   let placed = stack([Placed; 5])
-  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]))
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]), tables = [])
   made.wrong == 0 and made.length == 11 and placed[2].at == 4
   load(u64, to) == 0x75FFC18329040348
   to[8] == 0xFB and to[9] == 0xEB and to[10] == 0xF9
@@ -640,7 +778,14 @@ property(is_shorter: bool) {
   notes[last] = Note(what = .jump, row = first_of("j$c"), member = 5)
   let placed = stack([Placed; 14])
   let to = stack([u8; 128])
-  let made = assemble(notes = notes[0..last + 1], vexed = false, to = to, placed = placed, labels = stack([u32; 1]))
+  let made = assemble(
+    notes = notes[0..last + 1],
+    vexed = false,
+    to = to,
+    placed = placed,
+    labels = stack([u32; 1]),
+    tables = [],
+  )
   made.wrong == 0 and made.line == 64
   placed[0].size == 6 and placed[2].at == (if is_shorter then 16 else 32)
 }
@@ -655,7 +800,7 @@ example {
   ])
   let to = stack([u8; 64])
   let placed = stack([Placed; 4])
-  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]))
+  let made = assemble(notes = notes, vexed = false, to = to, placed = placed, labels = stack([u32; 1]), tables = [])
   made.wrong == 0 and made.length == 7 and placed[1].at == 2
 }
 

@@ -127,7 +127,7 @@ export struct Row {
   gives: u32           // and how many a call has
   params: u32          // the first lane of what a loop carries
   yes: u32             // the step where a loop begins a turn, or a branch goes on if its condition holds
-  no: u32              // where a branch goes on if not
+  no: u32              // where a branch goes on if not, or a switch for a number past those in [sources]
   after: u32           // the step behind its regions
   owner: u32           // the branch or the loop whose region it ends
   target: u32          // the function that a call goes to, or [Pir.nowhere] for one that takes more than [goes_in]
@@ -135,7 +135,7 @@ export struct Row {
   is_deep: bool        // whether [broad] leaves the step to [deep]
   first_whole: bool    // and whether the first two operands have no sign there
   second_whole: bool
-  sources: Spans.Span    // the lanes that it reads, in [Run.sources]
+  sources: Spans.Span    // the lanes that it reads, or the steps where a switch goes on, in [Run.sources]
 }
 
 /// How [quick] runs a step. It does only what it surely does right: a step of another kind has [How.other], and one
@@ -194,6 +194,7 @@ export enum How: u8 {
   // apart from [Quick.a] and [Quick.b]: else every step would load both words.
   take_wide = 48       // of [Quick.c], as [How.take], with the upper words of both ends in [Quick.first] and [Quick.second]
   shift_down_wide = 49  // of [Quick.c], by [Quick.first]
+  switch = 50          // to one of the steps from [Quick.first] on
 }
 
 /// A step as [quick] reads it, in 64 bytes. [a], [b], [c] and [to] are lanes as in [Row]. Where a step leads elsewhere,
@@ -439,6 +440,23 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
       let is_indexed = step.traits & .indexed == .indexed
       row.b = if is_indexed then (places[region.params.at] else 0) else row.a
       row.params = places[u64(region.params.at) + (if is_indexed then 1 else 0)] else 0
+    } else if op == .switch {
+      let firsts = stack(Lists.List(u32))
+      var number = step.region
+      while number != 0 bound Pir.most_ways else { return false } {
+        let region = b.regions[number] else { return false }
+        if not Growable.push(to = &firsts, item = region.first, from = &from) { return false }
+        let last = &rows[wrap(region.end - 1)] else { return false }
+        last.owner = k
+        row.no = region.first
+        number = region.beside
+      }
+      row.sources.at = r.sources.count
+      for one in numbers {
+        let first_step = firsts.get(one) else { return false }
+        if not Growable.push(to = &r.sources, item = first_step, from = &from) { return false }
+      }
+      row.sources.count = wrap(r.sources.count - row.sources.at)
     } else if op == .next {
       // Without a condition it asks the count of the turns, which is not zero there.
       let owner = &rows[row.owner] else { return false }
@@ -625,10 +643,15 @@ positional fn plan_way(q: &Quick, row: &Row, rows: &[Row], sources: [u32], at: u
   let op = row.op
   let from = row.sources
   let owner = rows[row.owner] else { return }
-  if op != .vector and op != .yield and op != .branch and op != .loop and op != .next { return }
+  let leads = op == .branch or op == .switch or op == .loop or op == .next
+  if op != .vector and op != .yield and not leads { return }
   q.first = from.at
   q.second = from.count
-  if op == .branch {
+  if op == .switch {
+    q.how = .switch
+    q.a = row.a
+    q.to = row.no
+  } else if op == .branch {
     q.how = .branch
     q.a = row.a
     q.c = row.yes
@@ -893,6 +916,11 @@ positional fn quick(
       }
       branch {
         here = if x != 0 then row.c else row.to
+        wrap(ran += 1)
+        continue
+      }
+      switch {
+        here = if x < row.second then (sources[row.first + x] else row.to) else row.to
         wrap(ran += 1)
         continue
       }
@@ -1809,6 +1837,8 @@ positional fn passes(r: &Run, row: &Row) -> Stop {
   } else if op == .branch {
     if length(r.seen) != 0 { r.saw_condition(at, x != 0, true) }
     next = if x != 0 then row.yes else row.no
+  } else if op == .switch {
+    next = if x < row.sources.count then (sources[u64(row.sources.at) + x] else row.no) else row.no
   } else if op == .vector {
     copy(lanes, sources, row.sources, row.to)
   } else if op == .loop {

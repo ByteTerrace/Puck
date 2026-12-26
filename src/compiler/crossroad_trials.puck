@@ -1,0 +1,266 @@
+/// Plays searches that are drawn, as they are and as the passes leave them, in the [Interpreter]: where [Crossroads]
+/// makes a [Pir.Op.switch] of the branches, that goes where they went. So the numbers of its table are held to the
+/// questions themselves, without a processor. What the text and the [Verifier] take for a switch stands here too.
+module CrossroadTrials
+import Arenas
+import Backend
+import Crossroads
+import Evaluator
+import Interpreter
+import Kinds
+import Lists
+import OperatorRules
+import Pir
+import PirText
+import Rules
+import Selection
+import SplitMix64
+import Supplies
+import Texts
+import Verifier
+
+const most: u32 = 40
+const edge: i64 = 1 << 30
+
+// A search over [count] stretches of numbers of [kind], of which each begins at one of [starts]. They lead to [arms]
+// arms. A chain asks for the first number of each alone, one after the other.
+struct Search {
+  kind: Kinds.Kind = .none
+  starts: [i64 in -edge..=edge; most]
+  count: u32 in 0..=most
+  arms: u32
+  chain: bool
+  signed: bool
+  names: u32
+}
+
+positional fn put(w: &Texts.Writer, before: [u8], number: T, behind: [u8]) where T in u32, i64 {
+  w.write(before)
+  w.write(Texts.decimal(number, stack([u8; Texts.longest_number])))
+  w.write(behind)
+}
+
+// Writes what the arm of the stretch [nth] works out, and that it gives it.
+positional fn put_arm(s: &Search, w: &Texts.Writer, nth: u32) {
+  let arm = (nth * 7) % max(s.arms, 1)
+  wrap(s.names += 1)
+  let own = s.names
+  put(&w, "%n", own, " = const u32 ")
+  put(&w, "", sat(arm + 1000), "\n")
+  put(&w, "%a", own, " = mul.wrap %x, ")
+  put(&w, "%n", own, "\n")
+  put(&w, "%b", own, " = xor ")
+  put(&w, "%a", own, ", ")
+  put(&w, "%n", own, "\n")
+  put(&w, "%d", own, " = rotl ")
+  put(&w, "%b", own, ", %three\n")
+  put(&w, "yield %d", own, "\n")
+}
+
+positional fn put_search(s: &Search, w: &Texts.Writer, from: u32, end: u32, is_root: bool) depth most + 1 bound 4096 {
+  if sat(end - from) <= 1 {
+    s.put_arm(&w, from)
+    return
+  }
+  wrap(s.names += 1)
+  let own = s.names
+  let half = if s.chain then from + 1 else from + sat(end - from) / 2
+  let from_here: i64 = s.starts[if s.chain then from else half] else 0
+  put(&w, "%c", own, " = const ")
+  w.write(s.kind.name())
+  put(&w, " ", from_here, "\n")
+  put(&w, "%t", own, if s.chain then " = eq %k, " else " = lt %k, ")
+  put(&w, "%c", own, "\n")
+  put(&w, "%r", own, " = if guessed ")
+  put(&w, "%t", own, " -> (u32) {\n")
+  s.put_search(&w, from, half, false)
+  w.write("} else {\n")
+  s.put_search(&w, half, end, false)
+  w.write("}\n")
+  put(&w, if is_root then "return %r" else "yield %r", own, "\n")
+}
+
+// What the first function of [m] gives for the number with these [bits] and [x], or `none` if it does not come to its end.
+positional fn played(m: &Pir.Module, bits: u128, x: u32, from: &Arenas.Arena) -> u128? {
+  let mark = from.mark()
+  let run = stack(Interpreter.Run)
+  run.module = m
+  run.base = 4096
+  run.weight = 1
+  let is_open = run.open(from = &from.source)
+  let to = run.arguments(2, &from.source) else { return none }
+  if not is_open or length(to) < 2 { return none }
+  to[0] = bits
+  to[1] = x
+  run.left = 1 << 16
+  var stop = run.enter(0, &from.source)
+  if stop == .none { stop = run.go(&from.source) }
+  let answer = run.handed()[0] else 0
+  from.reset(mark)
+  return if stop == .done then answer else none
+}
+
+// Puts in [made], which was read from the same text as [m], the code that the passes leave of its function. Returns how
+// many switches that has, or `none` if something is wrong.
+positional fn pass(m: &Pir.Module, made: &Pir.Module, asked: Crossroads.Asked, supply: &Supplies.Supply) -> u32? {
+  let terms = stack(Lists.List(Rules.Term))
+  if Rules.read(text = OperatorRules.table, to = &terms, from = &supply.from) != none { return none }
+  let bench = stack(Backend.Bench)
+  bench.code.arena.over(stack([u8; 786432]))
+  bench.code.room.open(&bench.code.arena.source)
+  let body = stack(Pir.Body)
+  let f = m.functions.get(0) else { return none }
+  let target = Backend.Target(executable = false, platform = .win64, upper = false, ways = asked)
+  if not bench.passed(&m, Selection.index(&supply, &m), terms.used(), f, target, &body) { return none }
+  let rows = stack(Pir.begin(of = &made))
+  supply.push_all(&made.steps, body.steps)
+  supply.push_all(&made.values, body.values)
+  supply.push_all(&made.regions, body.regions)
+  supply.push_all(&made.operands, body.operands)
+  supply.push_all(&made.numbers, body.numbers)
+  supply.push_all(&made.names, body.names)
+  Pir.finish(of = &made, function = &rows)
+  if let first = &made.functions.used()[0] { first.take_code(rows) }
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not Verifier.verify(of = &made, told = &told, from = &supply.from) or supply.short { return none }
+  return u32(count(for step in body.steps where step.op == .switch))
+}
+
+const kinds: [Kinds.Kind] = [.u32, .i32, .u64, .i64, .u8, .i16]
+
+property(
+  seed: u64,
+  count: u32 in 2..=most,
+  arms: u32 in 1..=most,
+  which: u32 in 0..6,
+  wide: bool,
+  chain: bool,
+  asked: Crossroads.Asked,
+) {
+  let s = stack(Search)
+  s.kind = kinds[which]
+  s.count = count
+  s.arms = arms
+  s.chain = chain
+  s.signed = s.kind.is_signed()
+  // A `u8` has room for two numbers in each of 40 stretches.
+  let each: u64 = if wide and s.kind.bytes() > 1 then 40 else 3
+  var next: i64 in -edge..=edge = if s.signed then -60 else i64(SplitMix64.at(seed = seed, index = 99) % 4)
+  for k in 0..count {
+    s.starts[k] = next
+    next = clamp(next + 1 + i64(SplitMix64.at(seed = seed, index = k) % each))
+  }
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let w = stack(Texts.Writer(to = supply.zeros(65536)))
+  w.write("module m\n\nfn @main(%k: ")
+  w.write(s.kind.name())
+  w.write(", %x: u32) -> (u32) effect pure {\n%three = const u32 3\n")
+  s.put_search(&w, 0, count, true)
+  w.write("}\n")
+  let m = stack(Pir.Module)
+  let made = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  let is_read = PirText.read(source = w.written() else "", to = &m, told = &told, from = &kept.source)
+      and PirText.read(source = w.written() else "", to = &made, told = &told, from = &kept.source)
+  if not is_read { return false }
+  let switches = pass(&m, &made, asked, &supply) else { return false }
+  // One table has them all where they lie close together and nobody asked for none. In a search below zero the first
+  // stretch has no least number that a table could begin with.
+  switches == 0 or asked != .search
+  switches == 1 or asked == .search or wide or (s.signed and not chain) or count < 12 or arms < 12
+  var is_same = true
+  for k in 0..count {
+    for more in stack([-1i64, 0, 1, 2]) {
+      let number = if k + 1 == count and more == 2 then greatest(i32) else i256(s.starts[k]) + more
+      let bits = Evaluator.bits(
+        s.kind,
+        clamp(number, if s.signed then -60 else 0, if s.kind.bytes() == 1 then 255 else greatest(i32)),
+      )
+      let one = played(&m, bits, wrap(u32(seed)), &kept) else { return false }
+      let other = played(&made, bits, wrap(u32(seed)), &kept) else { return false }
+      is_same = is_same and one == other
+    }
+  }
+  is_same
+}
+
+// ---- The text of a switch
+
+const switch_text: [u8] = """
+module m
+
+fn @main(%k: u32, %x: u32) -> (u32) effect pure {
+  %a = const u32 5
+  %r = switch %k, [0, 1 x 3, 0, 2] -> (u32) {
+    yield %a
+  } or {
+    %b = add.wrap %x, %a
+    yield %b
+  } or {
+    yield %x
+  }
+  %s = xor %r, %a
+  return %s
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 131072]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = switch_text, to = &m, told = &told, from = &arena.source)
+  Verifier.verify(of = &m, told = &told, from = &arena.source)
+  let text = stack(Lists.List(u8))
+  PirText.write(to = &text, of = &m, from = &arena.source)
+  text.used() == switch_text[1..] or text.used() == switch_text
+  // The last region has the number 5 and all behind it.
+  for k in 0..9u32 {
+    let wanted: u128 = if k == 0 or k == 4 then 0 else if k < 4 then 105 ^ 5 else 100 ^ 5
+    played(&m, k, 100, &arena) == wanted
+  }
+  played(&m, greatest(u32), 100, &arena) == 100 ^ 5
+}
+
+struct Wrong { was: [u8] now: [u8] says: [u8] }
+
+const wrongs: [Wrong] = [
+  Wrong(was = "2] ->", now = "3] ->", says = "PIR07 "),
+  Wrong(was = "[0, 1 x 3, 0, 2]", now = "[]", says = "PIR07 "),
+  Wrong(was = "switch %k", now = "switch %t", says = "PIR04 "),
+  Wrong(was = "    yield %b\n", now = "    yield\n", says = "PIR06 "),
+  Wrong(was = "    yield %b\n", now = "    next %b\n", says = "PIR05 "),
+  Wrong(was = "xor %r, %a", now = "xor %r, %b", says = "PIR03 "),
+  Wrong(was = "effect pure", now = "effect gpu", says = "PIR08 ")
+]
+
+// A switch goes to one of its own regions whatever the number is, and gives what each of them does.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let front = "fn @main("
+  let starts = first(for k in 0..length(switch_text) where (switch_text[k..k + length(front)] else "") == front) else 0
+  let behind = switch_text[starts + length(front)..] else ""
+  let source = room.joined(["module m\n\nfn @main(%t: bool, ", behind])
+  for one in wrongs {
+    let at = first(for k in 0..length(source) where (source[k..k + length(one.was)] else "") == one.was) else {
+      return false
+    }
+    let rest = source[at + length(one.was)..] else ""
+    let text = room.joined([source[0..at], one.now, rest])
+    let m = stack(Pir.Module)
+    let told = stack(Texts.Writer(to = stack([u8; 512])))
+    if PirText.read(source = text, to = &m, told = &told, from = &arena.source) {
+      if Verifier.verify(of = &m, told = &told, from = &arena.source) { return false }
+    }
+    let said = told.written() else ""
+    if (said[0..length(one.says)] else "") != one.says { return false }
+  }
+  true
+}

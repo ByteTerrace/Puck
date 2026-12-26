@@ -566,9 +566,10 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
 - The table can be exported, also with functions that only its module can name. It cannot be exported if they take
   `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
 
-A call is a search among the elements, as in a [`match`](#match), with a call of each function at its end, so the
+A call asks which function it is as a [`match`](#match) asks for its arm, with a call of each function at its end, so the
 compiler can put short ones into the caller. Shaders have it too. Where few functions stand at many places a table of
-bytes says first which of them it is.
+bytes says first which of them it is. Of six functions or more that number then goes to its call by
+[one jump](#many-ways-from-one-number), so 4,096 places for 32 functions take 4,096 bytes and 64 more.
 
 ### A type left open
 
@@ -671,11 +672,44 @@ fn length_of(op: u8) -> u32 {
   of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
-- The order of the other arms changes nothing. The arm is searched with about as
-  many comparisons as the binary logarithm of the stretches of numbers. Up to 16
-  variants of an enum are tried in the order of the arms.
+- The order of the other arms changes nothing, neither what a `match` does nor
+  [what it costs](#many-ways-from-one-number).
 
 Text, `bool` and fixed-point numbers have no arms (`T030`).
+
+### Many ways from one number
+
+Code that goes one of many ways by a number is one jump through a table, or a few comparisons with a jump each,
+whichever [costs less](../src/compiler/crossroads.puck). It does not matter how it is written:
+
+```puck
+fn by_match(op: u8, x: u32) -> u32 {
+  match op & 7 { 0 { return x } 1 { return ~x } 2 { return x / 3 } 3 { return x / 5 } 4 { return x / 7 } 5 { return x / 9 } else { return 0 } }
+}
+fn by_chain(op: u8, x: u32) -> u32 {
+  let k = op & 7
+  if k == 0 { return x } else if k == 1 { return ~x } else if k == 2 { return x / 3 }
+  else if k == 3 { return x / 5 } else if k == 4 { return x / 7 } else if k == 5 { return x / 9 }
+  return 0
+}
+```
+
+- From about six arms on it is a table. The [price model](../src/compiler/costs.puck) of the lower target weighs that for
+  both, by how often each arm runs where a [`workload`](#what-a-function-usually-gets) says it, and else as if all were
+  alike. With fewer arms, or where the first question nearly always holds, comparisons cost less.
+- A chain gets one if each of its questions compares the same whole number of up to 64 bits with constants, by `==`, `!=`,
+  `<` and the like, also joined by `and`, `or` and `not`, and if nothing stands between two questions but what works out
+  numbers for them. At a call, a write, a loop or a question about another number the chain ends. What is behind it can be
+  a chain of its own.
+- Numbers that lie far apart are searched: a table has up to twelve places for each stretch of numbers, and may
+  always have 256. Where the halves of a search lie closer together, each can have a table.
+- A number that is known to be in the table goes there without a comparison: `code[at]` of bytes with an arm for each of
+  the 256, `op >> 4` of a byte, the variant of an enum. Any other one is compared once.
+- Where many numbers lead to few arms, up to 256, and a distance for each would take 512 bytes more, a table of bytes says
+  first which arm it is.
+- A choice that only gives one of a few numbers has no jump at all.
+
+Shaders have comparisons alone.
 
 ### A match as a value
 
