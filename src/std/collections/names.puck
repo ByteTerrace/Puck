@@ -1,11 +1,12 @@
-/// Numbers for names: the first text gets 0, and each new one the next. What is known by a name then lies in a list at
-/// that number, and two names are the same if their numbers are.
+/// Assigns consecutive numbers starting at zero to distinct byte strings. This is called interning. Use the numbers
+/// to index a parallel list or compare names from the same table.
 ///
 ///     let names = stack(Names.Names)
 ///     let key = names.number("width", &arena.source)
 ///     if key == Names.nowhere { return none }
 ///
-/// The names keep the views that they are given, and copy no text.
+/// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the
+/// table.
 module Names
 import Arenas
 import Growable
@@ -14,17 +15,19 @@ import Lists
 import Memory
 import MulCrc
 
-/// The names, by their numbers. If 0 is to mean no name, number the empty text first.
+/// A table of interned names in numbering order. To reserve zero for a missing name, intern the empty string first.
 export struct Names {
+  /// Borrowed byte strings indexed by name number. Leave their contents and order unchanged.
   texts: Lists.List([u8])
+  /// Maps text hashes to candidate numbers in [texts]. Maintain both fields through [number].
   index: Indexes.Index
 }
 
-/// The number that no name has: the source had no memory for one more.
+/// The reserved result when a new name cannot be stored.
 export const nowhere: u32 = greatest(u32)
 
-/// The number of the name [text], which stays readable for as long as these do, or [nowhere] if [from] has no memory.
-/// The names are then as they were.
+/// Returns the number for [text], assigning one if needed, or [nowhere] if [from] cannot grow the table. Keep newly
+/// stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew.
 export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 {
   let next: u32 in 0..=Indexes.most = n.texts.count else { return nowhere }
   let found = Growable.find_or_insert_text(
@@ -37,7 +40,7 @@ export positional fn number(n: &Names, text: [u8], from: &Memory.Source) -> u32 
     from = &from,
   ) else { return nowhere }
   if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
-    // A number without a text would be given again, to another name.
+    // Roll back the index insertion or the next name would reuse a number still mapped to this one.
     let _ = n.index.remove(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = (k) { k == next })
     return nowhere
   }
@@ -57,7 +60,7 @@ example {
 }
 
 example {
-  // Memory for the 16 slots of the index, and for no text.
+  // Enough memory for the initial 16 index slots but no text views.
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 136]))
   let names = stack(Names)
@@ -66,7 +69,7 @@ example {
 }
 
 example {
-  // The hashes of these two have the same high half, so only the texts themselves tell them apart.
+  // These hashes share their high 32 bits. Only a byte comparison can disambiguate them.
   let first = MulCrc.hash(data = "hdmi", seed = 0)
   first >> 32 == MulCrc.hash(data = "obta", seed = 0) >> 32
   let arena = stack(Arenas.Arena)
@@ -76,10 +79,11 @@ example {
   names.index.seed == 0
 }
 
-/// The number of the name [text], or `none` if these do not have it.
+/// Returns the number for [text], or `none` without inserting it.
 export positional fn find(n: &Names, text: [u8]) -> u32? {
   return n.index.find_text(text = text, same = (k) { (n.texts.get(k) else "") == text })
 }
 
-/// The name with [number].
+/// Returns the stored byte view for [number], or an empty string for an unknown number. An interned empty string
+/// gives the same result.
 export positional fn text(n: &Names, number: u32) -> [u8] { return n.texts.get(number) else "" }

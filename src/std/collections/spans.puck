@@ -1,7 +1,7 @@
-/// Some elements of a list that lie one after another.
+/// Spans identify consecutive elements by position and length, even if the storage moves.
 ///
-/// Many small groups are kept well in one large list: whoever has a group says where it begins and how many it has, and
-/// not the elements themselves. A [Span] stays right when the list grows and moves, and it can be saved.
+/// Store many small groups in one list and give each group a [Span]. It can be saved and survives appends and
+/// relocation. Inserting or removing elements earlier in the list can change which elements it names.
 ///
 ///     struct Order { name: [u8] parts: Spans.Span }
 ///
@@ -13,65 +13,65 @@
 ///     let own = order.parts.of(parts.used()) else { return none }
 ///     let third = order.parts.get(parts.used(), 2) else { return none }
 ///
-/// To change them, ask [writable_of] for them.
+/// Use [writable_of] to change the elements.
 ///
-/// Where the places count and not the elements, such as for a second list that goes by the same numbers, loop over them
-/// and ask whether one is among them:
+/// For a parallel list indexed by the same positions, iterate over the indices or test membership directly.
 ///
 ///     for place in order.parts.at..order.parts.end() { ... }
 ///     if order.parts.has(place) { ... }
 ///
-/// A span knows nothing of the list that it is meant for, nor whether it reaches past its end. That comes out where it
-/// is used.
-///
-/// The elements of a span are a view, so to find, to sort or to compare them call the functions of the module Views on
-/// what [of] gives, and count or sum them with a query. A list of its own for each group is a `Lists.List`, and what
-/// leads to what among numbered things is in the module Graphs, which keeps its ways as spans.
+/// A span stores no reference to its list. Check the bounds against the intended list with [of]. Use [Views] and
+/// [Sorts] on the corresponding views to search, compare or sort elements, or a query to count or sum them. Use
+/// [Lists.List] for independently growing groups. [Graphs] uses spans to group edges by source.
 module Spans
 
-/// The [count] elements from the place [at] on.
+/// A range of [count] elements starting at zero-based index [at].
 export struct Span { at: u32 = 0 count: u32 = 0 }
 
-/// Returns the span of what was put into a list since it had [at] elements, now that it has [end]. It is empty if the
-/// list has fewer than before.
+/// Returns the span appended between lengths [at] and [end], empty at [at] if the list shrank.
 export fn since(at: u32, end: u32) -> Span { return Span(at = at, count = sat(end - at)) }
 
-/// Returns the place behind the last element of [span]: where a group that follows it begins, and where a loop over its
-/// places stops. A span that would reach past the greatest `u32` ends there, as no list has an element at that place.
+/// Returns the exclusive end index of [span], capped at the largest `u32`. Use it as the upper bound of a loop or the
+/// start of the next group. No list can have an element at that maximum index.
 export fn end(span: Span) -> u32 { return sat(span.at + span.count) }
 
-/// Returns whether the element at [place] of a list is one of those that [span] names.
+/// Tests whether [place] is at least the start and less than the mathematical end of [span]. This checks the offset
+/// against the count even when [end] would saturate. It does not check any list.
 export fn has(span: Span, place: u32) -> bool { return place >= span.at and sat(place - span.at) < span.count }
 
-/// Returns the elements of [items] that [span] names, or `none` if [items] ends before the last of them.
+/// Returns a view of the entire [span], or `none` if either boundary exceeds the length of [items]. An empty span at
+/// the end fits.
 export fn of(span: Span, items: [T]) -> [T]? where T in any {
   return items[span.at..u64(span.at) + span.count] else none
 }
 
-/// Returns the same as [of], but no elements where that has `none`. It is for spans that are known to fit, such as
-/// those that the same code made: a span that does not would look like an empty one.
+/// Returns the elements of [span], or an empty view if the span does not fit. Use this for known valid spans. Use
+/// [of] to distinguish an invalid span from an empty one.
 export fn each(span: Span, items: [T]) -> [T] where T in any {
   return of(span = span, items = items) else items[0..0]
 }
 
-/// Returns what [of] does, as a view that the elements can be changed through.
+/// Returns a writable view of [span], or `none` if the entire span does not fit in [items]. For read-only access use
+/// [of].
 export fn writable_of(span: Span, items: &[T]) -> &[T]? where T in any {
   return items[span.at..u64(span.at) + span.count] else none
 }
 
-/// Returns the element at [index] of those that [span] names, as `Lists.get` does of a list: `none` if the span has no
-/// element there, or if [items] ends before it. `items[span.at + index]` would give the element of what comes next.
+/// Returns the element at relative [index], or `none` if outside [span] or [items]. Only that element must fit.
+/// Unlike `items[span.at + index]`, this cannot cross into the next group. As with [Lists.get], negative indices
+/// fail.
 export positional fn get(span: Span, items: [T], index: i64) -> T? where T in any {
   if index < 0 or index >= span.count { return none }
   return items[u64(span.at) + u64(index)] else none
 }
 
-/// Returns [span] without its first [count] elements, or an empty one if it has no more than those.
+/// Skips [count] elements of [span], returning an empty span if none remain. The start advances by the full amount
+/// even past the original end, saturating at the largest `u32`.
 export fn after(span: Span, count: u32) -> Span {
   return Span(at = sat(span.at + count), count = sat(span.count - count))
 }
 
-// Beside the elements that a loop finds by their places. Both ends may lie anywhere, also where a sum passes 32 bits.
+// Compare with explicit iteration, including ranges whose ends exceed 32 bits.
 property(items: [u16], at: u32, count: u32) {
   let span = Span(at = at, count = count)
   let all = span.each(items)
@@ -84,7 +84,7 @@ property(items: [u16], at: u32, count: u32) {
   for i in 0..length(own) { own[i] == items[u64(at) + i] }
 }
 
-// Beside sums of 64 bits, which no end of `u32` cuts short.
+// Use 64-bit sums as a reference so saturation cannot hide a boundary error.
 property(at: u32, count: u32, place: u32) {
   let span = Span(at = at, count = count)
   let behind = u64(at) + count
@@ -93,7 +93,7 @@ property(at: u32, count: u32, place: u32) {
   span.has(place) == (place >= at and u64(place) < behind)
 }
 
-// A loop over the places finds the elements that [of] gives, in their order, and [has] says so of each and of no other.
+// Check that iteration, [of] and [has] agree on exactly the same positions in order.
 property(items: [u16; 24], at: u32 in 0..=24, count: u32 in 0..=24) {
   let span = Span(at = at, count = count)
   let own = span.each(items)
@@ -108,7 +108,7 @@ property(items: [u16; 24], at: u32 in 0..=24, count: u32 in 0..=24) {
   for place in 0..64u32 { span.has(place) == (place >= at and place < at + count) }
 }
 
-// An element of a span is the one at its place in the list, and there is none before the first or behind the last.
+// Check relative indexing against absolute positions and both out-of-range neighbors.
 property(items: [u16], at: u32, count: u32, index: i64) {
   let span = Span(at = at, count = count)
   if index < 0 or index >= i64(count) or u64(at) + u64(index) >= length(items) { return span.get(items, index) == none }
@@ -116,7 +116,7 @@ property(items: [u16], at: u32, count: u32, index: i64) {
   span.get(items, index) == item
 }
 
-// What is written through the view lands in the elements of the span, and in no other.
+// Writes through the view must affect exactly the selected elements.
 property(at: u32 in 0..=20, count: u32 in 0..=20) {
   let items = stack([u32; 16])
   let span = Span(at = at, count = count)
@@ -126,12 +126,12 @@ property(at: u32 in 0..=20, count: u32 in 0..=20) {
   for i in 0..16u32 { items[i] == (if i >= at and i < at + count then 1 else 0) }
 }
 
-// What is left has the places of the span, but for its first ones.
+// Skipping a prefix preserves the positions of the remaining elements.
 property(at: u32, count: u32, taken: u32, place: u32) {
   let span = Span(at = at, count = count)
   let rest = span.after(taken)
   rest.count == (if taken < count then count - taken else 0)
-  // The greatest place is that of no element.
+  // The greatest u32 cannot index a list element.
   place == greatest(u32) or rest.has(place) == (span.has(place) and u64(place) >= u64(at) + taken)
 }
 
