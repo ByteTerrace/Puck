@@ -105,6 +105,10 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   instant. If one falls back to `older`, roll back every world whose last tick came after that
   instant, one save, to genesis if it has only its first save. Where that is not enough, log the
   mismatch and continue.
+- Hold the first tick of all worlds while one that retries has fallen back, has an `older` to fall
+  back to, or must go back with one that fell. The limit is 15 s for each save that it tries, so at
+  most 30 s. If the time passes, start without that world and log that the saves may be of different
+  instants. Any other world that retries joins later.
 - The game clock counts nanoseconds of play. Moment `m` falls at
   `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
   restarted or rate-changed world, or one behind that instant, takes the
