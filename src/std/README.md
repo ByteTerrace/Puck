@@ -153,6 +153,9 @@ Which of two neighbours to take:
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
+- [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
+  walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
+  `first_absent` for the least number that is not in the set.
 - [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
   the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
   `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
