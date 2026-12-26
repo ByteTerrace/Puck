@@ -1,5 +1,5 @@
-// What `PageSide` calls: `fetch`, the ciphers of the browser, and the ways to a sign-in and back. A page gives it to a
-// program like this, and `back.html` stands where its sign-ins come back to:
+// What `PageSide` calls: `fetch`, the ways to a sign-in and back, and what is kept while the window is open. A page gives
+// it to a program like this, and `back.html` stands where its sign-ins come back to:
 //
 //     import { Files, Program } from './system.js';
 //     import { net } from './net.js';
@@ -69,16 +69,6 @@ export function net(program) {
       } catch { clearTimeout(own.timer); return -1n; }
     }),
     end_fetch: number => { const own = asked.get(number); if (!own) return; clearTimeout(own.timer); own.stop.abort(); asked.delete(number); },
-
-    hmac_sha256: waits(async (key, key_count, data, count, to) => {
-      try {
-        const own = await crypto.subtle.importKey('raw', copy(key, key_count), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-        const made = new Uint8Array(await crypto.subtle.sign('HMAC', own, copy(data, count)));
-        // The memory can have grown meanwhile, so nothing looks into it before.
-        program().view(to, 32).set(made);
-        return 1;
-      } catch { return 0; }
-    }),
 
     go: waits(async (how, url_at, count, back_at, back_count, to, room) => {
       const url = text(url_at, count), back = text(back_at, back_count);
