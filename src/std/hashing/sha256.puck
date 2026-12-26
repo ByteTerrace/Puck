@@ -149,6 +149,17 @@ export fn hash(data: [u8], out: &[u8; digest_bytes]) {
   h.finish(out)
 }
 
+// A verifier of a sign-in, a request to sign, and a block of a plan.
+workload short(n: u32 in 20..=60) {
+  hash(data = stack([u8; 60])[0..n], out = stack([u8; digest_bytes]))
+}
+workload usual(n: u32 in 900..=1500) {
+  hash(data = stack([u8; 1500])[0..n], out = stack([u8; digest_bytes]))
+}
+workload long(n: u32 in 3900..=4096) {
+  hash(data = stack([u8; 4096])[0..n], out = stack([u8; digest_bytes]))
+}
+
 /// Drops what [h] was given, for a new digest. A new hasher and one that [finish] was called on need no [begin].
 export fn begin(h: &Hasher) {
   h.state = initial
