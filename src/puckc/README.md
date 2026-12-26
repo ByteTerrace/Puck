@@ -149,13 +149,27 @@ than `--by` percent (1), the most first, with how many they are. `puckc prices -
 same of two files, such as those that `git show <commit>:spec/prices.txt` gives. Take the count from there. Two lines
 are compared with 100 elements: `4.40 + 1.20 each` and `10.1 + 1.14 each` take the same.
 
+`each` is one element of what the caller gives, such as a byte of a text, also where a turn of the loop takes several:
+the model finds how many by what the loop counts and what it compares that with. Then the mark says so: `guess by 64`
+is a loop of 64 elements a turn, the most of any in the function. Its time comes from 25,600 elements and more, since a
+hundred would be two turns, so what stands before the `+` also has the turns for the elements that are left over. Where
+a loop has several ends, as one that writes to another view than it reads, the last test in it counts. Where the code
+does not say how many elements a turn takes, `each` is a turn, and the mark is `turn`.
+
 Each line has four fields and what the counts were, with two blanks or more between them: the name, the usual time, the
 longest one, and a mark. The mark is `-` where the usual time was counted, by a `workload`, by the worlds or by the code
-itself. `guess` stands where a loop that nobody counted got 100 turns, 10 or its limit, also in a function that is
-called, and `depth` where a function calls itself as often as nobody knows. `/guess` behind either says that the longest
-time has such a loop. Marked times that rose or fell are listed behind the others and counted by themselves. A board
-without the fourth field can still be compared: there a time by turns or elements with nothing behind it counts as a
-guess.
+itself. `guess` stands where a loop that nobody counted got 100 elements, 10 turns or its limit, also in a function that
+is called, `turn` where that is so and nobody knows how many elements a turn takes, and `depth` where a function calls
+itself as often as nobody knows. `/guess` behind any of them says that the longest time has such a loop. Marked times
+that rose or fell are listed behind the others and counted by themselves.
+
+Lines whose `each` is not the same thing are not compared. They stand last, in a list of their own without a percentage:
+those with the mark `turn`, and those that take several elements a turn where the other board is from the time when
+`each` was a turn, which its first lines say. A board without the fourth field can still be compared: there a time by
+turns or elements with nothing behind it counts as a guess.
+
+A function that has no code of its own has no line, such as one that stands only for what the compiler puts in its
+place.
 
 A function with a `workload` has no line without one, but for its versions for other types whose time the code says. The
 lines `by the worlds` come from the worlds that the command plays: each function of the library that one called is priced
@@ -163,8 +177,8 @@ by the calls, branches and turns of that run, and of several worlds it is the me
 
 A line can move though its code is not slower:
 
-- `each` is a turn of the dearest loop, and not one thing that a caller gives. A loop that takes four words a turn where
-  it took one has a dearer turn and is faster.
+- A loop that takes more elements a turn than it did leaves more of them over. The time before the `+` rises with that,
+  and `each` falls. Only a `workload` says what a short input costs.
 - A loop that never settles goes on at the mean of a few thousand instructions. That is within about 2 %. Loops within
   others, and those that settle in one of several rhythms, can differ by up to a tenth.
 - A function without a `workload` has the time of its dearer way. Where a choice becomes a jump, the ways are priced
@@ -172,6 +186,21 @@ A line can move though its code is not slower:
 - The plain functions of a module share a program. A function that another one calls too can go into its callers or
   stay apart by what else the module has.
 - A line for `by the worlds` and one for `usual` also follow what the worlds do and the cases of the block.
+
+### One decision at a time
+
+`puckc prices --weave --each` lists what [the inliner](../compiler/inliner.puck) decided for each `workload`, one line
+for all calls of one function in another ([Weavings](../compiler/weavings.puck)): where its limits have them, which
+limit that was, and what the model says of the block with these calls inside and with them apart. `--opposed` leaves the
+decisions that the model has elsewhere, by more than `--by` percent (25) of the cheaper side and more than a cycle.
+`--json` gives JSON Lines, which `puckc measure --decisions <file>` times both ways.
+
+All other calls stay where the limits have them. A call that is to stay does so in every copy of its caller, and what a
+function brings along that goes in is left to the limits. The program is that of one block, so a function is called
+from fewer places than in a large one, and `once` and `growth` let more in there. The bytes are those of that program: a
+large one has a copy for each caller. A decision has no price where the block has none, and one that the code itself
+asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
+steps together, and at least 64, so its price can differ a little from the board's.
 
 ## Measuring
 
@@ -253,6 +282,11 @@ table of many rows says them under a row that is far from the model.
 
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
+
+`--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
+whatever the inliner's limits say, with the names that `puckc prices --weave --each` prints. `--decisions <file>` times
+both for each line of such a file, one right after the other, and prints a line of JSON for each. Run it three times,
+with another `--seed` each, and take two sides for different only if they are further apart than the runs of either.
 
 `--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every

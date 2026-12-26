@@ -611,7 +611,7 @@ const lines: [Line] = [
   (
     "prices",
     true,
-    "                                          time nobody counted has a mark behind its times (guess or depth), and"
+    "                                          time nobody counted has a mark behind its times (guess, turn or depth), and"
   ),
   ("prices", true, "                                          those come behind the others."),
   ("prices", true, "                                          --keep updates spec/prices.txt."),
@@ -633,6 +633,27 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
+  ("prices", true, "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--json] [<Module | path>...]"),
+  (
+    "prices",
+    true,
+    "                                          List each decision of the inliner for the `workload` blocks: which limit"
+  ),
+  (
+    "prices",
+    true,
+    "                                          made it, and the model's price of the block with the calls of that"
+  ),
+  (
+    "prices",
+    true,
+    "                                          function inside and with them apart. --opposed leaves only those that"
+  ),
+  (
+    "prices",
+    true,
+    "                                          the model has elsewhere, by more than so many percent (25)."
+  ),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
   ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
@@ -702,6 +723,19 @@ const lines: [Line] = [
     "                                          and --budget s gives each row s seconds (2). --json prints JSON"
   ),
   ("measure", false, "                                          Lines."),
+  ("measure", false, "puckc measure <Module.function>... --inside|--apart <caller> <callee>"),
+  (
+    "measure",
+    false,
+    "                                          Time it with the calls of one function in another inside, or apart."
+  ),
+  ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
+  (
+    "measure",
+    false,
+    "                                          Time both sides of each line that prices --weave --each --json"
+  ),
+  ("measure", false, "                                          wrote, and print JSON Lines."),
   ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
   (
     "facts",

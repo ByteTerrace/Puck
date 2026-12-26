@@ -357,7 +357,7 @@ positional fn summary_of(c: &Edited.Code, l: &Loop, at: u32) -> Summary {
 /// [Pir.nowhere] if nothing says that it is one alone. A constant stands for `none`, through which nothing is reached.
 export positional fn origin(l: &Loop, c: &Edited.Code, p: u32) -> u32 {
   let all = stack(Lists.List(u32))
-  return if origins(&l, &c, p, &all) and all.count == 1 then all.get(0) else nowhere else nowhere
+  return if origins(&l, &c, p, &all) and all.count == 1 then (all.get(0) else nowhere) else nowhere
 }
 
 /// Puts the buffers that the pointer [p] may lie in into [to], each once, as [origin] finds the one. Returns `false` if

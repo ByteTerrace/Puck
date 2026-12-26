@@ -38,6 +38,8 @@ const most_calls: u32 = nowhere
 /// each takes.
 export const few: u64 = 100
 export const many: u64 = 200
+/// The same where a turn of a loop takes several elements: so many that the last ones say little.
+export const wide: u64 = 25600
 
 // More turns than this and nobody knows how many there are: a count up to all that a number of 32 bits holds, or the
 // most elements of 4 KiB that a view can have.
@@ -130,8 +132,15 @@ export struct Loop {
   latches: u32 = 0         // and for each that goes back to the head.
 }
 
-/// The blocks and loops of a function.
-export struct Graph { first: u32 = 0 order: Spans.Span = Spans.Span() loops: Spans.Span = Spans.Span() cycle: u32 = 0 }
+/// The blocks and loops of a function. [lacks] is the place in the code, from 1, of its first instruction without a
+/// price, or 0.
+export struct Graph {
+  first: u32 = 0
+  order: Spans.Span = Spans.Span()
+  loops: Spans.Span = Spans.Span()
+  cycle: u32 = 0
+  lacks: u32 = 0
+}
 
 /// A way that leaves a loop or a function.
 export struct Exit { to: u32 way: u32 next: u32 }
@@ -174,6 +183,8 @@ export struct Call {
   fooled: bool
   alone: bool
   is_unknown: bool
+  is_unsized: bool
+  taken: u64
   a: i64x2
   b: i64x2
   c: i64x2
@@ -231,7 +242,10 @@ export struct Cost {
   written: u32                         // The last of [spent] of a run,
   weighed: u64                         // and what it says by wrong guesses.
   here_unknown: bool
-  /// The turns of a loop of which nobody knows how often it runs, or 0 for its limit.
+  here_unsized: bool
+  here_taken: u64
+  /// The elements that a loop goes over of which nobody knows how often it runs, or 0 for its limit. It has as many
+  /// turns as that takes, or one for each where nobody knows how many a turn takes.
   elements: u64
   /// The usual turns of a loop that data ends, or 0 for its limit.
   turns: u64
@@ -242,6 +256,10 @@ export struct Cost {
   is_shared: bool
   /// Whether a loop was met of which nobody knows how often it runs,
   is_unknown: bool
+  /// how many elements a turn of such a loop takes, in 65536ths, in the one where that is most, or 0,
+  taken: u64
+  /// one of which nobody knows that,
+  is_unsized: bool
   /// one without any limit,
   is_endless: bool
   /// or one that data ends, while the usual time was asked for.
@@ -250,6 +268,8 @@ export struct Cost {
   is_probe: bool
   /// Whether there was an instruction without a price, or no more memory.
   is_wrong: bool
+  /// The place in the code, from 1, of the first instruction without a price that was met, or 0.
+  lacks: u32
   enough: u64                          // The cycles after which [about_until] looks no further, or 0,
   is_enough: bool                      // and whether a way has taken as many, so that all is left behind.
   /// How many instructions are run for a question before it is given up, or 0 without a limit: what a function reaches
@@ -382,11 +402,15 @@ export fn close(c: &Cost) {
 export fn renew(c: &Cost, elements: u64, turns: u64) {
   c.forget_calls(0)
   // What is known of the limit of a value lies where the last bits of its name say.
-  c.machine.names = Pipelines.first_name
+  Pipelines.renew(&c.machine)
   c.elements = elements
   c.turns = turns
   c.is_unknown = false
+  c.is_unsized = false
+  c.taken = 0
   c.is_endless = false
+  c.is_wrong = false
+  c.lacks = 0
   c.is_turned = false
   c.is_deep = false
   c.is_limited = false
@@ -576,13 +600,18 @@ positional fn set_bit(c: &Cost, first: u32, base: u32, at: u32) {
 struct Edge { from: u32 next: u32 }
 struct Latch { head: u32 from: u32 }
 
-// The blocks and loops of the function at [place], made when it is first asked for.
+// The blocks and loops of the function at [place], made when it is first asked for. Whether it has a price is said each
+// time, since [renew] forgets that.
 positional fn graph(c: &Cost, place: u32) -> Graph {
   let had = c.graph_of[place] else 0
-  if had != 0 { return c.graphs.get(had - 1) else Graph() }
-  let made = c.make_graph(place)
-  let number = c.room.put(&c.graphs, made)
-  c.graph_of[place] = sat(number + 1) else { return made }
+  let made = if had != 0 then (c.graphs.get(had - 1) else Graph()) else c.make_graph(place)
+  if had == 0 and place < length(c.graph_of) { c.graph_of[place] = sat(c.room.put(&c.graphs, made) + 1) }
+  if made.lacks != 0 {
+    c.is_wrong = true
+    if c.lacks == 0 { c.lacks = made.lacks }
+  }
+  // What was made without enough memory is not whole.
+  if c.room.short or c.work.short { c.is_wrong = true }
   return made
 }
 
@@ -598,9 +627,10 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   if length(starts) == 0 { return Graph() }
   starts[0] = true
   var at = offset
+  var lacks: u32 = 0
   while at < end bound nowhere {
     let step = Instructions.read(c.text, at) else {
-      c.is_wrong = true
+      lacks = sat(at + 1)
       break
     }
     c.room.push(&c.rows, Row(step = step, longest = Cores.Timing(), usual = Cores.Timing()))
@@ -659,7 +689,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     if let price = Cores.timing(&c.machine.core, &row.step) {
       row.longest = price
     } else {
-      c.is_wrong = true
+      if lacks == 0 or row.step.at < lacks { lacks = sat(row.step.at + 1) }
       row.longest = Cores.Timing(places = 15, latency = 1)
     }
     if row.step.is_conditional() and k > 0 and not (starts[here] else false) {
@@ -806,10 +836,9 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     }
     c.choose_end(k, loops_at)
   }
-  if c.room.short or c.work.short { c.is_wrong = true }
   c.work_arena.reset(mark)
   let loops = Spans.since(at = loops_at, end = c.loops.count)
-  return Graph(first = first, order = all, loops = loops, cycle = own.cycle)
+  return Graph(first = first, order = all, loops = loops, cycle = own.cycle, lacks = lacks)
 }
 
 // The places where one loop can end that are told apart.
@@ -1235,6 +1264,8 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     fooled = s.fooled,
     alone = c.is_shared,
     is_unknown = false,
+    is_unsized = false,
+    taken = 0,
     a = (said.by[0], said.by[1]),
     b = (said.by[2], said.by[3]),
     c = (said.by[4], said.by[5]),
@@ -1249,6 +1280,12 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
         c.is_unknown = true
         c.here_unknown = true
       }
+      if one.is_unsized {
+        c.is_unsized = true
+        c.here_unsized = true
+      }
+      c.taken = max(c.taken, one.taken)
+      c.here_taken = max(c.here_taken, one.taken)
       if c.is_shared and one.time <= long { break }
       c.waits(way, one.time, one.weighed)
       Pipelines.passes(&s, one.jumps, 0)
@@ -1260,7 +1297,11 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
   if c.is_shared and at == 0 {
     // What it takes for itself, whoever calls it.
     let was_unknown = c.here_unknown
+    let was_unsized = c.here_unsized
+    let was_taken = c.here_taken
     c.here_unknown = false
+    c.here_unsized = false
+    c.here_taken = 0
     let fresh = c.take()
     if let to = &c.state(fresh)[0] {
       Pipelines.begin(&to, 0, key.fooled)
@@ -1270,9 +1311,13 @@ positional fn into(c: &Cost, place: u32, way: u32) -> u32 depth deepest bound mo
     key.time = c.cycles_of(after)
     key.weighed = c.weighed_of(after)
     key.is_unknown = c.here_unknown
+    key.is_unsized = c.here_unsized
+    key.taken = c.here_taken
     if let own_state = &c.state(after)[0] { key.jumps = own_state.jumps }
     c.drop(after)
     c.here_unknown = was_unknown or key.is_unknown
+    c.here_unsized = was_unsized or key.is_unsized
+    c.here_taken = max(was_taken, key.taken)
     c.remember(key, bucket)
     if key.time > long {
       c.waits(way, key.time, key.weighed)
@@ -1340,6 +1385,8 @@ positional fn forget_calls(c: &Cost, count: u32) {
     key.jumps = 0
     key.next = 0
     key.is_unknown = false
+    key.is_unsized = false
+    key.taken = 0
     c.memo_at[u32(hash(key) >> 54)] = one.next
   }
 }
@@ -1586,7 +1633,25 @@ positional fn rounds(
         c.is_unknown = true
         c.here_unknown = true
         if endless { c.is_endless = true }
-        if c.elements != 0 { turns = c.elements }
+        if c.elements != 0 {
+          let own = c.taking(tests, loose, back)
+          if own.rest != 0 and own.by != 0 {
+            // It goes on where a loop stopped that took more in each turn, with what was left of one: all but one turn
+            // of its own at the longest, and usually half of that.
+            let left = own.rest / own.by
+            turns = clamp(if c.longest then sat(left - 1) else left / 2, 2, clamp(turns, 2, max(c.elements, 2)))
+          } else if own.by == 0 {
+            turns = c.elements
+            c.is_unsized = true
+            c.here_unsized = true
+          } else {
+            let all = share_of(65536, sat(c.elements * 65536), own.by)
+            turns = max(all >> 16, 2)
+            share = if all >> 16 >= 2 then all & 0xFFFF else 0
+            c.taken = max(c.taken, own.by)
+            c.here_taken = max(c.here_taken, own.by)
+          }
+        }
       } else if not c.longest and ended {
         c.is_turned = true
         data = true
@@ -1880,6 +1945,62 @@ positional fn side(c: &Cost, p: Pipelines.Past, loose: u32, way: u32) -> Side? {
   let next = Pipelines.cell(&s, own.cell) else { return none }
   if next.of != p.of { return none }
   return Side(first = Pipelines.Past(of = own.first.of, by = wrap(own.first.by + p.by)), step = next.by)
+}
+
+// What a side of a test grows by in each turn of the loop, also if it is so many times what the loop counts by.
+struct Stepped { by: i64 = 0 first: Pipelines.Grown = Pipelines.Grown() }
+
+positional fn stepped(c: &Cost, p: Pipelines.Past, loose: u32, way: u32) -> Stepped? {
+  let what = Pipelines.grown(&c.machine, p)
+  let is_direct = c.loosened(loose, p.of) != none or p.of == 0
+  let name = if is_direct or what.times == 0 then p.of else what.root
+  let own = c.loosened(loose, name) else { return Stepped(first = what) }
+  let one = c.side(Pipelines.Past(of = name), loose, way) else { return none }
+  var first = Pipelines.grown(&c.machine, own.first)
+  if not is_direct { first.by = what.by }
+  return Stepped(by = wrap(one.step * (if is_direct then 1 else what.times)), first = first)
+}
+
+// How many elements a turn of a loop takes, in 65536ths, or 0 if nobody knows, and if it takes what a loop before it
+// left, how many each turn of that took, or 0.
+struct Taking { by: u64 = 0 rest: u64 = 0 }
+
+// Finds that by the tests from [tests] on that count to the end of what the caller gave. Where they do not say the same,
+// as where a loop writes to another view than it reads, it is by the last one, which most loops go back by. Notes it for
+// what the loop counts by.
+positional fn taking(c: &Cost, tests: u32, loose: u32, way: u32) -> Taking {
+  var made = Taking()
+  var is_known = true
+  var count: u32 = 0
+  for k in tests..c.tests.count {
+    let test = c.tests.get(k) else { break }
+    if test.faults or c.until(test, loose, way, false) != greatest(u64) { continue }
+    let left = c.stepped(test.compared.left, loose, way) else { continue }
+    let right = c.stepped(test.compared.right, loose, way) else { continue }
+    let step = u64(min(abs(i128(left.by) - right.by), nobody))
+    if step == 0 { continue }
+    let grows = Pipelines.grows_both(left.first.by, right.first.by)
+    let is_sized = grows != 0 and grows != Pipelines.never
+    let by = if is_sized then share_of(65536, step * 65536, max(grows, 1)) else 0
+    // One element with more turns than a few bits or bytes of it is a size that the caller does not count in.
+    is_known = by >= 65536 / 256
+    count += 1
+    made.by = by
+    let counter = if left.by != 0 then left.first else right.first
+    let end = if left.by != 0 then right.first else left.first
+    // It goes on where a loop stopped, or behind whole blocks of the same count, or up to what is left.
+    let blocks = if counter.root == end.root and counter.root != 0 then counter.cut else 0
+    let before = max(max(counter.turn, blocks), if end.is_left then end.turn else 0)
+    // What is left can be fewer than a turn takes.
+    made.rest = if before > by or counter.is_left or end.is_left then before else 0
+  }
+  if not is_known or count == 0 { return Taking() }
+  for k in loose..c.loose.count {
+    let one = c.loose.get(k) else { break }
+    let own = c.side(Pipelines.Past(of = one.name), loose, way) else { continue }
+    if own.step != 0 { Pipelines.counts(&c.machine, one.name, max(made.by, made.rest), own.step < 0) }
+  }
+  return made
 }
 
 // Whether a side of the test goes on by the same number each turn, as a counter does.
@@ -2338,4 +2459,37 @@ example {
   let more_calls = within(code, 0, [], 1000, 20, false)
   let all_calls = within(code, 0, [], 1000, 0, false)
   few_calls > 0 and more_calls > 3 * few_calls and more_calls < 5 * few_calls and all_calls > 40 * more_calls
+}
+
+// A function without a price takes that from itself alone, and at each question again.
+example {
+  // push es, which 64 bits do not have, behind a nop; and imul rax, rax; ret
+  let code: [u8] = [0x90, 0x06, 0xC3, 0x48, 0x0F, 0xAF, 0xC0, 0xC3]
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let c = stack(Cost)
+  c.room.open(&arena.source)
+  c.work_arena.over(stack([u8; 65536]))
+  c.work.open(&c.work_arena.source)
+  c.states[0] = stack([Pipelines.State; 16])
+  c.text = code
+  let placed = stack([Linker.Placed; 2])
+  placed[0].piece.bytes = code[0..3]
+  placed[0].stands = true
+  placed[1].piece.bytes = code[3..8]
+  placed[1].offset = 3
+  placed[1].stands = true
+  c.placed = placed
+  c.begins = c.room.zeros(length(code) + 1)
+  c.graph_of = c.room.zeros(2)
+  c.calls = c.room.zeros(3)
+  c.begin_lists()
+  let lacks = stack([u32; 4])
+  for k in 0..4 {
+    c.renew(elements = 0, turns = 0)
+    let time = c.time(k & 1, false)
+    lacks[k] = if c.is_wrong then sat(c.lacks + 1) else if time == 0 then 99 else 0
+  }
+  let wanted: [u32] = [3, 0, 3, 0]
+  lacks == wanted
 }
