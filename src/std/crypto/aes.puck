@@ -25,10 +25,12 @@
 /// browser, which has to take the same time for the product of any two `i64`.
 ///
 /// A [Key] is the memory of whoever made it, and the wall around this module is none inside one program: its other
-/// modules can read the words of a key that they are handed, and a raw one can read everything. Wipe a key when it is
-/// no longer needed, and each copy of it. What this module writes down on the way is erased before it returns
-/// ([Secrets.erase]). What the compiler puts aside from registers for a moment stays on the stack until something else
-/// is written there.
+/// modules can read the words of a key that they are handed, and a raw one can read everything. They can write them
+/// too: [is_ready] only says that somebody set the rounds, so a key whose members another module wrote counts as ready
+/// and encrypts under whatever stands in it. A [Key] in the state of a world goes into every save; keep none there.
+/// Wipe a key when it is no longer needed, and each copy of it. What this module writes down on the way is erased
+/// before it returns ([Secrets.erase]). What the compiler puts aside from registers for a moment stays on the stack
+/// until something else is written there.
 module Aes
 import Bits
 import Cpu
@@ -71,9 +73,29 @@ positional fn made(key: &Key, secret: [u8], fast: bool) -> bool {
     wipe(&key)
     return false
   }
+  // What a longer key left behind the shorter schedule would give the longer one away.
+  wipe(&key)
   key.fast = fast
   key.expand(secret)
   return true
+}
+
+// A shorter key over a longer one is the shorter one and nothing else, by both ways.
+example {
+  let secret = stack([u8; 32])
+  for i in 0..32 { secret[i] = u8(i + 1) }
+  for way in 0..2 {
+    let fast = way == 1
+    let key = stack(Key)
+    let fresh = stack(Key)
+    key.made(secret, fast)
+    key.made(secret[0..16], fast)
+    fresh.made(secret[0..16], fast)
+    all(for i in 0..most_words { key.words[i] == fresh.words[i] and key.back[i] == fresh.back[i] })
+    all(for i in 0..slices { key.sliced[i] == fresh.sliced[i] })
+    wipe(&key)
+    wipe(&fresh)
+  }
 }
 
 /// Whether [key] is one: [begin] made it ready and nobody has wiped it.

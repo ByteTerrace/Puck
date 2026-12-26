@@ -213,13 +213,15 @@ export positional fn signing_key(
   to: &[u8; 32],
 ) -> bool {
   let key = stack([u8; 32])
-  if not Surroundings.hmac(j.room.joined(["AWS4", secret]), time[0..8] else "", &key) { return false }
+  // The key of a step is erased on every way out, also where a later step fails.
+  var is_made = Surroundings.hmac(j.room.joined(["AWS4", secret]), time[0..8] else "", &key)
   for part in stack([region, service, "aws4_request"]) {
-    if not Surroundings.hmac(key, part, &to) { return false }
-    for i in 0..32 { key[i] = to[i] }
+    if not is_made { break }
+    is_made = Surroundings.hmac(key, part, &to)
+    if is_made { for i in 0..32 { key[i] = to[i] } }
   }
   Secrets.erase_bytes(key)
-  return true
+  return is_made
 }
 
 /// Returns the signature of [text] in hexadecimal digits, or an empty text if the system has no HMAC.

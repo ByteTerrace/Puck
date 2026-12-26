@@ -970,7 +970,7 @@ positional fn write_own(p: &Program, one: Step, at: u32) {
   to.put("  }\n  return wrap(made * 5)\n}\n")
 }
 
-// The bytes of number [i], of [bytes] each, of the row [name].
+// The bytes of number `i`, of [bytes] each, of the row [name].
 positional fn put_number(to: &Sheets.Sheet, name: [u8], bytes: u32, back: bool, all: [u8]) {
   to.put(name)
   to.count("[", bytes)
