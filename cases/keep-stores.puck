@@ -3,6 +3,7 @@
 /// and a page of the web has no processor to ask.
 raw module KeepStores
 import Cpu
+import Secrets
 
 const looked: u64 = 4096
 
@@ -56,6 +57,22 @@ fn written_over(turned: u64, deep: u32 in 0..2) depth deep + 1 {
   keep_stores(own)
 }
 
+// A buffer that something secret went through, and what is left of that behind [Secrets.erase].
+fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
+  if deep > 0 {
+    erased(turned = turned, deep = deep - 1)
+    return
+  }
+  let own = stack([u64; 4])
+  let x = ~turned
+  own[0] = x
+  own[1] = x
+  own[2] = x
+  own[3] = x
+  keep_stores(address(own))
+  Secrets.erase(own)
+}
+
 const word: u64 = 0x1234567890ABCDEF
 
 fn all_stay() -> bool {
@@ -67,6 +84,9 @@ fn all_stay() -> bool {
   let all = seen(here, word)
   painted(deep = 1)
   written_over(turned = word, deep = 1)
-  return before == 0 and all == 4 and seen(here, word) == 2
+  let some = seen(here, word)
+  painted(deep = 1)
+  erased(turned = word, deep = 1)
+  return before == 0 and all == 4 and some == 2 and seen(here, word) == 0
 }
 example { all_stay() }
