@@ -33,16 +33,6 @@ export positional fn shape(c: &Checking.Checking, type: u32) -> u32 {
   return Opens.shape(&c, type)
 }
 
-/// The type of the numbers of [type] where nothing says that they are secrets, or may be: `u32` for `secret u32` and
-/// for `secret_as(B, u32)`. Numbers of that type go where those of [type] are due, as all public ones do.
-export positional fn shown(c: &Checking.Checking, type: u32) -> u32 {
-  var is = c.row(type).is
-  if is.form != .plain or is.marks & (.secret | .follows) == .none { return type }
-  if is.marks & .follows != .none { is.of = 0 }
-  is.marks = is.marks & ~(.secret | .follows)
-  return c.entered(is)
-}
-
 /// What a type says of one of the numbers of a value: whether it is a secret, and how secrets lie behind it where it is
 /// the address of a view or a reference.
 export struct Leaf { secret: bool = false hides: u32 = 0 }

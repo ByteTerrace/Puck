@@ -343,7 +343,9 @@ export positional fn placed(c: &Checking.Checking, found: Checking.Found, to: u3
 
 positional fn limited(c: &Checking.Checking, found: Checking.Found, to: u32, node: u32) -> Checking.Found {
   if not c.goes_on() { return found }
-  if not is_one(&c, found) or found.type != bare(&c, to) {
+  // A vector of public numbers goes where one of secrets of its type is due.
+  let due = bare(&c, to)
+  if not is_one(&c, found) or (found.type != due and found.type != Checking.shown(&c, due)) {
     let _ = TellTypes.mismatch(&c, node, found, to)
     return found
   }

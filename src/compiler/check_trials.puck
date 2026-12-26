@@ -313,3 +313,24 @@ example {
   takes(begun)
   refuses(copied)
 }
+
+// A vector that is worked out goes where one of secrets of its type is due, as what a function gives and as a
+// variable. One of secrets goes into no public place.
+const mixed: [u8] = """
+module Mixed
+
+export fn mixed(x: secret u64x4) -> secret u64x4 {
+  let turned: secret u64x4 = (x >> 1) | (x << 63)
+  return turned ^ x
+}
+"""
+const told: [u8] = """
+module Told
+
+export fn told(x: secret u64x4) -> u64x4 { return x ^ x }
+"""
+
+example {
+  takes(mixed)
+  refuses(told)
+}

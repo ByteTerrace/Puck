@@ -10,7 +10,6 @@
 module Defaults
 import Checking
 import Expressions
-import Hides
 import Limbs
 import Lists
 import Optionals
@@ -84,7 +83,7 @@ positional fn shown(c: &Checking.Checking, table: u32, type: u32, node: u32, all
   let is = c.row(type).is
   let of = if own.row == 0 then own.of else own.row
   // The numbers of a table are public, and go into an array of secrets of their type.
-  let fits = of == is.of or of == Hides.shown(&c, is.of)
+  let fits = of == is.of or of == Checking.shown(&c, is.of)
   if not fits or Tables.length_of(&c, table) != is.count { c.stop(.as_many_elements_as_the_table_has, node) }
   let bytes = stack([u8; 16])
   for one in own.values {
