@@ -79,6 +79,7 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
   }
   if w.copies.count == 0 { return false }
   write(&n, &w)
+  n.has_copies = true
   return true
 }
 

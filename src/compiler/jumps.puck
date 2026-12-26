@@ -61,7 +61,9 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
   w.stood_for = n.supply.zeros(n.labels)
   w.first = first
   if n.supply.short { return false }
-  for one in n.marks.used() { if one.mark == .again { w.stood_for[one.number] = true else { continue } } }
+  if n.has_copies {
+    for one in n.marks.used() { if one.mark == .again { w.stood_for[one.number] = true else { continue } } }
+  }
   for i in 0..count { if notes[i].what == .bind { w.places[notes[i].label] = i + 1 else { return false } } }
   var found = false
   for _ in 0..rounds {

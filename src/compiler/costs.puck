@@ -753,7 +753,8 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
   let widths: &[u32] = c.work.zeros(u64(size) + 1)
   let lines: &[u32] = c.work.zeros(u64(size) + 1)
   let tables: &[u64] = c.work.zeros(u64(size) + 1)
-  let again: &[u32] = c.work.zeros(u64(size) + 1)
+  // Nearly no code has a copy.
+  var again: &[u32] = c.work.zeros(0)
   if c.work.short { return Graph() }
   for one in told {
     if one.at > size { continue }
@@ -768,6 +769,7 @@ positional fn make_graph(c: &Cost, place: u32) -> Graph {
     if one.mark == .seldom { seldom[one.at] = true else { continue } }
     if one.mark == .width { widths[one.at] = number else { continue } }
     if one.mark == .again {
+      if length(again) == 0 { again = c.work.zeros(u64(size) + 1) }
       again[one.at] = sat(number + 1) else { continue }
       starts[one.at] = true else { continue }
       starts[number] = true else { continue }

@@ -87,6 +87,7 @@ export struct Notes {
   /// Whether the function has to do with secrets: then it has only instructions whose time is the same whatever their
   /// operands hold ([Instructions.Timing]).
   hides: bool
+  has_copies: bool     /// Whether [ThreadedJumps] made some.
 }
 
 positional fn named(name: [u8]) -> Instructions.Named {
