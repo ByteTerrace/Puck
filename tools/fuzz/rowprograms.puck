@@ -122,6 +122,13 @@ export enum Does: u8 {
   beats_least = 103  // Of the other view.
   beats_back = 104  // From the end on.
   beats_total = 105
+  // These have a row of their own beside the views, whose numbers have another width.
+  widths_put = 106  // Puts there what [Row.puts] makes of both,
+  widths_take = 107  // or takes it from there into the view,
+  widths_some = 108  // where the view says so,
+  widths_back = 109  // from the end on,
+  widths_crossed = 110  // or the other way round.
+  widths_total = 111  // Adds up in that width.
 }
 
 enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swapped = 6 }
@@ -132,7 +139,9 @@ enum Of: u8 { all = 0 unsigned = 1 words = 2 bytes = 3 signed = 4 turned = 5 swa
 // type of twice the bits, `#n` how many bits there are, `#s` fewer than that, `#o` what is
 // left of them then, and `#u` the type of a wide sum. `#c` is a count for a shift, and `#y` a divisor. `#j` is a place
 // that the turn makes, `#e` how many there are, `#f` one less, and `#N` a number of turns. `#B` is a number for
-// the turn, by its lowest bits `#M`, and `#S` the turn that a loop begins with.
+// the turn, by its lowest bits `#M`, and `#S` the turn that a loop begins with. `#X` is a type of another width, `#C` is
+// room for each number of a view, `#G` a small odd number, `#W` what is put into a row of that type, and `#T` what comes
+// back from there.
 struct Shape { does: Does text: [u8] of: Of = .all }
 const shapes: [Shape] = [
   Shape(does = .any_of, text = "return if any(for x in #a { x#q }) then 1 else 2"),
@@ -380,7 +389,50 @@ const shapes: [Shape] = [
   Shape(
     does = .beats_total,
     text = "var s: #t = 0\n  for i in #S..length(#a) { s = wrap(s + (#a[i] & #B)) }\n  return wrap(u32(s))",
+  ),
+  Shape(
+    does = .widths_put,
+    text = "let w = stack([#X; #C])\n  let m = min(length(w), length(#a), length(#b))\n  for i in 0..m { w[i] = #W }\n  var h: u32 = 0\n  for i in 0..m { h = wrap((h * 31 + wrap(u32(w[i]))) * 31 + wrap(u32(w[i] >> #E))) }\n  return h",
+  ),
+  Shape(
+    does = .widths_take,
+    text = "let w = stack([#X; #C])\n  let m = min(length(w), length(#a), length(#b))\n  for i in 0..m { w[i] = wrap(wrap(#X(#b[i])) * #G) }\n  for i in 0..m { #a[i] = #T }\n  return 0",
+  ),
+  Shape(
+    does = .widths_some,
+    text = "let w = stack([#X; #C])\n  let m = min(length(w), length(#a), length(#b))\n  for i in 0..m { w[i] = wrap(wrap(#X(#b[i])) * #G) }\n  for i in 0..m { if #a[i]#q { #a[i] = #T } }\n  return 0",
+  ),
+  Shape(
+    does = .widths_back,
+    text = "let w = stack([#X; #C])\n  let m = min(length(w), length(#a), length(#b))\n  for i in 0..m { w[i] = wrap(wrap(#X(#b[i])) * #G) }\n  for i in 0..m { #a[m - 1 - i] = sat(#t(w[m - 1 - i])) }\n  return 0",
+  ),
+  Shape(
+    does = .widths_crossed,
+    text = "let w = stack([#X; #C])\n  let m = min(length(w), length(#a), length(#b))\n  for i in 0..m { w[i] = wrap(wrap(#X(#b[i])) * #G) }\n  for i in 0..m { #a[m - 1 - i] = wrap(#t(w[i])) }\n  return 0",
+  ),
+  Shape(
+    does = .widths_total,
+    text = "var s: #X = 0\n  for i in 0..#m { s = wrap(s + wrap(#X(#a[i])) * 3) }\n  return wrap(u32(s)) ^ wrap(u32(s >> #E))",
   )
+]
+
+// What a row of another width gets, of numbers of twice the bits where the type may not hold them,
+const widens: [[u8]] = [
+  "wrap(#X(#a[i]))",
+  "sat(#X(#a[i]))",
+  "wrap(#X((#p(#a[i]) + #b[i]) / 2))",
+  "sat(#X(#p(#a[i]) + #b[i]))",
+  "if #a[i]#q then wrap(#X(#b[i])) else sat(#X(#a[i]))",
+  "sat(#X(#a[i] >> #s))",
+  "wrap(#X(#p(#a[i]) * #b[i]))",
+  "wrap(wrap(#X(#a[i])) - wrap(#X(#b[i])))",
+]
+// and what comes from there.
+const narrows: [[u8]] = [
+  "wrap(#t(w[i]))",
+  "sat(#t(w[i]))",
+  "wrap(#a[i] + wrap(#t(w[i])))",
+  "sat(#t(w[i] >> #V))",
 ]
 
 // Of the numbers `#K`, `#L` and `#O` the one for a turn. `#R` is one that its lowest bits can be.
@@ -434,6 +486,8 @@ export struct Row {
   pick: u32 in 0..7 = 0     // Which of [picks] it takes,
   wheel: u32 = 2            // of how many places,
   spun: u32 = 0             // in how many turns.
+  other_size: u32 in 0..4 = 0    // The width of a row beside the views, and whether its numbers have a sign.
+  other_signed: bool = false
 }
 
 // How a number follows from the turn: `(turn * by + from) % under`.
@@ -644,6 +698,10 @@ positional fn draw_row(p: &Program) {
         else 2 + p.drawn.below(70)
     one.spun = 1 + p.drawn.below(if p.drawn.is_so(20) then 1000 else 130)
   }
+  if is_of_widths(one.does) {
+    one.other_size = p.drawn.below(4)
+    one.other_signed = p.drawn.is_so(40)
+  }
   draw_asked(&p, &one)
   p.room.push(&p.rows, one)
 }
@@ -729,6 +787,20 @@ positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) dept
       to.count("", one.fixed % 6)
     } else if c == 'K' or c == 'L' or c == 'O' {
       put_number(&p, &p.body, if c == 'K' then one.k else if c == 'L' then p.hit else third_of(&p, one))
+    } else if c == 'X' {
+      to.count(if one.other_signed then "i" else "u", other_bits(one))
+    } else if c == 'C' {
+      to.count("", max(p.longest, 1))
+    } else if c == 'E' {
+      to.count("", other_bits(one) / 2)
+    } else if c == 'G' {
+      to.count("", spread_of(one))
+    } else if c == 'V' {
+      to.count("", 1 + one.fixed % 7)
+    } else if c == 'W' {
+      if level == 0 { spell(&p, one, widens[one.puts], 1) }
+    } else if c == 'T' {
+      if level == 0 { spell(&p, one, narrows[one.puts % 4], 1) }
     } else if c == 'c' {
       if level == 0 { spell(&p, one, counts[count_kind(&p, one)], 1) }
     } else if c == 'v' {
@@ -774,7 +846,45 @@ positional fn beat(p: &Program, one: Row, i: u32) -> u64 {
   return if one.pick % 4 != 2 or i & beat_bits(one) == own then p.hit else third_of(&p, one)
 }
 
-positional fn is_picker(does: Does) -> bool { return u8(does) >= u8(Does.picked_total) }
+positional fn is_of_widths(does: Does) -> bool { return u8(does) >= u8(Does.widths_put) }
+positional fn is_picker(does: Does) -> bool { return u8(does) >= u8(Does.picked_total) and not is_of_widths(does) }
+
+// By what the numbers of a row beside the views are multiplied, so that they fill their type.
+positional fn spread_of(one: Row) -> u32 { return 1 + 2 * (one.fixed % 60) }
+
+positional fn other_bits(one: Row) -> u32 in 8..=64 { return 8 << one.other_size }
+
+// [x] as a number of the type of that row: its low bits, or the nearest one.
+positional fn other_cut(one: Row, x: i256) -> i256 {
+  let away: u32 = 256 - other_bits(one)
+  let up: i256 = wrap(x << away)
+  return if one.other_signed then up >> away else i256(wrap(u256(up)) >> away)
+}
+positional fn other_held(one: Row, x: i256) -> i256 {
+  let bits: u32 = other_bits(one) - (if one.other_signed then 1 else 0)
+  let most = (1i256 << (bits & 127)) - 1
+  return min(max(x, if one.other_signed then -most - 1 else 0), most)
+}
+
+// What [widens] says of two numbers.
+positional fn widened(p: &Program, one: Row, a: u64, b: u64) -> i256 {
+  let x: i256 = wide(&p, a)
+  let y: i256 = wide(&p, b)
+  return match one.puts {
+    0 { other_cut(one, x) }
+    1 { other_held(one, x) }
+    2 { other_cut(one, (x + y) / 2) }
+    3 { other_held(one, x + y) }
+    4 { if is_so(&p, one.order, a, one.k) then other_cut(one, y) else other_held(one, x) }
+    5 { other_held(one, wide(&p, shifted(&p, a, min(shift_of(&p, one), 63)))) }
+    6 { other_cut(one, wrap(x * y)) }
+    else { other_cut(one, wrap(other_cut(one, x) - other_cut(one, y))) }
+  }
+}
+
+// The low bits of [x] in 64, and the nearest number of the type of the views.
+positional fn bits_of(x: i256) -> u64 { return wrap(u64(wrap(u256(x)))) }
+positional fn nearest(p: &Program, x: i256) -> u64 { return bits_of(min(max(x, wide(&p, lowest(&p))), wide(&p, highest(&p)))) }
 
 positional fn is_writer(does: Does) -> bool {
   let own = u8(does)
@@ -793,7 +903,7 @@ positional fn is_writer(does: Does) -> bool {
       or does == .zeros
       or does == .roots
       or (own >= u8(Does.shifts) and own <= u8(Does.fields) and does != .downs_total)
-      or (own >= u8(Does.picked_put) and does != .beats_total)
+      or (own >= u8(Does.picked_put) and does != .beats_total and does != .widths_put and does != .widths_total)
 }
 
 struct Uses { b: bool = false k: bool = false d: bool = false }
@@ -1514,6 +1624,44 @@ positional fn work(p: &Program, one: Row) -> u32 {
         let x = of_b(&p, i)
         put_a(&p, to, if one.does == .picked_adds then wrap(of_a(&p, to) + x) else x)
       }
+    }
+    widths_put {
+      var h: u32 = 0
+      for i in 0..pairs {
+        let x = widened(&p, one, of_a(&p, i), of_b(&p, i))
+        h = wrap((h * 31 + low(bits_of(x))) * 31 + low(bits_of(x >> (other_bits(one) / 2))))
+      }
+      return h
+    }
+    widths_take, widths_some, widths_back, widths_crossed {
+      let made = stack([i256; 2464])
+      for i in 0..pairs {
+        let x = other_cut(one, wide(&p, of_b(&p, i)))
+        made[i] = other_cut(one, wrap(x * spread_of(one))) else { break }
+      }
+      for i in 0..pairs {
+        let turn = if one.does == .widths_back then sat(pairs - 1 - i) else i
+        let to = if one.does == .widths_crossed then sat(pairs - 1 - i) else turn
+        let x = made[turn] else 0
+        let a = of_a(&p, to)
+        if one.does == .widths_some and not is_so(&p, q, a, k) { continue }
+        put_a(&p, to, if one.does == .widths_back then nearest(&p, x)
+            else if one.does == .widths_crossed then bits_of(x)
+            else match one.puts % 4 {
+              0 { bits_of(x) }
+              1 { nearest(&p, x) }
+              2 { wrap(a + bits_of(x)) }
+              else { nearest(&p, x >> (1 + one.fixed % 7)) }
+            })
+      }
+    }
+    widths_total {
+      var all: i256 = 0
+      for i in 0..n {
+        if i >= pairs { break }
+        all = other_cut(one, wrap(all + other_cut(one, wide(&p, of_a(&p, i))) * 3))
+      }
+      return low(bits_of(all)) ^ low(bits_of(all >> (other_bits(one) / 2)))
     }
   }
   return 0
