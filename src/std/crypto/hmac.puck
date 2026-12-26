@@ -263,7 +263,7 @@ positional fn forget(h: &Sha256.Hasher(secret u8)) {
 // Whether [bytes] are what the [words] of a published MAC say, the first byte the highest of the first word.
 positional fn is(bytes: [u8], words: [u32]) -> bool {
   return length(bytes) == 4 * length(words)
-      and all(for i in 0..length(bytes) { bytes[i] == wrap(u8((words[i / 4] else 0) >> (24 - 8 * (i % 4)))) })
+      and all(for i in 0..length(bytes) { bytes[i] == wrap(u8(words[i / 4] >> (24 - 8 * (i % 4)))) })
 }
 
 // RFC 4231, sections 4.2 to 4.8: the test cases 1 to 7, and what each gives for HMAC-SHA-256. The keys are secrets,
