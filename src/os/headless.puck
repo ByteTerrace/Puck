@@ -1,6 +1,7 @@
 /// Implements [Os] for servers and tests that run without a window, device input or audio output. All operations leave
 /// caller buffers untouched. A headless node can still use [DatagramSockets].
 raw module Headless implements Os
+import Refusals
 
 /// Returns `null` without trying to load Vulkan, even if a driver is installed.
 export fn vulkan(host: Host) -> ptr { return null }
@@ -8,35 +9,37 @@ export fn vulkan(host: Host) -> ptr { return null }
 /// Returns an empty NUL-terminated string because no surface extension is needed.
 export fn surface_extension() -> ptr { return "" }
 
-/// Returns `false` so the node skips window creation and rendering.
-export fn windows() -> bool { return false }
+/// Returns `true` so the node skips window creation and rendering.
+export fn headless() -> bool { return true }
 
-/// Returns `false` even for a hidden window because this backend cannot open one.
-export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool { return false }
+/// Returns `no_window` even for a hidden window because this backend cannot open one.
+export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+  return u32(Refusals.Why.no_window)
+}
 
 /// Returns `none` without calling the Vulkan entry point in [gipa].
-export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
 /// Returns `false` without adding events to [ring] or acting on [requests].
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
+export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool { return false }
 
-/// Returns immediately, so a loop that calls [pump] and [rest] needs its own way to wait.
-export fn rest(host: Host, os: &[u8; 65536]) { }
+/// Returns immediately, so a loop that calls [pump] and [wait_events] needs its own way to wait.
+export fn wait_events(host: Host, window: &[u8; 65536]) { }
 
 /// Does nothing. A node without a window reports what it waits for in its log alone.
-export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) { }
+export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
 /// Returns 0 to indicate that there is no drawable area.
-export fn size(os: [u8; 65536]) -> u64 { return 0 }
+export fn size(window: [u8; 65536]) -> u32x2 { return (0, 0) }
 
 /// Safe to call with an unused window buffer when the node skips [open].
-export fn close(host: Host, os: &[u8; 65536]) { }
+export fn close(host: Host, window: &[u8; 65536]) { }
 
-/// Returns `false` without writing to [out] because there is no display clock.
-export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool { return false }
+/// Returns `false` without writing to [timing] because there is no display clock.
+export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
 /// Returns `false` to end the sound loop without consuming samples from [stage].
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool { return false }
+export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool { return false }
 
-/// The sound thread can call this unconditionally when [sound] ends the loop, even on a headless node.
-export fn silence(host: Host, out: &[u8; 4096]) { }
+/// The sound thread can call this unconditionally when [play_audio] ends the loop, even on a headless node.
+export fn close_audio(host: Host, audio: &[u8; 4096]) { }

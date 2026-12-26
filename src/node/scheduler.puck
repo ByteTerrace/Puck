@@ -1470,7 +1470,7 @@ positional fn seat_players(node: &State, w: &World, way: u32 in 0..Players.ways)
     // Whoever sits in front of the window has a keyboard, before the first key. So the mouse can be given to the world.
     let has_device = node.connected.has(k)
     // So has the first one of a replay, with a window or without.
-    let is_here = k == 0 and (replays() or (Os.windows() and counted() == 0))
+    let is_here = k == 0 and (replays() or (not Os.headless() and counted() == 0))
     if not has_device and not is_here { continue }
     for s in 0..length(w.seats_of()) bound 65535 {
       let seat = &w.seats_of()[s] else { break }
@@ -2388,7 +2388,7 @@ positional fn serve_capture(
   at: u32 in 0..worlds_most,
 ) -> bool {
   let w = &node.worlds[at]
-  if not Os.windows() {
+  if Os.headless() {
     return answered(
       &node,
       &o,
@@ -5030,7 +5030,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   // The platform thread owns the HWND for its entire life, including creation and destruction.
   if host.thread(ordinal = wrap(boot.ordinal + 3), argument = u64(boot.ordinal), stack = 1048576) == 0 {
     let absent = atomic_add(u32, address(node.ended), 1)
-    if Os.windows() { give_up(host, &node, .no_thread) }
+    if not Os.headless() { give_up(host, &node, .no_thread) }
   }
   if host.thread(ordinal = wrap(boot.ordinal + 5), argument = 0, stack = 524288) == 0 {
     log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
@@ -5745,12 +5745,12 @@ export fn swapchain_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// Runs the platform window thread that owns the window from creation through destruction and spawns the swapchain and
 /// frame threads. [argument] supplies the export ordinal of [run] (low 16 bits).
 export fn platform_thread(host: Host, node: &State, argument: u64) -> u32 {
-  let why = if Os.windows()
+  let why = if not Os.headless()
       then Frames.open(host = host, a = window_area(), ring = events(), most = Boots.Boot(boot()).frames)
       else Refusals.Why.none
   if why != .none {
     give_up(host, &node, why)
-  } else if Os.windows() {
+  } else if not Os.headless() {
     let run_ordinal = u32(argument & 0xffff)
     var helpers: u32 = 0
     if host.thread(ordinal = wrap(run_ordinal + 2), argument = 0, stack = 1048576) != 0 {
@@ -5866,8 +5866,8 @@ export fn save_thread(host: Host, node: &State, argument: u64) -> u32 {
 /// Runs the thread that hands the sound of the world in the window to the loudspeakers. A machine without any plays on.
 export fn sound_thread(host: Host, node: &State, argument: u64) -> u32 {
   let out = stack([u8; 4096])
-  while node.control == .run unbounded { if not Os.sound(host = host, out = &out, stage = stage()) { break } }
-  Os.silence(host = host, out = &out)
+  while node.control == .run unbounded { if not Os.play_audio(host = host, audio = &out, stage = stage()) { break } }
+  Os.close_audio(host = host, audio = &out)
   let done = atomic_add(u32, address(node.ended), 1)
   ring_ticks(host, &node)
   return 0

@@ -52,7 +52,7 @@ struct Area {
   quit: u32            // Set to 1 to end the swapchain thread, once the frame thread has ended.
   left: u32            // How many of these two have ended.
   asks: u32            // Goes up when the frame thread wants something of the swapchain thread.
-  size_seen: u64       // The size of the window that the platform thread saw last.
+  size_seen: u32x2     // The size of the window that the platform thread saw last.
   waits: Refusals.Why  // What the title of the window says that the game waits for, or none,
   gave_up: bool        // and whether it says that the game waited in vain.
   scene: Scenes.Scene
@@ -95,23 +95,24 @@ positional fn title_of(waits: Refusals.Why, gave_up: bool) -> [u8] {
 /// closed again, once [ring] has what happened there.
 export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.most = most
-  if not Os.open(
+  let refused = Os.open(
     host = host,
-    os = a.os,
+    window = a.os,
     width = 1280,
     height = 720,
     title = title_of(.none, false),
     shown = most == 0,
-  ) {
+  )
+  if refused != 0 {
     atomic_exchange(Window, address(a.opened), .failed)
-    return .no_window
+    return Refusals.Why(refused) else .no_window
   }
   // If the size changes while the card opens, the first pump says so to the card.
-  a.size_seen = Os.size(os = a.os)
+  a.size_seen = Os.size(window = a.os)
   let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
   if why != 0 {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
-    Os.close(host = host, os = a.os)
+    let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
+    Os.close(host = host, window = a.os)
     atomic_exchange(Window, address(a.opened), .failed)
     return Refusals.Why(why) else .gpu_refused
   }
@@ -127,15 +128,15 @@ export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr, waits: Refusa
   if waits != a.waits or gave_up != a.gave_up {
     a.waits = waits
     a.gave_up = gave_up
-    Os.retitle(host = host, os = a.os, title = title_of(waits, gave_up))
+    Os.retitle(host = host, window = a.os, title = title_of(waits, gave_up))
   }
-  let moved = Os.pump(host = host, os = a.os, ring = ring, requests = requests)
-  let now = Os.size(os = a.os)
+  let moved = Os.pump(host = host, window = a.os, ring = ring, requests = requests)
+  let now = Os.size(window = a.os)
   if now != a.size_seen {
     a.size_seen = now
     Cards.resized(card = card(&a))
   }
-  Os.rest(host = host, os = a.os)
+  Os.wait_events(host = host, window = a.os)
   return moved
 }
 
@@ -166,7 +167,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     let limit = if asked_quit then sat(longest + sat(a.slowest_step * 2)) else longest
     if wrap(host.now_ns() - since) > limit { break }
     if not asked_quit { Cards.stop(card = card(&a)) }
-    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
+    let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
     let _ = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
@@ -177,11 +178,11 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   if not Cards.close(host = host, card = card(&a)) {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
+    let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
     return false
   }
   for bytes in a.programs { if bytes != null { host.release(object = bytes) } }
-  Os.close(host = host, os = a.os)
+  Os.close(host = host, window = a.os)
   atomic_exchange(Window, address(a.opened), .closed)
   return true
 }

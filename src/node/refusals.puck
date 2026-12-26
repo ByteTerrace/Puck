@@ -33,6 +33,7 @@ export enum Why: u32 {
   // The scheduler says NOD35 itself: the file `edit` cannot be read.
   no_web_gpu = 6036    // A page without WebGPU.
   unvouched = 6037
+  no_display = 6038    // No display server answers the node, as over a remote shell without one.
 }
 
 /// Returns true if it can go well a moment later without anybody doing something.
@@ -117,6 +118,9 @@ fn said(why: Why) -> [u8] {
     no_thread { " could not start a thread for the game window; close other programs and start the game again" }
     no_window {
       " could not open the game window; start the game in a desktop session"
+    }
+    no_display {
+      " could not reach a display server; start the game in a desktop session, or set DISPLAY to a running X server"
     }
     no_vulkan { " could not load Vulkan, which the game needs; install or update the graphics driver" }
     no_instance { " could not start Vulkan; update or reinstall the graphics driver" }

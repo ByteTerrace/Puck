@@ -200,7 +200,7 @@ export fn next(host: Host, card: ptr) -> u64 {
   let g = &Block(card)
   let said = stack([u64; 3])
   let known = g.device.mode == .fifo
-      and Os.last_refresh(host = host, os = view_from_pointer(&[u8], g.device.os, 65536), out = said)
+      and Os.display_timing(host = host, window = view_from_pointer(&[u8], g.device.os, 65536), timing = said)
   g.pacer.follow(known = known, said = said)
   let at = g.pacer.next_start(host.now_ns())
   let margin = min(2 * Pacer.wait_slack, g.pacer.display.cycle / 8)

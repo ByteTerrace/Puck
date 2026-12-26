@@ -2,6 +2,7 @@
 /// player does there the page tells ([WebInput]), and what it does for the player this asks of it (`spec/web.md` §5).
 raw module Web implements Os
 import Devices
+import Refusals
 import Stages
 import Texts
 import TextInput
@@ -37,7 +38,7 @@ struct Block {
   has_more: bool       // Whether that pump left something.
   requests: u32        // What the program in the window wanted last, and where somebody wrote then.
   writing: TextInput.Writing
-  size: u64
+  size: u32x2
   told: WebInput.State
 }
 
@@ -48,18 +49,18 @@ export fn vulkan(host: Host) -> ptr { return null }
 
 export fn surface_extension() -> ptr { return "" }
 
-export fn windows() -> bool { return true }
+export fn headless() -> bool { return false }
 
-export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
-  let w = &Block(address(os))
+export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+  let w = &Block(address(window))
   let all = page(host)
-  if all == null { return false }
+  if all == null { return u32(Refusals.Why.no_window) }
   w.take_events = find(at = all, name = "take_events")
   w.use_keys = find(at = all, name = "use_keys")
   w.write_at = find(at = all, name = "write_at")
   w.rumble = find(at = all, name = "rumble")
   w.tell_keys(0)
-  return true
+  return 0
 }
 
 // Has the page take the keys that a program with these requests uses.
@@ -78,10 +79,10 @@ example {
   u64(address(kept[1])) <= u64(address(kept)) + 65536
 }
 
-export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
+export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
-  let w = &Block(address(os))
+export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+  let w = &Block(address(window))
   let to = &Devices.Ring(ring)
   if requests != null { w.follow(&InputRequests.Requests(requests)) }
   w.rung = atomic_add(u32, address(w.bell), 0)
@@ -94,7 +95,7 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let now = host.now_ns()
   for k in 0..count {
     let one = all[k]
-    if one.sort == .size { w.size = (u64(max(one.x, 0)) << 32) | u64(max(one.y, 0)) }
+    if one.sort == .size { w.size = (u32(max(one.x, 0)), u32(max(one.y, 0))) }
     w.told.hear(one, &to, to.time_at(now))
   }
   if requests == null { return count != 0 }
@@ -124,26 +125,26 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
 /// so the next call can collect any remaining events.
 // The page signals device events, including gamepad input. The timeout lets us pick up changes to the
 // program's requests even when the player is idle.
-export fn rest(host: Host, os: &[u8; 65536]) {
-  let w = &Block(address(os))
+export fn wait_events(host: Host, window: &[u8; 65536]) {
+  let w = &Block(address(window))
   if w.has_more { return }
   let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = 20000000)
 }
 
 // The page has a title of its own. Its files lie in memory, where no other program holds one.
-export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) { }
+export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
-export fn size(os: [u8; 65536]) -> u64 { return Block(address(os)).size }
+export fn size(window: [u8; 65536]) -> u32x2 { return Block(address(window)).size }
 
-export fn close(host: Host, os: &[u8; 65536]) { }
+export fn close(host: Host, window: &[u8; 65536]) { }
 
-export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool { return false }
+export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
 // What the sound thread keeps: the functions of the page, the way through the samples, and those on their way.
 struct Speaker { room: ptr play: ptr way: Stages.Way samples: [i16x2; 960] }
 
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
-  let own = &Speaker(address(out))
+export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
+  let own = &Speaker(address(audio))
   let s = &Stages.Stage(stage)
   if own.play == null {
     let all = page(host)
@@ -165,4 +166,4 @@ export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
   return true
 }
 
-export fn silence(host: Host, out: &[u8; 4096]) { }
+export fn close_audio(host: Host, audio: &[u8; 4096]) { }

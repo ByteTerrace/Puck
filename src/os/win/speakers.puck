@@ -44,9 +44,9 @@ struct Block {
 // The function [nth] of a COM object.
 positional fn method(of: ptr, nth: u64 in 0..32) -> ptr { return load(ptr, load(ptr, of) + nth * 8) }
 
-/// Does what `Os.sound` says.
-export fn sound(host: Host, entries: Entries, out: &[u8; 4096], stage: ptr) -> bool {
-  let b = &Block(address(out))
+/// Does what `Os.play_audio` says.
+export fn play_audio(host: Host, entries: Entries, audio: &[u8; 4096], stage: ptr) -> bool {
+  let b = &Block(address(audio))
   let s = &Stages.Stage(stage)
   let rung = atomic_add(u32, address(s.bell), 0)
   if s.rate == 0 {
@@ -157,9 +157,9 @@ fn close(b: &Block) {
   b.rate = 0
 }
 
-/// Does what `Os.silence` says.
-export fn silence(entries: Entries, out: &[u8; 4096]) {
-  let b = &Block(address(out))
+/// Does what `Os.close_audio` says.
+export fn close_audio(entries: Entries, audio: &[u8; 4096]) {
+  let b = &Block(address(audio))
   close(b = &b)
   if b.has_com { end_com(at = entries.end) }
   b.has_com = false
