@@ -642,7 +642,8 @@ step needs of these while it is checked.
 
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
-each [replay beside a world](../../spec/input.md#a-test-of-a-world). It also saves into worlds that `puckc run` plays, since no build and no
+each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
+watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.

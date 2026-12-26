@@ -18,6 +18,7 @@ import Gates
 import HostTables
 import Identities
 import Saves
+import Sha256
 import Team
 import Terminal
 import Texts
@@ -225,9 +226,14 @@ fn fetch(digest: ptr) -> u32 {
       else 3
 }
 
-// keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure.
+// keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure. Whoever watches a
+// replay is told the digest, and nothing is written.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = view_from_pointer([u8], bytes, count) else { return 1 }
+  if Saves.is_watched() {
+    Sha256.hash(data = all, out = view_from_pointer(&[[u8; 32]], digest, 1)[0])
+    return 0
+  }
   let made = Cas.put_own(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
   return if made == .refused then 1 else 0
 }

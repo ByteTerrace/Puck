@@ -4230,6 +4230,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
 // Saves each world that advanced at least one tick during this run, as it is now (`spec/input.md` §4). Of a replay the store
 // alone keeps the checkpoint.
 positional fn save_last(host: Host, node: &State) {
+  if is_apart() and not follows() { return }      // Whoever watches a replay keeps nothing of it.
   node.saver.count = 0
   node.add_gone()
   let all = stack(AtomicBitSets.Walk)
