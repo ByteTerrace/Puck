@@ -1,22 +1,23 @@
 /// `puckc reference`, and the pages that `puckc link` writes of its program: when a page is made, and where it lies.
 ///
-/// The pages are one more thing that is made of a program, and kept as the others are ([Builds]):
+/// The pages are one more thing that is made of a program, and cached as the others are ([Builds]):
 ///
 /// - If the sources are the same, so are all pages. Then only their files are looked at.
-/// - Else the modules that did not change come from their files ([Shelves]), with the names that they use.
+/// - Else the modules that did not change come from their files ([SessionCache]), with the names that they use.
 /// - The code of a function is made again if something that it reaches changed ([Coded]).
 /// - A page is made again if something that it shows changed ([Referring.key_of]), or if its file is another one.
 ///
-/// All that is kept lies in one folder with what `puckc link` keeps, in packs of their own.
+/// All of it lies in one cache with what `puckc link` makes, in packs of their own.
 raw module PageBuilds
 import Answers
 import Arenas
+import BuildCaches
 import Builds
+import CacheDigests
 import Checkout
 import Codes
 import Commands
 import Crews
-import KeptDigests
 import Lists
 import Names
 import Paths
@@ -24,7 +25,6 @@ import Pens
 import Referring
 import Sessions
 import Shell
-import KeptStores
 import Supplies
 import Symbols
 import Usage
@@ -33,16 +33,16 @@ import Workspace
 /// The pages of some programs. It is large and stays where it is while it is open.
 export struct Run {
   shell: ptr
-  build: ptr                        // The [Builds.Build] that keeps things.
+  build: ptr                        // The [Builds.Build] that has the cache.
   programs: [Checkout.Listed]
   out: [u8]                         // The folder of the pages, as it was given,
-  name: [u8]                        // and by which what is kept of them is found.
+  name: [u8]                        // and by which what is cached of them is found.
   key: [u8]                         // The digest of all that the pages follow from.
   before: Lists.List(File)          // The files that the last run left.
   is_open: bool                     // Whether the rest is.
   a: Answers.Answer
   j: Referring.Job
-  store: KeptStores.Store
+  cache: BuildCaches.Cache
   pack: [u8]
 }
 
@@ -89,7 +89,7 @@ export positional fn reference(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not r.is_there() {
     if not r.read(&library) { return 1 }
     for k in 0..r.a.table.programs.count {
-      if not Checkout.check_kept(&m, &r.a.table, k, folder) or not r.take(k) { return 1 }
+      if not Checkout.check_cached(&m, &r.a.table, k, folder) or not r.take(k) { return 1 }
       r.a.table.let_go(program = k)
     }
     if not r.write() { return 1 }
@@ -106,7 +106,7 @@ export positional fn say_index(r: &Run) {
   Shell.say("\n")
 }
 
-/// Begins the pages of [programs] in the folder [out]. [b] keeps what is made, and [l] has the texts of all files.
+/// Begins the pages of [programs] in the folder [out]. [b] caches what is made, and [l] has the texts of all files.
 export positional fn begin(
   r: &Run,
   m: &Shell.Shell,
@@ -138,30 +138,30 @@ export positional fn begin(
       if number != next { continue }
       let _ = p.string(m.shown(file.text))
       let _ = p.flag(Workspace.is_standard(&l, file.text))
-      let _ = p.digest(KeptDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
+      let _ = p.digest(CacheDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
     }
   }
-  r.key = if p.is_whole() and not m.room.short then KeptDigests.digest(&m.room, p.text.used()) else ""
+  r.key = if p.is_whole() and not m.room.short then CacheDigests.digest(&m.room, p.text.used()) else ""
 }
 
 // The key under which the names of the files lie that the last run left, whatever they followed from.
-positional fn files_key(m: &Shell.Shell) -> [u8] { return KeptDigests.digest(&m.room, "the files of the pages") }
+positional fn files_key(m: &Shell.Shell) -> [u8] { return CacheDigests.digest(&m.room, "the files of the pages") }
 
 /// Whether all pages of the last run are there and still right, so that nothing has to be made.
 export positional fn is_there(r: &Run) -> bool {
   let m = &shell_of(&r)[0]
   let b = &build_of(&r)[0]
-  let kept = b.one_of("pages", r.name, files_key(&m))
-  if kept == "" { return false }
+  let cached = b.one_of("pages", r.name, files_key(&m))
+  if cached == "" { return false }
   let p = stack(Pens.Pen)
-  p.read(kept, &m.room.from)
+  p.read(cached, &m.room.from)
   let key = p.digest("")
   while p.flag(false) bound greatest(u32) {
     let path = p.string("")
     m.room.push(&r.before, File(path = path, digest = p.digest("")))
   }
   if not p.is_whole() { r.before.count = 0 }
-  if r.before.count == 0 or key != r.key or r.key == "" or b.proves { return false }
+  if r.before.count == 0 or key != r.key or r.key == "" or b.verifies { return false }
   let right = r.look(r.before.used())
   m.lap("reading the sources and the pages that were made of them")
   return all(for one in right { one })
@@ -174,14 +174,14 @@ export positional fn read(r: &Run, l: &Workspace.Library) -> bool {
   let b = &build_of(&r)[0]
   r.is_open = true
   if not Checkout.read(&m, &l, &r.a.table, r.programs) or not r.a.begin(&m) { return false }
-  r.store.own = b.own
-  r.store.proves = b.proves
-  let is_open = not b.keeps() or r.store.open(by = &m.system)
-  if not is_open or not r.j.coded.open(&m, &r.store) {
+  r.cache.compiler = b.own
+  r.cache.verifies = b.verifies
+  let is_open = not b.has_cache() or r.cache.open(by = &m.system)
+  if not is_open or not r.j.coded.open(&m, &r.cache) {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
-  if b.keeps() { r.pack = b.take_pack(&r.store, "reference", r.name) }
+  if b.has_cache() { r.pack = b.take_pack(&r.cache, "reference", r.name) }
   r.j.out = r.name
   Referring.lay_out(&r.a, &r.j, &m)
   m.lap("reading")
@@ -219,7 +219,7 @@ export positional fn write_one(r: &Run) -> bool {
 export positional fn hand_over(r: &Run) {
   r.j.coded.close()
   Referring.close(j = &r.j)
-  r.store.close()
+  r.cache.close()
   let _ = r.a.table.hand_over(0)
 }
 
@@ -232,7 +232,7 @@ export positional fn take(r: &Run, program: u32) -> bool {
     let _ = Workspace.refuse(first = "the system gives no memory for the code of the pages", second = "", third = "")
     return false
   }
-  return r.is_proved(r.j.coded.differs, "", r.j.coded.differs)
+  return r.is_verified(r.j.coded.differs, "", r.j.coded.differs)
 }
 
 /// Gives back what [read] took.
@@ -240,7 +240,7 @@ export positional fn close(r: &Run) {
   if not r.is_open { return }
   r.j.coded.close()
   Referring.close(j = &r.j)
-  r.store.close()
+  r.cache.close()
   r.a.text.arena.close()
   r.a.table.close()
   r.is_open = false
@@ -261,7 +261,7 @@ fn look_at(given: ptr) -> u32 {
     room.open(&arena.source)
     let bytes: &[u8] = room.zeros(file.left)
     let is_whole = length(bytes) == file.left and file.fill(&bytes)
-    own.is_right = is_whole and KeptDigests.digest(&room, bytes) == own.digest
+    own.is_right = is_whole and CacheDigests.digest(&room, bytes) == own.digest
   }
   arena.close()
   file.close_file()
@@ -287,8 +287,8 @@ positional fn look(r: &Run, files: [File]) -> [bool] {
   return made
 }
 
-// A page that is made or kept, and its key.
-struct Kept { key: [u8] = "" made: Referring.Made = Referring.Made() was: [u8] = "" }
+// A page that is made or cached, and its key.
+struct Entry { key: [u8] = "" made: Referring.Made = Referring.Made() was: [u8] = "" }
 
 positional fn pass(p: &Pens.Pen, it: &Referring.Made) {
   it.digest = p.digest(it.digest)
@@ -308,19 +308,19 @@ export positional fn write(r: &Run) -> bool {
   Referring.link_places(&a, &j)
   a.read_all()
   m.lap("finding who uses what")
-  // What is kept, and is still there.
-  let all = stack(Lists.List(Kept))
+  // What is cached, and is still there.
+  let all = stack(Lists.List(Entry))
   let files = stack(Lists.List(File))
   let leaves = j.leaves
   for k in 0..length(leaves) {
     if not leaves[k].is { continue }
-    let one = stack(Kept)
+    let one = stack(Entry)
     one.made.page = wrap(u32(k))
     one.key = Referring.key_of(&a, &j, one.made.page)
-    let kept = if one.key == "" then "" else r.store.find(one.key)
-    if kept != "" {
+    let cached = if one.key == "" then "" else r.cache.find(one.key)
+    if cached != "" {
       let p = stack(Pens.Pen)
-      p.read(kept, &room.from)
+      p.read(cached, &room.from)
       pass(&p, &one.made)
       if p.is_whole() { one.was = one.made.digest }
     }
@@ -328,12 +328,12 @@ export positional fn write(r: &Run) -> bool {
     room.push(&files, File(path = leaves[k].file, digest = one.was))
   }
   let right = r.look(files.used())
-  m.lap("looking for what is kept")
+  m.lap("looking for what is cached")
   let missing = stack(Lists.List(Referring.Made))
   let places = stack(Lists.List(u32))
   for k in 0..all.count {
     let one = &all.used()[k] else { break }
-    if one.was != "" and (right[k] else false) and not b.proves { continue }
+    if one.was != "" and (right[k] else false) and not b.verifies { continue }
     room.push(&missing, Referring.Made(page = one.made.page))
     room.push(&places, k)
   }
@@ -342,13 +342,13 @@ export positional fn write(r: &Run) -> bool {
     let made = missing.get(n) else { break }
     let place = places.get(n) else 0
     let one = &all.used()[place] else { break }
-    if not r.is_proved(one.was, made.digest, (leaves[made.page] else Referring.Leaf()).file) { return false }
+    if not r.is_verified(one.was, made.digest, (leaves[made.page] else Referring.Leaf()).file) { return false }
     one.made = made
     if one.key == "" or one.was != "" { continue }
     let p = stack(Pens.Pen)
     p.write(&room.from)
     pass(&p, &one.made)
-    if p.is_whole() { r.store.put(one.key, p.text.used()) }
+    if p.is_whole() { r.cache.put(one.key, p.text.used()) }
   }
   m.lap("making the pages")
   // The three that show something of all.
@@ -377,10 +377,10 @@ export positional fn write(r: &Run) -> bool {
     return false
   }
   r.remove_old(last.used())
-  r.keep(last.used())
+  r.cache_pages(last.used())
   m.lap("writing the pages")
-  if m.tells_kept {
-    let functions = sat(j.coded.made + j.coded.kept)
+  if m.reports_cache {
+    let functions = sat(j.coded.made + j.coded.cached)
     Shell.warn(room.joined([
       "made ",
       room.decimal(missing.count),
@@ -396,13 +396,13 @@ export positional fn write(r: &Run) -> bool {
   return true
 }
 
-// Whether what was kept is what was made now, which it says if not.
-positional fn is_proved(r: &Run, was: [u8], now: [u8], file: [u8]) -> bool {
+// Whether what was cached is what was made now, which it says if not.
+positional fn is_verified(r: &Run, was: [u8], now: [u8], file: [u8]) -> bool {
   if was == "" or was == now { return true }
   let _ = Workspace.refuse(
     first = "`",
     second = file,
-    third = "` as it was kept is not what is made now. Something reads what its key leaves out",
+    third = "` as it was cached is not what is made now. Something reads what its key leaves out",
   )
   return false
 }
@@ -411,12 +411,12 @@ positional fn is_proved(r: &Run, was: [u8], now: [u8], file: [u8]) -> bool {
 positional fn write_whole(r: &Run, file: [u8], text: [u8], made: [Referring.Made], to: &Lists.List(File)) -> bool {
   let m = &shell_of(&r)[0]
   let a = &r.a
-  let key = KeptDigests.digest(&m.room, m.room.joined([file, "\0", text]))
-  let was = r.store.find(key)
-  let is_kept = was != ""
-      and not build_of(&r)[0].proves
+  let key = CacheDigests.digest(&m.room, m.room.joined([file, "\0", text]))
+  let was = r.cache.find(key)
+  let is_cached = was != ""
+      and not build_of(&r)[0].verifies
       and (r.look(stack([File(path = file, digest = was)]))[0] else false)
-  if is_kept {
+  if is_cached {
     m.room.push(&to, File(path = file, digest = m.room.copy(was)))
     return true
   }
@@ -428,9 +428,9 @@ positional fn write_whole(r: &Run, file: [u8], text: [u8], made: [Referring.Made
   } else {
     Referring.types(&a, made)
   }
-  let digest = KeptDigests.digest(&m.room, a.text.text.used())
-  if not r.is_proved(was, digest, file) { return false }
-  if was == "" { r.store.put(key, digest) }
+  let digest = CacheDigests.digest(&m.room, a.text.text.used())
+  if not r.is_verified(was, digest, file) { return false }
+  if was == "" { r.cache.put(key, digest) }
   m.room.push(&to, File(path = file, digest = digest))
   let is_written = r.put(file, a.text.text.used())
   a.text.text.count = 0
@@ -483,12 +483,12 @@ positional fn remove_old(r: &Run, last: [File]) {
   }
 }
 
-// Keeps what was made for the next run.
-positional fn keep(r: &Run, last: [File]) {
+// Caches what was made for the next run.
+positional fn cache_pages(r: &Run, last: [File]) {
   let m = &shell_of(&r)[0]
   let b = &build_of(&r)[0]
-  if not b.keeps() { return }
-  b.put_pack(&r.store, r.pack)
+  if not b.has_cache() { return }
+  b.put_pack(&r.cache, r.pack)
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.digest(r.key)

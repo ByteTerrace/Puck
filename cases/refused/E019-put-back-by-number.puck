@@ -1,0 +1,20 @@
+// The number of an element says nothing to the check on whether two calls mean the same one. So an element that is put
+// back by its number may still be the changed one: hold it by one reference, as in `cases/ended-memory.puck`.
+module Numbered
+import Arenas
+import Lists
+
+struct Source { text: [u8] = "" count: u32 = 0 }
+
+positional fn with(all: &Lists.List(Source), at: u32, text: [u8]) {
+  let was = all.get(at) else { return }
+  if let one = &all.used()[at] { one.text = text }
+  let _ = all.set(index = at, item = was)
+}
+export positional fn put_back(all: &Lists.List(Source), b: &Arenas.Arena) -> u8 {
+  let new = room([u8; 4], &b.source) else { return 0 }
+  with(&all, 0, new)
+  b.reset(0)
+  let one = all.get(0) else Source()
+  return one.text[0] else 0  // says E019 "`one` is used after"
+}

@@ -1,12 +1,12 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/std src/puckc/shell.puck src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/threadtrials.exe
+///     puckc link tests/threadtrials src/std src/stub/web/launcher/imagestamps.puck src/puckc/shell.puck src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/stub/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, ImageStamps, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell, StampTrials
 import AtomicBitSets
 import Crews
 import Os
@@ -14,6 +14,7 @@ import PresentBuffers
 import RegionTrials
 import SetTrials
 import Shell
+import StampTrials
 import Texts
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
@@ -34,6 +35,7 @@ fn command(start: ptr) -> u32 {
     }
   }
   for walkers in 1u32..=2 { if not set(walkers = walkers, milliseconds = milliseconds) { is_right = false } }
+  for readers in 1u32..=2 { if not stamps(readers = readers, milliseconds = milliseconds) { is_right = false } }
   Shell.say(if is_right then "All held.\n" else "Not all held.\n")
   return if is_right then 0 else 1
 }
@@ -107,5 +109,22 @@ fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {
   tell(all.changes, " changes, ")
   tell(all.walks, " walks that found ")
   tell(all.found, " numbers")
+  return told(wrong = wrong, crew = &t.crew)
+}
+
+fn stamps(readers: u32 in 1..=2, milliseconds: u32) -> bool {
+  let memory = Os.reserve(bytes = size(StampTrials.Trial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[StampTrials.Trial], memory, 1)[0]
+  Shell.say("stamps of images, ")
+  tell(readers, if readers == 1 then " thread that looks: " else " threads that look: ")
+  if not StampTrials.begin(t = &t, readers = readers, milliseconds = milliseconds) {
+    Shell.say("the system gives no thread\n")
+    return false
+  }
+  let all = stack(StampTrials.Counts)
+  let wrong = StampTrials.end(t = &t, all = &all)
+  tell(all.changes, " changes, ")
+  tell(all.looks, " looks that found a new count")
   return told(wrong = wrong, crew = &t.crew)
 }

@@ -10,7 +10,7 @@
 /// ([Sessions.open_desks]). With one thread there is only that session itself.
 ///
 /// Nothing hangs on how many threads there are or on which one is faster: what comes of a block follows from it alone,
-/// a module finds what was kept before the command and nothing that another one has just found out, and all of it is
+/// a module finds what was cached before the command and nothing that another one has just found out, and all of it is
 /// told at the end, in the order in which the modules were given ([Sessions.take_exam]).
 raw module TrialCrews
 import Arenas

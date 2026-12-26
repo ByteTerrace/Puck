@@ -195,6 +195,7 @@ export positional fn call(
   let args = Claims.Of(claims = to.claims, params = to.params, from = from, end = c.args.count)
   if to.claims.count > 0 { Claims.ask(&c, args, node) }
   if not c.goes_on() { return Checking.Found() }
+  if to.claims.count > 0 { Claims.show(&c, args) }
   var extra = if to.with == 0 then Spans.Span() else Opens.fillers(&c, to.with)
   if handed != nowhere { extra = fill(&c, handed, extra) }
   let symbol = c.symbol(if is_again then Rounds.again(&c, to.name) else to.name)

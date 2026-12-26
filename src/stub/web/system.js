@@ -148,6 +148,22 @@ function bytes_for(bytes, shared) {
   return own;
 }
 
+// The module [bytes] without the section that writes its constants into the memory, for whoever places it a second time.
+function without_constants(bytes) {
+  for (let at = 8; at < bytes.length;) {
+    const from = at, section = bytes[at++];
+    let count = 0, shift = 0, byte;
+    do { byte = bytes[at++]; count += (byte & 127) * 2 ** shift; shift += 7; } while (byte & 128);
+    at += count;
+    if (section !== 11) continue;
+    const own = new Uint8Array(bytes.length - (at - from));
+    own.set(bytes.subarray(0, from));
+    own.set(bytes.subarray(at), from);
+    return own;
+  }
+  return bytes;
+}
+
 // What a fault of a program and the end of a protected call are as exceptions.
 class Fault { constructor(at) { this.at = at; } }
 class Left { constructor(call) { this.call = call; } }
@@ -345,28 +361,41 @@ export class Program {
 
   // ---- Code
 
-  // Places the image of the row [nth], or takes it away.
-  image(nth) {
-    const data = this.data(), at = Number(this.rows.at) + row_bytes * nth;
+  // What the row [nth] says, with a copy of its module: nothing of it is read again. Only the stamp of a free row counts.
+  read(nth) {
+    const at = Number(this.rows.at) + row_bytes * nth;
+    // The stamp comes first, and with it all that was written before it.
+    const stamp = Atomics.load(new BigUint64Array(this.memory.buffer), (at + row.stamp) / 8);
+    if (stamp === 0n) return { nth, stamp };
+    const data = this.data();
     const long = name => Number(data.getBigUint64(at + row[name], true));
     const word = name => data.getUint32(at + row[name], true);
-    const first = long('first'), places = word('places'), exports = word('exports'), slots = long('slots');
-    this.images[nth] = data.getBigUint64(at + row.stamp, true);
-    if (this.images[nth] === 0n) {
-      for (let k = 0; k < places + exports; k++) this.table.set(BigInt(first + k), null);
-      return 1;
+    const slots = long('slots'), calls = [];
+    for (let k = 0; k < word('slot_count'); k++) {
+      calls.push([data.getUint32(slots + 8 * k, true), data.getUint32(slots + 8 * k + 4, true)]);
+    }
+    return {
+      nth, stamp, calls, first: long('first'), places: word('places'), exports: word('exports'), base: long('base'),
+      bytes: bytes_for(this.view(long('bytes'), long('count')), this.shared),
+    };
+  }
+
+  // Places what [read] gave, or takes away what stood there. Returns 0 if an image that it calls does not stand here.
+  stand({ nth, stamp, calls, first, places, exports, base, bytes }) {
+    const was = this.images[nth];
+    if (was) for (let k = 0; k < was.count; k++) this.table.set(BigInt(was.first + k), null);
+    delete this.images[nth];
+    if (stamp === 0n) return 1;
+    // What it calls of others: for each the row that has it, and its number there.
+    const called = {};
+    for (const [k, [other, number]] of calls.entries()) {
+      if (!this.images[other]) return 0;
+      called[k] = this.table.get(BigInt(this.images[other].exports_at + number));
     }
     const short = first + places + exports - Number(this.table.length);
     if (short > 0) this.table.grow(BigInt(short));
-    // What it calls of others: for each the row that has it, and its number there.
-    const called = {};
-    for (let k = 0; k < word('slot_count'); k++) {
-      const other = Number(this.rows.at) + row_bytes * data.getUint32(slots + 8 * k, true);
-      const from = Number(data.getBigUint64(other + row.first, true)) + data.getUint32(other + row.places, true);
-      called[k] = this.table.get(BigInt(from + data.getUint32(slots + 8 * k + 4, true)));
-    }
-    const module = new WebAssembly.Module(bytes_for(this.view(long('bytes'), long('count')), this.shared));
-    this.show(this.place(module, long('base'), first, called), first + places, exports);
+    this.show(this.place(new WebAssembly.Module(bytes), base, first, called), first + places, exports);
+    this.images[nth] = { stamp, first, count: places + exports, exports_at: first + places };
     return 1;
   }
 
@@ -399,18 +428,37 @@ export class Program {
     for (let k = 0; k < own.size; k++) this.table.set(BigInt(own.first + k), null);
   }
 
-  // Places what other threads have placed since the last time, in that order: an image calls only those before it.
+  // Places what the program has placed since the last time, in that order: an image calls only those before it. Only a
+  // helper does this, and the program can take images away meanwhile and give back what they had. It waits for no helper,
+  // so a helper takes copies, and takes them again if the count has moved by then: it moves before anything is given
+  // back (`unmap` of `launcher/map.puck`). From there on it reads nothing of an image, and writes nothing: the constants
+  // are there already, and could be given back.
   catch_up() {
     if (!this.rows) return;
-    const data = this.data(), last = data.getBigUint64(Number(this.rows.last), true);
-    if (last === this.seen) return;
-    this.seen = last;
-    const changed = [];
-    for (let k = 0; k < this.rows.count; k++) {
-      const stamp = data.getBigUint64(Number(this.rows.at) + row_bytes * k + row.stamp, true);
-      if (stamp !== (this.images[k] ?? 0n)) changed.push([stamp, k]);
+    for (;;) {
+      const longs = new BigUint64Array(this.memory.buffer), count = Number(this.rows.last) / 8;
+      const last = Atomics.load(longs, count);
+      if (last === this.seen) return;
+      const changed = [];
+      let wrong;
+      try {
+        for (let k = 0; k < this.rows.count; k++) {
+          const stamp = Atomics.load(longs, (Number(this.rows.at) + row_bytes * k + row.stamp) / 8);
+          if (stamp !== (this.images[k]?.stamp ?? 0n)) changed.push(this.read(k));
+        }
+      } catch (error) { wrong = error; }
+      // This writes, though the same: a mere load could come before the loads above.
+      if (Atomics.add(longs, count, 0n) !== last) continue;
+      if (wrong) throw wrong;
+      changed.sort((a, b) => (a.stamp < b.stamp ? -1 : 1));
+      for (const one of changed) {
+        // One that calls an image which is gone is about to go too, and nothing runs it. The count moves for it as well.
+        if (one.bytes) one.bytes = without_constants(one.bytes);
+        this.stand(one);
+      }
+      this.seen = last;
+      return;
     }
-    for (const [, k] of changed.sort((a, b) => (a[0] < b[0] ? -1 : 1))) this.image(k);
   }
 
   attempt(call, target, context, from, to, place, cause, text) {
@@ -490,7 +538,7 @@ export class Program {
         data.setBigUint64(unit + 16, last, true);
         data.setBigUint64(unit + 24, split, true);
       },
-      place_image: nth => this.or_say(() => this.image(nth), 0),
+      place_image: nth => this.or_say(() => this.stand(this.read(nth)), 0),
       take_code: () => this.catch_up(),
       place_trial: (bytes, count, base, to, exports) =>
         this.or_say(() => this.trial(this.view(bytes, count), base, to, exports), 0n),
@@ -582,13 +630,15 @@ function help({ module, memory, base, places, start, given, end, id }) {
       const late = time === never ? Infinity : Number(time) / 1e6;
       return Atomics.wait(own.words(), Number(at) / 4, expected | 0, late) === 'timed-out' ? 2 : 0;
     },
-    take_code: () => {
+    // A helper that ended here would be waited for, for ever. One that lacks an image goes on, and a loop that needs it
+    // stops with a fault.
+    take_code: () => own.or_say(() => {
       const data = own.data(), at = data.getBigUint64(unit, true);
       if (!at) return;
       own.rows = { at, count: data.getUint32(unit + 8, true), last: data.getBigUint64(unit + 16, true) };
       own.split ??= own.table.get(data.getBigUint64(unit + 24, true));
       own.catch_up();
-    },
+    }),
   });
   own.end = base;
   own.stack.value = end;

@@ -1,6 +1,6 @@
 /// `puckc hashes`: links the compiler and composes every world twice, with two numbers that the tables of the compiler
-/// hash from, on several cores and on one, and with nothing kept from before, and compares the bytes. A hash and the
-/// number of threads may decide how long something takes and nothing else. The plan of a world names all of its code by
+/// hash from, on several cores and on one, and with an empty cache, and compares the bytes. A hash and the number of
+/// threads may decide how long something takes and nothing else. The code table of a world names all of its code by
 /// digests, so there is no need to play it.
 raw module Twice
 import Building
@@ -8,6 +8,7 @@ import Coverage
 import Linking
 import Lists
 import Paths
+import Processors
 import Shell
 import Systems
 import Workspace
@@ -72,19 +73,28 @@ export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let two = plans_of(&m, folders[1].text)
   var differ: u32 = 0
   for plan in one {
-    let path = m.room.joined([folders[1].text, "/w/", Paths.name_of(plan.text)])
-    if (m.read(plan.text) else "") == (m.read(path) else "") { continue }
+    let name = Paths.name_of(plan.text)
+    let other = made_of(&m, folders[1].text, name)
+    if made_of(&m, folders[0].text, name) == other and other != "" { continue }
     wrap(differ += 1)
-    Shell.say("the plan of `")
-    Shell.say(Paths.name_of(plan.text))
+    Shell.say("the plan or the code of `")
+    Shell.say(name)
     Shell.say("` is another with the other number and one core\n")
   }
   Coverage.report(.plans, 1 + length(one), 0, 0, false)
   if differ != 0 or length(one) != length(two) { return 1 }
   Shell.say("all ")
   Shell.say_number(length(one))
-  Shell.say(" worlds have the same plan\n")
+  Shell.say(" worlds have the same plan and the same code\n")
   return if is_same then 0 else 1
+}
+
+// The digests of the plan of the world [name] in [folder] and of its code table, as text, or nothing where one is missing.
+positional fn made_of(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
+  let plan = (m.read(m.room.joined([folder, "/w/", name])) else "")[0..64] else ""
+  let processor = Processors.names[u32(Processors.Processor.x86_64)]
+  let table = m.read(m.room.joined([folder, "/code/", processor, "/", plan])) else ""
+  return if plan == "" or table == "" then "" else m.room.joined([plan, table])
 }
 
 positional fn plans_of(m: &Shell.Shell, folder: [u8]) -> [Shell.Path] {

@@ -1,0 +1,54 @@
+// puckc build
+// What a `where` or a type says of one number goes with the function too: each call says it, and an image that gives the
+// function out still trusts its caller.
+module Ranged
+
+export enum Side: u8 { left = 0 right = 1 both = 2 }
+
+export struct Shelf { rows: u32 in 1..=8 = 1 wide: bool }
+
+/// A range with a sign, one of an enum, one of 128 bits and one of a fixed-point number.
+export fn weighed(at: i32 in -4..=4, side: Side, much: u128 in 5..=1 << 90, part: fixed64 in 0..=2) -> i64 {
+  let own = if side == .both then at * 2 else at
+  return i64(own) + i64(much & 7) + (if part > 1 then 1 else 0)
+}
+
+/// Bounds that a `where` gives, one of each side and beside another number.
+export fn halves(all: [u16], n: u32) -> u32 where length(all) >= 16 and n >= 2 and n <= 16 and n <= length(all) {
+  var sum: u32 = 0
+  for i in 0..n { wrap(sum += all[i]) }
+  return sum / n
+}
+
+fn sixteen(all: [u16]) -> u32 where length(all) >= 16 {
+  var sum: u32 = 0
+  for i in 0..16 { wrap(sum += all[i]) }
+  return sum
+}
+
+/// It calls itself, and hands on what its own `where` says.
+export fn down(all: [u16], n: u32 in 0..=5) -> u32 depth 6 where length(all) >= 16 {
+  return if n == 0 then sixteen(all = all) else down(all = all, n = n - 1)
+}
+
+/// The number of a call comes from a branch, a choice, a loop and a member.
+export fn from_all(all: [u16], shelf: Shelf, k: u32) -> u32 {
+  if length(all) < 20 { return 0 }
+  var sum: u32 = halves(all = all, n = if shelf.wide then 16 else 2)
+  for i in 2..9 { wrap(sum += halves(all = all[1..], n = u32(i))) }
+  wrap(sum += halves(all = all[4..], n = shelf.rows + 1))
+  wrap(sum += halves(all = all, n = clamp(k, 2, 16)))
+  if k > 2 and k < 10 { wrap(sum += halves(all = all, n = k)) }
+  return wrap(sum + down(all = all, n = k % 6))
+}
+
+/// A version for a number that a call gives.
+export fn known(all: [u16]) -> u32 { return if length(all) >= 16 then halves(all = all, n = 4) else 1 }
+
+example {
+  let all = stack([u16; 24])
+  for i in 0..24 { all[i] = u16(i) }
+  weighed(at = -3, side = .both, much = 9, part = 1.5) == -4
+  halves(all = all[0..16], n = 16) == 7 and down(all = all[0..16], n = 5) == 120 and known(all = all) == 1
+  from_all(all = all, shelf = Shelf(rows = 3, wide = true), k = 5) == 7 + 1 + 2 + 2 + 3 + 3 + 4 + 4 + 5 + 2 + 2 + 120
+}

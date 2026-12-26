@@ -1,0 +1,18 @@
+// puckc build
+// What an image gives out is called from outside, where nobody proves its `where`.
+module Doors
+
+export fn again(a: u64, b: u64, n: u32 in 0..=4) -> u32 in 1..=2 depth 5 where a <= b {
+  if n == 0 { return if b - a > 4 then 2 else 1 }
+  return again(a = a, b = b, n = n - 1)
+}
+
+fn inner(a: [u8], b: [u8]) -> u32 where length(a) == length(b) {
+  var n: u32 = 0
+  for i in 0..length(a) { wrap(n += u32(a[i] ^ b[i])) }
+  return n
+}
+
+export fn outer(a: [u8], b: [u8]) -> u32 where length(a) == length(b) { return inner(a = a, b = b) }
+
+example { again(a = 3, b = 9, n = 4) == 2 and outer(a = "ab", b = "ba") == 6 }

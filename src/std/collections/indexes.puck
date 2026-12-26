@@ -1,91 +1,93 @@
-/// A hash table from keys to numbers, for data that is numbered already: the places of a list, or the bytes of a text.
+/// A hash index maps keys to numbers you already use, such as list positions or byte offsets.
 ///
-/// An [Index] holds numbers and no keys. Its owner keeps the keys, and answers whether a number stands for the key that
-/// is looked for:
+/// An [Index] stores numbers and hash fragments. You keep the keys and supply a comparison that checks whether a
+/// candidate number identifies the requested key.
 ///
 ///     let next = names.count
 ///     let n = index.find_or_insert_text(text = name, number = next, same = (n) { is_name(n, name) })
 ///     if n == next { ... the name is new, and `next` is the place for it ... }
 ///
-/// The index works out the hash of a text itself. For other keys its owner says how, by a block that takes the seed of
-/// the index: `hash = (seed) { hash(key, seed) }`. So nobody can look for a key by another seed than it was put in by.
+/// The text operations hash the bytes for you. For other keys, use the supplied seed consistently, for example `hash =
+/// (seed) { hash(key, seed) }`. Equal keys need equal hashes.
 ///
-/// An index reads the high 32 bits of a hash and no others. The built-in `hash` and [MulCrc.hash] mix every bit of a
-/// key into them. A small number that is given as its own hash has zeros there, and then all keys share one slot.
+/// Only the high 32 bits matter. Both the built-in `hash` and [MulCrc.hash] mix every key bit into that half. Using
+/// small integers directly as hashes sends every search to the same starting slot.
 ///
-/// Limit how many keys a stranger can send. Even with a secret [Index.seed], a search can pass every key. An index that
-/// grows from a source of memory takes [Memory.Source.secret] on first allocation if its seed is zero
-/// ([Growable.reserve_numbers]). Several indexes can share that seed.
+/// Limit the number of untrusted keys. Even a secret [Index.seed] cannot rule out a search through every key. On first
+/// allocation [Growable.reserve_numbers] uses [Memory.Source.secret] if the seed is zero. Several indexes may share
+/// that seed.
 ///
-/// Each slot is one `u64`: the high half of the hash, beside the number plus one, or zero where no number is. A key
-/// looks first in the slot that the highest bits of its hash name, then in each next one, until it finds its number or
-/// an empty slot (linear probing). Numbers whose hashes differ in the high half are passed over without a call of the
-/// rule that [find] takes. The highest bits name the slot at every size, so an index moves into more slots without the
-/// keys. [remove] moves later numbers back into the gap and leaves no mark behind (Knuth, The Art of Computer
-/// Programming 3, algorithm 6.4R).
+/// Each `u64` slot stores the high half of a hash and the number plus one. Zero marks an empty slot. Linear probing
+/// starts at the slot selected by the highest hash bits and checks successive slots, wrapping around until a match or
+/// an empty slot. [find] compares keys only for matching hash fragments. The stored bits suffice to rebuild a larger
+/// index without the keys. [remove] shifts later entries back to close the gap without leaving a marker (Knuth, The Art
+/// of Computer Programming, volume 3, algorithm 6.4R).
 ///
-/// The slots are a power of two, all of them zero at first. An index is full at three quarters of them, where with
-/// independent uniform hashes a miss reads about 8.5 slots on average and a hit 2.5. Its owner then gives it more slots
-/// with [move_into], or calls the functions of the module Growable, which do that.
+/// Start with zeroed slots. The slot count must be a power of two. When three quarters of the slots are occupied, the
+/// index accepts no new keys. With independent uniform hashes, expect about 8.5 probes per miss and 2.5 per hit at that
+/// load. Use [move_into] or [Growable] to expand.
 ///
-/// A search takes one key, so there is no next slot that it could ask for ahead of its use. A search for many keys at a
-/// time could, and would pay from about a million slots on: there a Steam Deck took 54 ns for a key in no order and 10
-/// for one in the order of the slots, and with 262,144 slots 14.7 and 10.
+/// Single-key searches cannot prefetch the next key's slot. Batching might help from about a million slots. On a Steam
+/// Deck, random and slot-ordered searches there took 54 and 10 ns per key respectively. At 262,144 slots they took 14.7
+/// and 10 ns.
 module Indexes
 import MulCrc
 
-/// The slots of the index, and how many of them hold a number.
+/// A hash table of numbers backed by caller-supplied slots. Keep the external keys and their numbers synchronized with
+/// this table.
 export struct Index {
-  /// The memory of the index: a power of two of slots, each zero or the high half of a hash beside a number plus one.
-  /// For [Growable] it must be empty or come from the source that the index grows from, so never a `stack` array.
+  /// Zeroed storage of power-of-two length, or an empty view before allocation. Each occupied slot packs a hash
+  /// fragment and a number plus one. Heap growth requires storage from that heap. An arena can copy stack storage. See
+  /// [Growable].
   slots: &[u64]
-  /// How many slots hold a number.
+  /// The number of occupied slots.
   count: u32 = 0
-  /// What each hash begins from. Change it only while the index is empty: nothing is found by another seed.
+  /// The seed supplied to hash callbacks. Change it only when empty because a different seed can make entries
+  /// unreachable.
   seed: u64 = 0
 }
 
-/// The greatest number that an index holds.
+/// The largest storable number, one below the maximum `u32` because slots encode numbers plus one.
 export const most: u32 = greatest(u32) - 1
 
-// The low half of a slot, which holds a number plus one, and how many bits it has.
+// The low half stores the number plus one so zero can mark an empty slot.
 const low_half: u64 = greatest(u32)
 const half_bits: u64 = bits(u32)
 
 // A view has fewer than 2^32 bytes, so an index has fewer slots than this.
 const most_slots: u64 = (1 << bits(u32)) / size(u64)
-// How many slots lie in a cache line, which has 64 bytes on x86-64.
+// Slots per 64-byte cache line on x86-64.
 const slots_per_line: u64 = 64 / size(u64)
 
-// As many of the highest bits of a hash as [home] looks at.
+// Number of high hash bits available to [home].
 const home_bits: u64 = bits(u32) - 1
 
-// The slots of a tested index, as many keys, and how many of these it holds.
+// Test table size, key range and occupancy limit.
 const tried: u32 = 16
 const tried_most: u32 = 12
 
-/// Returns how many numbers an index with [slots] can hold: three quarters of them, rounded down, so that one slot at
-/// least stays empty, where a search can end. Slots that are no power of two hold none.
+/// Returns three quarters of the length of [slots] rounded down, or zero for a non-power-of-two length. At least one
+/// slot must remain empty to terminate unsuccessful searches.
 export fn capacity(slots: [u64]) -> u32 {
   let n = length(slots)
   return if popcount(n) == 1 then n * 3 / 4 else 0
 }
 
-// The slot where a search begins, by a hash or by a word in a slot: as many of the highest bits as name one of [slots].
-// For 2^k slots the low five bits of `lzcnt` are 31 - k, and a shift by that leaves k of the 31 bits.
+// The same high bits select the initial position in [slots] from a hash or a stored word. For 2^k slots, the low five
+// bits of `lzcnt` are 31 - k. Shifting the top 31 bits by that amount retains exactly k bits.
 fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << home_bits {
   return u32(hash >> (bits(u64) - home_bits)) >> (lzcnt(length(slots)) & (bits(u32) - 1))
 }
 
 fn number_of(word: u64) -> u32 { return wrap(word - 1) }
 
-// What a slot holds for [number] under [hash], which may also be the word of another number of the same key.
+// Combine the high bits of [hash] with [number] plus one. A stored word works as the hash for the same key.
 fn word_of(hash: u64, number: u32 in 0..=most) -> u64 { return (hash & ~low_half) | (number + 1) }
 
 struct Slot { at: u64 in 0..most_slots word: u64 }
 
-// Returns the slot of the number that [same] says is meant, or the empty one that ends the search for it. Returns `none`
-// only if there are no slots, as [capacity] leaves one empty.
+// Stop at the first number accepted by [same] or empty slot. With valid [capacity] an empty slot always exists unless
+// there is no storage.
 fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
   let mask: u64 = length(slots) - 1 else { return none }
   let top = hash >> half_bits
@@ -99,16 +101,16 @@ fn search(slots: [u64], hash: u64, same: fn(number: u32) -> bool) -> Slot? {
   return none
 }
 
-/// Returns the number of the key that [same] says is meant, or `none`. [hash] gives the hash of the key from a seed,
-/// and [same] is asked only of numbers whose hashes have the high half of that.
+/// Returns the number for the requested key, or `none` if absent. Compute [hash] with the supplied seed. [same] checks
+/// the actual key for candidates whose high 32 hash bits match.
 export fn find(of: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> bool) -> u32? {
   let slot = search(slots = of.slots, hash = hash(seed = of.seed), same = same) else { return none }
   if slot.word == 0 { return none }
   return number_of(word = slot.word)
 }
 
-/// Returns the number that [find] does, or [number], which it puts in where there is none. Returns `none`, and changes
-/// nothing, if the index holds as many numbers as it can.
+/// Returns the existing number or inserts and returns [number] for a new key. A full index still finds existing keys. A
+/// new key at capacity returns `none` without changes. Supply [hash] and [same] as for [find].
 export fn find_or_insert(
   into: &Index,
   hash: fn(seed: u64) -> u64,
@@ -126,12 +128,14 @@ export fn find_or_insert(
   return number
 }
 
-/// Returns the number of the key with the bytes [text], as [find] does: [same] says whether a number stands for it.
+/// Returns the number for [text], or `none` if absent. As in [find], [same] must compare the actual bytes to
+/// distinguish hash collisions.
 export fn find_text(of: &Index, text: [u8], same: fn(number: u32) -> bool) -> u32? {
   return of.find(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = same)
 }
 
-/// Finds or puts in the number of the key with the bytes [text], as [find_or_insert] does.
+/// Returns the existing number for [text] or inserts [number], returning `none` if a new key cannot fit. As in
+/// [find_or_insert], [same] must verify candidate keys. Keep the bytes available for later comparisons.
 export fn find_or_insert_text(
   into: &Index,
   text: [u8],
@@ -141,19 +145,21 @@ export fn find_or_insert_text(
   return into.find_or_insert(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, number = number, same = same)
 }
 
-/// Puts [number] in by [hash], as [find_or_insert] does for a key that is known not to be there.
+/// Inserts [number] using [hash] for a key known to be absent, returning `false` if full. No duplicate check runs. Use
+/// [find_or_insert] when unsure.
 export fn insert(into: &Index, hash: fn(seed: u64) -> u64, number: u32 in 0..=most) -> bool {
   return into.find_or_insert(hash = hash, number = number, same = (_) { false }) != none
 }
 
-/// Takes out the number of the key that [same] says is meant, and returns it, or returns `none`. Other numbers stay as
-/// they are: where things have moved up into a gap, call [close_gap] or [move_down] next.
+/// Removes the key identified by [same] and returns its number, or `none` if absent. Other numbers stay unchanged. If
+/// the underlying list shifts, call [close_gap] or [move_down]. For a single replacement use [renumber].
 export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> bool) -> u32? {
   let slots = from.slots
   let slot = search(slots = slots, hash = hash(seed = from.seed), same = same) else { return none }
   if slot.word == 0 { return none }
   let mask: u64 = length(slots) - 1 else { return none }
-  // Each number after the gap that may stand in it moves back: one whose search begins at the gap or before it.
+  // Move a word only if its probe path crosses the gap. Compare circular distances so clusters can wrap past slot
+  // zero.
   var gap = slot.at
   for i in slot.at + 1..slot.at + length(slots) {
     let word = slots[i & mask]
@@ -168,8 +174,8 @@ export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32)
   return number_of(word = slot.word)
 }
 
-/// Gives the key that has the number [from] the number [to], as when a list puts its last element in a gap. [hash]
-/// gives the hash of that key. Returns `false`, and changes nothing, if the index does not hold [from] by that hash.
+/// Changes a key's number from [from] to [to]. Returns `false` without changes if [hash] and [from] do not match a
+/// slot. Use this when the last list element fills a gap.
 export fn renumber(of: &Index, hash: fn(seed: u64) -> u64, from: u32, to: u32 in 0..=most) -> bool {
   let slots = of.slots
   let slot = search(slots = slots, hash = hash(seed = of.seed), same = (n) { n == from }) else { return false }
@@ -178,8 +184,8 @@ export fn renumber(of: &Index, hash: fn(seed: u64) -> u64, from: u32, to: u32 in
   return true
 }
 
-/// Takes one from each number above [gap], as when a list closes the gap that an element left. The number [gap] itself
-/// has to be taken out before. This goes once over all slots, and needs neither a hash nor a key.
+/// Decrements every number above [gap] in one scan of all slots. Remove [gap] first. This repairs positions after an
+/// ordered list removal without reading keys or recomputing hashes.
 export fn close_gap(of: &Index, gap: u32) {
   let slots = of.slots
   for i in 0..length(slots) {
@@ -188,12 +194,12 @@ export fn close_gap(of: &Index, gap: u32) {
   }
 }
 
-/// Does what [close_gap] does, for less where few numbers lie above [gap]: all from there up to before [past]. [hash]
-/// gives the hash of the key that has a number.
+/// Decrements numbers above a removed [gap], using individual lookups for a short suffix. Supply the old exclusive
+/// upper bound [past] for all numbers and compute [hash] from their old positions. The full-scan path calls [close_gap]
+/// and adjusts every larger number.
 export fn move_down(of: &Index, gap: u32, past: u32, hash: fn(number: u32, seed: u64) -> u64) {
-  // A look for one number reads about one cache line, anywhere in the slots. A pass reads all lines, one after the
-  // other, and [slots_per_line] lie in each. So the numbers are looked up while they are fewer than the lines. This is
-  // counted and not measured: nearer the middle the better way may be the other one.
+  // Estimate one random cache line per lookup versus a sequential pass over all lines, each with [slots_per_line]
+  // slots. The crossover is a cost estimate, not a measurement. Near it the other strategy may win.
   if u64(past) - min(past, gap) > length(of.slots) / slots_per_line {
     of.close_gap(gap)
     return
@@ -203,16 +209,16 @@ export fn move_down(of: &Index, gap: u32, past: u32, hash: fn(number: u32, seed:
   }
 }
 
-/// Takes all numbers out. The capacity and the seed stay.
+/// Removes all numbers while retaining capacity and seed.
 export fn clear(of: &Index) {
   let slots = of.slots
   for i in 0..length(slots) { slots[i] = 0 }
   of.count = 0
 }
 
-/// Puts the numbers into [memory], which may not overlap the slots now, and lets the index hold them there from now on.
-/// Returns `false`, and changes nothing, if the length of [memory] is no power of two or is too small for them. The old
-/// slots are the owner's again.
+/// Rebuilds the index in nonoverlapping [memory], returning `false` if the storage cannot hold it. Failure leaves both
+/// buffers unchanged. Supply a power of two with positive [capacity] even for an empty index. On success the caller can
+/// reuse the old slots.
 export fn move_into(of: &Index, memory: &[u64]) -> bool {
   let most_held = capacity(slots = memory)
   if most_held == 0 or of.count > most_held { return false }
@@ -227,23 +233,22 @@ export fn move_into(of: &Index, memory: &[u64]) -> bool {
   return true
 }
 
-// Where the search for [n] begins, in [tried] slots: in the last two or the first, so that all numbers lie side by side
-// around the end, and all look alike to a search.
+// Force wraparound clusters for [n] in [tried] slots by starting probes in the final two slots or the first one. Keys
+// sharing a starting slot also share their hash fragment.
 fn crowded(n: u32) -> u64 { return u64((n % 3 + tried - 2) % tried) << (bits(u64) - tzcnt(tried)) }
 
-// Each step changes what number one of [tried] keys has, and a plain table of the numbers says what the index must
-// hold.
+// Compare each change of a key's number with a plain table of [tried] keys.
 property(steps: [u8x2]) {
   let index = stack(Index)
   index.slots = stack([u64; tried])
   let nothing = greatest(u32)
-  let numbers = stack([u32; tried])  // The number that each key has.
+  let numbers = stack([u32; tried])  // Current number per key, or the sentinel for an absent key.
   for key in 0..tried { numbers[key] = nothing }
   for step in steps {
     let key = step.x % tried
     let kind = step.x / tried
     let was = numbers[key]
-    // The least number that no key has.
+    // Lowest unused number.
     let next = min(for n in 0..tried where all(for it in numbers { it != n }) { n }) else 0
     if kind < 8 {
       let fits = was != nothing or index.count < tried_most
@@ -292,7 +297,7 @@ example {
   capacity(slots = slots[0..4]) == 3
   capacity(slots = slots[0..8]) == 6
 
-  // Each letter gets the place where it first stands, whatever the seed.
+  // Repeated letters must resolve to their first position for every seed.
   let text = "abacadae"
   let index = stack(Index)
   index.slots = slots[0..8]
@@ -304,7 +309,7 @@ example {
     n == (if i % 2 == 0 then 0 else i)
   }
 
-  // In more slots every number is found again, and more can come.
+  // Growth must preserve all lookups and make room for new keys.
   index.insert(hash = (seed) { hash(9u32, seed) }, number = 9)
   not index.insert(hash = (seed) { hash(10u32, seed) }, number = 10)
   not index.move_into(slots)
@@ -315,7 +320,7 @@ example {
   index.insert(hash = (seed) { hash(10u32, seed) }, number = 10)
 }
 
-// The same packed words reach the table for a concrete type and for an open one.
+// Hashing through an open type must produce the same packed words as hashing the concrete type.
 fn of_key(key: T, seed: u64) -> u64 where T in any { return hash(key, seed) }
 
 property(key: u128, seed: u64) {

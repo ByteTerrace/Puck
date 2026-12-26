@@ -28,11 +28,12 @@ export struct Slot { type: WasmBytes.Type = .i32 known: bool = false number: u64
 /// One lane: one number, or two of 128 bits.
 export struct Lane { low: Slot = Slot() high: Slot = Slot() }
 
-/// A branch or a loop whose region is written.
+/// A branch, a loop or a switch whose region is written.
 export struct Open {
   step: u32
   turns: u32 = 0                 // The local that counts the turns, and 1, or 0.
   is_other: bool = false
+  region: u32 = 0                // The region of a switch that is written.
 }
 
 /// Where the types that a function takes and gives lie among all.

@@ -1,5 +1,5 @@
-/// The digests by which the compiler and the node name what a plan holds (`spec/plan.md` §2 and §3): what a tick does,
-/// what is shown, and what lies where in the arena.
+/// The digests by which the compiler and the node name what a plan holds (`spec/plan.md` §2 and §3): what a world does,
+/// what it shows, and what lies where in its arena.
 ///
 /// Of a whole plan that is read, [Blueprints.arena_digest] gives the last one. Who reads its blocks in place begins
 /// with [begin_arena], gives each block to [add_block] in the order of the plan, and ends with [Sha256.finish].
@@ -11,25 +11,35 @@ const kind_at: u64 = 8
 const sizes_at: u64 = 16
 const sections_at: u64 = 32
 
-/// Writes the digest of what a tick of [plan] does to [out], from all bytes of the plan.
-export fn simulation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
+// The sections by their numbers.
+const rules_section: u32 = 0
+const present_section: u32 = 2
+
+/// Writes the digest of the rules of [plan] to [out], from all bytes of the plan: what its world does, on whatever
+/// machine and whoever compiled it. Two worlds are the same if this is.
+export fn rules(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
   let h = stack(Sha256.Hasher)
-  h.update("puck.simplan.v1\0")
+  h.update("puck.rules.v1\0")
   h.update(plan[kind_at..sizes_at] else "")
-  h.update(plan[sections_at..sections_at + section_bytes(plan = plan, nth = 0)] else "")
+  h.update(section(plan = plan, nth = rules_section))
   h.finish(out)
 }
 
 /// Writes the digest of what [plan] shows to [out], from all bytes of the plan.
 export fn presentation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
   let h = stack(Sha256.Hasher)
-  let from = sections_at + section_bytes(plan = plan, nth = 0)
   h.update("puck.present.v1\0")
-  h.update(plan[from..from + section_bytes(plan = plan, nth = 1)] else "")
+  h.update(section(plan = plan, nth = present_section))
   h.finish(out)
 }
 
-fn section_bytes(plan: [u8], nth: u32 in 0..2) -> u64 in 0..=greatest(u32) {
+fn section(plan: [u8], nth: u32 in 0..4) -> [u8] {
+  var from = sections_at
+  for k in 0..nth { from += section_bytes(plan = plan, nth = k) }
+  return plan[from..from + section_bytes(plan = plan, nth = nth)] else ""
+}
+
+fn section_bytes(plan: [u8], nth: u32 in 0..4) -> u64 in 0..=greatest(u32) {
   let sizes = plan[sizes_at + 4 * nth..] else { return 0 }
   return if length(sizes) < 4 then 0 else load(u32, sizes)
 }
