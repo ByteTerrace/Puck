@@ -1,0 +1,255 @@
+/// Programs that ask a source for a block in place of another one, and read an old view of it behind that. The block
+/// grows and shrinks in an arena, a reserve or a heap, by `room` itself, by [Growable] or by a function of the program,
+/// and other blocks are taken between, which get what it gave back. A view that is still good shows what the block held
+/// when it was made. One that is over is read at most once, as the last thing: that line says `E019`, and a compiler
+/// that takes the program is wrong.
+module RoomPrograms
+import Decisions
+import Sheets
+
+enum Kind: u8 { arena = 0 reserve = 1 heap = 2 }
+
+const kinds: [[u8]; 3] = ["Arenas.Arena", "Reserves.Reserve", "Heaps.Heap"]
+const imports: [[u8]; 3] = ["import Arenas\n", "import Reserves\n", "import Heaps\n"]
+
+// The most views, and the most elements of a block.
+const most_views: u32 = 8
+const most_items: u32 = 64
+
+// What a view shows.
+struct View {
+  count: u32 in 0..=most_items = 0  // Its elements, of which
+  sure: u32 in 0..=most_items = 0   // so many are proved to be there.
+  filled: u32 in 0..=most_items = 0  // So many of them hold a number, and those behind them 0.
+  is_given: bool = false            // Whether it has as many as the last number that the function is given.
+  is_over: bool = false
+}
+
+struct Program {
+  views: [View; most_views]
+  count: u32 in 0..=most_views
+  kind: Kind
+  spread: u32
+  // The last number that the function is given: what is asked for by a number that nobody knows.
+  given: u32 in 0..=most_items
+  others: u32               // The blocks that have nothing to do with these.
+}
+
+const world_text: [u8] = """
+import Growable
+import Memory
+fn longer(block: &[u32], more: u32 in 1..=64, from: &Memory.Source) -> &[u32]? {
+  let made = room([u32; length(block) + more], &from, block) else { return none }
+  return made
+}
+fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
+  let made = room([u32; count], &from, block) else { return none }
+  return made
+}
+fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_room(block = block, from = &from) }
+"""
+
+/// Draws a program from [d], and writes it to [to].
+export positional fn draw(d: &Decisions.Decisions, to: &Sheets.Sheet) {
+  let p = stack(Program)
+  p.kind = Kind(d.below(3))
+  p.spread = 1 + d.below(50)
+  p.given = d.below(most_items + 1)
+  to.put("/// Drawn by tools/fuzz.\nmodule Made\n")
+  to.put(imports[u8(p.kind)])
+  to.put(world_text)
+  to.put("\nfn work(kept: &")
+  to.put(kinds[u8(p.kind)])
+  to.put(", n: u32 in 0..=64) -> u32 {\n")
+  begin_block(&p, &d, &to)
+  for _ in 0..most_views - 1 {
+    let group = d.open()
+    let is_last = not d.is_so(80)
+    if not is_last { draw_step(&p, &d, &to) }
+    d.close(group)
+    if is_last { break }
+  }
+  let uses_old = d.is_so(50)
+  for k in 0..p.count { if not p.views[k].is_over { read(&p, &d, &to, k) } }
+  let overs = count(for one in p.views[0..p.count] where one.is_over and one.count != 0)
+  if uses_old and overs != 0 {
+    let nth = d.below(max(overs, 1))
+    var seen: u32 = 0
+    for k in 0..p.count {
+      let one = p.views[k] else { break }
+      if not one.is_over or one.count == 0 { continue }
+      if seen == nth { read(&p, &d, &to, k) }
+      wrap(seen += 1)
+    }
+  }
+  to.put("  return 0\n}\n")
+  // The others need a system, so of them only the check says something.
+  if p.kind == .arena {
+    to.count(
+      "example {\n  let kept = stack(Arenas.Arena)\n  kept.over(stack([u8; 8192]))\n  work(kept = &kept, n = ",
+      p.given,
+    )
+    to.put(") == 0\n}\n")
+  }
+}
+
+// Begins the line that makes the next view.
+positional fn name_next(p: &Program, to: &Sheets.Sheet) { to.count("  let v", p.count) }
+
+// Ends that line.
+positional fn or_leave(to: &Sheets.Sheet) { to.put(" else { return 1000 }\n") }
+
+positional fn put_source(to: &Sheets.Sheet) { to.put("&kept.source") }
+
+positional fn add(p: &Program, one: View) {
+  p.views[p.count] = one else { return }
+  p.count = min(p.count + 1, most_views)
+}
+
+// Every view of the block that is there is over.
+positional fn end_all(p: &Program) { for k in 0..p.count { p.views[k].is_over = true } }
+
+// Writes a block that has nothing to do with the ones before, whose elements each hold a number.
+positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet) {
+  let count = 1 + d.below(most_items / 2)
+  name_next(&p, &to)
+  to.count(" = room([u32; ", count)
+  to.put("], ")
+  put_source(&to)
+  to.put(")")
+  or_leave(&to)
+  to.count("  for i in 0..", count)
+  to.count(" { v", p.count)
+  to.count("[i] = i * ", p.spread)
+  to.put(" + 1 }\n")
+  add(&p, View(count = count, sure = count, filled = count))
+}
+
+// Writes a block that takes what was given back by then, and fills it.
+positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet) {
+  let count = 1 + d.below(most_items)
+  p.others += 1 else { return }
+  to.count("  let o", p.others)
+  to.count(" = room([u32; ", count)
+  to.put("], ")
+  put_source(&to)
+  to.put(")")
+  or_leave(&to)
+  to.count("  for i in 0..", count)
+  to.count(" { o", p.others)
+  to.put("[i] = 0xFFFFFFFF }\n")
+}
+
+// Writes that the block is asked for again, or given back.
+positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet) {
+  if p.count >= most_views { return }
+  let last = p.count - 1 else { return }
+  let was = p.views[last] else { return }
+  let how = d.below(10)
+  if how == 0 {
+    put_other(&p, &d, &to)
+    return
+  }
+  if was.is_over {
+    begin_block(&p, &d, &to)
+    return
+  }
+  if how == 1 {
+    // From some element on, or all of it.
+    let from = if d.is_so(50) and was.sure != 0 then d.below(was.sure) else 0
+    let is_plain = d.is_so(50)
+    to.put(if is_plain then "  Growable.free_room(block = v" else "  give_back(block = v")
+    to.count("", last)
+    if from != 0 {
+      to.count("[", from)
+      to.count("..", was.sure)
+      to.put("]")
+    }
+    to.put(", from = ")
+    put_source(&to)
+    to.put(")\n")
+    end_all(&p)
+    if d.is_so(70) { put_other(&p, &d, &to) }
+    return
+  }
+  let grows = how < 6
+  let more = min(1 + d.below(16), most_items - was.count)
+  if grows and more == 0 { return }
+  let count = if grows then min(was.count + more, most_items) else d.below(max(was.count, 1))
+  var made = View(count = count, sure = count, filled = min(was.filled, count))
+  name_next(&p, &to)
+  // Whether the check can prove that the block gets no shorter.
+  var is_proved = grows
+  if how == 5 or how == 9 {
+    // By a number that nobody knows, which the example has be large enough.
+    made.count = p.given
+    made.filled = min(was.filled, p.given)
+    made.sure = 0
+    made.is_given = true
+    // That is no less than itself.
+    is_proved = was.is_given
+    to.put(" = room([u32; n], ")
+    put_source(&to)
+    to.count(", v", last)
+    to.put(")")
+  } else if how == 4 {
+    made.sure = 0
+    to.count(" = longer(block = v", last)
+    to.count(", more = ", more)
+    to.put(", from = ")
+    put_source(&to)
+    to.put(")")
+  } else if how == 3 and was.sure == was.count {
+    to.count(" = room([u32; length(v", last)
+    to.count(") + ", more)
+    to.put("], ")
+    put_source(&to)
+    to.count(", v", last)
+    to.put(")")
+  } else if how == 8 {
+    made.sure = 0
+    to.count(" = Growable.shrink_room(block = v", last)
+    to.count(", count = ", count)
+    to.put(", from = ")
+    put_source(&to)
+    to.put(")\n")
+  } else if how == 7 {
+    made.sure = 0
+    to.count(" = cut(block = v", last)
+    to.count(", count = ", count)
+    to.put(", from = ")
+    put_source(&to)
+    to.put(")")
+  } else {
+    // The number that nobody knows is no greater than the most.
+    is_proved = grows and (was.sure == was.count or (was.is_given and count == most_items))
+    to.count(" = room([u32; ", count)
+    to.put("], ")
+    put_source(&to)
+    to.count(", v", last)
+    to.put(")")
+  }
+  if how != 8 { or_leave(&to) }
+  if not is_proved or p.kind == .heap { end_all(&p) }
+  add(&p, made)
+  if d.is_so(50) { put_other(&p, &d, &to) }
+}
+
+// Writes that an element of the view [k] is asked for.
+positional fn read(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet, k: u32) {
+  let one = p.views[k] else { return }
+  if one.count == 0 { return }
+  let at = d.below(max(one.count, 1))
+  let value: u32 = if at < one.filled then wrap(at * p.spread + 1) else 0
+  to.count(if at < one.sure then "  if v" else "  if (v", k)
+  to.count("[", at)
+  to.count(if at < one.sure then "] != " else "] else 1000) != ", value)
+  to.count(" { return ", k + 1)
+  to.put(" }")
+  // In one piece the text would make a case of this file.
+  if one.is_over {
+    to.put("  // ")
+    to.put("says E019")
+  }
+  to.put("\n")
+}
