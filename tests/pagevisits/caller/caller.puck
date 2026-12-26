@@ -1,0 +1,21 @@
+/// A world for [visits.mjs](../visits.mjs): it wants datagrams, and another `limit` is another type in its state.
+module Caller
+import Datagrams
+input received: Datagrams.Batch
+const limit = 900
+export state { count: u16 in 0..=limit = 0 sent: Datagrams.Batch }
+
+tick {
+  if count < limit { count += 1 }
+  count = max(count, min(received.count, 1))
+  sent.port = 5029
+  sent.near = true
+}
+
+world caller {
+  rate 60
+  seat received
+  Caller(received = received)
+  export datagrams = Caller.sent
+  budget { cpu 1 MiB, gpu 0 }
+}
