@@ -70,8 +70,9 @@ Which of two neighbours to take:
 - [Solver](maths/solver.puck) for whether bits can be such that some clauses hold: it gives the bits or a proof that there
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
-- [Samples](maths/samples.puck) for what somebody measured several times: the middle, and between which two numbers it
-  lies.
+- [Samples](maths/samples.puck) for what somebody measured several times: the middle, between which two numbers it
+  lies, whether two rows of numbers are apart by more than chance, and which of many such answers count.
+  [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain

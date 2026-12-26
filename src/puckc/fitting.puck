@@ -1,0 +1,273 @@
+/// `puckc measure --fit`: which kind of cost the price model has wrong, by runs of `puckc measure --json` on a
+/// processor that the model is of.
+///
+/// The model says what a call takes, and the counters say how often the processor guessed wrong in it, how many lines
+/// it waited for and how many loads a store held up. [Fits] finds what the clock has beside the model for one of each.
+/// If a wrong guess comes to 15 cycles more, the model has it 15 too cheap, or does not see that many of them.
+///
+/// A cost says only what comes with it. A loop that is priced wrongly by itself, where nothing of that happens, is in
+/// the middle row that is left over, and the rows that are left furthest off are told by their names.
+module Fitting
+import Arenas
+import Columns
+import Excerpts
+import Fits
+import Json
+import JsonRooms
+import Lists
+import Names
+import Shell
+import Supplies
+import Texts
+import Usage
+import Views
+import Workspace
+
+struct Events { wrong: fixed64? = none fills: fixed64? = none held: fixed64? = none }
+
+struct Loop {
+  middle: fixed64? = none
+  empty: fixed64? = none
+  model: fixed64? = none
+  events: Events = Events()
+}
+
+struct Side { alone: Loop = Loop() waiting: Json.Perhaps(Loop) = Json.Perhaps(of = []) }
+struct Line { name: [u8] = "" fits_model: bool = false sides: [Side] = [] }
+
+// The parts of a call, in the order of [parts_of].
+const parts: u32 = 5
+const parts_of: [[u8]; parts] = [
+  "of the price of the model",
+  "for each wrong guess",
+  "for each line that it waited for",
+  "for each load that a store held up",
+  "for each call",
+]
+// Fewer rows for each part say nothing.
+const least_rows: u32 = 10
+const most_told: u64 = 12
+
+// What all runs have of one row in one of its loops, added up.
+struct Sum { runs: u32 = 0 clock: i64 = 0 model: i64 = 0 wrong: i64 = 0 fills: i64 = 0 held: i64 = 0 }
+
+struct Work {
+  names: Names.Names
+  sums: Lists.List(Sum)
+  strangers: u32       // How many rows are of a processor that the model is not of,
+  uncounted: u32       // and how many had no price or no counts.
+}
+
+/// Does `measure --fit` with the words behind `measure`. Returns the exit code.
+export positional fn fit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let w = stack(Work)
+  var files: u32 = 0
+  for one in words {
+    if one.text == "--fit" { continue }
+    if (one.text[0..2] else "") == "--" { return Usage.unknown(command = "measure", option = one.text) }
+    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    let r = stack(Json.Reader(text = text))
+    if not w.take(&m.room, &r) {
+      let line = stack([u8; 300])
+      return Workspace.refuse(first = one.text, second = ":", third = r.message(&line))
+    }
+    sat(files += 1)
+  }
+  if files == 0 { return Usage.tell("measure") }
+  let found = stack(Fits.Fit)
+  let rows = w.fitted(&m.room, &found)
+  let p = stack(Excerpts.Page)
+  if m.room.short or not p.open(&m.system) {
+    return Workspace.refuse(first = "the system gives no memory for the runs", second = "", third = "")
+  }
+  if found.rows < least_rows * parts {
+    return Workspace.refuse(
+      first = "too few rows have a clock, a price of the model and what the processor counted. ",
+      second = if w.strangers != 0 then "The model is not of the processor that these were timed on."
+          else "Linux counts it where `perf_event_paranoid` is at most 2.",
+      third = "",
+    )
+  }
+  say(&p, &w, rows, &found)
+  Shell.say(p.text.used())
+  return 0
+}
+
+// Takes the lines that [r] reads.
+positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader) -> bool {
+  r.allows = .unknown_names
+  while not r.is_done() bound Views.most {
+    let line = stack(Line)
+    if not JsonRooms.read_next_in(r = &r, to = &line, more = &room) { return false }
+    let one = line.sides[0] else { continue }
+    if not line.fits_model {
+      sat(w.strangers += 1)
+      continue
+    }
+    w.note(&room, line.name, one.alone)
+    if let waiting = one.waiting.of[0] { w.note(&room, room.joined([line.name, ", waiting"]), waiting) }
+  }
+  return true
+}
+
+positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], loop: Loop) {
+  let middle = loop.middle else {
+    w.miss()
+    return
+  }
+  let empty = loop.empty else {
+    w.miss()
+    return
+  }
+  let model = loop.model else {
+    w.miss()
+    return
+  }
+  let wrong = loop.events.wrong else {
+    w.miss()
+    return
+  }
+  let at = w.names.number(name, &room.from)
+  if at == Names.nowhere {
+    room.mark_short()
+    return
+  }
+  if at == w.sums.count { room.push(&w.sums, Sum()) }
+  let sum = &w.sums.used()[at] else { return }
+  sat(sum.runs += 1)
+  sum.clock = sat(sum.clock + max(sat(raw(middle) - raw(empty)), 0))
+  sum.model = sat(sum.model + raw(model))
+  sum.wrong = sat(sum.wrong + raw(wrong))
+  sum.fills = sat(sum.fills + raw(loop.events.fills else 0))
+  sum.held = sat(sum.held + raw(loop.events.held else 0))
+}
+
+positional fn miss(w: &Work) { sat(w.uncounted += 1) }
+
+// What the runs say of each row, as their mean, and what fits that.
+struct Rows { parts: [fixed64] wholes: [fixed64] }
+
+positional fn fitted(w: &Work, room: &Supplies.Supply, to: &Fits.Fit) -> Rows {
+  let own: &[fixed64] = room.zeros(sat(u64(w.sums.count) * parts))
+  let wholes: &[fixed64] = room.zeros(w.sums.count)
+  for k in 0..length(wholes) {
+    let sum = w.sums.get(k) else { break }
+    let runs = max(sum.runs, 1)
+    let all = stack([sum.model, sum.wrong, sum.fills, sum.held, raw(fixed64(1)) * i64(runs)])
+    for j in 0..parts { own[k * parts + j] = from_raw(all[j] / runs) else { break } }
+    wholes[k] = from_raw(sum.clock / runs)
+  }
+  let before = stack([fixed64(1), 0, 0, 0, 0])
+  Fits.fit(parts = own, wholes = wholes, each = parts, before = before, more = &room, to = &to)
+  return Rows(parts = own, wholes = wholes)
+}
+
+// ---- What is said
+
+positional fn cell(p: &Excerpts.Page, text: [u8], width: u32) { Columns.right(&p.room, &p.text, text, width) }
+
+// [x] with two digits behind the point.
+positional fn text_of(p: &Excerpts.Page, x: fixed64) -> [u8] {
+  let whole = i128(raw(x)) * 100
+  let half = raw(fixed64(1)) / 2
+  let steps: i64 = sat(i64((if whole < 0 then whole - half else whole + half) / raw(fixed64(1))))
+  return p.room.copy(Texts.decimal_steps(steps, 2, stack([u8; Texts.longest_number])))
+}
+
+struct Left { number: u32 = 0 clock: i64 = 0 fits: i64 = 0 off: i64 = 0 }
+
+positional fn say(p: &Excerpts.Page, w: &Work, rows: Rows, found: &Fits.Fit) {
+  p.write("What the clock has, in cycles, by ")
+  p.write_number(found.rows)
+  p.write(" rows, and how far that may be off in 95 of 100 such trials:\n")
+  for j in 0..parts {
+    let is_sure = max(raw(found.costs[j]), -i128(raw(found.costs[j]))) > raw(found.off[j])
+    cell(&p, text_of(&p, found.costs[j]), 9)
+    p.write(" +- ")
+    Columns.left(&p.room, &p.text, text_of(&p, found.off[j]), 7)
+    p.write(parts_of[j])
+    p.write(if j == 0 then "\n" else if is_sure then " beside what the model has\n" else ", which can be nothing\n")
+  }
+  if found.apart < Fits.least_apart {
+    p.write("Two of these always come together here, so nobody can tell which it is.\n")
+  }
+  let all: &[Left] = p.room.zeros(length(rows.wholes))
+  let before: &[i64] = p.room.zeros(length(all))
+  for k in 0..length(all) {
+    let clock = raw(rows.wholes[k] else 0)
+    var fits: i128 = 0
+    for j in 0..parts { fits += i128(raw(rows.parts[k * parts + j] else 0)) * raw(found.costs[j]) else { break } }
+    let own: i64 = sat(i64(fits >> 16))
+    all[k] = Left(number = wrap(u32(k)), clock = clock, fits = own, off = off_by(own, clock))
+    before[k] = off_by(raw(rows.parts[k * parts] else 0), clock) else { break }
+  }
+  p.room.sort(items = &all, less = (a, b) { a.off > b.off })
+  p.room.sort(items = &before)
+  p.write("The row in the middle was ")
+  p.write_steps(wrap(u64(before[length(before) / 2] else 0)), 1)
+  p.write(" % off by the model alone and is ")
+  p.write_steps(wrap(u64((all[length(all) / 2] else Left()).off)), 1)
+  p.write(" % off with these.\n\n")
+  Columns.put(&p.room, &p.text, "What they leave furthest off", 62)
+  for head in stack(["clock", "fits", "off"]) { cell(&p, head, 11) }
+  p.write("\n")
+  for one in all[0..min(length(all), most_told)] {
+    Columns.put(&p.room, &p.text, w.names.text(one.number), 62)
+    cell(&p, text_of(&p, from_raw(one.clock)), 11)
+    cell(&p, text_of(&p, from_raw(one.fits)), 11)
+    cell(&p, p.room.copy(Texts.decimal_steps(one.off, 1, stack([u8; Texts.longest_number]))), 9)
+    p.write(" %\n")
+  }
+}
+
+// How far [fits] is from [clock], in thousandths of that.
+positional fn off_by(fits: i64, clock: i64) -> i64 in 0..=1000000 {
+  let far = i128(fits) - clock
+  return i64(min((if far < 0 then -far else far) * 1000 / max(clock, 1), 1000000))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 400000]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Work)
+  // Fifty calls in two runs: 15 cycles more for each wrong guess, and 2 for each call.
+  for run in 0..2u32 {
+    for k in 0..50u32 {
+      let model = 20 + 7 * k
+      let wrong = k * 7 % 5
+      let clock = model + 15 * wrong + 2 + 3
+      let line = room.joined([
+        """
+        {"name":"
+        """,
+        room.decimal(k),
+        """
+        ","fits_model":true,"rank":1,"sides":[{"alone":{"middle":
+        """,
+        room.decimal(clock),
+        """
+        ,"empty":3,"model":
+        """,
+        room.decimal(model),
+        """
+        ,"events":{"jumps":4,"wrong":
+        """,
+        room.decimal(wrong),
+        """
+        ,"fills":null}}}]}
+        """
+      ])
+      let r = stack(Json.Reader(text = line))
+      w.take(&room, &r)
+    }
+  }
+  w.sums.count == 50 and w.strangers == 0 and w.uncounted == 0 and (w.sums.get(1) else Sum()).runs == 2
+  let found = stack(Fits.Fit)
+  let rows = w.fitted(&room, &found)
+  found.rows == 50 and length(rows.wholes) == 50 and not room.short
+  found.costs[1] > 14.99 and found.costs[1] < 15.01 and found.costs[4] > 1.99 and found.costs[4] < 2.01
+  found.costs[0] > 0.999 and found.costs[0] < 1.001 and found.costs[2] == 0
+  off_by(90, 100) == 100 and off_by(120, 100) == 200 and off_by(5, 0) == 5000 and off_by(5000, 0) == 1000000
+}
