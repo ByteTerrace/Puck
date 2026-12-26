@@ -2,12 +2,13 @@
 /// is that for every processor, or with `--upper` that of ISA 2 alone. Such a program says so and ends where that
 /// cannot run.
 raw module Linking
+import BuildCaches
 import Builds
+import CacheDigests
 import Checkout
 import Commands
 import Files
 import Grammar
-import KeptDigests
 import Lists
 import MemoryMap
 import Messages
@@ -17,10 +18,9 @@ import Pens
 import Priced
 import Programs
 import Resources
+import SessionCache
 import Sessions
 import Shell
-import Shelves
-import KeptStores
 import Systems
 import Texts
 import Workspace
@@ -87,7 +87,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
   if upper { Workspace.add(&m, &library, &files, Programs.asker) }
-  // What is kept goes by the name of the program too, so that comes first.
+  // The cache goes by the name of the program too, so that comes first.
   if out == "" {
     out = name_of_entry(&m, &library, files.used(), Systems.suffix_of(system))
   }
@@ -100,7 +100,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let name = m.room.joined([Systems.word_of(system), if upper then " upper " else " ", Paths.name_of(out)])
   let window_word: [u8] = if window then "gui" else "console"
   let key = key_of(&m, &library, files.used(), named, [name, window_word], &who)
-  let kept = b.program_of(name, key)
+  let cached = b.program_of(name, key)
   let r = stack(PageBuilds.Run)
   var has_pages = true
   if pages != "" {
@@ -109,11 +109,11 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     r.begin(&m, &library, &b, program, pages)
     has_pages = r.is_there()
   }
-  if kept != "" and has_pages and not b.proves {
+  if cached != "" and has_pages and not b.verifies {
     m.lap("reading the sources and the program that was made of them")
     b.close()
     if pages != "" { r.say_index() }
-    return put(&m, out, kept)
+    return put(&m, out, cached)
   }
   // With pages the program is checked in the session that these are made of, so that it is read and checked once.
   let plain = stack(Sessions.Session)
@@ -129,11 +129,11 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   }
   let s = &view_from_pointer(&[Sessions.Session], ptr(place), 1)[0]
   tell(&m, &s, "reading")
-  if not Shelves.check(&m, &s, folder) or m.lacks() {
+  if not SessionCache.check(&m, &s, folder) or m.lacks() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
-  Shelves.put(&m, &s, folder)
-  Shelves.say_counts(&m, &s)
+  SessionCache.put(&m, &s, folder)
+  SessionCache.say_counts(&m, &s)
   if Messages.say(&m, &s) { return 1 }
   tell(&m, &s, "checking")
   m.lap("putting the modules away")
@@ -150,14 +150,14 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let is_quiet = s.messages.count == 0
   let file = program(&m, &s, &b, name, main, system, window, upper, &who)
   if file == "" { return 1 }
-  if kept != "" and kept != file {
+  if cached != "" and cached != file {
     return Workspace.refuse(
       first = "`",
       second = out,
-      third = "` as it was kept is not what is made now. Something reads what its key leaves out",
+      third = "` as it was cached is not what is made now. Something reads what its key leaves out",
     )
   }
-  if is_quiet and kept == "" { b.put_program(name, key, file) }
+  if is_quiet and cached == "" { b.put_program(name, key, file) }
   b.close()
   s.close()
   if pages != "" { r.close() }
@@ -201,7 +201,7 @@ positional fn put(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 {
 }
 
 // The digest of all that a link reads: the [files], of which the first [count] are those of its paths, and what its
-// other [words] and [who] say. The compiler goes without saying ([KeptStores.Store.own]).
+// other [words] and [who] say. The compiler goes without saying ([BuildCaches.Cache.compiler]).
 positional fn key_of(
   m: &Shell.Shell,
   l: &Workspace.Library,
@@ -218,9 +218,9 @@ positional fn key_of(
   for file in files {
     let _ = p.string(m.shown(file.text))
     let _ = p.flag(Workspace.is_standard(&l, file.text))
-    let _ = p.digest(KeptDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
+    let _ = p.digest(CacheDigests.digest(&m.room, Workspace.text_at(&m, &l, file.text) else ""))
   }
-  return KeptDigests.digest(&m.room, p.text.used())
+  return CacheDigests.digest(&m.room, p.text.used())
 }
 
 /// Says what memory holds after [phase], if somebody asks for that ([MemoryMap]).
@@ -346,7 +346,7 @@ export positional fn program(
   }
   if upper { w.require_upper() }
   w.linker.crew = Commands.crew(&m)
-  w.linker.prices = Shelves.prices(&m)
+  w.linker.prices = SessionCache.prices(&m)
   w.begin(first.name)
   let others = reached.used()[1..] else []
   for k in others { w.join((s.parts.get(k) else first).name) }
@@ -370,33 +370,39 @@ export positional fn program(
   watched.shell = address(m)
   watched.session = address(s)
   watched.work = address(w)
-  if m.tells_memory or m.tells_kept {
+  if m.tells_memory or m.reports_cache {
     w.watch = Programs.Watch(call = u64(address(ended)), given = u64(address(watched)))
   }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   var made: [u8] = ""
-  if let file = w.write(who = &who, window = window, store = &b.begin_program(name)[0], told = &told) {
+  if let file = w.write(who = &who, window = window, cache = &b.begin_program(name)[0], told = &told) {
     tell_work(&m, &s, &w, "writing the file")
     made = m.room.copy(file)
-    if m.tells_kept {
+    if m.reports_cache {
       let l = &w.linker
-      Shell.warn(m.room.joined(["made ", m.room.decimal(l.made), " functions, kept ", m.room.decimal(l.kept), "\n"]))
-      Shell.warn(Shelves.said_of_calls(&m.room, l.left, l.weighed, l.worth, l.invited))
+      Shell.warn(m.room.joined([
+        "made ",
+        m.room.decimal(l.made),
+        " functions, cached ",
+        m.room.decimal(l.cached),
+        "\n"
+      ]))
+      Shell.warn(SessionCache.said_of_calls(&m.room, l.left, l.weighed, l.worth, l.invited))
       Shell.warn(w.own_code.used())
     }
   } else {
     let _ = Workspace.refuse(first = if m.lacks() then no_memory else told.shortened(), second = "", third = "")
     if w.linker.endless != "" { say_place(&m, sources.used(), name_of_main, w.linker.endless) }
   }
-  Shelves.take_prices(&m, w.linker.asked.used())
+  SessionCache.take_prices(&m, w.linker.asked.used())
   w.close()
   if made != "" and m.lacks() {
     let _ = Workspace.refuse(first = no_memory, second = "", third = "")
     return ""
   }
   if made != "" {
-    b.keep_program()
-    Shelves.give_prices(&m)
+    b.end_program()
+    SessionCache.give_prices(&m)
     m.lap("putting the machine code away")
   }
   return made

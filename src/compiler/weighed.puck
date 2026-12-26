@@ -16,12 +16,12 @@
 raw module Weighed
 import Arenas
 import Backend
+import BuildCaches
 import Cores
 import Costs
 import Edited
 import Inliner
 import Interpreter
-import KeptStores
 import Linker
 import Lists
 import Merged
@@ -682,7 +682,7 @@ positional fn work(
   let _ = Worked.run(&c, &b.made, &m, Worked.patience)
   let says: &[Inliner.Says] = r.zeros(m.functions.count)
   for name in roots.used() { says[wrap(row_of(&m, name) - 1)] = .kept else { return } }
-  Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(KeptStores.Store))
+  Inliner.run(&c, &b.made, &m, says, stack(Inliner.Work), &b.linker.keys.steps, stack(BuildCaches.Cache))
   if c.is_short() or r.short { return }
   if cases.count >= enough_cases {
     Inliner.end_early(&c, &b.made, &m)
@@ -693,7 +693,7 @@ positional fn work(
   let l = &b.linker
   l.names = Selection.index(&l.room, &m)
   let told = stack(Texts.Writer(to = stack([u8; 512])))
-  if not Linker.link(&l, &m, roots.used(), &b.linked, stack(KeptStores.Store), &told) { return }
+  if not Linker.link(&l, &m, roots.used(), &b.linked, stack(BuildCaches.Cache), &told) { return }
   b.has_cost = b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by)
   if not b.has_cost { return }
   var x = b.weight_of(one) else { return }

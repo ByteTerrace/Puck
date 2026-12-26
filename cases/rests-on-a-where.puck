@@ -1,0 +1,74 @@
+/// What a `where` says of two parameters goes with the function to the machine code, so each call has to say it there
+/// too: with numbers, with a part of a view, from another `where`, through behaviour and where a call cannot be.
+module Rests_On_A_Where
+
+const rising: [u16] = [1, 2, 3, 4, 5]
+
+/// Whether both hold the same numbers.
+export fn same(a: [u32], b: [u32]) -> bool where length(a) == length(b) {
+  return all(for i in 0..length(a) { a[i] == b[i] })
+}
+
+/// How many of the first [n] differ.
+export fn differ(a: [u8], b: [u8], n: u64) -> u32 where n <= length(a) and n <= length(b) {
+  return count(for i in 0..n where a[i] != b[i])
+}
+
+/// Puts [from] into the first places of [to].
+export fn fill(to: &[u16], from: [u16]) where length(from) <= length(to) {
+  for i in 0..length(from) { to[i] = from[i] }
+}
+
+/// The number at [i] of [n] in a row that goes up by [step].
+export fn nth(i: u32, n: u32, step: u32 in 1..=9) -> u64 where i < n { return u64(i) * step }
+
+/// The third of [n].
+export fn third(n: u32) -> u64 { return nth(i = 2, n = n, step = 3) else 0 }
+
+/// Both halves of [all] against each other.
+export fn repeats(all: [u32]) -> bool {
+  let n = length(all) / 2
+  return same(a = all[0..n], b = all[n..n + n])
+}
+
+/// The same where the caller knows it by its own `where`.
+export fn twice(a: [u32], b: [u32]) -> bool where length(a) == length(b) {
+  return same(a = b, b = a) and same(a = a, b = b)
+}
+
+/// How many of the numbers below [n] pass [test].
+export fn passed(n: u32 in 0..=100, test: fn(i: u32 in 0..100) -> bool) -> u32 {
+  return count(for i in 0..n where test(i = i))
+}
+
+example {
+  let small = stack([u16; 4])
+  var refused = false
+  fill(to = small, from = rising) else { refused = true }
+  refused and small[0] == 0
+  fill(to = small, from = rising[0..4])
+  small[3] == 4
+  fill(to = small, from = [])
+  third(n = 3) == 6 and third(n = 2) == 0
+  passed(n = 5, test = (i) { nth(i = i, n = 100, step = 2) >= 6 }) == 2
+}
+
+property(all: [u32; 64], n: u32 in 0..=32, at: u32 in 0..64, more: u32) {
+  let row = stack([u32; 128])
+  for i in 0..n {
+    row[i] = all[i]
+    row[i + n] = all[i]
+  }
+  let whole = row[0..2 * n]
+  repeats(all = whole) and twice(a = whole, b = whole)
+  if at < 2 * n {
+    row[at] = wrap(row[at] + (more | 1))
+    not repeats(all = row[0..2 * n])
+  }
+}
+
+property(a: [u8; 100], b: [u8; 100], n: u64 in 0..=100) {
+  var some: u32 = 0
+  for i in 0..n { if a[i] != b[i] { some = sat(some + 1) } }
+  differ(a = a, b = b, n = n) == some
+}

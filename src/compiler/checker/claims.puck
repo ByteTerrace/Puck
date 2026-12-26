@@ -12,9 +12,11 @@ module Claims
 import Witnesses
 import Bounds
 import Checking
+import Edges
 import Elses
 import Kinds
 import Lanes
+import Limbs
 import Learned
 import Numbers
 import Operators
@@ -274,6 +276,17 @@ positional fn number(
       else Lanes.told(&c, one, name.lane - 1)
 }
 
+// Where in [Checking.Checking.args] a call has the number that [name] is.
+positional fn argument(c: &Checking.Checking, of: Of, name: Checking.Claimed) -> u32 {
+  // The numbers of a view, a reference and a number are as many whatever types are open.
+  var at: u32 = sat(of.from + name.leaf)
+  for k in 0..min(name.of, of.params.count) {
+    let param = c.params.get(of.params.at + k) else { break }
+    if c.row(param.type.type).is.form != .behaviour { at = sat(at + Records.leaves(&c, param.type.type).count) }
+  }
+  return at
+}
+
 positional fn whole_number(
   c: &Checking.Checking,
   of: Of,
@@ -288,12 +301,7 @@ positional fn whole_number(
     if own.parts.count > 0 { one = c.locals.get(own.parts.at + name.leaf) else own }
     return c.value(one.value, one.type, nowhere)
   }
-  // The numbers of a view, a reference and a number are as many whatever types are open.
-  var at: u32 = sat(of.from + name.leaf)
-  for k in 0..min(name.of, of.params.count) {
-    let param = c.params.get(of.params.at + k) else { break }
-    if c.row(param.type.type).is.form != .behaviour { at = sat(at + Records.leaves(&c, param.type.type).count) }
-  }
+  let at = argument(&c, of, name)
   let value = c.args.get(at) else nowhere
   if at >= of.end or value == nowhere { return Checking.Found() }
   let own = c.draft.known(value)[0].range
@@ -434,6 +442,105 @@ export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
     if c.tries { continue }
     TellResults.promise(&c, node, one, false)
   }
+}
+
+// ---- What the code says of it
+
+// Two names of which one, and [less] more, is at most the other, as [Pir.Top] has it.
+struct Ordered { low: Checking.Claimed high: Checking.Claimed less: i32 }
+
+// What [one] asks of two whole parameters, if it is no more than that.
+positional fn ordered(one: Checking.Claim) -> Ordered? {
+  if promises(one) { return none }
+  let names = pair(one) else { return none }
+  if names.low == nowhere or names.high == nowhere { return none }
+  let low = Checking.claimed(one, names.low)
+  let high = Checking.claimed(one, names.high)
+  if low.lane != 0 or high.lane != 0 { return none }
+  let less: i32 = one.plus else { return none }
+  return Ordered(low = low, high = high, less = less)
+}
+
+/// Between which numbers a `where` of the function [own] has the number [leaf] of its parameter [nth] lie.
+export positional fn ends(c: &Checking.Checking, own: Checking.Function, nth: u32, leaf: u32) -> Bounds.Range {
+  var all = Bounds.any
+  for one in of(&c, own.claims) {
+    if promises(one) { continue }
+    let names = pair(one) else { continue }
+    if names.low != nowhere and names.high != nowhere { continue }
+    let name = Checking.claimed(one, if names.low == nowhere then names.high else names.low)
+    if name.of != nth or name.leaf != leaf or name.lane != 0 { continue }
+    let end = Edges.of(one.plus)
+    all = all.meet(if names.low == nowhere then Bounds.from(end) else Bounds.up_to(Edges.of(sat(0 - one.plus))))
+  }
+  return all
+}
+
+/// Whether [type] is one whole number of at most 64 bits.
+export positional fn is_word(type: Pir.Type) -> bool {
+  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
+}
+
+/// Says at the [params] of the code of [own] what its claims say of two of them. There is room for two at each, so what
+/// else a claim says only the checker knows.
+export positional fn note(c: &Checking.Checking, own: Checking.Function, params: &[Pir.Param]) {
+  for one in of(&c, own.claims) {
+    let says = ordered(one) else { continue }
+    let low = param_of(&c, own.params, says.low) else { continue }
+    let high = param_of(&c, own.params, says.high) else { continue }
+    let row = &params[low] else { continue }
+    let top = Pir.Top(of = high, less = says.less)
+    if row.top.of == nowhere { row.top = top } else if row.second_top.of == nowhere { row.second_top = top }
+  }
+}
+
+// Which parameter of the code is the number that [name] is, if it is a word.
+positional fn param_of(c: &Checking.Checking, params: Spans.Span, name: Checking.Claimed) -> u32? {
+  var at: u32 = 0
+  for k in 0..params.count {
+    let param = c.params.get(params.at + k) else { return none }
+    let all = Records.leaves(&c, param.type.type)
+    for nth in 0..all.count {
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      if k == name.of and nth == name.leaf { return if is_word(Pir.single(kind = kind)) then at else none }
+      at = sat(at + Limbs.count(kind))
+    }
+  }
+  return none
+}
+
+/// Has the arguments of a call say in the code what [ask] found of them, for the verifier and for the passes: the
+/// function that is called rests on it.
+export positional fn show(c: &Checking.Checking, args: Of) {
+  let code = &c.draft.code
+  for one in of(&c, args.claims) {
+    let says = ordered(one) else { continue }
+    let at = argument(&c, args, says.low)
+    let there = argument(&c, args, says.high)
+    let low = c.args.get(at) else { continue }
+    let high = c.args.get(there) else { continue }
+    if at >= args.end or there >= args.end or (low == high and says.less <= 0) { continue }
+    if not is_word(code.type(low)) or not is_word(code.type(high)) { continue }
+    // What a number is at most is said of the other side, so that it stays one for those who look for functions that are
+    // called with a number. Where that cannot be, nothing comes to the call, and it says what is asked.
+    if let number = number_in(&c, low) {
+      let least = number.more(says.less)
+      let there_now = c.draft.known(high)[0].range
+      let is_told = least.is_within(there_now.low)
+      if is_told and number_in(&c, high) != none { continue }
+      if least.is_within(there_now.high) {
+        let range = Bounds.Range(low = if is_told then there_now.low else least, high = there_now.high)
+        let _ = c.args.set(index = there, item = c.draft.prove(high, range, true, nowhere))
+        continue
+      }
+    }
+    let _ = c.args.set(index = at, item = c.draft.prove_top(low, high, says.less))
+  }
+}
+
+positional fn number_in(c: &Checking.Checking, value: u32) -> Edges.End? {
+  if c.draft.code.step(c.draft.code.maker(value)).op != .constant { return none }
+  return c.draft.known(value)[0].range.low
 }
 
 /// [found], what a call gives, with what the function promises of it.

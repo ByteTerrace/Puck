@@ -1,35 +1,36 @@
-/// What the checker made of each module, kept in a file under `<out>/c` for the next process. So a program that was
-/// checked before costs only the reading of its files, and after an edit the modules that see something else. A session
-/// that keeps all that the checker works out has none from there.
+/// What a [Sessions.Session] takes from the build cache and puts there: what the checker made of each module, in a file
+/// under `<out>/cache` for the next process. So a program that was checked before costs only the reading of its files,
+/// and after an edit the modules that see something else. A session that keeps all that the checker works out has none
+/// from there.
 ///
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. Three files more
-/// are for every module and every session: `lines` says which lines with `=>` hold and what they cost ([KeptProofs]),
+/// are for every module and every session: `lines` says which lines with `=>` hold and what they cost ([CachedProofs]),
 /// and what a call costs beside a copy of what it calls ([Invited]), `trials` which modules had blocks that passed, by
-/// the code of these ([KeptTrials]), and `wholes` the same by the texts of the modules ([KeptWholes]). All have their
-/// results by their keys ([KeptResults]), and a command puts its own to those that are there when it ends. That of
-/// `wholes` is a file of its own since each edit makes new ones of many modules, and those would push what holds for
+/// the code of these ([CachedTrials]), and `wholes` the same by the texts of the modules ([CachedWholes]). All have
+/// their results by their keys ([ResultCaches]), and a command puts its own to those that are there when it ends. That
+/// of `wholes` is a file of its own since each edit makes new ones of many modules, and those would push what holds for
 /// longer out of `trials`.
 ///
-/// In a folder that several checkouts share ([Shell.kept_in]) they would write over the files of each other. There a
+/// In a folder that several checkouts share ([Shell.cache_in]) they would write over the files of each other. There a
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
-/// something else in each checkout. A file comes to its place whole ([Shell.keep]), and who reads it looks at its
-/// digest, so any number of processes read and write there at once. That of results waits a moment for who reads the
-/// one before, which every command does: without it the next one proves or tries them again.
-raw module Shelves
+/// something else in each checkout. A file comes to its place whole ([Shell.write_cached]), and who reads it looks at
+/// its digest, so any number of processes read and write there at once. That of results waits a moment for who reads
+/// the one before, which every command does: without it the next one proves or tries them again.
+raw module SessionCache
+import CacheDigests
+import CachedModules
+import CachedTrials
 import Commands
 import Crews
 import Folders
-import KeptDigests
-import KeptModules
-import KeptResults
-import KeptTrials
 import Linker
 import Lists
 import Os
 import OwnCode
 import Pens
 import Questions
+import ResultCaches
 import Sessions
 import Shell
 import Supplies
@@ -40,21 +41,21 @@ import Workspace
 // interfaces, and agents that edit those side by side have some of each. With more, one is written over.
 const most_alike: u32 = 8
 
-/// Does [Sessions.check], for which [s] can have the modules that [Shell.kept_in] has for [out], or none if that is
+/// Does [Sessions.check], for which [s] can have the modules that [Shell.cache_in] has for [out], or none if that is
 /// nowhere. A session that follows another one has them from there.
 export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> bool {
-  let kept = &Commands.kept_of(&m)[0]
-  kept.lines.doubts = m.doubts_kept
+  let caches = &Commands.caches_of(&m)[0]
+  caches.lines.injects_fault = m.injects_cache_fault
   if not take(&m, &s, out, false) { return false }
-  if kept.lines.doubts and not kept.lines.has_doubted {
-    s.stop("PUCK_KEPT=doubt: no line with `=>` was there to doubt")
+  if caches.lines.injects_fault and not caches.lines.has_injected {
+    s.stop("--cache-fault: no line with `=>` was there to change")
   }
   return true
 }
 
 /// Does [check] and [put] for a command that makes nothing. The folder is that of `out` in the checkout, wherever the
 /// command runs. With [alone] nothing else imports the sources that were asked for, as with the programs that are
-/// cases, and only what they import is kept.
+/// cases, and only what they import is cached.
 export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bool) -> bool {
   let home = Workspace.home(&m)
   let out = if home == "" then "" else m.room.joined([home, "/out"])
@@ -65,22 +66,22 @@ export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bo
 }
 
 positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) -> bool {
-  let kept = &Commands.kept_of(&m)[0]
-  let folder = m.kept_in(out)
+  let caches = &Commands.caches_of(&m)[0]
+  let folder = m.cache_in(out)
   s.crew = Commands.deep_crew(&m)
   if folder == "" { return check_all(&m, &s) }
   s.own = Commands.own_digest(&m)
   let asked = stack(Asked(shell = u64(address(m)), folder = m.variable("PUCK_PROOFS")))
   let reads = Folders.Folder(call = u64(address(write_one)), given = u64(address(asked)))
   s.lines.folder = if asked.folder == "" then Folders.Folder() else reads
-  s.proves = asked.folder != "" or m.proves_kept
-  s.held = u64(address(kept.lines))
-  if not kept.lines.is_open {
+  s.verifies = asked.folder != "" or m.verifies_cache
+  s.held = u64(address(caches.lines))
+  if not caches.lines.is_open {
     // A checkout has those of its library from the seed, for all that a compiler proves and prices as that one does.
-    let _ = kept.lines.open(&m.system)
-    read_results(&m, &kept.lines, m.room.joined([Workspace.home(&m), "/bootstrap/seed/lines"]), true)
+    let _ = caches.lines.open(&m.system)
+    read_results(&m, &caches.lines, m.room.joined([Workspace.home(&m), "/bootstrap/seed/lines"]), true)
   }
-  take_results(&m, &kept.lines, folder, "lines")
+  take_results(&m, &caches.lines, folder, "lines")
   if s.before == 0 {
     s.list()
     let mark = m.arena.mark()
@@ -102,10 +103,10 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   more.alone = alone
   more.crew = s.crew
   if m.shared != "" and s.before == 0 {
-    s.shelf = Sessions.Shelf(call = u64(address(offer_more)), given = u64(address(more)))
+    s.cache = Sessions.Cache(call = u64(address(offer_more)), given = u64(address(more)))
   }
   let is_checked = check_all(&m, &s)
-  s.shelf = Sessions.Shelf()
+  s.cache = Sessions.Cache()
   s.lines.folder = Folders.Folder()
   return is_checked
 }
@@ -119,10 +120,10 @@ struct Dear { part: u32 = 0 took: u64 = 0 }
 // When the check of each part began, and what it took then. Several are checked at the same time, each by one thread.
 struct Clock { begun: &[u64] took: &[u64] }
 
-// Checks [s], and says which modules took longest if `PUCK_KEPT` asks for that. What their lines with `=>` took does
-// not count: it hangs on which of them are known, and not on the module.
+// Checks [s], and says which modules took longest if `--cache-report` asks for that. What their lines with `=>` took
+// does not count: it hangs on which of them are known, and not on the module.
 positional fn check_all(m: &Shell.Shell, s: &Sessions.Session) -> bool {
-  if not m.tells_kept { return s.check() }
+  if not m.reports_cache { return s.check() }
   s.list()
   let clock = stack(Clock)
   clock.begun = m.room.zeros(s.parts.count)
@@ -230,9 +231,9 @@ positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) -> bool {
   let file = stack(Shell.File)
   if not file.open_file(path) { return false }
   Shell.mark(path)
-  let front = stack([u8; KeptDigests.front_bytes])
+  let front = stack([u8; CacheDigests.front_bytes])
   if file.fill(front) {
-    let place = stack(KeptModules.Place)
+    let place = stack(CachedModules.Place)
     let to = s.place_for(&place, front, file.left)
     // If there are fewer bytes than the file said, they do not have its digest.
     let _ = file.fill(&to)
@@ -247,17 +248,17 @@ positional fn offer(s: &Sessions.Session, at: u32, path: [u8]) -> bool {
 export positional fn put(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) { give(&m, &s, out, false) }
 
 positional fn give(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool) {
-  let kept = &Commands.kept_of(&m)[0]
-  let folder = m.kept_in(out)
+  let caches = &Commands.caches_of(&m)[0]
+  let folder = m.cache_in(out)
   if folder != "" and s.own != "" {
-    give_results(&m, &kept.lines, "lines")
+    give_results(&m, &caches.lines, "lines")
   }
   for k in 0..s.parts.count {
     let mark = m.arena.mark()
     let first = path_of(&m, &s, k, folder, alone, 0)
     let bytes = if first == "" then "" else s.lasting(k, &m.room)
     let path = if bytes == "" or m.shared == "" then first else free_path(&m, &s, k, folder, alone, bytes)
-    if bytes != "" and path != "" { m.keep(path, bytes) }
+    if bytes != "" and path != "" { m.write_cached(path, bytes) }
     m.arena.reset(mark)
   }
 }
@@ -295,15 +296,15 @@ positional fn free_path(
 const most_waits: u32 = 400
 const each_wait: u32 = 5
 
-positional fn read_results(m: &Shell.Shell, to: &KeptResults.Results, path: [u8], is_lent: bool) {
+positional fn read_results(m: &Shell.Shell, to: &ResultCaches.Cache, path: [u8], is_lent: bool) {
   let start = m.arena.mark()
   // Those that are damaged are made again.
-  let _ = to.read(if is_lent then (m.read(path) else "") else (m.take(path) else ""), is_lent)
+  let _ = to.read(if is_lent then (m.read(path) else "") else (m.read_cached(path) else ""), is_lent)
   m.arena.reset(start)
 }
 
 // Has [to], which is open, know what the file [name] in [folder] has, once in a process.
-positional fn take_results(m: &Shell.Shell, to: &KeptResults.Results, folder: [u8], name: [u8]) {
+positional fn take_results(m: &Shell.Shell, to: &ResultCaches.Cache, folder: [u8], name: [u8]) {
   if not to.is_open or to.folder == folder { return }
   to.folder = to.room.copy(folder)
   read_results(&m, &to, m.room.joined([folder, "/", name]), false)
@@ -312,8 +313,8 @@ positional fn take_results(m: &Shell.Shell, to: &KeptResults.Results, folder: [u
 // Puts what [from] has to give into its file [name]. Two commands that end together do that one after the other, by the
 // lock of the folder, and each joins its own with what the file has by then. If the lock or the file cannot be had, the
 // results are lost and the file stays what it was.
-positional fn give_results(m: &Shell.Shell, from: &KeptResults.Results, name: [u8]) {
-  if m.only_takes or not from.is_open or not from.has_news() { return }
+positional fn give_results(m: &Shell.Shell, from: &ResultCaches.Cache, name: [u8]) {
+  if m.only_reads_cache or not from.is_open or not from.has_news() { return }
   let start = m.arena.mark()
   let path = m.room.joined([from.folder, "/", name])
   Shell.make_folders(path)
@@ -322,14 +323,14 @@ positional fn give_results(m: &Shell.Shell, from: &KeptResults.Results, name: [u
     let bytes = from.write(m.read(path) else "", &m.room)
     let is_written = bytes != "" and m.replace(path, bytes)
     if is_written { from.settle() }
-    if is_written and m.tells_kept and from.gone != 0 {
+    if is_written and m.reports_cache and from.gone != 0 {
       Shell.warn(m.room.joined([
         "`",
         name,
         "` lets go of the ",
         m.room.decimal(from.gone),
-        " results that nobody has used for the longest time: it keeps ",
-        m.room.decimal(KeptResults.most),
+        " results that nobody has used for the longest time: it has room for ",
+        m.room.decimal(ResultCaches.most),
         "\n"
       ]))
     }
@@ -351,23 +352,23 @@ positional fn locked(m: &Shell.Shell, folder: [u8]) -> u64 {
 
 /// Has [s] know of its lines with `=>` what this command has found out of others, and nothing from before.
 export positional fn hold_lines(m: &Shell.Shell, s: &Sessions.Session) {
-  let kept = &Commands.kept_of(&m)[0]
-  if not kept.lines.is_open and not kept.lines.open(&m.system) { return }
+  let caches = &Commands.caches_of(&m)[0]
+  if not caches.lines.is_open and not caches.lines.open(&m.system) { return }
   s.own = Commands.own_digest(&m)
-  s.held = u64(address(kept.lines))
+  s.held = u64(address(caches.lines))
 }
 
 /// Writes the results for the lines with `=>` that this command has made to the file at [path], for [Seeding].
 export positional fn write_lines(m: &Shell.Shell, path: [u8]) -> bool {
-  let kept = &Commands.kept_of(&m)[0]
-  let bytes = kept.lines.write("", &m.room)
+  let caches = &Commands.caches_of(&m)[0]
+  let bytes = caches.lines.write("", &m.room)
   return bytes != "" and m.write(path, bytes, false)
 }
 
 /// The results in which whoever makes code finds what calls cost ([Linker.Linker.prices]), or null.
 export positional fn prices(m: &Shell.Shell) -> ptr {
-  let kept = &Commands.kept_of(&m)[0]
-  return if kept.lines.is_open then address(kept.lines) else null
+  let caches = &Commands.caches_of(&m)[0]
+  return if caches.lines.is_open then address(caches.lines) else null
 }
 
 /// What the price model did with the [left] calls that the limits of the inliner left, a line for whoever asks: how
@@ -393,64 +394,64 @@ export positional fn said_of_calls(r: &Supplies.Supply, left: u32, weighed: u32,
 
 /// Puts what [asked] says to those, once nobody makes code any more.
 export positional fn take_prices(m: &Shell.Shell, asked: [Linker.Price]) {
-  let kept = &Commands.kept_of(&m)[0]
+  let caches = &Commands.caches_of(&m)[0]
   for one in asked {
     // Who only finds one has used it.
-    if length(one.words) == 0 { let _ = kept.lines.find(one.key) } else { kept.lines.put(one.key, one.words) }
+    if length(one.words) == 0 { let _ = caches.lines.find(one.key) } else { caches.lines.put(one.key, one.words) }
   }
 }
 
 /// Puts all of them where the next command finds them, if [check] said where that is.
 export positional fn give_prices(m: &Shell.Shell) {
-  let kept = &Commands.kept_of(&m)[0]
-  if kept.lines.folder != "" { give_results(&m, &kept.lines, "lines") }
+  let caches = &Commands.caches_of(&m)[0]
+  if caches.lines.folder != "" { give_results(&m, &caches.lines, "lines") }
 }
 
-/// Has [s] take what is kept of the blocks of its modules, of which nothing is wrong so far. The folder is that of
+/// Has [s] take what is cached of the blocks of its modules, of which nothing is wrong so far. The folder is that of
 /// [check_here].
 export positional fn hold(m: &Shell.Shell, s: &Sessions.Session) {
-  let kept = &Commands.kept_of(&m)[0]
+  let caches = &Commands.caches_of(&m)[0]
   let home = Workspace.home(&m)
-  let folder = m.kept_in(if home == "" then "" else m.room.joined([home, "/out"]))
+  let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or s.own == "" { return }
-  if not take_blocks(&m, &kept.trials, folder, "trials", s.proves) { return }
-  if not take_blocks(&m, &kept.wholes, folder, "wholes", s.proves) { return }
-  s.trials = u64(address(kept.trials))
-  s.wholes = u64(address(kept.wholes))
-  s.front = KeptTrials.front_of(.native, s.own, m.system.secret, &s.room)
-  s.web_front = KeptTrials.front_of(.web, s.own, m.system.secret, &s.room)
+  if not take_blocks(&m, &caches.trials, folder, "trials", s.verifies) { return }
+  if not take_blocks(&m, &caches.wholes, folder, "wholes", s.verifies) { return }
+  s.trials = u64(address(caches.trials))
+  s.wholes = u64(address(caches.wholes))
+  s.front = CachedTrials.front_of(.native, s.own, m.system.secret, &s.room)
+  s.web_front = CachedTrials.front_of(.web, s.own, m.system.secret, &s.room)
 }
 
 // Has [to] know what the file [name] in [folder] says of the blocks of modules. Returns `false` without memory.
-positional fn take_blocks(m: &Shell.Shell, to: &KeptResults.Results, folder: [u8], name: [u8], proves: bool) -> bool {
+positional fn take_blocks(m: &Shell.Shell, to: &ResultCaches.Cache, folder: [u8], name: [u8], verifies: bool) -> bool {
   if not to.is_open {
     if not to.open(&m.system) { return false }
     // What somebody watches with a guard has to run.
-    to.proves = proves or m.system.guard != null
-    to.doubts = m.doubts_kept
+    to.verifies = verifies or m.system.guard != null
+    to.injects_fault = m.injects_cache_fault
   }
   take_results(&m, &to, folder, name)
   return true
 }
 
 /// Puts what [s] found out of the blocks of its modules since [hold] where the next command finds it, and says how much
-/// that was if `PUCK_KEPT` asks for it.
+/// that was if `--cache-report` asks for it.
 export positional fn give_held(m: &Shell.Shell, s: &Sessions.Session) {
-  let kept = &Commands.kept_of(&m)[0]
-  give_results(&m, &kept.trials, "trials")
-  give_results(&m, &kept.wholes, "wholes")
-  if m.tells_kept { Shell.warn(m.room.joined([KeptTrials.said(&s.tried, &m.room), "\n"])) }
-  if kept.trials.doubts and not kept.trials.has_doubted {
-    s.stop("PUCK_KEPT=doubt: no result of a block was there to doubt")
+  let caches = &Commands.caches_of(&m)[0]
+  give_results(&m, &caches.trials, "trials")
+  give_results(&m, &caches.wholes, "wholes")
+  if m.reports_cache { Shell.warn(m.room.joined([CachedTrials.said(&s.tried, &m.room), "\n"])) }
+  if caches.trials.injects_fault and not caches.trials.has_injected {
+    s.stop("--cache-fault: no result of a block was there to change")
   }
-  if kept.wholes.doubts and not kept.wholes.has_doubted {
-    s.stop("PUCK_KEPT=doubt: no result of a module by its texts was there to doubt")
+  if caches.wholes.injects_fault and not caches.wholes.has_injected {
+    s.stop("--cache-fault: no result of a module by its texts was there to change")
   }
 }
 
-/// Says how many modules [s] checked and what it did for their lines with `=>`, if `PUCK_KEPT` asks for it.
+/// Says how many modules [s] checked and what it did for their lines with `=>`, if `--cache-report` asks for it.
 export positional fn say_counts(m: &Shell.Shell, s: &Sessions.Session) {
-  if not m.tells_kept { return }
+  if not m.reports_cache { return }
   let all = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
   Shell.warn(m.room.joined(["checked ", m.room.decimal(s.anew), " of ", m.room.decimal(all), " modules; "]))
   Shell.warn(m.room.joined([lines_of(&s, &m.room), "\n"]))
@@ -488,10 +489,10 @@ positional fn path_of(m: &Shell.Shell, s: &Sessions.Session, at: u32, folder: [u
   let _ = p.word(u32(s.asked))
   if m.shared != "" {
     let _ = p.digest(s.own)
-    let _ = p.digest(KeptDigests.digest(&m.room, from.text))
+    let _ = p.digest(CacheDigests.digest(&m.room, from.text))
     let _ = p.word(nth)
   }
   let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(p.text.used(), digest)
+  CacheDigests.hash(p.text.used(), digest)
   return m.room.joined([folder, "/", m.room.hex(digest)])
 }

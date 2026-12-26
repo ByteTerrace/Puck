@@ -1,0 +1,31 @@
+// A raw module answers for the numbers of the elements that it puts back.
+raw module PutBack
+import Arenas
+import Lists
+
+struct Source { text: [u8] = "" count: u32 = 0 }
+struct Session { all: Lists.List(Source) turn: u32 = 0 }
+
+// An element is changed for a while and then put back, beside a push that may have moved the list.
+positional fn with(s: &Session, at: u32, text: [u8]) {
+  let was = s.all.get(at) else { return }
+  if let one = &s.all.used()[at] { one.text = text }
+  s.turn = wrap(s.turn + 1)
+  let _ = s.all.push(Source())
+  let _ = s.all.set(index = at, item = was)
+}
+export positional fn put_back(s: &Session, b: &Arenas.Arena) -> u8 {
+  let new = room([u8; 4], &b.source) else { return 0 }
+  with(&s, 0, new)
+  b.reset(0)
+  let one = s.all.get(0) else Source()
+  return one.text[0] else 0
+}
+
+example {
+  let s = stack(Session(all = Lists.List(memory = stack([Source; 4]))))
+  let b = stack(Arenas.Arena)
+  b.over(stack([u8; 64]))
+  s.all.push(Source(text = "abc")) and s.all.push(Source())
+  put_back(&s, &b) == 'a'
+}

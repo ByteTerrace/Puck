@@ -7,6 +7,9 @@ The OS loads the selector and stub. The stub maps [PKM images](image.md).
 The [ELF](../src/compiler/elf.puck) and [PE](../src/compiler/pe.puck)
 writers take the same [image](../src/compiler/executables.puck).
 Map code RX, constants R and zeroed data RW. Entry is a byte offset in code.
+The code of a function ends with the tables of its [jumps](pir.md#312-one-of-many-ways), at a multiple of 4 behind up to
+three `int3`, which are read and never run. They are part of its size, of its symbol and of its stretch for unwinding.
+They hold distances within the function, so neither format has a relocation for them.
 Fixups hold a signed 32-bit distance from the end of the instruction to code,
 constants, data or an import slot. The image must stay below `2^31 − 1 − 4096` bytes.
 
@@ -22,7 +25,7 @@ behind a jump another one than code in front of it. For Windows list the
 [stretches](../src/compiler/unwinding.puck) with a frame too, with their unwind data.
 Unwinding stops at the entry.
 The compiler [reads both tables back](../src/compiler/unwound.puck) for every instruction
-of a function and refuses one whose tables name another frame than stands there.
+that some way through a function leads to and refuses one whose tables name another frame than stands there.
 
 ## 2. ELF64 (x86-64 Linux)
 

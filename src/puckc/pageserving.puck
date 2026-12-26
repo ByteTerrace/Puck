@@ -2,8 +2,8 @@
 /// Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module
 /// is raw because each connection has a thread.
 raw module PageServing
+import CacheDigests
 import HttpConnections
-import KeptDigests
 import DatagramServing
 import Os
 import Shell
@@ -86,7 +86,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
   }
   let bytes = file_of(&m, h.target) else { return c.send_response_head(&m, 404, common, 0) and stays }
   // Half of a digest is zeros.
-  let digest = m.room.hex(KeptDigests.digest(&m.room, bytes))
+  let digest = m.room.hex(CacheDigests.digest(&m.room, bytes))
   let tag = m.room.joined(["\"", digest[0..length(digest) / 2], "\""])
   let type = first(for it in types where Texts.ends_with(text = target_of(h.target), end = it.end) { it.name })
       else "application/octet-stream"

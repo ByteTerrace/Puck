@@ -87,7 +87,7 @@ export struct Head {
   seed: [u8]                         /// Its digits in base 16.
   count: u32 in 0..=worlds_most
   worlds: [[u8]; worlds_most]
-  /// The rules by which each played when the replay was made (`Identities.rules_of`), or nothing where it does not say.
+  /// The rules by which each played when the replay was made (`PlanDigests.rules`), or nothing where it does not say.
   rules: [[u8]; worlds_most]
 }
 

@@ -464,17 +464,19 @@ async function give(files, root, name, bytes) {
   const all = [[root + 'data', encode([...names].map(one => one.join(' ') + '\n').join(''))]];
   if (digest) all.push([`${root}objects/${digest}`, bytes]);
   files.take(all);
-  kept.write(all);
+  // A replay leaves nothing in the browser, and so does what it was given.
+  if (!asks.has('replay')) kept.write(all);
 }
 
-// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name.
-const ask = (text, names, press) => new Promise(done => {
+// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name. The fields
+// begin with the words that [offered] has for them.
+const ask = (text, names, press, offered = new Map()) => new Promise(done => {
   const panel = at('panel'), form = document.createElement('form'), button = document.createElement('button');
   const rows = names.map(name => {
     const row = document.createElement('label'), file = document.createElement('input');
     const words = document.createElement('input');
     Object.assign(file, { type: 'file', name });
-    Object.assign(words, { name: name + '.words', placeholder: 'or words' });
+    Object.assign(words, { name: name + '.words', placeholder: 'or words', value: offered.get(name) ?? '' });
     row.append(name, file, words);
     return { name, row, file, words };
   });
@@ -544,7 +546,7 @@ async function start() {
   // What an older release kept of its work says nothing to this one. The saves stay.
   const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
   if (is_new) {
-    kept.clear('/out/c/');
+    kept.clear('/out/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
@@ -569,13 +571,13 @@ async function start() {
   // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
   const author = async (...more) => {
     const mine = turn, own = player, { files } = await author_parts();
-    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/c/')];
+    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/cache/')];
     if (mine !== turn) return;
     const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...(card ? [] : ['--headless'])];
     const made = await puckc(words, all, own, changed => {
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
-      kept.write(changed.filter(([path]) => path.startsWith('/out/c/')));
+      kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
       kept.write(of_store.filter(([path]) => !path.endsWith('/running')));
     });
     if (mine !== turn) { made.worker.terminate(); return; }
@@ -595,11 +597,18 @@ async function start() {
     if (fresh) kept.clear(root);
     const files = unpack(await load(`play/${folder}`)), saved = fresh ? [] : await kept.read(root);
     files.take(saved);
-    const names = [...data_of(files, root).keys()], open = names.filter(one => !asks.has(one));
-    for (const one of names) if (asks.has(one)) await give(files, root, one, encode(asks.get(one)));
+    const has = data_of(files, root), names = [...has.keys()], offered = new Map();
+    // Anybody can write a link. What it brings for the world is only offered, unless the player took the same before.
+    for (const one of names) {
+      const words = asks.get(one);
+      if (words && await digest_of(encode(words)) !== has.get(one)) offered.set(one, words);
+    }
     // A world is asked for once, unless the author wants to give it something else.
-    if (asks_data || (open.length && open.every(one => !data_of(files, root).get(one)))) {
-      const chosen = await ask(`${name} takes these from you. They stay in this browser.`, open, 'Play');
+    const is_asked = asks_data || offered.size > 0 || (names.length && names.every(one => !has.get(one)));
+    if (is_asked) {
+      const by_link = offered.size ? ` The link that you followed brings ${[...offered.keys()].join(' and ')}.` : '';
+      const stays = asks.has('replay') ? 'They are gone after the replay.' : 'They stay in this browser.';
+      const chosen = await ask(`${name} takes these from you. ${stays}${by_link}`, names, 'Play', offered);
       for (const [one, bytes] of chosen) await give(files, root, one, bytes);
     }
     if (mine !== turn) return;

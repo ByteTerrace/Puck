@@ -70,9 +70,9 @@ the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no o
 
 | Not | But |
 |---|---|
-| `x: int`, `float`, `string`, `char` | `i32`, `u8` to `u256`, `fixed64`, `bool`, `[u8]` for text, `'a'` is a `u8` |
+| `x: int`, `float`, `string`, `char` | `i32`, `u8` to `u256`, `fixed64`, `bool`, `[u8]` for text, `'a'` is a number (97) |
 | `let mut x`, `x++`, `x = y = 0` | `var x = 0`, `x += 1`, one assignment a statement |
-| `a && b \|\| !c` | `a and b or not c` |
+| `a && b \|\| !c` | `(a and b) or not c` |
 | `c ? a : b` | `if c then a else b` |
 | `if (a) x = 1;` | `if a { x = 1 }`, always with braces and without semicolons |
 | `switch (op) { case 0: case 1: f(); break; default: g(); }` | `match op { 0, 1 { f() } 0x40..=0x7F { h() } else { g() } }`, where one arm runs |
@@ -121,7 +121,7 @@ fn low(n: u64) -> u32? {
 ## Things that surprise
 
 - `let a = stack(S)` makes a thing in place, and `a` stands for it. What holds
-  arrays is not copied or returned: pass `&a` for a function to fill.
+  arrays is not returned, and is passed by its address: `&a` for a function to fill.
 - `T?` holds numbers, truth values, enums and structs of these. A function can
   give `[T]?`, but no `T?` of a struct with a view in it.
 - A view stays valid as long as its memory does. A function cannot return a
