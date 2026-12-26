@@ -968,6 +968,8 @@ Node entries must list all transitive raw modules and platform implementations i
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
+
+`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, and makes the function `node`. The interpreter and a page of the web give 0.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
