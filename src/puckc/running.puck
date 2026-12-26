@@ -1021,9 +1021,18 @@ positional fn play_reading(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 /// Plays the worlds in [path] by the replay in [file], which is one for people, without a window up to [tick] or to its
 /// end, and returns the replay in bytes of the world [family], or of the first one without a name. Returns nothing once
-/// it said why there is none.
-export positional fn recorded(m: &Shell.Shell, path: [u8], file: [u8], family: [u8], out: [u8], tick: u64) -> [u8] {
+/// it said why there is none. The words of [more] go to the run too.
+export positional fn recorded(
+  m: &Shell.Shell,
+  path: [u8],
+  file: [u8],
+  family: [u8],
+  out: [u8],
+  tick: u64,
+  more: [Shell.Path],
+) -> [u8] {
   let words = stack(Lists.List(Shell.Path))
+  for word in more { m.room.push(&words, word) }
   for word in stack([path, "--fresh", "--record", "--headless", "--replay", file, "--out", out]) {
     m.room.push(&words, Shell.Path(text = word))
   }

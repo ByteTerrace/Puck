@@ -748,7 +748,8 @@ Trace the sources that ran. A write counts even if it repeats a value.
 For loops, follow the last iteration that wrote the place. A save limits
 how far back the trace can go. Across migration keep the old sources and
 the switch tick. Without `--replay` seats are empty and peers send nothing. One that people read is played first, up to
-the tick that is asked about. A replay in bytes gives the question and delivery ticks but omits the remote
+the tick that is asked about, with what `--data` or `--text` gives it as for [a run](../../spec/input.md#data-of-a-replay).
+A replay in bytes names its data, which has to be in the store that has the file, or in that of the run. It gives the question and delivery ticks but omits the remote
 decision tick.
 
 | Target | Interpretation |

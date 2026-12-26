@@ -78,6 +78,8 @@ them the copy has to be what `NAME.after.puck` says. `rename`, `move` and
 such as `// puckc find "y << n"`: it has to end without an error and leave
 the program as it is. A command that has to fail says so behind it, with a
 text that it has to say, as in `// puckc link --out src fails "it is a folder"`.
+A command that writes has `--out out/own`: that stands for a folder which no other
+run of the cases has.
 
 `check` runs the tests of a case and makes no image of it, so a pass that runs
 for an image alone is not tried by them. `// puckc build` has the case built as

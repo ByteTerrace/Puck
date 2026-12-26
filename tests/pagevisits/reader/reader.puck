@@ -1,0 +1,17 @@
+/// A world for [visits.mjs](../visits.mjs): it asks the player for data, and has a file beside its source.
+module Reader
+input map: [u8]
+const greeting: [u8] = file("greeting.txt")
+export state { bytes: u32 = 0 greets: u8 = 0 }
+
+tick {
+  bytes = u32(min(length(map), 1000))
+  greets = greeting[0]
+}
+
+world reader {
+  rate 60
+  data map
+  Reader(map = map)
+  budget { cpu 1 MiB, gpu 0 }
+}

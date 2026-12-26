@@ -1,6 +1,6 @@
 /// A world's code gets the calls worked out whose arguments are known. Where the caller asks about such a result, the
 /// arm that needs another number is dead, and what was proved in it is wrong by then. The image is made all the same.
-// puckc build --out out/edited/worked-out-dead-arms
+// puckc build --out out/own
 module WorkedOut
 state { n: u32 = 7 q: u32 = 1 }
 fn zero(y: u32) -> u32 {

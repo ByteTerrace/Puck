@@ -1,5 +1,5 @@
 // A library that is called as C is foreign as any other, so its module has no image.
-// puckc compose --out out/edited/W008-of-the-system fails "W008"
+// puckc compose --out out/own fails "W008"
 raw module Lib
 foreign c "libc.so.6" {
   fn getpid() -> i32

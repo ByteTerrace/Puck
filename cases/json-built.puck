@@ -1,6 +1,6 @@
 /// `Json.read` and what is like it have no code in Json: the compiler writes them for each type in the module that
 /// asks. The image of Json is made all the same.
-// puckc build --out out/edited/json-built
+// puckc build --out out/own
 module JsonBuilt
 import Json
 
