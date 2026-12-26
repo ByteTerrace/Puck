@@ -1,8 +1,8 @@
-/// Gives the files of a page to a browser of this machine, and to nobody else: `GET` on 127.0.0.1 ([Connections]). Two
-/// headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module is
-/// raw because each connection has a thread.
+/// Gives the files of a page to a browser of this machine, and to nobody else: `GET` on 127.0.0.1 ([HttpConnections]).
+/// Two headers have the browser isolate the page, so that its threads can share memory (`spec/web.md` §1). The module
+/// is raw because each connection has a thread.
 raw module PageServing
-import Connections
+import HttpConnections
 import KeptDigests
 import LetterServing
 import Os
@@ -32,7 +32,7 @@ export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535
   own.folder = address(folder)
   own.count = length(folder)
   own.letters = letters
-  let door = Connections.listen(localhost, port) else {
+  let door = HttpConnections.listen(localhost, port) else {
     return Workspace.refuse(
       first = "cannot listen on 127.0.0.1:",
       second = m.room.decimal(port),
@@ -43,13 +43,13 @@ export positional fn serve(m: &Shell.Shell, folder: [u8], port: u32 in 1..=65535
   Shell.say_number(port)
   Shell.say("/ in a browser; Ctrl+C ends\n")
   let _ = Os.listen_quit()
-  Connections.answer_all(door.socket, address(converse), 1 << 21)
+  HttpConnections.serve_connections(door.socket, address(converse), 1 << 21)
   return 0
 }
 
 fn converse(given: ptr) -> u32 {
-  let c = stack(Connections.Connection)
-  c.take(u64(given))
+  let c = stack(HttpConnections.Connection)
+  c.use_socket(u64(given))
   var stays = true
   while stays unbounded {
     let m = stack(Shell.Shell)
@@ -57,42 +57,42 @@ fn converse(given: ptr) -> u32 {
     stays = answer(&c, &m)
     m.arena.close()
   }
-  if c.socket != 0 { c.finish() }
+  if c.socket != 0 { c.close_gracefully() }
   return 0
 }
 
 // Reads a request and answers it. Returns whether the connection stays open.
-positional fn answer(c: &Connections.Connection, m: &Shell.Shell) -> bool {
-  let h = stack(Connections.Head)
+positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
+  let h = stack(HttpConnections.Head)
   let fault = c.read_head(&m, &h)
   if fault == .closed or fault == .incomplete {
     c.close()
     return false
   }
   if fault != .none or h.method == "" or (h.length else 0) != 0 {
-    let _ = c.send_head(&m, 400, m.room.joined([common, "Connection: close\r\n"]), 0)
+    let _ = c.send_response_head(&m, 400, m.room.joined([common, "Connection: close\r\n"]), 0)
     return false
   }
-  let stays = not h.says("Connection", "close")
+  let stays = not h.header_is("Connection", "close")
   if h.method != "GET" and h.method != "HEAD" {
-    return c.send_head(&m, 405, m.room.joined([common, "Allow: GET, HEAD\r\n"]), 0) and stays
+    return c.send_response_head(&m, 405, m.room.joined([common, "Allow: GET, HEAD\r\n"]), 0) and stays
   }
-  if Texts.nth_part(h.target, '?', 0) == "/mail" and h.says("Upgrade", "websocket") {
+  if Texts.nth_part(h.target, '?', 0) == "/mail" and h.header_is("Upgrade", "websocket") {
     let status = if Server(address(server)).letters then LetterServing.serve(&c, &h) else 403
     if status == 0 { return false }
     // Which version is understood (RFC 6455 §4.2.2).
     let more = if status == 426 then "Sec-WebSocket-Version: 13\r\n" else ""
-    return c.send_head(&m, status, m.room.joined([common, more]), 0) and stays
+    return c.send_response_head(&m, status, m.room.joined([common, more]), 0) and stays
   }
-  let bytes = file_of(&m, h.target) else { return c.send_head(&m, 404, common, 0) and stays }
+  let bytes = file_of(&m, h.target) else { return c.send_response_head(&m, 404, common, 0) and stays }
   // Half of a digest is zeros.
   let digest = m.room.hex(KeptDigests.digest(&m.room, bytes))
   let tag = m.room.joined(["\"", digest[0..length(digest) / 2], "\""])
   let type = first(for it in types where Texts.ends_with(text = target_of(h.target), end = it.end) { it.name })
       else "application/octet-stream"
   let headers = m.room.joined([common, "ETag: ", tag, "\r\nContent-Type: ", type, "\r\n"])
-  if (h.header("If-None-Match") else "") == tag { return c.send_head(&m, 304, headers, none) and stays }
-  if not c.send_head(&m, 200, headers, length(bytes)) { return false }
+  if (h.header("If-None-Match") else "") == tag { return c.send_response_head(&m, 304, headers, none) and stays }
+  if not c.send_response_head(&m, 200, headers, length(bytes)) { return false }
   return (h.method == "HEAD" or c.send(bytes)) and stays
 }
 

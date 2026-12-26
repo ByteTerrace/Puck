@@ -3,7 +3,7 @@
 /// it starts over from that one. The module is raw because [Signing] and the connection are.
 raw module Publishing
 import ChannelDownloads
-import Connections
+import HttpConnections
 import Keys
 import Lists
 import P384
@@ -29,7 +29,7 @@ export struct Publisher {
   secret: [u8; Keys.secret_bytes]
   /// The text of the certificate of [secret].
   certificate: [u8]
-  connection: Connections.Connection
+  connection: HttpConnections.Connection
 }
 
 struct Answer { status: u32 tag: [u8] body: [u8] }
@@ -54,7 +54,7 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
     // A server may close a connection that waited for long, and then the first try fails.
     if p.connection.socket == 0 {
       let there = ChannelDownloads.endpoint(server = p.server) else { break }
-      if not p.connection.open(there.ipv4, there.port) { continue }
+      if not p.connection.connect(there.ipv4, there.port) { continue }
     }
     if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, method, &to) { return true }
     p.connection.close()
@@ -66,7 +66,7 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
 }
 
 positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Answer) -> bool {
-  let h = stack(Connections.Head)
+  let h = stack(HttpConnections.Head)
   if p.connection.read_head(&m, &h) != .none or h.status == 0 { return false }
   to.status = h.status
   to.tag = h.header("ETag") else ""
@@ -75,7 +75,7 @@ positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Ans
   if method != "HEAD" and count > 0 {
     to.body = p.connection.read_body(&m, count) else { return false }
   }
-  if h.says("Connection", "close") { p.connection.close() }
+  if h.header_is("Connection", "close") { p.connection.close() }
   return true
 }
 
