@@ -467,6 +467,30 @@ export fn veiled(to: &[u32], with: u32, at: u32) -> u32 {
 workload steady(with: u32, at: u32 in 0..12) { veiled(to = stack([u32; 12]), with = with, at = at) }
 workload any(with: u32, n: u32 in 1..=15) { veiled(to = stack([u32; 16])[0..n], with = with, at = n - 1) }
 
+struct Counter { count: u32 }
+
+// A row and a counter, right behind each other or with 64 bytes between them.
+struct Near { row: [u32; 12] own: Counter }
+struct Far { row: [u32; 12] gap: [u32; 16] own: Counter }
+
+/// A row that is written through a mask, and then a counter that another address leads to. Where that lies within the
+/// 64 bytes behind the start of the row, its load waits for the store. No code tells, so the model has one price for
+/// both.
+export fn veiled_beside(to: &[u32], with: u32, own: &Counter) -> u32 {
+  for i in 0..length(to) { to[i] = wrap(with ^ to[i]) }
+  wrap(own.count += 1)
+  return own.count
+}
+
+workload near(with: u32, n: u32 in 1..=12) {
+  let x = stack(Near)
+  veiled_beside(to = &x.row[0..n], with = with, own = &x.own)
+}
+workload far(with: u32, n: u32 in 1..=12) {
+  let x = stack(Far)
+  veiled_beside(to = &x.row[0..n], with = with, own = &x.own)
+}
+
 /// The sum of a row: loads, additions, and at the end the lanes of one vector.
 export fn summed(of: [u32]) -> u64 { return sum(for x in of { u64(x) }) }
 
