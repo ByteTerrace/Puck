@@ -125,7 +125,22 @@ export positional fn run_operation(w: &Writer.Work) {
           else if o.uses > 1 then .count_up
           else .count_down)
     }
-    label, jump, jump_unless, moves, parameters, leave, call { }
+    choose {
+      let own = w.f.tables[o.number] else Operations.Table(ways = [], arms = 0, by_bytes = false)
+      w.reach_table(o.number)
+      if own.by_bytes {
+        // The bytes stand behind the distances.
+        w.n = 2 * i64(own.arms)
+        w.run(.way_byte)
+        w.note_table(.bytes)
+        w.run(.way_of_byte)
+      } else {
+        w.run(.way_at)
+      }
+      w.note_table(.distances)
+      w.run(.go_way)
+    }
+    label, jump, jump_unless, moves, parameters, leave, call, way, last_way { }
   }
 }
 

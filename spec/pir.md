@@ -290,6 +290,62 @@ places that a source does not look at. [LaneTrials](../src/compiler/lane_trials.
 
 Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../src/compiler/linker.puck)); interpreter enforces them.
 
+### 3.12 One of many ways
+
+```
+%r = switch %k, [0, 1 x 3, 0, 2] -> (u32) {
+  yield %a
+} or {
+  yield %b
+} or {
+  yield %c
+}
+```
+
+`switch` runs one of its regions, of which there are two or more, and gives what that yields. `%k` is a `u32` or a
+`u64`. The list says for each number from 0 on which region runs, by its place, and `1 x 3` stands for three times 1. Any
+number past the list runs the last region. So it needs no proof, and there is nothing that it could go to but its own
+regions: no place in the code is ever a value. A list has up to 65,519 numbers: with the last region that is as many as
+V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
+
+Only [Crossroads](../src/compiler/crossroads.puck) makes one, behind all other passes over a function. The checker writes
+an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
+others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
+The pass reads off the branches which numbers lead to which arm: it asks them for a number, and what they
+answer holds up to the next constant that one of them compares with. It looks through a search that only gives the number
+of an arm, as for arms out of order, if nobody else asks for that. A function in which a search comes to no table is made
+once more without the attempt, so its code is what it would be without this pass. The interpreter runs the branches, so
+each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch too.
+
+**An unchecked jump rests on instructions alone.** A comparison stands in front of the table unless the steps of the
+function make it certain that the number is in the list: the load of a `u8`, a mask, a shift or a remainder by a constant.
+A `prove` does not, and neither does a `convert` to fewer bits, which is a claim too. Both can come from a type, and what
+a type promises can come from outside of the function:
+
+| Where a tag or a ranged number comes from | What is checked there |
+|---|---|
+| saves, genesis, restore, migration, commands, samples | each lane against its layout ([restore](layout.md#8-restore)), but an enum may have the number of a *retired* variant, for which `match` has no arm |
+| another world | the layout of the sample or question, in the same way |
+| `data` | nothing: it is a view of bytes, and an enum is made of these by `E(n) else` |
+| `load` from bytes | there is none of an enum (`T031`) |
+| `stack`, `room` and state | they hold zeros, which has to be a variant (`A003`) |
+| callers in foreign code or in another image | nothing |
+
+So a number outside of what its type says runs one of the arms, the last one of the list, and never leaves the function.
+
+A call by the number of a function is the same step with a `call` in each region. So whom it may call, what that does and
+how deep it goes is known as of any call, short functions go into the caller, and `callptr` stays what only `node` code
+has.
+
+On x86-64 a `switch` is five instructions: the address of the table, the load of a distance, its subtraction
+and the jump, behind a comparison if the number is not known to be in the list. The table lies behind
+the code of its function ([executables](executables.md#1-the-image)) and has two bytes for each number, or four in a function
+of more than 64 KiB. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte
+addresses would save the subtraction, for four times the first cache and a list of places that a loader has to mend.
+Bytes in front that say which distance it is would halve a large table for one load more, which cost more on both
+targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
+WebAssembly has `br_table` ([modules](web.md#4-modules)).
+
 ## 4. Effects and the verifier
 
 Effects propagate transitively across imports and are stored in interfaces.
@@ -323,6 +379,9 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 - `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
 - Float `ne` emits `OpFUnordNotEqual`.
 - Function calls are always inlined.
+- A choice of many ways stays a search. `OpSwitch` and `switch` of WGSL would say the same shorter, but no processor here
+  has a jump for them: the driver of the Steam Deck and the Steam Machine makes comparisons of them again, one for each
+  number in a row, and a search has fewer.
 - [Compute output](../src/compiler/shaders.puck) at `@element(n)` starts at
   word `work + global_id.x × words(T)` in set 0 binding 1. Guard the kernel
   with `global_id.x < n`. A later `computed T, %i` reads at word `%i` of

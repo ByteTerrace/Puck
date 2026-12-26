@@ -1,0 +1,292 @@
+/// The loop of an emulator in small: a byte says which of 256 things to do with a few numbers. `puckc measure Emulated
+/// spec/emulated.puck` shows what an instruction costs where the next one cannot be foreseen, and where it can. What it
+/// computes is of no use.
+module Emulated
+import SplitMix64
+
+/// Runs [steps] instructions of [program], and gives what the registers come to. Nobody can foresee the next one.
+export fn drawn(program: [u8], steps: u32 in 0..=1000, first: u32) -> u32 where length(program) == 1000 {
+  var a = first
+  var b: u32 = 1
+  var c: u32 = 2
+  var d: u32 = 3
+  var carry: u32 in 0..=1 = 0
+  for at in 0..steps {
+    match program[at] {
+      0x00 { a = 1 }
+      0x01 { b = 38 }
+      0x02 { c = 75 }
+      0x03 { d = 112 }
+      0x04 { a = 149 }
+      0x05 { b = 186 }
+      0x06 { c = 223 }
+      0x07 { d = 9 }
+      0x08 { a = 46 }
+      0x09 { b = 83 }
+      0x0A { c = 120 }
+      0x0B { d = 157 }
+      0x0C { a = 194 }
+      0x0D { b = 231 }
+      0x0E { c = 17 }
+      0x0F { d = 54 }
+      0x10 { a = a ^ 91 }
+      0x11 { b = a ^ 128 }
+      0x12 { c = a ^ 165 }
+      0x13 { d = a ^ 202 }
+      0x14 { a = b ^ 239 }
+      0x15 { b = b ^ 25 }
+      0x16 { c = b ^ 62 }
+      0x17 { d = b ^ 99 }
+      0x18 { a = c ^ 136 }
+      0x19 { b = c ^ 173 }
+      0x1A { c = c ^ 210 }
+      0x1B { d = c ^ 247 }
+      0x1C { a = d ^ 33 }
+      0x1D { b = d ^ 70 }
+      0x1E { c = d ^ 107 }
+      0x1F { d = d ^ 144 }
+      0x20 { wrap(a += a + 181) }
+      0x21 { wrap(b += a + 218) }
+      0x22 { wrap(c += a + 4) }
+      0x23 { wrap(d += a + 41) }
+      0x24 { wrap(a += b + 78) }
+      0x25 { wrap(b += b + 115) }
+      0x26 { wrap(c += b + 152) }
+      0x27 { wrap(d += b + 189) }
+      0x28 { wrap(a += c + 226) }
+      0x29 { wrap(b += c + 12) }
+      0x2A { wrap(c += c + 49) }
+      0x2B { wrap(d += c + 86) }
+      0x2C { wrap(a += d + 123) }
+      0x2D { wrap(b += d + 160) }
+      0x2E { wrap(c += d + 197) }
+      0x2F { wrap(d += d + 234) }
+      0x30 { carry = if a > ~a then 1 else 0 wrap(a += a) }
+      0x31 { carry = if b > ~a then 1 else 0 wrap(b += a) }
+      0x32 { carry = if c > ~a then 1 else 0 wrap(c += a) }
+      0x33 { carry = if d > ~a then 1 else 0 wrap(d += a) }
+      0x34 { carry = if a > ~b then 1 else 0 wrap(a += b) }
+      0x35 { carry = if b > ~b then 1 else 0 wrap(b += b) }
+      0x36 { carry = if c > ~b then 1 else 0 wrap(c += b) }
+      0x37 { carry = if d > ~b then 1 else 0 wrap(d += b) }
+      0x38 { carry = if a > ~c then 1 else 0 wrap(a += c) }
+      0x39 { carry = if b > ~c then 1 else 0 wrap(b += c) }
+      0x3A { carry = if c > ~c then 1 else 0 wrap(c += c) }
+      0x3B { carry = if d > ~c then 1 else 0 wrap(d += c) }
+      0x3C { carry = if a > ~d then 1 else 0 wrap(a += d) }
+      0x3D { carry = if b > ~d then 1 else 0 wrap(b += d) }
+      0x3E { carry = if c > ~d then 1 else 0 wrap(c += d) }
+      0x3F { carry = if d > ~d then 1 else 0 wrap(d += d) }
+      0x40 { carry = if a < a then 1 else 0 wrap(a -= a) }
+      0x41 { carry = if b < a then 1 else 0 wrap(b -= a) }
+      0x42 { carry = if c < a then 1 else 0 wrap(c -= a) }
+      0x43 { carry = if d < a then 1 else 0 wrap(d -= a) }
+      0x44 { carry = if a < b then 1 else 0 wrap(a -= b) }
+      0x45 { carry = if b < b then 1 else 0 wrap(b -= b) }
+      0x46 { carry = if c < b then 1 else 0 wrap(c -= b) }
+      0x47 { carry = if d < b then 1 else 0 wrap(d -= b) }
+      0x48 { carry = if a < c then 1 else 0 wrap(a -= c) }
+      0x49 { carry = if b < c then 1 else 0 wrap(b -= c) }
+      0x4A { carry = if c < c then 1 else 0 wrap(c -= c) }
+      0x4B { carry = if d < c then 1 else 0 wrap(d -= c) }
+      0x4C { carry = if a < d then 1 else 0 wrap(a -= d) }
+      0x4D { carry = if b < d then 1 else 0 wrap(b -= d) }
+      0x4E { carry = if c < d then 1 else 0 wrap(c -= d) }
+      0x4F { carry = if d < d then 1 else 0 wrap(d -= d) }
+      0x50 { a = a & (a | 200) }
+      0x51 { b = b & (a | 237) }
+      0x52 { c = c & (a | 23) }
+      0x53 { d = d & (a | 60) }
+      0x54 { a = a & (b | 97) }
+      0x55 { b = b & (b | 134) }
+      0x56 { c = c & (b | 171) }
+      0x57 { d = d & (b | 208) }
+      0x58 { a = a & (c | 245) }
+      0x59 { b = b & (c | 31) }
+      0x5A { c = c & (c | 68) }
+      0x5B { d = d & (c | 105) }
+      0x5C { a = a & (d | 142) }
+      0x5D { b = b & (d | 179) }
+      0x5E { c = c & (d | 216) }
+      0x5F { d = d & (d | 2) }
+      0x60 { a = a | (a & 39) }
+      0x61 { b = b | (a & 76) }
+      0x62 { c = c | (a & 113) }
+      0x63 { d = d | (a & 150) }
+      0x64 { a = a | (b & 187) }
+      0x65 { b = b | (b & 224) }
+      0x66 { c = c | (b & 10) }
+      0x67 { d = d | (b & 47) }
+      0x68 { a = a | (c & 84) }
+      0x69 { b = b | (c & 121) }
+      0x6A { c = c | (c & 158) }
+      0x6B { d = d | (c & 195) }
+      0x6C { a = a | (d & 232) }
+      0x6D { b = b | (d & 18) }
+      0x6E { c = c | (d & 55) }
+      0x6F { d = d | (d & 92) }
+      0x70 { a = a ^ (a >> 1) }
+      0x71 { b = b ^ (a >> 2) }
+      0x72 { c = c ^ (a >> 3) }
+      0x73 { d = d ^ (a >> 4) }
+      0x74 { a = a ^ (b >> 5) }
+      0x75 { b = b ^ (b >> 6) }
+      0x76 { c = c ^ (b >> 7) }
+      0x77 { d = d ^ (b >> 1) }
+      0x78 { a = a ^ (c >> 2) }
+      0x79 { b = b ^ (c >> 3) }
+      0x7A { c = c ^ (c >> 4) }
+      0x7B { d = d ^ (c >> 5) }
+      0x7C { a = a ^ (d >> 6) }
+      0x7D { b = b ^ (d >> 7) }
+      0x7E { c = c ^ (d >> 1) }
+      0x7F { d = d ^ (d >> 2) }
+      0x80 { wrap(a += 219) b = b ^ a }
+      0x81 { wrap(b += 5) c = c ^ b }
+      0x82 { wrap(c += 42) d = d ^ c }
+      0x83 { wrap(d += 79) a = a ^ d }
+      0x84 { wrap(a += 116) b = b ^ a }
+      0x85 { wrap(b += 153) c = c ^ b }
+      0x86 { wrap(c += 190) d = d ^ c }
+      0x87 { wrap(d += 227) a = a ^ d }
+      0x88 { wrap(a += 13) b = b ^ a }
+      0x89 { wrap(b += 50) c = c ^ b }
+      0x8A { wrap(c += 87) d = d ^ c }
+      0x8B { wrap(d += 124) a = a ^ d }
+      0x8C { wrap(a += 161) b = b ^ a }
+      0x8D { wrap(b += 198) c = c ^ b }
+      0x8E { wrap(c += 235) d = d ^ c }
+      0x8F { wrap(d += 21) a = a ^ d }
+      0x90 { wrap(a -= 58) carry = a & 1 }
+      0x91 { wrap(b -= 95) carry = b & 1 }
+      0x92 { wrap(c -= 132) carry = c & 1 }
+      0x93 { wrap(d -= 169) carry = d & 1 }
+      0x94 { wrap(a -= 206) carry = a & 1 }
+      0x95 { wrap(b -= 243) carry = b & 1 }
+      0x96 { wrap(c -= 29) carry = c & 1 }
+      0x97 { wrap(d -= 66) carry = d & 1 }
+      0x98 { wrap(a -= 103) carry = a & 1 }
+      0x99 { wrap(b -= 140) carry = b & 1 }
+      0x9A { wrap(c -= 177) carry = c & 1 }
+      0x9B { wrap(d -= 214) carry = d & 1 }
+      0x9C { wrap(a -= 251) carry = a & 1 }
+      0x9D { wrap(b -= 37) carry = b & 1 }
+      0x9E { wrap(c -= 74) carry = c & 1 }
+      0x9F { wrap(d -= 111) carry = d & 1 }
+      0xA0 { a = (a << 1) | carry carry = a >> 31 }
+      0xA1 { b = (b << 1) | carry carry = a >> 31 }
+      0xA2 { c = (c << 1) | carry carry = a >> 31 }
+      0xA3 { d = (d << 1) | carry carry = a >> 31 }
+      0xA4 { a = (a << 1) | carry carry = b >> 31 }
+      0xA5 { b = (b << 1) | carry carry = b >> 31 }
+      0xA6 { c = (c << 1) | carry carry = b >> 31 }
+      0xA7 { d = (d << 1) | carry carry = b >> 31 }
+      0xA8 { a = (a << 1) | carry carry = c >> 31 }
+      0xA9 { b = (b << 1) | carry carry = c >> 31 }
+      0xAA { c = (c << 1) | carry carry = c >> 31 }
+      0xAB { d = (d << 1) | carry carry = c >> 31 }
+      0xAC { a = (a << 1) | carry carry = d >> 31 }
+      0xAD { b = (b << 1) | carry carry = d >> 31 }
+      0xAE { c = (c << 1) | carry carry = d >> 31 }
+      0xAF { d = (d << 1) | carry carry = d >> 31 }
+      0xB0 { a = (a >> 1) | (carry << 31) carry = a & 1 }
+      0xB1 { b = (b >> 1) | (carry << 31) carry = a & 1 }
+      0xB2 { c = (c >> 1) | (carry << 31) carry = a & 1 }
+      0xB3 { d = (d >> 1) | (carry << 31) carry = a & 1 }
+      0xB4 { a = (a >> 1) | (carry << 31) carry = b & 1 }
+      0xB5 { b = (b >> 1) | (carry << 31) carry = b & 1 }
+      0xB6 { c = (c >> 1) | (carry << 31) carry = b & 1 }
+      0xB7 { d = (d >> 1) | (carry << 31) carry = b & 1 }
+      0xB8 { a = (a >> 1) | (carry << 31) carry = c & 1 }
+      0xB9 { b = (b >> 1) | (carry << 31) carry = c & 1 }
+      0xBA { c = (c >> 1) | (carry << 31) carry = c & 1 }
+      0xBB { d = (d >> 1) | (carry << 31) carry = c & 1 }
+      0xBC { a = (a >> 1) | (carry << 31) carry = d & 1 }
+      0xBD { b = (b >> 1) | (carry << 31) carry = d & 1 }
+      0xBE { c = (c >> 1) | (carry << 31) carry = d & 1 }
+      0xBF { d = (d >> 1) | (carry << 31) carry = d & 1 }
+      0xC0 { wrap(a += carry) carry = 0 b = b ^ 77 }
+      0xC1 { wrap(b += carry) carry = 0 c = c ^ 114 }
+      0xC2 { wrap(c += carry) carry = 0 d = d ^ 151 }
+      0xC3 { wrap(d += carry) carry = 0 a = a ^ 188 }
+      0xC4 { wrap(a += carry) carry = 0 b = b ^ 225 }
+      0xC5 { wrap(b += carry) carry = 0 c = c ^ 11 }
+      0xC6 { wrap(c += carry) carry = 0 d = d ^ 48 }
+      0xC7 { wrap(d += carry) carry = 0 a = a ^ 85 }
+      0xC8 { wrap(a += carry) carry = 0 b = b ^ 122 }
+      0xC9 { wrap(b += carry) carry = 0 c = c ^ 159 }
+      0xCA { wrap(c += carry) carry = 0 d = d ^ 196 }
+      0xCB { wrap(d += carry) carry = 0 a = a ^ 233 }
+      0xCC { wrap(a += carry) carry = 0 b = b ^ 19 }
+      0xCD { wrap(b += carry) carry = 0 c = c ^ 56 }
+      0xCE { wrap(c += carry) carry = 0 d = d ^ 93 }
+      0xCF { wrap(d += carry) carry = 0 a = a ^ 130 }
+      0xD0 { a = (a << 4) | (a >> 28) }
+      0xD1 { b = (a << 5) | (a >> 27) }
+      0xD2 { c = (a << 6) | (a >> 26) }
+      0xD3 { d = (a << 7) | (a >> 25) }
+      0xD4 { a = (b << 8) | (b >> 24) }
+      0xD5 { b = (b << 9) | (b >> 23) }
+      0xD6 { c = (b << 10) | (b >> 22) }
+      0xD7 { d = (b << 11) | (b >> 21) }
+      0xD8 { a = (c << 12) | (c >> 20) }
+      0xD9 { b = (c << 13) | (c >> 19) }
+      0xDA { c = (c << 14) | (c >> 18) }
+      0xDB { d = (c << 15) | (c >> 17) }
+      0xDC { a = (d << 16) | (d >> 16) }
+      0xDD { b = (d << 17) | (d >> 15) }
+      0xDE { c = (d << 18) | (d >> 14) }
+      0xDF { d = (d << 4) | (d >> 28) }
+      0xE0 { a = ~a wrap(b += 6) }
+      0xE1 { b = ~a wrap(c += 43) }
+      0xE2 { c = ~a wrap(d += 80) }
+      0xE3 { d = ~a wrap(a += 117) }
+      0xE4 { a = ~b wrap(b += 154) }
+      0xE5 { b = ~b wrap(c += 191) }
+      0xE6 { c = ~b wrap(d += 228) }
+      0xE7 { d = ~b wrap(a += 14) }
+      0xE8 { a = ~c wrap(b += 51) }
+      0xE9 { b = ~c wrap(c += 88) }
+      0xEA { c = ~c wrap(d += 125) }
+      0xEB { d = ~c wrap(a += 162) }
+      0xEC { a = ~d wrap(b += 199) }
+      0xED { b = ~d wrap(c += 236) }
+      0xEE { c = ~d wrap(d += 22) }
+      0xEF { d = ~d wrap(a += 59) }
+      0xF0 { a = wrap(a * 193) carry = 1 - carry }
+      0xF1 { b = wrap(a * 267) carry = 1 - carry }
+      0xF2 { c = wrap(a * 341) carry = 1 - carry }
+      0xF3 { d = wrap(a * 415) carry = 1 - carry }
+      0xF4 { a = wrap(b * 489) carry = 1 - carry }
+      0xF5 { b = wrap(b * 61) carry = 1 - carry }
+      0xF6 { c = wrap(b * 135) carry = 1 - carry }
+      0xF7 { d = wrap(b * 209) carry = 1 - carry }
+      0xF8 { a = wrap(c * 283) carry = 1 - carry }
+      0xF9 { b = wrap(c * 357) carry = 1 - carry }
+      0xFA { c = wrap(c * 431) carry = 1 - carry }
+      0xFB { d = wrap(c * 3) carry = 1 - carry }
+      0xFC { a = wrap(d * 77) carry = 1 - carry }
+      0xFD { b = wrap(d * 151) carry = 1 - carry }
+      0xFE { c = wrap(d * 225) carry = 1 - carry }
+      0xFF { d = wrap(d * 299) carry = 1 - carry }
+    }
+  }
+  return a ^ b ^ c ^ d ^ carry
+}
+
+workload(seed: u64, first: u32) {
+  let program = stack([u8; 1000])
+  for k in 0..1000 { program[k] = u8(SplitMix64.at(seed = seed, index = k) & 255) }
+  drawn(program = program, steps = 1000, first = first)
+}
+
+/// The same with a program of eight instructions, again and again, which the processor learns.
+export fn learned(program: [u8], steps: u32 in 0..=1000, first: u32) -> u32 where length(program) == 1000 {
+  return drawn(program = program, steps = steps, first = first)
+}
+
+workload(first: u32) {
+  let program = stack([u8; 1000])
+  for k in 0..1000 { program[k] = u8((k % 8) * 0x21 + 3) }
+  learned(program = program, steps = 1000, first = first)
+}

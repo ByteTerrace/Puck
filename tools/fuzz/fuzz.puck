@@ -1,7 +1,7 @@
 /// `fuzz`: programs that chance makes, each with the answer that it has to give, to try a compiler with. See the
 /// [README](README.md).
 ///
-///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
+///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
 raw module Fuzz takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Judging, Memory, Os, Pages, Shell
 import Arenas
 import ChoicePrograms
@@ -30,7 +30,7 @@ import Xxh128
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
 const usage: [u8] = """
-fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
+fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
 
 Draws <n> programs of <kind> from the seed <s> and writes them under <dir>/<kind>-<s> (out/fuzz). The same seed
 gives the same bytes on each system. With --puckc that compiler checks them, and what it gets wrong is told. With --web
@@ -142,6 +142,10 @@ positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
     }
     if word == "--web" {
       wish.words = m.room.joined([wish.words, "--web\0"])
+      continue
+    }
+    if word == "--passes" {
+      wish.words = m.room.joined([wish.words, "--passes\0"])
       continue
     }
     if word == "--scribble" {

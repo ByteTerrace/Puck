@@ -3494,7 +3494,9 @@ export positional fn take_module_of(b: &Bench, s: &Session, code: &TrialCode.Cod
   b.room.open(&b.arena.source)
   let nothing = stack(Tried.Trial)
   b.trial = nothing
-  return b.code.open_beside(&code, b.seat, &b.room) and Tried.open(&b.room, &s.merge.to, &b.trial)
+  return b.code.open_beside(&code, b.seat, &b.room)
+      and Tried.open(&b.room, &s.merge.to, &b.trial)
+      and Tried.open_passed(&b.room, &b.code, &b.trial)
 }
 
 /// Tries the block [nth] of [x], which [s] has [prepare]d, with [b].

@@ -399,10 +399,14 @@ export enum Form: u16 {
   whole_named_bytes = 343
   whole_named_shorts = 344
   whole_named_lanes = 345
+  way_at = 346
+  way_byte = 347
+  way_of_byte = 348
+  go_way = 349
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 346
+export const named: u32 = 350
 
 positional struct Named { form: Form text: [u8] }
 
@@ -849,7 +853,12 @@ const texts: [Named] = [
   (.whole_words_turned, "permq.32 d a 0x1B"),
   (.whole_named_bytes, "permb.32 d a b"),
   (.whole_named_shorts, "permw.32 d a b"),
-  (.whole_named_lanes, "permd.32 d a b")
+  (.whole_named_lanes, "permd.32 d a b"),
+  // A jump through a table whose address is in `t`: the distance of a way is how far it lies in front of that.
+  (.way_at, "take u a; movzx.2 u [t+u*2]"),
+  (.way_byte, "take u a; movzx.1 u [t+u+n]"),
+  (.way_of_byte, "movzx.2 u [t+u*2]"),
+  (.go_way, "sub t u; jmp t")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.
@@ -1126,7 +1135,7 @@ positional fn line(text: [u8], k: u32) -> Line {
   l.what = if name == "take" then .take
       else if name == "sign" then .sign
       else if name == "mov" and size == "" then .move
-      else if first == 'j' then .jump
+      else if first == 'j' and Texts.is_digit(c = Texts.nth_part(own, ' ', 1)[0] else ' ') then .jump
       else .instruction
   if l.what == .instruction or l.what == .jump or l.what == .sign {
     if let found = Instructions.find(name = if name == "sign" then "test" else name) {

@@ -98,7 +98,8 @@ const sorts: [Sort] = [
   (.yield, "yield", .nothing, true),
   (.next, "next", .nothing, true),
   (.leave, "return", .nothing, true),
-  (.rank, "rank", .nothing, true)
+  (.rank, "rank", .nothing, true),
+  (.switch, "switch", .nothing, true)
 ]
 
 // What is said of the steps [first] to [last] where one of the places [at] is not as it should be: an operand from `a`
@@ -300,6 +301,7 @@ const refusals: [Refusal] = [
     "requires a `ptr` context, a `u32` number of steps, a `u32` result and at least one step in a range, found `{a}`, `{b}`, `{r}` and `{n}`"
   ),
   (.branch, .branch, "a", "condition `{A}` must have type `bool`, found `{a}`"),
+  (.switch, .switch, "a", "requires a `u32` or `u64`, found `{a}`"),
   (.fault, .fault, "a", "requires a `ptr` to a zero-terminated message"),
   (.rank, .rank, "an", "takes a value of an open type, found `{a}`"),
   (.constant, .rank, "abcdnr", "returns `{r}`, expected `{g}`")
@@ -1243,7 +1245,9 @@ positional struct Ending { name: [u8] op: Pir.Op }
 
 positional fn ending(c: &Check, region: Pir.Region) -> Ending {
   let owner = c.body.steps[region.owner] else { return ("function", .leave) }
-  return if owner.op == .loop then ("loop", .next) else ("if", .yield)
+  return if owner.op == .loop then ("loop", .next)
+      else if owner.op == .switch then ("switch", .yield)
+      else ("if", .yield)
 }
 
 // Holds the step that ends a region to what the region is for.
@@ -1264,7 +1268,7 @@ positional fn check_end(c: &Check) {
     c.match_lists("the function's results")
   } else if ending.op == .yield {
     c.want_values(owner.results)
-    c.match_lists("the if's results")
+    c.match_lists(if owner.op == .switch then "the switch's results" else "the if's results")
   } else {
     c.must(
       is_asked or owner.traits & .ends == .none,
@@ -1311,6 +1315,35 @@ positional fn check_loop(c: &Check) {
   c.match_lists("the loop's results")
 }
 
+// Holds a `switch` to two regions or more, and each number to one of them. Another number runs the last one, so it needs
+// no proof and no place outside of the function can be meant.
+positional fn check_switch(c: &Check) {
+  let step = c.step
+  c.must(c.effect != .gpu, "PIR08 {F} `switch` is for processors. A shader asks with `if`.")
+  var count: u32 = 1
+  var at = step.region
+  while at != step.other and at != 0 and count <= Pir.most_ways bound Pir.most_ways {
+    at = c.region_of(at).beside
+    sat(count += 1)
+  }
+  c.x = count
+  c.y = Pir.most_ways
+  let is_whole = at != 0 and at == step.other
+  c.must(
+    is_whole and count >= 2 and count <= Pir.most_ways,
+    "PIR05 {F} `switch` requires `2..={y}` regions, one behind the other",
+  )
+  c.must(
+    step.extra.count >= 1 and step.extra.count <= Pir.most_ways,
+    "PIR07 {F} `switch` tells apart `1..={y}` numbers",
+  )
+  let ways = step.extra.of(c.body.numbers) else []
+  c.must(
+    length(ways) == step.extra.count and all(for one in ways { one < count }),
+    "PIR07 {F} `switch` names a region past its {x}",
+  )
+}
+
 positional fn is_end(op: Pir.Op) -> bool { return op == .yield or op == .next or op == .leave }
 
 positional fn check_step(c: &Check) {
@@ -1355,6 +1388,7 @@ positional fn check_step(c: &Check) {
     )
   }
   if op == .loop { c.check_loop() }
+  if op == .switch { c.check_switch() }
   if is_last { c.check_end() }
   for k in 0..step.results.count { c.define(wrap(step.results.at + k)) }
 }
@@ -1396,8 +1430,9 @@ positional fn check_body(c: &Check) {
       let region = c.region_of(c.region)
       if u64(region.end) > k + 1 or c.told.used > 0 { break }
       let owner = steps[region.owner] else { return }
-      if owner.other != 0 and owner.other != c.region {
-        c.enter(owner.other)
+      let behind = Pir.next_region(owner, c.region, region)
+      if behind != 0 {
+        c.enter(behind)
       } else {
         c.region = region.parent
       }

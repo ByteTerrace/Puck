@@ -662,6 +662,30 @@ positional fn numbers(s: &Scribe, step: &Pir.Step, count: u32, kind: Kinds.Kind)
   }
 }
 
+// Goes over the numbers of the regions of a [Pir.Op.switch], of which equal ones beside each other stand there once.
+positional fn ways(s: &Scribe, step: &Pir.Step) {
+  let own = s.function.numbers
+  let all = s.begun(step.extra, s.module.numbers.count, own)
+  var count: u32 = 0
+  s.says("[")
+  for _ in 0..greatest(u32) {
+    if s.fault.wanted != .nothing or s.has("]", count >= all.count) { break }
+    if count > 0 { s.says(", ") }
+    let first = row(&s.module.numbers, own, wrap(all.at + count), 0)
+    var times: u32 = 1
+    while s.is_writing
+        and count + u64(times) < all.count
+        and row(&s.module.numbers, own, wrap(all.at + count + times), 0) == first bound greatest(u32) {
+      sat(times += 1)
+    }
+    let which = s.number(wrap(u32(first)))
+    if s.has(" x ", times > 1) { times = s.whole(times, 1, Pir.most_ways) }
+    for _ in 0..times { s.keep(&s.module.numbers, which) }
+    sat(count += times)
+  }
+  step.extra = Spans.Span(at = all.at, count = count)
+}
+
 // Goes over what [form] says of the step, which is number [own].
 positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
   let first = s.operand
@@ -739,6 +763,7 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
             else .learnt
       }
       loop { s.loop_head(&step, own) }
+      ways { s.ways(&step) }
     }
   }
 }
@@ -811,7 +836,7 @@ positional fn step(s: &Scribe, own: u32) {
   }
   let first = s.operand
   s.parts(&step, own, row.form)
-  if step.op == .branch { step.region = s.begin_region(step.region, own) }
+  if step.op == .branch or step.op == .switch { step.region = s.begin_region(step.region, own) }
   if not s.is_writing {
     step.operands = Spans.Span(at = next(first, s.function.operands), count = sat(s.operand - first))
     s.give_types(step, row.gives, first)
@@ -871,6 +896,15 @@ positional fn body(s: &Scribe) {
       owner.other = s.begin_region(owner.other, region.owner)
       let _ = s.module.steps.set(index = wrap(s.function.steps.at + region.owner), item = owner)
       s.enter(owner.other, at)
+    } else if owner.op == .switch and s.has(" or", region.beside != 0) {
+      let next = s.begin_region(region.beside, region.owner)
+      region.beside = next
+      s.set_region(own, region)
+      if not s.is_writing {
+        owner.other = next
+        let _ = s.module.steps.set(index = wrap(s.function.steps.at + region.owner), item = owner)
+      }
+      s.enter(next, at)
     } else {
       s.says("\n")
       if region.owner == Pir.nowhere { return }

@@ -4,6 +4,9 @@ From the root of the checkout, `puckc ask Bits.spread2 --code` shows the Zen 2 v
 `--upper` selects Zen 4. Name a specialization explicitly, as in
 `puckc ask "Integers.align_up'u64" --code`. For a world function, add the world path.
 
+A jump that names a table goes [one of many ways](../../../../spec/lang.md#many-ways-from-one-number). The table stands
+at the end, with the place in the code for each number.
+
 Instruction support alone does not predict cost.
 See why [bit deposits and extracts](../../../../spec/pir.md#35-integers-of-128-bits-and-longer-ones)
 expand on the baseline target. In [timing comparisons](../../../../spec/best.txt),

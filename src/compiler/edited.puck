@@ -482,12 +482,12 @@ export positional fn next(c: &Code, walk: Walk) -> Walk {
   if not walk.done { return c.shown(c.ends(step.region).first) }
   let place = c.place(walk.at)
   if place.after != nowhere { return c.shown(place.after) }
-  // The region ends here: its step goes on with the other one, or is done.
-  let owner = (c.regions.get(place.region) else Pir.Region(owner = nowhere)).owner
+  // The region ends here: its step goes on with the next one, or is done.
+  let region = c.regions.get(place.region) else Pir.Region(owner = nowhere)
+  let owner = region.owner
   if owner == nowhere { return Walk(at = nowhere, done = true) }
-  let above = c.step(owner)
-  if above.other != 0 and above.other != place.region { return c.shown(c.ends(above.other).first) }
-  return Walk(at = owner, done = true)
+  let behind = Pir.next_region(c.step(owner), place.region, region)
+  return if behind != 0 then c.shown(c.ends(behind).first) else Walk(at = owner, done = true)
 }
 
 /// Whether the step [at] stands in [region], or in one within.
@@ -867,7 +867,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     var step = s
     wrap(step.results.at += runs)
     wrap(step.operands.at += reads)
-    if s.op == .constant or s.op == .prove { wrap(step.extra.at += numbers) }
+    if s.op == .constant or s.op == .prove or s.op == .switch { wrap(step.extra.at += numbers) }
     if s.region != 0 { wrap(step.region += regions) }
     if s.other != 0 { wrap(step.other += regions) }
     c.room.push(&c.steps, step)
@@ -877,6 +877,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     var region = r
     wrap(region.params.at += runs)
     region.owner = if r.owner == nowhere then owner else wrap(r.owner + steps)
+    if r.beside != 0 { wrap(region.beside += regions) }
     let made = c.room.put(&c.regions, region)
     c.room.push(&c.sides, Ends())
     c.room.push(&c.twins, 0)
@@ -928,11 +929,19 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
       let params = c.numbered(was.params, nowhere, number, &values, &to)
       let above = regions[c.place(owner).region] else 0
       let new = if owner == nowhere then nowhere else (steps[owner] else 0)
-      let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above)
+      let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above, often = was.often)
       c.room.push(&to.regions, one)
       if owner != nowhere {
         let up = &to.steps.used()[new] else { return false }
-        if c.step(owner).region == place.region { up.region = number } else { up.other = number }
+        if c.step(owner).region == place.region {
+          up.region = number
+        } else {
+          if up.op == .switch {
+            let before = if up.other != 0 then up.other else up.region
+            if let last = &to.regions.used()[before] { last.beside = number }
+          }
+          up.other = number
+        }
       }
     }
     var made = row

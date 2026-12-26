@@ -36,7 +36,7 @@ positional fn count_of(number: u64, one: [u8], many: [u8]) {
   Shell.say(if number == 1 then one else many)
 }
 
-positional fn praise(told: Tried.Told) {
+positional fn praise(told: Tried.Told, passes: bool) {
   Shell.say("All checks passed.")
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
@@ -83,6 +83,7 @@ positional fn praise(told: Tried.Told) {
     if told.web { Shell.say(" and") }
   }
   Shell.say(if told.web then " as WebAssembly." else ".")
+  if passes { Shell.say(" The interpreter also ran what the passes make of them.") }
   if told.stepped {
     Shell.say(" The memory below the stack was overwritten behind each instruction")
     if told.long > 0 {
@@ -141,6 +142,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       options.json = true
     } else if word == "--web" {
       m.tries_web = true
+    } else if word == "--passes" {
+      m.tries_passes = true
     } else if word == "--scribble" {
       m.scribbles = true
     } else if word == "--why" {
@@ -289,7 +292,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not has_pages and not r.write_one() { return 1 }
   if not options.json {
     if options.pages != "" { r.say_index() }
-    praise(told)
+    praise(told, s.host.passes != null)
   }
   return 0
 }

@@ -15,6 +15,7 @@ import Lists
 import Literals
 import Measured
 import Names
+import Notes
 import Pir
 import Priced
 import Sessions
@@ -305,6 +306,11 @@ export positional fn write_step(
     p.write_number(usual)
     p.write(if usual == 1 then " cycle" else " cycles")
   }
+  for one in told {
+    if one.mark != .ways or one.at != at { continue }
+    p.write("  ; through the table at ")
+    p.write(Texts.hexadecimal(value = Notes.ways_at(one.number).at, least = 4, capitals = false, to = digits))
+  }
   if t.uses & .later != .nothing { p.write("  ; the upper half a cycle later") }
   if Cores.waits_for_flags(t) { p.write("  ; a cycle more behind the flags") }
   let bytes = Listing.number_bytes(i = i)
@@ -315,6 +321,64 @@ export positional fn write_step(
     p.write(if is_first then "  ; " else ", ")
     is_first = false
     p.write(c.said)
+  }
+  p.write("\n")
+}
+
+/// Puts the tables behind [p] through which the jumps of [piece] go: for each number the place in the code, or by which
+/// bytes behind them the place is found. Equal ones beside each other stand there once, with how many they are.
+export positional fn write_tables(p: &Excerpts.Page, piece: Linker.Piece) {
+  for one in piece.told {
+    if one.mark != .ways { continue }
+    let ways = Notes.ways_at(one.number)
+    p.write("\nTable of the jump at ")
+    write_place(&p, one.at)
+    p.write(", ")
+    p.write_number(ways.count)
+    p.write(if ways.each == 2 then " distances of 2 bytes, here as places:"
+        else " distances of 4 bytes, here as places:")
+    write_runs(
+      &p,
+      ways.at,
+      ways.count,
+      (nth) {
+        let there = piece.bytes[u64(ways.at) + u64(nth) * ways.each..] else ""
+        sat(ways.at - Views.read_number(there, 0, ways.each, 0u32))
+      },
+      true,
+    )
+    let said = first(for by in piece.told where by.mark == .by_bytes and by.at == one.at { by.number }) else 0
+    let count = sat(u32(said))
+    if count == 0 { continue }
+    let bytes_at = ways.at + u64(ways.count) * ways.each
+    p.write("  by a byte for each of ")
+    p.write_number(count)
+    p.write(" numbers:")
+    write_runs(&p, clamp(bytes_at), count, (nth) { u32(piece.bytes[bytes_at + nth] else 0) }, false)
+  }
+}
+
+positional fn write_place(p: &Excerpts.Page, place: u32) {
+  p.write(Texts.hexadecimal(value = place, least = 4, capitals = false, to = stack([u8; Texts.longest_number])))
+}
+
+// Writes [count] numbers that begin at [at], eight to a line.
+positional fn write_runs(p: &Excerpts.Page, at: u32, count: u32, number: fn(nth: u32) -> u32, are_places: bool) {
+  var nth: u32 = 0
+  var column: u32 = 0
+  while nth < count bound 1 << 20 {
+    if column % 8 == 0 { p.write("\n   ") }
+    sat(column += 1)
+    let own = number(nth = nth)
+    var times: u32 = 1
+    while nth + u64(times) < count and number(nth = sat(nth + times)) == own bound 1 << 20 { sat(times += 1) }
+    p.write(" ")
+    if are_places { write_place(&p, own) } else { p.write_number(own) }
+    if times > 1 {
+      p.write(" x ")
+      p.write_number(times)
+    }
+    sat(nth += times)
   }
   p.write("\n")
 }

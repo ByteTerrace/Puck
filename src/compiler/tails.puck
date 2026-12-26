@@ -150,7 +150,7 @@ positional fn common(
     if one.what == .bind or one.what == .align or not Notes.goes_on(one) or one != (notes[j] else Assembler.Note()) {
       break
     }
-    if one.what == .jump and exact { break }
+    if one.what == .jump and (exact or one.row == Notes.table_way) { break }
     let x = w.names[i] else 0
     let y = w.names[j] else 0
     if (x == 0) != (y == 0) { break }

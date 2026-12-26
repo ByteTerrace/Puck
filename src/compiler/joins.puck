@@ -1504,7 +1504,7 @@ positional fn loads_of(r: &Revisions.Revision, o: Operations.Operation) -> u32 {
     unary { return if o.op == .count_ones and (size == 8 or kind == .u32) then first else 0 }
     label, jump, turn, moves, parameters, leave, call, load, store, update, atomic, address { return 0 }
     address_of, buffer, divide, multiply_carryless, deposit, extract, enabled_state, clear, fault { return 0 }
-    accumulate { return 0 }
+    accumulate, choose, way, last_way { return 0 }
     bits {
       if size != 8 and kind != .u32 { return 0 }
       return if o.bit == .without then second else if u8(o.bit) < u8(Operations.Bit.set) then first else 0

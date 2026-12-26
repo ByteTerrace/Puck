@@ -37,6 +37,9 @@ export const nowhere: u32 = greatest(u32)
 /// How many types can stand in each other, a number in a struct in an array and so on.
 export const most_nested: u32 = 64
 
+/// The most numbers that a [Op.switch] tells apart.
+export const most_ways: u32 = 65519
+
 /// The type of a value.
 export struct Type {
   kind: Kinds.Kind = .none  /// The kind of each lane, `none` where there is no type.
@@ -255,6 +258,10 @@ export enum Op: u8 {
   leave = 121             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
   rank = 122
+  /// Runs one of its regions, from [Step.region] over [Region.beside] to [Step.other]: that whose number stands at
+  /// [Step.extra] in [Body.numbers] at the place that the operand names, or the last one for a number past those.
+  /// [Crossroads] makes it of branches, behind all other passes.
+  switch = 123
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.
@@ -324,14 +331,14 @@ export struct Step {
   /// The bytes behind what a [Traits.loose] step reads or writes that no member of the struct has. A read finds zeros
   /// there, or what a copy of the struct may take along, and a write may put such bytes there.
   gap: u8 = 0
-  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, in 65534ths and one
-  /// more, or 0 where nobody counted.
+  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, or which region a
+  /// [Op.switch] runs, in 65534ths and one more, or 0 where nobody counted.
   wrong: u16 = 0
   results: Spans.Span = Spans.Span()  /// The values that it defines.
   operands: Spans.Span = Spans.Span()  /// The values that it reads, in [Body.operands].
   extra: Spans.Span = Spans.Span()  /// What else belongs to it, in the table that its [op] names.
   region: u32 = 0  /// The first region that belongs to it, or 0: region 0 is the function's own.
-  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or 0.
+  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or the last one of a [Op.switch], or 0.
   symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
   member: u32 = 0  /// The member of a push block, in the module's [Module.symbols].
   shape: u32 = 0  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0.
@@ -344,7 +351,9 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  number: i64 = 0  /// The number that its [op] speaks of.
+  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has
+  /// the first of these there, and one more, and 0 in all code that a pass is given.
+  number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
   /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.
@@ -367,6 +376,10 @@ export struct Region {
   end: u32 = 0  /// The step after its last, or 0 while it is being written.
   owner: u32 = 0  /// The step that it belongs to, or [nowhere] for the function's own.
   parent: u32 = 0  /// The region that this step stands in.
+  beside: u32 = 0  /// The next region of the same [Op.switch], or 0.
+  /// Of a region of a [Op.switch] how often it runs, in parts of 2^31 and one more, or 0 where no `workload` counted.
+  /// Only the estimate of time asks.
+  often: u32 = 0
 }
 
 /// Bytes that hang on a type left open: over [nth] elements of a shape, or up to its part [nth].
@@ -779,6 +792,11 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
   return step.operands.of(of.operands) else []
+}
+
+/// The region of [step] that comes behind its region [number], which is [region], or 0.
+export positional fn next_region(step: Step, number: u32, region: Region) -> u32 {
+  return if region.beside != 0 then region.beside else if step.other != number then step.other else 0
 }
 
 /// The step after [at] that stands in the same region: past the regions of the step at [at].

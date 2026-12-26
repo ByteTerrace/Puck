@@ -196,7 +196,7 @@ export positional fn steps_of(
   to: &Lists.List(Instructions.Step),
 ) {
   let code = b.linked.text.used()
-  let end = u64(placed.offset) + length(placed.piece.bytes)
+  let end = u64(placed.offset) + Linker.code_bytes(placed.piece)
   var at = placed.offset
   while at < end bound nowhere {
     let step = Instructions.read(code, at) else { return }
@@ -440,4 +440,5 @@ positional fn say_listing(
     }
     Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s.merge.to, i), constants.used(), placed.piece.told)
   }
+  Codes.write_tables(&p, placed.piece)
 }

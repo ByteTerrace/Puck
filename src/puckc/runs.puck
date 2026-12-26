@@ -13,6 +13,7 @@ import Os
 import Texts
 import TrialCode
 import TrialPages
+import TrialPasses
 import TrialWeb
 
 // How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
@@ -97,6 +98,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     native = not is_page,
     steps = 0,
     web = null,
+    passes = null,
     answers = Answered.told(asked()),
   )
   return true
@@ -160,6 +162,11 @@ fn asked() -> Answered.Answers {
 
 // [host] does not lead here, so nothing that is kept of machine code follows from it.
 fn make_web(work: ptr, told: ptr) -> u32 { return TrialWeb.make(work, told) }
+
+fn make_passed(work: ptr, told: ptr) -> u32 { return TrialPasses.make(work, told) }
+
+/// Has [to] run what the passes make of the blocks in the interpreter too.
+export fn try_passes(to: &TrialCode.Host) { if to.native { to.passes = address(make_passed) } }
 
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let at = Os.reserve(bytes = count)

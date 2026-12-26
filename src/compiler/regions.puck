@@ -270,15 +270,16 @@ const most_chosen: u32 = 5
 /// Turns a branch whose sides only work out a few numbers into those steps and a [Pir.Op.select] for each result:
 /// if-conversion (Allen, Kennedy, Porterfield and Warren, Conversion of Control Dependence to Data Dependence, 1983).
 ///
-/// Only where the data of the program decides: a processor foresees the other branches, and they cost it nothing. Both
-/// sides then always run, so what is proved in one is dropped, and a sum that was proved to fit there wraps.
+/// A branch that [Crossroads] marked stays too. Only where the data of the program decides: a processor foresees the
+/// other branches, and they cost it nothing. Both sides then always run, so what is proved in one is dropped, and a sum
+/// that was proved to fit there wraps.
 ///
 /// A branch between two numbers stays where the tests right behind it ask for them, as they ask for the number of an
 /// arm that a search came to: [Shortcuts] sends each side to where these lead, and a choice would be guessed once more.
 export positional fn choose(c: &Edited.Code) {
   for at in c.order(0) {
     let step = c.step(at)
-    if step.op != .branch or step.answers != .guessed or step.other == 0 { continue }
+    if step.op != .branch or step.answers != .guessed or step.other == 0 or step.number != 0 { continue }
     if parts(&c, at) or not chosen(&c, at) { continue }
     always(&c, at, step.region)
     always(&c, at, step.other)
@@ -316,7 +317,7 @@ positional fn parts(c: &Edited.Code, at: u32) -> bool {
     if one[k].at == nowhere or other[k].at == nowhere { return false }
     if one[k] == other[k] { continue }
     let first = c.step(one[k].at)
-    return k > 0 or first.answers != .guessed or first.other == 0 or not chosen(&c, one[k].at)
+    return k > 0 or first.answers != .guessed or first.other == 0 or first.number != 0 or not chosen(&c, one[k].at)
   }
   return false
 }

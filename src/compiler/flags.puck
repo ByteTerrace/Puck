@@ -326,8 +326,7 @@ positional fn loop_at(r: &Revisions.Revision, i: u32) -> Loop? {
   // Nothing else comes to the label behind the loop, where the flag still holds the carry.
   for k in 0..n {
     let o = r.at(k)
-    let jumps = o.code == .jump or o.code == .jump_unless or o.code == .turn
-    if k != at and jumps and o.number == asks.number { return none }
+    if k != at and Operations.is_jump(o.code) and o.number == asks.number { return none }
   }
   return l
 }

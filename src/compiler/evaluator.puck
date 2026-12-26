@@ -295,12 +295,19 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
     }
     return true
   }
-  // In wider lanes a number names several bytes.
-  if kind != .u8 { return false }
+  // In wider lanes a number names a byte for each of its own.
+  let bytes = clamp(kind.bytes(), 1, 8)
   for k in 0..length(out) {
     let which = by.lanes[k] else { return false }
-    if which > 15 { return false }
-    out[k] = of.lanes[(k & 48) + which] else { return false }
+    var made: u128 = 0
+    for j in 0..bytes {
+      let nth = u32((which >> (8 * j)) & 255)
+      if nth > 15 { return false }
+      let at = (((k * bytes) + j) & 48) + nth
+      let lane = of.lanes[at / bytes] else { return false }
+      made = made | (((lane >> (8 * (at % bytes))) & 255) << (8 * j))
+    }
+    out[k] = made
   }
   return true
 }
@@ -517,6 +524,19 @@ example {
   x.paired(&x, .u32, &out) and out[0] == 0x80000000 and out[1] == 5
   by_bits(Pir.Step(op = .lanes_above), .u8, 0x7F, 0x80, 0) == 0xFF
   by_bits(Pir.Step(op = .lanes_above), .u8, 0xFF, 0, 0) == 0 and by_bits(Pir.Step(op = .lanes_above), .u8, 0, 0, 0) == 0
+}
+
+// The bytes of each word in the other order, by the bytes that a number for each names.
+example {
+  let words = stack([0x01020304u128, 0xAABBCCDD, 5, 6])
+  let order = stack([0x00010203u128, 0x04050607, 0x08090A0B, 0x0C0D0E0F])
+  let out = stack([u128; 4])
+  let of = stack(Known(type = Pir.vector(kind = .u32, lanes = 4), lanes = words))
+  let by = stack(Known(type = Pir.vector(kind = .u32, lanes = 4), lanes = order))
+  of.moved(&by, .lanes_lookup, .u32, &out)
+  out[0] == 0x04030201 and out[1] == 0xDDCCBBAA and out[2] == 0x05000000 and out[3] == 0x06000000
+  order[0] = 0x10
+  not of.moved(&by, .lanes_lookup, .u32, &out)
 }
 
 // The way that 3 and -4 point is 0.6 and -0.8, whatever the size of a step of theirs.

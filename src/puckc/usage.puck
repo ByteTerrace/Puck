@@ -92,7 +92,7 @@ const lines: [Line] = [
   (
     "check",
     false,
-    "puckc check <path>... [--fix] [--json] [--each] [--web] [--scribble] [--why] [--say] [--reference <dir>]"
+    "puckc check <path>... [--fix] [--json] [--each] [--web] [--passes] [--scribble] [--why] [--say] [--reference <dir>]"
   ),
   (
     "check",
@@ -126,6 +126,11 @@ const lines: [Line] = [
     "check",
     false,
     "                                          --web tries the blocks as WebAssembly too, as before a merge."
+  ),
+  (
+    "check",
+    false,
+    "                                          --passes has the interpreter run what the passes make of the blocks too."
   ),
   (
     "check",
@@ -734,6 +739,18 @@ const lines: [Line] = [
     false,
     "                                          Time it with the calls of one function in another inside, or apart."
   ),
+  ("measure", false, "puckc measure <Module.function>... --ways flat|bytes|search"),
+  (
+    "measure",
+    false,
+    "                                          Time it with each jump that goes one of many ways through a table with"
+  ),
+  (
+    "measure",
+    false,
+    "                                          a distance for each number, through one of bytes in front of the"
+  ),
+  ("measure", false, "                                          distances, or by compared jumps alone."),
   ("measure", false, "puckc measure --decisions <file> [--baseline] [--seed n] [--budget s]"),
   (
     "measure",

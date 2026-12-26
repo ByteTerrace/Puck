@@ -87,6 +87,16 @@ export struct Forward {
   vector: u8
 }
 
+/// What it costs in cycles to go one of many ways, in the mean and beside the wrong guesses.
+export struct Ways {
+  asking: fixed64    /// A question: a comparison with its jump.
+  /// A jump through a table: five instructions, the jump that ends the way behind it, and that code from another place
+  /// than last time comes later though it was foreseen: a Ryzen 7 7800X3D took 7.2 cycles a turn for eight arms in a
+  /// row that hang on nothing, and 3.3 for the same one each time.
+  jumping: fixed64
+  later: fixed64     /// How much later than an answer the place of such a jump is known: the load and the subtraction.
+}
+
 /// A processor.
 export struct Core {
   picoseconds: u32     /// So many picoseconds
@@ -118,8 +128,11 @@ export struct Core {
   divide_rest: u32 in 0..=8      /// and how much later than the quotient the remainder comes.
   high_places: u32     /// Which units the upper half of a product takes,
   high_holds: u32      /// and how long.
-  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump.
+  again: u32           /// After a wrong guess nothing starts for so many cycles behind the jump,
+  astray: u32          /// and for so many more if that went to an address and not to a place that it names.
+  found: u32           /// Behind such a jump code arrives so many cycles later where it was foreseen.
   wrong: u32           /// How many of 100 jumps that data decides are guessed wrong.
+  ways: Ways           /// By what [Crossroads] weighs a table.
   pieces: u32 in 1..=1024       /// So many instructions of code arrive in a cycle, none from behind a taken jump
   line: u32            /// or behind the next multiple of so many bytes, or 0 where that does not matter,
   ahead: u32           /// and so many cycles ahead of where they are used.
@@ -161,7 +174,11 @@ export const units: u32 = 24
 /// end of a loop of one cycle a turn took 3 to 5 more from the sixth turn on, up to 12 at 32 turns, also where it
 /// always came after as many, and 2 from the third turn on if a jump leaves from its middle. A quotient came 8 cycles
 /// after its division began and one more for every two bits by which the divisor is shorter, the remainder 2 cycles
-/// after that, and the next division could begin 6 after the quotient, all the same for 32 and 64 bits (2026-12-25).
+/// after that, and the next division could begin 6 after the quotient, all the same for 32 and 64 bits (2026-12-25). A
+/// jump to an address was wrong 243 and 997 times in 256 and 1,000 turns with drawn arms, and once with foreseen ones.
+/// [Core.astray] and [Core.found] are from these four: `matched` and `matched_learned` of spec/shapes.puck took 8,115
+/// and 1,979 cycles, for 7,896 and 2,150 with them, and `drawn` and `learned` of spec/emulated.puck 31,666 and 7,472,
+/// for 32,117 and 7,300 (2026-12-26).
 export const low: Core = Core(
   picoseconds = 2000,
   cycles = 7,
@@ -202,7 +219,10 @@ export const low: Core = Core(
   high_places = 0xF,
   high_holds = 1,
   again = 17,
+  astray = 8,
+  found = 4,
   wrong = 30,
+  ways = Ways(asking = 1.3, jumping = 6, later = 5),
   pieces = 8,
   line = 64,
   ahead = 12,
@@ -222,7 +242,9 @@ export const low: Core = Core(
 /// lies across two lines took 1.5 cycles to load and 3 to store, in place of 1 and 2 (all of 2026-12-25). Only a load
 /// by itself takes nothing behind a store, not one within another instruction. By uops.info it loads two vectors of 16
 /// or 32 bytes in a cycle and stores one, and a store with an index is two operations. That each operation of a store
-/// takes one of the three units that load is what `turned`, `translated`, `indexed` and `unindexed` say there.
+/// takes one of the three units that load is what `turned`, `translated`, `indexed` and `unindexed` say there. A loop
+/// around a jump through a table to one of 8 to 16 places took 4.8 to 4.9 cycles a turn where the place was foreseen,
+/// and 18 to 23 more where it was not, on a Ryzen 7 7800X3D (2026-12-26).
 export const high: Core = Core(
   picoseconds = 625,
   cycles = 3,
@@ -263,7 +285,10 @@ export const high: Core = Core(
   high_places = 9,
   high_holds = 2,
   again = 18,
+  astray = 3,
+  found = 2,
   wrong = 30,
+  ways = Ways(asking = 1.3, jumping = 6, later = 5),
   pieces = 1024,
   line = 0,
   ahead = 0,
@@ -318,6 +343,7 @@ enum When: u8 {
   lowers = 12
   changes = 13
   masks = 14           // Of masks alone.
+  leads = 17           // A jump to an address.
   plain = 15           // Without a prefix,
   doubles = 16         // or with 66.
 }
@@ -400,6 +426,7 @@ const rows: [Row] = [
   ),
   (0, 0xF9, 0xF9, .always, carry_out, (1, alu), (1, alu)),
   (0, 0xFF, 0xFF, .lowers, rm_in | rm_out | flags_out, (1, alu), (1, alu)),
+  (0, 0xFF, 0xFF, .leads, rm_in, (0, ends), (0, branches)),
   (0, 0xFF, 0xFF, .always, rm_in, (0, ends, 1, 2), (0, branches, 1, 2)),
   // The target of a return is taken to be foreseen, so that it does not wait for the stack.
   (0, 0xC3, 0xC3, .always, nothing, (0, ends), (0, branches)),
@@ -600,6 +627,7 @@ positional fn fits(i: &Instructions.Step, when: When) -> bool {
     negates { e == 3 }
     multiplies { e == 4 or e == 5 }
     lowers { e == 1 }
+    leads { e == 4 }
     changes { e > 4 }
     doubles { i.prefix == 0x66 }
     masks { (Instructions.rows[i.row] else Instructions.rows[0]).forms & .masks != .none }
