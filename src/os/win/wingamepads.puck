@@ -1,6 +1,6 @@
 /// Gamepads on Windows. Those whose reports [Drivers] reads are opened as HID devices, and Xbox gamepads are asked for
 /// by XInput, whose triggers have motors of their own that only GameInput reaches. All goes into the stream of
-/// [Devices].
+/// [Devices]. Reads and writes of HID devices never wait.
 // Raw: calls Windows APIs and fills their structs.
 raw module WinGamepads
 import Controls
@@ -133,8 +133,8 @@ export struct Slot {
 export struct State {
   hids: [Opened; most]
   slots: [Slot; 4]
-  next_scan: u64
-  looks: bool                // The system said that something came or went.
+  next_scan: u64             // Devices are looked for once in 3 s too, in case what the system said was missed.
+  looks: bool                // The system said that something came or went (`WM_DEVICECHANGE`).
   said: SteamInputs.Said
   // A text plays all devices, or nobody has any.
   is_played: bool
@@ -548,7 +548,8 @@ positional fn pump_hid(s: &State, one: &Opened, ring: &Devices.Ring, requests: p
     one.is_quiet = is_twin
   }
   var fails = false
-  // Windows keeps 64 reports for us. All that came since the last time are heard now, in their order.
+  // Windows keeps 64 reports for us, so a pump every 4 ms loses none. All that came since the last time are heard now,
+  // in their order.
   for turn in 0..64 {
     let done = stack([u32; 1])
     if not one.reads {

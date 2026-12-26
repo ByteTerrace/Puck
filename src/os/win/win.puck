@@ -1,5 +1,5 @@
 /// Windows implementation of Os: Win32 windowing with text, touch and pen, and kernel/NVAPI display refresh timing. The
-/// gamepads are in [WinGamepads].
+/// gamepads are in [WinGamepads]. The platform thread owns the window.
 // Raw: calls Windows APIs, fills OS structs directly, and receives Win32 callbacks.
 raw module Win implements Os
 import Controls
@@ -128,7 +128,8 @@ struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_I
 
 struct SurfaceInfo { type: u32 next: ptr flags: u32 instance: ptr window: ptr }
 
-// Process-wide window-class state needed before WM_NCCREATE binds a window's block. Owns gate 0 (spec/abi.md §6).
+// Process-wide window-class state needed before WM_NCCREATE binds a window's block through GWLP_USERDATA. Owns gate 0
+// (spec/abi.md §6), which the class shares across windows.
 cell callbacks
 struct Callbacks {
   otherwise: ptr         // DefWindowProcW
@@ -142,7 +143,7 @@ const name: [u16] = ['P', 'u', 'c', 'k', '\0']
 // Where the state of the gamepads begins in the caller's buffer. In front of it lies the block of the window.
 const gamepads_at: u64 = 4096
 
-// Per-window state stored in the caller's 65,536-byte buffer.
+// Per-window state stored in the caller's 65,536-byte buffer. It begins zeroed and is kept through [close].
 struct Block {
   window: ptr            // null when closed
   width: u32
@@ -254,7 +255,8 @@ fn acquire_class(host: Host) -> bool {
   let c = &Callbacks(address(callbacks))
   if c.windows == 0 {
     // Set per-monitor DPI awareness V2 before creating any window; Vulkan queries window size on frame/swapchain threads
-    // too. It can be set once per process, so a later first window finds it already set.
+    // too, and the swapchain worker has to see the same client extent in physical pixels. It can be set once per
+    // process, so a later first window finds it already set.
     let set = process_dpi(at = user(host, "SetProcessDpiAwarenessContext"), context = ptr(per_monitor))
     if set == 0 {
       let current = thread_dpi(at = user(host, "GetThreadDpiAwarenessContext"))
@@ -278,6 +280,7 @@ fn acquire_class(host: Host) -> bool {
   return true
 }
 
+// Only the last close unregisters the class and clears the gate.
 fn release_class(host: Host) {
   let c = &Callbacks(address(callbacks))
   wrap(c.windows -= 1)
@@ -340,7 +343,7 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
       if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = 5) }
       s.size_untold = true
       s.letters_untold = true
-      // Until somebody writes, no input method takes a key.
+      // Until somebody writes, no input method takes a key: one would take those of a game.
       if s.fn_bind_context != null {
         let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0)
       }
@@ -454,6 +457,7 @@ export fn size(os: [u8; 65536]) -> u64 {
   return (u64(s.width) << 32) | s.height
 }
 
+// The surface has to be drained before.
 export fn close(host: Host, os: &[u8; 65536]) {
   let s = &Block(address(os))
   if s.window == null { return }
@@ -528,7 +532,7 @@ fn character(s: &Block, unit: u16) {
 // tells how it was moved before it makes a way of the pointer of that.
 positional fn hold(host: Host, s: &Block, on: bool) {
   wrap(s.pumps += 1)
-  // Other windows and Windows itself end the limits of the pointer.
+  // Other windows and Windows itself end the limits of the pointer, so they are set again every 32 pumps.
   if on and (not s.held or s.pumps & 31 == 0) {
     let rect = stack([i32; 4])
     if window_rect(at = user(host, "GetWindowRect"), window = s.window, out = address(rect)) != 0 {
@@ -741,6 +745,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       let k = wrap(u32(message) - u32(Message.left_down))
       s.button(window, k / 3 + 1, k % 3 == 0)
     }
+    // The buttons that are still held come back with the next move over the window.
     mouse_lost {
       s.taken = s.buttons
       for n in 1..6 { s.button(window, n, false) }
@@ -756,7 +761,8 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
 
 // ---- Fingers and pens
 
-// Windows makes the messages of a mouse of those of a finger that nobody has answered, and signs them (MI_WP_SIGNATURE).
+// Windows makes the messages of a mouse of those of a finger or a pen that nobody has answered, so [contact] answers
+// them. Those that it makes anyway are signed (MI_WP_SIGNATURE), and dropped.
 fn is_touch(s: &Block) -> bool { return extra_info(at = s.fn_extra) & 0xFFFFFF00 == 0xFF515700 }
 
 // Tells of a finger or a pen, and returns false for anything else that points.
@@ -882,7 +888,8 @@ positional fn compose(s: &Block, window: ptr, what: u64) {
   }
 }
 
-// Refreshes display timing metadata when the window moves to another monitor or the mode changes.
+// Refreshes display timing metadata when the window moves to another monitor or the mode changes (WM_DISPLAYCHANGE).
+// The monitor is the one holding most of the window.
 fn follow_display(host: Host, s: &Block) {
   let on = monitor_of(at = s.fn_monitor, window = s.window, otherwise = 2)         // MONITOR_DEFAULTTONEAREST
   if on == s.monitor { return }
@@ -902,8 +909,8 @@ fn follow_display(host: Host, s: &Block) {
 }
 
 // Stores scanline counts and returns the refresh cycle (ns) across active paths for [device]. Uses virtual mode rates
-// for Windows 11 dynamic refresh rate and picks the slowest mirrored path. Returns none if no path matches or buffers
-// (64 paths, 128 modes) overflow.
+// for Windows 11 dynamic refresh rate, which limit applications, and picks the slowest mirrored path. Returns none if
+// no path matches or buffers (64 paths, 128 modes) overflow.
 fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   let paths = stack([Path; 64])
   let modes = stack([Mode; 128])
@@ -960,7 +967,8 @@ fn same(a: [u16; 32], b: [u16; 32]) -> bool {
 }
 
 // Resolves live VRR reporting via NVAPI when available. With FIFO presentation, drivers handle VRR automatically when
-// enabled. Intel IGCL and AMD ADL report only monitor capability, not live state, so pacing treats them as fixed until
+// enabled. Without a report that it is in use the refresh counts as fixed (`spec/frame.md`). Intel IGCL and AMD ADL
+// report only monitor capability, not live state, so pacing treats them as fixed until
 // VK_EXT_present_timing (refreshInterval) is available: frames paced for a display that could vary and does not would
 // miss a refresh about every second.
 fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
@@ -1000,7 +1008,8 @@ fn forget_display(host: Host, s: &Block) {
 }
 
 // Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
-// timing is unused: on a 60 Hz display its count ran at 63.75 Hz with times 9 ms off.
+// timing is unused: it is desktop-wide and can describe the wrong monitor, and on a 60 Hz display its count ran at
+// 63.75 Hz with times 9 ms off.
 export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   let s = &Block(address(os))
   let cycle = s.cycle
