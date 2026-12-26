@@ -37,6 +37,7 @@ export enum Part: u8 {
   answers = 'a'        // guessed, mostly or apart
   loop = 'L'           // a loop from its counter to where its body begins
   ways = 'y'           // [0, 1 x 64, 2], the region for each number
+  hides = 'H'          // hides {secret u32, u8}, or nothing
 }
 
 /// Which type the result of a step has.
@@ -231,6 +232,7 @@ export const all: [Row] = [
   ("store", .store, "l v, v + ndg", .nothing, ".p0"),
   ("store.lanes", .store_lanes, " v, v + n, v", .nothing, "PpO0"),
   ("keep.stores", .keep_stores, " v", .nothing, "p"),
+  ("erase", .erase, " v, v", .nothing, "pw"),
   ("atomic.exchange", .exchange, " t, v + n, v", .said, "Wprr0"),
   ("atomic.add", .exchange_add, " t, v + n, v", .said, "Wprr0"),
   ("stamp", .stamp, " t, v + n, v", .said, "Wprr0"),
@@ -244,7 +246,7 @@ export const all: [Row] = [
   ("computed", .computed, " t, v", .said, ".."),
   ("lookup", .lookup, " t, @, v", .said, ".I"),
   ("address", .address, " @", .pointer, ""),
-  ("stack", .stack, " zo", .pointer, "w1"),
+  ("stack", .stack, " zoH", .pointer, "w1"),
   ("index", .index, " v, v, e", .pointer, "pI1"),
   ("call", .call, " @AFT", .listed, "."),
   ("callptr", .call_pointer, " C vAT", .listed, "pS"),
@@ -257,7 +259,8 @@ export const all: [Row] = [
   ("next", .next, "Sw", .nothing, "."),
   ("return", .leave, "S", .nothing, "."),
   ("rank", .rank, " v", .word, "H"),
-  ("switch", .switch, " v, yT", .listed, "W")
+  ("switch", .switch, " v, yT", .listed, "W"),
+  ("reveal", .reveal, " v", .first, ".")
 ]
 
 // Whether each row of [all] stands at the place that its operation numbers, from 1.

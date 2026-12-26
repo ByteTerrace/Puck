@@ -26,72 +26,79 @@ import Views
 //   A name gets a `v` in front in the forms `x`, `y`, `e` and `z`, but not with `k`.
 // - An instruction writes its first operand if `>` does not name others: fields, `a`, `d` and `s` for rax, rdx and rsp,
 //   and `*` for all.
-// - Last comes what it does to the flags, if anything: with `=` they tell the sign of its first operand and whether that
+// - Then comes what it does to the flags, if anything: with `=` they tell the sign of its first operand and whether that
 //   is zero, with `:` only the latter, with `!` nothing of it, and `~` leaves some of them as they were. `?` reads them.
+// - Behind `@` stands what the check of code that holds secrets asks ([Leaks]): how the instruction uses what it writes,
+//   and whether it takes the same time whatever its operands hold, with who says so ([Timing]). `w` says that it only
+//   writes the operands that it writes, as a move does. Without it the first operand is read too, but for one beside
+//   which VEX names a source of its own (`v`), which only a form without VEX reads; `u` says that it is read there as
+//   well. One letter says how long it takes: `I` stands on Intel's list, `M` on that list and on the one of
+//   instructions that depend on MXCSR, `K` stands there in another form only, `D` is told to depend on its operands
+//   by the makers' own guides, and `n` reads no operand of data at all. A row with none of these stands on no list.
 //
 // The rows of one name lie together, the one to prefer first: the shorter one, where a number or a distance fits it.
 const lines = [
-  "$a r,m 03+8 =?",
-  "$a m,r 01+8 =?",
-  "$a m,i1 83/+ =?",
-  "$a m,i4 81/+ =?",
-  "$a r1,m1 02+8 =?",
-  "$a m1,r1 00+8 =?",
-  "$a m1,i1 80/+ =?",
-  "$s m,i1 C1/+ =",
-  "$s m,c1 D3/+ ~",
-  "mov r,m 8B",
-  "mov m,r 89",
-  "mov o4,i4 B8",
-  "mov m,i4 C7/0",
-  "mov m1,r1 88",
-  "mov m2,r2 66.89",
-  "mov m1,i1 C6/0",
-  "movabs o8,i8 B8 W",
-  "movzx r4,m1 0FB6",
-  "movzx r4,m2 0FB7",
-  "movsx r8,m1 0FBE W",
-  "movsx r8,m2 0FBF W",
-  "movsxd r8,m4 63 W",
-  "movbe r,m 0F38F0",
-  "movbe m,r 0F38F1",
-  "lea r,m0 8D",
-  "push o8 50 >s",
-  "pop o8 58 >os",
+  "$a r,m 03+8 =? @I",
+  "$a m,r 01+8 =? @I",
+  "$a m,i1 83/+ =? @I",
+  "$a m,i4 81/+ =? @I",
+  "$a r1,m1 02+8 =? @I",
+  "$a m1,r1 00+8 =? @I",
+  "$a m1,i1 80/+ =? @I",
+  "$s m,i1 C1/+ = @I",
+  "$s m,c1 D3/+ ~ @I",
+  "mov r,m 8B @wI",
+  "mov m,r 89 @wI",
+  "mov o4,i4 B8 @wI",
+  "mov m,i4 C7/0 @wI",
+  "mov m1,r1 88 @wI",
+  "mov m2,r2 66.89 @wI",
+  "mov m1,i1 C6/0 @wI",
+  "movabs o8,i8 B8 W @wI",
+  "movzx r4,m1 0FB6 @wI",
+  "movzx r4,m2 0FB7 @wI",
+  "movsx r8,m1 0FBE W @wI",
+  "movsx r8,m2 0FBF W @wI",
+  "movsxd r8,m4 63 W @wI",
+  "movbe r,m 0F38F0 @w",
+  "movbe m,r 0F38F1 @w",
+  "lea r,m0 8D @wI",
+  "push o8 50 >s @I",
+  "pop o8 58 >os @wI",
   "xchg m,r 87 >mr",
   "xadd m,r F0.0FC1 >mr!",
   "cmpxchg m,r F0.0FB1 >ma!",
-  "test m,r 85 >!",
-  "test m,i4 F7/0 >!",
-  "test m1,r1 84 >!",
-  "test m1,i1 F6/0 >!",
-  "dec m FF/1 ~",
-  "not m F7/2",
-  "neg m F7/3 =",
-  "mul m F7/4 >ad!",
-  "imul r,m 0FAF !",
-  "imul r,m,i1 6B !",
-  "imul r,m,i4 69 !",
-  "imul m F7/5 >ad!",
-  "div m F7/6 >ad!",
-  "idiv m F7/7 >ad!",
+  "test m,r 85 >! @I",
+  "test m,i4 F7/0 >! @I",
+  "test m1,r1 84 >! @I",
+  "test m1,i1 F6/0 >! @I",
+  "dec m FF/1 ~ @I",
+  "not m F7/2 @I",
+  "neg m F7/3 = @I",
+  "mul m F7/4 >ad! @I",
+  "imul r,m 0FAF ! @I",
+  "imul r,m,i1 6B ! @wI",
+  "imul r,m,i4 69 ! @wI",
+  "imul m F7/5 >ad! @I",
+  "div m F7/6 >ad! @D",
+  "idiv m F7/7 >ad! @D",
   "cdq - 99 >d",
-  "cqo - 99 W >d",
-  "bt m,i1 0FBA/4 >~",
-  "bt m,r 0FA3 >~",
-  "bts m,i1 0FBA/5 ~",
-  "bts m,r 0FAB ~",
-  "btr m,i1 0FBA/6 ~",
-  "btr m,r 0FB3 ~",
-  "btc m,i1 0FBA/7 ~",
-  "btc m,r 0FBB ~",
-  "shld m,r,i1 0FA4 ~",
-  "shrd m,r,i1 0FAC ~",
-  "shlx r,m,v 66.0F38F7 v",
-  "shrx r,m,v F2.0F38F7 v",
+  "cqo - 99 W >d @I",
+  "bt m,i1 0FBA/4 >~ @I",
+  "bt m,r 0FA3 >~ @I",
+  "bts m,i1 0FBA/5 ~ @I",
+  "bts m,r 0FAB ~ @I",
+  "btr m,i1 0FBA/6 ~ @I",
+  "btr m,r 0FB3 ~ @I",
+  "btc m,i1 0FBA/7 ~ @I",
+  "btc m,r 0FBB ~ @I",
+  "shld m,r,i1 0FA4 ~ @I",
+  "shrd m,r,i1 0FAC ~ @I",
+  "shlx r,m,v 66.0F38F7 v @I",
+  "shrx r,m,v F2.0F38F7 v @I",
   "sarx r,m,v F3.0F38F7 v",
-  "rorx r,m,i1 F2.0F3AF0 v",
-  "andn r,v,m 0F38F2 v=",
+  "rorx r,m,i1 F2.0F3AF0 v @wI",
+  "andn r,v,m 0F38F2 v= @I",
   "blsr v,m 0F38F3/1 v=",
   "blsmsk v,m 0F38F3/2 v=",
   "blsi v,m 0F38F3/3 v=",
@@ -99,312 +106,312 @@ const lines = [
   "bextr r,m,v 0F38F7 v:",
   "pdep r,v,m F2.0F38F5 v",
   "pext r,v,m F3.0F38F5 v",
-  "mulx r,v,m F2.0F38F6 v >rv",
-  "adcx r,m 66.0F38F6 ~?",
-  "adox r,m F3.0F38F6 ~?",
-  "lzcnt r,m F3.0FBD :",
-  "tzcnt r,m F3.0FBC :",
-  "popcnt r,m F3.0FB8 =",
+  "mulx r,v,m F2.0F38F6 v >rv @wI",
+  "adcx r,m 66.0F38F6 ~? @I",
+  "adox r,m F3.0F38F6 ~? @I",
+  "lzcnt r,m F3.0FBD : @w",
+  "tzcnt r,m F3.0FBC : @w",
+  "popcnt r,m F3.0FB8 = @w",
   "crc32 r8,m8 F2.0F38F1 W",
-  "bswap o 0FC8",
+  "bswap o 0FC8 @I",
   // Masks. Each of these but `not` and `xnor` leaves zeros above the lanes where its operands have them. They stand in
   // front of the families that share their opcodes, from which [read] goes on by the first opcode of those.
-  "kmovq rk,mk 0F90 xWk",
-  "kmovq mk,rk 0F91 xWk",
-  "kmovq rk,q8 F2.0F92 xWk",
-  "kmovq r8,qk F2.0F93 xWk",
-  "kmovd rk,q4 F2.0F92 xk",
-  "kmovd r4,qk F2.0F93 xk",
-  "kandq rk,vk,qk 0F41 yWk",
-  "kandnq rk,vk,qk 0F42 yWk",
-  "korq rk,vk,qk 0F45 yWk",
-  "kxorq rk,vk,qk 0F47 yWk",
-  "kxnorb rk,vk,qk 66.0F46 yk",
-  "kxnorw rk,vk,qk 0F46 yk",
-  "kxnord rk,vk,qk 66.0F46 yWk",
-  "kxnorq rk,vk,qk 0F46 yWk",
-  "kunpckdq rk,vk,qk 0F4B yWk",
-  "knotb rk,qk 66.0F44 xk",
-  "knotw rk,qk 0F44 xk",
-  "knotd rk,qk 66.0F44 xWk",
-  "knotq rk,qk 0F44 xWk",
-  "kortestb rk,qk 66.0F98 xk >!",
-  "kortestw rk,qk 0F98 xk >!",
-  "kortestd rk,qk 66.0F98 xWk >!",
-  "kortestq rk,qk 0F98 xWk >!",
-  "ktestb rk,qk 66.0F99 xk >!",
-  "ktestw rk,qk 0F99 xk >!",
-  "ktestd rk,qk 66.0F99 xWk >!",
-  "ktestq rk,qk 0F99 xWk >!",
-  "kshiftlq rk,qk,u1 66.0F3A33 xWk",
-  "kshiftrq rk,qk,u1 66.0F3A31 xWk",
-  "set$c m1 0F90+1 ?",
-  "cmov$c r,m 0F40+1 ?",
-  "j$c t1 70+1 >?",
-  "j$c t4 0F80+1 >?",
-  "jmp t1 EB >",
-  "jmp t4 E9 >",
-  "jmp m8 FF/4 >",
-  "jrcxz t1 E3 >?",
-  "call t4 E8 >*!",
-  "call m8 FF/2 >*!",
-  "ret - C3 >!",
-  "stc - F9 >~",
-  "int3 - CC >!",
-  "ud1 r4,m4 0FB9 >!",
-  "nop - 90 >",
-  "pause - F3.90 >",
-  "nop - 66.90 >",
-  "nop m4 0F1F/0 >",
-  "nop m2 66.0F1F/0 >",
+  "kmovq rk,mk 0F90 xWk @wI",
+  "kmovq mk,rk 0F91 xWk @wI",
+  "kmovq rk,q8 F2.0F92 xWk @wI",
+  "kmovq r8,qk F2.0F93 xWk @wI",
+  "kmovd rk,q4 F2.0F92 xk @wI",
+  "kmovd r4,qk F2.0F93 xk @wI",
+  "kandq rk,vk,qk 0F41 yWk @I",
+  "kandnq rk,vk,qk 0F42 yWk @I",
+  "korq rk,vk,qk 0F45 yWk @I",
+  "kxorq rk,vk,qk 0F47 yWk @I",
+  "kxnorb rk,vk,qk 66.0F46 yk @I",
+  "kxnorw rk,vk,qk 0F46 yk @I",
+  "kxnord rk,vk,qk 66.0F46 yWk @I",
+  "kxnorq rk,vk,qk 0F46 yWk @I",
+  "kunpckdq rk,vk,qk 0F4B yWk @I",
+  "knotb rk,qk 66.0F44 xk @wI",
+  "knotw rk,qk 0F44 xk @wI",
+  "knotd rk,qk 66.0F44 xWk @wI",
+  "knotq rk,qk 0F44 xWk @wI",
+  "kortestb rk,qk 66.0F98 xk >! @I",
+  "kortestw rk,qk 0F98 xk >! @I",
+  "kortestd rk,qk 66.0F98 xWk >! @I",
+  "kortestq rk,qk 0F98 xWk >! @I",
+  "ktestb rk,qk 66.0F99 xk >! @I",
+  "ktestw rk,qk 0F99 xk >! @I",
+  "ktestd rk,qk 66.0F99 xWk >! @I",
+  "ktestq rk,qk 0F99 xWk >! @I",
+  "kshiftlq rk,qk,u1 66.0F3A33 xWk @wI",
+  "kshiftrq rk,qk,u1 66.0F3A31 xWk @wI",
+  "set$c m1 0F90+1 ? @wI",
+  "cmov$c r,m 0F40+1 ? @I",
+  "j$c t1 70+1 >? @n",
+  "j$c t4 0F80+1 >? @n",
+  "jmp t1 EB > @n",
+  "jmp t4 E9 > @n",
+  "jmp m8 FF/4 > @n",
+  "jrcxz t1 E3 >? @n",
+  "call t4 E8 >*! @n",
+  "call m8 FF/2 >*! @n",
+  "ret - C3 >! @n",
+  "stc - F9 >~ @n",
+  "int3 - CC >! @n",
+  "ud1 r4,m4 0FB9 >! @n",
+  "nop - 90 > @n",
+  "pause - F3.90 > @n",
+  "nop - 66.90 > @n",
+  "nop m4 0F1F/0 > @n",
+  "nop m2 66.0F1F/0 > @n",
   "cpuid - 0FA2 >*",
   "xgetbv - 0F01/2 >*",
   "rdpru - 0F01/75 >ad",
   "rdtsc - 0F31 >ad",
   "rdpmc - 0F33 >ad",
-  "lfence - 0FAE/5 >",
+  "lfence - 0FAE/5 > @n",
   "stmxcsr m4 0FAE/3 >",
   "ldmxcsr m4 0FAE/2 >",
-  "movss rs,ms F3.0F10 lx",
-  "movss ms,rs F3.0F11 lx",
-  "movups rx,mx 0F10 lxe",
-  "movups mx,rx 0F11 lxe",
-  "movupd rx,mx 66.0F10 lxyE",
-  "movupd mx,rx 66.0F11 lxyE",
-  "movaps rx,mx 0F28 lxye",
-  "movaps mx,rx 0F29 lxye",
-  "movdqa rx,mx 66.0F6F lxy",
-  "movdqa64 rx,mx 66.0F6F eW",
-  "movdqu8 rx,mx F2.0F6F e",
-  "movdqu8 mx,rx F2.0F7F e",
-  "movdqu16 rx,mx F2.0F6F eW",
-  "movdqu16 mx,rx F2.0F7F eW",
-  "movdqu32 rx,mx F3.0F6F e",
-  "movdqu32 mx,rx F3.0F7F e",
-  "movdqu64 rx,mx F3.0F6F eW",
-  "movdqu64 mx,rx F3.0F7F eW",
-  "movd rX,m4 66.0F6E lxe",
-  "movd m4,rX 66.0F7E lxe",
-  "movq rX,m8 66.0F6E lxeW",
-  "movq m8,rX 66.0F7E lxeW",
+  "movss rs,ms F3.0F10 lx @wK",
+  "movss ms,rs F3.0F11 lx @wK",
+  "movups rx,mx 0F10 lxe @wK",
+  "movups mx,rx 0F11 lxe @wK",
+  "movupd rx,mx 66.0F10 lxyE @wK",
+  "movupd mx,rx 66.0F11 lxyE @wK",
+  "movaps rx,mx 0F28 lxye @wK",
+  "movaps mx,rx 0F29 lxye @wK",
+  "movdqa rx,mx 66.0F6F lxy @wI",
+  "movdqa64 rx,mx 66.0F6F eW @wI",
+  "movdqu8 rx,mx F2.0F6F e @wI",
+  "movdqu8 mx,rx F2.0F7F e @wI",
+  "movdqu16 rx,mx F2.0F6F eW @wI",
+  "movdqu16 mx,rx F2.0F7F eW @wI",
+  "movdqu32 rx,mx F3.0F6F e @wI",
+  "movdqu32 mx,rx F3.0F7F e @wI",
+  "movdqu64 rx,mx F3.0F6F eW @wI",
+  "movdqu64 mx,rx F3.0F7F eW @wI",
+  "movd rX,m4 66.0F6E lxe @wI",
+  "movd m4,rX 66.0F7E lxe @wI",
+  "movq rX,m8 66.0F6E lxeW @wI",
+  "movq m8,rX 66.0F7E lxeW @wI",
   "cvtsi2ss rX,vX,m8 F3.0F2A lxW",
   "cvtsi2sd rX,vX,m8 F2.0F2A lxW",
-  "cvttss2si r8,ms F3.0F2C lxW",
-  "cvttsd2si r8,md F2.0F2C lxW",
-  "cvtss2si r8,ms F3.0F2D lxW",
-  "cvtsd2si r8,md F2.0F2D lxW",
+  "cvttss2si r8,ms F3.0F2C lxW @w",
+  "cvttsd2si r8,md F2.0F2C lxW @w",
+  "cvtss2si r8,ms F3.0F2D lxW @w",
+  "cvtsd2si r8,md F2.0F2D lxW @w",
   "ucomiss rs,ms 0F2E lx >!",
   // They have an opcode in the middle of the families below, and [next_rows] only finds what shares their first one.
-  "cvtdq2ps rx,mx 0F5B lxyeb",
-  "cvtps2dq rx,mx 66.0F5B lxyeb",
-  "$fss rs,vs,ms F3.0F58+1 lx",
-  "$fsd rd,vd,md F2.0F58+1 lx",
-  "$fps rx,vx,mx 0F58+1 lxyeb",
-  "$fpd rx,vx,mx 66.0F58+1 lxyEb",
-  "sqrtps rx,mx 0F51 lxyeb",
-  "sqrtpd rx,mx 66.0F51 lxyEb",
-  "cvtudq2ps rx,mx F2.0F7A eb",
-  "cvtuqq2pd rx,mx F3.0F7A eWb",
-  "cvttpd2uqq rx,mx 66.0F78 eWb",
-  "sqrtss rs,vs,ms F3.0F51 lx",
-  "sqrtsd rd,vd,md F2.0F51 lx",
-  "xorps rx,vx,mx 0F57 lxye",
+  "cvtdq2ps rx,mx 0F5B lxyeb @w",
+  "cvtps2dq rx,mx 66.0F5B lxyeb @w",
+  "$fss rs,vs,ms F3.0F58+1 lx @D",
+  "$fsd rd,vd,md F2.0F58+1 lx @D",
+  "$fps rx,vx,mx 0F58+1 lxyeb @D",
+  "$fpd rx,vx,mx 66.0F58+1 lxyEb @D",
+  "sqrtps rx,mx 0F51 lxyeb @wD",
+  "sqrtpd rx,mx 66.0F51 lxyEb @wD",
+  "cvtudq2ps rx,mx F2.0F7A eb @w",
+  "cvtuqq2pd rx,mx F3.0F7A eWb @w",
+  "cvttpd2uqq rx,mx 66.0F78 eWb @w",
+  "sqrtss rs,vs,ms F3.0F51 lx @D",
+  "sqrtsd rd,vd,md F2.0F51 lx @D",
+  "xorps rx,vx,mx 0F57 lxye @K",
   "shufps rx,vx,mx,u1 0FC6 lxye",
-  "pshufd rx,mx,u1 66.0F70 lxyeb",
-  "psrlw vx,mx,u1 66.0F71/2 lxye",
-  "psrld vx,mx,u1 66.0F72/2 lxyeb",
-  "psrlq vx,mx,u1 66.0F73/2 lxyEb",
-  "psraw vx,mx,u1 66.0F71/4 lxye",
-  "psrad vx,mx,u1 66.0F72/4 lxyeb",
-  "psraq vx,mx,u1 66.0F72/4 eWb",
-  "psllw vx,mx,u1 66.0F71/6 lxye",
-  "pslld vx,mx,u1 66.0F72/6 lxyeb",
-  "psllq vx,mx,u1 66.0F73/6 lxyEb",
-  "prold vx,mx,u1 66.0F72/1 eb",
-  "prolq vx,mx,u1 66.0F72/1 eWb",
-  "prord vx,mx,u1 66.0F72/0 eb",
-  "prorq vx,mx,u1 66.0F72/0 eWb",
-  "punpcklwd rx,vx,mx 66.0F61 lxy",
-  "punpckldq rx,vx,mx 66.0F62 lxy",
-  "punpcklqdq rx,vx,mx 66.0F6C lxyEb",
-  "pcmpeqb rx,vx,mx 66.0F74 lxy",
-  "pcmpeqw rx,vx,mx 66.0F75 lxy",
-  "pcmpeqd rx,vx,mx 66.0F76 lxy",
-  "pcmpeqq rx,vx,mx 66.0F3829 lxy",
-  "pcmpgtb rx,vx,mx 66.0F64 lxy",
-  "pcmpgtw rx,vx,mx 66.0F65 lxy",
-  "pcmpgtd rx,vx,mx 66.0F66 lxy",
-  "pcmpgtq rx,vx,mx 66.0F3837 lxy",
-  "pmovmskb r4,mx 66.0FD7 lxy",
-  "movmskps r4,mx 0F50 lxy",
-  "movmskpd r4,mx 66.0F50 lxy",
-  "ptest rx,mx 66.0F3817 lxy >!",
-  "pand rx,vx,mx 66.0FDB lxy",
-  "pandd rx,vx,mx 66.0FDB eb",
-  "pandq rx,vx,mx 66.0FDB eWb",
-  "por rx,vx,mx 66.0FEB lxy",
-  "pord rx,vx,mx 66.0FEB eb",
-  "porq rx,vx,mx 66.0FEB eWb",
-  "pxor rx,vx,mx 66.0FEF lxy",
-  "pxord rx,vx,mx 66.0FEF eb",
-  "pxorq rx,vx,mx 66.0FEF eWb",
-  "paddb rx,vx,mx 66.0FFC lxye",
-  "paddw rx,vx,mx 66.0FFD lxye",
-  "paddd rx,vx,mx 66.0FFE lxyeb",
-  "paddq rx,vx,mx 66.0FD4 lxyEb",
-  "psubb rx,vx,mx 66.0FF8 lxye",
-  "psubw rx,vx,mx 66.0FF9 lxye",
-  "psubd rx,vx,mx 66.0FFA lxyeb",
-  "psubq rx,vx,mx 66.0FFB lxyEb",
-  "paddusb rx,vx,mx 66.0FDC lxye",
-  "paddusw rx,vx,mx 66.0FDD lxye",
-  "psubusb rx,vx,mx 66.0FD8 lxye",
-  "psubusw rx,vx,mx 66.0FD9 lxye",
-  "paddsb rx,vx,mx 66.0FEC lxye",
-  "paddsw rx,vx,mx 66.0FED lxye",
-  "psubsb rx,vx,mx 66.0FE8 lxye",
-  "psubsw rx,vx,mx 66.0FE9 lxye",
-  "pmullw rx,vx,mx 66.0FD5 lxye",
-  "pmulld rx,vx,mx 66.0F3840 lxyeb",
-  "pmuludq rx,vx,mx 66.0FF4 lxyEb",
-  "pmullq rx,vx,mx 66.0F3840 eWb",
-  "pmuldq rx,vx,mx 66.0F3828 lxyEb",
-  "pmulhuw rx,vx,mx 66.0FE4 lxye",
-  "pmulhw rx,vx,mx 66.0FE5 lxye",
-  "pmaddwd rx,vx,mx 66.0FF5 lxye",
-  "psadbw rx,vx,mx 66.0FF6 lxye",
-  "pabsb rx,mx 66.0F381C lxye",
-  "pabsw rx,mx 66.0F381D lxye",
-  "pabsd rx,mx 66.0F381E lxyeb",
-  "pabsq rx,mx 66.0F381F eWb",
-  "pminsb rx,vx,mx 66.0F3838 lxye",
-  "pminsw rx,vx,mx 66.0FEA lxye",
+  "pshufd rx,mx,u1 66.0F70 lxyeb @wI",
+  "psrlw vx,mx,u1 66.0F71/2 lxye @I",
+  "psrld vx,mx,u1 66.0F72/2 lxyeb @I",
+  "psrlq vx,mx,u1 66.0F73/2 lxyEb @I",
+  "psraw vx,mx,u1 66.0F71/4 lxye @I",
+  "psrad vx,mx,u1 66.0F72/4 lxyeb @I",
+  "psraq vx,mx,u1 66.0F72/4 eWb @I",
+  "psllw vx,mx,u1 66.0F71/6 lxye @I",
+  "pslld vx,mx,u1 66.0F72/6 lxyeb @I",
+  "psllq vx,mx,u1 66.0F73/6 lxyEb @I",
+  "prold vx,mx,u1 66.0F72/1 eb @I",
+  "prolq vx,mx,u1 66.0F72/1 eWb @I",
+  "prord vx,mx,u1 66.0F72/0 eb @I",
+  "prorq vx,mx,u1 66.0F72/0 eWb @I",
+  "punpcklwd rx,vx,mx 66.0F61 lxy @I",
+  "punpckldq rx,vx,mx 66.0F62 lxy @I",
+  "punpcklqdq rx,vx,mx 66.0F6C lxyEb @I",
+  "pcmpeqb rx,vx,mx 66.0F74 lxy @I",
+  "pcmpeqw rx,vx,mx 66.0F75 lxy @I",
+  "pcmpeqd rx,vx,mx 66.0F76 lxy @I",
+  "pcmpeqq rx,vx,mx 66.0F3829 lxy @I",
+  "pcmpgtb rx,vx,mx 66.0F64 lxy @I",
+  "pcmpgtw rx,vx,mx 66.0F65 lxy @I",
+  "pcmpgtd rx,vx,mx 66.0F66 lxy @I",
+  "pcmpgtq rx,vx,mx 66.0F3837 lxy @I",
+  "pmovmskb r4,mx 66.0FD7 lxy @wI",
+  "movmskps r4,mx 0F50 lxy @w",
+  "movmskpd r4,mx 66.0F50 lxy @w",
+  "ptest rx,mx 66.0F3817 lxy >! @I",
+  "pand rx,vx,mx 66.0FDB lxy @I",
+  "pandd rx,vx,mx 66.0FDB eb @I",
+  "pandq rx,vx,mx 66.0FDB eWb @I",
+  "por rx,vx,mx 66.0FEB lxy @I",
+  "pord rx,vx,mx 66.0FEB eb @I",
+  "porq rx,vx,mx 66.0FEB eWb @I",
+  "pxor rx,vx,mx 66.0FEF lxy @I",
+  "pxord rx,vx,mx 66.0FEF eb @I",
+  "pxorq rx,vx,mx 66.0FEF eWb @I",
+  "paddb rx,vx,mx 66.0FFC lxye @I",
+  "paddw rx,vx,mx 66.0FFD lxye @I",
+  "paddd rx,vx,mx 66.0FFE lxyeb @I",
+  "paddq rx,vx,mx 66.0FD4 lxyEb @I",
+  "psubb rx,vx,mx 66.0FF8 lxye @I",
+  "psubw rx,vx,mx 66.0FF9 lxye @I",
+  "psubd rx,vx,mx 66.0FFA lxyeb @I",
+  "psubq rx,vx,mx 66.0FFB lxyEb @I",
+  "paddusb rx,vx,mx 66.0FDC lxye @I",
+  "paddusw rx,vx,mx 66.0FDD lxye @I",
+  "psubusb rx,vx,mx 66.0FD8 lxye @I",
+  "psubusw rx,vx,mx 66.0FD9 lxye @I",
+  "paddsb rx,vx,mx 66.0FEC lxye @I",
+  "paddsw rx,vx,mx 66.0FED lxye @I",
+  "psubsb rx,vx,mx 66.0FE8 lxye @I",
+  "psubsw rx,vx,mx 66.0FE9 lxye @I",
+  "pmullw rx,vx,mx 66.0FD5 lxye @M",
+  "pmulld rx,vx,mx 66.0F3840 lxyeb @M",
+  "pmuludq rx,vx,mx 66.0FF4 lxyEb @M",
+  "pmullq rx,vx,mx 66.0F3840 eWb @M",
+  "pmuldq rx,vx,mx 66.0F3828 lxyEb @M",
+  "pmulhuw rx,vx,mx 66.0FE4 lxye @M",
+  "pmulhw rx,vx,mx 66.0FE5 lxye @M",
+  "pmaddwd rx,vx,mx 66.0FF5 lxye @M",
+  "psadbw rx,vx,mx 66.0FF6 lxye @I",
+  "pabsb rx,mx 66.0F381C lxye @wI",
+  "pabsw rx,mx 66.0F381D lxye @wI",
+  "pabsd rx,mx 66.0F381E lxyeb @wI",
+  "pabsq rx,mx 66.0F381F eWb @wI",
+  "pminsb rx,vx,mx 66.0F3838 lxye @I",
+  "pminsw rx,vx,mx 66.0FEA lxye @I",
   "pminsd rx,vx,mx 66.0F3839 lxyeb",
-  "pminsq rx,vx,mx 66.0F3839 eWb",
-  "pmaxsb rx,vx,mx 66.0F383C lxye",
-  "pmaxsw rx,vx,mx 66.0FEE lxye",
+  "pminsq rx,vx,mx 66.0F3839 eWb @I",
+  "pmaxsb rx,vx,mx 66.0F383C lxye @I",
+  "pmaxsw rx,vx,mx 66.0FEE lxye @I",
   "pmaxsd rx,vx,mx 66.0F383D lxyeb",
-  "pmaxsq rx,vx,mx 66.0F383D eWb",
-  "pminub rx,vx,mx 66.0FDA lxye",
-  "pminuw rx,vx,mx 66.0F383A lxye",
-  "pminud rx,vx,mx 66.0F383B lxyeb",
-  "pminuq rx,vx,mx 66.0F383B eWb",
-  "pmaxub rx,vx,mx 66.0FDE lxye",
-  "pmaxuw rx,vx,mx 66.0F383E lxye",
-  "pmaxud rx,vx,mx 66.0F383F lxyeb",
-  "pmaxuq rx,vx,mx 66.0F383F eWb",
-  "phminposuw rX,mX 66.0F3841 lx",
-  "psllvw rx,vx,mx 66.0F3812 eW",
-  "psllvd rx,vx,mx 66.0F3847 xyeb",
-  "psllvq rx,vx,mx 66.0F3847 xyWeb",
-  "psrlvw rx,vx,mx 66.0F3810 eW",
-  "psrlvd rx,vx,mx 66.0F3845 xyeb",
-  "psrlvq rx,vx,mx 66.0F3845 xyWeb",
-  "psravw rx,vx,mx 66.0F3811 eW",
-  "psravd rx,vx,mx 66.0F3846 xyeb",
-  "psravq rx,vx,mx 66.0F3846 eWb",
-  "prolvd rx,vx,mx 66.0F3815 eb",
-  "prolvq rx,vx,mx 66.0F3815 eWb",
-  "pshufb rx,vx,mx 66.0F3800 lxye",
-  "packsswb rx,vx,mx 66.0F63 lxye",
-  "pmaddubsw rx,vx,mx 66.0F3804 lxye",
-  "palignr rx,vx,mx,u1 66.0F3A0F lxye",
-  "pblendw rx,vx,mx,u1 66.0F3A0E lxy",
-  "pblendd rx,vx,mx,u1 66.0F3A02 xy",
-  "pblendvb rx,vx,mx,u1 66.0F3A4C xy",
+  "pmaxsq rx,vx,mx 66.0F383D eWb @I",
+  "pminub rx,vx,mx 66.0FDA lxye @I",
+  "pminuw rx,vx,mx 66.0F383A lxye @I",
+  "pminud rx,vx,mx 66.0F383B lxyeb @I",
+  "pminuq rx,vx,mx 66.0F383B eWb @I",
+  "pmaxub rx,vx,mx 66.0FDE lxye @I",
+  "pmaxuw rx,vx,mx 66.0F383E lxye @I",
+  "pmaxud rx,vx,mx 66.0F383F lxyeb @I",
+  "pmaxuq rx,vx,mx 66.0F383F eWb @I",
+  "phminposuw rX,mX 66.0F3841 lx @wI",
+  "psllvw rx,vx,mx 66.0F3812 eW @I",
+  "psllvd rx,vx,mx 66.0F3847 xyeb @I",
+  "psllvq rx,vx,mx 66.0F3847 xyWeb @I",
+  "psrlvw rx,vx,mx 66.0F3810 eW @I",
+  "psrlvd rx,vx,mx 66.0F3845 xyeb @I",
+  "psrlvq rx,vx,mx 66.0F3845 xyWeb @I",
+  "psravw rx,vx,mx 66.0F3811 eW @I",
+  "psravd rx,vx,mx 66.0F3846 xyeb @I",
+  "psravq rx,vx,mx 66.0F3846 eWb @I",
+  "prolvd rx,vx,mx 66.0F3815 eb @I",
+  "prolvq rx,vx,mx 66.0F3815 eWb @I",
+  "pshufb rx,vx,mx 66.0F3800 lxye @I",
+  "packsswb rx,vx,mx 66.0F63 lxye @I",
+  "pmaddubsw rx,vx,mx 66.0F3804 lxye @M",
+  "palignr rx,vx,mx,u1 66.0F3A0F lxye @I",
+  "pblendw rx,vx,mx,u1 66.0F3A0E lxy @I",
+  "pblendd rx,vx,mx,u1 66.0F3A02 xy @I",
+  "pblendvb rx,vx,mx,u1 66.0F3A4C xy @I",
   "blendvps rx,vx,mx,u1 66.0F3A4A xy",
   "blendvpd rx,vx,mx,u1 66.0F3A4B xy",
-  "pbroadcastb rx,mb 66.0F3878 xye",
-  "pbroadcastb rx,q4 66.0F387A e",
-  "pbroadcastw rx,mh 66.0F3879 xye",
-  "pbroadcastw rx,q4 66.0F387B e",
-  "pbroadcastd rx,ms 66.0F3858 xye",
-  "pbroadcastd rx,q4 66.0F387C e",
-  "pbroadcastq rx,md 66.0F3859 xyE",
-  "pbroadcastq rx,q8 66.0F387C eW",
-  "perm2i128 rx,vx,mx,u1 66.0F3A46 y",
-  "pmovzxbw rx,mX 66.0F3830 y",
-  "pmovzxbd rx,md 66.0F3831 y",
-  "pmovzxbq rx,ms 66.0F3832 y",
-  "pmovzxwd rx,mX 66.0F3833 y",
-  "pmovzxwq rx,md 66.0F3834 y",
-  "pmovzxdq rx,mX 66.0F3835 y",
-  "pmovsxbw rx,mX 66.0F3820 y",
-  "pmovsxbd rx,md 66.0F3821 y",
-  "pmovsxbq rx,ms 66.0F3822 y",
-  "pmovsxwd rx,mX 66.0F3823 y",
-  "pmovsxwq rx,md 66.0F3824 y",
-  "pmovsxdq rx,mX 66.0F3825 y",
-  "gf2p8affineqb rx,vx,mx,u1 66.0F3ACE eWb",
-  "permq rx,mx,u1 66.0F3A00 yWeb",
-  "permq rx,vx,mx 66.0F3836 eWb",
+  "pbroadcastb rx,mb 66.0F3878 xye @wI",
+  "pbroadcastb rx,q4 66.0F387A e @wI",
+  "pbroadcastw rx,mh 66.0F3879 xye @wI",
+  "pbroadcastw rx,q4 66.0F387B e @wI",
+  "pbroadcastd rx,ms 66.0F3858 xye @wI",
+  "pbroadcastd rx,q4 66.0F387C e @wI",
+  "pbroadcastq rx,md 66.0F3859 xyE @wI",
+  "pbroadcastq rx,q8 66.0F387C eW @wI",
+  "perm2i128 rx,vx,mx,u1 66.0F3A46 y @I",
+  "pmovzxbw rx,mX 66.0F3830 y @wI",
+  "pmovzxbd rx,md 66.0F3831 y @wI",
+  "pmovzxbq rx,ms 66.0F3832 y @wI",
+  "pmovzxwd rx,mX 66.0F3833 y @wI",
+  "pmovzxwq rx,md 66.0F3834 y @wI",
+  "pmovzxdq rx,mX 66.0F3835 y @wI",
+  "pmovsxbw rx,mX 66.0F3820 y @wI",
+  "pmovsxbd rx,md 66.0F3821 y @wI",
+  "pmovsxbq rx,ms 66.0F3822 y @wI",
+  "pmovsxwd rx,mX 66.0F3823 y @wI",
+  "pmovsxwq rx,md 66.0F3824 y @wI",
+  "pmovsxdq rx,mX 66.0F3825 y @wI",
+  "gf2p8affineqb rx,vx,mx,u1 66.0F3ACE eWb @I",
+  "permq rx,mx,u1 66.0F3A00 yWeb @wI",
+  "permq rx,vx,mx 66.0F3836 eWb @I",
   "permb rx,vx,mx 66.0F388D e",
-  "permw rx,vx,mx 66.0F388D eW",
-  "permd rx,vx,mx 66.0F3836 yeb",
-  "permt2b rx,vx,mx 66.0F387D e",
-  "permt2w rx,vx,mx 66.0F387D eW",
-  "permt2d rx,vx,mx 66.0F387E eb",
-  "permt2q rx,vx,mx 66.0F387E eWb",
-  "inserti128 rx,vx,mX,u1 66.0F3A38 y",
-  "extracti128 mX,rx,u1 66.0F3A39 y",
-  "inserti32x4 rx,vx,mX,u1 66.0F3A38 e",
-  "extracti32x4 mX,rx,u1 66.0F3A39 e",
-  "inserti64x4 rx,vx,mY,u1 66.0F3A3A eW",
-  "extracti64x4 mY,rx,u1 66.0F3A3B eW",
-  "pinsrd rX,vX,m4,u1 66.0F3A22 lx",
-  "pinsrq rX,vX,m8,u1 66.0F3A22 lxW",
-  "pextrd m4,rX,u1 66.0F3A16 lx",
-  "pextrq m8,rX,u1 66.0F3A16 lxeW",
-  "pclmulqdq rX,vX,mX,u1 66.0F3A44 lx",
-  "sha256rnds2 rx,mx,zx 0F38CB",
-  "sha256msg1 rx,mx 0F38CC",
-  "sha256msg2 rx,mx 0F38CD",
-  "sha1rnds4 rx,mx,u1 0F3ACC",
-  "sha1nexte rx,mx 0F38C8",
-  "sha1msg1 rx,mx 0F38C9",
-  "sha1msg2 rx,mx 0F38CA",
-  "aesenc rX,vX,mX 66.0F38DC lx",
-  "aesenclast rX,vX,mX 66.0F38DD lx",
-  "aesdec rX,vX,mX 66.0F38DE lx",
-  "aesdeclast rX,vX,mX 66.0F38DF lx",
-  "aesimc rX,mX 66.0F38DB lx",
-  "aeskeygenassist rX,mX,u1 66.0F3ADF lx",
-  "pternlogd rx,vx,mx,u1 66.0F3A25 eb",
-  "pternlogq rx,vx,mx,u1 66.0F3A25 eWb",
-  "popcntd rx,mx 66.0F3855 eb",
-  "popcntq rx,mx 66.0F3855 eWb",
-  "plzcntd rx,mx 66.0F3844 eb",
-  "plzcntq rx,mx 66.0F3844 eWb",
+  "permw rx,vx,mx 66.0F388D eW @I",
+  "permd rx,vx,mx 66.0F3836 yeb @I",
+  "permt2b rx,vx,mx 66.0F387D e @u",
+  "permt2w rx,vx,mx 66.0F387D eW @uI",
+  "permt2d rx,vx,mx 66.0F387E eb @uI",
+  "permt2q rx,vx,mx 66.0F387E eWb @uI",
+  "inserti128 rx,vx,mX,u1 66.0F3A38 y @I",
+  "extracti128 mX,rx,u1 66.0F3A39 y @wI",
+  "inserti32x4 rx,vx,mX,u1 66.0F3A38 e @I",
+  "extracti32x4 mX,rx,u1 66.0F3A39 e @wI",
+  "inserti64x4 rx,vx,mY,u1 66.0F3A3A eW @I",
+  "extracti64x4 mY,rx,u1 66.0F3A3B eW @wI",
+  "pinsrd rX,vX,m4,u1 66.0F3A22 lx @I",
+  "pinsrq rX,vX,m8,u1 66.0F3A22 lxW @I",
+  "pextrd m4,rX,u1 66.0F3A16 lx @wI",
+  "pextrq m8,rX,u1 66.0F3A16 lxeW @wI",
+  "pclmulqdq rX,vX,mX,u1 66.0F3A44 lx @I",
+  "sha256rnds2 rx,mx,zx 0F38CB @I",
+  "sha256msg1 rx,mx 0F38CC @I",
+  "sha256msg2 rx,mx 0F38CD @I",
+  "sha1rnds4 rx,mx,u1 0F3ACC @I",
+  "sha1nexte rx,mx 0F38C8 @I",
+  "sha1msg1 rx,mx 0F38C9 @I",
+  "sha1msg2 rx,mx 0F38CA @I",
+  "aesenc rX,vX,mX 66.0F38DC lx @I",
+  "aesenclast rX,vX,mX 66.0F38DD lx @I",
+  "aesdec rX,vX,mX 66.0F38DE lx @I",
+  "aesdeclast rX,vX,mX 66.0F38DF lx @I",
+  "aesimc rX,mX 66.0F38DB lx @wI",
+  "aeskeygenassist rX,mX,u1 66.0F3ADF lx @wI",
+  "pternlogd rx,vx,mx,u1 66.0F3A25 eb @uI",
+  "pternlogq rx,vx,mx,u1 66.0F3A25 eWb @uI",
+  "popcntd rx,mx 66.0F3855 eb @w",
+  "popcntq rx,mx 66.0F3855 eWb @w",
+  "plzcntd rx,mx 66.0F3844 eb @wM",
+  "plzcntq rx,mx 66.0F3844 eWb @wM",
   // The comparison behind the number: the same, less, at most, never, and the opposite of each.
-  "pcmpub rk,vx,mx,u1 66.0F3A3E e",
-  "pcmpuw rk,vx,mx,u1 66.0F3A3E eW",
-  "pcmpud rk,vx,mx,u1 66.0F3A1E eb",
-  "pcmpuq rk,vx,mx,u1 66.0F3A1E eWb",
-  "pcmpb rk,vx,mx,u1 66.0F3A3F e",
-  "pcmpw rk,vx,mx,u1 66.0F3A3F eW",
+  "pcmpub rk,vx,mx,u1 66.0F3A3E e @I",
+  "pcmpuw rk,vx,mx,u1 66.0F3A3E eW @I",
+  "pcmpud rk,vx,mx,u1 66.0F3A1E eb @I",
+  "pcmpuq rk,vx,mx,u1 66.0F3A1E eWb @I",
+  "pcmpb rk,vx,mx,u1 66.0F3A3F e @I",
+  "pcmpw rk,vx,mx,u1 66.0F3A3F eW @I",
   "pcmpd rk,vx,mx,u1 66.0F3A1F eb",
-  "pcmpq rk,vx,mx,u1 66.0F3A1F eWb",
-  "ptestmb rk,vx,mx 66.0F3826 e",
-  "ptestmw rk,vx,mx 66.0F3826 eW",
-  "ptestmd rk,vx,mx 66.0F3827 eb",
-  "ptestmq rk,vx,mx 66.0F3827 eWb",
-  "ptestnmb rk,vx,mx F3.0F3826 e",
-  "ptestnmw rk,vx,mx F3.0F3826 eW",
-  "ptestnmd rk,vx,mx F3.0F3827 eb",
-  "ptestnmq rk,vx,mx F3.0F3827 eWb",
-  "pblendmb rx,vx,mx 66.0F3866 e",
-  "pblendmw rx,vx,mx 66.0F3866 eW",
-  "pblendmd rx,vx,mx 66.0F3864 eb",
-  "pblendmq rx,vx,mx 66.0F3864 eWb",
-  "pcompressb mB,rx 66.0F3863 e",
-  "pcompressw mH,rx 66.0F3863 eW",
-  "pcompressd mS,rx 66.0F388B e",
-  "pcompressq mD,rx 66.0F388B eW",
-  "pexpandb rx,mB 66.0F3862 e",
-  "pexpandw rx,mH 66.0F3862 eW",
-  "pexpandd rx,mS 66.0F3889 e",
-  "pexpandq rx,mD 66.0F3889 eW",
-  "zeroupper - 0F77 z >",
+  "pcmpq rk,vx,mx,u1 66.0F3A1F eWb @I",
+  "ptestmb rk,vx,mx 66.0F3826 e @I",
+  "ptestmw rk,vx,mx 66.0F3826 eW @I",
+  "ptestmd rk,vx,mx 66.0F3827 eb @I",
+  "ptestmq rk,vx,mx 66.0F3827 eWb @I",
+  "ptestnmb rk,vx,mx F3.0F3826 e @I",
+  "ptestnmw rk,vx,mx F3.0F3826 eW @I",
+  "ptestnmd rk,vx,mx F3.0F3827 eb @I",
+  "ptestnmq rk,vx,mx F3.0F3827 eWb @I",
+  "pblendmb rx,vx,mx 66.0F3866 e @I",
+  "pblendmw rx,vx,mx 66.0F3866 eW @I",
+  "pblendmd rx,vx,mx 66.0F3864 eb @I",
+  "pblendmq rx,vx,mx 66.0F3864 eWb @I",
+  "pcompressb mB,rx 66.0F3863 e @w",
+  "pcompressw mH,rx 66.0F3863 eW @w",
+  "pcompressd mS,rx 66.0F388B e @w",
+  "pcompressq mD,rx 66.0F388B eW @w",
+  "pexpandb rx,mB 66.0F3862 e @w",
+  "pexpandw rx,mH 66.0F3862 eW @w",
+  "pexpandd rx,mS 66.0F3889 e @w",
+  "pexpandq rx,mD 66.0F3889 eW @w",
+  "zeroupper - 0F77 z > @n",
 ]
 
 /// How an instruction can be written, and what follows its opcode.
@@ -431,6 +438,27 @@ export enum Told: u8 {
   nothing = 2          /// It writes them all, and they say nothing of its first operand.
   zero = 3             /// They tell whether that is zero,
   sign = 4             /// and its sign too.
+}
+
+/// Whether an instruction takes the same time whatever the values of its operands are, and who says so. Only [listed]
+/// and [none] may read a secret (`spec/secrets.md`).
+///
+/// Intel publishes the instructions whose time does not depend on the data that they work on, for processors that run
+/// in the mode DOITM ("Data Operand Independent Timing Instructions", part of its guidance on data operand independent
+/// timing), and those among them whose time depends on data unless MXCSR is 0x1FBF ("MXCSR Configuration Dependent
+/// Timing"). Code of this language runs with MXCSR 0x1F80 (`spec/abi.md` §1), so the latter count as depending. AMD
+/// publishes no such list for any processor: for Zen 2 and Zen 4 a row stands here by Intel's word and by what
+/// `tools/sametime` measures on them, which is evidence and no promise.
+export enum Timing: u8 {
+  unlisted = 0         /// No list has it.
+  listed = 1           /// Intel's list has it (`I`).
+  by_mxcsr = 2         /// Intel's list has it, and so has the one of those that MXCSR decides (`M`).
+  varies = 3           /// The guides of Intel and AMD give it times that depend on its operands (`D`).
+  none = 4             /// It reads no operand of data: a jump, a call, a return, or nothing at all (`n`).
+  /// Intel's list has it in its form without VEX and has no row for the one with VEX, which the compiler writes, or it
+  /// is the move of whole vectors that the list has under another name: `movups`, `movaps`, `movss`, `movupd` and
+  /// `xorps` (`K`). They are taken to take the same time, as the rows beside them do.
+  kin = 5
 }
 
 /// The general registers that an instruction writes.
@@ -484,6 +512,10 @@ export struct Row {
   numbered: Numbered
   sizes: u8            /// The sizes in bytes that it works on, each a power of two, as one mask.
   last: u16            /// The last row of the same name.
+  timing: Timing       /// Whether its time depends on what its operands hold.
+  fresh: bool          /// Whether it only writes what it writes, and does not read it.
+  blends: bool         /// Whether it reads its first operand in a form with VEX too.
+  changes: bool        /// Whether it writes its first operand, where that is a vector or a mask.
   taken: Taken         /// The operands as the line says,
   /// and without the register that VEX names, where that may be left out: it is the first operand then.
   shorter: Taken
@@ -574,6 +606,10 @@ positional fn row(line: [u8]) -> Row {
     numbered = .no,
     sizes = 0,
     last = 0,
+    timing = .unlisted,
+    fresh = false,
+    blends = false,
+    changes = false,
     taken = Taken(),
     shorter = Taken(),
   )
@@ -620,8 +656,25 @@ positional fn row(line: [u8]) -> Row {
   let map = code >> 8
   r.map = if map == 0 then 0 else if map == 0x0F then 1 else if map == 0x0F38 then 2 else 3
   var writes = false
-  for k in 3..5 {
+  for k in 3..6 {
     let more = Texts.nth_part(line, ' ', k)
+    if (more[0] else ' ') == '@' {
+      for i in 1..length(more) {
+        let c = more[i]
+        if c == 'w' {
+          r.fresh = true
+        } else if c == 'u' {
+          r.blends = true
+        } else {
+          r.timing = if c == 'I' then .listed
+              else if c == 'M' then .by_mxcsr
+              else if c == 'D' then .varies
+              else if c == 'K' then .kin
+              else .none
+        }
+      }
+      continue
+    }
     for i in 0..length(more) {
       let c = more[i]
       if c == '>' {
@@ -641,6 +694,7 @@ positional fn row(line: [u8]) -> Row {
   // Vectors are no general registers.
   let (field, width) = (shape[0] else '-', shape[1] else ',')
   if not writes and width < 'A' { r.writes = written_by(field) }
+  r.changes = not writes and field != '-' and field != 't'
   return r
 }
 
@@ -1089,6 +1143,129 @@ export fn read_all(code: [u8], at: u32, end: u32, to: &[Step]) -> u64 in 0..=len
   }
   return length(to)
 }
+
+/// What an instruction reads and writes beside the memory that it names and the registers of its address: a bit for
+/// each general register with rax lowest, for each vector register and for each mask. Never fewer than it does read,
+/// and never fewer than it does write.
+export struct Uses {
+  reads: u32 = 0
+  writes: u32 = 0
+  vector_reads: u32 = 0
+  vector_writes: u32 = 0
+  mask_reads: u8 = 0
+  mask_writes: u8 = 0
+  loads: bool = false    /// Whether it reads the memory that it names,
+  stores: bool = false   /// and whether it writes it.
+  asks: bool = false     /// Whether it reads the flags,
+  tells: bool = false    /// and whether it writes some.
+}
+
+const product: u128 = letters("mul")
+const signed_product: u128 = letters("imul")
+const quotient: u128 = letters("div")
+const signed_quotient: u128 = letters("idiv")
+const sign_half: u128 = letters("cdq")
+const sign_word: u128 = letters("cqo")
+const swap_if: u128 = letters("cmpxchg")
+const processor: u128 = letters("cpuid")
+const state_bits: u128 = letters("xgetbv")
+const counter: u128 = letters("rdpmc")
+const cycles: u128 = letters("rdpru")
+const blend_bytes: u128 = letters("pblendvb")
+const blend_singles: u128 = letters("blendvps")
+const blend_doubles: u128 = letters("blendvpd")
+const load_address: u128 = letters("lea")
+const pushes: u128 = letters("push")
+const pops: u128 = letters("pop")
+
+// The general registers that [r] reads though no operand says so.
+positional fn hidden_reads(r: Row, operands: u32) -> u32 {
+  let name = r.name
+  if name == wide_product { return 4 }
+  if name == quotient or name == signed_quotient { return 5 }
+  if (name == product or name == signed_product) and operands == 1 { return 1 }
+  if name == sign_half or name == sign_word or name == swap_if { return 1 }
+  if name == processor { return 3 }
+  if name == state_bits or name == counter or name == cycles { return 2 }
+  return 0
+}
+
+/// What [of] reads and writes. The stack pointer of a `push`, a `pop`, a `call` and a `ret` counts as any register, and
+/// the memory that they reach by it is not told here.
+export fn uses(of: Step) -> Uses {
+  let i = of
+  let r = rows[min(i.row, length(rows) - 1)]
+  var u = Uses(writes = i.written & 0xFFFF)
+  u.asks = r.asks_flags(i.member)
+  u.tells = r.left_in_flags(i.member, i.immediate) != .kept
+  let coded = i.vex or i.evex
+  let merges = i.evex and i.veil & masked != 0 and i.veil & zeroing == 0
+  if i.veil & masked != 0 { u.mask_reads = 1u8 << (i.veil & masked) }
+  var nth: u32 = 0
+  for k in 0..4 {
+    let field = u8((r.operands >> (16 * k)) & 0xFF)
+    let width = u8((r.operands >> (16 * k + 8)) & 0xFF)
+    if field == 0 or field == 'i' or field == 'u' or field == 't' { continue }
+    // Without VEX the register that it would name is the first operand.
+    if field == 'v' and k < 2 and not coded and r.forms & .general == .none { continue }
+    let is_first = nth == 0
+    nth += 1
+    let number: u8 = if field == 'r' then i.reg
+        else if field == 'v' then i.first
+        else if field == 'c' then 1
+        else if field == 'z' then 0
+        else i.rm
+    let is_mask = width == 'k'
+    let is_vector = width > '9' and not is_mask
+    let in_memory = field == 'm' and i.memory
+    // What it writes: general registers stand in [Step.written], and a vector or a mask that comes first is written.
+    let named = (field == 'r' and r.writes & .reg != .none)
+        or ((field == 'm' or field == 'q' or field == 'o') and r.writes & .rm != .none)
+        or (field == 'v' and r.writes & .first != .none)
+    let written = if is_vector or is_mask then is_first and r.changes else named
+    if in_memory {
+      if i.stores { u.stores = true }
+      // What is stored whole is not read first.
+      if not (i.stores and r.fresh) and r.name != load_address { u.loads = true }
+      continue
+    }
+    if written and is_vector { u.vector_writes = u.vector_writes | (1u32 << (number & 31)) }
+    if written and is_mask { u.mask_writes = u.mask_writes | (1u8 << (number & 7)) }
+    // What it reads: every operand, but one that it only writes.
+    let apart = coded and is_first and not r.blends and not merges and has_source(r)
+    if written and (r.fresh or apart) and not (merges and is_first) { continue }
+    if is_mask {
+      u.mask_reads = u.mask_reads | (1u8 << (number & 7))
+    } else if is_vector {
+      u.vector_reads = u.vector_reads | (1u32 << (number & 31))
+    } else {
+      u.reads = u.reads | (1u32 << (number & 15))
+    }
+  }
+  u.reads = u.reads | hidden_reads(r, nth)
+  if r.name == blend_bytes or r.name == blend_singles or r.name == blend_doubles {
+    u.vector_reads = u.vector_reads | (1u32 << ((i.immediate >> 4) & 15))
+  }
+  if r.name == pushes or r.name == pops { u.reads = u.reads | 16 }
+  return u
+}
+
+// Whether VEX names a source of its own beside the first operand of [r].
+positional fn has_source(r: Row) -> bool {
+  return any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'v' })
+}
+
+/// Whether [of] takes the same time whatever its operands hold, and who says so. Of the shifts and rotations Intel's
+/// list has neither `rcl` nor `rcr`. A shift by `cl` is on it for what is shifted and not for the count: a count of
+/// zero may take another time (Intel, "USER_DOITM and SUP_DOITM Extensions", 3.1.3), which [Leaks] asks of rcx itself.
+export fn timing(of: Step) -> Timing {
+  let r = rows[min(of.row, length(rows) - 1)]
+  if r.name == shifts and (of.member == 2 or of.member == 3) { return .unlisted }
+  return r.timing
+}
+
+/// The name of the row of [of], as [letters] gives one.
+export fn name(of: Step) -> u128 { return name_of(of) }
 
 // add rax, qword ptr [r9 + 4*rcx - 8]
 const added: [u8] = [0x49, 0x03, 0x44, 0x89, 0xF8]

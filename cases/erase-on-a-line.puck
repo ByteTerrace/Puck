@@ -1,0 +1,10 @@
+// `erase` gives nothing, so in a test and at the end of a block it stands on a line of its own, as `store` does.
+module Erased
+fn filled(room: &[secret u8]) { for i in 0..length(room) { room[i] = 7 } }
+example {
+  let room = stack([secret u8; 4])
+  filled(room = room)
+  reveal(room[3]) == 7
+  erase(&room)
+  reveal(room[0]) == 0 and reveal(room[3]) == 0
+}

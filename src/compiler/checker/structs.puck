@@ -16,6 +16,7 @@ import Opens
 import Pir
 import TellEffects
 import TellResults
+import TellSecrets
 import Records
 import Rows
 import Scripts
@@ -283,6 +284,11 @@ positional fn script(c: &Checking.Checking, of: u32, nth: u32) -> Types.Part {
 
 positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0))
+  // A struct keeps secret numbers themselves, and no view or reference of some: nobody could say of the bytes of the
+  // struct where it leads.
+  if c.goes_on() and c.row(type.type).traits & .leads != .none {
+    TellSecrets.kept(&c, c.part(node, 0), TellSecrets.in_struct)
+  }
   let name = c.run(c.word(node, 0))
   var own = Types.Part(
     name = name,
@@ -345,6 +351,9 @@ positional fn begun(c: &Checking.Checking, node: u32) -> u32 {
 positional fn field(c: &Checking.Checking, node: u32) -> Types.Part {
   let type = Expressions.said(&c, c.part(node, 0)).type
   let row = c.row(type)
+  if c.goes_on() and row.traits & (.hides | .leads) != .none {
+    TellSecrets.kept(&c, c.part(node, 0), TellSecrets.no_place)
+  }
   if length(c.word(node, 0)) > 64 { TellDeclared.long_field_name(&c, node) }
   if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
     if row.traits & .floating != .none { TellEffects.state(&c, node) } else { TellTypes.field_type(&c, node) }

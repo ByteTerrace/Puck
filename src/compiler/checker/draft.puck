@@ -18,6 +18,7 @@ import Lists
 import Names
 import Pages
 import Pir
+import Secrecy
 import Spans
 
 /// In place of a value, a step or a region: there is none.
@@ -116,6 +117,10 @@ export struct Draft {
   /// may get them.
   copied: Lists.List(u32)
   functions: u32         // How many functions there were, by which [Given.turn] tells them apart.
+  /// Which values of the function are secrets (`Hides`). It is on only in a function that has to do with one.
+  secrets: Secrecy.Flow
+  /// The steps that write to a place whose type calls it public, in such a function: no secret goes there.
+  publics: Lists.List(u32)
 }
 
 // What [Pir.Step.mark] says of a proof that is only worth what it says: it is left out of code that runs before it is
@@ -177,6 +182,8 @@ export positional fn begin(d: &Draft, to: &Edited.Written) {
   Edited.begin_again(&d.apart, &d.code.room)
   Edited.begin_again(&d.early, &d.code.room)
   Edited.begin_again(&d.copied, &d.code.room)
+  d.secrets.begin(&d.code.room)
+  Edited.begin_again(&d.publics, &d.code.room)
   d.region = d.code.region(nowhere)
 }
 

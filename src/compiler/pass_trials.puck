@@ -12,6 +12,7 @@ import BuildCaches
 import CachedSteps
 import Edited
 import Inliner
+import Leaks
 import Linker
 import Lists
 import Merged
@@ -19,6 +20,7 @@ import OperatorRules
 import Pir
 import PirText
 import Rules
+import Secrecy
 import Selection
 import Shares
 import Shortages
@@ -436,6 +438,112 @@ const all_bytes: u64 = 1048576
 // What a helper made where one of its memories refused a request: how often that was asked, and the text in memory of
 // who asked for it.
 struct Beside { asked: u64 text: [u8] }
+
+/// What became of a function with secrets (`LeakTrials`).
+export struct Watched {
+  read: bool = false         /// Whether its text was read at all.
+  bytes: u64 = 0             /// How many bytes were kept of its code, or 0 if it was refused.
+  is_broken: bool = false    /// Whether the steps told of a secret, as the back end found behind a pass,
+  named: bool = false        /// whether that pass is the one that was asked for,
+  why: Secrecy.Why = .asks   /// and what the step does.
+  leaks: u32 = 0             /// How many instructions the check of the bytes found,
+  leak: Leaks.Why = .endless  /// and what the first of them does.
+}
+
+/// A fault that a trial has the compiler make, to see who refuses what comes of it.
+export enum Fault: u8 {
+  none = 0
+  unguarded = 1        /// The passes treat a function with secrets as any other, and nobody looks at their steps.
+  unerased = 2         /// A buffer that held a secret is left as it is when the function returns.
+}
+
+/// Makes the code of the function in row [row] of the module that [text] is, for the upper target if [upper], with the
+/// [fault], and says what the checks for secrets found. If [listed], the check of the bytes only counts what it finds.
+/// [pass] is the pass that the back end is expected to name.
+export positional fn watched(text: [u8], row: u32, fault: Fault, listed: bool, upper: bool, pass: [u8]) -> Watched {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  if not prepared(&of, &m, text, OperatorRules.table, &supply) { return Watched() }
+  of.target.upper = upper
+  let buffer = stack([u8; all_bytes])
+  let h = stack(Helper)
+  let l = &h.linker
+  let bench = &l.bench
+  l.target = of.target
+  lend(&h.shortages[0], &bench.code.arena, &buffer[0..passed_end], 0)
+  lend(&h.shortages[1], &bench.chosen.arena, &buffer[passed_end..chosen_end], 0)
+  lend(&h.shortages[2], &bench.emitting, &buffer[chosen_end..emitted_end], 0)
+  lend(&h.shortages[3], &l.arena, &buffer[emitted_end..linked_end], 0)
+  lend(&h.shortages[4], &h.arena, &buffer[linked_end..], 0)
+  bench.code.room.open(&bench.code.arena.source)
+  l.room.open(&l.arena.source)
+  h.stays.open(&h.arena.source)
+  l.room.push_all(&l.terms, of.terms.used())
+  l.said = of.said
+  bench.unguarded = fault == .unguarded
+  bench.unerased = fault == .unerased
+  l.leaks_told = listed
+  let is_open = l.begin_beside(&of, &m, &h.module, &h.stays)
+  let made = if is_open then l.text_of(&h.module, row, &h.stays) else ""
+  let all = Watched(
+    read = true,
+    bytes = length(made),
+    is_broken = bench.is_broken,
+    named = bench.is_broken and bench.broke == pass,
+    why = bench.why,
+    leaks = l.leaks,
+    leak = l.leak,
+  )
+  bench.code.arena.reset(0)
+  bench.chosen.arena.reset(0)
+  bench.emitting.reset(0)
+  l.arena.reset(0)
+  h.arena.reset(0)
+  return all
+}
+
+/// The bytes that [link_alone] works in.
+export const link_bytes: u64 = all_bytes
+
+/// Makes the machine code of the function [name] of the module that [text] is, with all that it calls, for the upper
+/// target if [upper] and with the [fault], and places it in [to]: code that can run as it lies there. The check of the
+/// bytes only lists what it finds ([Linker.Linker.leaks_told]), so there is code of a function that tells of a secret
+/// too, for whoever wants to see it run ([TwoRunTrials]). What is made lies in memory of [room] and in [buffer].
+/// Returns the byte of the code at which the function begins, or `none` where there is no code, or some that reads a
+/// table or a cell, which nobody has placed.
+export positional fn link_alone(
+  text: [u8],
+  name: [u8],
+  fault: Fault,
+  upper: bool,
+  room: &Supplies.Supply,
+  buffer: &[u8; link_bytes],
+  to: &Linker.Linked,
+) -> u32? {
+  let m = stack(Pir.Module)
+  let of = stack(Linker.Linker)
+  if not prepared(&of, &m, text, OperatorRules.table, &room) { return none }
+  of.target.upper = upper
+  let bench = &of.bench
+  bench.code.arena.over(&buffer[0..passed_end])
+  bench.chosen.arena.over(&buffer[passed_end..chosen_end])
+  bench.emitting.over(&buffer[chosen_end..emitted_end])
+  bench.code.room.open(&bench.code.arena.source)
+  bench.unguarded = fault == .unguarded
+  bench.unerased = fault == .unerased
+  of.leaks_told = true
+  of.names = Selection.index(&room, &m)
+  let symbol = Pir.find(of = &m, name = name) else { return none }
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  if not Linker.link(&of, &m, [symbol], &to, stack(BuildCaches.Cache), &told) { return none }
+  if to.fixups.count != 0 or room.short { return none }
+  let placed = to.functions.get(i64(to.placed_at.get(symbol) else 0) - 1) else { return none }
+  return placed.offset
+}
 
 // Has a helper make the code of the function in row [row] of [m] for [of], where its memory [part] refuses the request
 // [refused]. [buffer] is zeroed, and so again after it.

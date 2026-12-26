@@ -1,0 +1,12 @@
+// A local that is declared `secret` is one from there on, whatever it is made of: also a member of a struct.
+module Declared
+struct Pair { a: secret u32 b: secret u32 }
+fn asked(public: u32) -> secret u32 {
+  let key: secret u32 = public
+  var all: u32 = 5
+  // says SEC01 "asks a secret"
+  if key == 0 { all = 1 }
+  let pair = Pair(a = public, b = 2)
+  if pair.a == 0 { all = 2 }
+  return all
+}

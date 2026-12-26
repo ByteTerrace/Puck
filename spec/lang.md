@@ -138,6 +138,14 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - Each factor of a product has its own type, also a vector that is written there: its lanes say the type, [as a name of the same vector does](../cases/written-factors.puck). So a `unit64` vector stands beside a `fixed64` one in either order, and lanes without a type take that of the other factor. The other side of a sum and what a vector is divided by [have the type of the first](../cases/refused/T001-written-factors.puck).
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
+`secret` before the type of a whole number of up to 128 bits or of a truth value says that
+[nothing may tell of it](secrets.md#1-in-a-source): `secret u8`, `[secret u8; 32]`, `[secret u8]`.
+Code that holds a secret takes the same time and touches the same memory whatever it is, which `puckc` checks of the
+source (`SEC01` to `SEC09`), of its steps and of the machine code. What is worked out of a secret is a secret.
+A public value goes where a secret is due, and only `reveal(x)` goes the other way. `secret_as(B, u32)` is a `u32`
+that is a secret if `B` is, for a [function for several types](#functions-for-several-types) such as
+`fn update(h: &Hasher(B), bytes: [B]) where B in u8, secret u8`.
+
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
 A constant number has a type only if one is written, and any other value keeps its own. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
 It may contain whatever a typed constant may, except a block. `wrap(n)`, `sat(n)` and `~n` need a type, so write one there (`const n: u32 = ...`).
@@ -1031,7 +1039,16 @@ Node entries must list all transitive raw modules and platform implementations i
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
+`erase(&v)` writes zeros over all that a view shows, in any module, and no pass leaves them out, whoever reads them
+afterwards. A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
+`reveal(x)` gives a secret as a public value, a whole number of up to 64 bits, a truth value or a view of whole numbers.
+It stays a call in the machine code, so each place where a secret becomes public can be found there.
+
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`. In the interpreter and in WebAssembly [no time passes](pir.md#36-steps-not-every-processor-has).
+
+`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. The interpreter and a page of the web give 0.
+
+`core_cycles()` reads in the same way the counter of the cycles that the core ran (APERF, by `rdpru`), which a processor of AMD has from Zen 2 on: guard it with CPUID leaf 8000_0008h, `ebx` bit 4, since it faults elsewhere. Where the clock of a core slows down or speeds up, the time-stamp counter goes on as before and this one follows the core, so it tells what the core did and not how long that took.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
@@ -1554,6 +1571,16 @@ where nothing lies in front of them. An access one byte outside is a fault there
 answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
 block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
 [Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
+
+A `property` whose parameters have numbers of a `secret` type says what its functions may not tell. For its first
+four inputs the machine code runs twice more, one instruction at a time: with the input, and with the same input but
+for its secrets, which are drawn anew, then all the same number, all the least and all the greatest of their type.
+The [two runs](../src/compiler/two_runs.puck) must take the same instructions, reach memory at the same addresses,
+and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A difference
+fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks accepted the
+code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view, nothing is
+compared. Neither the interpreter nor WebAssembly is tried this way, and `check` says how many blocks were.
+[A case](../cases/secrets-run-twice.puck) has such blocks.
 
 ### What is the same
 
