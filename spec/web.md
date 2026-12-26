@@ -41,7 +41,7 @@ a save by itself. Once the player says no, the page goes on as if the link had n
 | `seed=<hex>` | begins the world again with that seed. **Begin again** takes the seed too. | if there is a save |
 | `replay=<name>` | shows the [replay](input.md#10-replays) `<name>.replay` that lies beside the world. The browser keeps nothing of it, and `seed` and `network` say nothing then. | no |
 | a data input, such as `words=-warp+1+3` | gives the world these words, as [data](#9-what-a-player-gives) | yes, with the words in the field |
-| `network` | lets the world send and get [datagrams](#10-datagrams) | no |
+| `network` | lets the world send and get [datagrams](#10-datagrams) | yes |
 | `alone` | takes one thread, as a check: the state is the same | no |
 | `low` | takes the form of the code for every browser (§4), as a check too | no |
 
@@ -221,10 +221,10 @@ and keeps them like a save, so nothing of them leaves the browser. **Data** besi
 ## 10. Datagrams
 
 A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
-protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server, and that
-has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
-[datagram](input.md#9-datagrams-between-machines): four bytes of the address and two of the port, the highest first, and
-then its bytes. The other side cannot tell such a player from one with a native node.
+protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server once the
+player allows it, and that has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine
+reaches. Each binary message is a [datagram](input.md#9-datagrams-between-machines): four bytes of the address and two
+of the port, the highest first, and then its bytes. The other side cannot tell such a player from one with a native node.
 The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
 answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
 datagram may be, 1008 for one shorter than an address and 1003 for text. A datagram that is longer is dropped where

@@ -336,7 +336,8 @@ addEventListener('pointerdown', () => speaker.wake());
 // ---- Datagrams
 
 // What a world sends and gets (`Datagrams.Batch`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
-// Only `?network` lets a world do that. A batch has 8 bytes and then 16 datagrams of 128, whose first 8 say whom and how long.
+// Only `?network` lets a world do that, once the player took it. A batch has 8 bytes and then 16 datagrams of 128, whose first
+// 8 say whom and how long.
 const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120, again_after = 1000;
 const datagrams = {
   came: [], asked: '',
@@ -425,7 +426,7 @@ class Player {
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-      datagrams: asks.has('network') ? datagrams : undefined,
+      datagrams: is_networked() ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
@@ -530,6 +531,8 @@ const taken_by = async (text, press, other, name) => {
   asks.delete(name);
   return false;
 };
+// Whether worlds send and get datagrams. A replay has its own, and sends none.
+const is_networked = () => asks.has('network') && !asks.has('replay');
 const is_seed = text => /^[0-9a-f]{1,32}$/i.test(text);
 // Zeros behind a seed say nothing.
 const seed_of = text => text.toLowerCase().replace(/0+$/, '');
@@ -597,7 +600,8 @@ async function start() {
     const mine = turn, own = player, { files } = await author_parts();
     const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/c/')];
     if (mine !== turn) return;
-    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...(card ? [] : ['--headless'])];
+    const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
+    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...how];
     const made = await puckc(words, all, own, changed => {
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
@@ -633,13 +637,17 @@ async function start() {
       if (took.get('seed') === seed_of(seed) || !await taken_by(text, 'Begin again', 'Go on', 'seed')) seed = null;
       if (mine !== turn) return;
     }
-    if (seed) {
-      // The save goes in one step with the word that the player took this. What he gave the world stays.
-      const stays = ([path]) => path === root + 'data' || path.startsWith(root + 'objects/');
-      took.set('seed', seed_of(seed));
-      kept.write([...saved.filter(one => !stays(one)).map(([path]) => [path, null]), [root + 'link', lines_of(took)]]);
-      saved = saved.filter(stays);
+    if (is_networked() && !took.has('network')) {
+      const text = `lets ${name} send datagrams to other machines and get theirs.`;
+      if (await taken_by(text, 'Allow', 'Play without', 'network')) took.set('network', 'yes');
+      if (mine !== turn) return;
     }
+    // The save goes in one step with the word that the player took this. What he gave the world stays.
+    const stays = ([path]) => !seed || path === root + 'data' || path.startsWith(root + 'objects/');
+    if (seed) took.set('seed', seed_of(seed)); else if (fresh) took.delete('seed');
+    const gone = saved.filter(one => !stays(one)).map(([path]) => [path, null]);
+    kept.write([...gone, [root + 'link', took.size ? lines_of(took) : null]]);
+    saved = saved.filter(stays);
     files.take(saved);
     const has = data_of(files, root), names = [...has.keys()], offered = new Map();
     // Anybody can write a link. What it brings for the world is only offered, unless the player took the same before.
@@ -665,7 +673,7 @@ async function start() {
     else if (!replay && ((saved.length && is_new) || is_changed)) await author();
     else {
       const how = replay ? ['--replay', `${root}replays/${replay}.replay`]
-        : ['--follow', ...(asks.has('network') ? ['--network'] : [])];
+        : ['--follow', ...(is_networked() ? ['--network'] : [])];
       const words = ['run', `/out/run/${name}`, ...how];
       // A world that ends by itself can be played again.
       player.start(words).then(async () => {

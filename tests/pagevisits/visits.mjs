@@ -57,7 +57,7 @@ const connect = async () => {
 const look = async code => (await command('Runtime.evaluate', { expression: code, returnByValue: true })).result.value;
 const log = () => look(`document.getElementById('log').textContent`);
 const panel = () => look(`document.getElementById('panel').hidden ? '' : document.getElementById('panel').textContent`);
-const press = text => look(`[...document.querySelectorAll('button')].find(one => one.textContent === '${text}').click()`);
+const press = text => look(`[...document.querySelectorAll('#panel button')].find(one => one.textContent === '${text}').click()`);
 
 // Opens the page with [more] behind its address, and waits until it asks something or plays. Returns what it asks.
 const visit = async more => {
@@ -95,10 +95,31 @@ const seeds = async () => {
   holds('the same seed asks no second time, and the save goes on', !again && third.id === second.id && third.goes_on);
 };
 
+const network = async () => {
+  const before = await played(), asked = await visit('&network');
+  holds('datagrams are asked for', asked.includes('datagrams') && !(await log()).includes('world caller'));
+  if (!asked) return;
+  await press('Play without');
+  const without = await played();
+  await sleep(2000);
+  holds('with no the world plays without them', without.id === before.id && !sockets.length);
+  await visit('&network');
+  await press('Allow');
+  await played();
+  await until('a socket', () => sockets.length);
+  holds('with yes it has them', sockets[0].includes('/datagrams?port=5029&near'));
+  await sleep(1000);
+  const again = await visit('&network');
+  await played();
+  await until('a socket', () => sockets.length);
+  holds('it asks no second time', !again);
+};
+
 let code = 1;
 try {
   await connect();
   await seeds();
+  await network();
   code = failed ? 1 : 0;
 } catch (error) {
   console.log(`FAIL  ${error.message}`);
