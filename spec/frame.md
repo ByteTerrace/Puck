@@ -50,7 +50,8 @@ and has finished using wait semaphores by queue or device idle.
 
 Target 1 uses SPIR-V 1.6, `Shader`, `Logical` addressing and `GLSL450`.
 List all referenced globals, including push constants, on the single entry
-`main`. Require `shaderInt64` for `Int64`. On refusal keep the running program.
+`main`. A push block has at most 128 bytes (`FRM03`). Require `shaderInt64` for `Int64`. A program that is refused, also
+for what follows, is logged (`FRM10`), and the one before it is drawn on.
 
 [Allowed instructions](../src/compiler/spirv.puck) exclude calls that can lose
 a device, function arrays that can spill and signed remainder instructions
@@ -140,7 +141,7 @@ and `ONE, ONE` for `add`.
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
-At prepare, check the header (up to 16 passes), compute pass extents and the start of each shown range.
+At prepare, check the header (up to 16 passes) and that no pass is cut off, compute pass extents and the start of each shown range.
 For signed releases, trust the composer’s remaining checks on the program
 identified by its digest. See [program lifetimes](../src/gpu/README.md#program-slots).
 
@@ -163,6 +164,9 @@ On [device loss](https://docs.vulkan.org/spec/latest/chapters/devsandqueues.html
 the node stops and checkpoints. A submit returning device loss counts as submitted for resource lifetime. Never
 reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
 Drain before destruction even then. Device loss from the idle wait itself counts as completion.
+
+At the end the window waits for the frame thread and its helpers. If one has not ended within the longest that it can
+wait for something, the window stays open and asks again (`NOD19`).
 
 ## 6. Present timing and pacing
 

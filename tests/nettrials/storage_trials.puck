@@ -1,0 +1,308 @@
+/// What every storage service has to do behind the interface of [Storage], whatever let the program in.
+raw module StorageTrials
+import Exchanges
+import Jobs
+import Lists
+import Sha256
+import Stands
+import Storage
+import Surroundings
+import Texts
+import TrialRuns
+import Wires
+
+const names: [[u8]] = [
+  "a/one.txt",
+  "a/two.txt",
+  "a b/ü + 100% & 'more'.txt",
+  "b/three.txt",
+  "plain",
+  "z/<odd>~name?.bin",
+  "a/b/deep.txt",
+]
+
+/// Runs them on [box], whose stand-in is behind [door], and calls it [title].
+export positional fn all(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: Stands.Door, title: [u8]) {
+  TrialRuns.begin(&r, title)
+  small(&r, &j, &box)
+  lists(&r, &j, &box)
+  conditions(&r, &j, &box)
+  links(&r, &j, &box)
+  trouble(&r, &j, &box, door)
+}
+
+/// Whether the first [count] of [bytes] are [wanted].
+export positional fn is_text(bytes: [u8], count: u64, wanted: [u8]) -> bool {
+  return (bytes[0..count] else "") == wanted
+}
+
+positional fn small(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How(
+    kind = "text/plain; charset=utf-8",
+    metadata = j.room.copy(stack([Storage.Pair(name = "maker", value = "a trial")])),
+  ))
+  let nothing = stack(Storage.How)
+  let to: &[u8] = j.room.zeros(64)
+  j.clear()
+  TrialRuns.works(&r, &j, "make a container that is there already", Storage.make(&j, &box) and Storage.make(&j, &box))
+  TrialRuns.works(&r, &j, "put", Storage.put(&j, &box, "plain", "0123456789", &how, &thing) and thing.etag != "")
+  let count = Storage.get(&j, &box, "plain", 0, &to, &nothing, &thing) else 0
+  let is_same = is_text(to, count, "0123456789") and thing.size == 10 and thing.kind == "text/plain; charset=utf-8"
+  TrialRuns.works(&r, &j, "get what was put, with its kind", is_same)
+  let maker = thing.metadata[0] else Storage.Pair()
+  TrialRuns.hold(&r, "its metadata", maker.name == "maker" and maker.value == "a trial", maker.name)
+  let some = Storage.get(&j, &box, "plain", 3, &to[0..4] else [], &nothing, &thing) else 0
+  TrialRuns.works(&r, &j, "get a range of it", some == 4 and is_text(to, 4, "3456") and thing.size == 10)
+  let past = Storage.get(&j, &box, "plain", 10, &to, &nothing, &thing) else 1
+  TrialRuns.works(&r, &j, "get nothing behind its end", past == 0 and j.why == .nothing)
+  let is_empty = Storage.put(&j, &box, "empty", "", &nothing, &thing)
+  let none_there = Storage.get(&j, &box, "empty", 0, &to, &nothing, &thing) else 1
+  TrialRuns.works(&r, &j, "an empty thing", is_empty and none_there == 0)
+  let other = stack(Storage.How(metadata = j.room.copy(stack([Storage.Pair(name = "maker", value = "another")]))))
+  let is_noted = Storage.note(&j, &box, "plain", &other, &thing) and Storage.look(&j, &box, "plain", &nothing, &thing)
+  let again = (thing.metadata[0] else Storage.Pair()).value
+  TrialRuns.works(&r, &j, "other metadata, and the bytes stay", is_noted and again == "another" and thing.size == 10)
+  let is_gone = Storage.remove(&j, &box, "empty", &nothing) and Storage.remove(&j, &box, "empty", &nothing)
+  TrialRuns.works(&r, &j, "delete, also what is gone already", is_gone)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "get what is not there",
+    Storage.get(&j, &box, "empty", 0, &to, &nothing, &thing) != none,
+    .absent,
+    "",
+  )
+}
+
+positional fn lists(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  let thing = stack(Storage.Thing)
+  let nothing = stack(Storage.How)
+  var is_put = true
+  for name in names { is_put = is_put and Storage.put(&j, &box, name, name, &nothing, &thing) }
+  TrialRuns.works(&r, &j, "put things under odd names", is_put)
+  let page = stack(Storage.Page(most = 2, things = Lists.List(memory = [])))
+  var found: u32 = 0
+  var pages: u32 = 0
+  var last = ""
+  for _ in 0..20 {
+    if not Storage.list(&j, &box, &page) { break }
+    pages = sat(pages + 1)
+    for one in page.things.used() {
+      if any(for name in names { name == one.name }) and one.size == length(one.name) and one.etag != "" {
+        found = sat(found + 1)
+      }
+      last = one.name
+    }
+    if page.marker == "" { break }
+  }
+  TrialRuns.works(&r, &j, "list 7 of them in pages of 2", found == length(names) and pages == 4)
+  let folder = stack(Storage.Page(prefix = "a/", delimiter = "/", things = Lists.List(memory = [])))
+  let is_listed = Storage.list(&j, &box, &folder)
+  let all = folder.things.used()
+  let is_right = length(all) == 3 and all[0].is_folder and all[0].name == "a/b/" and all[1].name == "a/one.txt"
+  TrialRuns.works(&r, &j, "list a folder, with the folder in it", is_listed and is_right)
+}
+
+positional fn conditions(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  let thing = stack(Storage.Thing)
+  let nothing = stack(Storage.How)
+  let new = stack(Storage.How(if_none_match = "*"))
+  let to: &[u8] = j.room.zeros(16)
+  let _ = Storage.remove(&j, &box, "once", &nothing)
+  TrialRuns.works(&r, &j, "put only if there is none", Storage.put(&j, &box, "once", "1", &new, &thing))
+  let old_tag = j.room.copy(thing.etag)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "put again only if there is none",
+    Storage.put(&j, &box, "once", "2", &new, &thing),
+    .unmet,
+    "",
+  )
+  let mine = stack(Storage.How(if_match = old_tag))
+  TrialRuns.works(&r, &j, "put over the one that was read", Storage.put(&j, &box, "once", "3", &mine, &thing))
+  let new_tag = j.room.copy(thing.etag)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "put over one that somebody changed",
+    Storage.put(&j, &box, "once", "4", &mine, &thing),
+    .unmet,
+    "",
+  )
+  let same = stack(Storage.How(if_none_match = new_tag))
+  TrialRuns.fails(
+    &r,
+    &j,
+    "read only if it changed",
+    Storage.get(&j, &box, "once", 0, &to, &same, &thing) != none,
+    .unchanged,
+    "",
+  )
+}
+
+positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], reply: &Exchanges.Reply) -> bool {
+  let headers = j.room.copy(stack([Wires.Header(name = "x-ms-blob-type", value = "BlockBlob")]))
+  // S3 signs no other header into a link than the host, and does not mind this one.
+  let ask = stack(Exchanges.Ask(
+    request = Wires.Request(method = method, url = url, body = body, is_empty = method != "GET"),
+    headers = headers,
+  ))
+  return Exchanges.send(&j, &ask, &reply)
+}
+
+positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  let reply = stack(Exchanges.Reply)
+  let reads = stack(Storage.Link(may = .read, seconds = 600))
+  let link = Storage.link(&j, &box, "a b/ü + 100% & 'more'.txt", &reads)
+  let is_read = link != "" and fetch(&j, "GET", link, "", &reply)
+  TrialRuns.works(&r, &j, "a link lets anybody read", is_read and reply.status == 200 and reply.body == names[2])
+  let _ = fetch(&j, "DELETE", link, "", &reply)
+  TrialRuns.hold(&r, "and do nothing else", link != "" and reply.status == 403, "")
+  let _ = fetch(
+    &j,
+    "GET",
+    j.room.joined([Texts.nth_part(link, '?', 0), "x?", Texts.nth_part(link, '?', 1)]),
+    "",
+    &reply,
+  )
+  TrialRuns.hold(&r, "nor for another name", link != "" and reply.status == 403, "")
+  let writes = stack(Storage.Link(may = .write, seconds = 600))
+  let up = Storage.link(&j, &box, "by-link", &writes)
+  let is_written = up != "" and fetch(&j, "PUT", up, "written by link", &reply) and reply.status < 300
+  let to: &[u8] = j.room.zeros(64)
+  let count = Storage.get(&j, &box, "by-link", 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else 0
+  TrialRuns.works(&r, &j, "a link lets anybody write", is_written and is_text(to, count, "written by link"))
+  let short = stack(Storage.Link(may = .read, seconds = 60))
+  let soon = Storage.link(&j, &box, "plain", &short)
+  TrialRuns.step(&r, &j, 120)
+  let _ = fetch(&j, "GET", soon, "", &reply)
+  TrialRuns.hold(&r, "a link ends when it said", soon != "" and reply.status == 403, "")
+}
+
+positional fn trouble(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: Stands.Door) {
+  let nothing = stack(Storage.How)
+  let thing = stack(Storage.Thing)
+  let from = Surroundings.now()
+  let failed = TrialRuns.count(&r, "failed")
+  let _ = TrialRuns.tell(&r, door, "fail?status=503&times=2&after=1")
+  let is_put = Storage.put(&j, &box, "patient", "it came through", &nothing, &thing)
+  let took = sat(Surroundings.now() - from) / 1000000
+  let is_waited = took >= 2000 and TrialRuns.count(&r, "failed") == failed + 2
+  TrialRuns.works(&r, &j, "a busy service is asked again when it says (`Retry-After`)", is_put and is_waited)
+  let asked = TrialRuns.count(&r, "failed")
+  let _ = TrialRuns.tell(&r, door, "fail?status=503&times=1")
+  let source = TrialRuns.take_random(false)
+  let is_again = Storage.put(&j, &box, "patient", "it came again", &nothing, &thing)
+  TrialRuns.give_random(source)
+  let is_once = TrialRuns.count(&r, "failed") == asked + 1
+  TrialRuns.fails(&r, &j, "but not without random numbers for the pause", is_again or not is_once, .busy, "503")
+  let to: &[u8] = j.room.zeros(5000)
+  let long: &[u8] = j.room.zeros(5000)
+  TrialRuns.fill(&long, 0)
+  let _ = Storage.put(&j, &box, "long", long, &nothing, &thing)
+  let _ = TrialRuns.tell(&r, door, "cut?times=1")
+  let count = Storage.get(&j, &box, "long", 0, &to, &nothing, &thing) else 0
+  TrialRuns.works(&r, &j, "a read whose connection breaks is done again", count == 5000 and to == long)
+  let _ = TrialRuns.tell(&r, door, "fail?status=400&times=2")
+  let before = TrialRuns.count(&r, "failed")
+  let _ = Storage.put(&j, &box, "patient", "x", &nothing, &thing)
+  TrialRuns.hold(&r, "a refusal is not asked again", TrialRuns.count(&r, "failed") == before + 1, "")
+  let _ = TrialRuns.tell(&r, door, "fail?status=400&times=0")
+}
+
+/// Puts [size] bytes up in parts and gets them back, several parts at a time, and compares both by their SHA-256. Where
+/// there are files they go from one into another, and the download goes on behind a break.
+export positional fn large(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: Stands.Door, size: u64) {
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How(kind = "application/octet-stream", lanes = 6))
+  let megabytes = j.room.decimal(size >> 20)
+  if r.folder == "" {
+    let bytes: &[u8] = j.room.zeros(size)
+    let back: &[u8] = j.room.zeros(size)
+    if length(back) != size {
+      TrialRuns.hold(&r, "memory for a large thing", false, "")
+      return
+    }
+    TrialRuns.fill(&bytes, 0)
+    TrialRuns.works(
+      &r,
+      &j,
+      j.room.joined(["upload ", megabytes, " MiB in parts, 6 at a time"]),
+      Storage.upload(&j, &box, "large", bytes, &how, &thing),
+    )
+    var place: u64 = 0
+    while place < size bound 10000 {
+      let rest = &back[place..] else { break }
+      let some = &rest[0..min(length(rest), 8 << 20)]
+      let got = Storage.get(&j, &box, "large", place, &some, &stack(Storage.How), &thing) else 0
+      if got == 0 { break }
+      place = sat(place + got)
+    }
+    let a = stack([u8; 32])
+    let b = stack([u8; 32])
+    Sha256.hash(data = bytes, out = a)
+    Sha256.hash(data = back, out = b)
+    TrialRuns.works(&r, &j, "and get the same back by ranges (SHA-256)", place == size and a == b)
+    return
+  }
+  let _ = TrialRuns.tell(&r, door, "cut?times=3")
+  large_file(&r, &j, &box, "large", size)
+}
+
+/// Puts a file of [size] bytes up as [name] and gets it back into another one, several parts at a time.
+export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, name: [u8], size: u64) {
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How(kind = "application/octet-stream", lanes = 6))
+  let megabytes = j.room.decimal(size >> 20)
+  let path = j.room.joined([r.folder, "/large.bin"])
+  let back = j.room.joined([r.folder, "/large.back"])
+  let file = Surroundings.open_file(j.room.joined([path, "\0"]), .begins)
+  let part: &[u8] = j.room.zeros(1 << 20)
+  var place: u64 = 0
+  while place < size bound 1 << 20 {
+    TrialRuns.fill(&part, place)
+    let some = part[0..min(length(part), sat(size - place))]
+    if not Surroundings.write_file(file, place, some) { break }
+    place = sat(place + length(some))
+  }
+  Surroundings.close_file(file)
+  let began = Surroundings.now()
+  let is_up = Storage.upload_file(&j, &box, name, path, &how, &thing)
+  let up = sat(Surroundings.now() - began) / 1000000
+  TrialRuns.works(
+    &r,
+    &j,
+    j.room.joined(["upload a file of ", megabytes, " MiB in parts, 6 at a time, in ", j.room.decimal(up), " ms"]),
+    is_up and thing.size == size,
+  )
+  let next = Surroundings.now()
+  let is_down = Storage.download_file(&j, &box, name, back, &stack(Storage.How(lanes = 6)), &thing)
+  let down = sat(Surroundings.now() - next) / 1000000
+  TrialRuns.works(&r, &j, j.room.joined(["download it, 6 ranges at a time, in ", j.room.decimal(down), " ms"]), is_down)
+  let a = stack([u8; 32])
+  let b = stack([u8; 32])
+  let is_same = digest_file(&j, path, &a) == size and digest_file(&j, back, &b) == size and a == b
+  TrialRuns.hold(&r, j.room.joined(["both files have the SHA-256 ", j.room.hex(a[0..4]), "..."]), is_same, "")
+  let _ = Surroundings.remove_file(j.room.joined([path, "\0"]))
+  let _ = Surroundings.remove_file(j.room.joined([back, "\0"]))
+}
+
+/// Writes the SHA-256 of the file [path] to [to], and returns how many bytes it has.
+export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64 {
+  let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
+  let h = stack(Sha256.Hasher)
+  Sha256.begin(h = &h)
+  let part: &[u8] = j.room.zeros(1 << 20)
+  var place: u64 = 0
+  for _ in 0..1 << 24 {
+    let got = Surroundings.read_file(file, place, &part) else 0
+    if got == 0 { break }
+    Sha256.update(h = &h, data = part[0..got] else "")
+    place = sat(place + got)
+  }
+  Surroundings.close_file(file)
+  Sha256.finish(h = &h, out = &to)
+  return place
+}

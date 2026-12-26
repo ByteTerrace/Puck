@@ -17,7 +17,7 @@
 /// What others keep a name for is a member of a population instead. A queue outside the state, of any size, is a ring
 /// of the module Rings.
 module Queues
-import Chance
+import Philox
 
 /// How many things a queue holds. It is one choice for all, because a type cannot take a number, and what a queue of
 /// another size needs is an array, a count and the few lines below.
@@ -104,7 +104,7 @@ property(seed: u32x2, held: u32 in 0..=capacity) {
   var came: u32 in 0..=200 = held
   for i in 0..held { q.push(Order(unit = i, weight = 9)) }
   for step in 0..64 {
-    let draw = Chance.philox(counter = (step, 0, 0, 0), key = seed)
+    let draw = Philox.block(counter = (step, 0, 0, 0), key = seed)
     let count = came - left else { return false }
     // Of 16 steps about as many bring one as take one, and which are more depends on the seed.
     let kind = draw.x % 16

@@ -1,0 +1,453 @@
+# What in our .puck files stands for what in the official sources, where our code does not say so itself. Names only: what they are worth stays in the
+# sources. The tool reads the foreign functions of each file by itself, with the names that symbol(...) and host.sym(...) look up.
+#
+# headers <system> ...              what C headers are read, in order. -NAME=value defines a macro.
+# file <system> <path>              the lines after it are about this file.
+# function <ours> = <real>; ...     the official name of a function whose name the code does not show, or the type of one that the system calls.
+# function <ours> = none, <why>     nothing is compared.
+# struct <ours> = <real> : <our member>=<real member> ...
+# longer ...                         the same for one whose last member goes on past the struct of the source.
+# number <sum> : <code>             the number in <> in this piece of our code is the sum of these constants, sizeof(X) and offsets X.member.
+# room <sum> : <code>               the same for a buffer, which may be larger.
+# left <what> : <why>               what is not compared, with the reason.
+
+headers windows -UNICODE -SECURITY_WIN32 winsock2.h ws2tcpip.h windows.h bcrypt.h wintrust.h softpub.h xinput.h d3dkmthk.h vulkan/vulkan_core.h vulkan/vulkan_win32.h
+
+file windows src/stub/win/os.puck
+function thread_start = LPTHREAD_START_ROUTINE
+function exception_raised = PVECTORED_EXCEPTION_HANDLER
+function console_quit = PHANDLER_ROUTINE
+function session_proc = WNDPROC
+longer Renaming = FILE_RENAME_INFO : replaces=ReplaceIfExists folder=RootDirectory bytes=FileNameLength name=FileName
+struct FoundFile = WIN32_FIND_DATAW : attributes=dwFileAttributes times=ftCreationTime sizes=nFileSizeHigh name=cFileName short_name=cAlternateFileName
+struct WindowClass = WNDCLASSW : style=style procedure=lpfnWndProc extra=cbClsExtra instance=hInstance icon=hIcon cursor=hCursor background=hbrBackground menu=lpszMenuName name=lpszClassName
+number STD_OUTPUT_HANDLE : const standard_output: u32 = <0xFFFFFFF5>
+number STD_ERROR_HANDLE : const standard_error: u32 = <0xFFFFFFF4>
+number STD_INPUT_HANDLE : GetStdHandle(which = <0xFFFFFFF6>)
+number MB_ICONERROR : style = <16>)
+number FILE_ATTRIBUTE_NORMAL : disposition = disposition, flags = <0x80>)
+number GENERIC_READ : fn open_read(path: ptr) -> u64 { return opened(path = path, access = <0x80000000>
+number FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE : access = 0x80000000, share = <7>
+number OPEN_EXISTING : access = 0x80000000, share = 7, disposition = <3>)
+number GENERIC_WRITE : fn open_new(path: ptr) -> u64 { return opened(path = path, access = <0x40000000>
+number CREATE_NEW : access = 0x40000000, share = 0, disposition = <1>)
+number SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_APPEND_DATA : access = <0x100084>, share = 7
+number OPEN_ALWAYS : access = 0x100084, share = 7, disposition = <4>)
+number GENERIC_READ | GENERIC_WRITE : fn open_over(path: ptr) -> u64 { return opened(path = path, access = <0xC0000000>
+number OPEN_ALWAYS : access = 0xC0000000, share = 7, disposition = <4>)
+number GENERIC_READ | GENERIC_WRITE : fn lock_file(path: ptr) -> u64 { return opened(path = path, access = <0xC0000000>
+number OPEN_ALWAYS : access = 0xC0000000, share = 0, disposition = <4>)
+number GENERIC_READ : fn share_file(path: ptr) -> u64 { return opened(path = path, access = <0x80000000>
+number FILE_SHARE_READ : access = 0x80000000, share = <1>
+number OPEN_ALWAYS : access = 0x80000000, share = 1, disposition = <4>)
+number GENERIC_WRITE | DELETE : if flushes then <0x40010000> else
+number DELETE : if flushes then 0x40010000 else <0x10000>
+number FILE_FLAG_WRITE_THROUGH | FILE_ATTRIBUTE_NORMAL : if flushes then <0x80000080> else
+number FileRenameInfo : kind = <3>, information = address(info)
+number FILE_RENAME_INFO.FileName : size = <20> + bytes
+number ERROR_SHARING_VIOLATION : return code == <32> or
+number ERROR_LOCK_VIOLATION : code == 32 or code == <33>
+number ERROR_ACCESS_DENIED : code == 33 or code == <5>
+number ERROR_FILE_NOT_FOUND : return code == <2> or
+number ERROR_PATH_NOT_FOUND : code == 2 or code == <3>
+number FILE_ATTRIBUTE_DIRECTORY : is_directory = found.attributes & <0x10>
+number ERROR_NO_MORE_FILES : let whole = GetLastError() == <18>
+number ERROR_FILENAME_EXCED_RANGE : const too_long: u32 = <206>
+number ERROR_INVALID_NAME : then too_long else <123>)
+number ERROR_ACCESS_DENIED : if GetLastError() != <5>
+number ERROR_DIRECTORY_NOT_SUPPORTED : & 0x10 != 0 then <336> else
+number ERROR_ALREADY_EXISTS : create_dir(path = path) or GetLastError() == <183>
+number MEM_RESERVE | MEM_COMMIT : size = bytes, kind = <0x3000>
+number PAGE_READWRITE : kind = 0x3000, protect = <4>)
+number PAGE_EXECUTE_READ : if executable then <0x20> else 2
+number PAGE_READONLY : if executable then 0x20 else <2>
+number MEM_RELEASE : size = 0, kind = <0x8000>)
+number MEM_RESERVE : size = bytes, kind = <0x2000>
+number PAGE_NOACCESS : kind = 0x2000, protect = <1>)
+number MEM_COMMIT : size = bytes, kind = <0x1000>
+number PAGE_READWRITE : kind = 0x1000, protect = <4>)
+number MEM_DECOMMIT : size = bytes, kind = <0x4000>)
+room sizeof(WSADATA) : data = stack(<512>)
+number AF_INET : socket(family = <2>
+number SOCK_STREAM : socket(family = 2, kind = <1>
+number IPPROTO_TCP : socket(family = 2, kind = 1, protocol = <6>)
+
+number FIONBIO : command = <0x8004667E>
+number sizeof(SOCKADDR_IN) : winsock_connect(s = s, address = to, length = <16>)
+number WSAEWOULDBLOCK : WSAGetLastError() == <10035>
+number SOL_SOCKET : level = <0xFFFF>
+number SO_ERROR : name = <0x1007>
+number sizeof(WSAPOLLFD) : let one = stack(<16>)
+number WSAPOLLFD.events : store(u16, one + <8>
+number POLLOUT : if sends then <0x10> else
+number POLLIN : if sends then 0x10 else <0x300>)
+number BCRYPT_USE_SYSTEM_PREFERRED_RNG : count = length(to), flags = <2>)
+number LOAD_LIBRARY_SEARCH_SYSTEM32 : file = null, flags = <0x800>)
+number STACK_SIZE_PARAM_IS_A_RESERVATION : flags = <0x10000>
+number sizeof(MEMORY_BASIC_INFORMATION) : let information = stack(<48>)
+number sizeof(MEMORY_BASIC_INFORMATION) : information = information, size = <48>)
+number MEMORY_BASIC_INFORMATION.AllocationBase : load(ptr, information + <8>) }
+number THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT : OpenThread(access = <0x1A>
+number sizeof(CONTEXT) : let registers = stack(<1232>)
+number CONTEXT.ContextFlags : store(u32, registers + <48>
+number CONTEXT_CONTROL : store(u32, registers + 48, <0x100001>)
+number CONTEXT.Rsp : const stack_pointer_at: u64 = <152>
+number CONTEXT.Rip : const instruction_pointer_at: u64 = <248>
+number PROCESS_POWER_THROTTLING_CURRENT_VERSION : store(u32, throttling, <1>)
+number PROCESS_POWER_THROTTLING_STATE.ControlMask : store(u32, throttling + <4>
+number PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION : store(u32, throttling + 4, <4>)
+number ProcessPowerThrottling : class = <4>, information = throttling
+number sizeof(PROCESS_POWER_THROTTLING_STATE) : information = throttling, size = <12>)
+number INFINITE : if timeout == greatest(u64) then <0xFFFFFFFF>
+number ERROR_TIMEOUT : GetLastError() != <1460>
+number sizeof(STARTUPINFOW) : let startup = stack(<104>)
+number sizeof(STARTUPINFOW) : store(u32, startup, <104>)
+number STARTUPINFOW.dwFlags : store(u32, startup + <60>
+number STARTF_USESTDHANDLES : store(u32, startup + 60, <0x100>)
+number STARTUPINFOW.hStdInput : store(ptr, startup + <80>
+number STARTUPINFOW.hStdOutput : store(ptr, startup + <88>
+number STARTUPINFOW.hStdError : store(ptr, startup + <96>
+number sizeof(PROCESS_INFORMATION) : let information = stack(<24>)
+number PROCESS_INFORMATION.hThread : CloseHandle(handle = load(ptr, information + <8>))
+number SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX : SetErrorMode(mode = <3>)
+number INFINITE : handle = process, milliseconds = <0xFFFFFFFF>)
+number INFINITE : handle = event, milliseconds = <0xFFFFFFFF>)
+number WAIT_OBJECT_0 : milliseconds = 0xFFFFFFFF) == <0>
+number TRUST_E_NOSIGNATURE : const unsigned: u32 = <0x800B0100>
+number TRUST_E_PROVIDER_UNKNOWN : if verify == null { return <0x800B0001> }
+number TRUST_E_SUBJECT_FORM_UNKNOWN : if path_units(path, name) == 0 { return <0x800B0003> }
+number TRUST_E_SUBJECT_FORM_UNKNOWN : own_path(to = stack([u8; 1024])) else { return <0x800B0003> }
+number sizeof(WINTRUST_FILE_INFO) : let file = stack(<32>)
+number sizeof(WINTRUST_FILE_INFO) : store(u64, file, <32>)
+number WINTRUST_FILE_INFO.pcwszFilePath : store(ptr, file + <8>
+number sizeof(WINTRUST_DATA) : let data = stack(<88>)
+number sizeof(WINTRUST_DATA) : store(u32, data, <88>)
+number WINTRUST_DATA.dwUIChoice : store(u32, data + <24>, 2)
+number WTD_UI_NONE : store(u32, data + 24, <2>)
+number WINTRUST_DATA.dwUnionChoice : store(u32, data + <32>, 1)
+number WTD_CHOICE_FILE : store(u32, data + 32, <1>)
+number WINTRUST_DATA.pFile : store(ptr, data + <40>
+number WINTRUST_DATA.dwStateAction : store(u32, data + <48>, 1)
+number WTD_STATEACTION_VERIFY : store(u32, data + 48, <1>)
+number WINTRUST_DATA.dwProvFlags : store(u32, data + <72>
+number WTD_CACHE_ONLY_URL_RETRIEVAL | WTD_REVOCATION_CHECK_NONE : store(u32, data + 72, <0x1010>)
+number WTD_STATEACTION_CLOSE : store(u32, data + 48, <2>)
+number EXCEPTION_ACCESS_VIOLATION : access_violation = <0xC0000005>
+number EXCEPTION_IN_PAGE_ERROR : in_page_error = <0xC0000006>
+number EXCEPTION_ILLEGAL_INSTRUCTION : illegal_instruction = <0xC000001D>
+number EXCEPTION_INT_DIVIDE_BY_ZERO : integer_divide_by_zero = <0xC0000094>
+number EXCEPTION_INT_OVERFLOW : integer_overflow = <0xC0000095>
+number EXCEPTION_PRIV_INSTRUCTION : privileged_instruction = <0xC0000096>
+number EXCEPTION_POINTERS.ContextRecord : let registers = load(ptr, given + <8>)
+number EXCEPTION_RECORD.ExceptionAddress : load(ptr, record + <16>)
+number EXCEPTION_RECORD.ExceptionInformation[1] : load(ptr, record + <40>)
+number EXCEPTION_CONTINUE_EXECUTION : return <-1> }
+number EXCEPTION_CONTINUE_SEARCH : report_fault(fault = &fault) } return <0> }
+number WM_ENDSESSION : if message == <0x16> {
+number WM_CLOSE : if message == <0x10> {
+number sizeof(MSG) : let message = stack(<48>)
+number EXCEPTION_NONCONTINUABLE : RaiseException(code = u32(exception), flags = <1>
+left generic_verify : a GUID of WINTRUST_ACTION_GENERIC_VERIFY_V2, held against softpub.h by eye
+left 116444736000000000 : the ticks from 1601 to 1970, which no source names
+
+file windows src/os/win/win.puck
+struct Class = WNDCLASSW : style=style procedure=lpfnWndProc extra=cbClsExtra instance=hInstance icon=hIcon cursor=hCursor background=hbrBackground menu=lpszMenuName name=lpszClassName
+struct Posted = MSG : window=hwnd message=message wide=wParam long=lParam time=time x=pt.x y=pt.y
+struct Pad = XINPUT_GAMEPAD : buttons=wButtons triggers=bLeftTrigger axes=sThumbLX
+struct PadState = XINPUT_STATE : packet=dwPacketNumber pad=Gamepad
+struct Abilities = XINPUT_CAPABILITIES : type=Type subtype=SubType flags=Flags pad=Gamepad motors=Vibration
+struct MonitorInfo = MONITORINFOEXW : size=cbSize whole=rcMonitor work=rcWork flags=dwFlags device=szDevice
+struct Path = DISPLAYCONFIG_PATH_INFO : adapter=sourceInfo.adapterId source=sourceInfo.id place=sourceInfo.modeInfoIdx kind=targetInfo.outputTechnology turned=targetInfo.rotation scaled=targetInfo.scaling rate=targetInfo.refreshRate.Numerator rate_of=targetInfo.refreshRate.Denominator order=targetInfo.scanLineOrdering available=targetInfo.targetAvailable status=targetInfo.statusFlags flags=flags
+struct Mode = DISPLAYCONFIG_MODE_INFO : head=infoType across=targetMode.targetVideoSignalInfo.activeSize.cx shown=targetMode.targetVideoSignalInfo.activeSize.cy whole_across=targetMode.targetVideoSignalInfo.totalSize.cx lines=targetMode.targetVideoSignalInfo.totalSize.cy standard=targetMode.targetVideoSignalInfo.videoStandard order=targetMode.targetVideoSignalInfo.scanLineOrdering
+struct SourceName = DISPLAYCONFIG_SOURCE_DEVICE_NAME : type=header.type size=header.size adapter=header.adapterId source=header.id device=viewGdiDeviceName
+struct Adapter = D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME : device=DeviceName handle=hAdapter id=AdapterLuid source=VidPnSourceId
+struct Scan = D3DKMT_GETSCANLINE : adapter=hAdapter source=VidPnSourceId in_blank=InVerticalBlank line=ScanLine
+struct SurfaceInfo = VkWin32SurfaceCreateInfoKHR : type=sType next=pNext flags=flags instance=hinstance window=hwnd
+number WM_SIZE : size = <0x5>
+number WM_SETFOCUS : focus_got = <0x7>
+number WM_KILLFOCUS : focus_lost = <0x8>
+number WM_CLOSE : close = <0x10>
+number WM_DISPLAYCHANGE : display_changed = <0x7E>
+number WM_NCCREATE : creating = <0x81>
+number WM_KEYDOWN : key_down = <0x100>
+number WM_KEYUP : key_up = <0x101>
+number WM_CHAR : character = <0x102>
+number WM_SYSKEYDOWN : system_key_down = <0x104>
+number WM_SYSKEYUP : system_key_up = <0x105>
+number WM_SYSCOMMAND : command = <0x112>
+number WM_TIMER : timer = <0x113>
+number WM_MOUSEMOVE : mouse_moved = <0x200>
+number WM_LBUTTONDOWN : left_down = <0x201>
+number WM_LBUTTONUP : left_up = <0x202>
+number WM_RBUTTONDOWN : right_down = <0x204>
+number WM_RBUTTONUP : right_up = <0x205>
+number WM_MBUTTONDOWN : middle_down = <0x207>
+number WM_MBUTTONUP : middle_up = <0x208>
+number WM_MOUSEWHEEL : wheel = <0x20A>
+number WM_XBUTTONDOWN : extra_down = <0x20B>
+number WM_XBUTTONUP : extra_up = <0x20C>
+number WM_MOUSEHWHEEL : wheel_across = <0x20E>
+number WM_ENTERMENULOOP : menu_begins = <0x211>
+number WM_EXITMENULOOP : menu_ends = <0x212>
+number WM_CAPTURECHANGED : mouse_lost = <0x215>
+number WM_ENTERSIZEMOVE : drag_begins = <0x231>
+number WM_EXITSIZEMOVE : drag_ends = <0x232>
+number WS_OVERLAPPEDWINDOW : const style: u32 = <0x00CF0000>
+number CW_USEDEFAULT : const default_place: i32 = <-2147483648>
+number MK_LBUTTON : const mouse_flags: [u64] = [<0x1>
+number MK_RBUTTON : const mouse_flags: [u64] = [0x1, <0x2>
+number MK_MBUTTON : const mouse_flags: [u64] = [0x1, 0x2, <0x10>
+number MK_XBUTTON1 : const mouse_flags: [u64] = [0x1, 0x2, 0x10, <0x20>
+number MK_XBUTTON2 : const mouse_flags: [u64] = [0x1, 0x2, 0x10, 0x20, <0x40>
+number GWLP_USERDATA : const own_data: i32 = <-21>
+number GCW_ATOM : const own_class: i32 = <-32>
+number DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 : const per_monitor: u64 = <0xFFFFFFFFFFFFFFFC>
+number IDC_ARROW : let arrow = ptr(u64(<32512>))
+number SW_SHOW : how = <5>)
+number SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE : flags = <0x16>
+number VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR : info.type = <1000009000>
+number PM_REMOVE : window = s.window, remove = <1>)
+number PM_NOREMOVE : window = null, remove = <0>)
+number VK_LSHIFT : if code >= <0xA0>
+number VK_RMENU : and code <= <0xA5>
+number SC_KEYMENU : wide & 0xFFF0 == <0xF100>
+number XINPUT_DEVTYPE_GAMEPAD : return can.type == <1>
+number XINPUT_GAMEPAD_A : can.pad.buttons & <0x1000>
+number MONITOR_DEFAULTTONEAREST : window = s.window, otherwise = <2>)
+number sizeof(MONITORINFOEXW) : info.size = <104>
+number QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE : flags = <0x12>
+number DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME : from.type = <1>
+number sizeof(DISPLAYCONFIG_SOURCE_DEVICE_NAME) : from.size = <84>
+left Path.desktop_mode and Path.target_mode : the two halves of bit fields in DISPLAYCONFIG_PATH_TARGET_INFO.modeInfoIdx, which have no offset
+function proc = vkGetInstanceProcAddr
+function nvidia_query = none, NVIDIA's header is not on this PC
+function nvidia_start = none, NVIDIA's header is not on this PC
+function nvidia_display = none, NVIDIA's header is not on this PC
+function nvidia_refresh = none, NVIDIA's header is not on this PC
+left Varying : NVIDIA's header is not on this PC
+
+file windows src/std/memory/pages.puck
+function virtual_alloc = VirtualAlloc
+function virtual_free = VirtualFree
+function mmap = none, a function of Linux
+function mprotect = none, a function of Linux
+function madvise = none, a function of Linux
+function munmap = none, a function of Linux
+number MEM_COMMIT : const mem_commit: u32 = <0x1000>
+number MEM_RESERVE : const mem_reserve: u32 = <0x2000>
+number MEM_DECOMMIT : const mem_decommit: u32 = <0x4000>
+number MEM_RELEASE : const mem_release: u32 = <0x8000>
+number PAGE_NOACCESS : const page_noaccess: u32 = <1>
+number PAGE_READWRITE : const page_readwrite: u32 = <4>
+
+file windows src/std/text/systemerrors.puck
+number ERROR_FILE_NOT_FOUND : <2> { no_file } 3
+number ERROR_PATH_NOT_FOUND : 2 { no_file } <3>
+number ERROR_TOO_MANY_OPEN_FILES : <4> { too_many }
+number ERROR_ACCESS_DENIED : <5> { "no permission, or
+number ERROR_NOT_ENOUGH_MEMORY : <8>, 14 { no_memory }
+number ERROR_OUTOFMEMORY : 8, <14> { no_memory }
+number ERROR_NOT_SAME_DEVICE : <17> { elsewhere }
+number ERROR_WRITE_PROTECT : <19> { read_only }
+number ERROR_NOT_READY : <21> { "that disk is not ready" }
+number ERROR_SHARING_VIOLATION : <32>, 33, 1224 { is_held }
+number ERROR_LOCK_VIOLATION : 32, <33>, 1224 { is_held }
+number ERROR_USER_MAPPED_FILE : 32, 33, <1224> { is_held }
+number ERROR_HANDLE_DISK_FULL : <39>, 112 { no_room }
+number ERROR_DISK_FULL : 39, <112> { no_room }
+number ERROR_FILE_EXISTS : <80>, 183 { is_there }
+number ERROR_ALREADY_EXISTS : 80, <183> { is_there }
+number ERROR_INVALID_NAME : <123> { "that is no name
+number ERROR_DIR_NOT_EMPTY : <145> { is_full }
+number ERROR_FILENAME_EXCED_RANGE : <206> { too_long }
+number ERROR_DIRECTORY_NOT_SUPPORTED : <336> { is_folder }
+number ERROR_DISK_QUOTA_EXCEEDED : <1295> { no_quota }
+
+headers linux -_GNU_SOURCE=1 unistd.h fcntl.h errno.h dirent.h dlfcn.h poll.h pthread.h sched.h signal.h time.h ucontext.h stdio.h stdlib.h netinet/in.h sys/file.h sys/inotify.h sys/ioctl.h sys/mman.h sys/random.h sys/socket.h sys/stat.h sys/syscall.h sys/vfs.h sys/wait.h linux/futex.h linux/input.h linux/magic.h drm/drm.h drm/drm_mode.h vulkan/vulkan_core.h -xcb_connection_t=void -xcb_window_t=unsigned -xcb_visualid_t=unsigned vulkan/vulkan_xcb.h
+
+file linux src/stub/linux/os.puck
+function thread_start = void *(*)(void *)
+function quit_signal = __sighandler_t
+function fault_signal = void (*)(int, siginfo_t *, void *)
+function stop_signal = void (*)(int, siginfo_t *, void *)
+function earlier_action = void (*)(int, siginfo_t *, void *)
+struct Action = struct sigaction : handler=sa_handler waiting=sa_mask flags=sa_flags restorer=sa_restorer
+number O_RDONLY | O_CLOEXEC : fn open_read(path: ptr) -> u64 { return handle(descriptor = sys_open(path, <0x80000>
+number O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC : sys_open(path, <0x800C1>, 420)
+number O_CREAT | O_APPEND | O_WRONLY | O_CLOEXEC : sys_open(path, <0x80441>, 420)
+number O_CREAT | O_RDWR | O_CLOEXEC : sys_open(path, <0x80042>, 420)
+number O_RDWR | O_CLOEXEC : sys_open(path, <0x80002>)
+number O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC : sys_open(path, <0x800C2>, 420)
+number O_RDONLY | O_DIRECTORY | O_CLOEXEC : let directory = sys_open(path, <0x90000>)
+number SYS_statx : sys_syscall(<332>, fd(of = file)
+number AT_EMPTY_PATH : nothing, <0x1000>, 1, told
+number STATX_TYPE : nothing, 0x1000, <1>, told
+number struct statx.stx_mode : load(u16, told + <28>)
+number S_IFMT : load(u16, told + 28) & <0xF000>
+number S_IFDIR : load(u16, told + 28) & 0xF000 == <0x4000>
+number EISDIR : store(i32, sys_errno(), <21>)
+number SEEK_END : whence = <2>)
+number SEEK_SET : whence = <0>)
+number EAGAIN : fn in_use() -> bool { return errno() == <11> }
+number LOCK_EX | LOCK_NB : operation = <6>)
+number LOCK_SH | LOCK_NB : operation = <5>)
+number EEXIST : fresh < 0 and errno() == <17>
+number ENOLCK : return code == <37> or
+number ENOSYS : code == 37 or code == <38>
+number EOPNOTSUPP : code == 37 or code == 38 or code == <95>
+number ENOENT : return code == <2> or
+number ENOTDIR : code == 2 or code == <20>
+number EINVAL : return code == <22> or
+number ENOSYS : code == 22 or code == <38>
+number EOPNOTSUPP : code == 22 or code == 38 or code == <95>
+number struct dirent.d_type : load(u8, found + <18>)
+number DT_DIR : load(u8, found + 18) == <4>
+number struct dirent.d_name : does(name = found + <19>
+number EEXIST : create_dir(path = path) or errno() == <17>
+number PROT_READ | PROT_WRITE : length = 4096, protection = <3>)
+number MAP_PRIVATE | MAP_ANONYMOUS : protection = 3, flags = <0x22>)
+number PROT_READ | PROT_WRITE : return mapped(bytes = bytes, protection = <3>
+number PROT_READ | PROT_EXEC : if executable then <5> else 1
+number PROT_READ : if executable then 5 else <1>
+number PROT_NONE : return mapped(bytes = bytes, protection = <0>
+number MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE : protection = 0, flags = <0x4022>)
+number PROT_READ | PROT_WRITE : length = bytes, protection = <3>) == 0
+number MADV_DONTNEED : advice = <4>)
+number PROT_NONE : let _ = sys_mprotect(address = at, length = bytes, protection = <0>)
+number O_CLOEXEC : sys_pipe2(fds = ends, flags = <0x80000>)
+number ENAMETOOLONG : const too_long: u32 = <36>
+number EINTR : while waited < 0 and errno() == <4>
+number AF_INET : sys_socket(family = <2>
+number SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC : kind = <0x80801>
+number IPPROTO_TCP : protocol = <6>)
+number sizeof(struct sockaddr_in) : address = to, length = <16>)
+number EAGAIN : fn unfinished() -> bool { return errno() == <11>
+number EINPROGRESS : errno() == 11 or errno() == <115>
+number SOL_SOCKET : level = <1>, name = 4
+number SO_ERROR : level = 1, name = <4>
+number sizeof(struct pollfd) : let one = stack(<8>)
+number struct pollfd.events : store(u16, one + <4>
+number POLLOUT : if sends then <4> else 1)
+number POLLIN : if sends then 4 else <1>)
+number EINTR : got < 0 and errno() != <4>
+number MSG_NOSIGNAL : flags = <0x4000>)
+number CLOCK_MONOTONIC : sys_clock_gettime(clock = <1>
+number CLOCK_REALTIME : sys_clock_gettime(clock = <0>
+number sizeof(struct timespec) : let time = stack(<16>) sys_clock_gettime(clock = 1
+number struct timespec.tv_nsec : load(i64, time + <8>)
+number struct timespec.tv_nsec : store(i64, time + <8>, i64(
+number struct timespec.tv_nsec : store(i64, time + <8>, timeout
+number RTLD_NOW : sys_dlopen(name = library, flags = <2>)
+room sizeof(pthread_attr_t) : let attributes = stack(<64>)
+number sizeof(pthread_t) : let id = stack(<8>)
+number FUTEX_WAIT_PRIVATE : sys_syscall(futex, at, <128>, expected
+number FUTEX_WAKE_PRIVATE : sys_syscall(futex, at, <129>, min
+number EAGAIN : return if errno() == <11> then .differed
+number ETIMEDOUT : errno() == <110> then .late
+number SYS_sched_getaffinity : sys_syscall(<204>, 0
+number SYS_futex : const futex: i64 = <202>
+number siginfo_t.si_addr : load(ptr, information + <16>)
+number ucontext_t.uc_mcontext.gregs[REG_RSP] : const stack_pointer_at: u64 = <160>
+number ucontext_t.uc_mcontext.gregs[REG_RIP] : const instruction_pointer_at: u64 = <168>
+number SA_SIGINFO : const with_information: u32 = <4>
+number SA_RESTART : const restart_calls: u32 = <0x10000000>
+number SIGUSR1 : const stop_request: i32 = <10>
+number SIGILL : const illegal_instruction: i32 = <4>
+number SIGFPE : const arithmetic_exception: i32 = <8>
+number SIGSEGV : const segmentation_fault: i32 = <11>
+number SIGBUS : segmentation_fault, <7>]
+number SIGTERM : const quits: [i32] = [<15>
+number SIGINT : const quits: [i32] = [15, <2>
+number SIGHUP : const quits: [i32] = [15, 2, <1>]
+
+file linux src/os/linux/linux.puck
+function vk_get_instance_proc_addr = vkGetInstanceProcAddr
+function xcb_reply = xcb_intern_atom_reply; xcb_translate_coordinates_reply; xcb_get_atom_name_reply; xcb_randr_get_monitors_reply
+struct InputEvent = struct input_event : seconds=time.tv_sec micros=time.tv_usec type=type code=code value=value
+struct InputId = struct input_id : bus=bustype vendor=vendor product=product version=version
+struct Axis = struct input_absinfo : value=value low=minimum high=maximum fuzz=fuzz flat=flat resolution=resolution
+struct Resources = struct drm_mode_card_res : frames=fb_id_ptr crtcs=crtc_id_ptr connectors=connector_id_ptr encoders=encoder_id_ptr counts=count_fbs sizes=min_width
+struct Connector = struct drm_mode_get_connector : lists=encoders_ptr counts=count_modes encoder=encoder_id id=connector_id rest=connector_type
+struct Encoder = struct drm_mode_get_encoder : id=encoder_id type=encoder_type crtc=crtc_id crtcs=possible_crtcs clones=possible_clones
+struct Mode = struct drm_mode_modeinfo : khz=clock shown=hdisplay sync=hsync_start across=htotal skew=hskew lines=vdisplay line_sync=vsync_start down=vtotal scans=vscan rate=vrefresh flags=flags type=type name=name
+struct Crtc = struct drm_mode_crtc : connectors=set_connectors_ptr count=count_connectors id=crtc_id frame=fb_id x=x y=y gamma=gamma_size valid=mode_valid mode=mode
+struct Properties = struct drm_mode_obj_get_properties : ids=props_ptr values=prop_values_ptr count=count_props of=obj_id kind=obj_type
+struct Property = struct drm_mode_get_property : values=values_ptr blobs=enum_blob_ptr id=prop_id flags=flags name=name counts=count_values
+struct Blank = union drm_wait_vblank : type=reply.type sequence=reply.sequence seconds=reply.tval_sec micros=reply.tval_usec
+struct XcbSurface = VkXcbSurfaceCreateInfoKHR : type=sType next=pNext flags=flags connection=connection window=window
+number EV_SYN : syn = <0>
+number EV_KEY : syn = 0 key = <1>
+number EV_ABS : absolute = <3>
+number EVIOCGBIT(0, 8) : const get_types: u64 = <0x80084520>
+number EVIOCGBIT(EV_ABS, 8) : const get_axes: u64 = <0x80084523>
+number EVIOCGBIT(EV_KEY, 96) : const get_keys: u64 = <0x80604521>
+number EVIOCGID : const get_id: u64 = <0x80084502>
+number EVIOCGABS(0) : const get_axis: u64 = <0x80184540>
+number IN_CREATE | IN_ATTRIB : const added: u32 = <0x104>
+number IN_DELETE : const removed: u32 = <0x200>
+number BTN_SOUTH : const south: u32 = <0x130>
+number ABS_X : const axes: [u32] = [<0>
+number ABS_Y : const axes: [u32] = [0, <1>
+number ABS_RX : const axes: [u32] = [0, 1, <3>
+number ABS_RY : const axes: [u32] = [0, 1, 3, <4>]
+number DRM_IOCTL_MODE_GETRESOURCES : const get_resources: u64 = <0xC04064A0>
+number DRM_IOCTL_MODE_GETCRTC : const get_crtc: u64 = <0xC06864A1>
+number DRM_IOCTL_MODE_GETENCODER : const get_encoder: u64 = <0xC01464A6>
+number DRM_IOCTL_MODE_GETCONNECTOR : const get_connector: u64 = <0xC05064A7>
+number DRM_IOCTL_MODE_GETPROPERTY : const get_property: u64 = <0xC04064AA>
+number DRM_IOCTL_MODE_OBJ_GETPROPERTIES : const get_properties: u64 = <0xC02064B9>
+number DRM_IOCTL_WAIT_VBLANK : const wait_blank: u64 = <0xC018643A>
+number DRM_MODE_OBJECT_CRTC : const kind_crtc: u32 = <0xCCCCCCCC>
+number DRM_MODE_FLAG_INTERLACE : const interlaced: u32 = <0x10>
+number DRM_MODE_FLAG_DBLSCAN : const doubled: u32 = <0x20>
+number VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR : const type_xcb_surface: u32 = <1000005000>
+number sizeof(struct input_event) : got / <24>, 0, 32
+number sizeof(struct inotify_event) : length(rest) >= <16>
+number struct inotify_event.mask : load(u32, rest[<4>..8])
+number struct inotify_event.len : load(u32, rest[<12>..16])
+number struct inotify_event.name : let name = rest[<16>..]
+number IN_NONBLOCK | IN_CLOEXEC : inotify_init1"), flags = <0x80800>)
+number O_RDONLY | O_NONBLOCK | O_CLOEXEC : n = device, flags = <0x80800>)
+number O_RDWR | O_CLOEXEC : n = i, flags = <0x80002>)
+number O_RDONLY | O_CLOEXEC : address(path.to), flags = <0x80000>)
+number _DRM_VBLANK_RELATIVE : ask.type = <1> |
+number _DRM_VBLANK_HIGH_CRTC_SHIFT : (w.pipe & 31) << <1>)
+left what goes over the wire of X11 : xproto.h and randr.h of xcb are not on this PC
+
+file linux src/std/memory/pages.puck
+function virtual_alloc = none, a function of Windows
+function virtual_free = none, a function of Windows
+function mmap = mmap
+function mprotect = mprotect
+function madvise = madvise
+function munmap = munmap
+number PROT_NONE : const prot_none: i32 = <0>
+number PROT_READ : const prot_read: i32 = <1>
+number PROT_WRITE : const prot_write: i32 = <2>
+number MAP_PRIVATE : const map_private: i32 = <2>
+number MAP_ANONYMOUS : const map_anonymous: i32 = <0x20>
+number MAP_NORESERVE : const map_noreserve: i32 = <0x4000>
+number MADV_DONTNEED : const madv_dontneed: i32 = <4>
+
+file linux src/std/text/systemerrors.puck
+number EPERM : <1>, 13 { no_permission }
+number EACCES : 1, <13> { no_permission }
+number ENOENT : <2> { no_file } 5
+number EIO : 2 { no_file } <5>
+number EAGAIN : <11> { is_held }
+number ENOMEM : <12> { no_memory }
+number EBUSY : <16> { "it is busy" }
+number EEXIST : <17> { is_there }
+number EXDEV : <18> { elsewhere }
+number ENOTDIR : <20> { "a part of
+number EISDIR : <21> { is_folder }
+number ENFILE : <23>, 24 { too_many }
+number EMFILE : 23, <24> { too_many }
+number ETXTBSY : <26> { "it is a program
+number EFBIG : <27> { "it is too large
+number ENOSPC : <28> { no_room }
+number EROFS : <30> { read_only }
+number ENAMETOOLONG : <36> { too_long }
+number ENOTEMPTY : <39> { is_full }
+number ELOOP : <40> { "its links
+number EDQUOT : <122> { no_quota }

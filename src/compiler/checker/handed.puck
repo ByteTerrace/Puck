@@ -180,6 +180,10 @@ export positional fn call(
 ) -> Checking.Found {
   let to = c.functions.get(at) else { return Checking.Found() }
   let body = c.body_of(at)
+  // What was tried and thrown away has left its nodes there.
+  c.called_at.truncate(c.calls.count)
+  for _ in c.called_at.count..c.calls.count { c.kept.push(&c.called_at, 0) }
+  c.kept.push(&c.called_at, node)
   c.kept.push(&c.calls, body)
   Opens.compares(&c, at, node)
   Imports.use(&c, body)
@@ -363,6 +367,17 @@ export positional fn params(c: &Checking.Checking, one: Checking.Block) -> [u32]
   return one.params.of(c.block_values.used()) else []
 }
 
+// Whether [value] was made in front of the block that begins with the value [first]. One that was made while the block
+// was walked counts where it stands.
+positional fn is_around(c: &Checking.Checking, value: u32, first: u32) -> bool {
+  var at = value
+  for k in 0..c.lates.count {
+    let one = c.lates.get(c.lates.count - 1 - k) else { break }
+    if one.value == at { at = one.beside }
+  }
+  return at < first
+}
+
 // A value around some blocks that one of them reads, and the local that it is.
 struct Outer { value: u32 local: u32 = nowhere }
 
@@ -381,7 +396,7 @@ export positional fn share(c: &Checking.Checking, from: u32, end: u32) {
     while walk.at != nowhere bound nowhere {
       for v in code.reads(walk.at) {
         let value = code.stand(v)
-        if value < one.first and not any(for other in found.used() { other.value == value }) {
+        if is_around(&c, value, one.first) and not any(for other in found.used() { other.value == value }) {
           code.room.push(&found, Outer(value = value))
         }
       }
@@ -456,7 +471,7 @@ positional fn take(c: &Checking.Checking, nth: u32, outer: [Outer], locals: [u32
         let at = u64(span.at) + k
         let own = code.operands.used()[at] else { break }
         let value = code.stand(own)
-        if value >= one.first { continue }
+        if not is_around(&c, value, one.first) { continue }
         for it in outer {
           if it.value == value {
             let param = c.block_values.get(shared + it.local) else nowhere

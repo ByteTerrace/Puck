@@ -23,7 +23,6 @@
 ///
 /// Where the run needs an answer it stops with the question, and [answer] lets it go on.
 module Interpreter
-import Chance
 import Evaluator
 import Floats
 import Foresight
@@ -34,6 +33,8 @@ import Lists
 import Memory
 import Pir
 import Spans
+import Spreads
+import SplitMix64
 import Views
 
 /// Where what an address can name begins: the buffers of `stack`, the tables by where each lies in [Pir.Module.data],
@@ -74,6 +75,9 @@ export struct Seen {
   wrong: u64 = 0
   guesses: u64 = 0  // For each way that a condition went the last five times what to expect next, in two bits.
   before: u32 = 0   // That way.
+  least: u32 = 0    // The fewest turns that a loop took, and the most,
+  greatest: u32 = 0
+  spread: u256 = 0  // and how often it took fewer than each of [Spreads.lines] and no fewer than the one before, in 32 bits.
 }
 
 // What the jump alone suggests, by the ways that it went before (Yeh and Patt, Two-Level Adaptive Training Branch
@@ -1284,7 +1288,7 @@ positional fn drawn(kind: Kinds.Kind, draw: u64) -> u128 {
 property(seed: u64) {
   for k in 0..length(tried_ops) {
     let op = tried_ops[k]
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     // The first 13 are for whole numbers alone.
     let kind = tried_kinds[(draw >> 8) % (if k < 13 then 8 else 10)]
     let from = if op == .select then .bool
@@ -1298,13 +1302,13 @@ property(seed: u64) {
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else kind)
     let lanes = stack([
-      drawn(from, Chance.splitmix64(seed = draw, index = 0)),
-      drawn(kind, Chance.splitmix64(seed = draw, index = 1)),
-      drawn(kind, Chance.splitmix64(seed = draw, index = 2))
+      drawn(from, SplitMix64.at(seed = draw, index = 0)),
+      drawn(kind, SplitMix64.at(seed = draw, index = 1)),
+      drawn(kind, SplitMix64.at(seed = draw, index = 2))
     ])
     let numbers = stack([
-      drawn(from, Chance.splitmix64(seed = draw, index = 3)),
-      drawn(from, Chance.splitmix64(seed = draw, index = 4))
+      drawn(from, SplitMix64.at(seed = draw, index = 3)),
+      drawn(from, SplitMix64.at(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
@@ -1338,7 +1342,7 @@ const quick_ops: [Pir.Op] = [
 property(seed: u64) {
   for k in 0..length(quick_ops) {
     let op = quick_ops[k]
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     let is_word = op == .add_carry or op == .subtract_borrow or op == .multiply_wide
     let kind = if is_word then Kinds.Kind.u64
         else if op == .shift_right and draw >> 63 == 1 then .u128
@@ -1357,12 +1361,12 @@ property(seed: u64) {
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else if op == .multiply_wide then .u128 else kind)
     let lanes = stack([u128; 5])
-    lanes[0] = wide_drawn(from, Chance.splitmix64(seed = draw, index = 0))
-    lanes[1] = wide_drawn(kind, Chance.splitmix64(seed = draw, index = 1))
-    lanes[2] = if is_word then draw & 1 else wide_drawn(kind, Chance.splitmix64(seed = draw, index = 2))
+    lanes[0] = wide_drawn(from, SplitMix64.at(seed = draw, index = 0))
+    lanes[1] = wide_drawn(kind, SplitMix64.at(seed = draw, index = 1))
+    lanes[2] = if is_word then draw & 1 else wide_drawn(kind, SplitMix64.at(seed = draw, index = 2))
     let numbers = stack([
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 3)),
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 4))
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 3)),
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
@@ -1399,7 +1403,7 @@ const broad_ops: [Pir.Op] = [
 property(seed: u64) {
   for k in 0..length(broad_ops) {
     let op = broad_ops[k]
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     // The first seven are for words, and the first three for half ones too. The last two kinds are only compared or have
     // their bits put together.
     let takes_all = op.within(.bits_and, .bits_xor) or op.is_comparison() or op == .prove
@@ -1414,13 +1418,13 @@ property(seed: u64) {
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else if k == 3 or k == 4 then .u128 else kind)
     let lanes = stack([
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 0)),
-      wide_drawn(kind, Chance.splitmix64(seed = draw, index = 1)),
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 0)),
+      wide_drawn(kind, SplitMix64.at(seed = draw, index = 1)),
       draw & 1
     ])
     let numbers = stack([
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 3)),
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 4))
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 3)),
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = kind), lanes = lanes[1..2]))
@@ -1451,7 +1455,7 @@ const deep_ops: [Pir.Op] = [
 property(seed: u64) {
   for k in 0..length(deep_ops) {
     let op = deep_ops[k]
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     let is_new = op == .convert or op.within(.narrow, .wrap)
     let to_kind = if is_new then deep_kinds[(draw >> 8) % 6] else .i128
     let from = if op == .multiply_wide then .i64
@@ -1466,14 +1470,14 @@ property(seed: u64) {
     )
     let type = Pir.single(kind = if op.is_comparison() then .bool else to_kind)
     let lanes = stack([
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 0)),
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 1)),
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 0)),
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 1)),
       0
     ])
     if op == .shift_left or op == .shift_right { lanes[1] = (draw >> 40) % 130 }
     let numbers = stack([
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 3)),
-      wide_drawn(from, Chance.splitmix64(seed = draw, index = 4))
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 3)),
+      wide_drawn(from, SplitMix64.at(seed = draw, index = 4))
     ])
     let a = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[0..1]))
     let b = stack(Evaluator.Known(type = Pir.single(kind = from), lanes = lanes[1..2]))
@@ -1496,7 +1500,7 @@ property(seed: u64) {
 positional fn wide_drawn(kind: Kinds.Kind, draw: u64) -> u128 {
   let low = drawn(kind, draw)
   return if (kind == .u128 or kind == .i128) and draw >> 63 == 1
-      then low | (u128(Chance.splitmix64(seed = draw, index = 0)) << 64)
+      then low | (u128(SplitMix64.at(seed = draw, index = 0)) << 64)
       else low
 }
 
@@ -1698,6 +1702,20 @@ positional fn saw(r: &Run, at: u32, part: u64) {
   seen.whole = wrap(seen.whole + r.weight)
 }
 
+// The loop at [at] ended after [turns].
+positional fn saw_turns(r: &Run, at: u32, turns: u64) {
+  let seen = &r.seen[u64(r.first()) + at] else { return }
+  if r.weight != 0 {
+    let own = u32(min(turns, greatest(u32)))
+    seen.least = if seen.whole == 0 then own else min(seen.least, own)
+    seen.greatest = max(seen.greatest, own)
+    if let line = first_position(for line in Spreads.lines where own < line) {
+      if seen.whole < greatest(u32) { seen.spread = wrap(seen.spread + (1u256 << (32 * line))) }
+    }
+  }
+  r.saw(at, turns)
+}
+
 // The current step calls the function in the row [there] through its address.
 positional fn saw_led(r: &Run, there: u32) {
   r.saw(r.now.at, 1)
@@ -1740,7 +1758,18 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
     let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
     step.mean = mean + 1
     step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
+    if step.op == .loop { step.spread = spread_of(did) }
   }
+}
+
+positional fn spread_of(did: Seen) -> Pir.Spread {
+  var made = Pir.Spread(least = did.least, greatest = did.greatest)
+  var fewer: u64 = 0
+  for k in 0..length(Spreads.lines) {
+    fewer = wrap(fewer + u64((did.spread >> (32 * k)) & greatest(u32)))
+    made.below = made.below | (u64(min(u128(fewer) * 255 / max(min(did.whole, greatest(u32)), 1), 255)) << (8 * k))
+  }
+  return made
 }
 
 // ---- Steps
@@ -1811,7 +1840,7 @@ positional fn passes(r: &Run, row: &Row) -> Stop {
         }
         lanes[owner.b] = turns else { return .unknown }
       } else if length(r.seen) != 0 {
-        r.saw(row.owner, wrap(u64(turns)))
+        r.saw_turns(row.owner, wrap(u64(turns)))
       }
     }
     if not goes { copy(lanes, sources, row.sources, owner.to) }

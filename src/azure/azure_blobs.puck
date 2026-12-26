@@ -28,7 +28,6 @@ import Jobs
 import Lists
 import Secrets
 import Storage
-import Surroundings
 import Texts
 import Trusted
 import Urls
@@ -393,7 +392,7 @@ positional fn make(j: &Jobs.Job, s: &Service) -> bool {
 positional fn begin(j: &Jobs.Job, c: &Storage.Call) -> bool {
   if not is_named(&j, &c) { return false }
   let bytes = stack([u8; 8])
-  if not Surroundings.random(bytes) { return j.fail(.unsupported, ["the system gives no random numbers"]) }
+  if not j.random(bytes) { return false }
   c.upload = j.room.hex(bytes)
   return true
 }

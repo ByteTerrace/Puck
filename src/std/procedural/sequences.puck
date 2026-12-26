@@ -1,0 +1,237 @@
+/// Points that lie more evenly than chance would have them: each number of a sequence falls into the greatest gap that
+/// the ones before it left.
+///
+/// All of them are functions of an index and keep no state, and give uniform words, as draws are. So they take the
+/// place of draws in [Random], [Weights] and [Directions]: a rare thing that comes by [golden] once in ten times comes
+/// 5, 8 or 13 times after the last, and not twice in a row and then for sixty times not at all. Begin at an index of
+/// your own for another sequence: `golden(index = wrap(seed + count))`.
+///
+/// [golden] is the one to take for single numbers and [plastic] for pairs. [sobol] is for sums over an area, since each
+/// 2^m of its points have exactly one in each of 2^m equal boxes, and [scrambled] makes others that keep that. [halton]
+/// goes on to more dimensions with a prime for each. For points in a world take [Scatters].
+module Sequences
+import Bits
+import Lattices
+import Multipliers
+import Primes
+import Random
+
+// The number a in 0..1 with a^(n + 1) + a^n = 1, with 64 bits behind the point: 1 over the golden ratio for one dimension,
+// over the plastic number for two, and so on. The multiples of its first [n] powers leave no large gap (Roberts, "The
+// Unreasonable Effectiveness of Quasirandom Sequences", 2018).
+positional fn even_step(n: u32 in 1..=3) -> u64 {
+  var least: u64 = 0
+  for k in 0..bits(u64) {
+    let tried = least | (1u64 << (bits(u64) - 1 - k))
+    var power = tried
+    for _ in 1..n { power = mul_wide(power, tried) >> bits(u64) }
+    let next: u64 = mul_wide(power, tried) >> bits(u64)
+    if u128(power) + next < 1 << 64 { least = tried }
+  }
+  return least
+}
+
+const two: u64 = even_step(2)
+const three: u64 = even_step(3)
+const two_square: u64 = mul_wide(two, two) >> bits(u64)
+const three_square: u64 = mul_wide(three, three) >> bits(u64)
+const three_cube: u64 = mul_wide(three_square, three) >> bits(u64)
+
+// The powers that Roberts gives, 0.7548776662466927 and 0.5698402909980532, and 0.8191725133961645, 0.6710436067037893
+// and 0.5497004779019703.
+example {
+  even_step(1) == Multipliers.golden or even_step(1) == Multipliers.golden - 1
+  two >> 32 == 0xC13FA9A9 and two_square >> 32 == 0x91E10DA5
+  three >> 32 == 0xD1B54A32 and three_square >> 32 == 0xABC98388 and three_cube >> 32 == 0x8CB92BA7
+}
+
+/// Number [index] of the sequence that lies most evenly on a line: the fractions of the multiples of the golden ratio.
+export positional fn golden(index: u64) -> u32 { return wrap(index * Multipliers.golden) >> 32 }
+
+/// Number [index] of a sequence that lies evenly in a square, by the plastic number.
+export positional fn plastic(index: u64) -> u32x2 {
+  return (u32(wrap(index * two) >> 32), u32(wrap(index * two_square) >> 32))
+}
+
+/// Number [index] of a sequence that lies evenly in a cube.
+export positional fn plastic3(index: u64) -> u32x3 {
+  return (u32(wrap(index * three) >> 32), u32(wrap(index * three_square) >> 32), u32(wrap(index * three_cube) >> 32))
+}
+
+// Where a thing has a tenth of the line, it comes 5, 8 or 13 times after the last, wherever the sequence begins.
+property(from: u64, low: u32 in 0..=3865470566) {
+  var last: u32 = 0
+  var seen = false
+  for k in 0..200 {
+    let there = golden(wrap(from + k))
+    if there < low or there - low >= 429496729 { continue }
+    if seen { k - last == 5 or k - last == 8 or k - last == 13 }
+    last = k
+    seen = true
+  }
+  seen
+}
+
+// How many of [side] times [side] equal boxes of a square have a point: of as many points that chance puts there it is
+// five of eight.
+const side = 16
+fn held(points: fn(index: u32) -> u32x2) -> u32 {
+  let boxes = stack([bool; side * side])
+  for k in 0..side * side {
+    let point = points(index = k)
+    boxes[(point.x >> 28) * side + (point.y >> 28)] = true
+  }
+  return count(for box in boxes where box)
+}
+
+// The least distance between any two of the first 256 points of a square whose sides meet, in parts of 1/16, which is
+// their spacing. For points by chance it is 0.05 on average.
+fn spacing(points: fn(index: u32) -> u32x2) -> fixed64 {
+  var least: u64 = greatest(u64)
+  for a in 0..256 {
+    for b in 0..a {
+      let one = points(index = a)
+      let other = points(index = b)
+      let x: i32 = wrap(i32(one.x - other.x))
+      let y: i32 = wrap(i32(one.y - other.y))
+      least = min(least, u64(i64(x) * x) + u64(i64(y) * y))
+    }
+  }
+  return from_raw(i64(isqrt(least) >> 12))
+}
+
+property(from: u64) {
+  held(points = (index) { plastic(wrap(from + index)) }) >= 200
+  spacing(points = (index) { plastic(wrap(from + index)) }) > 0.4
+}
+
+/// Number [index] of the sequence of Halton for a prime [base]: its digits behind the point, the last one first. Take
+/// another prime for each dimension (Halton, 1960). For 2 it is `sobol(index).x`, and faster there.
+export fn halton(index: u32, base: u32 in 2..=256) -> u32 {
+  var left = index
+  var digits: u64 = 0
+  var scale: u64 = 1
+  while left > 0 bound bits(u32) {
+    // The scale is at most the index times the base.
+    digits = digits * base + left % base else { return greatest(u32) }
+    scale = scale * base else { return greatest(u32) }
+    left = left / base
+  }
+  // Rounded up, so that [Random.below] finds a whole number of parts again.
+  let up = max(scale, 1)
+  return u32(((u128(digits) << bits(u32)) + (up - 1)) / up) else greatest(u32)
+}
+
+example {
+  halton(index = 1, base = 2) == 1 << 31
+      and halton(index = 2, base = 2) == 1 << 30
+      and halton(index = 3, base = 2) == 3 << 30
+  halton(index = 5, base = 3) == u32((7u64 << 32) / 9) + 1
+}
+
+// The first `base^2` have one in each of as many equal parts.
+property(rank: u32 in 0..=5) {
+  let base: u32 in 2..=13 = clamp(Primes.nth(index = rank))
+  let seen = stack([bool; 169])
+  for k in 0..base * base {
+    let there = Random.below(draw = halton(index = k, base = base), n = base * base)
+    seen[there] = true
+  }
+  all(for one in seen[0..base * base] { one })
+}
+
+workload(index: u32 in 0..65536) { halton(index = index, base = 3) }
+
+// Turns the bits of a word around.
+positional fn reversed(x: u32) -> u32 { return u32(Bits.reverse(x = u64(x)) >> bits(u32)) }
+
+/// Number [index] of the first two dimensions of the sequence of Sobol (1967). Of the first 2^m, and of any 2^m that
+/// begin at a multiple of that, each box of the area 1/2^m has exactly one, for each shape of box that halves make.
+export positional fn sobol(index: u32) -> u32x2 {
+  // The matrix of the second dimension is Pascal's triangle, of which only odd and even count. That is a table of 32
+  // columns, or these five steps, each for the same pattern twice as large.
+  var y = index
+  y = y ^ ((y & 0xAAAAAAAA) >> 1)
+  y = y ^ ((y & 0xCCCCCCCC) >> 2)
+  y = y ^ ((y & 0xF0F0F0F0) >> 4)
+  y = y ^ ((y & 0xFF00FF00) >> 8)
+  y = y ^ ((y & 0xFFFF0000) >> 16)
+  return (reversed(index), reversed(y))
+}
+
+// Whether of the first 2^[m] of some points each box of as small an area has one, whatever its shape.
+fn is_even(m: u32 in 0..=8, points: fn(index: u32) -> u32x2) -> bool {
+  for wide in 0..=m {
+    let seen = stack([bool; 256])
+    for k in 0..1u32 << m {
+      let point = points(index = k)
+      let x = if wide == 0 then 0 else point.x >> (32 - wide)
+      let y = if wide == m then 0 else point.y >> (32 - (m - wide))
+      let box = (x << (m - wide)) | y
+      if box >= 256 or seen[box] { return false }
+      seen[box] = true
+    }
+  }
+  return true
+}
+
+example {
+  sobol(0) == (0, 0)
+      and sobol(1) == (1 << 31, 1 << 31)
+      and sobol(2) == (1 << 30, 3 << 30)
+      and sobol(3) == (3 << 30, 1 << 30)
+}
+
+property(m: u32 in 0..=8, block: u32 in 0..65536) {
+  is_even(m = m, points = (index) { sobol(wrap((block << m) + index)) })
+}
+
+/// Puts the numbers of a line in another order that [seed] decides, in which every two neighbouring halves, quarters
+/// and so on trade places or not (Owen, 1995): so what lay evenly does so again. Of the index of a sequence it makes
+/// another one, and of its points others (Burley, "Practical Hash-Based Owen Scrambling", 2020).
+export fn scrambled(x: u32, seed: u32) -> u32 {
+  // The hash of Laine and Karras with the numbers that Vegdahl found ("Building a Better LK Hash", 2021). In it no bit
+  // reaches a lower one, and between two turns no higher one.
+  var h = reversed(x)
+  h = h ^ wrap(h * 0x3D20ADEA)
+  h = wrap(h + seed)
+  h = wrap(h * ((seed >> 16) | 1))
+  h = h ^ wrap(h * 0x05526C56)
+  h = h ^ wrap(h * 0x53A22864)
+  return reversed(h)
+}
+
+// Two words that share their first bits do so afterwards, and no more of them.
+property(x: u32, k: u32 in 0..32, seed: u32) {
+  let other = x ^ (1u32 << k)
+  let both = scrambled(x = x, seed = seed) ^ scrambled(x = other, seed = seed)
+  lzcnt(both) == 31 - k
+}
+
+// The scrambling asks for seeds that differ in many bits.
+positional fn mixed(seed: u32) -> u32 { return Lattices.along(row = seed, x = 0) }
+
+// Whether a point of the square lies in a quarter of a circle.
+positional fn is_inside(point: u32x2) -> bool {
+  let (x, y) = (Random.fraction(point.x), Random.fraction(point.y))
+  return x * x + y * y < 1
+}
+
+/// Number [index] of a sequence like [sobol], another one for each [seed]: the one for a pixel, a tick or a spell.
+export fn sobol_of(index: u32, seed: u32) -> u32x2 {
+  let point = sobol(scrambled(x = index, seed = mixed(seed)))
+  return (scrambled(x = point.x, seed = mixed(seed ^ 1)), scrambled(x = point.y, seed = mixed(seed ^ 2)))
+}
+
+property(m: u32 in 0..=8, block: u32 in 0..65536, seed: u32) {
+  is_even(m = m, points = (index) { sobol_of(index = wrap((block << m) + index), seed = seed) })
+}
+
+// The mean over an area is closer to the right one than with as many points by chance: for a quarter of a circle, whose
+// area is pi / 4, with 256 of them to within 0.02, where chance is off by 0.026 as a rule.
+property(seed: u32) {
+  let inside = count(for k in 0u32..256 where is_inside(sobol_of(index = k, seed = seed)))
+  abs(fixed64(inside) / 256 - 0.7854) < 0.02
+}
+
+workload(index: u32, seed: u32) { sobol_of(index = index, seed = seed) }

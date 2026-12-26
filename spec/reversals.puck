@@ -2,11 +2,11 @@
 /// lengths and with long ones: `puckc measure Reversals spec/reversals.puck` with the code of two compilers. Each
 /// length is drawn anew, for a processor learns the jumps of one that comes again.
 module Reversals
-import Chance
+import SplitMix64
 import Views
 
 fn draw(to: &[T], seed: u64) where T in u8, u16, u32, u64 {
-  for i in 0..length(to) { to[i] = wrap(Chance.splitmix64(seed = seed, index = i)) }
+  for i in 0..length(to) { to[i] = wrap(SplitMix64.at(seed = seed, index = i)) }
 }
 
 /// Turns a row of `u32` around.

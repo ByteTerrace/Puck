@@ -1,0 +1,47 @@
+/// Quotients by constants, of numbers of which it is known how large they get. The multiplier is made for the greatest
+/// of them, so that one is where it is wrong first if it is. What must come out is told by a product and a difference,
+/// which take no division.
+module QuotientsOfKnownSize
+
+fn is_quotient(x: u64, by: u64, q: u64) -> bool { return u128(q) * by <= x and x - u128(q) * by < by }
+
+fn sevenths(x: u64) -> u64 { return min(x, (1 << 40) - 1) / 7 }
+fn sevenths_far(x: u64) -> u64 { return min(x, 1 << 63) / 7 }
+fn sevenths_all(x: u64) -> u64 { return x / 7 }
+fn fourteenths(x: u64) -> u64 { return x / 14 }
+fn sixtieths(x: u64) -> u64 { return min(x, 86399) / 60 }
+fn tenths(x: u64) -> u64 { return min(x, 99) / 10 }
+fn thousandths(x: u64) -> u64 { return min(x, 999999999999) / 1000 }
+fn days(x: u64) -> u64 { return min(x, 253402300799) / 86400 }
+fn primes(x: u64) -> u64 { return x / 4294967291 }
+fn odd_bytes(x: u16) -> u16 { return x / 255 }
+fn short(x: u32) -> u32 { return x / 641 }
+fn nothing(x: u64) -> u64 { return min(x, 12) / 13 }
+fn top(x: u64) -> u64 { return x / (greatest(u64) - 1) }
+
+property(x: u64) {
+  is_quotient(x = min(x, (1 << 40) - 1), by = 7, q = sevenths(x = x))
+  is_quotient(x = min(x, 1 << 63), by = 7, q = sevenths_far(x = x))
+  is_quotient(x = x, by = 7, q = sevenths_all(x = x))
+  is_quotient(x = x, by = 14, q = fourteenths(x = x))
+  is_quotient(x = min(x, 86399), by = 60, q = sixtieths(x = x))
+  is_quotient(x = min(x, 99), by = 10, q = tenths(x = x))
+  is_quotient(x = min(x, 999999999999), by = 1000, q = thousandths(x = x))
+  is_quotient(x = min(x, 253402300799), by = 86400, q = days(x = x))
+  is_quotient(x = x, by = 4294967291, q = primes(x = x))
+  nothing(x = x) == 0
+  is_quotient(x = x, by = greatest(u64) - 1, q = top(x = x))
+}
+
+property(x: u16) { is_quotient(x = x, by = 255, q = odd_bytes(x = x)) }
+property(x: u32) { is_quotient(x = x, by = 641, q = short(x = x)) }
+
+// Beside each multiple, where a quotient that is a little too great or too small shows, up to the greatest number.
+property(k: u64 in 0..=(1 << 40) / 7, past: u64 in 0..7) {
+  let x = min(7 * k + past, (1 << 40) - 1)
+  sevenths(x = x) == (if 7 * k + past < 1 << 40 then k else ((1 << 40) - 1 - ((1 << 40) - 1) % 7) / 7)
+}
+property(k: u64 in 0..1440, past: u64 in 0..60) { sixtieths(x = 60 * k + past) == k }
+property(k: u64 in 0..999999999, past: u64 in 0..1000) { thousandths(x = 1000 * k + past) == k }
+property(k: u64 in 0..2932896, past: u64 in 0..86400) { days(x = 86400 * k + past) == k }
+property(k: u64 in 0..greatest(u64) / 14, past: u64 in 0..14) { fourteenths(x = 14 * k + past) == k }

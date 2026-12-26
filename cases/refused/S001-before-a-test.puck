@@ -1,0 +1,10 @@
+/// Beside a mistake of the grammar nobody looks at the blocks of tests, so nothing is said of the parameter below.
+module Tried
+
+/// Nothing.
+export fn nothing() -> u32 { return = 0 }  // says S001
+
+/// The greater of two.
+export fn greater(a: u8, b: u8) -> u8 { return if a > b then a else b }
+
+property(a: u8 = 1, b: u8) { greater(a = a, b = b) >= a }

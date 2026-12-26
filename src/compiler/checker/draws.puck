@@ -15,20 +15,20 @@
 module Draws
 import Bounds
 import Builtins
-import Chance
 import Checking
 import Counts
 import Kinds
 import Locals
 import Operators
 import Origins
+import Philox
 import Pir
-import TellEffects
-import TellNames
 import Quotes
 import Records
 import Repeats
 import Spans
+import TellEffects
+import TellNames
 import TellScripts
 import TellTypes
 import TickEnvs
@@ -53,11 +53,19 @@ export positional fn words(of: [u8; 12]) -> Words {
 /// Notes the random source [name] that the item [node] declares. One that was called something else before still gives
 /// what it gave then.
 export positional fn declare(c: &Checking.Checking, name: u32, node: u32) {
-  let lineage = c.child(node, .Lineage)
-  let oldest = if lineage == nowhere then name else c.name(c.word(c.first(lineage), 0))
-  let own = Checking.RandomSource(name = name, oldest = oldest, is_timeless = c.word(node, 2) == "timeless")
+  let own = Checking.RandomSource(
+    name = name,
+    oldest = oldest(&c, name, node),
+    is_timeless = c.word(node, 2) == "timeless",
+  )
   c.kept.push(&c.sources, own)
   c.miss(name, .constant, .draw_from_the_source)
+}
+
+// The first name that the source or the block [node], called [name] now, had. What it draws goes by that.
+positional fn oldest(c: &Checking.Checking, name: u32, node: u32) -> u32 {
+  let lineage = c.child(node, .Lineage)
+  return if lineage == nowhere then name else c.name(c.word(c.first(lineage), 0))
 }
 
 // ---- In front of the block
@@ -211,7 +219,7 @@ positional fn times(c: &Checking.Checking, a: u32, by: u32) -> u32 {
 positional fn philox(c: &Checking.Checking, own: Checking.RandomSource, index: u32, says_index: bool) -> u32 {
   let kind = c.draft.code.type(index).kind
   let by = c.functions.get(c.function) else { return index }
-  let block = if own.is_timeless then "" else c.names.text(by.name)
+  let block = if own.is_timeless then "" else c.names.text(oldest(&c, by.name, by.node))
   let name = c.names.text(own.oldest)
   let drawn = stack([u8; 12])
   Origins.source_draws(out = drawn, source = name, block = block)
@@ -226,13 +234,13 @@ positional fn philox(c: &Checking.Checking, own: Checking.RandomSource, index: u
   var w0 = low(&c, at)
   var w1 = if own.is_timeless then high(&c, at) else low(&c, c.drawing.tick)
   var w2 = if own.is_timeless then c.draft.constant(.u32, 0, c.labels.c) else high(&c, c.drawing.tick)
-  for round in 0..Chance.rounds {
+  for round in 0..Philox.rounds {
     if round > 0 {
-      key_a = stepped(&c, key_a, Chance.key_steps.x)
-      key_b = stepped(&c, key_b, Chance.key_steps.y)
+      key_a = stepped(&c, key_a, Philox.key_steps.x)
+      key_b = stepped(&c, key_b, Philox.key_steps.y)
     }
-    let one = times(&c, w0, Chance.multipliers.x)
-    let two = times(&c, w2, Chance.multipliers.y)
+    let one = times(&c, w0, Philox.multipliers.x)
+    let two = times(&c, w2, Philox.multipliers.y)
     w0 = mixed(&c, mixed(&c, high(&c, two), w1), key_a)
     w1 = low(&c, two)
     w2 = mixed(&c, mixed(&c, high(&c, one), w3), key_b)

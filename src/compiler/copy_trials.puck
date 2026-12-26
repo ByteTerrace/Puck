@@ -6,13 +6,12 @@
 /// Bytes that no member has may hold anything. No other byte in memory may change.
 module CopyTrials
 import Arenas
-import Chance
 import Edited
 import Lists
 import Pir
 import PirText
+import SplitMix64
 import StructCopies
-import Supplies
 import Texts
 
 const nowhere: u32 = Pir.nowhere
@@ -49,7 +48,7 @@ struct Member { at: u32 = 0 bytes: u32 = 0 gap: u32 = 0 from: From = .a }
 struct Put { value: u32 at: u32 gap: u32 = 0 }
 
 // The number that a member at [at] gets from [From.number].
-positional fn number_at(at: u32) -> u64 { return Chance.splitmix64(seed = 0, index = at) }
+positional fn number_at(at: u32) -> u64 { return SplitMix64.at(seed = 0, index = at) }
 
 // Puts a read of [type] before the step [front].
 positional fn read(c: &Edited.Code, type: Pir.Type, address: u32, at: u32, gap: u32, front: u32) -> u32 {
@@ -190,7 +189,7 @@ property(way: Way, seed: u64, count: u32 in 6..=16) {
   var align: u32 in 1..=8 = 1
   var from: From = .a
   for k in 0..count {
-    let drawn = Chance.splitmix64(seed = seed, index = k)
+    let drawn = SplitMix64.at(seed = seed, index = k)
     let bytes: u32 = 1 << (if seed % 4 == 0 then 3 else drawn & 3)
     if k == 0 or (drawn >> 8) & 1 == 1 { from = From((drawn >> 16) & 3) }
     let at = min((end + bytes - 1) / bytes * bytes, most - bytes)

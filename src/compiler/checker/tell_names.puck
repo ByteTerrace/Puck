@@ -1110,7 +1110,7 @@ export positional fn unknown_function(c: &Checking.Checking, node: u32, callee: 
       .N001,
       at.start,
       at.end,
-      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Chance.below(draw = {b}, n = {c})` one below `{c}`, from the standard module `Chance`.",
+      "Cannot find function `{a}`\nnote: A number at random is drawn from a source that the module declares, so that a replay draws the same.\nhelp: `{b}` gives any `u32`, and `Random.below(draw = {b}, n = {c})` one below `{c}`, from the standard module `Random`.",
       name,
       draw,
     )

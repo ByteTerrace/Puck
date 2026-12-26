@@ -216,10 +216,15 @@ export struct End {
   value: u32 = nowhere
   of: u32 = nowhere      /// The local, where a loop on trial notes what was done to one.
   range: Bounds.Range = Bounds.Range()
-  steady: bool = false   /// Whether all that a loop does with it is to add to it.
+  steady: bool = false   /// Whether all that a loop does with it is to add to it,
+  can_lie: bool = false  /// or whether it is a number that the loop sets otherwise, of which a trial can say where,
+  is_given: bool = false  /// and whether something in the loop does more than move it: then the trial is worth it.
   /// What the steps of a loop on trial did to it since its turn began, or none if there was no step.
   gain: Gains.Gain? = none
 }
+
+/// What the assignment [node] of a loop on trial added to a variable. The walk whose code stays asks whether it does.
+export struct Move { node: u32 range: Bounds.Range holds: bool = true }
 
 /// A local, or a value that stays what it is.
 export struct Side { at: u32 = nowhere is_local: bool = false }
@@ -236,6 +241,9 @@ export struct Turn {
   pairs: Spans.Span = Spans.Span()
   is_tried: bool = false  /// Whether the pairs of this loop or of one around it are on trial.
   is_sure: bool = false   /// Whether an `else` had nothing to do in that trial.
+  checks: bool = false    /// Whether its code stays, so that what trials found has to hold where it ends.
+  strays: bool = false    /// Whether some of that did not.
+  told: u32 = 0           /// How many mistakes were told when it began.
 }
 
 /// A condition behind which code runs only if it holds, where an `else` is there for that. [Elses] has more.
@@ -808,7 +816,8 @@ export enum Goes: u8 {
   turns = 25   /// The loop starts with [Flow.to] rows for the first of at most [Flow.by] turns,
   again = 26   /// one of them ends, and goes on as [Flow.by] says,
   over = 27    /// and the loop is done.
-  runs = 28    /// The next [called] runs the block [Flow.to],
+  /// The next [called] runs the block [Flow.to], or one that the function was given itself if that is [nowhere],
+  runs = 28
   block = 29   /// which begins here,
   closed = 30  /// and ends here.
   done = 31    /// The function ends.
@@ -819,6 +828,9 @@ export enum Goes: u8 {
   typed = 34
   /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
   alike = 35
+  /// The memory [Flow.from] became [Flow.to], which a [room] gave for it from the source at [Flow.by]. If that frees
+  /// what it moves, no other view of it is one any more.
+  replaced = 36
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -833,6 +845,10 @@ export struct Home {
   name: Found = Found()
   is_inside: bool = false
 }
+
+/// That the value [value] was made later than its place says: where [beside] was made, which another step gave long
+/// since.
+export struct Late { value: u32 beside: u32 }
 
 /// That the code took members out of the populations of [type], or added some, or called the function [by], which may
 /// do both.
@@ -888,7 +904,10 @@ export enum Does: u8 {
   shows = 0    /// What the view at [Told.from] showed is shown at [Told.into].
   takes = 1    /// Memory from the source at [Told.from] is shown at [Told.into].
   ends = 2     /// What was taken from the source at [Told.from] was given back,
-  drops = 3    /// or what the view at [Told.from] showed.
+  /// or what the view at [Told.from] showed, but not what that leads to if its [Spot.within] is [moved]. If then the
+  /// [Spot.key] of [Told.into] names a parameter, that is so only if the source which lies [Spot.within] behind what
+  /// that shows frees what it moves.
+  drops = 3
   renews = 4   /// The view at [Told.into] is another one now.
   spoils = 5   /// The view at [Told.into] shows memory that was given back.
   reads = 6    /// Something was read or written through the view that stood at [Told.from].
@@ -904,14 +923,23 @@ export enum Does: u8 {
   lost = 10    /// or after what the view at [Told.into] showed was.
 }
 export const has_given: u32 = 1 << 16
+/// The [Told.when] of what ends since a mark that the function made itself, as far as blocks that it was given took it.
+export const by_blocks: u32 = nowhere
+/// The [Spot.within] of what is dropped as it was copied to another place: what its elements show stays.
+export const moved: u32 = 1
+
+/// [Fact.within] where the view at [Fact.to] shows the struct itself, [Fact.of] behind its start, as a source leads to
+/// its allocator. It is said of sources that do not say what they do with the old place of a block.
+export const itself: u32 = greatest(u32) - 1
 export struct Told {
   does: Does
   from: Spot = Spot()
   into: Spot = Spot()
-  /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0. For what
-  /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
-  /// hold. What ends has that in the [Spot.at] of [into], and [Does.late] and [Does.lost], for which this is what it is
-  /// for the end, in the [Spot.within].
+  /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0, or
+  /// [by_blocks] if only that ended which was taken by what the function was given to run. For what stands at [into],
+  /// 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to hold. What ends has
+  /// that in the [Spot.at] of [into], and [Does.late] and [Does.lost], for which this is what it is for the end, in the
+  /// [Spot.within].
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false
@@ -1193,6 +1221,7 @@ export struct Checking {
   says: Lists.List(Says)         /// What the calls around this place say of the types that are open there.
   closes: Lists.List(Closes)
   calls: Lists.List(u32)
+  called_at: Lists.List(u32)     /// The node of each of these that [Handed.call] put there.
   flows: Lists.List(Flow)        /// Where the addresses of all functions go.
   insides: Lists.List(u64)       /// The buffers of blocks that are handed over.
   origins: Lists.List(Origin)    /// Where they lead, as far as it is known.
@@ -1262,6 +1291,7 @@ export struct Checking {
   calling: Lists.List(Called)     /// Its calls of functions that have a name. The last one of a step counts.
   besides: Lists.List(Beside)    /// The members of such structs that it named where they lie.
   bares: Lists.List(u32)         /// The addresses it read that are no view's.
+  lates: Lists.List(Late)        /// The values that a step around got while a block was walked ([Rows]).
   homes: Lists.List(Home)        /// The addresses of the members of populations that it asked for by their names.
   stirs: Lists.List(Stir)        /// What it did with populations by now.
   returned: Lists.List(Returned)  /// What its statements have it give.
@@ -1274,6 +1304,7 @@ export struct Checking {
   owns: Lists.List(Function)     /// The function as it was known where walks began of which nothing is kept ([Looks]).
   merged: Lists.List(u32)        /// The locals that ways or loops around this place change.
   ended: Lists.List(End)         /// What they were at the ends of ways.
+  moves: Lists.List(Move)        /// What the loops that are walked now took for the steps of their variables.
   gained: Lists.List(End)        /// The values that a loop on trial gave its variables, each with what is known of it.
   pairs: Lists.List(Pair)        /// What the loops around this place leave standing.
   turn: Turn

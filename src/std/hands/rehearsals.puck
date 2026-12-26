@@ -14,15 +14,15 @@
 ///     1000 text Hello
 ///     1200 leave 1
 module Rehearsals
-import Chance
 import Controls
 import Crcs
 import Desks
 import Devices
 import Drivers
-import PadFamilies
 import Gamepads
+import PadFamilies
 import Pads
+import SplitMix64
 import Texts
 import Utf8
 import Views
@@ -632,7 +632,7 @@ fn holds(t: &Trial, wanted: Pads.Report, some: Gamepads.Buttons, by: i32 in 0..=
 }
 
 fn drawn(seed: u64) -> Pads.Report {
-  let more = Chance.splitmix64(seed = seed, index = 0)
+  let more = SplitMix64.at(seed = seed, index = 0)
   var buttons = Gamepads.Buttons(u32(more >> 32)) & ~(.left_trigger | .right_trigger)
   // No thumb presses a cross on two sides that face each other.
   if buttons & .up != .none { buttons = buttons & ~.down }

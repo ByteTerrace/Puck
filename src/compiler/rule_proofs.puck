@@ -10,7 +10,6 @@ module RuleProofs
 import Arenas
 import Audits
 import BitProofs
-import Chance
 import Circuits
 import Integers
 import Kinds
@@ -20,6 +19,7 @@ import Polynomials
 import Rules
 import Solver
 import Spans
+import SplitMix64
 import Supplies
 import Unknowns
 import Ways
@@ -1159,6 +1159,7 @@ positional fn worked(r: &Rule, op: Pir.Op, a: Given, b: Given) -> Given {
   let none_there = Given(word = Circuits.number(&c, 0, exact))
   if op == .bits_and { return known_sign(&r, Circuits.paired(&c, .both, x, y)) }
   if op == .bits_or { return Given(word = Circuits.paired(&c, .either, x, y)) }
+  if op == .bits_xor { return Given(word = Circuits.paired(&c, .differ, x, y)) }
   if op == .complement { return Given(word = Circuits.opposite(&c, x)) }
   let lane = BitProofs.Lane(
     x = x,
@@ -1655,9 +1656,9 @@ property(seed: u64) {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   let terms = stack(Lists.List(Rules.Term))
-  let text = audited[Chance.splitmix64(seed = seed, index = 0) % length(audited)]
+  let text = audited[SplitMix64.at(seed = seed, index = 0) % length(audited)]
   Rules.read(text = text, to = &terms, from = &arena.source) == none
-  let draw = Chance.splitmix64(seed = seed, index = 1)
+  let draw = SplitMix64.at(seed = seed, index = 1)
   let kind = u32((draw >> 16) % 14)
   let case = stack(Case(claims = draw & 1 == 0, power = u32((draw >> 1) & 127), signs = u32((draw >> 8) & 15)))
   if draw & 0xF000 != 0 { case.power = case.power % max(kinds[kind].width(), 1) }
@@ -1705,11 +1706,11 @@ const most_drawn: u32 = 16
 // A number of [count] bits of the sort that a division asks for: a small one, one beside a power of two, one near its
 // end, or any.
 positional fn drawn(seed: u64, index: u32, count: u32) -> u128 {
-  let draw = Chance.splitmix64(seed = seed, index = 2 * u64(index) + 2)
+  let draw = SplitMix64.at(seed = seed, index = 2 * u64(index) + 2)
   let all = greatest(u128) >> (128 - clamp(count, 1, 128))
   let way = draw & 7
   let one = u128(1) << ((draw >> 8) % clamp(count, 1, 128))
-  let any = (u128(Chance.splitmix64(seed = seed, index = 2 * u64(index) + 3)) << 64) | draw
+  let any = (u128(SplitMix64.at(seed = seed, index = 2 * u64(index) + 3)) << 64) | draw
   let made = if way < 3 then u128((draw >> 8) & 15)
       else if way == 3 then wrap(one - 1)
       else if way == 4 then one

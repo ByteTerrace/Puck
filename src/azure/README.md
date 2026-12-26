@@ -13,9 +13,9 @@ let is_done = AzureChains.usual(&j, &who, &stack(AzureChains.Options))
 
 Texts and lists that go into a call live in the memory of the job: `j.room.copy(stack([...]))`.
 
-Three whole programs: [a file from a desk or a server](../guide/upload/upload.puck),
-[the same from a page](../guide/page/page_upload.puck), and
-[a server that reads for its caller](../guide/server/downstream.puck).
+Three whole programs: [a file from a desk or a server](../../examples/guide/upload/upload.puck),
+[the same from a page](../../examples/guide/page/page_upload.puck), and
+[a server that reads for its caller](../../examples/guide/server/downstream.puck).
 
 ## Which credential
 
@@ -57,4 +57,4 @@ writes that agent (`saoid`) into its log and does not check it.
 
 ## Trials
 
-[The trials](../nettrials/README.md) say how to run all of it, and [`live`](live/README.md) what a real account needs.
+[The trials](../../tests/nettrials/README.md) say how to run all of it, and [`live`](live/README.md) what a real account needs.

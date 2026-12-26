@@ -1,12 +1,13 @@
 /// Has Microsoft's SignTool sign programs for Windows, and asks Windows whether it trusts one (`spec/release.md` §5).
 /// The module is raw because Windows takes addresses.
 raw module Signing
+import Arenas
 import Lists
 import Os
-import Papers
 import Paths
 import Pe
 import Shell
+import Supplies
 import Texts
 import Utf16
 
@@ -128,13 +129,37 @@ positional fn expanded(m: &Shell.Shell, text: [u8]) -> [u8] {
   return to.used()
 }
 
-// A path for a file with [end] that nobody else has.
-positional fn draft(m: &Shell.Shell, end: [u8]) -> [u8] {
+// A path for a file with [end] that nobody else has and nobody can guess, or an empty text once it said that there is
+// none.
+positional fn draft(m: &Shell.Shell, name: [u8], end: [u8]) -> [u8] {
   let own = m.variable("TEMP")
-  let folder = if own != "" then own else "/tmp"
-  let name = stack([u8; 16])
-  let _ = Os.random(to = name)
-  return m.whole(m.room.joined([folder, "/puck-sign-", m.room.hex(name), end]))
+  let bytes = stack([u8; 16])
+  let made = drawn_name(&m.room, bytes, end, () { Os.random(to = bytes) })
+  if made == "" {
+    let _ = failed(name, "the system gives no random numbers for the name of a file", "")
+    return ""
+  }
+  return m.whole(m.room.joined([if own != "" then own else "/tmp", "/", made]))
+}
+
+// The name of such a file by the [bytes] that [draw] fills, or an empty text if it says that it did not.
+positional fn drawn_name(room: &Supplies.Supply, bytes: &[u8; 16], end: [u8], draw: fn() -> bool) -> [u8] {
+  if not draw() { return "" }
+  return room.joined(["puck-sign-", room.hex(bytes), end])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let bytes = stack([u8; 16])
+  drawn_name(&room, bytes, ".exe", () { false }) == ""
+  let made = drawn_name(&room, bytes, ".exe", () {
+    bytes[0] = 0xA5
+    true
+  })
+  made == "puck-sign-a5000000000000000000000000000000.exe"
 }
 
 // The path with the NUL that the system wants.
@@ -142,8 +167,10 @@ positional fn ended(m: &Shell.Shell, path: [u8]) -> ptr { return address(m.room.
 
 /// Signs [program], which is called [name] in messages. Returns `none` once it said why it cannot.
 export positional fn sign(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings) -> [u8]? {
-  let path = draft(&m, ".exe")
-  let said = draft(&m, ".log")
+  let path = draft(&m, name, ".exe")
+  if path == "" { return none }
+  let said = draft(&m, name, ".log")
+  if said == "" { return none }
   let made = signed(&m, name, program, &by, path, said) else ""
   Shell.remove(path)
   Shell.remove(said)
@@ -213,9 +240,10 @@ positional fn failed(name: [u8], why: [u8], more: [u8]) -> [u8]? {
   return none
 }
 
-/// Whether Windows trusts [program].
+/// Whether Windows trusts [program]. It does not count as trusted where it cannot be asked.
 export positional fn is_trusted(m: &Shell.Shell, program: [u8]) -> bool {
-  let path = draft(&m, ".exe")
+  let path = draft(&m, "the program before", ".exe")
+  if path == "" { return false }
   let is_good = m.write(path, program, true) and trust(&m, path) == 0
   Shell.remove(path)
   return is_good

@@ -236,6 +236,27 @@ export positional fn set_same(d: &Draft, value: u32, first: u32) {
   if let own = &d.about.used()[value] { own.same = if was != 0 then was else sat(first + 1) }
 }
 
+/// Notes that [value], which a step gives that does nothing but give [first] another name, is that in all that is
+/// known: what a condition says that has this name, of which type it was, and which lane of a vector it is.
+export positional fn set_noted(d: &Draft, value: u32, first: u32) {
+  let from = known(&d, first)[0]
+  let own = &d.about.used()[value] else { return }
+  let mine = own
+  own = from
+  // Its name is its own, and so is when the step runs. The facts that [Learned] lists go by the first of the two.
+  own.label = mine.label
+  own.ends = mine.ends
+  own.fresh = mine.fresh
+  own.fits = mine.fits
+  own.asks = mine.asks
+  own.up = mine.up
+  own.down = mine.down
+  own.way = mine.way
+  own.turn = mine.turn
+  own.same = mine.same
+  set_same(&d, value, first)
+}
+
 /// Where the numbers that the step [step] reads lay when it was put there. Where nothing gets nobody knows.
 export positional fn reach(d: &Draft, step: u32) -> Reach {
   var all = first(for one in d.reaches.used() where one.step == step) else Reach()

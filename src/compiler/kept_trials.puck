@@ -158,6 +158,11 @@ export positional fn front_of(side: Side, compiler: [u8], secret: u64, room: &Su
       let _ = p.digest(OwnCode.digest_of(OwnCode.web, compiler))
       let _ = p.digest(OwnCode.digest_of(OwnCode.versions, compiler))
       let _ = p.digest(OwnCode.digest_of(OwnCode.inliner, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.blocks, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.lines, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.line_fits, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.line_put, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.line_ends, compiler))
       let _ = p.digest(OwnCode.digest_of(OwnCode.interpreter, compiler))
     }
   }

@@ -1,8 +1,8 @@
 /// Six beetles patrol the aisles beside the lamps.
 module Beetle
 import Greenhouse
+import Random
 import Rates
-import Chance
 input shift: Shift
 random crawl
 
@@ -25,7 +25,7 @@ export state {
 
 fn start(i: u32 in 0..6, roll: u32) -> Patrol {
   let x: fixed64 = i % 3 * 12 + 10.5
-  let y: fixed64 = fixed64(i / 3) * 10 + 1.5 + Chance.below(draw = roll, n = 9)
+  let y: fixed64 = fixed64(i / 3) * 10 + 1.5 + Random.below(draw = roll, n = 9)
   return Patrol(was = (x, y), pos = (x, y), south = (roll & 1) == 0, pace = Rates.Rate())
 }
 

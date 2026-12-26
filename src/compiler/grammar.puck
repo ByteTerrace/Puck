@@ -1770,10 +1770,27 @@ positional fn at_alternative(p: &Parser) -> bool {
 // Parses the values that follow the one since [from] with `else`.
 positional fn alternatives(p: &Parser, from: Mark) {
   while p.at_alternative() bound Views.most {
+    if p.closed(0).kind == .Conditional { p.behind_if(from) }
     p.take()
     p.expression()
     p.close(from, .Instead)
   }
+}
+
+// Tells that an `else` follows an `if` that is a value and has its own already: it is for both ways of that, and reads
+// as if it were for the last one, or as if the one before it were for the first.
+positional fn behind_if(p: &Parser, from: Mark) {
+  let start = p.token(from.at).start
+  p.book.c = p.slice(start, p.before)
+  p.report(
+    .S010,
+    p.start,
+    wrap(p.start + 4),
+    "A second `else` behind an `if` can be read in two ways\nhelp: Put brackets around the `if` where it is for both of its ways, or around the one value that it is for, as in `if a then (b else c) else d`.",
+    "",
+    "",
+  )
+  p.book.more(start, p.before, "\nfix: ({c})")
 }
 
 // Parses the block for where a check of the statement before it fails.

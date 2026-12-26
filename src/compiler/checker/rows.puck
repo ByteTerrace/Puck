@@ -298,6 +298,8 @@ positional fn row_of(
   c.kept.push(&c.args, row)
   code.set_gives(maker, Checking.args_of(&c, from, c.args.count))
   c.args.truncate(from)
+  // The choice can stand around the block that is walked now, which has to be given the row as all from there.
+  c.kept.push(&c.lates, Checking.Late(value = row, beside = value))
   return row
 }
 

@@ -1,0 +1,353 @@
+/// The arithmetic with which the stand-ins of the trials check what they get, written a second time and apart from the
+/// library: HMAC, and the signatures RS256, PS256, ES256 and ES384 under a public key. It is slow and handles no secret
+/// that matters. A program that needs these takes those of its system.
+module Judges
+import BigIntegers
+import Sha256
+
+/// Writes the HMAC-SHA-256 of [data] under [key], of 64 bytes at most, to [to] (RFC 2104).
+export positional fn mac(key: [u8], data: [u8], to: &[u8; 32]) {
+  let block = stack([u8; 64])
+  for i in 0..min(length(key), 64) { block[i] = key[i] }
+  let inner = stack(Sha256.Hasher)
+  let outer = stack(Sha256.Hasher)
+  Sha256.begin(h = &inner)
+  Sha256.begin(h = &outer)
+  for i in 0..64 { block[i] = block[i] ^ 0x36 }
+  Sha256.update(h = &inner, data = block)
+  for i in 0..64 { block[i] = block[i] ^ 0x36 ^ 0x5C }
+  Sha256.update(h = &outer, data = block)
+  Sha256.update(h = &inner, data = data)
+  Sha256.finish(h = &inner, out = &to)
+  Sha256.update(h = &outer, data = to)
+  Sha256.finish(h = &outer, out = &to)
+}
+
+// RFC 4231, cases 1 and 2.
+example {
+  let a = stack([u8; 32])
+  mac("Jefe", "what do ya want for nothing?", &a)
+  a[0] == 0x5B
+  a[1] == 0xDC
+  a[31] == 0x43
+}
+
+const most_words: u32 = 64
+
+// Reads a number whose highest byte stands first.
+positional fn number(bytes: [u8], to: &[u64]) {
+  for i in 0..length(to) { to[i] = 0 }
+  let count = length(bytes)
+  for i in 0..count {
+    let nth = sat(count - 1 - i) / 8
+    if nth < length(to) { to[nth] = (to[nth] << 8) | u64(bytes[i]) }
+  }
+}
+
+positional fn bytes_of(number: [u64], to: &[u8]) {
+  let count = length(to)
+  for i in 0..count {
+    let at = sat(count - 1 - i)
+    let word = number[at / 8] else 0
+    to[i] = u8((word >> (at % 8 * 8)) & 0xFF)
+  }
+}
+
+positional fn modulo(a: [u64], m: [u64], to: &[u64]) {
+  let quotient = stack([u64; 2 * most_words])
+  // The rest needs as much room as [a] while it is worked out.
+  let rest = stack([u64; 2 * most_words])
+  let _ = BigIntegers.divide(n = a, d = m, quotient = &quotient, remainder = &rest)
+  for i in 0..length(to) { to[i] = rest[i] else 0 }
+}
+
+positional fn times(a: [u64], b: [u64], m: [u64], to: &[u64]) {
+  let wide = stack([u64; 2 * most_words])
+  let _ = BigIntegers.multiply(a = a, b = b, out = &wide)
+  modulo(wide, m, &to)
+}
+
+/// Whether [signature] is one of [message] under the RSA key with the modulus [n] and the exponent 65537: by PKCS #1
+/// version 1.5 with SHA-256 (RS256), or with [is_pss] by PSS with a salt of 32 bytes (PS256).
+export positional fn is_rsa(n: [u8], message: [u8], signature: [u8], is_pss: bool) -> bool {
+  let size = length(n)
+  if size < 256 or size > 8 * most_words or length(signature) != size { return false }
+  let m = stack([u64; most_words])
+  let s = stack([u64; most_words])
+  let x = stack([u64; most_words])
+  let y = stack([u64; most_words])
+  number(n, &m)
+  number(signature, &s)
+  for i in 0..most_words { x[i] = s[i] }
+  for _ in 0..8 {
+    times(x, x, m, &y)
+    times(y, y, m, &x)
+  }
+  times(x, s, m, &y)
+  let all = stack([u8; 8 * most_words])
+  let block = &all[0..size] else { return false }
+  bytes_of(y, &block)
+  let digest = stack([u8; 32])
+  Sha256.hash(data = message, out = digest)
+  return if is_pss then is_pss_block(&block, digest) else is_padded(block, digest)
+}
+
+// 0, 1, as many 255 as it takes, 0, the name of the hash in DER, and the digest (RFC 8017, section 9.2).
+positional fn is_padded(block: [u8], digest: [u8; 32]) -> bool {
+  let name = stack([0x30u8, 0x31, 0x30, 0x0D, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 1, 5, 0, 4, 0x20])
+  let size = length(block)
+  if size < 64 { return false }
+  let digest_at = size - 32
+  let name_at = digest_at - 19
+  for i in 0..size {
+    let wanted: u8 = if i == 0 or i + 1 == name_at then 0
+        else if i == 1 then 1
+        else if i < name_at then 255
+        else if i < digest_at then name[i - name_at]
+        else digest[i - digest_at]
+    if block[i] != wanted { return false }
+  }
+  return true
+}
+
+// EMSA-PSS-VERIFY (RFC 8017, section 9.1.2), with a modulus whose highest bit is set.
+positional fn is_pss_block(block: &[u8], digest: [u8; 32]) -> bool {
+  let size = length(block)
+  if size < 66 or block[size - 1] != 0xBC { return false }
+  let count = size - 33
+  let hash = stack([u8; 32])
+  for i in 0..32 { hash[i] = block[count + i] }
+  let seed = stack([u8; 36])
+  for i in 0..32 { seed[i] = hash[i] }
+  let mask = stack([u8; 32])
+  if block[0] & 0x80 != 0 { return false }
+  for i in 0..count {
+    if i % 32 == 0 {
+      store(u32, &seed[32..], bswap(u32(min(i / 32, 1000))))
+      Sha256.hash(data = seed, out = mask)
+    }
+    block[i] = block[i] ^ mask[i % 32]
+  }
+  block[0] = block[0] & 0x7F
+  let salt_at = sat(count - 32)
+  for i in 0..salt_at { if block[i] != (if i + 1 == salt_at then 1 else 0) { return false } }
+  let whole = stack([u8; 72])
+  for i in 0..32 { whole[8 + i] = digest[i] }
+  for i in 0..32 { whole[40 + i] = block[salt_at + i] }
+  let made = stack([u8; 32])
+  Sha256.hash(data = whole, out = made)
+  return made == hash
+}
+
+// ---- Elliptic curves
+
+// A curve of FIPS 186 with the prime [p] and as many points as [order], and where it begins to count.
+struct Curve { p: [u64; 6] order: [u64; 6] x: [u64; 6] y: [u64; 6] }
+
+struct Numbers { p: [u64] order: [u64] x: [u64] y: [u64] }
+
+const p256: Numbers = Numbers(
+  p = [
+    0xFFFFFFFFFFFFFFFF, 0x00000000FFFFFFFF, 0x0000000000000000, 0xFFFFFFFF00000001, 0x0000000000000000,
+    0x0000000000000000
+  ],
+  order = [
+    0xF3B9CAC2FC632551, 0xBCE6FAADA7179E84, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF00000000, 0x0000000000000000,
+    0x0000000000000000
+  ],
+  x = [
+    0xF4A13945D898C296, 0x77037D812DEB33A0, 0xF8BCE6E563A440F2, 0x6B17D1F2E12C4247, 0x0000000000000000,
+    0x0000000000000000
+  ],
+  y = [
+    0xCBB6406837BF51F5, 0x2BCE33576B315ECE, 0x8EE7EB4A7C0F9E16, 0x4FE342E2FE1A7F9B, 0x0000000000000000,
+    0x0000000000000000
+  ],
+)
+
+const p384: Numbers = Numbers(
+  p = [
+    0x00000000FFFFFFFF, 0xFFFFFFFF00000000, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
+    0xFFFFFFFFFFFFFFFF
+  ],
+  order = [
+    0xECEC196ACCC52973, 0x581A0DB248B0A77A, 0xC7634D81F4372DDF, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF,
+    0xFFFFFFFFFFFFFFFF
+  ],
+  x = [
+    0x3A545E3872760AB7, 0x5502F25DBF55296C, 0x59F741E082542A38, 0x6E1D3B628BA79B98, 0x8EB1C71EF320AD74,
+    0xAA87CA22BE8B0537
+  ],
+  y = [
+    0x7A431D7C90EA0E5F, 0x0A60B1CE1D7E819D, 0xE9DA3113B5F0B8C0, 0xF8F41DBD289A147C, 0x5D9E98BF9292DC29,
+    0x3617DE4A96262C6F
+  ],
+)
+
+struct Point { x: [u64; 6] y: [u64; 6] is_zero: bool = true }
+
+// a - b modulo p, both below it.
+positional fn less(a: [u64; 6], b: [u64; 6], p: [u64; 6], to: &[u64; 6]) {
+  let wide = stack([u64; 7])
+  let _ = BigIntegers.add(a = a, b = p, out = &wide)
+  let _ = BigIntegers.subtract(a = wide, b = b, out = &wide)
+  modulo(wide, p, &to)
+}
+
+positional fn is_equal(a: [u64; 6], b: [u64; 6]) -> bool { return all(for i in 0..6 { a[i] == b[i] }) }
+
+// Raises [a] to m - 2, which is one over it modulo the prime [m] (Fermat).
+positional fn one_over(a: [u64; 6], m: [u64; 6], to: &[u64; 6]) {
+  let power = stack([u64; 6])
+  let _ = BigIntegers.subtract(a = m, b = stack([2u64]), out = &power)
+  let x = stack([1u64, 0, 0, 0, 0, 0])
+  let y = stack([u64; 6])
+  for i in 0..384 {
+    let at = 383 - i
+    times(x, x, m, &y)
+    if (power[at / 64] >> (at % 64)) & 1 != 0 { times(y, a, m, &x) } else { for k in 0..6 { x[k] = y[k] } }
+  }
+  for k in 0..6 { to[k] = x[k] }
+}
+
+positional fn copy(from: &Point, to: &Point) {
+  for i in 0..6 {
+    to.x[i] = from.x[i]
+    to.y[i] = from.y[i]
+  }
+  to.is_zero = from.is_zero
+}
+
+// Writes the sum of [a] and [b] to [to], which is neither of them.
+positional fn sum(c: Curve, a: &Point, b: &Point, to: &Point) {
+  if a.is_zero or b.is_zero {
+    if a.is_zero { copy(&b, &to) } else { copy(&a, &to) }
+    return
+  }
+  let over = stack([u64; 6])
+  let under = stack([u64; 6])
+  let turned = stack([u64; 6])
+  if is_equal(a.x, b.x) {
+    to.is_zero = true
+    if not is_equal(a.y, b.y) { return }
+    // The slope of the tangent: 3(xx - 1) / 2y.
+    times(a.x, a.x, c.p, &under)
+    less(under, stack([1u64, 0, 0, 0, 0, 0]), c.p, &turned)
+    times(turned, stack([3u64]), c.p, &over)
+    times(a.y, stack([2u64]), c.p, &under)
+  } else {
+    less(b.y, a.y, c.p, &over)
+    less(b.x, a.x, c.p, &under)
+  }
+  one_over(under, c.p, &turned)
+  let slope = stack([u64; 6])
+  times(over, turned, c.p, &slope)
+  times(slope, slope, c.p, &over)
+  less(over, a.x, c.p, &under)
+  less(under, b.x, c.p, &to.x)
+  less(a.x, to.x, c.p, &over)
+  times(slope, over, c.p, &under)
+  less(under, a.y, c.p, &to.y)
+  to.is_zero = false
+}
+
+// Writes [of] taken [k] times to [to].
+positional fn multiple(c: Curve, k: [u64; 6], of: &Point, to: &Point) {
+  let twice = stack(Point)
+  to.is_zero = true
+  for i in 0..384 {
+    let at = 383 - i
+    sum(c, &to, &to, &twice)
+    if (k[at / 64] >> (at % 64)) & 1 != 0 { sum(c, &twice, &of, &to) } else { copy(&twice, &to) }
+  }
+}
+
+/// Whether [signature], two numbers of as many bytes as [x] has, is one of [message] by ES256 or ES384 under the key
+/// with the point [x], [y].
+export positional fn is_curve(x: [u8], y: [u8], message: [u8], signature: [u8]) -> bool {
+  if length(x) == 32 {
+    let hash = stack([u8; 32])
+    Sha256.hash(data = message, out = hash)
+    return is_curve_hash(x, y, hash, signature)
+  }
+  let hash = stack([u8; 48])
+  Sha384.hash(data = message, out = hash)
+  return is_curve_hash(x, y, hash, signature)
+}
+
+// Does the same where only the [hash] of the message is known, by SHA-256 or SHA-384. An example of this reaches no
+// SHA instruction, so it runs as machine code on a processor without them too: the interpreter alone gives up on it.
+positional fn is_curve_hash(x: [u8], y: [u8], hash: [u8], signature: [u8]) -> bool {
+  let size = length(x)
+  if (size != 32 and size != 48) or length(y) != size or length(signature) != 2 * size { return false }
+  let c = stack(Curve)
+  let known = if size == 32 then p256 else p384
+  for i in 0..6 {
+    c.p[i] = known.p[i]
+    c.order[i] = known.order[i]
+    c.x[i] = known.x[i]
+    c.y[i] = known.y[i]
+  }
+  let r = stack([u64; 6])
+  let s = stack([u64; 6])
+  let e = stack([u64; 6])
+  number(signature[0..size], &r)
+  number(signature[size..], &s)
+  number(hash, &e)
+  let own = stack(Point(is_zero = false))
+  number(x, &own.x)
+  number(y, &own.y)
+  let w = stack([u64; 6])
+  let u = stack([u64; 6])
+  let v = stack([u64; 6])
+  one_over(s, c.order, &w)
+  times(e, w, c.order, &u)
+  times(r, w, c.order, &v)
+  let g = stack(Point(is_zero = false))
+  for i in 0..6 {
+    g.x[i] = c.x[i]
+    g.y[i] = c.y[i]
+  }
+  let a = stack(Point)
+  let b = stack(Point)
+  let all = stack(Point)
+  multiple(c, u, &g, &a)
+  multiple(c, v, &own, &b)
+  sum(c, &a, &b, &all)
+  if all.is_zero { return false }
+  modulo(all.x, c.order, &w)
+  return is_equal(w, r)
+}
+
+// The example of RFC 7515, appendix A.3, whose key and signature stand there in base64url.
+const known_x: [u8] = [
+  0x7F, 0xCD, 0xCE, 0x27, 0x70, 0xF6, 0xC4, 0x5D, 0x41, 0x83, 0xCB, 0xEE, 0x6F, 0xDB, 0x4B, 0x7B, 0x58, 0x07, 0x33,
+  0x35, 0x7B, 0xE9, 0xEF, 0x13, 0xBA, 0xCF, 0x6E, 0x3C, 0x7B, 0xD1, 0x54, 0x45
+]
+const known_y: [u8] = [
+  0xC7, 0xF1, 0x44, 0xCD, 0x1B, 0xBD, 0x9B, 0x7E, 0x87, 0x2C, 0xDF, 0xED, 0xB9, 0xEE, 0xB9, 0xF4, 0xB3, 0x69, 0x5D,
+  0x6E, 0xA9, 0x0B, 0x24, 0xAD, 0x8A, 0x46, 0x23, 0x28, 0x85, 0x88, 0xE5, 0xAD
+]
+const known_signature: [u8] = [
+  0x0E, 0xD1, 0x21, 0x53, 0x79, 0x63, 0x6C, 0x48, 0x3C, 0x2F, 0x7F, 0x15, 0x58, 0x07, 0xD4, 0x02, 0xA3, 0xB2, 0x28,
+  0x03, 0x3A, 0xF9, 0x7C, 0x7E, 0x17, 0x81, 0x9A, 0xC3, 0x16, 0x9E, 0xA6, 0x65, 0xC5, 0x0A, 0x07, 0xD3, 0x8C, 0x3C,
+  0x70, 0xE5, 0xD8, 0xF1, 0x2D, 0xAF, 0x08, 0x4A, 0x54, 0x80, 0xA6, 0x65, 0x90, 0xC5, 0xF2, 0x93, 0x50, 0x9A, 0x8F,
+  0x3F, 0x7F, 0x8A, 0x83, 0xA3, 0x54, 0xD5
+]
+// SHA-256 of the text that it signs.
+const known_hash: [u8] = [
+  0x21, 0xC6, 0x73, 0x68, 0xF4, 0x36, 0x57, 0x7F, 0x44, 0x7F, 0x80, 0x51, 0x62, 0xCA, 0x13, 0xB8, 0x0D, 0x04, 0x6A,
+  0x3F, 0xE4, 0x67, 0x24, 0x7E, 0x65, 0xEA, 0x47, 0x7A, 0xA7, 0x50, 0xFA, 0x2E
+]
+
+example {
+  let text = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ"
+  let hash = stack([u8; 32])
+  Sha256.hash(data = text, out = hash)
+  hash == known_hash
+}
+
+example {
+  is_curve_hash(known_x, known_y, known_hash, known_signature)
+  not is_curve_hash(known_x, known_y, known_x, known_signature)
+}

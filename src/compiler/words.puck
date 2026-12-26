@@ -3,12 +3,11 @@
 /// needs them.
 module Words
 import Arenas
-import ByteBlocks
-import Chance
 import Lists
 import Memory
-import Spellings
 import Said
+import Spellings
+import SplitMix64
 import Texts
 import Utf8
 import Views
@@ -200,7 +199,7 @@ struct State {
   words: u64
   gaps: u64
   ends: u64
-  room: [u8; ByteBlocks.size_of_block]
+  room: [u8; Views.size_of_block]
 }
 
 // What a byte can be part of.
@@ -273,13 +272,13 @@ positional fn byte_at(source: [u8], i: u32) -> u8 { return source[i] else 0 }
 
 // Has the block at hand be the one of the byte [at], with zeros behind the end of the source, which are of no class.
 positional fn see(s: &State, at: u32) {
-  let from = at & ~(ByteBlocks.size_of_block - 1)
+  let from = at & ~(Views.size_of_block - 1)
   if from == s.from { return }
-  let block = ByteBlocks.block_at(s.source, from, 0, &s.room)
+  let block = Views.block_at(s.source, from, 0, &s.room)
   var words: u64 = 0
   var gaps: u64 = 0
   var ends: u64 = 0
-  for i in 0..ByteBlocks.size_of_block {
+  for i in 0..Views.size_of_block {
     let c = block[i]
     let all = groups(c = c)
     if all & of_word != 0 { words = words | (1u64 << i) }
@@ -300,12 +299,12 @@ positional fn run_end(s: &State, from: u32, run: Run) -> u32 {
   var at = from
   while at < length(s.source) bound Views.most {
     s.see(at)
-    let past = at & (ByteBlocks.size_of_block - 1)
+    let past = at & (Views.size_of_block - 1)
     let goes = if run == .word then s.words else if run == .gap then s.gaps else ~s.ends
     // The bits that come in from above end the run where the block does.
     let count = tzcnt(~(goes >> past))
-    wrap(at += min(count, ByteBlocks.size_of_block - past))
-    if past + count < ByteBlocks.size_of_block { break }
+    wrap(at += min(count, Views.size_of_block - past))
+    if past + count < Views.size_of_block { break }
   }
   return min(at, u32(length(s.source)))
 }
@@ -341,11 +340,15 @@ example {
   for scalar in 0x2065..=0x206A { is_bidi(scalar) == (scalar != 0x2065 and scalar != 0x206A) }
 }
 
-// Count all twelve controls a page at a time so the interpreter can check a page in one run.
-property(page: u32 in 0..Utf8.scalar_end / 4096) {
-  let first = page * 4096
-  let controls = count(for scalar in first..first + 4096 where is_bidi(scalar))
-  controls == (if page == 0 then 1 else if page == 2 then 11 else 0)
+// How many scalars a test takes at a time, a choice: few enough for the interpreter to check them in one run, and as many
+// as go into all without a rest.
+const page_size: u32 = 1 << 12
+
+// Count all twelve controls a page at a time: U+061C, and the others from U+200E to U+2069.
+property(page: u32 in 0..Utf8.scalar_end / page_size) {
+  let first = page * page_size
+  let controls = count(for scalar in first..first + page_size where is_bidi(scalar))
+  controls == (if page == 0x061C / page_size then 1 else if page == 0x200E / page_size then 11 else 0)
 }
 
 // Whether a scalar past ASCII is a space, or a byte order mark.
@@ -759,11 +762,14 @@ positional fn sign_of(c: u8, next: u8, third: u8) -> Token {
   return (signs[c], 0, 1)
 }
 
+// What can stand behind the first byte of a sign: the bytes that go on with one, and two that do not.
+const behind_signs: [u8] = "<=>.-a"
+
 // Against the longest of all spellings that such a text begins with.
-property(c: u8, a: u32 in 0..6, b: u32 in 0..6) {
+property(c: u8, a: u32 in 0..length(behind_signs), b: u32 in 0..length(behind_signs)) {
   if is(c, .word) { return true }
-  let next = "<=>.-a"[a]
-  let third = "<=>.-a"[b]
+  let next = behind_signs[a]
+  let third = behind_signs[b]
   let text = stack([c, next, third])
   var kind: TokenKind = .Unknown
   var size: u32 = 1
@@ -811,8 +817,12 @@ positional fn after_value(source: [u8], at: u32) -> bool {
 
 // A bit for each byte of `text[Utf8.before..]` that ends one of the marks of [is_bidi]: U+061C is D8 9C, U+200E and U+200F
 // are E2 80 8E and 8F, U+202A to U+202E are E2 80 AA to AE, and U+2066 to U+2069 are E2 81 A6 to A9.
-positional fn turns_in(text: [u8; Utf8.before + 32]) -> u32 {
-  return positions(for i in 0..32 where ends_mark(byte = text[i + 3], one = text[i + 2], two = text[i + 1]))
+positional fn turns_in(text: [u8; Utf8.before + Utf8.size_of_block]) -> u32 {
+  return positions(for i in 0..Utf8.size_of_block where ends_mark(
+    byte = text[i + 3],
+    one = text[i + 2],
+    two = text[i + 1],
+  ))
 }
 
 // Whether [byte] ends a mark behind the bytes [one] and [two] places before it.
@@ -871,8 +881,8 @@ positional fn begun_before(source: [u8], at: u32, told: u32) -> u32 {
 // something is read again, scalar by scalar, from the one that was begun where it starts.
 positional fn prescan(source: [u8], book: &Said.Book) {
   let n = length(source)
-  var at = Utf8.past_ascii(bytes = source, from = 0)
-  if n < Utf8.before + 32 {
+  var at = Utf8.ascii_front(source)
+  if n < Utf8.before + Utf8.size_of_block {
     let _ = tell_scalars(source, &book, at, u32(n))
     return
   }
@@ -890,17 +900,18 @@ positional fn prescan(source: [u8], book: &Said.Book) {
       }
     }
     // The last block ends with the source, and has some bytes that were looked at.
-    let here = clamp(min(u64(at), n - 32), Utf8.before, n - 32)
+    let here = clamp(min(u64(at), n - Utf8.size_of_block), Utf8.before, n - Utf8.size_of_block)
     var found: u32 = 0
-    if positions(for c in source[here..here + 32] where c >= ascii_end) != 0 or source[here - 1] >= ascii_end {
-      let text = source[here - Utf8.before..here + 32]
+    if positions(for c in source[here..here + Utf8.size_of_block] where c >= ascii_end) != 0
+        or source[here - 1] >= ascii_end {
+      let text = source[here - Utf8.before..here + Utf8.size_of_block]
       found = (Utf8.faults_in(text) | turns_in(text)) & (greatest(u32) << (sat(at - here) & 31))
     }
     if found != 0 {
-      at = tell_scalars(source, &book, begun_before(source, at, told), wrap(u32(here + 32)))
+      at = tell_scalars(source, &book, begun_before(source, at, told), wrap(u32(here + Utf8.size_of_block)))
       told = at
     } else {
-      at = wrap(u32(here + 32))
+      at = wrap(u32(here + Utf8.size_of_block))
     }
   }
   if told < n and Utf8.is_cut(source) {
@@ -914,15 +925,27 @@ const beside_marks: [u32] = [
   0x2066, 0x2069, 0x206A, 0x20AE, 0x216A, 0x00E9, 0x1F41F
 ]
 
-// A pass that reads one scalar after the other tells the same. Texts go from nearly all ASCII to hardly any, and now and
-// then a scalar is cut short.
-property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
-  let text = stack([u8; 604])
-  var at: u32 in 0..=604 = 0
-  while at < size bound 600 {
-    let draw = Chance.splitmix64(seed = seed, index = at)
+// The bytes that a drawn text can have before its last scalar: twenty of the blocks that [prescan] goes by, a choice. At
+// least it has to hold a few runs of ASCII, of which each is up to [most_run] long, with other blocks between them.
+const most_text: u32 = 20 * Utf8.size_of_block
+const text_room: u32 = most_text + Utf8.longest
+
+// How long such a run is at most: it passes whole blocks, wherever it begins.
+const most_run: u32 = 3 * Utf8.size_of_block + Utf8.longest
+
+// One scalar in so many is cut behind its first byte, one behind its second and one behind its third. This is a choice:
+// few enough for most blocks to be whole.
+const cut_every: u32 = 32
+
+// A pass that reads one scalar after the other tells the same. Texts go from nearly all ASCII to hardly any, by the
+// percentage of draws that give a run of it, and now and then a scalar is cut short.
+property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=most_text) {
+  let text = stack([u8; text_room])
+  var at: u32 in 0..=text_room = 0
+  while at < size bound most_text {
+    let draw = SplitMix64.at(seed = seed, index = at)
     if (draw >> 8) % 100 < ascii {
-      for _ in 0..1 + (draw >> 16) % 100 {
+      for _ in 0..1 + (draw >> 16) % most_run {
         if at >= size { break }
         text[at] = 'a'
         at += 1
@@ -931,7 +954,7 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
     }
     let made = Utf8.encode(scalar = min(beside_marks[(draw >> 24) % length(beside_marks)], Utf8.scalar_end - 1))
     for k in 0..made.length {
-      if at == 604 or (k > 0 and (draw >> 40) % 32 == k) { break }
+      if at == text_room or (k > 0 and (draw >> 40) % cut_every == k) { break }
       text[at] = made.byte(k)
       at += 1
     }
@@ -941,8 +964,8 @@ property(seed: u64, ascii: u32 in 0..=100, size: u32 in 0..=600) {
   let slow = stack(Said.Book)
   let one = stack(Arenas.Arena)
   let two = stack(Arenas.Arena)
-  one.over(stack([u8; 1 << 18]))
-  two.over(stack([u8; 1 << 18]))
+  one.over(stack([u8; tried]))
+  two.over(stack([u8; tried]))
   fast.source = source
   slow.source = source
   fast.supply.run(from = &one.source, work = () { prescan(source, &fast) })
@@ -974,12 +997,12 @@ positional fn scan_all(s: &State) {
   var at: u32 = 0
   while at < length(source) bound Views.most {
     s.see(at)
-    let past = at & (ByteBlocks.size_of_block - 1)
+    let past = at & (Views.size_of_block - 1)
     // What stands between two tokens, up to the end of the block.
     let gap = tzcnt(~(s.gaps >> past))
     if gap != 0 {
       wrap(at += gap)
-      if past + gap >= ByteBlocks.size_of_block { continue }
+      if past + gap >= Views.size_of_block { continue }
     }
     let start = at
     let c = source[at] else { break }
@@ -993,7 +1016,7 @@ positional fn scan_all(s: &State) {
         continue
       }
       wrap(at += size)
-      if past + gap + size >= ByteBlocks.size_of_block { at = s.run_end(at, .word) }
+      if past + gap + size >= Views.size_of_block { at = s.run_end(at, .word) }
       s.put(.Name, start, at)
       continue
     }
@@ -1076,7 +1099,10 @@ fn check_lossless(text: [u8]) -> bool {
 
 property(text: [u8]) { check_lossless(text = text) }
 
-// Whether the token [index] of `src` is of the kind [kind] and lies where the other two say.
+// A small source, for a scan that goes well and one that has too little room.
+const adds: [u8] = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n"
+
+// Whether the token [index] of [of] is of the kind [kind] and lies where the other two say.
 fn lies(of: &Tokens, index: u32, kind: TokenKind, start: u32, length: u32) -> bool {
   return of.token(index) == Token(kind, start, wrap(start + length))
 }
@@ -1085,8 +1111,7 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; tried]))
   let made = stack(Scanned)
-  let src = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n"
-  scan(source = src, to = &made, from = &arena.source)
+  scan(source = adds, to = &made, from = &arena.source)
   made.book.mistakes.count == 0 and length(made.tokens.kinds) == 18 and length(made.tokens.values) == 0
   made.tokens.lies(index = 0, kind = .Name, start = 0, length = 6)
   made.tokens.lies(index = 1, kind = .Name, start = 7, length = 3)
@@ -1104,11 +1129,11 @@ example {
 }
 
 example {
-  // Room that is too small is said, and not written past.
+  // Room that is too small is said, and not written past. A scan takes nine bytes for each byte of the source.
   let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 64]))
+  arena.over(stack([u8; length(adds)]))
   let made = stack(Scanned)
-  not scan(source = "module Add\nfn inc(x: u32) -> u32 {\n  return x + 1\n}\n", to = &made, from = &arena.source)
+  not scan(source = adds, to = &made, from = &arena.source)
 }
 
 example {

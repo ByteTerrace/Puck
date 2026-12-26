@@ -1,0 +1,415 @@
+/// Comparisons of floating-point numbers, of vectors of them and of whole numbers, joined by `and`, `or` and `not`, and
+/// what they choose between: numbers, lanes and branches. The names of truth values are asked again and again, with
+/// other comparisons in between. A compiler that takes an answer from the flags of the processor may find those of
+/// another question there, and one that turns a comparison round has to think of what is no number.
+///
+/// All numbers are halves, so the model has whole ones. Nothing is worked out with them, for no two machines need agree
+/// about that. Each expression is worked out while it is written, for all calls of its function at once.
+module FloatPrograms
+import Decisions
+import Sheets
+import Supplies
+
+const calls: u32 = 4        // How often each function is called.
+const most_names: u32 = 24  // Of each sort in one function.
+const none_such: i32 = least(i32)
+const names: [[u8]; 3] = ["a", "b", "c"]
+const lanes: [[u8]; 4] = [".x", ".y", ".z", ".w"]
+
+enum Op: u8 { equal = 0 unequal = 1 less = 2 at_most = 3 greater = 4 at_least = 5 }
+
+// What an expression is in each call: truth values as bits, and numbers as a byte for each, which is twice the number
+// and [zero], or 0 for what is no number.
+const zero: i32 = 100
+export struct Vector { of: [u32; 4] }
+
+/// A drawn program.
+export struct Program {
+  drawn: Decisions.Decisions
+  sheet: Sheets.Sheet
+  width: u32 in 0..=4                  // The lanes of the vectors of a function.
+  numbers: [u32; most_names]        // `a`, `b` and `c`, and then `x3` and so on.
+  number_count: u32 in 0..=most_names
+  vectors: [Vector; most_names]        // `v0` and so on, of which two are parameters.
+  vector_count: u32 in 0..=most_names
+  truths: [u32; most_names]            // `t0` and so on, of which two are parameters.
+  truth_count: u32 in 0..=most_names
+  wholes: [u32; 2]                  // `i0` and `i1`.
+  answers: [u32; calls]                // What `h` is,
+  steps: u32                           // and how many statements changed it.
+}
+
+// ---- Numbers
+
+positional fn holds(op: Op, x: i32, y: i32) -> bool {
+  if x == none_such or y == none_such { return op == .unequal }
+  return match op {
+    equal { x == y }
+    unequal { x != y }
+    less { x < y }
+    at_most { x <= y }
+    greater { x > y }
+    at_least { x >= y }
+  }
+}
+
+positional fn draw_half(p: &Program) -> i32 { return i32(p.drawn.below(11)) - 5 }
+
+positional fn put_whole(p: &Program, x: i32) {
+  if x < 0 { p.sheet.put("-") }
+  p.sheet.count("", wrap(u32(abs(i64(x)))))
+}
+
+positional fn put_half(p: &Program, x: i32) {
+  if x == none_such {
+    p.sheet.put("none_such(x = 0)")
+    return
+  }
+  if x < 0 { p.sheet.put("-") }
+  let size: u32 = wrap(u32(abs(i64(x))))
+  p.sheet.count("", size / 2)
+  p.sheet.put(if size % 2 == 1 then ".5float32" else ".0float32")
+}
+
+positional fn in_call(x: u32, k: u32 in 0..calls) -> i32 {
+  let own = i32((x >> (8 * k)) & 255)
+  return if own == 0 then none_such else own - zero
+}
+
+// [x] with [half] in the call [k].
+positional fn with_call(x: u32, k: u32 in 0..calls, half: i32) -> u32 {
+  let own: u32 = if half == none_such then 0 else wrap(u32(half + zero)) & 255
+  return (x & ~(255u32 << (8 * k))) | (own << (8 * k))
+}
+
+// A number that is the same in each call.
+positional fn same_in_all(half: i32) -> u32 {
+  var made: u32 = 0
+  for k in 0..calls { made = with_call(made, k, half) }
+  return made
+}
+
+// Writes a name or a number, but [named] only the first.
+positional fn put_atom(p: &Program, named: bool) -> u32 {
+  let q = p.drawn.below(10)
+  if q >= 7 and not named {
+    let x = draw_half(&p)
+    put_half(&p, x)
+    return same_in_all(x)
+  }
+  if q >= 4 {
+    let nth = p.drawn.below(max(p.vector_count, 1))
+    let lane = p.drawn.below(max(p.width, 1))
+    p.sheet.count("v", nth)
+    p.sheet.put(lanes[lane])
+    return p.vectors[nth].of[lane]
+  }
+  let nth = p.drawn.below(max(p.number_count, 1))
+  if let name = names[nth] { p.sheet.put(name) } else { p.sheet.count("x", nth) }
+  return p.numbers[nth]
+}
+
+// Writes a number, which can hang on a choice.
+positional fn put_number(p: &Program, named: bool, deep: u32 in 0..=3) -> u32 depth deep + 1 bound 4096 {
+  if deep == 0 or not p.drawn.is_so(35) { return put_atom(&p, named) }
+  let group = p.drawn.open()
+  p.sheet.put("(if ")
+  let asks = put_truth(&p, deep - 1)
+  p.sheet.put(" then ")
+  let yes = put_number(&p, false, deep - 1)
+  p.sheet.put(" else ")
+  let no = put_number(&p, false, deep - 1)
+  p.sheet.put(")")
+  p.drawn.close(group)
+  return chosen(asks, yes, no)
+}
+
+positional fn chosen(asks: u32, yes: u32, no: u32) -> u32 {
+  var made = no
+  for k in 0..calls { if (asks >> k) & 1 == 1 { made = with_call(made, k, in_call(yes, k)) } }
+  return made
+}
+
+// ---- Truth values
+
+positional fn put_op(p: &Program, op: Op) {
+  p.sheet.put(match op {
+    equal { " == " }
+    unequal { " != " }
+    less { " < " }
+    at_most { " <= " }
+    greater { " > " }
+    at_least { " >= " }
+  })
+}
+
+positional fn draw_op(p: &Program) -> Op {
+  return match p.drawn.below(6) {
+    0 { .equal }
+    1 { .unequal }
+    2 { .less }
+    3 { .at_most }
+    4 { .greater }
+    5 { .at_least }
+  }
+}
+
+positional fn compared(op: Op, x: u32, y: u32) -> u32 {
+  var made: u32 = 0
+  for k in 0..calls { if holds(op, in_call(x, k), in_call(y, k)) { made = made | (1 << k) } }
+  return made
+}
+
+positional fn put_truth(p: &Program, deep: u32 in 0..=3) -> u32 depth deep + 1 bound 4096 {
+  let all: u32 = (1 << calls) - 1
+  let q = p.drawn.below(20)
+  let to = &p.sheet
+  if q < 6 {
+    let nth = p.drawn.below(max(p.truth_count, 1))
+    to.count("t", nth)
+    return p.truths[nth]
+  }
+  if q < 9 {
+    let nth = p.drawn.below(2)
+    let op = draw_op(&p)
+    let than = i32(p.drawn.below(5)) - 2
+    to.count("i", nth)
+    put_op(&p, op)
+    put_whole(&p, than)
+    return compared(op, p.wholes[nth], same_in_all(than))
+  }
+  if q < 11 {
+    let nth = p.drawn.below(max(p.vector_count, 1))
+    let is_same = p.drawn.is_so(60)
+    to.count("v", nth)
+    to.put(if is_same then " == (" else " != (")
+    var same = all
+    for lane in 0..p.width {
+      if lane != 0 { to.put(", ") }
+      // Mostly the number that is there in one of the calls.
+      let found = p.vectors[nth].of[lane]
+      let there = in_call(found, p.drawn.below(calls))
+      let x = if p.drawn.is_so(80) and there != none_such then there else draw_half(&p)
+      put_half(&p, x)
+      same = same & compared(.equal, found, same_in_all(x))
+    }
+    to.put(")")
+    return if is_same then same else same ^ all
+  }
+  if q < 15 or deep == 0 {
+    let op = draw_op(&p)
+    let x = if deep > 0 then put_number(&p, true, deep - 1) else put_atom(&p, true)
+    put_op(&p, op)
+    let y = if deep > 0 then put_number(&p, false, deep - 1) else put_atom(&p, false)
+    return compared(op, x, y)
+  }
+  let group = p.drawn.open()
+  var made: u32 = 0
+  if q == 15 {
+    to.put("(not (")
+    made = put_truth(&p, deep - 1) ^ all
+    to.put("))")
+  } else {
+    to.put("((")
+    let x = put_truth(&p, deep - 1)
+    to.put(if q < 18 then ") and (" else ") or (")
+    let y = put_truth(&p, deep - 1)
+    to.put("))")
+    made = if q < 18 then x & y else x | y
+  }
+  p.drawn.close(group)
+  return made
+}
+
+// ---- Functions
+
+positional fn put_type(p: &Program) { p.sheet.count("float32x", p.width) }
+
+positional fn put_indent(p: &Program, deep: u32 in 0..=3) { for _ in 0..deep + 1 { p.sheet.put("  ") } }
+
+// Writes one statement, which runs in the calls that [runs] says.
+positional fn put_statement(p: &Program, runs: u32, deep: u32 in 0..=2) depth deep + deep + 2 bound 4096 {
+  let to = &p.sheet
+  let q = p.drawn.below(10)
+  if q < 2 and p.truth_count < most_names {
+    put_indent(&p, 2 - deep)
+    to.count("let t", p.truth_count)
+    to.put(" = ")
+    let made = put_truth(&p, 3)
+    to.put("\n")
+    p.truths[p.truth_count] = made else { return }
+    p.truth_count = min(p.truth_count + 1, most_names)
+    return
+  }
+  if q < 4 and p.number_count < most_names {
+    put_indent(&p, 2 - deep)
+    to.count("let x", p.number_count)
+    to.put(": float32 = ")
+    let made = put_number(&p, false, 3)
+    to.put("\n")
+    p.numbers[p.number_count] = made else { return }
+    p.number_count = min(p.number_count + 1, most_names)
+    return
+  }
+  if q < 6 and p.vector_count < most_names {
+    put_indent(&p, 2 - deep)
+    to.count("let v", p.vector_count)
+    to.put(": ")
+    put_type(&p)
+    to.put(" = (")
+    let made = stack(Vector)
+    for lane in 0..p.width {
+      if lane != 0 { to.put(", ") }
+      made.of[lane] = put_number(&p, false, 2)
+    }
+    to.put(")\n")
+    let own = &p.vectors[p.vector_count] else { return }
+    own = made
+    p.vector_count = min(p.vector_count + 1, most_names)
+    return
+  }
+  put_indent(&p, 2 - deep)
+  // Up to three questions one in the other, with nothing between them.
+  var asks: u32 = (1 << calls) - 1
+  let inner = if p.drawn.is_so(40) then 1 + p.drawn.below(2) else 0
+  for nth in 0..inner + 1 {
+    to.put(if nth == 0 then "if " else " { if ")
+    asks = asks & put_joined(&p)
+  }
+  to.put(" {\n")
+  put_block(&p, runs & asks, deep)
+  if inner == 0 and p.drawn.is_so(50) {
+    put_indent(&p, 2 - deep)
+    to.put("} else {\n")
+    put_block(&p, runs & ~asks, deep)
+  }
+  put_indent(&p, 2 - deep)
+  for _ in 0..inner { to.put("}") }
+  to.put("}\n")
+}
+
+// Writes a question. One in two ends with a name that others ask too.
+positional fn put_joined(p: &Program) -> u32 {
+  if not p.drawn.is_so(50) { return put_truth(&p, 3) }
+  let nth = p.drawn.below(max(p.truth_count, 1))
+  p.sheet.put("(")
+  let asks = put_truth(&p, 2)
+  p.sheet.count(") and t", nth)
+  return asks & p.truths[nth]
+}
+
+// Writes what a branch does. Its names end with it.
+positional fn put_block(p: &Program, runs: u32, deep: u32 in 0..=2) depth deep + deep + 1 bound 4096 {
+  let (numbers, vectors, truths) = (p.number_count, p.vector_count, p.truth_count)
+  let step: u32 = wrap(p.steps + 1)
+  p.steps = step
+  put_indent(&p, 3 - deep)
+  p.sheet.count("h = wrap(h * 31 + ", step)
+  p.sheet.put(")\n")
+  for k in 0..calls { if (runs >> k) & 1 == 1 { p.answers[k] = wrap(p.answers[k] * 31 + step) } }
+  if deep > 0 {
+    for _ in 0..p.drawn.below(3) {
+      let group = p.drawn.open()
+      put_statement(&p, runs, deep - 1)
+      p.drawn.close(group)
+    }
+  }
+  p.number_count = numbers
+  p.vector_count = vectors
+  p.truth_count = truths
+}
+
+positional fn draw_argument(p: &Program) -> u32 {
+  var made: u32 = 0
+  for k in 0..calls { made = with_call(made, k, if p.drawn.is_so(12) then none_such else draw_half(&p)) }
+  return made
+}
+
+positional fn put_function(p: &Program, nth: u32) {
+  let to = &p.sheet
+  p.width = 2 + p.drawn.below(3)
+  // One that calls itself does not go into its caller, whose numbers are known there.
+  let is_deep = p.drawn.is_so(50)
+  for k in 0..3 { p.numbers[k] = draw_argument(&p) }
+  for k in 0..2 { for lane in 0..p.width { p.vectors[k].of[lane] = draw_argument(&p) } }
+  for k in 0..2 {
+    p.truths[k] = p.drawn.below(1 << calls)
+    for one in 0..calls { p.wholes[k] = with_call(p.wholes[k], one, i32(p.drawn.below(5)) - 2) }
+  }
+  p.number_count = 3
+  p.vector_count = 2
+  p.truth_count = 2
+  p.steps = 0
+  for k in 0..calls { p.answers[k] = 1 }
+  to.count("fn run", nth)
+  to.put("(a: float32, b: float32, c: float32, v0: ")
+  put_type(&p)
+  to.put(", v1: ")
+  put_type(&p)
+  to.put(", t0: bool, t1: bool, i0: i32, i1: i32")
+  if is_deep {
+    to.count(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n  if deep > 0 {\n    return run", nth)
+    to.put("(a = a, b = b, c = c, v0 = v0, v1 = v1, t0 = t0, t1 = t1, i0 = i0, i1 = i1, deep = deep - 1)\n  }\n")
+  } else {
+    to.put(") -> u32 {\n")
+  }
+  to.put("  var h: u32 = 1\n")
+  let count = 1 + p.drawn.below(7)
+  for _ in 0..count {
+    let group = p.drawn.open()
+    put_statement(&p, (1 << calls) - 1, 2)
+    p.drawn.close(group)
+  }
+  to.put("  return h\n}\n")
+  for k in 0..calls {
+    to.count("example { run", nth)
+    to.put("(")
+    for one in 0..3 {
+      to.put(names[one])
+      to.put(" = ")
+      put_half(&p, in_call(p.numbers[one], k))
+      to.put(", ")
+    }
+    for one: u32 in 0..2 {
+      to.count("v", one)
+      to.put(" = (")
+      for lane in 0..p.width {
+        if lane != 0 { to.put(", ") }
+        put_half(&p, in_call(p.vectors[one].of[lane], k))
+      }
+      to.put("), ")
+    }
+    for one: u32 in 0..2 {
+      to.count("t", one)
+      to.put(if (p.truths[one] >> k) & 1 == 1 then " = true, " else " = false, ")
+    }
+    for one: u32 in 0..2 {
+      to.count("i", one)
+      to.put(" = ")
+      put_whole(&p, in_call(p.wholes[one], k))
+      if one == 0 { to.put(", ") }
+    }
+    if is_deep { to.put(", deep = 1") }
+    to.count(") == ", p.answers[k])
+    to.put(" }\n")
+  }
+}
+
+/// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
+export positional fn draw(p: &Program, room: Supplies.Supply) {
+  p.sheet.begin(room)
+  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n\nfn none_such(x: float32) -> float32 { return x / x }\n")
+  let count = 1 + p.drawn.below(3)
+  for nth in 0..count {
+    let group = p.drawn.open()
+    put_function(&p, nth)
+    p.drawn.close(group)
+  }
+}
+
+example {
+  holds(.unequal, none_such, none_such) and not holds(.equal, none_such, none_such)
+  not holds(.less, none_such, 1) and not holds(.at_least, none_such, 1)
+  let made = chosen(1, same_in_all(3), same_in_all(none_such))
+  in_call(made, 0) == 3 and in_call(made, 1) == none_such
+}

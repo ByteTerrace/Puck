@@ -91,7 +91,8 @@ export positional fn facts(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Gathered.finish(&g, &a.table, &c, &m)
   tell(&a, &c, &g, parts.used(), condition, column, paths.count > 0, most)
   a.flush()
-  return 0
+  // The table lacks what has no code, and says so.
+  return if g.failed.count == 0 and c.unmade == 0 then 0 else 1
 }
 
 // Says what is [wrong] with a question, with the words that it can have.

@@ -1,19 +1,18 @@
 /// The cases on which spec/best.txt timed each function of std, as `workload` blocks: one function a row, whose
-/// parameters are the fields its probe reads at the probe's types and whose body is the probe's own
-/// (design/best/steam/probes.py, branch best-known), and a block that draws what the probe's case maker drew. Its copy
-/// is the source the machines ran, compiled as today, so prices/measured prices it on their cases. Not std: the blocks
-/// say what the probes drew, not what callers give.
+/// parameters are the fields its probe reads at the probe's types and whose body is the probe's own, and a block that
+/// draws what the probe's case maker drew. Its copy is the source the machines ran, compiled as today, so
+/// prices/measured prices it on their cases. Not std: the blocks say what the probes drew, not what callers give.
 module Best
 
 import Angles
 import Bits
 import Boxes
-import Chance
 import Headings
 import Integers
 import Lattices
 import Morton
 import Noise
+import Random
 import Rates
 import Rotations
 import Springs
@@ -485,10 +484,10 @@ workload(
 }
 
 // probes.py: below
-/// The cases on which spec/best.txt timed `Chance.below`.
+/// The cases on which spec/best.txt timed `Random.below`.
 export fn chance_below(a: u32, b: u32) -> i64 {
   // std takes n of 1 or more now; the Deck's probe kept it above 0 (spec/best.txt).
-  let r = i64(Chance.below(draw = a, n = max(b, 1)))
+  let r = i64(Random.below(draw = a, n = max(b, 1)))
   return r
 }
 
@@ -497,9 +496,9 @@ workload(a: u32, b: u32) {
 }
 
 // probes.py: cbetween
-/// The cases on which spec/best.txt timed `Chance.uniform`.
+/// The cases on which spec/best.txt timed `Random.uniform`.
 export fn chance_uniform(a: u32x2, b: i32, c: i32) -> i64 {
-  let r = i64(Chance.uniform(draw = a, low = b, high = c))
+  let r = i64(Random.uniform(draw = a, low = b, high = c))
   return r
 }
 
@@ -508,9 +507,9 @@ workload(a: u32x2, b: i32 in -1024..1024, c: i32 in 0..2048) {
 }
 
 // probes.py: chance
-/// The cases on which spec/best.txt timed `Chance.bernoulli`.
+/// The cases on which spec/best.txt timed `Random.bernoulli`.
 export fn chance_bernoulli(a: u32, b: fixed64) -> i64 {
-  let r: i64 = if Chance.bernoulli(draw = a, probability = b) then 1 else 0
+  let r: i64 = if Random.bernoulli(draw = a, probability = b) then 1 else 0
   return r
 }
 
@@ -606,7 +605,7 @@ workload(t: unit64, c: fixed64 in -1024..1024, d: fixed64 in -1024..1024) {
 // probes.py: slope
 /// The cases on which spec/best.txt timed `Noise.value_and_gradient`.
 export fn noise_value_and_gradient(a: fixed64, b: fixed64, c: i64, d: i64) -> i64 {
-  let v = Noise.value_and_gradient(seed = 7, cell = (wrap(i32(c)), wrap(i32(d))), at = (a, b))
+  let v = Noise.value_and_gradient(on = Lattices.Lattice(seed = 7), cell = (wrap(i32(c)), wrap(i32(d))), at = (a, b))
   let r = wrap(raw(v.x) + raw(v.y) + raw(v.z))
   return r
 }
@@ -618,7 +617,11 @@ workload(a: fixed64 in -128..128, b: fixed64 in -128..128, c: i64 in -1048576..1
 // probes.py: slope3
 /// The cases on which spec/best.txt timed `Noise.value_and_gradient3`.
 export fn noise_value_and_gradient3(a: fixed64, b: fixed64, c: fixed64, d: i64, e: i64, f: i64) -> i64 {
-  let v = Noise.value_and_gradient3(seed = 7, cell = (wrap(i32(d)), wrap(i32(e)), wrap(i32(f))), at = (a, b, c))
+  let v = Noise.value_and_gradient3(
+    on = Lattices.Lattice(seed = 7),
+    cell = (wrap(i32(d)), wrap(i32(e)), wrap(i32(f))),
+    at = (a, b, c),
+  )
   let r = wrap(raw(v.x) + raw(v.y) + raw(v.z) + raw(v.w))
   return r
 }
@@ -637,7 +640,7 @@ workload(
 // probes.py: value
 /// The cases on which spec/best.txt timed `Noise.value`.
 export fn noise_value(a: fixed64, b: fixed64, c: i64, d: i64) -> i64 {
-  let r = raw(Noise.value(seed = 7, cell = (wrap(i32(c)), wrap(i32(d))), at = (a, b)))
+  let r = raw(Noise.value(on = Lattices.Lattice(seed = 7), cell = (wrap(i32(c)), wrap(i32(d))), at = (a, b)))
   return r
 }
 
@@ -648,7 +651,11 @@ workload(a: fixed64 in -128..128, b: fixed64 in -128..128, c: i64 in -1048576..1
 // probes.py: value3
 /// The cases on which spec/best.txt timed `Noise.value3`.
 export fn noise_value3(a: fixed64, b: fixed64, c: fixed64, d: i64, e: i64, f: i64) -> i64 {
-  let r = raw(Noise.value3(seed = 7, cell = (wrap(i32(d)), wrap(i32(e)), wrap(i32(f))), at = (a, b, c)))
+  let r = raw(Noise.value3(
+    on = Lattices.Lattice(seed = 7),
+    cell = (wrap(i32(d)), wrap(i32(e)), wrap(i32(f))),
+    at = (a, b, c),
+  ))
   return r
 }
 

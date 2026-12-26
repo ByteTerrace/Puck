@@ -409,3 +409,126 @@ export fn verify(message: [u8], signature: [u8; signature_bytes], key: [u8; key_
   reduce(t = x, over = false, m = n_words, out = x)
   return x == r
 }
+
+// The key and the signatures of "sample" and of "test" with SHA-384 in RFC 6979, A.2.6, as they are printed there, most
+// significant word first as all below.
+const rfc_x: [u64] = [
+  0xec3a4e415b4e19a4, 0x568618029f427fa5, 0xda9a8bc4ae92e02e, 0x06aae5286b300c64, 0xdef8f0ea90558660, 0x64a254515480bc13
+]
+const rfc_y: [u64] = [
+  0x8015d9b72d7d5724, 0x4ea8ef9ac0c62189, 0x6708a59367f9dfb9, 0xf54ca84b3f1c9db1, 0x288b231c3ae0d4fe, 0x7344fd2533264720
+]
+const sample_r: [u64] = [
+  0x94edbb92a5ecb8aa, 0xd4736e56c691916b, 0x3f88140666ce9fa7, 0x3d64c4ea95ad133c, 0x81a648152e44acf9, 0x6e36dd1e80fabe46
+]
+const sample_s: [u64] = [
+  0x99ef4aeb15f178ce, 0xa1fe40db2603138f, 0x130e740a19624526, 0x203b6351d0a3a94f, 0xa329c145786e679e, 0x7b82c71a38628ac8
+]
+const test_r: [u64] = [
+  0x8203b63d3c853e8d, 0x77227fb377bcf7b7, 0xb772e97892a80f36, 0xab775d509d7a5feb, 0x0542a7f0812998da, 0x8f1dd3ca3cf023db
+]
+const test_s: [u64] = [
+  0xddd0760448d42d8a, 0x43af45af836fce4d, 0xe8be06b485e9b61b, 0x827c2f13173923e0, 0x6a739f040649a667, 0xbf3b828246baa5a5
+]
+
+// Two points of the curve of which one coordinate has a second spelling in 384 bits, with p added: (0, root_of_b) and
+// (x_above_one, 1). In Python the first is `pow(b, (p + 1) // 4, p)`, and the second a root of x^3 - 3x + b - 1.
+const root_of_b: [u64] = [
+  0xc306610fb0ae5a15, 0x9cf45c06069f22a6, 0xc5eb3641c602d42d, 0xea2c4b4f75550793, 0x406d80d2b91ad54f, 0x9048bd487af1ade1
+]
+const x_above_one: [u64] = [
+  0x2261b2bf605c22f2, 0xf3aef6338719b2c4, 0x86388ad5240719a5, 0x257315969ef01ba2, 0x7f0a104c89704773, 0xa81fdabee6ab5c78
+]
+const p_first: [u64] = [all, all, all, all - 1, all - low_half, low_half]
+const p_and_one: [u64] = [all, all, all, all - 1, all - low_half, low_half + 1]
+const nothing: [u64] = [0, 0, 0, 0, 0, 0]
+
+// Writes two numbers as [read] takes them: a signature, or the coordinates of a key behind its first byte.
+fn spell(first: [u64; limbs], second: [u64; limbs], out: &[u8; signature_bytes]) {
+  for i in 0..limbs {
+    store(u64, &out[i * size(u64)..], bswap(first[i]))
+    store(u64, &out[number_bytes + i * size(u64)..], bswap(second[i]))
+  }
+}
+
+// Writes the key of the RFC and its signature of "sample" as it is printed, of which s is the greater of the two.
+fn printed(key: &[u8; key_bytes], signature: &[u8; signature_bytes]) {
+  key[0] = 4
+  spell(first = rfc_x, second = rfc_y, out = key[1..key_bytes])
+  spell(first = sample_r, second = sample_s, out = signature)
+}
+
+// Both signatures are genuine, and [verify] refuses them as printed, until [lower] has put the lesser s there.
+example {
+  let key = stack([u8; key_bytes])
+  let signature = stack([u8; signature_bytes])
+  printed(key = &key, signature = &signature)
+  signature_form(signature = signature) == .high_s and not verify(message = "sample", signature = signature, key = key)
+  lower(signature = &signature)
+  signature_form(signature = signature) == .valid and verify(message = "sample", signature = signature, key = key)
+  spell(first = test_r, second = test_s, out = signature)
+  signature_form(signature = signature) == .high_s and not verify(message = "test", signature = signature, key = key)
+  lower(signature = &signature)
+  signature_form(signature = signature) == .valid and verify(message = "test", signature = signature, key = key)
+}
+
+// With one bit of the message, of r or of s changed it is genuine no more: `d` is `e` without its last bit.
+example {
+  let key = stack([u8; key_bytes])
+  let signature = stack([u8; signature_bytes])
+  printed(key = &key, signature = &signature)
+  lower(signature = &signature)
+  not verify(message = "sampld", signature = signature, key = key)
+  signature[number_bytes - 1] = signature[number_bytes - 1] ^ 1
+  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
+  signature[number_bytes - 1] = signature[number_bytes - 1] ^ 1
+  signature[signature_bytes - 1] = signature[signature_bytes - 1] ^ 1
+  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
+}
+
+// r or s that is 0 or the order is out of range, and s for r with r for s has the right form and is not genuine.
+example {
+  let key = stack([u8; key_bytes])
+  let signature = stack([u8; signature_bytes])
+  printed(key = &key, signature = &signature)
+  spell(first = nothing, second = sample_s, out = signature)
+  signature_form(signature = signature) == .out_of_range
+  not verify(message = "sample", signature = signature, key = key)
+  spell(first = sample_r, second = nothing, out = signature)
+  signature_form(signature = signature) == .out_of_range
+  not verify(message = "sample", signature = signature, key = key)
+  spell(first = order, second = sample_s, out = signature)
+  signature_form(signature = signature) == .out_of_range
+  not verify(message = "sample", signature = signature, key = key)
+  spell(first = sample_r, second = order, out = signature)
+  signature_form(signature = signature) == .out_of_range
+  not verify(message = "sample", signature = signature, key = key)
+  spell(first = sample_s, second = sample_r, out = signature)
+  lower(signature = &signature)
+  signature_form(signature = signature) == .valid and not verify(message = "sample", signature = signature, key = key)
+}
+
+// A key begins with 4 and is a point of the curve with both coordinates below p. 2 begins a key that has only x, the
+// second one has a bit of y changed, and (0, 0) is how the point at infinity is written where it is written at all.
+example {
+  let key = stack([u8; key_bytes])
+  let signature = stack([u8; signature_bytes])
+  printed(key = &key, signature = &signature)
+  lower(signature = &signature)
+  on_curve(key = key)
+  key[0] = 2
+  not on_curve(key = key) and not verify(message = "sample", signature = signature, key = key)
+  key[0] = 4
+  key[key_bytes - 1] = key[key_bytes - 1] ^ 1
+  not on_curve(key = key) and not verify(message = "sample", signature = signature, key = key)
+  spell(first = nothing, second = nothing, out = key[1..key_bytes])
+  not on_curve(key = key) and not verify(message = "sample", signature = signature, key = key)
+  spell(first = nothing, second = root_of_b, out = key[1..key_bytes])
+  on_curve(key = key)
+  spell(first = p_first, second = root_of_b, out = key[1..key_bytes])
+  not on_curve(key = key)
+  spell(first = x_above_one, second = one_first, out = key[1..key_bytes])
+  on_curve(key = key)
+  spell(first = x_above_one, second = p_and_one, out = key[1..key_bytes])
+  not on_curve(key = key)
+}

@@ -10,8 +10,8 @@
 /// For files and states, take [Xxh128]. Where someone could gain by a collision, take [Sha256]. For a P-384 signature,
 /// take [Sha384].
 module MulCrc
-import Chance
 import Multipliers
+import SplitMix64
 import Views
 
 /// The step of the built-in `hash`. The first [seed] is zero unless given, each later one is the previous result.
@@ -91,7 +91,7 @@ property(bit: u32 in 0..64) {
   for seed in seeds {
     let counts = stack([u32; 32])
     for i in 0..512 {
-      let key = Chance.splitmix64(seed = 0, index = i)
+      let key = SplitMix64.at(seed = 0, index = i)
       let other = fold_word(key ^ mask, seed)
       other == fold_word(key, seed ^ mask)
       let changed = u32((fold_word(key, seed) ^ other) >> 32)
@@ -143,7 +143,7 @@ example {
 // Try each byte through two complete groups. Bytes just outside the view have no say.
 property(n: u32 in 0..=97) {
   let data = stack([u8; 99])
-  let seed = Chance.splitmix64(seed = 0, index = n)
+  let seed = SplitMix64.at(seed = 0, index = n)
   let h = hash(data = data[1..n + 1], seed = seed) >> 32
   data[0] = 255
   data[n + 1] = 255

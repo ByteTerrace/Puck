@@ -19,7 +19,6 @@ module Jumps
 import Arenas
 import Assembler
 import Instructions
-import Lists
 import Notes
 
 // How often all jumps are gone through, and how many jumps one is followed over: jumps in a circle would never end.

@@ -11,7 +11,6 @@ import Arenas
 import Audits
 import BitProofs
 import Bits
-import Chance
 import Edited
 import Interpreter
 import Kinds
@@ -26,6 +25,7 @@ import Rules
 import SameCode
 import Shortages
 import Solver
+import SplitMix64
 import Steps
 import Supplies
 import Swaps
@@ -118,7 +118,7 @@ struct Draft {
 // ---- What is drawn
 
 // The draw [index] of [seed]. What is taken from it are its low bits, which the built-in `hash` does not mix.
-positional fn nth(seed: u64, index: u64) -> u64 { return Chance.splitmix64(seed = seed, index = index) }
+positional fn nth(seed: u64, index: u64) -> u64 { return SplitMix64.at(seed = seed, index = index) }
 
 fn draw(d: &Draft) -> u64 {
   let one = nth(d.seed, d.draws)
@@ -1551,8 +1551,20 @@ export positional fn used(
   let made = stack(Edited.Written)
   Edited.forget(&code, &made, false)
   code.hold(&m)
-  let changed = Swaps.run(&code, &made, &m)
+  // Every second program is asked what became of its call, which must be what was done.
+  let notes = stack(Swaps.Notes)
+  let of = Pir.find(of = &m, name = "worth") else 0
+  let asks: &[bool] = room.zeros(if seed % 2 == 0 then m.symbols.count else 0)
+  if of < length(asks) { asks[of] = true }
+  notes.asks = asks
+  let changed = Swaps.run_counted(&code, &made, &m, false, stack(Lists.List(Swaps.Use)), &notes)
   if code.room.short or code.rows.short { return .right }
+  if length(asks) != 0 {
+    let call = notes.calls.get(0) else { return .broken }
+    let is_used = call.why == .none
+    let is_so = if can_be then is_used or (call.why == .unknown and call.knows != "") else call.why == .absent
+    if notes.calls.count != 1 or is_used != (changed != 0) or not is_so { return .broken }
+  }
   sat(told.used += changed)
   if not can_be { sat(told.refused += 1) }
   return if run_all(&room, &m, row, &d, &gives, true) then .right else .broken

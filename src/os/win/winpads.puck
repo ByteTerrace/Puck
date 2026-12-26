@@ -12,6 +12,7 @@ import Pads
 import Rehearsals
 import SteamInputs
 import Texts
+import Uuids
 import Wishes
 
 foreign c {
@@ -45,8 +46,8 @@ foreign c {
   fn release(of: ptr) -> u32
 }
 
-// GUID_DEVINTERFACE_HID, 4D1E55B2-F16F-11CF-88CB-001111000030.
-const hid_class: [u32; 4] = [0x4D1E55B2, 0x11CFF16F, 0x1100CB88, 0x30000011]
+// GUID_DEVINTERFACE_HID.
+const hid_class: [u32; 4] = [for i in 0..4 { Uuids.guid("4d1e55b2-f16f-11cf-88cb-001111000030", i) }]
 const generic_both: u32 = 0xC0000000
 const generic_read: u32 = 0x80000000
 const share_both: u32 = 3

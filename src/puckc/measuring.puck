@@ -13,33 +13,40 @@
 /// its calmest: then the other thread of the core worked, which no counter of this one shows. Each round takes every
 /// loop twice, in an order that is drawn, so that the two passes say how far the same code is from itself, and two
 /// functions are held against each other with the same cases.
+///
+/// Where code, records and stack lie moves what a call takes, by more than one place tells of itself, and another
+/// process or a few bytes more elsewhere have them lie elsewhere. So the rounds are parted among several places
+/// ([Place]): the time of a row is the mean over these, and how far they are apart says how far another run may lie.
 raw module Measuring
 import Bytes
-import Chance
 import Checking
 import Columns
 import Commands
+import Decided
 import Excerpts
-import KeptModules
-import KeptProofs
+import Inliner
 import Json
 import JsonRooms
+import KeptModules
+import KeptProofs
 import Lists
 import Messages
 import Os
 import Pir
 import Probes
+import Random
 import Runs
 import Samples
 import Sessions
 import Shell
 import Shelves
 import Shifts
+import SplitMix64
 import Supplies
 import Swaps
 import Texts
-import TrialCrews
 import TrialCode
+import TrialCrews
 import Tried
 import Usage
 import Views
@@ -50,6 +57,20 @@ import Workspace
 const nowhere: u32 = Pir.nowhere
 // In the place of a sample that was thrown away, and of a price that nobody knows.
 const nothing: i64 = least(i64)
+// At how many places the code, the records and the stack of a row lie one after another, and how many a row can have.
+const usual_places: u32 = 8
+const most_places: u32 = 16
+// How many calls deep the stack of a place can lie below that of the first ([below]), about a page.
+const most_deep: u32 = 64
+// The records of a place lie in pages of their own, unless they have more bytes than these.
+const apart_bytes: u64 = 1 << 24
+// Student's factor for the middle 95 of 100, in hundredths, by how many numbers a mean is of, from 2 on.
+const students: [i64; most_places - 1] = [1271, 430, 318, 278, 257, 245, 236, 231, 226, 223, 220, 218, 216, 214, 213]
+// Two processes with the same cases at the same places were still this far apart, by what else a process has of its own:
+// a part of the call, and no less than so many thousandths of a cycle. In spec/best.puck and src/std/collections 96 and 97
+// of 100 rows then lay within their spread, and 83 and 93 without it (Ryzen 7 7800X3D, 2026-12-25).
+const process_part: i64 = 100
+const process_least: i64 = 50
 // How many cases a function is timed with, of at most twice as many draws.
 const pool: u32 = 4096
 // The bytes of the records of one sample. Those of each of its loops stay in the first cache, where they were just
@@ -133,8 +154,14 @@ struct Run {
 // longest cases, its block and the address of its code.
 struct Probe { side: u32 = 0 chains: bool = false longest: bool = false block: u32 = 0 code: u64 = 0 }
 
-// What is told of a loop: how many samples were left, the least and the middle one, and how far the middles of the two
-// passes are apart, in millionths. Each is [nothing] where it was not measured, and [why] says why.
+// Where the code, the records and the stack lie in some rounds: the image of the code, the addresses of the records of
+// the usual cases and of the longest ones, how many calls down the stack goes, and the rounds, up to [end].
+struct Place { image: u32 = 0 usual: u64 = 0 longest: u64 = 0 deep: u32 = 0 from: u32 = 0 end: u32 = 0 }
+
+// What is told of a loop: how many samples were left, the least one, the mean over the places of the middle one at each,
+// and how far that is from itself in the two passes, in millionths. Then of how many places it is, what the call took
+// without the empty loop at the one where it took the least and at the one where it took the most, and how far from the
+// mean that of another run may lie. Each is [nothing] where it was not measured, and [why] says why.
 struct Loop {
   count: u32 = 0
   why: [u8] = ""
@@ -144,6 +171,10 @@ struct Loop {
   ticks: i64 = 0
   apart: i64 = 0
   events: Events = Events()  // By event how many a call had, in thousandths, or [nothing].
+  places: u32 = 0
+  lowest: i64 = 0
+  highest: i64 = 0
+  reach: i64 = 0
 }
 
 // A function that was timed, with the prices of the model in thousandths of a cycle.
@@ -156,6 +187,7 @@ struct Side {
   usual: i64 = 0
   chains: i64 = 0
   long: i64 = 0
+  why: [u8] = ""       // Why the model has no price for one of them.
   bytes: u32 = 0
 }
 
@@ -213,14 +245,18 @@ struct Work {
   cycles: u32          // and how many of its cycles
   picoseconds: u32     // are so many picoseconds.
   seed: u64
-  budget: u64          // The nanoseconds of a row.
+  budget: u64          // The nanoseconds of a row,
+  places: u32          // and the places among which they are parted.
   baseline: bool
   counts: bool         // Whether the core says its own cycles.
   json: bool
   near: bool           // Whether the records of each loop are to stay in the first cache,
   turns: u32           // and how many times a sample then takes its two loops, or else once.
   board: bool          // Whether each row is one line.
+  order: Order         // Which calls go elsewhere than the inliner has them.
   core: i32            // The processor that the thread stays on, or -1.
+  rank: u32            // Its rank by the system ([Os.rank]), and the lowest that there is.
+  lowest: u32
   is_preferred: bool
   // By event the address of what says its counter, and the number of that from 1 on, or 0 for one that nobody counts.
   pages: [u64; Probes.most_events]
@@ -238,7 +274,11 @@ struct Work {
   fits: bool           // Whether the model is that of this processor, and the cycles are its own.
   far: u32             // How many rows are far from the model in both loops.
   aparts: Lists.List(i64)
+  reaches: Lists.List(i64)  // By row how far another run may lie, in millionths of the call.
 }
+
+// The calls of one function in another that go to one side ([Inliner.Order]).
+struct Order { caller: [u8] = "" callee: [u8] = "" side: Inliner.Side = .none }
 
 // What somebody asked for: a function of a module, all of a module, or all of a path.
 struct Ask { module: [u8] = "" function: [u8] = "" path: [u8] = "" }
@@ -250,16 +290,18 @@ struct Asked { part: u32 function: [u8] }
 export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let w = stack(Work)
   w.budget = 2000000000
+  w.places = usual_places
   w.calmest = greatest(u64)
   var against: [u8] = ""
   var lines = false
   var plain_time = false
   let named = stack(Lists.List(Shell.Path))
+  let decisions = stack(Lists.List(Decided.Line))
   var at: u64 = 0
   while at < length(words) bound 4096 {
     let one = words[at].text
     at += 1
-    if one == "--against" or one == "--seed" or one == "--budget" {
+    if one == "--against" or one == "--seed" or one == "--budget" or one == "--places" {
       let next = (words[at] else Shell.Path()).text
       at += 1
       if one == "--against" {
@@ -270,11 +312,24 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       let number = Texts.parse_u64(text = next) else { return Usage.unknown(command = "measure", option = one) }
       if one == "--seed" {
         w.seed = number
+      } else if one == "--places" {
+        if number == 0 or number > most_places { return Usage.unknown(command = "measure", option = one) }
+        w.places = u32(number)
       } else if number == 0 or number > 3600 {
         return Usage.unknown(command = "measure", option = one)
       } else {
         w.budget = number * 1000000000
       }
+    } else if one == "--inside" or one == "--apart" {
+      let caller = (words[at] else Shell.Path()).text
+      let callee = (words[at + 1] else Shell.Path()).text
+      if callee == "" { return Usage.unknown(command = "measure", option = one) }
+      at += 2
+      w.order = Order(caller = caller, callee = callee, side = if one == "--inside" then .inside else .apart)
+    } else if one == "--decisions" {
+      let path = (words[at] else Shell.Path()).text
+      at += 1
+      if not read_decisions(&m, path, &decisions) { return 2 }
     } else if one == "--lines" {
       lines = true
     } else if one == "--baseline" {
@@ -289,6 +344,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return Usage.unknown(command = "measure", option = one)
     } else {
       m.room.push(&named, Shell.Path(text = one))
+    }
+  }
+  if decisions.count > 0 {
+    if named.count != 0 or against != "" or lines or w.order.side != .none { return Usage.tell("measure") }
+    for one in decisions.used() {
+      if not any(for had in named.used() { had.text == one.module }) {
+        m.room.push(&named, Shell.Path(text = one.module))
+      }
     }
   }
   if named.count == 0 or (against != "" and lines) { return Usage.tell("measure") }
@@ -314,8 +377,9 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // Beside the name of a function or of a module, a path only says where the program is.
   let is_named = any(for one in asks.used() { one.module != "" })
   let functions = count(for one in asks.used() where one.function != "")
-  if (against != "" or lines) and functions != 1 { return Usage.tell("measure") }
-  w.board = any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
+  if against != "" and functions != 1 { return Usage.tell("measure") }
+  // A line has two sides, which no line of a table holds.
+  w.board = not lines and any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
   if paths.count == 0 {
     return Workspace.refuse(
       first = "no module found for `",
@@ -365,7 +429,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     )
   }
   w.counts = not plain_time and has_cycles()
-  w.core = Os.pin_thread()
+  w.rank_core()
   w.is_preferred = Os.prefer_thread()
   let is_zen = is_zen(amd())
   for k in 0..Probes.most_events {
@@ -386,7 +450,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if ask.module == "" or s.find(ask.module) != none { continue }
     let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
   }
+  for k in 0..decisions.count {
+    let one = decisions.get(k) else { break }
+    let part = s.find(one.module) else { continue }
+    w.time_decision(&m, &s, &p, part, one, k % 2 == 1)
+    found = sat(found + 1)
+  }
   for one in modules.used() {
+    if decisions.count > 0 { break }
     found = sat(found + w.rows_of(&m, &s, &p, one.part, one.function, against, lines))
   }
   if found == 0 {
@@ -397,7 +468,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "` names",
     )
   }
-  if not w.json { w.say_end(&p) }
+  if not w.json and decisions.count == 0 { w.say_end(&p) }
   Shell.say(p.text.used())
   s.close()
   // Something was asked for, and nothing of it has a time.
@@ -437,8 +508,8 @@ example {
   not is_zen(0) and not is_modelled(0, false) and not is_modelled(0, true)
 }
 
-// The name that the processor gives itself.
-positional fn brand(r: &Supplies.Supply) -> [u8] {
+/// The name that the processor gives itself.
+export positional fn brand(r: &Supplies.Supply) -> [u8] {
   if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000004 { return "a processor without a name" }
   let text: &[u8] = r.zeros(48)
   for k in 0..3u32 {
@@ -467,7 +538,7 @@ positional fn row_of(m: &Pir.Module, name: [u8]) -> u32? {
 // ---- What is timed
 
 // Times what was asked for of the module at [at]: the `workload` blocks of [function], or of all its functions, or
-// with [lines] the lines with `=>` behind [function]. Returns how many rows that were.
+// with [lines] the lines with `=>` behind [function], or behind all of them. Returns how many rows that were.
 positional fn rows_of(
   w: &Work,
   m: &Shell.Shell,
@@ -486,7 +557,7 @@ positional fn rows_of(
     let facts = stack(Lists.List(KeptProofs.Fact))
     KeptProofs.read_facts(&m.room, KeptModules.made_at(part.made)[0].facts, &facts)
     for fact in facts.used() {
-      if plain(fact.name) != plain(function) { continue }
+      if function != "" and plain(fact.name) != plain(function) { continue }
       let row = stack(Row)
       let line = Texts.line_of(from.text, fact.start)
       row.name = m.room.joined([part.name, ".", fact.name, " at ", from.path, ":", m.room.decimal(line)])
@@ -685,14 +756,157 @@ positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]
     w.numbers[k] = counter_at(w.pages[k])
     b.events[k] = if w.numbers[k] == 0 then 0 else wrap(u32(w.numbers[k] + 2))
   }
-  let is_made = b.begin(&s.merge.to, names, &cases, w.counts, &told)
-      and b.make(&m.system, &cases, &took, w.baseline, &told)
-      and b.lay_out(&cases, &told)
+  let is_begun = b.begin(&s.merge.to, names, &cases, w.counts, &told)
+  let order = &b.code.desk.order
+  order.caller = w.order.caller
+  order.callee = w.order.callee
+  order.side = w.order.side
+  var is_made = is_begun and b.make(&m.system, &cases, &took, w.baseline, &told) and b.lay_out(&cases, &told)
+  if is_made and order.side != .none and order.met == 0 {
+    told.write("the inliner met no such call that can go in or stay")
+    is_made = false
+  }
   if is_made { w.rounds(&b, &r, took, &row, &told) }
   let why = told.shortened()
   if why != "" { row.why = m.room.joined([why]) }
   if not is_made and why == "" { row.why = "the system gives no memory for the loops and the cases" }
   b.close()
+}
+
+// ---- Decisions of the inliner
+
+// Reads the lines of `prices --weave --each --json` in the file at [path]. Returns `false`, and says why, if they are
+// none.
+positional fn read_decisions(m: &Shell.Shell, path: [u8], to: &Lists.List(Decided.Line)) -> bool {
+  let text = m.read(path) else {
+    let _ = Workspace.cannot(&m, "read", path)
+    return false
+  }
+  let r = stack(Json.Reader(text = text))
+  while not r.is_done() bound Views.most {
+    let one = stack(Decided.Line)
+    if not JsonRooms.read_next_in(r = &r, to = &one, more = &m.room) {
+      let line = stack([u8; 300])
+      let _ = Workspace.refuse(first = path, second = ":", third = r.message(&line))
+      return false
+    }
+    m.room.push(&to, one)
+  }
+  if to.count == 0 { let _ = Workspace.refuse(first = "`", second = path, third = "` has no decision") }
+  return to.count != 0
+}
+
+// Times the `workload` of [line], a function of the module at [at], with the calls that [line] names inside and with
+// them apart, one after the other, and says both. [apart_first] says which comes first.
+positional fn time_decision(
+  w: &Work,
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  p: &Excerpts.Page,
+  at: u32,
+  line: Decided.Line,
+  apart_first: bool,
+) {
+  let is_baseline = w.baseline
+  let tried = w.tried
+  let gone = all_dropped(&w)
+  let rows = stack([Row; 2])
+  w.baseline = is_baseline or line.target == "baseline"
+  for nth: u32 in 0..2 {
+    let k: u32 = if apart_first then 1 - nth else nth
+    let row = &rows[k]
+    row.why = "there is no such `workload`"
+    let place = s.examined(at)
+    if place == 0 or (line.target == "upper" and not w.host.upper) { continue }
+    let c = &Sessions.checked_at(place)[0].checking
+    for n in 0..c.tests.count {
+      let test = c.tests.used()[n] else { break }
+      if test.sort != .workload or c.names.text(test.of) != line.function { continue }
+      let own = c.functions.get(test.function) else { continue }
+      if not is_block(c.names.text(own.name), line.block) { continue }
+      row.why = ""
+      w.order = Order(caller = line.caller, callee = line.callee, side = if k == 0 then .inside else .apart)
+      w.time_workload(&m, &s, at, &c, test, "", &row)
+      break
+    }
+  }
+  w.order = Order()
+  w.baseline = is_baseline
+  if rows[0].why == "" and rows[1].why == "" { w.rows = sat(w.rows + 1) }
+  let made = ToldDecision(
+    module = line.module,
+    function = line.function,
+    block = line.block,
+    target = line.target,
+    caller = line.caller,
+    callee = line.callee,
+    limits = line.limits,
+    limit = line.limit,
+    model = line.model,
+    samples = sat(w.tried - tried),
+    dropped = sat(all_dropped(&w) - gone),
+    inside = clocked_side(&rows[0]),
+    apart = clocked_side(&rows[1]),
+  )
+  p.write(JsonRooms.text_of(value = made, indent = 0, more = &p.room) else "")
+  p.write("\n")
+  Shell.say(p.text.used())
+  p.text.count = 0
+}
+
+// How many samples were thrown away.
+positional fn all_dropped(w: &Work) -> u64 {
+  var all: u64 = 0
+  for one in w.dropped { all = sat(all + one) }
+  return all
+}
+
+// Whether the function [name] around a `workload` is that of the block [block].
+positional fn is_block(name: [u8], block: [u8]) -> bool {
+  let sign: [u8] = "'workload."
+  let at = Texts.find(text = name, part = sign) else { return block == "" }
+  return name[at + length(sign)..] == block
+}
+
+// What a side of a decision took by the clock, without the empty loop, and by the model for this processor.
+struct ToldClock {
+  alone: fixed64?
+  waiting: fixed64?
+  model: fixed64?
+  model_waiting: fixed64?
+  bytes: u32
+  why: [u8]
+}
+
+struct ToldDecision {
+  module: [u8]
+  function: [u8]
+  block: [u8]
+  target: [u8]
+  caller: [u8]
+  callee: [u8]
+  limits: [u8]
+  limit: [u8]
+  model: [u8]
+  samples: u64
+  dropped: u64
+  inside: ToldClock
+  apart: ToldClock
+}
+
+positional fn clocked_side(row: &Row) -> ToldClock {
+  if row.why != "" {
+    return ToldClock(alone = none, waiting = none, model = none, model_waiting = none, bytes = 0, why = row.why)
+  }
+  let side = &row.first
+  return ToldClock(
+    alone = told_number(net_of(side.alone, row.empty.middle)),
+    waiting = told_number(if side.has_chain then net_of(side.chained, row.link.middle) else nothing),
+    model = told_number(side.usual),
+    model_waiting = told_number(side.chains),
+    bytes = side.bytes,
+    why = side.alone.why,
+  )
 }
 
 positional fn find(probes: &Lists.List(Probe), side: u32, chains: bool, longest: bool) -> u32 {
@@ -722,6 +936,13 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   let longest = stack(Lists.List(u32))
   for k in 0..length(took) { if took[k] == most { r.push(&longest, wrap(u32(k))) } }
   let apart = longest.count < b.cases
+  // The code lies elsewhere for each place. The first image is that whose loop of empty calls shows other work of the
+  // core, which has to be the same code at the same place all the time.
+  let places = stack(Lists.List(Place))
+  for k in 0..w.places {
+    if not b.code.lay_elsewhere(image, w.seed, k, &told) { return }
+    r.push(&places, Place(image = sat(b.code.images.count - 1)))
+  }
   row.cases = b.cases
   row.longest = longest.count
   let probes = stack(Lists.List(Probe))
@@ -733,10 +954,14 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     }
     if side.chain != 0 { r.push(&probes, Probe(side = k, chains = true, block = side.chain)) }
   }
-  for k in 0..probes.count {
-    let one = &probes.used()[k] else { break }
+  // By place, where the code of each loop is.
+  let codes: &[u64] = r.zeros(u64(places.count) * probes.count)
+  for k in 0..length(codes) {
+    let one = &probes.used()[k % max(probes.count, 1)] else { break }
+    let place = places.get(wrap(u32(k / max(probes.count, 1)))) else { break }
     one.code = u64(b.code.address_of(image, sat(one.block - 1)))
-    if one.code == 0 or w.now == 0 or w.witness == 0 {
+    codes[k] = u64(b.code.address_of(place.image, sat(one.block - 1)))
+    if one.code == 0 or codes[k] == 0 or w.now == 0 or w.witness == 0 {
       told.write("this thread has too little stack for the code")
       return
     }
@@ -749,13 +974,23 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     told.write("a case has more buffers than a sample has room for")
     return
   }
-  let memory = reserved(sat(2 * bytes))
+  // The records of a place begin at a line of a page that is its own, and so do those of the longest cases.
+  let room = sat((bytes + 8191) / 4096 * 4096)
+  let own = if bytes <= apart_bytes then u64(places.count) else 1
+  let memory = reserved(sat(sat(2 * room) * own))
   if memory == 0 {
     told.write("the system gives no memory for the cases")
     return
   }
+  for k in 0..places.count {
+    let one = &places.used()[k] else { break }
+    let begins = sat(memory + sat(sat(2 * room) * (k % max(own, 1))))
+    // Both go through a page, one place after another, and not side by side.
+    one.usual = sat(begins + 64 * part_of_page(w.seed, k, places.count, 1, 5))
+    one.longest = sat(sat(begins + room) + 64 * part_of_page(w.seed, k, places.count, 2, 5))
+    one.deep = part_of_page(w.seed, k, places.count, 3, 3)
+  }
   let usual = bytes_at(memory, bytes)
-  let other = bytes_at(sat(memory + bytes), bytes)
   let order: &[u32] = r.zeros(fits)
   let long_order: &[u32] = r.zeros(fits)
   // Each case once in each loop, in a call that a fault only ends.
@@ -785,7 +1020,7 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
     let one = probes.get(k) else { break }
     if one.side >= b.asked { continue }
     b.fill(order[0..few] else [], &usual)
-    let run = clocked(w.now, w.clock, w.frame, one.code, u64(address(usual)), few, w.counts)
+    let run = clocked(w.now, w.clock, w.frame, one.code, u64(address(usual)), few, w.counts, 0)
     slow = max(slow, run.cycles / max(few, 1))
   }
   let whole = max(min(aim / 2 / max(slow, 1), fits / 3), least_batch)
@@ -796,70 +1031,105 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   row.loop_bytes = sat(2 * n * stride)
   // What a call took in each loop, for each pass of each round: a row for each pass, a column for each loop.
   let columns = probes.count
-  let slots = sat(2 * u64(most_rounds + 1) * columns)
+  // Each place has a round before its first one, which is for the processor alone.
+  let slots = sat(2 * u64(most_rounds + most_places) * columns)
   // Behind the cycles is the same for each event.
   let cycles: &[i64] = r.zeros(slots * (1 + Probes.most_events))
   let ticks: &[i64] = r.zeros(slots)
   let beside: &[u64] = r.zeros(slots)
   let loops: &[u64x4] = r.zeros(slots)
   let turn: &[u32] = r.zeros(columns)
+  let middles: &[i64] = r.zeros(u64(most_places) * columns)
+  for k in 0..length(middles) { middles[k] = nothing }
+  var all = Taken(
+    cycles = cycles,
+    ticks = ticks,
+    loops = loops,
+    columns = columns,
+    places = [],
+    batch = row.batch,
+    middles = middles,
+  )
   let began = Os.now_ns()
-  // The round before the first one is for the processor alone.
-  for nth in 0..most_rounds + 1 {
-    for pass in 0..2u32 {
-      for i in 0..min(drawn, greatest(u32)) {
-        order[i] = wrap(u32(w.draw() % max(b.cases, 1))) else { break }
-        if apart { long_order[i] = (longest.get(wrap(w.draw() % max(longest.count, 1))) else 0) else { break } }
+  var nth: u32 = 0
+  var k: u32 = 0
+  var parts = places.count
+  while k < parts bound most_places {
+    let place = places.get(k) else { break }
+    b.lead(place.image)
+    let here = codes[u64(k) * columns..sat(sat(u64(k) + 1) * columns)] else []
+    let usual_here = bytes_at(place.usual, bytes)
+    let longest_here = bytes_at(place.longest, bytes)
+    for count in 0..=most_rounds / max(parts, 1) {
+      let since = Os.now_ns()
+      for pass in 0..2u32 {
+        for i in 0..min(drawn, greatest(u32)) {
+          order[i] = wrap(u32(w.draw() % max(b.cases, 1))) else { break }
+          if apart { long_order[i] = (longest.get(wrap(w.draw() % max(longest.count, 1))) else 0) else { break } }
+        }
+        for i in 0..columns { turn[i] = i else { break } }
+        Random.shuffle(items = &turn, seed = (wrap(u32(w.draw())), wrap(u32(w.draw()))))
+        for i in turn {
+          let one = probes.get(i) else { continue }
+          let code = here[i] else { continue }
+          let call = if one.longest then w.sample(&b, code, long_order, &longest_here, n, place.deep)
+              else w.sample(&b, code, order, &usual_here, n, place.deep)
+          let slot = sat(sat((2 * u64(nth) + pass) * columns) + i)
+          cycles[slot] = call.cycles else { continue }
+          ticks[slot] = call.ticks else { continue }
+          beside[slot] = call.beside else { continue }
+          for e in 0..Probes.most_events { cycles[(e + 1) * slots + slot] = event(call.events, e) else { break } }
+          loops[slot] = call.loops else { continue }
+        }
       }
-      for k in 0..columns { turn[k] = k else { break } }
-      Chance.shuffle(items = &turn, seed = (wrap(u32(w.draw())), wrap(u32(w.draw()))))
-      for k in turn {
-        let one = probes.get(k) else { continue }
-        let call = if one.longest then w.sample(&b, one.code, long_order, &other, n)
-            else w.sample(&b, one.code, order, &usual, n)
-        let slot = sat(sat(u64(2 * nth + pass) * columns) + k)
-        cycles[slot] = call.cycles else { continue }
-        ticks[slot] = call.ticks else { continue }
-        beside[slot] = call.beside else { continue }
-        for e in 0..Probes.most_events { cycles[(e + 1) * slots + slot] = event(call.events, e) else { break } }
-        loops[slot] = call.loops else { continue }
+      sat(nth += 1)
+      let now = Os.now_ns()
+      if count == 0 {
+        if let mine = &places.used()[k] {
+          mine.from = nth
+          mine.end = nth
+        }
+        // Calls that take so long that there is no time for as many places have fewer.
+        let there = w.budget / max(sat(2 * sat(now - since)), 1)
+        if k == 0 { parts = min(parts, max(u32(min(there, most_places)), 1)) }
+        continue
       }
+      if let mine = &places.used()[k] { mine.end = nth }
+      sat(row.rounds += 1)
+      if sat(now - began) > w.budget / max(parts, 1) * (k + 1) { break }
+      if count < max(least_rounds / max(parts, 1), 8) or count % 4 != 0 { continue }
+      w.sift(&cycles, &ticks, &beside)
+      all.places = places.used()[0..parts] else []
+      if w.is_narrow(&r, all, k, &probes, b.asked > 1) { break }
     }
-    if nth == 0 { continue }
-    row.rounds = nth
-    if sat(Os.now_ns() - began) > w.budget { break }
-    if nth < least_rounds or nth % 25 != 0 { continue }
-    w.sift(&cycles, &ticks, &beside)
-    let so_far = Taken(
-      cycles = cycles,
-      ticks = ticks,
-      loops = loops,
-      columns = columns,
-      rounds = nth,
-      batch = row.batch,
-    )
-    if w.is_narrow(&r, so_far, &probes, b.asked > 1) { break }
+    sat(k += 1)
   }
   released(memory)
   w.sift(&cycles, &ticks, &beside)
   w.calmest = min(w.calmest, w.calm)
   // What came of it.
-  let all = Taken(
-    cycles = cycles,
-    ticks = ticks,
-    loops = loops,
-    columns = columns,
-    rounds = row.rounds,
-    batch = row.batch,
-  )
+  all.places = places.used()[0..parts] else []
   let empty = find(&probes, b.asked, false, false)
   let link = find(&probes, sat(b.asked + 1), true, false)
-  w.put_side(&b, &r, all, &probes, 0, &row.first)
-  if empty != nowhere { row.empty = loop_of(&r, all, empty, row.first.alone.middle) }
-  if link != nowhere { row.link = loop_of(&r, all, link, row.first.chained.middle) }
+  w.put_side(&b, &r, all, &probes, 0, &middles, &row.first)
+  if empty != nowhere { row.empty = loop_of(&r, all, empty, row.first.alone.middle, &middles) }
+  if link != nowhere { row.link = loop_of(&r, all, link, row.first.chained.middle, &middles) }
+  if b.asked > 1 { w.put_side(&b, &r, all, &probes, 1, &middles, &row.second) }
+  for one in probes.used() {
+    let side = if one.side == 0 then &row.first else &row.second
+    if one.side >= b.asked { continue }
+    let column = find(&probes, one.side, one.chains, one.longest)
+    if one.chains {
+      spread(&side.chained, &r, all, column, link)
+    } else if one.longest {
+      spread(&side.longest, &r, all, column, empty)
+    } else {
+      spread(&side.alone, &r, all, column, empty)
+      if not apart { side.longest = side.alone }
+    }
+  }
   if b.asked < 2 { return }
   row.has_second = true
-  w.put_side(&b, &r, all, &probes, 1, &row.second)
   let one = find(&probes, 0, false, false)
   let two = find(&probes, 1, false, false)
   let is_known = row.first.alone.why == "" and row.second.alone.why == "" and row.empty.why == ""
@@ -872,9 +1142,17 @@ positional fn rounds(w: &Work, b: &Probes.Bench, r: &Supplies.Supply, took: [u64
   }
 }
 
+// Which of [most_deep] parts of a page the place [k] of [count] has: each has one of as many equal shares of the page,
+// [by] shares behind that of the place before, and lies in it where [seed] says for the number [what].
+positional fn part_of_page(seed: u64, k: u32, count: u32, what: u32, by: u32) -> u32 in 0..most_deep {
+  let share = max(most_deep / max(count, 1), 1)
+  let within = SplitMix64.at(seed = wrap(seed + 0x9E37), index = most_places * u64(what) + k) % share
+  return u32((u64(sat(k * by)) * share + within) % most_deep)
+}
+
 positional fn draw(w: &Work) -> u64 {
   w.drawn = wrap(w.drawn + 1)
-  return Chance.splitmix64(seed = w.seed, index = w.drawn)
+  return SplitMix64.at(seed = w.seed, index = w.drawn)
 }
 
 // ---- Addresses
@@ -934,10 +1212,25 @@ positional fn counted(frame: u64, k: u32 in 0..Probes.most_events) -> i64 {
       & event_bits))
 }
 
-// Runs the loop at [code] with the frame at [frame] over [count] records from [records] on, and reads what it
-// counted. The code at [now] reads the time around it into the frame at [clock]. With [counts] the loop read the
+// Calls the code at [at] from [deep] calls further down, so that its stack lies lower.
+positional fn below(at: ptr, frame: ptr, deep: u32) -> u32 depth 65 bound 65 {
+  if deep == 0 or deep > most_deep { return timed(at = at, frame = frame) }
+  return wrap(below(at, frame, deep - 1) + deep)
+}
+
+// Runs the loop at [code], from [deep] calls further down, with the frame at [frame] over [count] records from [records]
+// on, and reads what it counted. The code at [now] reads the time around it into the frame at [clock]. With [counts] the loop read the
 // cycles of the core.
-positional fn clocked(now: u64, clock: u64, frame: u64, code: u64, records: u64, count: u64, counts: bool) -> Run {
+positional fn clocked(
+  now: u64,
+  clock: u64,
+  frame: u64,
+  code: u64,
+  records: u64,
+  count: u64,
+  counts: bool,
+  deep: u32,
+) -> Run {
   let to = ptr(frame)
   let around = ptr(clock)
   begun(frame, records, count)
@@ -945,7 +1238,7 @@ positional fn clocked(now: u64, clock: u64, frame: u64, code: u64, records: u64,
   let moved = Os.thread_moves()
   let _ = timed(at = ptr(now), frame = around)
   let began = load(u64, around + (Probes.before_at + 16))
-  let _ = timed(at = ptr(code), frame = to)
+  let _ = below(ptr(code), to, deep)
   let _ = timed(at = ptr(now), frame = around)
   let ended = load(u64, around + (Probes.before_at + 16))
   let own = wrap(Os.thread_cycles() - ran)
@@ -1000,7 +1293,7 @@ struct Call {
 // takes the same on a core that does nothing else, and more where the other thread of the core works: then both
 // share what the core has, which no counter of the thread shows.
 positional fn watched(w: &Work) -> u64 {
-  let run = clocked(w.now, w.clock, w.frame, w.witness, 0, witness_calls, w.counts)
+  let run = clocked(w.now, w.clock, w.frame, w.witness, 0, witness_calls, w.counts, 0)
   if judged(run) != .none or run.cycles == 0 { return 0 }
   w.calm = min(w.calm, run.cycles)
   return run.cycles
@@ -1051,9 +1344,9 @@ positional fn added(a: Run, b: Run) -> Run {
   )
 }
 
-// Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room], and that
-// [Work.turns] times.
-positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: &[u8], n: u64) -> Call {
+// Takes a sample of the loop at [code]: n calls and then 2n, with the records of the cases [order] in [room] and the
+// stack [deep] calls further down, and that [Work.turns] times.
+positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: &[u8], n: u64, deep: u32) -> Call {
   let stride = u64(b.stride)
   let small = &room[0..sat(n * stride)] else { return Call() }
   let large = &room[sat(n * stride)..sat(sat(3 * n) * stride)] else { return Call() }
@@ -1065,10 +1358,10 @@ positional fn sample(w: &Work, b: &Probes.Bench, code: u64, order: [u32], room: 
     let from: u64 = sat(sat(3 * n) * turn)
     b.fill(order[from..sat(from + n)] else [], &small)
     w.seen = wrap(w.seen + warmed(small))
-    let shorter = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts)
+    let shorter = clocked(w.now, w.clock, w.frame, code, u64(address(small)), n, w.counts, deep)
     b.fill(order[sat(from + n)..sat(from + sat(3 * n))] else [], &large)
     w.seen = wrap(w.seen + warmed(large))
-    let longer = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts)
+    let longer = clocked(w.now, w.clock, w.frame, code, u64(address(large)), sat(2 * n), w.counts, deep)
     if why == .none { why = judged(shorter) }
     if why == .none { why = judged(longer) }
     one = added(one, shorter)
@@ -1116,20 +1409,29 @@ example { all(for e in 0..Probes.most_events { event(Call().events, e) == nothin
 
 // ---- What the samples say
 
-// What each loop took: a row for each pass of each round from 0 on, of which the first round does not count, and a
-// column for each loop. Behind its cycles [cycles] has as many for each event. [loops] has what the two loops of each
-// sample took ([Call.loops]), and [batch] is how many calls the shorter one has.
-struct Taken { cycles: [i64] ticks: [i64] loops: [u64x4] columns: u32 rounds: u32 batch: u64 }
+// What each loop took: a row for each pass of each round from 0 on, of which [places] says which one had, and a column
+// for each loop. Behind its cycles [cycles] has as many for each event. [loops] has what the two loops of each sample
+// took ([Call.loops]), and [batch] is how many calls the shorter one has. In [middles] stands the middle sample of each
+// place, a row for each place, as far as [loop_of] was asked for the loop, or [nothing].
+struct Taken {
+  cycles: [i64]
+  ticks: [i64]
+  loops: [u64x4]
+  columns: u32
+  places: [Place]
+  batch: u64
+  middles: [i64]
+}
 
 // The sample of the loop [k] in the pass [pass] of the round [round].
 positional fn at(of: [i64], t: Taken, k: u32, round: u32, pass: u32) -> i64 {
   return of[sat(sat((2 * u64(round) + pass) * t.columns) + k)] else nothing
 }
 
-// The samples of the loop [k] in [of] that were kept, going up: those of the pass [pass], or of both for 2.
-positional fn kept(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, pass: u32) -> &[i64] {
+// The samples of the loop [k] in [of] that were kept at [place], going up: those of the pass [pass], or of both for 2.
+positional fn kept(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, place: Place, pass: u32) -> &[i64] {
   let all = stack(Lists.List(i64))
-  for round in 1..=t.rounds {
+  for round in place.from..place.end {
     for q in 0..2u32 {
       let one = at(of, t, k, round, q)
       if one != nothing and (pass == 2 or q == pass) { r.push(&all, one) }
@@ -1140,17 +1442,63 @@ positional fn kept(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, pass: u32) 
   return made
 }
 
-// The middle one of how many of the event [e] a call had in the samples of the loop [k], or [nothing].
+// The mean of [all] without those that are [nothing], or [nothing] where that is more than half of them.
+positional fn mean(all: [i64]) -> i64 {
+  let there = count(for one in all where one != nothing)
+  if there == 0 or 2 * there < length(all) { return nothing }
+  let sum = sum(for one in all where one != nothing { i128(one) })
+  return wrap(i64(sum / there))
+}
+
+// How far from the mean of [all] that of as many others like them lies at most in 95 of 100 runs, by how far they are
+// apart (Student, The Probable Error of a Mean, 1908), or [nothing] of fewer than two. Those that are [nothing] do not
+// count.
+positional fn reach(all: [i64]) -> i64 {
+  let there = count(for one in all where one != nothing)
+  if there < 2 { return nothing }
+  let factor = students[there - 2] else { return nothing }
+  let middle = mean(all)
+  var squares: u128 = 0
+  for one in all {
+    if one == nothing { continue }
+    let far: u64 = u64(min(abs(i128(one) - middle), 1 << 50))
+    sat(squares += u128(far) * far)
+  }
+  // The square of a hundred times that, so that the root has two digits more.
+  let each = u128(sat(squares * 20000)) / (u128(there) * (there - 1))
+  return wrap(i64(min(isqrt(each) * u64(factor) / 10000, 1 << 62)))
+}
+
+example {
+  mean([1i64, 3, nothing]) == 2 and mean([1i64, nothing, nothing]) == nothing and mean([]) == nothing
+  reach([5i64]) == nothing and reach([700i64, 700, 700]) == 0
+  // Eight numbers that are 1000 from their mean: 1069 * 2.36 / 2.
+  abs(reach([1000i64, 3000, 1000, 3000, 1000, 3000, 1000, 3000]) - 1261) <= 2
+  reach([1000i64, 3000, 1000, 3000]) > reach([1000i64, 3000, 1000, 3000, 1000, 3000, 1000, 3000])
+}
+
+// The mean over the places of the middle one of how many of the event [e] a call had in the samples of the loop [k], or
+// [nothing].
 positional fn event_of(r: &Supplies.Supply, t: Taken, k: u32, e: u32 in 0..Probes.most_events) -> i64 {
-  let all = kept(&r, t.cycles[(e + 1) * length(t.ticks)..] else [], t, k, 2)
-  return if length(all) == 0 then nothing else Samples.middle(sorted = all)
+  return middle_of(&r, t.cycles[(e + 1) * length(t.ticks)..] else [], t, k, 2)
+}
+
+// The mean over the places of the middle one of the samples of the loop [k] in [of] in the pass [pass], or in both for 2,
+// or [nothing].
+positional fn middle_of(r: &Supplies.Supply, of: [i64], t: Taken, k: u32, pass: u32) -> i64 {
+  let all = stack(Lists.List(i64))
+  for place in t.places {
+    let here = kept(&r, of, t, k, place, pass)
+    r.push(&all, if length(here) == 0 then nothing else Samples.middle(sorted = here))
+  }
+  return mean(all.used())
 }
 
 // The least that the shorter and the longer loop took, in cycles and then in ticks, of the samples of the loop [k] that
-// were kept.
-positional fn lows_of(t: Taken, k: u32) -> u64x4 {
+// were kept at [place].
+positional fn lows_of(t: Taken, k: u32, place: Place) -> u64x4 {
   var low = u64x4(greatest(u64))
-  for round in 1..=t.rounds {
+  for round in place.from..place.end {
     for pass in 0..2u32 {
       if at(t.cycles, t, k, round, pass) == nothing { continue }
       let now = t.loops[sat(sat((2 * u64(round) + pass) * t.columns) + k)] else { continue }
@@ -1161,12 +1509,13 @@ positional fn lows_of(t: Taken, k: u32) -> u64x4 {
 }
 
 example {
-  // The first round does not count, and neither does what was thrown away.
+  // A round of another place does not count, and neither does what was thrown away.
   let cycles: [i64] = [1, 1, nothing, 5, 6, nothing]
   let loops: [u64x4] = [(1, 1, 1, 1), (1, 1, 1, 1), (2, 2, 2, 2), (30, 70, 31, 71), (40, 60, 41, 61), (3, 3, 3, 3)]
-  let t = Taken(cycles = cycles, ticks = cycles, loops = loops, columns = 1, rounds = 2, batch = 1)
+  let place = Place(from = 1, end = 3)
+  let t = Taken(cycles = cycles, ticks = cycles, loops = loops, columns = 1, places = [], batch = 1, middles = [])
   let least: u64x4 = (30, 60, 31, 61)
-  lows_of(t, 0) == least
+  lows_of(t, 0, place) == least
 }
 
 // Whether twice the calls did not take twice as long, so that nobody knows what a call takes: the [middle] sample is
@@ -1186,6 +1535,9 @@ positional fn unknown(count: u32, why: [u8]) -> Loop {
     ticks = nothing,
     apart = nothing,
     events = no_events,
+    lowest = nothing,
+    highest = nothing,
+    reach = nothing,
   )
 }
 
@@ -1209,38 +1561,95 @@ example {
   without(none_left.middle, 5000) == nothing and without(5000, none_left.middle) == nothing
   not is_far(none_left, 5000, 6000) and not is_far(Loop(count = 9, middle = 90000), nothing, 6000)
   is_far(Loop(count = 9, middle = 90000), 5000, 6000)
+  // At some places it is as near as the model says.
+  is_far(Loop(count = 9, middle = 18000, reach = 4000), 5000, 6000)
+      and not is_far(Loop(count = 9, middle = 18000, reach = 6000), 5000, 6000)
 }
 
-positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64) -> Loop {
-  let all = kept(&r, t.cycles, t, k, 2)
-  if length(all) == 0 { return unknown(0, "no sample was left") }
-  let ticks = kept(&r, t.ticks, t, k, 2)
-  let middle = Samples.middle(sorted = all)
-  let one = Samples.middle(sorted = kept(&r, t.cycles, t, k, 0))
-  let two = Samples.middle(sorted = kept(&r, t.cycles, t, k, 1))
-  let far = if one > two then sat(one - two) else sat(two - one)
-  // The least that a call took is what the least longer loop took more than the least shorter one: something else on
-  // the core only makes a loop longer.
-  let low = lows_of(t, k)
-  // Where the core changed its frequency from one to the other, that can be more than what a call usually took.
-  let least: i64 = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62)))
-  if is_uneven(least, middle, beside) {
-    return unknown(wrap(u32(length(all))), "twice the calls did not take twice as long")
+// What the samples of the loop [k] say. [middles] gets the middle one of each place ([Taken.middles]).
+positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middles: &[i64]) -> Loop {
+  var count: u64 = 0
+  var least = greatest(i64)
+  var least_ticks = greatest(i64)
+  var uneven = false
+  let all = stack(Lists.List(i64))
+  let ticks = stack(Lists.List(i64))
+  for nth: u32 in 0..min(length(t.places), most_places) {
+    let place = t.places[nth]
+    let here = kept(&r, t.cycles, t, k, place, 2)
+    r.push(&all, nothing)
+    r.push(&ticks, nothing)
+    if length(here) == 0 { continue }
+    sat(count += length(here))
+    let middle = Samples.middle(sorted = here)
+    // The least that a call took is what the least longer loop took more than the least shorter one: something else on
+    // the core only makes a loop longer.
+    let low = lows_of(t, k, place)
+    // Where the core changed its frequency from one to the other, that can be more than what a call usually took.
+    let own: i64 = wrap(i64(min(u128(sat(low.y - low.x)) * 1000 / max(t.batch, 1), 1 << 62)))
+    if is_uneven(own, middle, beside) {
+      uneven = true
+      continue
+    }
+    least = min(least, own, middle)
+    let middle_ticks = Samples.middle(sorted = kept(&r, t.ticks, t, k, place, 2))
+    least_ticks = min(
+      least_ticks,
+      middle_ticks,
+      wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))),
+    )
+    let _ = all.set(index = nth, item = middle)
+    let _ = ticks.set(index = nth, item = middle_ticks)
+    middles[sat(u64(nth) * t.columns + k)] = middle else { continue }
   }
-  let middle_ticks = Samples.middle(sorted = ticks)
+  if count == 0 { return unknown(0, "no sample was left") }
+  let samples = wrap(u32(count))
+  let middle = mean(all.used())
+  if middle == nothing {
+    return unknown(
+      samples,
+      if uneven then "twice the calls did not take twice as long" else "too few places have a sample that was left",
+    )
+  }
+  let one = middle_of(&r, t.cycles, t, k, 0)
+  let two = middle_of(&r, t.cycles, t, k, 1)
+  let far = if one == nothing or two == nothing then 0 else far_from_0(sat(one - two))
   let events = Events(
     four = (event_of(&r, t, k, 0), event_of(&r, t, k, 1), event_of(&r, t, k, 2), event_of(&r, t, k, 3)),
     last = event_of(&r, t, k, 4),
   )
   return Loop(
-    count = wrap(u32(length(all))),
-    least = min(least, middle),
+    count = samples,
+    least = least,
     middle = middle,
-    least_ticks = min(wrap(i64(min(u128(sat(low.w - low.z)) * 1000 / max(t.batch, 1), 1 << 62))), middle_ticks),
-    ticks = middle_ticks,
+    least_ticks = least_ticks,
+    ticks = mean(ticks.used()),
     apart = if middle > 0 then wrap(i64(i128(far) * 1000000 / middle)) else 0,
     events = events,
+    lowest = nothing,
+    highest = nothing,
+    reach = nothing,
   )
+}
+
+// Says in [loop], which is the loop [k], how far its places are apart without what the loop [empty] took at each.
+positional fn spread(loop: &Loop, r: &Supplies.Supply, t: Taken, k: u32, empty: u32) {
+  if loop.why != "" { return }
+  let all = stack(Lists.List(i64))
+  for nth in 0..length(t.places) {
+    let own = t.middles[sat(nth * t.columns + k)] else nothing
+    let around = t.middles[sat(nth * t.columns + empty)] else nothing
+    if own == nothing or around == nothing { continue }
+    r.push(&all, sat(own - around))
+  }
+  loop.places = all.count
+  if all.count == 0 { return }
+  // Of one place nobody knows how far another run may lie.
+  loop.reach = nothing
+  loop.lowest = min(for one in all.used() { one }) else nothing
+  loop.highest = max(for one in all.used() { one }) else nothing
+  let far = reach(all.used())
+  if far != nothing { loop.reach = sat(far + max(far_from_0(mean(all.used())) / process_part, process_least)) }
 }
 
 // The price [time] of the model in picoseconds, in thousandths of a cycle of its processor.
@@ -1256,88 +1665,140 @@ positional fn put_side(
   t: Taken,
   probes: &Lists.List(Probe),
   k: u32,
+  middles: &[i64],
   to: &Side,
 ) {
   let model = b.sides.get(k) else Probes.Side()
   to.usual = w.cycles_of(model.usual)
   to.chains = w.cycles_of(model.chained)
   to.long = w.cycles_of(model.longest)
+  to.why = r.copy(model.why)
   to.bytes = model.bytes
   let alone = find(&probes, k, false, false)
-  if alone != nowhere { to.alone = loop_of(&r, t, alone, 0) }
+  if alone != nowhere { to.alone = loop_of(&r, t, alone, 0, &middles) }
   to.longest = to.alone
   let long = find(&probes, k, false, true)
-  if long != nowhere { to.longest = loop_of(&r, t, long, 0) }
+  if long != nowhere { to.longest = loop_of(&r, t, long, 0, &middles) }
   let waiting = find(&probes, k, true, false)
   if waiting != nowhere {
-    to.chained = loop_of(&r, t, waiting, 0)
+    to.chained = loop_of(&r, t, waiting, 0, &middles)
     to.has_chain = true
   }
 }
 
-// Holds the loop [b] against the loop [a], sample by sample: both took the same cases in the same pass. [empty] is
-// what the loop around nothing takes.
-positional fn compared(w: &Work, r: &Supplies.Supply, t: Taken, a: u32, b: u32, empty: i64) -> Compared {
-  let apart = stack(Lists.List(i64))
-  let ratios = stack(Lists.List(i64))
-  let same = stack(Lists.List(i64))
-  for round in 1..=t.rounds {
+// Which samples are held against each other: those of the loop [b] and of the loop [a] in the same pass, which took the
+// same cases, or with [itself] the second pass of [a] and the first one of the same round. With [parts] each pair gives
+// what is left of the later one without [empty], by what is left of the other, in millionths, and else how much more it
+// took.
+struct Pairs { a: u32 b: u32 itself: bool = false parts: bool = false empty: i64 = 0 }
+
+// What the pairs of samples at [place] give, going up.
+positional fn pairs_at(r: &Supplies.Supply, t: Taken, of: Pairs, place: Place) -> &[i64] {
+  let all = stack(Lists.List(i64))
+  for round in place.from..place.end {
     for pass in 0..2u32 {
-      let x = at(t.cycles, t, a, round, pass)
-      let y = at(t.cycles, t, b, round, pass)
+      if of.itself and pass == 1 { continue }
+      let x = at(t.cycles, t, of.a, round, pass)
+      let y = if of.itself then at(t.cycles, t, of.a, round, 1) else at(t.cycles, t, of.b, round, pass)
       if x == nothing or y == nothing { continue }
-      r.push(&apart, sat(y - x))
-      let left: i64 = sat(x - empty)
+      if not of.parts {
+        r.push(&all, sat(y - x))
+        continue
+      }
+      let left: i64 = sat(x - of.empty)
       // Of less than a quarter of a cycle on either side there is no quotient to tell.
-      if left >= 250 and sat(y - empty) >= 250 {
-        r.push(&ratios, wrap(i64(sat(i128(y) - empty) * 1000000 / left)))
+      if left >= 250 and sat(y - of.empty) >= 250 {
+        r.push(&all, wrap(i64(sat(i128(y) - of.empty) * 1000000 / left)))
       }
     }
-    let x = at(t.cycles, t, a, round, 0)
-    let y = at(t.cycles, t, a, round, 1)
-    if x != nothing and y != nothing { r.push(&same, sat(y - x)) }
   }
-  var made = Compared(is_there = true, pairs = apart.count, same_pairs = same.count)
-  let work: &[u32] = r.zeros(sat(2 * u64(max(apart.count, same.count))))
-  let far = &apart.used()
-  r.sort(&far)
-  made.middle = Samples.middle(sorted = far)
-  let between = Samples.interval(sorted = far, seed = wrap(w.seed + 1), work = &work)
-  made.low = between.low
-  made.high = between.high
-  let own = &same.used()
-  r.sort(&own)
-  made.same = Samples.middle(sorted = own)
-  let itself = Samples.interval(sorted = own, seed = wrap(w.seed + 2), work = &work)
-  made.same_low = itself.low
-  made.same_high = itself.high
-  if ratios.count >= 8 and 2 * u64(ratios.count) >= apart.count {
-    let parts = &ratios.used()
-    r.sort(&parts)
-    made.ratio = Samples.middle(sorted = parts)
-    let of = Samples.interval(sorted = parts, seed = wrap(w.seed + 3), work = &work)
-    made.ratio_low = of.low
-    made.ratio_high = of.high
+  let made = &all.used()
+  r.sort(&made)
+  return made
+}
+
+// The mean over the places of the middle one of these pairs, and between which two numbers that lies.
+struct Between { pairs: u32 = 0 middle: i64 = 0 low: i64 = 0 high: i64 = 0 }
+
+positional fn between(w: &Work, r: &Supplies.Supply, t: Taken, of: Pairs) -> Between {
+  var made = Between()
+  let middles = stack(Lists.List(i64))
+  var one: &[i64] = r.zeros(0)
+  for place in t.places {
+    let here = pairs_at(&r, t, of, place)
+    if length(here) == 0 { continue }
+    sat(made.pairs += wrap(u32(length(here))))
+    r.push(&middles, Samples.middle(sorted = here))
+    one = here
+  }
+  if middles.count == 0 { return made }
+  made.middle = mean(middles.used())
+  if middles.count == 1 {
+    let of_one = Samples.interval(sorted = one, seed = wrap(w.seed + 1), work = &r.zeros(sat(2 * length(one))))
+    made.low = of_one.low
+    made.high = of_one.high
+    return made
+  }
+  // Two means are apart by the root of 2 more than one is from that of all places.
+  let far = wrap(i64(i128(reach(middles.used())) * 1000 / 1414))
+  made.low = sat(made.middle - far)
+  made.high = sat(made.middle + far)
+  return made
+}
+
+// Holds the loop [b] against the loop [a], sample by sample, at each place. [empty] is what the loop around nothing
+// takes.
+positional fn compared(w: &Work, r: &Supplies.Supply, t: Taken, a: u32, b: u32, empty: i64) -> Compared {
+  let far = w.between(&r, t, Pairs(a = a, b = b))
+  let own = w.between(&r, t, Pairs(a = a, b = b, itself = true))
+  let part = w.between(&r, t, Pairs(a = a, b = b, parts = true, empty = empty))
+  var made = Compared(
+    is_there = true,
+    pairs = far.pairs,
+    middle = far.middle,
+    low = far.low,
+    high = far.high,
+    same_pairs = own.pairs,
+    same = own.middle,
+    same_low = own.low,
+    same_high = own.high,
+  )
+  if part.pairs >= 8 and 2 * u64(part.pairs) >= far.pairs {
+    made.ratio = part.middle
+    made.ratio_low = part.low
+    made.ratio_high = part.high
   }
   return made
 }
 
-// Whether the samples say enough: of one function the two passes lie near each other, and of two the interval of
-// their difference is narrow, in both loops.
-positional fn is_narrow(w: &Work, r: &Supplies.Supply, t: Taken, probes: &Lists.List(Probe), two: bool) -> bool {
+// Whether the samples say enough at the place [nth]: of one function the two passes lie near each other, and of two the
+// interval of their difference is narrow, in both loops.
+positional fn is_narrow(
+  w: &Work,
+  r: &Supplies.Supply,
+  t: Taken,
+  nth: u32,
+  probes: &Lists.List(Probe),
+  two: bool,
+) -> bool {
+  let place = t.places[nth] else { return false }
+  let count = u64(max(length(t.places), 1))
   for chains in stack([false, true]) {
     let first = find(&probes, 0, chains, false)
     let second = find(&probes, if two then 1 else 0, chains, false)
     if first == nowhere or second == nowhere { continue }
-    let said = w.compared(&r, t, first, second, 0)
+    let pairs = pairs_at(&r, t, Pairs(a = first, b = second, itself = not two), place)
     // A tenth of a cycle is narrow, and so is a part in 500 of the slower of the two.
     let middle = max(
-      Samples.middle(sorted = kept(&r, t.cycles, t, first, 2)),
-      Samples.middle(sorted = kept(&r, t.cycles, t, second, 2)),
+      Samples.middle(sorted = kept(&r, t.cycles, t, first, place, 2)),
+      Samples.middle(sorted = kept(&r, t.cycles, t, second, place, 2)),
     )
-    let wide = if two then sat(said.high - said.low) else sat(said.same_high - said.same_low)
-    let pairs = if two then said.pairs else said.same_pairs
-    if pairs < 100 or wide > max(100, middle / 500) { return false }
+    if length(pairs) < max(100 / count, 8) { return false }
+    let said = Samples.interval(sorted = pairs, seed = wrap(w.seed + 1), work = &r.zeros(2 * length(pairs)))
+    // The mean over the places is narrower than each of them by the root of how many these are.
+    let wide = i128(sat(said.high - said.low))
+    let most = i128(max(100, middle / 500))
+    if wide * wide > most * most * count { return false }
   }
   return true
 }
@@ -1420,16 +1881,45 @@ positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
   Columns.put(&p.room, &p.text, text, width)
 }
 
-// Whether what is left of [loop] without [empty] is more than a quarter from [model].
+// Whether what is left of [loop] without [empty] is more than a quarter from [model], and would be in another run too.
 positional fn is_far(loop: Loop, empty: i64, model: i64) -> bool {
   let left = net_of(loop, empty)
   if left == nothing or model == nothing or model <= 0 { return false }
-  return 4 * i128(left) > 5 * i128(model) or 4 * i128(left) < 3 * i128(model)
+  let by = if loop.reach == nothing then 0 else loop.reach
+  return 4 * (i128(left) - by) > 5 * i128(model) or 4 * (i128(left) + by) < 3 * i128(model)
+}
+
+// Whether the model says more or less than a quarter else of [row] in both loops, or `none` where nobody can tell.
+positional fn verdict_of(w: &Work, row: &Row) -> bool? {
+  let first = &row.first
+  let alone = net_of(first.alone, row.empty.middle)
+  if not w.fits or alone == nothing or first.usual == nothing or first.usual <= 0 { return none }
+  return is_far(first.alone, row.empty.middle, first.usual)
+      and (not first.has_chain or is_far(first.chained, row.link.middle, first.chains))
+}
+
+// How far another run of [loop] may lie from this one, in millionths of what is left of it without [empty],
+// or of a cycle where that is less.
+positional fn reach_of(loop: Loop, empty: i64) -> i64 {
+  let left = net_of(loop, empty)
+  if left == nothing or loop.reach == nothing { return nothing }
+  return wrap(i64(min(i128(loop.reach) * 1000000 / max(left, 1000), 1 << 40)))
 }
 
 // Which target the code is for that [TrialCode.isa] calls [isa].
 positional fn target(isa: u32) -> [u8] {
   return if isa == 2 then "the upper target" else if isa == 1 then "the baseline target" else "both targets"
+}
+
+// Has the thread stay on a core of the highest rank.
+positional fn rank_core(w: &Work) {
+  let ranks = stack([u32; 1024])
+  Os.rank(to = ranks)
+  w.core = Os.pin_thread()
+  let own = u64(max(w.core, 0))
+  w.rank = ranks[own] else 1
+  w.lowest = w.rank
+  for rank in ranks { if rank != 0 { w.lowest = min(w.lowest, rank) } }
 }
 
 // What stands above the first row.
@@ -1440,6 +1930,12 @@ positional fn say_machine(w: &Work, p: &Excerpts.Page) {
   if w.core >= 0 {
     p.write(", on its processor ")
     p.write_number(wrap(u64(w.core)))
+    if w.lowest < w.rank {
+      p.write(", which the system ranks at ")
+      p.write_number(w.rank)
+      p.write(" and the slowest at ")
+      p.write_number(w.lowest)
+    }
   } else {
     p.write(", on whichever processor the system gives")
   }
@@ -1482,6 +1978,9 @@ positional fn say_loop(w: &Work, p: &Excerpts.Page, name: [u8], loop: Loop, empt
   cell(&p, w.ratio(&r, net, model), 7)
   cell(&p, hundredths(&r, w.time_of(loop.least_ticks)), 11)
   cell(&p, hundredths(&r, w.time_of(loop.ticks)), 9)
+  cell(&p, hundredths(&r, loop.lowest), 18)
+  cell(&p, hundredths(&r, loop.highest), 9)
+  cell(&p, hundredths(&r, loop.reach), 8)
   p.write("\n")
 }
 
@@ -1513,6 +2012,7 @@ positional fn say_side(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   w.say_loop(&p, "alone", side.alone, row.empty.middle, side.usual)
   if side.has_chain { w.say_loop(&p, "waiting", side.chained, row.link.middle, side.chains) }
   w.say_loop(&p, "longest cases", side.longest, row.empty.middle, side.long)
+  say_no_price(&p, &side)
   w.say_events(&p, &row, &side)
 }
 
@@ -1569,6 +2069,14 @@ positional fn say_unknown(p: &Excerpts.Page, name: [u8], loop: Loop, empty: i64)
   p.write("\n")
 }
 
+// Says why the model has no price of [side], if it has none.
+positional fn say_no_price(p: &Excerpts.Page, side: &Side) {
+  if side.why == "" { return }
+  p.write("  no price of the model: ")
+  p.write(side.why)
+  p.write("\n")
+}
+
 // Says between [before] and [after] how many cases of [row] were left out.
 positional fn say_unclear(p: &Excerpts.Page, before: [u8], row: &Row, after: [u8]) {
   p.write(before)
@@ -1591,7 +2099,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     if w.board {
       p.write("\n")
       label(&p, "cycles a call", 44)
-      p.write("   empty     net   model  ratio   empty     net   model  ratio     net   model  ratio  passes\n")
+      p.write("   empty     net   model  ratio   empty     net   model  ratio     net   model  ratio  passes  places\n")
       label(&p, "", 44)
       p.write("   alone                           waiting                       longest cases\n")
     }
@@ -1609,11 +2117,11 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   let kind = min(row.isa, 2)
   w.targets[kind] = sat(w.targets[kind] + 1)
   let first = &row.first
-  let is_far = w.fits
-      and is_far(first.alone, row.empty.middle, first.usual)
-      and (not first.has_chain or is_far(first.chained, row.link.middle, first.chains))
+  let is_far = w.verdict_of(&row) else false
   if is_far { w.far = sat(w.far + 1) }
   if first.alone.apart != nothing { m.room.push(&w.aparts, first.alone.apart) }
+  let places = reach_of(first.alone, row.empty.middle)
+  if places != nothing { m.room.push(&w.reaches, places) }
   if w.board {
     label(&p, row.name, 44)
     let alone = net_of(first.alone, row.empty.middle)
@@ -1631,6 +2139,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     cell(&p, hundredths(&r, first.long), 8)
     cell(&p, w.ratio(&r, long, first.long), 7)
     cell(&p, percent(&r, first.alone.apart), 8)
+    cell(&p, percent(&r, places), 8)
     p.write(if is_far then " *\n" else "\n")
     if row.unclear != 0 { say_unclear(&p, "  ", &row, "\n") }
     say_unknown(&p, "the empty loop", row.empty, 0)
@@ -1638,6 +2147,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     say_unknown(&p, "the empty loop of calls that wait", row.link, 0)
     say_unknown(&p, "waiting", first.chained, row.link.middle)
     say_unknown(&p, "longest cases", first.longest, row.empty.middle)
+    say_no_price(&p, &first)
     if is_far and counts_any(&w) {
       p.write("  a call alone:")
       for e in 0..Probes.most_events {
@@ -1677,7 +2187,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   p.write(target(row.isa))
   p.write("\n")
   label(&p, "cycles a call", 18)
-  p.write("    least   middle    empty      net    model  ratio   ns: least   middle\n")
+  p.write("    least   middle    empty      net    model  ratio   ns: least   middle   places: net from   to  spread\n")
   if row.has_second {
     p.write("A: ")
     p.write(first.name)
@@ -1706,6 +2216,18 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     p.write(percent(&r, first.chained.apart))
     p.write(" waiting")
   }
+  p.write(". Another run may lie ")
+  p.write(percent(&r, places))
+  p.write(" from this one alone")
+  if first.has_chain {
+    p.write(" and ")
+    p.write(percent(&r, reach_of(first.chained, row.link.middle)))
+    p.write(" waiting, by its ")
+  } else {
+    p.write(", by its ")
+  }
+  p.write_number(first.alone.places)
+  p.write(" places")
   p.write(if is_far then ". The model is more than a quarter off in both loops.\n" else ".\n")
   Shell.say(p.text.used())
   p.text.count = 0
@@ -1724,11 +2246,19 @@ positional fn say_end(w: &Work, p: &Excerpts.Page) {
     p.write(percent(&r, Samples.middle(sorted = all)))
     p.write(" in the middle row and by ")
     p.write(percent(&r, all[sat(length(all) - 1)] else 0))
-    p.write(" at most.")
+    p.write(" at most.\nAnother run may lie ")
+    let far = &w.reaches.used()
+    r.sort(&far)
+    p.write(percent(&r, Samples.middle(sorted = far)))
+    p.write(" from this one in the middle row, ")
+    p.write(percent(&r, far[length(far) * 19 / 20] else nothing))
+    p.write(" in 1 of 20 and ")
+    p.write(percent(&r, far[sat(length(far) - 1)] else nothing))
+    p.write(" at most, by how far the places of a row are apart.")
     if w.fits {
       p.write(" ")
       p.write_number(w.far)
-      p.write(" are more than a quarter from the model in both loops (*).")
+      p.write(" are more than a quarter from the model in both loops, wherever they lie (*).")
     }
     p.write("\n")
     var is_first = true
@@ -1778,6 +2308,10 @@ struct ToldLoop {
   model: fixed64?
   ns: fixed64?
   passes: fixed64?
+  places: u32          // At how many places the loop was timed,
+  lowest: fixed64?     // the call without the loop of empty calls where it took the least
+  highest: fixed64?    // and where it took the most,
+  spread: fixed64?     // and how many cycles another run may lie from this one.
   events: ToldEvents
 }
 
@@ -1786,6 +2320,7 @@ struct ToldEvents { instructions: fixed64? jumps: fixed64? wrong: fixed64? fills
 struct ToldSide {
   name: [u8]
   bytes: u32
+  no_model: [u8]   // Why the model has no price for one of its loops, which has `null` there.
   alone: ToldLoop
   waiting: Json.Perhaps(ToldLoop) = Json.Perhaps(of = [])
   longest: ToldLoop
@@ -1805,7 +2340,10 @@ struct ToldCompared {
 struct ToldRow {
   name: [u8]
   cycles: [u8]        // Whether they are those of the core or were worked out from the time.
-  fits_model: bool
+  processor: i32      // The one that the thread stayed on, or -1.
+  rank: u32           // The rank of that by the system, greater for a faster core, or 1 where it tells no difference.
+  fits_model: bool    // Whether the model is that of this processor,
+  is_far: bool?       // and whether it is more than a quarter from this row in both loops, beyond their spread.
   target: [u8]
   cases: u32
   longest: u32
@@ -1851,6 +2389,10 @@ positional fn told_loop(w: &Work, loop: Loop, around: Loop, model: i64) -> ToldL
     model = told_number(model),
     ns = told_number(w.time_of(loop.ticks)),
     passes = told_number(if loop.apart == nothing then nothing else loop.apart / 1000),
+    places = loop.places,
+    lowest = told_number(loop.lowest),
+    highest = told_number(loop.highest),
+    spread = told_number(loop.reach),
     events = ToldEvents(
       instructions = told_number(net_event(loop, around, 0)),
       jumps = told_number(net_event(loop, around, 1)),
@@ -1867,6 +2409,7 @@ positional fn told_side(w: &Work, room: &Supplies.Supply, row: &Row, side: &Side
   return ToldSide(
     name = side.name,
     bytes = side.bytes,
+    no_model = side.why,
     alone = told_loop(&w, side.alone, row.empty, side.usual),
     waiting = waiting,
     longest = told_loop(&w, side.longest, row.empty, side.long),
@@ -1912,7 +2455,10 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
     value = ToldRow(
       name = row.name,
       cycles = if w.counts then "core" else "time",
+      processor = w.core,
+      rank = w.rank,
       fits_model = w.fits,
+      is_far = w.verdict_of(&row),
       target = if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both",
       cases = row.cases,
       longest = row.longest,

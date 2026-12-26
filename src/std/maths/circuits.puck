@@ -255,8 +255,17 @@ export positional fn difference(c: &Circuit, a: Spans.Span, b: Spans.Span) -> Sp
 
 /// Whether [a] is below [b], as numbers without a sign or, if [signed], with one.
 export positional fn less(c: &Circuit, a: Spans.Span, b: Spans.Span, signed: bool) -> u32 {
+  // The highest place where the two are known to differ leaves nothing to those below it.
+  var from: u32 = 0
+  for back in 0..a.count {
+    let k = wrap(a.count - 1 - back)
+    if at(&c, a, k) == at(&c, b, k) ^ 1 {
+      from = k
+      break
+    }
+  }
   var is = no
-  for k in 0..a.count {
+  for k in from..a.count {
     c.place = k
     let turned: u32 = if signed and k + 1 == a.count then 1 else 0
     let x = at(&c, a, k) ^ turned
@@ -269,10 +278,13 @@ export positional fn less(c: &Circuit, a: Spans.Span, b: Spans.Span, signed: boo
 
 /// Whether all their bits are the same.
 export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
+  let count = max(a.count, b.count)
+  for k in 0..count { if at(&c, a, k) == at(&c, b, k) ^ 1 { return no } }
   var is = yes
-  for k in 0..max(a.count, b.count) {
+  for k in 0..count {
     c.place = k
     is = both(&c, is, differ(&c, at(&c, a, k), at(&c, b, k)) ^ 1)
+    if is == no { break }
   }
   c.place = 0
   return is
@@ -280,10 +292,12 @@ export positional fn same(c: &Circuit, a: Spans.Span, b: Spans.Span) -> u32 {
 
 /// Whether a bit of [a] is set.
 export positional fn any_of(c: &Circuit, a: Spans.Span) -> u32 {
+  for k in 0..a.count { if at(&c, a, k) == yes { return yes } }
   var is = no
   for k in 0..a.count {
     c.place = k
     is = either(&c, is, at(&c, a, k))
+    if is == yes { break }
   }
   c.place = 0
   return is
@@ -319,19 +333,42 @@ export positional fn shifted(c: &Circuit, a: Spans.Span, by: Spans.Span, way: Wa
   return now
 }
 
-/// The low [count] bits of `a * b`, whose bits are all that these numbers have.
+// [a] where [by] is set, times 2 to the power [k], in [count] bits.
+positional fn row(c: &Circuit, a: Spans.Span, by: u32, k: u32, count: u32) -> Spans.Span {
+  let from = c.bits.count
+  for i in 0..count {
+    c.place = i
+    c.room.push(&c.bits, if i < k then no else both(&c, by, at(&c, a, i - k)))
+  }
+  c.place = 0
+  return since(&c, from)
+}
+
+/// The low [count] bits of `a * b`, whose bits are all that these numbers have. What is known of [b] makes it smaller,
+/// so a number that is known goes there.
 export positional fn product(c: &Circuit, a: Spans.Span, b: Spans.Span, count: u32) -> Spans.Span {
   var all = number(&c, 0, count)
-  for k in 0..min(b.count, count) {
+  let end = min(b.count, count)
+  var done: u32 = 0
+  for k in 0..end {
+    if k < done { continue }
     let by = at(&c, b, k)
     if by == no { continue }
-    let from = c.bits.count
-    for i in 0..count {
-      c.place = i
-      c.room.push(&c.bits, if i < k then no else both(&c, by, at(&c, a, i - k)))
+    var above = k
+    if by == yes {
+      for i in k..end {
+        if at(&c, b, i) != yes { break }
+        above = i + 1
+      }
     }
-    c.place = 0
-    all = sum(&c, all, since(&c, from), no)
+    if above >= k + 3 {
+      // Set bits in a row are the bit above them less the lowest: two sums for as many as there are.
+      all = sum(&c, all, row(&c, a, yes, above, count), no)
+      all = difference(&c, all, row(&c, a, yes, k, count))
+      done = above
+      continue
+    }
+    all = sum(&c, all, row(&c, a, by, k, count), no)
   }
   return all
 }
@@ -352,7 +389,8 @@ export positional fn divided(c: &Circuit, a: Spans.Span, b: Spans.Span) -> Parts
     let now = since(&c, from)
     let fits = less(&c, now, by, false) ^ 1
     c.room.push(&quotient, fits)
-    left = chosen(&c, fits, difference(&c, now, by), now)
+    // A divisor that is known does not fit at first, and then there is nothing to take away.
+    left = if fits == no then now else chosen(&c, fits, difference(&c, now, by), now)
   }
   let from = c.bits.count
   for k in 0..count { c.room.push(&c.bits, quotient.get(i64(count) - 1 - k) else no) }
@@ -369,12 +407,21 @@ export positional fn ones(c: &Circuit, a: Spans.Span, count: u32) -> Spans.Span 
 /// How many bits of [a] are clear above the highest that is set, or below the lowest if it looks [down] there, in
 /// [count] bits.
 export positional fn zeros(c: &Circuit, a: Spans.Span, down: bool, count: u32) -> Spans.Span {
+  // The last bit that is known to be set leaves nothing to those before it.
+  var from: u32 = 0
+  for back in 0..a.count {
+    if at(&c, a, if down then back else wrap(a.count - 1 - back)) == yes {
+      from = wrap(a.count - 1 - back)
+      break
+    }
+  }
   var all = number(&c, a.count, count)
-  for k in 0..a.count {
+  for k in from..a.count {
     let other = wrap(a.count - 1 - k)
     let place = if down then other else k
     let own = if down then place else other
-    all = chosen(&c, at(&c, a, place), number(&c, own, count), all)
+    let bit = at(&c, a, place)
+    if bit != no { all = chosen(&c, bit, number(&c, own, count), all) }
   }
   return all
 }
@@ -433,4 +480,88 @@ example {
   known(&c, ones(&c, x, 8)) == 4 and known(&c, zeros(&c, x, true, 8)) == 0 and known(&c, zeros(&c, y, false, 8)) == 4
   known(&c, zeros(&c, number(&c, 0, 8), true, 8)) == 8 and known(&c, zeros(&c, number(&c, 40, 8), true, 8)) == 3
   known(&c, a) == none and not c.is_full and not c.room.short
+}
+
+// A word whose bits are those of [word] where [known] is clear, and of [value] where it is set.
+positional fn mixed(c: &Circuit, word: Spans.Span, value: u16, known: u16) -> Spans.Span {
+  let kept = paired(&c, .both, word, number(&c, u256(~known), 16))
+  return paired(&c, .either, kept, number(&c, value & known, 16))
+}
+
+// Whatever is known of two words beforehand, what is asked of them is what it is of their numbers.
+property(x: u16, y: u16, known_x: u16, known_y: u16) {
+  let c = stack(Circuit)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  c.room.open(&arena.source)
+  begin(&c, 40000)
+  let a = inputs(&c, 16)
+  let b = inputs(&c, 16)
+  let m = mixed(&c, a, y, known_x)
+  let n = mixed(&c, b, x, known_y)
+  let first = (x & ~known_x) | (y & known_x)
+  let second = (y & ~known_y) | (x & known_y)
+  let by = second | 1
+  let below = less(&c, m, n, false)
+  let below_signed = less(&c, m, n, true)
+  let alike = same(&c, m, n)
+  let any = any_of(&c, m)
+  let above = zeros(&c, m, false, 16)
+  let under = zeros(&c, m, true, 16)
+  let parts = divided(&c, m, number(&c, by, 16))
+  let free = divided(&c, m, n)
+  let times = product(&c, m, number(&c, by, 16), 16)
+  let squared = product(&c, m, n, 16)
+  let given = u32(x) | (u32(y) << 16)
+  let gates = stack(Lists.List(bool))
+  while follow(&c, &gates, &c.room) bound 33 {
+    let nth = gates.count - 1 else 0
+    c.room.push(&gates, (given >> (nth & 31)) & 1 == 1)
+  }
+  not c.room.short and not c.is_full
+  is_set(gates.used(), below) == (first < second)
+  is_set(gates.used(), below_signed) == (first ^ 0x8000 < second ^ 0x8000)
+  is_set(gates.used(), alike) == (first == second)
+  is_set(gates.used(), any) == (first != 0)
+  number_in(&c, gates.used(), above) == (if first == 0 then 16 else lzcnt(first))
+  number_in(&c, gates.used(), under) == (if first == 0 then 16 else tzcnt(first))
+  number_in(&c, gates.used(), parts.quotient) == first / by and number_in(&c, gates.used(), parts.left) == first % by
+  second == 0 or number_in(&c, gates.used(), free.quotient) == first / second
+  second == 0 or number_in(&c, gates.used(), free.left) == first % second
+  number_in(&c, gates.used(), times) == u256(wrap(first * by))
+  number_in(&c, gates.used(), squared) == u256(wrap(first * second))
+}
+
+// What a known bit settles makes no gate.
+example {
+  let c = stack(Circuit)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  c.room.open(&arena.source)
+  begin(&c, 10000)
+  let a = inputs(&c, 8)
+  let b = inputs(&c, 8)
+  let none = c.gates.count
+  // A bit above that is known to differ says which is less.
+  less(&c, joined(&c, a, number(&c, 0, 1)), joined(&c, b, number(&c, 1, 1)), false) == yes
+  less(&c, joined(&c, a, number(&c, 0, 1)), joined(&c, b, number(&c, 1, 1)), true) == no
+  same(&c, joined(&c, a, number(&c, 0, 1)), joined(&c, b, number(&c, 1, 1))) == no
+  same(&c, a, opposite(&c, a)) == no
+  any_of(&c, joined(&c, a, number(&c, 1, 1))) == yes
+  // The highest bit that is known to be set is where the count ends.
+  known(&c, zeros(&c, joined(&c, a, number(&c, 1, 1)), false, 8)) == 0
+  known(&c, zeros(&c, joined(&c, number(&c, 1, 1), a), true, 8)) == 0
+  c.gates.count == none
+  // A divisor that fits once at most asks once whether it does.
+  let wide_a = wide(&c, a, 9, false)
+  let by = number(&c, 200, 9)
+  let left = chosen(&c, less(&c, wide_a, by, false) ^ 1, difference(&c, wide_a, by), wide_a)
+  let one_step = c.gates.count
+  let parts = divided(&c, a, number(&c, 200, 8))
+  c.gates.count == one_step and same(&c, part(parts.left, 0, 8), part(left, 0, 8)) == yes
+  known(&c, part(parts.quotient, 1, 7)) == 0 and not c.is_full and not c.room.short
+  // A number of set bits alone is taken as one above them less one.
+  let taken = difference(&c, joined(&c, number(&c, 0, 5), part(a, 0, 3)), a)
+  let two_sums = c.gates.count
+  same(&c, product(&c, a, number(&c, 31, 8), 8), taken) == yes and c.gates.count == two_sums
 }

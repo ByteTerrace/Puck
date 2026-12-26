@@ -23,6 +23,7 @@ import Integers
 import Interfaces
 import LayoutWriter
 import Layouts
+import Linker
 import Lists
 import Memory
 import Pens
@@ -428,9 +429,6 @@ positional fn enter(w: &Work, number: u32) -> u32 {
   return w.code[number] else 0
 }
 
-// What a call of a function of the system may take of the stack (`spec/budget.md` §2).
-const foreign_stack: u64 = 8388608
-
 // The functions of a sheet in the image for every processor, or if [high] in the one for those that can more.
 positional fn functions_of(w: &Work, sheet: u32, high: bool) -> [Function] {
   let one = w.sheets[sheet] else { return [] }
@@ -461,11 +459,11 @@ positional fn deepest(w: &Work, high: bool) -> u64 {
   return most
 }
 
-// What a call takes, once the module that it goes to is known.
+// What a call takes, once the module that it goes to is known, and [Linker.foreign_stack] of the system (`spec/budget.md` §2).
 positional fn called(w: &Work, call: Call, by: u32, high: bool, first: [u32], deep: [u64]) -> u64 {
   let modules = w.sheets[0..w.modules] else { return 0 }
   let named = first_position(for m in modules where m.name == call.module
-      or (m.implements != "" and m.implements == call.module)) else { return foreign_stack }
+      or (m.implements != "" and m.implements == call.module)) else { return Linker.foreign_stack }
   let to = w.target(modules[named].binding, by)
   let at = first_position(for f in w.functions_of(to, high) where f.name == call.name) else {
     w.halt(.order)
@@ -933,7 +931,7 @@ positional fn place(w: &Work) {
 
 // ---- What the world shows
 
-// Operations of a frame for each pass (`spec/budget.md` §4).
+// Operations of a frame for each pass (`spec/budget.md` §2).
 const pass_operations: u64 = 5
 // The bits of 1 as a `float32`: a colour through which nothing is seen.
 const opaque: u32 = 0x3f800000

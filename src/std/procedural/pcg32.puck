@@ -1,0 +1,140 @@
+/// PCG32: random numbers one after the other, from a state of 16 bytes that a world can keep, save and hand over.
+///
+/// A `random` source is the first choice of a world: it needs no state, draws of different places never hang on each
+/// other, and [Philox] behind it makes four words in the time in which this makes five. Take a [Stream] where something
+/// has its own luck, whoever asks and however often: a deck, a creature that goes from one world to another, or a level
+/// that has to come out the same from its seed alone. A state has its streams in an array, since a call can change only
+/// what lies in one, and begins them with words of a source:
+///
+///     state { luck: [Pcg32.Stream; 2] }
+///     begin { for i in 0..2 { luck[i] = Pcg32.stream(seed = random_at(land, i), id = 0) } }
+///     tick { if is_dealt { card = luck[1].next_below(52) } }
+///
+/// Two streams with the same seed and other [Stream.id]s are other parts of one family and nobody has proved more of
+/// them. Small ids next to each other are fine. Two whose ids are 2^62 apart agree in half of their numbers.
+module Pcg32
+
+// PCG-XSH-RR with 64 bits of state and 32 of output, from "PCG: A Family of Simple Fast Space-Efficient Statistically
+// Good Algorithms for Random Number Generation" (O'Neill, 2014).
+
+// Knuth's multiplier for a generator modulo 2^64 (MMIX).
+const multiplier: u64 = 6364136223846793005
+
+/// What a stream is: which one, and how far it has come. Any two numbers make a valid one.
+export struct Stream { state: u64 = 0 id: u64 = 0 }
+
+positional fn step(state: u64, id: u64) -> u64 { return wrap(state * multiplier + ((id << 1) | 1)) }
+
+// The word that a state gives: its high half folded onto its middle, and turned by as many bits as its top five say.
+positional fn word(state: u64) -> u32 {
+  return rotr(wrap(u32(((state >> 18) ^ state) >> 27)), u32(state >> 59))
+}
+
+/// Begins the stream [id] at [seed], as the authors' `pcg32_srandom_r` does.
+export fn stream(seed: u64, id: u64) -> Stream {
+  return Stream(state = step(wrap(step(0, id) + seed), id), id = id)
+}
+
+/// Takes the next number.
+export fn next(from: &Stream) -> u32 {
+  let was = from.state
+  from.state = step(was, from.id)
+  return word(was)
+}
+
+// The numbers of the authors' own test, `check-pcg32.out` of pcg-cpp, for the seed 42 and the stream 54.
+example {
+  let from = stack(stream(seed = 42, id = 54))
+  from.next() == 0xA15C02B7 and from.next() == 0x7B47F409 and from.next() == 0xBA1D3330
+  from.next() == 0x83D2F293 and from.next() == 0xBFA4784B and from.next() == 0xCBED606E
+}
+
+workload(state: u64, id: u64) {
+  let from = stack(Stream(state = state, id = id))
+  next(from = &from)
+}
+
+/// Takes the next number as one in `0..n`, each exactly as likely as any other (Lemire, "Fast Random Integer Generation
+/// in an Interval", 2019). A number of the stream that would be one too many for some of them is left out, and another
+/// one taken: hardly ever for a small [n], and one of two for the worst.
+export positional fn next_below(from: &Stream, n: u32 in 1..) -> u32 in 0..n {
+  var draw = from.next()
+  if wrap(draw * n) < n {
+    // The first 2^32 % n places of a share belong to nobody.
+    let spare = wrap(0 - n) % n
+    // After 128 of them in a row, once in 2^128 at least, it takes what comes.
+    while wrap(draw * n) < spare bound 128 else { return (draw * n) >> bits(u32) } { draw = from.next() }
+  }
+  return (draw * n) >> bits(u32)
+}
+
+// All numbers below [n] come, none much more often than another: each count of 64 is within 6 usual deviations.
+property(seed: u64, id: u64, n: u32 in 1..=40) {
+  let from = stack(stream(seed = seed, id = id))
+  let counts = stack([u32; 40])
+  for _ in 0..n * 64 {
+    let one = from.next_below(n)
+    counts[one] = wrap(counts[one] + 1)
+  }
+  all(for count in counts[0..n] { count >= 64 - 48 and count <= 64 + 48 })
+}
+
+// Where two words of three share a place, a product alone would give the even ones of each three twice as often.
+property(seed: u64) {
+  let from = stack(stream(seed = seed, id = 1))
+  let counts = stack([u32; 3])
+  for _ in 0..1536 {
+    let one = from.next_below(3 << 30) % 3
+    counts[one] = wrap(counts[one] + 1)
+  }
+  all(for count in counts { count >= 512 - 111 and count <= 512 + 111 })
+}
+
+workload(state: u64, id: u64, n: u32 in 1..=1000) {
+  let from = stack(Stream(state = state, id = id))
+  next_below(&from, n)
+}
+
+/// Takes the next number as a fraction in `0..1`, of 16 bits.
+export fn next_fraction(from: &Stream) -> fixed64 in 0..1 { return from_raw(i64(from.next() >> 16)) }
+
+example {
+  let from = stack(stream(seed = 42, id = 54))
+  from.next_fraction() == fixed64(0xA15C) / 65536
+}
+
+/// Goes on by [count] numbers at once, in at most 64 steps (Brown, "Random Number Generation with Arbitrary Strides",
+/// 1994). The state comes round after 2^64 numbers, so `2^64 - n` goes back by `n`.
+export fn skip(from: &Stream, count: u64) {
+  var times: u64 = 1
+  var more: u64 = 0
+  var by = multiplier
+  var plus = (from.id << 1) | 1
+  var left = count
+  while left != 0 bound bits(u64) {
+    if left & 1 == 1 {
+      times = wrap(times * by)
+      more = wrap(more * by + plus)
+    }
+    plus = wrap((by + 1) * plus)
+    by = wrap(by * by)
+    left = left >> 1
+  }
+  from.state = wrap(from.state * times + more)
+}
+
+property(seed: u64, id: u64, count: u32 in 0..=200, far: u64) {
+  let one = stack(stream(seed = seed, id = id))
+  let other = stack(stream(seed = seed, id = id))
+  for _ in 0..count { let _ = one.next() }
+  other.skip(count)
+  one.state == other.state
+  other.skip(far)
+  other.skip(wrap(0 - far))
+  one.state == other.state
+}
+
+workload(state: u64, id: u64, count: u64 in 0..1000000) {
+  let from = stack(Stream(state = state, id = id))
+  skip(from = &from, count = count)
+}

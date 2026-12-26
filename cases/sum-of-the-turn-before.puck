@@ -1,5 +1,5 @@
 /// A turn that reads what a turn before it wrote is not free of that one, however far back it lies. Such a loop runs
-/// one turn after the other, or as many at once as lie between the two. A case of `rows` (src/drawn).
+/// one turn after the other, or as many at once as lie between the two. A case of `rows` (tools/fuzz).
 module SumOfTheTurnBefore
 
 const most: u32 = 40

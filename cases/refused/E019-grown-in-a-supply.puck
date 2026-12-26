@@ -1,0 +1,56 @@
+// A supply holds a copy of a source, and the old place of a list is over with it as with the source itself.
+raw module Desks
+import Arenas
+import Buffers
+import Growable
+import Heaps
+import Lists
+import Memory
+import Supplies
+
+struct Desk { heap: Heaps.Heap arena: Arenas.Arena room: Supplies.Supply list: Lists.List(u32) }
+
+fn by_the_copy(list: &Lists.List(u32), heap: &Heaps.Heap) -> u32 {
+  let supply = stack(Supplies.Supply)
+  supply.open(&heap.source)
+  let view = list.used()
+  supply.push(&list, 1)
+  return view[0] else 0  // says E019
+}
+
+fn by_two_copies(list: &Lists.List(u32), buffer: &Buffers.Buffer) -> u32 {
+  let first = stack(Supplies.Supply)
+  let supply = stack(Supplies.Supply)
+  first.open(&buffer.source)
+  supply.open(&first.from)
+  let view = list.used()
+  supply.push(&list, 1)
+  return view[0] else 0  // says E019
+}
+
+positional fn more(room: &Supplies.Supply, list: &Lists.List(u32)) { room.push(&list, 1) }
+
+fn by_a_call(d: &Desk) -> u32 {
+  d.room.open(&d.heap.source)
+  let view = d.list.used()
+  more(&d.room, &d.list)
+  return view[0] else 0  // says E019
+}
+
+fn in_a_run(d: &Desk) -> u32 {
+  var sum: u32 = 0
+  let _ = d.room.run(from = &d.heap.source, work = () {
+    let view = d.list.used()
+    d.room.push(&d.list, 1)
+    sum = view[0] else 0  // says E019
+  })
+  return sum
+}
+
+// The memory of an arena stays.
+fn in_an_arena(d: &Desk) -> u32 {
+  d.room.open(&d.arena.source)
+  let view = d.list.used()
+  more(&d.room, &d.list)
+  return view[0] else 0
+}

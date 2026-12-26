@@ -98,6 +98,7 @@ foreign sysv "libc.so.6" {
   ) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
   fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
+  fn sys_sched_getcpu() -> i32 as "sched_getcpu" version "GLIBC_2.6"
   fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
@@ -666,6 +667,10 @@ export fn sleep_ms(milliseconds: u32) {
   sys_nanosleep(time = time, rest = null)
 }
 
+/// Would let another thread that waits for this processor run on it. Linux does so for one that it wakes, and
+/// `sched_yield` here made a loop with more threads than processors a tenth slower.
+export fn step_aside() { }
+
 /// Resolves symbol [name] in shared library [library] via dlopen(RTLD_NOW) and dlsym. Returns null on failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   let opened = sys_dlopen(name = library, flags = 2)
@@ -768,7 +773,7 @@ export fn cores() -> u32 in 1.. {
   let firsts = stack([u64; most_threads / 64])
   for thread in 0..most_threads {
     if (own[thread / 64] >> (thread % 64)) & 1 == 0 { continue }
-    let first = first_beside(thread)
+    let first = first_beside(thread = thread)
     firsts[first / 64] = firsts[first / 64] | (1 << (first % 64))
   }
   return max(sum(for word in firsts { popcount(word) }), 1)
@@ -781,38 +786,92 @@ export fn threads() -> u32 in 1.. {
   return max(sum(for word in own { popcount(word) }), 1)
 }
 
-// Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
-positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
-  let path = stack([u8; 80])
+/// Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
+export fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
+  // `0,8` or `0-1`: the first number is the least.
+  let first = told(thread, "/topology/thread_siblings_list\0") else { return thread }
+  return if first < most_threads then first else thread
+}
+
+// Returns the number with which the file [name] of [thread] begins, or nothing where the kernel has no such file.
+positional fn told(thread: u32 in 0..most_threads, name: [u8]) -> u32? {
+  let path = stack([u8; 96])
   let w = stack(Texts.Writer(to = path))
   w.write("/sys/devices/system/cpu/cpu")
   w.write_number(thread)
-  w.write("/topology/thread_siblings_list\0")
+  w.write(name)
   let file = open_read(path = address(path))
-  if file == 0 { return thread }
-  // `0,8` or `0-1`: the first number is the least.
+  if file == 0 { return none }
   let said = stack([u8; 16])
   let got = read(file = file, to = said) else 0
   close(file = file)
-  var first: u32 = 0
+  var number: u32 = 0
+  var digits: u32 = 0
   for byte in said[0..min(got, length(said))] {
     if byte < '0' or byte > '9' { break }
-    first = min(first * 10 + (byte - '0'), most_threads)
+    number = u32(min(u64(number) * 10 + (byte - '0'), greatest(u32)))
+    sat(digits += 1)
   }
-  return if first < most_threads and got != 0 then first else thread
+  return if digits == 0 then none else number
 }
+
+// Where a kernel ranks the cores, the better source first. The first is what the driver of a Zen 3 or later goes by when
+// it says which cores work best goes to, the second what the firmware says of any processor with CPPC, and the third what
+// the scheduler reckons with on kinds of cores that differ. The greatest frequency comes last: a Zen 4 with cores of 4.8
+// and of 3.4 GHz says 4.86 for all.
+const rankings: [[u8]; 4] = [
+  "/cpufreq/amd_pstate_prefcore_ranking\0",
+  "/acpi_cppc/highest_perf\0",
+  "/cpu_capacity\0",
+  "/cpufreq/cpuinfo_max_freq\0",
+]
+
+/// Writes the rank of each hardware thread to its place in [to], which is greater for one on a faster core, and 0 for
+/// one that this process may not use. All are 1 where the kernel tells no difference, as in a virtual machine.
+export fn rank(to: &[u32]) {
+  let own = stack([u64; most_threads / 64])
+  let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
+  let most = min(length(to), most_threads)
+  for source in rankings {
+    var least = greatest(u32)
+    var best: u32 = 0
+    for thread in 0..most_threads {
+      if thread >= most { break }
+      to[thread] = 0
+      if (own[thread / 64] >> (thread % 64)) & 1 == 0 { continue }
+      let rank = max(told(thread, source) else 0, 1)
+      to[thread] = rank
+      least = min(least, rank)
+      best = max(best, rank)
+      if rank == 1 { break }
+    }
+    if least != 1 and least < best { return }
+  }
+  for thread in 0..most_threads {
+    if thread >= most { break }
+    to[thread] = u32((own[thread / 64] >> (thread % 64)) & 1)
+  }
+}
+
+/// Returns the hardware thread that the calling thread runs on now.
+export fn processor() -> u32 { return u32(max(sys_sched_getcpu(), 0)) }
 
 /// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
 /// of a world asks ([Faults.run_tick]).
 export fn thread_id() -> u64 { return sys_pthread_self() }
 
-/// Keeps this thread on the processor that it runs on now, so that what it counts there is of one core. Returns the
-/// number of that processor, or -1 where the system does not let it.
+/// Keeps this thread on one processor, so that what it counts there is of one core: the one that it runs on now, or,
+/// where the kernel ranks another one higher that the process may use, the first of the highest rank ([rank]). Returns
+/// the number of that processor, or -1 where the system does not let it.
 export fn pin_thread() -> i32 {
   let place = stack(8)
   if sys_syscall(309, place, place + 4, null) != 0 { return -1 }   // getcpu
-  let number = load(u32, place)
-  if number >= most_threads { return -1 }
+  let here = load(u32, place)
+  if here >= most_threads { return -1 }
+  let ranks = stack([u32; most_threads])
+  rank(to = ranks)
+  var number: u32 in 0..most_threads = here
+  for thread in 0..most_threads { if ranks[thread] > ranks[number] { number = thread } }
   let own = stack([u64; most_threads / 64])
   own[number / 64] = 1 << (number % 64)
   if sys_syscall(203, 0, most_threads / 8, address(own)) != 0 { return -1 }   // sched_setaffinity

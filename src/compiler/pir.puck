@@ -103,6 +103,8 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
+  /// The [Op.call] stays one, which only who weighs a decision of the inliner asks for ([Inliner.Order]).
+  apart = 128
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
@@ -308,6 +310,10 @@ property(nth: u8 in u8(Op.equal)..=u8(Op.at_least), x: i8, y: i8 in -2..=2) {
   op.mirrored().holds(y, x) == op.holds(x, y)
 }
 
+/// How many turns a loop took in the runs that a `workload` counted: the fewest and the most, which are 0 where nobody
+/// counted, and in [below] a byte for each of [Spreads.lines], which says in how many of 255 runs there were fewer.
+export struct Spread { least: u32 = 0 greatest: u32 = 0 below: u64 = 0 }
+
 /// A step: one instruction. What it does not use is zero.
 export struct Step {
   op: Op = .nothing
@@ -343,6 +349,7 @@ export struct Step {
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
   /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.
   mean: fixed64 = 0
+  spread: Spread = Spread()  /// Beside [mean], the turns of a [Op.loop].
 }
 
 /// A value.

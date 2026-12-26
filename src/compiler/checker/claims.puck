@@ -316,19 +316,26 @@ positional fn fill(
 }
 
 /// What the function that says [all] asks of the parameters [drawn], a bit for each, as a function asks it that has
-/// only those. What it asks of others beside them its own call proves.
-export positional fn asked_of(c: &Checking.Checking, all: Spans.Span, drawn: u64) -> Spans.Span {
+/// only those. Of the others [settled] has the numbers that are known. What it asks of the rest its own call proves.
+export positional fn asked_of(c: &Checking.Checking, all: Spans.Span, drawn: u64, settled: [i256?; 64]) -> Spans.Span {
   let from = c.claims.count
   for nth in 0..all.count {
     let one = c.claims.get(all.at + nth) else { break }
-    let own = stack(one)
+    let own = stack(Checking.Claim(plus = one.plus, said = one.said))
     var is_all = not promises(one)
+    var names: u32 = 0
     for k in 0..Checking.most_claimed {
       let name = Checking.claimed(one, k)
-      is_all = is_all and is_drawn(name, drawn)
-      Checking.claim_name(&own, k, moved(name, drawn))
+      if name.times == 0 { continue }
+      if is_drawn(name, drawn) {
+        Checking.claim_name(&own, names, moved(name, drawn))
+        sat(names += 1)
+        continue
+      }
+      let number: i256? = settled[name.of] else none
+      if let known = number { own.plus = own.plus + known * name.times else own.plus } else { is_all = false }
     }
-    if is_all { c.kept.push(&c.claims, own) }
+    if is_all and names > 0 { c.kept.push(&c.claims, own) }
   }
   return Spans.since(at = from, end = c.claims.count)
 }
@@ -416,11 +423,12 @@ export positional fn ask(c: &Checking.Checking, args: Of, node: u32) {
     if promises(one) { continue }
     let values = stack([Checking.Found; Checking.most_claimed])
     fill(&c, args, one, Checking.Found(), &values, false)
-    if shows(&c, one, values) or c.tries { continue }
+    if shows(&c, one, values) { continue }
     if c.fails {
       fill(&c, args, one, Checking.Found(), &values, true)
       if put(&c, one, values) { continue }
     }
+    if c.tries { continue }
     TellResults.promise(&c, node, one, false)
   }
 }

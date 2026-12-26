@@ -183,11 +183,12 @@ example {
 // The longest that anybody waits between two tries.
 const longest_pause: u64 = 60000
 
-/// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time.
+/// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time. There is none
+/// without random numbers, as all who wait would come back at once: then the reason of the last try stays.
 export positional fn pause(j: &Jobs.Job, ask: &Ask, reply: &Reply, turn: u32) -> bool {
   if turn + 1 >= ask.tries or not may_pass(reply.status, j.why) { return false }
   let chance = stack([u8; 1])
-  let _ = Surroundings.random(chance)
+  if not Surroundings.random(chance) { return false }
   // From four fifths to six fifths of the pause, which doubles each time.
   let usual = (u64(ask.delay) << min(turn, 16)) * (800 + u64(chance[0]) * 400 / 255) / 1000
   let wanted = wanted_pause(&reply, j.now()) else min(usual, longest_pause)

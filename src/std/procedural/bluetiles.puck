@@ -1,0 +1,381 @@
+/// The tiles of [BlueNoise]: 16 squares with 64 points each, that fit beside each other where they have the same
+/// colours at the corners they share, and how they are made.
+module BlueTiles
+import Pcg32
+
+// Corner tiles (Lagae and Dutre, "An Alternative for Wang Tiles: Colored Edges versus Colored Corners", 2006) with the
+// points of Mitchell's best candidates ("Spectrally Optimal Sampling for Distribution Ray Tracing", 1991): each new point
+// is the one of many drawn ones that lies furthest from all others. A tile has three kinds of places, which are made one
+// after the other: those near a corner go by its colour, those along an edge by the colours of its two ends, and those
+// inside by all four. So the points on both sides of a seam know of each other.
+
+/// How many cells a tile is wide.
+export const across = 8
+/// How many points it has.
+export const points = across * across
+/// How many tiles there are: one for each choice of two colours at each corner.
+export const count = 16
+
+// A tile is so many steps wide, and what lies near a corner or an edge so many. The points near the corners and edges are
+// as many as their share of the area.
+const wide: i32 = 65536
+const rim: i32 = wide / 8
+const near_corner = 4
+const near_edge = 12
+const inside = points - near_corner - 2 * near_edge
+
+// How many places are drawn for each point, a choice.
+const candidates = 64
+
+// A place in steps, seen from the south west corner of the tile, and its rank: how many of 256 parts of a density leave it
+// out.
+struct Spot { x: i32 = 0 y: i32 = 0 rank: u32 = 0 }
+
+// A rectangle for places, from its south west corner on.
+struct Room { x: i32 y: i32 wide: u32 in 1.. high: u32 in 1.. }
+
+positional fn apart(a: Spot, b: Spot) -> i64 {
+  let x = i64(a.x) - b.x
+  let y = i64(a.y) - b.y
+  return x * x + y * y else greatest(i64)
+}
+
+positional fn nearest(of: Spot, to: [Spot]) -> i64 {
+  return min(for other in to { apart(of, other) }) else greatest(i64)
+}
+
+// Adds [n] places to the [known] ones in [all], turn about in each of the [rooms], each the best of many. Returns how
+// many there are then.
+fn put(all: &[Spot], known: u64, n: u32, rooms: [Room], from: &Pcg32.Stream) -> u64 {
+  for k in 0..n {
+    let room = rooms[k % max(length(rooms), 1)] else { return known }
+    var best = Spot()
+    var far: i64 = -1
+    for _ in 0..candidates {
+      let x: i32 = wrap(i32(from.next_below(room.wide)))
+      let y: i32 = wrap(i32(from.next_below(room.high)))
+      let one = Spot(x = wrap(room.x + x), y = wrap(room.y + y))
+      let own = nearest(one, all[0..known + k] else [])
+      if own > far {
+        best = one
+        far = own
+      }
+    }
+    all[known + k] = best else { return known }
+  }
+  return known + n else known
+}
+
+// Gives the places from [known] on their ranks, evenly over all: each next one is the one that lies furthest from all
+// that have a lower rank.
+fn order(all: &[Spot], known: u64) {
+  let n = length(all)
+  if known >= n { return }
+  for k in known..n {
+    let rank = u32(((k - known) * 2 + 1) * 128 / (n - known)) else 255
+    var best = k
+    var far: i64 = -1
+    for at in k..n {
+      var own = greatest(i64)
+      for other in 0..k { if all[other].rank < rank { own = min(own, apart(all[at], all[other])) } }
+      if own > far {
+        best = at
+        far = own
+      }
+    }
+    let one = all[best]
+    all[best] = all[k]
+    all[k] = Spot(x = one.x, y = one.y, rank = rank)
+  }
+}
+
+// Puts [some] at the end of the first [n] of [all], moved by ([x], [y]). Returns how many there are then.
+fn lay(all: &[Spot], n: u64, some: [Spot], x: i32, y: i32) -> u64 {
+  for k in 0..length(some) {
+    let one = some[k]
+    all[n + k] = Spot(x = wrap(one.x + x), y = wrap(one.y + y), rank = one.rank) else { return n }
+  }
+  return n + length(some) else n
+}
+
+// The places near a corner with a colour, seen from that: one on each side of both edges.
+fn corner(colour: u32, to: &[Spot; near_corner]) {
+  let from = stack(Pcg32.stream(seed = colour, id = 0))
+  let side: u32 = rim
+  let _ = put(all = &to, known = 0, n = near_corner, rooms = [
+      Room(x = 0, y = 0, wide = side, high = side),
+      Room(x = -rim, y = -rim, wide = side, high = side),
+      Room(x = -rim, y = 0, wide = side, high = side),
+      Room(x = 0, y = -rim, wide = side, high = side)
+    ], from = &from)
+  order(all = &to, known = 0)
+}
+
+// The places along an edge from west to east between corners of two colours, seen from the first.
+fn flat(west: u32, east: u32, to: &[Spot; near_edge]) {
+  let all = stack([Spot; 2 * near_corner + near_edge])
+  let ends = stack([Spot; near_corner])
+  corner(colour = west, to = &ends)
+  var n = lay(all = &all, n = 0, some = ends, x = 0, y = 0)
+  corner(colour = east, to = &ends)
+  n = lay(all = &all, n = n, some = ends, x = wide, y = 0)
+  let from = stack(Pcg32.stream(seed = 2 * west + east, id = 1))
+  let long: u32 = wide - 2 * rim
+  n = put(
+    all = &all,
+    known = n,
+    n = near_edge,
+    rooms = [Room(x = rim, y = 0, wide = long, high = rim), Room(x = rim, y = -rim, wide = long, high = rim)],
+    from = &from,
+  )
+  order(all = &all, known = 2 * near_corner)
+  for k in 0..near_edge { to[k] = all[2 * near_corner + k] }
+}
+
+// The places along an edge from south to north. Any edge of the other kind can meet either end, so these keep away from
+// all four that can lie there.
+fn steep(south: u32, north: u32, to: &[Spot; near_edge]) {
+  let all = stack([Spot; 2 * near_corner + near_edge])
+  let crowd = stack([Spot; 2 * near_corner + 8 * near_edge + near_edge])
+  let ends = stack([Spot; near_corner])
+  corner(colour = south, to = &ends)
+  let _ = lay(all = &all, n = 0, some = ends, x = 0, y = 0)
+  corner(colour = north, to = &ends)
+  let _ = lay(all = &all, n = near_corner, some = ends, x = 0, y = wide)
+  var n = lay(all = &crowd, n = 0, some = all[0..2 * near_corner], x = 0, y = 0)
+  let edge = stack([Spot; near_edge])
+  for other in 0..2 {
+    flat(west = south, east = other, to = &edge)
+    n = lay(all = &crowd, n = n, some = edge, x = 0, y = 0)
+    flat(west = other, east = south, to = &edge)
+    n = lay(all = &crowd, n = n, some = edge, x = -wide, y = 0)
+    flat(west = north, east = other, to = &edge)
+    n = lay(all = &crowd, n = n, some = edge, x = 0, y = wide)
+    flat(west = other, east = north, to = &edge)
+    n = lay(all = &crowd, n = n, some = edge, x = -wide, y = wide)
+  }
+  let from = stack(Pcg32.stream(seed = 2 * south + north, id = 2))
+  let long: u32 = wide - 2 * rim
+  let end = put(
+    all = &crowd,
+    known = n,
+    n = near_edge,
+    rooms = [Room(x = 0, y = rim, wide = rim, high = long), Room(x = -rim, y = rim, wide = rim, high = long)],
+    from = &from,
+  )
+  let _ = lay(all = &all, n = 2 * near_corner, some = crowd[n..end] else [], x = 0, y = 0)
+  order(all = &all, known = 2 * near_corner)
+  for k in 0..near_edge { to[k] = all[2 * near_corner + k] }
+}
+
+// Makes tile [nth], whose bits are the colours of its corners, the south west one first and then to the east: a word for
+// each of its [points], x in the high half and y in the low one. The first of them alone are spread as evenly as all.
+fn make(nth: u32 in 0..count, to: &[u32; points]) {
+  let (sw, se) = (nth & 1, (nth >> 1) & 1)
+  let (nw, ne) = ((nth >> 2) & 1, (nth >> 3) & 1)
+  let all = stack([Spot; 4 * near_corner + 4 * near_edge + inside])
+  let near = stack([Spot; near_corner])
+  let edge = stack([Spot; near_edge])
+  var n: u64 = 0
+  for k in 0..4u32 {
+    corner(colour = (nth >> k) & 1, to = &near)
+    n = lay(all = &all, n = n, some = near, x = i32(k & 1) * wide, y = i32(k >> 1) * wide)
+  }
+  flat(west = sw, east = se, to = &edge)
+  n = lay(all = &all, n = n, some = edge, x = 0, y = 0)
+  flat(west = nw, east = ne, to = &edge)
+  n = lay(all = &all, n = n, some = edge, x = 0, y = wide)
+  steep(south = sw, north = nw, to = &edge)
+  n = lay(all = &all, n = n, some = edge, x = 0, y = 0)
+  steep(south = se, north = ne, to = &edge)
+  n = lay(all = &all, n = n, some = edge, x = wide, y = 0)
+  let from = stack(Pcg32.stream(seed = nth, id = 3))
+  let long: u32 = wide - 2 * rim
+  let _ = put(
+    all = &all,
+    known = n,
+    n = inside,
+    rooms = [Room(x = rim, y = rim, wide = long, high = long)],
+    from = &from,
+  )
+  order(all = &all, known = n)
+  // The lowest rank first. What lies beyond an edge is in the tile there.
+  var made: u64 = 0
+  for rank in 0..256u32 {
+    for one in all {
+      if one.rank != rank or one.x < 0 or one.x >= wide or one.y < 0 or one.y >= wide { continue }
+      to[made] = (u32(one.x) << 16) | u32(one.y) else { return }
+      made = made + 1
+    }
+  }
+}
+
+/// The points of all tiles, as [make] makes them: that takes too long for a constant.
+export const tiles: [[u32; points]; count] = [
+  [
+    0x7B9688E5, 0x82C60277, 0x19E8787D, 0xC677207A, 0xD25ACB0A, 0x20B7D280, 0x1C9806F3, 0x32DBEB7C, 0x083021FF,
+    0x2C902768, 0x85EC44ED, 0xBC178317, 0xD2E703DB, 0xF44CC5BA, 0x8CE7C36A, 0x4C249CD3, 0x5C90C55F, 0x508F1794,
+    0xE2086342, 0x60815B7A, 0xB164AE94, 0x396D6031, 0xE3C6E3DF, 0xA4951DC1, 0x18CCAA2E, 0xA6345899, 0x49993BBE,
+    0x752FDBA8, 0x57FEE00E, 0x1E1C417B, 0xD7B04470, 0x9FC891DA, 0x53CA7882, 0x99EBE4B5, 0xF35441E3, 0x878B62AB,
+    0xC4896017, 0x6A5D3B3F, 0xE2971F4E, 0x75A21D9F, 0xE9DEA601, 0xB5CCD0E2, 0x87E8A290, 0x67FE9D6A, 0xC5E4E6E9,
+    0x06745E54, 0xCD12ADBD, 0x37E9C47C, 0x70A56FF0, 0x64F8F982, 0xE7918314, 0x8E9C2B96, 0x3321967A, 0xBFAA3B44,
+    0x0D05E17E, 0xB87DFE8C, 0x056E9136, 0x369A7928, 0x70AFB67A, 0xA81C3600, 0x39080B49, 0xFFC1AA2D, 0xD2188D20,
+    0x8DD27B6A
+  ],
+  [
+    0x7243829D, 0x7BF81AD3, 0x07797CE6, 0xDBE83F2B, 0xCC10C0A7, 0x2F95CDF1, 0x1C470022, 0x32DBEB7C, 0x13D12A66,
+    0x31F642D5, 0xB2A97FA7, 0x737AC034, 0xF44CC5BA, 0xA79C3E42, 0x431E8BF1, 0xA668A93A, 0x1D3BBE6B, 0xE2086342,
+    0x7AB05895, 0x56AC5644, 0x92C9700B, 0xE3C6E3DF, 0xAEAC11FC, 0x5B42A210, 0x84D0A4EF, 0xC40CA3CF, 0x43471FE6,
+    0x57FEE00E, 0x3FBA6961, 0xC3AB2E17, 0xA1CBC67E, 0xCDD703ED, 0x99EBE4B5, 0x148A9D89, 0xF35441E3, 0xC59E51BB,
+    0x982725CA, 0x79B6DAFE, 0xE2971F4E, 0x1EDC6656, 0xE9DEA601, 0x4DAB3C75, 0x2E76A940, 0x57A475FF, 0xC5E4E6E9,
+    0x8C993ED4, 0x454ABE39, 0xAACB5891, 0x65B90215, 0x64F8F982, 0x0F004790, 0xE7918314, 0x91898EC0, 0xD05B754E,
+    0x2A4389FC, 0x0D05E17E, 0xB87DFE8C, 0xCCCD8D1F, 0x89A5C840, 0x454AA66E, 0x5FEA1E37, 0xFFC1AA2D, 0x7A8932B4,
+    0x3CE555CC
+  ],
+  [
+    0x81DB84F9, 0x7FC91D4D, 0x19E8787D, 0x2B402258, 0x2A3ECF49, 0xBCCFCAEA, 0x1C9806F3, 0x32DBEB7C, 0x083021FF,
+    0xC7E34072, 0x6357BA0C, 0xCC708A4A, 0xE5FDC6F1, 0x5CC9572B, 0x9BF753E1, 0x30B89FA2, 0xC7D61E16, 0x5CB130CB,
+    0x8B21AA2C, 0x3816618D, 0xE3C6E3DF, 0x18CCAA2E, 0xE0EB592B, 0x51DE9A92, 0x59EA7866, 0x771E436F, 0x498D1046,
+    0x57FEE00E, 0x1E1C417B, 0xE4E08740, 0x9D8BC72C, 0x795F6454, 0xBF145DE2, 0x99EBE4B5, 0x6EDA9DF8, 0x46F4C024,
+    0x973871C7, 0xE4971D21, 0x72A1D564, 0x91E8391C, 0x3E893624, 0xA6491DA5, 0xC5E4E6E9, 0x06745E54, 0xF1653D65,
+    0x9CD89531, 0xB0573701, 0x3738875E, 0x64F8F982, 0xB8E17C5A, 0xB7349576, 0xA8EBB246, 0x0D05E17E, 0xB5FA01B4,
+    0xB87DFE8C, 0x056E9136, 0xF758B0E9, 0xCB88A1D8, 0xD7747408, 0x2DA4B82B, 0xD6730252, 0xFC7E64B3, 0x7EFCBCCC,
+    0x409B4E3F
+  ],
+  [
+    0x87EE74DD, 0x7CCA16BF, 0x07797CE6, 0x3F6DD627, 0xC7D7BE9E, 0xCE8C2D95, 0x1C470022, 0x32DBEB7C, 0x13D12A66,
+    0x3A9038B5, 0x4FF19663, 0x8BF4C75C, 0xE5FDC6F1, 0xCB8188FA, 0x871D426F, 0xBBAB518C, 0x4B131D1E, 0x1D3BBE6B,
+    0x3DCA737D, 0x61846D17, 0xA679AF0C, 0xE3C6E3DF, 0xE0EB592B, 0xB2DBDB29, 0x732D9624, 0x6A65C2C5, 0xB1B7128B,
+    0x57FEE00E, 0xE4E08740, 0x5E9236D0, 0x7805DFAE, 0x96162834, 0x99EBE4B5, 0x148A9D89, 0x9EDD588B, 0x244F821B,
+    0x9EDD8666, 0xE4971D21, 0x1EDC6656, 0x378AA599, 0x4E775814, 0x6DAA53F8, 0x92C300B2, 0xC5E4E6E9, 0xF1653D65,
+    0xB9599D07, 0xB98276B4, 0xD2EFA146, 0x2CE31BC7, 0x64F8F982, 0x0F004790, 0x4539BD84, 0xB3AE3AE7, 0xDA6D6FFF,
+    0x0D05E17E, 0x581902DE, 0xB87DFE8C, 0xF758B0E9, 0x8FE5A813, 0x2667468F, 0x34325CDA, 0xFC7E64B3, 0x64EEAD0E,
+    0xA8CEC76F
+  ],
+  [
+    0x7E0D81B4, 0x82C60277, 0x19597B42, 0x31012A4A, 0xCF32C362, 0xCE093CDE, 0x1C9806F3, 0x2D2BE166, 0x09502366,
+    0x3E73C510, 0xD23C75B8, 0x7F17B9FF, 0xD2E703DB, 0xBAE4E035, 0xF44CC5BA, 0x99385182, 0x6612399B, 0x4C7C89C2,
+    0x508F1794, 0x72CCE1F1, 0xE2086342, 0xC7F399A0, 0xA0019013, 0x5B3DAFC6, 0xE3C6E3DF, 0xA4951DC1, 0x1C65B3B0,
+    0x5FE56BF3, 0x2C3460DD, 0xA091AF6E, 0x8DEF32ED, 0xB4BF7ADB, 0x28CC98DC, 0x1C4040E7, 0xF35441E3, 0x5AE4D0B9,
+    0x7C499E31, 0x526B4D78, 0xE2971F4E, 0x75A21D9F, 0x9093FFE5, 0x02C59C5D, 0xE9DEA601, 0xBE3625ED, 0x37557AA6,
+    0xAED6C4BC, 0x4E3BE803, 0x09AA5C40, 0x6376951E, 0x355E495B, 0x44F2A5CA, 0xE7918314, 0x49042ECC, 0x68F75532,
+    0xC98A53BF, 0x062AE357, 0x94A2E158, 0x9CDB67E0, 0xB785A910, 0x86A65C85, 0x39080B49, 0xFFC1AA2D, 0xAD964DF0,
+    0x6A66819A
+  ],
+  [
+    0x7EF77C4D, 0x7BF81AD3, 0x13A17EF8, 0x25562C74, 0xD230C3B6, 0xCB2C3E8F, 0x1C470022, 0x2D2BE166, 0x041A273D,
+    0x8164CCA5, 0x4BE156CB, 0xCE288BE5, 0xBAE4E035, 0xF44CC5BA, 0x5A08A5FF, 0x3E888298, 0xAF53A818, 0x72CCE1F1,
+    0xE2086342, 0x7B874470, 0xA5062ECB, 0xBF6F6290, 0xE3C6E3DF, 0xAEAC11FC, 0x8D6DA7E4, 0x5EAC858D, 0x98776A5A,
+    0x43471FE6, 0x4366BB59, 0xB0867CCE, 0x52B9393A, 0xCDD703ED, 0x1C005C2D, 0xF35441E3, 0x31769CAF, 0x6E576477,
+    0x74299B75, 0xE2971F4E, 0x9093FFE5, 0xE9DEA601, 0x97048A77, 0x9B93C2FE, 0xA5084A87, 0x4E3BE803, 0x1920B22D,
+    0xCDCCA6B6, 0x693CC2CC, 0x29CFC884, 0x65B90215, 0x00EF9B0B, 0xE7918314, 0x3C9D6A78, 0x36793CB7, 0xBABD2634,
+    0x062AE357, 0x94A2E158, 0x0FCE42BC, 0x85543083, 0x300855DA, 0x63B952A1, 0x5FEA1E37, 0xFFC1AA2D, 0xCF2025B5,
+    0xB94E49DE
+  ],
+  [
+    0x8EB3653B, 0x7FC91D4D, 0x19597B42, 0x347AC7C6, 0xBA90C468, 0x24C72827, 0x1C9806F3, 0x2D2BE166, 0x09502366,
+    0xCF924548, 0x6E16A40A, 0x4F6E5A53, 0xBAE4E035, 0xE5FDC6F1, 0xC68A7D18, 0x9DB19A85, 0x8629CC10, 0xC7D61E16,
+    0x72CCE1F1, 0x408091B9, 0x50FF27C2, 0x6E3275FD, 0xE3C6E3DF, 0x1C65B3B0, 0xE0EB592B, 0xD2079DAD, 0x5874CE18,
+    0x2F2B5E17, 0x498D1046, 0xE4E08740, 0x7BF14B14, 0xB2C43F80, 0x8C9F83B1, 0x1C4040E7, 0x3D743C77, 0x8E543704,
+    0x64813A9B, 0xE4971D21, 0x9093FFE5, 0x02C59C5D, 0xA7727FC0, 0xA041C349, 0xBD4A6489, 0xA6491DA5, 0x4E3BE803,
+    0x09AA5C40, 0xF1653D65, 0xB671A1B7, 0x41FEB207, 0x9F024EE3, 0x70ACC05C, 0x293A984D, 0x57CD95EA, 0x062AE357,
+    0xB5FA01B4, 0x94A2E158, 0xF758B0E9, 0x861A9C71, 0x3BB87ABF, 0x689C585F, 0xD6730252, 0xFC7E64B3, 0x5B84AFC5,
+    0x3D024FB1
+  ],
+  [
+    0x7284897E, 0x7CCA16BF, 0x13A17EF8, 0xC6AB257E, 0xCBD4CB93, 0x5F51D223, 0x1C470022, 0x2D2BE166, 0x041A273D,
+    0x32DA3F7E, 0xBDB26B68, 0xDBBD9DB0, 0xBAE4E035, 0xE5FDC6F1, 0x40D672B3, 0x7F125C78, 0x4626AB0B, 0x4B131D1E,
+    0x72CCE1F1, 0x8BAAAD83, 0xA7AC40B4, 0xA79F8956, 0xE3C6E3DF, 0xE0EB592B, 0x53654F54, 0xBFDEAC55, 0x54E6907D,
+    0xB1B7128B, 0xE4E08740, 0x780C3F56, 0xD7AC3D4C, 0xA6A1B96C, 0x1C005C2D, 0x64A02AF0, 0x8E4A73F7, 0x65ED671C,
+    0xE4971D21, 0x9093FFE5, 0x5EB3B598, 0x7F36C4B6, 0xC9948186, 0x92C300B2, 0x4E3BE803, 0x1920B22D, 0xF1653D65,
+    0x37D596F1, 0x4C5137E0, 0x72D3A7A9, 0x2CE31BC7, 0x00EF9B0B, 0x98542E44, 0x35E0BC86, 0xBEDD457C, 0x062AE357,
+    0x581902DE, 0x94A2E158, 0x0FCE42BC, 0xF758B0E9, 0x915296D0, 0x29396F61, 0x4B30C6E0, 0xFC7E64B3, 0x98F55254,
+    0xAF3154F1
+  ],
+  [
+    0x72B37BD4, 0x82C60277, 0x19E8787D, 0xDA31C9A1, 0xC20649BD, 0x3B762DB2, 0x1C9806F3, 0x32E4E5CE, 0x083021FF,
+    0x3D59BF18, 0x8964D1E9, 0xAB958FE1, 0xD2E703DB, 0xC98CEA4B, 0xEF4DBEFD, 0x92893420, 0x476C694D, 0xD2FC8107,
+    0x508F1794, 0xE3F55BF5, 0x7309B25F, 0xBA17B1BE, 0x335A9197, 0xE23AE064, 0xA4951DC1, 0x8731EBB9, 0x18CCAA2E,
+    0x58754058, 0x50E7A2E9, 0x977DAAB4, 0x1E1C417B, 0xE0969845, 0x923772A9, 0x6CD95B89, 0xB63F7212, 0x57E9E0E1,
+    0xA73557C2, 0xA56AC83F, 0xC66D2D1C, 0xE2971F4E, 0x75A21D9F, 0x6968FD9F, 0x88B64EC7, 0x3625507E, 0x5984BFE0,
+    0x06745E54, 0x79EB9754, 0x4E2488B5, 0x920F8E91, 0xA8D2E3EA, 0xF3FB7886, 0xC138CDFF, 0xC3029635, 0xACC8348C,
+    0x0D05E17E, 0x056E9136, 0xEF263CAA, 0x332774E0, 0x725FD434, 0x3A09A865, 0x39080B49, 0xE27DAD97, 0x27FDC440,
+    0x29ED6170
+  ],
+  [
+    0x7C117A32, 0x7BF81AD3, 0x07797CE6, 0xDB03C5F7, 0xD0F83C80, 0x3EE1C1ED, 0x1C470022, 0x32E4E5CE, 0x13D12A66,
+    0x2DE527CB, 0x9449C6B9, 0xCC9A768D, 0xC98CEA4B, 0xEF4DBEFD, 0x3B826E15, 0x78CD4B4B, 0xA8B54F83, 0x1D3BBE6B,
+    0xE3F55BF5, 0xC0B99E77, 0x559830FE, 0x4D1D9CA6, 0xE23AE064, 0xAEAC11FC, 0x8731EBB9, 0x943695E2, 0x98AB3073,
+    0x7B48AD6C, 0x43471FE6, 0xE0969845, 0x9B786E11, 0x75B9CD39, 0xAD88B5A6, 0xCDD703ED, 0x57E9E0E1, 0x148A9D89,
+    0x2E9B889F, 0x5F02B34E, 0x4C144BC0, 0xE2971F4E, 0x6968FD9F, 0x1EDC6656, 0x309D5404, 0xC3315C5E, 0x56137649,
+    0xB43F83F3, 0x67FA5FCB, 0x2AC3A948, 0x65B90215, 0xA8D2E3EA, 0x0F004790, 0xF3FB7886, 0xBB81302D, 0x67E98845,
+    0x8C965860, 0x0D05E17E, 0xEF263CAA, 0xC4ADC882, 0x825732A5, 0x404E376B, 0x5FEA1E37, 0xE27DAD97, 0x2AC83CA4,
+    0x68343622
+  ],
+  [
+    0x800D7A03, 0x7FC91D4D, 0x19E8787D, 0xD33ACAA7, 0x5BE5C616, 0x2E962916, 0x1C9806F3, 0x32E4E5CE, 0x083021FF,
+    0xC6E2413B, 0xB43B9441, 0x48BD5C42, 0xC98CEA4B, 0xFF3BC52A, 0x925AC939, 0xD5BC7056, 0x7D0649F3, 0xC7D61E16,
+    0xE67E5D81, 0x6202980A, 0x3B5A8640, 0x300EC2D5, 0xE23AE064, 0x8731EBB9, 0x18CCAA2E, 0xE9298622, 0xA9FC5433,
+    0x980136FD, 0x4D842B2C, 0x498D1046, 0x1E1C417B, 0xE2EFA9E0, 0x7396B17B, 0x4784B11B, 0x9BA07056, 0x57E9E0E1,
+    0x9096AC41, 0x69492EE9, 0x7507D25F, 0xE4971D21, 0x6968FD9F, 0xE8A53C08, 0x2E925ED8, 0x86B09432, 0x5B866D5A,
+    0xA6491DA5, 0x06745E54, 0x91B7588D, 0xBB65C6E8, 0xCAA69D01, 0xA8D2E3EA, 0x797662E0, 0xBFD65D17, 0x55B048D8,
+    0x0D05E17E, 0xB5FA01B4, 0x056E9136, 0xB7DA7D41, 0x3CB7488B, 0x53218237, 0xD6730252, 0xFF5E6F05, 0x261F983C,
+    0xAD55A8BB
+  ],
+  [
+    0x7A056E64, 0x7CCA16BF, 0x07797CE6, 0x2249D328, 0xBBC7C5BC, 0xCC5C471B, 0x1C470022, 0x32E4E5CE, 0x13D12A66,
+    0x69D4BF23, 0x43948C30, 0xC847801E, 0xC98CEA4B, 0xFF3BC52A, 0x5C583CDE, 0xA4229C79, 0x4761619E, 0x4B131D1E,
+    0x1D3BBE6B, 0xE67E5D81, 0x7D5A9DC4, 0xA94339E6, 0x8DCBC0DC, 0xE23AE064, 0x8731EBB9, 0xE9298622, 0x32E54509,
+    0x7E36435D, 0xB091671D, 0xB1B7128B, 0xE2EFA9E0, 0xC584A06B, 0x4B2BC57B, 0x913D5B1C, 0x57E9E0E1, 0x148A9D89,
+    0x59449F31, 0x5BB87CD0, 0x8F9687D1, 0xE4971D21, 0x6968FD9F, 0x1EDC6656, 0xE8A53C08, 0x3791A457, 0x20D2847C,
+    0x5EAD5857, 0x92C300B2, 0x69C62704, 0xA6F57FCE, 0xA235B48C, 0x2CE31BC7, 0xA8D2E3EA, 0x0F004790, 0x93773062,
+    0xC10B3247, 0xCB365E8E, 0x0D05E17E, 0x581902DE, 0x33EFC485, 0xCF7DBA0B, 0x6BC08F2D, 0xFF5E6F05, 0x6D03D86E,
+    0x46DE76A5
+  ],
+  [
+    0x88788310, 0x82C60277, 0x19597B42, 0x28972408, 0xC1B7C6B1, 0x29C0D116, 0x1C9806F3, 0x3707E57E, 0x09502366,
+    0xC16233D8, 0x6E17C893, 0xDB707E8D, 0xD2E703DB, 0xBBBCF11C, 0xEF4DBEFD, 0x61BE391D, 0x53919CB2, 0x501063F6,
+    0x508F1794, 0xE3F55BF5, 0xABF95ADF, 0xB44192E7, 0x96E0B846, 0xE23AE064, 0xA4951DC1, 0x7C13EAB7, 0x1C65B3B0,
+    0x800255CF, 0x7623A2C0, 0x31F09863, 0xE0969845, 0x9B893E0B, 0x424E38E0, 0x3C417C95, 0x9E1DE179, 0x1C4040E7,
+    0x69A788AC, 0xC3C66E37, 0x97499BB6, 0xE2971F4E, 0x75A21D9F, 0x5C56E561, 0x02C59C5D, 0xA207767D, 0x80413877,
+    0xC6985365, 0x09AA5C40, 0x6992696E, 0x581ABBC8, 0x2EEE66EC, 0xF3FB7886, 0xCCAEB017, 0x3DCCC2DB, 0x52064B62,
+    0x062AE357, 0xEF263CAA, 0xAA21ABAB, 0x42B3AC3C, 0x9104CED9, 0x39080B49, 0x428AFA71, 0xE27DAD97, 0x3E03568D,
+    0xC60A846B
+  ],
+  [
+    0x75C086F1, 0x7BF81AD3, 0x13A17EF8, 0xD0D33DFB, 0xCEBAD15A, 0x28B82F60, 0x1C470022, 0x3707E57E, 0x041A273D,
+    0x38EDC778, 0xCFB089BF, 0x8E55C342, 0xBBBCF11C, 0xEF4DBEFD, 0x9BA15746, 0x47F46756, 0x6F794889, 0xE3F55BF5,
+    0x33619BA0, 0x9EA28D7D, 0x625CA772, 0xE23AE064, 0xAEAC11FC, 0x7C13EAB7, 0x3EEB471D, 0x7C796739, 0xBEB658D1,
+    0x43471FE6, 0xE0969845, 0x94B92ECA, 0x5E8AC655, 0x57658C39, 0xCDD703ED, 0x9E1DE179, 0x1C005C2D, 0x553435D1,
+    0xB71D34A3, 0xA345A7E2, 0xE2971F4E, 0x5C56E561, 0x7D15A964, 0x328981D9, 0xBA819863, 0x1920B22D, 0xB2327D0B,
+    0x2071CE07, 0x77D2CE78, 0x65B90215, 0x00EF9B0B, 0xF3FB7886, 0x63CC6AAA, 0x8C9C7942, 0x4B08ABF1, 0x062AE357,
+    0x0FCE42BC, 0xEF263CAA, 0xCEA17222, 0xBF51C012, 0x27C746E0, 0x5FEA1E37, 0x428AFA71, 0xE27DAD97, 0x8B234943,
+    0x33E15FC5
+  ],
+  [
+    0x8673727D, 0x7FC91D4D, 0x19597B42, 0x23AED60C, 0xCA32C77C, 0xD00839F2, 0x1C9806F3, 0x3707E57E, 0x09502366,
+    0x2FC52001, 0x83D4CF9C, 0x50B992EA, 0xBBBCF11C, 0xFF3BC52A, 0x5C9B46C7, 0xC5A1919B, 0xA48C364C, 0xC7D61E16,
+    0xE67E5D81, 0x88CAA5F2, 0x4455BDE6, 0x384C63ED, 0xE23AE064, 0x7C13EAB7, 0x1C65B3B0, 0xE9298622, 0x84854B71,
+    0x62906D61, 0xAD957A43, 0x498D1046, 0xE2EFA9E0, 0x6454B810, 0xB029A914, 0x35E5A133, 0x9E1DE179, 0x1C4040E7,
+    0xA0815690, 0xCEC16FB6, 0x624D215D, 0xE4971D21, 0x5C56E561, 0x02C59C5D, 0xE8A53C08, 0x9BFFBF43, 0x6C958B49,
+    0x34918633, 0xA6491DA5, 0x09AA5C40, 0xB189CFBF, 0x72F03989, 0xBE134B3B, 0x9D5798B4, 0x3C554C4E, 0x83578F50,
+    0x062AE357, 0xB5FA01B4, 0x6E79A215, 0x236D5B61, 0x3A883328, 0xD6730252, 0x428AFA71, 0xFF5E6F05, 0x8A0A363B,
+    0x562C5C26
+  ],
+  [
+    0x8936827F, 0x7CCA16BF, 0x13A17EF8, 0x228AD2AE, 0xD1B6C5A6, 0xD6AB4860, 0x1C470022, 0x3707E57E, 0x041A273D,
+    0x3F583F34, 0x4FC29B8E, 0x7260D203, 0xBBBCF11C, 0xFF3BC52A, 0xC15D887A, 0x808E48AE, 0xAC98AF48, 0x4B131D1E,
+    0xE67E5D81, 0x3D1A76BF, 0xA6644DF7, 0x5245C1DF, 0xE23AE064, 0x7C13EAB7, 0xE9298622, 0x602F5816, 0x646A7E9B,
+    0x971D2A57, 0xB1B7128B, 0xE2EFA9E0, 0x3498ADDA, 0xC120305B, 0x748A9B21, 0x9E1DE179, 0x1C005C2D, 0x69392F70,
+    0xA536750A, 0x9400C07A, 0xE4971D21, 0x5C56E561, 0xE8A53C08, 0x238B3739, 0xC62AA3FD, 0xD3A573AA, 0x92C300B2,
+    0x1920B22D, 0x78056B20, 0x77B8B813, 0xA6E88F3A, 0x2CE31BC7, 0x00EF9B0B, 0x9181645D, 0xC62B5C31, 0x8E4C9BEB,
+    0x062AE357, 0x581902DE, 0x0FCE42BC, 0x3A2157EF, 0x35BA94CB, 0xB4F9D803, 0x428AFA71, 0xFF5E6F05, 0xC093B851,
+    0x32E9C1E8
+  ],
+]
+
+property(nth: u32 in 0..count) {
+  let made = stack([u32; points])
+  make(nth = nth, to = &made)
+  all(for k in 0..points { made[k] == tiles[nth][k] })
+}

@@ -444,13 +444,15 @@ positional fn certificate_assertion(j: &Jobs.Job, s: &Setup, audience: [u8]) -> 
     more = &j.room,
   )
       else ""
+  let id = j.new_uuid()
+  if id == "" { return "" }
   let now = j.now()
   let claims: [u8] = JsonRooms.text_of(
     value = Claims(
       aud = audience,
       iss = s.app.client,
       sub = s.app.client,
-      jti = Pkce.new_uuid(&j),
+      jti = id,
       nbf = now,
       iat = now,
       exp = sat(now + 600),
@@ -958,7 +960,7 @@ positional fn by_page(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
   if not new_attempt(&j, &s, &want, s.redirect, &a) { return false }
   let quiet = sign_in_address(&j, &s, &want, &a, "none")
   // A page that leaves comes back to itself, and a frame would open all of it a second time.
-  let count = if s.by_redirect then 0 else Surroundings.visit(.frame, quiet, s.redirect, &back) else 0
+  let count = if s.by_redirect then 0 else (Surroundings.visit(.frame, quiet, s.redirect, &back) else 0)
   if count > 0 {
     let pairs = answer_in(back[0..count] else "", s.redirect)
     if take_answer(&j, &s, &want, &a, pairs, &to) { return true }

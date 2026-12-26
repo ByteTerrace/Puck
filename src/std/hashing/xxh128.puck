@@ -77,14 +77,11 @@ const secret: [u8; secret_size] = [
 fn prime_after(n: u64) -> u64 { return Primes.next_prime(n = n) else 0 }
 fn prime_after_both(high: u64, low: u64) -> u64 { return prime_after(n = (high << bits(u32)) | low) }
 
-// The first prime is the largest one below 2^32 divided by the golden ratio. The next three are the first primes after
-// multipliers of older hash functions: two of MurmurHash3, and one of Thomas Wang. The last is a prime that Bob Jenkins
-// used in a hash function for integers.
 const prime32_1: u64 = Multipliers.golden_prime
 const prime32_2: u64 = Multipliers.murmur_prime
-const prime32_3: u64 = prime_after(n = 0xC2B2AE35)
-const prime32_4: u64 = prime_after(n = 0x27D4EB2D)
-const prime32_5: u64 = 0x165667B1
+const prime32_3: u64 = Multipliers.murmur_second_prime
+const prime32_4: u64 = Multipliers.wang_prime
+const prime32_5: u64 = Multipliers.jenkins_prime
 
 // Each 64-bit prime is the first one after two 32-bit primes side by side.
 const prime64_1: u64 = prime_after_both(high = prime32_1, low = prime32_2)

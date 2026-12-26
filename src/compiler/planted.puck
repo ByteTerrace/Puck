@@ -63,6 +63,7 @@ export struct Told {
   cases: Lists.List(Case)
   functions: u32
   constants: u32
+  tired: u32  /// Blocks on which the interpreter gives up without a mistake too, so that giving up says nothing.
 }
 
 struct Answer { stops: bool is_none: bool gives: Drawn.Input left: Drawn.Input }
@@ -81,6 +82,7 @@ struct Bench {
   sentence: Tried.Trial  // and one more
   helpers: &[bool]       // by row, the functions that are there for the blocks alone
   watched: &[bool]
+  tired: &[bool]         // by row, the blocks on which the interpreter gives up without a mistake too
 }
 
 // A function whose answers are compared: what it takes and what it gives.
@@ -175,6 +177,7 @@ export positional fn run(
   }
   b.watched = b.room.zeros(m.functions.count)
   help(&b, &c, &m)
+  tire(&b, &c, &m, &to)
   let tree = &c.tree
   let list = stack(Lists.List(Mistakes.Mistake))
   var item = wrap(tree.child(0, .Module) + 1)
@@ -203,6 +206,26 @@ export positional fn run(
   b.work_arena.close()
   b.arena.close()
   return not s.room.short
+}
+
+// Finds the blocks that take too long in the interpreter. A check has their machine code go on. Here such a block
+// notices a mistake only if it fails before that: giving up is not what the mistake did.
+positional fn tire(b: &Bench, c: &Checking.Checking, m: &Pir.Module, to: &Told) {
+  b.tired = b.room.zeros(m.functions.count)
+  for test in c.tests.used() {
+    if not is_block(test.sort) { continue }
+    let row = row_of(&m, b.home.rows, name_of(&c, test.function))
+    if row >= m.functions.count { continue }
+    let own = stack(Side)
+    if not open_side(&own, &b.work, &m) { break }
+    if notices(&b.work, &c, &m, &own, test, row, .first, false)
+        or notices(&b.work, &c, &m, &own, test, row, .rest, false) {
+      b.tired[row] = true else { break }
+      sat(to.tired += 1)
+    }
+    b.work_arena.reset(0)
+    b.work.open(&b.work_arena.source)
+  }
 }
 
 // Finds the functions that only blocks reach: private ones without a block of their own.
@@ -340,7 +363,8 @@ positional fn try_code(
       if test.sort != sort or own != is_own { continue }
       let row = row_of(&n, now.rows, name_of(&d, test.function))
       if not (leads[row] else false) { continue }
-      if notices(&b.work, &d, &n, &now, test, row, share) {
+      let is_tired = b.tired[row_of(&m, b.home.rows, name_of(&d, test.function))] else false
+      if notices(&b.work, &d, &n, &now, test, row, share, is_tired) {
         one.how = .noticed
         return
       }
@@ -353,7 +377,8 @@ positional fn try_code(
 // Which of the inputs that a check tries: a few, the ones that are drawn at first, or the others.
 enum Share { few first rest }
 
-// Tries the block [test], the function in [row], on a [share] of its inputs. Returns whether it fails.
+// Tries the block [test], the function in [row], on a [share] of its inputs. Returns whether it fails. One that does not
+// end fails too, unless it [is_tired] without the mistake.
 positional fn notices(
   room: &Supplies.Supply,
   c: &Checking.Checking,
@@ -362,6 +387,7 @@ positional fn notices(
   test: Checking.Test,
   row: u32,
   share: Share,
+  is_tired: bool,
 ) -> bool {
   let i = stack(Drawn.Inputs)
   Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, side.rows, row))
@@ -374,7 +400,7 @@ positional fn notices(
   if i.items.count == 0 {
     if share == .rest { return false }
     if t.fails_with(&room, &i, &now, row) { return true }
-    return t.tired and not is_few
+    return t.tired and not is_few and not is_tired
   }
   let all = Drawn.whole(&i, most_whole)
   // All of them where they are few, or quick by what the first ones take.
@@ -391,7 +417,7 @@ positional fn notices(
     if is_made {
       if t.fails_with(&room, &i, &now, row) { return true }
       // One that does not end notices it too.
-      if t.tired { return not is_few }
+      if t.tired { return not is_few and not is_tired }
       if t.spent > most_steps { return false }
       sat(ran += 1)
     }

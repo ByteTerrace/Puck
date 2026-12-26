@@ -1,9 +1,9 @@
 /// Values of every kind of type go to JSON and come back by their type alone (`spec/json.md`).
 module JsonTypes
-import Chance
 import Json
 import Lists
 import Maps
+import SplitMix64
 import Texts
 
 export enum Sort { tool food(u32) heavy as "very heavy" }
@@ -187,7 +187,7 @@ example {
 
 // ---- Values that are drawn
 
-fn drawn(seed: u64, n: u32) -> u64 { return Chance.splitmix64(seed = seed, index = n) }
+fn drawn(seed: u64, n: u32) -> u64 { return SplitMix64.at(seed = seed, index = n) }
 
 // Fills every member of [v] with what its type allows, and the ends of that more often than chance does.
 positional fn fill(v: &All, seed: u64) {

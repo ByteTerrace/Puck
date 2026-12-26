@@ -1,0 +1,119 @@
+/// The numbers below a limit in a random order, without a list: the card at any place of a deck, and the place of any
+/// card.
+///
+/// The first `k` places are a fair choice of `k` different numbers, however large the deck is, and a state keeps only
+/// how many are gone. For a deck that is dealt out, take another seed each time:
+///
+///     card = Permutations.at(seed = shuffled, n = 52, place = dealt)
+///
+/// [Random.shuffle] makes the same kind of order of a list that is there anyway, in a fifth of the time for each.
+module Permutations
+import Bits
+import Lattices
+import Multipliers
+
+// A Feistel network over the bits of the greatest number, whose halves may differ by a bit. What leaves the deck goes
+// through it again until it is back, which happens in fewer than two times on average (Black and Rogaway, "Ciphers with
+// Arbitrary Finite Domains", 2002). Its rounds take the hash of [Lattices].
+
+// Twice as many as the four that no distinguisher with few places tells from chance (Luby and Rackoff, 1988): with halves
+// of one and two bits fewer do not give every order.
+const rounds = 8
+
+const golden: u32 = Multipliers.golden >> bits(u32)
+
+// How the bits of the numbers below a limit are cut in two.
+struct Halves { low: u32 in 0..=16 = 0 high: u32 in 0..=16 = 0 }
+positional fn halves(n: u32 in 1..) -> Halves {
+  let all = Bits.bit_length(x = n - 1)
+  return Halves(low = (all + 1) / 2, high = all / 2)
+}
+
+// What round [k] lays on one half by the other.
+positional fn laid(seed: u32, k: u32, half: u32) -> u32 {
+  return Lattices.along(row = wrap(seed + k * golden), x = wrap(i32(half)))
+}
+
+positional fn there(seed: u32, cut: Halves, x: u32) -> u32 {
+  let low_mask = (1u32 << cut.low) - 1
+  let high_mask = (1u32 << cut.high) - 1
+  var low = x & low_mask
+  var high = (x >> cut.low) & high_mask
+  for k in 0..rounds / 2 {
+    low = low ^ (laid(seed, 2 * k, high) & low_mask)
+    high = high ^ (laid(seed, 2 * k + 1, low) & high_mask)
+  }
+  return (high << cut.low) | low
+}
+
+positional fn back(seed: u32, cut: Halves, x: u32) -> u32 {
+  let low_mask = (1u32 << cut.low) - 1
+  let high_mask = (1u32 << cut.high) - 1
+  var low = x & low_mask
+  var high = (x >> cut.low) & high_mask
+  for i in 0..rounds / 2 {
+    let k = rounds / 2 - 1 - i
+    high = high ^ (laid(seed, 2 * k + 1, low) & high_mask)
+    low = low ^ (laid(seed, 2 * k, high) & low_mask)
+  }
+  return (high << cut.low) | low
+}
+
+/// Returns the number at [place] of the numbers below [n] in the order that [seed] makes.
+export fn at(seed: u32, n: u32 in 1.., place: u32) -> u32 in 0..n where place < n {
+  let cut = halves(n)
+  var x = place
+  // It comes back at its place at the latest.
+  while true bound greatest(u32) else { return 0 } {
+    x = there(seed, cut, x)
+    if x < n { return x }
+  }
+  return 0
+}
+
+// Every number comes once.
+property(seed: u32, n: u32 in 1..=100) {
+  let seen = stack([bool; 100])
+  for place in 0..n {
+    let number = at(seed = seed, n = n, place = place)
+    not seen[number]
+    seen[number] = true
+  }
+}
+
+// Of 1,200 orders of three each of the six comes about 200 times, and of decks of up to 20 each number is as often at a
+// place as any other.
+property(first: u32, n: u32 in 2..=20) {
+  let orders = stack([u32; 9])
+  for k in 0..1200 {
+    let seed = wrap(first + k)
+    let order = 3 * at(seed = seed, n = 3, place = 0) + at(seed = seed, n = 3, place = 1)
+    orders[order] = wrap(orders[order] + 1)
+  }
+  all(for order in 0..9 { if order % 4 == 0 then orders[order] == 0 else orders[order] > 122 and orders[order] < 278 })
+  let counts = stack([u32; 20])
+  let place = first % n
+  for k in 0..64 * n {
+    let number = at(seed = wrap(first + k), n = n, place = place)
+    counts[number] = wrap(counts[number] + 1)
+  }
+  all(for count in counts[0..n] { count >= 16 and count <= 112 })
+}
+
+workload(seed: u32, place: u32 in 0..52) { at(seed = seed, n = 52, place = place) }
+
+/// Returns where [number] lies in the order that [at] gives.
+export fn place_of(seed: u32, n: u32 in 1.., number: u32) -> u32 in 0..n where number < n {
+  let cut = halves(n)
+  var x = number
+  // It comes back at its number at the latest.
+  while true bound greatest(u32) else { return 0 } {
+    x = back(seed, cut, x)
+    if x < n { return x }
+  }
+  return 0
+}
+
+identity(seed: u32, n: u32 in 1.., x: u32) {
+  place_of(seed = seed, n = n, number = at(seed = seed, n = n, place = x % n)) == x % n
+}

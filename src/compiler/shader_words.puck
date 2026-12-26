@@ -351,7 +351,7 @@ positional fn block(w: &Writer, g: &ShaderCode.Graph, number: u32) {
   }
   if b.merge != ShaderCode.nowhere {
     if b.turn != ShaderCode.nowhere {
-      w.tell(.loop_merge, [w.label(b.merge), w.label(b.turn), 0])
+      w.tell(.loop_merge, [w.label(b.merge), w.label(b.turn), if b.unrolled then 1 else 0])
     } else {
       w.tell(.selection_merge, [w.label(b.merge), 0])
     }

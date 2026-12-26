@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 19]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 20]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -186,7 +186,8 @@ export struct Told {
 }
 /// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
 /// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
-/// what the one at [to] shows. The function [by] puts it there, for who is told of a mistake that follows.
+/// what the one at [to] shows, or if only its lowest bit is 0, the one at [to] shows the struct itself, [of] behind its
+/// start. The function [by] puts it there, for who is told of a mistake that follows.
 export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool by: [u8] }
 
 export struct Function {

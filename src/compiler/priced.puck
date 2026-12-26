@@ -17,7 +17,6 @@ import CodeKeys
 import Cores
 import Costs
 import Edited
-import Excerpts
 import Inliner
 import Interfaces
 import KeptModules
@@ -81,6 +80,9 @@ export struct Answer {
   of: Question = Question()
   time: u64 = 0
   is_unknown: bool = false
+  /// The elements that a turn of such a loop takes, in 65536ths, and whether there is one of which nobody knows that.
+  taken: u64 = 0
+  is_unsized: bool = false
   is_turned: bool = false
   is_endless: bool = false
   is_limited: bool = false
@@ -93,6 +95,8 @@ export struct Price {
   usual: CallTimes.Time = CallTimes.Time()
   longest: CallTimes.Time = CallTimes.Time()
   mark: CallTimes.Mark = .counted   /// What is known of the usual time.
+  /// How many elements a turn takes of the loop that takes most of them, if that is known and more than one, or 0.
+  taken: u32 = 0
 }
 
 /// Opens [b] for the code of the baseline target, or with [upper] for that of the other. Returns `false` if the system
@@ -380,6 +384,8 @@ export positional fn answer(cost: &Costs.Cost, of: Question, room: &Supplies.Sup
   to.of = of
   to.time = time
   to.is_unknown = cost.is_unknown
+  to.taken = cost.taken
+  to.is_unsized = cost.is_unsized
   to.is_turned = cost.is_turned
   to.is_endless = cost.is_endless
   to.is_limited = cost.is_limited
@@ -407,6 +413,10 @@ positional fn ask(b: &Bench, of: Question) -> Answer {
 }
 
 const elements: [u64] = [Costs.few, Costs.many, Costs.few + Costs.many]
+const wide: [u64] = [Costs.wide, 2 * Costs.wide, 3 * Costs.wide]
+
+// Whether a turn of a loop takes several elements, so that a hundred of them say little.
+positional fn is_wide(few: Answer) -> bool { return few.taken > 65536 }
 const turns: [u64] = [10, 20]
 
 /// Puts what [price] and [spent] still have to ask of the function at [place] behind [to], as far as the answers up to
@@ -419,7 +429,9 @@ export positional fn missing(b: &Bench, place: u32, room: &Supplies.Supply, to: 
     let few = b.known(Question(place = place, longest = longest, elements = Costs.few)) else Answer()
     // What takes endlessly long for a few takes as long for more.
     if few.time == greatest(u64) { continue }
-    if is_unknown {
+    if is_unknown and is_wide(few) {
+      for one in wide { b.put_missing(Question(place = place, longest = longest, elements = one), &room, &to) }
+    } else if is_unknown {
       for one in elements { b.put_missing(Question(place = place, longest = longest, elements = one), &room, &to) }
     } else if (b.known(first) else Answer()).is_turned {
       for one in turns { b.put_missing(Question(place = place, longest = longest, turns = one), &room, &to) }
@@ -439,8 +451,18 @@ positional fn line_question(place: u32) -> Question {
 positional fn time(b: &Bench, place: u32, longest: bool) -> CallTimes.Time {
   let once = b.ask(Question(place = place, longest = longest, alone = b.is_alone))
   if once.is_unknown {
-    let few = b.time_with(place, longest, Costs.few, 0)
+    let said = b.ask(Question(place = place, longest = longest, elements = Costs.few, alone = b.is_alone))
+    let few = said.time
     if few == greatest(u64) { return CallTimes.endless }
+    if is_wide(said) {
+      let one = b.time_with(place, longest, wide[0], 0)
+      return CallTimes.by_many(
+        few,
+        one,
+        b.time_with(place, longest, wide[1], 0),
+        b.time_with(place, longest, wide[2], 0),
+      )
+    }
     let many = b.time_with(place, longest, Costs.many, 0)
     return CallTimes.by_elements(few, many, b.time_with(place, longest, Costs.few + Costs.many, 0))
   }
@@ -470,13 +492,29 @@ export positional fn price(b: &Bench, symbol: u32) -> Price {
   }
   // What any of the questions met is in the time.
   var mark = CallTimes.Mark.counted
+  var taken: u64 = 0
   for one in b.answers.used() {
     if one.of.place != place or one.of.longest or one.of.lines { continue }
+    taken = max(taken, one.taken)
     if one.is_deep { mark = .depth }
+    if mark != .depth and one.is_unsized { mark = .turn }
     if mark == .counted and (one.is_unknown or one.is_turned or one.is_limited) { mark = .guess }
   }
   if mark == .depth { usual = CallTimes.deep }
-  return Price(usual = usual, longest = CallTimes.at_least(longest, usual), mark = mark)
+  return Price(
+    usual = usual,
+    longest = CallTimes.at_least(longest, usual),
+    mark = mark,
+    taken = if taken > 65536 then u32(min(taken >> 16, greatest(u32))) else 0,
+  )
+}
+
+/// Whether the function [symbol] has code of its own, and not a return alone, as one that stands only for what the
+/// compiler puts in its place.
+export positional fn has_code(b: &Bench, symbol: u32) -> bool {
+  let place = b.cost.place_of(symbol) else { return false }
+  let own = b.cost.placed[place] else { return false }
+  return length(own.piece.bytes) > 1
 }
 
 /// What is known of the time that [counted] gave last.
@@ -615,102 +653,6 @@ positional fn put_lanes(r: &Supplies.Supply, m: &Pir.Module, text: [u8]) {
     is_less = false
     has_digit = false
   }
-}
-
-/// Whether the function [symbol] of [m] takes a number that a record calls [name].
-export positional fn has_parameter(r: &Supplies.Supply, m: &Pir.Module, symbol: u32, name: [u8]) -> bool {
-  let f = Pir.function(of = &m, symbol = symbol) else { return false }
-  let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &body) { return false }
-  for k in 0..f.params.count {
-    let value = body.values[k] else { break }
-    let text = value.name.of(body.names) else ""
-    if value.type.kind != .ptr and told_name(&r, text, false) == name { return true }
-  }
-  return false
-}
-
-/// Puts a function behind those of [m] that calls [symbol] with the constants [values] for its parameters [written],
-/// which are texts like those of a record, and gives its symbol. Returns `none` if it has none of these parameters.
-export positional fn put_with(
-  r: &Supplies.Supply,
-  m: &Pir.Module,
-  symbol: u32,
-  written: [[u8]],
-  values: [[u8]],
-) -> u32? {
-  let f = Pir.function(of = &m, symbol = symbol) else { return none }
-  let body = stack(Pir.Body)
-  if not Pir.show(of = &m, function = f, to = &body) { return none }
-  let count = f.params.count
-  let which: &[u32] = r.zeros(count)
-  var taken: u32 = 0
-  for k in 0..count {
-    let value = body.values[k] else Pir.Value()
-    if value.type.kind == .ptr { continue }
-    let text = value.name.of(body.names) else ""
-    let is_length = k > 0
-        and (body.values[k - 1] else Pir.Value()).type.kind == .ptr
-        and text[sat(length(text) - 2)..] == "'1"
-    let name = told_name(&r, text, is_length)
-    if is_length { continue }
-    for n in 0..length(written) { if written[n] == name and n < length(values) { which[k] = n + 1 else { break } } }
-    if (which[k] else 0) != 0 { sat(taken += 1) }
-  }
-  if taken == 0 { return none }
-  let text = stack(Lists.List(u8))
-  r.push_all(&text, Pir.text(of = &m, symbol = f.name))
-  r.push_all(&text, "'with")
-  r.push_number(&text, m.functions.count)
-  let gives = f.gives.each(m.outcomes.used())
-  let own = stack(Pir.Function)
-  own = Pir.begin(of = &m)
-  own.name = Merged.symbol_in(&r, &m, text.used())
-  own.effect = f.effect
-  let rest = count - min(taken, count)
-  // The parameters that stay come first, then the constants and what the call gives.
-  let place: &[u32] = r.zeros(count)
-  var next: u32 = 0
-  for k in 0..count {
-    if (which[k] else 1) != 0 { continue }
-    put_value(&r, &m, &own, next, (body.values[k] else Pir.Value()).type, nowhere)
-    r.push(&m.params, Pir.Param())
-    place[k] = next else { break }
-    wrap(next += 1)
-  }
-  var step: u32 = 0
-  for k in 0..count {
-    let n = which[k] else 0
-    if n == 0 { continue }
-    put_value(&r, &m, &own, next, (body.values[k] else Pir.Value()).type, step)
-    let at = wrap(m.numbers.count - own.numbers.at)
-    put_lanes(&r, &m, values[n - 1] else "")
-    let lanes = Spans.Span(at = at, count = wrap(m.numbers.count - own.numbers.at - at))
-    r.push(&m.steps, Pir.Step(op = .constant, results = Spans.Span(at = next, count = 1), extra = lanes))
-    place[k] = next else { break }
-    wrap(next += 1)
-    wrap(step += 1)
-  }
-  for k in 0..count { r.push(&m.operands, place[k] else 0) }
-  for k in 0..f.gives.count {
-    let type = (gives[k] else Pir.Outcome()).type
-    put_value(&r, &m, &own, wrap(count + k), type, step)
-    r.push(&m.operands, wrap(count + k))
-    r.push(&m.outcomes, Pir.Outcome(type = type))
-  }
-  own.params.count = rest
-  own.gives.count = f.gives.count
-  let results = Spans.Span(at = count, count = f.gives.count)
-  r.push(
-    &m.steps,
-    Pir.Step(op = .call, results = results, operands = Spans.Span(at = 0, count = count), symbol = f.name),
-  )
-  r.push(&m.steps, Pir.Step(op = .leave, operands = results))
-  let region = Pir.Region(params = Spans.Span(at = 0, count = rest), end = sat(step + 2), owner = nowhere)
-  r.push(&m.regions, region)
-  Pir.finish(of = &m, function = &own)
-  r.push(&m.functions, own)
-  return own.name
 }
 
 const gpu: u32 = 8

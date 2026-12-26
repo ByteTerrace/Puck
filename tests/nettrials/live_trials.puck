@@ -1,0 +1,325 @@
+/// The trials against real accounts. All that they need to know comes from the variables of the environment, and
+/// nothing that they print names an account:
+///
+///     PUCK_LIVE_BLOBS       `https://<account>.blob.core.windows.net`
+///     PUCK_LIVE_CONTAINER   a container of it that is there
+///     PUCK_LIVE_PREFIX      the folder in it that the run may write to, and empties at its end, such as `trials/`
+///     PUCK_LIVE_FORBIDDEN   a name in the container that the principal may not write, if its role has a condition
+///     PUCK_LIVE_VAULT       `https://<vault>.vault.azure.net`
+///     PUCK_LIVE_CALLER      a token of a caller, with PUCK_LIVE_TENANT, PUCK_LIVE_CLIENT, PUCK_LIVE_IDENTITY (the client
+///                           id of the identity of the machine) and PUCK_LIVE_SCOPE, to go on its behalf
+///     PUCK_LIVE_MACHINE     `system`, or the client id of an identity of the machine that runs this
+///     PUCK_LIVE_BUCKET      a bucket of S3, with AWS_REGION, and PUCK_LIVE_PREFIX as above
+///     PUCK_LIVE_SECRET      a secret of Secrets Manager that the run may write a version of
+///     PUCK_LIVE_MIB         how large the large thing is, or 256
+///
+/// What is not set is left out, and the run says so.
+raw module LiveTrials
+import Admissions
+import AwsCredentials
+import AzureBlobs
+import AzureChains
+import AzureSignatures
+import Credentials
+import Entra
+import Exchanges
+import Jobs
+import Jwts
+import JsonTrees
+import KeyVaults
+import Lists
+import ManagedIdentities
+import S3
+import Secrets
+import SecretsManager
+import Storage
+import StorageTrials
+import Surroundings
+import Texts
+import TrialRuns
+import Urls
+import Wires
+
+/// Runs those for which the environment has what they need.
+export positional fn all(r: &TrialRuns.Run) {
+  let base = &Jobs.open_base()[0] else { return }
+  let j = &Jobs.open(&base)[0] else { return }
+  hide(&r, &j)
+  azure(&r, &j)
+  if is_set(&r, &j, "PUCK_LIVE_VAULT") { vault(&r, &j) }
+  machine(&r, &j)
+  caller(&r, &j)
+  aws(&r, &j)
+  j.close()
+  base.close_base()
+}
+
+positional fn is_set(r: &TrialRuns.Run, j: &Jobs.Job, name: [u8]) -> bool {
+  if j.variable(name) != "" { return true }
+  TrialRuns.begin(&r, j.room.joined(["left out, since `", name, "` is not set"]))
+  return false
+}
+
+// Has the run print none of the names that the variables have.
+positional fn hide(r: &TrialRuns.Run, j: &Jobs.Job) {
+  let room = &TrialRuns.side(&r)[0].base_of()[0].room
+  for name in stack(["PUCK_LIVE_BLOBS", "PUCK_LIVE_VAULT"]) {
+    let url = stack(Urls.Url)
+    if Urls.read(text = j.variable(name), to = &url) {
+      room.push(&r.names, room.copy(Texts.nth_part(url.host, '.', 0)))
+    }
+  }
+  for name in stack(["PUCK_LIVE_CONTAINER", "PUCK_LIVE_BUCKET", "PUCK_LIVE_SECRET"]) {
+    room.push(&r.names, room.copy(j.variable(name)))
+  }
+}
+
+positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_BLOBS") or not is_set(&r, &j, "PUCK_LIVE_CONTAINER") { return }
+  TrialRuns.begin(&r, "Azure, by the usual chain")
+  let who = stack(Credentials.Credential)
+  let options = stack(AzureChains.Options(machine_last = true))
+  let grant = stack(Admissions.Grant)
+  let want = stack(Credentials.Want(scope = AzureBlobs.scope))
+  let from = Surroundings.now()
+  let is_in = AzureChains.usual(&j, &who, &options) and Credentials.get(&j, &who, &want, &grant)
+  let took = j.room.decimal(sat(Surroundings.now() - from) / 1000000)
+  TrialRuns.works(&r, &j, j.room.joined(["a token by: ", Credentials.chosen_name(&who), ", in ", took, " ms"]), is_in)
+  if not is_in { return }
+  let box = stack(Storage.Box)
+  if not AzureBlobs.open(&j, &box, j.variable("PUCK_LIVE_BLOBS"), j.variable("PUCK_LIVE_CONTAINER"), &who) {
+    TrialRuns.works(&r, &j, "open the container", false)
+    return
+  }
+  things(&r, &j, &box)
+  large(&r, &j, &box)
+  forbidden(&r, &j, &box)
+  azure_links(&r, &j, &box)
+  tidy(&r, &j, &box)
+}
+
+positional fn name_of(j: &Jobs.Job, name: [u8]) -> [u8] { return j.room.joined([j.variable("PUCK_LIVE_PREFIX"), name]) }
+
+positional fn things(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  TrialRuns.begin(&r, "things in a container")
+  let thing = stack(Storage.Thing)
+  let nothing = stack(Storage.How)
+  let to: &[u8] = j.room.zeros(64)
+  let how = stack(Storage.How(
+    kind = "text/plain; charset=utf-8",
+    metadata = j.room.copy(stack([Storage.Pair(name = "maker", value = "a trial")])),
+  ))
+  let odd = name_of(&j, "a b/ü + 100% & 'more'.txt")
+  TrialRuns.works(&r, &j, "put under an odd name", Storage.put(&j, &box, odd, "0123456789", &how, &thing))
+  let tag = j.room.copy(thing.etag)
+  let count = Storage.get(&j, &box, odd, 3, &to[0..4] else [], &nothing, &thing) else 0
+  let maker = (thing.metadata[0] else Storage.Pair()).value
+  TrialRuns.works(
+    &r,
+    &j,
+    "get a range of it, with its kind and metadata",
+    count == 4
+        and StorageTrials.is_text(to, 4, "3456")
+        and thing.size == 10
+        and thing.kind == "text/plain; charset=utf-8"
+        and maker == "a trial",
+  )
+  let new = stack(Storage.How(if_none_match = "*"))
+  TrialRuns.fails(&r, &j, "put only if there is none", Storage.put(&j, &box, odd, "x", &new, &thing), .unmet, "")
+  let mine = stack(Storage.How(if_match = tag))
+  TrialRuns.works(&r, &j, "put over the one that was read", Storage.put(&j, &box, odd, "again", &mine, &thing))
+  TrialRuns.fails(&r, &j, "put over one that changed", Storage.put(&j, &box, odd, "x", &mine, &thing), .unmet, "")
+  let other = stack(Storage.How(metadata = j.room.copy(stack([Storage.Pair(name = "maker", value = "another")]))))
+  let is_noted = Storage.note(&j, &box, odd, &other, &thing) and Storage.look(&j, &box, odd, &nothing, &thing)
+  let again = (thing.metadata[0] else Storage.Pair()).value
+  TrialRuns.works(&r, &j, "note other metadata", is_noted and again == "another" and thing.size == 5)
+  let is_more = Storage.put(&j, &box, name_of(&j, "one"), "1", &nothing, &thing)
+      and Storage.put(&j, &box, name_of(&j, "two"), "", &nothing, &thing)
+  let page = stack(Storage.Page(
+    prefix = j.variable("PUCK_LIVE_PREFIX"),
+    delimiter = "/",
+    most = 1,
+    things = Lists.List(memory = []),
+  ))
+  var found: u32 = 0
+  var folders: u32 = 0
+  for _ in 0..50 {
+    if not Storage.list(&j, &box, &page) { break }
+    for one in page.things.used() { if one.is_folder { folders = sat(folders + 1) } else { found = sat(found + 1) } }
+    if page.marker == "" { break }
+  }
+  TrialRuns.works(&r, &j, "list them in pages of 1: 2 things and a folder", is_more and found == 2 and folders == 1)
+  TrialRuns.works(&r, &j, "delete", Storage.remove(&j, &box, name_of(&j, "two"), &nothing))
+  let is_there = Storage.look(&j, &box, name_of(&j, "two"), &nothing, &thing)
+  TrialRuns.fails(&r, &j, "look for what is gone", is_there, .absent, "")
+}
+
+positional fn large(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  TrialRuns.begin(&r, "a large thing")
+  let own = stack(box)
+  let size = min(Texts.parse_u64(text = j.variable("PUCK_LIVE_MIB")) else 256, 4096) << 20
+  StorageTrials.large_file(&r, &j, &own, name_of(&j, "large"), size)
+}
+
+positional fn forbidden(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  if not is_set(&r, &j, "PUCK_LIVE_FORBIDDEN") { return }
+  TrialRuns.begin(&r, "a role with a condition")
+  let new = stack(Storage.How(if_none_match = "*"))
+  let is_put = Storage.put(&j, &box, j.variable("PUCK_LIVE_FORBIDDEN"), "x", &new, &stack(Storage.Thing))
+  TrialRuns.fails(&r, &j, "put where the condition does not hold", is_put, .refused, "AuthorizationPermissionMismatch")
+}
+
+positional fn fetch(j: &Jobs.Job, url: [u8], reply: &Exchanges.Reply) -> bool {
+  let ask = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = url)))
+  return url != "" and Exchanges.send(&j, &ask, &reply)
+}
+
+positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  TrialRuns.begin(&r, "links by a user delegation")
+  let reply = stack(Exchanges.Reply)
+  let one = name_of(&j, "one")
+  let link = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = 600)))
+  TrialRuns.works(
+    &r,
+    &j,
+    "read by a link, without a sign-in",
+    fetch(&j, link, &reply) and reply.status == 200 and reply.body == "1",
+  )
+  let far = stack(AzureSignatures.Terms(
+    blob = one,
+    permissions = "r",
+    addresses = "198.51.100.10",
+    correlation = "66666666-6666-4666-8666-666666666666",
+  ))
+  let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &far), &reply)
+  let code = Exchanges.header(&reply, "x-ms-error-code")
+  TrialRuns.hold(
+    &r,
+    j.room.joined(["a link for another address is refused: ", code]),
+    reply.status == 403 and code != "AuthenticationFailed",
+    "",
+  )
+  let whom = stack(far)
+  whom.addresses = ""
+  whom.agent = "77777777-7777-4777-8777-777777777777"
+  let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &whom), &reply)
+  // The service writes the agent into its logs and takes the word of whoever has the key for them.
+  let what = Exchanges.header(&reply, "x-ms-error-code")
+  TrialRuns.hold(&r, "a link that names whom it is for (`saoid`)", reply.status == 200 and reply.body == "1", what)
+}
+
+positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
+  TrialRuns.begin(&r, "the run takes its things away")
+  let prefix = j.variable("PUCK_LIVE_PREFIX")
+  if prefix == "" { return }
+  let page = stack(Storage.Page(prefix = prefix, things = Lists.List(memory = [])))
+  var is_done = Storage.list(&j, &box, &page)
+  for one in page.things.used() { is_done = is_done and Storage.remove(&j, &box, one.name, &stack(Storage.How)) }
+  let _ = is_done and Storage.list(&j, &box, &page)
+  TrialRuns.works(&r, &j, "nothing is left under its folder", is_done and page.things.count == 0)
+}
+
+positional fn vault(r: &TrialRuns.Run, j: &Jobs.Job) {
+  TrialRuns.begin(&r, "Key Vault")
+  let who = stack(Credentials.Credential)
+  if not AzureChains.usual(&j, &who, &stack(AzureChains.Options(machine_last = true))) {
+    TrialRuns.works(&r, &j, "the usual chain", false)
+    return
+  }
+  let place = j.variable("PUCK_LIVE_VAULT")
+  let id = j.new_uuid()
+  let name = j.room.joined(["puck-identity-test-", id])
+  let is_set = id != "" and KeyVaults.set(&j, place, &who, name, "made up", "text/plain")
+  TrialRuns.works(&r, &j, "set a secret", is_set)
+  if not is_set { return }
+  TrialRuns.works(&r, &j, "get it", Secrets.reveal(KeyVaults.get(&j, place, &who, name, "")) == "made up")
+  let all = stack(Lists.List(KeyVaults.Known))
+  let next = stack(Texts.Cursor(rest = ""))
+  var is_listed = KeyVaults.list(&j, place, &who, &all, &next)
+  while is_listed and next.rest != "" bound 100 { is_listed = KeyVaults.list(&j, place, &who, &all, &next) }
+  TrialRuns.works(&r, &j, "list it", is_listed and any(for one in all.used() { one.name == name }))
+  TrialRuns.works(&r, &j, "delete it", KeyVaults.remove(&j, place, &who, name))
+  let is_there = Secrets.is_there(KeyVaults.get(&j, place, &who, name, ""))
+  TrialRuns.fails(&r, &j, "get what is gone", is_there, .absent, "SecretNotFound")
+}
+
+// The identity of the machine that this runs on.
+positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_MACHINE") { return }
+  TrialRuns.begin(&r, "the identity of this machine")
+  let id = j.variable("PUCK_LIVE_MACHINE")
+  let who = stack(Credentials.Credential)
+  let grant = stack(Admissions.Grant)
+  let is_system = id == "system"
+  let want = stack(Credentials.Want(scope = AzureBlobs.scope))
+  let is_in = ManagedIdentities.user_assigned(
+    &j,
+    &who,
+    if is_system then .system else .client,
+    if is_system then "" else id,
+  )
+      and Credentials.get(&j, &who, &want, &grant)
+  let claims = stack(JsonTrees.Tree)
+  let is_own = is_in
+      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+      and (is_system or claims.text_of("appid") == id)
+  TrialRuns.works(&r, &j, "a token for storage, of that identity", is_own)
+}
+
+// A server that calls a service on behalf of its caller, proved by the identity of the machine.
+positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_CALLER") { return }
+  TrialRuns.begin(&r, "on behalf of a caller")
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  let grant = stack(Admissions.Grant)
+  let options = stack(Entra.Options)
+  let want = stack(Credentials.Want(scope = j.variable("PUCK_LIVE_SCOPE")))
+  let is_in = AzureChains.app_with_machine(
+    &j,
+    &app,
+    j.variable("PUCK_LIVE_TENANT"),
+    j.variable("PUCK_LIVE_CLIENT"),
+    j.variable("PUCK_LIVE_IDENTITY"),
+    &options,
+  )
+      and Entra.on_behalf_of(&j, &who, &app, j.variable("PUCK_LIVE_CALLER"), &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  let was = stack(JsonTrees.Tree)
+  let now = stack(JsonTrees.Tree)
+  let is_same = is_in
+      and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
+      and Jwts.claims(&j, Secrets.reveal(grant.value), &now)
+      and was.text_of("oid") != ""
+      and was.text_of("oid") == now.text_of("oid")
+      and was.text_of("aud") != now.text_of("aud")
+  TrialRuns.works(&r, &j, "a token for the next service, of the same user", is_same)
+}
+
+positional fn aws(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_BUCKET") { return }
+  TrialRuns.begin(&r, "AWS, by the usual chain")
+  let who = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let is_in = AwsCredentials.usual(&j, &who, &stack(AwsCredentials.Options))
+      and S3.open(&j, &box, j.variable("PUCK_LIVE_BUCKET"), &who, &stack(S3.Options))
+  TrialRuns.works(&r, &j, "open the bucket", is_in)
+  if not is_in { return }
+  things(&r, &j, &box)
+  large(&r, &j, &box)
+  forbidden(&r, &j, &box)
+  let reply = stack(Exchanges.Reply)
+  let link = Storage.link(&j, &box, name_of(&j, "one"), &stack(Storage.Link(may = .read, seconds = 600)))
+  TrialRuns.works(
+    &r,
+    &j,
+    "read by a signed address",
+    fetch(&j, link, &reply) and reply.status == 200 and reply.body == "1",
+  )
+  tidy(&r, &j, &box)
+  if not is_set(&r, &j, "PUCK_LIVE_SECRET") { return }
+  let options = stack(SecretsManager.Options)
+  let name = j.variable("PUCK_LIVE_SECRET")
+  TrialRuns.works(&r, &j, "put a secret", SecretsManager.put(&j, &who, name, "made up", &options))
+  TrialRuns.works(&r, &j, "get it", Secrets.reveal(SecretsManager.get(&j, &who, name, "", &options)) == "made up")
+}

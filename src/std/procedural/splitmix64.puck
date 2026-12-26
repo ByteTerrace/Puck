@@ -1,0 +1,43 @@
+/// SplitMix64: a number of 64 bits for each seed and index, or one after the other. It makes the cases of a test, and
+/// seeds from one seed for generators such as [Pcg32]. Take no draws of a world from it: those come from a `random`
+/// source, which a save and a replay know of.
+module SplitMix64
+import Multipliers
+
+// David Stafford found these and the shifts beside them by a search ("Better Bit Mixing", 2011, mix 13).
+const first_mix: u64 = 0xBF58476D1CE4E5B9
+const second_mix: u64 = 0x94D049BB133111EB
+
+/// Returns number [index] of the stream of SplitMix64 (Steele, Lea and Flood, 2014) that begins at [seed]. It is faster
+/// than [Philox.block] for one number and the same in every version of std, but gives no independent streams: every
+/// seed begins somewhere in the same cycle.
+export fn at(seed: u64, index: u64) -> u64 {
+  var z = wrap(seed + (index + 1) * Multipliers.golden)
+  z = wrap((z ^ (z >> 30)) * first_mix)
+  z = wrap((z ^ (z >> 27)) * second_mix)
+  return z ^ (z >> 31)
+}
+
+// The first numbers of the reference program with the seed 0.
+example {
+  at(seed = 0, index = 0) == 0xE220A8397B1DCDAF
+  at(seed = 0, index = 1) == 0x6E789E6AA1B965F4
+}
+
+/// The numbers of [at] from [seed], one after the other, for a test that finds out as it goes how many it takes.
+export struct Stream { seed: u64 = 0 index: u64 = 0 }
+
+/// Takes the next number.
+export fn next(from: &Stream) -> u64 {
+  let made = at(seed = from.seed, index = from.index)
+  wrap(from.index += 1)
+  return made
+}
+
+/// Takes the next number as one below [n].
+export positional fn next_below(from: &Stream, n: u32 in 1..) -> u32 in 0..n { return wrap(u32(from.next() >> 32)) % n }
+
+example {
+  let stream = stack(Stream)
+  stream.next() == 0xE220A8397B1DCDAF and stream.next_below(1000) == 0x6E789E6A % 1000 and stream.index == 2
+}

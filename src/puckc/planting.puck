@@ -7,6 +7,7 @@ import Lists
 import Messages
 import Mistakes
 import Planted
+import Runs
 import Sessions
 import Shell
 import Shifts
@@ -54,6 +55,8 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   s.keeps = true
   if not s.check() or not t.check() { return no_memory() }
+  // The blocks as they are run as machine code too, as in a check: some take too long for the interpreter alone.
+  let _ = Runs.host_of_trials(to = &s.host, stack = Shell.stack_bytes, web = false, scribbles = false)
   let told = stack(Tried.Told)
   let asked = stack(Lists.List(u32))
   for k in 0..s.parts.count { if asks(&s, k) { m.room.push(&asked, k) } }
@@ -269,6 +272,10 @@ positional fn say(
   p.write(" (")
   p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
   p.write(" s)\n")
+  if of.tired > 0 {
+    write_count(&p, of.tired, " block is", " blocks are")
+    p.write(" too long for the interpreter, and a mistake that shows only behind its end there counts as not noticed\n")
+  }
   return found
 }
 

@@ -1,5 +1,5 @@
-# invariant.py: a loop of N divisions by a divisor fixed for the loop (below 2^16, so quotients are long), three ways. Runs on the Deck's
-# clock beside wide.py.  python3 invariant.py [check]   (pin it: taskset -c N)
+# invariant.py: a loop of N divisions by a divisor fixed for the loop (below 2^16, so quotients are long), three ways. Runs on the
+# clock that README.md names.  python3 invariant.py [check]   (pin it: taskset -c N)
 #  P: div in the loop (today).  C: the reciprocal made at the loop's entry (libdivide's branch-free generator: lzcnt, one 128/64 div),
 #  then a multiply in the loop (README.md).  A: the reciprocal made before, loaded at entry (a Divisor value).
 # Cycles of one call of N elements; flood: nothing waits; chain: the next call waits for the sum.

@@ -1,0 +1,264 @@
+/// One noise at several sizes on top of each other: hills with smaller hills on them.
+///
+/// `Octaves.sum(on = land, cell = (0, 0), at = at, count = 5, gain = 0.5, of = Perlin.value)` adds five sizes of
+/// [Perlin] noise, each twice as fine as the one before and half as high. Any function with the same three arguments
+/// will do, so a block can bend each of them first: `of = (on, cell, at) { Octaves.ridge(Perlin.value(on = on, cell =
+/// cell, at = at)) }` gives ridges, and [billow] clouds. The result has the range of what is added up, whatever the
+/// gain is, which lies in `0..=1`.
+///
+/// Each octave is twice as fine as the one before, and no other number: so a tick and a shader find the same places,
+/// and a picture that comes again after so many cells does so with all its octaves.
+module Octaves
+import Lattices
+import Noise
+import Perlin
+
+/// The most octaves. The cells of the last are 2^15 times as fine as the first ones.
+export const most = 16
+
+// The distance over which the properties estimate a slope, a choice.
+const step: fixed64 = 1.0 / 256
+
+// 1 over the heights of all octaves. The first of them alone is 1 high.
+positional fn over(heights: fixed64) -> fixed64 in 0..=1 { return clamp(1 / max(heights, 1)) }
+positional fn over(heights: float32) -> float32 { return 1 / heights }
+
+/// Adds [count] octaves of the noise [of], each [gain] times as high as the one before.
+export fn sum(
+  on: Lattices.Lattice,
+  cell: i32x2,
+  at: Tx2,
+  count: u32 in 1..=most,
+  gain: T,
+  of: fn(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T,
+) -> T where T in fixed64, float32 {
+  var all: T = 0
+  var height: T = 1
+  var heights: T = 0
+  for k in 0..count {
+    all += of(on = Lattices.octave(of = on, k = k), cell = cell << k, at = at * T(1u32 << k)) * height
+    heights += height
+    height = height * gain
+  }
+  return all * over(heights)
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000, count: u32 in 1..=8, gain: fixed64 in 0..=1) {
+  let on = Lattices.Lattice(seed = seed)
+  let all = sum(on = on, cell = cell, at = at, count = count, gain = gain, of = Perlin.value)
+  abs(all) <= 1
+  if count == 1 or gain == 0 { return abs(all - Perlin.value(on = on, cell = cell, at = at)) < 0.0001 }
+}
+
+// With a mask all octaves come again after so many cells.
+property(seed: u32, k: u32 in 0..=8, cell: i32x2 in -100000..=100000, at: fixed64x2 in 0..=300) {
+  let turn = 1i32 << k
+  let on = Lattices.Lattice(seed = seed, x = turn - 1, y = 2 * turn - 1)
+  let there = (cell.x + turn, cell.y - 2 * turn)
+  sum(on = on, cell = cell, at = at, count = 6, gain = 0.5, of = Perlin.value) == sum(
+        on = on,
+        cell = there,
+        at = at,
+        count = 6,
+        gain = 0.5,
+        of = Perlin.value,
+      )
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  sum(on = Lattices.Lattice(seed = seed), cell = cell, at = at, count = 5, gain = 0.5, of = Perlin.value)
+}
+
+/// As [sum], with the slopes, for a noise that gives (value, d/dx, d/dy).
+export fn sum_and_gradient(
+  on: Lattices.Lattice,
+  cell: i32x2,
+  at: Tx2,
+  count: u32 in 1..=most,
+  gain: T,
+  of: fn(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3,
+) -> Tx3 where T in fixed64, float32 {
+  var all: Tx3 = (0, 0, 0)
+  var height: T = 1
+  var heights: T = 0
+  for k in 0..count {
+    let fine = T(1u32 << k)
+    let one = of(on = Lattices.octave(of = on, k = k), cell = cell << k, at = at * fine)
+    // An octave is as much steeper as it is finer.
+    let steep: T = height * fine
+    all += (one.x * height, one.y * steep, one.z * steep)
+    heights += height
+    height = height * gain
+  }
+  return all * over(heights)
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  let s = sum_and_gradient(on = on, cell = cell, at = at, count = 4, gain = 0.5, of = Perlin.value_and_gradient)
+  let far = (at.x + step, at.y)
+  let up = (at.x, at.y + step)
+  let here = sum(on = on, cell = cell, at = at, count = 4, gain = 0.5, of = Perlin.value)
+  s.x == here
+  let x = sum(on = on, cell = cell, at = far, count = 4, gain = 0.5, of = Perlin.value) - here
+  let y = sum(on = on, cell = cell, at = up, count = 4, gain = 0.5, of = Perlin.value) - here
+  abs(x - s.y * step) < step * 0.6 and abs(y - s.z * step) < step * 0.6
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  sum_and_gradient(on = on, cell = cell, at = at, count = 5, gain = 0.5, of = Perlin.value_and_gradient)
+}
+
+/// [sum] in space, for a noise such as `Perlin.value3`.
+export fn sum3(
+  on: Lattices.Lattice,
+  cell: i32x3,
+  at: Tx3,
+  count: u32 in 1..=most,
+  gain: T,
+  of: fn(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> T,
+) -> T where T in fixed64, float32 {
+  var all: T = 0
+  var height: T = 1
+  var heights: T = 0
+  for k in 0..count {
+    all += of(on = Lattices.octave(of = on, k = k), cell = cell << k, at = at * T(1u32 << k)) * height
+    heights += height
+    height = height * gain
+  }
+  return all * over(heights)
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000, gain: fixed64 in 0..=1) {
+  let on = Lattices.Lattice(seed = seed)
+  abs(sum3(on = on, cell = cell, at = at, count = 5, gain = gain, of = Noise.value3)) <= 1
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  sum3(on = Lattices.Lattice(seed = seed), cell = cell, at = at, count = 5, gain = 0.5, of = Perlin.value3)
+}
+
+/// [sum_and_gradient] in space, for a noise such as `Perlin.value_and_gradient3`.
+export fn sum_and_gradient3(
+  on: Lattices.Lattice,
+  cell: i32x3,
+  at: Tx3,
+  count: u32 in 1..=most,
+  gain: T,
+  of: fn(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx4,
+) -> Tx4 where T in fixed64, float32 {
+  var all: Tx4 = (0, 0, 0, 0)
+  var height: T = 1
+  var heights: T = 0
+  for k in 0..count {
+    let fine = T(1u32 << k)
+    let one = of(on = Lattices.octave(of = on, k = k), cell = cell << k, at = at * fine)
+    let steep: T = height * fine
+    all += (one.x * height, one.y * steep, one.z * steep, one.w * steep)
+    heights += height
+    height = height * gain
+  }
+  return all * over(heights)
+}
+
+property(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  let s = sum_and_gradient3(on = on, cell = cell, at = at, count = 4, gain = 0.5, of = Perlin.value_and_gradient3)
+  s.x == sum3(on = on, cell = cell, at = at, count = 4, gain = 0.5, of = Perlin.value3)
+  let near = (at.x, at.y, at.z + step)
+  let z = sum3(on = on, cell = cell, at = near, count = 4, gain = 0.5, of = Perlin.value3) - s.x
+  abs(z - s.w * step) < step * 0.6
+}
+
+workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  sum_and_gradient3(on = on, cell = cell, at = at, count = 5, gain = 0.5, of = Perlin.value_and_gradient3)
+}
+
+/// Makes a sharp crest, at 1, of each line along which a noise in `-1..=1` goes through 0, and valleys down to 0 of the
+/// rest: mountains, veins and creases.
+export positional fn ridge(x: T) -> T where T in fixed64, float32 {
+  let rest = 1 - abs(x)
+  return rest * rest
+}
+
+/// Folds a noise in `-1..=1` at 0, which leaves round heights with sharp creases between them: clouds, billows and
+/// boulders.
+export positional fn billow(x: T) -> T where T in fixed64, float32 { return abs(x) }
+
+/// As [ridge], with the slopes behind the value.
+export positional fn ridge_and_gradient(v: TxN) -> TxN where T in fixed64, float32, N in 3..=4 {
+  let rest = 1 - abs(v.x)
+  var all = v * (if v.x < 0 then 2 * rest else -2 * rest)
+  all.x = rest * rest
+  return all
+}
+
+property(x: fixed64 in -1..=1, slope: fixed64x2 in -8..=8) {
+  let all = ridge_and_gradient((x, slope.x, slope.y))
+  all.x == ridge(x) and all.x >= 0 and all.x <= 1 and ridge(-x) == ridge(x)
+  // Next to a place that is higher by a step the crest is lower by its slope.
+  let near = clamp(x + step, -1, 1)
+  if (x < 0) != (near < 0) or near == 1 { return true }
+  abs(ridge(near) - ridge(x) - ridge_and_gradient((x, 1, 0)).y * step) < step * 0.02
+}
+
+/// As [billow], with the slopes behind the value.
+export positional fn billow_and_gradient(v: TxN) -> TxN where T in fixed64, float32, N in 3..=4 {
+  return if v.x < 0 then -v else v
+}
+
+example {
+  billow_and_gradient((-0.5fixed64, 1, 2)) == (0.5, -1, -2) and billow(-0.5fixed64) == 0.5
+}
+
+/// Hills as rain leaves them, without any rain: as [sum_and_gradient], but where the ground is steep already the finer
+/// octaves count less. So slopes are smooth, and tops and valleys are rough (Quilez, "Value noise derivatives", 2008).
+/// Gives the height alone.
+export fn worn(
+  on: Lattices.Lattice,
+  cell: i32x2,
+  at: Tx2,
+  count: u32 in 1..=most,
+  gain: T,
+  of: fn(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3,
+) -> T where T in fixed64, float32 {
+  var all: T = 0
+  var height: T = 1
+  var heights: T = 0
+  var slope: Tx2 = (0, 0)
+  for k in 0..count {
+    let one = of(on = Lattices.octave(of = on, k = k), cell = cell << k, at = at * T(1u32 << k))
+    slope += (one.y, one.z)
+    all += one.x * height * over(1 + slope.x * slope.x + slope.y * slope.y)
+    heights += height
+    height = height * gain
+  }
+  return all * over(heights)
+}
+
+property(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000, count: u32 in 1..=8, gain: fixed64 in 0..=1) {
+  let on = Lattices.Lattice(seed = seed)
+  abs(worn(on = on, cell = cell, at = at, count = count, gain = gain, of = Perlin.value_and_gradient)) <= 1
+}
+
+workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
+  let on = Lattices.Lattice(seed = seed)
+  worn(on = on, cell = cell, at = at, count = 5, gain = 0.5, of = Perlin.value_and_gradient)
+}
+
+/// Cuts a height into terraces, [count] of them for each whole number, with a smooth bank from one to the next.
+export fn terraced(height: T, count: u32 in 1..=1024) -> T where T in fixed64, float32 {
+  let level: T = height * T(count)
+  let rest = Lattices.part(level)
+  return (level - rest + Noise.fade(rest)) / T(count)
+}
+
+// It goes up only, and each terrace stays where it was.
+property(height: fixed64 in -1000..=1000, more: fixed64 in 0..=1, count: u32 in 1..=64) {
+  let low = terraced(height = height, count = count)
+  terraced(height = height + more, count = count) >= low - 0.0001
+  abs(low - height) * count <= 0.27
+  terraced(height = 3fixed64, count = count) == 3
+}

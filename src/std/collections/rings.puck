@@ -32,7 +32,7 @@
 /// A ring belongs to one thread, or to those that share a lock. It holds a view, so it is for the code of a node and of
 /// tools: no state holds one, and no tick makes one. In a state a queue of the module Queues waits in line.
 module Rings
-import Chance
+import Philox
 import Views
 
 /// Elements that come at the end and go from the front, in memory that its owner gives: what C++ calls a
@@ -306,7 +306,7 @@ property(seed: u32x2, capacity: u32 in 0..=9, start: u32 in 0..=9) {
   var left: u32 in 0..=2000 = 0
   var came: u32 in 0..=2000 = 0
   for step in 0..64 {
-    let draw = Chance.philox(counter = (step, 0, 0, 0), key = seed)
+    let draw = Philox.block(counter = (step, 0, 0, 0), key = seed)
     let n = draw.y % 12
     let held = ring.count
     let free = capacity - held else { return false }

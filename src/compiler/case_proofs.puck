@@ -9,10 +9,10 @@
 /// run out. So one that gets long is first looked for to its end, and put together only if it is there.
 module CaseProofs
 import Arenas
-import Chance
 import Lists
 import Solver
 import Spans
+import SplitMix64
 import Supplies
 import Views
 
@@ -252,12 +252,12 @@ property(seed: u64, count: u32 in 20..=60, quick: u64 in 0..=40, most: u64 in 0.
   let c = stack(Solver.Clauses)
   c.room.open(&arena.source)
   for k in 0..count {
-    let draw = Chance.splitmix64(seed = seed, index = k)
+    let draw = SplitMix64.at(seed = seed, index = k)
     Solver.add(&c, [u32(2 + (draw & 15)), u32(2 + ((draw >> 8) & 15)), u32(2 + ((draw >> 16) & 15))])
   }
   c.count = 9
   let bits = stack([u32; 9])
-  for k in 0..9u32 { bits[k] = u32(2 + (Chance.splitmix64(seed = seed, index = 100 + k) & 15)) }
+  for k in 0..9u32 { bits[k] = u32(2 + (SplitMix64.at(seed = seed, index = 100 + k) & 15)) }
   let words = stack([
     Word(bits = bits[0..3], is_lowest = false),
     Word(bits = bits[3..7], is_lowest = true),

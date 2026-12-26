@@ -1,0 +1,106 @@
+/// Directions, and places on round things, from uniform words: draws of a `random` source, or a pair of [Sequences] for
+/// ones that lie evenly. Each area gets as many as any other of the same size.
+///
+/// The directions lie about the z axis. [Rotations.from_to] turns that to another one.
+module Directions
+import Angles
+import Bits
+import Multipliers
+import Philox
+
+// How far to the left a word goes to be a fraction of a `unit64`.
+const up = Bits.unit64_fraction - bits(u32)
+
+positional fn share(word: u32) -> unit64 in 0..1 { return unit_from_raw(i64(word) << up) }
+
+// The direction at the height [z] of the sphere, [turns] around it. The part of a sphere between two heights is as large as
+// that of the cylinder about it (Archimedes), so a height as likely as any other gives a place that is so too.
+positional fn at_height(z: unit64 in -1..=1, turns: unit64) -> unit64x3 {
+  let far: unit64 = sqrt(1 - z * z)
+  let way = Angles.sincos(turns = turns)
+  return (way.y * far, way.x * far, z)
+}
+
+/// A direction in a plane.
+export positional fn on_circle(word: u32) -> unit64x2 {
+  let way = Angles.sincos(turns = share(word))
+  return (way.y, way.x)
+}
+
+/// A direction in space.
+export positional fn on_sphere(words: u32x2) -> unit64x3 { return at_height(1 - 2 * share(words.x), share(words.y)) }
+
+// All have the length 1, and each eighth of the sphere gets an eighth of them.
+property(seed: u32) {
+  let counts = stack([u32; 8])
+  for i in 0..1024 {
+    let words = Philox.block(counter = (i, 0, 0, 0), key = (seed, 0))
+    let way = on_sphere((words.x, words.y))
+    abs(way.x * way.x + way.y * way.y + way.z * way.z - 1) < 0.000000001
+    let eighth = (if way.x < 0 then 1 else 0) + (if way.y < 0 then 2 else 0) + (if way.z < 0 then 4 else 0)
+    counts[eighth] = wrap(counts[eighth] + 1)
+  }
+  all(for n in counts { n >= 128 - 64 and n <= 128 + 64 })
+}
+
+workload(words: u32x2) { on_sphere(words) }
+
+/// A direction no further from the z axis than the angle with this [cosine].
+export fn in_cone(words: u32x2, cosine: unit64 in -1..=1) -> unit64x3 {
+  let z: unit64 = 1 - share(words.x) * (1 - cosine)
+  return at_height(clamp(z), share(words.y))
+}
+
+property(words: u32x2, cosine: unit64 in -1..=1) {
+  in_cone(words = words, cosine = cosine).z >= cosine
+  in_cone(words = words, cosine = 1).z == 1
+}
+
+/// A place in a disc with the radius 1.
+export positional fn in_disc(words: u32x2) -> unit64x2 {
+  let far: unit64 = sqrt(share(words.x))
+  let way = Angles.sincos(turns = share(words.y))
+  return (way.y * far, way.x * far)
+}
+
+// Half of them lie within the root of a half.
+property(seed: u32) {
+  var near: u32 = 0
+  for i in 0..1024 {
+    let words = Philox.block(counter = (i, 0, 0, 0), key = (seed, 0))
+    let place = in_disc((words.x, words.y))
+    let far: unit64 = place.x * place.x + place.y * place.y
+    far < 1
+    if far < 0.5 { wrap(near += 1) }
+  }
+  near > 512 - 96 and near < 512 + 96
+}
+
+workload(words: u32x2) { in_disc(words) }
+
+/// Direction [index] of [count] that lie as evenly on a sphere as sunflower seeds in their head (Vogel, 1979): towns on
+/// a moon, or the ways to look from a place.
+export fn even(index: u32, count: u32 in 1..) -> unit64x3 where index < count {
+  let down = ((u128(index) * 2 + 1) << Bits.unit64_fraction) / count
+  let z = unit_from_raw((1i64 << Bits.unit64_fraction) - i64(down)) else unit64(-1)
+  return at_height(clamp(z), unit_from_raw(i64(wrap(index * Multipliers.golden) >> 2)))
+}
+
+// No two of 200 are closer than two thirds of the way that a square of the area of each has for a side.
+property(count: u32 in 4..=200) {
+  let k: u32 = count / 2
+  let one = even(index = k, count = count)
+  let area: fixed64 = 12.566 / fixed64(count)
+  for i in 0..count {
+    if i == k { continue }
+    let other = even(index = i, count = count)
+    let away: fixed64x3 = (
+      fixed64(one.x) - fixed64(other.x),
+      fixed64(one.y) - fixed64(other.y),
+      fixed64(one.z) - fixed64(other.z)
+    )
+    away.x * away.x + away.y * away.y + away.z * away.z > area * 0.44
+  }
+}
+
+workload(index: u32 in 0..500) { even(index = index, count = 500) }

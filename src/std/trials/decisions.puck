@@ -2,15 +2,16 @@
 /// simplest choice, and takes nothing else into account. So the same numbers give the same program, and a program is
 /// made smaller by leaving out some of them and making others 0 ([Smaller.run]), without a word about what it is.
 ///
-///     d.begin(seed = 7, number = 12)
+///     d.begin(room, 7, 12)                 // the program 12 of the seed 7
 ///     let count = 1 + d.below(4)
 ///     let group = d.open()
 ///     ...
 ///     d.close(group)
 module Decisions
 import Arenas
-import Chance
 import Lists
+import Random
+import SplitMix64
 import Supplies
 
 /// The numbers from [first] up to [end], which belong to one thing, such as a statement.
@@ -29,7 +30,7 @@ export struct Decisions {
 /// Draws from now on what program [number] of [seed] hangs on. The numbers lie in [room].
 export positional fn begin(d: &Decisions, room: Supplies.Supply, seed: u64, number: u32) {
   d.room = room
-  d.seed = Chance.splitmix64(seed = seed, index = number)
+  d.seed = SplitMix64.at(seed = seed, index = number)
   d.given = []
   d.is_given = false
   d.taken = Lists.List(memory = [])
@@ -46,7 +47,7 @@ export positional fn begin_again(d: &Decisions, room: Supplies.Supply, given: [u
 /// Any number.
 export positional fn word(d: &Decisions) -> u32 {
   let at = d.taken.count
-  let one: u32 = if d.is_given then (d.given[at] else 0) else wrap(Chance.splitmix64(seed = d.seed, index = at) >> 32)
+  let one: u32 = if d.is_given then (d.given[at] else 0) else wrap(SplitMix64.at(seed = d.seed, index = at) >> 32)
   d.room.push(&d.taken, one)
   return one
 }
@@ -59,7 +60,7 @@ export positional fn below(d: &Decisions, n: u32 in 1..) -> u32 in 0..n {
     let _ = d.taken.set(index = at, item = one % n)
     return one % n
   }
-  let less = Chance.below(draw = one, n = n)
+  let less = Random.below(draw = one, n = n)
   let _ = d.taken.set(index = at, item = less)
   return less
 }

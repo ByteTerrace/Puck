@@ -1,0 +1,605 @@
+/// `puck-bindings [--linux <root>] [--all]`: compares what our .puck files declare for calls of Windows and Linux with
+/// win32metadata and the C headers, as `pairs.txt` beside this file says. <root> is the folder that holds usr/include,
+/// `/` on Linux itself and for example //wsl.localhost/Ubuntu on Windows. --all also prints what is the same to a call
+/// and the results that we do not take. Returns 1 if something differs, and 2 if it could not compare.
+///
+/// The sources are what is installed here: NuGet's cache, clang and the SDK of Vulkan. The tool fetches nothing.
+raw module Foreign takes Arenas, Bytes, Cpu, Faults, Gates, Headers, Memory, Metadata, Models, Os, Ours, Pages, Pairs, Phrases, Shell
+import Headers
+import Lists
+import Metadata
+import Models
+import Ours
+import Pairs
+import Paths
+import Phrases
+import Shell
+import Texts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+// How much a finding matters, in the order that they are printed in: the two do not agree; they have the same bits, which
+// one calls signed and the other not; no source has it, or `pairs.txt` says why it is left out; they are the same to a
+// call; we do not take a result that the function has.
+enum Weight { differs sign open same ignored }
+
+const weights: [Weight] = [.differs, .sign, .open, .same, .ignored]
+
+struct Finding { weight: Weight = .open at: [u8] = "" said: [u8] = "" }
+
+struct Work {
+  findings: Lists.List(Finding)
+  pairs: Pairs.Pairs
+  functions: u32
+  records: u32
+  numbers: u32
+  left: u32
+  differs: u32
+}
+
+positional fn find(m: &Shell.Shell, w: &Work, weight: Weight, at: [u8], said: [[u8]]) {
+  m.room.push(&w.findings, Finding(weight = weight, at = at, said = m.room.joined(said)))
+}
+
+positional fn leave(m: &Shell.Shell, w: &Work, at: [u8], what: [u8], why: [u8]) {
+  sat(w.left += 1)
+  find(&m, &w, .open, at, [what, ": ", why])
+}
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 2 }
+  let home = Phrases.home(&m)
+  let list = m.room.joined([home, "/tools/bindings/foreign/pairs.txt"])
+  let text = m.read(list) else {
+    Models.told(&m, ["cannot read `", list, "`: ", m.why(), ". Run this in the checkout"])
+    return 2
+  }
+  let w = stack(Work)
+  if not Pairs.read(&m, text, &w.pairs) { return 2 }
+  var linux: [u8] = if Shell.system == "win" then "" else "/"
+  var is_all = false
+  let words = m.arguments() else { return 2 }
+  for i in 0..length(words) {
+    if words[i].text == "--all" { is_all = true }
+    if words[i].text == "--linux" { linux = (words[i + 1] else Shell.Path()).text }
+  }
+  for headers in w.pairs.headers.used() {
+    if not compare_system(&m, &w, home, headers, linux, is_all) { return 2 }
+  }
+  Shell.say(m.room.joined([
+    "compared ",
+    m.room.decimal(w.functions),
+    " functions, ",
+    m.room.decimal(w.records),
+    " structs and ",
+    m.room.decimal(w.numbers),
+    " numbers; ",
+    m.room.decimal(w.left),
+    " left open; ",
+    m.room.decimal(w.differs),
+    " differ\n"
+  ]))
+  return if w.differs == 0 then 0 else 1
+}
+
+// Compares the files of a system with every source that is here.
+positional fn compare_system(
+  m: &Shell.Shell,
+  w: &Work,
+  home: [u8],
+  headers: Pairs.Headers,
+  linux: [u8],
+  is_all: bool,
+) -> bool {
+  let wanted = stack(Models.Wanted)
+  // Each file is read once for its questions and once more for the comparison, since a struct like it cannot be listed.
+  for i in 0..w.pairs.files.count {
+    let file = w.pairs.files.get(i) else { break }
+    if file.system != headers.system { continue }
+    let o = stack(Ours.Ours)
+    if not Ours.read(&m, home, file.path, &o) { return false }
+    ask(&m, &w, &o, i, &wanted)
+  }
+  let first = stack(Models.Model)
+  let second = stack(Models.Model)
+  if headers.system == "windows" and not read_metadata(&m, &wanted, &first) { return false }
+  if not read_headers(&m, home, headers, linux, &wanted, &second) { return false }
+  if first.source == "" and second.source == "" {
+    Shell.say(m.room.joined([headers.system, ": not compared, there are no sources here\n"]))
+    return true
+  }
+  Shell.say(headers.system)
+  tell(&m, ": ", &first)
+  tell(&m, if first.source == "" then ": " else " and ", &second)
+  Shell.say("\n")
+  for i in 0..w.pairs.files.count {
+    let file = w.pairs.files.get(i) else { break }
+    if file.system != headers.system { continue }
+    let o = stack(Ours.Ours)
+    if not Ours.read(&m, home, file.path, &o) { return false }
+    w.findings.count = 0
+    compare(&m, &w, &o, i, &first, &second)
+    for weight in weights {
+      if not is_all and (weight == .same or weight == .ignored) { continue }
+      let name = match weight {
+        differs { "differs" }
+        sign { "sign" }
+        open { "open" }
+        same { "same" }
+        ignored { "ignored" }
+      }
+      for one in w.findings.used() {
+        if one.weight != weight { continue }
+        Shell.say(m.room.joined(["  ", name, " ", one.at, ": ", one.said, "\n"]))
+        if weight == .differs { sat(w.differs += 1) }
+      }
+    }
+  }
+  return true
+}
+
+positional fn tell(m: &Shell.Shell, before: [u8], s: &Models.Model) {
+  if s.source == "" { return }
+  Shell.say(m.room.joined([
+    before,
+    s.source,
+    " (",
+    m.room.decimal(s.functions.count),
+    " functions, ",
+    m.room.decimal(s.records.count),
+    " structs, ",
+    m.room.decimal(s.constants.count),
+    " constants)"
+  ]))
+}
+
+// ---- The sources
+
+const packages: [[u8]] = ["sdk.win32metadata/Windows.Win32.winmd", "wdk.win32metadata/Windows.Wdk.winmd"]
+const insides: [[u8]] = ["/Include", "/include"]
+const system_insides: [[u8]] = ["/usr/include/x86_64-linux-gnu", "/usr/include"]
+
+// The newest version of a package that has [file], or an empty text.
+positional fn newest(m: &Shell.Shell, package: [u8], file: [u8]) -> [u8] {
+  let all = stack(Lists.List(Shell.Path))
+  m.list(package, true, &all)
+  var best: [u8] = ""
+  var most: u64 = 0
+  for one in all.used() {
+    let path = m.room.joined([one.text, file])
+    if not Shell.is_file(path) { continue }
+    let r = stack(Texts.Cursor(rest = Paths.name_of(one.text)))
+    var version: u64 = 0
+    for _ in 0..3 {
+      version = (version << 20) | min(Phrases.next_number(&r) else 0, 0xFFFFF)
+      let _ = r.consume_prefix(".")
+    }
+    if best == "" or version >= most {
+      best = path
+      most = version
+    }
+  }
+  return best
+}
+
+positional fn read_metadata(m: &Shell.Shell, wanted: &Models.Wanted, s: &Models.Model) -> bool {
+  let said = m.variable("NUGET_PACKAGES")
+  let own = m.variable(if Shell.system == "win" then "USERPROFILE" else "HOME")
+  let cache = if said != "" then said else m.room.joined([own, "/.nuget/packages"])
+  let d = stack(Metadata.Metadata)
+  for part in packages {
+    let middle = first_position(for c in part where c == '/') else { continue }
+    let package = m.room.joined([cache, "/microsoft.windows.", part[0..middle]])
+    let path = newest(&m, package, part[middle..])
+    if path == "" { continue }
+    let bytes = m.read(path) else { continue }
+    if not Metadata.open(&m, &d, bytes) {
+      Models.told(&m, ["`", path, "` is no metadata"])
+      return false
+    }
+  }
+  if d.files.count == 0 { return true }
+  s.source = "win32metadata"
+  return Metadata.read(&m, &d, &wanted, &s)
+}
+
+// The path of clang, or an empty text.
+positional fn clang_path(m: &Shell.Shell) -> [u8] {
+  let is_windows = Shell.system == "win"
+  let name = if is_windows then "/clang.exe" else "/clang"
+  let rest = stack(Texts.Cursor(rest = m.variable("PATH")))
+  while rest.rest != "" bound 4096 {
+    let one = Pairs.cut(&rest, if is_windows then ';' else ':')
+    let path = m.room.joined([one, name])
+    if one != "" and Shell.is_file(path) { return path }
+  }
+  let usual = m.room.joined([m.variable("ProgramFiles"), "/LLVM/bin/clang.exe"])
+  return if is_windows and Shell.is_file(usual) then usual else ""
+}
+
+// The folder of Vulkan's headers, or an empty text where they are the system's or absent.
+positional fn vulkan_path(m: &Shell.Shell) -> [u8] {
+  let all = stack(Lists.List(Shell.Path))
+  let sdk = m.variable("VULKAN_SDK")
+  if sdk != "" { m.room.push(&all, Shell.Path(text = sdk)) }
+  if sdk == "" and Shell.system == "win" { m.list("C:/VulkanSDK", true, &all) }
+  var found: [u8] = ""
+  for one in all.used() {
+    for inside in insides {
+      let path = m.room.joined([one.text, inside])
+      if Shell.is_file(m.room.joined([path, "/vulkan/vulkan_core.h"])) { found = path }
+    }
+  }
+  return found
+}
+
+positional fn read_headers(
+  m: &Shell.Shell,
+  home: [u8],
+  headers: Pairs.Headers,
+  linux: [u8],
+  wanted: &Models.Wanted,
+  s: &Models.Model,
+) -> bool {
+  let c = stack(Headers.Clang)
+  c.path = clang_path(&m)
+  c.folder = m.room.joined([home, "/out/bindings"])
+  let is_windows = headers.system == "windows"
+  if c.path == "" or (if is_windows then Shell.system != "win" else linux == "") { return true }
+  if is_windows {
+    option(&m, &c, "--target=x86_64-pc-windows-msvc")
+  } else {
+    option(&m, &c, "--target=x86_64-linux-gnu")
+    option(&m, &c, "-nostdlibinc")
+    for inside in system_insides {
+      option(&m, &c, "-isystem")
+      option(&m, &c, m.room.joined([if linux == "/" then "" else linux, inside]))
+    }
+  }
+  let vulkan = vulkan_path(&m)
+  if vulkan != "" {
+    option(&m, &c, "-isystem")
+    option(&m, &c, vulkan)
+  }
+  let before = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = headers.words))
+  while rest.rest != "" bound 1024 {
+    let one = Pairs.cut(&rest, ' ')
+    if not Texts.starts_with(text = one, front = "-") {
+      Phrases.add(&m, &before, ["#include <", one, ">\n"])
+      continue
+    }
+    let value = stack(Texts.Cursor(rest = one[1..] else ""))
+    let name = Pairs.cut(&value, '=')
+    Phrases.add(&m, &before, ["#define ", name, " ", value.rest, "\n"])
+  }
+  s.source = "headers"
+  return Headers.read(&m, &c, before.used(), &wanted, &s)
+}
+
+positional fn option(m: &Shell.Shell, c: &Headers.Clang, text: [u8]) {
+  m.room.push(&c.options, Shell.Path(text = text))
+}
+
+// ---- The comparison
+
+// What a function of ours stands for: the names with the library that each is asked of, or why it is left out.
+struct Meant { real: [Ours.Sought] why: [u8] }
+
+positional fn meant(m: &Shell.Shell, w: &Work, file: u32, f: Ours.Function, to: &Meant) {
+  to.real = f.real
+  to.why = ""
+  for one in w.pairs.functions.used() {
+    if one.file != file or one.ours != f.said.name { continue }
+    to.why = one.why
+    let all = stack(Lists.List(Ours.Sought))
+    let rest = stack(Texts.Cursor(rest = one.real))
+    while rest.rest != "" bound 64 {
+      m.room.push(&all, Ours.Sought(name = Pairs.cut(&rest, ';')))
+    }
+    to.real = all.used()
+    return
+  }
+  // The gates take any six arguments.
+  if f.called and Texts.starts_with(text = f.said.name, front = "gate") {
+    to.why = "gate"
+  } else if length(f.real) == 0 {
+    to.why = "our code does not show which function it is"
+  }
+}
+
+positional fn ask(m: &Shell.Shell, w: &Work, o: &Ours.Ours, file: u32, wanted: &Models.Wanted) {
+  let own = stack(Meant)
+  for f in o.functions.used() {
+    meant(&m, &w, file, f, &own)
+    for one in own.real { Models.want(&m, &wanted.functions, one.name) }
+  }
+  for one in w.pairs.twins.used() {
+    if one.file != file { continue }
+    Models.want(&m, &wanted.records, one.theirs)
+    let rest = stack(Texts.Cursor(rest = one.members))
+    while rest.rest != "" bound 1024 {
+      let path = stack(Texts.Cursor(rest = Pairs.cut(&rest, ' ')))
+      let _ = Pairs.cut(&path, '=')
+      Models.want_member(&m, &wanted, one.theirs, path.rest)
+    }
+  }
+  for one in w.pairs.numbers.used() { if one.file == file { Models.want_sum(&m, &wanted, one.sum) } }
+}
+
+positional fn compare(
+  m: &Shell.Shell,
+  w: &Work,
+  o: &Ours.Ours,
+  file: u32,
+  first: &Models.Model,
+  second: &Models.Model,
+) {
+  let own = stack(Meant)
+  for f in o.functions.used() {
+    meant(&m, &w, file, f, &own)
+    if own.why == "gate" { continue }
+    let at = placed(&m, &o, f.line)
+    if own.why != "" { leave(&m, &w, at, f.said.name, own.why) }
+    for one in own.real {
+      let is_first = compare_function(&m, &w, &first, at, f, one)
+      if compare_function(&m, &w, &second, at, f, one) or is_first {
+        sat(w.functions += 1)
+      } else {
+        leave(&m, &w, at, one.name, "no source has this function")
+      }
+    }
+  }
+  for i in 0..w.pairs.twins.count {
+    let twin = w.pairs.twins.get(i) else { break }
+    if twin.file != file { continue }
+    let members = stack(Lists.List(Ours.Member))
+    let size = Ours.structure(&m, &o, twin.ours, &members)
+    if size.line == 0 {
+      find(&m, &w, .differs, o.path, ["there is no struct `", twin.ours, "`, which pairs.txt names"])
+      continue
+    }
+    let at = placed(&m, &o, size.line)
+    for one in members.used() {
+      if not has_pair(twin.members, one.name) { find(&m, &w, .open, at, [twin.ours, ".", one.name, " has no pair"]) }
+    }
+    let is_first = compare_record(&m, &w, &first, at, twin, size.bytes, members.used())
+    if compare_record(&m, &w, &second, at, twin, size.bytes, members.used()) or is_first {
+      sat(w.records += 1)
+    } else {
+      leave(&m, &w, at, twin.theirs, "no source has this struct")
+    }
+  }
+  for i in 0..w.pairs.numbers.count {
+    let one = w.pairs.numbers.get(i) else { break }
+    if one.file == file { compare_number(&m, &w, &o, one, &first, &second) }
+  }
+  for i in 0..w.pairs.left.count {
+    let one = w.pairs.left.get(i) else { break }
+    if one.file == file { leave(&m, &w, o.path, one.what, one.why) }
+  }
+}
+
+positional fn placed(m: &Shell.Shell, o: &Ours.Ours, line: u32) -> [u8] {
+  return m.room.joined([o.path, ":", m.room.decimal(line)])
+}
+
+positional fn has_pair(members: [u8], name: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = members))
+  while rest.rest != "" bound 1024 {
+    let pair = stack(Texts.Cursor(rest = Pairs.cut(&rest, ' ')))
+    if Pairs.cut(&pair, '=') == name { return true }
+  }
+  return false
+}
+
+// The name of a library without its `.dll`, compared without regard to capitals.
+positional fn is_same_file(a: [u8], b: [u8]) -> bool {
+  let first = bare(a)
+  let second = bare(b)
+  return length(first) == length(second) and all(for i in 0..length(first) { first[i] | 0x20 == second[i] | 0x20 })
+}
+
+positional fn bare(library: [u8]) -> [u8] {
+  let front = library[0..sat(length(library) - 4)]
+  let end = library[length(front)..]
+  return if end == ".dll" or end == ".DLL" then front else library
+}
+
+positional fn is_right(a: Models.Kind, b: Models.Kind) -> bool {
+  if a.shape != b.shape { return false }
+  if a.shape == .nothing or a.shape == .pointer { return true }
+  return a.bytes == b.bytes and (a.signed == b.signed or a.shape != .integer)
+}
+
+positional fn shown(m: &Shell.Shell, k: Models.Kind) -> [u8] {
+  return Models.shown(&m, k.shape, k.bytes, k.signed, k.name)
+}
+
+// How much it matters that two types are not the same.
+positional fn weigh(a: Models.Kind, b: Models.Kind) -> Weight {
+  if a.bytes != b.bytes { return .differs }
+  if a.shape == b.shape { return .sign }
+  // A pointer and a number of its size go through the same registers.
+  // So do a number and a structure that has as many bytes, up to 8.
+  let is_near = (a.shape == .pointer and b.shape == .integer)
+      or (a.shape == .integer and (b.shape == .pointer or (b.shape == .record and b.bytes <= 8)))
+  return if is_near then .same else .differs
+}
+
+// Compares a function with that of a source. Returns `false` if the source does not have it.
+positional fn compare_function(
+  m: &Shell.Shell,
+  w: &Work,
+  s: &Models.Model,
+  place: [u8],
+  f: Ours.Function,
+  sought: Ours.Sought,
+) -> bool {
+  let theirs = first(for it in s.functions.used() where it.name == sought.name) else { return false }
+  let mine = f.said
+  let at = m.room.joined([
+    place, ": ", mine.name, if sought.name == mine.name then "" else m.room.joined([" = ", sought.name]), " [",
+    s.source, "]"
+  ])
+  if sought.library != "" and theirs.library != "" and not is_same_file(sought.library, theirs.library) {
+    // The API sets of Windows stand for the libraries that hold their functions.
+    let weight: Weight = if Texts.starts_with(text = sought.library, front = "api-ms-") then .same else .differs
+    find(&m, &w, weight, at, ["we ask ", sought.library, " for it, the source ", theirs.library])
+  }
+  // We may name the first of the arguments of a function that takes any number of them.
+  let ours_many = length(mine.parameters)
+  let theirs_many = length(theirs.parameters)
+  if ours_many < theirs_many or (ours_many > theirs_many and not theirs.variadic) {
+    find(
+      &m,
+      &w,
+      .differs,
+      at,
+      [
+        "ours takes ",
+        m.room.decimal(ours_many),
+        " arguments, theirs ",
+        m.room.decimal(theirs_many),
+        if theirs.variadic then " or more" else ""
+      ],
+    )
+  }
+  if mine.variadic and not theirs.variadic {
+    find(&m, &w, .differs, at, ["ours takes any number of arguments, theirs does not"])
+  }
+  if theirs.variadic and not mine.variadic {
+    find(&m, &w, .same, at, ["theirs takes any number of arguments, ours does not say so"])
+  }
+  for i in 0..min(ours_many, theirs_many) {
+    let a = mine.parameters[i] else { break }
+    let b = theirs.parameters[i] else { break }
+    if is_right(a.type, b.type) { continue }
+    find(
+      &m,
+      &w,
+      weigh(a.type, b.type),
+      at,
+      ["argument ", a.name, ": ours is ", shown(&m, a.type), ", theirs ", b.name, " is ", shown(&m, b.type)],
+    )
+  }
+  if mine.result.shape == .nothing and theirs.result.shape != .nothing {
+    find(&m, &w, if f.called then .differs else .ignored, at, ["it returns ", shown(&m, theirs.result)])
+  } else if not is_right(mine.result, theirs.result) {
+    find(
+      &m,
+      &w,
+      weigh(mine.result, theirs.result),
+      at,
+      ["result: ours is ", shown(&m, mine.result), ", theirs ", shown(&m, theirs.result)],
+    )
+  }
+  return true
+}
+
+// Compares a struct with that of a source. Returns `false` if the source does not have it.
+positional fn compare_record(
+  m: &Shell.Shell,
+  w: &Work,
+  s: &Models.Model,
+  place: [u8],
+  twin: Pairs.Twin,
+  bytes: u32,
+  members: [Ours.Member],
+) -> bool {
+  let theirs = first(for it in s.records.used() where it.name == twin.theirs) else { return false }
+  let at = m.room.joined([place, ": ", twin.ours, " = ", twin.theirs, " [", s.source, "]"])
+  if bytes < theirs.bytes or (bytes > theirs.bytes and not twin.longer) {
+    find(&m, &w, .differs, at, ["ours has ", m.room.decimal(bytes), " bytes, theirs ", m.room.decimal(theirs.bytes)])
+  }
+  let rest = stack(Texts.Cursor(rest = twin.members))
+  while rest.rest != "" bound 1024 {
+    let path = stack(Texts.Cursor(rest = Pairs.cut(&rest, ' ')))
+    let name = Pairs.cut(&path, '=')
+    let a = first(for it in members where it.name == name) else {
+      find(&m, &w, .differs, at, ["pairs.txt names `", name, "`, which our struct does not have"])
+      continue
+    }
+    let b = stack(Models.Member)
+    if not Models.member(&s, twin.theirs, path.rest, &b) {
+      find(&m, &w, .open, at, ["the source has no member `", path.rest, "`"])
+      continue
+    }
+    if a.offset != b.offset {
+      find(
+        &m,
+        &w,
+        .differs,
+        at,
+        [name, " is at ", m.room.decimal(a.offset), ", ", path.rest, " at ", m.room.decimal(b.offset)],
+      )
+    } else if a.whole and b.bytes != 0 and a.bytes != b.bytes {
+      find(
+        &m,
+        &w,
+        .differs,
+        at,
+        [name, " has ", m.room.decimal(a.bytes), " bytes, ", path.rest, " ", m.room.decimal(b.bytes)],
+      )
+    }
+  }
+  return true
+}
+
+// Whether two numbers have the same bits: a source may call a number negative that we write as unsigned.
+positional fn is_same(a: i128, b: i128) -> bool {
+  if a == b { return true }
+  if (a < 0) == (b < 0) { return false }
+  let apart: i128 = sat(max(a, b) - min(a, b))
+  return apart == 1 << 64 or (apart == 1 << 32 and max(a, b) < 1 << 32)
+}
+
+positional fn compare_number(
+  m: &Shell.Shell,
+  w: &Work,
+  o: &Ours.Ours,
+  one: Pairs.Number,
+  first: &Models.Model,
+  second: &Models.Model,
+) {
+  let own = stack(Ours.Written)
+  if not Ours.written(&o, one.piece, &own) {
+    find(&m, &w, .differs, o.path, ["there is no `", one.piece, "`, which pairs.txt names"])
+    return
+  }
+  let at = placed(&m, &o, own.line)
+  let is_first = compare_worth(&m, &w, &first, at, one, own.text)
+  if compare_worth(&m, &w, &second, at, one, own.text) or is_first {
+    sat(w.numbers += 1)
+    return
+  }
+  let missing = stack([[u8]; 1])
+  let _ = Models.worth(if first.source == "" then &second else &first, one.sum, missing)
+  leave(&m, &w, at, one.sum, m.room.joined(["no source has `", missing[0], "`"]))
+}
+
+// Compares a number with that of a source. Returns `false` if the source does not have it.
+positional fn compare_worth(
+  m: &Shell.Shell,
+  w: &Work,
+  s: &Models.Model,
+  place: [u8],
+  one: Pairs.Number,
+  text: [u8],
+) -> bool {
+  let missing = stack([[u8]; 1])
+  let theirs = Models.worth(&s, one.sum, missing) else { return false }
+  let ours = Models.number(text) else { return false }
+  let is_wrong = if one.room then ours < theirs else not is_same(ours, theirs)
+  if is_wrong {
+    find(
+      &m,
+      &w,
+      .differs,
+      m.room.joined([place, ": ", one.sum, " [", s.source, "]"]),
+      ["ours is ", text, ", theirs ", m.room.decimal(theirs)],
+    )
+  }
+  return true
+}

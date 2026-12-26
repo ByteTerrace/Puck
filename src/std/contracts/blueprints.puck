@@ -9,7 +9,6 @@
 /// Whether a plan holds together is not asked here.
 module Blueprints
 import Arenas
-import Growable
 import Migrations
 import Pens
 import PlanDigests

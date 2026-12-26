@@ -1,0 +1,17 @@
+/// A function for floating-point numbers says a depth to call itself, as any other.
+module Around
+
+fn back(x: fixed64) -> fixed64 { return x }
+// says E004
+fn back(x: float32) -> float32 {
+  return back(x = x)
+}
+
+/// What one of them gives is no fixed-point number.
+module Given
+
+fn half(x: fixed64) -> fixed64 { return x * 0.5 }
+fn half(x: float32) -> float32 { return x * 0.5 }
+
+// says T001 placeholder
+fn f(x: float32) -> fixed64 { return half(x = x) }

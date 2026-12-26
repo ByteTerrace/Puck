@@ -3,8 +3,8 @@
 /// Each length and each place is drawn anew, for a processor learns the jumps of one that comes again. `few` has what
 /// goes on without blocks and the first of them, `long` some around the 1,003 that other compilers were compared at.
 module LongLoops
-import Chance
 import Lists
+import SplitMix64
 import Views
 
 const few: u32 = 48
@@ -13,7 +13,7 @@ const many: u32 = 1050
 const places: u32 = 16
 
 fn draw(to: &[T], seed: u64) where T in u32, u64 {
-  for i in 0..length(to) { to[i] = wrap(Chance.splitmix64(seed = seed, index = i)) }
+  for i in 0..length(to) { to[i] = wrap(SplitMix64.at(seed = seed, index = i)) }
 }
 
 /// Finds a number that comes last or not at all.

@@ -1,0 +1,38 @@
+// What a source does with the old place of a block says the struct around it, whatever the struct is called.
+raw module Pools
+import Buffers
+import Growable
+import Lists
+import Memory
+
+struct Pool {
+  before: u64
+  source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
+}
+struct Rows { list: Lists.List(u32) pool: Pool buffer: Buffers.Buffer pools: [Pool; 2] }
+
+fn more(to: &Lists.List(u32), from: &Memory.Source) { let _ = Growable.push(to = &to, item = 1, from = &from) }
+
+fn in_a_pool(r: &Rows) -> u32 {
+  let view = r.list.used()
+  let _ = Growable.push(to = &r.list, item = 1, from = &r.pool.source)
+  return view[0] else 0  // says E019
+}
+
+fn in_a_row_of_pools(r: &Rows) -> u32 {
+  let view = r.list.used()
+  let _ = Growable.push(to = &r.list, item = 1, from = &r.pools[1].source)
+  return view[0] else 0  // says E019
+}
+
+fn in_a_buffer(r: &Rows) -> u32 {
+  let view = r.list.used()
+  let _ = Growable.push(to = &r.list, item = 1, from = &r.buffer.source)
+  return view[0] else 0  // says E019
+}
+
+fn by_a_call(r: &Rows) -> u32 {
+  let view = r.list.used()
+  more(to = &r.list, from = &r.buffer.source)
+  return view[0] else 0  // says E019
+}

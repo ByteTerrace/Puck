@@ -4,14 +4,13 @@
 ///     work.open(by = &by, system = .windows)
 ///     work.begin("Game")
 ///     work.join("Lists")
-///     work.add(&game, true)
-///     work.add(&lists, false)
+///     work.add(&game, true, reached)
+///     work.add(&lists, false, others)
 ///     work.gather(roots)
 ///     if not work.make(&store, &told, &by) { ... }
-///     let bytes = work.encode(false, &face)
+///     let bytes = work.encode(false, &face, &imports)
 ///     work.close()
 raw module Images
-import Arenas
 import Backend
 import Clocks
 import Closed
