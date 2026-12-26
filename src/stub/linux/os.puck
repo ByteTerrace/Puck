@@ -666,6 +666,10 @@ export fn sleep_ms(milliseconds: u32) {
   sys_nanosleep(time = time, rest = null)
 }
 
+/// Would let another thread that waits for this processor run on it. Linux does so for one that it wakes, and
+/// `sched_yield` here made a loop with more threads than processors a tenth slower.
+export fn step_aside() { }
+
 /// Resolves symbol [name] in shared library [library] via dlopen(RTLD_NOW) and dlsym. Returns null on failure.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   let opened = sys_dlopen(name = library, flags = 2)

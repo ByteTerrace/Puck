@@ -54,6 +54,7 @@ foreign win64 "kernel32.dll" {
   fn QueryPerformanceFrequency(frequency: ptr)
   fn GetCommandLineW() -> ptr
   fn Sleep(milliseconds: u32)
+  fn SwitchToThread() -> u32
   fn LoadLibraryExW(name: ptr, file: ptr, flags: u32) -> ptr
   fn GetProcAddress(library: ptr, name: ptr) -> ptr
   fn CreateThread(security: ptr, stack: u64, start: ptr, parameter: ptr, flags: u32, id: ptr) -> ptr
@@ -701,6 +702,10 @@ export fn random(to: &[u8]) -> bool {
 }
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
+
+/// Lets another thread that waits for this processor run on it, and returns at once where none does. A thread that
+/// wakes others is put off its processor by them here, and spinning ones kept it off for 50 us each.
+export fn step_aside() { let _ = SwitchToThread() }
 
 /// Resolves exported symbol [name] from system library [library] (System32 only; rejects paths). Returns null on
 /// failure.
