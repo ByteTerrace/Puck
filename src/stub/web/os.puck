@@ -558,6 +558,9 @@ export fn thread_id() -> u64 {
   return thread_with(at = address(here))
 }
 
+/// A page is not told of kinds of cores: all have the same rank.
+export fn rank(to: &[u32]) { for i in 0..length(to) { to[i] = 1 } }
+
 /// It stays where it is.
 export fn pin_thread() -> i32 { return 0 }
 

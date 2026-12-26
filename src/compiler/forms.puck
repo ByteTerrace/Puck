@@ -399,14 +399,15 @@ export enum Form: u16 {
   whole_named_bytes = 343
   whole_named_shorts = 344
   whole_named_lanes = 345
-  way_at = 346
-  way_byte = 347
-  way_of_byte = 348
-  go_way = 349
+  pause = 346
+  way_at = 347
+  way_byte = 348
+  way_of_byte = 349
+  go_way = 350
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 350
+export const named: u32 = 351
 
 positional struct Named { form: Form text: [u8] }
 
@@ -854,6 +855,7 @@ const texts: [Named] = [
   (.whole_named_bytes, "permb.32 d a b"),
   (.whole_named_shorts, "permw.32 d a b"),
   (.whole_named_lanes, "permd.32 d a b"),
+  (.pause, "pause.4"),
   // A jump through a table whose address is in `t`: the distance of a way is how far it lies in front of that.
   (.way_at, "take u a; movzx.2 u [t+u*2]"),
   (.way_byte, "take u a; movzx.1 u [t+u+n]"),

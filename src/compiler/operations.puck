@@ -50,11 +50,12 @@ export enum Code: u8 {
   accumulate = 30      /// Adds the product of its last two operands to the pair before them, or takes it away.
   bits = 31            /// Does [Operation.bit].
   clear = 32           /// Gives 0, with neither a carry nor an overflow in the flags.
+  pause = 33           /// Lets a little time pass.
   /// Goes to the way behind it that the table [Operation.number] has for its operand, a number below that of its rows.
-  choose = 33
+  choose = 34
   /// A way of the [choose] in front of it: goes on at the label [Operation.number], or at the next way.
-  way = 34
-  last_way = 35        /// The same for the last of them, behind which nothing goes on.
+  way = 35
+  last_way = 36        /// The same for the last of them, behind which nothing goes on.
 }
 
 /// What a [Code.bits] gives of its first operand. Numbers of 4 bytes or fewer, and the result, have zeros above them.
