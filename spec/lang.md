@@ -65,6 +65,7 @@ first, then blended passes back to front. See [blending](frame.md#4-the-frame-pr
 for premultiplied `over` and additive `add`.
 
 A vertex stage takes `i: vertex_index` and optionally `n: instance_index`.
+Both are an `i32`, so a `draw` counts up to 2,147,483,647 vertices and as many instances (`R008`).
 It returns `position` or a tuple such as `(position, ink: float32x3, cell: u32)`.
 Fragment inputs match extra outputs by name, order and type. Floats interpolate
 in perspective. Integers come from the first vertex. A fragment returns
