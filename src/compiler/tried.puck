@@ -93,7 +93,7 @@ export struct Told {
   inputs: u64      /// On how many inputs they were tried.
   cut: u32         /// How many of these two were tried on fewer inputs than there are for them, since they take long
   cut_inputs: u64  /// in the interpreter and have no machine code, and on how many inputs these were tried.
-  no_sha: u32      /// Blocks left to the interpreter because they can call SHA instructions.
+  no_sha: u32      /// Blocks left to the interpreter because they run SHA instructions, which the processor has not.
   coded: u32       /// How many of the blocks ran as machine code too.
   low: bool        /// Whether that was machine code for every processor,
   upper: bool      /// also the code for the upper target,
@@ -181,6 +181,10 @@ export struct Trial {
   passed_row: u32
   passed_stop: Interpreter.Stop
   passed_line: u32
+  // Whether the block can reach SHA instructions and the processor has none. Code that asks first is told so
+  // ([Answered.tell]) and runs none, so such a block runs as machine code until the interpreter meets one ([leaves]).
+  lacks_sha: bool
+  is_left: bool   // Whether it met one, so that the interpreter alone tries the block.
   is_apart: bool  // Whether the steps of the passes went where only a processor can ([passed_fails]).
   is_idle: bool  // Whether some input of the block ended there at a claim that says nothing ([is_idle_claim]).
   // Whether the block takes secrets and its machine code can run twice for them, on how many inputs it did, and
@@ -264,20 +268,11 @@ export positional fn try_nth(
   t.is_apart = false
   t.run.asks_processor = false
   if TrialCode.tries_passes(host) and t.passed_row == 0 { sat(told.unpassed += 1) }
-  if used.sha and not host.sha and has_code(&t, &code, 0) {
-    sat(told.no_sha += 1)
-    t.nth = 0
-  }
-  if has_code(&t, &code, 0) {
-    sat(told.coded += 1)
-    told.low = told.low or host.native
-    told.upper = told.upper or host.upper
-    told.web = told.web or TrialCode.tries_web(host)
-    told.stepped = told.stepped or host.steps != 0
-  } else {
-    // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
-    t.nth = 0
-  }
+  let is_coded = has_code(&t, &code, 0)
+  // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
+  if not is_coded { t.nth = 0 }
+  t.lacks_sha = is_coded and used.sha and not host.sha
+  t.is_left = false
   let hides = i.items.count != 0 and Drawn.hides(&c, &i)
   if hides { sat(told.hidden += 1) }
   t.hides = hides and t.nth != 0 and host.native and host.traces != 0
@@ -289,6 +284,15 @@ export positional fn try_nth(
     t.second = room.zeros(words)
   }
   try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
+  if t.is_left {
+    sat(told.no_sha += 1)
+  } else if is_coded {
+    sat(told.coded += 1)
+    told.low = told.low or host.native
+    told.upper = told.upper or host.upper
+    told.web = told.web or TrialCode.tries_web(host)
+    told.stepped = told.stepped or host.steps != 0
+  }
   if t.is_long { sat(told.long += 1) }
   if t.is_idle { sat(told.idle += 1) }
   if t.is_apart { sat(told.unpassed += 1) }
@@ -448,6 +452,7 @@ positional fn lend(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial) {
 /// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
 export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
   lend(&room, &i, &t)
+  t.run.meets_sha = false
   var stop = set_out(&room, &i, &t, f, takes_report)
   if stop == .full {
     sat(t.spent += 1)
@@ -467,6 +472,15 @@ export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, 
   t.line = Views.read_number(r.memory, 0, 4, 0u32)
   r.unwind(0)
   return stop != .tired
+}
+
+// Whether the last call in the interpreter met an SHA instruction that the processor has not. Then the machine code of the
+// block runs no more, and what it did for that input says nothing.
+positional fn leaves(t: &Trial) -> bool {
+  if not t.lacks_sha or not t.run.meets_sha { return false }
+  t.is_left = true
+  t.nth = 0
+  return true
 }
 
 // Calls the machine code in [image] of the block, and says whether it fails.
@@ -579,6 +593,7 @@ positional fn shows(
   let fails = t.fails_with(&room, &i, &now, f)
   if image == nowhere { return fails }
   if let on = passed_target(image) { return not fails and passed_fails(&room, &i, &t, &now, on) }
+  if t.lacks_sha and t.run.meets_sha { return false }
   return not fails and code_fails(&t, &code, &i, &now, image)
 }
 
@@ -763,10 +778,16 @@ positional fn try_one(
 ) -> u32 {
   t.failed = is_run and t.fails_with(&room, &i, &now, f)
   if t.failed { return nowhere }
-  if is_run { met.note_met(t.run.memory) }
+  if is_run {
+    met.note_met(t.run.memory)
+    let _ = leaves(&t)
+  }
   let image = wrong_code(&room, &t, &code, &i, &now)
   // The interpreter may not have seen this one. Where it fails too, that is what is told.
-  if image != nowhere { t.failed = t.fails_with(&room, &i, &now, f) }
+  if image != nowhere {
+    t.failed = t.fails_with(&room, &i, &now, f)
+    if leaves(&t) { return nowhere }
+  }
   return image
 }
 
@@ -805,7 +826,9 @@ export positional fn try_block(
   if i.items.count == 0 {
     sat(told.examples += 1)
     // One that the interpreter gives up on, and that has no machine code, was not tried at all.
-    let failed = t.fails_with(&room, &i, &now, f) or (t.tired and t.nth == 0)
+    let fails = t.fails_with(&room, &i, &now, f)
+    let _ = leaves(&t)
+    let failed = fails or (t.tired and t.nth == 0)
     let image = if failed then nowhere else wrong_code(&room, &t, &code, &i, &now)
     if failed or image != nowhere { tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures) }
     return
@@ -853,6 +876,7 @@ export positional fn try_block(
           room.push_all(&now.numbers, other.numbers.used())
           room.push_all(&now.runs, other.runs.used())
           failed = t.fails_with(&room, &i, &now, f)
+          if leaves(&t) { image = nowhere }
         }
       }
     } else if not is_few {
@@ -894,9 +918,10 @@ export positional fn try_block(
         // The interpreter has not seen this one.
         image = k
         failed = t.fails_with(&room, &i, &now, f)
+        if leaves(&t) { image = nowhere }
         break
       }
-      is_all = true
+      is_all = not t.is_left
     }
   }
   let tried = met.tried
