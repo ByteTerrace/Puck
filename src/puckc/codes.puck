@@ -78,7 +78,7 @@ export positional fn home_of(s: &Sessions.Session, part: u32, function: [u8]) ->
 /// Puts 12 digits that name the code with its tables behind [p]. A time that was measured holds for as long as these
 /// are the same.
 export positional fn write_identity(p: &Excerpts.Page, code: &Linker.Linked) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.begin()
   h.update(data = code.text.used())
   h.update(data = code.tables.used())

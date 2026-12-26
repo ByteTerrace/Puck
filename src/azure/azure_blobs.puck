@@ -438,6 +438,9 @@ positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
 
 const longest_link: u32 = 7 * 86400
 
+// What a job says where [AzureSignatures.signed] made nothing and had memory.
+const no_key: [u8] = "a link: the key that signs it is no Base64"
+
 // The letters of what a link lets do, in the order that the service wants.
 positional fn letters(j: &Jobs.Job, may: Storage.May, has_name: bool) -> [u8] {
   let none_said = may == Storage.May(0)
@@ -469,7 +472,7 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if account == "" and not delegation(&j, &s, now, terms.expiry, &d) { return false }
   terms.expiry = min(terms.expiry, Dates.read_rfc3339(text = d.expiry) else terms.expiry)
   let pairs = AzureSignatures.signed(&j, &terms, &d, if account != "" then Secrets.reveal(key) else d.value)
-  if pairs == "" { return j.fail(.unsupported, ["a link: the system could not sign it"]) }
+  if pairs == "" { return if j.room.short then j.short() else j.fail(.wrong, [no_key]) }
   c.url = address_of(&j, &s, c.name, pairs)
   if wanted.version != "" { c.url = j.room.joined([c.url, "&versionid=", encoded(&j, wanted.version)]) }
   return not j.room.short or j.short()
@@ -497,7 +500,7 @@ export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &Azu
   own.expiry = min(own.expiry, Dates.read_rfc3339(text = d.expiry) else own.expiry)
   let pairs = AzureSignatures.signed(&j, &own, &d, d.value)
   if pairs == "" {
-    let _ = j.fail(.unsupported, ["a link: the system could not sign it"])
+    let _ = if j.room.short then j.short() else j.fail(.wrong, [no_key])
     return ""
   }
   return address_of(&j, &s, own.blob, pairs)

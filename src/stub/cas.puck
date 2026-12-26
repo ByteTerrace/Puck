@@ -56,7 +56,7 @@ export enum Flush { now later }
 /// Handle for a temporary file being written under tmp/.
 export struct Writer {
   file: u64
-  hash: Sha256.Hasher
+  hash: Sha256.Hasher(u8)
   name: [u8; 16]       /// its random name ([draft_path])
   made: bool           /// true if no file existed at the destination name before installation
 }

@@ -24,6 +24,17 @@ Use [P384](crypto/p384.puck) only on public data. Its operations take variable t
 `wipe`. No nonce may come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they
 ask the processor what it has. [Its head](crypto/aes.puck) says where to take nonces from.
 
+[Hmac](crypto/hmac.puck) shows that a message is from somebody with the same key and that nobody changed it: `mac` for a
+whole one, `mac_revealed` for a signature that is sent, or `begin`, `update` and `finish` for pieces. A key is
+`[secret u8]`, and so is a MAC until somebody says `reveal`: the compiler holds the code to a time that says nothing of
+either, and erases what a frame held of them. Compare a MAC that somebody sent with `same` of
+[Secrets](net/secrets.puck), or as secrets with `==`.
+
+A digest of secret bytes is a secret too: `hash_secret` of [Sha256](hashing/sha256.puck) and of
+[Sha1](hashing/sha1.puck), with `Sha256.Hasher(secret u8)` and its `update_secret` and `finish_secret` for pieces, and
+`hash` of [Sha384](hashing/sha384.puck), which takes bytes of either kind. `Views.copy` copies secret bytes, and
+`Views.equal_secret` compares them.
+
 Which of two neighbours to take:
 
 - The language finds, counts, sums and compares in a view, and fills an array with `all = 0`.
