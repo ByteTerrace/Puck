@@ -68,8 +68,8 @@ export struct Source {
   ///
   ///     source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
   ///
-  /// A source that says neither this nor [keeps] can be any, as the copy that a supply has. The checker refuses nothing
-  /// behind it.
+  /// Whoever gives a source a [resize] has to say this or [keeps]. One that says neither is a copy that can be of any,
+  /// as a supply has it, and the checker refuses nothing behind that.
   frees: bool = false
   /// From how many bytes on a block usually grows where it lies, or zero where that is up to chance. A list with that
   /// much memory asks for little more than it needs, as nothing is copied. A reserve can still run out of ranges.

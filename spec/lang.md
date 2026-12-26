@@ -1370,7 +1370,8 @@ A [growing](../src/std/collections/growable.puck) list ends the views of its old
 block where the struct around the source says in the default of that member that
 it [`frees`](../src/std/memory/memory.puck), as a
 [heap](../src/std/memory/heaps.puck) and a
-[buffer](../src/std/memory/buffers.puck) do. With an arena or a reserve they
+[buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
+`keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
 stay. A copy of a source, as a supply has it, says neither, so nothing is refused
 behind one, even over a heap. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
