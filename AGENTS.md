@@ -1,15 +1,13 @@
 # Puck Agent Guide
 
-This is [Puck](README.md): an engine written in Puck. The compiler is written in Puck too.
-The [seed](bootstrap/seed/README.md) is that compiler as a program for Windows and Linux.
-Nothing else is needed to build: no other language, runtime or tool.
+[Puck](README.md) and its compiler are written in Puck.
+The [seed](bootstrap/seed/README.md) is all you need to build on Windows or Linux.
 
 ## Start here
 
-Read the [skill](.claude/skills/puck-vnext/SKILL.md).
+Before editing, open the [skill file](.claude/skills/puck-vnext/SKILL.md) for refactoring tools.
 Only its [Tests](.claude/skills/puck-vnext/SKILL.md#tests) section says what to run.
-Work from the root of the checkout for the [build](README.md#build)
-and [puckc setup](spec/author.md#set-up).
+Work from the root. In fresh shells use the [compiler path](spec/author.md#set-up) for `puckc`.
 The [language reference](spec/lang.md) explains what the checker accepts.
 The [engine contracts](spec/README.md) describe what crosses a boundary.
 
@@ -32,7 +30,8 @@ Keep ad hoc rules, speculative plans and diaries out of the repository.
 ## How we work
 
 Write the bulk of a change before building it, and verify a step once, at its end.
-Several agents can share a machine, each in a worktree of its own.
+Several [agents](tools/agents/README.md) can [share a machine](src/puckc/README.md#several-agents-on-one-machine),
+each in a worktree of its own.
 A fault found on the way is mended in a commit of its own with a case.
 State clearly what was and was not verified.
 

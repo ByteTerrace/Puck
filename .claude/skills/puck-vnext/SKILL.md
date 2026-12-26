@@ -1,114 +1,82 @@
 ---
 name: puck-vnext
-description: >-
-  Use for Puck vNext development, including the compiler,
-  standard library, runtime, worlds and language reference.
+description: Use for work on the Puck compiler, engine, standard library, worlds or language reference.
 ---
 
-# Writing Puck vNext code
+# Writing Puck
 
-Start at the root of the checkout with [puckc setup](../../../spec/author.md#set-up).
-[Puck in one page](../../../spec/syntax.md) shows the syntax and where it differs from other languages.
-For a port, see [habits that change the result](references/habits.md).
-The [library guide](../../../src/std/README.md) explains which module to use.
-`puckc ask Name` lists module exports from syntax alone. `puckc ask Name.function` shows a declaration and its uses.
-`puckc reference src/std` indexes the library by module and type.
-To change a name, a parameter list or the module of a declaration, use `puckc rename`, `puckc change` and `puckc move`:
-they follow the declaration into every program that uses it, and leave alone what only has the same name.
+## Before editing
+
+- To rename a declaration, parameter or local, use `puckc rename`.
+- For a new parameter list, use `puckc change`. It can leave errors to fix.
+- To put a declaration in another module, use `puckc move`.
+
+Give these tools the programs that use the declaration, separated by `--and`.
+Without paths they take the engine programs and worlds. They can edit imported modules too.
+[Review references](../../../src/puckc/README.md#renaming) outside Puck separately.
+
+Use `puckc ask Name` for exports and `puckc ask Name.function` for callers.
+Ask about an enum variant to find matches that take it through `else`.
+To find functions by type, give `puckc reference` the smallest useful file or directory.
+
+See [syntax](../../../spec/syntax.md), [porting traps](references/habits.md)
+and the [library guide](../../../src/std/README.md).
+The [worked module](references/module.md) shows how to specify a result
+independently of the code and test when an operation must fail.
 
 ## Tests
 
-Run `puckc check` on what you changed. After a compiler change, run `puckc seed`,
-which puts the new compiler into the [seed](../../../bootstrap/seed/README.md)
-once it has made itself again. After a change to what a [save keeps](../../../src/puckc/README.md#what-a-save-does-again),
-run `puckc edits`.
+Run `puckc check <path>` on changed Puck sources. Use `--each` for separate
+[cases](../../../cases/README.md). To check formatting without rewriting files, use `puckc format --check`.
+After changing links, headings or file names, run `puckc links`.
 
-Before a merge, `puckc check --web` tries the blocks as WebAssembly too, which a plain
-`check` leaves out. After a change of the checker `puckc check --why` checks
-the sources as `puckc why` plays them too, which nothing else does.
-`puckc explain --check` runs each program that `puckc explain` shows, and names a code
-that has none.
-`puckc states` compares each world's final state with
-[states.txt](../../../spec/states.txt), plays the
-[replays beside the worlds](../../../spec/input.md#a-test-of-a-world) and saves into running worlds,
-a mistake among the saves. For an intended change,
-use `puckc states --keep` and explain why in the commit. Trace unexpected changes
-with [puckc why](../../../src/puckc/README.md#asking-why).
+- Before a merge, add `--web --invited --why` to the check.
+- For compiler changes, add `--invited --scribble`, plus `--passes` for optimization
+  passes and `--why` for the checker. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
+  To check whether a pass preserves results beyond the test inputs, use `puckc proofs --passes` on the file.
+- After changing diagnostics or their examples, run `puckc explain --check`.
+- After changing [what a save reuses](../../../src/puckc/README.md#what-a-save-does-again),
+  run `puckc edits`. Use `--cache-report` to investigate unexpected rebuilds
+  and `--cache-verify` to check a suspected stale result against a fresh build.
+- After a change to a module that threads share without a lock, link and run
+  [threadtrials](../../../tests/threadtrials/threadtrials.puck), whose head has the commands.
 
-After a change to a module that threads share without a lock, link and run
-[threadtrials](../../../tests/threadtrials/threadtrials.puck), whose head has the commands.
+### Only on request
 
-Run no suite unless the owner asks. This includes records, the price board,
-planted mistakes, timings and a second platform, even at merge or in the background.
-Say what you did not check.
+Run no suite unless the owner asks, even at merge or in the background.
+This includes records, the price board, planted mistakes, timings and a second platform.
+
+- To find mistakes a module's properties and examples miss, use `puckc plant` on its file.
+- For world regressions, `puckc states` checks [final states](../../../spec/states.txt),
+  [replays](../../../spec/input.md#a-test-of-a-world), both WebAssembly forms and live edits.
+  Use `--keep` only for intended changes. Review the states and replays it updates
+  and explain why in the commit.
 
 ## When the checker refuses code
 
 `puckc explain T011` lists cases. `puckc explain T011.stack` shows a correction.
-See [diagnostics](../../../spec/lang.md#diagnostics) for automatic edits.
+See [diagnostics](../../../spec/lang.md#diagnostics) before applying fixes with `check --fix`.
 
 A refusal can mean a missing proof. Check the [range](../../../spec/lang.md#how-the-checker-infers-ranges)
 at the failing operation. Changing the domain, clamping a result or replacing a zero
 divisor with one changes the contract. For a real miss, the caller can handle
 [failure](../../../spec/lang.md#failure).
 
-## A worked module
+## Worlds
 
-A round trip can hide a mistake shared by both functions. Write it as an
-[`identity`](../../../spec/lang.md#what-is-the-same) with a second way
-behind `via`. With `=>` the compiler takes the right side for the left one in every
-caller, but only where it can [prove the line or try every
-input](../../../spec/lang.md#what-the-arrow-changes), and refuses it otherwise.
-Here the first
-[property](../../../spec/lang.md#documentation) uses the
-remainder to specify rounding independently of the implementation. The second
-also describes when alignment must fail.
+Use the [puck MCP tools](../../../src/puckc/README.md#coding-agents) to inspect a live world.
+For pictures, start it with a window. Without MCP, send the same
+[console lines](../../../spec/console.md) to `puckc run` on standard input.
+For a run that ends on its own, use `--ticks`. Use a separate `--out` to protect an existing save.
 
-```puck
-/// Small integer and box helpers.
-module Sample
+Use [puckc why](../../../src/puckc/README.md#asking-why) for a stopped world or an unexpected
+field value. Add `--against` to find the first difference. For player input, give it the replay.
+Use `puckc replay` to turn a run made with `--record` into a readable test.
 
-/// Axis-aligned box over two or three lanes.
-export struct Box { least: fixed64xN greatest: fixed64xN } where N in 2..=3
+## Performance
 
-/// Returns `a / b` rounded up toward positive infinity.
-export fn ceil_divide(a: T in 0.., b: T in 1..) -> T in 0..=a where T in integer {
-  if a == 0 { return 0 }
-  let before = (a - 1) / b
-  return before + 1
-}
-
-property(a: T in 0.., b: T in 1..) {
-  ceil_divide(a = a, b = b) == wrap(a / b + (if a % b == 0 then 0 else 1))
-}
-
-example { ceil_divide(a = 7u32, b = 3) == 3 }
-
-workload(a: u64 in 0..1048576) { ceil_divide(a = a, b = 64) }
-
-/// Returns `x` aligned up to a multiple of `to`, or `none` on overflow.
-export fn align_up(x: T, to: T in 1..) -> T? where T in unsigned {
-  let past = x % to
-  if past == 0 { return x }
-  let more = wrap(to - past)
-  if x > wrap(~T(0) - more) { return none }
-  return wrap(x + more)
-}
-
-property(x: T, to: T in 1..) {
-  let down = x - x % to
-  let up = align_up(x = x, to = to) else { return down != x and wrap(~T(0) - down) < to }
-  up % to == 0 and up >= x and wrap(up - x) < to
-}
-
-/// Clamps `point` to `of` across two or three lanes.
-export fn nearest(of: Box(N), point: fixed64xN) -> fixed64xN where N in 2..=3 {
-  return max(of.least, min(point, of.greatest))
-}
-```
-
-## Machine code
-
-[Reading a listing](references/loop.md) covers target differences and limits of the estimates.
-A [workload](../../../spec/lang.md#what-a-function-usually-gets)
-stands for real callers. Changing its inputs changes the question.
+Use `puckc profile` to find hot lines in a run. Inspect their
+[instructions](references/loop.md) with `puckc ask` and `--code`.
+Use `puckc measure` to time a [workload](../../../spec/lang.md#what-a-function-usually-gets)
+on this processor. Changing its inputs changes the question.
+See `puckc help compiler` for tools such as `puckc facts` to find spills.
