@@ -3295,8 +3295,9 @@ positional fn all_apart(c: &Edited.Code, l: &Apart.Loop, b: &Block, last: u32) -
       // Going back, a row begins where the last turn is.
       b.index = if line.turn < 0 then turned(&c, &b, .wrap, last, Pir.single(kind = .u32)) else count(&c, &b, 0)
       reads[2 * nth] = address(&c, &l, &b, line, 1)
-      let far = two(&c, &b, .multiply, last, word(&c, &b, one.bytes))
-      reads[2 * nth + 1] = two(&c, &b, .add, far, word(&c, &b, one.bytes))
+      let bytes = max(line.turn, sat(0 - line.turn))
+      let far = two(&c, &b, .multiply, last, word(&c, &b, bytes))
+      reads[2 * nth + 1] = two(&c, &b, .add, far, word(&c, &b, bytes))
     }
     holds = two(&c, &b, .bits_and, holds, put(&c, &b, Pir.Step(op = .disjoint), reads, Pir.single(kind = .bool)))
   }

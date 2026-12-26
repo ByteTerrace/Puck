@@ -86,3 +86,17 @@ export fn products(a: [u8], b: [u8]) -> u32 {
   return all
 }
 workload(n: u32 in 1000..=many) { products(a = stack([u8; many])[0..n], b = stack([u8; many])) }
+
+/// The low bits of each, from the end on.
+export fn cut_back_u8(to: &[u8], from: [T]) where T in integer {
+  let n = min(length(to), length(from))
+  for i in 0..n { to[n - 1 - i] = wrap(u8(from[n - 1 - i])) }
+}
+workload from_u32(n: u32 in 1000..=many) { cut_back_u8(to = stack([u8; many]), from = stack([u32; many])[0..n]) }
+
+/// Each number in a wider type, the first one last.
+export fn turned_u32(to: &[u32], from: [T]) where T in integer {
+  let n = min(length(to), length(from))
+  for i in 0..n { to[n - 1 - i] = wrap(u32(from[i])) }
+}
+workload from_u8(n: u32 in 1000..=many) { turned_u32(to = stack([u32; many]), from = stack([u8; many])[0..n]) }
