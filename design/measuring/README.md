@@ -12,21 +12,8 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 | [memory](memory/README.md) | From what size on would a copy past the caches or a prefetch pay, and does anything here have so much? |
 | [sides.py](sides.py) | Which rows of `puckc measure` moved between two trees, by three processes a side in turns? |
 | [waiting](waiting/README.md) | What does a thread lose while another one waits on the same core? |
-| [json](json/speed.puck) | How many megabytes of JSON are read, checked and written in a second, by document and by way? |
 | [ends.js](listing/ends.js) | How many equal ends of blocks and jumps to an end does the code of a program have? |
 | [hot.js](listing/hot.js) | Which functions, and which instructions in one, take the time of a run? |
-
-[json/small.puck](json/small.puck) has documents of 44 and 205 bytes that `puckc measure` and `puckc ask` take, and a
-reader for the first one that is written by hand. For the large ones link [json/speed.puck](json/speed.puck) with the
-folder that holds `twitter.json`, `canada.json` and `citm_catalog.json` of
-[nativejson-benchmark](https://github.com/miloyip/nativejson-benchmark):
-
-```sh
-puckc measure Small design/measuring/json/small.puck src/std
-stubs=$(ls src/stub/{gates,faults,cas,installs,terminal}.puck src/stub/test-root/root.puck)
-puckc link design/measuring/json src/puckc/shell.puck src/std $stubs src/stub/linux --platform linux --out out/measuring/speed
-out/measuring/speed out/measuring/documents
-```
 
 The last two scripts read a listing, which [Program.cs](listing/Program.cs) makes of a Windows program:
 

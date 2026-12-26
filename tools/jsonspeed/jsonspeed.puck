@@ -1,17 +1,20 @@
-/// Times Json on the documents of a folder, `twitter.json`, `canada.json` and `citm_catalog.json`, and on small ones.
-/// `design/measuring/README.md` says how to link and run it.
+/// Times [Json] on the three documents by which readers of JSON are compared: `twitter.json`, `canada.json` and
+/// `citm_catalog.json` of github.com/miloyip/nativejson-benchmark, in a folder. Such a document is too large for a
+/// `workload`; what small ones take `puckc measure JsonMessages` tells.
 ///
-/// Each line has the least time of many turns, by document and by way: how many megabytes in a second, and for the
-/// small ones the nanoseconds of one. A word behind the folder leaves only the lines of one document or of one way, and
-/// `twitter/tree` only that one.
-raw module Speed takes Arenas, Boots, Bytes, Cas, Cpu, Faults, Gates, Installs, Memory, Os, Pages, Root, Shell, Terminal
+///     puckc link tools/jsonspeed src/puckc/shell.puck src/std src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/jsonspeed.exe
+///     out/jsonspeed.exe <folder> [twitter | tree | twitter/tree]
+///
+/// For Linux it is `src/stub/linux` and `--platform linux`. Each line has the least time of many turns, by document and
+/// by way: how many megabytes in a second. A word behind the folder leaves only the lines of one document or of one
+/// way, and two with a stroke between only that one.
+raw module JsonSpeed takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell
 import Arenas
 import Documents
 import Json
 import JsonRooms
 import JsonTrees
 import Shell
-import Small
 import Supplies
 import Texts
 import Views
@@ -24,14 +27,11 @@ struct Work {
   shell: Shell.Shell arena: Arenas.Arena more: Supplies.Supply to: &[u8] = [] bytes: u64 = 0 only: [u8] = ""
 }
 
-const small_turns: u32 = 1000
-
-// Says how fast [work] goes over [bytes], in `turns` turns beside each other for a small text.
+// Says how fast [work] goes over [bytes].
 fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
   let dot = Texts.find(text = w.only, part = "/") else length(w.only)
   let is_both = dot != length(w.only) and (w.only[0..dot] else "") == document and (w.only[dot + 1..] else "") == way
   if w.only != "" and w.only != document and w.only != way and not is_both { return }
-  let turns: u32 = if bytes < 10000 then small_turns else 1
   var best: u64 = greatest(u64)
   var is_right = true
   // What writes says how much that was.
@@ -39,7 +39,7 @@ fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
   let start = Shell.now()
   while sat(Shell.now() - start) < 400000000 unbounded {
     let from = Shell.now()
-    for _ in 0..turns { is_right = work() and is_right }
+    is_right = work() and is_right
     best = min(best, sat(Shell.now() - from))
   }
   let l = stack(Texts.Writer(to = stack([u8; 200])))
@@ -48,16 +48,10 @@ fn time(w: &Work, document: [u8], way: [u8], bytes: u64, work: fn() -> bool) {
   l.write(way)
   while l.used < 30 bound 30 { l.write(" ") }
   if not is_right { l.write("WRONG ") }
-  let speed = tenths(sat(sat(w.bytes * turns) * 10000) / max(best, 1), stack([u8; Texts.longest_number]))
+  let speed = tenths(sat(w.bytes * 10000) / max(best, 1), stack([u8; Texts.longest_number]))
   for _ in length(speed)..9 { l.write(" ") }
   l.write(speed)
   l.write(" MB/s")
-  if turns != 1 {
-    let each = tenths(sat(best * 10) / turns, stack([u8; Texts.longest_number]))
-    for _ in length(each)..9 { l.write(" ") }
-    l.write(each)
-    l.write(" ns")
-  }
   l.write("\n")
   Shell.say(l.shortened())
 }
@@ -88,81 +82,6 @@ fn any(w: &Work, name: [u8], text: [u8]) {
     is_written
   })
   w.arena.reset(mark)
-}
-
-fn small(w: &Work) {
-  let one = stack(Small.Item(id = 0, name = "", price = 0, on = false))
-  time(w = &w, document = "44 bytes", way = "by hand", bytes = length(Small.item), work = () {
-    Small.by_hand(text = Small.item, to = &one)
-  })
-  time(w = &w, document = "44 bytes", way = "read", bytes = length(Small.item), work = () {
-    stack(Json.Reader(text = Small.item)).read(&one)
-  })
-  time(w = &w, document = "44 bytes", way = "write", bytes = length(Small.item), work = () {
-    let to = stack(Json.Writer(to = w.to))
-    let is_written = to.write(one)
-    w.bytes = to.used
-    is_written
-  })
-  any(w = &w, name = "44 bytes", text = Small.item)
-  time(w = &w, document = "205 bytes", way = "read", bytes = length(Small.full), work = () {
-    again(w = &w)
-    let more = stack(Small.Full(
-      id = 0,
-      name = "",
-      price = 0,
-      on = false,
-      tags = [],
-      size = Small.Size(x = 0, y = 0),
-      seller = Small.Seller(name = "", city = "", since = 0),
-    ))
-    JsonRooms.read_in(r = &stack(Json.Reader(text = Small.full)), to = &more, more = &w.more)
-  })
-  again(w = &w)
-  let kept = stack(Small.Full(
-    id = 0,
-    name = "",
-    price = 0,
-    on = false,
-    tags = [],
-    size = Small.Size(x = 0, y = 0),
-    seller = Small.Seller(name = "", city = "", since = 0),
-  ))
-  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = Small.full)), to = &kept, more = &w.more)
-  time(w = &w, document = "205 bytes", way = "write", bytes = length(Small.full), work = () {
-    let to = stack(Json.Writer(to = w.to))
-    let is_written = to.write(kept)
-    w.bytes = to.used
-    is_written
-  })
-  any(w = &w, name = "205 bytes", text = Small.full)
-  many(w = &w)
-}
-
-fn many(w: &Work) {
-  let t = stack(Texts.Writer(to = w.shell.room.zeros(3000)))
-  t.write("{\"items\":[")
-  for k in 0..12 {
-    if k != 0 { t.write(",") }
-    t.write(Small.one_of_many)
-  }
-  t.write("]}")
-  let text = t.shortened()
-  time(w = &w, document = "2 KB", way = "read", bytes = length(text), work = () {
-    again(w = &w)
-    let v = stack(Small.Many(items = []))
-    JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &v, more = &w.more)
-  })
-  again(w = &w)
-  let kept = stack(Small.Many(items = []))
-  let _ = JsonRooms.read_in(r = &stack(Json.Reader(text = text)), to = &kept, more = &w.more)
-  time(w = &w, document = "2 KB", way = "write", bytes = length(text), work = () {
-    let to = stack(Json.Writer(to = w.to))
-    let is_written = to.write(kept)
-    w.bytes = to.used
-    is_written
-  })
-  any(w = &w, name = "2 KB", text = text)
 }
 
 fn twitter(w: &Work, text: [u8]) {
@@ -235,7 +154,6 @@ fn command(start: ptr) -> u32 {
   let all = m.arguments() else { return 2 }
   let folder = (all[0] else Shell.Path()).text
   w.only = (all[1] else Shell.Path()).text
-  small(w = &w)
   if let text = m.read(m.room.joined([folder, "/twitter.json"])) { twitter(w = &w, text = text) }
   if let text = m.read(m.room.joined([folder, "/canada.json"])) { canada(w = &w, text = text) }
   if let text = m.read(m.room.joined([folder, "/citm_catalog.json"])) { citm(w = &w, text = text) }
