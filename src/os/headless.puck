@@ -1,5 +1,5 @@
-/// Implements [Os] for servers and tests that run without a window, device input or audio output.
-/// All operations leave caller buffers untouched. A headless node can still use [DatagramSockets].
+/// Implements [Os] for servers and tests that run without a window, device input or audio output. All operations leave
+/// caller buffers untouched. A headless node can still use [DatagramSockets].
 raw module Headless implements Os
 
 /// Returns `null` because a headless node does not load Vulkan.

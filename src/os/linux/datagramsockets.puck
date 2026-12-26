@@ -40,9 +40,9 @@ positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
   b.is_open = true
 }
 
-/// Opens or reuses [socket] and attempts each UDP send in batch order.
-/// The [Datagrams.Batch] at [batch] selects the local port. Port 0 closes the socket. If the port is busy,
-/// this call drops the batch and the next [send] tries again. A failed send does not skip later entries.
+/// Opens or reuses [socket] and attempts each UDP send in batch order. The [Datagrams.Batch] at [batch] selects the
+/// local port. Port 0 closes the socket. If the port is busy, this call drops the batch and the next [send] tries
+/// again. A failed send does not skip later entries.
 export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   let b = &Socket(address(socket))
   let datagrams = &Datagrams.Batch(batch)
@@ -67,10 +67,9 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   }
 }
 
-/// Reads available UDP datagrams from [socket] and returns `true` if it stored any in [batch].
-/// Clears the [Datagrams.Batch] at [batch] before polling, even if the socket is closed.
-/// Discarded oversized datagrams count toward the limit of 16 reads per call. The poll stops at the first
-/// read error or when the queue is empty.
+/// Reads available UDP datagrams from [socket] and returns `true` if it stored any in [batch]. Clears the
+/// [Datagrams.Batch] at [batch] before polling, even if the socket is closed. Discarded oversized datagrams count
+/// toward the limit of 16 reads per call. The poll stops at the first read error or when the queue is empty.
 export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
   let b = &Socket(address(socket))
   let came = &Datagrams.Batch(batch)
