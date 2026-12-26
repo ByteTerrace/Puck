@@ -10,8 +10,6 @@ import Kinds
 import Lists
 import Pir
 import Selection
-import Spans
-import Texts
 import WasmBytes
 import WasmDesk
 import WasmFolds

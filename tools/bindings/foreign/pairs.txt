@@ -226,9 +226,6 @@ function nvidia_display = none, NVIDIA's header is not on this PC
 function nvidia_refresh = none, NVIDIA's header is not on this PC
 left Varying : NVIDIA's header is not on this PC
 
-file windows src/os/win/paging.puck
-number BCRYPT_USE_SYSTEM_PREFERRED_RNG : count = 8, flags = <2>)
-
 file windows src/std/memory/pages.puck
 function virtual_alloc = VirtualAlloc
 function virtual_free = VirtualFree
@@ -416,8 +413,6 @@ number O_RDONLY | O_CLOEXEC : address(path.to), flags = <0x80000>)
 number _DRM_VBLANK_RELATIVE : ask.type = <1> |
 number _DRM_VBLANK_HIGH_CRTC_SHIFT : (w.pipe & 31) << <1>)
 left what goes over the wire of X11 : xproto.h and randr.h of xcb are not on this PC
-
-file linux src/os/linux/paging.puck
 
 file linux src/std/memory/pages.puck
 function virtual_alloc = none, a function of Windows

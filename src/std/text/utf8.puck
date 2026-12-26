@@ -64,8 +64,8 @@ const from_four = 1 << (4 + 2 * tail_bits)
 const least_lead = lead_of_two | (from_two >> tail_bits)
 const greatest_lead = lead_of_four | ((scalar_end - 1) >> (3 * tail_bits))
 
-// How long a text is in which a test looks for one byte: two words of 32 bytes and two of 8 bytes.
-const tried = 2 * size(u64x4) + 2 * size(u64)
+// How long a text is in which a test looks for one byte: six words of 32 bytes and two of 8 bytes.
+const tried = 6 * size(u64x4) + 2 * size(u64)
 
 // The high bit of each byte in a word, which ASCII has not.
 const high: u64 = greatest(u64) / greatest(u8) * from_two
@@ -75,6 +75,16 @@ export fn past_ascii(bytes: [u8], from: u32) -> u32 {
   let n = length(bytes)
   var at: u64 = min(from, n)
   if n - at < 4 { return u32(first(for i in at..n where bytes[i] >= from_two) else n) }
+  // Four words of 32 bytes at a time, which are asked as one.
+  while at + 4 * size(u64x4) <= n bound greatest(u32) {
+    let block = bytes[at..at + 4 * size(u64x4)]
+    let some = load(u64x4, block[0..32])
+        | load(u64x4, block[32..64])
+        | load(u64x4, block[64..96])
+        | load(u64x4, block[96..128])
+    if some & u64x4(high) != 0 { break }
+    at += 4 * size(u64x4)
+  }
   while at + size(u64x4) <= n bound greatest(u32) {
     let four = load(u64x4, bytes[at..at + size(u64x4)]) & u64x4(high)
     if four.x | four.y | four.z | four.w != 0 { break }

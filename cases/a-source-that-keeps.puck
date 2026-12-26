@@ -1,0 +1,29 @@
+// Lists that grow in memory which leaves the old place as it was, or which does not say what it does with that.
+raw module Kept
+import Growable
+import Lists
+import Memory
+import Reserves
+import Supplies
+
+struct Heap { source: Memory.Source }
+struct Rows { list: Lists.List(u32) own: Heap reserve: Reserves.Reserve supply: Supplies.Supply }
+
+fn in_a_reserve(r: &Rows) -> u32 {
+  let view = r.list.used()
+  let _ = Growable.push(to = &r.list, item = 1, from = &r.reserve.source)
+  return view[0] else 0
+}
+
+fn in_a_supply(r: &Rows) -> u32 {
+  let view = r.list.used()
+  r.supply.push(&r.list, 1)
+  return view[0] else 0
+}
+
+// A name says nothing.
+fn in_its_own(r: &Rows) -> u32 {
+  let view = r.list.used()
+  let _ = Growable.push(to = &r.list, item = 1, from = &r.own.source)
+  return view[0] else 0
+}

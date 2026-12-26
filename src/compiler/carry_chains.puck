@@ -10,7 +10,6 @@
 module CarryChains
 import Flags
 import Joins
-import Lists
 import Operations
 import Revisions
 

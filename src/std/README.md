@@ -3,8 +3,8 @@
 `import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
-Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
-supplies system function addresses to [Pages](memory/pages.puck).
+Keep host and OS calls outside this tree. `Os.open_memory` of
+[the stub](../stub/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 

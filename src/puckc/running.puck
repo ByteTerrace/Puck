@@ -38,6 +38,7 @@ import Shelves
 import Supplies
 import Systems
 import Texts
+import Usage
 import Views
 import Workspace
 
@@ -1382,6 +1383,14 @@ positional fn say_all(
 /// `puckc serve`: composes the worlds of some paths into the folder of `--out` after each change.
 export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let o = stack(Options(out = "out"))
+  // Of the options of `run` it has this one.
+  var is_folder = false
+  for one in words {
+    if not is_folder and (one.text[0..2] else "") == "--" and one.text != "--out" {
+      return Usage.unknown(command = "serve", option = one.text)
+    }
+    is_folder = not is_folder and one.text == "--out"
+  }
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
   let _ = Os.listen_quit()

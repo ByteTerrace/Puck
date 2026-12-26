@@ -23,7 +23,6 @@ import Pir
 import TellMath
 import Planning
 import TellTypes
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 

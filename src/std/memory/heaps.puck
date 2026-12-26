@@ -151,7 +151,7 @@ struct Large {
 /// A heap manages one core's allocations. Keep it at a fixed address because [source] points back to it.
 export struct Heap {
   /// Pass this [Memory.Source] to `room` to allocate or resize a view.
-  source: Memory.Source
+  source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
   /// Backing [Pages.System], or `null` when closed.
   by: ptr
   /// Awake [Page] ring head per class, or [nothing] when empty.
@@ -186,6 +186,7 @@ export fn open(of: &Heap, by: &Pages.System) {
   of.source.resize = address(resize)
   of.source.of = address(of)
   of.source.secret = by.secret
+  of.source.frees = true
 }
 
 fn empty(of: &Heap) {

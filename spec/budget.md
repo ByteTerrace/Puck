@@ -64,7 +64,9 @@ one, `depth not known` stands for its usual time, and its longest has all that
 the limit allows.
 
 A [workload](lang.md#what-a-function-usually-gets) supplies branch shares, loop
-counts and quotient widths. The estimator
+counts and quotient widths. Of a loop it also supplies how its turns
+[spread](../src/compiler/spreads.puck), for the branches that a pass makes on
+their number, such as whether they fill a block. The estimator
 needs 1,000 accepted calls in at most 2,000 seeded draws.
 Each line of [the list](prices.txt) has a mark behind its two times: `-` where
 the usual one was counted, `guess` for loops that nobody counted, there or in

@@ -12,7 +12,6 @@
 /// With [require_upper] all code of the program is that of the upper target, and it does not start on a processor or a
 /// system that lacks what this needs.
 raw module Programs
-import Arenas
 import Backend
 import Blocks
 import CodeAhead

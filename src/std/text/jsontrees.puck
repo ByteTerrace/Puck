@@ -17,13 +17,11 @@
 /// Of a name that an object has twice the last one counts, if the reader allows that at all.
 module JsonTrees
 import Arenas
-import Decimals
 import Growable
 import Indexes
 import Json
 import JsonRooms
 import Lists
-import Sorts
 import Supplies
 import Texts
 import Views

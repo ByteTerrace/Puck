@@ -23,7 +23,6 @@
 /// Only a line that holds is ever noted ([KeptResults]). One that does not is asked about and told each time.
 module KeptProofs
 import Arenas
-import CodeKeys
 import Drawn
 import Folders
 import KeptCode

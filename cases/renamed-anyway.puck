@@ -1,0 +1,6 @@
+// A rename is checked whatever the name is, also for a function called `anyway`.
+// puckc rename anyway taken fails "no files written"
+module RenamedAnyway
+positional fn anyway(a: u32) -> u32 { return a / 2 }
+positional fn taken(a: u32) -> u32 { return a / 3 }
+export fn both(a: u32) -> u32 { return anyway(a) / 2 + taken(a) / 2 }

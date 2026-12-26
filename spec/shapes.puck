@@ -480,6 +480,14 @@ export fn below(of: [u32], end: u32) -> u64 { return count(for x in of where x <
 workload short(n: u32 in 1..=16, end: u32) { below(of = stack([u32; 16])[0..n], end = end) }
 workload long(n: u32 in 1000..=1024, end: u32) { below(of = stack([u32; 1024])[0..n], end = end) }
 
+/// Whether a row holds nothing else than zeros. Up to a few numbers go one by one, and more in a block, so a jump asks
+/// for their count. It is guessed wrong where that is drawn anew each time, and never where it is always the same.
+export fn cleared(of: [u64]) -> bool { return all(for x in of { x == 0 }) }
+
+workload drawn(n: u32 in 1..=8) { cleared(of = stack([u64; 8])[0..n]) }
+workload few(n: u32 in 1..=1) { cleared(of = stack([u64; 8])[0..n]) }
+workload steady(n: u32 in 8..=8) { cleared(of = stack([u64; 8])[0..n]) }
+
 /// The first byte that is another one: a mask that a jump asks in every block.
 export fn odd_one(of: [u8], like: u8) -> u64 {
   return first(for i in 0..length(of) where of[i] != like) else length(of)

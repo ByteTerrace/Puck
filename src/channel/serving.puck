@@ -2,7 +2,6 @@
 /// and gives them over HTTP/1.1. It checks a new head as a node does, though a node checks again. Each connection has a
 /// thread, and one lock orders what changes records. The module is raw because the store and the threads are.
 raw module Serving
-import Arenas
 import Bytes
 import Cas
 import Connections

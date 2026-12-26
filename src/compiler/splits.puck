@@ -18,7 +18,6 @@ import Lives
 import Machine
 import Operations
 import Revisions
-import Supplies
 import Views
 
 // What is known of a value beside one part.

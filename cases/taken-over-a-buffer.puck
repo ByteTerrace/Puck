@@ -1,0 +1,52 @@
+// Arenas over a buffer whose memory stays where it can be, and memory that goes on from a function.
+module Over
+import Arenas
+import Buffers
+import Lists
+import Pages
+
+struct Box { view: [u8] count: u64 arena: Arenas.Arena }
+
+// Only a number leaves, or a copy in memory of the caller.
+fn counted(to: &Box) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let new = room([u8; 4], &arena.source) else { return }
+  to.count = length(new)
+  let own = room([u8; 4], &to.arena.source) else { return }
+  own[0] = new[0]
+  to.view = own
+}
+
+// The caller has the buffer.
+fn over_a_room(to: &Box, bytes: &[u8]) -> [u8] {
+  let arena = stack(Arenas.Arena)
+  arena.over(&bytes)
+  let new = room([u8; 4], &arena.source) else { return "" }
+  return new
+}
+
+// It is memory of the system.
+fn from_the_system(by: &Pages.System, to: &Arenas.Arena) -> [u8] {
+  if not to.open(by = &by, first = 1 << 16) { return "" }
+  let new = room([u8; 4], &to.source) else { return "" }
+  return new
+}
+
+// What a list in a buffer had is over with it, and the other list stays.
+fn beside(to: &Box, other: &Lists.List([u8])) -> [u8] {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(room = stack([u8; 64]), next = &to.arena.source)
+  let new = room([u8; 4], &buffer.source) else { return "" }
+  let _ = other.push(to.view)
+  if length(new) == 4 { return to.view }
+  return other.get(0) else ""
+}
+
+example {
+  let box = stack(Box)
+  box.arena.over(stack([u8; 64]))
+  counted(to = &box)
+  box.count == 4 and length(box.view) == 4
+  length(over_a_room(to = &box, bytes = stack([u8; 64]))) == 4
+}

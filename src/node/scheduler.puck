@@ -5052,10 +5052,10 @@ positional fn follow(host: Host, node: &State) {
       host,
       if answer == 0 then "the file edit can be read again, and the worlds take edits from it"
           else if answer == 1
-          then "NOD19 the store has no file edit, so the worlds take no edits; start them with puckc run"
+          then "NOD35 the store has no file edit, so the worlds take no edits; start them with puckc run"
           else if answer == 2
-          then "NOD19 the file edit in the store does not name a plan for every world, so it is not taken; save a source file again"
-          else "NOD19 the file edit in the store could not be read, so the worlds take no edits for now; close other programs that use the game folder",
+          then "NOD35 the file edit in the store does not name a plan for every world, so it is not taken; save a source file again"
+          else "NOD35 the file edit in the store could not be read, so the worlds take no edits for now; close other programs that use the game folder",
     )
   }
   if answer != 0 { return }

@@ -62,6 +62,15 @@ export struct Source {
   /// Whether a block that moves as it grows stays as it was in its old place, as in an arena. A view of that can still
   /// be read then.
   keeps: bool = false
+  /// Whether a block that moves as it grows can give its old place to whoever asks next, as in a heap. An allocator
+  /// says so in the default of its member, where the checker reads it, and then refuses a view of the old place
+  /// (`E019`):
+  ///
+  ///     source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
+  ///
+  /// A source that says neither this nor [keeps] can be any, as the copy that a supply has. The checker refuses nothing
+  /// behind it.
+  frees: bool = false
   /// From how many bytes on a block usually grows where it lies, or zero where that is up to chance. A list with that
   /// much memory asks for little more than it needs, as nothing is copied. A reserve can still run out of ranges.
   stays_from: u64 = 0
