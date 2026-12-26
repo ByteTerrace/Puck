@@ -98,6 +98,6 @@ specific write with [`why`](../src/puckc/README.md#asking-why).
 
 Check the reported inputs before raising an iteration limit. A loop that
 makes no progress will fail again. Save the correction in the live run to
-[retry the tick](plan.md#a-tick-that-fails). A script still at `wait until`
-after 600 ticks can also appear in the end report. That wait suspends only
-the [script](lang.md#scripts).
+[retry the tick](plan.md#a-tick-that-fails). Asked for a
+[script](lang.md#scripts), `puckc why` says at which `wait` it is and since
+when. That wait suspends only the script.

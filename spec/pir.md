@@ -101,7 +101,8 @@ to the effect limits in §4.
 - For `shade` in `gpu` code, `sqrt sin cos exp fract` take one operand,
   `atan2 pow` take two and `smoothstep` takes three. Operands and result share one
   `float32` scalar or vector type. Angles use radians. `shade floor` and
-  `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value.
+  `shade nearest` saturate each lane to `i32` or `u32` and map NaN to the least value. The upper end is the greatest
+  `float32` that fits, 2147483520 or 4294967040.
 - `if` may omit `else` only without results. `guessed` marks a
   data-dependent branch and `mostly` a rare `else`. With `apart` the `else` stands behind
   the function, so that the first side needs no jump. A fragment `discard`
@@ -143,8 +144,8 @@ results supply bounds for the following checks.
 A pass that puts a constant or a narrower value in the place of an operand can
 leave such a claim in an arm that is dead there, as `y` = 0 does in
 `if y != 0 then x / y else x`. Later passes trust claims without looking at the
-condition, so the pass turns the `prove` into a constant within its bounds
-(`Edited.settle_claims`).
+condition, so the pass turns the `prove` into a constant within its bounds,
+or into 1 for a claim of nonzero whose lower bound is zero (`Edited.settle_claims`).
 
 - Fixed-point `sqrt` needs a nonnegative operand.
 - Integer and fixed-point divisors must be nonzero. For signed `div` and
@@ -153,12 +154,12 @@ condition, so the pass turns the `prove` into a constant within its bounds
   entry count. Both must be nonnegative.
 
 Unmarked integer `add`, `sub`, `mul` and `shl` assert that the result fits.
-The back end trusts this assertion. The interpreter checks it (`FIX06`).
+The back end trusts this assertion. The interpreter checks it.
 Lowering can drop `.sat` or `.wrap` when the result fits. Allow for rounding
 bias when sizing fixed products before scaling.
 
 The front end and interpreter check `neg`, `abs`, `round`, `floor` and the
-order of `clamp` bounds (`FIX04` or `FIX06`).
+order of `clamp` bounds.
 
 ### 3.4 Words that threads share
 

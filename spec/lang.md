@@ -114,7 +114,7 @@ Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves tak
 
 ## 3. Seats
 
-Inputs bound to `seat gamepad` share a command type. Use an array-free state
+Inputs bound to `seat gamepad` share a command type. Use a state
 struct that accepts all zeros at rest, or an array of optional records
 for several players. See [device mappings](input.md#7-devices-and-players)
 and [player transfers](#ports).
@@ -564,7 +564,8 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
   [memory ends](#functions-that-give-memory-back) and which views are kept. Functions that call back through the table
   [state a depth](#functions-that-call-themselves). Where they state formulas of the same
   parameters, a call through the table has the greatest of them. One past a depth that is counted ends the program, also before
-  an `else`.
+  an `else`. Where depths through a table are formulas, the step that chooses the function counts as a call too,
+  so they reach at most 32,768.
 - The table can be exported, also with functions that only its module can name. It cannot be exported if they take
   `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
 
@@ -766,7 +767,7 @@ the place or from what stands beside it. With neither, as in
 `sat` saturates one operation to the type bounds. Its operands must fit.
 It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` also a
 quotient and a `sqrt`. A `fixed64` has no `sat` (`T019`). Around a formula of `unit64` it rounds that and stops at the
-ends of the type before the rest goes on: `a * sat(w * 3)` is at most twice `a`.
+ends of the type before the rest goes on: `a * sat(w * 3)` is at most twice `a` in magnitude.
 A quotient and a root round inside of a formula. Where the ranges let one lie past
 [-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
 that can be next to 0: an `else` is for the divisor 0 alone. `sat(w / u)` gives the end of the type
@@ -867,8 +868,9 @@ The compiler needs that module among its inputs (`N004`) even though `hash` need
 Shaders cannot hash (`E003`).
 
 `rank(x)` returns a `u64` with the order of the type of `x`: `a < b` exactly when `rank(a) < rank(b)`. It takes integers of
-up to 64 bits, `fixed64`, `unit64`, `bool`, enums without payload, by their numbers, and open types. The least value of
-a signed type has rank 0. Wider integers, floats, flags, structs and views have none (`T011`): there a function
+up to 64 bits, `fixed32`, `fixed64`, `unit64`, `bool`, enums without payload, by their numbers, and open types. The least
+signed integer and the least `unit64` have rank 0, but not the least [`fixed64` or `fixed32`](arithmetic.md#3-integers).
+Wider integers, floats, flags, structs and views have none (`T011`): there a function
 needs a rule, which it can [take as a block](#a-block-that-a-call-can-leave-out). Shaders have no `rank` (`E003`).
 
 For a table of 2^k slots take the highest k bits. Only the high 32 bits are mixed.
@@ -919,9 +921,8 @@ const largest: u32 = {
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
-  Unequal fixed lengths give `R011`. For a variable length or more than
-  [32 bytes](../src/compiler/checker/wordwise.puck), comparison needs
-  `Views.equal` from std even without an import.
+  Unequal fixed lengths give `R011`. The compiler [may call](../src/compiler/checker/alike.puck)
+  `Views.equal` from std for this, so that module has to be among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another
@@ -976,7 +977,7 @@ Node entries must list all transitive raw modules and platform implementations i
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
-`pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`.
+`pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`. In the interpreter and in WebAssembly [no time passes](pir.md#36-steps-not-every-processor-has).
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
@@ -1026,7 +1027,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - Members may have [scripts](#scripts), hold arrays (making them non-copyable refs invalidated by removal or owner-input calls), and hold nested populations (one level deep, no scripts in inner members, `T048`).
 - Structs in state may hold populations (`Camp.army.Id`, `of: &Camp.army`; non-copyable whole, reset via `camps[i] = Camp()`; members may have scripts). Local populations (`var units: [Unit; ..=8]`) live on the stack with private ID type and no scripts (`T048`).
 - Functions accept populations by field name (`of: flock`, `of: &flock`). Handed blocks cannot add/remove in passed populations (`T036`).
-- Capacity is at most 131,072. Members cannot contain views. Cross-world
+- Capacity is at most 1,048,576. Members cannot contain views. Cross-world
   questions zero world-local IDs such as `Pond.fish.Id`.
 - See [pool migration](layout.md#3-pools-handles-generations) for resizing.
   `migrate` permits `add`, `remove`, `&flock[id]` and whole-population moves
@@ -1065,7 +1066,7 @@ the declared range. Lengths, ranges and constants cannot depend on the input. No
 ### Data
 
 `data book` in a world binds the input `book: [u8]` of an instance (`Reader(book = book)`) to a file or words that the
-player gives, such as a level or a font. It is read-only and the same on every tick, and empty if nothing is given.
+player gives, such as a level or a font. It is read-only and the same on every tick of a run, and empty if nothing is given.
 [Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
 of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
 
@@ -1091,6 +1092,8 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `where` clauses are proved at start and known until the first `wait` (pre-edit scripts breaking a tightened `where` do not start).
 - `wait n` suspends for `n` ticks (`n >= 1`). `wait n seconds` rounds to the
   nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
+  A module does not know its rate, so seconds are checked at 50,400 ticks each: they go up to 85,217, less than
+  a day (`R015`). Ticks go up to 4,294,967,295.
   `wait until c` starts testing next tick.
 - `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if the turn of `knock` is over). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
@@ -1249,7 +1252,8 @@ represent a valid `T` (`A003`), so a view starts empty even inside a struct.
 Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
 for how calls retain them.
 
-`room([T; n], &source, old)` resizes a view from the same source. It keeps
+`room([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
+that this gave, and neither a part of it nor other memory, such as a `stack` array. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
@@ -1315,12 +1319,13 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - Linear relations chain transitively and survive writes to intermediate names. Loop invariants hold if preserved across one iteration (including `break`/`continue` paths).
 - For `low <= high`, `low + (high - low) / 2` and nonnegative `(low + high) / 2` stay in `[low, high]` (and `< high` if `low < high`).
 - For `a, b >= 0`: `a / b`, `a % b`, `a >> n`, `a & b`, `a - b` are ≤ `a`; `a % b < b`; `(a & b) <= b`; `a / 2 < a` for `a > 0`; `(a * b) >> n <= b` when `a < 2ⁿ`.
-- Constant integer division obeys `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`; `>> 2` counts as `/ 4`).
+- For `x >= 0` and a constant `k > 0`: `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`; `>> 2` counts as `/ 4`).
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 References and fixed-length views bind as parameters or inferred locals.
-Views can nest in structs within views. State, inputs, cells and foreign
-calls exclude views. [Constant tables](#built-ins) can supply static views.
+Views can nest in structs within views. State, cells, foreign calls and
+inputs exclude views, except an input that takes [data](#data) and what an array of a [port](#ports) shows.
+[Constant tables](#built-ins) can supply static views.
 
 Local buffers cannot escape through returns, stores or calls (`E011`).
 Memory that an [arena](../src/std/memory/arenas.puck) or a
@@ -1475,7 +1480,8 @@ makes the same inputs on every machine:
   what the code names. An element of a view can be any number of its type.
 
 In each of them a struct's `where` holds, so do not ask for it again. If fewer than 32 can be
-made, the block fails (`X004`). Steps of the interpreter say what is quick, so coverage does not
+made, the block fails (`X004`), except where all that there are were tried.
+Steps of the interpreter say what is quick, so coverage does not
 hang on the speed of the machine. Where these run out, the machine code goes on alone, and for a
 block without any `check` says after how many inputs it stopped.
 [Machine trials](../src/compiler/trial_code.puck) run
@@ -1667,7 +1673,8 @@ type that fits, which no numbers of one type can show. It can also ask what no c
 something else uses a part of the expression, or what is known of a value.
 
 - The names stand in brackets behind the name of the block, without a type. One with `: const` is
-  a constant. The left side has each name that the rest of the line uses.
+  a constant. There is room for 11 constants and 15 values in a block, whose lines can share them. The left side has
+  each name that the rest of the line uses.
 - What is made of constants alone is worked out exactly. A rule whose result does not fit its type
   does not hold there.
 - What an operator joins on the left side is of one type. The right side joins only what is of one
