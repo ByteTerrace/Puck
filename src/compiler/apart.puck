@@ -1033,6 +1033,7 @@ export positional fn is_ordered(op: Pir.Op) -> bool {
       or op == .call_pointer
       or op == .split
       or op == .enabled_state
+      or op == .pause
       or op == .processor
 }
 

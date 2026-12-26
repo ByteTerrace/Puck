@@ -56,6 +56,7 @@ export enum Does: u8 {
   look_up = 40    /// Takes a byte from a table of 16.
   pack = 41       /// Puts chosen elements of a block side by side.
   rank = 42       /// Gives a word that has the order of the values of a type.
+  rest = 43       /// Lets a little time pass, for a thread that waits for another.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -151,6 +152,7 @@ export const rows: [Row] = [
     is = BuiltIn(does = .swap_if, op = .exchange_if, takes = 4, is_raw = true),
   ),
   Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
+  Row(text = "pause", is = BuiltIn(does = .rest, op = .pause, takes = 0)),
   Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
   Row(text = "sha256_rnds2", words = "hgdc feba words", is = BuiltIn(does = .ask, op = .sha_rounds, takes = 3)),
   Row(text = "sha256_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha_first, takes = 2)),

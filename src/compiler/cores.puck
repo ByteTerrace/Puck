@@ -407,6 +407,7 @@ const rows: [Row] = [
   (0, 0x70, 0x7F, .always, asks, (1, ends), (1, branches)),
   (0, 0xE3, 0xE3, .always, cx_in, (1, ends, 1, 2), (1, branches, 1, 2)),
   (1, 0x80, 0x8F, .always, asks, (1, ends), (1, branches)),
+  (0, 0x90, 0x90, .high, nothing, (65, one, 65), (64, one, 64)),
   (0, 0x90, 0x90, .always, nothing, (0, 0), (0, 0)),
   (0, 0xCC, 0xCC, .always, nothing, (0, 0), (0, 0)),
   (1, 0x1F, 0x1F, .always, nothing, (0, 0), (0, 0)),

@@ -69,6 +69,7 @@ positional fn is_wall(o: Operations.Operation) -> bool {
       or c == .atomic
       or c == .parameters
       or c == .enabled_state
+      or c == .pause
       or c == .buffer
 }
 

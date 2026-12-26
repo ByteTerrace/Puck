@@ -12,14 +12,14 @@ struct Needed { steps: &[bool] values: &[bool] open: Lists.List(u32) }
 /// Whether the step [at] by itself does more than to give numbers ([does_more]).
 export positional fn acts(c: &Edited.Code, at: u32) -> bool { return does_more(c.step(at)) }
 
-/// Whether [step] by itself does more than to give numbers: it writes, orders memory, ends the program, or may run for
+/// Whether [step] by itself does more than to give numbers: it writes, orders memory, lets time pass, ends the program, or may run for
 /// ever, which a caller sees since its turn does not come. A proved division ends.
 export positional fn does_more(step: Pir.Step) -> bool {
   let op = step.op
   return op.within(.store, .exchange_if)
       or op.within(.call, .split)
       or op == .discard
-      or op == .fault
+      or op.within(.pause, .fault)
       or op == .leave
       or (op == .loop and step.number == 0)
 }

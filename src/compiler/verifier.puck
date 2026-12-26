@@ -94,6 +94,7 @@ const sorts: [Sort] = [
   (.split, "split", .nothing, false),
   (.branch, "if", .nothing, true),
   (.loop, "loop", .nothing, true),
+  (.pause, "pause", .node, false),
   (.fault, "fault", .memory, false),
   (.yield, "yield", .nothing, true),
   (.next, "next", .nothing, true),

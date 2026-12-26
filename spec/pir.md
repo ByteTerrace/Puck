@@ -191,6 +191,7 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = sha256.msg1 %a, %b` | add σ0 of next word (`%b[0]` after last) |
 | `%x = sha256.msg2 %a, %b` | add σ1 of `%b[2]`, `%b[3]`, then first two results |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
+| `pause` | nothing: a little time passes, for loops that wait for another thread (interpreter, WebAssembly: no time) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
 | `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |
 

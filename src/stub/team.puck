@@ -153,7 +153,7 @@ positional fn drain(word: ptr, hurries: bool) {
   while seen(word) != 0 unbounded {
     if hurries and load(u64, address(first)) != nothing { until = hurry(from = 1, to = places, until = until) }
     sat(turns += 1)
-    if turns < 1000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
+    if turns < 2000 { rest() } else { Os.sleep_ms(milliseconds = 0) }
   }
 }
 
@@ -270,12 +270,6 @@ fn opened(word: ptr, last: u32) -> u32 {
   return load(u32, word)
 }
 
-// Lets some 50 ns pass without touching memory that others write: divisions that each wait for the one before.
-fn rest() {
-  let own = stack(16)
-  store(u64, own, 3)
-  let by = max(load(u64, own), 1)
-  var left: u64 = greatest(u64)
-  for turn in 0..8 { left = (left / by) | 0x8000000000000000 }
-  store(u64, own + 8, left)
-}
+// Lets a few 10 ns pass without touching memory that others write. A thread beside this one on its core has all of it
+// meanwhile.
+fn rest() { pause() }

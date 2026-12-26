@@ -768,6 +768,8 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
     }
     // There is no processor to ask: code that does takes the way without its instructions.
     processor, enabled_state { set_nothing(&w, step) }
+    // Nobody waits there for another thread.
+    pause {}
     // The processor says that it does not have them, so only a test asks for these.
     sha_rounds { by_whole(&w, step, "sha_rounds") }
     sha_first { by_whole(&w, step, "sha_first") }

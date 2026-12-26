@@ -406,10 +406,11 @@ export enum Form: u16 {
   whole_shortened_half = 350
   whole_store_word = 351
   whole_store_half = 352
+  pause = 353
 }
 
 /// How many forms have a name. Behind them stand those of [Operations.Vector], for 16 bytes and for 32 each.
-export const named: u32 = 353
+export const named: u32 = 354
 
 positional struct Named { form: Form text: [u8] }
 
@@ -863,7 +864,8 @@ const texts: [Named] = [
   (.whole_shortened_word, "extracti128.32 x a 1; punpckldq.16 x a x; movq d x"),
   (.whole_shortened_half, "extracti128.32 x a 1; punpcklwd.16 x a x; movd.4 d x"),
   (.whole_store_word, "extracti128.32 x b 1; punpckldq.16 x b x; movq a x"),
-  (.whole_store_half, "extracti128.32 x b 1; punpcklwd.16 x b x; movd.4 a x")
+  (.whole_store_half, "extracti128.32 x b 1; punpcklwd.16 x b x; movd.4 a x"),
+  (.pause, "pause.4")
 ]
 
 // By [Operations.Vector] the text for 16 bytes and the one for 32.

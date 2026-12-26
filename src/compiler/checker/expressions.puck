@@ -4247,6 +4247,13 @@ positional fn native(
       return Addresses.loaded(&c, bytes_at(&c, argument(&c, node, 1)), type, from, node)
     }
     store { return stored(&c, first, node) }
+    rest {
+      let above = c.kind(wrap(node - 1))
+      if above != .Call and above != .Value { return TellTypes.no_value(&c, node) }
+      c.leaves_simulation()
+      let _ = c.draft.code.append(Pir.Step(op = of.op), c.draft.code.no_values(), c.draft.code.no_values(), c.draft.region)
+      return Checking.Found()
+    }
     address { return address(&c, first, node) }
     claim { return claimed(&c, first, node) }
     share {

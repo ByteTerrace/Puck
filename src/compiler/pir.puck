@@ -252,13 +252,14 @@ export enum Op: u8 {
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
   loop = 119
-  fault = 120             /// Ends the program with the message at an address.
-  yield = 121             /// Ends a region of a [Op.branch] with its results.
+  pause = 120             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 121             /// Ends the program with the message at an address.
+  yield = 122             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 122
-  leave = 123             /// Ends the function with its results.
+  next = 123
+  leave = 124             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 124
+  rank = 125
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.

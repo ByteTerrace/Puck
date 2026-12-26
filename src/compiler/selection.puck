@@ -4133,6 +4133,10 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     s.add(Operations.Operation(code = .arithmetic, kind = .bool, op = .bits_or), [s.one(value)], [first, second])
     return
   }
+  if op == .pause {
+    s.add(Operations.Operation(code = .pause), [], [])
+    return
+  }
   if op == .fault {
     s.memory(Operations.Operation(code = .fault), [], s.address_at(a), 0, [])
     return

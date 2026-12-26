@@ -232,6 +232,7 @@ export const all: [Row] = [
   ("split", .split, " @, v, v, z", .half_word, "ph1"),
   ("if", .branch, "a vT", .listed, "b"),
   ("loop", .loop, "LT", .listed, "."),
+  ("pause", .pause, "", .nothing, ""),
   ("fault", .fault, " v", .nothing, "p"),
   ("yield", .yield, "S", .nothing, "."),
   ("next", .next, "Sw", .nothing, "."),
