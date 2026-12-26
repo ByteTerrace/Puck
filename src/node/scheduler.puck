@@ -232,6 +232,7 @@ state {
   work: u32 = 0    // Wake counter for the worker thread.
   control: Control = .run
   unshown: Refusals.Why = .none  // What the player is told when run ends with code 4: a display error or a stopped world.
+  unplayed: Refusals.Why = .none  // The same for a replay in bytes whose world was refused, unless something else came.
   ended: u32 = 0   // How many of the worker, platform, save and sound threads have exited or failed to start.
   saver: Saver
   agreed: bool = false  // The resumed worlds are known to be of one instant; no world ticks before that.
@@ -2527,13 +2528,14 @@ positional fn waits_for_edit(w: &World) -> bool { return w.state == .stopped and
 
 // Decides whether the node ends without being asked to, also after a world has stopped. Nothing else decides this.
 //
-// - A run of a fixed number of ticks, or of a replay, ends once no world is left to take them.
+// - A run of a fixed number of ticks, or of a replay as a text, ends once no world is left to take them. So does one of
+//   replays in bytes if a world of them was refused. Else the last tick stays in the window.
 // - An author who runs the worlds (`puckc run`) edits them: the node waits for the edit of a stopped world, even if no
 //   other world ticks.
 // - A player cannot go on without the world in the window: the node saves every world and ends with a message.
 // - A server has no window: its other worlds go on.
 positional fn ends_by_itself(node: &State) -> bool {
-  if counted() != 0 or replays() { return not node.plays() }
+  if counted() != 0 or replays() or node.unplayed != .none { return not node.plays() }
   if follows() {
     if node.plays() { return false }
     let all = stack(AtomicBitSets.Walk)
@@ -3673,6 +3675,8 @@ positional fn first_plan(host: Host, node: &State, w: &World) {
   }
   w.until = 0
   if not w.unwhole { w.refused = true }
+  // Whoever gave the replay waits for this world alone.
+  if w.row != 0 and not Views.is_zero(of = w.replay) { node.unplayed = why }
   if not resumes {
     refuse_prepare(host, &w, w.offer.plan, why)
   } else if passing {
@@ -4190,7 +4194,8 @@ positional fn hear_people(node: &State, now: u32) {
 }
 
 /// Runs all worlds listed in [boot] until shutdown (`spec/abi.md` §1). Returns `0` on clean exit, `4` on fatal display
-/// failure or after the world in the window stopped, or `5` on host-table mismatch (ABI01) or startup failure.
+/// failure, after the world in the window stopped or if the world of a replay in bytes was refused, or `5` on
+/// host-table mismatch (ABI01) or startup failure.
 export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   if not Bytes.equal(a = host, b = address(host_interface_hash), count = 32) { return 5 }  // ABI01: host log is unusable.
   Shared(address(shared)).boot = boot
@@ -4257,6 +4262,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   }
   save_last(host, &node)
   store(ptr, quit + 8, null)
+  if node.unshown == .none { node.unshown = node.unplayed }
   if node.unshown == .none { return 0 }
   // Log what the player is told last so the launcher can show it without a console.
   log(host, explained(node.unshown, stack([u8; 512])))

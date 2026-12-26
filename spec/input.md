@@ -595,7 +595,8 @@ without a state, each has the machine say its own.
 
 Other rules do not make a replay worthless, since what players do means something with them too. They bring the play
 elsewhere, and the first `holds` that is not so tells it, with those before it that were. A world never refuses a text for
-its rules, and refuses bytes only if they fit its seats and ports no more.
+its rules, and refuses bytes only if they fit its seats and ports no more. Then the launch ends with another code than 0
+and tells the player why, as for a wrong line of a text.
 
 - **Who watches a replay** gets it as it was. If the store [leads from the rules](release.md#the-code-of-a-plan) that the replay names to a plan, the launcher
   plays with that and not with the one of the release, so a new release breaks no replay whose plan is still kept. Else it

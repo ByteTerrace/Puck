@@ -5,6 +5,7 @@
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them.
 raw module Watched
+import Identities
 import KeptDigests
 import Lists
 import Os
@@ -26,7 +27,9 @@ seed 7
 
 // A replay that is watched: its name, and whether the launcher takes it.
 positional struct Try { name: [u8] is_taken: bool }
-const tries: [Try] = [("junk", false), ("cut", false), ("text", true), ("left", true), ("dungeon", true)]
+const tries: [Try] = [
+  ("junk", false), ("cut", false), ("text", true), ("left", true), ("dungeon", true), ("unfit", false)
+]
 
 /// Tries it with a store of its own under the checkout at [home]. Says what went wrong, and returns whether nothing
 /// did.
@@ -50,12 +53,17 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   let folder = m.room.joined([root, "/files/"])
   Shell.make_folders(folder)
   let left = recorded(&m, told.used(), "left")
+  // The launcher reads how a tick is cut, and only the node what it says: here the first one is the ninth.
+  let unfit = m.room.copy(left)
+  let first = size(Identities.ReplayHead)
+  if first < length(unfit) { unfit[first] = 9 }
   let all = stack([
     m.room.joined(["no replay, but what somebody wants kept"]),
     left[0..length(left) - min(length(left), 5)],
     text,
     left,
-    recorded(&m, told.used(), "dungeon")
+    recorded(&m, told.used(), "dungeon"),
+    unfit
   ])
   if left == "" or all[4] == "" { return "the worlds recorded nothing" }
   if play(&m, home, m.room.joined([root, "/own"]), false, stack(Lists.List(u8))) != 0 {
