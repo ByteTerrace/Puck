@@ -34,6 +34,27 @@ export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) 
   }
 }
 
+/// The same of memory that a source gave which has it from a local buffer.
+export positional fn lent(c: &Checking.Checking, node: u32) {
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let at = c.tree.span(node)
+  b.tell(
+    .E011,
+    at.start,
+    at.end,
+    "Memory from a source over a local `stack` buffer may be left behind when the function returns",
+    "",
+    "",
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The allocator hands out parts of the buffer, which ends when this function returns.\nhelp: Take the memory from a source that the caller has, or copy the elements into storage of the caller.",
+  )
+  if c.kind(node) != .Function { b.more(at.start, at.end, "\nplaceholder: ") }
+}
+
 /// The same bits that prove a call can keep a view identify the source parameter and how far through it the view lies.
 export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checking.Tie) {
   let to = c.functions.get(one.by) else { left(&c, one.node, .called) return }
@@ -84,8 +105,9 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
 }
 
 /// How a view is used that shows nothing any more: something is read or written through it or it is handed on, it is
-/// given as the result, or the function that is called reads through one that it finds in what it is given.
-export enum Late: u8 { through = 0 given = 1 inside = 2 }
+/// given as the result, or the function that is called reads through one that it finds in what it is given. Or it is no
+/// use: memory from a source over a local buffer is left behind.
+export enum Late: u8 { through = 0 given = 1 inside = 2 lent = 3 }
 
 /// Tells that [node] uses the view [name] after the call [by] gave its memory back, or calls the function [name] that
 /// uses the one that it finds at [place]. What memory shows is known by what all functions tell of it, so where an

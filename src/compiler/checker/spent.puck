@@ -261,7 +261,7 @@ struct Called {
 struct Within { from: u32 at: u32 is_late: bool }
 
 // What a call gives as the number [leaf] of its result, or [by] into that, which is [value], or what a function gives.
-struct Got { leaf: u32 value: u32 = nowhere by: u32 = 0 set: u64 = 0 at: u32 = 0 over: u32 = 0 }
+struct Got { leaf: u32 value: u32 = nowhere by: u32 = 0 set: u64 = 0 at: u32 = 0 over: u32 = 0 row: u32 = 0 }
 
 // Something wrong: the row where a view is used, the one that ended it, and the name of the view, or of the function
 // that reads it at [from].
@@ -4643,6 +4643,7 @@ positional fn note_reads(c: &Checking.Checking, w: &Work, like: Checking.Told, a
 }
 
 positional fn note_row(c: &Checking.Checking, w: &Work, one: Checking.Told) {
+  if of_bare(&c, &w, one) { return }
   let hash = hash_of(one)
   let slot = hash % max(length(w.read_heads), 1)
   var next = w.read_heads[slot] else 0
@@ -5615,7 +5616,24 @@ positional fn told_at(w: &Work, one: Checking.Told, hash: u32) -> u32 {
 }
 
 // Notes [one] for those who call this function, once, and together with what is said of places near it.
+// Whether [one] is said of a parameter that is an address by itself. Callers hear of that only where it is put, as an
+// allocator is handed its memory by one: who takes one answers for all else.
+positional fn of_bare(c: &Checking.Checking, w: &Work, one: Checking.Told) -> bool {
+  if is_bare_key(&c, &w, one.into.key) { return true }
+  if not is_bare_key(&c, &w, one.from.key) { return false }
+  return one.does != .shows or one.from.deep != 0 or one.into.deep != 1 or one.into.key >= Checking.result_key
+}
+
+positional fn is_bare_key(c: &Checking.Checking, w: &Work, key: u32) -> bool {
+  if key >= Checking.result_key { return false }
+  let own = c.functions.get(w.function) else { return false }
+  let param = c.params.get(own.params.at + key / Checking.most_leaves) else { return false }
+  let is = c.row(leaf_type(&c, given_type(&c, param), key % Checking.most_leaves)).is
+  return is.form == .plain and is.kind == .ptr
+}
+
 positional fn tell(c: &Checking.Checking, w: &Work, one: Checking.Told) {
+  if of_bare(&c, &w, one) { return }
   let hash = hash_of(one)
   if one.mask == 0 {
     if told_at(&w, one, hash) == nowhere { add_told(&c, &w, &w.tells, one, hash) }
@@ -6153,7 +6171,7 @@ positional fn act(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
       let by = over(&w, one.from)
       let from = w.leads[one.from] else { return }
       if by != 0 { wrong(&c, &w, by, one.by, .given, Checking.Spot(), cause_of(&c, &w, by, from.set)) }
-      put(&c, &w.answers, Got(leaf = one.to, set = from.set, at = from.at, over = by))
+      put(&c, &w.answers, Got(leaf = one.to, set = from.set, at = from.at, over = by, row = w.at))
       keep_held(&c, &w, whole(&w, from.set))
     }
     joins, moved, left, lent, out, passed, within, ended, called, returned { }
@@ -6579,6 +6597,94 @@ positional fn note_there(c: &Checking.Checking, w: &Work, one: Cell, during: boo
   note_view(&c, &w, into, one, during)
 }
 
+// ---- Memory of a buffer behind a source
+
+// Notes that something of [set] was taken from a source over a buffer of this function, and is left behind by the row
+// [at], or by one that is not known.
+positional fn leaves(c: &Checking.Checking, w: &Work, set: u64, at: u32) {
+  let left = stack(PlaceSets.walk(known(&w, whole(&w, set))))
+  while w.sets.next(&left) bound nowhere {
+    let one = w.thing(left.at)
+    if one.sort != .taken { continue }
+    let pools = stack(PlaceSets.walk(known(&w, one.from)))
+    while w.sets.next(&pools) bound nowhere {
+      // The source leads to its allocator, or by a place in that to one that is not known, which is that itself.
+      let pool = w.thing(pools.at)
+      let place = if is_shown(pool) then Place(of = pool.of, at = pool.at) else place_at(&w, pools.at, 0)
+      let is_lent = over_buffer(&c, &w, place) else false
+      if is_lent { note_lent(&c, &w, at) }
+    }
+  }
+}
+
+positional fn note_lent(c: &Checking.Checking, w: &Work, at: u32) {
+  if any(for one in w.wrong.used() { one.how == .lent and one.at == at }) { return }
+  let none_from = Checking.Spot()
+  put(&c, &w.wrong, Wrong(at = at, by = at, name = 0, how = .lent, from = none_from, since = Checking.Fact()))
+}
+
+// Whether the allocator at [from] has memory in a buffer that this function made, itself or in the one behind it.
+positional fn over_buffer(c: &Checking.Checking, w: &Work, from: Place) -> bool depth 4 bound Views.most {
+  let held = w.thing(from.of)
+  if held.sort != .own { return false }
+  let own = allocator_at(&c, held.type, from.at)
+  if own.bytes == 0 { return false }
+  var next = chain_of(&w.now, from.of).first
+  while next != 0 bound nowhere {
+    let cell = w.now.cells.get(next - 1) else { break }
+    next = cell.next
+    if cell.at < own.at or cell.at - own.at >= own.bytes { continue }
+    let left = stack(PlaceSets.walk(known(&w, cell.set)))
+    while w.sets.next(&left) bound nowhere {
+      let to = place_at(&w, left.at, cell.far)
+      if to.of == from.of { continue }
+      if is_buffer(w.thing(to.of)) { return true }
+      let is_lent = over_buffer(&c, &w, to) else false
+      if is_lent { return true }
+    }
+  }
+  return false
+}
+
+// Whether the function made [one] and it is a row of numbers, of which nothing says a type.
+positional fn is_buffer(one: Thing) -> bool { return one.sort == .own and one.type == 0 }
+
+// Whether the view [one] in what a parameter shows, [held], is an address that an allocator there has of a buffer.
+positional fn lies_over(c: &Checking.Checking, w: &Work, held: Thing, one: Cell) -> bool {
+  if allocator_at(&c, held.type, one.at).bytes == 0 { return false }
+  let is = c.row(member_at(&c, held.type, one.at)).is
+  if is.form != .plain { return false }
+  let left = stack(PlaceSets.walk(known(&w, one.set)))
+  while w.sets.next(&left) bound nowhere { if is_buffer(w.thing(place_at(&w, left.at, 0).of)) { return true } }
+  return false
+}
+
+// Where in a struct of some type the outermost struct lies that has a source of its own and the byte at [at], and its bytes, or 0
+// if there is none.
+struct Allocator { at: u32 = 0 bytes: u32 = 0 }
+
+positional fn allocator_at(c: &Checking.Checking, type: u32, at: u32) -> Allocator {
+  if at >= anywhere { return Allocator() }
+  var own = type
+  var far = at
+  for _ in 0..Checking.most_nested {
+    if own == 0 { return Allocator() }
+    let is = c.row(own).is
+    if is.form == .array {
+      far = far % max(Records.stride(&c, is.of), 1)
+      own = is.of
+      continue
+    }
+    if any(for one in c.members(own) { Loans.is_source(&c, one.type) }) {
+      return Allocator(at = sat(at - far), bytes = c.row(own).bytes)
+    }
+    let there = inside(&c, own, far)
+    own = there.type
+    far = sat(far - there.at)
+  }
+  return Allocator()
+}
+
 // Notes for each thing of [set] that a view at [into] shows it, [far] behind where that begins, as far as those know it
 // who call this function. That it is what was there before counts only if it [is_new].
 positional fn note_set(
@@ -6653,6 +6759,7 @@ positional fn note_spared(c: &Checking.Checking, w: &Work, into: Checking.Spot, 
 
 // Notes what holds when the function returns.
 positional fn note_all(c: &Checking.Checking, w: &Work) {
+  for one in w.answers.used() { leaves(&c, &w, one.set, one.row) }
   for one in w.answers.used() {
     note_set(&c, &w, Checking.Spot(key = Checking.result_key | one.leaf, at = one.at), one.set, 0, 0, true, false)
   }
@@ -6663,12 +6770,15 @@ positional fn note_all(c: &Checking.Checking, w: &Work) {
       let into = Checking.Spot(key = own.of, deep = 1, at = one.at)
       if one.is_new { note(&c, &w, Checking.Told(does = .renews, into = into, when = one.when)) }
       if w.now.ended != 0 and one.over == 0 { note_spared(&c, &w, into, one) }
+      leaves(&c, &w, one.set, one.put_at)
+      if lies_over(&c, &w, own, one) { note_lent(&c, &w, one.put_at) }
       note_view(&c, &w, into, one, false)
     } else if is_shown(own) and w.thing(own.of).sort == .param {
       // What the place showed before counts no more if it is another view now.
       if let there = w.now.cells.get(cell_at(&w.now, own.of, own.at)) {
         if not w.sets.has(w.sets.both(whole(&w, there.set), beside(&w, there)), one.of) { continue }
       }
+      leaves(&c, &w, one.set, one.put_at)
       note_view(&c, &w, Checking.Spot(key = w.thing(own.of).of, deep = 2, at = own.at, within = one.at), one, false)
     }
   }
@@ -6946,6 +7056,12 @@ export positional fn go(c: &Checking.Checking, at: u32, round: u32, last: bool) 
       let here = row_at(&w, one.at)
       let from = if one.how == .inside then place_named(&c, one.name, one.from) else ""
       let name = if one.how == .inside then (c.functions.get(one.name) else own).name else one.name
+      if one.how == .lent {
+        let node = if one.at == 0 or here.node == 0 then own.node else here.node
+        TellFlow.lent(&c, node)
+        if c.goes_on() { c.stop(.fault, node) }
+        continue
+      }
       let by = row_at(&w, one.by)
       if by.goes == .made {
         TellFlow.made_again(&c, here.node, by.node, name, from)

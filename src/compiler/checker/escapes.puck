@@ -320,6 +320,7 @@ export positional fn note(c: &Checking.Checking) {
   for _ in c.blocks.used() { c.kept.push(&c.insides, 0) }
   put(&c, .out, n.elsewhere, 0)
   var nth: u32 = 0
+  let opens_one = any(for one in c.params_of(own.params) { is_allocator(&c, one.type.type) })
   for k in 0..own.params.count {
     let param = c.params.get(own.params.at + k) else { break }
     let count = if Handed.is_one(&c, param.type.type) then 0 else Records.leaves(&c, param.type.type).count
@@ -330,6 +331,10 @@ export positional fn note(c: &Checking.Checking) {
         put(&c, .lent, value, param.lent)
         if is_address(&c, value) { tell(&c, .param, value, Spent.key(k, one), 0) }
       }
+    } else if c.row(param.type.type).is.form == .plain and opens_one {
+      // An address by itself shows nothing, but an allocator is handed its memory by one.
+      let value = code.params(0)[nth] else nowhere
+      if value != nowhere and is_address(&c, value) { tell(&c, .param, value, Spent.key(k, 0), 0) }
     }
     nth = sat(nth + count)
   }
@@ -359,6 +364,12 @@ export positional fn note(c: &Checking.Checking) {
   let row = &c.functions.used()[c.function] else { return }
   row.flows = Spans.since(at = from, end = c.flows.count)
   Loans.open(&c, &row, lends, n.stacks, n.next)
+}
+
+// Whether [type] shows a struct that has a source of its own.
+positional fn is_allocator(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return is.form == .reference and any(for one in c.members(is.of) { Loans.is_source(&c, one.type) })
 }
 
 positional fn is_address(c: &Checking.Checking, value: u32) -> bool {
