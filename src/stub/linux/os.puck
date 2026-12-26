@@ -98,6 +98,7 @@ foreign sysv "libc.so.6" {
   ) -> i32 as "pthread_create" version "GLIBC_2.34"
   fn sys_pthread_detach(thread: u64) as "pthread_detach" version "GLIBC_2.34"
   fn sys_pthread_self() -> u64 as "pthread_self" version "GLIBC_2.2.5"
+  fn sys_sched_getcpu() -> i32 as "sched_getcpu" version "GLIBC_2.6"
   fn sys_pthread_kill(thread: u64, signal: i32) -> i32 as "pthread_kill" version "GLIBC_2.34"
   fn sys_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
   fn sys_sigaction(signal: i32, action: ptr, before: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
@@ -772,7 +773,7 @@ export fn cores() -> u32 in 1.. {
   let firsts = stack([u64; most_threads / 64])
   for thread in 0..most_threads {
     if (own[thread / 64] >> (thread % 64)) & 1 == 0 { continue }
-    let first = first_beside(thread)
+    let first = first_beside(thread = thread)
     firsts[first / 64] = firsts[first / 64] | (1 << (first % 64))
   }
   return max(sum(for word in firsts { popcount(word) }), 1)
@@ -785,8 +786,8 @@ export fn threads() -> u32 in 1.. {
   return max(sum(for word in own { popcount(word) }), 1)
 }
 
-// Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
-positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
+/// Returns the first hardware thread of the core of [thread], or [thread] where the kernel does not say.
+export fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_threads {
   let path = stack([u8; 80])
   let w = stack(Texts.Writer(to = path))
   w.write("/sys/devices/system/cpu/cpu")
@@ -805,6 +806,9 @@ positional fn first_beside(thread: u32 in 0..most_threads) -> u32 in 0..most_thr
   }
   return if first < most_threads and got != 0 then first else thread
 }
+
+/// Returns the hardware thread that the calling thread runs on now.
+export fn processor() -> u32 { return u32(max(sys_sched_getcpu(), 0)) }
 
 /// Returns what tells this thread from the others of the process. It asks libc and not the kernel, because every tick
 /// of a world asks ([Faults.run_tick]).

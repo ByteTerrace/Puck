@@ -548,6 +548,10 @@ export fn cores() -> u32 in 1.. { return max(count_cores(), 1) }
 /// The same: a page is told of threads alone.
 export fn threads() -> u32 in 1.. { return cores() }
 
+/// A page is not told which threads share a core, nor where one runs: all seem to be on the first.
+export fn first_beside(thread: u32) -> u32 { return thread }
+export fn processor() -> u32 { return 0 }
+
 /// The number of the thread.
 export fn thread_id() -> u64 {
   let here = stack([u64; 1])

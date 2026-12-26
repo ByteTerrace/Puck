@@ -1,0 +1,13 @@
+// A world whose tick is a loop that several cores can share ([InstantsWork]).
+module Split
+import InstantsWork
+
+const count: u32 = 256
+state { all: [u64; count] }
+tick { for i in 0..count { all[i] = InstantsWork.worked(x = all[i] ^ i, turns = 470) } }
+
+world split {
+  rate 60
+  Split()
+  budget { cpu 256 KiB, gpu 1 MiB }
+}
