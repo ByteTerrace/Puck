@@ -30,7 +30,7 @@ export enum Refusal: u32 {
   /// Local store could not read or store a required object; inspect the failure that ContentStore recorded.
   store = 211
   /// First-install manifest stub digest does not match the pinned launcher digest.
-  other_stub = 230
+  other_host = 230
   /// Head digest matches the manifest already installed.
   known = 255
 }
@@ -41,8 +41,8 @@ export struct Manifest {
   parent: [u8; 32]
   /// Raw role and object lines listing artifacts required by the release.
   listed: [u8]
-  /// Launcher digest for this platform when [has_stub] is `true`.
-  stub: [u8; 32] has_stub: bool
+  /// Launcher digest for this platform when [has_host] is `true`.
+  host: [u8; 32] has_host: bool
   /// Signer certificate digest and the signed manifest prefix slice.
   signer: [u8; 32] signed: [u8] signature: [u8; P384.signature_bytes]
 }
@@ -176,8 +176,8 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
     if not Views.is_less(a = previous, b = name) { l.refuse(.unsorted) }
     previous = name
     if key == "stub " and name == Os.system {
-      m.stub = hash
-      m.has_stub = true
+      m.host = hash
+      m.has_host = true
     }
   }
 }
@@ -249,7 +249,7 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   if not Texts.read_hex(text = parent, to = m.parent) { l.refuse(.hash) }
   if m.sequence == 0 or (m.sequence == 1) != Views.is_zero(of = m.parent) { l.refuse(.parent) }
   let lines = l.after.rest
-  m.has_stub = false
+  m.has_host = false
   l.roles(key = "stub ", m = &m)
   l.roles(key = "node ", m = &m)
   l.roles(key = "world ", m = &m)

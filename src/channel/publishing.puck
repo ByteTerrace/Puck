@@ -139,7 +139,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
       let one = &products[i] else { break }
       if stamping.stamps and one.kind == "stub" and one.name == "win" {
         let was = given[i] else { break }
-        one.bytes = p.stub(&m, &parent, parent_name, was.bytes, &stamping) else { return false }
+        one.bytes = p.host(&m, &parent, parent_name, was.bytes, &stamping) else { return false }
       }
       let hash = stack([u8; 32])
       Sha256.hash(data = one.bytes, out = hash)
@@ -284,22 +284,22 @@ positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
 
 // ---- The Windows stub
 
-/// Whether [stub] may be released for [platform]: it must not have the test root, whose private key is no secret, and
+/// Whether [host] may be released for [platform]: it must not have the test root, whose private key is no secret, and
 /// one for Windows needs a manifest and a version to stamp. Says why not.
-export positional fn may_release(m: &Shell.Shell, platform: [u8], stub: [u8]) -> bool {
-  if Keys.has_test_root(stub) {
+export positional fn may_release(m: &Shell.Shell, platform: [u8], host: [u8]) -> bool {
+  if Keys.has_test_root(host) {
     return refused("REL22 the stub has the public test root. Link it with the owner's root (`src/stub/root.puck`)")
   }
-  if platform == "win" and stamped(&m, stub, "", "") == none {
+  if platform == "win" and stamped(&m, host, "", "") == none {
     return refused("REL24 the stub is no program of `puckc link` with `--product`, `--company` and `--version`")
   }
   return true
 }
 
-/// [stub] without a signature, and with [version] and [text] unless [version] is empty.
-export positional fn stamped(m: &Shell.Shell, stub: [u8], version: [u8], text: [u8]) -> [u8]? {
+/// [host] without a signature, and with [version] and [text] unless [version] is empty.
+export positional fn stamped(m: &Shell.Shell, host: [u8], version: [u8], text: [u8]) -> [u8]? {
   let told = stack(Texts.Writer)
-  let made = Pe.stamp(file = stub, version = version, text = text, from = &m.room.from, told = &told) else {
+  let made = Pe.stamp(file = host, version = version, text = text, from = &m.room.from, told = &told) else {
     return none
   }
   return made
@@ -307,7 +307,7 @@ export positional fn stamped(m: &Shell.Shell, stub: [u8], version: [u8], text: [
 
 // The Windows stub for the release behind [parent]. If only the version and the signature would differ from the one
 // before, that one stays, since a new one has every player start anew.
-positional fn stub(
+positional fn host(
   p: &Publisher,
   m: &Shell.Shell,
   parent: &Release.Manifest,

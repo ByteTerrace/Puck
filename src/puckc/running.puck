@@ -126,7 +126,7 @@ export struct Run {
   home: [u8]
   out: [u8]
   objects: [u8]        /// The folder with the files of the plans.
-  launcher: [u8]       /// The path of the launcher.
+  host: [u8]       /// The path of the launcher.
   headless: bool
   through: Images.Through
 }
@@ -142,7 +142,7 @@ struct Play {
   out: [u8]
   root: [u8]
   objects: [u8]
-  launcher: [u8]
+  host: [u8]
   made_of: [u8]  // The first digits of the launcher's digest, and the folder with the stub that it was made of.
   arguments: Lists.List(u8)
   process: u32
@@ -182,7 +182,7 @@ positional fn checked(
 }
 
 /// The launcher as a program of [system], or nothing once it said why there is none.
-export positional fn launcher(
+export positional fn host(
   m: &Shell.Shell,
   l: &Workspace.Library,
   home: [u8],
@@ -191,7 +191,7 @@ export positional fn launcher(
 ) -> [u8] {
   if let there = m.read(m.room.joined([home, shipped, "/launcher", Systems.suffix_of(system)])) { return there }
   let paths = stack(Lists.List(Shell.Path))
-  Systems.launcher(&m, home, system, &paths)
+  Systems.host(&m, home, system, &paths)
   let s = stack(Sessions.Session)
   if not checked(&m, &l, &s, paths.used(), out) {
     s.close()
@@ -640,7 +640,7 @@ positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Builds.World]) -> bo
 fn play(given: ptr) -> u32 {
   let p = &view_from_pointer(&[Play], given, 1)[0]
   let code = Os.run_program_told(
-    path = address(p.launcher),
+    path = address(p.host),
     arguments = p.arguments.used(),
     to = p.said,
     started = address(p.process),
@@ -1089,7 +1089,7 @@ export positional fn prepare(m: &Shell.Shell, folder: [u8], out: [u8], system: P
 }
 
 /// The name of the launcher in a store, without what the names of programs end in.
-export const launcher_name: [u8] = "/puck"
+export const host_name: [u8] = "/puck"
 
 // Makes the store of the worlds of [paths]: their plans, the node and the launcher for [system], and the release that
 // has all of them. The worlds are new, or go on from their saves. Returns 0, or the exit code once it said what is
@@ -1214,10 +1214,10 @@ positional fn make_store(
   b.through = o.through
   if not compose_all(&m, &s, &b, &worlds) { return 1 }
   let plan = node(&m, &l, home, out, p.objects, o.headless, system)
-  let program = launcher(&m, &l, home, out, system)
+  let program = host(&m, &l, home, out, system)
   if plan == "" or program == "" { return 1 }
-  p.launcher = m.room.joined([p.root, launcher_name, Systems.suffix_of(system), "\0"])
-  let file = p.launcher[0..length(p.launcher) - 1] else ""
+  p.host = m.room.joined([p.root, host_name, Systems.suffix_of(system), "\0"])
+  let file = p.host[0..length(p.host) - 1] else ""
   let is_there = (m.read(file) else "") == program
   if not is_there and not m.write(file, program, true) {
     return Workspace.cannot(&m, "write", file)
@@ -1451,11 +1451,7 @@ positional fn play_in(
   Os.close(file = p.bond.given)
   if p.bond.kept != 0 { Os.close(file = p.bond.kept) }
   if p.process == 0 {
-    return Workspace.refuse(
-      first = "cannot start `",
-      second = Bytes.borrow_c_string(p = address(p.launcher)),
-      third = "`",
-    )
+    return Workspace.refuse(first = "cannot start `", second = Bytes.borrow_c_string(p = address(p.host)), third = "`")
   }
   if p.code != 0 and is_hard {
     Shell.warn("puckc: ended at once, as asked; the last save of the worlds may be the one before\n")
@@ -1471,7 +1467,7 @@ positional fn play_in(
       home = Workspace.home(&m),
       out = p.out,
       objects = p.objects,
-      launcher = p.launcher[0..sat(length(p.launcher) - 1)] else "",
+      host = p.host[0..sat(length(p.host) - 1)] else "",
       headless = o.headless,
       through = o.through,
     ))

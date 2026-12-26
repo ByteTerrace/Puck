@@ -83,7 +83,7 @@ export fn accept(
   if m.channel != channel { return .other_channel }
   let first = length(pinned) > 0
   // Check the pinned launcher digest before downloading any objects.
-  if first and not (m.has_stub and pinned == m.stub[..]) { return .other_stub }
+  if first and not (m.has_host and pinned == m.host[..]) { return .other_host }
   let signer = check_signer(m = &m)
   if signer != .none { return signer }
   let name = stack([u8; 32])

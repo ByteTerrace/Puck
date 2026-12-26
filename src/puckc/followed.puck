@@ -143,7 +143,7 @@ positional fn go_back(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], stor
   Os.close(file = holder)
   if not is_begun { return "cannot start it with a damaged save" }
   let is_taken = is_asked and took(&m, &c, log, sat(2 + count_of(before, " accepted ")))
-  let is_ended = is_taken and Os.ask_end(process = launcher(&m, store)) and finished(&c)
+  let is_ended = is_taken and Os.ask_end(process = host(&m, store)) and finished(&c)
   end(&m, &c, store)
   if not is_asked { return "it does not wait for a save that another program holds" }
   if not is_taken { return "its worlds do not go on from the save before a damaged one" }
@@ -208,7 +208,7 @@ positional fn saves(m: &Shell.Shell, c: &Child, path: [u8], front: [u8], back: [
   if count_of(m.read(log) else "", " accepted ") != taken {
     return Store(root = own.root, why = "the worlds took another number of plans than there were saves")
   }
-  if not Os.ask_end(process = launcher(&m, own.root)) {
+  if not Os.ask_end(process = host(&m, own.root)) {
     return Store(root = own.root, why = "its launcher does not listen for the end")
   }
   if not finished(&c) { return Store(root = own.root, why = "it does not end when it is asked to") }
@@ -277,7 +277,7 @@ positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
   let was_done = atomic_add(u32, address(c.done), 0) != 0
   if not was_done { Os.end_process(process = atomic_add(u32, address(c.process), 0)) }
   if root != "" and not (was_done and c.code == 0) {
-    let process = launcher(&m, root)
+    let process = host(&m, root)
     for _ in 0..500 {
       if not Os.ask_end(process = process) { break }
       Os.sleep_ms(milliseconds = each_look)
@@ -288,7 +288,7 @@ positional fn end(m: &Shell.Shell, c: &Child, root: [u8]) {
 }
 
 // The number of the launcher that `run` started for the store [root], or 0.
-positional fn launcher(m: &Shell.Shell, root: [u8]) -> u32 {
+positional fn host(m: &Shell.Shell, root: [u8]) -> u32 {
   let number = Texts.parse_u64(text = m.read(m.room.joined([root, "/process"])) else "") else 0
   return if number <= greatest(u32) then u32(number) else 0
 }

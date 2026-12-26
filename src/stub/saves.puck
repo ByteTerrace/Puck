@@ -32,7 +32,7 @@ cell state
 cell round
 
 // The trial launcher and release digest observed at startup; no other trial may be promoted by this process.
-struct Trying { stub: [u8; 32] release: [u8; 32] }
+struct Trying { host: [u8; 32] release: [u8; 32] }
 cell trying
 
 // What a world needs in the index, and what it leaves behind there, until its save is done.
@@ -89,7 +89,7 @@ export fn is_watched() -> bool {
 export fn mark_trial(record: &Installs.Record) {
   State(address(state)).trial = true
   let mine = &Trying(address(trying))
-  mine.stub = record.trial
+  mine.host = record.trial
   mine.release = record.tried
 }
 
@@ -178,7 +178,7 @@ fn promote() -> bool {
 
 // Only the process running this exact trial may replace the active pair.
 fn promote_once(r: &Installs.Record, mine: &Trying) -> bool {
-  if Views.is_zero(of = r.trial) or r.trial != mine.stub or r.tried != mine.release { return false }
+  if Views.is_zero(of = r.trial) or r.trial != mine.host or r.tried != mine.release { return false }
   r.previous = r.active
   r.active = r.trial
   r.trial = 0
@@ -200,12 +200,12 @@ example {
   r.tried[2] = 9
   r.tried_sequence = 15
   r.attempts = 2
-  mine.stub = r.trial
+  mine.host = r.trial
   not promote_once(r = &r, mine = &mine)
   r.active[0] == 3 and r.trial[1] == 7 and r.tried[2] == 9 and r.attempts == 2
   mine.release = r.tried
   promote_once(r = &r, mine = &mine)
-  r.previous[0] == 3 and r.active == mine.stub and r.manifest == mine.release and r.sequence == 15
+  r.previous[0] == 3 and r.active == mine.host and r.manifest == mine.release and r.sequence == 15
   Views.is_zero(of = r.trial) and Views.is_zero(of = r.tried) and r.tried_sequence == 0 and r.attempts == 0
   not promote_once(r = &r, mine = &mine)
   r.previous[0] == 3

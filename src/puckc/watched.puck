@@ -132,7 +132,7 @@ positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> 
 
 // Runs the launcher of [store] with the replay [file] and [more] words, each with a zero behind it.
 positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8]) -> u32? {
-  let program = m.room.joined([store, Running.launcher_name, Systems.suffix_of(Systems.own), "\0"])
+  let program = m.room.joined([store, Running.host_name, Systems.suffix_of(Systems.own), "\0"])
   let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", "100\0"])
   return Os.run_program(path = address(program), arguments = arguments)
 }

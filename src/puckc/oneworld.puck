@@ -463,7 +463,7 @@ positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Record
     m.room.push_all(&words, switches)
   }
   let said = m.room.joined([store, "/played.txt"])
-  let code = run_program(&m, m.room.joined([store, Running.launcher_name, Shell.suffix]), words.used(), said)
+  let code = run_program(&m, m.room.joined([store, Running.host_name, Shell.suffix]), words.used(), said)
   if code != 0 { return "" }
   // The worlds of one instant say theirs in any order.
   let all = stack(Lists.List(Shell.Path))

@@ -8,7 +8,7 @@ import ContentStore
 import FileAccess
 import Heads
 import Installs
-import LauncherPrograms
+import StoredHosts
 import Os
 import Release
 import Sha256
@@ -54,8 +54,8 @@ fn update_alone(selected: &[u8; 32], waiting: bool) -> bool {
     refuse_update("refused: the store could not keep the head")
     return true
   }
-  let staged = m.has_stub and r.active != m.stub
-  if staged and not stage(name = m.stub) { return true }
+  let staged = m.has_host and r.active != m.host
+  if staged and not stage(name = m.host) { return true }
   return replace_head(was = &r, text = head.rest, m = &m, name = name, staged = staged)
 }
 
@@ -125,7 +125,7 @@ fn say_verdict(verdict: Release.Refusal, after: [u8]) {
 
 // Verifies and stages a new launcher binary where the selector can launch it.
 fn stage(name: [u8; 32]) -> bool {
-  if not LauncherPrograms.may_follow(name = name) {
+  if not StoredHosts.may_follow(name = name) {
     refuse_update("refused REL27: the new stub's signature is not as good as this one's")
     return false
   }
@@ -134,7 +134,7 @@ fn stage(name: [u8; 32]) -> bool {
     refuse_update("refused: the stub could not be read")
     return false
   }
-  let placed = LauncherPrograms.place(name = name, program = program.rest)
+  let placed = StoredHosts.place(name = name, program = program.rest)
   FileAccess.drop(file = program.rest)
   if not placed { refuse_update("refused: the stub could not be staged") }
   return placed
@@ -174,7 +174,7 @@ fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [
   }
   Terminal.say_number(before = "accepted head ", number = m.sequence, after = " ")
   Terminal.say_name(before = "", name = name, after = "\n")
-  if staged { Terminal.say_name(before = "staged stub ", name = m.stub, after = "; restarting into it\n") }
+  if staged { Terminal.say_name(before = "staged stub ", name = m.host, after = "; restarting into it\n") }
   return not staged
 }
 
@@ -192,7 +192,7 @@ fn publish(
   if was.trial != fresh.trial or was.manifest != fresh.manifest or was.tried != fresh.tried { return .superseded }
   fresh.attempts = 0
   if staged {
-    fresh.trial = m.stub
+    fresh.trial = m.host
     fresh.tried = name
     fresh.tried_sequence = m.sequence
   } else {
@@ -210,7 +210,7 @@ example {
   let was = stack(Installs.Record)
   let fresh = stack(Installs.Record)
   let m = stack(Release.Manifest)
-  m.stub[1] = 4
+  m.host[1] = 4
   m.sequence = 21
   let name = stack([u8; 32])
   name[0] = 5
@@ -221,7 +221,7 @@ example {
   fresh.attempts == 2 and Views.is_zero(of = fresh.trial)
   was.active = fresh.active
   publish(was = &was, fresh = &fresh, m = &m, name = name, staged = true) == .write
-  fresh.trial == m.stub and fresh.tried == name and fresh.tried_sequence == 21
+  fresh.trial == m.host and fresh.tried == name and fresh.tried_sequence == 21
   fresh.attempts == 0 and fresh.sequence == 0 and fresh.number == 7
   m.sequence = 22
   publish(was = &was, fresh = &fresh, m = &m, name = name, staged = false) == .superseded

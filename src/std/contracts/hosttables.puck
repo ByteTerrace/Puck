@@ -31,7 +31,7 @@ export positional struct Entry { call: Call name: [u8] takes: [u8] gives: [u8] n
 export enum Call: u32 {
   log = 0 now_ns = 1 sym = 2 object = 3 fetch = 4 store = 5 release = 6 map = 7 unmap = 8 export = 9 reserve = 10
   seal = 11 commit = 12 decommit = 13 thread = 14 wait = 15 wake = 16 quiescent = 17 gate = 18 next = 19
-  stage_stub = 20 spawn = 21 install = 22 cpu = 23 ready = 24 quit = 25 save = 26 saved = 27 edit = 28 team = 29
+  stage_host = 20 spawn = 21 install = 22 cpu = 23 ready = 24 quit = 25 save = 26 saved = 27 edit = 28 team = 29
   attempt = 30 each = 31 recall = 32 code = 33 console = 34
 }
 
@@ -57,7 +57,7 @@ export const entries: [Entry] = [
   Entry(.quiescent, "quiescent", "", "", ""),
   Entry(.gate, "gate", "44p8", "p", "index class target closed"),
   Entry(.next, "next", "p", "", "plan"),
-  Entry(.stage_stub, "stage_stub", "p", "4", "stub"),
+  Entry(.stage_host, "stage_host", "p", "4", "digest"),
   Entry(.spawn, "spawn", "pp8", "4", "product arguments length"),
   Entry(.install, "install", "p8", "4", "manifest sequence"),
   Entry(.cpu, "cpu", "", "8", ""),

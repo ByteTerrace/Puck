@@ -295,7 +295,7 @@ struct Played {
 
 positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   if o.has_given { return Workspace.refuse(first = "a world takes no words behind `--`", second = "", third = "") }
-  let file = Running.launcher_name[1..]
+  let file = Running.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
   let has_end = any(for one in o.words.used() { one.text == "--ticks" or one.text == "--frames" })
   let has_pace = any(for one in o.words.used() { one.text == "--headless" })
@@ -365,9 +365,9 @@ positional fn explain(
   // The launcher.
   let program = stack(Program)
   let paths = stack(Lists.List(Shell.Path))
-  Systems.launcher(&m, r.home, Systems.own, &paths)
+  Systems.host(&m, r.home, Systems.own, &paths)
   let file = program.make(&m, &library, paths.used(), r.out)
-  if file != "" and file == (m.read(r.launcher) else "") {
+  if file != "" and file == (m.read(r.host) else "") {
     w.find_program(&program)
   } else {
     Shell.warn("puckc: the launcher comes out otherwise now, so its functions have no names here\n")

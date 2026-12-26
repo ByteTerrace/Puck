@@ -228,7 +228,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 17 quiescent fn()->()
 18 gate fn(u32,u32,ptr,u64)->ptr
 19 next fn(ptr)->()
-20 stage_stub fn(ptr)->u32
+20 stage_host fn(ptr)->u32
 21 spawn fn(ptr,ptr,u64)->u32
 22 install fn(ptr,u64)->u32
 23 cpu fn()->u64
@@ -258,7 +258,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `thread` | Start a worker by export ordinal with at least 64 KiB of stack. Return ID 1–64 or 0 on failure. |
 | `wait`, `wake` | Wait on a `u32` with a nanosecond timeout. The greatest `u64` is no limit, and Windows rounds up to milliseconds. Return 0 on wake, 1 on mismatch or 2 on timeout. A 0 does not say that the word changed, so look at it again. Wake up to the requested count. |
 | `quiescent`, `gate`, `next` | Declare retired references released, register a callback or supply the next node digest (§6). `gate` returns null for an index over 63 or an invalid class. |
-| `stage_stub`, `spawn`, `install` | Always fail with 1, 0 and 1 respectively. |
+| `stage_host`, `spawn`, `install` | Always fail with 1, 0 and 1 respectively. |
 | `cpu` | Bit 0 reports SHA extensions and bit 1 AES instructions. Bits 32–39 hold the selected ISA. |
 | `ready` | Signal [trial readiness](release.md#selection-and-trial) once. Promotion runs separately. |
 | `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |

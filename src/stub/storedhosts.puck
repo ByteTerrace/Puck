@@ -3,7 +3,7 @@
 /// (`spec/release.md` §4).
 ///
 /// This module is `raw` because it passes paths to OS calls.
-raw module LauncherPrograms
+raw module StoredHosts
 import ContentStore
 import DurableFiles
 import FileErrors

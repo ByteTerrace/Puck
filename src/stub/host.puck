@@ -117,7 +117,7 @@ fn entry(call: HostTables.Call) -> ptr {
     quiescent { address(quiescent) }
     gate { address(gate) }
     next { address(next) }
-    stage_stub { address(stage_stub) }
+    stage_host { address(stage_host) }
     spawn { address(spawn) }
     install { address(install) }
     cpu { address(cpu) }
@@ -534,8 +534,8 @@ fn next(plan: ptr) { Bytes.copy(to = State(address(state)).next, from = plan, co
 /// Returns the address of the 32-byte digest for the next node plan to swap to.
 export fn next_plan() -> ptr { return State(address(state)).next }
 
-// stage_stub: unimplemented; always returns 1 (failure).
-fn stage_stub(digest: ptr) -> u32 { return 1 }
+// stage_host: unimplemented; always returns 1 (failure).
+fn stage_host(digest: ptr) -> u32 { return 1 }
 
 // spawn: unimplemented; always returns 0 (failure).
 fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }

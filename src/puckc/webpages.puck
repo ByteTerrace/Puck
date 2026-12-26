@@ -91,7 +91,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   if not put(&m, m.room.joined([out, "/puckc.wasm"]), program) { return 1 }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
-  let launcher = Running.launcher(&m, &l, home, work, .web)
+  let launcher = Running.host(&m, &l, home, work, .web)
   if launcher == "" or not put(&m, m.room.joined([out, "/launcher.wasm"]), launcher) { return 1 }
   for name in own_files {
     let from = m.room.joined([home, "/src/stub/web", name])

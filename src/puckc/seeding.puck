@@ -141,7 +141,7 @@ positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   }
   for system in stack([Programs.System.windows, .linux]) {
     paths.count = 0
-    Systems.launcher(&m, home, system, &paths)
+    Systems.host(&m, home, system, &paths)
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)
