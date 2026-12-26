@@ -242,6 +242,8 @@ export fn unmap(mapping: ptr) {
     let e = &entries[i]
     if e.placed {
       if let image = &all[e.row] {
+        // A helper may be reading the row and what it leads to: it sees by the count that the image went, so nothing is
+        // given back before (`catch_up` of system.js).
         ImageStamps.take_away(stamp = address(image.stamp), last = address(s.last))
         let _ = place_image(nth = e.row)
         image.bytes = null
