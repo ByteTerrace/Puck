@@ -1435,8 +1435,11 @@ positional fn binary(c: &Checking.Checking, node: u32, want: Checking.Want) -> C
   let are_typed = op == .multiply and own.kind.is_fixed() and not is_untyped(&c, left) and not is_untyped(&c, right)
   if are_typed {
     // What the place takes says nothing of the type of either: numbers of both types may stand in a product.
+    // But a product inside a factor yields what this one does, on either side: `a * sqrt(w * 9)` and
+    // `sqrt(w * 9) * a` are one value.
     asked.kind = .none
     asked.type = 0
+    asked.yields = own.kind
   }
   if let known = exact(&c, op, left, right, node, want) { return known }
   let is_bare = is_untyped(&c, left)

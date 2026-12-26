@@ -46,3 +46,11 @@ property(w: unit64, a: fixed64, c: bool) {
   let own = if c then halved(w) else divided(w, a)
   quotient(w, a, c) == own and quotient_first(w, a, not c) == own
 }
+
+// A product in a factor yields what the product around it does, whichever of the two factors it is: three times
+// the root of nine, where nine is outside of a `unit64` and its root was 2 on the left alone.
+positional fn rooted(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return a * sqrt(w * 9) }
+positional fn rooted_first(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return sqrt(w * 9) * a }
+
+example { rooted(100, 1) == 300 and rooted_first(100, 1) == 300 }
+property(a: fixed64 in 0..=1000, w: unit64 in 0..=1) { rooted(a, w) == rooted_first(a, w) }
