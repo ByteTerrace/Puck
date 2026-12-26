@@ -140,6 +140,8 @@ fn below_zero(k: i32) -> i32 {
 
 fn small(k: i8) -> i32 {
   match k {
+    -5 { return -1 }
+    -4 { return 0 }
     -3 { return 1 }
     -2 { return 2 }
     -1 { return 3 }
@@ -162,7 +164,7 @@ property(k: i32, near: i32 in -12..=8, s: i8) {
         else -1
     below_zero(k = one) == wanted
   }
-  small(k = s) == (if s >= -3 and s <= 2 then i32(s) + 4 else i32(s) * 2)
+  small(k = s) == (if s >= -5 and s <= 2 then i32(s) + 4 else i32(s) * 2)
 }
 
 // A word whose low half is one of the numbers is none of them.
@@ -174,14 +176,16 @@ fn long(k: u64, a: u64) -> u64 {
     1003 { return a / 7 }
     1004 { return wrap(a * 5) }
     1005 { return a & 0xFF }
+    1006 { return a / 11 }
+    1007 { return a ^ 0x55 }
     else { return k }
   }
 }
 
-property(high: u32, low: u32 in 998..1008, a: u64) {
+property(high: u32, low: u32 in 998..1010, a: u64) {
   let k = (u64(high) << 32) | low
   for one in stack([k, low, greatest(u64), 1u64 << 63]) {
-    let all = stack([a, ~a, a >> 3, a / 7, wrap(a * 5), a & 0xFF])
+    let all = stack([a, ~a, a >> 3, a / 7, wrap(a * 5), a & 0xFF, a / 11, a ^ 0x55])
     long(k = one, a = a) == (if one >= 1000 then (all[one - 1000] else one) else one)
   }
 }

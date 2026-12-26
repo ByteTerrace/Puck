@@ -14,8 +14,8 @@ import Pir
 /// program do. Each function has the same row in both, so whoever knows the row of a block in [m] can call it in [to].
 /// One that only a shader runs has no code of a processor and stays what it was.
 ///
-/// [l] is open, and [Linker.names] is the [Selection.index] of [m]. It gives the memory for [to], and its bench does
-/// the work, one function after the other. Returns `false` if there was too little memory.
+/// [l] is open, and the names that it has are the [Selection.index] of [m]. It gives the memory for [to], and its bench
+/// does the work, one function after the other. Returns `false` if there was too little memory.
 export positional fn make(l: &Linker.Linker, m: &Pir.Module, upper: bool, to: &Pir.Module) -> bool {
   let room = &l.room
   var target = l.target

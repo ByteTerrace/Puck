@@ -704,10 +704,11 @@ fn by_chain(op: u8, x: u32) -> u32 {
 }
 ```
 
-- From about eight places to go to on it is a table, the one for all other numbers among them. The price of a guess on the
-  lower target weighs that for both, by how often each arm runs where a
-  [`workload`](#what-a-function-usually-gets) says it, and else as if all were alike. With fewer places, or where nearly all
-  numbers go one way, comparisons cost less.
+- From eight places to go to on it can be a table, the one for all other numbers among them. In a program nobody counted
+  which arm runs how often. There it is one if that takes no more instructions than the comparisons on the way to an arm in
+  the mean, as it does for eight arms of a `match` and more. Where a [`workload`](#what-a-function-usually-gets) counted, the
+  price of the wrong guesses on the lower target decides, for both. With fewer places, or where nearly all numbers go one
+  way, comparisons cost less: a processor learns them better than one jump to many places.
 - A chain gets one if each of its questions compares the same whole number of up to 64 bits with constants, by `==`, `!=`,
   `<` and the like, also joined by `and`, `or` and `not`, and if nothing stands between two questions but what works out
   numbers for them. At a call, a write, a loop or a question about another number the chain ends. What is behind it can be

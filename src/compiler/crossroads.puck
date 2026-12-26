@@ -52,8 +52,9 @@ const largest: u32 = 4096
 const most: u32 = 1 << 17
 const deepest: u32 = 256
 
-// The fewest arms for which a table is weighed.
+// The fewest arms for which there can be a table, and for which one is made if nobody asks for more ([pays]).
 const least_arms: u32 = 4
+const many_arms: u32 = 8
 // A table has at most so many numbers for each stretch that it tells apart: two bytes for each number beside the six to
 // nine of a comparison with its jump.
 const sparsest: u32 = 12
@@ -916,20 +917,23 @@ struct Weight { cycles: fixed64 in 0..=100000 = 0 missed: fixed64 in 0..=1000 = 
 //     10       29.2  24.6       2.8  3.1    3.1  3.1    24.3  24.5     4.7  3.1    7.1  3.1
 //     12       34.8  25.2       4.8  4.9    4.1  3.1    25.6  25.1     9.6  4.9    9.1  3.1
 //
-// So five places are a search, eight are a table, and between them it is even. There the table is still more bytes, of code
-// and in the first cache: the seven ways of `Views.copy` and `Views.clear` by the length took as long with one where the
-// lengths can be foreseen, and 1 to 2 cycles more of 21 where they were drawn. Hence [gains].
+// So five places are a search, eight are a table, and between them it is even. A search of few places is learned where a
+// jump through a table is not quite: `Views.copy` goes seven ways by the length. In a program that copies 64 lengths below
+// 33 over and over, a call took 6.7 cycles with its comparisons, all of them foreseen, and 12.0 with a table on a Ryzen 7
+// 7800X3D, and 23.3 and 20.2 where each length was drawn anew. Hence [many_arms], whatever a `workload` counted.
 //
 // The numbers stand in [Cores.ways], for both targets.
 const asking: fixed64 = Cores.ways.asking
 const jumping: fixed64 = Cores.ways.jumping
 const later: fixed64 = Cores.ways.later
-// So many cycles a table has to save, and so many more for each line of the first cache that its distances take, up to
-// [most_lines]: one for lengths up to 240 has 482 bytes for seven places. This last one is no clock's: a loop that has
-// room for all of it does not see it.
+// So many cycles a table has to save where a `workload` counted, and so many more for each line of the first cache that its
+// distances take, up to [most_lines]. This last one is no clock's: a loop that has room for all of it does not see it.
 const gains: fixed64 = 2
 const each_line: fixed64 = 0.5
 const most_lines: u32 = 8
+
+// The instructions of a jump through a table: the comparison and its jump, the address, the load, the sum and the jump.
+const in_jump: fixed64 = 6
 
 // What a wrong guess costs: the cycles until something starts again, and those of the comparison and the jump.
 const again: fixed64 = fixed64(Cores.low.again) + 2
@@ -1025,12 +1029,26 @@ positional fn lost(w: &Work, weight: Weight, often: [fixed64]) -> fixed64 in 0..
   return clamp(min(weight.missed, 1 - usual), 0, 1)
 }
 
-// Whether a jump through a table costs less than the questions.
+// Whether a jump through a table costs less than the questions. Where nobody counted, as in a program, the way is taken for
+// one that a processor learns, by the questions or by the table. Then fewer instructions are less, two for a question.
 positional fn pays(c: &Edited.Code, w: &Work, to: Window) -> bool {
-  if w.arms.count < least_arms { return false }
+  if w.arms.count < many_arms { return false }
+  let lines = each_line * fixed64(min(to.count / 32, most_lines))
+  let often = shares(&c, &w)
+  if length(often) == 0 { return in_jump + lines <= 2 * asked_on_average(&c, &w) }
   let search = weighed(&c, &w)
-  let lines = fixed64(min(to.count / 32, most_lines))
-  return jumping + gains + lines * each_line + lost(&w, search, shares(&c, &w)) * (again + later) < search.cycles
+  return jumping + gains + lines + lost(&w, search, often) * (again + later) < search.cycles
+}
+
+// How many questions the search asks on the way to an arm, if all are alike.
+positional fn asked_on_average(c: &Edited.Code, w: &Work) -> fixed64 {
+  let tree = if w.front.count != 0 and w.before != nowhere then &w.front else &w.tree
+  let below = arms_below(&c, &tree)
+  // Each branch is asked on the way to all arms below it.
+  var asked: u64 = 0
+  for one in below { sat(asked += one) }
+  let all = max(below[0] else 1, 1)
+  return fixed64(clamp(sat(asked * 16) / all, 0, 1 << 30)) / 16
 }
 
 // Whether the search only gives one of a few numbers, which [Searches] chooses without a jump.
@@ -1177,7 +1195,9 @@ export positional fn form(
     if c.place(at).region == nowhere or search == 0 { continue }
     if gathered(&c, &w, at, &facts) {
       let to = window(&c, &w)
-      if to.count != 0 and w.arms.count >= least_arms and written(&c, &w, to) {
+      // Behind the other passes there can be fewer.
+      let least = if asked == .usual then many_arms else least_arms
+      if to.count != 0 and w.arms.count >= least and written(&c, &w, to) {
         c.room.push(&made, search)
         for one in w.tree.used() { if let step = &c.steps.used()[one.at] { step.number = 0 } }
         // The code is another one now.
