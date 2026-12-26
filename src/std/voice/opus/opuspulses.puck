@@ -81,7 +81,7 @@ const celt_pvq_u_row: [i16] = [0, 176, 351, 525, 698, 870, 1041, 1131, 1178, 120
 
 positional fn icwrs(n: i32, y: [i32]) -> u32 {
   var j: i32 = wrap(n - 1)
-  var i: u32 = if y[j] < 0 then 1 else 0 else 0
+  var i: u32 = (if y[j] < 0 then 1 else 0) else 0
   var k: i32 = wrap(abs(y[j])) else 0
   while true bound 65536 else { return 0 } {
     wrap(j -= 1)

@@ -705,8 +705,8 @@ export positional fn decode(
         cond_coding = OpusSizes.code_independently
       } else {
         if lost_flag == 2 {
-          cond_coding = if channel_state[n].lbrr_flags[frame_index - 1] != 0 then OpusSizes.code_conditionally
-              else OpusSizes.code_independently
+          cond_coding = (if channel_state[n].lbrr_flags[frame_index - 1] != 0 then OpusSizes.code_conditionally
+              else OpusSizes.code_independently)
               else 0
         } else {
           // If we skipped a side frame in this packet, we don't

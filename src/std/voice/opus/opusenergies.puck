@@ -358,7 +358,7 @@ export positional fn quant_energy_finalise(
       }
       var c_2: i32 = 0
       while true bound 65536 else { return } {
-        let q2: i32 = if error[i + c_2 * 21] < 0 then 0 else 1 else 0
+        let q2: i32 = (if error[i + c_2 * 21] < 0 then 0 else 1) else 0
         OpusCoder.ec_enc_bits(&enc, wrap(q2), 1)
         let offset: i16 = wrap(wrap(i32(wrap(i16(q2 << 10))) - 512) >> (wrap(fine_quant[i] + 1) & 31)) else 0        // 512 is 0.5 in Q10
         old_ebands[i + c_2 * 21] = wrap(i32(old_ebands[i + c_2 * 21]) + offset) else { return }

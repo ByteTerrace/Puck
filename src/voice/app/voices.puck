@@ -1419,7 +1419,7 @@ positional fn press(own: &Room, t: Sights.Target) {
     send { send(&own) }
     direct { direct(&own, t.a & 63) }
     menu {
-      v.menu = if v.menu == t.a + 1 then 0 else t.a + 1 else 0
+      v.menu = (if v.menu == t.a + 1 then 0 else t.a + 1) else 0
       v.sure = false
     }
     louder, quieter {

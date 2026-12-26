@@ -377,13 +377,13 @@ export positional fn ec_enc_done(this: &Coder) {
 // URL="http://www.stanford.edu/class/ee398a/handouts/papers/Moffat98ArithmCoding.pdf"
 // }
 positional fn ec_read_byte(this: &Coder) -> i32 {
-  let given: i32 = if this.offs < this.storage then this.from[this.offs] else 0 else 0
+  let given: i32 = (if this.offs < this.storage then this.from[this.offs] else 0) else 0
   wrap(this.offs += 1)
   return given
 }
 
 positional fn ec_read_byte_from_end(this: &Coder) -> i32 {
-  let given: i32 = if this.end_offs < this.storage then this.from[this.storage - (this.end_offs + 1)] else 0 else 0
+  let given: i32 = (if this.end_offs < this.storage then this.from[this.storage - (this.end_offs + 1)] else 0) else 0
   wrap(this.end_offs += 1)
   return given
 }

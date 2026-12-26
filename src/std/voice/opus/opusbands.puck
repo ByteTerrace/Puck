@@ -663,7 +663,7 @@ positional fn compute_theta(
         }
       } else {
         // Bias quantization towards itheta=0 and itheta=16384.
-        let bias: i32 = if itheta > 8192 then i32(32767) / qn else i32(-32767) / qn else 0
+        let bias: i32 = (if itheta > 8192 then i32(32767) / qn else i32(-32767) / qn) else 0
         let down: i32 = min(wrap(qn - 1), max(0, wrap(itheta * qn + bias) >> 14))
         if ctx.theta_round < 0 {
           itheta = down
@@ -818,7 +818,7 @@ positional fn quant_band_n1(ctx: &Context, x: &[i16], y: &[i16], lowband_out: &[
     var sign: i32 = 0
     if ctx.remaining_bits >= 8 {
       if encode != 0 {
-        sign = if x_2[0] < 0 then 1 else 0 else 0
+        sign = (if x_2[0] < 0 then 1 else 0) else 0
         OpusCoder.ec_enc_bits(&ec, wrap(sign), 1)
       } else {
         sign = wrap(OpusCoder.ec_dec_bits(&ec, 1))
@@ -1198,7 +1198,7 @@ positional fn quant_band_stereo(
     if sbits != 0 {
       if encode != 0 {
         // Here we only need to encode a sign for the side.
-        sign = if i32(x2[0]) * y2[1] - i32(x2[1]) * y2[0] < 0 then 1 else 0 else 0
+        sign = (if i32(x2[0]) * y2[1] - i32(x2[1]) * y2[0] < 0 then 1 else 0) else 0
         OpusCoder.ec_enc_bits(&ec, wrap(sign), 1)
       } else {
         sign = wrap(OpusCoder.ec_dec_bits(&ec, 1))

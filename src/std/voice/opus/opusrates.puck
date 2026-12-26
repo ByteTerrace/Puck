@@ -43,7 +43,7 @@ export positional fn pulses2bits(band: i32, given_lm: i32, pulses: i32) -> i32 {
   wrap(lm += 1)
   var cache_at: i32
   cache_at = OpusModes.cache_index50[lm * 21 + band] else 0
-  return if pulses == 0 then 0 else wrap(i32(OpusModes.cache_bits50[cache_at + pulses]) + 1) else 0
+  return (if pulses == 0 then 0 else wrap(i32(OpusModes.cache_bits50[cache_at + pulses]) + 1)) else 0
 }
 
 const log2_frac_table: [u8] = [
@@ -450,8 +450,8 @@ export positional fn clt_compute_allocation(
   while j < end bound 65536 else { return 0 } {
     n = wrap(i32(OpusModes.e_bands[j + 1]) - OpusModes.e_bands[j]) else 0
     var bits1j: i32 = wrap(wrap(c * n * OpusModes.band_allocation[lo * len + j]) << (lm & 31)) >> 2 else 0
-    var bits2j: i32 = if hi >= 11 then cap[j]
-        else wrap(wrap(c * n * OpusModes.band_allocation[hi * len + j]) << (lm & 31)) >> 2
+    var bits2j: i32 = (if hi >= 11 then cap[j]
+        else wrap(wrap(c * n * OpusModes.band_allocation[hi * len + j]) << (lm & 31)) >> 2)
         else 0
     if bits1j > 0 {
       bits1j = max(0, wrap(bits1j + trim_offset[j])) else 0

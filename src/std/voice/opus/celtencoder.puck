@@ -373,7 +373,7 @@ positional fn tf_analysis(
     var best_level: i32 = 0
     let n: i32 = wrap(wrap(i32(OpusModes.e_bands[i + 1]) - OpusModes.e_bands[i]) << (lm & 31)) else 0
     // band is too narrow to be split down to LM=-1
-    let narrow: i32 = if i32(OpusModes.e_bands[i + 1]) - OpusModes.e_bands[i] == 1 then 1 else 0 else 0
+    let narrow: i32 = (if i32(OpusModes.e_bands[i + 1]) - OpusModes.e_bands[i] == 1 then 1 else 0) else 0
     let from_1 = x[tf_chan * n0 + (i32(OpusModes.e_bands[i]) << (lm & 31))..] else { return 0 }
     OpusMaths.copy(&tmp, from_1, n)
     // Just add the right channel if we're in stereo
@@ -1736,7 +1736,7 @@ export positional fn encode_with_ec(
     j = 0
     while tell + (dynalloc_loop_logp << OpusSizes.bitres) < total_bits - total_boost
         and ((boost < cap[i]) else false) bound 65536 else { return 0 } {
-      let flag: i32 = if j < offsets[i] then 1 else 0 else 0
+      let flag: i32 = (if j < offsets[i] then 1 else 0) else 0
       OpusCoder.ec_enc_bit_logp(&enc, flag, wrap(dynalloc_loop_logp))
       tell = wrap(OpusCoder.ec_tell_frac(&enc))
       if flag == 0 {
