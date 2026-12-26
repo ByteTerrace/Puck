@@ -341,14 +341,33 @@ const lines: [Line] = [
   (
     "proofs",
     true,
-    "puckc proofs <path>...                    List each line with `=>` of an `identity` in these sources and in what they use, or without a"
+    "puckc proofs <path>... [--calls]          List each line with `=>` of an `identity` in these sources and in what they use, or without a"
   ),
   (
     "proofs",
     true,
     "                                          path of the library behind the rules: how it was shown, what both sides cost, how many calls use"
   ),
-  ("proofs", true, "                                          it and how many do not. Exit 1 if one costs too much."),
+  (
+    "proofs",
+    true,
+    "                                          it and how many do not. Exit 1 if one costs too much. Then count"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          the calls of each function with such a line, by version, and by the reason why a call stays"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          as it is. --calls lists them: where each stands, what is known of its numbers, which condition"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          of the line that came furthest is not known, or both prices."
+  ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
     "edits",

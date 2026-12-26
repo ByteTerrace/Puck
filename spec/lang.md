@@ -1560,7 +1560,8 @@ count steps and gates, never time, so every machine makes the same code.
 `puckc proofs` asks the same of the rules of the built-in operators, and then lists the
 lines with `=>` of the library. `puckc proofs <path>...` lists those of these sources and
 those that they use: for each version whether it was proved or tried, what both sides cost,
-and how many calls have the right side now or keep the left one.
+and how many calls have the right side now or keep the left one. Then it counts all calls of the
+functions with these lines and says [why each stays](../src/puckc/README.md) as it is.
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.

@@ -159,7 +159,7 @@ export positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
 // ---- Where a line is used
 
 /// What was found out for the line of the function [name] with what was [given].
-export struct Memo { name: u32 given: [Given] pays: bool }
+export struct Memo { name: u32 given: [Given] both: Both }
 
 /// Weighs lines at the places where they fit. It is closed until somebody asks the first time, and stays closed for
 /// code whose memory is no system's.
@@ -169,6 +169,7 @@ export struct Scale {
   rules: Lists.List(Rules.Term)
   memos: Lists.List(Memo)
   is_open: bool
+  last: Both  /// What the last answer of [pays_here] follows from.
 }
 
 /// Gives back what [pays_here] took.
@@ -196,6 +197,7 @@ export positional fn pays_here(
   right: [u32],
   given: [Given],
 ) -> bool {
+  s.last = Both()
   let system = &by[0] else { return true }
   if not s.is_open {
     if not s.arena.open(by = &system, first = 1 << 20) { return false }
@@ -204,13 +206,17 @@ export positional fn pays_here(
     if Rules.read(text = OperatorRules.table, to = &s.rules, from = &s.room.from) != none { return false }
   }
   let name = (m.functions.get(row) else Pir.Function()).name
-  for one in s.memos.used() { if one.name == name and is_same(one.given, given) { return one.pays } }
+  for one in s.memos.used() {
+    if one.name != name or not is_same(one.given, given) { continue }
+    s.last = one.both
+    return pays(one.both)
+  }
   let both = weigh_with(&system, s.rules.used(), &m, row, left, right, given, true)
   let kept = stack(Lists.List(Given))
   for one in given { s.room.push(&kept, Given(knows = one.knows, numbers = s.room.copy(one.numbers))) }
-  let made = pays(both)
-  s.room.push(&s.memos, Memo(name = name, given = kept.used(), pays = made))
-  return made
+  s.room.push(&s.memos, Memo(name = name, given = kept.used(), both = both))
+  s.last = both
+  return pays(both)
 }
 
 // ---- The sides as functions
