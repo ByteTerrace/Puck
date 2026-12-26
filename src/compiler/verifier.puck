@@ -2346,6 +2346,18 @@ const three: [u8] = "%x: u64, %y: u64, %k: u32"
 // A function that rests on the range of its numbers, one of which has a sign.
 const ranged: [u8] = "fn @h(%i: u32 in 3 to 9, %s: i32 in -4 to 4 at most %t, %t: i32) -> (u64) effect sim {\n  %r = const u64 0\n  return %r\n}"
 
+// A jump through a table rests on what the head says of the number no more than a chain does, and a call is asked for it
+// all the same.
+const switched: [u8] = "fn @h(%i: u64 in 200 to 202) -> (u64) effect sim {\n  %c = const u64 200\n  %k = sub.wrap %i, %c\n  %r = switch %k, [0, 1] -> (u64) {\n    yield %i\n  } or {\n    yield %c\n  } or {\n    yield %k\n  }\n  return %r\n}"
+
+example {
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  let call: [u8] = "  %r = call @h(%x) -> (u64)\n"
+  said_with(switched, "%x: u64 in 200 to 202", call, &w)
+  not said_with(switched, "%x: u64 in 200 to 203", call, &w)
+  w.written() == "PIR14 Function @f: call to @h does not prove that `%x` lies in 200..=202. Give the call what `prove` says that of."
+}
+
 example {
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   let calls: [u8] = "  %r = call @h(%i, %s, %t) -> (u64)\n"

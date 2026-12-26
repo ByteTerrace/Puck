@@ -421,9 +421,12 @@ come from outside of the function:
 | `data` | nothing: it is a view of bytes, and an enum is made of these by `E(n) else` |
 | `load` from bytes | there is none of an enum (`T031`) |
 | `stack`, `room` and state | they hold zeros, which has to be a variant (`A003`) |
+| a parameter with a range or a relation | each call, by the verifier (`PIR14`) |
 | callers in foreign code or in another image | nothing |
 
 So a number outside of what its type says runs one of the arms, the last one of the list, and never leaves the function.
+What the head of a function says of a parameter so trims the table and spares no comparison, though each call is asked
+for it.
 
 A call by the number of a function is the same step with a `call` in each region. So whom it may call, what that does and
 how deep it goes is known as of any call, short functions go into the caller, and `callptr` stays what only `node` code
