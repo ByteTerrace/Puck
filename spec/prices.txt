@@ -472,7 +472,7 @@ Heaps.open                                            24.0                24.0  
 Heaps.resize                                          31220.5 at 100 each  31220.5 at 100 each  turn by 64/guess
 Heaps.take                                            30239.7 at 100 each  30239.7 at 100 each  turn by 64/guess
 Heaps.trim                                            1537106.2 at 100 each  1537106.2 at 100 each  turn by 32/guess
-HostTables.digest                                     2787.0 + 268.2 each  2787.0 + 268.2 each  turn by 64/guess
+HostTables.digest                                     3105.1 + 305.9 each  3105.1 + 305.9 each  turn by 64/guess
 HostTables.type_name                                  0.86                0.86                -
 Identities.family                                     16.3                16.3                guess
 Identities.init_checkpoint                            3.43                3.43                -
