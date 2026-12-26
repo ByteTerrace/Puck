@@ -111,23 +111,27 @@ export positional fn ask(p: &Pair, symbol: u32, desk: &[u8], room: &Supplies.Sup
     sat(told.steps += line.steps)
     told.gates = w.c.gates.count
     if line.outcome == .proved { continue }
-    told.is_claim = is_claim
-    told.why = line.why
-    told.op = line.op
+    if told.why == .none {
+      told.why = line.why
+      told.op = line.op
+      told.is_claim = is_claim
+    }
+    if line.outcome == .unknown { continue }
     for at in stack([line.input, line.other]) {
       let numbers = at.of(w.numbers.used()) else []
-      if length(numbers) == 0 and w.params.count != 0 { continue }
+      if length(numbers) != w.params.count { continue }
       let input: &[u128] = keeps.zeros(length(numbers))
       for k in 0..length(input) { input[k] = wrap(u128(numbers[k] else 0)) }
+      let came = tried(&p, symbol, input, &room)
+      if came == .unknown { continue }
+      told.came = came
       told.input = input
-      told.came = tried(&p, symbol, input, &room)
-      if told.came != .unknown or line.outcome == .unknown { return told }
+      return told
     }
-    return told
   }
   // Where something did not fit nothing is proved, whatever came out ([BitProofs.is_short]).
   if BitProofs.is_short(&w) or room.short { return Told(why = .gates, gates = told.gates) }
-  told.came = .same
+  if told.why == .none { told.came = .same }
   return told
 }
 
@@ -237,6 +241,18 @@ const cases: [Case] = [
     was = "%t = lt %x, %y\n%r = if %t -> (u32) {\n%c = const u32 1\n%s = add %x, %c\nyield %s\n} else {\nyield %y\n}\nreturn %r",
     now = "%t = lt %x, %y\n%c = const u32 1\n%s = add %x, %c\n%r = select %t, %s, %y\nreturn %r",
     came = .breaks,
+  ),
+  // No square has these ten bits, which the walk does not know. What the function gives is asked all the same.
+  Case(
+    was = "return %x",
+    now = "%p = mul.wrap %x, %x\n%c = const u32 1023\n%b = and %p, %c\n%d = const u32 512\n%k = xor %b, %d\n%n = prove %k, 1, 1023\nreturn %y",
+    came = .differs,
+  ),
+  Case(
+    was = "return %x",
+    now = "%p = mul.wrap %x, %x\n%c = const u32 1023\n%b = and %p, %c\n%d = const u32 512\n%k = xor %b, %d\n%n = prove %k, 1, 1023\nreturn %x",
+    came = .unknown,
+    why = .loose,
   ),
   // The same product and quotient, of which the walk knows little.
   Case(
