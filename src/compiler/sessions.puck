@@ -3275,7 +3275,7 @@ export positional fn begin_again(x: &Exam) {
 export positional fn weight(s: &Session, x: &Exam) -> u64 {
   var all: u64 = 0
   for k in 0..s.parts.count {
-    let is_one = if length(x.marks) == 0 then k == x.at else x.marks[k] else false
+    let is_one = if length(x.marks) == 0 then k == x.at else (x.marks[k] else false)
     let one = s.parts.get(k) else { break }
     if is_one and one.file != 0 { sat(all += length(file_at(one.file)[0].tree.tokens.source)) }
   }

@@ -95,7 +95,7 @@ export positional fn fold(
 
 // The local that [number] of the code is.
 positional fn home_of(takes: u32, taken: [u32], number: u32) -> u32 {
-  return if number < takes then number else taken[number - takes] else 0
+  return if number < takes then number else (taken[number - takes] else 0)
 }
 
 // How far the code is copied, and how many hints were moved.
