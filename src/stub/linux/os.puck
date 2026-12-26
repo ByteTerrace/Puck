@@ -148,6 +148,9 @@ export fn show(text: [u8]) -> bool { return sys_isatty(fd = 1) != 0 and out(text
 /// Writes [text] to standard error.
 export fn warn(text: [u8]) -> bool { return write_all(descriptor = 2, bytes = text) }
 
+/// Returns the file that this process reads as its standard input.
+export fn input() -> u64 { return handle(descriptor = 0) }
+
 /// Writes [text] to standard output, falling back to standard error if stdout fails.
 export fn report(text: [u8]) {
   if not out(text = text) { let _ = write_all(descriptor = 2, bytes = text) }

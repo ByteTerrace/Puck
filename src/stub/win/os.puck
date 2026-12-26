@@ -195,6 +195,9 @@ const standard_error: u32 = 0xFFFFFFF4
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
 
+/// Returns the file that this process reads as its standard input, or `0` if it has none.
+export fn input() -> u64 { return u64(GetStdHandle(which = 0xFFFFFFF6)) }
+
 /// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
 /// Returns `false` if that is no terminal or takes no such signs, and nothing was written.
 export fn show(text: [u8]) -> bool {
