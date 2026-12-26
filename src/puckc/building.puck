@@ -52,8 +52,13 @@ export positional fn lacking(m: &Shell.Shell, digest: [u8], folder: [u8]) -> [u8
   return read_plan(&m, digest, folder, stack(Lists.List(Sessions.Layout)))
 }
 
-// Reads the layouts of a plan into [layouts]. Returns what [lacking] does.
-positional fn read_plan(m: &Shell.Shell, digest: [u8], folder: [u8], layouts: &Lists.List(Sessions.Layout)) -> [u8] {
+/// Reads the layouts of a plan into [layouts]. Returns what [lacking] does.
+export positional fn read_plan(
+  m: &Shell.Shell,
+  digest: [u8],
+  folder: [u8],
+  layouts: &Lists.List(Sessions.Layout),
+) -> [u8] {
   let text = object(&m, folder, digest) else { return digest }
   let plan = stack(Blueprints.Plan)
   let p = stack(Pens.Pen)

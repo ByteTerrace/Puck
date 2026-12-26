@@ -84,6 +84,7 @@ foreign win64 "kernel32.dll" {
   fn SetErrorMode(mode: u32)
   fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
   fn GetCurrentProcessId() -> u32
+  fn SetEnvironmentVariableW(name: ptr, value: ptr) -> i32
   fn CreateEventW(security: ptr, manual: i32, initial: i32, name: ptr) -> ptr
   fn OpenEventW(access: u32, inherit: i32, name: ptr) -> ptr
   fn SetEvent(event: ptr) -> i32
@@ -154,9 +155,9 @@ positional fn wide(text: ptr, to: &[u16]) -> ptr {
   return address(to)
 }
 
-// Converts a UTF-8 path to UTF-16 replacing '/' with '\\' (required by \\?\ paths). Returns unit count including NUL, or 0
-// and says that it is no path ([last_error]).
-positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
+/// Converts a UTF-8 path to UTF-16 replacing `/` with `\\` (required by extended paths). Returns unit count including
+/// NUL, or 0 and says that it is no path ([last_error]).
+export positional fn path_units(text: ptr, to: &[u16; 1024]) -> u32 in 0..=1024 {
   if wide(text, &to) == null {
     SetLastError(code = if Bytes.c_string_length(text = text, limit = 1024) >= 1024 then too_long else 123)
     return 0
@@ -197,6 +198,9 @@ const standard_error: u32 = 0xFFFFFFF4
 
 /// Writes [text] to standard output. Returns `false` if the write fails.
 export fn out(text: [u8]) -> bool { return write_all(handle = GetStdHandle(which = standard_output), bytes = text) }
+
+/// Returns the file that this process reads as its standard input, or `0` if it has none.
+export fn input() -> u64 { return u64(GetStdHandle(which = 0xFFFFFFF6)) }
 
 /// Shows [text] on the terminal that standard output goes to, with the colors that it has by the signs of ECMA-48.
 /// Returns `false` if that is no terminal or takes no such signs, and nothing was written.
@@ -245,17 +249,24 @@ export fn report(text: [u8]) {
 
 // Opens path with Win32 disposition: 1 CREATE_NEW, 3 OPEN_EXISTING, 4 OPEN_ALWAYS. Returns 0 on failure.
 fn opened(path: ptr, access: u32, share: u32, disposition: u32) -> u64 {
-  return opened_with(path = path, access = access, share = share, disposition = disposition, flags = 0x80)
+  return opened_with(
+    path = path,
+    access = access,
+    share = share,
+    disposition = disposition,
+    flags = 0x80,
+    security = null,
+  )
 }
 
-fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32) -> u64 {
+fn opened_with(path: ptr, access: u32, share: u32, disposition: u32, flags: u32, security: ptr) -> u64 {
   let name = stack([u16; 1024])
   if path_units(path, name) == 0 { return 0 }
   let file = u64(CreateFileW(
     path = address(name),
     access = access,
     share = share,
-    security = null,
+    security = security,
     disposition = disposition,
     flags = flags,
     template = null,
@@ -278,6 +289,36 @@ export fn open_read(path: ptr) -> u64 { return opened(path = path, access = 0x80
 
 /// Creates a new file exclusively for writing (`CREATE_NEW`). Returns `0` if it already exists or fails.
 export fn open_new(path: ptr) -> u64 { return opened(path = path, access = 0x40000000, share = 0, disposition = 1) }
+
+foreign win64 {
+  fn read_rights(text: ptr, revision: u32, descriptor: ptr, bytes: ptr) -> i32
+  fn free_rights(descriptor: ptr) -> ptr
+}
+
+/// Creates a new file for writing that only the user of this process, and Windows itself, can open. Returns `0` if it
+/// already exists or fails.
+export fn open_private(path: ptr) -> u64 {
+  let reads = symbol(library = "advapi32.dll", name = "ConvertStringSecurityDescriptorToSecurityDescriptorW")
+  let frees = symbol(library = "kernel32.dll", name = "LocalFree")
+  if reads == null or frees == null { return 0 }
+  // SECURITY_ATTRIBUTES whose list has the system and the owner of the file, and takes nothing from the folder.
+  let security = stack(24)
+  store(u32, security, 24)
+  let rights = wide("D:P(A;;FA;;;SY)(A;;FA;;;OW)", stack([u16; 64]))
+  if read_rights(at = reads, text = rights, revision = 1, descriptor = security + 8, bytes = null) == 0 { return 0 }
+  let file = opened_with(
+    path = path,
+    access = 0x40000000,
+    share = 0,
+    disposition = 1,
+    flags = 0x80,
+    security = security,
+  )
+  let refused = GetLastError()
+  let _ = free_rights(at = frees, descriptor = load(ptr, security + 8))
+  SetLastError(code = refused)
+  return file
+}
 
 /// Opens or creates a file for appending, sharing read, write, and delete access. Returns `0` on failure.
 export fn open_append(path: ptr) -> u64 {
@@ -378,6 +419,7 @@ positional fn moved(from: ptr, to: ptr, flushes: bool) -> bool {
     share = 7,
     disposition = 3,
     flags = if flushes then 0x80000080 else 0x80,  // FILE_FLAG_WRITE_THROUGH
+    security = null,
   )
   if file == 0 { return false }
   let info = stack(Renaming)
@@ -882,7 +924,7 @@ export fn run_program(path: ptr, arguments: [u8]) -> u32? {
 }
 
 /// Does what [run_program] does, and has the program write its output and its errors to the file [to], unless that is
-/// `0`.
+/// `0`. Such a program reads nothing: what this one gets on its standard input stays its own.
 export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
   return run_program_told(path = path, arguments = arguments, to = to, started = null)
 }
@@ -893,14 +935,19 @@ export fn run_program_into(path: ptr, arguments: [u8], to: u64) -> u32? {
 export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   if to != 0 and SetHandleInformation(handle = ptr(to), mask = 1, flags = 1) == 0 { return none }
   // UTF-8 command line (first 32 KiB) followed by UTF-16 conversion buffer (64 KiB).
-  let line = reserve(bytes = 32768 + 65536)
+  let line = reserve(bytes = line_bytes)
   if line == null { return none }
   let code: u32? = run_line(line = line, path = path, arguments = arguments, to = to, started = started)
   release(at = line)
   return code
 }
 
-fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
+/// The bytes that [command_line] works in.
+export const line_bytes: u64 = 32768 + 65536
+
+/// Writes the command line that starts the program at [path] with [arguments], each NUL-terminated and of at most 4,095
+/// bytes, into the [line_bytes] at [line]. Returns where it lies in UTF-16, or null if it is too long.
+export fn command_line(line: ptr, path: ptr, arguments: [u8]) -> ptr {
   var at = quote(line = line, from = 0, text = path)
   var rest = arguments
   while length(rest) > 0 and at < 32766 bound 32768 {
@@ -908,22 +955,28 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
     at = quote(line = line, from = at + 1, text = address(rest))
     rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
   }
-  if at >= 32766 { return none }
+  if at >= 32766 { return null }
   store(u8, line + at, '\0')
+  return wide(line, view_from_pointer(&[u16], line + 32768, 32767))
+}
+
+fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32? {
   let application = stack([u16; 1024])
-  let command = wide(line, view_from_pointer(&[u16], line + 32768, 32767))
+  let command = command_line(line = line, path = path, arguments = arguments)
   if command == null or path_units(path, application) == 0 { return none }
   // STARTUPINFOW with STARTF_USESTDHANDLES, then standard input, output and error.
   let startup = stack(104)
   store(u32, startup, 104)
   store(u32, startup + 60, 0x100)
-  store(ptr, startup + 80, GetStdHandle(which = 0xFFFFFFF6))
+  let nothing = if to == 0 then null else ptr(opened(path = "NUL", access = 0x80000000, share = 7, disposition = 3))
+  if nothing != null { let _ = SetHandleInformation(handle = nothing, mask = 1, flags = 1) }
+  store(ptr, startup + 80, if to == 0 then GetStdHandle(which = 0xFFFFFFF6) else nothing)
   store(ptr, startup + 88, if to == 0 then GetStdHandle(which = standard_output) else ptr(to))
   store(ptr, startup + 96, if to == 0 then GetStdHandle(which = standard_error) else ptr(to))
   let information = stack(24)
   // Suppress OS crash dialogs so the selector handles trial crashes and rollbacks silently.
   SetErrorMode(mode = 3)
-  if CreateProcessW(
+  let is_begun = CreateProcessW(
     application = address(application),
     command = command,
     process_security = null,
@@ -934,9 +987,9 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
     directory = null,
     startup = startup,
     information = information,
-  ) == 0 {
-    return none
-  }
+  ) != 0
+  if nothing != null { CloseHandle(handle = nothing) }
+  if not is_begun { return none }
   let process = load(ptr, information)
   if started != null { atomic_exchange(u32, started, load(u32, information + 16)) }
   let _ = WaitForSingleObject(handle = process, milliseconds = 0xFFFFFFFF)
@@ -950,7 +1003,8 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
 /// How a program that this one starts learns that this one has ended, however it ended ([follow_owner]).
 export struct Bond {
   given: u64       /// What the program is given: the number of an end of a pipe that it inherits.
-  kept: u64        /// The other end. Nobody writes to it. [close] or the end of this process closes it.
+  /// The other end. [close] or the end of this process closes it. What is written there is a wish ([wants_console]).
+  kept: u64
 }
 
 /// Makes the pipe of a [Bond], or returns `none` if Windows gives none.
@@ -963,6 +1017,17 @@ export fn bond() -> Bond? {
   close(file = made.given)
   close(file = made.kept)
   return none
+}
+
+/// The number of this process.
+export fn own_process() -> u32 { return GetCurrentProcessId() }
+
+/// Has this process, and those that it starts from now on, see the environment variable [name] as [value]. Both end
+/// with a NUL.
+export fn set_variable(name: ptr, value: ptr) -> bool {
+  let key = wide(name, stack([u16; 256]))
+  let text = wide(value, stack([u16; 1024]))
+  return key != null and text != null and SetEnvironmentVariableW(name = key, value = text) != 0
 }
 
 /// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if it does not listen.
@@ -1202,7 +1267,7 @@ export fn counter_number(page: ptr) -> u32 { return 0 }
 
 // First two fields match the ABI quit cell; remaining fields track listener installation, exit, DefWindowProcW, and how
 // often the end was asked for.
-struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 otherwise: ptr times: u32 }
+struct Quit { asked: u32 bell: ptr listens: u32 ended: u32 otherwise: ptr times: u32 console: u32 }
 cell quitting
 
 /// Returns the address of the ABI quit cell (`spec/abi.md` §5).
@@ -1218,6 +1283,13 @@ fn raise_quit() {
   }
 }
 
+/// What the program that started this one writes to its [Bond] once it wants the console opened (`spec/console.md` §2).
+export const wants_console: u8 = 'c'
+
+/// Returns the address of a `u32` that is 0 until the console is to be opened, by [wants_console] or by who writes
+/// there.
+export fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
+
 /// Does what Ctrl+C does as soon as the program that gave this one the number [bond] closes its end of the pipe, or is
 /// gone. Returns `false` without a thread to wait for that.
 export fn follow_owner(bond: u64) -> bool {
@@ -1225,8 +1297,13 @@ export fn follow_owner(bond: u64) -> bool {
 }
 
 fn watch_owner(given: ptr) -> u32 {
-  // Nobody writes, so this fails once the other end is closed.
-  let _ = read(file = u64(given), to = stack([u8; 1]))
+  // This fails once the other end is closed.
+  let wish = stack([u8; 1])
+  while (read(file = u64(given), to = wish) else 0) != 0 unbounded {
+    if wish[0] != wants_console { continue }
+    atomic_exchange(u32, console_cell(), 1)
+    WakeByAddressAll(at = console_cell())
+  }
   raise_quit()
   return 0
 }

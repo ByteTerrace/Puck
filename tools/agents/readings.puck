@@ -1,0 +1,234 @@
+/// What the events of a turn say, the same for each coding CLI: the session, the last message, what the agent does, the
+/// tokens, and whether the turn ended and how. ClaudeEvents, CodexEvents and AgyEvents fill it, one line at a time.
+module Readings
+import Arenas
+import Json
+import JsonRooms
+import Lists
+import Supplies
+import Texts
+
+/// The tokens of a turn. A CLI that does not report one of them leaves it at `none`, which is not 0.
+export struct Tokens {
+  input: u64? = none          /// What the model read for the first time,
+  cache_writes: u64? = none   /// what of it went into the cache,
+  cache_reads: u64? = none    /// what came from there,
+  output: u64? = none         /// and what the model wrote, with what it thought.
+}
+
+/// What was read so far. Its texts are lists, since a line changes one or two of them and the others stay.
+export struct Reading {
+  session: Lists.List(u8)     /// What continues the conversation.
+  model: Lists.List(u8)
+  message: Lists.List(u8)     /// The last message of the agent, whole.
+  piece: Lists.List(u8)       /// The number of the message that still grows, for a CLI that sends it in pieces.
+  activity: Lists.List(u8)    /// The latest step, in a line.
+  error: Lists.List(u8)       /// What went wrong last,
+  refusal: Lists.List(u8)     /// and what the provider said if it refused the account for a quota or a rate.
+  turn: Lists.List(u8)        /// The number that the CLI gave the turn, if it did.
+  tokens: Tokens
+  before: Tokens              /// What the session had used before this turn, for a CLI that counts on.
+  cost: fixed64? = none       /// The dollars of the whole session, as the CLI estimates them.
+  is_finished: bool           /// Whether the CLI said that the turn is over,
+  is_good: bool               /// and that it went well.
+}
+
+/// A reading as a record has it.
+export struct Told {
+  session: [u8] = ""
+  model: [u8] = ""
+  message: [u8] = ""
+  piece: [u8] = ""
+  activity: [u8] = ""
+  error: [u8] = ""
+  refusal: [u8] = ""
+  turn: [u8] = ""
+  tokens: Tokens = Tokens()
+  before: Tokens = Tokens()
+  cost: fixed64? = none
+  is_finished: bool = false as "finished"
+  is_good: bool = false as "succeeded"
+}
+
+/// [of] for a record. It shows the texts where they lie.
+export positional fn told(of: &Reading) -> Told {
+  return Told(
+    session = of.session.used(),
+    model = of.model.used(),
+    message = of.message.used(),
+    piece = of.piece.used(),
+    activity = of.activity.used(),
+    error = of.error.used(),
+    refusal = of.refusal.used(),
+    turn = of.turn.used(),
+    tokens = of.tokens,
+    before = of.before,
+    cost = of.cost,
+    is_finished = of.is_finished,
+    is_good = of.is_good,
+  )
+}
+
+/// Has [to] go on from what a record tells.
+export positional fn take(to: &Reading, from: Told, more: &Supplies.Supply) {
+  set(&to.session, from.session, &more)
+  set(&to.model, from.model, &more)
+  set(&to.message, from.message, &more)
+  set(&to.piece, from.piece, &more)
+  set(&to.activity, from.activity, &more)
+  set(&to.error, from.error, &more)
+  set(&to.refusal, from.refusal, &more)
+  set(&to.turn, from.turn, &more)
+  to.tokens = from.tokens
+  to.before = from.before
+  to.cost = from.cost
+  to.is_finished = from.is_finished
+  to.is_good = from.is_good
+}
+
+/// Puts [text] in the place of what [to] holds.
+export positional fn set(to: &Lists.List(u8), text: [u8], more: &Supplies.Supply) {
+  to.clear()
+  more.push_all(&to, text)
+}
+
+/// The text that [v] is, in memory of [more] if it has escapes, or nothing if it is none.
+export positional fn text(v: Json.Value, more: &Supplies.Supply) -> [u8] {
+  if v.kind() != .text { return "" }
+  let r = stack(Json.Reader(text = v.text, allows = .halves))
+  return JsonRooms.read_text(&r, v.at, &more).text
+}
+
+/// The number that [v] is, or `none`.
+export positional fn count(v: Json.Value) -> u64? { return v.whole() else none }
+
+/// Whether [v] is `true`.
+export positional fn is_true(v: Json.Value) -> bool { return (v.truth() else false) }
+
+/// [a] and [b] together. What neither tells stays untold.
+export positional fn sum(a: u64?, b: u64?) -> u64? {
+  let one = a else { return b }
+  let other = b else { return a }
+  return sat(one + other)
+}
+
+/// Puts what a part of the turn used to the rest.
+export positional fn add(to: &Tokens, more: Tokens) {
+  to.input = sum(to.input, more.input)
+  to.cache_writes = sum(to.cache_writes, more.cache_writes)
+  to.cache_reads = sum(to.cache_reads, more.cache_reads)
+  to.output = sum(to.output, more.output)
+}
+
+example {
+  sum(none, none) == none and sum(3, none) == 3 and sum(none, 4) == 4 and sum(3, 4) == 7
+}
+
+/// The longest [Reading.activity].
+export const most_shown: u64 = 160
+
+/// Where [text] is cut so that at most [most] bytes are left and no character is halved.
+export positional fn cut(text: [u8], most: u64) -> u64 where result <= length(text) {
+  if length(text) <= most { return length(text) }
+  var end = min(most, length(text))
+  // A byte of 10xxxxxx goes on with the character before it.
+  while end > 0 and (text[end] else 0) & 0xC0 == 0x80 bound 4 { end -= 1 }
+  return min(end, length(text))
+}
+
+example {
+  cut("abc", 5) == 3 and cut("abc", 2) == 2 and cut("a\u{E9}b", 2) == 1 and cut("a\u{E9}b", 3) == 3 and cut("", 0) == 0
+}
+
+/// Notes what the agent does: [what] and, behind a colon, [of], in one line that is cut if it is long.
+export positional fn note(to: &Reading, what: [u8], of: [u8], more: &Supplies.Supply) {
+  let line = &to.activity
+  line.clear()
+  more.push_all(&line, what)
+  if what != "" and of != "" { more.push_all(&line, ": ") }
+  let own = Texts.trimmed(of)
+  more.push_all(&line, own[0..cut(own, most_shown)])
+  if length(own) > most_shown { more.push_all(&line, "...") }
+  let all = line.used()
+  for i in 0..length(all) { if all[i] < ' ' { all[i] = ' ' } }
+}
+
+// What a provider says when an account has used up what it may.
+const limits: [[u8]] = [
+  "usage limit",
+  "rate limit",
+  "rate_limit",
+  "ratelimit",
+  "quota",
+  "resource_exhausted",
+  "resource exhausted",
+  "too many requests",
+  "spend limit",
+  "session limit",
+  "weekly limit",
+  "out of ai credits",
+]
+
+/// Whether [text] says that a quota or a rate is used up.
+export positional fn says_limit(text: [u8], more: &Supplies.Supply) -> bool {
+  let small = more.copy(text)
+  for i in 0..length(small) { small[i] = Texts.lowercase(c = small[i]) }
+  for one in limits { if Texts.find(text = small, part = one) != none { return true } }
+  return false
+}
+
+/// Notes that the turn failed with [why], and that the provider refused the account if [why] says so.
+export positional fn fail(to: &Reading, why: [u8], more: &Supplies.Supply, spare: &Supplies.Supply) {
+  set(&to.error, why, &more)
+  if says_limit(why, &spare) { set(&to.refusal, why, &more) }
+}
+
+/// Notes that the turn is over, and whether it went well.
+export positional fn finish(to: &Reading, is_good: bool) {
+  to.is_finished = true
+  to.is_good = is_good
+  if is_good { to.error.clear() }
+}
+
+/// Notes that the agent goes on, also if it had said that the turn is over.
+export positional fn go_on(to: &Reading) {
+  to.is_finished = false
+  to.is_good = false
+}
+
+/// A reading with some memory, for the examples of the modules that read events.
+export struct Trial {
+  room: [u8; 32768]
+  arena: Arenas.Arena
+  more: Supplies.Supply
+  reading: Reading
+}
+
+/// Has [t] begin with nothing read.
+export positional fn begin(t: &Trial) {
+  let fresh = stack(Reading)
+  t.reading = fresh
+  t.arena.over(&t.room)
+  t.more.open(&t.arena.source)
+}
+
+example {
+  let t = stack(Trial)
+  t.begin()
+  let more = &t.more
+  let r = &t.reading
+  r.note("Bash", "ls\n-l", &more)
+  r.activity.used() == "Bash: ls -l"
+  r.fail("You've hit your Usage Limit.", &more, &more)
+  r.refusal.used() == "You've hit your Usage Limit."
+  r.finish(true)
+  r.is_finished and r.is_good and r.error.count == 0
+  r.go_on()
+  not r.is_finished
+  set(&r.message, "hello", &more)
+  let other = stack(Reading)
+  other.take(told(&r), &more)
+  other.message.used() == "hello" and other.activity.used() == "Bash: ls -l" and not more.short
+  text(Json.look("\"a\\nb\""), &more) == "a\nb" and text(Json.look("5"), &more) == ""
+  count(Json.look("{\"a\": 5}").member("a")) == 5 and count(Json.look("-5")) == none
+}

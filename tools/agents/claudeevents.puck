@@ -1,0 +1,164 @@
+/// What Claude Code sends as `stream-json`, read into a [Readings.Reading]. Each line is an object whose `type` says
+/// what it is. The [contract](https://code.claude.com/docs/en/agent-sdk/typescript#message-types) is that of its SDK.
+module ClaudeEvents
+import Arenas
+import Json
+import Readings
+import Supplies
+
+/// Reads the line [v] into [to], with memory from [more] for what stays and from [spare] for the rest.
+export positional fn fold(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let sort = Readings.text(v.member("type"), &spare)
+  if to.session.count == 0 { Readings.set(&to.session, Readings.text(v.member("session_id"), &spare), &more) }
+  if sort == "system" {
+    fold_system(&to, v, &more, &spare)
+    return
+  }
+  // What an agent below this one says is not what this one says.
+  let is_own = v.member("parent_tool_use_id").kind() != .text
+  if sort == "assistant" and is_own { fold_assistant(&to, v, &more, &spare) }
+  // A message that Claude takes behind a result begins another turn in the same process.
+  if sort == "user" and Readings.is_true(v.member("isReplay")) { to.go_on() }
+  if sort == "rate_limit_event" {
+    let info = v.member("rate_limit_info")
+    if Readings.text(info.member("status"), &spare) == "rejected" {
+      let window = Readings.text(info.member("rateLimitType"), &spare)
+      Readings.set(&to.refusal, spare.joined(["the rate limit of the account is used up (", window, ")"]), &more)
+    }
+  }
+  if sort == "result" { fold_result(&to, v, &more, &spare) }
+}
+
+positional fn fold_system(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let part = Readings.text(v.member("subtype"), &spare)
+  if part == "init" { Readings.set(&to.model, Readings.text(v.member("model"), &spare), &more) }
+  if part == "api_retry" { to.note("tries again after", Readings.text(v.member("error"), &spare), &more) }
+  if part == "permission_denied" { to.note("was denied", Readings.text(v.member("tool_name"), &spare), &more) }
+}
+
+positional fn fold_assistant(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  to.go_on()
+  let blocks = stack(v.member("message").member("content").items())
+  while blocks.next() bound greatest(u32) {
+    let sort = Readings.text(blocks.value.member("type"), &spare)
+    if sort == "text" {
+      let said = Readings.text(blocks.value.member("text"), &spare)
+      if said == "" { continue }
+      Readings.set(&to.message, said, &more)
+      to.note("", said, &more)
+    }
+    if sort == "tool_use" {
+      let input = blocks.value.member("input")
+      to.note(Readings.text(blocks.value.member("name"), &spare), input_of(input, &spare), &more)
+    }
+  }
+}
+
+// What stands for the input of a tool: the first of its members that says what it is about, or all of it.
+positional fn input_of(v: Json.Value, spare: &Supplies.Supply) -> [u8] {
+  for name in stack(["command", "file_path", "pattern", "query", "url", "description"]) {
+    let own = Readings.text(v.member(name), &spare)
+    if own != "" { return own }
+  }
+  return v.written_as()
+}
+
+positional fn fold_result(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  // Background work that ended before the prompt was read gives a result of its own, of no turn and for no message.
+  let is_ours = v.member("user_message_uuid").kind() == .text
+  if not is_ours and Readings.count(v.member("num_turns")) == 0 and not Readings.is_true(v.member("is_error")) {
+    return
+  }
+  let usage = v.member("usage")
+  // Each result counts what its own turn used, without the agents below it.
+  to.tokens.add(Readings.Tokens(
+    input = Readings.count(usage.member("input_tokens")),
+    cache_writes = Readings.count(usage.member("cache_creation_input_tokens")),
+    cache_reads = Readings.count(usage.member("cache_read_input_tokens")),
+    output = Readings.count(usage.member("output_tokens")),
+  ))
+  if let cost = v.member("total_cost_usd").fixed() { to.cost = cost }
+  let said = Readings.text(v.member("result"), &spare)
+  let part = Readings.text(v.member("subtype"), &spare)
+  // An error of the API says `success` here too, and only `is_error` tells.
+  if part == "success" and not Readings.is_true(v.member("is_error")) {
+    if said != "" { Readings.set(&to.message, said, &more) }
+    to.finish(true)
+    return
+  }
+  let kind = if part != "success" then part else Readings.text(v.member("terminal_reason"), &spare)
+  let why = if said != "" then said else Readings.text(v.member("errors").element(0), &spare)
+  to.fail(spare.joined([kind, if kind != "" and why != "" then ": " else "", why]), &more, &spare)
+  if Readings.count(v.member("api_error_status")) == 429 { Readings.set(&to.refusal, why, &more) }
+  to.finish(false)
+}
+
+// Reads [lines] anew into [t], and tells what they say.
+positional fn read(t: &Readings.Trial, lines: [[u8]]) -> Readings.Told {
+  t.begin()
+  for line in lines { fold(&t.reading, Json.look(line), &t.more, &t.more) }
+  return Readings.told(&t.reading)
+}
+
+const begun: [u8] = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-1\",\"model\":\"m-1\",\"tools\":[\"Bash\"]}"
+const lists: [u8] = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Bash\",\"input\":{\"command\":\"ls -l\",\"timeout\":5}}]},\"parent_tool_use_id\":null,\"session_id\":\"s-1\"}"
+const says: [u8] = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",\"thinking\":\"\"},{\"type\":\"text\",\"text\":\"a \\\"b\\\"\\nc\"}]},\"parent_tool_use_id\":null}"
+const below: [u8] = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"below\"}]},\"parent_tool_use_id\":\"t\"}"
+const ends: [u8] = "{\"stop_reason\":\"end_turn\",\"session_id\":\"s-1\",\"total_cost_usd\":0.25,\"usage\":{\"input_tokens\":2,\"cache_creation_input_tokens\":30,\"cache_read_input_tokens\":400,\"output_tokens\":5},\"is_error\":false,\"num_turns\":1,\"subtype\":\"success\",\"api_error_status\":null,\"result\":\"done\",\"type\":\"result\",\"user_message_uuid\":\"u\"}"
+const steers: [u8] = "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"more\"},\"uuid\":\"u2\",\"isReplay\":true}"
+
+example {
+  let t = stack(Readings.Trial)
+  let a = read(&t, [begun, lists])
+  a.session == "s-1" and a.model == "m-1" and a.activity == "Bash: ls -l" and not a.is_finished
+  let b = read(&t, [begun, says, below])
+  b.message == "a \"b\"\nc" and b.activity == "a \"b\" c"
+  let c = read(&t, [begun, says, ends])
+  c.is_finished
+      and c.is_good
+      and c.message == "done"
+      and c.tokens == Readings.Tokens(input = 2, cache_writes = 30, cache_reads = 400, output = 5)
+      and c.cost == 0.25
+  // A message behind the result opens the turn again, and what both parts used counts.
+  let d = read(&t, [begun, ends, steers])
+  not d.is_finished
+  let e = read(&t, [begun, ends, steers, ends])
+  e.is_good and e.tokens.output == 10 and e.cost == 0.25
+}
+
+example {
+  let t = stack(Readings.Trial)
+  // Background work that ended is no turn of ours, and a prompt that a hook stopped is one.
+  let a = read(&t, ["{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":0,\"result\":\"\"}"])
+  not a.is_finished
+  let b = read(
+    &t,
+    [
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":0,\"result\":\"no\",\"user_message_uuid\":\"u\"}"
+    ],
+  )
+  b.is_finished and b.message == "no"
+  let c = read(
+    &t,
+    [
+      "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"num_turns\":1,\"result\":\"wait\",\"terminal_reason\":\"api_error\",\"api_error_status\":429}"
+    ],
+  )
+  c.is_finished and not c.is_good and c.error == "api_error: wait" and c.refusal == "wait"
+  let d = read(
+    &t,
+    [
+      "{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"num_turns\":0,\"errors\":[\"No conversation\"]}"
+    ],
+  )
+  d.is_finished and d.error == "error_during_execution: No conversation" and d.refusal == ""
+  let e = read(
+    &t,
+    ["{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"rejected\",\"rateLimitType\":\"five_hour\"}}"],
+  )
+  e.refusal == "the rate limit of the account is used up (five_hour)"
+  let f = read(&t, ["{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"status\":\"allowed_warning\"}}"])
+  f.refusal == ""
+  let g = read(&t, ["{\"type\":\"system\",\"subtype\":\"api_retry\",\"attempt\":1,\"error\":\"overloaded\"}"])
+  g.activity == "tries again after: overloaded"
+}

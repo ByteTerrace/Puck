@@ -15,6 +15,9 @@ export const networked: u32 = 4
 export const beside: u32 = 8
 /// Boot flag that keeps the worlds of [Boot.replay] apart from those that somebody plays: no entry names their saves.
 export const apart: u32 = 16
+
+/// Boot flag that has no world tick until the console says so (`spec/console.md` §4).
+export const paused: u32 = 32
 /// How many worlds a boot record can hold, which is how many places a node has.
 export const worlds_most: u32 = Identities.worlds_most
 // The last of the reasons.
@@ -30,7 +33,8 @@ export struct Boot {
   zero: u32
   /// [records]: record what the players do; [following]: each world adopts composer plans; [networked]: the world in
   /// the window may send and get datagrams; [beside]: the first four worlds that run by themselves are parts of the
-  /// window, with places that the players can trade; [apart]: a replay leaves no save; other bits must be zero
+  /// window, with places that the players can trade; [apart]: a replay leaves no save; [paused]: no world ticks before
+  /// the console says so; other bits must be zero
   flags: u32
   /// unpaced ticks since its start or resume at which the first world ends the run, or 0 until quit
   ticks: u64
@@ -88,7 +92,7 @@ export fn is_valid(boot: &Boot) -> bool {
       or boot.reason > in_place
       or boot.given > given_most
       or boot.zero != 0
-      or boot.flags & ~(records | following | networked | beside | apart) != 0 {
+      or boot.flags & ~(records | following | networked | beside | apart | paused) != 0 {
     return false
   }
   let all = boot.switches()
@@ -164,7 +168,7 @@ property(kind: u32 in 0..=17) {
   if kind == 0 { boot.version = version - 1 }
   if kind == 1 { boot.reason = 0 }
   if kind == 2 { boot.reason = in_place + 1 }
-  if kind == 3 { boot.flags = 32 }
+  if kind == 3 { boot.flags = paused << 1 }
   if kind == 4 { boot.bytes = wrap(u32(tried_bytes - 1)) }
   if kind == 5 { boot.worlds = 1 }
   if kind == 6 { a.plan[0] = 0 }
