@@ -1,0 +1,105 @@
+/// `samepages`: what a load waits for that has the offset in a page of a store shortly before it.
+///
+/// A processor compares a load with the stores before it by a part of their addresses. Where two pages agree in that
+/// part, which hangs on where the system put them, a load waits for a store that has nothing to do with it, or for the
+/// place of each store. So the same code at the same addresses takes another time in the next process. This program
+/// goes through 256 pages for one of two rows and tells the least, the middle and the most nanoseconds of a call, and
+/// how many pages took half as much again as the middle one.
+///
+///     bootstrap/seed/puckc link tools/samepages src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/win --platform windows --out out/samepages.exe
+///
+/// Hold it to one core. An i7-1255U took 106 ns for a count of 300 keys, and 171 to 193 in 16 of the 256 pages where
+/// the rows share offsets. No page was slow where they do not. A copy of 8,000 bytes took 65 ns, and 478 in one page
+/// where the target begins 64 bytes further on in a page.
+raw module SamePages takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, SamePages, Shell
+import Shell
+import Sorts
+import Views
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+const pages: u64 = 256
+const page: u64 = 4096
+const keys: u64 = 300
+const copied: u64 = 1000
+const buckets: u64 = 256
+// Where the other row lies.
+const behind: u64 = 600
+
+enum Way { counts_one_by_one counts_four_first copies }
+
+fn one_by_one(of: [u64], counts: &[u32]) where length(counts) == buckets {
+  for i in 0..length(of) { wrap(counts[of[i] % buckets] += 1) }
+}
+
+fn four_first(of: [u64], counts: &[u32]) where length(counts) == buckets {
+  let n = length(of)
+  for k in 0..n / 4 {
+    let own = of[4 * k..4 * k + 4]
+    let one = own[0]
+    let two = own[1]
+    let three = own[2]
+    let four = own[3]
+    wrap(counts[one % buckets] += 1)
+    wrap(counts[two % buckets] += 1)
+    wrap(counts[three % buckets] += 1)
+    wrap(counts[four % buckets] += 1)
+  }
+  for i in n - n % 4..n { wrap(counts[of[i] % buckets] += 1) }
+}
+
+// The nanoseconds of a call with the rows at [one] and [other], the least of eight times 64 calls.
+fn timed(way: Way, one: ptr, other: ptr) -> u64 {
+  let from = view_from_pointer(&[u64], one, copied)
+  for i in 0..copied { from[i] = hash(i, 5) % 8 }
+  let to = view_from_pointer(&[u64], other, copied)
+  let counts = view_from_pointer(&[u32], other, buckets)
+  var best = greatest(u64)
+  for _ in 0..8 {
+    let before = Shell.now()
+    for _ in 0..64 {
+      match way {
+        counts_one_by_one { one_by_one(of = from[0..keys], counts = counts) }
+        counts_four_first { four_first(of = from[0..keys], counts = counts) }
+        copies { Views.copy_items(to = to, from = from) }
+      }
+    }
+    best = min(best, wrap(Shell.now() - before))
+  }
+  return best / 64
+}
+
+// Goes through the pages for the first row, with the other one [offset] bytes behind the start of a page.
+fn tell(name: [u8], way: Way, memory: ptr, offset: u64 in 0..page) {
+  let took = stack([u64; pages])
+  for k in 0..pages { took[k] = timed(way = way, one = memory + k * page, other = memory + behind * page + offset) }
+  Sorts.sort(items = took, room = stack([u64; pages]))
+  let middle = took[pages / 2]
+  Shell.say(name)
+  Shell.say(": least ")
+  Shell.say_number(took[0])
+  Shell.say(", middle ")
+  Shell.say_number(middle)
+  Shell.say(", most ")
+  Shell.say_number(took[pages - 1])
+  Shell.say(" ns, slow in ")
+  Shell.say_number(count(for it in took where it / 3 > middle / 2))
+  Shell.say(" of 256 pages\n")
+}
+
+fn command(start: ptr) -> u32 {
+  let memory = Os.reserve(bytes = 1024 * page)
+  if memory == null {
+    Shell.warn("samepages: the system gives no memory\n")
+    return 2
+  }
+  for k in 0..1024u64 { store(u64, memory + k * page, 1) }
+  tell(name = "count, rows share offsets", way = .counts_one_by_one, memory = memory, offset = 640)
+  tell(name = "count, they do not       ", way = .counts_one_by_one, memory = memory, offset = 2688)
+  tell(name = "four read first, shared  ", way = .counts_four_first, memory = memory, offset = 640)
+  tell(name = "four read first, not     ", way = .counts_four_first, memory = memory, offset = 2688)
+  tell(name = "copy to the same offset  ", way = .copies, memory = memory, offset = 0)
+  tell(name = "copy, 64 bytes further   ", way = .copies, memory = memory, offset = 64)
+  tell(name = "copy, 2048 bytes further ", way = .copies, memory = memory, offset = 2048)
+  return 0
+}
