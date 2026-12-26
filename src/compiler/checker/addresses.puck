@@ -195,7 +195,11 @@ export positional fn lies(c: &Checking.Checking, all: Places.Seen, type: u32, no
 export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
   if all.of != 0 and not all.at.writes { TellNames.store_needs_writable(&c, node) }
   if not c.goes_on() { return }
+  let publics = c.draft.publics.count
   Places.write(&c, place(&c, all.at, type), found)
+  // Whether the memory keeps a secret is what the view says of its numbers: [type] says how many bytes go there.
+  let of = c.row(all.of).is
+  if of.form == .plain and of.marks & .secret != .none { c.draft.publics.truncate(publics) }
   // It may lie where a place of another type does.
   Places.forget(&c)
 }

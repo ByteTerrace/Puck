@@ -225,6 +225,8 @@ with inputs that meet its condition.
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/emulated.puck](../../spec/emulated.puck) has the loop of an emulator with 256 instructions.
+[spec/guestloops.puck](../../spec/guestloops.puck) has one whose program comes again after 8 to 2,048 instructions, to see
+up to which length a processor learns where a jump through a table goes.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
@@ -273,6 +275,10 @@ spread. `fits_model` in JSON only says that the model is that of this processor.
 The pages that the system gives move a call too, and no address shows it: a load can wait for a store to another page
 at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
 shows how much that is on a processor. A row whose places lie far apart is worth another run.
+
+Whether an instruction takes the same time whatever its operands are is another question, which the checker has to
+assume something of for code that handles secrets. [sametime](../../tools/sametime/sametime.puck) asks it of the
+processor that it runs on, for the instructions that the compiler makes and for the cryptography of the library.
 
 The thread stays on one processor. Where the system ranks the cores that is one of the highest rank: Windows tells the
 kinds, and Linux the ranking of the processor's driver, firmware or scheduler. `processor` and `rank` in JSON say which
@@ -487,6 +493,10 @@ all that `check` does, and for the first inputs of each block it runs the instru
 memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is cached
 apart too.
 
+A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
+inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have to be the same.
+That takes as long for each instruction, and nothing for a block without secrets.
+
 `check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
 A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
 before a merge.
@@ -621,6 +631,10 @@ follow every file that the last build read, also those of the standard library.
 and the options, so a second link of the same sources reads them, finds the program and checks nothing.
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
+
+`link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the
+function and the byte of its code that calls for it: `reveal` of a source is a call that stays one, so the list is
+whole. `puckc ask <function> --code` shows that byte under its line.
 
 With `link --upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
 processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
