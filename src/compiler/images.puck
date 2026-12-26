@@ -119,10 +119,16 @@ export positional fn add(w: &Work, m: &Pir.Module, first: bool, reached: [u32]) 
 }
 
 /// Says that the image is of the functions [names], which are the exports in their order, and drops what they do not
-/// reach.
-export positional fn gather(w: &Work, names: [[u8]]) {
+/// reach. Those in [unwritten] have no code: the compiler writes it in the modules that call them.
+export positional fn gather(w: &Work, names: [[u8]], unwritten: [[u8]]) {
   let m = &w.merge.to
   for name in names { w.merge.room.push(&w.roots, Merged.symbol_in(&w.merge.room, &m, name)) }
+  // They keep their places among the exports too.
+  for name in unwritten {
+    let symbol = Merged.symbol_in(&w.merge.room, &m, name)
+    let made = Closed.hollow(&w.merge.room, &m, Pir.Function(name = symbol))
+    w.merge.room.push(&m.functions, made)
+  }
   // What only shaders call keeps its place among the exports, and has no machine code.
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
