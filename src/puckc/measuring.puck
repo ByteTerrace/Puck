@@ -22,7 +22,9 @@ import Bytes
 import Checking
 import Columns
 import Commands
+import Decided
 import Excerpts
+import Inliner
 import Json
 import JsonRooms
 import KeptModules
@@ -250,6 +252,7 @@ struct Work {
   near: bool           // Whether the records of each loop are to stay in the first cache,
   turns: u32           // and how many times a sample then takes its two loops, or else once.
   board: bool          // Whether each row is one line.
+  order: Order         // Which calls go elsewhere than the inliner has them.
   core: i32            // The processor that the thread stays on, or -1.
   is_preferred: bool
   // By event the address of what says its counter, and the number of that from 1 on, or 0 for one that nobody counts.
@@ -271,6 +274,9 @@ struct Work {
   reaches: Lists.List(i64)  // By row how far another run may lie, in millionths of the call.
 }
 
+// The calls of one function in another that go to one side ([Inliner.Order]).
+struct Order { caller: [u8] = "" callee: [u8] = "" side: Inliner.Side = .none }
+
 // What somebody asked for: a function of a module, all of a module, or all of a path.
 struct Ask { module: [u8] = "" function: [u8] = "" path: [u8] = "" }
 
@@ -287,6 +293,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var lines = false
   var plain_time = false
   let named = stack(Lists.List(Shell.Path))
+  let decisions = stack(Lists.List(Decided.Line))
   var at: u64 = 0
   while at < length(words) bound 4096 {
     let one = words[at].text
@@ -310,6 +317,16 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       } else {
         w.budget = number * 1000000000
       }
+    } else if one == "--inside" or one == "--apart" {
+      let caller = (words[at] else Shell.Path()).text
+      let callee = (words[at + 1] else Shell.Path()).text
+      if callee == "" { return Usage.unknown(command = "measure", option = one) }
+      at += 2
+      w.order = Order(caller = caller, callee = callee, side = if one == "--inside" then .inside else .apart)
+    } else if one == "--decisions" {
+      let path = (words[at] else Shell.Path()).text
+      at += 1
+      if not read_decisions(&m, path, &decisions) { return 2 }
     } else if one == "--lines" {
       lines = true
     } else if one == "--baseline" {
@@ -324,6 +341,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return Usage.unknown(command = "measure", option = one)
     } else {
       m.room.push(&named, Shell.Path(text = one))
+    }
+  }
+  if decisions.count > 0 {
+    if named.count != 0 or against != "" or lines or w.order.side != .none { return Usage.tell("measure") }
+    for one in decisions.used() {
+      if not any(for had in named.used() { had.text == one.module }) {
+        m.room.push(&named, Shell.Path(text = one.module))
+      }
     }
   }
   if named.count == 0 or (against != "" and lines) { return Usage.tell("measure") }
@@ -422,7 +447,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if ask.module == "" or s.find(ask.module) != none { continue }
     let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
   }
+  for k in 0..decisions.count {
+    let one = decisions.get(k) else { break }
+    let part = s.find(one.module) else { continue }
+    w.time_decision(&m, &s, &p, part, one, k % 2 == 1)
+    found = sat(found + 1)
+  }
   for one in modules.used() {
+    if decisions.count > 0 { break }
     found = sat(found + w.rows_of(&m, &s, &p, one.part, one.function, against, lines))
   }
   if found == 0 {
@@ -433,7 +465,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       third = "` names",
     )
   }
-  if not w.json { w.say_end(&p) }
+  if not w.json and decisions.count == 0 { w.say_end(&p) }
   Shell.say(p.text.used())
   s.close()
   // Something was asked for, and nothing of it has a time.
@@ -721,14 +753,157 @@ positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]
     w.numbers[k] = counter_at(w.pages[k])
     b.events[k] = if w.numbers[k] == 0 then 0 else wrap(u32(w.numbers[k] + 2))
   }
-  let is_made = b.begin(&s.merge.to, names, &cases, w.counts, &told)
-      and b.make(&m.system, &cases, &took, w.baseline, &told)
-      and b.lay_out(&cases, &told)
+  let is_begun = b.begin(&s.merge.to, names, &cases, w.counts, &told)
+  let order = &b.code.desk.order
+  order.caller = w.order.caller
+  order.callee = w.order.callee
+  order.side = w.order.side
+  var is_made = is_begun and b.make(&m.system, &cases, &took, w.baseline, &told) and b.lay_out(&cases, &told)
+  if is_made and order.side != .none and order.met == 0 {
+    told.write("the inliner met no such call that can go in or stay")
+    is_made = false
+  }
   if is_made { w.rounds(&b, &r, took, &row, &told) }
   let why = told.shortened()
   if why != "" { row.why = m.room.joined([why]) }
   if not is_made and why == "" { row.why = "the system gives no memory for the loops and the cases" }
   b.close()
+}
+
+// ---- Decisions of the inliner
+
+// Reads the lines of `prices --weave --each --json` in the file at [path]. Returns `false`, and says why, if they are
+// none.
+positional fn read_decisions(m: &Shell.Shell, path: [u8], to: &Lists.List(Decided.Line)) -> bool {
+  let text = m.read(path) else {
+    let _ = Workspace.cannot(&m, "read", path)
+    return false
+  }
+  let r = stack(Json.Reader(text = text))
+  while not r.is_done() bound Views.most {
+    let one = stack(Decided.Line)
+    if not JsonRooms.read_next_in(r = &r, to = &one, more = &m.room) {
+      let line = stack([u8; 300])
+      let _ = Workspace.refuse(first = path, second = ":", third = r.message(&line))
+      return false
+    }
+    m.room.push(&to, one)
+  }
+  if to.count == 0 { let _ = Workspace.refuse(first = "`", second = path, third = "` has no decision") }
+  return to.count != 0
+}
+
+// Times the `workload` of [line], a function of the module at [at], with the calls that [line] names inside and with
+// them apart, one after the other, and says both. [apart_first] says which comes first.
+positional fn time_decision(
+  w: &Work,
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  p: &Excerpts.Page,
+  at: u32,
+  line: Decided.Line,
+  apart_first: bool,
+) {
+  let is_baseline = w.baseline
+  let tried = w.tried
+  let gone = all_dropped(&w)
+  let rows = stack([Row; 2])
+  w.baseline = is_baseline or line.target == "baseline"
+  for nth: u32 in 0..2 {
+    let k: u32 = if apart_first then 1 - nth else nth
+    let row = &rows[k]
+    row.why = "there is no such `workload`"
+    let place = s.examined(at)
+    if place == 0 or (line.target == "upper" and not w.host.upper) { continue }
+    let c = &Sessions.checked_at(place)[0].checking
+    for n in 0..c.tests.count {
+      let test = c.tests.used()[n] else { break }
+      if test.sort != .workload or c.names.text(test.of) != line.function { continue }
+      let own = c.functions.get(test.function) else { continue }
+      if not is_block(c.names.text(own.name), line.block) { continue }
+      row.why = ""
+      w.order = Order(caller = line.caller, callee = line.callee, side = if k == 0 then .inside else .apart)
+      w.time_workload(&m, &s, at, &c, test, "", &row)
+      break
+    }
+  }
+  w.order = Order()
+  w.baseline = is_baseline
+  if rows[0].why == "" and rows[1].why == "" { w.rows = sat(w.rows + 1) }
+  let made = ToldDecision(
+    module = line.module,
+    function = line.function,
+    block = line.block,
+    target = line.target,
+    caller = line.caller,
+    callee = line.callee,
+    limits = line.limits,
+    limit = line.limit,
+    model = line.model,
+    samples = sat(w.tried - tried),
+    dropped = sat(all_dropped(&w) - gone),
+    inside = clocked_side(&rows[0]),
+    apart = clocked_side(&rows[1]),
+  )
+  p.write(JsonRooms.text_of(value = made, indent = 0, more = &p.room) else "")
+  p.write("\n")
+  Shell.say(p.text.used())
+  p.text.count = 0
+}
+
+// How many samples were thrown away.
+positional fn all_dropped(w: &Work) -> u64 {
+  var all: u64 = 0
+  for one in w.dropped { all = sat(all + one) }
+  return all
+}
+
+// Whether the function [name] around a `workload` is that of the block [block].
+positional fn is_block(name: [u8], block: [u8]) -> bool {
+  let sign: [u8] = "'workload."
+  let at = Texts.find(text = name, part = sign) else { return block == "" }
+  return name[at + length(sign)..] == block
+}
+
+// What a side of a decision took by the clock, without the empty loop, and by the model for this processor.
+struct ToldClock {
+  alone: fixed64?
+  waiting: fixed64?
+  model: fixed64?
+  model_waiting: fixed64?
+  bytes: u32
+  why: [u8]
+}
+
+struct ToldDecision {
+  module: [u8]
+  function: [u8]
+  block: [u8]
+  target: [u8]
+  caller: [u8]
+  callee: [u8]
+  limits: [u8]
+  limit: [u8]
+  model: [u8]
+  samples: u64
+  dropped: u64
+  inside: ToldClock
+  apart: ToldClock
+}
+
+positional fn clocked_side(row: &Row) -> ToldClock {
+  if row.why != "" {
+    return ToldClock(alone = none, waiting = none, model = none, model_waiting = none, bytes = 0, why = row.why)
+  }
+  let side = &row.first
+  return ToldClock(
+    alone = told_number(net_of(side.alone, row.empty.middle)),
+    waiting = told_number(if side.has_chain then net_of(side.chained, row.link.middle) else nothing),
+    model = told_number(side.usual),
+    model_waiting = told_number(side.chains),
+    bytes = side.bytes,
+    why = side.alone.why,
+  )
 }
 
 positional fn find(probes: &Lists.List(Probe), side: u32, chains: bool, longest: bool) -> u32 {
