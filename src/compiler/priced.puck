@@ -52,6 +52,7 @@ export struct Bench {
   answers: Lists.List(Answer)  // What the price model said so far.
   core: Cores.Core = Cores.low
   upper: bool
+  by_limits: bool      /// Whether [weave] puts in what the limits of the inliner say, and not what a program has more.
   has_cost: bool
   /// How many instructions the price model may run for a question, or 0 without a limit. Where that is not enough,
   /// [is_alone] says that all is priced without what the function calls.
@@ -163,7 +164,8 @@ export positional fn work_out(b: &Bench, m: &Pir.Module) {
 export positional fn weave(b: &Bench, m: &Pir.Module, roots: [u32], separate: bool, store: &KeptStores.Store) -> bool {
   let told = stack(Texts.Writer(to = &b.why))
   if not separate {
-    let is_done = Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
+    let is_done = if b.by_limits then Programs.weave_by_limits(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
+        else Programs.weave(&b.code, &b.made, &m, roots, &b.linker, &store, &told)
     b.why_bytes = told.used
     return is_done
   }

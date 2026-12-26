@@ -162,6 +162,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.tries_web = true
     } else if word == "--passes" {
       m.tries_passes = true
+    } else if word == "--invited" {
+      m.invites = true
     } else if word == "--scribble" {
       m.scribbles = true
     } else if word == "--why" {

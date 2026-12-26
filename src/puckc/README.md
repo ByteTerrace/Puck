@@ -200,8 +200,14 @@ All other calls stay where the limits have them. A call that is to stay does so 
 function brings along that goes in is left to the limits. The program is that of one block, so a function is called
 from fewer places than in a large one, and `once` and `growth` let more in there. The bytes are those of that program: a
 large one has a copy for each caller. A decision has no price where the block has none, and one that the code itself
-asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
-steps together, and at least 64, so its price can differ a little from the board's.
+asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take a million
+steps together, and at least 16, so its price can differ a little from the board's. `--longest` finds the longest times
+too, which takes as long as all else.
+
+The list is of the limits alone. In a program the model then [puts more in](../../spec/plan.md#functions-inside-of-others),
+which every other price and `measure` have too, but not `measure` with `--inside`, `--apart` or `--decisions`. With
+`PUCK_KEPT=1` a `link` and a `build` say how many calls the limits left, how many of these were weighed, how many are
+worth a copy and how many got one, and how many nobody asked about.
 
 ## Measuring
 
@@ -302,7 +308,8 @@ with another `--seed` each, and take two sides for different only if they are fu
 
 `--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
-processor on one that has code of its own. `--json` prints a line of JSON for each row.
+processor on one that has code of its own. `--json` prints a line of JSON for each row: `bytes` are those of the function
+alone, and `reached_bytes` those with all that it calls.
 
 ## Playing worlds
 
@@ -368,6 +375,11 @@ all sources, worlds and cases that is so for seven blocks: four of
 [loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers, and three of
 [the price model](../compiler/costs.puck).
 Without anything kept it takes many times as long as `check`.
+
+Plain `check` tries the blocks with the code that the limits of the inliner give: that the sources do what they say, on
+every processor. A linked program and an image also have the copies that the [price
+model](../compiler/invited.puck) puts in the place of calls. `check --invited` tries the blocks with these, and what
+passed so is kept apart. It is for changes of the compiler, and before a merge.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
