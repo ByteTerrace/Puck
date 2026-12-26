@@ -185,6 +185,9 @@ export struct Want {
   /// Whether [type] is that of the other factor, or of the other side of a comparison. It chooses no function for a
   /// call whose arguments say none.
   is_aside: bool = false
+  /// The type that the place expects where [kind] is that of what stands beside it: `fixed64` or `unit64`, or none. A
+  /// product of a `unit64` with a number without a type or an integer takes it, and nothing else does.
+  yields: Kinds.Kind = .none
   several: bool = false  /// Whether it can be a value of several numbers.
   is_base: bool = false  /// Whether only one member of it is asked for.
   asks_member: bool = false  /// Directly inside an untyped if let in a shader.
@@ -1026,7 +1029,8 @@ export struct Look {
   lane_kind: Kinds.Kind = .none
   mode: Pir.Mode = .proved  /// As in [Want],
   exact: bool = false
-  is_aside: bool = false   /// up to here.
+  is_aside: bool = false
+  yields: Kinds.Kind = .none  /// up to here.
   spreads: bool = false
   weighs: bool = false
   chooses: bool = false

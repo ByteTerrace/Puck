@@ -243,6 +243,7 @@ export struct Cost {
   start: u32 in 0..starts_in_line      // At which of the places in a line of code every function begins.
   chain: u32                           // The words that each call of a chain takes, and one, or 0 for one call.
   flip: u32
+  went_rarer: u32                      // Counts the jumps that went their rarer way for that.
   cycle: u32                           // The cycle of calls of which a function runs, or 0.
   keeping: u32                         // How many loops are open that may be run again.
   open_calls: u32
@@ -1070,6 +1071,57 @@ positional fn most_of(e: &Ends) -> u32 in 0..most_ends {
   return most
 }
 
+// The usual way through a turn leads to some of the places where the loop [of] ends, and its counts say how often to each.
+// So the others are left from there too, with what the way took that ran longest: another one can have left in the first
+// turn.
+positional fn all_ends(c: &Cost, of: Loop, first: u32) -> u32 {
+  var way: u32 = 0
+  var most: u64 = 0
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    if one.way == 0 or (one.to != nowhere and c.block(one.to).faults) { continue }
+    let took = c.cycles_of(one.way)
+    if way == 0 or took > most {
+      way = one.way
+      most = took
+    }
+  }
+  if way == 0 { return first }
+  var made = first
+  for k in of.leaves.at..Spans.end(span = of.leaves) {
+    let to = c.leavings.get(k) else { break }
+    if to.share < least { continue }
+    var there = false
+    at = made
+    while at != 0 and not there bound nowhere {
+      let one = c.exits.get(at) else { break }
+      there = one.to == to.to and one.way != 0
+      at = one.next
+    }
+    if not there { made = c.left(made, to.to, c.copy(way), 0) }
+  }
+  return made
+}
+
+// How often the loop [of] ends at [to], in parts of 2^31.
+positional fn share_to(c: &Cost, of: Loop, to: u32) -> u64 {
+  for one in (of.leaves.of(c.leavings.used()) else []) { if one.to == to { return one.share } }
+  return 0
+}
+
+// Whether one of the ways from [first] on leads where the loop [of] ends in some of its runs, but not in most.
+positional fn is_taken_elsewhere(c: &Cost, of: Loop, first: u32) -> bool {
+  var at = first
+  while at != 0 bound nowhere {
+    let one = c.exits.get(at) else { break }
+    at = one.next
+    if one.way != 0 and one.to != of.mostly and c.share_to(of, one.to) >= least { return true }
+  }
+  return false
+}
+
 // In how many parts the loop around [of] ends where that leads to [to], or 0 where nobody counted it.
 positional fn around(c: &Cost, of: Loop, to: u32) -> u32 {
   if c.longest { return 0 }
@@ -1129,21 +1181,23 @@ positional fn walk(
     if b.loop != 0 and b.loop != within {
       var exit = c.loop_from(g, b.loop, b.way)
       let ended = c.loops.get(b.loop - 1) else Loop()
+      if ended.number != 0 and not c.longest { exit = c.all_ends(ended, exit) }
       // Of several places where it can end the usual one is gone on from, or the others where they are asked for.
       let parts = ended.number != 0 and not c.longest and c.parts_at(exit, ended.mostly)
-      // Where the usual way stays in the loop around it and the others leave that too, they are the end of that loop,
-      // which its turns tell, and no other way for one of these.
-      let ends_both = parts
-          and within != 0
-          and loop.usual != Operations.unknown
-          and c.leaves_with(loop, exit, ended.mostly)
+      // Where one of them stays in the loop around it and the others leave that too, they are the end of that loop, which
+      // its turns tell, and no other way for one of these.
+      let ends_both = parts and within != 0 and loop.usual != Operations.unknown and c.leaves_with(loop, exit)
       if parts and not ends_both { c.add(c.met, ended.number) }
       let is_usual = not c.is_flipped(ended.number)
+      if not is_usual { wrap(c.went_rarer += 1) }
+      // Of the others only those are asked for that a run took, if there is one.
+      let some = parts and not is_usual and c.is_taken_elsewhere(ended, exit)
       while exit != 0 bound nowhere {
         let one = c.exits.get(exit) else { break }
         c.room.push(&c.no_exits, exit)
         exit = one.next
-        if parts and (one.to == ended.mostly) != is_usual {
+        let is_asked = (one.to == ended.mostly) == is_usual and (not some or c.share_to(ended, one.to) >= least)
+        if parts and not ends_both and not is_asked {
           c.drop(one.way)
         } else if one.way != 0 {
           c.go(&made, within, loop, one.to, one.way, c.around(ended, one.to))
@@ -1193,7 +1247,9 @@ positional fn walk(
     if not known and not c.longest and not may_leave and b.number != 0 {
       // The usual way is the more frequent one. The other one is guessed wrong on either way, as often as it is taken.
       known = true
-      goes = (b.share >= u32(always / 2)) != c.is_flipped(b.number)
+      let is_rarer = c.is_flipped(b.number)
+      if is_rarer { wrap(c.went_rarer += 1) }
+      goes = (b.share >= u32(always / 2)) != is_rarer
       c.add(c.met, b.number)
       let rarer = min(b.share, u32(always) - min(b.share, u32(always)))
       Pipelines.expect(&c.machine, &s, if b.wrong != 0 then missed_of(b.wrong) else rarer)
@@ -1239,16 +1295,16 @@ positional fn walk(
   return made
 }
 
-// Whether [to] lies in [loop] and all other places to which the ways from [first] on lead do not.
-positional fn leaves_with(c: &Cost, loop: Loop, first: u32, to: u32) -> bool {
-  if to == nowhere or not c.is_inside(loop, to) { return false }
+// Whether just one of the places to which the ways from [first] on lead lies in [loop].
+positional fn leaves_with(c: &Cost, loop: Loop, first: u32) -> bool {
+  var staying: u32 = 0
   var at = first
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     at = one.next
-    if one.to != to and one.to != nowhere and c.is_inside(loop, one.to) { return false }
+    if one.way != 0 and one.to != nowhere and c.is_inside(loop, one.to) { sat(staying += 1) }
   }
-  return true
+  return staying == 1
 }
 
 positional fn go(c: &Cost, made: &Walked, within: u32, loop: Loop, to: u32, way: u32, share: u32) {
@@ -1684,6 +1740,10 @@ positional fn rounds(
   var last_on: u32 = 0
   var last_spent: u32 = 0
   var turn: u64 = 0
+  let cycles_before = c.cycles_of(begin)
+  let weighed_before = c.weighed_of(begin)
+  let spent_before = c.spent_of(begin)
+  let went_before = c.went_rarer
   while true bound nowhere {
     sat(turn += 1)
     c.drop_exits(exits)
@@ -1705,8 +1765,11 @@ positional fn rounds(
     if back == 0 {
       if not after_whole {
         // A way that always leaves is taken in a share of the turns, not of the runs. So this turn stands for as many as
-        // the loop takes.
-        if turn == 1 and counted { c.stand_for(exits, start, begun_spent, mean) }
+        // the loop takes. So do the turns up to a later one that a jump on its rarer way always leaves with: that jump
+        // goes there in some turns, and here in each.
+        if counted and (turn == 1 or c.went_rarer != went_before) {
+          c.stand_for(exits, cycles_before, weighed_before, spent_before, mean / turn)
+        }
         if turn == 1 { c.leave_guessed(exits, leaving(loop, mean, counted, false)) }
         c.drop(start)
         c.end_rounds(tests, loose, ends)
@@ -1890,17 +1953,17 @@ positional fn sample(
   return made
 }
 
-// Has the ways from [first] on, which left the loop in its first turn, take as long as [mean] turns of that kind, with 16
-// fractional bits. The turn began with the state [start].
-positional fn stand_for(c: &Cost, first: u32, start: u32, spent: u32, mean: u64) {
+// Has the ways from [first] on, which left the loop early, take [mean] times as long as the turns until then took, with
+// 16 fractional bits. These began [before] cycles from the start, which came to [weighed_before] by wrong guesses.
+positional fn stand_for(c: &Cost, first: u32, before: u64, weighed_before: u64, spent: u32, mean: u64) {
   let more: u64 = sat(mean - 65536)
   if more == 0 { return }
   var at = first
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     at = one.next
-    let took: u64 = sat(c.cycles_of(one.way) - c.cycles_of(start))
-    let weighed: u64 = sat(c.weighed_of(one.way) - c.weighed_of(start))
+    let took: u64 = sat(c.cycles_of(one.way) - before)
+    let weighed: u64 = sat(c.weighed_of(one.way) - weighed_before)
     let own = &c.state(one.way)[0] else { continue }
     Pipelines.count(&own, part_of(took, more, 16), part_of(weighed, more, 16))
     Pipelines.leaves(&c.machine, &own, min(more >> 16, greatest(u32)))
