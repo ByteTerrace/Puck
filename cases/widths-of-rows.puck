@@ -1,6 +1,6 @@
 /// Loops that read numbers of one width and write another: every pair of 8, 16, 32 and 64 bits with a sign and without,
-/// from the start on, from the end on and one against the other, for the lengths around a block, with what stands beside
-/// the view and at both ends of memory. The model does one number at a time where no loop is.
+/// from the start on, from the end on and one against the other, for the lengths around a block, with what stands
+/// beside the view and at both ends of memory. The model does one number at a time where no loop is.
 raw module WidthsOfRows
 
 const most: u32 = 140
@@ -58,7 +58,13 @@ positional fn one_u8(how: u32 in 0..forms, was: u8, x: T, deep: u32 in 0..2) -> 
   }
 }
 
-fn holds_u8(to: &[u8; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_u8(
+  to: &[u8; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([u8; most])
   for i in 0..most {
     to[i] = wrap(u8(drawn(seed, i)))
@@ -123,7 +129,13 @@ positional fn one_i8(how: u32 in 0..forms, was: i8, x: T, deep: u32 in 0..2) -> 
   }
 }
 
-fn holds_i8(to: &[i8; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_i8(
+  to: &[i8; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([i8; most])
   for i in 0..most {
     to[i] = wrap(i8(drawn(seed, i)))
@@ -174,7 +186,8 @@ fn run_u16(how: u32 in 0..forms, to: &[u16], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_u16(how: u32 in 0..forms, was: u16, x: T, deep: u32 in 0..2) -> u16 depth deep + 1 where T in integer {
+positional fn one_u16(how: u32 in 0..forms, was: u16, x: T, deep: u32 in 0..2) -> u16 depth deep
+    + 1 where T in integer {
   if deep > 0 { return one_u16(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(u16(x)) }
@@ -188,7 +201,13 @@ positional fn one_u16(how: u32 in 0..forms, was: u16, x: T, deep: u32 in 0..2) -
   }
 }
 
-fn holds_u16(to: &[u16; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_u16(
+  to: &[u16; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([u16; most])
   for i in 0..most {
     to[i] = wrap(u16(drawn(seed, i)))
@@ -239,7 +258,8 @@ fn run_i16(how: u32 in 0..forms, to: &[i16], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_i16(how: u32 in 0..forms, was: i16, x: T, deep: u32 in 0..2) -> i16 depth deep + 1 where T in integer {
+positional fn one_i16(how: u32 in 0..forms, was: i16, x: T, deep: u32 in 0..2) -> i16 depth deep
+    + 1 where T in integer {
   if deep > 0 { return one_i16(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(i16(x)) }
@@ -253,7 +273,13 @@ positional fn one_i16(how: u32 in 0..forms, was: i16, x: T, deep: u32 in 0..2) -
   }
 }
 
-fn holds_i16(to: &[i16; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_i16(
+  to: &[i16; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([i16; most])
   for i in 0..most {
     to[i] = wrap(i16(drawn(seed, i)))
@@ -304,7 +330,8 @@ fn run_u32(how: u32 in 0..forms, to: &[u32], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_u32(how: u32 in 0..forms, was: u32, x: T, deep: u32 in 0..2) -> u32 depth deep + 1 where T in integer {
+positional fn one_u32(how: u32 in 0..forms, was: u32, x: T, deep: u32 in 0..2) -> u32 depth deep
+    + 1 where T in integer {
   if deep > 0 { return one_u32(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(u32(x)) }
@@ -318,7 +345,13 @@ positional fn one_u32(how: u32 in 0..forms, was: u32, x: T, deep: u32 in 0..2) -
   }
 }
 
-fn holds_u32(to: &[u32; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_u32(
+  to: &[u32; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([u32; most])
   for i in 0..most {
     to[i] = wrap(u32(drawn(seed, i)))
@@ -369,7 +402,8 @@ fn run_i32(how: u32 in 0..forms, to: &[i32], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_i32(how: u32 in 0..forms, was: i32, x: T, deep: u32 in 0..2) -> i32 depth deep + 1 where T in integer {
+positional fn one_i32(how: u32 in 0..forms, was: i32, x: T, deep: u32 in 0..2) -> i32 depth deep
+    + 1 where T in integer {
   if deep > 0 { return one_i32(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(i32(x)) }
@@ -383,7 +417,13 @@ positional fn one_i32(how: u32 in 0..forms, was: i32, x: T, deep: u32 in 0..2) -
   }
 }
 
-fn holds_i32(to: &[i32; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_i32(
+  to: &[i32; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([i32; most])
   for i in 0..most {
     to[i] = wrap(i32(drawn(seed, i)))
@@ -434,7 +474,8 @@ fn run_u64(how: u32 in 0..forms, to: &[u64], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_u64(how: u32 in 0..forms, was: u64, x: T, deep: u32 in 0..2) -> u64 depth deep + 1 where T in integer {
+positional fn one_u64(how: u32 in 0..forms, was: u64, x: T, deep: u32 in 0..2) -> u64 depth deep
+    + 1 where T in integer {
   if deep > 0 { return one_u64(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(u64(x)) }
@@ -448,7 +489,13 @@ positional fn one_u64(how: u32 in 0..forms, was: u64, x: T, deep: u32 in 0..2) -
   }
 }
 
-fn holds_u64(to: &[u64; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_u64(
+  to: &[u64; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([u64; most])
   for i in 0..most {
     to[i] = wrap(u64(drawn(seed, i)))
@@ -499,7 +546,8 @@ fn run_i64(how: u32 in 0..forms, to: &[i64], from: [T], deep: u32 in 0..2) depth
   }
 }
 
-positional fn one_i64(how: u32 in 0..forms, was: i64, x: T, deep: u32 in 0..2) -> i64 depth deep + 1 where T in integer {
+positional fn one_i64(how: u32 in 0..forms, was: i64, x: T, deep: u32 in 0..2) -> i64 depth deep
+    + 1 where T in integer {
   if deep > 0 { return one_i64(how, was, x, deep - 1) }
   return match how {
     0, 2 { wrap(i64(x)) }
@@ -513,7 +561,13 @@ positional fn one_i64(how: u32 in 0..forms, was: i64, x: T, deep: u32 in 0..2) -
   }
 }
 
-fn holds_i64(to: &[i64; most], from: &[T; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool where T in integer {
+fn holds_i64(
+  to: &[i64; most],
+  from: &[T; most],
+  how: u32 in 0..forms,
+  n: u32 in 0..=100,
+  seed: u64,
+) -> bool where T in integer {
   let was = stack([i64; most])
   for i in 0..most {
     to[i] = wrap(i64(drawn(seed, i)))
@@ -611,5 +665,8 @@ fn at_ends(own: [u8], other: &[i16]) -> bool {
 }
 property(own: [u8; most], n: u32 in 0..=most, ends: bool) {
   let other = stack([i16; most])
-  at_ends(own = if ends then own[most - n..most] else own[0..n], other = if ends then &other[most - n..most] else &other[0..n])
+  at_ends(
+    own = if ends then own[most - n..most] else own[0..n],
+    other = if ends then &other[most - n..most] else &other[0..n],
+  )
 }

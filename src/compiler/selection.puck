@@ -2333,7 +2333,13 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     return true
   }
   if op.within(.lanes_widened, .lanes_spread) {
-    if op == .lanes_spread { s.spread_bits(step) } else if op == .lanes_narrowed { s.shorten(step) } else { s.widen(step) }
+    if op == .lanes_spread {
+      s.spread_bits(step)
+    } else if op == .lanes_narrowed {
+      s.shorten(step)
+    } else {
+      s.widen(step)
+    }
     return true
   }
   if op == .bytes_pack {

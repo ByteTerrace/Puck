@@ -167,7 +167,11 @@ export const rows: [Row] = [
   Row(text = "aes_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_round, takes = 2)),
   Row(text = "aes_last_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_last_round, takes = 2)),
   Row(text = "aes_inverse_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_inverse_round, takes = 2)),
-  Row(text = "aes_inverse_last_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_inverse_last_round, takes = 2)),
+  Row(
+    text = "aes_inverse_last_round",
+    words = "state key",
+    is = BuiltIn(does = .ask, op = .aes_inverse_last_round, takes = 2),
+  ),
   Row(text = "aes_key_words", words = "words", is = BuiltIn(does = .ask, op = .aes_key_words, takes = 1)),
   Row(text = "aes_inverse_mix", words = "key", is = BuiltIn(does = .ask, op = .aes_inverse_mix, takes = 1)),
   Row(text = "next_random", is = BuiltIn(does = .draw)),

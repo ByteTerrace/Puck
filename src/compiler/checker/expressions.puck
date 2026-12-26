@@ -4251,7 +4251,12 @@ positional fn native(
       let above = c.kind(wrap(node - 1))
       if above != .Call and above != .Value { return TellTypes.no_value(&c, node) }
       c.leaves_simulation()
-      let _ = c.draft.code.append(Pir.Step(op = of.op), c.draft.code.no_values(), c.draft.code.no_values(), c.draft.region)
+      let _ = c.draft.code.append(
+        Pir.Step(op = of.op),
+        c.draft.code.no_values(),
+        c.draft.code.no_values(),
+        c.draft.region,
+      )
       return Checking.Found()
     }
     address { return address(&c, first, node) }

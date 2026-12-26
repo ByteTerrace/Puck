@@ -484,8 +484,8 @@ export positional fn asked(c: &Checking.Checking, leaf: Checking.Found, below: C
   return own_only(&c, c.draft.put(step, [leaf.value, below.value], type, Bounds.full(.u32), c.name("cpu")))
 }
 
-/// What the step [op] of SHA-256, SHA-1 or AES makes of its [count] operands. Not every processor has those of the first
-/// two.
+/// What the step [op] of SHA-256, SHA-1 or AES makes of its [count] operands. Not every processor has those of the
+/// first two.
 export positional fn hashed(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -494,9 +494,7 @@ export positional fn hashed(
   b: Checking.Found,
   words: Checking.Found,
 ) -> Checking.Found {
-  let is_wrong = a.gives != .value
-      or (count > 1 and b.gives != .value)
-      or (count > 2 and words.gives != .value)
+  let is_wrong = a.gives != .value or (count > 1 and b.gives != .value) or (count > 2 and words.gives != .value)
   if is_wrong { c.stop(.vectors, 0) }
   if not c.goes_on() { return Checking.Found() }
   let type = Pir.vector(kind = .u32, lanes = 4)

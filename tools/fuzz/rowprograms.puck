@@ -884,7 +884,9 @@ positional fn widened(p: &Program, one: Row, a: u64, b: u64) -> i256 {
 
 // The low bits of [x] in 64, and the nearest number of the type of the views.
 positional fn bits_of(x: i256) -> u64 { return wrap(u64(wrap(u256(x)))) }
-positional fn nearest(p: &Program, x: i256) -> u64 { return bits_of(min(max(x, wide(&p, lowest(&p))), wide(&p, highest(&p)))) }
+positional fn nearest(p: &Program, x: i256) -> u64 {
+  return bits_of(min(max(x, wide(&p, lowest(&p))), wide(&p, highest(&p))))
+}
 
 positional fn is_writer(does: Does) -> bool {
   let own = u8(does)
@@ -1645,14 +1647,18 @@ positional fn work(p: &Program, one: Row) -> u32 {
         let x = made[turn] else 0
         let a = of_a(&p, to)
         if one.does == .widths_some and not is_so(&p, q, a, k) { continue }
-        put_a(&p, to, if one.does == .widths_back then nearest(&p, x)
-            else if one.does == .widths_crossed then bits_of(x)
-            else match one.puts % 4 {
-              0 { bits_of(x) }
-              1 { nearest(&p, x) }
-              2 { wrap(a + bits_of(x)) }
-              else { nearest(&p, x >> (1 + one.fixed % 7)) }
-            })
+        put_a(
+          &p,
+          to,
+          if one.does == .widths_back then nearest(&p, x)
+              else if one.does == .widths_crossed then bits_of(x)
+              else match one.puts % 4 {
+                0 { bits_of(x) }
+                1 { nearest(&p, x) }
+                2 { wrap(a + bits_of(x)) }
+                else { nearest(&p, x >> (1 + one.fixed % 7)) }
+              },
+        )
       }
     }
     widths_total {

@@ -1,5 +1,5 @@
-/// Loops that read numbers of one width and write another, to hold the price model to a machine and to see what lanes are
-/// worth there: `puckc measure Widths spec/widths.puck`. What they compute is of no use.
+/// Loops that read numbers of one width and write another, to hold the price model to a machine and to see what lanes
+/// are worth there: `puckc measure Widths spec/widths.puck`. What they compute is of no use.
 module Widths
 
 const many: u32 = 1024

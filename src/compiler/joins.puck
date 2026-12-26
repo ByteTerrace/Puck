@@ -1565,8 +1565,11 @@ positional fn load_for(r: &Revisions.Revision, i: u32, u: Operations.Operand, ki
   let load = r.at(at)
   if r.at(i).code == .packed and r.at(i).vector == .widened {
     let is_word = r.at(i).number & Operations.from_word != 0
-    let same = if is_word then load.code == .load and load.traits & .swapped == .none and load.kind != .float32
-          and Kinds.bytes(of = load.kind) == widened_bytes(r.at(i).number)
+    let same = if is_word
+        then load.code == .load
+            and load.traits & .swapped == .none
+            and load.kind != .float32
+            and Kinds.bytes(of = load.kind) == widened_bytes(r.at(i).number)
         else load.code == .packed and load.vector == .load and load.kind == .u32
     return if same and passes(&r, at, i, Machine.nothing) then at else none
   }

@@ -403,8 +403,8 @@ positional fn spread_bits(w: &WasmDesk.Work, a: u32, half: u32, v: u32) {
   }
 }
 
-/// Numbers that lie side by side in 16, 8 or 4 bytes, each in a lane of its own. A shuffle takes the bytes of each half,
-/// and zeros or bytes of the sign above them.
+/// Numbers that lie side by side in 16, 8 or 4 bytes, each in a lane of its own. A shuffle takes the bytes of each
+/// half, and zeros or bytes of the sign above them.
 export positional fn widened(w: &WasmDesk.Work, step: Pir.Step) {
   let a = w.operand(step, 0)
   let v = step.results.at

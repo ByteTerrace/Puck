@@ -30,19 +30,8 @@ const down_signed: u8 = 7
 
 // The forms of an [Operations.Vector.cipher], by its number.
 const ciphers: [Forms.Form; 13] = [
-  .sha1_choose,
-  .sha1_parity,
-  .sha1_majority,
-  .sha1_parity_late,
-  .sha1_next_e,
-  .sha1_msg1,
-  .sha1_msg2,
-  .aes_round,
-  .aes_last_round,
-  .aes_inverse_round,
-  .aes_inverse_last_round,
-  .aes_key_words,
-  .aes_inverse_mix
+  .sha1_choose, .sha1_parity, .sha1_majority, .sha1_parity_late, .sha1_next_e, .sha1_msg1, .sha1_msg2, .aes_round,
+  .aes_last_round, .aes_inverse_round, .aes_inverse_last_round, .aes_key_words, .aes_inverse_mix
 ]
 
 positional fn member_of(op: Pir.Op) -> u8 {

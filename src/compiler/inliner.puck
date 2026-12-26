@@ -853,7 +853,9 @@ positional fn size_for(c: &Edited.Code, m: &Pir.Module, f: Pir.Function, needed:
       let is_read = values[place] else false
       if is_read { wrap(lanes += (body.values[place] else Pir.Value()).type.lanes) }
     }
-    if op == .loop or op.within(.store, .exchange_if) or op.within(.call, .split) or op.within(.pause, .fault) { return whole }
+    if op == .loop or op.within(.store, .exchange_if) or op.within(.call, .split) or op.within(.pause, .fault) {
+      return whole
+    }
     if lanes == 0 { continue }
     for v in reads { values[v] = true else { return whole } }
     let is_free = op == .constant or op == .prove or op == .vector or op == .extract or op == .insert

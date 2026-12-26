@@ -163,8 +163,8 @@ export enum Op: u8 {
   lanes_roots = 45  /// Gives the square root of each lane, rounded down.
   lanes_reversed = 46  /// Puts the lanes in the order from the last to the first.
   lanes_bits_turned = 47  /// Puts the bits of each byte in the order from the last to the first.
-  /// Gives each of as many whole numbers as the result has lanes, which lie side by side in a `u32x4`, a `u64` or a `u32`
-  /// from the lowest bits on, in a lane that is wider, with zeros above,
+  /// Gives each of as many whole numbers as the result has lanes, which lie side by side in a `u32x4`, a `u64` or a
+  /// `u32` from the lowest bits on, in a lane that is wider, with zeros above,
   lanes_widened = 48
   lanes_widened_signed = 49  /// or with its sign.
   lanes_narrowed = 50  /// Puts the low bits of each lane side by side, into a `u32x4`, a `u64` or a `u32`.
@@ -278,8 +278,8 @@ export enum Op: u8 {
 /// Whether [op] is [first], [last] or one that [Op] has between them.
 export positional fn within(op: Op, first: Op, last: Op) -> bool { return u8(op) >= u8(first) and u8(op) <= u8(last) }
 
-/// How many bytes each lane of the vector [wide] of 32 bytes has in [narrow], which is a `u32x4`, a `u64` or a `u32`, or 0
-/// where these are no two types of a step that changes the width of lanes.
+/// How many bytes each lane of the vector [wide] of 32 bytes has in [narrow], which is a `u32x4`, a `u64` or a `u32`,
+/// or 0 where these are no two types of a step that changes the width of lanes.
 export positional fn narrow_bytes(wide: Type, narrow: Type) -> u32 in 0..=4 {
   let holds: u32 = if narrow == vector(kind = .u32, lanes = 4) then 16
       else if narrow == single(kind = .u64) then 8

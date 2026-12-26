@@ -902,7 +902,9 @@ positional fn exact_of(c: &Edited.Code, l: &Apart.Loop, b: &Block, value: u32) -
   }
   if is_small(&b, type) {
     // With a sign the lanes have it above the bits too, which says the number where that is not below zero.
-    if type.kind.is_signed() { return if l.facts.range(&c, value).low.near() >= 0 then low(&c, &l, &b, value) else refuse(&b) }
+    if type.kind.is_signed() {
+      return if l.facts.range(&c, value).low.near() >= 0 then low(&c, &l, &b, value) else refuse(&b)
+    }
     let made = narrow_of(&c, &l, &b, at)
     if made != nowhere or b.unfit { return made }
   }
@@ -1695,7 +1697,9 @@ positional fn narrow_type(b: &Block, bytes: u32) -> Pir.Type {
 }
 
 // Whether every element of the loop fills a lane.
-positional fn is_even(l: &Apart.Loop, b: &Block) -> bool { return all(for one in l.accesses.used() { one.bytes == b.bytes }) }
+positional fn is_even(l: &Apart.Loop, b: &Block) -> bool {
+  return all(for one in l.accesses.used() { one.bytes == b.bytes })
+}
 
 positional fn is_outer_index(c: &Edited.Code, l: &Apart.Loop, value: u32) -> bool {
   return is_index(&c, value) and not l.is_inside(&c, value)
@@ -1813,18 +1817,13 @@ positional fn give_lanes(c: &Edited.Code, l: &Apart.Loop, b: &Block, a: Apart.Ac
 
 // What the row of [a] has at the address [from], with the lane of the first turn in front also where it goes back beside
 // one that goes on.
-positional fn whole_row(
-  c: &Edited.Code,
-  b: &Block,
-  a: Apart.Access,
-  from: u32,
-  mark: u32,
-  signed: bool,
-) -> u32 {
+positional fn whole_row(c: &Edited.Code, b: &Block, a: Apart.Access, from: u32, mark: u32, signed: bool) -> u32 {
   let narrow = is_narrow(&b, a)
   let type = if narrow then narrow_type(&b, a.bytes) else b.all
   var made = put(&c, &b, Pir.Step(op = .load, mark = mark), [from], type)
-  if narrow { made = put(&c, &b, Pir.Step(op = if signed then .lanes_widened_signed else .lanes_widened), [made], b.all) }
+  if narrow {
+    made = put(&c, &b, Pir.Step(op = if signed then .lanes_widened_signed else .lanes_widened), [made], b.all)
+  }
   return if b.mixed and a.near.turn < 0 then put(&c, &b, Pir.Step(op = .lanes_reversed), [made], b.all) else made
 }
 

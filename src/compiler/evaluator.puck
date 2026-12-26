@@ -505,7 +505,9 @@ positional fn ciphered(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
       var one = made[4 * lane + row]
       if is_mixed {
         one = 0
-        for k in 0..4 { one = one ^ product(made[4 * lane + (row + k) % 4], if op == .aes_round then there[k] else back[k]) }
+        for k in 0..4 {
+          one = one ^ product(made[4 * lane + (row + k) % 4], if op == .aes_round then there[k] else back[k])
+        }
       }
       word = word | (one << (8 * row))
     }
