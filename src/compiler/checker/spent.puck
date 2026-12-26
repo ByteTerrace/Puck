@@ -6289,6 +6289,7 @@ positional fn moves(c: &Checking.Checking, one: Thing, at: u32) -> Moves {
   var type = one.type
   var far = at
   var around: u32 = 0
+  var from: u32 = 0
   for _ in 0..Checking.most_nested {
     if type == 0 or Loans.is_source(&c, type) { break }
     around = type
@@ -6299,14 +6300,25 @@ positional fn moves(c: &Checking.Checking, one: Thing, at: u32) -> Moves {
       continue
     }
     let there = inside(&c, type, far)
+    from = there.at
     type = there.type
     far = sat(far - there.at)
   }
   if type == 0 { return .keeps }
+  let source = type
   if around == 0 { return if one.sort == .param then .asks else .keeps }
-  let is = c.row(around).is
-  // A heap gives the old place to whoever asks next. Arenas and reserves leave it as it was.
-  return if c.text(is.name) == "Heap" and c.text(is.home) == "Heaps" then .frees else .keeps
+  // The struct says that of its own source, in what the member begins with.
+  let all = c.members(around)
+  let offsets = c.offsets(around)
+  for k in 0..length(all) {
+    if (offsets[k] else nowhere) != from or all[k].type != source or all[k].start == 0 { continue }
+    let said = c.text(all[k].start)
+    let own = c.members(source)
+    for n in 0..length(own) {
+      if c.text(own[n].name) == "frees" { return if (said[16 * n] else 0) != 0 then .frees else .keeps }
+    }
+  }
+  return .keeps
 }
 
 // Notes for who calls this function that the things [all] moved, by a source that only they know: [into], as

@@ -1361,9 +1361,12 @@ loops or calls. A function tells its callers of what lies up to two views deep
 in what it is handed. `link`, `compose` and `run` leave
 that to `check`.
 A [growing](../src/std/collections/growable.puck) list ends the views of its old
-block where the source is that of a [heap](../src/std/memory/heaps.puck). With an
-arena or a reserve they stay, and of a copy of a source, a buffer or a supply over a
-heap that is not known, so nothing is refused. An element that is put back into its list counts as
+block where the struct around the source says in the default of that member that
+it [`frees`](../src/std/memory/memory.puck), as a
+[heap](../src/std/memory/heaps.puck) and a
+[buffer](../src/std/memory/buffers.puck) do. With an arena or a reserve they
+stay. A copy of a source, as a supply has it, says neither, so nothing is refused
+behind one, even over a heap. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
 known to be a mark ends nothing.
 
