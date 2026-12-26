@@ -236,8 +236,17 @@ and keeps them like a save, so nothing of them leaves the browser. **Data** besi
 A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
 protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server once the
 player allows it, and that has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine
-reaches. Each binary message is a [datagram](input.md#9-datagrams-between-machines): four bytes of the address and two
-of the port, the highest first, and then its bytes. The other side cannot tell such a player from one with a native node.
+reaches (`loopback`). The relay binds before accepting the WebSocket. A failed bind gives HTTP 503. The browser
+hides that status, so the page reports an unavailable relay. The node polls a pending connection each tick and
+retries a failed one after a second. Until the connection opens, outgoing datagrams are lost.
+
+Each binary message is a [datagram](input.md#9-datagrams-between-machines) with four bytes of address and two
+of port, highest first, followed by the payload. A successful send means the browser accepted the message.
+The relay does not acknowledge UDP sends. The page queues up to 256 messages per connection, dropping further
+arrivals until there is room. A new connection starts with an empty queue. The server releases its port when
+it sees the disconnect.
+
+The other side cannot tell such a player from one with a native node.
 The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
 answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
 datagram may be, 1008 for one shorter than an address and 1003 for text. A datagram that is longer is dropped where

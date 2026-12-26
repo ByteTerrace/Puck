@@ -15,11 +15,11 @@ export struct Datagram {
   bytes: [u8; bytes_most]
 }
 
-/// The datagrams of a tick. [port] is where the world wants to be reached, or 0 while it wants none, and [near] says
-/// that nobody but this machine is to reach it there. In the datagrams that came both say nothing.
+/// The datagrams of a tick. [port] is where the world wants to be reached, or 0 while it wants none, and [loopback]
+/// says that nobody but this machine is to reach it there. In the datagrams that came both say nothing.
 export struct Batch {
   port: u16 = 0
-  near: bool = false
+  loopback: bool = false
   count: u32 in 0..=datagrams_most = 0
   datagrams: [Datagram; datagrams_most]
 }
@@ -34,7 +34,7 @@ export fn add(batch: &Batch, address: u32, port: u16, bytes: [u8]) {
 }
 
 /// The bytes of [datagram].
-export fn text(datagram: &Datagram) -> [u8] { return datagram.bytes[0..datagram.length] }
+export fn text(datagram: Datagram) -> [u8] { return datagram.bytes[0..datagram.length] }
 
 /// Reads `a.b.c.d`, with a port behind a `:` or without one. Returns the address, or 0 for what is none.
 export positional fn address_of(text: [u8]) -> u32 {
@@ -81,7 +81,7 @@ example {
 example {
   let batch = stack(Batch)
   batch.add(address = 1, port = 2, bytes = "hello")
-  batch.count == 1 and text(datagram = &batch.datagrams[0]) == "hello"
+  batch.count == 1 and text(datagram = batch.datagrams[0]) == "hello"
   for i in 0..20 { batch.add(address = 1, port = 2, bytes = "") }
   batch.count == datagrams_most
 }

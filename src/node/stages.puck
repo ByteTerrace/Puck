@@ -7,6 +7,7 @@
 module Stages
 import Datagrams
 import InputRequests
+import Udp
 
 /// One sample for the left and the right loudspeaker.
 export const sample_bytes: u32 = 4
@@ -24,8 +25,12 @@ export struct Stage {
   written: u64         /// how many samples ever came,
   read: u64            /// and how many were taken
   samples: [i16x2; samples_most]
-  /// What the platform keeps of its socket, and room for the datagrams that came. Only the tick thread has both.
+  /// The tick thread owns the socket and polls before the workers seal inputs. Only [unreached] goes to the platform
+  /// thread for the title.
+  owner: u32
+  unreached: u32
   socket: [u8; 64]
+  link: Udp.Link
   received: Datagrams.Batch
   /// What it asks of the devices of the players.
   requests: InputRequests.Requests

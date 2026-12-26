@@ -4,6 +4,7 @@
 raw module Win implements Os
 import Controls
 import PlayerDevices
+import Refusals
 import Devices
 import Speakers
 import Texts
@@ -249,7 +250,7 @@ export fn vulkan(host: Host) -> ptr { return host.sym(library = "vulkan-1.dll", 
 
 export fn surface_extension() -> ptr { return "VK_KHR_win32_surface" }
 
-export fn windows() -> bool { return true }
+export fn headless() -> bool { return false }
 
 fn program(host: Host) -> ptr {
   return module_handle(at = host.sym(library = "kernel32.dll", symbol = "GetModuleHandleW"), name = null)
@@ -294,15 +295,16 @@ fn release_class(host: Host) {
   let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
 }
 
-/// Opens a Win32 window and initializes gamepad input, returning `false` on failure. The requested client area is
-/// capped at 65,535 pixels per dimension. A [title] longer than 255 UTF-8 bytes makes the call fail.
-export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
-  let s = &Block(address(os))
+/// Opens a Win32 window and initializes gamepad input, or says `no_window`. The requested client area is capped at
+/// 65,535 pixels per dimension. A [title] longer than 255 UTF-8 bytes makes the call fail.
+export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+  let s = &Block(address(window))
   let create = user(host, "CreateWindowExW")
   let text = stack([u16; 256])
-  if create == null or length(title) > 255 { return false }
+  let refused = u32(Refusals.Why.no_window)
+  if create == null or length(title) > 255 or WinGamepads.room() > 65536 - gamepads_at { return refused }
   let _ = Utf16.from_utf8(text = title, to = &text[0..255])
-  if not acquire_class(host = host) { return false }
+  if not acquire_class(host = host) { return refused }
   s.fn_peek = user(host, "PeekMessageW")
   s.fn_translate = user(host, "TranslateMessage")
   s.fn_dispatch = user(host, "DispatchMessageW")
@@ -341,7 +343,7 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
     parent = null,
     menu = null,
     instance = program(host = host),
-    data = address(os),
+    data = address(window),
   )
   if s.window != null {
     if request_size(host = host, window = s.window, width = width, height = height) {
@@ -353,18 +355,17 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
       if s.fn_bind_context != null {
         let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = 0)
       }
-      let gamepads = &WinGamepads.State(address(os) + gamepads_at)
-      if WinGamepads.room() > 65536 - gamepads_at { return false }
+      let gamepads = &WinGamepads.State(address(window) + gamepads_at)
       gamepads.entries = entries_of(host)
       WinGamepads.open(s = &gamepads, now = host.now_ns())
       follow_display(host = host, s = &s)
-      return true
+      return 0
     }
     destroy_window(at = user(host, "DestroyWindow"), window = s.window)
     s.window = null
   }
   release_class(host = host)
-  return false
+  return refused
 }
 
 // Resizes the window so its client area has the requested pixel dimensions.
@@ -394,13 +395,13 @@ fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
   ) != 0
 }
 
-export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
   let create = proc(at = gipa, instance = instance, name = "vkCreateWin32SurfaceKHR")
   if create == null { return none }
   let info = stack(SurfaceInfo)
   info.type = 1000009000
   info.instance = program(host = host)
-  info.window = Block(address(os)).window
+  info.window = Block(address(window)).window
   let out = stack([u64; 1])
   if create_surface(at = create, instance = instance, info = address(info), allocator = null, out = address(out)) != 0 {
     return none
@@ -408,8 +409,8 @@ export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
-  let s = &Block(address(os))
+export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+  let s = &Block(address(window))
   let before = Devices.Ring(ring).written
   s.ring = ring
   s.requests = requests
@@ -440,7 +441,7 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   hold(host, &s, some & InputRequests.mouse != 0 and s.focused)
   follow_display(host = host, s = &s)
   s.ask_varies()
-  let gamepads = &WinGamepads.State(address(os) + gamepads_at)
+  let gamepads = &WinGamepads.State(address(window) + gamepads_at)
   WinGamepads.pump(s = &gamepads, ring = ring, requests = requests, now = host.now_ns())
   let lines = stack(Texts.Cursor(rest = gamepads.says[0..gamepads.said_count]))
   for turn in 0..16 {
@@ -455,29 +456,29 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
 
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
-export fn rest(host: Host, os: &[u8; 65536]) {
+export fn wait_events(host: Host, window: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
 
-export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) {
+export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
   let set = user(host, "SetWindowTextW")
   let text = stack([u16; 256])
   if set == null or length(title) > 255 { return }
   let _ = Utf16.from_utf8(text = title, to = &text[0..255])
-  set_title(at = set, window = Block(address(os)).window, text = address(text))
+  set_title(at = set, window = Block(address(window)).window, text = address(text))
 }
 
-export fn size(os: [u8; 65536]) -> u64 {
-  let s = &Block(address(os))
-  return (u64(s.width) << 32) | s.height
+export fn size(window: [u8; 65536]) -> u32x2 {
+  let s = &Block(address(window))
+  return (s.width, s.height)
 }
 
 // The surface has to be drained before.
-export fn close(host: Host, os: &[u8; 65536]) {
-  let s = &Block(address(os))
+export fn close(host: Host, window: &[u8; 65536]) {
+  let s = &Block(address(window))
   if s.window == null { return }
   hold(host, &s, false)
-  WinGamepads.close(s = &WinGamepads.State(address(os) + gamepads_at))
+  WinGamepads.close(s = &WinGamepads.State(address(window) + gamepads_at))
   destroy_window(at = user(host, "DestroyWindow"), window = s.window)
   s.window = null
   forget_display(host = host, s = &s)
@@ -1024,8 +1025,8 @@ fn forget_display(host: Host, s: &Block) {
 // Estimates the last refresh start from D3DKMTGetScanLine, treating vblank as elapsed time 0 (<=0.5 ms error). DWM
 // timing is unused: it is desktop-wide and can describe the wrong monitor, and on a 60 Hz display its count ran at
 // 63.75 Hz with times 9 ms off.
-export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
-  let s = &Block(address(os))
+export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
+  let s = &Block(address(window))
   let changes = atomic_add(u32, address(s.changes), 0)
   let cycle = load_acquire(u64, address(s.cycle))
   let whole = s.lines
@@ -1038,17 +1039,19 @@ export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   // The window went to another display meanwhile: the line was asked of one adapter and is counted in the lines of
   // another, or `cycle` is that of the display before.
   if atomic_add(u32, address(s.changes), 0) != changes { return false }
-  out[0] = wrap(host.now_ns() - wrap(min(gone, whole) * cycle) / whole)
-  out[1] = cycle
-  out[2] = s.varies
+  timing[0] = wrap(host.now_ns() - wrap(min(gone, whole) * cycle) / whole)
+  timing[1] = cycle
+  timing[2] = s.varies
   return true
 }
 
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
-  return Speakers.sound(host = host, entries = com(host = host), out = &out, stage = stage)
+export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
+  return Speakers.play_audio(host = host, entries = com(host = host), audio = &audio, stage = stage)
 }
 
-export fn silence(host: Host, out: &[u8; 4096]) { Speakers.silence(entries = com(host = host), out = &out) }
+export fn close_audio(host: Host, audio: &[u8; 4096]) {
+  Speakers.close_audio(entries = com(host = host), audio = &audio)
+}
 
 fn com(host: Host) -> Speakers.Entries {
   return Speakers.Entries(

@@ -9,7 +9,7 @@ tick {
   if count < limit { count += 1 }
   count = max(count, min(received.count, 1))
   sent.port = 5029
-  sent.near = true
+  sent.loopback = true
 }
 
 world caller {

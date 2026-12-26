@@ -1,99 +1,126 @@
 /// Implements [DatagramSockets] on Linux with a nonblocking IPv4 UDP socket from `libc.so.6`.
 raw module LinuxDatagramSockets implements DatagramSockets
 import Datagrams
+import Udp
 
 foreign sysv {
-  fn libc_close(fd: i32)
+  fn libc_close(fd: i32) -> i32
   fn libc_socket(family: i32, kind: i32, protocol: i32) -> i32
   fn libc_bind(s: i32, place: ptr, length: u32) -> i32
   fn libc_sendto(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: u32) -> i64
   fn libc_recvfrom(s: i32, bytes: ptr, count: u64, flags: i32, place: ptr, length: ptr) -> i64
+  fn libc_errno() -> ptr
 }
 
 positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
-// File descriptor 0 is valid, so the zeroed buffer needs a separate open flag.
-struct Socket { socket: i32 port: u32 near: bool is_open: bool }
-// Only the port and address use network byte order. The family stays in host byte order.
-struct Place { family: u16 port: u16 address: u32 zero: u64 }        // sockaddr_in
+// Cache the calls used after the bind. File descriptor 0 is valid, so keep a separate open flag.
+struct Socket { sendto: ptr recvfrom: ptr close: ptr errno: ptr fd: i32 is_open: bool }
 
-// Changing near also changes the bind address. Close first so the old socket releases the port for the new one.
-// Keep is_open false on failure so the next send retries even if the requested port is still the same.
-positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
-  if b.port == port and b.near == near and (b.is_open or port == 0) { return }
-  if b.is_open { libc_close(at = libc(host, "close"), fd = b.socket) }
-  b.is_open = false
-  b.port = port
-  b.near = near
-  if port == 0 { return }
-  let s = libc_socket(at = libc(host, "socket"), family = 2, kind = 0x80802, protocol = 17)      // SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
-  if s < 0 { return }
-  let place = stack(Place)
-  place.family = 2
-  place.port = bswap(u16(port & 0xFFFF))
-  place.address = if near then bswap(0x7F000001u32) else 0
-  if libc_bind(at = libc(host, "bind"), s = s, place = address(place), length = 16) != 0 {
-    libc_close(at = libc(host, "close"), fd = s)
-    return
+// The error of the last call that failed on this thread.
+positional fn error(s: &Socket) -> i32 { return load(i32, libc_errno(at = s.errno)) }
+
+positional fn failure_of(code: i32) -> Udp.Failure {
+  return match code {
+    98 { .taken }                          // EADDRINUSE
+    1, 13 { .refused }                     // EPERM, EACCES
+    97, 99, 100 { .unavailable }           // EAFNOSUPPORT, EADDRNOTAVAIL, ENETDOWN
+    101, 113 { .unreachable }              // ENETUNREACH, EHOSTUNREACH
+    11, 105 { .full }                      // EAGAIN, ENOBUFS
+    else { .other }
   }
-  b.socket = s
-  b.is_open = true
 }
 
-/// Opens or reuses [socket] and attempts each UDP send in batch order. The [Datagrams.Batch] at [batch] selects the
-/// local port. Port 0 closes the socket. If the port is busy, this call drops the batch and the next [send] tries
-/// again. A failed send does not skip later entries.
-export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
-  let b = &Socket(address(socket))
+example { size(Socket) <= 64 }
+
+/// Binds a nonblocking socket. SOCK_CLOEXEC keeps a child program from holding the port after the node exits.
+export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) -> u32 {
+  close(host = host, socket = &socket)
+  let s = &Socket(address(socket))
+  let make = libc(host, "socket")
+  let bind = libc(host, "bind")
+  s.sendto = libc(host, "sendto")
+  s.recvfrom = libc(host, "recvfrom")
+  s.close = libc(host, "close")
+  s.errno = libc(host, "__errno_location")
+  if make == null or bind == null or s.sendto == null or s.recvfrom == null or s.close == null or s.errno == null {
+    return u32(Udp.Failure.unavailable)
+  }
+  let fd = libc_socket(at = make, family = 2, kind = 0x80802, protocol = 17)      // SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
+  if fd < 0 { return u32(Udp.Failure.unavailable) }
+  let place = stack(Udp.local(port, loopback))
+  if libc_bind(at = bind, s = fd, place = address(place), length = 16) != 0 {
+    let failure = failure_of(s.error())
+    if libc_close(at = s.close, fd = fd) != 0 { report_close(host) }
+    return u32(failure)
+  }
+  s.fd = fd
+  s.is_open = true
+  return 0
+}
+
+/// Sends from the bound port, in batch order.
+export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
+  let s = &Socket(address(socket))
+  if not s.is_open { return u32(Udp.Failure.closed) }
   let datagrams = &Datagrams.Batch(batch)
-  open_port(host, &b, datagrams.port, datagrams.near)
-  if not b.is_open { return }
-  let to = libc(host, "sendto")
-  for i in 0..datagrams.count {
+  return u32(Udp.send_batch(&datagrams, (i, to) {
     let one = &datagrams.datagrams[i]
-    let place = stack(Place)
-    place.family = 2
-    place.port = bswap(one.port)
-    place.address = bswap(one.address)
-    let _ = libc_sendto(
-      at = to,
-      s = b.socket,
+    let place = stack(to)
+    let sent = libc_sendto(
+      at = s.sendto,
+      s = s.fd,
       bytes = address(one.bytes),
       count = one.length,
       flags = 0,
       place = address(place),
       length = 16,
     )
-  }
+    if sent < 0 then failure_of(s.error()) else .none
+  }))
 }
 
-/// Reads available UDP datagrams from [socket] and returns `true` if it stored any in [batch]. Clears the
-/// [Datagrams.Batch] at [batch] before polling, even if the socket is closed. Discarded oversized datagrams count
-/// toward the limit of 16 reads per call. The poll stops at the first read error or when the queue is empty.
-export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
-  let b = &Socket(address(socket))
+/// MSG_TRUNC reports the full length even when only the first 120 bytes fit.
+export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   let came = &Datagrams.Batch(batch)
+  let s = &Socket(address(socket))
   came = Datagrams.Batch()
-  if not b.is_open { return false }
-  let from = libc(host, "recvfrom")
-  for i in 0..Datagrams.datagrams_most {
-    let place = stack(Place)
+  if not s.is_open { return u32(Udp.Failure.closed) }
+  return u32(Udp.receive_batch(() {
+    let from = stack(Udp.SocketAddress)
+    let room = stack([u8; Datagrams.bytes_most])
     let length = stack([16u32])
-    // recvfrom can return a truncated payload. With one extra byte, even a truncated datagram is too long for
-    // [Datagrams.add], so a valid maximum-length payload is distinguishable from the prefix of a larger one.
-    let room = stack([u8; Datagrams.bytes_most + 1])
     let got = libc_recvfrom(
-      at = from,
-      s = b.socket,
+      at = s.recvfrom,
+      s = s.fd,
       bytes = address(room),
-      count = Datagrams.bytes_most + 1,
-      flags = 0,
-      place = address(place),
+      count = Datagrams.bytes_most,
+      flags = 0x20,          // MSG_TRUNC
+      place = address(from),
       length = address(length),
     )
-    if got < 0 { break }
-    let text = room[0..got] else { continue }
-    came.add(address = bswap(place.address), port = bswap(place.port), bytes = text)
-  }
-  return came.count != 0
+    if got >= 0 {
+      Udp.add(&came, from, room, u64(got))
+    } else {
+      let code = s.error()
+      match code {
+        11 { .empty }          // EAGAIN
+        4 { .skip }            // EINTR
+        else { .failed(failure_of(code)) }
+      }
+    }
+  }))
+}
+
+/// Releases the descriptor once. Retrying close could close a new socket with the same number.
+export fn close(host: Host, socket: &[u8; 64]) {
+  let s = &Socket(address(socket))
+  if not s.is_open { return }
+  if libc_close(at = s.close, fd = s.fd) != 0 { report_close(host) }
+  s.is_open = false
+}
+
+positional fn report_close(host: Host) {
+  let text: [u8] = "datagrams: close failed"
+  host.log(text = address(text), length = length(text))
 }

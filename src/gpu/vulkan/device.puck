@@ -78,7 +78,7 @@ export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = 0
   d.surface = Os.surface(
     host = host,
-    os = view_from_pointer(&[u8], d.os, 65536),
+    window = view_from_pointer(&[u8], d.os, 65536),
     instance = d.instance.handle,
     gipa = d.instance.getInstanceProcAddr,
   ) else {

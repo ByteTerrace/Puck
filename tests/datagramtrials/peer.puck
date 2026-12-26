@@ -1,0 +1,52 @@
+/// The peer of the echo world. [trials.mjs](trials.mjs) starts it once the node has the port.
+raw module DatagramPeer takes Arenas, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell
+import Os
+import Shell
+import Udp
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let here = stack(Udp.socket_address(address = Udp.loopback_address, port = 18743))
+  let socket = Os.open_datagrams(at = address(here))
+  if socket == 0 {
+    Shell.say("Could not bind 127.0.0.1:18743.\n")
+    return 1
+  }
+  let held = exchange(socket = socket)
+  Os.close_socket(s = socket)
+  Shell.say(if held then "All echoes matched.\n" else "A reply was missing, unexpected or out of order.\n")
+  return if held then 0 else 1
+}
+
+// A 121-byte datagram must not arrive as a second copy of the 120-byte one. Send the burst before reading.
+fn exchange(socket: u64) -> bool {
+  let there = stack(Udp.socket_address(address = Udp.loopback_address, port = 18741))
+  let bytes = stack([u8; 121])
+  for i in 0..121 { bytes[i] = i }
+  Os.send_datagram(s = socket, to = address(there), bytes = bytes[0..0])
+  Os.send_datagram(s = socket, to = address(there), bytes = bytes[0..120])
+  Os.send_datagram(s = socket, to = address(there), bytes = bytes)
+  for i in 0..20 { Os.send_datagram(s = socket, to = address(there), bytes = bytes[i..i + 1]) }
+  let from = stack(Udp.SocketAddress)
+  let reply = stack([u8; 121])
+  var seen: u32 = 0
+  for turn in 0..5000 {
+    let n = Os.receive_datagram(s = socket, from = address(from), to = reply)
+    if n < 0 {
+      Os.sleep_ms(milliseconds = 1)
+      continue
+    }
+    if from.address != there.address or from.port != there.port { return false }
+    if seen == 0 {
+      if n != 0 { return false }
+    } else if seen == 1 {
+      if n != 120 or reply[0..120] != bytes[0..120] { return false }
+    } else if n != 1 or reply[0] + 2 != seen {
+      return false
+    }
+    sat(seen += 1)
+    if seen == 22 { return true }
+  }
+  return false
+}

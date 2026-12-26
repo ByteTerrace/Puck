@@ -16,6 +16,7 @@ import PresentBuffers
 import Refusals
 import Scenes
 import Texts
+import Udp
 
 const report_every: u64 = 300
 
@@ -52,9 +53,10 @@ struct Area {
   quit: u32            // Set to 1 to end the swapchain thread, once the frame thread has ended.
   left: u32            // How many of these two have ended.
   asks: u32            // Goes up when the frame thread wants something of the swapchain thread.
-  size_seen: u64       // The size of the window that the platform thread saw last.
+  size_seen: u32x2     // The size of the window that the platform thread saw last.
   waits: Refusals.Why  // What the title of the window says that the game waits for, or none,
-  gave_up: bool        // and whether it says that the game waited in vain.
+  gave_up: bool        // and whether it says that the game waited in vain,
+  unreached: Udp.Failure  // or why the world in front has no port for datagrams.
   scene: Scenes.Scene
   programs: [ptr; 2]   // The bytes of the program in each place, until the next one is made there.
   slowest_step: u64    // The slowest turn of the swapchain thread, such as one that made pipelines.
@@ -78,8 +80,8 @@ positional fn say(host: Host, text: [u8]) { host.log(text = address(text), lengt
 // ---- The platform thread
 
 // The title of the window. It is all that somebody sees while a world cannot start yet, for as long as nothing is drawn.
-positional fn title_of(waits: Refusals.Why, gave_up: bool) -> [u8] {
-  if waits == .none { return "puck" }
+positional fn title_of(waits: Refusals.Why, gave_up: bool, unreached: Udp.Failure) -> [u8] {
+  if waits == .none { return unreached_title(unreached) }
   if gave_up {
     if waits == .busy { return "puck - another program is using a file of the game; close it and start the game again" }
     if waits == .network { return "puck - no network; check the connection and start the game again" }
@@ -90,28 +92,41 @@ positional fn title_of(waits: Refusals.Why, gave_up: bool) -> [u8] {
   return "puck - waiting for memory; close other programs"
 }
 
+// The title while the world in the window cannot have its port for datagrams, or the plain one.
+positional fn unreached_title(failure: Udp.Failure) -> [u8] {
+  return match failure {
+    none, closed { "puck" }
+    taken { "puck - the game's network port is in use or reserved" }
+    refused { "puck - the system does not let the game have its network port" }
+    connecting { "puck - waiting for the datagram relay" }
+    unavailable { "puck - UDP is unavailable" }
+    unreachable, full, invalid_port, other { "puck - the network port of the game cannot be opened" }
+  }
+}
+
 /// Opens the window, 1280 by 720 where the system asks, and the card, before the other two threads begin. With [most]
 /// frames to draw none waits for the display, and the window is not shown. If the card does not open, the window is
 /// closed again, once [ring] has what happened there.
 export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.most = most
-  if not Os.open(
+  let refused = Os.open(
     host = host,
-    os = a.os,
+    window = a.os,
     width = 1280,
     height = 720,
-    title = title_of(.none, false),
+    title = title_of(.none, false, .none),
     shown = most == 0,
-  ) {
+  )
+  if refused != 0 {
     atomic_exchange(Window, address(a.opened), .failed)
-    return .no_window
+    return Refusals.Why(refused) else .no_window
   }
   // If the size changes while the card opens, the first pump says so to the card.
-  a.size_seen = Os.size(os = a.os)
+  a.size_seen = Os.size(window = a.os)
   let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
   if why != 0 {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
-    Os.close(host = host, os = a.os)
+    let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
+    Os.close(host = host, window = a.os)
     atomic_exchange(Window, address(a.opened), .failed)
     return Refusals.Why(why) else .gpu_refused
   }
@@ -122,20 +137,30 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
 
 /// Puts what happened in the window into [ring], tells the card of another size, and waits for more. The
 /// [InputRequests.Requests] at [requests] are those of the world in front, and the title says what a world [waits] for
-/// before it can start, or that it [gave_up]. Returns `true` if something happened.
-export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr, waits: Refusals.Why, gave_up: bool) -> bool {
-  if waits != a.waits or gave_up != a.gave_up {
+/// before it can start, or that it [gave_up]. Else it says why the world in front has no port for datagrams, if it is
+/// [unreached]. Returns `true` if something happened.
+export fn platform(
+  host: Host,
+  a: &Area,
+  ring: ptr,
+  requests: ptr,
+  waits: Refusals.Why,
+  gave_up: bool,
+  unreached: Udp.Failure,
+) -> bool {
+  if waits != a.waits or gave_up != a.gave_up or unreached != a.unreached {
     a.waits = waits
     a.gave_up = gave_up
-    Os.retitle(host = host, os = a.os, title = title_of(waits, gave_up))
+    a.unreached = unreached
+    Os.retitle(host = host, window = a.os, title = title_of(waits, gave_up, unreached))
   }
-  let moved = Os.pump(host = host, os = a.os, ring = ring, requests = requests)
-  let now = Os.size(os = a.os)
+  let moved = Os.pump(host = host, window = a.os, ring = ring, requests = requests)
+  let now = Os.size(window = a.os)
   if now != a.size_seen {
     a.size_seen = now
     Cards.resized(card = card(&a))
   }
-  Os.rest(host = host, os = a.os)
+  Os.wait_events(host = host, window = a.os)
   return moved
 }
 
@@ -166,7 +191,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     let limit = if asked_quit then sat(longest + sat(a.slowest_step * 2)) else longest
     if wrap(host.now_ns() - since) > limit { break }
     if not asked_quit { Cards.stop(card = card(&a)) }
-    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
+    let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
     let _ = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
@@ -177,11 +202,11 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   if not Cards.close(host = host, card = card(&a)) {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
+    let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
     return false
   }
   for bytes in a.programs { if bytes != null { host.release(object = bytes) } }
-  Os.close(host = host, os = a.os)
+  Os.close(host = host, window = a.os)
   atomic_exchange(Window, address(a.opened), .closed)
   return true
 }

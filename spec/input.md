@@ -520,11 +520,21 @@ without a window play nothing. What is heard never comes back into a tick.
 
 ## 9. Datagrams between machines
 
-A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
-come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
-`datagrams` at which UDP port it is to be reached, and whether by this machine alone. Port 0 is none: the world then sends and gets nothing. The node opens the port, and before a
-tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
-player: a replay has them, and sends and needs none.
+A world can send and receive up to 16 IPv4 datagrams per tick, each of 0 to 120 bytes. UDP can lose, duplicate or
+reorder them. Treat both sender and contents as untrusted. A datagram's address has the first octet high. Its
+destination port must be nonzero.
+
+The world's `datagrams` export sets the local port even when the batch is empty. Set `loopback` to bind to 127.0.0.1,
+or leave it false to bind to all local IPv4 addresses. Changing either setting discards queued datagrams. Port 0 or
+no export closes the socket. Before the next live tick the node polls the socket and puts arrivals into the seat of
+type [`Datagrams.Batch`](../src/std/datagrams.puck). A poll makes at most 64 reads, counting oversized datagrams
+that it discards. The input record keeps the batch. Replays use the record and neither send nor receive.
+
+Only the node sees system errors. It logs a failed bind and retries on the first tick at least a second later.
+A native window shows the reason unless a startup failure takes priority. The log reports a successful bind and
+changes in send and receive failures. An empty outgoing batch cannot establish that sends work again. Unsent
+datagrams are lost. The node closes its socket on exit. See [Udp](../src/os/udp.puck) and
+[DatagramSockets](../src/os/datagramsockets.puck).
 
 Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
 started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).

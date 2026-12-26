@@ -1,0 +1,31 @@
+/// A loopback echo service for [trials.mjs](../trials.mjs). The reply to `move` must leave from the new port.
+module Echo
+import Datagrams
+input received: Datagrams.Batch
+export state { sent: Datagrams.Batch port: u16 = 18741 is_over: bool = false echoed: u32 = 0 }
+
+tick {
+  sent = Datagrams.Batch(loopback = true)
+  for i in 0..received.count {
+    let text = Datagrams.text(datagram = received.datagrams[i])
+    if text == "move" { port = 18742 }
+    if text == "over" {
+      is_over = true
+    } else {
+      let sender = received.datagrams[i].address
+      if text == "bad" { sent.add(address = sender, port = 0, bytes = text) }
+      sent.add(address = sender, port = received.datagrams[i].port, bytes = text)
+      echoed = sat(echoed + 1)
+    }
+  }
+  sent.port = port
+}
+
+world echo {
+  rate 60
+  seat received
+  Echo(received = received)
+  export datagrams = Echo.sent
+  export over = Echo.is_over
+  budget { cpu 1 MiB, gpu 0 }
+}

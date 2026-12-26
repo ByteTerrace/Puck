@@ -6,6 +6,7 @@ raw module Linux implements Os
 import Controls
 import Devices
 import LinuxGamepads
+import Refusals
 import Stages
 import Texts
 import Utf8
@@ -18,7 +19,7 @@ foreign sysv {
   fn xcb_get_setup(c: ptr) -> ptr
   fn xcb_setup_roots_iterator(setup: ptr) -> ptr
   fn xcb_generate_id(c: ptr) -> u32
-  fn xcb_create_window(
+  fn xcb_create_window_checked(
     c: ptr,
     depth: u8,
     wid: u32,
@@ -32,7 +33,8 @@ foreign sysv {
     visual: u32,
     mask: u32,
     values: ptr,
-  )
+  ) -> u32
+  fn xcb_request_check(c: ptr, cookie: u32) -> ptr
   fn xcb_change_property(c: ptr, mode: u8, window: u32, property: u32, type: u32, format: u8, length: u32, data: ptr)
   fn xcb_intern_atom(c: ptr, only_if_exists: u8, length: u16, name: ptr) -> u32
   fn xcb_map_window(c: ptr, window: u32)
@@ -295,24 +297,25 @@ export fn vulkan(host: Host) -> ptr { return host.sym(library = "libvulkan.so.1"
 
 export fn surface_extension() -> ptr { return "VK_KHR_xcb_surface" }
 
-export fn windows() -> bool { return true }
+export fn headless() -> bool { return false }
 
-/// Opens a window on the X server named by `DISPLAY` and initializes gamepad input. This backend caps [width] and
-/// [height] at 16,384 pixels each when requesting the window. Under gamescope it shows the window even when [shown] is
-/// `false`.
+/// Opens a window on the X server named by `DISPLAY` and initializes gamepad input. Says `no_display` if `libxcb` is
+/// missing or no X server answers. This backend caps [width] and [height] at 16,384 pixels each when requesting the
+/// window. Under gamescope it shows the window even when [shown] is `false`.
 // With RADV under Xwayland, rendering was as fast with an unmapped window as with a mapped one. Gamescope waits
 // for the display on every frame and takes no frames from an unmapped window.
-export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> bool {
+export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
+  if LinuxGamepads.room() > 65536 - gamepads_at { return u32(Refusals.Why.no_window) }
   let connect = xcb(host, "xcb_connect")
-  if connect == null { return false }
+  if connect == null { return u32(Refusals.Why.no_display) }
   let c = xcb_connect(at = connect, display = null, screen = null)
-  if c == null { return false }
+  if c == null { return u32(Refusals.Why.no_display) }
   let error = xcb(host, "xcb_connection_has_error")
   if xcb_connection_has_error(at = error, c = c) != 0 {
     xcb_disconnect(at = xcb(host, "xcb_disconnect"), c = c)         // failed connections still must be freed
-    return false
+    return u32(Refusals.Why.no_display)
   }
-  let w = &Block(address(os))
+  let w = &Block(address(window))
   w.conn = c
   w.fn_open = libc(host, "open")
   w.fn_error = error
@@ -322,9 +325,13 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
   w.fn_read = libc(host, "read")
   w.fn_close = libc(host, "close")
   w.fn_ioctl = libc(host, "ioctl")
-  w.width = width
-  w.height = height
-  make_window(host = host, w = &w)
+  w.width = min(width, 16384)
+  w.height = min(height, 16384)
+  if not make_window(host = host, w = &w) {
+    xcb_disconnect(at = xcb(host, "xcb_disconnect"), c = c)
+    w.conn = null
+    return u32(Refusals.Why.no_window)
+  }
   watch_display(host = host, w = &w)
   describe_window(host = host, w = &w, title = title)
   let shows = shown or libc_getenv(at = libc(host, "getenv"), name = "GAMESCOPE_WAYLAND_DISPLAY") != null
@@ -332,8 +339,7 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
   open_text(host = host, w = &w)
   open_touch(host = host, w = &w)
   xcb_flush(at = w.fn_flush, c = c)
-  if LinuxGamepads.room() > 65536 - gamepads_at { return false }
-  let gamepads = &LinuxGamepads.State(address(os) + gamepads_at)
+  let gamepads = &LinuxGamepads.State(address(window) + gamepads_at)
   gamepads.entries = LinuxGamepads.Entries(
     open = w.fn_open,
     read = w.fn_read,
@@ -353,18 +359,22 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
     munmap = libc(host, "munmap"),
   )
   LinuxGamepads.open(s = &gamepads, now = host.now_ns())
-  return true
+  return 0
 }
 
-fn make_window(host: Host, w: &Block) {
+// A generated XID does not prove that the server created a window. Ask before handing it to Vulkan.
+fn make_window(host: Host, w: &Block) -> bool {
+  let create = xcb(host, "xcb_create_window_checked")
+  let check = xcb(host, "xcb_request_check")
+  if create == null or check == null { return false }
   let setup = xcb_get_setup(at = xcb(host, "xcb_get_setup"), c = w.conn)
   // Returns {data, rem, index} in rax:rdx; `data` (the first screen) is in rax.
   let screen = &XScreen(xcb_setup_roots_iterator(at = xcb(host, "xcb_setup_roots_iterator"), setup = setup))
   w.root = screen.root
   w.window = xcb_generate_id(at = xcb(host, "xcb_generate_id"), c = w.conn)
   let values = stack([screen.black, hears_structure | hears_exposure | hears_player])
-  xcb_create_window(
-    at = xcb(host, "xcb_create_window"),
+  let cookie = xcb_create_window_checked(
+    at = create,
     c = w.conn,
     depth = 0,
     wid = w.window,
@@ -379,6 +389,10 @@ fn make_window(host: Host, w: &Block) {
     mask = mask_back_pixel | mask_events,
     values = address(values),
   )
+  let error = xcb_request_check(at = check, c = w.conn, cookie = cookie)
+  if error == null { return xcb_connection_has_error(at = w.fn_error, c = w.conn) == 0 }
+  libc_free(at = w.fn_free, p = error)
+  return false
 }
 
 fn set_title(host: Host, w: &Block, title: [u8]) {
@@ -453,13 +467,13 @@ positional fn atom(host: Host, w: &Block, name: [u8]) -> u32 {
   return given
 }
 
-export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
+export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? {
   let create = vk_get_instance_proc_addr(at = gipa, instance = instance, name = "vkCreateXcbSurfaceKHR")
   if create == null { return none }
   let info = stack(XcbSurface)
   info.type = type_xcb_surface
-  info.connection = Block(address(os)).conn
-  info.window = Block(address(os)).window
+  info.connection = Block(address(window)).conn
+  info.window = Block(address(window)).window
   let out = stack([u64; 1])
   if vk_create_xcb_surface(
     at = create,
@@ -473,8 +487,8 @@ export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64
   return out[0]
 }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
-  let w = &Block(address(os))
+export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
+  let w = &Block(address(window))
   let before = Devices.Ring(ring).written
   w.ring = ring
   w.now = host.now_ns()
@@ -491,7 +505,7 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   wrap(w.pumps += 1)
   if w.display_dirty { read_display(host = host, w = &w) }
   if w.cycle != 0 and w.pumps & 255 == 0 { w.varies = varies(w = &w, fd = w.cards[w.card & 3], crtc = w.crtc) }
-  let gamepads = &LinuxGamepads.State(address(os) + gamepads_at)
+  let gamepads = &LinuxGamepads.State(address(window) + gamepads_at)
   LinuxGamepads.pump(s = &gamepads, ring = ring, requests = requests, now = host.now_ns())
   let lines = stack(Texts.Cursor(rest = gamepads.says[0..gamepads.said_count]))
   for turn in 0..16 {
@@ -922,25 +936,25 @@ positional fn hear_touch(w: &Block, t: &Touched) {
 
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
-export fn rest(host: Host, os: &[u8; 65536]) {
+export fn wait_events(host: Host, window: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
 
-export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) {
-  let w = &Block(address(os))
+export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
+  let w = &Block(address(window))
   set_title(host = host, w = &w, title = title)
   xcb_flush(at = w.fn_flush, c = w.conn)
 }
 
-export fn size(os: [u8; 65536]) -> u64 {
-  let w = &Block(address(os))
-  return (u64(w.width) << 32) | w.height
+export fn size(window: [u8; 65536]) -> u32x2 {
+  let w = &Block(address(window))
+  return (w.width, w.height)
 }
 
-export fn close(host: Host, os: &[u8; 65536]) {
-  let w = &Block(address(os))
+export fn close(host: Host, window: &[u8; 65536]) {
+  let w = &Block(address(window))
   if w.conn == null { return }
-  LinuxGamepads.close(s = &LinuxGamepads.State(address(os) + gamepads_at))
+  LinuxGamepads.close(s = &LinuxGamepads.State(address(window) + gamepads_at))
   w.cycle = 0
   for i in 0..4 { if w.cards[i] >= 0 { libc_close(at = w.fn_close, fd = w.cards[i]) } }
   xcb_destroy_window(at = xcb(host, "xcb_destroy_window"), c = w.conn, window = w.window)
@@ -951,8 +965,8 @@ export fn close(host: Host, os: &[u8; 65536]) {
 
 // Queries the last completed vblank via DRM_IOCTL_WAIT_VBLANK, using the same clock as [host.now_ns] (1 us, and 30 us
 // at most on Steam Machine).
-export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
-  let w = &Block(address(os))
+export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
+  let w = &Block(address(window))
   let changes = atomic_add(u32, address(w.changes), 0)
   let cycle = load_acquire(u64, address(w.cycle))
   if cycle == 0 { return false }
@@ -964,9 +978,9 @@ export fn last_refresh(host: Host, os: &[u8; 65536], out: &[u64; 3]) -> bool {
   // The display was read anew meanwhile: the pipe that was asked can be that of another card, or `cycle` that of the
   // display before.
   if atomic_add(u32, address(w.changes), 0) != changes { return false }
-  out[0] = wrap(ask.seconds * 1000000000 + ask.micros * 1000)
-  out[1] = cycle
-  out[2] = w.varies
+  timing[0] = wrap(ask.seconds * 1000000000 + ask.micros * 1000)
+  timing[1] = cycle
+  timing[2] = w.varies
   return true
 }
 
@@ -1192,8 +1206,8 @@ struct Speaker { pcm: ptr rate: u32 buffer: u64 way: Stages.Way samples: [i16x2;
 
 positional fn alsa(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libasound.so.2", symbol = symbol) }
 
-export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
-  let own = &Speaker(address(out))
+export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
+  let own = &Speaker(address(audio))
   let s = &Stages.Stage(stage)
   let rung = atomic_add(u32, address(s.bell), 0)
   if s.rate == 0 {
@@ -1201,7 +1215,7 @@ export fn sound(host: Host, out: &[u8; 4096], stage: ptr) -> bool {
     return true
   }
   if own.rate != s.rate {
-    silence(host = host, out = &out)
+    close_audio(host = host, audio = &audio)
     if alsa(host, "snd_pcm_open") == null { return false }
     if not open_speaker(host, &own, s.rate) {
       let _ = host.wait(word = address(s.bell), expected = wrap(rung + 1000), timeout = 1000000000)
@@ -1287,8 +1301,8 @@ positional fn open_speaker(host: Host, own: &Speaker, rate: u32) -> bool {
   return true
 }
 
-export fn silence(host: Host, out: &[u8; 4096]) {
-  let own = &Speaker(address(out))
+export fn close_audio(host: Host, audio: &[u8; 4096]) {
+  let own = &Speaker(address(audio))
   if own.pcm != null { let _ = snd_pcm_close(at = alsa(host, "snd_pcm_close"), pcm = own.pcm) }
   own.pcm = null
   own.rate = 0

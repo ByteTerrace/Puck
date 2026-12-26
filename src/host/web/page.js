@@ -352,32 +352,38 @@ addEventListener('pointerdown', () => speaker.wake());
 // What a world sends and gets (`Datagrams.Batch`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
 // Only `?network` lets a world do that, once the player took it. A batch has 8 bytes and then 16 datagrams of 128, whose first
 // 8 say whom and how long.
-const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120, again_after = 1000;
+const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120;
 const datagrams = {
   came: [], asked: '',
   send(batch) {
     const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), port = view.getUint16(0, true);
-    const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '', now = performance.now();
-    const is_gone = asked && this.socket?.readyState === WebSocket.CLOSED && now - this.since > again_after;
-    if (asked !== this.asked || is_gone) this.open(asked, now);
+    const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '';
+    // WebDatagramSockets polls the same request until the relay answers. The node owns the retry interval.
+    if (asked !== this.asked) this.open(asked);
+    if (this.socket?.readyState === WebSocket.CONNECTING) return 2;
     if (this.socket?.readyState !== WebSocket.OPEN) return 0;
+    let result = 1;
     for (let k = 0; k < Math.min(view.getUint32(4, true), datagrams_most); k++) {
       const from = 8 + datagram_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
+      if (!view.getUint16(from + 4, true)) { result = 3; continue; }
       const one = new Uint8Array(6 + long), head = new DataView(one.buffer);
       head.setUint32(0, view.getUint32(from, true));
       head.setUint16(4, view.getUint16(from + 4, true));
       one.set(batch.subarray(from + 8, from + 8 + long), 6);
       this.socket.send(one);
     }
-    return 1;
+    return result;
   },
-  open(asked, now) {
+  open(asked) {
     this.socket?.close();
-    Object.assign(this, { asked, since: now, came: [], socket: null });
+    const came = [];
+    Object.assign(this, { asked, came, socket: null });
     if (!asked) return;
     this.socket = new WebSocket(`ws://${location.host}/datagrams?${asked}`);
     this.socket.binaryType = 'arraybuffer';
-    this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); };
+    this.socket.onmessage = ({ data }) => {
+      if (data.byteLength >= 6 && data.byteLength <= 6 + bytes_most && came.length < 256) came.push(new Uint8Array(data));
+    };
   },
   receive(batch) {
     const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), some = this.came.splice(0, datagrams_most);
@@ -389,7 +395,7 @@ const datagrams = {
       batch.set(one.subarray(6), to + 8);
     });
     view.setUint32(4, some.length, true);
-    return some.length;
+    return this.socket?.readyState === WebSocket.OPEN ? some.length : -1;
   },
 };
 
