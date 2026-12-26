@@ -245,12 +245,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
   if not followed { as_made(family = family, rules = head.rules, to = to.plan) }
   if not has(folder = .objects, refusal = "refused: the replay goes by the plan ", name = to.plan) { return false }
   let ticks = tape[size(Identities.ReplayHead)..] else { return false }
-  match walk(ticks = ticks) {
-    whole { }
-    cut { return refused("refused INP01: the replay ends inside a tick\n") }
-    more { return refused("refused INP21: the replay holds a switch; name it with --switch\n") }
-    late { return refused("refused INP02: the replay continues after a tick that failed\n") }
-  }
+  if not in_order(ticks = ticks) { return false }
   for i in 0..play.switches {
     let next = &play.schedule[i]
     let w = stack(Texts.Writer(to = stack([u8; 128])))
@@ -296,21 +291,27 @@ fn resumable(checkpoint: [u8; 32], followed: bool, of: &Identities.Identity) -> 
   return good
 }
 
-// more: a tick record contains a switch (INP21). late: a tick follows one that failed (INP02).
-enum Walk { whole cut more late }
-
-// Walks all tick records in a replay (`spec/input.md` §2), verifying that none is cut, none has a switch
-// and only the last one failed.
-fn walk(ticks: [u8]) -> Walk {
+// Goes over all ticks of a replay ([Identities.next_tick]), and logs which is wrong first.
+fn in_order(ticks: [u8]) -> bool {
   let r = stack(Readers.Reader)
   r.open(ticks)
+  var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
-    r.skip(8)
-    let flags = r.byte()
-    if flags & ~u32(Identities.tick_failed) != 0 { return .more }
-    Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
-    if r.cut { return .cut }
-    if flags != 0 and length(r.rest) > 0 { return .late }
+    t += 1
+    let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))
+    if found == .none { continue }
+    Terminal.say_number(
+      before = match found {
+        none, cut { "refused INP01: the replay ends inside tick " }
+        number { "refused INP11: the replay has another number in the place of tick " }
+        flags { "refused INP02: the replay has flags that say nothing at tick " }
+        switches { "refused INP21: the replay holds a switch; name it with --switch. It is at tick " }
+        late { "refused INP02: the replay goes on after a tick that failed, tick " }
+      },
+      number = t,
+      after = "\n",
+    )
+    return false
   }
-  return .whole
+  return true
 }

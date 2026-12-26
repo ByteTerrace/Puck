@@ -634,7 +634,8 @@ fn taken(bits: [u8], slot: u32) -> bool {
   return (part >> (slot & 7)) & 1 != 0
 }
 
-// Finds a slot past the last that is taken, or one that is without a generation.
+// Finds a slot past the last that is taken, or one that is without a generation, or a byte that is not zero between the
+// last generation and the number.
 fn peopled(pool: [u8], slots: u32) -> Mistake {
   let all = Measures.ages(slots = min(slots, Measures.most_slots)) * bits(u8)
   for slot in 0..all {
@@ -644,7 +645,9 @@ fn peopled(pool: [u8], slots: u32) -> Mistake {
     let age = pool[at..at + size(u32)] else { return Mistake(why = .slot, at = slot / bits(u64) * word) }
     if load(u32, age) == 0 { return Mistake(why = .generation, at = at) }
   }
-  return Mistake(why = .none, at = 0)
+  let from = all / bits(u8) + min(slots, Measures.most_slots) * size(u32)
+  let gap = pool[from..Measures.numbered(slots = min(slots, Measures.most_slots))] else ""
+  return if Views.is_zero(of = gap) then Mistake(why = .none, at = 0) else stray(block = pool, from = from)
 }
 
 /// Clears each name in [block], a value of the last of [types], whose place lies beyond its pool. [text] is the
@@ -796,4 +799,26 @@ fn is_name(text: [u8], one: Type, value: [u8]) -> bool {
     }
   }
   return false
+}
+
+// A struct with the member `a`, a pool with one slot for a `u32`: 32 bytes, with the generation at 8, the number at 16
+// and the slot at 24.
+const lone_pool: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 32, 0, 0, 0, 8, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0,
+  6, 0, 0, 0, 19, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 18, 0, 0, 0, 1, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+// Nothing but the generation and the number may be there while the slot is free.
+property(at: u32 in 0..32, byte: u8 in 1..=255) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 32]), text = lone_pool) == .none
+  let block = stack([u8; 32])
+  l.holds(block)
+  block[at] = byte
+  l.holds(block) == ((at >= 8 and at < 12) or (at >= 16 and at < 24))
+  if at >= 12 and at < 16 {
+    let found = mistake(types = l.types, text = l.text, block = block, w = &stack(Walk))
+    found.why == .padding and found.at == at
+  }
 }

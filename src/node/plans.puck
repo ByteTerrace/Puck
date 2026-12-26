@@ -235,7 +235,7 @@ export fn open(
   p.spare_bytes = room(length = sat(length(bytes) + length(table)))
   let r = stack(Readers.Reader)
   r.open(bytes)
-  if r.long() != 0x034e4c504b435550 { return .plan_magic }
+  if r.take(length(PlanDigests.magic)) != PlanDigests.magic { return .plan_magic }
   p.kind = Kind(r.word()) else .none
   if p.kind == .none { return .plan_kind }
   let os = r.word()

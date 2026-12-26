@@ -33,10 +33,20 @@ export struct Publisher {
   connection: HttpConnections.Connection
 }
 
-struct Answer { status: u32 tag: [u8] body: [u8] }
+/// What the server answered: the status, the `ETag` or an empty text, and the body.
+export struct Answer { status: u32 tag: [u8] body: [u8] }
 
-// Asks the server once, over the connection that is open or a new one. Returns false once it said why it got no answer.
-fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8], body: [u8], to: &Answer) -> bool {
+/// Asks the server once, over the connection that is open or a new one. Returns `false` once it said why it got no
+/// answer.
+export fn ask(
+  p: &Publisher,
+  m: &Shell.Shell,
+  method: [u8],
+  target: [u8],
+  headers: [u8],
+  body: [u8],
+  to: &Answer,
+) -> bool {
   let text = stack(Lists.List(u8))
   m.room.push_all(&text, method)
   m.room.push_all(&text, " ")
@@ -57,7 +67,7 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
       let there = ChannelDownloads.endpoint(server = p.server) else { break }
       if not p.connection.connect(there.ipv4, there.port) { continue }
     }
-    if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, &to) { return true }
+    if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, method, &to) { return true }
     p.connection.close()
   }
   Shell.warn("puck-channel: no answer from `")
@@ -66,22 +76,22 @@ fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8]
   return false
 }
 
-positional fn read_answer(p: &Publisher, m: &Shell.Shell, to: &Answer) -> bool {
+positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Answer) -> bool {
   let h = stack(HttpConnections.Head)
   if p.connection.read_head(&m, &h) != .none or h.status == 0 { return false }
   to.status = h.status
   to.tag = h.header("ETag") else ""
   to.body = ""
   let count = h.length else 0
-  if count > 0 {
+  if method != "HEAD" and count > 0 {
     to.body = p.connection.read_body(&m, count) else { return false }
   }
   if h.header_is("Connection", "close") { p.connection.close() }
   return true
 }
 
-// Says which request failed, and how.
-positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) -> bool {
+/// Says which request failed, and how. Returns `false`.
+export positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) -> bool {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, "puck-channel: `")
   m.room.push_all(&to, method)

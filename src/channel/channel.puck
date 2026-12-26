@@ -1,10 +1,11 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, StoreLocks, StorePaths, TickEnvs
+raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Lineages, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, StoreLocks, StorePaths, TickEnvs
 import ChannelDownloads
 import ContentStore
 import FramePrograms
 import Keys
 import LayoutWriter
+import Lineages
 import Lists
 import Migrations
 import P384
@@ -52,6 +53,7 @@ const usage: [[u8]] = [
   "    node:<platform>=<plan> or world:<family>=<plan>. A plan is a file or a content digest.",
   "    Dependencies and plans named by digest are in <products-dir>/o/<digest>, and the code tables of a plan",
   "    in <products-dir>/code/<processor>/<digest>. Each processor that has any gets all worlds (REL32).",
+  "    The channel must have each plan between its last one of a world and the new one, with its code (REL36).",
   "    Stubs must omit the public test root (REL22). Windows stubs need a manifest and version (REL24).",
   "    For Windows add signing=<settings-file> or, for development only, unsigned.",
   "    The stub gets the version of the release unless the one before can stay. Signing",
@@ -559,6 +561,7 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if one.who == for_all and not is_canonical(&m, one.name, bytes) { return 1 }
     m.room.push(&products, Publishing.Product(kind = "object", name = one.who, bytes = bytes))
   }
+  if not Lineages.check(&p, &m, folder, products.used()) { return 1 }
   let all = &products.used()
   return if p.publish(&m, &all, &stamping) then 0 else 1
 }

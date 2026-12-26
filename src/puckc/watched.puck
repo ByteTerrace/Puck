@@ -1,6 +1,7 @@
-/// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4).
-/// `puckc states` asks this too, since no build and no run of an author shows it: only a launcher that nobody follows
-/// plays a replay apart from the worlds of the store.
+/// Whether somebody can watch a replay that a stranger gave him and keep his store as it was (`spec/release.md` §4),
+/// and whether one that was played with data he does not have is refused ([misses_data]). `puckc states` asks this too,
+/// since no build and no run of an author shows it: only a launcher that nobody follows plays a replay apart from the
+/// worlds of the store.
 ///
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
@@ -11,6 +12,7 @@ import Identities
 import Lists
 import Os
 import Paths
+import Readers
 import Running
 import Shell
 import Systems
@@ -29,18 +31,21 @@ seed 7
 
 // A replay that is watched: its name, and whether the launcher takes it.
 positional struct Try { name: [u8] is_taken: bool }
+// The place of the commands among the lists of a tick (`spec/input.md` §2).
+const commands_at: u32 = 2
 const tries: [Try] = [
-  ("junk", false), ("cut", false), ("text", true), ("left", true), ("dungeon", true), ("unfit", false),
-  ("stranger", true)
+  ("junk", false), ("cut", false), ("numbers", false), ("flags", false), ("unfit", false), ("text", true),
+  ("left", true), ("dungeon", true), ("stranger", true)
 ]
 
 /// Tries it with a store of its own under the checkout at [home]. Says what went wrong, and returns whether nothing
 /// did.
 export positional fn leaves_nothing(m: &Shell.Shell, home: [u8]) -> bool {
   let mark = m.arena.mark()
-  let why = tried(&m, home)
+  let first = tried(&m, home)
+  let why = if first == "" then misses_data(&m, home) else first
   if why == "" {
-    Shell.say("a replay that somebody watches leaves nothing in his store\n")
+    Shell.say("a replay that somebody watches leaves nothing in his store, and does not play without its data\n")
   } else if Os.times_asked() == 0 {
     Shell.say(m.room.joined(["watching a replay: ", why, "\n"]))
   }
@@ -57,10 +62,6 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   let folder = m.room.joined([root, "/files/"])
   Shell.make_folders(folder)
   let left = recorded(&m, told.used(), "left")
-  // The launcher reads how a tick is cut, and only the node what it says: here the first one is the ninth.
-  let unfit = m.room.copy(left)
-  let first = size(Identities.ReplayHead)
-  if first < length(unfit) { unfit[first] = 9 }
   let dungeon = recorded(&m, told.used(), "dungeon")
   if left == "" or dungeon == "" { return "the worlds recorded nothing" }
   let theirs = m.room.joined([root, "/theirs"])
@@ -76,13 +77,16 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   let store = store_of(&m, m.room.joined([root, "/own"]))
   let stranger = given(&m, store_of(&m, theirs), store)
   if stranger.rules == "" { return "the stranger has no world of this name" }
+  let first = size(Identities.ReplayHead)
   let all = stack([
     m.room.joined(["no replay, but what somebody wants kept"]),
     left[0..length(left) - min(length(left), 5)],
+    with_byte(&m, left, first, 2),
+    with_byte(&m, left, first + size(u64), 128),
+    with_command(&m, left, first + size(u64) + 1),
     text,
     left,
     dungeon,
-    unfit,
     m.room.joined(["world left\nrules left ", stranger.rules, "\nseed 7\n60 end\n"])
   ])
   let before = held(&m, store)
@@ -141,6 +145,36 @@ positional fn given(m: &Shell.Shell, from: [u8], to: [u8]) -> Named {
   return named
 }
 
+// Plays a replay of a world with data in a store that has other data. It has to be refused, since the world would only see
+// none and come to another state. Where the data is given it plays. Returns what went wrong, or nothing.
+positional fn misses_data(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let root = m.room.joined([home, "/out/watched"])
+  let file = m.room.joined([root, "/files/given.replay"])
+  let told = stack(Lists.List(u8))
+  if give(&m, home, "/given", ["--text", "map=#..#", "--record", "--ticks", "30"], &told) != 0 {
+    return "the world with data did not play"
+  }
+  if not m.write(file, recorded(&m, told.used(), "level"), false) {
+    return m.room.joined(["cannot write `", file, "`"])
+  }
+  if give(&m, home, "/other", ["--text", "map=###", "--headless", "--replay", file], &told) == 0 {
+    return "a replay plays without its data"
+  }
+  if Os.times_asked() != 0 { return "ended as asked" }
+  return if give(&m, home, "/same", ["--text", "map=#..#", "--headless", "--replay", file], &told) == 0 then ""
+      else "a replay does not play with its data"
+}
+
+positional fn give(m: &Shell.Shell, home: [u8], out: [u8], more: [[u8]; 5], told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List(Shell.Path))
+  let world = m.room.joined([home, "/cases/given-data.puck"])
+  for word in stack([world, "--fresh", "--out", m.room.joined([home, "/out/watched", out])]) {
+    m.room.push(&all, Shell.Path(text = word))
+  }
+  for word in more { m.room.push(&all, Shell.Path(text = word)) }
+  return Running.play_with(&m, all.used(), &told)
+}
+
 positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {
   let all = stack(Lists.List(Shell.Path))
   for word in stack([world, "--fresh", "--ticks", "30", "--seed", seed, "--out", out]) {
@@ -159,6 +193,25 @@ positional fn recorded(m: &Shell.Shell, told: [u8], name: [u8]) -> [u8] {
     if Texts.starts_with(text = line, front = front) { return m.read(line[length(front)..] else "") else "" }
   }
   return ""
+}
+
+// The replay [from] with another byte at [at]: the first of a number of a tick, or the flags.
+positional fn with_byte(m: &Shell.Shell, from: [u8], at: u64, byte: u8) -> [u8] {
+  let all: &[u8] = m.room.copy(from)
+  all[at] = byte else { return "" }
+  return all
+}
+
+// The replay [from] of a world without seats with a command for one of them in the tick whose lists begin at [at]. The
+// launcher finds nothing wrong with that, since it knows no seats, so the node has to say why it does not play.
+positional fn with_command(m: &Shell.Shell, from: [u8], at: u64) -> [u8] {
+  let r = stack(Readers.Reader)
+  r.open(from[at..] else "")
+  Identities.skip_lists(r = &r, from = 0, to = commands_at)
+  let count = r.half()
+  if r.cut or count != 0 { return "" }
+  let rest = length(r.rest)
+  return m.room.joined([from[0..sat(sat(length(from) - rest) - size(u16))], "\u{1}\0\u{7}\0\0\0", r.rest])
 }
 
 // The files of [store] with the digests of what they hold, but for the log.

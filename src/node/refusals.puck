@@ -13,7 +13,7 @@ export enum Why: u32 {
   default_run = 2012 layout_rest = 2099
   // INP, spec/input.md
   input_cut = 3001 flags = 3002 command_order = 3003 command_size = 3004 command_blank = 3005 absent = 3006
-  record_size = 3007 input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021
+  record_size = 3007 input_rest = 3010 tick = 3011 command_value = 3014 not_recorded = 3021 data_missing = 3022
   // BUD, spec/budget.md, and PKM, spec/image.md
   room = 4004 budget = 4006 deep = 4007
   image_short = 5001 image_magic = 5002 image_header = 5003 image_layout = 5004 image_ordinal = 5005
@@ -58,6 +58,9 @@ fn said(why: Why) -> [u8] {
     input_cut, flags, command_order, command_size, command_blank, absent, record_size, input_rest, tick, command_value,
         not_recorded {
       " the replay is damaged or does not fit the seats and ports of this plan (spec/input.md)"
+    }
+    data_missing {
+      " the replay was played with data that is not in this store; play it with `--data` and the same file"
     }
     rate { " the tick rate does not divide 50400; choose a tick rate such as 30, 60 or 120" }
     unmigrated { " the plan has no migration from the running arena; recompose it against the running plan" }

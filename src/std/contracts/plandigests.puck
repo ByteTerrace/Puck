@@ -6,6 +6,8 @@
 module PlanDigests
 import Sha256
 
+/// The first bytes of a plan: "PUCKPLN" and the number of the order of its bytes.
+export const magic: [u8] = "PUCKPLN\u{3}"
 // Where in a plan the kind and the system stand, then the sizes of its sections, and where the first section begins.
 const kind_at: u64 = 8
 const sizes_at: u64 = 16
@@ -13,6 +15,7 @@ const sections_at: u64 = 32
 
 // The sections by their numbers.
 const rules_section: u32 = 0
+const history_section: u32 = 1
 const present_section: u32 = 2
 
 /// Writes the digest of the rules of [plan] to [out], from all bytes of the plan: what its world does, on whatever
@@ -31,6 +34,13 @@ export fn presentation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
   h.update("puck.present.v1\0")
   h.update(section(plan = plan, nth = present_section))
   h.finish(out)
+}
+
+/// The digest of the plan that [plan] was composed against, from all bytes of the plan: zeros if there was none, and
+/// nothing if this is no plan of this version. The history begins with it.
+export fn before(plan: [u8]) -> [u8] {
+  if (plan[0..kind_at] else "") != magic { return "" }
+  return section(plan = plan, nth = history_section)[0..Sha256.digest_bytes] else ""
 }
 
 fn section(plan: [u8], nth: u32 in 0..4) -> [u8] {

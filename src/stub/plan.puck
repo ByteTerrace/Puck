@@ -1,6 +1,7 @@
 /// Minimal parser of a plan and its code table for the launcher (`spec/plan.md` §3, `spec/budget.md` §2): extracts code
 /// images, block offsets, and pool capacities.
 module Plan
+import PlanDigests
 import Processors
 import Readers
 
@@ -78,9 +79,9 @@ export fn read(
   plan.table = table
   let r = stack(Readers.Reader)
   r.rest = file
-  let magic = r.long()
+  let magic = r.take(length(PlanDigests.magic))
   if r.cut { return .damaged }
-  if magic != 0x034E4C504B435550 { return .unknown }
+  if magic != PlanDigests.magic { return .unknown }
   let kind = r.word()
   let made_for = r.word()
   let rule_bytes = r.word()

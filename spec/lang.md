@@ -1024,7 +1024,7 @@ Node entries must list all transitive raw modules and platform implementations i
 ### Memory and processors
 
 - `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each, at most 64 in a function, `R013`; entire x86-64 frame must fit signed 32-bit bytes).
-- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`.
+- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: a store with a load behind it that has to come later needs an atomic step. Both are `raw` only and make the function `node`.
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
@@ -1120,9 +1120,10 @@ the declared range. Lengths, ranges and constants cannot depend on the input. No
 ### Data
 
 `data book` in a world binds the input `book: [u8]` of an instance (`Reader(book = book)`) to a file or words that the
-player gives, such as a level or a font. It is read-only and the same on every tick of a run, and empty if nothing is given.
-[Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
-of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
+player gives, such as a level or a font. It is read-only and empty if nothing is given. It stays the same while a run
+lasts, and the next run can be given something else. [Tick inputs](input.md#2-tickinput) name it by its digest, so a
+replay needs the same bytes, and [is refused without them](input.md#data-of-a-replay). State cannot hold a view of it.
+Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
 
 An element of data is a number of which every bit pattern is a value: `u8` or `i8`, and no `bool` or
 `u8 in 0..=3` ([`T031`](../cases/refused/T031-data.puck)). A [plan](plan.md) has no layout for data, so nothing

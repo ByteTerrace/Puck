@@ -37,6 +37,9 @@ signer <hash>                     signer certificate hash (§2)
 signature ecdsa-p384-sha384 <192 hex>   over every byte through signer's trailing LF
 ```
 
+The manifest leaves out the plans that a plan leads back to through [`before`](plan.md#7-migration-programs), which a
+node fetches on demand when a save has to pass them.
+
 `<processor>` is `x86-64`, `arm64` or `web` (`REL07`). `<for>` is one of these for what only the code for it takes, such as
 an image or a frame program, and `all` for the layouts, which every machine takes. A `code` line is refused if its plan is
 in no `node` or `world` line, and an object if it is in a line before (`REL06`). A processor that has no line for a plan
@@ -383,7 +386,15 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    Artifact Signing (`/dlib` and `/dmdf`), a store thumbprint or a test certificate. Require RFC 3161 timestamping
    (`/tr {timestamp} /td SHA256`, optional for test files) so the signature survives certificate expiry. Require exit 0
    and the unchanged program under the signature (`REL28`). Require chain and revocation trust (`REL27`).
-4. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
+4. [Follow `before`](../src/channel/lineages.puck) from each world plan, itself included, to the first that the server has with
+   its layouts, its [code table](plan.md#the-code-table) and the images of that. Do so for each processor that the plan has a
+   table for, from table to table as [a launcher does](#which-plans-a-machine-takes). Refuse the release if the server lacks a plan on the
+   way or its code (`REL36`), since a save from before it could not go on, or if one cannot be read. Upload nothing before
+   that. Release what lies between first, or compose again from the plan that the server has. Nothing is missing on a
+   channel without a head, where `before` ends at zero without such a plan, as in the first release of a family, or before
+   a plan that the server has and that was never made for a processor. Follow at most 65,536 plans. A node plan has no saves
+   to bring over.
+5. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
    Releases carry no selector. Sign it separately with `puck-channel sign program`.
 
 At first install the selector checks the incoming stub, and before staging the running stub checks its successor.
