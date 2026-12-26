@@ -36,15 +36,15 @@ positional fn bytes_of(test: Test, to: &[u8]) -> [u8] {
   return own
 }
 
-// Whether [text] is JSON, by the check alone and as a tree.
+// Whether [text] is JSON, by the check alone and as a tree. The suite takes two texts with a name twice, which RFC 8259
+// allows and a reader here refuses unless it is told otherwise.
 positional fn is_taken(text: [u8]) -> bool? {
-  let r = stack(Json.Reader(text = text, most_deep = 400))
+  let r = stack(Json.Reader(text = text, allows = .repeated_names, most_deep = 400))
   let is_right = r.check()
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   let more = stack(Supplies.Supply)
   more.open(&arena.source)
-  // The suite has a name twice in two texts, which a tree refuses unless it is allowed.
   let tree = stack(Json.Reader(text = text, allows = .repeated_names, most_deep = 400))
   let of = stack(JsonTrees.Tree)
   let _ = of.read(&tree, &more)
@@ -60,9 +60,16 @@ positional fn is_right(one: Test) -> bool {
   return taken == wants
 }
 
+// Whether a reader that is not told otherwise finds nothing wrong with [one] but a name twice.
+positional fn is_refused_for_names(one: Test) -> bool {
+  let r = stack(Json.Reader(text = bytes_of(one, stack([u8; 1000])), most_deep = 400))
+  return not r.check() and r.fault == .repeated
+}
+
 example {
   length(tests) == 316
   count(for one in tests where not is_right(one)) == 0
+  count(for one in tests where is_refused_for_names(one)) == 2
 }
 
 // `n_structure_100000_opening_arrays` and `n_structure_open_array_object`, as far as the greatest depth and one further.

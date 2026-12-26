@@ -1,0 +1,17 @@
+// The number of a vertex or an instance is an `i32`, so no draw has more than those count.
+module Paint
+pass most: graphics(screen) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment() -> color0 { (1, 1, 1, 1) }
+  draw 2147483647, instances = 2147483647
+}
+pass vertices: graphics(screen) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment() -> color0 { (1, 1, 1, 1) }
+  draw 2147483648  // says R008 placeholder "`1..=2147483647`"
+}
+pass instances: graphics(screen) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment() -> color0 { (1, 1, 1, 1) }
+  draw 3, instances = 2147483648  // says R008 placeholder "`1..=2147483647`"
+}

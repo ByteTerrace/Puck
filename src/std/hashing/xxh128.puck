@@ -475,7 +475,7 @@ example {
   hash(data = "abc", out = out)
   bswap(load(u64, out)) == 0x06b05ab6733a6185 and bswap(load(u64, out[word..])) == 0x78af5f94892f3950
 
-  let all = stack(Sha384.Hasher)
+  let all = stack(Sha384.Hasher(u8))
   let digest = stack([u8; Sha384.digest_bytes])
   for part in published {
     for n in part.x..part.y bound longest_tested {

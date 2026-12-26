@@ -1,0 +1,314 @@
+/// What the checker holds a function to that has to do with a secret (`spec/secrets.md`).
+///
+/// A number is a secret where a type says `secret`: a parameter, what a call gives, a place in memory, a local that is
+/// declared so. From there on [Secrecy] follows the steps of the function, and every number that is worked out of a
+/// secret is one. So no expression has a second type for this: the code says it.
+///
+///     fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
+///       var differ: u8 = 0                          // a secret from the first turn on
+///       for i in 0..16 { differ = differ | (a[i] ^ b[i]) }
+///       return reveal(differ == 0)
+///     }
+///
+/// While a function is written, a choice asks here whether its condition is a secret ([Checking.is_secret]), and runs
+/// both sides if it is. When it is written, [check] finds each step that would tell of a secret: one that decides what
+/// runs, that says which memory is touched, whose time depends on its operands, or that puts a secret where the types
+/// say that all may read.
+module Hides
+import Checking
+import Limbs
+import Lists
+import Opens
+import Pir
+import Places
+import Records
+import Secrecy
+import Spans
+import TellSecrets
+
+const nowhere: u32 = Pir.nowhere
+
+/// The shape of [type] with its secret numbers marked, or 0 if it hides none.
+export positional fn shape(c: &Checking.Checking, type: u32) -> u32 {
+  if c.row(type).traits & .hides == .none { return 0 }
+  return Opens.shape(&c, type)
+}
+
+/// What a type says of one of the numbers of a value: whether it is a secret, and how secrets lie behind it where it is
+/// the address of a view or a reference.
+export struct Leaf { secret: bool = false hides: u32 = 0 }
+
+/// The number [nth] of a value of [type], whose numbers are [all] ([Records.leaves]).
+export positional fn leaf(c: &Checking.Checking, type: u32, all: Spans.Span, nth: u32) -> Leaf {
+  let one = c.numbers.get(all.at + nth) else Checking.Said()
+  var is = c.row(type).is
+  // A view that may be missing is its address and its length, as one that is there.
+  if is.form == .maybe { is = c.row(is.of).is }
+  let leads = nth == 0 and (is.form == .view or is.form == .reference or is.form == .owner)
+  return Leaf(secret = c.row(one.type).is.marks & .secret != .none, hides = if leads then shape(&c, is.of) else 0)
+}
+
+// Whether a value of [type] is a secret in some number, or leads to one: a view that may be missing as one that is there.
+positional fn tells(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return c.row(if is.form == .maybe then is.of else type).traits & (.hides | .leads) != .none
+}
+
+// Says of the [values], which are the numbers of a value of [type], what the type says of them.
+positional fn say(c: &Checking.Checking, type: u32, values: [u32]) {
+  if not tells(&c, type) { return }
+  let all = Records.leaves(&c, type)
+  for nth in 0..all.count {
+    let one = leaf(&c, type, all, nth)
+    let value = values[nth] else nowhere
+    if value == nowhere { continue }
+    if one.secret { c.draft.secrets.hide(&c.draft.code, value) }
+    if one.hides != 0 { c.draft.secrets.show(&c.draft.code, value, one.hides) }
+  }
+}
+
+/// Begins the function [own], whose parameters are the first of [Checking.Checking.args]: each is what its type says.
+export positional fn begin(c: &Checking.Checking, own: Checking.Function) {
+  c.draft.secrets.strict = true
+  if own.stage != .none { return }
+  var at: u32 = 0
+  for param in c.params_of(own.params) {
+    let count = Records.leaves(&c, param.type.type).count
+    say(&c, param.type.type, Checking.args_of(&c, at, sat(at + count)))
+    at = sat(at + count)
+  }
+}
+
+/// Says of the [values] that a call gave, a value of [type], what the type says of them.
+export positional fn given(c: &Checking.Checking, type: u32, values: [u32]) { say(&c, type, values) }
+
+/// Says of the buffer of the frame at the address [at] that it holds [count] values of [type] in a row, if such a value
+/// hides a secret.
+export positional fn framed(c: &Checking.Checking, at: Checking.Found, type: u32, count: u32) {
+  if shape(&c, type) == 0 or at.gives != .value { return }
+  let made = if count == 1 then shape(&c, type) else Opens.row_of(&c, type, count)
+  let step = c.draft.code.maker(at.value)
+  if let own = &c.draft.code.steps.used()[step] { if own.op == .stack { own.shape = made } }
+  c.draft.secrets.is_on = true
+}
+
+/// [found] as it stands in a place whose type [type] says `secret`: each number that the type calls so is a secret from
+/// here on, whatever it was worked out of. So a variable that is declared a secret is one before a loop makes it one.
+export positional fn declared(c: &Checking.Checking, found: Checking.Found, type: u32) -> Checking.Found {
+  if c.row(type).traits & .hides == .none or not c.goes_on() { return found }
+  if found.gives == .place or found.gives == .nothing { return found }
+  let all = Records.leaves(&c, type)
+  if not c.goes_on() or all.count != Records.count(found) { return found }
+  let from = c.parts.count
+  for nth in 0..all.count {
+    var one = Records.leaf(&c, found, nth)
+    if leaf(&c, type, all, nth).secret { one = marked(&c, one) }
+    c.kept.push(&c.parts, one)
+  }
+  if found.gives != .parts {
+    let made = c.parts.get(from) else found
+    c.parts.truncate(from)
+    return made
+  }
+  var whole = Records.made(&c, found.type, from)
+  whole.after = c.draft.here()
+  return whole
+}
+
+// The number [one] under a name of its own, which is a secret.
+positional fn marked(c: &Checking.Checking, one: Checking.Found) -> Checking.Found {
+  // What [Records.held] puts behind the parts is read here and goes again: whoever called counts the parts from there.
+  let from = c.parts.count
+  let held = Records.held(&c, one)
+  let a = Records.leaf(&c, held, 0)
+  c.parts.truncate(from)
+  if a.gives != .value { return one }
+  let type = c.draft.code.type(a.value)
+  let range = c.draft.known(a.value)[0].range
+  let label = c.draft.known(a.value)[0].label
+  let is_number = type.lanes == 1 and type.kind.is_integer() and not range.is_empty()
+  let value = if is_number then c.draft.prove(a.value, range, true, nowhere)
+      else c.draft.put(Pir.Step(op = .bits_or), [a.value, a.value], type, range, label)
+  c.draft.secrets.hide(&c.draft.code, value)
+  var made = a
+  made.value = value
+  made.after = c.draft.code.maker(value)
+  made.fresh = false
+  return made
+}
+
+// The statement that the step [at] was written for. One that stands for none, as what goes on behind a loop that a
+// `return` left, is told at the statement that made what it reads at [nth].
+positional fn site_of(c: &Checking.Checking, own: Checking.Function, at: u32, nth: u32) -> u32 {
+  let code = &c.draft.code
+  var step = at
+  var read = nth
+  // What reads it may itself only hand on what a statement made.
+  for _ in 0..8 {
+    let site = c.draft.site(step)
+    if site != 0 and site != own.node { return site }
+    if code.step(step).operands.count <= read { return 0 }
+    step = code.maker(code.stand(code.read_at(step, read)))
+    read = 0
+    if step == nowhere { return 0 }
+  }
+  return 0
+}
+
+// The node that a message for the step [at] goes to: what its statement asks, or the statement.
+positional fn node_of(c: &Checking.Checking, own: Checking.Function, at: u32, nth: u32, asks: bool) -> u32 {
+  let site = site_of(&c, own, at, nth)
+  if site == 0 { return own.node }
+  let kind = c.kind(site)
+  if asks and (kind == .If or kind == .While or kind == .Match) { return c.first(site) }
+  return site
+}
+
+// What asks at the node [site].
+positional fn asker(c: &Checking.Checking, site: u32) -> [u8] {
+  return match c.kind(site) {
+    If { "`if`" }
+    While { "`while`" }
+    For { "`for`" }
+    Match { "`match`" }
+    else { "statement" }
+  }
+}
+
+// Puts each call of [c] behind [found] that hands a secret to a parameter which is public by its type, or memory with
+// secrets to one that takes them otherwise.
+positional fn calls(c: &Checking.Checking, found: &Lists.List(Secrecy.Found)) {
+  let code = &c.draft.code
+  for one in c.calling.used() {
+    if code.step(one.step).op != .call { continue }
+    let to = c.functions.get(one.at) else { continue }
+    // Code outside takes no secret, whatever a declaration says of it.
+    let is_outside = c.kind(to.node) == .ForeignFunction
+    let reads = code.reads(one.step)
+    var k: u32 = 0
+    for param in c.params_of(to.params) {
+      let all = Records.leaves(&c, param.type.type)
+      for nth in 0..all.count {
+        let want = leaf(&c, param.type.type, all, nth)
+        let value = reads[k + nth] else nowhere
+        if value == nowhere { continue }
+        let as = Pir.Param(secret = want.secret and not is_outside, hides = if is_outside then 0 else want.hides)
+        if not c.draft.secrets.fits_param(&code, &c.module, as, value) {
+          code.room.push(&found, Secrecy.Found(at = one.step, why = .handed, nth = sat(k + nth)))
+        }
+      }
+      k = sat(k + all.count)
+    }
+  }
+}
+
+/// Holds the function [own], which is written, to the rules for secrets, and tells the first step that breaks one.
+export positional fn check(c: &Checking.Checking, own: Checking.Function) {
+  if not c.draft.secrets.is_on or c.explaining or c.witness or not c.goes_on() { return }
+  let code = &c.draft.code
+  let outcomes = stack(Lists.List(Pir.Outcome))
+  let gives = Records.leaves(&c, own.gives.type)
+  for nth in 0..gives.count {
+    let one = leaf(&c, own.gives.type, gives, nth)
+    code.room.push(&outcomes, Pir.Outcome(secret = one.secret, hides = one.hides))
+  }
+  c.draft.secrets.forget()
+  c.draft.secrets.follow(&code, &c.module, [], [])
+  let found = stack(Lists.List(Secrecy.Found))
+  c.draft.secrets.find(&code, &c.module, outcomes.used(), [], false, &found)
+  calls(&c, &found)
+  for at in c.draft.publics.used() {
+    if code.step(at).op == .store and c.draft.secrets.is_secret(code.stand(code.read_at(at, 0))) {
+      code.room.push(&found, Secrecy.Found(at = at, why = .stored))
+    }
+  }
+  // The first in the order of the source is the one to mend.
+  var first = Secrecy.Found(at = nowhere, why = .asks)
+  var least = nowhere
+  for one in found.used() {
+    // A step that stands for no statement, as the one that returns, is told only if no statement is at fault.
+    let apart = site_of(&c, own, one.at, one.nth) == 0 or code.step(one.at).op == .leave
+    let node = if apart then nowhere - 1 else node_of(&c, own, one.at, one.nth, one.why == .asks)
+    if first.at == nowhere or node < least {
+      first = one
+      least = node
+    }
+  }
+  if first.at == nowhere { return }
+  let site = site_of(&c, own, first.at, first.nth)
+  let node = if least == nowhere - 1 then own.node else least
+  TellSecrets.late(&c, node, first.why, asker(&c, if site == 0 then own.node else site))
+}
+
+/// Has [row], the external for the function [own] of another module, say what the types in the interface of that say of
+/// secrets, if they say anything. Where the code of the two is in two images, nothing else tells whoever calls it.
+export positional fn sign_outside(c: &Checking.Checking, own: Checking.Function, row: &Pir.External) {
+  let m = &c.module
+  if not tells(&c, own.gives.type) and not any(for param in c.params_of(own.params) { tells(&c, param.type.type) }) {
+    return
+  }
+  let first = m.params.count
+  let outcomes = m.outcomes.count
+  for param in c.params_of(own.params) {
+    let is = c.row(param.type.type).is
+    let all = Records.leaves(&c, param.type.type)
+    for nth in 0..all.count {
+      let length = sat(sat(m.params.count - first) + 1)
+      c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, length) else Pir.Param())
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
+    }
+  }
+  for type in row.gives.each(m.types.used()) { c.kept.push(&m.outcomes, Pir.Outcome(type = type)) }
+  row.params = Spans.since(at = first, end = m.params.count)
+  row.outcomes = Spans.since(at = outcomes, end = m.outcomes.count)
+  sign(&c, own, first, outcomes)
+}
+
+/// Writes into the rows of the module what the types of [own] say of secrets: the parameters from [params] on and the
+/// results from [outcomes] on, as [Checker] put them there.
+export positional fn sign(c: &Checking.Checking, own: Checking.Function, params: u32, outcomes: u32) {
+  let m = &c.module
+  var at = params
+  for param in c.params_of(own.params) {
+    let type = param.type.type
+    let all = Records.leaves(&c, type)
+    let marks = tells(&c, type)
+    // A view that cannot be written, and a struct that is read where it lies.
+    let is = c.row(type).is
+    let reads = (is.form == .view and is.marks & .writes == .none)
+        or (is.form == .reference and is.marks & .one != .none)
+    for nth in 0..all.count {
+      let kind = (c.numbers.get(all.at + nth) else param.type).kind
+      let width = Limbs.count(kind)
+      if marks {
+        let one = leaf(&c, type, all, nth)
+        for k in 0..width {
+          if let row = &m.params.used()[at + k] {
+            row.secret = one.secret
+            if k == 0 {
+              row.hides = one.hides
+              row.reads = reads and one.hides != 0
+            }
+          }
+        }
+      }
+      at = sat(at + width)
+    }
+  }
+  let type = own.gives.type
+  if not tells(&c, type) { return }
+  let gives = Records.leaves(&c, type)
+  var to = outcomes
+  for nth in 0..gives.count {
+    let kind = (c.numbers.get(gives.at + nth) else own.gives).kind
+    let one = leaf(&c, type, gives, nth)
+    for k in 0..Limbs.count(kind) {
+      if let row = &m.outcomes.used()[to + k] {
+        row.secret = one.secret
+        if k == 0 { row.hides = one.hides }
+      }
+    }
+    to = sat(to + Limbs.count(kind))
+  }
+}

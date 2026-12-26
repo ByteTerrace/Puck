@@ -30,6 +30,9 @@ const done_of = ask => new Promise((done, fail) => {
 // Files by their paths in IndexedDB, which each browser has. All that one turn changed goes in one step, so what is
 // there is what the files were at one moment.
 class Kept {
+  // What the browser has not said it keeps: by path, the path with its bytes, or with null for a file that is gone.
+  waiting = new Map();
+
   static async open() {
     const kept = new Kept();
     // Two pages of one game would write over each other's saves: the second one keeps nothing.
@@ -62,21 +65,32 @@ class Kept {
     return names.map((name, k) => [name, all[k]]);
   }
 
-  change(work) {
-    if (!this.mine) return;
+  change(work, then) {
     const change = this.base.transaction('files', 'readwrite', { durability: 'relaxed' });
     work(change.objectStore('files'));
     change.commit?.();
+    change.oncomplete = then;
     change.onabort = () => say(wrong, `The browser kept no save: ${change.error?.message}\n`);
   }
 
+  // A step that the browser gives up, as where there is no room, has files that a later one can name. So each step has all
+  // that waits.
   write(all) {
+    if (!this.mine) return;
+    for (const one of all) this.waiting.set(one[0], one);
+    const step = [...this.waiting.values()];
     this.change(files => {
-      for (const [path, bytes] of all) if (bytes) files.put(bytes, path); else files.delete(path);
+      for (const [path, bytes] of step) if (bytes) files.put(bytes, path); else files.delete(path);
+    }, () => {
+      for (const one of step) if (this.waiting.get(one[0]) === one) this.waiting.delete(one[0]);
     });
   }
 
-  clear(front) { this.change(files => files.delete(this.range(front))); }
+  clear(front) {
+    if (!this.mine) return;
+    for (const path of [...this.waiting.keys()]) if (path.startsWith(front)) this.waiting.delete(path);
+    this.change(files => files.delete(this.range(front)));
+  }
 }
 
 // ---- What the player does

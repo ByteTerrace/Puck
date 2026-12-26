@@ -1,0 +1,35 @@
+/// `time_stamp` reads the counter of the processor each time it is called: two reads are not one, and the later one is
+/// not the lesser. Only machine code has a counter. The interpreter and a page of the web give 0 for each read.
+raw module TimeStamps
+import Cpu
+
+// The ticks that [turns] rounds of a little work took.
+fn spent(turns: u32 in 0..=1000, x: u64) -> u64 {
+  let before = time_stamp()
+  var sum = x
+  for k in 0..turns { sum = wrap(sum * 31 + k) }
+  let after = time_stamp()
+  // What the loop made is asked for, so that it is not left out.
+  if sum == 0 and after < before { return 0 }
+  return wrap(after - before)
+}
+
+fn goes_on() -> bool {
+  if not Cpu.is_there() { return spent(turns = 10, x = 1) == 0 }
+  // Each read stands between two `lfence`, which take more than a tick, so no two reads give the same.
+  let first = time_stamp()
+  let second = time_stamp()
+  let third = time_stamp()
+  let short = spent(turns = 1, x = 1)
+  let long = spent(turns = 1000, x = 1)
+  return first < second and second < third and short > 0 and long > 0 and long < 1 << 40
+}
+example { goes_on() }
+
+// A read in one way of a branch alone, and one whose value nobody asks for.
+fn once(x: u32) -> u64 {
+  let _ = time_stamp()
+  if x > 7 { return time_stamp() | 1 }
+  return x
+}
+example { once(x = 2) == 2 and once(x = 9) != 0 }

@@ -1,7 +1,7 @@
 /// Whether a world is one thing everywhere (`spec/plan.md` §2): the same plan for each system, the same chain and state
-/// after each tick whatever its code was made for, a save that another code goes on from, and a world that is what it
-/// was once an edit is undone. `puckc states` asks this. Everything runs on this machine: the code of a page goes
-/// through WebAssembly and back ([Images.Through]).
+/// after each tick whatever its code was made for, a save that another code goes on from, a world that is what it was
+/// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
+/// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Images.Through]).
 raw module OneWorld
 import Blueprints
 import Building
@@ -13,6 +13,7 @@ import Pens
 import PlanDigests
 import Running
 import Shell
+import SourceDigests
 import Texts
 import Twice
 
@@ -46,6 +47,7 @@ export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
   var is_good = same_plans(&m, home, out)
   is_good = same_refusals(&m, home, out) and is_good
   is_good = same_by_seed(&m, home, out) and is_good
+  is_good = are_told_apart(&m, m.room.joined([out, "/edits"])) and is_good
   for name in played {
     if Os.times_asked() != 0 { return false }
     let mark = m.arena.mark()
@@ -182,6 +184,14 @@ positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
 // Has the compiler of the seed make the plans too. That one is another than this program wherever the two are compared.
 positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   let seed = m.room.joined([home, "/bootstrap/seed/puckc", Shell.suffix])
+  // Each way to make the digest of a source has its own tag, which lies in a compiler as it is.
+  if Texts.find(text = m.read(seed) else "", part = SourceDigests.tag) == none {
+    let _ = say(
+      &m,
+      ["the seed makes the digest of a source in another way, so nothing says whether both make one world\n"],
+    )
+    return true
+  }
   let folder = m.room.joined([out, "/seed"])
   Twice.clear(&m, m.room.joined([folder, "/w"]))
   let words: [[u8]] = ["compose", m.room.joined([home, "/worlds"]), "--out", folder]
@@ -207,6 +217,180 @@ positional fn same_by_seed(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
   if differ != 0 { return false }
   let _ = say(&m, [m.room.decimal(files.count), " worlds have the same rules by the compiler of the seed\n"])
   return true
+}
+
+// ---- What of a source counts
+
+// A world that says the same or something else after an edit. Its scripts and its passes do something else in another
+// order. Its inputs and the functions that others ask for do not, but the plan has only the place of each.
+const walk = """
+module Walk
+import Gamepads
+input left: Gamepads.Gamepad
+input right: Gamepads.Gamepad
+input first: u32 = 1
+input second: u32 = 1
+export struct Car { km: u32 = 0 }
+export state {
+  x: u32 = 1
+  is_ahead: bool = false
+  cars: [Car; 1]
+}
+begin {
+  is_ahead = left.push.x > right.push.x
+  double()
+  cars[0].add()
+}
+script double() { x = wrap(x * 2) }
+script add(car: &Car) { x = wrap(x + 3) }
+fn raised(of: u32) -> u32 { return wrap(of + 1) }
+export fn more(own: &State, who: asker in 0..2) { own.x = wrap(own.x + 1) }
+export fn less(own: &State, who: asker in 0..2) { own.x = wrap(own.x - 1) }
+tick { x = wrap(raised(of = x) + first + 2 * second) }
+pass under: graphics(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (1, 0, 0, 1) }
+  draw 3
+}
+pass over: graphics(screen) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (0, 1, 0, 1) }
+  draw 3
+}
+world walk {
+  rate 60
+  seat one
+  seat two
+  Walk(left = one, right = two, first = 5, second = 7)
+  export more = Walk.more
+  export less = Walk.less
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+"""
+const under = "pass under: graphics(screen) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }\n  fragment -> color0 { (1, 0, 0, 1) }\n  draw 3\n}\n"
+const over = "pass over: graphics(screen) {\n  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }\n  fragment -> color0 { (0, 1, 0, 1) }\n  draw 3\n}\n"
+
+// What an edit leaves as it was: the plan, the rules and not the plan, or neither.
+enum Leaves { plan rules nothing }
+
+// An edit of [walk]: [one] and [other] change places, and then [now] comes wherever [was] stands.
+positional struct Edit { leaves: Leaves what: [u8] one: [u8] other: [u8] was: [u8] now: [u8] }
+const edits: [Edit] = [
+  (
+    .plan,
+    "another order of the functions",
+    "fn raised(of: u32) -> u32 { return wrap(of + 1) }\n",
+    "tick { x = wrap(raised(of = x) + first + 2 * second) }\n",
+    "",
+    ""
+  ),
+  (.plan, "a comment", "", "", "tick {", "// One tick.\ntick {"),
+  (.nothing, "a number one greater", "", "", "x + 3", "x + 4"),
+  // They go on one after the other, and only one of them is a field of the state.
+  (
+    .nothing,
+    "another order of the scripts",
+    "script double() { x = wrap(x * 2) }\n",
+    "script add(car: &Car) { x = wrap(x + 3) }\n",
+    "",
+    ""
+  ),
+  // Each is given or asked for in the place of the other.
+  (
+    .nothing,
+    "numbers for each other's inputs",
+    "input first: u32 = 1\n",
+    "input second: u32 = 1\n",
+    "first = 5, second = 7",
+    "second = 5, first = 7"
+  ),
+  (
+    .nothing,
+    "seats for each other's inputs",
+    "input left: Gamepads.Gamepad\n",
+    "input right: Gamepads.Gamepad\n",
+    "left = one, right = two",
+    "right = one, left = two"
+  ),
+  (
+    .nothing,
+    "functions asked for by each other's names",
+    "export fn more(own: &State, who: asker in 0..2) { own.x = wrap(own.x + 1) }\n",
+    "export fn less(own: &State, who: asker in 0..2) { own.x = wrap(own.x - 1) }\n",
+    "export more = Walk.more\n  export less = Walk.less",
+    "export more = Walk.less\n  export less = Walk.more"
+  ),
+  (.rules, "another order of the passes", under, over, "", "")
+]
+
+// The plan of a world and its rules.
+struct Made { plan: [u8] = "" rules: [u8] = "" }
+
+// Makes a plan of [walk] after each edit, and compares it with that of [walk] itself.
+positional fn are_told_apart(m: &Shell.Shell, out: [u8]) -> bool {
+  let first = made_with(&m, out, Edit(.plan, "", "", "", "", ""))
+  if first.rules == "" { return say(&m, ["the world to edit has no plan\n"]) }
+  var is_good = true
+  for one in edits {
+    if Os.times_asked() != 0 { return false }
+    let mark = m.arena.mark()
+    let made = made_with(&m, out, one)
+    let leaves: Leaves = if made.plan == first.plan then .plan
+        else if made.rules == first.rules then .rules
+        else .nothing
+    if made.rules == "" {
+      is_good = say(&m, ["no plan after an edit: ", one.what, "\n"])
+    } else if leaves != one.leaves {
+      let is = match leaves {
+        plan { "the same world and picture" }
+        rules { "the same world with another picture" }
+        nothing { "another world" }
+      }
+      is_good = say(&m, [is, " after an edit: ", one.what, "\n"])
+    }
+    m.arena.reset(mark)
+  }
+  if not is_good { return false }
+  let count: u32 = length(edits)
+  let _ = say(
+    &m,
+    ["a world is another one after an edit only where it does something else, by ", m.room.decimal(count), " edits\n"],
+  )
+  return true
+}
+
+// What the compiler makes of [walk] after [edit], or nothing if it makes nothing or there is nothing to change.
+positional fn made_with(m: &Shell.Shell, out: [u8], edit: Edit) -> Made {
+  // No text has this byte.
+  let aside = replaced(&m, walk, edit.one, "\0")
+  let swapped = replaced(&m, replaced(&m, aside, edit.other, edit.one), "\0", edit.other)
+  let text = replaced(&m, swapped, edit.was, edit.now)
+  if text == walk and edit.what != "" { return Made() }
+  let path = m.room.joined([out, "/walk.puck"])
+  let plans = m.room.joined([out, "/plans"])
+  Shell.make_folders(path)
+  // Without the plan before, which would stand in the next one.
+  Twice.clear(&m, m.room.joined([plans, "/w"]))
+  if not m.write(path, text, false) { return Made() }
+  let words: [[u8]] = ["compose", path, "--out", plans]
+  if run_program(&m, m.own_path(), words, m.room.joined([out, "/said.txt"])) != 0 { return Made() }
+  return Made(plan = m.read(m.room.joined([plans, "/w/walk"])) else "", rules = rules_in(&m, plans, "walk"))
+}
+
+// [text] with [other] wherever [part] stands in it.
+positional fn replaced(m: &Shell.Shell, text: [u8], part: [u8], other: [u8]) -> [u8] {
+  if part == "" { return text }
+  let made = stack(Lists.List(u8))
+  var rest = text
+  while true bound greatest(u32) {
+    let at = Texts.find(text = rest, part = part) else { break }
+    m.room.push_all(&made, rest[0..at])
+    m.room.push_all(&made, other)
+    rest = rest[at + length(part)..]
+  }
+  m.room.push_all(&made, rest)
+  return made.used()
 }
 
 // ---- The ticks

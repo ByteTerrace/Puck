@@ -6,6 +6,8 @@
 module PlanDigests
 import Sha256
 
+/// The first bytes of a plan: "PUCKPLN" and the number of the order of its bytes.
+export const magic: [u8] = "PUCKPLN\u{3}"
 // Where in a plan the kind and the system stand, then the sizes of its sections, and where the first section begins.
 const kind_at: u64 = 8
 const sizes_at: u64 = 16
@@ -13,12 +15,13 @@ const sections_at: u64 = 32
 
 // The sections by their numbers.
 const rules_section: u32 = 0
+const history_section: u32 = 1
 const present_section: u32 = 2
 
 /// Writes the digest of the rules of [plan] to [out], from all bytes of the plan: what its world does, on whatever
 /// machine and whoever compiled it. Two worlds are the same if this is.
 export fn rules(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.rules.v1\0")
   h.update(plan[kind_at..sizes_at] else "")
   h.update(section(plan = plan, nth = rules_section))
@@ -27,10 +30,17 @@ export fn rules(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
 
 /// Writes the digest of what [plan] shows to [out], from all bytes of the plan.
 export fn presentation(plan: [u8], out: &[u8; Sha256.digest_bytes]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.present.v1\0")
   h.update(section(plan = plan, nth = present_section))
   h.finish(out)
+}
+
+/// The digest of the plan that [plan] was composed against, from all bytes of the plan: zeros if there was none, and
+/// nothing if this is no plan of this version. The history begins with it.
+export fn before(plan: [u8]) -> [u8] {
+  if (plan[0..kind_at] else "") != magic { return "" }
+  return section(plan = plan, nth = history_section)[0..Sha256.digest_bytes] else ""
 }
 
 fn section(plan: [u8], nth: u32 in 0..4) -> [u8] {
@@ -45,14 +55,14 @@ fn section_bytes(plan: [u8], nth: u32 in 0..4) -> u64 in 0..=greatest(u32) {
 }
 
 /// Begins the digest of an arena of [bytes] bytes with [count] blocks. [h] is a new hasher, or one that is finished.
-export fn begin_arena(h: &Sha256.Hasher, bytes: u32, count: u32) {
+export fn begin_arena(h: &Sha256.Hasher(u8), bytes: u32, count: u32) {
   h.update("puck.arena.v1\0")
   add_word(h = &h, word = bytes)
   add_word(h = &h, word = count)
 }
 
 /// Adds the next block of the arena, of which [layout] is the digest.
-export fn add_block(h: &Sha256.Hasher, key: [u8], layout: [u8], offset: u32, bytes: u32) {
+export fn add_block(h: &Sha256.Hasher(u8), key: [u8], layout: [u8], offset: u32, bytes: u32) {
   let count = stack([u8; 2])
   store(u16, count, wrap(length(key)))
   h.update(count)
@@ -62,7 +72,7 @@ export fn add_block(h: &Sha256.Hasher, key: [u8], layout: [u8], offset: u32, byt
   add_word(h = &h, word = bytes)
 }
 
-fn add_word(h: &Sha256.Hasher, word: u32) {
+fn add_word(h: &Sha256.Hasher(u8), word: u32) {
   let four = stack([u8; 4])
   store(u32, four, word)
   h.update(four)

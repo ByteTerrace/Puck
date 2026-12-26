@@ -57,6 +57,8 @@ export positional fn run(n: &Notes.Notes, first: u32) -> bool {
   let notes = n.body.used()
   let count = u32(length(notes)) else { return false }
   // Nearly no function has such a jump.
+  // The number that chooses the way can be a secret, and what is known of the bytes of such code is said of one of each.
+  if n.hides { return false }
   if not any(for one in notes { one.what == .jump and one.row == Notes.table_way }) { return false }
   let w = stack(Work)
   w.places = n.supply.zeros(n.labels)

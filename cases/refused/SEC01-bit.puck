@@ -1,0 +1,5 @@
+// A jump by a bit of a secret: which way it goes shows in the time.
+module Bits
+fn written(key: secret u32, to: &[u32; 4]) {
+  if key & 1 == 1 { to[0] = 1 }  // says SEC01
+}

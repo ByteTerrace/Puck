@@ -320,12 +320,19 @@ export struct Function {
   places: [Place]
   buffers: [u32]       /// The bytes of each buffer, a multiple of 16.
   tables: [Table]
+  /// Whether it has to do with secrets (`spec/secrets.md`). Then its code says which buffer each instruction names
+  /// ([Notes.Mark.reaches]), for the check of its bytes.
+  hides: bool
+  hidden: [Hidden]     /// The secret bytes of its buffers, as the source declares them.
   labels: u32          /// Its labels have the numbers below this one.
   outgoing: u32        /// The most slots that a call takes for its operands.
   ordered: bool        /// Whether other threads see the order of its reads.
   outside: bool        /// Whether code of others calls it.
   upper: bool          /// Whether it is for the upper target.
 }
+
+/// Secret bytes of the buffer [buffer] of the frame, as its type declares them: from [from] up to [to].
+export struct Hidden { buffer: u32 from: u32 to: u32 }
 
 /// The values that `o` defines, as operands.
 export positional fn defined(o: Operation, f: &Function) -> [Operand] {

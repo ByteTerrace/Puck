@@ -34,18 +34,23 @@ u16  n, samples[n]           {u16 port, u64 sender tick, u32 length, bytes}: sor
 u16  n, askers[n]            {u16 function, u32 asker, D world, u32 place}: the row that a place of another world has from this
                              tick on, sorted by function and asker, unique
 u16  n, questions[n]         {u16 function, u32 asker, u64 number, u64 mark, u32 length, bytes}: in the order of their decision,
-                             one for each function and asker; the mark is that of the player who comes along (§7) or zero;
+                             the functions sorted, one for each function and asker (INP03);
+                             the mark is that of the player who comes along (§7) or zero;
                              bytes = the optional question (INP07)
 u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}: sorted by ask and place, unique;
                              bytes = the optional answer (INP07)
 ```
 
-[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed.
+[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed. Zero says that
+nothing is given, and a world [plays on with that](#data-of-a-replay).
 
 Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
 against the plan for this tick before copying.
 
 A [replay](#10-replays) in bytes has the records of one world from tick 1 on. It has no gaps and excludes switches.
+Whoever reads one goes over [all of its ticks](../src/std/contracts/identities.puck) before the first runs, also over
+those before a checkpoint and behind a scheduled switch: each has the number that comes next (`INP11`) and no flag beside
+those above (`INP02`).
 `rules` names the [rules](plan.md#the-rules) by which the world played.
 
 ```
@@ -105,6 +110,10 @@ Adopt its chain and epoch. Continue at `tick + 1`.
   instant. If one falls back to `older`, roll back every world whose last tick came after that
   instant, one save, to genesis if it has only its first save. Where that is not enough, log the
   mismatch and continue.
+- Hold the first tick of all worlds while one that retries has fallen back, has an `older` to fall
+  back to, or must go back with one that fell. The limit is 15 s for each save that it tries, so at
+  most 30 s. If the time passes, start without that world and log that the saves may be of different
+  instants. Any other world that retries joins later.
 - The game clock counts nanoseconds of play. Moment `m` falls at
   `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
   restarted or rate-changed world, or one behind that instant, takes the
@@ -490,7 +499,7 @@ holds them to their types (`W018`), and the node reads them after each tick of t
 | `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`PlayerDevices.State`](../src/std/input/playerdevices.puck) or `Bindings.Given`, and the focus. |
 | `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). `N` is at most 128: rows behind these do nothing. It is a part of the state, so binding anew is saved and replayed. |
 | `motion` | `bool` | whether the world asks how the gamepads are held. Without it a `PlayerDevices.State` says nothing of that. |
-| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick. Each world does this for the players that it has. Without it a light shows whose gamepad it is. |
+| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick of that world. Each world does this for the players that it has, and none prolongs what another one said. Without it a light shows whose gamepad it is. |
 | `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
 | `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
 | `datagrams` | [`Datagrams.Batch`](../src/std/datagrams.puck) | the datagrams that go out after this tick, and where the world wants to be reached (§9) |
@@ -543,6 +552,20 @@ Playing a text with `--record` gives the bytes of each world. `puckc replay` mak
 the players did, plays that again with the code that hears the devices in a node, and compares each tick. A seat that got
 something else, such as what the sensors of a gamepad felt, has its bytes in that tick (`seat`). So the text comes to the
 same state, whatever the world had for seats. What other worlds gave is not in the text: these have to play along.
+
+### Data of a replay
+
+A replay names [data](lang.md#data) by its digest and does not hold it. The node looks for all of it in the store before
+the first tick: what the ticks name on the plan that plays them, also behind a scheduled switch, and what a checkpoint
+that it starts from has. If something is missing, damaged, or more than the 48 that a node opens for its replays, it
+refuses the replay and says the name and the digest (`INP22`). It asks no network for it. Without this the world would see
+no data and come to another state, and nobody would know. To play it, give the same file with `--data`.
+
+A play that goes on from a save is another matter. If its data is no longer there, the next tick has a route of zero, the
+world sees nothing, and the replay of that says so.
+
+The text names no data. It is played with what is given beside it, as any play is. If the store has a line for data that
+it cannot read, no text is played (`INP22`).
 
 ### The text
 
@@ -599,11 +622,13 @@ without a state, each has the machine say its own.
 
 Other rules do not make a replay worthless, since what players do means something with them too. They bring the play
 elsewhere, and the first `holds` that is not so tells it, with those before it that were. A world never refuses a text for
-its rules, and refuses bytes only if they fit its seats and ports no more.
+its rules, and refuses bytes only if they fit its seats and ports no more. Then the launch ends with another code than 0
+and tells the player why, as for a wrong line of a text.
 
-- **Who watches a replay** gets it as it was. If the store [leads from the rules](release.md#the-code-of-a-plan) that the replay names to a plan, the launcher
-  plays with that and not with the one of the release, so a new release breaks no replay whose plan is still kept. Else it
-  says that the replay can come to something else.
+- **Who watches a replay** gets it as it was. If the store leads from the rules that the replay names to a plan, and the
+  [release goes back to that](release.md#which-plans-a-machine-takes), the launcher plays with it and not with the one of
+  the release, so a new release breaks no replay whose plan is still kept. Else it says that the replay can come to
+  something else. So a replay of a stranger never brings code of its own.
 - **Who works on the world** (`puckc run`, which passes `--follow`) gets the world as it is now, and is told that its
   rules are others. An edit during the replay is taken as always, and its players go on with what the replay says.
 

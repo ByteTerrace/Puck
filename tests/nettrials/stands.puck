@@ -5,7 +5,8 @@
 /// All that it knows is made up, and good for nothing anywhere else. It answers a page of any origin (CORS), since that
 /// is what the rules of a real account have to allow the page, and shows how much: see [cross].
 ///
-/// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`.
+/// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`. A
+/// `drip` is answered at once, but one byte at a time.
 raw module Stands
 import Base64
 import Http
@@ -500,8 +501,22 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
     let whole = t.out.used()
     j.room.push_all(&answer, if is_whole then whole else whole[0..length(whole) / 2])
   }
+  if t.path == drip { return give_slowly(link, answer.used(), t.out.count) }
   let is_out = Surroundings.send(link, answer.used(), sat(Surroundings.now() + patience))
   return is_out and is_whole and kept != "close"
+}
+
+const drip: [u8] = "/stand/drip"
+
+// Sends the last [slow] bytes of [answer] one after the other, a tenth of a second apart.
+positional fn give_slowly(link: u64, answer: [u8], slow: u64) -> bool {
+  let front = sat(length(answer) - slow)
+  if not Surroundings.send(link, answer[0..front], sat(Surroundings.now() + patience)) { return false }
+  for i in front..length(answer) {
+    Surroundings.sleep(100)
+    if not Surroundings.send(link, answer[i..i + 1], sat(Surroundings.now() + patience)) { return false }
+  }
+  return true
 }
 
 // Answers [t], and returns `false` if the connection has to break in the middle of the body.
@@ -573,6 +588,11 @@ positional fn control(s: &Stand, t: &Talk) {
       row[0].count = times
       row[0].text = keep(&s, j.room.joined([asked(&t, "status"), " ", asked(&t, "after")]))
     }
+  } else if act == "drip" {
+    let body: &[u8] = j.room.zeros(100)
+    for i in 0..length(body) { body[i] = '.' }
+    let _ = answer(&t, 200, "text/plain", body)
+    return
   } else if act == "clock" {
     base_of(&s)[0].ahead = i64(Texts.parse_u64(text = asked(&t, "ahead")) else 0) else 0
   } else if act == "revoke" {

@@ -5,7 +5,7 @@
 
 | Boundary | Contracts |
 |---|---|
-| Compiler and generated code | [PIR, effects and proofs](pir.md) · [Arithmetic and random draws](arithmetic.md) |
+| Compiler and generated code | [PIR, effects and proofs](pir.md) · [Arithmetic and random draws](arithmetic.md) · [Secrets and constant time](secrets.md) |
 | Launch and loading | [ELF and PE](executables.md) · [Mapped images](image.md) · [ABI and host calls](abi.md) |
 | Composer and node | [Plans, keys and migrations](plan.md) · [Budgets and pools](budget.md) |
 | Simulation and display | [State layout, hashes and snapshots](layout.md) · [Input and replay](input.md) · [Frames](frame.md) |

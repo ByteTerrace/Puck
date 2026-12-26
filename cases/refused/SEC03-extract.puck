@@ -1,0 +1,3 @@
+// `extract` is a loop over the bits of the mask on ISA 1, and no processor promises its time.
+module Picks
+fn picked(key: secret u64, mask: u64) -> secret u64 { return extract(key, mask) }  // says SEC03

@@ -13,6 +13,7 @@ struct Shop {
   name: [u8] all: [Thing] counts: Maps.Map(u32, u32) line: Lists.List(u8) rows: [[u32]] by_name: [Json.Entry(u32)]
 }
 
+struct Keyed { counts: Maps.Map(u32, u32) }
 struct Tried { arena: Arenas.Arena more: Supplies.Supply }
 
 fn has_room(t: &Tried) -> bool { return not t.more.short }
@@ -47,4 +48,18 @@ example {
     text = "{\"name\":\"\",\"all\":[{\"name\":\"1\",\"price\":1},{\"name\":\"1\",\"price\":1}]}",
   ))
   not JsonRooms.read_in(r = &r, to = &shop, more = &own.more) and r.fault == .room
+}
+
+// Names with escapes, which take memory as any other text with these does.
+example {
+  let own = stack(Tried)
+  own.arena.over(stack([u8; 65536]))
+  own.more.open(&own.arena.source)
+  let thing = stack(Thing(name = "", price = 0))
+  let r = stack(Json.Reader(text = "{\"n\\u0061me\":\"saw\",\"price\":4,\"sort\":{\"f\\u006fod\":2}}"))
+  JsonRooms.read_in(r = &r, to = &thing, more = &own.more)
+  thing.name == "saw" and thing.price == 4 and thing.sort == .food(2)
+  let shop = stack(Keyed)
+  let s = stack(Json.Reader(text = "{\"counts\":{\"\\u0033\":1}}"))
+  JsonRooms.read_in(r = &s, to = &shop, more = &own.more) and shop.counts.get(3) == 1
 }

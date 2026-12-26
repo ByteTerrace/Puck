@@ -268,17 +268,26 @@ const longest_recorded: u32 = recorded[length(recorded) - 1]
 /// [from] may lie in the same memory further up, which closes a gap. If [to] starts further up within [from], it does
 /// not become a copy, for the source changes on the way; [copy_within] opens a gap. Outside [to] nothing changes even
 /// then. For elements of other types there is [copy_items].
-export fn copy(to: &[u8], from: [u8]) where length(from) <= length(to) {
+///
+/// Bytes that are secrets go into a view of secrets, and public ones may go there too. Which instructions run then and
+/// which memory they touch follows from the lengths alone.
+export fn copy(to: &[B], from: [B]) where B in u8, secret u8 where length(from) <= length(to) {
   let n = length(from)
   let there = &to[0..n]
   if n > vector {
     long_copy(to = there, from = from)
   } else {
-    let _ = short_copy(to = there, from = from, by = 0u128)
-        or short_copy(to = there, from = from, by = 0u64)
-        or short_copy(to = there, from = from, by = 0u32)
-        or short_copy(to = there, from = from, by = 0u16)
-        or short_copy(to = there, from = from, by = 0u8)
+    // A word of each width, which is a secret where the bytes are.
+    let by16: secret_as(B, u128) = 0
+    let by8: secret_as(B, u64) = 0
+    let by4: secret_as(B, u32) = 0
+    let by2: secret_as(B, u16) = 0
+    let by1: B = 0
+    let _ = short_copy(to = there, from = from, by = by16)
+        or short_copy(to = there, from = from, by = by8)
+        or short_copy(to = there, from = from, by = by4)
+        or short_copy(to = there, from = from, by = by2)
+        or short_copy(to = there, from = from, by = by1)
   }
 }
 
@@ -304,6 +313,23 @@ property(n: u32 in 0..=longest_tried) {
   }
 }
 
+// Bytes that are secrets are copied as public ones are, and public ones go into a view of secrets.
+property(n: u32 in 0..=longest_tried) {
+  let from = stack([secret u8; longest_tried])
+  let known = stack([u8; longest_tried])
+  let to = stack([secret u8; longest_tried + 1])
+  for i in 0..longest_tried {
+    from[i] = i + 1
+    known[i] = ~u8(i + 1)
+  }
+  copy(to = to, from = from[0..n])
+  let first: [u8] = reveal(to)
+  for i in 0..longest_tried + 1 { first[i] == (if i < n then i + 1 else 0) }
+  copy(to = to, from = known[0..n])
+  let second: [u8] = reveal(to)
+  for i in 0..longest_tried + 1 { second[i] == (if i < n then ~u8(i + 1) else 0) }
+}
+
 // Recorded worlds call [copy] 21 to 71 times per tick, mostly for pieces of sealed input, text from [Texts.write] and
 // `shown` fields (10,240 bytes in `Drift.cells`, 256 in `Pond.shoal`).
 workload(which: u32 in 0..length(recorded)) {
@@ -315,7 +341,11 @@ workload(which: u32 in 0..length(recorded)) {
 
 // [copy] tries the widest word first, so two words the size of [by] cover [from]. Read both before either store
 // in case they overlap. Return `false` without writing if even one word cannot fit.
-fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned where length(to) == length(from) {
+fn short_copy(
+  to: &[secret_as(T, u8)],
+  from: [secret_as(T, u8)],
+  by: T,
+) -> bool where T in u8, u16, u32, u64, u128, secret u8, secret u16, secret u32, secret u64, secret u128 where length(to) == length(from) {
   let n = length(from)
   if n < size(T) { return false }
   let first = load(T, from)
@@ -332,7 +362,7 @@ fn short_copy(to: &[u8], from: [u8], by: T) -> bool where T in unsigned where le
 // clock a byte so and 0.48 as here, and one of 64 KiB that was in the first cache 0.31 and 0.12. Nothing here copies as
 // much, and one length would be wrong for processors with more cache. `rep movsb` won nowhere by more than 14 %, and took
 // up to 3.3 times as long from 256 KiB on.
-fn long_copy(to: &[u8], from: [u8]) where length(from) > vector and length(to) == length(from) {
+fn long_copy(to: &[B], from: [B]) where B in u8, secret u8 where length(from) > vector and length(to) == length(from) {
   let n = length(from)
   let last = load(u64x4, from[n - vector..n])
   if n <= chunk {
@@ -449,6 +479,59 @@ fn differ(a: [u8; chunk], b: [u8; chunk]) -> bool {
 // The bits of all four lanes in one word, which is 0 only if every lane is. The compiler makes one `ptest` of it and
 // the comparison with 0.
 fn joined(of: u64x4) -> u64 { return of.x | of.y | of.z | of.w }
+
+/// Returns whether [a] and [b] have the same length and the same bytes, as a secret. It looks at every byte whatever
+/// the bytes are, so its time says how long the views are and nothing of what they hold. Write `a == b`: for two views
+/// of secrets the compiler makes a call of this function from it. Where all may know the answer, as that a tag which
+/// somebody sent is the right one, say `reveal(a == b)`.
+export fn equal_secret(a: [secret u8], b: [secret u8]) -> secret bool {
+  let n = length(a)
+  if n != length(b) { return false }
+  var differ: secret u64 = 0
+  if n >= size(u64) {
+    // Whole words, and the last one from the end, which may lie over the one before it.
+    for k in 0..n / size(u64) {
+      differ = differ | (load(u64, a[k * size(u64)..]) ^ load(u64, b[k * size(u64)..]))
+    }
+    differ = differ | (load(u64, a[n - size(u64)..n]) ^ load(u64, b[n - size(u64)..n]))
+  } else {
+    for i in 0..n { differ = differ | (a[i] ^ b[i]) }
+  }
+  return differ == 0
+}
+
+// What [equal] says of the same bytes, and so does `==`. Flipping any bit before byte [n] must break equality.
+// Flipping one at [n] must have no effect, and neither view may be longer than the other.
+property(n: u32 in 0..=longest_tried) {
+  let a = stack([secret u8; longest_tried + 1])
+  let b = stack([secret u8; longest_tried + 1])
+  for i in 0..longest_tried + 1 {
+    a[i] = u8(i)
+    b[i] = u8(i)
+  }
+  reveal(equal_secret(a = a[0..n], b = b[0..n]))
+  reveal(a[0..n] == b[0..n])
+  not reveal(equal_secret(a = a[0..n], b = b[0..n + 1]))
+  for i in 0..n + 1 {
+    for bit in 0..bits(u8) {
+      b[i] = u8(i) ^ u8(1 << bit)
+      reveal(equal_secret(a = a[0..n], b = b[0..n])) == (i >= n)
+      reveal(a[0..n] == b[0..n]) == (i >= n)
+    }
+    b[i] = u8(i)
+  }
+}
+
+// A tag of 32 bytes, and a key of 64.
+workload(n: u32 in 32..=64) {
+  let _ = equal_secret(a = stack([secret u8; 64])[0..n], b = stack([secret u8; 64])[0..n])
+}
+
+/// Returns what [equal_secret] does as an answer that all may know: `reveal(a == b)`. It is for a tag that somebody
+/// sent, who is told whether it was the right one, and takes public bytes too.
+export fn equal_revealed(a: [secret u8], b: [secret u8]) -> bool { return reveal(equal_secret(a = a, b = b)) }
+
+property(a: [u8], b: [u8]) { equal_revealed(a = a, b = b) == (a == b) and equal_revealed(a = a, b = a) }
 
 /// Returns `true` if [a] comes before [b] by the first byte in which they differ, or because it ends there. That is the
 /// order of numbers with the first digit first, and in UTF-8 that of the code points. It is no order of words.

@@ -289,6 +289,7 @@ export positional fn open_beside(s: &Session, of: &Session, by: &Pages.System) -
   s.by = address(by)
   s.own = of.own
   s.sources = of.sources
+  s.files = of.files
   s.parts = of.parts
   s.names = of.names
   s.links = of.links
@@ -3128,6 +3129,7 @@ const partly_proved: [u8] = "Nothing shows that this `=>` holds for every input 
 const dear_identity: [u8] = "The right side of this `=>` costs more than the left one\nnote: {a}\nhelp: Write `==`. The line stays true and tried, and changes no code."
 const unmade_code: [u8] = "`puckc` cannot make the machine code of the blocks of this module\nnote: {a}\nhelp: This is a fault of `puckc` and says nothing against the blocks."
 const failed_bare: [u8] = "Example failed"
+const ran_differently: [u8] = "The code of this `property` runs differently for two secrets\nnote: {a}\nhelp: Whoever measures time or watches which memory is touched can tell the two secrets apart by this. That is a fault of `puckc` if its checks accepted the code."
 
 // Says what is wrong with blocks of [source]. A line with `=>` was tried before the others and is not told again, and
 // what is wrong with its form is told once for all versions of a function.
@@ -3146,6 +3148,7 @@ positional fn tell_failures(s: &Session, source: u32, failures: [Tried.Failure])
         else if x.about == .unproved then unproved_identity
         else if x.about == .partly then partly_proved
         else if x.about == .dear then dear_identity
+        else if x.about == .differs then ran_differently
         else failed_example
     let is_form = x.about == .circular
         or x.about == .unused

@@ -93,6 +93,21 @@ positional fn praise(told: Tried.Told, passes: bool) {
     }
     Shell.say(".")
   }
+  if told.hidden > 0 {
+    // A block that takes secrets says what its code may not tell, which two runs with other secrets try.
+    Shell.say(" ")
+    Shell.say_number(told.twice)
+    Shell.say(" of ")
+    count_of(told.hidden, "block that takes secrets", "blocks that take secrets")
+    Shell.say(" ran twice more, one instruction at a time and with other secrets the second time")
+    if told.twice > 0 { Shell.say(": both runs took the same way and reached the same memory") }
+    if told.twice_cut > 0 {
+      Shell.say(", in ")
+      count_of(told.twice_cut, "block", "blocks")
+      Shell.say(" as far as the first instructions of a run say")
+    }
+    Shell.say(".")
+  }
   Shell.say("\n")
 }
 

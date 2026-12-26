@@ -111,7 +111,6 @@ export struct Plan {
   source: [u8]         /// The digest of what its source says (`SourceDigests` of the compiler).
   blocks: [Block]
   steps: [u32]
-  previous: [Copy]
   seats: [Seat]
   ports: [Port]
   exports: [Export]
@@ -166,7 +165,6 @@ positional fn rules(p: &Pens.Pen, it: &Plan) {
     )
   })
   it.steps = numbers(&p, it.steps)
-  it.previous = copies(&p, it.previous)
   it.seats = p.list(items = it.seats, each = (s) {
     Seat(
       key = p.string(s.key),
@@ -278,9 +276,6 @@ positional fn budget(p: &Pens.Pen, it: &Plan) {
   it.pools = p.list(items = it.pools, each = (o) { Pool(name = p.string(o.name), bytes = p.long(o.bytes)) })
 }
 
-// "PUCKPLN" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 2]
-
 // Passes one of the parts with [each]. Its size stands before all of them: [said] of one that is read, and for one that
 // is written the bytes at [size_at].
 fn part(p: &Pens.Pen, size_at: u64, said: u32, each: fn()) -> bool {
@@ -319,7 +314,7 @@ export positional fn pass_frame(p: &Pens.Pen, target: u32, it: &Frame) -> bool {
 
 /// Writes [it] whole, or reads it whole. Returns `false` if there is no room, or if what is read is no plan.
 export positional fn pass(p: &Pens.Pen, it: &Plan) -> bool {
-  if p.raw_bytes(magic) != magic { return false }
+  if p.raw_bytes(PlanDigests.magic) != PlanDigests.magic { return false }
   it.kind = Kind(p.word(u32(it.kind))) else .none
   it.os = p.word(it.os)
   let sizes: u64 = p.text.count
@@ -337,7 +332,7 @@ export positional fn pass(p: &Pens.Pen, it: &Plan) -> bool {
 /// Writes the digest of the arena of [it] to [out], by which a plan knows from which arena a state comes: of what lies
 /// in it, and where.
 export fn arena_digest(it: &Plan, out: &[u8; Sha256.digest_bytes]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   PlanDigests.begin_arena(h = &h, bytes = it.arena, count = wrap(length(it.blocks)))
   for one in it.blocks {
     PlanDigests.add_block(h = &h, key = one.key, layout = one.layout, offset = one.offset, bytes = one.bytes)

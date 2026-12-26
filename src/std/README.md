@@ -23,8 +23,20 @@ it shows.
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
 [Aes](crypto/aes.puck) keeps messages secret and shows whether anybody changed one: `begin` a key, `seal`, `open` and
-`wipe`. No nonce may come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they
-ask the processor what it has. [Its head](crypto/aes.puck) says where to take nonces from.
+`wipe`. A key and a message that is not sealed are `secret` by their types, and what is sealed is public. No nonce may
+come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they work with the
+instructions that a processor has for the cipher. [Its head](crypto/aes.puck) says where to take nonces from.
+
+[Hmac](crypto/hmac.puck) shows that a message is from somebody with the same key and that nobody changed it: `mac` for a
+whole one, `mac_revealed` for a signature that is sent, or `begin`, `update` and `finish` for pieces. A key is
+`[secret u8]`, and so is a MAC until somebody says `reveal`: the compiler holds the code to a time that says nothing of
+either, and erases what a frame held of them. Compare a MAC that somebody sent with `same` of
+[Secrets](net/secrets.puck), or as secrets with `==`.
+
+A digest of secret bytes is a secret too: `hash_secret` of [Sha256](hashing/sha256.puck) and of
+[Sha1](hashing/sha1.puck), with `Sha256.Hasher(secret u8)` and its `update_secret` and `finish_secret` for pieces, and
+`hash` of [Sha384](hashing/sha384.puck), which takes bytes of either kind. `Views.copy` copies secret bytes, and
+`Views.equal_secret` compares them.
 
 Which of two neighbours to take:
 
@@ -151,8 +163,10 @@ Which of two neighbours to take:
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
-- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
-  changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
+  changed, or which places are taken, of which `first_absent` gives the first free one. They go over their numbers up
+  and down, take or ask many that follow each other, and unite, intersect, subtract and compare whole sets, several words
+  at a time. What would put a number where there is no word for it needs an `else`.
 - [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
   walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
   `first_absent` for the least number that is not in the set.
@@ -175,5 +189,6 @@ Which of two neighbours to take:
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
-  [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
+  [Xml](text/xml.puck). A key goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give
+  `secret` bytes. [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
   [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

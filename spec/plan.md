@@ -121,21 +121,30 @@ worlds ask, and goes on to each declaration that these name, in whichever module
 - A constant from a [file](lang.md#data) counts with what the file has.
 
 ```
-source = SHA-256(tag("puck.source.v1") ‖ u32 instances ‖ {str module, str numbers}* ‖ u32 declarations ‖
-                 {str module, str name, u32 bytes, words}*)          sorted by module and name
+source = SHA-256(tag("puck.source.v2") ‖ u32 instances ‖ {str module, str numbers, u32 n, str name*n}* ‖
+                 u32 declarations ‖ {str module, str name, u32 bytes, words}*)
 ```
 
-`numbers` are the [number inputs](lang.md#8-worlds) that the world gives. The words of a declaration are its tokens as they
+`numbers` are the [number inputs](lang.md#8-worlds) that the world gives. The names of an instance are those of its inputs,
+of its number inputs, and of the functions and scripts that other worlds ask for, each in the order of their
+declarations: the rest of the plan has a place for each and no name. The words of a declaration are its tokens as they
 are written, each with its length in 4 bytes, and `0xFFFFFFFF` before each statement. A text in quotes is its value. So
-comments, spaces, line breaks and a comma before a closing bracket do not count, nor `export` before a declaration, nor where
+comments, spaces, line breaks and a comma before a closing bracket do not count, nor `export` before a declaration, nor
 in which file it stands. Another name of a variable does count, as does another way to write a number: that is another
 source, though it may do the same.
+
+**The order of the declarations.** They are sorted by module, and then by name, so a declaration can move. Two kinds
+stand behind the others of their module in the order of the text, since that says what they do: the
+[scripts](lang.md#scripts), which go on one after the other, whether the state has them or a struct, and the passes, of
+which each draws over the ones before. Inputs, and functions that are asked for, count in their order too. Nothing else
+runs or gets a number by where it is declared. The members of a state, a struct or an enum have an order as well, but
+that lies within one declaration, whose words keep theirs.
 
 ## 3. The plan's bytes
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 02 ("PUCKPLN", version 2; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 03 ("PUCKPLN", version 3; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R
@@ -150,7 +159,7 @@ off      size  field
 
 Kind, OS, entry block and run ordinal must agree (`PLN03`). The composer
 emits no seats, ports, exports, asks, answers or data for a node and writes
-zeros for its present section. `Plan.Validate` does not enforce all those zeros.
+zeros for its present section. [Nobody checks](#8-what-compose-refuses) all those zeros.
 
 A node is the program of one system by nature: it opens windows and devices. So its plan says the system, and there is one
 for each. It has the same form, and its code lies in code tables too. Only worlds are one thing everywhere.
@@ -168,7 +177,6 @@ u32 n   blocks              block 0 '_world' at offset 0 (no tick), then module 
           str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 tick,
           u32 n, u32 input[n] (TickEnv.input offsets)
 u32 n   schedule            each module instance block index once, in tick order (§5, PLN07)
-u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
                              players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
@@ -243,10 +251,9 @@ The two levels of a processor stand in one table: the [ABI](abi.md#1-the-puck-ab
 [web §4](web.md#4-modules) for a page. Another processor is another table and changes nothing that is there. A node refuses a
 table that names another plan, another processor or another number of blocks (`PLN06`).
 
-A machine finds the table of a plan by the file `code/<processor>/<plan digest>` in its [store](release.md#the-code-of-a-plan),
-which is written only for a table that a [signed manifest](release.md#1-the-manifest) named, or that `puckc` made. Of a plan
-that is older it finds it by `before`, from table to table. So each byte that runs is named by a digest in an object whose
-digest was signed. The table says for which plan it is, so none can stand in for another.
+A [signed manifest](release.md#1-the-manifest) names the table of each of its plans. A machine finds that of an older plan by
+`before`, from table to table, and takes [no other plan](release.md#which-plans-a-machine-takes). So each byte that runs is
+named by a digest in an object whose digest was signed. The table says for which plan it is, so none can stand in for another.
 
 ## 4. Arena, blocks and what an instance sees
 
@@ -278,14 +285,12 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
    unless the worker already did so. If `migrate` refuses, keep the running plan and arena,
    [report refusal](input.md#6-prepare-switch-and-report) and seal without switching.
    Co-edited worlds switch atomically.
-2. Stage `prev` copies in a copy of `_world` and validate it. If a present slot is
-   free, copy the previous half before committing the staged bytes.
-3. Apply [sealed input](input.md#5-ports) to `_world`.
-4. Run all due `begin` calls in schedule order, decide arrived questions, then run
+2. If a present slot is free, copy the previous half. Then apply [sealed input](input.md#5-ports) to `_world`.
+3. Run all due `begin` calls in schedule order, decide arrived questions, then run
    scheduled ticks with their due [scripts](lang.md#scripts).
-5. Collect script answers, number new questions, hash the arena and extend the
+4. Collect script answers, number new questions, hash the arena and extend the
    chain with the running plan and sealed input.
-6. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
+5. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
    was available. Blending across a switch requires equal present schemas.
 
 ### Functions inside of others
@@ -333,8 +338,8 @@ Overlap, a busy or absent [helper team](../src/stub/team.puck), or
 
 ### A tick that fails
 
-A [fault](abi.md#9-a-fault-in-the-code-of-a-world) or invalid input or `prev`
-copy stops that world at its last completed tick. Other worlds continue.
+A [fault](abi.md#9-a-fault-in-the-code-of-a-world) or invalid input
+stops that world at its last completed tick. Other worlds continue.
 Ports reading it return `none`. Questions wait.
 
 The node backs up changed pages using [state digests](layout.md#9-the-state-hash).
@@ -406,4 +411,12 @@ absent when empty. Predecessor programs start only new instances.
 
 ## 8. What compose refuses
 
-A truncated section gives `PLN01`, noncanonical bytes `PLN99` and an invalid code index or import cycle `PLN06`.
+A plan with too few bytes for the lengths that it says gives `PLN01`, and so does a section with too few for what it says
+that it holds. One with bytes left over gives `PLN99`. An invalid code index or import cycle gives `PLN06`.
+
+A plan can come from elsewhere, so whoever opens one checks it again:
+
+- The [release tool](../src/channel/channel.puck) and the node open every plan with [Plans.open](../src/node/plans.puck),
+  a node plan too: the one before it publishes a plan, the other before it prepares it, its own among them.
+- The launcher reads of a plan [what it needs to map it](../src/stub/plan.puck), and refuses that by itself, since it
+  maps the plan of the node before there is a node.

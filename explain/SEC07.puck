@@ -1,0 +1,6 @@
+module Finds
+positional fn has(all: [T], one: T) -> bool where T in any {
+  for x in all { if x == one { return true } }
+  return false
+}
+positional fn known(keys: [secret u32], key: secret u32) -> bool { return has(keys, key) }  // says SEC07

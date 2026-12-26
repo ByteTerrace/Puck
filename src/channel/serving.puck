@@ -1,6 +1,8 @@
 /// The server of a channel (`spec/channel.md`): it keeps objects, heads, builds and reports in a store on this machine
-/// and gives them over HTTP/1.1. It checks a new head as a node does, though a node checks again. Each connection has a
-/// thread, and one lock orders what changes records. The module is raw because the store and the threads are.
+/// and gives them over HTTP/1.1. It checks a new head as a node does, though a node checks again. Anybody can put an
+/// object, and it waits in waiting/ until a signed head or build that names it is accepted: only what lies in objects/
+/// is given. Each connection has a thread, and one lock orders what changes records. The module is raw because the
+/// store and the threads are.
 raw module Serving
 import Bytes
 import ChannelDownloads
@@ -30,16 +32,16 @@ struct Server {
   news: u32            // Counts the heads and reports that came.
   start: ptr
   door: u64            // The socket that listens.
-  root: [u8; P384.key_bytes]
+  root: ptr            // The key of the owner.
 }
 cell server
 
 /// Opens the door of the store, which is entered already, at [ipv4] and [port] with [root]. Returns the port that it
-/// got, or `none` if it cannot listen there. [serve] then answers.
+/// got, or `none` if it cannot listen there. [serve] then answers. [root] stays as long as the server.
 export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=65535) -> u32? {
   let own = &Server(address(server))
   own.start = start
-  own.root = root
+  own.root = address(root)
   let door = HttpConnections.listen(ipv4, port) else { return none }
   own.door = door.socket
   return door.port
@@ -61,10 +63,11 @@ fn unlock() {
 }
 
 fn news() -> ptr { return address(server) + 4 }
+example { size(Server) <= 64 }      // A cell has no more.
 
 fn tell_news() {
   atomic_add(u32, news(), 1)
-  Os.wake(at = news(), count = 0)
+  Os.wake(at = news(), count = greatest(u32))
 }
 
 // Answers what comes over the socket [given] until the other end or this one is done.
@@ -325,9 +328,12 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
 
 // ---- Objects
 
-// The bytes that the object [name] has in the store, or none if it is not there.
+// The bytes that the object [name] has in the store, given out or waiting, or none if it is not there.
 positional fn size_of(name: [u8; 32]) -> u64? {
-  let file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
+  var file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
+  if file == 0 {
+    file = Os.open_read(path = ContentStore.path_of(folder = .waiting, name = name, out = stack([u8; 1024])))
+  }
   if file == 0 { return none }
   let bytes = Os.file_size(file = file) else {
     Os.close(file = file)
@@ -365,7 +371,7 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) ->
   let file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
   if file == 0 {
     if h.method == "HEAD" { return w.reply(404, "") }
-    return w.say(404, "the store has no object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
+    return w.say(404, "no head names the object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
   }
   let is_sent = w.send_file(name, file, &h)
   Os.close(file = file)
@@ -421,7 +427,6 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
     let _ = w.say(413, "the object has more than 4294967295 bytes", "", "")
     return false
   }
-  let was_there = size_of(name) != none
   let to = stack(ContentStore.Writer)
   if not to.begin() { return w.fail() }
   var left = count
@@ -437,8 +442,10 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
     }
     sat(left -= length(part))
   }
-  return match to.finish(name) {
-    good { w.reply(if was_there then 200 else 201, "") }
+  // One that is given out is repaired in its place. Of one that waits already the answer says nothing.
+  let folder: ContentStore.Folder = if ContentStore.has(folder = .objects, name = name) then .objects else .waiting
+  return match to.finish(folder = folder, name = name) {
+    good { w.reply(if folder == .objects then 200 else 201, "") }
     wrong { w.say(422, "the object has another hash than its path", "", "") }
     absent, refused, cut { w.fail() }
   }
@@ -474,10 +481,9 @@ positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u6
   return goes_on
 }
 
-// The hashes among those of [listed] and [signer] that the store has not, sorted and each on a line.
-positional fn missing(m: &Shell.Shell, listed: [u8], signer: [u8; 32]) -> [u8] {
+// The hashes among those of [listed] that the store has not, sorted and each on a line.
+positional fn missing(m: &Shell.Shell, listed: [u8]) -> [u8] {
   let names = stack(Lists.List(Shell.Path))
-  if size_of(signer) == none { m.room.push(&names, Shell.Path(text = m.room.hex(signer))) }
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
@@ -513,9 +519,51 @@ positional fn wrong_size(listed: [u8]) -> [u8] {
   return ""
 }
 
-// The text of the certificate of [signer].
+// The certificate with the hash [signer], or nothing if the store has none. Another object is none, and nobody is told
+// that it is there.
 positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8] {
-  return record(&m, m.room.joined(["/objects/", m.room.hex(signer)])) else ""
+  for folder in stack(["/objects/", "/waiting/"]) {
+    let text = record(&m, m.room.joined([folder, m.room.hex(signer)])) else ""
+    if Release.certificate(text = text, c = stack(Release.Certificate)) == .none { return text }
+  }
+  return ""
+}
+
+// Answers a head or a build whose text up to its signature is [signed] if it cannot be taken, or returns `none`. What
+// the store lacks of [listed] is told only to who has a key of the [channel].
+positional fn turned_down(
+  w: &Work,
+  channel: [u8],
+  listed: [u8],
+  signer: [u8; 32],
+  signed: [u8],
+  signature: [u8; P384.signature_bytes],
+) -> bool? {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let certificate = certificate_of(&m, signer)
+  if certificate == "" {
+    w.put(plain)
+    return w.reply(409, m.room.joined([m.room.hex(signer), "\n"]))
+  }
+  let refused = check(certificate = certificate, channel = channel, signed = signed, signature = signature)
+  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  let lacks = missing(&m, listed)
+  if lacks == "" { return none }
+  w.put(plain)
+  return w.reply(409, lacks)
+}
+
+// Has what [listed] names and the certificate of [signer] be given out from here on. The record that names them comes
+// after that: a server that ends in between has given out no more than what somebody with the key signed, and the same
+// request goes on from there.
+positional fn give_out(listed: [u8], signer: [u8; 32]) -> bool {
+  let r = stack(Texts.Cursor(rest = listed))
+  let line = stack(Release.Listed)
+  let name = stack([u8; 32])
+  while Release.next_listed(r = &r, to = &line) bound 1048576 {
+    if Texts.read_hex(text = line.digits, to = name) and not ContentStore.publish(name = name) { return false }
+  }
+  return ContentStore.publish(name = signer) and ContentStore.settle_published()
 }
 
 // Checks what the key of [certificate] signed for [channel].
@@ -525,7 +573,7 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
   if parsed != .none { return parsed }
   return Papers.check(
     c = &c,
-    root = Server(address(server)).root,
+    root = view_from_pointer(&[[u8; P384.key_bytes]], Server(address(server)).root, 1)[0],
     channel = channel,
     now = Os.unix_seconds(),
     signed = signed,
@@ -555,22 +603,12 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
   if has_last and (next.sequence != sat(last.manifest.sequence + 1) or next.parent != last.name) {
     return w.say(422, Papers.told(.unfollowed), "", "")
   }
-  let lacks = missing(&m, next.listed, next.signer)
-  if lacks != "" {
-    w.put(plain)
-    return w.reply(409, lacks)
-  }
+  if let answered = w.turned_down(channel, next.listed, next.signer, next.signed, next.signature) { return answered }
   let wrong = wrong_size(next.listed)
   if wrong != "" { return w.say(422, "the manifest has another size for the object `", wrong, "`") }
-  let refused = check(
-    certificate = certificate_of(&m, next.signer),
-    channel = channel,
-    signed = next.signed,
-    signature = next.signature,
-  )
-  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
   let name = stack([u8; 32])
   Sha256.hash(data = body, out = name)
+  if not give_out(next.listed, next.signer) { return w.fail() }
   if ContentStore.put(name = name, bytes = body) != .good { return w.fail() }
   if not write_record(&m, "/heads", channel, m.room.joined([m.room.hex(name), "\n"])) { return w.fail() }
   tell_news()
@@ -587,18 +625,8 @@ positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body
   if b.key != key { return w.say(422, "the build has the key `", m.room.hex(b.key), "`") }
   let name = m.room.hex(key)
   if record(&m, m.room.joined(["/builds/", name])) != none { return w.reply(412, "") }
-  let lacks = missing(&m, b.listed, b.signer)
-  if lacks != "" {
-    w.put(plain)
-    return w.reply(409, lacks)
-  }
-  let refused = check(
-    certificate = certificate_of(&m, b.signer),
-    channel = b.channel,
-    signed = b.signed,
-    signature = b.signature,
-  )
-  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  if let answered = w.turned_down(b.channel, b.listed, b.signer, b.signed, b.signature) { return answered }
+  if not give_out(b.listed, b.signer) { return w.fail() }
   if not write_record(&m, "/builds", name, body) { return w.fail() }
   return w.reply(201, "")
 }

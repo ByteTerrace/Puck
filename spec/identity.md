@@ -44,10 +44,15 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
 | Agent | `http-client/1.0`, unless the program sets another one. In a page it is that of the browser |
 
-`Jobs.limit` bounds all that a job does. A proxy of `HTTPS_PROXY`, with an address in `http`
-and without a name and password, gets `CONNECT` for each host that `NO_PROXY` does not name, and
-nothing else. The names in lower case win. In a page the browser chooses the way, and a request with a pinned
-certificate or to a host of `Trusted` takes no proxy.
+`Jobs.limit` sets one end for all that a job does from then on: connecting, TLS, every byte that goes or comes, the
+tries with their pauses, and the wait for a sign-in. At that end the job fails as `late`, also if bytes still come. A
+pause that would go beyond it is not begun, and the last answer stands. The system is not cut short where it waits
+within one call: when it looks up the name of a host, when it checks a certificate and when a user types a line. The job
+is late once that returns.
+
+A proxy of `HTTPS_PROXY`, with an address in `http` and without a name and password, gets `CONNECT` for each host that
+`NO_PROXY` does not name, and nothing else. The names in lower case win. In a page the browser chooses the way, and a
+request with a pinned certificate or to a host of `Trusted` takes no proxy.
 
 ## 3. A service for storage
 
@@ -56,7 +61,7 @@ A [`Box`](../src/std/net/storage.puck) has one function, `(job, own, act, call) 
 as `unmet`, a read of what did not change as `unchanged`, and a refusal as `refused`, once.
 
 A thing of more than a part goes up in parts and appears with the last step. A part has 8 MiB, or what
-`How.part_bytes` says from 5 MiB on, and more where there would be too many. Four go at a time, or as many as
+`How.part_bytes` says from 5 MiB to 1 GiB, and more where there would be too many. Four go at a time, or as many as
 `How.lanes` says, up to 16. `download_file` takes all ranges by
 the tag of the first answer. It writes to `<path>.part`, notes the parts in `<path>.parts`, and moves the file into its
 place at the end.

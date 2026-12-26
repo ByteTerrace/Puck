@@ -25,6 +25,7 @@ module Blocks
 import BuildCaches
 import CachedSteps
 import Edited
+import Hidden
 import Inliner
 import Kinds
 import Lists
@@ -55,6 +56,7 @@ export struct Own {
   gives: u32 = 0         // The bytes that it writes where its caller says, or 0.
   parts: Spans.Span = Spans.Span()
   touches: bool = false  // It has blocks.
+  secret: bool = false   // It takes or gives a secret, as one of another module can too.
 }
 
 // A block, or a place in another one that it was made in.
@@ -164,12 +166,14 @@ export positional fn run(
     }
   }
   for s in m.steps.used() { if s.op == .split { if let own = &w.all[s.symbol] { own.touches = true } } }
+  for e in m.externals.used() { if let own = &w.all[e.name] { own.secret = Hidden.is_signed_outside(e) } }
   var any_changes = false
   for k in 0..m.functions.count {
     let f = m.functions.used()[k] else { break }
     let own = &w.all[f.name] else { return }
     let is_split = own.touches
     own.touches = false
+    own.secret = Hidden.is_signed(&m, f)
     own.row = k + 1
     if is_split or (stays[f.name] else true) or f.stage != .none or f.effect == .gpu or f.inbound != .puck { continue }
     if not Pir.show(of = &m, function = f, to = &w.body) { return }
@@ -321,7 +325,7 @@ positional fn put_read(keys: &CachedSteps.Keys, w: &Work, m: &Pir.Module, own: O
 }
 
 positional fn put_own(keys: &CachedSteps.Keys, w: &Work, own: Own) {
-  keys.put(stack([if own.changes then 1 else 0]))
+  keys.put(stack([(if own.changes then 1u32 else 0) | (if own.secret then 2 else 0)]))
   if not own.changes { return }
   keys.put(stack([own.gives, own.parts.count]))
   for part in own.parts.each(w.parts.used()) { keys.put(stack([part.count, part.bytes])) }
@@ -344,13 +348,15 @@ positional fn place_for(type: Pir.Type, end: u32) -> u32 {
 positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, own: &Own) {
   let params = (w.body.regions[0] else Pir.Region()).params
   let at = w.parts.count
+  // What takes or gives a secret says so of each number by itself (`spec/secrets.md`): it stays as it is.
+  let signed = own.secret
   var k: u32 = 0
   while k < params.count bound nowhere {
     let first = (w.body.values[wrap(params.at + k)] else Pir.Value()).type
     var words = words_of(first)
     var bytes = bytes_of(first)
     var count: u32 = 1
-    while wrap(k + count) < params.count bound nowhere {
+    while not signed and wrap(k + count) < params.count bound nowhere {
       let value = wrap(params.at + k + count)
       if not Pir.joins(&w.body, value) { break }
       let type = (w.body.values[value] else Pir.Value()).type
@@ -371,7 +377,7 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     wrap(words += words_of(one.type))
     bytes = wrap(place_for(one.type, bytes) + bytes_of(one.type))
   }
-  if words >= least_given {
+  if words >= least_given and not signed {
     own.gives = bytes
     own.changes = true
   }
@@ -403,9 +409,13 @@ positional fn make(c: &Edited.Code, to: &Edited.Written, w: &Work, m: &Pir.Modul
   c.read(&w.body)
   Regions.carry(&c)
   Regions.thread(&c)
-  Regions.choose(&c)
+  // A choice by a secret has no jump, so one that holds a secret keeps its choices as they are.
+  let hides = any(for s in w.body.steps {
+    (s.op == .stack and s.shape != 0) or (s.op == .call and (w.all[s.symbol] else Own()).secret)
+  })
+  if not hides { Regions.choose(&c) }
   Unused.remove(&c)
-  for region in 0..c.regions.count { divide(&c, region) }
+  if not hides { for region in 0..c.regions.count { divide(&c, region) } }
   w.homes = c.room.zeros(c.values.count)
   w.aims = c.room.zeros(c.values.count)
   w.others = c.room.zeros(c.values.count)

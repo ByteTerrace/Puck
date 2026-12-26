@@ -283,6 +283,8 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = aes.inverse.mix %key` | inverse of the mixing of columns |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
 | `keep.stores %p` | nothing: counts as a reader of all that can be reached from `%p`, so no store in front of it is left out, though nobody reads what it wrote. It takes no instruction |
+| `erase %p, %n` | zeros over the `%n` bytes at `%p` (`u64`). No pass leaves it out or moves a read of those bytes behind it. The back end calls a routine for it |
+| `%y = reveal %x` | `%x`, as a value that is no [secret](secrets.md). It stays a call of a routine in the machine code, and is never folded away |
 | `pause` | nothing: a little time passes, for loops that wait for another thread (interpreter, WebAssembly: no time) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
 | `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |
@@ -297,7 +299,8 @@ Counter 0 of `stamp` is the time-stamp counter. Counters 1 and 2 are MPERF and A
 guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc` reads as counter n, in as many bits
 as that has: the system has to let the thread read it. Each read stands between two `lfence`, so that nothing
 before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
-atomic step has (§3.4). No built-in gives one: [Probes](../src/compiler/probes.puck) writes them for
+atomic step has (§3.4). The built-ins `time_stamp()` and `core_cycles()` give the counters 0 and 2, with a word of the
+frame as their place. The others have no built-in: [Probes](../src/compiler/probes.puck) writes them for
 [`puckc measure`](../src/puckc/README.md#measuring).
 
 ### 3.7 What a call hands over
@@ -310,6 +313,27 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 
 `takes` declares open `call` or `type` (§3.8) params filled in order by `with`. Supplied functions take open params, `carried`, then `shared`, returning open results then updated `carried`.
 After linking, [Supplied](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
+
+A parameter and a result say whether they are [secrets](secrets.md), and an address says how secrets lie behind it,
+by a shape whose leaves are `secret` or not. A buffer of the frame says the same of its bytes:
+
+```
+fn @fold(%key: ptr 36 hides {u32, [secret u32, 8]}, %salt: secret u64) -> (secret u32) effect sim { … }
+
+%own = stack 64 hides [secret u8, 64]
+```
+
+An `extern` of another module says the same of the function there, as the interface of that module has it. Its
+parameters have no names, so `by` counts them from 0:
+
+```
+extern @Sums.mix puck "Sums" "mix" (ptr 32 hides [secret u8, 32], ptr 1 hides secret u8 read by 2, u64) -> () effect sim
+```
+
+Nothing else in the steps says what is a secret: [Secrecy](../src/compiler/secrecy.puck) follows it from these marks
+through the steps as they are, behind each pass. So a function that takes or gives a secret stays a call
+([Inliner](../src/compiler/inliner.puck)) and keeps its parameters as they are ([Blocks](../src/compiler/blocks.puck)),
+and its key in the store of kept code has the marks.
 
 ### 3.8 Types left open
 
@@ -506,4 +530,5 @@ Device rounding applies to `+ - ×` and integer conversion to float.
 Division is within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`.
 Negation, absolute value, minimum, maximum and comparisons are exact.
 Subnormals may flush. Infinity and NaN results are unspecified.
+In WGSL `shade floor` and `shade nearest` of a NaN are unspecified too, since a browser may assume that there is none.
 Without `NoContraction`, devices may fuse or reassociate operations.

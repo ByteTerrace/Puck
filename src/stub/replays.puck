@@ -3,6 +3,7 @@
 /// replays are accessed directly in pages of the system.
 raw module Replays
 import Boots
+import ChannelDownloads
 import Codes
 import ContentStore
 import FileAccess
@@ -36,27 +37,35 @@ export enum Form { none bytes text }
 // The replays of this launch, open as long as it lives: their digests, and where their bytes are. The node reads them
 // here, so a replay that somebody gave the player never lies in the store.
 struct Lent { name: [u8; 32] at: ptr bytes: u64 }
-struct State { count: u32 in 0..=16 all: [Lent; 16] }
+struct State { count: u32 in 0..=16 all: ptr }     // A Lent for each of 16, or null before the first.
 cell state
+
+fn all_lent() -> &[Lent] {
+  let s = &State(address(state))
+  return view_from_pointer(&[Lent], s.all, if s.all == null then 0 else 16)[0..]
+}
+example { size(State) <= 64 }      // A cell has no more.
 
 /// The bytes of the replay [name] of this launch, or nothing if it has none of that name.
 export fn lent(name: [u8; 32]) -> [u8] {
-  let s = &State(address(state))
-  for i in 0..s.count {
-    if s.all[i].name == name { return view_from_pointer([u8], s.all[i].at, min(s.all[i].bytes, greatest(u32))) }
+  let all = all_lent()
+  for i in 0..length(all) {
+    let one = &all[i]
+    if one.name == name and one.at != null { return view_from_pointer([u8], one.at, min(one.bytes, greatest(u32))) }
   }
   return ""
 }
 
 /// Whether [view] is one that [lent] gave, which stays open.
 export fn is_lent(view: ptr) -> bool {
-  let s = &State(address(state))
-  return any(for i in 0..s.count { s.all[i].at == view })
+  let all = all_lent()
+  return view != null and any(for i in 0..length(all) { all[i].at == view })
 }
 
 fn lend(name: [u8; 32], bytes: [u8]) -> bool {
   let s = &State(address(state))
-  let one = &s.all[s.count] else { return false }
+  if s.all == null { s.all = Os.reserve(bytes = 16 * size(Lent)) }
+  let one = &all_lent()[s.count] else { return false }
   one = Lent(name = name, at = address(bytes), bytes = length(bytes))
   s.count = min(s.count + 1, 16)
   return true
@@ -146,30 +155,61 @@ export fn worlds(
     }
     let made = stack([u8; 32])
     if head.rules[i] != "" and Texts.read_hex(text = head.rules[i], to = made) {
-      as_made(rules = made, to = entry.plan)
+      as_made(family = family, rules = made, to = entry.plan)
     }
   }
   return if good then head.count else 0
 }
 
-// Puts the plan that plays by [rules], those of a replay, into [to] if the store has it: then the replay comes to what it
-// came to.
-fn as_made(rules: [u8; 32], to: &[u8; 32]) {
+// Puts the plan of [family] that plays by [rules], those of a replay, into [to] if the store has it and the release goes
+// back to it: then the replay comes to what it came to.
+fn as_made(family: [u8], rules: [u8; 32], to: &[u8; 32]) {
   let plan = stack([u8; 32])
-  if Codes.plan_of(rules = rules, plan = plan) and (plan == to or ContentStore.has(folder = .objects, name = plan)) {
-    to = plan
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  w.write("the replay was made with the rules ")
+  w.write_hex(rules)
+  if not Codes.plan_of(rules = rules, plan = plan) {
+    w.write(", which no plan in the store has")
+  } else if plan == to {
     return
+  } else {
+    let why = unvouched(family = family, plan = plan)
+    if why == "" and ContentStore.has(folder = .objects, name = plan) {
+      to = plan
+      return
+    }
+    w.write(" of the plan ")
+    w.write_hex(plan)
+    w.write(if why == "" then ", which is not in the store" else why)
   }
-  Terminal.say_name(
-    before = "the replay was made with the rules ",
-    name = rules,
-    after = ", which no plan in the store has: it plays with those of this release and can come to something else\n",
-  )
+  w.write(": it plays with those of this release and can come to something else\n")
+  Terminal.say_written(w = &w)
+}
+
+// Why the release does not vouch for the [plan] of [family] ([Codes.find]), or nothing if it does.
+fn unvouched(family: [u8], plan: [u8; 32]) -> [u8] {
+  let found = Codes.find(kind = "world", family = family, plan = plan, to = stack([u8; 32])) else {
+    return ", which is neither this release's nor one that it goes back to"
+  }
+  return if found == .got then "" else ", and what would show that this release goes back to it cannot be had"
+}
+
+// Whether the release vouches for the [plan] of [family]. Says what [names] it if not.
+fn is_vouched(names: [u8], family: [u8], plan: [u8; 32]) -> bool {
+  let why = unvouched(family = family, plan = plan)
+  if why == "" { return true }
+  let w = stack(Texts.Writer(to = stack([u8; 512])))
+  w.write(names)
+  w.write_hex(plan)
+  w.write(why)
+  w.write("\n")
+  Terminal.say_written(w = &w)
+  return false
 }
 
 /// Validates the replay in bytes that [play] names against manifest [text] and populates [to]. Where the world is not
-/// [followed] by an author, it gets a plan with the rules of the replay. Logs any refusal and returns `false` on
-/// failure.
+/// [followed] by an author, it gets a plan with the rules of the replay, and the release has to go back to each plan
+/// that is named ([Codes.find]). Logs any refusal and returns `false` on failure.
 export fn world(text: [u8], play: &Play, followed: bool, to: &Boots.Entry) -> bool {
   return playable(text = text, play = &play, followed = followed, tape = lent(name = play.replay), to = &to)
 }
@@ -181,7 +221,7 @@ positional fn refused(text: [u8]) -> bool {
 
 fn has(folder: ContentStore.Folder, refusal: [u8], name: [u8; 32]) -> bool {
   if folder.has(name) { return true }
-  Terminal.say_name(before = refusal, name = name, after = " is not in the store\n")
+  Terminal.say_name(before = refusal, name = name, after = ", which is not in the store\n")
   return false
 }
 
@@ -198,26 +238,27 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
       "refused: this replay is of a world of another federation; only a Puck of that federation can play it\n",
     )
   }
-  if not Release.plan_of(text = text, kind = "world", name = Identities.family(of = &identity), plan = to.plan) {
+  let family = Identities.family(of = &identity)
+  if not Release.plan_of(text = text, kind = "world", name = family, plan = to.plan) {
     return refused("refused: the manifest names no world plan for the played family\n")
   }
-  if not followed { as_made(rules = head.rules, to = to.plan) }
-  if not has(folder = .objects, refusal = "refused: the played family's plan ", name = to.plan) { return false }
+  if not followed { as_made(family = family, rules = head.rules, to = to.plan) }
+  if not has(folder = .objects, refusal = "refused: the replay goes by the plan ", name = to.plan) { return false }
   let ticks = tape[size(Identities.ReplayHead)..] else { return false }
-  match walk(ticks = ticks) {
-    whole { }
-    cut { return refused("refused INP01: the replay ends inside a tick\n") }
-    more { return refused("refused INP21: the replay holds a switch; name it with --switch\n") }
-    late { return refused("refused INP02: the replay continues after a tick that failed\n") }
-  }
+  if not in_order(ticks = ticks) { return false }
   for i in 0..play.switches {
     let next = &play.schedule[i]
-    if ContentStore.has(folder = .objects, name = next.plan) { continue }
-    Terminal.say_number(before = "refused: the switch at tick ", number = next.at, after = "")
-    Terminal.say_name(before = " names plan ", name = next.plan, after = ", which is not in the store\n")
+    let w = stack(Texts.Writer(to = stack([u8; 128])))
+    w.write("refused: the switch at tick ")
+    w.write_number(next.at)
+    w.write(" names plan ")
+    let names = w.shortened()
+    if not followed and not is_vouched(names = names, family = family, plan = next.plan) { return false }
+    if not has(folder = .objects, refusal = names, name = next.plan) { return false }
+  }
+  if not Views.is_zero(of = play.from) and not resumable(checkpoint = play.from, followed = followed, of = &identity) {
     return false
   }
-  if not Views.is_zero(of = play.from) and not resumable(checkpoint = play.from, of = &identity) { return false }
   to.identity = identity
   to.replay = play.replay
   to.newer = play.from
@@ -225,7 +266,7 @@ fn playable(text: [u8], play: &Play, followed: bool, tape: [u8], to: &Boots.Entr
   return true
 }
 
-fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
+fn resumable(checkpoint: [u8; 32], followed: bool, of: &Identities.Identity) -> bool {
   let opened = stack(Texts.Cursor)
   if ContentStore.open_object(folder = .saves, name = checkpoint, to = &opened) != .good {
     Terminal.say_name(
@@ -238,9 +279,11 @@ fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
   let id = stack([u8; 32])
   of.world_id(id)
   let saved = &Identities.Checkpoint(address(opened.rest))
+  let names: [u8] = "refused: the checkpoint names plan "
   let good = if Identities.is_checkpoint(bytes = opened.rest, id = id)
-      then has(folder = .objects, refusal = "refused: the checkpoint's plan ", name = saved.plan)
-          and has(folder = .saves, refusal = "refused: the checkpoint's snapshot ", name = saved.snapshot)
+      then (followed or is_vouched(names = names, family = Identities.family(of = &of), plan = saved.plan))
+          and has(folder = .objects, refusal = names, name = saved.plan)
+          and has(folder = .saves, refusal = "refused: the checkpoint names snapshot ", name = saved.snapshot)
       else refused(
         "refused INP01: the checkpoint is none, or is another world's than the replay's; resume a replay from a checkpoint of its world\n",
       )
@@ -248,21 +291,27 @@ fn resumable(checkpoint: [u8; 32], of: &Identities.Identity) -> bool {
   return good
 }
 
-// more: a tick record contains a switch (INP21). late: a tick follows one that failed (INP02).
-enum Walk { whole cut more late }
-
-// Walks all tick records in a replay (`spec/input.md` §2), verifying that none is cut, none has a switch
-// and only the last one failed.
-fn walk(ticks: [u8]) -> Walk {
+// Goes over all ticks of a replay ([Identities.next_tick]), and logs which is wrong first.
+fn in_order(ticks: [u8]) -> bool {
   let r = stack(Readers.Reader)
   r.open(ticks)
+  var t: u64 = 0
   while length(r.rest) > 0 bound 4294967295 {
-    r.skip(8)
-    let flags = r.byte()
-    if flags & ~u32(Identities.tick_failed) != 0 { return .more }
-    Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
-    if r.cut { return .cut }
-    if flags != 0 and length(r.rest) > 0 { return .late }
+    t += 1
+    let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))
+    if found == .none { continue }
+    Terminal.say_number(
+      before = match found {
+        none, cut { "refused INP01: the replay ends inside tick " }
+        number { "refused INP11: the replay has another number in the place of tick " }
+        flags { "refused INP02: the replay has flags that say nothing at tick " }
+        switches { "refused INP21: the replay holds a switch; name it with --switch. It is at tick " }
+        late { "refused INP02: the replay goes on after a tick that failed, tick " }
+      },
+      number = t,
+      after = "\n",
+    )
+    return false
   }
-  return .whole
+  return true
 }

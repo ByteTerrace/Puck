@@ -65,6 +65,7 @@ first, then blended passes back to front. See [blending](frame.md#4-the-frame-pr
 for premultiplied `over` and additive `add`.
 
 A vertex stage takes `i: vertex_index` and optionally `n: instance_index`.
+Both are an `i32`, so a `draw` counts up to 2,147,483,647 vertices and as many instances (`R008`).
 It returns `position` or a tuple such as `(position, ink: float32x3, cell: u32)`.
 Fragment inputs match extra outputs by name, order and type. Floats interpolate
 in perspective. Integers come from the first vertex. A fragment returns
@@ -137,6 +138,14 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`, also where [a lane is taken](../cases/lanes-of-formulas.puck) of a vector of them or the `sum` of its lanes. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
 - Each factor of a product has its own type, also a vector that is written there: its lanes say the type, [as a name of the same vector does](../cases/written-factors.puck). So a `unit64` vector stands beside a `fixed64` one in either order, and lanes without a type take that of the other factor. The other side of a sum and what a vector is divided by [have the type of the first](../cases/refused/T001-written-factors.puck).
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
+
+`secret` before the type of a whole number of up to 128 bits or of a truth value says that
+[nothing may tell of it](secrets.md#1-in-a-source): `secret u8`, `[secret u8; 32]`, `[secret u8]`.
+Code that holds a secret takes the same time and touches the same memory whatever it is, which `puckc` checks of the
+source (`SEC01` to `SEC09`), of its steps and of the machine code. What is worked out of a secret is a secret.
+A public value goes where a secret is due, and only `reveal(x)` goes the other way. `secret_as(B, u32)` is a `u32`
+that is a secret if `B` is, for a [function for several types](#functions-for-several-types) such as
+`fn update(h: &Hasher(B), bytes: [B]) where B in u8, secret u8`.
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
 A constant number has a type only if one is written, and any other value keeps its own. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
@@ -734,8 +743,9 @@ fn by_chain(op: u8, x: u32) -> u32 {
 
 - In a loop each arm that goes on with the next turn has the jump to the next arm for itself, as the loop of an interpreter
   is written by hand elsewhere: a processor guesses it by the arm that it stands in. The code grows by what stands between
-  the end of the loop and the jump, once for each arm. A program of such an interpreter that comes again after a
-  [few thousand](../spec/guestloops.puck) instructions is more than a Zen 2 learns: comparisons take less there.
+  the end of the loop and the jump, once for each arm. A Zen 2 learns a guest's loop of up to about
+  [a thousand instructions](../spec/guestloops.puck) so. Of a longer one it guesses many jumps wrong, and there
+  comparisons would take less.
 
 Shaders have comparisons alone.
 
@@ -1029,14 +1039,23 @@ Node entries must list all transitive raw modules and platform implementations i
 ### Memory and processors
 
 - `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each, at most 64 in a function, `R013`; entire x86-64 frame must fit signed 32-bit bytes).
-- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`.
+- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
 - `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: a store with a load behind it that has to come later needs an atomic step. Both are `raw` only and make the function `node`.
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
+`erase(&v)` writes zeros over all that a view shows, in any module, and no pass leaves them out, whoever reads them
+afterwards. A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
+`reveal(x)` gives a secret as a public value, a whole number of up to 64 bits, a truth value or a view of whole numbers.
+It stays a call in the machine code, so each place where a secret becomes public can be found there.
+
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`. In the interpreter and in WebAssembly [no time passes](pir.md#36-steps-not-every-processor-has).
+
+`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. The interpreter and a page of the web give 0.
+
+`core_cycles()` reads in the same way the counter of the cycles that the core ran (APERF, by `rdpru`), which a processor of AMD has from Zen 2 on: guard it with CPUID leaf 8000_0008h, `ebx` bit 4, since it faults elsewhere. Where the clock of a core slows down or speeds up, the time-stamp counter goes on as before and this one follows the core, so it tells what the core did and not how long that took.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
@@ -1125,9 +1144,10 @@ the declared range. Lengths, ranges and constants cannot depend on the input. No
 ### Data
 
 `data book` in a world binds the input `book: [u8]` of an instance (`Reader(book = book)`) to a file or words that the
-player gives, such as a level or a font. It is read-only and the same on every tick of a run, and empty if nothing is given.
-[Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
-of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
+player gives, such as a level or a font. It is read-only and empty if nothing is given. It stays the same while a run
+lasts, and the next run can be given something else. [Tick inputs](input.md#2-tickinput) name it by its digest, so a
+replay needs the same bytes, and [is refused without them](input.md#data-of-a-replay). State cannot hold a view of it.
+Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
 
 An element of data is a number of which every bit pattern is a value: `u8` or `i8`, and no `bool` or
 `u8 in 0..=3` ([`T031`](../cases/refused/T031-data.puck)). A [plan](plan.md) has no layout for data, so nothing
@@ -1378,7 +1398,7 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - Linear relations chain transitively and survive writes to intermediate names. Loop invariants hold if preserved across one iteration (including `break`/`continue` paths).
 - For `low <= high`, `low + (high - low) / 2` and nonnegative `(low + high) / 2` stay in `[low, high]` (and `< high` if `low < high`).
 - For `a, b >= 0`: `a / b`, `a % b`, `a >> n`, `a & b`, `a - b` are ≤ `a`; `a % b < b`; `(a & b) <= b`; `a / 2 < a` for `a > 0`; `(a * b) >> n <= b` when `a < 2ⁿ`.
-- For `x >= 0` and a constant `k > 0`: `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`; `>> 2` counts as `/ 4`).
+- For `x >= 0` and a constant `k > 0`: `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`, and `n < 64 * length(v)` that [`n / 64` is an index](../cases/quotients-below-lengths.puck) of `v`; `>> 2` counts as `/ 4`).
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 References and fixed-length views bind as parameters or inferred locals.
@@ -1559,6 +1579,16 @@ where nothing lies in front of them. An access one byte outside is a fault there
 answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
 block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
 [Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
+
+A `property` whose parameters have numbers of a `secret` type says what its functions may not tell. For its first
+four inputs the machine code runs twice more, one instruction at a time: with the input, and with the same input but
+for its secrets, which are drawn anew, then all the same number, all the least and all the greatest of their type.
+The [two runs](../src/compiler/two_runs.puck) must take the same instructions, reach memory at the same addresses,
+and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A difference
+fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks accepted the
+code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view, nothing is
+compared. Neither the interpreter nor WebAssembly is tried this way, and `check` says how many blocks were.
+[A case](../cases/secrets-run-twice.puck) has such blocks.
 
 ### What is the same
 

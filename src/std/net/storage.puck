@@ -57,7 +57,8 @@ export struct How {
   if_match: [u8] = ""
   if_none_match: [u8] = ""
   version: [u8] = ""         /// Which version is meant, else the one that counts.
-  part_bytes: u32 = 0        /// The bytes of a part, or 0 for 8 MiB. Those of a large thing get larger by themselves.
+  /// The bytes of a part, from 5 MiB to 1 GiB, or 0 for 8 MiB. Those of a large thing get larger by themselves.
+  part_bytes: u32 = 0
   lanes: u32 = 0             /// How many parts go at a time, or 0 for 4.
 }
 
@@ -272,17 +273,22 @@ struct Work {
   first: ptr                    // The job that waits, whose reason is that of the first that failed.
 }
 
-positional fn wanted_part(how: &How) -> u64 { return if how.part_bytes == 0 then 8388608 else how.part_bytes }
+// The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request.
+positional fn wanted_part(how: &How) -> u64 in 5242880..=1 << 30 {
+  return if how.part_bytes == 0 then 8388608 else clamp(how.part_bytes, 5242880, 1 << 30)
+}
 
-positional fn part_size(size: u64, wanted: u64) -> u64 {
-  let least = clamp(wanted, 5242880, 1 << 30)
+// What goes up in one request lies in memory whole, so a wish for more ends at 1 GiB.
+example { wanted_part(&stack(How(part_bytes = 3 << 30))) == 1 << 30 and wanted_part(&stack(How)) == 8388608 }
+
+positional fn part_size(size: u64, least: u64 in 5242880..=1 << 30) -> u64 {
   let needed = size / most_parts + 1
   // Whole MiB, so that the parts of a file lie well.
   return if needed <= least then least else (needed + 1048575) / 1048576 * 1048576
 }
 
-property(size: u64 in 0..=1 << 45, wanted: u64) {
-  let some = part_size(size, wanted)
+property(size: u64 in 0..=1 << 45, least: u64 in 5242880..=1 << 30) {
+  let some = part_size(size, least)
   some >= 5242880 and size / some < most_parts
 }
 
@@ -424,7 +430,8 @@ positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &T
   return false
 }
 
-// What did not come together goes, so that nobody pays for it. The reason stays the first one.
+// What did not come together goes, so that nobody pays for it, unless the time of the job is over: then nothing more is
+// sent. The reason stays the first one.
 positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   let why = j.why
   let status = j.status
@@ -435,6 +442,7 @@ positional fn drop_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How) {
   call.upload = w.upload
   let _ = does(&j, &box, .drop, &call)
   let _ = j.fail(why, [text])
+  j.why = why
   j.note(status, code)
 }
 
@@ -450,7 +458,7 @@ positional fn join_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &T
 
 /// Writes [bytes] as the thing [name], in one request or in parts.
 export positional fn upload(j: &Jobs.Job, box: &Box, name: [u8], bytes: [u8], how: &How, thing: &Thing) -> bool {
-  if length(bytes) <= max(wanted_part(&how), 5242880) { return put(&j, &box, name, bytes, &how, &thing) }
+  if length(bytes) <= wanted_part(&how) { return put(&j, &box, name, bytes, &how, &thing) }
   let w = stack(Work(
     base = null,
     box = Box(),
@@ -482,9 +490,9 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
   if file == 0 { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
   let size = Surroundings.size_of(file) else 0
   var is_done = false
-  if size <= max(wanted_part(&how), 5242880) {
+  if size <= wanted_part(&how) {
     Surroundings.close_file(file)
-    let bytes = j.file(path, 1 << 31) else { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
+    let bytes = j.file(path, 1 << 30) else { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
     return put(&j, &box, name, bytes, &how, &thing)
   }
   let w = stack(Work(

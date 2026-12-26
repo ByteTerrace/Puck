@@ -76,7 +76,7 @@ fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
   // An identity has one tenant, and a claims challenge is answered with a new token.
   let wanted = &Credentials.want_at(want)[0]
   let answer = &view_from_pointer(&[HttpRequests.Response], response, 1)[0]
-  if answer.status != 401 or wanted.is_new or Credentials.challenge(&answer, "Bearer", "claims") == "" { return 0 }
+  if answer.status != 401 or Credentials.challenge(&answer, "Bearer", "claims") == "" { return 0 }
   wanted.is_new = true
   return 1
 }

@@ -3,9 +3,19 @@
 /// An [Index] stores numbers and hash fragments. You keep the keys and supply a comparison that checks whether a
 /// candidate number identifies the requested key.
 ///
-///     let next = names.count
-///     let n = index.find_or_insert_text(text = name, number = next, same = (n) { is_name(n, name) })
-///     if n == next { ... the name is new, and `next` is the place for it ... }
+///     let index = stack(Indexes.Index)
+///     index.slots = stack([u64; 16])
+///     let names = stack(Lists.List(memory = stack([[u8]; 12])))
+///
+///     let next: u32 in 0..=Indexes.most = names.count else { return none }
+///     let n = index.find_or_insert_text(text = name, number = next, same = (i) {
+///       (names.get(i) else "") == name
+///     }) else { return none }
+///     if n == next { let _ = names.push(name) }
+///
+/// Sixteen slots hold at most twelve keys, so each successful insertion has room in the list. Keep the stored bytes
+/// unchanged. If your list can fill first, reserve space before inserting or undo the insertion if the append fails.
+/// [Names.number] shows how to roll back. Leave the index and keys unchanged inside lookup callbacks.
 ///
 /// The text operations hash the bytes for you. For other keys, use the supplied seed consistently, for example `hash =
 /// (seed) { hash(key, seed) }`. Equal keys need equal hashes.
@@ -37,8 +47,8 @@ import MulCrc
 /// this table.
 export struct Index {
   /// Zeroed storage of power-of-two length, or an empty view before allocation. Each occupied slot packs a hash
-  /// fragment and a number plus one. Heap growth requires storage from that heap. An arena can copy stack storage. See
-  /// [Growable].
+  /// fragment and a number plus one. For [Growable], start empty or use a whole block from the same source.
+  /// [Arenas.resize] can copy stack storage on growth.
   slots: &[u64]
   /// The number of occupied slots.
   count: u32 = 0

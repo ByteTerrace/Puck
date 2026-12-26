@@ -15,12 +15,14 @@ import Bounds
 import Conventions
 import Edited
 import Evaluator
+import Hidden
 import Integers
 import Kinds
 import Lists
 import Machine
 import Operations
 import Pir
+import Routines
 import Spans
 import Supplies
 import Crossroads
@@ -60,6 +62,7 @@ export enum Fault: u32 {
   kind = 3             /// A kind that no processor here works on.
   frame = 4            /// A buffer that does not fit a frame.
   endless = 5          /// The rules of the operators do not come to an end ([Edited.Code.endless]).
+  secret = 6           /// A step would tell of a secret (`Backend.Bench.broke`).
 }
 
 export struct Note {
@@ -159,6 +162,9 @@ struct Compared {
 
 struct Shuffled { vector: Operations.Vector number: i32 a: u32 b: u32 }
 
+/// A buffer that is erased before each return, and the step that makes it.
+export struct Erased { step: u32 buffer: u32 }
+
 /// The function that is being chosen for, and what was chosen.
 export struct Work {
   arena: Arenas.Arena
@@ -175,6 +181,14 @@ export struct Work {
   calls: Lists.List(Operations.Call)
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)
+  /// Whether the function has to do with secrets, which whoever begins it says ([Hidden.is_signed]).
+  hides: bool
+  unerased: bool             /// Whether no buffer is erased before a return: only a trial says so (`LeakTrials`).
+  hidden: Lists.List(Operations.Hidden)  /// The secret bytes of its buffers, as the source declares them.
+  /// The buffers that are erased before each return: those that the source declares to hold a secret, and the [kept]
+  /// ones, the steps that whoever begins it found a secret to go into.
+  erased: Lists.List(Erased)
+  kept: [u32]
   symbols: Lists.List(Symbol)
   pooled: Lists.List(Pooled)
   labels: u32
@@ -232,6 +246,8 @@ export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
   to.places = s.places.used()
   to.buffers = s.buffers.used()
   to.tables = s.tables.used()
+  to.hides = s.hides
+  to.hidden = s.hidden.used()
   to.labels = s.labels
   to.outgoing = s.outgoing
   to.ordered = ordered
@@ -1714,6 +1730,21 @@ positional fn pack(
   return to
 }
 
+// The vector that [how] makes of the lanes of two. In a function with secrets, two lanes of each side by side are not
+// the one instruction that does it, `shufps`, which stands on no list of instructions whose time says nothing of their
+// operands. There each vector is shuffled by itself, the first with its two lanes at the top and the second with its
+// two at the bottom, and the sixteen bytes in the middle of the two are taken: `pshufd`, `pshufd` and `palignr`, which
+// are listed.
+positional fn shuffled_two(s: &Work, kind: Kinds.Kind, how: Shuffled) -> Operations.Operand {
+  if how.vector != .halves or not s.hides {
+    return s.pack(kind, how.vector, how.number, [s.one(how.a), s.one(how.b)])
+  }
+  let lanes: u32 = wrap(u32(how.number))
+  let first = s.pack(kind, .shuffle, wrap(i32(0x04 | ((lanes & 15) << 4))), [s.one(how.a)])
+  let second = s.pack(kind, .shuffle, wrap(i32(0xE0 | ((lanes >> 4) & 15))), [s.one(how.b)])
+  return s.pack(kind, .align, 8, [first, second])
+}
+
 positional fn lane_of(s: &Work, kind: Kinds.Kind, vector: Operations.Operand, lane: u32) -> Operations.Operand {
   let to = s.new(kind)
   // What CPUID gave is read before it is known whether the processor has SSE4.1.
@@ -2414,7 +2445,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
       } else if how.b == nowhere {
         s.set(value, [s.pack(kind, how.vector, how.number, [s.one(how.a)])])
       } else {
-        s.set(value, [s.pack(kind, how.vector, how.number, [s.one(how.a), s.one(how.b)])])
+        s.set(value, [s.shuffled_two(kind, how)])
       }
       return true
     }
@@ -3329,7 +3360,35 @@ positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]
   return Spans.since(at = at, end = s.places.count)
 }
 
+// Gives each buffer that is erased before every return its number, before any operation is chosen: one whose type
+// declares secret bytes, and one of the steps [Work.kept]. A return can stand before the step that makes the buffer
+// and still run after it, in a later turn of a loop, so each return erases all of them.
+positional fn hide_buffers(s: &Work, m: &Pir.Module) {
+  for at: u32 in 0..length(s.b.steps) {
+    let step = s.b.steps[at] else { break }
+    if step.op != .stack { continue }
+    let found = stack(Lists.List(Hidden.Range))
+    Hidden.ranges(&m, &s.room, step.shape, 0, &found)
+    if found.count == 0 and not any(for kept in s.kept { kept == at }) { continue }
+    let number = s.room.put(&s.buffers, buffer_bytes(step))
+    for one in found.used() {
+      let from = u32(min(one.from, 0xFFFFFF))
+      s.room.push(&s.hidden, Operations.Hidden(buffer = number, from = from, to = u32(min(one.to, 0xFFFFFF))))
+    }
+    s.room.push(&s.erased, Erased(step = at, buffer = number))
+  }
+}
+
+// The bytes of the buffer that [step] makes, a multiple of 16.
+positional fn buffer_bytes(step: Pir.Step) -> u32 {
+  return wrap(u32((clamp(step.number, 0, 1 << 32) + 15) / 16 * 16))
+}
+
 positional fn leave(s: &Work, step: Pir.Step) {
+  // No secret outlives the function in a buffer of its frame: zeros go over each, as when it was made.
+  for one in s.erased.used() {
+    if not s.unerased { s.add(Operations.Operation(number = wrap(i32(one.buffer)), code = .buffer), [], []) }
+  }
   let entry = s.b.regions[0] else { return }
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
@@ -3645,10 +3704,12 @@ positional fn select_unary(s: &Work, step: Pir.Step) {
   if op == .swap_bytes
       and from.kind != .u16
       and from.lanes == 1
+      and not s.hides
       and s.note(a).uses == 1
       and s.last == a
       and s.last_count == s.operations.count {
-    // Behind a load it is part of that.
+    // Behind a load it is part of that. In a function with secrets it stays `bswap`, which is on Intel's list of
+    // instructions whose time says nothing of their operands: `movbe` is not.
     if let load = &s.operations.used()[s.operations.count - 1] {
       if load.code == .load {
         s.define(value)
@@ -3922,7 +3983,7 @@ positional fn select_memory(s: &Work, step: Pir.Step) {
       s.memory(row, [], p, step.number, [from])
       return
     }
-    if before.code == .unary and before.op == .swap_bytes {
+    if before.code == .unary and before.op == .swap_bytes and not s.hides {
       let _ = s.operations.pop()
       let from = s.operands.get(before.first + 1) else no_operand
       s.memory(Operations.Operation(traits = .swapped, code = .store, kind = kind), [], p, step.number, [from])
@@ -4109,6 +4170,17 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   }
   // It asks for nothing but the stores, which stand in front of it.
   if op == .keep_stores { return }
+  if op == .erase {
+    // A routine writes the zeros: whoever looks at the code finds each place that erases.
+    let _ = s.routine(Routines.erase, [s.one(a), s.one(b)], [])
+    return
+  }
+  if op == .reveal {
+    // A call that gives back what it gets, so that each place where a secret becomes public stands in the code.
+    let first = s.routine(Routines.reveal, [s.one(a)], [place(0)])
+    s.set(value, [register(first)])
+    return
+  }
   if op == .load or op.within(.store, .exchange_if) {
     s.select_memory(step)
     return
@@ -4177,7 +4249,8 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   if op == .stack {
     let bytes = (clamp(step.number, 0, 1 << 32) + 15) / 16 * 16
     if bytes > (1 << 31) - 17 { s.fault = .frame }
-    let number = s.room.put(&s.buffers, wrap(u32(bytes)))
+    let erased = first(for one in s.erased.used() where one.step == at { one.buffer }) else nowhere
+    let number = if erased != nowhere then erased else s.room.put(&s.buffers, wrap(u32(bytes)))
     let row = Operations.Operation(number = wrap(i32(number)), share = turns_of(step), code = .buffer)
     if step.operands.count == 0 {
       s.add(row, [], [])
@@ -4686,6 +4759,7 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
   s.find_shuffles()
   s.find_twins()
   s.parameters()
+  if s.hides { s.hide_buffers(&m) }
   s.region(&m, 0)
   var done: u32 = 0
   while done < s.later.count bound nowhere {

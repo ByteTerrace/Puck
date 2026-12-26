@@ -29,8 +29,8 @@ import Philox
 /// Lists.List(memory = more, count = n)`.
 export struct List {
   /// Backing storage, including unused slots starting at [count] that may still contain removed elements. Read through
-  /// [used]. To grow on a heap, start empty or use storage from that heap. An arena can grow a stack-backed list by
-  /// copying it. See [Growable].
+  /// [used]. For [Growable], start empty or use a whole allocation from the same source. When growing into an arena,
+  /// [Arenas.resize] can also copy an existing stack array.
   memory: &[T]
   /// The number of elements and the index of the next successful [push].
   count: u32 = 0

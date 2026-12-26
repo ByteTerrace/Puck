@@ -225,8 +225,8 @@ with inputs that meet its condition.
 [spec/shapes.puck](../../spec/shapes.puck) has shapes of code that show what the model has of what goes on between
 instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/emulated.puck](../../spec/emulated.puck) has the loop of an emulator with 256 instructions.
-[spec/guestloops.puck](../../spec/guestloops.puck) has one whose program comes again after 8 to 2,048 instructions, and one
-that goes through many short loops, to see how much of that a processor learns.
+[spec/guestloops.puck](../../spec/guestloops.puck) has one whose program comes again after 8 to 2,048 instructions, to see
+up to which length a processor learns where a jump through a table goes, and one that goes through many short loops.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
@@ -275,6 +275,10 @@ spread. `fits_model` in JSON only says that the model is that of this processor.
 The pages that the system gives move a call too, and no address shows it: a load can wait for a store to another page
 at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
 shows how much that is on a processor. A row whose places lie far apart is worth another run.
+
+Whether an instruction takes the same time whatever its operands are is another question, which the checker has to
+assume something of for code that handles secrets. [sametime](../../tools/sametime/sametime.puck) asks it of the
+processor that it runs on, for the instructions that the compiler makes and for the cryptography of the library.
 
 The thread stays on one processor. Where the system ranks the cores that is one of the highest rank: Windows tells the
 kinds, and Linux the ranking of the processor's driver, firmware or scheduler. `processor` and `rank` in JSON say which
@@ -490,6 +494,10 @@ all that `check` does, and for the first inputs of each block it runs the instru
 memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is cached
 apart too.
 
+A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
+inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have to be the same.
+That takes as long for each instruction, and nothing for a block without secrets.
+
 `check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
 A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
 before a merge.
@@ -542,7 +550,8 @@ that asks for the time, or for something of the processor that the key does not 
 and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
 there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
 
-With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
+With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
+asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
 cached apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
@@ -625,6 +634,10 @@ and the options, so a second link of the same sources reads them, finds the prog
 A link whose sources the checker remarked on is made again, so that the remarks are told again. After an
 edit it takes the modules and each function that is the same from the last link, as an image does.
 
+`link --reveals` lists each place of the program where a [secret](../../spec/secrets.md) becomes public, by the
+function and the byte of its code that calls for it: `reveal` of a source is a call that stays one, so the list is
+whole. `puckc ask <function> --code` shows that byte under its line.
+
 With `link --upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
 processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
 the processor or its system lacks something, it says what on stderr and ends with 1. So a program made by hand can run
@@ -670,14 +683,15 @@ these while it is checked.
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
-watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It then asks whether a world is
+watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
+data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed and after an edit
-that is undone, one chain and state after each tick whatever the code is made for, saves that go on with other code, and
-the same budgets refused everywhere. It also saves into worlds that `puckc run` plays, since no build and no
-world alone shows whether a run outlives its edits. It starts itself with copies of
-`slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
-its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
+that is undone, other rules after an edit of what the world does, one chain and state after each tick whatever
+the code is made for, saves that go on with other code, and the same budgets refused everywhere. It also saves
+into worlds that `puckc run` plays, since no build and no world alone shows whether a run outlives its edits. It
+starts itself with copies of `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and its
+mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
 A run that dies or hangs is told with its exit code and what it said last. With
 `PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
 

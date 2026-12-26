@@ -376,6 +376,41 @@ export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   return false
 }
 
+/// Writes the digest of the code table that the accepted manifest [text] has of [plan] for the processor of this
+/// program to [table]. Returns `false` if it has none.
+export fn table_of(text: [u8], plan: [u8; 32], table: &[u8; 32]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  let line = stack(Listed)
+  let of = stack([u8; 32])
+  while next_listed(r = &lines, to = &line) bound 1048576 {
+    if line.kind != "code" or line.name != own_name() { continue }
+    if Texts.read_hex(text = line.plan, to = of) and of == plan {
+      return Texts.read_hex(text = line.digits, to = table)
+    }
+  }
+  return false
+}
+
+example {
+  let named = "11111111111111111111111111111111111111111111111111111111111111"
+  let text = stack(Texts.Writer(to = stack([u8; 512])))
+  text.write("world slice ab")
+  text.write(named)
+  text.write(" 7\ncode ")
+  text.write(own_name())
+  text.write(" ab")
+  text.write(named)
+  text.write(" cd")
+  text.write(named)
+  text.write(" 9\n")
+  let plan = stack([u8; 32])
+  let table = stack([u8; 32])
+  plan_of(text = text.shortened(), kind = "world", name = "slice", plan = plan)
+  table_of(text = text.shortened(), plan = plan, table = table)
+  table[0] == 0xCD
+  not table_of(text = text.shortened(), plan = table, table = plan)
+}
+
 // Whether this machine needs what [line] lists: all worlds, the stub and the node of its system, and what is for its
 // processor or for all.
 fn is_needed(line: &Listed) -> bool {

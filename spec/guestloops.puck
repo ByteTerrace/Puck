@@ -1,6 +1,6 @@
 /// The guest's loop of [Shapes.dispatched](shapes.puck) with one program that comes again and again, of 8 to 2,048
 /// instructions: how long may a guest's loop be until the processor no longer learns where a jump through a table goes?
-/// Clock each with `--ways search`, `--ways flat` and `--ways bytes`.
+/// Clock each with `--ways search`, `--ways single`, `--ways bytes` and without.
 module GuestLoops
 import SplitMix64
 
