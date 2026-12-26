@@ -65,6 +65,15 @@ Windows puts the state of the thread below `rsp` when it stops for an instructio
 vector registers that are in use: the others keep what was there. Linux leaves out 128 bytes.
 [What hears the step](../src/stub/faults.puck) overwrites all of that which holds nothing.
 
+### Secrets
+
+A function that takes, gives or holds a [secret](secrets.md) is made of the same instructions as any other, of those
+only whose time is the same for all operands. Before each `ret` it writes zeros over every buffer of its frame that
+held a secret. Registers and the words of the frame where the compiler put a number aside are not cleared.
+Two routines of the compiler are calls in such code: `wide reveal` gives back in `rax` what it gets in `rdi`, and marks
+the place where a secret becomes public. `wide erase` writes zeros over the `rsi` bytes at `rdi`.
+No secret goes to a function of another image, of the system or of a host.
+
 ### Entry points
 
 | Export | Signature | Meaning |

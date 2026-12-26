@@ -1,0 +1,2 @@
+module Wipes
+fn wiped(room: &[u8]) { erase(&room) }

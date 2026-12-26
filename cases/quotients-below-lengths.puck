@@ -1,0 +1,49 @@
+/// A number that is less than so many times a length, divided by that, is less than the length: of a set with 64
+/// numbers in each word it says which word a number is in, and nothing is left to ask there.
+module Quotients_Below_Lengths
+
+/// Whether [number] is in the set [of].
+export fn has(of: [u64], number: u32) -> bool where number < 64 * length(of) {
+  return (of[number / 64] >> (number % 64)) & 1 != 0
+}
+
+/// The same by a shift, behind a question.
+export fn has_any(of: [u64], number: u32) -> bool {
+  if number >= 64 * length(of) { return false }
+  return (of[number >> 6] >> (number & 63)) & 1 != 0
+}
+
+/// How many of the numbers from [at] on are in it, [count] of them.
+export fn among(of: [u64], at: u32, count: u32) -> u64 where at + count <= 64 * length(of) {
+  if count == 0 { return 0 }
+  let last = u64(at) + count - 1
+  let low = at / 64
+  let high = last / 64
+  let from = ~0u64 << (at % 64)
+  let to = ~0u64 >> (63 - last % 64)
+  if low >= high { return popcount(of[low] & from & to) }
+  var all: u64 = popcount(of[low] & from) + popcount(of[high] & to)
+  for word in of[low + 1..high] { wrap(all += popcount(word)) }
+  return all
+}
+
+/// The digit [place] of a number that has three digits in each of its words.
+export fn digit(of: [u8x3], place: i64 in 0..) -> u8 where place + 1 <= 3 * length(of) {
+  return of[place / 3][place % 3]
+}
+
+/// A call proves it, or asks.
+export fn asked(of: [u64], number: u32) -> bool {
+  let few = stack([u64; 2])
+  few[1] = 4
+  return has(of = few, number = 66) and (has(of = of, number = number) else false)
+}
+
+example {
+  has(of = [1, 1 << 63], number = 127) and not has(of = [1, 1 << 63], number = 126)
+  has_any(of = [1, 1 << 63], number = 127) and not has_any(of = [1, 1 << 63], number = 128)
+  asked(of = [2], number = 1) and not asked(of = [2], number = 64)
+  among(of = [5, 5, 5], at = 1, count = 0) == 0 and among(of = [5, 5, 5], at = 1, count = 2) == 1
+  among(of = [5, 5, 5], at = 2, count = 63) == 2 and among(of = [5, 5, 5], at = 0, count = 192) == 6
+  digit(of = [(1, 2, 3), (4, 5, 6)], place = 4) == 5
+}

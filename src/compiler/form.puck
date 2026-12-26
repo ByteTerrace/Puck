@@ -340,6 +340,8 @@ positional fn spaced(fm: &Formatter, within: Grammar.SyntaxKind, a: Part, b: Par
   if within == .Assign or within == .Argument { return not lone or left == .Name or right != .Assign }
   if within == .Unary { return left == .Name }
   if within == .NamedType { return left == .Comma }
+  // `secret u8`, and `secret_as(B, u32)` as a call is written.
+  if within == .SecretType { return right != .OpenParen }
   return within != .ReferenceType
 }
 
@@ -1014,9 +1016,27 @@ example {
   )
 }
 example {
+  // A type of secret numbers, and one that follows another, where a type stands and where a value does.
+  let source = "module M\nstruct Box { words: [secret_as(B, u32); 8] bytes: [B; 64] } where B in any\nfn put(to: &[B; 8], x: secret u64) where B in u8, secret u8 { store(secret_as(B, u64), to, x) }\n"
+  fmt_eq(
+    "module M\nfn put(to: &[B; 8], x: secret  u64) where B in u8, secret u8 { store(secret_as (B, u64), to, x) }\n",
+    "module M\nfn put(to: &[B; 8], x: secret u64) where B in u8, secret u8 { store(secret_as(B, u64), to, x) }\n",
+  )
+  fmt_eq(source, source)
+}
+example {
   // Scripts (`wait`) and compute pass kernels.
   fmt_eq(
     "module M\nscript rest() {\n  wait 3 seconds\n  while true { wait until ready }\n}\npass spreading: compute(n) { kernel(n: element_index) -> u32 { return n } }\n",
     "module M\nscript rest() {\n  wait 3 seconds\n  while true { wait until ready }\n}\npass spreading: compute(n) { kernel(n: element_index) -> u32 { return n } }\n",
+  )
+}
+example {
+  // A type of secrets: `secret` is a word before its type, and `secret_as` stands at its parentheses.
+  let typed = "module M\nstruct Kept { key: [secret u8; 32] words: [secret_as(B, u32); 8] } where B in any\n"
+  fmt_eq(typed, typed)
+  fmt_eq(
+    "module M\nfn kept(key: secret  u32, word: secret_as (B,u32)) where B in u8,secret u8 { }\n",
+    "module M\nfn kept(key: secret u32, word: secret_as(B, u32)) where B in u8, secret u8 { }\n",
   )
 }

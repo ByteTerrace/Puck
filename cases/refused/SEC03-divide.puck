@@ -1,0 +1,3 @@
+// A division takes longer for some numbers than for others.
+module Shares
+fn share(key: secret u64, people: u64 in 1..=255) -> secret u64 { return key / people }  // says SEC03

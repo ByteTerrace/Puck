@@ -1,6 +1,6 @@
 /// Sums of several values, each times a number, and whether one is at most 0 by what is known of others: of `k <
-/// length(v) / 16` follows that `k * 16 + 16 <= length(v)`, and of `i < rows` and `rows + n <= length(v)` that `i + n
-/// <= length(v)`.
+/// length(v) / 16` follows that `k * 16 + 16 <= length(v)`, of `n < 16 * length(v)` that `n / 16 < length(v)`, and of
+/// `i < rows` and `rows + n <= length(v)` that `i + n <= length(v)`.
 ///
 /// Each fact of [Learned.Learned.facts] says that some sum is at most 0, and so does each end of a sum that a condition
 /// made less, as `lanes + nth >= 4` does where it does not hold. Taking it away as often as it takes a value out of the
@@ -235,7 +235,35 @@ positional fn is_shown(l: &Learned.Learned, d: &Draft.Draft, sum: &Sum) -> bool 
   if is_low(&l, &d, &sum, &quest, first_steps) { return true }
   quest.left = patience
   quest.count = 0
-  return is_low(&l, &d, &sum, &quest, most_steps)
+  if is_low(&l, &d, &sum, &quest, most_steps) { return true }
+  let whole = stack(Sum)
+  for k in 0..sum.count {
+    if not multiply_out(&d, &sum, k, &whole) { continue }
+    quest.left = patience
+    quest.count = 0
+    if is_low(&l, &d, &whole, &quest, first_steps) { return true }
+  }
+  return false
+}
+
+// Has [to] be [sum] taken so often that what the part [nth] divided can stand there in place of the quotient, and returns
+// whether that is one. Each value is a whole number, so a sum is at most 0 where 64 times it is at most 63: that way
+// `n < 64 * words` proves that `n / 64` is less than `words`. Only a question that nothing else answers comes here.
+positional fn multiply_out(d: &Draft.Draft, sum: &Sum, nth: u32, to: &Sum) -> bool {
+  if sum.fails { return false }
+  let part = sum.parts[nth] else { return false }
+  let whole = quotient(&d, part.of) else { return false }
+  if whole.times < 2 or whole.times > far or part.times % whole.times == 0 { return false }
+  begin(&to)
+  add_number(&to, sat(sat(sum.plus * whole.times) - (whole.times - 1)))
+  for one in sum.parts[0..sum.count] {
+    if not Learned.is_whole(&d, one.of) { return false }
+    if one.of != part.of { add(&to, one.of, sat(one.times * whole.times)) }
+  }
+  gather(&d, &to, whole.of, part.times)
+  // What a quotient that is taken away leaves out may be all but one of its divisor.
+  if part.times < 0 { add_number(&to, sat(sat(0 - part.times) * (whole.times - 1))) }
+  return not to.fails
 }
 
 // Puts into [known] what the fact at [nth] says to be at most 0, unless that has nothing to do with [sum].

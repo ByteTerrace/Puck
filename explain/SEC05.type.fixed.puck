@@ -1,0 +1,2 @@
+module Rates
+fn scaled(rate: secret i64) -> secret i64 { return rate }

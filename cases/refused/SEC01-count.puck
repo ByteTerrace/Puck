@@ -1,0 +1,7 @@
+// A loop that turns as often as a secret says.
+module Turns
+fn turned(key: secret u8) -> secret u32 {
+  var all: u32 = 0
+  for i in 0..key { all = wrap(all + 3) }  // says SEC01
+  return all
+}
