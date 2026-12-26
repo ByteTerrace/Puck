@@ -147,8 +147,8 @@ view lies between numbers that would change the answer, and in one of four progr
 end of its buffer. A read past the end that changes nothing is not seen: no page behind
 the buffer is missing.
 
-Loops of 64 bytes do their last turns under a mask where no block can do some of them again, such as in a sum. When
-all of them did, `rows` found of mistakes in those, in 3,000 programs:
+Loops of 64 bytes do up to a block of turns under a mask, and their last turns where no block can do some of them again,
+such as in a sum. When all of them did, `rows` found of mistakes in those, in 3,000 programs:
 
 | Planted | Found |
 |---|---|
