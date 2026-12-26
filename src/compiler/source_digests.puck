@@ -4,7 +4,7 @@
 ///
 ///     w.open(&from)
 ///     w.add(Module(name = "Tide", tree = u64(address(tree)), node = 1))
-///     w.begin("Tide", "", ["state", "tick"])
+///     w.begin(module = "Tide", numbers = "", order = [], names = ["state", "tick"])
 ///     let digest = w.finish()
 ///
 /// Without the types nobody knows here which function `value.name(...)` calls. But it is one of a module that declares
@@ -25,6 +25,9 @@ import Views
 import Words
 
 const nowhere: u32 = Grammar.nowhere
+
+/// What a digest begins with. Another way to make it gets another number.
+export const tag = "puck.source.v2\0"
 
 /// A file that constants of a module name as [name], with what it has.
 export struct Neighbour { name: [u8] = "" text: [u8] = "" }
@@ -47,8 +50,9 @@ export enum Extent: u8 { nothing = 0 head = 1 whole = 2 }
 export struct Item { module: u32 = 0 node: u32 = 0 name: u32 = 0 next: u32 = 0 extent: Extent = .nothing }
 /// What is known of a module: whether its items are listed, and whether it declares a type that was met.
 export struct Known { is_listed: bool = false is_home: bool = false }
-/// A module whose ticks count, with the numbers that a world gives it.
-export struct Instance { module: [u8] = "" numbers: [u8] = "" }
+/// A module whose ticks count, with the numbers that a world gives it. [order] has what a plan names by a number alone:
+/// the inputs, and the functions that others ask for.
+export struct Instance { module: [u8] = "" numbers: [u8] = "" order: [[u8]] = [] }
 
 /// A way through the source. It is for one digest.
 export struct Walk {
@@ -257,10 +261,10 @@ positional fn is_module(w: &Walk, tree: &Grammar.Tree, at: u32) -> bool {
   return (tree.tokens.kinds[at] else .End) == .Name and w.module_of(tree.tokens.text(at)) != nowhere
 }
 
-/// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it. The order of
-/// the calls counts too.
-export positional fn begin(w: &Walk, module: [u8], numbers: [u8], names: [[u8]]) {
-  w.room.push(&w.instances, Instance(module = module, numbers = numbers))
+/// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it, and the
+/// names in [order] ([Instance]) as they stand there. The order of the calls counts too.
+export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u8]]) {
+  w.room.push(&w.instances, Instance(module = module, numbers = numbers, order = order))
   let of = w.module_of(module)
   if of == nowhere { return }
   for one in names { let _ = w.meet(of, w.number(one), .whole, false) }
@@ -341,6 +345,13 @@ positional fn put_text(p: &Lists.List(u8), room: &Supplies.Supply, text: [u8]) {
   room.push_all(&p, text)
 }
 
+// Whether [one] is of a kind that a module goes through in the order of the text: the scripts of a tick, whether the state
+// has them or a struct, and the passes of a picture.
+positional fn runs_in_order(w: &Walk, one: Item) -> bool {
+  let kind = w.kind_of(one)
+  return kind == .Script or kind == .Pass
+}
+
 /// Writes the digest of all that counts to [out]. Returns `false` if there was too little memory.
 export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
   var next: u32 = 0
@@ -363,21 +374,27 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
   for one in w.items.used() { if one.extent != .nothing { w.room.push(&all, one) } }
   let names = &w.names
   let sorted = &all.used()
-  // Two of one name, such as the functions of a `foreign` block for each system, stay in the order of the text.
+  // What runs one behind the other stays in the order of the text, behind all else of its module. So do two of one name,
+  // such as the functions of a `foreign` block for each system.
   w.room.sort(items = sorted, less = (a, b) {
     let x = names.text(a.module)
     let y = names.text(b.module)
+    let runs = w.runs_in_order(a)
+    let other = w.runs_in_order(b)
     if a.module != b.module then Views.is_less(a = x, b = y)
-        else if a.name != b.name then Views.is_less(a = names.text(a.name), b = names.text(b.name))
+        else if runs != other then other
+        else if not runs and a.name != b.name then Views.is_less(a = names.text(a.name), b = names.text(b.name))
         else a.node < b.node
   })
   let h = stack(Sha256.Hasher(u8))
   let part = stack(Lists.List(u8))
-  h.update("puck.source.v1\0")
+  h.update(tag)
   put_number(&part, &w.room, w.instances.count)
   for one in w.instances.used() {
     put_text(&part, &w.room, one.module)
     put_text(&part, &w.room, one.numbers)
+    put_number(&part, &w.room, clamp(length(one.order)))
+    for name in one.order { put_text(&part, &w.room, name) }
   }
   put_number(&part, &w.room, all.count)
   for one in sorted {
@@ -430,7 +447,7 @@ positional fn digest_of(text: [u8], arena: &Arenas.Arena, out: &[u8; Sha256.dige
     if tree.kind(at) == .Module { w.add(Module(name = tree.own_name(at, 1), tree = u64(address(tree)), node = at)) }
     at = tree.node(at).next
   }
-  w.begin("Game", "", ["state", "begin", "tick"])
+  w.begin(module = "Game", numbers = "", order = [], names = ["state", "begin", "tick"])
   return w.finish(out)
 }
 
@@ -499,6 +516,31 @@ example {
   digest_of("module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 1 tick }\n", &arena, one)
   digest_of("module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 2 ticks }\n", &arena, other)
   one != other
+}
+
+// Scripts and passes go on one after the other, so their order counts, whoever has them. That of all else does not.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let one = stack([u8; Sha256.digest_bytes])
+  let other = stack([u8; Sha256.digest_bytes])
+  digest_of(
+    "module Game\nbegin {\nb()\na[0].c()\n}\nscript b() { x = 1 }\nfn f() {}\nscript c(a: &A) {\nx = 2\nf()\n}\nstate { a: [A; 1] }\n",
+    &arena,
+    one,
+  )
+  digest_of(
+    "module Game\nbegin {\nb()\na[0].c()\n}\nscript c(a: &A) {\nx = 2\nf()\n}\nfn f() {}\nscript b() { x = 1 }\nstate { a: [A; 1] }\n",
+    &arena,
+    other,
+  )
+  one != other
+  digest_of(
+    "module Game\nstate { a: [A; 1] }\nfn f() {}\nscript b() { x = 1 }\nscript c(a: &A) {\nx = 2\nf()\n}\nbegin {\nb()\na[0].c()\n}\n",
+    &arena,
+    other,
+  )
+  one == other
 }
 
 // What a tick reaches counts: its own words, a function by its value, a constant of another module, how a state begins,
