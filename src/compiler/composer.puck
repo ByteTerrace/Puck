@@ -568,7 +568,8 @@ struct Own {
   asks: Lists.List(Blueprints.Ask)
   answers: Lists.List(Blueprints.Answer)
   data: Lists.List(Blueprints.Data)
-  rooms: Lists.List(u32)       // Where each answer has its value.
+  rooms: Lists.List(u32)       // Where each answer has its value,
+  entries: Lists.List(u32)     // and which export it is.
 }
 
 // Puts together the world's own part: what players and other worlds give, what it asks them, and what they ask, each by
@@ -617,6 +618,7 @@ positional fn furnish(w: &Work) {
   w.plan.ports = o.ports.used()
   w.plan.asks = o.asks.used()
   w.plan.answers = o.answers.used()
+  w.plan.entries = o.entries.used()
   w.plan.data = o.data.used()
 }
 
@@ -804,6 +806,7 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
     ),
   )
   w.supply.push(&o.rooms, answer.room)
+  w.supply.push(&o.entries, clamp(ordinal))
 
   let own = stack(Drafts.Draft)
   own.begin(&w.supply.from)
@@ -818,7 +821,6 @@ positional fn share(w: &Work, o: &Own, it: Worlds.Export) {
       question = question.name,
       answer = given.name,
       block = sat(instance + 1),
-      ordinal = clamp(ordinal),
       askers = askers,
       later = later,
       offset = 0,

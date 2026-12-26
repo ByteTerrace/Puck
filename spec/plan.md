@@ -146,9 +146,10 @@ bracket, where a declaration stands and the file of each do not count, nor does 
 
 **The order of the declarations.** It counts only where it says what is done. [Scripts](lang.md#scripts) go on one after the
 other, whether the state has them or a struct, and each pass draws over the ones before. So the digest has the order of
-both. The rest of the plan has a place and no name for each input of an instance and for each function or script that
-other worlds ask for, so the digest has their names in the order of these places. The places of inputs follow from their
-names. The members of a state, a struct or an enum have an order too, but that lies within one declaration.
+both. The rules have a place and no name for each input of an instance, and the key of each function or script that other
+worlds ask for but not its name. So the digest has the names of both: the inputs by their places, which follow from their
+names, and the functions by their keys. The members of a state, a struct or an enum have an order too, but that lies
+within one declaration.
 
 ```
 source = SHA-256(tag("puck.source.v3") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
@@ -184,7 +185,7 @@ was put in the place of its call.
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 02 ("PUCKPLN", version 2; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 03 ("PUCKPLN", version 3; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R
@@ -228,7 +229,7 @@ u32 n   asks                {str key, D question layout, D answer layout, u32 of
                              u32 question at, u32 answer at, u16 new (1 if each question starts a world),
                              u32 key at, u32 key size (zero for an unkeyed ask and required zero with new), str source},
                              sorted by key. Question and answer offsets start at the record, key at the question.
-u32 n   answers             {str key, D question layout, D answer layout, u32 block, u32 ordinal, u16 askers,
+u32 n   answers             {str key, D question layout, D answer layout, u32 block, u16 askers,
                              u16 later (1 for a script, which answers when it returns), u32 offset,
                              u32 stride, u32 answer at}, sorted by key; one row of `stride` bytes for each asker (PLN16)
 u32 n   data                {str key, u32 offset in '_world' of the 32 bytes of its digest}, sorted by key
@@ -241,6 +242,8 @@ u32     rest                quiet seconds before a keyed world can sleep (spec/i
 ```
 D       before              the plan that this one was composed against, or zero (§7)
 u32 n   carries             {u32 block, u32 ordinal}: the export of each instance with a `migrate`, sorted by block
+u32 n   entries             {u32 ordinal}: the export that each of the answers is, in their order. Another function in
+                             the module changes this number and not the world.
 u32 n   migrations          {D from (predecessor arena digest), u32 n, ops[n] (§7)}, sorted by 'from'
 ```
 

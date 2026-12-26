@@ -62,13 +62,12 @@ export struct Ask {
   key_bytes: u32
   source: [u8]
 }
-/// A function that other worlds ask for.
+/// A function that other worlds ask for. [Plan.entries] says which export of the instance it is.
 export struct Answer {
   key: [u8]
   question: [u8]
   answer: [u8]
   block: u32
-  ordinal: u32
   askers: u32
   later: bool
   offset: u32
@@ -121,6 +120,7 @@ export struct Plan {
   rest: u32
   before: [u8]
   carries: [Carry]
+  entries: [u32]       /// The export that each of [answers] is, by its ordinal.
   migrations: [Migration]
   present: u32
   shown: [Copy]
@@ -213,7 +213,6 @@ positional fn rules(p: &Pens.Pen, it: &Plan) {
       question = p.digest(a.question),
       answer = p.digest(a.answer),
       block = p.word(a.block),
-      ordinal = p.word(a.ordinal),
       askers = p.half(a.askers),
       later = p.half(if a.later then 1 else 0) != 0,
       offset = p.word(a.offset),
@@ -225,12 +224,14 @@ positional fn rules(p: &Pens.Pen, it: &Plan) {
   it.rest = p.word(it.rest)
 }
 
-// How older states come here. A world is the same whatever stands there.
+// How older states come here, and which exports answer, whose numbers follow from what else a module shows. A world is
+// the same whatever stands there.
 positional fn history(p: &Pens.Pen, it: &Plan) {
   it.before = p.digest(it.before)
   it.carries = p.list(items = it.carries, each = (c) {
     Carry(block = p.word(c.block), ordinal = p.word(c.ordinal))
   })
+  it.entries = numbers(&p, it.entries)
   it.migrations = p.list(items = it.migrations, each = (m) {
     Migration(from = p.digest(m.from), program = program(p = &p, it = m.program, plan = &it))
   })
@@ -279,7 +280,7 @@ positional fn budget(p: &Pens.Pen, it: &Plan) {
 }
 
 // "PUCKPLN" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 2]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 3]
 
 // Passes one of the parts with [each]. Its size stands before all of them: [said] of one that is read, and for one that
 // is written the bytes at [size_at].
@@ -405,7 +406,6 @@ example {
       question = name,
       answer = name,
       block = 1,
-      ordinal = 3,
       askers = 2,
       later = true,
       offset = 0,
@@ -414,6 +414,8 @@ example {
     ),
   )
   it.carries = one(&p, Carry(block = 0, ordinal = 2))
+  let export: u32 = 3
+  it.entries = one(&p, export)
   it.data = one(&p, Data(key = "level", offset = 16))
   // A program with no operation is the number of them.
   it.migrations = one(&p, Migration(from = name, program = [0, 0, 0, 0]))

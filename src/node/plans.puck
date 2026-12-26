@@ -236,7 +236,7 @@ export fn open(
   p.spare_bytes = room(length = sat(length(bytes) + length(table)))
   let r = stack(Readers.Reader)
   r.open(bytes)
-  if r.long() != 0x024e4c504b435550 { return .plan_magic }
+  if r.long() != 0x034e4c504b435550 { return .plan_magic }
   p.kind = Kind(r.word()) else .none
   if p.kind == .none { return .plan_kind }
   let os = r.word()
@@ -433,7 +433,6 @@ fn rules(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
     answers[i].question.name = digest(r = &r)
     answers[i].answer.name = digest(r = &r)
     answers[i].block = r.word()
-    answers[i].ordinal = r.word()
     answers[i].askers = r.half()
     let later = r.half()
     if later > 1 { return .port }
@@ -471,6 +470,9 @@ fn history(p: &Plan, r: &Readers.Reader) -> Refusals.Why {
     carried = at
     block.migrate = r.word()
   }
+  let answers = p.answers
+  if r.entries() != length(answers) { return .port }
+  for i in 0..length(answers) { answers[i].ordinal = r.word() }
   var last: [u8] = ""
   p.program_count = r.entries()
   p.programs = r.rest

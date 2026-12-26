@@ -69,8 +69,8 @@ export struct Item {
 /// What is known of a module: whether its items are listed, whether it declares a type that was met, and which one it
 /// is of those that count, from 1 on.
 export struct Known { is_listed: bool = false is_home: bool = false number: u32 = 0 }
-/// A module whose ticks count, with the numbers that a world gives it. [order] has what a plan names by a number alone:
-/// the inputs, and the functions that others ask for.
+/// A module whose ticks count, with the numbers that a world gives it. [order] has the names of what the rules have
+/// without one: the inputs by their places, and the functions that others ask for by their keys.
 export struct Instance { module: [u8] = "" numbers: [u8] = "" order: [[u8]] = [] }
 
 /// That the type [from] has something of the type [to].

@@ -1356,8 +1356,8 @@ positional fn is_all_there(
 }
 
 // The names of what the plan has by its place alone in the instance number [nth]: the inputs, to which a world gives
-// something, the numbers among them, and the functions and scripts that other worlds ask for. With another order each
-// place is of something else, and the plan would not say so.
+// something, the numbers among them, and the functions and scripts that other worlds ask for, by the keys of these. With
+// another order each place is of something else, and the plan would not say so.
 positional fn order_of(b: &Build, realm: &Sessions.Realm, nth: u32) -> [[u8]] {
   let order = stack(Lists.List([u8]))
   let instance = realm.work.world.instances.used()[nth] else { return [] }
@@ -1365,20 +1365,10 @@ positional fn order_of(b: &Build, realm: &Sessions.Realm, nth: u32) -> [[u8]] {
   let face = &known[instance.module].face else { return [] }
   for one in face.inputs { b.room.push(&order, one.name) }
   for one in face.numbers { b.room.push(&order, one.name) }
-  let exports = realm.work.world.exports.used()
-  for i in 0..length(face.functions) {
-    let one = face.functions[i] else { break }
-    let is_asked = any(for it in exports {
-      it.of.instance == instance.key and it.of.is == .function and it.of.number == i
-    })
-    if is_asked { b.room.push(&order, one.name) }
-  }
-  for i in 0..length(face.scripts) {
-    let one = face.scripts[i] else { break }
-    let is_asked = any(for it in exports {
-      it.of.instance == instance.key and it.of.is == .script and it.of.number == i
-    })
-    if is_asked { b.room.push(&order, one.name) }
+  for it in realm.work.world.exports.used() {
+    if it.of.instance != instance.key or it.of.is == .state { continue }
+    let all = if it.of.is == .script then face.scripts else face.functions
+    if let one = all[it.of.number] { b.room.push(&order, one.name) }
   }
   return order.used()
 }

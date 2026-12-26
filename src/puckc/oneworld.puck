@@ -434,6 +434,21 @@ const edits: [Edit] = [
     was = "input left: Gamepads.Gamepad\n",
     now = "input right: Gamepads.Gamepad\n",
   ),
+  Edit(
+    what = "another order of the functions that are asked for",
+    leaves = .rules,
+    source = .dance,
+    swaps = true,
+    was = "export fn more(own: &State, who: asker in 0..2) { own.x = wrap(own.x + 1) }\n",
+    now = "export fn less(own: &State, who: asker in 0..2) { own.x = wrap(own.x - 1) }\n",
+  ),
+  Edit(
+    what = "one more function that nobody asks for",
+    leaves = .rules,
+    source = .dance,
+    was = "tick {",
+    now = "export fn never(own: &State, who: asker in 0..2) { own.x = 0 }\nexport fn alone(of: u32) -> u32 { return of }\ntick {",
+  ),
   // Each is given or asked for in the place of the other.
   Edit(
     what = "numbers for each other's inputs",
