@@ -1,7 +1,0 @@
-{
-  "defaults": {
-    "agy": { "family": "orchestrator-neon" },
-    "claude": { "family": "opus", "effort": "xhigh" },
-    "codex": { "family": "astra", "effort": "xhigh" }
-  }
-}

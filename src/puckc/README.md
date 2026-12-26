@@ -494,6 +494,10 @@ The program is the seed, so an agent has what the checkout has. Each client look
 | Codex | [`.codex/config.toml`](../../.codex/config.toml), once the project is trusted |
 | Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) |
 
+All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of the repository. Claude Code looks for it in
+`.claude/skills`, the others in `.agents/skills`, which is a link to that folder. Where Git makes no links (on Windows
+without Developer Mode), a file with the path stands there instead, and [AGENTS.md](../../AGENTS.md) leads to the skill.
+
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
 the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` and the folders `src/host/<system>` and
 `src/host/children/<system>`, and run it at the root.
