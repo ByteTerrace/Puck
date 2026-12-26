@@ -131,6 +131,7 @@ struct Block {
   open: u32
   unfit: bool               // Whether the loop cannot be turned,
   misplaced: bool           // and because of where it reads or stores, which lanes of no size change.
+  brief: bool               // Whether the turns that agree are fewer than the lanes.
   over: i64                 // For [Apart.Carry.over] of the sum that is worked out.
   sure: Lists.List(u32)     // Places that every turn has reached.
   loaded: Lists.List(Lanes)  // What was loaded since the last store, from [since] on.
@@ -3453,16 +3454,18 @@ export positional fn run(
     }
     b.unfit = false
     b.misplaced = false
+    b.brief = false
     if turns(&c, &l, &b) {
       any = true
       continue
     }
     // Lanes of 8 bits have no product, and what goes past the numbers that are read needs lanes that are wider. They
-    // help only where a step found no lanes for what it makes, not where the turns or the places are the reason.
+    // help where a step found no lanes for what it makes, and where a few turns agree that fill no block of narrow ones.
+    // They change nothing where other turns or the places are the reason.
     let own = b.bytes
     var is_done = false
     for bytes in stack([2u32, 4]) {
-      if is_done or by_two or bytes <= own or not b.unfit or b.misplaced { continue }
+      if is_done or by_two or bytes <= own or not (b.unfit or b.brief) or b.misplaced { continue }
       set_lane(&b, bytes)
       is_done = turns(&c, &l, &b)
     }
@@ -4035,6 +4038,7 @@ positional fn turns(c: &Edited.Code, l: &Apart.Loop, b: &Block) -> bool {
   let limit = if stays then min(b.past, turns - 1) else b.past
   let blocks = (limit - b.from) / width
   let behind = b.from + blocks * width
+  b.brief = known and blocks < 1
   if known and (blocks < 1 or turns < enough) { return false }
 
   b.unfit = false
