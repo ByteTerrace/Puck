@@ -228,7 +228,7 @@ no thread that comes on time. A browser plays nothing before the player has clic
 ## 9. What a player gives
 
 If a world asks for [data](lang.md#data) and has none, the page asks the player for a file or words for each name. A file
-can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-selector))
+can also be dropped on it. The page puts them into the store ([format](release.md#4-the-install-record-and-the-launcher))
 and keeps them like a save, so nothing of them leaves the browser. **Data** beside the sources asks again.
 
 ## 10. Datagrams

@@ -1,4 +1,4 @@
-/// Linux platform layer for the host and selector via libc (mirrors `host/win/os.puck`). Paths and text are
+/// Linux platform layer for the host and launcher via libc (mirrors `host/win/os.puck`). Paths and text are
 /// NUL-terminated UTF-8. File and socket handles encode `fd + 1` so `0` represents invalid/none. Raw module because OS
 /// calls take raw addresses.
 raw module Os
@@ -444,7 +444,7 @@ export fn run_program_told(path: ptr, arguments: [u8], to: u64, started: ptr) ->
     store(ptr, argv + i * 8, address(rest))
     rest = rest[Bytes.c_string_length(text = address(rest), limit = 4096) + 1..] else { break }
   }
-  // Only the selector calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
+  // Only the launcher calls this, before starting any thread. The close-on-exec pipe reports an execv failure to the
   // parent.
   let ends = stack(8)
   if sys_pipe2(fds = ends, flags = 0x80000) != 0 { return none }       // O_CLOEXEC

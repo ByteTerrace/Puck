@@ -4,8 +4,8 @@ Link the host with [std](../std/README.md), one OS module and one
 [release root](../../spec/release.md#0-signatures-and-names). [HostProgram](hostprogram.puck) is the program.
 [Host](host.puck) is the table that it gives the node, whose code calls it `host` too.
 
-The [selector](../selector/selector.puck) and host share the
-[install record](../../spec/release.md#4-the-install-record-and-the-selector).
+The [launcher](../launcher/launcher.puck) starts the host, which loads the [node](../node/README.md).
+Launcher and host share the [install record](../../spec/release.md#4-the-install-record-and-the-launcher).
 Match `--selected` to a marked trial before recording its start. `tried`
 can survive rollback. Keep file I/O off the thread calling `ready`.
 
@@ -16,7 +16,7 @@ and is only in `puckc`.
 All that a game keeps on a disk lies in one folder, the store. Its modules are in `store`, each on those before it:
 [errors](store/fileerrors.puck), [access](store/fileaccess.puck) to files that others hold too,
 [paths](store/storepaths.puck), [locks](store/storelocks.puck), files that [outlast a power cut](store/durablefiles.puck),
-and what is [named by its digest](store/contentstore.puck). The compiler, the channel and the selector link that folder
+and what is [named by its digest](store/contentstore.puck). The compiler, the channel and the launcher link that folder
 too.
 
 A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
@@ -45,7 +45,7 @@ and the index proves the checkpoint absent.
 
 ## Limits across interfaces
 
-- Allow 1,023 bytes plus a zero per argument. The selector has 2,048 bytes
+- Allow 1,023 bytes plus a zero per argument. The launcher has 2,048 bytes
   for the host command. Windows uses Microsoft C quoting.
 - Reserve half of each 1,024-byte path for names below the store. Reject
   truncated Linux paths and invalid Windows paths before conversion.

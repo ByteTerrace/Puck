@@ -170,7 +170,7 @@ fn lock_world(id: [u8; 32], until: u64) -> Taken {
 
 // ---- That of a trial
 
-/// Attempts to lock `<root>/trial` without waiting; returns the handle or `0` if held or failed. Held by the selector
+/// Attempts to lock `<root>/trial` without waiting; returns the handle or `0` if held or failed. Held by the launcher
 /// while running a trial host and by updates while replacing a waiting trial.
 export fn take_trial() -> u64 {
   return Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; 1024])))

@@ -219,7 +219,7 @@ SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place 
 - Stop ticking on the answer. Remove the world and its descendants when the question closes,
   and with them the questions that they have open.
 
-The first save adds the world to the [index](release.md#4-the-install-record-and-the-selector).
+The first save adds the world to the [index](release.md#4-the-install-record-and-the-launcher).
 The save in which the maker no longer has the question takes it out.
 
 | Maker's save | Started world's save | On resume |
@@ -650,7 +650,7 @@ tick and the line.
 |---|---|
 | `puckc run <path> --fresh --replay <file>` | the worlds of an author, with a window or with `--headless`. The states stay in the store, so a run without `--replay` goes on from there, played by somebody. |
 | `puck run <store> --replay <file>` | an installed world, for a player. It plays apart from the worlds of that player and leaves no save of its own in the index. |
-| `puck <file>.replay` | the same with the [selector](release.md#selection-and-trial), also for a file that is dropped on it |
+| `launcher <file>.replay` | the same with the [launcher](release.md#selection-and-trial), also for a file that is dropped on it |
 | `?play=<folder>&replay=<name>` | [a page](web.md#1-what-is-served), for a replay that lies beside the world |
 | `--record` | makes the bytes of each world, for an author or for a player of his own worlds |
 

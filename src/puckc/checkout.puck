@@ -12,8 +12,8 @@ import Symbols
 import Systems
 import Workspace
 
-// The selector, by its files.
-const selector: [u8] = "src/selector src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win"
+// The launcher, by its files.
+const launcher: [u8] = "src/launcher src/host/gates.puck src/host/faults.puck src/host/store src/host/channeldownloads.puck src/host/storedhosts.puck src/host/installs.puck src/host/terminal.puck src/host/win"
 
 /// The files of a program.
 export struct Listed { files: [Shell.Path] = [] }
@@ -93,7 +93,7 @@ export positional fn list(
       if nth == 1 { Systems.host(&m, root, .windows, &paths) }
       if nth == 2 { Systems.host(&m, root, .linux, &paths) }
       if nth == 3 { Systems.host(&m, root, .web, &paths) }
-      if nth == 4 { Systems.paths(&m, root, selector, &paths) }
+      if nth == 4 { Systems.paths(&m, root, launcher, &paths) }
       if nth == 5 { Systems.compiler(&m, root, .windows, &paths) } else { m.room.push(&paths, library) }
       if not add(&m, &l, paths.used(), &to) { return false }
     }

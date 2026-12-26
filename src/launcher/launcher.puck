@@ -1,24 +1,24 @@
-/// Release selector (`spec/release.md` §4): reads the install record, verifies the host digest, tries any staged trial
-/// with --trial (rolling back unless promoted), and otherwise runs the active host. Exit code 2 from a host means a new
-/// host was staged and the record is re-read. No step may leave the machine without a host that starts. Uses raw
+/// What a player starts (`spec/release.md` §4): reads the install record, verifies the host digest, tries any staged
+/// trial with --trial (rolling back unless promoted), and otherwise runs the active host. Exit code 2 from a host means
+/// a new host was staged and the record is re-read. No step may leave the machine without a host that starts. Uses raw
 /// pointers for OS paths and argument buffers.
 ///
-///     selector [<store> [<server>]]
+///     launcher [<store> [<server>]]
 ///
-/// Launches the game from the selector's directory and the record's server unless overridden.
+/// Launches the game from the launcher's directory and the record's server unless overridden.
 ///
-///     selector <file>.replay
+///     launcher <file>.replay
 ///
 /// Launches the same game to show a replay (`spec/input.md` §10), also for a player who drops the file on the program.
 ///
-///     selector install <store> <server> <channel> <digest>
+///     launcher install <store> <server> <channel> <digest>
 ///
 /// Performs an initial install from a pinned host digest.
 ///
-///     selector setup <dir> <server> <channel> <digest>
+///     launcher setup <dir> <server> <channel> <digest>
 ///
-/// Copies this selector into <dir>, then performs an initial install there.
-raw module Selector takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
+/// Copies this launcher into <dir>, then performs an initial install there.
+raw module Launcher takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Identities, Installs, Os, Pages, StoreLocks, StorePaths, StoredHosts, Terminal
 import ChannelDownloads
 import ContentStore
 import DurableFiles
@@ -33,7 +33,7 @@ import Terminal
 import Texts
 import Views
 
-// Maximum program size (256 MiB) placed or fetched by the selector.
+// Maximum program size (256 MiB) placed or fetched by the launcher.
 const program_most: u64 = 268435456
 
 // Logs [text], with why the store failed if it did, and gives the exit code.
@@ -55,7 +55,7 @@ fn is_named(path: ptr, name: [u8; 32]) -> bool {
 fn ready_host(name: [u8; 32]) -> bool {
   let path = StoredHosts.path_of(name = name, out = stack([u8; 1024]))
   if is_named(path = path, name = name) {
-    // Re-apply execute permission even when bytes match; a copy or older selector may have dropped it.
+    // Re-apply execute permission even when bytes match; a copy or older launcher may have dropped it.
     let _ = Os.make_executable(path = path)
     return true
   }
@@ -90,7 +90,7 @@ fn run_host(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
     put(&w, "--replay")
     put(&w, replay)
   }
-  // Guards against another selector promoting between this read and the child's own read.
+  // Guards against another launcher promoting between this read and the child's own read.
   put(&w, "--selected")
   w.write_hex(name)
   put(&w, "")
@@ -131,10 +131,10 @@ positional fn replay_file(to: &[u8; 1024]) -> [u8] {
 
 fn begin() -> u32 {
   let store = stack([u8; 1024])
-  // With no arguments, use the selector's own directory as the store and the record's server. A replay plays there too.
+  // With no arguments, use the launcher's own directory as the store and the record's server. A replay plays there too.
   if not Terminal.given(index = 1) or replay_file(store) != "" {
     let own = own_directory(to = store) else {
-      return refused(text = "refused: the selector cannot find its own directory")
+      return refused(text = "refused: the launcher cannot find its own directory")
     }
     return if Terminal.take_store(root = own) then launch() else 1
   }
@@ -146,7 +146,7 @@ fn begin() -> u32 {
   return if Terminal.take_store(root = first) then launch() else 1
 }
 
-// When [alone] is true, copies this selector into the target directory before installing.
+// When [alone] is true, copies this launcher into the target directory before installing.
 fn first_install(alone: bool) -> u32 {
   let store = Terminal.argument(index = 2, to = stack([u8; 1024])) else { return usage() }
   let server = Terminal.argument(index = 3, to = stack([u8; 1024])) else { return usage() }
@@ -161,18 +161,18 @@ fn first_install(alone: bool) -> u32 {
   if not Texts.read_hex(text = digest, to = name) {
     return refused(text = "refused REL03: the digest is not 64 lowercase hex digits")
   }
-  if not Terminal.enter(create = true, who = "the selector's install") or (alone and not place_self()) { return 1 }
+  if not Terminal.enter(create = true, who = "the launcher's install") or (alone and not place_self()) { return 1 }
   let code = install(channel = channel, name = name)
   if code == 0 and alone {
     Terminal.say(text = "set up ")
     Terminal.say(text = store)
-    Terminal.say(text = ": run its selector with no arguments\n")
+    Terminal.say(text = ": run its launcher with no arguments\n")
   }
   return code
 }
 
 fn usage() -> u32 {
-  Terminal.say(text = "selector setup|install <store> <server> <channel> <digest>\n")
+  Terminal.say(text = "launcher setup|install <store> <server> <channel> <digest>\n")
   return 2
 }
 
@@ -190,22 +190,22 @@ fn own_directory(to: &[u8; 1024]) -> [u8]? {
   return none
 }
 
-// Copies this executable into the store as selector (Linux) or selector.exe (Windows).
+// Copies this executable into the store as launcher (Linux) or launcher.exe (Windows).
 fn place_self() -> bool {
   let own = Os.own_path(to = stack([u8; 1024])) else {
-    Terminal.say(text = "refused: the selector cannot find its own program\n")
+    Terminal.say(text = "refused: the launcher cannot find its own program\n")
     return false
   }
   let program = stack(Texts.Cursor)
   if FileAccess.read_file(path = address(own), most = program_most, to = &program) != .good
       or length(program.rest) == 0 {
-    Terminal.say(text = "refused: cannot read the selector within 256 MiB\n")
+    Terminal.say(text = "refused: cannot read the launcher within 256 MiB\n")
     return false
   }
-  let path = StorePaths.program_path(after = "/selector", name = "", end = "", out = stack([u8; 1024]))
+  let path = StorePaths.program_path(after = "/launcher", name = "", end = "", out = stack([u8; 1024]))
   let placed = DurableFiles.write_file(path = path, bytes = program.rest, runs = true)
   FileAccess.drop(file = program.rest)
-  if not placed { let _ = refused(text = "refused: the selector could not be placed") }
+  if not placed { let _ = refused(text = "refused: the launcher could not be placed") }
   return placed
 }
 
@@ -286,7 +286,7 @@ fn launch() -> u32 {
     return refused(text = "refused: give an IPv4 address and port")
   }
   ChannelDownloads.set_server(at = if given then address(server) else address(r.server))
-  if not Terminal.enter(create = false, who = "the selector") { return 1 }
+  if not Terminal.enter(create = false, who = "the launcher") { return 1 }
   for round in 0..16 {
     let found = r.read()
     if found != .whole { return found.refuse() }
@@ -341,7 +341,7 @@ fn install(channel: [u8], name: [u8; 32]) -> u32 {
   let program = stack(Texts.Cursor)
   if ContentStore.open_object(folder = .objects, name = name, to = &program) != .good { return 1 }
   if not StoredHosts.may_follow(name = name) {
-    return refused(text = "refused REL27: the host's signature is not as good as the selector's")
+    return refused(text = "refused REL27: the host's signature is not as good as the launcher's")
   }
   let path = StorePaths.program_path(after = "/tmp/puck-", name = name, end = "", out = stack([u8; 1024]))
   if not DurableFiles.write_file(path = path, bytes = program.rest, runs = true) {

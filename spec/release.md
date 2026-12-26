@@ -61,9 +61,9 @@ root ecdsa-p384-sha384 <194 hex>
 signature ecdsa-p384-sha384 <192 hex>   by root over every byte above this line
 ```
 
-The root public key is compiled into the host. `selector install <store> <server> <channel> <digest>` fetches the
+The root public key is compiled into the host. `launcher install <store> <server> <channel> <digest>` fetches the
 out-of-band pinned host `<digest>`, checks its SHA-256, and runs it once to accept the channel's head (requiring its
-platform `host` line to equal `<digest>`), which writes the install record before the selector keeps `hosts/<hash>/`.
+platform `host` line to equal `<digest>`), which writes the install record before the launcher keeps `hosts/<hash>/`.
 It fetches and places no program of more than 256 MiB.
 
 ## 3. Accepting a head
@@ -84,7 +84,7 @@ The [host](../src/host/heads.puck) checks a new head before launch.
 
 Publishing alone cannot [switch a running world](input.md#6-prepare-switch-and-report).
 
-## 4. The install record and the selector
+## 4. The install record and the launcher
 
 Each [store](../src/host/README.md#limits-across-interfaces) holds a
 344-byte record in both `install-a` and `install-b`.
@@ -156,7 +156,7 @@ on from its [older save](#installed-worlds-and-replays), or waits for that relea
 **`--follow` is the one exception.** Whoever works on worlds has plans that nobody signed. `puckc run` passes it, and the
 host then takes each plan for which `puckc` left `code/<processor>/<plan digest>` in the store. The host refuses
 it (exit 1) where the install record or the command line has a server, and beside `--selected`. A first install always
-records a server, and the [selector](#selection-and-trial) always passes `--selected` and never `--follow`. So no
+records a server, and the [launcher](#selection-and-trial) always passes `--selected` and never `--follow`. So no
 installed program can be started that way.
 
 A store can lead from one name to another by a file that has a digest in lowercase hex and LF:
@@ -252,7 +252,7 @@ On Windows rename through the file's own handle opened with
 ### What the player is told, and the log
 
 Report the cause, remedy, log path and final code once. Suppress trial
-messages while fallback is possible. The selector reports its own failures.
+messages while fallback is possible. The launcher reports its own failures.
 The host reports its own and the node’s.
 
 Every process appends whole lines to `log.txt` in the store. On startup replace
@@ -352,13 +352,13 @@ Live play continues on the old plan if preparation misses the tick (`NOD15`).
 
 ### Selection and trial
 
-`selector setup <dir> <server> <channel> <digest>` installs the selector and store. With no arguments the selector
+`launcher setup <dir> <server> <channel> <digest>` installs the launcher and store. With no arguments the launcher
 uses its directory and the recorded server. It hashes `hosts/<hash>/puck[.exe]`, repairs from the store or channel,
 falls back from `active` to `previous` and refuses if neither works.
 
 - After downloading, recheck `active`, `manifest`, `trial` and `tried`. Respect any intervening update. A changed
   selection (`--selected`) or newly staged host returns 2 to restart selection (at most 16 rounds).
-- Hold `trial` while trying a host. Other selectors run `active`. An updater holding this lock can supersede an
+- Hold `trial` while trying a host. Other launchers run `active`. An updater holding this lock can supersede an
   unstarted trial. A trial runs its own `tried` release without checking for a new head.
 - Verify or repair the trial program, mark attempts 1 and launch with `--trial`. If placement or marking fails, run
   `active`. The host tries to write 2 on entry. Finding 1 at the next launch permits one retry, marking 2 first.
@@ -374,7 +374,7 @@ falls back from `active` to `previous` and refuses if neither works.
 ## 5. The host's own update and Windows signing
 
 Before launching the node, the host stages a changed platform binary in `hosts/<hash>/`, records `trial` and
-`tried` together and returns 2 to the selector. Keep the active host paired with its manifest until promotion
+`tried` together and returns 2 to the launcher. Keep the active host paired with its manifest until promotion
 because the new node may depend on the new host.
 
 Link production hosts with the owner's `src/host/root.puck` (`puck-channel root`). `puck-channel release` refuses
@@ -399,8 +399,8 @@ See [PE subsystems and identity](executables.md#3-pe32-windows).
    a plan that the server has and that was never made for a processor. Follow at most 65,536 plans. A node plan has no saves
    to bring over.
 5. Compute the [plan closure](../src/channel/publishing.puck), sign the manifest and publish it. Repeat on a new parent.
-   Releases carry no selector. Sign it separately with `puck-channel sign program`.
+   Releases carry no launcher. Sign it separately with `puck-channel sign program`.
 
-At first install the selector checks the incoming host, and before staging the running host checks its successor.
+At first install the launcher checks the incoming host, and before staging the running host checks its successor.
 A signed Windows program accepts only a successor with exactly its own offline `WinVerifyTrust` status, without querying
 revocation. Failure (`REL27`) leaves the install unchanged. Unsigned programs and Linux skip this check.

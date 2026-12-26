@@ -22,7 +22,7 @@ const goes_on = "; running the installed release\n"
 positional fn refuse_update(text: [u8]) { Terminal.say_failure(text = text, after = goes_on) }
 
 /// Checks the server for a newer release, verifies and fetches its required artifacts, and updates the install record.
-/// When [selected] is non-zero and differs from the active host, returns `false` so the selector restarts into the
+/// When [selected] is non-zero and differs from the active host, returns `false` so the launcher restarts into the
 /// active one. Also returns `false` after staging a new trial host. Otherwise updates [selected] to the active host
 /// digest and returns `true`.
 export fn update(selected: &[u8; 32]) -> bool {
@@ -123,7 +123,7 @@ fn say_verdict(verdict: Release.Refusal, after: [u8]) {
   }
 }
 
-// Verifies and stages a new host binary where the selector can launch it.
+// Verifies and stages a new host binary where the launcher can start it.
 fn stage(name: [u8; 32]) -> bool {
   if not StoredHosts.may_follow(name = name) {
     refuse_update("refused REL27: the new host's signature is not as good as this one's")

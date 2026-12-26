@@ -6,7 +6,7 @@ another one for calls ([modules](web.md#4-modules)), and the same entry points, 
 ## 1. The Puck ABI
 
 The host, node and modules use the same calling convention across both
-instruction sets. The selector and host start on baseline x86-64.
+instruction sets. The launcher and host start on baseline x86-64.
 [Check CPU and OS support](../src/std/cpu.puck) before entering an image.
 Report the first missing baseline feature and exit 1.
 

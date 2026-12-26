@@ -1,7 +1,7 @@
-/// Host executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the selector. Reads the install
+/// Host executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the launcher. Reads the install
 /// record, fetches updates, maps the node plan ([Map]), builds the host table and boot record, and invokes [run] with
 /// the host table, arena, and boot record. When [run] returns `1`, the host hot-swaps to the next node plan; the host
-/// itself exits with `2` so the selector restarts into a staged host. This module is raw because it enters mapped code
+/// itself exits with `2` so the launcher restarts into a staged host. This module is raw because it enters mapped code
 /// and builds raw ABI structures.
 ///
 ///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
@@ -12,14 +12,14 @@
 /// many, taken as fast as they come. --cores limits the cores that a tick uses. --replay plays a replay
 /// (`spec/input.md` §10): a text plays all of its worlds, and one in bytes a world alone, with optional scheduled
 /// switches and checkpoint resume. A replay in the store can go by its digest. --follow is for `puckc run`: it takes
-/// plans that nobody signed, and is refused where a server is known or the selector started this program. --owner has
+/// plans that nobody signed, and is refused where a server is known or the launcher started this program. --owner has
 /// the worlds saved and the run ended when the program that started this one is gone ([Os.follow_owner]), and that one
 /// can ask for the console later. --console opens it at once ([Endpoint]). With --paused no world ticks until the
-/// console says so. The selector adds --selected (host digest) and --trial for staged trial runs.
+/// console says so. The launcher adds --selected (host digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
-/// Performs a first install (also invoked by the selector).
+/// Performs a first install (also invoked by the launcher).
 raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
 import FileAccess
@@ -85,7 +85,7 @@ entry(start: ptr) -> u32 {
   return ended(code = asked.launch(trial = trial, unheard = unheard), trial = trial)
 }
 
-// Suppress exit dialogs after a trial so the selector can fall back or display its own message.
+// Suppress exit dialogs after a trial so the launcher can fall back or display its own message.
 fn ended(code: u32, trial: bool) -> u32 {
   if not trial and code != 0 and code != 2 and code <= 5 { Terminal.tell_end(code = code) }
   return code
@@ -317,7 +317,7 @@ fn refused(text: [u8], plain: [u8]) -> u32 {
   return u32(Exit.refused)
 }
 
-// Advances trial attempts from the selector's 1 to 2, distinguishing a trial that reached launch from one that did not.
+// Advances trial attempts from the launcher's 1 to 2, distinguishing a trial that reached launch from one that did not.
 // If the record cannot be written, attempts stays 1 and the trial may run once more.
 fn began(selected: [u8; 32]) {
   let r = stack(Installs.Record)

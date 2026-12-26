@@ -1,4 +1,4 @@
-/// Windows 11 platform layer for the host and selector (mirrors `host/linux/os.puck`). Paths and text are
+/// Windows 11 platform layer for the host and launcher (mirrors `host/linux/os.puck`). Paths and text are
 /// NUL-terminated UTF-8 using `/` separators. File and socket handles are integers where `0` means invalid/none. Raw
 /// module because OS calls take raw addresses.
 raw module Os
@@ -974,7 +974,7 @@ fn run_line(line: ptr, path: ptr, arguments: [u8], to: u64, started: ptr) -> u32
   store(ptr, startup + 88, if to == 0 then GetStdHandle(which = standard_output) else ptr(to))
   store(ptr, startup + 96, if to == 0 then GetStdHandle(which = standard_error) else ptr(to))
   let information = stack(24)
-  // Suppress OS crash dialogs so the selector handles trial crashes and rollbacks silently.
+  // Suppress OS crash dialogs so the launcher handles trial crashes and rollbacks silently.
   SetErrorMode(mode = 3)
   let is_begun = CreateProcessW(
     application = address(application),

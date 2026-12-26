@@ -43,7 +43,7 @@ const usage: [[u8]] = [
   "    Read what is signed and write the signed record to stdout. Leases and prepares are binary.",
   "puck-channel sign program <settings-file> <program>...",
   "    Sign Windows programs in place. Replace each file after Windows verifies it.",
-  "    Sign the selector separately because releases do not carry it.",
+  "    Sign the launcher separately because releases do not carry it.",
   "puck-channel publish <ip:port> <channel> <secret-file> <certificate-file> <product>...",
   "    Publish the files and print the new head sequence and content digest.",
   "    Use host:<platform>=<file>, node:<platform>=<file>, world:<family>=<file>, code:<processor>=<file>",
