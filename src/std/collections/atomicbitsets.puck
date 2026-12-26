@@ -37,65 +37,71 @@
 /// module is `raw` because threads share its storage.
 raw module AtomicBitSets
 import BitSets
+import BitWords
 
 const all_bits: u64 = greatest(u64)
-// The most numbers that a set can have without summary words.
-const dense: u32 = 512
+const word_bits = BitWords.word_bits
+// The bytes of a cache line, which a walk loads at once. The words of a set without a summary fit in it.
+const line_bytes: u32 = 64
+// The most numbers that such a set can have.
+const dense: u32 = line_bytes * bits(u8)
 
 /// The largest number of possible values, as in [BitSets].
 export const most: u32 = BitSets.most
+
+// The words that hold the members of a set for [numbers] numbers, and the summary words behind them: a bit for each word,
+// or none for a dense set.
+positional fn words_of(numbers: u32 in 1..=most) -> u32 { return BitWords.words_for(count = numbers) }
+positional fn blocks_of(numbers: u32 in 1..=most) -> u32 {
+  return BitWords.words_for(count = words_of(numbers)) * min((numbers - 1) / dense, 1)
+}
 
 /// A shared set of the numbers below `N`. It starts empty when zero-initialized. Use the operations here to access it.
 export struct Set {
   /// Membership bits, followed by the summary in sets of more than 512 numbers. Number `n` occupies bit `n % 64` in
   /// word `n / 64`. Word `k` of these has bit `k % 64` in summary word `k / 64`.
-  words: [u64; (N + 63) / 64 + (N + 4095) / 4096 * min((N - 1) / dense, 1)]
+  words: [u64; words_of(N) + blocks_of(N)]
 } where N in 1..=most
-
-fn bit(number: u32) -> u64 { return 1 << u64(number & 63) }
-
-// The bits at [number] and above in its word.
-fn from_bit(number: u32) -> u64 { return all_bits << u64(number & 63) }
 
 // The bits of word [at] that belong to the numbers from [first] through [last], which reach into it.
 fn part(at: u32, first: u32, last: u32) -> u64 {
-  return (if at == first / 64 then from_bit(number = first) else all_bits)
-      & (if at == last / 64 then all_bits >> u64(63 - (last & 63)) else all_bits)
+  return (if at == first / word_bits then BitWords.from_bit(first) else all_bits)
+      & (if at == last / word_bits then BitWords.to_bit(last) else all_bits)
 }
 
 // The summary words, or none in a set that is dense enough without them.
-fn summary(of: &Set(N)) -> &[u64] where N in 1..=most { return &of.words[(N + 63) / 64..] }
+fn summary(of: &Set(N)) -> &[u64] where N in 1..=most { return &of.words[words_of(N)..] }
 
 // Every word is read as one that other threads write. Whoever sees a number sees what was written before it was added.
-fn word(of: &Set(N), at: u32 in 0..(N + 63) / 64) -> u64 where N in 1..=most {
+fn word(of: &Set(N), at: u32 in 0..words_of(N)) -> u64 where N in 1..=most {
   return load_acquire(u64, address(of.words[at]))
 }
 
 // Notes in the summary that word [at] has had a member. The word is written before that, so a walk that sees the bit sees
 // the member. The bit is read first because it is set as a rule, and reading leaves its cache line with all threads.
-fn note(of: &Set(N), at: u32 in 0..(N + 63) / 64) where N in 1..=most {
+fn note(of: &Set(N), at: u32 in 0..words_of(N)) where N in 1..=most {
   let blocks = summary(of = &of)
-  let block = u64(at) / 64
+  let block = u64(at) / word_bits
   if block >= length(blocks) { return }
-  if load_acquire(u64, address(blocks[block])) & bit(number = at) == 0 {
-    atomic_or(u64, address(blocks[block]), bit(number = at))
+  if load_acquire(u64, address(blocks[block])) & BitWords.bit(at) == 0 {
+    atomic_or(u64, address(blocks[block]), BitWords.bit(at))
   }
 }
 
 // The first word from [from] on that may have a member, or the number of words if there is none.
-fn used_word(of: &Set(N), from: u32 in 0..=(N + 63) / 64) -> u32 in 0..=(N + 63) / 64 where N in 1..=most {
+fn used_word(of: &Set(N), from: u32 in 0..=words_of(N)) -> u32 in 0..=words_of(N) where N in 1..=most {
   let blocks = summary(of = &of)
   if length(blocks) == 0 { return from }
-  let first = u64(from) / 64
+  let first = u64(from) / word_bits
   for block in first..length(blocks) {
     let some = load_acquire(u64, address(blocks[block]))
-        & (if block == first then from_bit(number = from) else all_bits)
+        & (if block == first then BitWords.from_bit(from) else all_bits)
     if some != 0 {
       // Only a word of the set has a bit, so this is the first one that a walk has to read.
-      return min(64 * block + tzcnt(some), (N + 63) / 64)
+      return min(word_bits * block + tzcnt(some), words_of(N))
     }
   }
-  return (N + 63) / 64
+  return words_of(N)
 }
 
 // ---- One number
@@ -107,9 +113,9 @@ fn used_word(of: &Set(N), from: u32 in 0..=(N + 63) / 64) -> u32 in 0..=(N + 63)
 /// either sees that data or leaves the number in the set. A thread that finds a number cannot tell which addition it
 /// sees.
 export fn add(to: &Set(N), number: u32 in 0..N) -> bool extra where N in 1..=most {
-  let was = atomic_or(u64, address(to.words[number / 64]), bit(number = number))
-  note(of = &to, at = number / 64)
-  return was & bit(number = number) == 0
+  let was = atomic_or(u64, address(to.words[number / word_bits]), BitWords.bit(number))
+  note(of = &to, at = number / word_bits)
+  return was & BitWords.bit(number) == 0
 }
 
 workload(seed: u64, number: u32 in 0..usual) {
@@ -122,8 +128,8 @@ workload(seed: u64, number: u32 in 0..usual) {
 /// result. If the call removes the number, this thread sees what the adding thread wrote before it added that.
 export fn remove(from: &Set(N), number: u32) -> bool extra where N in 1..=most {
   if number >= N { return false }
-  let was = atomic_and(u64, address(from.words[number / 64]), ~bit(number = number))
-  return was & bit(number = number) != 0
+  let was = atomic_and(u64, address(from.words[number / word_bits]), ~BitWords.bit(number))
+  return was & BitWords.bit(number) != 0
 }
 
 workload(seed: u64, number: u32 in 0..usual) {
@@ -145,8 +151,8 @@ workload(seed: u64, number: u32 in 0..usual, on: bool) {
 
 /// Adds [number] if absent and removes it if present.
 export fn flip(of: &Set(N), number: u32 in 0..N) where N in 1..=most {
-  atomic_xor(u64, address(of.words[number / 64]), bit(number = number))
-  note(of = &of, at = number / 64)
+  atomic_xor(u64, address(of.words[number / word_bits]), BitWords.bit(number))
+  note(of = &of, at = number / word_bits)
 }
 
 workload(seed: u64, number: u32 in 0..usual) {
@@ -158,7 +164,7 @@ workload(seed: u64, number: u32 in 0..usual) {
 /// Returns whether [number] is a member at the time its word is read, which is `false` for `N` and above.
 export fn contains(of: &Set(N), number: u32) -> bool where N in 1..=most {
   if number >= N { return false }
-  return word(of = &of, at = number / 64) & bit(number = number) != 0
+  return word(of = &of, at = number / word_bits) & BitWords.bit(number) != 0
 }
 
 workload(seed: u64, number: u32 in 0..usual) {
@@ -181,7 +187,7 @@ workload(number: u32 in 0..usual) {
 /// Counts the members.
 export fn count(of: &Set(N)) -> u32 where N in 1..=most {
   var found: u32 = 0
-  for at in 0..(N + 63) / 64 { wrap(found += popcount(word(of = &of, at = at))) }
+  for at in 0..words_of(N) { wrap(found += popcount(word(of = &of, at = at))) }
   return found
 }
 
@@ -194,9 +200,9 @@ workload(seed: u64) {
 /// Removes all members, word by word. It is safe while other threads use the set. A number that they add meanwhile is
 /// removed if the call has yet to reach its word. The summary stays as it is.
 export fn clear(of: &Set(N)) where N in 1..=most {
-  var at: u32 in 0..=(N + 63) / 64 = used_word(of = &of, from = 0)
-  for _ in 0..(N + 63) / 64 {
-    if at >= (N + 63) / 64 { return }
+  var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
+  for _ in 0..words_of(N) {
+    if at >= words_of(N) { return }
     if word(of = &of, at = at) != 0 { atomic_and(u64, address(of.words[at]), 0) }
     at = used_word(of = &of, from = at + 1)
   }
@@ -213,12 +219,12 @@ workload(seed: u64) {
 /// still leaves 5 scheduled if it was present. Removing 70 can skip it because the second word has yet to be read. Use
 /// [first_from] to stop early or to read each word anew.
 export fn each(of: &Set(N), do: fn(number: u32 in 0..N)) where N in 1..=most {
-  var at: u32 in 0..=(N + 63) / 64 = used_word(of = &of, from = 0)
-  for _ in 0..(N + 63) / 64 {
-    if at >= (N + 63) / 64 { return }
+  var at: u32 in 0..=words_of(N) = used_word(of = &of, from = 0)
+  for _ in 0..words_of(N) {
+    if at >= words_of(N) { return }
     var left = word(of = &of, at = at)
-    while left != 0 bound 64 {
-      let number: u32 = 64 * at + tzcnt(left)
+    while left != 0 bound word_bits {
+      let number: u32 = word_bits * at + tzcnt(left)
       if number < N { do(number = number) }
       left = left & (left - 1)
     }
@@ -268,16 +274,16 @@ workload(seed: u64, after: u32 in 0..usual) {
 /// It never goes back. After it has found 70, it misses an added 65 and finds an added 75.
 export fn first_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   if from >= N { return none }
-  var at: u32 in 0..=(N + 63) / 64 = from / 64
-  var some = word(of = &of, at = from / 64) & from_bit(number = from)
-  for _ in 0..(N + 63) / 64 {
+  var at: u32 in 0..=words_of(N) = from / word_bits
+  var some = word(of = &of, at = from / word_bits) & BitWords.from_bit(from)
+  for _ in 0..words_of(N) {
     if some != 0 {
-      let number: u32 = 64 * at + tzcnt(some)
+      let number: u32 = word_bits * at + tzcnt(some)
       return if number < N then number else none
     }
-    if at >= (N + 63) / 64 { return none }
+    if at >= words_of(N) { return none }
     at = used_word(of = &of, from = at + 1)
-    if at >= (N + 63) / 64 { return none }
+    if at >= words_of(N) { return none }
     some = word(of = &of, at = at)
   }
   return none
@@ -304,12 +310,12 @@ workload(seed: u64) {
 export fn previous(of: &Set(N), before: u32) -> u32? where N in 1..=most where result < N {
   if before == 0 { return none }
   let top: u32 = min(before, N) - 1
-  let end = top / 64
+  let end = top / word_bits
   for down in 0..=end {
     let at = end - down
-    let some = word(of = &of, at = at) & (if down == 0 then all_bits >> u64(63 - (top & 63)) else all_bits)
+    let some = word(of = &of, at = at) & (if down == 0 then BitWords.to_bit(top) else all_bits)
     if some != 0 {
-      let number: u32 = 64 * at + 63 - lzcnt(some)
+      let number: u32 = word_bits * at + word_bits - 1 - lzcnt(some)
       return if number < N then number else none
     }
   }
@@ -348,10 +354,10 @@ workload(seed: u64, after: u32 in 0..usual) {
 
 fn absent_from(of: &Set(N), from: u32) -> u32? where N in 1..=most where result < N {
   if from >= N { return none }
-  for at: u32 in from / 64..(N + 63) / 64 {
-    let free = ~word(of = &of, at = at) & (if at == from / 64 then from_bit(number = from) else all_bits)
+  for at: u32 in from / word_bits..words_of(N) {
+    let free = ~word(of = &of, at = at) & (if at == from / word_bits then BitWords.from_bit(from) else all_bits)
     if free != 0 {
-      let number: u32 = 64 * at + tzcnt(free)
+      let number: u32 = word_bits * at + tzcnt(free)
       return if number < N then number else none
     }
   }
@@ -365,8 +371,8 @@ export fn add_range(to: &Set(N), at: u32, count: u32) where N in 1..=most where 
   let past = min(u64(at) + count, N)
   if at >= past { return }
   let last = u32(past - 1)
-  for k: u32 in at / 64..(N + 63) / 64 {
-    if k > last / 64 { break }
+  for k: u32 in at / word_bits..words_of(N) {
+    if k > last / word_bits { break }
     atomic_or(u64, address(to.words[k]), part(at = k, first = at, last = last))
     note(of = &to, at = k)
   }
@@ -382,8 +388,8 @@ export fn remove_range(from: &Set(N), at: u32, count: u32) where N in 1..=most {
   let past = min(u64(at) + count, N)
   if at >= past { return }
   let last = u32(past - 1)
-  for k: u32 in at / 64..(N + 63) / 64 {
-    if k > last / 64 { break }
+  for k: u32 in at / word_bits..words_of(N) {
+    if k > last / word_bits { break }
     atomic_and(u64, address(from.words[k]), ~part(at = k, first = at, last = last))
   }
 }
@@ -400,8 +406,8 @@ export fn flip_range(of: &Set(N), at: u32, count: u32) where N in 1..=most where
   let past = min(u64(at) + count, N)
   if at >= past { return }
   let last = u32(past - 1)
-  for k: u32 in at / 64..(N + 63) / 64 {
-    if k > last / 64 { break }
+  for k: u32 in at / word_bits..words_of(N) {
+    if k > last / word_bits { break }
     atomic_xor(u64, address(of.words[k]), part(at = k, first = at, last = last))
     note(of = &of, at = k)
   }
@@ -419,9 +425,9 @@ export fn count_range(of: &Set(N), at: u32, count: u32) -> u32 where N in 1..=mo
   if at >= past { return 0 }
   let last: u32 in 0..N = past - 1
   var found: u32 = 0
-  let end: u32 in 0..(N + 63) / 64 = last / 64
-  for k: u32 in at / 64..(N + 63) / 64 {
-    if k > last / 64 { break }
+  let end: u32 in 0..words_of(N) = last / word_bits
+  for k: u32 in at / word_bits..words_of(N) {
+    if k > last / word_bits { break }
     wrap(found += popcount(word(of = &of, at = k) & part(at = k, first = at, last = last)))
   }
   return found
@@ -440,8 +446,8 @@ export fn contains_range(of: &Set(N), at: u32, count: u32) -> bool where N in 1.
   let past = u64(at) + count
   if past > N { return false }
   let last = u32(past - 1)
-  for k: u32 in at / 64..(N + 63) / 64 {
-    if k > last / 64 { break }
+  for k: u32 in at / word_bits..words_of(N) {
+    if k > last / word_bits { break }
     let numbers = part(at = k, first = at, last = last)
     if word(of = &of, at = k) & numbers != numbers { return false }
   }
@@ -460,8 +466,8 @@ export fn intersects_range(of: &Set(N), at: u32, count: u32) -> bool where N in 
   let past = min(u64(at) + count, N)
   if at >= past { return false }
   let last = u32(past - 1)
-  for k: u32 in at / 64..(N + 63) / 64 {
-    if k > last / 64 { break }
+  for k: u32 in at / word_bits..words_of(N) {
+    if k > last / word_bits { break }
     if word(of = &of, at = k) & part(at = k, first = at, last = last) != 0 { return true }
   }
   return false
@@ -478,7 +484,7 @@ workload(number: u32 in 0..usual, at: u32 in 0..usual / 2, count: u32 in 0..=usu
 /// Returns whether a scan finds the same members in both sets. Use this and not `==`, which also compares the
 /// summaries.
 export fn equal(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
-  for at in 0..(N + 63) / 64 { if word(of = &a, at = at) != word(of = &b, at = at) { return false } }
+  for at in 0..words_of(N) { if word(of = &a, at = at) != word(of = &b, at = at) { return false } }
   return true
 }
 
@@ -492,7 +498,7 @@ workload(seed: u64) {
 
 /// Returns whether a scan finds a member that both sets have.
 export fn intersects(a: &Set(N), b: &Set(N)) -> bool where N in 1..=most {
-  for at in 0..(N + 63) / 64 { if word(of = &a, at = at) & word(of = &b, at = at) != 0 { return true } }
+  for at in 0..words_of(N) { if word(of = &a, at = at) & word(of = &b, at = at) != 0 { return true } }
   return false
 }
 
@@ -506,7 +512,7 @@ workload(seed: u64, other: u32 in 0..usual) {
 
 /// Returns whether a scan finds every member of [a] in [of]. An empty set is a subset of every set.
 export fn is_subset(a: &Set(N), of: &Set(N)) -> bool where N in 1..=most {
-  for at in 0..(N + 63) / 64 { if word(of = &a, at = at) & ~word(of = &of, at = at) != 0 { return false } }
+  for at in 0..words_of(N) { if word(of = &a, at = at) & ~word(of = &of, at = at) != 0 { return false } }
   return true
 }
 
@@ -521,7 +527,7 @@ workload(seed: u64) {
 /// Counts members common to both sets.
 export fn intersection_count(a: &Set(N), b: &Set(N)) -> u32 where N in 1..=most {
   var found: u32 = 0
-  for at in 0..(N + 63) / 64 { wrap(found += popcount(word(of = &a, at = at) & word(of = &b, at = at))) }
+  for at in 0..words_of(N) { wrap(found += popcount(word(of = &a, at = at) & word(of = &b, at = at))) }
   return found
 }
 
@@ -535,7 +541,7 @@ workload(seed: u64, more: u64) {
 
 /// Adds every member of [other], word by word.
 export fn union_with(to: &Set(N), other: &Set(N)) where N in 1..=most {
-  for at in 0..(N + 63) / 64 {
+  for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
     if numbers != 0 {
       atomic_or(u64, address(to.words[at]), numbers)
@@ -554,7 +560,7 @@ workload(seed: u64, more: u64) {
 
 /// Keeps only members common to both sets, word by word.
 export fn intersect_with(of: &Set(N), other: &Set(N)) where N in 1..=most {
-  for at in 0..(N + 63) / 64 {
+  for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
     if numbers != all_bits { atomic_and(u64, address(of.words[at]), numbers) }
   }
@@ -570,7 +576,7 @@ workload(seed: u64, more: u64) {
 
 /// Removes every member of [other], word by word.
 export fn difference_with(from: &Set(N), other: &Set(N)) where N in 1..=most {
-  for at in 0..(N + 63) / 64 {
+  for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
     if numbers != 0 { atomic_and(u64, address(from.words[at]), ~numbers) }
   }
@@ -586,7 +592,7 @@ workload(seed: u64, more: u64) {
 
 /// Keeps the members that are in exactly one of the two sets, word by word.
 export fn symmetric_difference_with(of: &Set(N), other: &Set(N)) where N in 1..=most {
-  for at in 0..(N + 63) / 64 {
+  for at in 0..words_of(N) {
     let numbers = word(of = &other, at = at)
     if numbers != 0 {
       atomic_xor(u64, address(of.words[at]), numbers)

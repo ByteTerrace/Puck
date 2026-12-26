@@ -1,5 +1,6 @@
 /// The state that `smaller-sets.puck` takes over.
 module Halls
+import BitSets
 
 struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=1000
 struct Table { id: u32 = 0 seats: Set(100) }
@@ -8,6 +9,7 @@ state {
   t: u32 = 0
   seen: Set(100)
   open: Set(70)
+  marks: BitSets.Set(100)
   tables: [Table; 3]
   guests: [Table; ..=9]
 }
@@ -16,6 +18,8 @@ tick {
   seen.words[0] = 8
   seen.words[1] = 1 << 16
   open.words[1] = 1
+  marks.add(3)
+  marks.add(80)
   for i in 0..3 { tables[i].seats.words[i % 2] = 1 << 40 }
   if t < 3 { guests.add(Table(id = t)) }
   for g in &guests { g.seats.words[1] = 6 }

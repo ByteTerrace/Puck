@@ -26,23 +26,33 @@
 ///     BitWords.union_with(to = seen.words, other = small.words)
 ///     grid.flood(cells = &group.words, through = open.words)
 ///
-/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them. A
-/// saved state can bring such bits too. An edit from `Set(100)` to `Set(70)` keeps both words and the members in them.
-/// If a world can have some from 70 on, let its first tick after that call `seen.remove_range(at = 70, count = 58)`,
-/// which clears the rest of the last word.
+/// Leave the bits at `N` and above zero when writing to the words. Searches and counts would otherwise read them.
+///
+/// A world can change `N` and go on from its save. A larger set has the members of the one before. An edit from
+/// `Set(100)` to `Set(70)` has no place for those from 70 on. `puckc run` removes them and tells how many there were. A
+/// release is refused until a `migrate` block says what becomes of them. This one drops them:
+///
+///     migrate {
+///       let fits = stack(BitSets.Set(70))
+///       for number in 0..70 { fits.set(number = number, on = BitWords.contains(of = old.seen.words, number = number)) }
+///       seen = fits
+///     }
 ///
 /// Two sets with the same members are equal under `==`. For sets that threads share, [AtomicBitSets] provides the same
 /// operations.
 module BitSets
 import BitWords
 
+// As many bytes as one buffer from `stack` can hold.
+const most_bytes: u32 = 1 << 20
+
 /// The largest number of possible values. A set of that size takes 1 MiB, as much as one buffer from `stack` can hold.
-export const most: u32 = 1 << 23
+export const most: u32 = most_bytes * bits(u8)
 
 /// A set of the numbers below `N`. It starts empty when zero-initialized.
 export struct Set {
   /// Membership bits. Number `n` occupies bit `n % 64` in word `n / 64`. The bits at `N` and above stay zero.
-  words: [u64; (N + 63) / 64]
+  words: [u64; BitWords.words_for(count = N)] bits N
 } where N in 1..=most
 
 // ---- One number
@@ -276,7 +286,7 @@ example {
   low.count() == 40
   low.clear()
   low.equal(both) and low == both
-  // Sets of different sizes combine by their words, and an edit that lowers the count needs the numbers past it removed.
+  // Sets of different sizes combine by their words.
   let small = stack(Set(64))
   small.add(63)
   BitWords.union_with(to = low.words, other = small.words)

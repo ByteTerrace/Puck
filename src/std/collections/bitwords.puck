@@ -33,8 +33,12 @@
 /// [Grids] uses these sets to represent cells. For shared updates see [AtomicBitSets].
 module BitWords
 
-const word = bits(u64)
+/// How many numbers a word has a bit for.
+export const word_bits = bits(u64)
 const all_bits: u64 = greatest(u64)
+// The most numbers that a set can have, which are all of a `u32`, and the words that they take.
+const most_numbers: u64 = 1 << bits(u32)
+const most_words: u64 = most_numbers / word_bits
 const words_for_256 = words_for(count = 256)
 
 // Workload sizes in words. Game boards use up to six, while tracking changed table rows can take more.
@@ -48,82 +52,83 @@ fn draw(to: &[u64], n: u32, seed: u64) {
 }
 
 /// Returns the number of words needed for all numbers below [count]. Use it in a constant to size an array.
-export fn words_for(count: u64 in 0..=1 << 32) -> u64 in 0..=1 << 26 where count <= 64 * result {
-  return (count + word - 1) / word
+export fn words_for(count: u64 in 0..=most_numbers) -> u64 in 0..=most_words where count <= word_bits * result {
+  return (count + word_bits - 1) / word_bits
 }
 
-property(count: u64 in 0..=1 << 32) {
+property(count: u64 in 0..=most_numbers) {
   let words = words_for(count = count)
-  words * word >= count and (words == 0 or (words - 1) * word < count)
+  words * word_bits >= count and (words == 0 or (words - 1) * word_bits < count)
 }
 
 // ---- One number
 
-fn bit(number: u32) -> u64 { return 1 << u64(number % word) }
+/// Returns the bit of [number] in its word, which is word `number / word_bits`.
+export positional fn bit(number: u32) -> u64 { return 1 << u64(number % word_bits) }
 
 /// Adds [number], returning `true` for a new member and `false` for a duplicate. If its bit might not exist, the call
 /// needs an `else`. A caller can ignore the result.
-export fn add(to: &[u64], number: u32) -> bool extra where number < 64 * length(to) {
-  let at = number / word
+export fn add(to: &[u64], number: u32) -> bool extra where number < word_bits * length(to) {
+  let at = number / word_bits
   let was = to[at]
-  to[at] = was | bit(number = number)
-  return was & bit(number = number) == 0
+  to[at] = was | bit(number)
+  return was & bit(number) == 0
 }
 
 workload(seed: u64, which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  add(to = set, number = number % (64 * length(set)))
+  add(to = set, number = number % (word_bits * length(set)))
 }
 
 /// Removes [number], returning `false` if absent or beyond the storage. A caller can ignore the result.
 export fn remove(from: &[u64], number: u32) -> bool extra {
-  let at = number / word
+  let at = number / word_bits
   if at >= length(from) { return false }
   let was = from[at]
-  from[at] = was & ~bit(number = number)
-  return was & bit(number = number) != 0
+  from[at] = was & ~bit(number)
+  return was & bit(number) != 0
 }
 
 workload(seed: u64, which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  remove(from = set, number = number % (64 * length(set)))
+  remove(from = set, number = number % (word_bits * length(set)))
 }
 
 /// Adds [number] when [on] is true and removes it otherwise. If its bit might not exist, the call needs an `else` in
 /// either case.
-export fn set(of: &[u64], number: u32, on: bool) where number < 64 * length(of) {
-  let at = number / word
-  of[at] = (of[at] & ~bit(number = number)) | (u64(if on then 1 else 0) << (number % word))
+export fn set(of: &[u64], number: u32, on: bool) where number < word_bits * length(of) {
+  let at = number / word_bits
+  of[at] = (of[at] & ~bit(number)) | (u64(if on then 1 else 0) << (number % word_bits))
 }
 
 workload(seed: u64, which: u32 in 0..length(sizes), number: u32, on: bool) {
   let a = stack([u64; most_usual])
   let some = &a[0..sizes[which]]
   draw(to = some, n = most_usual, seed = seed)
-  set(of = some, number = number % (64 * length(some)), on = on)
+  set(of = some, number = number % (word_bits * length(some)), on = on)
 }
 
 /// Adds [number] if absent and removes it if present. If its bit might not exist, the call needs an `else`.
-export fn flip(of: &[u64], number: u32) where number < 64 * length(of) {
-  let at = number / word
-  of[at] = of[at] ^ bit(number = number)
+export fn flip(of: &[u64], number: u32) where number < word_bits * length(of) {
+  let at = number / word_bits
+  of[at] = of[at] ^ bit(number)
 }
 
 workload(seed: u64, which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  flip(of = set, number = number % (64 * length(set)))
+  flip(of = set, number = number % (word_bits * length(set)))
 }
 
 /// Returns whether [number] is a member, which is `false` beyond the storage.
 export fn contains(of: [u64], number: u32) -> bool {
-  let numbers = of[number / word] else { return false }
-  return (numbers >> (number % word)) & 1 != 0
+  let numbers = of[number / word_bits] else { return false }
+  return (numbers >> (number % word_bits)) & 1 != 0
 }
 
 example {
@@ -148,7 +153,7 @@ workload(seed: u64, which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  contains(of = set, number = number % (64 * length(set)))
+  contains(of = set, number = number % (word_bits * length(set)))
 }
 
 // ---- All of a set
@@ -195,8 +200,8 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
 export fn each(of: [u64], do: fn(number: u32)) {
   for i in 0..length(of) {
     var left = of[i]
-    while left != 0 bound word {
-      do(number = wrap(i * word + tzcnt(left)))
+    while left != 0 bound word_bits {
+      do(number = wrap(i * word_bits + tzcnt(left)))
       left = left & (left - 1)
     }
   }
@@ -211,31 +216,32 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
 
 // ---- From one number to another
 
-// Masks for the bits at and above the position of [number] in its word, and for those at and below it.
-fn from_bit(number: u64) -> u64 { return all_bits << (number % word) }
-fn to_bit(number: u64) -> u64 { return all_bits >> (word - 1 - number % word) }
+/// Returns the bits of the word of [number] that belong to that number and to all above it.
+export positional fn from_bit(number: u64) -> u64 { return all_bits << (number % word_bits) }
+/// Returns the bits of the word of [number] that belong to that number and to all below it.
+export positional fn to_bit(number: u64) -> u64 { return all_bits >> (word_bits - 1 - u32(number % word_bits)) }
 
 // Positions of the lowest and highest set bits of a nonzero word.
-fn lowest(numbers: u64) -> u64 in 0..word { return tzcnt(numbers) & (word - 1) }
-fn highest(numbers: u64) -> u64 in 0..word { return word - 1 - (lzcnt(numbers) & (word - 1)) }
+fn lowest(numbers: u64) -> u64 in 0..word_bits { return tzcnt(numbers) & (word_bits - 1) }
+fn highest(numbers: u64) -> u64 in 0..word_bits { return word_bits - 1 - (lzcnt(numbers) & (word_bits - 1)) }
 
 /// Returns the smallest member, or `none` if the set is empty.
-export fn first(of: [u64]) -> u32? where result < 64 * length(of) {
+export fn first(of: [u64]) -> u32? where result < word_bits * length(of) {
   let at = first_position(for numbers in of where numbers != 0) else { return none }
-  return at * word + lowest(numbers = of[at]) else none
+  return at * word_bits + lowest(numbers = of[at]) else none
 }
 
 // A single member anywhere in the set.
 workload usual(which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  add(to = set, number = number % (64 * length(set)))
+  add(to = set, number = number % (word_bits * length(set)))
   first(of = set)
 }
 
 /// Returns the smallest member strictly greater than [after], or `none` if there is none. For a walk that can stop
 /// early or that changes the set, use [first_from]. Prefer [each] for a faster complete traversal.
-export fn next(of: [u64], after: u32) -> u32? where result < 64 * length(of) {
+export fn next(of: [u64], after: u32) -> u32? where result < word_bits * length(of) {
   let from: u32 = after + 1 else { return none }
   return first_from(of = of, from = from)
 }
@@ -245,39 +251,39 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), after: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  next(of = set, after = after % (64 * length(set)))
+  next(of = set, after = after % (word_bits * length(set)))
 }
-workload few(which: u32 in 0..length(sizes), after: u32 in 0..64, number: u32) {
+workload few(which: u32 in 0..length(sizes), after: u32 in 0..word_bits, number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  add(to = set, number = number % (64 * length(set)))
+  add(to = set, number = number % (word_bits * length(set)))
   next(of = set, after = after)
 }
 
 /// Returns the smallest member at or above [from], or `none` if there is none. A walk keeps the number after the last
 /// member and starts at zero, so one call begins it and goes on with it. It can stop early or change the set.
-export fn first_from(of: [u64], from: u32) -> u32? where result < 64 * length(of) {
-  let at = from / word
+export fn first_from(of: [u64], from: u32) -> u32? where result < word_bits * length(of) {
+  let at = from / word_bits
   if at >= length(of) { return none }
-  let here = of[at] & from_bit(number = from)
-  if here != 0 { return at * word + lowest(numbers = here) }
+  let here = of[at] & from_bit(from)
+  if here != 0 { return at * word_bits + lowest(numbers = here) }
   let more = first(of = of[at + 1..]) else { return none }
-  return (at + 1) * word + more else none
+  return (at + 1) * word_bits + more else none
 }
 
 workload(seed: u64, which: u32 in 0..length(sizes), from: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  first_from(of = set, from = from % (64 * length(set)))
+  first_from(of = set, from = from % (word_bits * length(set)))
 }
 
 /// Returns the largest member, or `none` if the set is empty.
-export fn last(of: [u64]) -> u32? where result < 64 * length(of) {
+export fn last(of: [u64]) -> u32? where result < word_bits * length(of) {
   let words = length(of)
   for i in 0..words {
     let at = words - 1 - i
-    if of[at] != 0 { return at * word + highest(numbers = of[at]) else none }
+    if of[at] != 0 { return at * word_bits + highest(numbers = of[at]) else none }
   }
   return none
 }
@@ -285,19 +291,19 @@ export fn last(of: [u64]) -> u32? where result < 64 * length(of) {
 workload usual(which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  add(to = set, number = number % (64 * length(set)))
+  add(to = set, number = number % (word_bits * length(set)))
   last(of = set)
 }
 
 /// Returns the largest member strictly less than [before], or `none` if there is none. Pair with [last] for a
 /// descending traversal. [before] can lie beyond the storage.
-export fn previous(of: [u64], before: u32) -> u32? where result < 64 * length(of) {
+export fn previous(of: [u64], before: u32) -> u32? where result < word_bits * length(of) {
   if before == 0 { return none }
   let from = before - 1
-  let at = from / word
+  let at = from / word_bits
   if at >= length(of) { return last(of = of) }
-  let here = of[at] & to_bit(number = from)
-  if here != 0 { return at * word + highest(numbers = here) }
+  let here = of[at] & to_bit(from)
+  if here != 0 { return at * word_bits + highest(numbers = here) }
   return last(of = of[0..at])
 }
 
@@ -305,15 +311,15 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), before: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  previous(of = set, before = before % (64 * length(set)))
+  previous(of = set, before = before % (word_bits * length(set)))
 }
 
 /// Returns the lowest position of a zero bit, or `none` if every bit is set. For occupied slots this finds the first
 /// free slot, including any padding. Check it against the logical slot count. The result already satisfies [add]'s
 /// storage bound for the same view.
-export fn first_absent(of: [u64]) -> u32? where result < 64 * length(of) {
+export fn first_absent(of: [u64]) -> u32? where result < word_bits * length(of) {
   let at = first_position(for numbers in of where numbers != all_bits) else { return none }
-  return at * word + lowest(numbers = ~of[at]) else none
+  return at * word_bits + lowest(numbers = ~of[at]) else none
 }
 
 // Every slot before the free one is taken, and about half of those after it.
@@ -321,7 +327,7 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), number: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  let free = number % (64 * length(set))
+  let free = number % (word_bits * length(set))
   add_range(to = set, at = 0, count = free)
   remove(from = set, number = free)
   first_absent(of = set)
@@ -329,14 +335,14 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), number: u32) {
 
 /// Returns the lowest position of a zero bit strictly after [after], or `none` if no such bit exists. Starting at a
 /// member finds the exclusive end of its run unless the run fills the rest of the storage.
-export fn next_absent(of: [u64], after: u32) -> u32? where result < 64 * length(of) {
+export fn next_absent(of: [u64], after: u32) -> u32? where result < word_bits * length(of) {
   let from: u32 = after + 1 else { return none }
-  let at = from / word
+  let at = from / word_bits
   if at >= length(of) { return none }
-  let here = ~of[at] & from_bit(number = from)
-  if here != 0 { return at * word + lowest(numbers = here) }
+  let here = ~of[at] & from_bit(from)
+  if here != 0 { return at * word_bits + lowest(numbers = here) }
   let more = first_absent(of = of[at + 1..]) else { return none }
-  return (at + 1) * word + more else none
+  return (at + 1) * word_bits + more else none
 }
 
 example {
@@ -365,7 +371,7 @@ workload usual(seed: u64, which: u32 in 0..length(sizes), after: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  next_absent(of = set, after = after % (64 * length(set)))
+  next_absent(of = set, after = after % (word_bits * length(set)))
 }
 
 // ---- Ranges of consecutive numbers
@@ -376,19 +382,19 @@ struct Run { low: u64 high: u64 head: u64 tail: u64 } where low <= high
 
 fn run(at: u32, count: u32 in 1..) -> Run {
   let last = u64(at) + count - 1
-  let low = u64(at / word)
-  return Run(low = low, high = max(low, last / word), head = from_bit(number = at), tail = to_bit(number = last))
+  let low = u64(at / word_bits)
+  return Run(low = low, high = max(low, last / word_bits), head = from_bit(at), tail = to_bit(last))
 }
 
 /// Adds [count] consecutive numbers starting at [at]. Start at zero to fill the first [count] bits. The exclusive end
 /// `at + count` must fit the storage even for an empty range. Handle an unproved bound with `else`.
-export fn add_range(to: &[u64], at: u32, count: u32) where at + count <= 64 * length(to) {
+export fn add_range(to: &[u64], at: u32, count: u32) where at + count <= word_bits * length(to) {
   if count == 0 { return }
   let last = u64(at) + count - 1
-  let low = u64(at / word)
-  let high = last / word
-  let head = from_bit(number = at)
-  let tail = to_bit(number = last)
+  let low = u64(at / word_bits)
+  let high = last / word_bits
+  let head = from_bit(at)
+  let tail = to_bit(last)
   if low >= high {
     to[low] = to[low] | (head & tail)
     return
@@ -403,13 +409,13 @@ export fn add_range(to: &[u64], at: u32, count: u32) where at + count <= 64 * le
 workload short(which: u32 in 0..length(sizes), at: u32, count: u32 in 1..=8) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  add_range(to = set, at = at % (64 * length(set) - 8), count = count)
+  add_range(to = set, at = at % (word_bits * length(set) - 8), count = count)
 }
 workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  let one = at % (64 * length(set))
-  let two = other % (64 * length(set))
+  let one = at % (word_bits * length(set))
+  let two = other % (word_bits * length(set))
   add_range(to = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
@@ -431,26 +437,26 @@ export fn remove_range(from: &[u64], at: u32, count: u32) {
 workload short(which: u32 in 0..length(sizes), at: u32, count: u32 in 1..=8) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  remove_range(from = set, at = at % (64 * length(set)), count = count)
+  remove_range(from = set, at = at % (word_bits * length(set)), count = count)
 }
 workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  let one = at % (64 * length(set))
-  let two = other % (64 * length(set))
+  let one = at % (word_bits * length(set))
+  let two = other % (word_bits * length(set))
   remove_range(from = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
 /// Toggles membership of [count] consecutive numbers starting at [at]. Start at zero to complement just the first
 /// [count] bits. As in [add_range], the exclusive end must fit even for an empty range. Handle an unproved bound with
 /// `else`.
-export fn flip_range(of: &[u64], at: u32, count: u32) where at + count <= 64 * length(of) {
+export fn flip_range(of: &[u64], at: u32, count: u32) where at + count <= word_bits * length(of) {
   if count == 0 { return }
   let last = u64(at) + count - 1
-  let low = u64(at / word)
-  let high = last / word
-  let head = from_bit(number = at)
-  let tail = to_bit(number = last)
+  let low = u64(at / word_bits)
+  let high = last / word_bits
+  let head = from_bit(at)
+  let tail = to_bit(last)
   if low >= high {
     of[low] = of[low] ^ (head & tail)
     return
@@ -461,10 +467,10 @@ export fn flip_range(of: &[u64], at: u32, count: u32) where at + count <= 64 * l
   of[high] = of[high] ^ tail
 }
 
-workload usual(which: u32 in 0..length(sizes), less: u32 in 0..64) {
+workload usual(which: u32 in 0..length(sizes), less: u32 in 0..word_bits) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  flip_range(of = set, at = 0, count = 64 * length(set) - less)
+  flip_range(of = set, at = 0, count = word_bits * length(set) - less)
 }
 
 /// Counts the members among [count] consecutive numbers starting at [at]. The range can extend beyond the storage.
@@ -483,14 +489,14 @@ workload short(seed: u64, which: u32 in 0..length(sizes), at: u32, count: u32 in
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  count_range(of = set, at = at % (64 * length(set)), count = count)
+  count_range(of = set, at = at % (word_bits * length(set)), count = count)
 }
 workload usual(seed: u64, which: u32 in 0..length(sizes), at: u32, other: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
   draw(to = set, n = most_usual, seed = seed)
-  let one = at % (64 * length(set))
-  let two = other % (64 * length(set))
+  let one = at % (word_bits * length(set))
+  let two = other % (word_bits * length(set))
   count_range(of = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
@@ -510,15 +516,15 @@ export fn contains_range(of: [u64], at: u32, count: u32) -> bool {
 workload short(which: u32 in 0..length(sizes), at: u32, count: u32 in 1..=8) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  flip_range(of = set, at = 0, count = 64 * length(set))
-  contains_range(of = set, at = at % (64 * length(set) - 8), count = count)
+  flip_range(of = set, at = 0, count = word_bits * length(set))
+  contains_range(of = set, at = at % (word_bits * length(set) - 8), count = count)
 }
 workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  flip_range(of = set, at = 0, count = 64 * length(set))
-  let one = at % (64 * length(set))
-  let two = other % (64 * length(set))
+  flip_range(of = set, at = 0, count = word_bits * length(set))
+  let one = at % (word_bits * length(set))
+  let two = other % (word_bits * length(set))
   contains_range(of = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
@@ -559,13 +565,13 @@ example {
 workload short(which: u32 in 0..length(sizes), at: u32, count: u32 in 1..=8) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  intersects_range(of = set, at = at % (64 * length(set)), count = count)
+  intersects_range(of = set, at = at % (word_bits * length(set)), count = count)
 }
 workload usual(which: u32 in 0..length(sizes), at: u32, other: u32) {
   let a = stack([u64; most_usual])
   let set = &a[0..sizes[which]]
-  let one = at % (64 * length(set))
-  let two = other % (64 * length(set))
+  let one = at % (word_bits * length(set))
+  let two = other % (word_bits * length(set))
   intersects_range(of = set, at = min(one, two), count = max(one, two) - min(one, two))
 }
 
@@ -733,18 +739,18 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
 const tried: u32 = 40
 const nothing: u32 = greatest(u32)
 
-fn is_set(of: [u64], number: u32) -> bool { return ((of[number / word] else 0) >> (number % word)) % 2 == 1 }
+fn is_set(of: [u64], number: u32) -> bool { return ((of[number / word_bits] else 0) >> (number % word_bits)) % 2 == 1 }
 
 // Find the smallest number at or above [n] whose membership is [is_in], and the largest member below [n].
 fn least_from(of: [u64], n: u64, is_in: bool) -> u32 {
-  for i in 0..tried * word {
-    if i >= n and i < length(of) * word and is_set(of = of, number = i) == is_in { return i }
+  for i in 0..tried * word_bits {
+    if i >= n and i < length(of) * word_bits and is_set(of = of, number = i) == is_in { return i }
   }
   return nothing
 }
 fn greatest_below(of: [u64], n: u32) -> u32 {
   var found = nothing
-  for i in 0..tried * word { if i < n and is_set(of = of, number = i) { found = i } }
+  for i in 0..tried * word_bits { if i < n and is_set(of = of, number = i) { found = i } }
   return found
 }
 
@@ -762,15 +768,15 @@ fn comes_in_order(of: [u64]) -> bool {
 }
 
 // Single-number operations, counts and complete traversals.
-property(numbers: [u64], number: u32 in 0..tried * word + 2, on: bool) {
+property(numbers: [u64], number: u32 in 0..tried * word_bits + 2, on: bool) {
   let set = stack([u64; tried])
   let n = min(length(numbers), tried)
-  let fits = number < n * word
+  let fits = number < n * word_bits
   for i in 0..n { set[i] = numbers[i] }
   let all = &set[0..n]
   let before = is_set(of = all, number = number)
   contains(of = all, number = number) == before
-  count(of = all) == count(for i in 0..n * word where is_set(of = numbers, number = i))
+  count(of = all) == count(for i in 0..n * word_bits where is_set(of = numbers, number = i))
   is_empty(of = all) == (count(of = all) == 0)
   comes_in_order(of = all)
   // Each step can change only this number.
@@ -793,7 +799,7 @@ property(numbers: [u64], number: u32 in 0..tried * word + 2, on: bool) {
       is_refused == not fits
       wanted = fits and not on
     }
-    for i in 0..n * word {
+    for i in 0..n * word_bits {
       is_set(of = all, number = i) == (if i == number then wanted else is_set(of = numbers, number = i))
     }
   }
@@ -802,7 +808,7 @@ property(numbers: [u64], number: u32 in 0..tried * word + 2, on: bool) {
 }
 
 // Searches in both directions. A third of the sets are sparse, and a third are nearly full.
-property(numbers: [u64], others: [u64], number: u32 in 0..tried * word + 70) {
+property(numbers: [u64], others: [u64], number: u32 in 0..tried * word_bits + 70) {
   let set = stack([u64; tried])
   let n = min(length(numbers), tried)
   for i in 0..n {
@@ -823,14 +829,14 @@ property(numbers: [u64], others: [u64], number: u32 in 0..tried * word + 70) {
 }
 
 // Ranges, including those that start or end beyond the storage.
-property(numbers: [u64], at: u32 in 0..tried * word + 2, count: u32 in 0..=tried * word + 2) {
+property(numbers: [u64], at: u32 in 0..tried * word_bits + 2, count: u32 in 0..=tried * word_bits + 2) {
   let set = stack([u64; tried])
   let n = min(length(numbers), tried)
   let end = at + count
-  let fits = end <= n * word
+  let fits = end <= n * word_bits
   for i in 0..n { set[i] = numbers[i] }
   let all = &set[0..n]
-  let there = count(for i in 0..n * word where i >= at and i < end and is_set(of = numbers, number = i))
+  let there = count(for i in 0..n * word_bits where i >= at and i < end and is_set(of = numbers, number = i))
   count_range(of = all, at = at, count = count) == there
   intersects_range(of = all, at = at, count = count) == (there != 0)
   contains_range(of = all, at = at, count = count) == (there == count)
@@ -847,7 +853,7 @@ property(numbers: [u64], at: u32 in 0..tried * word + 2, count: u32 in 0..=tried
       not intersects_range(of = all, at = at, count = count)
     }
     is_refused == (way != 2 and not fits)
-    for i in 0..n * word {
+    for i in 0..n * word_bits {
       let had = is_set(of = numbers, number = i)
       let is_meant = i >= at and i < end and not is_refused
       let wanted = if way == 0 then had or is_meant else if way == 1 then had != is_meant else had and not is_meant
@@ -869,7 +875,7 @@ property(numbers: [u64], others: [u64], number: u32) {
   }
   let a = &one[0..n]
   let b = &two[0..m]
-  let both = count(for i in 0..tried * word where is_set(of = a, number = i) and is_set(of = b, number = i))
+  let both = count(for i in 0..tried * word_bits where is_set(of = a, number = i) and is_set(of = b, number = i))
   intersection_count(a = a, b = b) == both
   intersects(a = a, b = b) == (both != 0)
   is_subset(a = a, of = b) == (both == count(of = a))
@@ -890,7 +896,7 @@ property(numbers: [u64], others: [u64], number: u32) {
       intersect_with(of = a, other = b)
     }
     is_refused == (way < 2 and m > n)
-    for i in 0..n * word {
+    for i in 0..n * word_bits {
       let had = is_set(of = before, number = i)
       let other = is_set(of = b, number = i) and not is_refused
       let wanted = match way { 0 { had or other } 1 { had != other } 2 { had and not other } else { had and other } }
