@@ -142,14 +142,14 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
     let condition = if head.status == 404 then "If-None-Match: *\r\n"
         else m.room.joined(["If-Match: \"", m.room.hex(parent_name), "\"\r\n"])
     let headers = m.room.joined(["Content-Type: text/plain; charset=us-ascii\r\n", condition])
-    // Only the server knows what it has: it tells nobody of an object that no head names. So the head goes first, and the
-    // answer says what is missing.
+    // Only the server knows what it has: it tells nobody of an object that no head names. So the head goes first. If the
+    // server lacks the certificate, the answer says only that, and the next one what else is missing.
     let swap = stack(Answer)
-    for turn in 0..2 {
+    for turn in 0..3 {
       if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
         return false
       }
-      if swap.status != 409 or turn == 1 { break }
+      if swap.status != 409 or turn == 2 { break }
       if not p.supply(&m, products, m.room.hex(own.signer), swap.body) { return false }
     }
     let name = stack([u8; 32])

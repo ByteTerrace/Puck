@@ -427,7 +427,6 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
     let _ = w.say(413, "the object has more than 4294967295 bytes", "", "")
     return false
   }
-  let was_there = size_of(name) != none
   let to = stack(ContentStore.Writer)
   if not to.begin() { return w.fail() }
   var left = count
@@ -443,10 +442,10 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
     }
     sat(left -= length(part))
   }
-  // One that is given out is repaired in its place.
+  // One that is given out is repaired in its place. Of one that waits already the answer says nothing.
   let folder: ContentStore.Folder = if ContentStore.has(folder = .objects, name = name) then .objects else .waiting
   return match to.finish(folder = folder, name = name) {
-    good { w.reply(if was_there then 200 else 201, "") }
+    good { w.reply(if folder == .objects then 200 else 201, "") }
     wrong { w.say(422, "the object has another hash than its path", "", "") }
     absent, refused, cut { w.fail() }
   }
@@ -482,10 +481,9 @@ positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u6
   return goes_on
 }
 
-// The hashes among those of [listed] and [signer] that the store has not, sorted and each on a line.
-positional fn missing(m: &Shell.Shell, listed: [u8], signer: [u8; 32]) -> [u8] {
+// The hashes among those of [listed] that the store has not, sorted and each on a line.
+positional fn missing(m: &Shell.Shell, listed: [u8]) -> [u8] {
   let names = stack(Lists.List(Shell.Path))
-  if size_of(signer) == none { m.room.push(&names, Shell.Path(text = m.room.hex(signer))) }
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
@@ -521,12 +519,38 @@ positional fn wrong_size(listed: [u8]) -> [u8] {
   return ""
 }
 
-// The text of the certificate of [signer].
+// The certificate with the hash [signer], or nothing if the store has none. Another object is none, and nobody is told
+// that it is there.
 positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8] {
-  let digits = m.room.hex(signer)
-  let given = record(&m, m.room.joined(["/objects/", digits])) else ""
-  if given != "" { return given }
-  return record(&m, m.room.joined(["/waiting/", digits])) else ""
+  for folder in stack(["/objects/", "/waiting/"]) {
+    let text = record(&m, m.room.joined([folder, m.room.hex(signer)])) else ""
+    if Release.certificate(text = text, c = stack(Release.Certificate)) == .none { return text }
+  }
+  return ""
+}
+
+// Answers a head or a build whose text up to its signature is [signed] if it cannot be taken, or returns `none`. What
+// the store lacks of [listed] is told only to who has a key of the [channel].
+positional fn turned_down(
+  w: &Work,
+  channel: [u8],
+  listed: [u8],
+  signer: [u8; 32],
+  signed: [u8],
+  signature: [u8; P384.signature_bytes],
+) -> bool? {
+  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let certificate = certificate_of(&m, signer)
+  if certificate == "" {
+    w.put(plain)
+    return w.reply(409, m.room.joined([m.room.hex(signer), "\n"]))
+  }
+  let refused = check(certificate = certificate, channel = channel, signed = signed, signature = signature)
+  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  let lacks = missing(&m, listed)
+  if lacks == "" { return none }
+  w.put(plain)
+  return w.reply(409, lacks)
 }
 
 // Has what [listed] names and the certificate of [signer] be given out from here on. The record that names them comes
@@ -579,20 +603,9 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
   if has_last and (next.sequence != sat(last.manifest.sequence + 1) or next.parent != last.name) {
     return w.say(422, Papers.told(.unfollowed), "", "")
   }
-  let lacks = missing(&m, next.listed, next.signer)
-  if lacks != "" {
-    w.put(plain)
-    return w.reply(409, lacks)
-  }
+  if let answered = w.turned_down(channel, next.listed, next.signer, next.signed, next.signature) { return answered }
   let wrong = wrong_size(next.listed)
   if wrong != "" { return w.say(422, "the manifest has another size for the object `", wrong, "`") }
-  let refused = check(
-    certificate = certificate_of(&m, next.signer),
-    channel = channel,
-    signed = next.signed,
-    signature = next.signature,
-  )
-  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
   let name = stack([u8; 32])
   Sha256.hash(data = body, out = name)
   if not give_out(next.listed, next.signer) { return w.fail() }
@@ -612,18 +625,7 @@ positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body
   if b.key != key { return w.say(422, "the build has the key `", m.room.hex(b.key), "`") }
   let name = m.room.hex(key)
   if record(&m, m.room.joined(["/builds/", name])) != none { return w.reply(412, "") }
-  let lacks = missing(&m, b.listed, b.signer)
-  if lacks != "" {
-    w.put(plain)
-    return w.reply(409, lacks)
-  }
-  let refused = check(
-    certificate = certificate_of(&m, b.signer),
-    channel = b.channel,
-    signed = b.signed,
-    signature = b.signature,
-  )
-  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  if let answered = w.turned_down(b.channel, b.listed, b.signer, b.signed, b.signature) { return answered }
   if not give_out(b.listed, b.signer) { return w.fail() }
   if not write_record(&m, "/builds", name, body) { return w.fail() }
   return w.reply(201, "")

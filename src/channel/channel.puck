@@ -289,6 +289,11 @@ positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishin
     let _ = cannot(&m, "read", at(words, 3))
     return false
   }
+  let wrong = Release.certificate(text = p.certificate, c = stack(Release.Certificate))
+  if wrong != .none {
+    let _ = refuse(Papers.told(wrong), " in the certificate ", at(words, 3))
+    return false
+  }
   return true
 }
 
