@@ -969,11 +969,20 @@ positional fn erasing(w: &Work, nth: u32) -> u32 {
   if before == 0 { return 0 }
   let last = w.steps[before] else { return 0 }
   let first = w.steps[before - 1] else { return 0 }
-  if Instructions.name(of = first) != address_of or Instructions.name(of = last) != address_of { return 0 }
-  if first.base != rbp or last.base != rbp or first.index != Instructions.no_register { return 0 }
-  if last.index != Instructions.no_register or first.size != 8 or last.size != 8 { return 0 }
+  // A buffer that ends where the frame begins has its end as a copy of rbp, and no `lea`.
+  let ends = Instructions.uses(of = last)
+  let copied = Instructions.name(of = last) == move
+      and not last.memory
+      and last.size == 8
+      and u64(ends.reads) == 1 << rbp
+      and u64(ends.writes) != 0
+  if Instructions.name(of = first) != address_of { return 0 }
+  if Instructions.name(of = last) != address_of and not copied { return 0 }
+  if first.base != rbp or first.index != Instructions.no_register or first.size != 8 { return 0 }
+  if not copied and (last.base != rbp or last.index != Instructions.no_register or last.size != 8) { return 0 }
   let at = first.reg & 15
-  let end = last.reg & 15
+  let target: u8 = first(for r: u8 in 0..16 where (u64(ends.writes) >> r) & 1 != 0 { r }) else rbp
+  let end = if copied then target else last.reg & 15
   if at == end or at == rbp or at == rsp or end == rbp or end == rsp or stores.base != at { return 0 }
   if (w.bits_of(0).zeros >> (stores.reg & 31)) & 1 == 0 { return 0 }
   let is_step = Instructions.name(of = adds) == family and adds.member == with_add and not adds.memory
@@ -988,7 +997,7 @@ positional fn erasing(w: &Work, nth: u32) -> u32 {
   let base = w.register(0, rbp)
   if base.sort != .frame { return 0 }
   let from: i64 = wrap(base.at + first.disp)
-  let to: i64 = wrap(base.at + last.disp)
+  let to: i64 = if copied then base.at else wrap(base.at + last.disp)
   for k in 1..w.things.count {
     let t = w.thing(k)
     if t.is_buffer and t.at == from and wrap(to - from) == t.bytes and t.bytes % 16 == 0 and t.bytes > 0 {
