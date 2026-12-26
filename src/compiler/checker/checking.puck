@@ -834,6 +834,9 @@ export enum Goes: u8 {
   /// The memory [Flow.from] became [Flow.to], which a [room] gave for it from the source at [Flow.by]. If that frees
   /// what it moves, no other view of it is one any more.
   replaced = 36
+  /// The same where [Flow.to] was not proved to have as many bytes: whatever the source is, others can get the end of
+  /// [Flow.from] now.
+  shrunk = 37
 }
 
 /// Where addresses go. The [node] that says so is only known where a view can leave its function.
@@ -924,6 +927,9 @@ export enum Does: u8 {
   /// was given back,
   late = 9
   lost = 10    /// or after what the view at [Told.into] showed was.
+  /// The block with the number that [Told.into] has was asked for in place of the block or the view at [Told.from], and
+  /// may lie where that does: who gives one of them back ends both.
+  grows = 11
 }
 export const has_given: u32 = 1 << 16
 /// The [Told.when] of what ends since a mark that the function made itself, as far as blocks that it was given took it.
@@ -948,7 +954,7 @@ export struct Told {
   during: bool = false
   /// Whether [from] is the place as it stands then, and not as it was when the function began. For [Does.drops],
   /// whether the memory that the view showed is over for whoever shows it: that is so of a struct without a source of
-  /// its own.
+  /// its own. For [Does.lost], whether what its elements show stays, as with [moved].
   anew: bool = false
   /// If that is so only for one of two results, 2 more than twice the number of that truth value in the result, and 1
   /// more if it has to hold, or else 0.
@@ -1301,6 +1307,8 @@ export struct Checking {
   returned: Lists.List(Returned)  /// What its statements have it give.
   exits: Lists.List(Exit)        /// Where its code leaves something.
   roomed: Lists.List(Roomed)     /// The structs and the rows of structs that lie in its frame or that it takes.
+  /// The addresses that a source gave for a block that it had given before, of no fewer elements than that has.
+  grown: Lists.List(u32)
   flows_at: u32                  /// The node that the [flows] are noted for now, or 0.
   widens: Lists.List(u32)        /// The sums that a wider type is still to come to.
   width_node: u32 = nowhere      /// Where the last search for a loss of bits found one.

@@ -1565,6 +1565,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.returned.count = 0
   c.exits.count = 0
   c.roomed.count = 0
+  c.grown.count = 0
   c.valued.count = 0
   c.typed.count = 0
   c.checks.count = 0
