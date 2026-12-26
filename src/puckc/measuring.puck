@@ -2308,6 +2308,7 @@ struct ToldCompared {
 struct ToldRow {
   name: [u8]
   cycles: [u8]        // Whether they are those of the core or were worked out from the time.
+  processor: i32      // The one that the thread stayed on, or -1.
   fits_model: bool    // Whether the model is that of this processor,
   is_far: bool?       // and whether it is more than a quarter from this row in both loops, beyond their spread.
   target: [u8]
@@ -2420,6 +2421,7 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
     value = ToldRow(
       name = row.name,
       cycles = if w.counts then "core" else "time",
+      processor = w.core,
       fits_model = w.fits,
       is_far = w.verdict_of(&row),
       target = if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both",

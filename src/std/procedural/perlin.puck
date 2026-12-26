@@ -84,10 +84,10 @@ positional fn heights3(w: u32x4, x: float32, y: float32, z: float32) -> float32x
   return (along3(w.x, x, y, z), along3(w.y, x - 1, y, z), along3(w.z, x, y - 1, z), along3(w.w, x - 1, y - 1, z))
 }
 
-// [value] with a place in the cell, `0..1`.
-positional fn height_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
+// [value] between the four corners [w], with a place in the cell, `0..1`.
+positional fn height_in(w: u32x4, at: Tx2) -> T where T in fixed64, float32 {
   let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
-  let h = heights2(Lattices.corners(on = on, x = cell.x, y = cell.y), x, y)
+  let h = heights2(w, x, y)
   let u = Noise.fade(x)
   return between(between(h.x, h.y, u), between(h.z, h.w, u), Noise.fade(y)) * T(plane)
 }
@@ -95,7 +95,7 @@ positional fn height_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T
 /// Returns Perlin noise in `-1..=1` at `cell + at`. The rounding of a `float32` may go beyond that.
 export fn value(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
   let there = (wrap(cell.x + Lattices.whole(at.x)), wrap(cell.y + Lattices.whole(at.y)))
-  return height_in(on, there, (Lattices.part(at.x), Lattices.part(at.y)))
+  return height_in(Lattices.corners(on = on, x = there.x, y = there.y), (Lattices.part(at.x), Lattices.part(at.y)))
 }
 
 property(seed: u32, cell: i32x2, at: fixed64x2) {
@@ -106,6 +106,40 @@ property(seed: u32, cell: i32x2, at: fixed64x2) {
 
 workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
   value(on = Lattices.Lattice(seed = seed), cell = cell, at = at)
+}
+
+/// Which way the four corners of a cell go, along x and along y.
+export struct Ways { easts: float32x4 norths: float32x4 }
+
+/// Returns the [Ways] of the cell ([x], [y]) of [on], for [value_between]. A shader that asks for the same cells at
+/// many places can keep them in two compute passes, and then neither hashes nor chooses anything for each place.
+export fn ways_of(on: Lattices.Lattice, x: i32, y: i32) -> Ways {
+  let w = Lattices.corners(on = on, x = x, y = y)
+  let a = Lattices.float_way2(w.x)
+  let b = Lattices.float_way2(w.y)
+  let c = Lattices.float_way2(w.z)
+  let d = Lattices.float_way2(w.w)
+  return Ways(easts = (a.x, b.x, c.x, d.x), norths = (a.y, b.y, c.y, d.y))
+}
+
+/// Returns [value] for shaders at the place [at], `0..1`, in the cell that has these [ways], to the bit.
+export fn value_between(ways: Ways, at: float32x2) -> float32 {
+  let (x, y) = at
+  let h = (x, x - 1, x, x - 1) * ways.easts + (y, y, y - 1, y - 1) * ways.norths
+  let u = Noise.fade(x)
+  return between(between(h.x, h.y, u), between(h.z, h.w, u), Noise.fade(y)) * float32(plane)
+}
+
+property(seed: u32, cell: i32x2, x: u16, y: u16) {
+  let on = Lattices.Lattice(seed = seed)
+  let at: float32x2 = (float32(x) / 65536, float32(y) / 65536)
+  let known = ways_of(on = on, x = cell.x, y = cell.y)
+  value_between(ways = known, at = at) == height_in(Lattices.corners(on = on, x = cell.x, y = cell.y), at)
+}
+
+workload(seed: u32, cell: i32x2, x: u16, y: u16) {
+  let known = ways_of(on = Lattices.Lattice(seed = seed), x = cell.x, y = cell.y)
+  value_between(ways = known, at = (float32(x) / 65536, float32(y) / 65536))
 }
 
 // [value_and_gradient] with a place in the cell. The directions blend as the heights do, and where the blend itself
@@ -252,12 +286,13 @@ property(seed: u32, cell: i32x3, x: u16, y: u16, z: u16) {
   let near = (float32(x) / 65536, float32(y) / 65536, float32(z) / 65536)
   let flat = (cell.x, cell.y)
   let least = float32(Noise.apart)
-  abs(float32(height_in(on, flat, (at.x, at.y))) - height_in(on, flat, (near.x, near.y))) < least
+  let flat_corners = Lattices.corners(on = on, x = flat.x, y = flat.y)
+  abs(float32(height_in(flat_corners, (at.x, at.y))) - height_in(flat_corners, (near.x, near.y))) < least
   abs(float32(height_in3(on, cell, at)) - height_in3(on, cell, near)) < least
   let a = slopes_in3(on, cell, at)
   let b = slopes_in3(on, cell, near)
   abs(float32(a.y) - b.y) < least and abs(float32(a.z) - b.z) < least and abs(float32(a.w) - b.w) < least
-  height_in(on, flat, (0float32, 0)) == 0 and height_in3(on, cell, (0float32, 0, 0)) == 0
+  height_in(flat_corners, (0float32, 0)) == 0 and height_in3(on, cell, (0float32, 0, 0)) == 0
 }
 
 // With a mask the picture comes again after so many cells, on each side by itself.

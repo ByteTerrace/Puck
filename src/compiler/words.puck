@@ -881,7 +881,7 @@ positional fn begun_before(source: [u8], at: u32, told: u32) -> u32 {
 // something is read again, scalar by scalar, from the one that was begun where it starts.
 positional fn prescan(source: [u8], book: &Said.Book) {
   let n = length(source)
-  var at = Utf8.past_ascii(bytes = source, from = 0)
+  var at = Utf8.ascii_front(source)
   if n < Utf8.before + Utf8.size_of_block {
     let _ = tell_scalars(source, &book, at, u32(n))
     return

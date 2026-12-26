@@ -239,19 +239,24 @@ so long that the time of a row is not enough for all places has fewer of them, a
 row is far from the model (`*`, and `is_far` in JSON) only if both loops are more than a quarter off by more than that
 spread. `fits_model` in JSON only says that the model is that of this processor.
 
-The thread stays on one processor and counts the cycles of the core with `rdpru`, which a change of frequency does not
-move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown away if the
-system says that the thread did not run all the time or was moved, or if the core changed its frequency in it, and the
-command says how many. No counter of a thread shows that the other thread of its core works, and the same code then
-takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample goes if
-that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth more than
-that of the rows before. The time-stamp counter shows no change of frequency, and a slower core looks there like one
-that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took the
-same before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
+The pages that the system gives move a call too, and no address shows it: a load can wait for a store to another page
+at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
+shows how much that is on a processor. A row whose places lie far apart is worth another run.
+
+The thread stays on one processor. Where the cores are of several kinds that is one of the fastest kind, on Windows
+only, and `processor` in JSON says which one it was. It counts the cycles of the core with `rdpru`, which a change of
+frequency does not move. Elsewhere, or with `--tsc`, it counts the time-stamp counter, which is time. A sample is thrown
+away if the system says that the thread did not run all the time or was moved, or if the core changed its frequency in
+it, and the command says how many. No counter of a thread shows that the other thread of its core works, and the same
+code then takes up to twice the cycles. So a loop of calls that do nothing runs before and after each sample. A sample
+goes if that took a thirty-second more than at its calmest in the row, and a whole row if its calmest took an eighth
+more than that of the rows before. The time-stamp counter shows no change of frequency, and a slower core looks there
+like one that shares. So with that counter a sample may have beside it a loop that took up to an eighth more, if it took
+the same before and after. Each round takes every loop twice in a drawn order. So the two passes tell how far a function
 is from itself, and two functions meet the same cases in the same pass. Their difference is the middle one of these
-pairs at each place and the mean of that over the places, between two numbers that say how far these are apart. With
-one place they are those that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval holds 0,
-where the first function is as far from itself in the two passes, where fewer than eight pairs are left, or where the
+pairs at each place and the mean of that over the places, between two numbers that say how far these are apart. With one
+place they are those that the middle of 95 of 100 such draws lies in. Nobody can tell where that interval holds 0, where
+the first function is as far from itself in the two passes, where fewer than eight pairs are left, or where the
 difference is under 0.9 cycles or a hundredth.
 
 On Linux it also says how many instructions a call ran, how many jumps, how many of these the processor guessed wrong,
