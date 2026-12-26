@@ -18,6 +18,7 @@ module Edited
 import Arenas
 import Emptied
 import Evaluator
+import Growable
 import Holders
 import Lists
 import Pir
@@ -1153,9 +1154,28 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     set_part(&f, part, span)
     end = max(end, wrap(span.at + span.count))
   }
-  // The memory behind them stays with the list, which soon grows there again. Given back, it would end the views of each
-  // copy of the module for the checker, which does not know that only the [Code.holder] comes here.
+  // The memory behind them stays with the list, which soon grows there again. [give_back] has it go.
   list.truncate(end)
+}
+
+/// Gives the memory that the lists of code of [m] have beyond what they hold back to the system, if [m] is the
+/// [Code.holder]. That is for when a pass is over, as the next one takes some of it again. It ends every view of the
+/// code of [m], and of any copy of it.
+export positional fn give_back(c: &Code, m: &Pir.Module) {
+  if not c.holder.is(&m) { return }
+  shorten(&c, &m.steps)
+  shorten(&c, &m.values)
+  shorten(&c, &m.regions)
+  shorten(&c, &m.operands)
+  shorten(&c, &m.numbers)
+  shorten(&c, &m.distances)
+  shorten(&c, &m.fillers)
+  shorten(&c, &m.names)
+}
+
+positional fn shorten(c: &Code, list: &Lists.List(T)) where T in zeroed {
+  let stays = Growable.shrink_room(block = list.memory, count = list.count, from = &c.rows.from)
+  list = Lists.List(memory = stays, count = u32(min(list.count, length(stays))))
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass
