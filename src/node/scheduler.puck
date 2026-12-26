@@ -144,6 +144,8 @@ struct World {
   fell: bool       // It did so because the newer one failed to restore.
   spent: u64       // Nanoseconds that the ticks of a counted run took in the world's own code, and the most of one.
   slowest: u64
+  sealing: u64     // Nanoseconds that it took to seal the last input, and to run the last tick with all around it.
+  took: u64
   unwhole: bool    // A required local save file was missing or failed digest verification.
   refused: bool    // Startup failed for a reason other than a missing or corrupt save.
   lost: bool       // No valid save exists for this world, independent of the current release.
@@ -246,8 +248,8 @@ state {
   played: bool = false             // True once a world has ticked in this run.
   ticking: [u32 in 0..worlds_most; worlds_most] = 0  // The worlds that are due at an instant.
   turns: [Turn; worlds_most] = 0  // Room to put worlds in order, for the thread that ticks.
-  cores: u64 = 1   // Threads that run the ticks of an instant.
-  took: u64 = never  // Nanoseconds that the ticks of the last instant would have taken on one core, about.
+  order: [u64; worlds_most] = 0  // The places of [ticking] from the longest tick to the shortest, and room for that.
+  order_room: [u64; worlds_most] = 0
   instants: u64 = 0  // How many a counted run had, and the nanoseconds that all took, with everything around the ticks.
   spent: u64 = 0
   worked: u64 = 0  // Nanoseconds that the instants since [weighed] (a host timestamp) took.
@@ -334,8 +336,6 @@ const helper_stack: u64 = 1048576
 const save_every: u64 = 60000000000
 // Healthy uptime (ns) required before calling ready when every boot world lacks a valid save (`spec/release.md` §4).
 const proof: u64 = 5000000000
-// Nanoseconds that the ticks of an instant take at least on one core for helpers to join. Waking them takes some 10 µs.
-const worth_waking: u64 = 50000
 const never: u64 = 0xffffffffffffffff
 const most_late: u64 = 250000000   // Nanoseconds that a world may be behind before the worlds stop catching up.
 const nowhere: u64 = 0xffffffffffffffff
@@ -1918,6 +1918,12 @@ positional fn put_answers(line: &Texts.Writer, node: &State, w: &World) {
 // the input empty if it does not fit the plan.
 positional fn seal_world(host: Host, node: &State, i: u32) {
   let w = &node.worlds[node.ticking[min(i, worlds_most - 1)]]
+  let began = host.now_ns()
+  seal(host, &node, &w)
+  w.sealing = sat(host.now_ns() - began)
+}
+
+positional fn seal(host: Host, node: &State, w: &World) {
   let t = wrap(w.tick + 1)
   let g = &w.generations[w.current]
   let k = &view_from_pointer(&[Kit], kit(&g), 1)[0]
@@ -2128,11 +2134,13 @@ positional fn is_played(host: Host, node: &State, w: &World) -> bool {
   return true
 }
 
-// Runs the next tick of the world at place i of node.ticking on the input that seal_world sealed, beside the ticks of
+// Runs the next tick of the world that node.order has at place i on the input that seal_world sealed, beside the ticks of
 // other worlds. It changes that world alone, and leaves what follows from it to end_tick.
 positional fn tick_world(host: Host, node: &State, i: u32) {
-  let w = &node.worlds[node.ticking[min(i, worlds_most - 1)]]
+  let began = host.now_ns()
+  let w = &node.worlds[node.ticking[node.order[min(i, worlds_most - 1)] & (worlds_most - 1)]]
   w.fault = compute(host, &w)
+  w.took = sat(host.now_ns() - began)
   w.asks = w.fault == 0 and w.is_asking()
 }
 
@@ -3082,20 +3090,27 @@ positional fn free_gone(host: Host, node: &State) {
 
 // Seals the inputs of the count worlds of node.ticking and runs their ticks. Every input is sealed before any tick, as
 // ports read the states of the other worlds (`spec/input.md` §5). Nothing else ties one world to another, so they go side
-// by side if together they take longer than it takes to wake the helpers.
+// by side where that is worth it by what each took last. The longest tick begins first, on this thread: one that came to it
+// last would hold up all others.
 positional fn run_instant(host: Host, node: &State, count: u32 in 0..=worlds_most) {
-  let began = host.now_ns()
-  let wide = count > 1 and node.took >= worth_waking
-  if wide {
-    host.each(count = count, target = address(seal_world), host = host, own = address(node))
-    host.each(count = count, target = address(tick_world), host = host, own = address(node))
-  } else {
-    for i in 0..count { seal_world(host, &node, i) }
-    for i in 0..count { tick_world(host, &node, i) }
+  var sealing: u64 = 0
+  var ticks: u64 = 0
+  var longest: u64 = 0
+  for i in 0..count {
+    let w = &node.worlds[node.ticking[i]]
+    let took = min(w.took, most_weighed)
+    node.order[i] = (sat(most_weighed - took) * worlds_most) | i
+    sat(sealing += w.sealing)
+    longest = max(longest, took)
+    sat(ticks += took)
   }
-  let took = sat(host.now_ns() - began)
-  node.took = if wide then sat(took * min(node.cores, u64(count))) else took
+  if count > 1 { Sorts.sort(items = node.order[0..count], room = node.order_room) }
+  let own = address(node)
+  host.each(count = count, rest = sealing, target = address(seal_world), host = host, own = own)
+  host.each(count = count, rest = sat(ticks - longest), target = address(tick_world), host = host, own = own)
 }
+// Nanoseconds as which a longer tick counts, so that [State.order] has room for them beside the place.
+const most_weighed: u64 = 1 << 40
 
 // Runs the due ticks of all worlds in the order of their times, up to 8 instants per turn to prevent starvation. Seals
 // every input of an instant before any of its ticks, because ports read the other worlds' arenas (`spec/input.md` §5).
@@ -3944,7 +3959,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
   }
   // As many as the launcher sees fit. Without any, a tick runs its loops alone. The launcher has 16 places for threads that
   // run the code of worlds: those of the helpers, that of the thread that ticks, and the worker's.
-  node.cores = u64(host.team(helpers = 14, stack = helper_stack)) + 1
+  let _ = host.team(helpers = 14, stack = helper_stack)
   host.seal()
   return ""
 }

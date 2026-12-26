@@ -33,6 +33,8 @@ const leave: u64 = 50000
 const worth_waking: u32 = 4
 // A longer loop gets a helper for each so many ranges. At 80 us that Zen 4 took 79 us with 2, 84 with 4 and 102 with 8.
 const ranges_each: u32 = 2
+// Nanoseconds of a range, by which calls ([each]) are weighed as loops are.
+const range: u64 = 5000
 
 // Near the end of a loop a claim takes this part of a range, once only so many ranges are left for each thread. The loop
 // ends with its last range, and a core of a slower kind, or one that shares, takes twice as long for a whole one: the
@@ -210,10 +212,15 @@ positional fn tell_of(w: &Texts.Writer, of: &Spent, kind: [u8]) {
 }
 
 /// Runs [target] with [host], [own] and each number below [count], one after another on each of the threads, and
-/// returns once all have returned. They run in no protected call of their own.
-export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
+/// returns once all have returned. They run in no protected call of their own, and the threads take them from 0 on, so
+/// put the longest first. All others take [rest] nanoseconds together, about. As with a loop, that decides who runs
+/// them: this thread alone, it and those that look out, or also some that sleep.
+export fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
   let c = &Calls(address(calls))
-  if Loop(address(loop)).helpers == 0 or count < 2 or atomic_exchange(u32, address(c.taken), 1) != 0 {
+  let is_short = rest < u64(worth_waking - 1) * range
+  let lookers = if Loop(address(loop)).helpers == 0 then 0 else seen(address(looking))
+  let is_alone = Loop(address(loop)).helpers == 0 or count < 2 or rest < range or (is_short and lookers == 0)
+  if is_alone or atomic_exchange(u32, address(c.taken), 1) != 0 {
     for i in 0..count { one(at = target, host = host, own = own, i = i) }
     return
   }
@@ -221,11 +228,17 @@ export fn each(count: u32, target: ptr, host: ptr, own: ptr) {
   c.host = host
   c.own = own
   c.count = count
-  store(u64, address(next_call), 0)
+  store(u64, address(next_call), 1)
   atomic_add(u32, address(calls_open), 1)
   let r = &Round(address(round))
   atomic_add(u32, address(r.open), 2)
-  if seen(address(r.asleep)) != 0 { Os.wake(at = address(r.open), count = count - 1) }
+  if not is_short {
+    let useful = min(sat(rest / (u64(ranges_each) * range) + 1), u64(count - 1))
+    let wanted = min(sat(u32(useful) - lookers), seen(address(r.asleep)))
+    if wanted != 0 { Os.wake(at = address(r.open), count = wanted) }
+  }
+  // The longest is for this thread: a helper that takes it at once may be on a core of a slower kind.
+  one(at = target, host = host, own = own, i = 0)
   take_calls()
   atomic_add(u32, address(calls_open), 1)
   // As in [split]: a helper that comes in after this finds nothing to take.
