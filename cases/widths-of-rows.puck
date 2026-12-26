@@ -4,6 +4,8 @@
 raw module WidthsOfRows
 
 const most: u32 = 140
+const longest: u32 = 1025
+const room: u32 = longest + 40
 const forms: u32 = 10
 
 // Numbers around the ends of all types, and others.
@@ -59,21 +61,22 @@ positional fn one_u8(how: u32 in 0..forms, was: u8, x: T, deep: u32 in 0..2) -> 
 }
 
 fn holds_u8(
-  to: &[u8; most],
-  from: &[T; most],
+  to: &[u8; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([u8; most])
-  for i in 0..most {
+  let was = stack([u8; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(u8(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_u8(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -82,15 +85,15 @@ fn holds_u8(
   return true
 }
 
-fn from_all_u8(to: &[u8; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_u8(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_u8(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_u8(to: &[u8; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_u8(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_u8(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of i8
@@ -130,21 +133,22 @@ positional fn one_i8(how: u32 in 0..forms, was: i8, x: T, deep: u32 in 0..2) -> 
 }
 
 fn holds_i8(
-  to: &[i8; most],
-  from: &[T; most],
+  to: &[i8; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([i8; most])
-  for i in 0..most {
+  let was = stack([i8; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(i8(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_i8(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -153,15 +157,15 @@ fn holds_i8(
   return true
 }
 
-fn from_all_i8(to: &[i8; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_i8(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_i8(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_i8(to: &[i8; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_i8(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_i8(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of u16
@@ -202,21 +206,22 @@ positional fn one_u16(how: u32 in 0..forms, was: u16, x: T, deep: u32 in 0..2) -
 }
 
 fn holds_u16(
-  to: &[u16; most],
-  from: &[T; most],
+  to: &[u16; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([u16; most])
-  for i in 0..most {
+  let was = stack([u16; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(u16(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_u16(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -225,15 +230,15 @@ fn holds_u16(
   return true
 }
 
-fn from_all_u16(to: &[u16; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_u16(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_u16(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_u16(to: &[u16; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_u16(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_u16(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of i16
@@ -274,21 +279,22 @@ positional fn one_i16(how: u32 in 0..forms, was: i16, x: T, deep: u32 in 0..2) -
 }
 
 fn holds_i16(
-  to: &[i16; most],
-  from: &[T; most],
+  to: &[i16; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([i16; most])
-  for i in 0..most {
+  let was = stack([i16; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(i16(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_i16(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -297,15 +303,15 @@ fn holds_i16(
   return true
 }
 
-fn from_all_i16(to: &[i16; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_i16(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_i16(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_i16(to: &[i16; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_i16(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_i16(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of u32
@@ -346,21 +352,22 @@ positional fn one_u32(how: u32 in 0..forms, was: u32, x: T, deep: u32 in 0..2) -
 }
 
 fn holds_u32(
-  to: &[u32; most],
-  from: &[T; most],
+  to: &[u32; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([u32; most])
-  for i in 0..most {
+  let was = stack([u32; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(u32(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_u32(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -369,15 +376,15 @@ fn holds_u32(
   return true
 }
 
-fn from_all_u32(to: &[u32; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_u32(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_u32(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_u32(to: &[u32; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_u32(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_u32(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of i32
@@ -418,21 +425,22 @@ positional fn one_i32(how: u32 in 0..forms, was: i32, x: T, deep: u32 in 0..2) -
 }
 
 fn holds_i32(
-  to: &[i32; most],
-  from: &[T; most],
+  to: &[i32; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([i32; most])
-  for i in 0..most {
+  let was = stack([i32; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(i32(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_i32(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -441,15 +449,15 @@ fn holds_i32(
   return true
 }
 
-fn from_all_i32(to: &[i32; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_i32(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_i32(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_i32(to: &[i32; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_i32(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_i32(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of u64
@@ -490,21 +498,22 @@ positional fn one_u64(how: u32 in 0..forms, was: u64, x: T, deep: u32 in 0..2) -
 }
 
 fn holds_u64(
-  to: &[u64; most],
-  from: &[T; most],
+  to: &[u64; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([u64; most])
-  for i in 0..most {
+  let was = stack([u64; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(u64(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_u64(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -513,15 +522,15 @@ fn holds_u64(
   return true
 }
 
-fn from_all_u64(to: &[u64; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_u64(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_u64(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_u64(to: &[u64; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_u64(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_u64(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
 // ---- To rows of i64
@@ -562,21 +571,22 @@ positional fn one_i64(how: u32 in 0..forms, was: i64, x: T, deep: u32 in 0..2) -
 }
 
 fn holds_i64(
-  to: &[i64; most],
-  from: &[T; most],
+  to: &[i64; room],
+  from: &[T; room],
   how: u32 in 0..forms,
-  n: u32 in 0..=100,
+  n: u32 in 0..=longest,
   seed: u64,
 ) -> bool where T in integer {
-  let was = stack([i64; most])
-  for i in 0..most {
+  let was = stack([i64; room])
+  let used = n + 40
+  for i in 0..used {
     to[i] = wrap(i64(drawn(seed, i)))
     was[i] = to[i]
     from[i] = wrap(T(drawn(~seed, i)))
   }
   let at = u32(seed & 31)
   run_i64(how = how, to = &to[at..at + n], from = from[7..7 + n], deep = 1)
-  for i in 0..most {
+  for i in 0..used {
     let is_in = i >= at and i < at + n
     let k = sat(i - at)
     let of = if how == 3 then sat(sat(n - 1) - k) else k
@@ -585,26 +595,35 @@ fn holds_i64(
   return true
 }
 
-fn from_all_i64(to: &[i64; most], how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) -> bool {
-  return holds_i64(to = &to, from = stack([u8; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([i8; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([u16; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([i16; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([u32; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([i32; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([u64; most]), how = how, n = n, seed = seed)
-      and holds_i64(to = &to, from = stack([i64; most]), how = how, n = n, seed = seed)
+fn from_all_i64(to: &[i64; room], how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return holds_i64(to = &to, from = stack([u8; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([i8; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([u16; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([i16; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([u32; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([i32; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([u64; room]), how = how, n = n, seed = seed)
+      and holds_i64(to = &to, from = stack([i64; room]), how = how, n = n, seed = seed)
 }
 
-property(how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) {
-  from_all_u8(to = stack([u8; most]), how = how, n = n, seed = seed)
-  from_all_i8(to = stack([i8; most]), how = how, n = n, seed = seed)
-  from_all_u16(to = stack([u16; most]), how = how, n = n, seed = seed)
-  from_all_i16(to = stack([i16; most]), how = how, n = n, seed = seed)
-  from_all_u32(to = stack([u32; most]), how = how, n = n, seed = seed)
-  from_all_i32(to = stack([i32; most]), how = how, n = n, seed = seed)
-  from_all_u64(to = stack([u64; most]), how = how, n = n, seed = seed)
-  from_all_i64(to = stack([i64; most]), how = how, n = n, seed = seed)
+fn all_agree(how: u32 in 0..forms, n: u32 in 0..=longest, seed: u64) -> bool {
+  return from_all_u8(to = stack([u8; room]), how = how, n = n, seed = seed)
+      and from_all_i8(to = stack([i8; room]), how = how, n = n, seed = seed)
+      and from_all_u16(to = stack([u16; room]), how = how, n = n, seed = seed)
+      and from_all_i16(to = stack([i16; room]), how = how, n = n, seed = seed)
+      and from_all_u32(to = stack([u32; room]), how = how, n = n, seed = seed)
+      and from_all_i32(to = stack([i32; room]), how = how, n = n, seed = seed)
+      and from_all_u64(to = stack([u64; room]), how = how, n = n, seed = seed)
+      and from_all_i64(to = stack([i64; room]), how = how, n = n, seed = seed)
+}
+
+property(how: u32 in 0..forms, n: u32 in 0..=100, seed: u64) { all_agree(how = how, n = n, seed = seed) }
+
+// One more than where loops begin to take several blocks at a time.
+example {
+  for block: u32 in 0..4 {
+    for how in 0..forms { all_agree(how = how, n = (128u32 << block) + 1, seed = 5 + block) }
+  }
 }
 
 // Three widths in one turn, sums in a wider type than the numbers have, and products that 8 bits do not hold.

@@ -1,25 +1,28 @@
-/// Raw loops over two rows of numbers of different widths that share memory, one or both of them going back: a loop by
-/// lanes has to ask first whether they are apart, each row with the bytes of its own. The same turns one after the
-/// other, each a call, say what is right.
-raw module RowsOfTwoWidthsThatMeet
+/// Loops over two rows of numbers of different widths that share memory, one or both of them going back: two parts of
+/// one row of bytes, from which safe code reads numbers of any width. A loop by lanes has to ask first whether they are
+/// apart, each row with the bytes of its own. The same turns one after the other, each a call, say what is right.
+module RowsOfTwoWidthsThatMeet
 
-const all: u32 = 512
+const most: u32 = 1030
+const part: u32 = 4 * most
+const all: u32 = part + 4400
 const forms: u32 = 4
 
-fn cut_back(to: ptr, from: ptr, n: u32 in 0..=64) {
-  for i in 0..n { store(u8, to + (n - 1 - i), wrap(u8(load(u32, from + 4 * (n - 1 - i))))) }
+fn cut_back(to: &[u8; part], from: [u8; part], n: u32 in 0..=most) {
+  for i in 0..n { to[n - 1 - i] = wrap(u8(load(u32, from[4 * (n - 1 - i)..]))) }
 }
-fn cut_across(to: ptr, from: ptr, n: u32 in 0..=64) {
-  for i in 0..n { store(u8, to + (n - 1 - i), wrap(u8(load(u32, from + 4 * i)))) }
+fn cut_across(to: &[u8; part], from: [u8; part], n: u32 in 0..=most) {
+  for i in 0..n { to[n - 1 - i] = wrap(u8(load(u32, from[4 * i..]))) }
 }
-fn widened_back(to: ptr, from: ptr, n: u32 in 0..=64) {
-  for i in 0..n { store(u32, to + 4 * (n - 1 - i), u32(load(u8, from + (n - 1 - i)))) }
+fn widened_back(to: &[u8; part], from: [u8; part], n: u32 in 0..=most) {
+  for i in 0..n { store(u32, to[4 * (n - 1 - i)..], u32(from[n - 1 - i])) }
 }
-fn widened_across(to: ptr, from: ptr, n: u32 in 0..=64) {
-  for i in 0..n { store(u32, to + 4 * (n - 1 - i), u32(load(u8, from + i))) }
+fn widened_across(to: &[u8; part], from: [u8; part], n: u32 in 0..=most) {
+  for i in 0..n { store(u32, to[4 * (n - 1 - i)..], u32(from[i])) }
 }
 
-fn in_lanes(how: u32 in 0..forms, to: ptr, from: ptr, n: u32 in 0..=64, deep: u32 in 0..2) depth deep + 1 {
+fn in_lanes(how: u32 in 0..forms, to: &[u8; part], from: [u8; part], n: u32 in 0..=most, deep: u32 in 0..2) depth deep
+    + 1 {
   if deep > 0 {
     in_lanes(how = how, to = to, from = from, n = n, deep = deep - 1)
     return
@@ -33,34 +36,63 @@ fn in_lanes(how: u32 in 0..forms, to: ptr, from: ptr, n: u32 in 0..=64, deep: u3
 }
 
 // One turn: the number [k] of [to] from the number [j] of [from].
-fn once(how: u32 in 0..forms, to: ptr, from: ptr, k: u32 in 0..64, j: u32 in 0..64, deep: u32 in 0..2) depth deep + 1 {
+fn once(
+  how: u32 in 0..forms,
+  to: &[u8; part],
+  from: [u8; part],
+  k: u32 in 0..most,
+  j: u32 in 0..most,
+  deep: u32 in 0..2,
+) depth deep + 1 {
   if deep > 0 {
     once(how = how, to = to, from = from, k = k, j = j, deep = deep - 1)
   } else if how < 2 {
-    store(u8, to + k, wrap(u8(load(u32, from + 4 * j))))
+    to[k] = wrap(u8(load(u32, from[4 * j..])))
   } else {
-    store(u32, to + 4 * k, u32(load(u8, from + j)))
+    store(u32, to[4 * k..], u32(from[j]))
   }
 }
 
-property(how: u32 in 0..forms, n: u32 in 0..=64, to: u32 in 0..=256, from: u32 in 0..=256, seed: u32) {
+fn agree(how: u32 in 0..forms, n: u32 in 0..=most, to: u32 in 0..=4400, from: u32 in 0..=4400, seed: u32) -> bool {
   let one = stack([u8; all])
   let other = stack([u8; all])
-  for i in 0..all {
-    one[i] = wrap(u8(wrap((seed + i) * 0x9E3779B1) >> 24))
+  // The bytes that either row can reach, and some behind them.
+  let used = min(max(to, from) + 4 * n + 64, all)
+  for i in 0..used {
+    one[i] = wrap(u8(wrap(wrap(seed + i) * 0x9E3779B1) >> 24))
     other[i] = one[i]
   }
-  in_lanes(how = how, to = address(one) + to, from = address(one) + from, n = n, deep = 1)
+  in_lanes(how = how, to = &one[to..to + part], from = one[from..from + part], n = n, deep = 1)
   for i in 0..n {
     let k = n - 1 - i
     once(
       how = how,
-      to = address(other) + to,
-      from = address(other) + from,
+      to = &other[to..to + part],
+      from = other[from..from + part],
       k = k,
       j = if how % 2 == 0 then k else i,
       deep = 1,
     )
   }
-  all(for i in 0..all { one[i] == other[i] })
+  return all(for i in 0..all { one[i] == other[i] })
+}
+
+property(how: u32 in 0..forms, n: u32 in 0..=64, to: u32 in 0..=256, from: u32 in 0..=256, seed: u32) {
+  agree(how = how, n = n, to = to, from = from, seed = seed)
+}
+
+// From 128 turns on a loop takes four blocks at a time, and others from 256, 512 or 1,024. The rows are apart, touch at
+// one end or the other, or lie a little beside each other.
+example {
+  for block: u32 in 0..4 {
+    let n = (128u32 << block) + 1
+    for how in 0..forms {
+      agree(how = how, n = n, to = 0, from = 4 * n, seed = n)
+      agree(how = how, n = n, to = 4 * n, from = 0, seed = n)
+      agree(how = how, n = n, to = 4 * n - 1, from = 0, seed = n)
+      agree(how = how, n = n, to = n - 1, from = 0, seed = n)
+      agree(how = how, n = n, to = 0, from = n - 1, seed = n)
+      agree(how = how, n = n, to = 33, from = 0, seed = n)
+    }
+  }
 }
