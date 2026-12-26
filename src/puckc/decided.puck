@@ -2,6 +2,7 @@
 /// what the price model says of either side. `puckc measure --decisions` reads the same lines of JSON.
 module Decided
 import Columns
+import Commands
 import Excerpts
 import Inliner
 import Json
@@ -78,7 +79,8 @@ positional fn number(thousandths: u64) -> fixed64? {
 
 positional fn told(cost: Weavings.Cost) -> Told {
   if not cost.is_known { return Told(bytes = cost.bytes) }
-  return Told(usual = number(cost.usual), longest = number(cost.longest), bytes = cost.bytes)
+  let longest: fixed64? = if cost.longest == 0 then none else number(cost.longest)
+  return Told(usual = number(cost.usual), longest = longest, bytes = cost.bytes)
 }
 
 /// Does `prices --weave --each` with the words behind `prices`. Returns the exit code.
@@ -86,6 +88,7 @@ export positional fn list(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_upper = false
   var is_json = false
   var is_opposed = false
+  var is_longest = false
   var margin: u64 = margins[0]
   let asks = stack(Lists.List(Asked))
   let paths = stack(Lists.List(Shell.Path))
@@ -105,6 +108,8 @@ export positional fn list(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       is_upper = true
     } else if one == "--json" {
       is_json = true
+    } else if one == "--longest" {
+      is_longest = true
     } else if one == "--opposed" {
       is_opposed = true
     } else if (one[0..2] else "") == "--" {
@@ -160,7 +165,7 @@ export positional fn list(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         or any(for file in files.used() { m.shown(file.text) == from })
     if not is_asked { continue }
     let first = all.count
-    Weavings.run(&s, k, &s.system()[0], is_upper, &all)
+    Weavings.run(&s, k, Commands.crew(&m), is_upper, is_longest, &all)
     for one in (all.used()[first..] else []) {
       if is_opposed and not Weavings.is_opposed(one, margin) { continue }
       let line = Line(

@@ -199,8 +199,9 @@ All other calls stay where the limits have them. A call that is to stay does so 
 function brings along that goes in is left to the limits. The program is that of one block, so a function is called
 from fewer places than in a large one, and `once` and `growth` let more in there. The bytes are those of that program: a
 large one has a copy for each caller. A decision has no price where the block has none, and one that the code itself
-asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
-steps together, and at least 64, so its price can differ a little from the board's.
+asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take a million
+steps together, and at least 16, so its price can differ a little from the board's. `--longest` finds the longest times
+too, which takes as long as all else.
 
 The list is of the limits alone. In a program the model then [puts more in](../../spec/plan.md#functions-inside-of-others),
 which every other price and `measure` have too, but not `measure` with `--inside`, `--apart` or `--decisions`. With

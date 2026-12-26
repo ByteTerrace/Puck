@@ -92,8 +92,8 @@ export struct Note {
 
 /// For who weighs a decision of the limits against its opposite: the calls of the function [callee] in the function
 /// [caller], both by name, that go to [side], whatever the limits say. Those that are to stay do so in each copy of the
-/// caller too. All other calls go where [others] has them, so that one decision changes alone. No program is made with
-/// one.
+/// caller too. All other calls go where [others] has them, so that one decision changes alone: the notes that the same
+/// module gave without an order. Whoever has none leaves that to be found out. No program is made with one.
 export struct Order {
   caller: [u8] = ""
   callee: [u8] = ""

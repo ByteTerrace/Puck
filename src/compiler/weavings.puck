@@ -3,10 +3,14 @@
 /// other calls stay where the limits have them.
 ///
 /// A decision is about all calls of one function in one other. The program is that of the block alone, so a function
-/// can have fewer calls there than in a program with more in it, and [Inliner.Limit.once] decides more often.
-module Weavings
+/// can have fewer calls there than in a program with more in it, and [Inliner.Limit.once] decides more often./// For
+/// each decision the program is made and priced once more, on as many threads as there are. The other calls are known
+/// from the first time, and the cases that count the branches and loops are few.
+raw module Weavings
+import Arenas
 import Checking
 import Cores
+import Crews
 import Edited
 import Inliner
 import Interpreter
@@ -99,6 +103,7 @@ positional fn price(
   from: &Workloads.Cases,
   call: u32,
   upper: bool,
+  longest: bool,
   order: &Inliner.Order,
   room: &Supplies.Supply,
   notes: &Lists.List(Decision),
@@ -135,7 +140,7 @@ positional fn price(
           b.cost.tell(passed)
           to.usual = in_cycles(b.counted(call, false, 0), b.core)
           to.is_known = b.mark() == .counted and to.usual != greatest(u64)
-          to.longest = max(to.usual, in_cycles(b.counted(call, true, 0), b.core))
+          if longest { to.longest = max(to.usual, in_cycles(b.counted(call, true, 0), b.core)) }
           for one in b.linked.functions.used() { to.bytes = sat(to.bytes + length(one.piece.bytes)) }
         }
       }
@@ -149,8 +154,8 @@ positional fn price(
 
 // The steps that the cases of a block may take together, and how few cases say enough. Each decision runs them again,
 // and a block that sorts long rows would take minutes.
-const most_steps: u64 = 1 << 22
-const few_cases: u32 = 64
+const most_steps: u64 = 1 << 20
+const few_cases: u32 = 16
 
 // Leaves so many of the cases [from], from the first on, that the function [f] of [m] takes no more than [most_steps].
 positional fn shorten(m: &Pir.Module, r: &Supplies.Supply, f: u32, from: &Workloads.Cases) {
@@ -171,14 +176,100 @@ positional fn in_cycles(picoseconds: u64, core: Cores.Core) -> u64 {
   return wrap(u64(min(u128(picoseconds) * core.cycles * 1000 / max(core.picoseconds, 1), 1 << 62)))
 }
 
+// ---- On several threads
+
+// What is priced with the calls of [caller] and [callee] on [side], and what came of it.
+struct Asked { caller: [u8] callee: [u8] side: Inliner.Side cost: Cost = Cost() }
+
+// What the threads share: the module of a block with its cases, which stay as they are, and what is still to be priced.
+struct Shared {
+  whole: ptr
+  from: ptr
+  others: ptr
+  asked: ptr
+  crew: Crews.Crew
+  notes: u32
+  count: u32
+  call: u32
+  next: u32
+  upper: bool
+  longest: bool
+}
+
+struct Pricer { shared: ptr }
+
+const most: u32 = 1 << 24
+
+fn price_some(given: ptr) -> u32 {
+  let s = &view_from_pointer(&[Shared], view_from_pointer(&[Pricer], given, 1)[0].shared, 1)[0]
+  let whole = &view_from_pointer(&[Pir.Module], s.whole, 1)[0]
+  let from = &view_from_pointer(&[Workloads.Cases], s.from, 1)[0]
+  let all = view_from_pointer(&[Asked], s.asked, min(s.count, most))
+  let others = view_from_pointer([Inliner.Note], s.others, min(s.notes, most))
+  let by = &Crews.system(s.crew)[0]
+  while true bound most {
+    let one = &all[atomic_add(u32, address(s.next), 1)] else { break }
+    let order = stack(Inliner.Order)
+    order.caller = one.caller
+    order.callee = one.callee
+    order.side = one.side
+    order.others = others
+    let nothing = stack(Lists.List(Decision))
+    let room = stack(Supplies.Supply)
+    let _ = price(&by, &whole, &from, s.call, s.upper, s.longest, &order, &room, &nothing, &one.cost)
+  }
+  return 0
+}
+
+// Prices [asked] on the threads of [crew].
+positional fn price_asked(
+  crew: Crews.Crew,
+  whole: &Pir.Module,
+  from: &Workloads.Cases,
+  call: u32,
+  upper: bool,
+  longest: bool,
+  others: [Inliner.Note],
+  asked: &[Asked],
+) {
+  let arena = stack(Arenas.Arena)
+  if length(asked) == 0 or not arena.open(by = &Crews.system(crew)[0], first = 1 << 20) { return }
+  let shared = arena.take(size(Shared))
+  if shared != null {
+    let s = &view_from_pointer(&[Shared], shared, 1)[0]
+    s.whole = address(whole)
+    s.from = address(from)
+    s.others = address(others)
+    s.asked = address(asked)
+    s.crew = crew
+    s.notes = u32(min(length(others), most))
+    s.count = u32(min(length(asked), most))
+    s.call = call
+    s.upper = upper
+    s.longest = longest
+    let room = stack(Supplies.Supply)
+    room.open(&arena.source)
+    let all = stack(Lists.List(u64))
+    for _ in 0..min(crew.cores, s.count) {
+      let at = arena.take(size(Pricer))
+      if at == null { break }
+      view_from_pointer(&[Pricer], at, 1)[0].shared = shared
+      room.push(&all, u64(at))
+    }
+    Crews.run(crew, address(price_some), all.used())
+  }
+  arena.close()
+}
+
 // Puts the decisions for the block [test] behind [to].
 positional fn decide(
   s: &Sessions.Session,
   at: u32,
   c: &Checking.Checking,
   test: Checking.Test,
-  by: &Pages.System,
+  crew: Crews.Crew,
   upper: bool,
+  longest: bool,
   function: [u8],
   block: [u8],
   to: &Lists.List(Decision),
@@ -202,12 +293,16 @@ positional fn decide(
   let first = to.count
   let noting = stack(Inliner.Order)
   noting.is_noted = true
-  if not price(&by, &whole, &from, call, upper, &noting, &s.room, &to, &now) {
+  let by = &Crews.system(crew)[0]
+  if not price(&by, &whole, &from, call, upper, longest, &noting, &s.room, &to, &now) {
     to.truncate(first)
     return
   }
+  let asked = stack(Lists.List(Asked))
+  let others = stack(Lists.List(Inliner.Note))
   for k in first..to.count {
     let one = &to.used()[k] else { break }
+    r.push(&others, one.note)
     one.function = function
     one.block = block
     let limit = limit_of(one.note)
@@ -218,21 +313,35 @@ positional fn decide(
     if not one.is_free { continue }
     for side in stack([Inliner.Side.inside, .apart]) {
       if side == had { continue }
-      let order = stack(Inliner.Order)
-      order.caller = one.caller
-      order.callee = one.callee
-      order.side = side
-      let other = stack(Cost)
-      let none_noted = stack(Lists.List(Decision))
-      let _ = price(&by, &whole, &from, call, upper, &order, &r, &none_noted, &other)
+      r.push(&asked, Asked(caller = one.caller, callee = one.callee, side = side))
+    }
+  }
+  price_asked(crew, &whole, &from, call, upper, longest, others.used(), &asked.used())
+  var next: u32 = 0
+  for k in first..to.count {
+    let one = &to.used()[k] else { break }
+    if not one.is_free { continue }
+    let had = side_of(one.note)
+    for side in stack([Inliner.Side.inside, .apart]) {
+      if side == had { continue }
+      let other = (asked.get(next) else Asked(caller = "", callee = "", side = side)).cost
+      next = sat(next + 1)
       if side == .inside { one.inside = other } else { one.apart = other }
     }
   }
 }
 
 /// Puts the decisions for every `workload` of the module at [at] of the parts of [s] behind [to], as code of the
-/// baseline target on Zen 2, or with [upper] of the upper one on Zen 4. What cannot be priced is left out.
-export positional fn run(s: &Sessions.Session, at: u32, by: &Pages.System, upper: bool, to: &Lists.List(Decision)) {
+/// baseline target on Zen 2, or with [upper] of the upper one on Zen 4. What cannot be priced is left out. Only with
+/// [longest] each has the longest time too, which takes longer to find than all else.
+export positional fn run(
+  s: &Sessions.Session,
+  at: u32,
+  crew: Crews.Crew,
+  upper: bool,
+  longest: bool,
+  to: &Lists.List(Decision),
+) {
   if not s.has_block(at, .Example) { return }
   let place = s.examined(at)
   if place == 0 { return }
@@ -247,6 +356,6 @@ export positional fn run(s: &Sessions.Session, at: u32, by: &Pages.System, upper
     let name = c.names.text(own.name)
     let begins = Texts.find(text = name, part = sign) else length(name)
     let block = name[sat(begins + length(sign))..] else ""
-    decide(&s, at, &c, test, &by, upper, c.names.text(test.of), block, &to)
+    decide(&s, at, &c, test, crew, upper, longest, c.names.text(test.of), block, &to)
   }
 }

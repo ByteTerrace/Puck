@@ -381,8 +381,15 @@ export positional fn program(
       let l = &w.linker
       Shell.warn(m.room.joined(["made ", m.room.decimal(l.made), " functions, kept ", m.room.decimal(l.kept), "\n"]))
       Shell.warn(m.room.joined([
-        "of ", m.room.decimal(l.left), " calls that the limits left weighed ", m.room.decimal(l.weighed), ", of which ",
-        m.room.decimal(l.priced), " had no price yet, and put ", m.room.decimal(l.invited), " in\n"
+        "of ",
+        m.room.decimal(l.left),
+        " calls that the limits left weighed ",
+        m.room.decimal(l.weighed),
+        ", of which ",
+        m.room.decimal(l.priced),
+        " had no price yet, and put ",
+        m.room.decimal(l.invited),
+        " in\n"
       ]))
       Shell.warn(w.own_code.used())
     }

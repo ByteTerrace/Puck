@@ -633,7 +633,11 @@ const lines: [Line] = [
     "                                          separate, for the baseline target (Zen 2) or with --upper the upper"
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
-  ("prices", true, "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--json] [<Module | path>...]"),
+  (
+    "prices",
+    true,
+    "puckc prices --weave --each [--upper] [--opposed] [--by <percent>] [--longest] [--json] [<Module | path>...]"
+  ),
   (
     "prices",
     true,
@@ -653,6 +657,11 @@ const lines: [Line] = [
     "prices",
     true,
     "                                          the model has elsewhere, by more than so many percent (25)."
+  ),
+  (
+    "prices",
+    true,
+    "                                          --longest finds the longest times too, which takes twice as long."
   ),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
   ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),

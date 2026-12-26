@@ -338,7 +338,7 @@ positional fn weave_told(
   let keys = &l.keys.steps
   keys.open(&m, &store)
   let together = stack(Inliner.Work)
-  if order.side != .none {
+  if order.side != .none and length(order.others) == 0 {
     // What the limits say of all calls, in a copy that goes: a call that goes elsewhere changes sizes and counts.
     let twin = stack(Pir.Module)
     twin = m
