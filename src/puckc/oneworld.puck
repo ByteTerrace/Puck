@@ -16,7 +16,7 @@ import Shell
 import Texts
 import Twice
 
-// By the words behind `--platform`, and the folder of a store with the code tables of each ([CodeTables.names]).
+// By the words behind `--platform`, and the folder of a store with the code tables of each ([Processors.names]).
 positional struct System { word: [u8] processor: [u8] }
 const systems: [System] = [("windows", "x86-64"), ("linux", "x86-64"), ("web", "web")]
 
