@@ -375,12 +375,12 @@ example {
   report[10] = 0x08
   t.told(report)
   let slot = &t.state.entries[0]
-  slot.contacts.all[0].sort == .left_pad and slot.sticks[0] == 0
+  slot.contacts.all[0].sort == .left_touchpad and slot.sticks[0] == 0
   report[4] = 2
   report[10] = 0x80
   store(i16, &report[16..18], 32767)
   t.told(report)
-  slot.sticks[0] == 32767 and slot.contacts.all[0].sort == .left_pad and not slot.contacts.all[0].ended
+  slot.sticks[0] == 32767 and slot.contacts.all[0].sort == .left_touchpad and not slot.contacts.all[0].ended
   // Nobody touches the touchpad, so older firmware means the stick when it says that this was pressed.
   report[4] = 3
   report[10] = 0x02
@@ -438,7 +438,7 @@ example {
   store(u16, &report[28..30], 16384)
   t.told(report)
   let one = &t.state.entries[0].contacts.all[0]
-  one.sort == .right_pad and one.x == 49152 and one.force == 32768
+  one.sort == .right_touchpad and one.x == 49152 and one.force == 32768
   report[0] = 0x47
   store(u32, &report[24..28], 0)
   store(i16, &report[26..28], 16384)

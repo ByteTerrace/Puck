@@ -1,0 +1,5 @@
+module Tripled
+fn tripled(w: unit64) -> fixed64 {
+  let s = fixed64(w) * 3
+  return 100 * s
+}

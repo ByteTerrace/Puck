@@ -1,9 +1,9 @@
 /// Verifies a release channel head (`spec/release.md` §3): signer chain, monotonic sequence continuity from the
 /// installed manifest, and presence of all platform-required objects in the local store.
 raw module Heads
+import ChannelDownloads
 import Os
 import Cas
-import Http
 import P384
 import Release
 import Root
@@ -19,16 +19,16 @@ export fn federation(to: &[u8; 32]) { Sha256.hash(data = root_key(), out = to) }
 
 // Opens object name from the store or fetches it. Caller releases to.rest with Cas.drop.
 fn present(name: [u8; 32], most: u64, to: &Texts.Cursor) -> Release.Refusal {
-  let code = Http.open(name = name, most = most, to = &to)
+  let code = ChannelDownloads.open_or_download(name = name, most = most, to = &to)
   return if code == .got then .none
-      else if code == .wrong or code == .large then .damaged
-      else if code == .store then .store
+      else if code == .wrong_digest or code == .too_large then .damaged
+      else if code == .store_failed then .store
       else .missing
 }
 
 fn check_signer(m: &Release.Manifest) -> Release.Refusal {
   let text = stack(Texts.Cursor)
-  let fetched = present(name = m.signer, most = Http.text_most, to = &text)
+  let fetched = present(name = m.signer, most = ChannelDownloads.text_most, to = &text)
   if fetched != .none { return fetched }
   let c = stack(Release.Certificate)
   let parsed = Release.certificate(text = text.rest, c = &c)
@@ -106,7 +106,7 @@ fn follows(m: &Release.Manifest, last: [u8; 32], sequence: u64) -> bool {
   let older = stack(Release.Manifest)
   for step in 0..65536 {
     if parent == last { return true }
-    if present(name = parent, most = Http.text_most, to = &text) != .none { return false }
+    if present(name = parent, most = ChannelDownloads.text_most, to = &text) != .none { return false }
     let refused = Release.manifest(text = text.rest, m = &older)
     Cas.drop(file = text.rest)
     if refused != .none or older.sequence <= sequence { return false }

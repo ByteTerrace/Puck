@@ -134,7 +134,7 @@ Statements and expressions nest up to 100 deep, and at most 1,000 lines of one b
 - What operators make of numbers without a type is exact, and is rounded once by the place that takes it: `10 * 0.21`
   goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
-- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
+- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`, also where [a lane is taken](../cases/lanes-of-formulas.puck) of a vector of them or the `sum` of its lanes. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
@@ -150,7 +150,9 @@ A declared range sets constant limits on an integer or fixed-point state field, 
 In types, loops, and slices, `a..b` excludes `b` and `a..=b` includes it. Declared ranges must be nonempty. Omitted ends use lane limits.
 An integer result's upper bound may be a parameter of the same type (`-> T in 0..b`), or for `u64` a view's length (`u64 in 0..length(items)?`).
 
-- The checker proves writes, arguments, and returns fit after [rounding](arithmetic.md#1-notation) unless code handles [failure](#failure).
+- The checker proves that writes, arguments and returns lie within a declared range after [rounding](arithmetic.md#1-notation) (`R015`), and that an integer lies within its type (`R001`), unless code handles [failure](#failure).
+- A `fixed64` without a declared range stops at the ends of its type in every place, and nothing is said. So does a `unit64` where its type is written: at a typed name, a write such as `+=`, an argument, a member and a return.
+- A `let` or `var` without a type [is refused](../cases/refused/R001-unit64-names.puck) (`R001`) where it takes a formula of `unit64` that may pass an end of the type, a vector and [a lane of one](../cases/refused/R001-unit64-lanes.puck) as a number: `a * (w * 3)` goes on with the whole, and a name would not. `let s: unit64 = w * 3` and `let s = sat(w * 3)` mean the end, `clamp` a nearer one, and `let s = fixed64(w) * 3` [the whole number](../cases/unit64-names.puck). The same holds for what a `min`, a `max` or a `first` over a loop takes.
 - Read-only views accept narrower element ranges; writable views and references require identical ranges. Atomics, `load`, and `store` use unrestricted words. Raw/foreign code must preserve declared ranges.
 - See [fixed point](arithmetic.md#2-fixed-point) for roots and divisors and
   [integers](arithmetic.md#3-integers) for shifts and overflow.
@@ -762,8 +764,10 @@ the place or from what stands beside it. With neither, as in
 `let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
-It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` a
-quotient and a `sqrt`. Those two round inside of a formula. Where the ranges let one lie past
+It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` also a
+quotient and a `sqrt`. A `fixed64` has no `sat` (`T019`). Around a formula of `unit64` it rounds that and stops at the
+ends of the type before the rest goes on: `a * sat(w * 3)` is at most twice `a`.
+A quotient and a root round inside of a formula. Where the ranges let one lie past
 [-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
 that can be next to 0: an `else` is for the divisor 0 alone. `sat(w / u)` gives the end of the type
 [instead](../cases/unit64-ends.puck), and `fixed64(w) / fixed64(u)` the whole. What the place expects

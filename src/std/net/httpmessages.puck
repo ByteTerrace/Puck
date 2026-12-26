@@ -1,0 +1,497 @@
+/// The heads of HTTP/1.1 messages (RFC 9110 and 9112) as they come from a stranger: the first line of a request or a
+/// response, its field lines, and how its body ends. All of it are functions over bytes that somebody else received, so
+/// clients and servers of every kind read a head here, whatever carries their bytes. To send a request take
+/// [HttpRequests].
+///
+///     match HttpMessages.find_head(come, most_head) {
+///       incomplete { ... }                 // receive more
+///       too_long { return false }
+///       complete(bytes) {
+///         let head = stack(HttpMessages.ResponseHead)
+///         if HttpMessages.read_response_head(come[0..bytes] else "", false, &head) != .none { return false }
+///       }
+///     }
+///
+/// Where two readers could understand a head in two ways, one of them would believe what somebody hid from the other
+/// (RFC 9112, section 11), so it is refused:
+///
+/// - A line ends with `\r\n`. A `\r` or a `\n` alone, a NUL and every other control byte but a tab is refused wherever
+///   it stands, also where the RFC lets a reader take a `\n` alone for the end of a line.
+/// - A name of a field is a token, with its colon right behind it. A line that begins with a blank, which once went on
+///   with the line before, is refused.
+/// - A body has one length, in decimal digits without a sign or zeros in front, or it is `chunked`, and never both. Two
+///   lines with a length are refused even if they say the same, and so is any other transfer coding.
+/// - The version is 1.0 or 1.1, and 1.0 has no chunks.
+module HttpMessages
+import Texts
+
+/// Why a head is refused.
+export enum Fault {
+  none
+  first_line           /// The status line of a response or the request line is malformed, or of another version.
+  field_line           /// A line behind it is no field.
+  body_length          /// Its body has two lengths, one that is no number, or a coding that nobody here reads.
+}
+
+/// How a body ends (RFC 9112, section 6.3).
+export enum Framing {
+  none                 /// There is no body.
+  length               /// It has so many bytes.
+  chunked              /// It comes in chunks that say their own length.
+  until_close          /// It goes on to the end of the connection.
+}
+
+/// A body: how it ends, and its bytes where a length says them.
+export struct Body { framing: Framing = .none length: u64 = 0 }
+
+/// A field, which most call a header. The value has no blanks around it.
+export struct Field { name: [u8] = "" value: [u8] = "" }
+
+/// The head of a request. Its texts lie in the bytes that were read.
+export struct RequestHead {
+  method: [u8] = ""
+  target: [u8] = ""            /// What stands behind the method: a path and a query, or an address.
+  is_1_0: bool = false         /// Whether the message is of HTTP/1.0, after which the connection ends.
+  fields: [u8] = ""            /// The field lines, for [field] and [read_field].
+  body: Body
+}
+
+/// The head of a response. Its texts lie in the bytes that were read.
+export struct ResponseHead {
+  status: u32 = 0              /// From 100 to 599. Below 200 the real response is still to come ([is_interim]).
+  is_1_0: bool = false         /// Whether the message is of HTTP/1.0, after which the connection ends.
+  fields: [u8] = ""            /// The field lines, for [field] and [read_field].
+  body: Body
+}
+
+// ---- Statuses
+
+/// The statuses that code here gives or tells apart, by their names in RFC 9110, section 15, and RFC 6585. A service
+/// can give any other from 100 to 599.
+export enum Status: u32 {
+  ok = 200
+  created = 201
+  no_content = 204
+  partial_content = 206
+  not_modified = 304
+  bad_request = 400
+  unauthorized = 401
+  forbidden = 403
+  not_found = 404
+  method_not_allowed = 405
+  request_timeout = 408
+  conflict = 409
+  gone = 410
+  length_required = 411
+  precondition_failed = 412
+  content_too_large = 413
+  uri_too_long = 414
+  range_not_satisfiable = 416
+  unprocessable_content = 422
+  upgrade_required = 426
+  precondition_required = 428
+  too_many_requests = 429
+  request_header_fields_too_large = 431
+  internal_server_error = 500
+  not_implemented = 501
+  bad_gateway = 502
+  service_unavailable = 503
+  gateway_timeout = 504
+}
+
+/// Returns the words that stand behind [status] in a status line, or an empty text for one that [Status] has not.
+export positional fn reason_phrase(status: u32) -> [u8] {
+  let known = Status(status) else { return "" }
+  return match known {
+    ok { "OK" }
+    created { "Created" }
+    no_content { "No Content" }
+    partial_content { "Partial Content" }
+    not_modified { "Not Modified" }
+    bad_request { "Bad Request" }
+    unauthorized { "Unauthorized" }
+    forbidden { "Forbidden" }
+    not_found { "Not Found" }
+    method_not_allowed { "Method Not Allowed" }
+    request_timeout { "Request Timeout" }
+    conflict { "Conflict" }
+    gone { "Gone" }
+    length_required { "Length Required" }
+    precondition_failed { "Precondition Failed" }
+    content_too_large { "Content Too Large" }
+    uri_too_long { "URI Too Long" }
+    range_not_satisfiable { "Range Not Satisfiable" }
+    unprocessable_content { "Unprocessable Content" }
+    upgrade_required { "Upgrade Required" }
+    precondition_required { "Precondition Required" }
+    too_many_requests { "Too Many Requests" }
+    request_header_fields_too_large { "Request Header Fields Too Large" }
+    internal_server_error { "Internal Server Error" }
+    not_implemented { "Not Implemented" }
+    bad_gateway { "Bad Gateway" }
+    service_unavailable { "Service Unavailable" }
+    gateway_timeout { "Gateway Timeout" }
+  }
+}
+
+example { reason_phrase(404) == "Not Found" and reason_phrase(299) == "" }
+
+// ---- Where a head ends
+
+/// What [find_head] found.
+export enum Extent {
+  incomplete                   /// More has to come.
+  too_long
+  complete(u64)                /// So many bytes, with the empty line.
+}
+
+/// Looks for the end of the head that [bytes] begin with. It is [Extent.too_long] once it cannot end within [most]
+/// bytes any more.
+export positional fn find_head(bytes: [u8], most: u64) -> Extent {
+  if let at = Texts.find(text = bytes, part = "\r\n\r\n") {
+    let end = min(at + 4, length(bytes))
+    return if end > most then .too_long else .complete(end)
+  }
+  return if length(bytes) >= most then .too_long else .incomplete
+}
+
+example {
+  find_head("a\r\n\r\nb\r\n\r\n", 5) == .complete(5) and find_head("a\r\n\r\n", 4) == .too_long
+  find_head("a\r\n\r", 5) == .incomplete and find_head("a\r\n\rb", 5) == .too_long and find_head("", 5) == .incomplete
+}
+
+// ---- Fields
+
+// A letter of a token (RFC 9110, section 5.6.2).
+positional fn is_token_letter(c: u8) -> bool {
+  return Texts.is_letter(c = c) or Texts.is_digit(c = c) or any(for one in "!#$%&'*+-.^_`|~" { one == c })
+}
+
+/// Returns whether [text] is a token, as the name of a field and a method are.
+export positional fn is_token(text: [u8]) -> bool {
+  return text != "" and all(for c in text { is_token_letter(c) })
+}
+
+/// Returns whether [text] can stand in a line of a head: it has no control byte but tabs. Bytes above 127 can stand
+/// there, and nobody says what they mean (RFC 9110, section 5.5).
+export positional fn is_line_text(text: [u8]) -> bool {
+  return all(for c in text { (c >= ' ' or c == '\t') and c != 127 })
+}
+
+// Reads a line up to its `\r\n`.
+positional fn read_line(r: &Texts.Cursor) -> [u8]? {
+  let line = r.read_until('\r') else { return none }
+  if not r.consume_prefix("\n") or not is_line_text(line) { return none }
+  return line
+}
+
+/// Reads the next of the field lines in [r] to [to]. Returns `false` if it is malformed. To go through all of them:
+///
+///     let r = stack(Texts.Cursor(rest = head.fields))
+///     while r.rest != "" bound Views.most { if not HttpMessages.read_field(&r, &one) { return false } }
+export positional fn read_field(r: &Texts.Cursor, to: &Field) -> bool {
+  let line = stack(Texts.Cursor)
+  line.rest = read_line(&r) else { return false }
+  let name = line.read_until(':') else { return false }
+  if not is_token(name) { return false }
+  to = Field(name = name, value = Texts.trimmed(line.rest))
+  return true
+}
+
+/// Returns the value of the first field [name] of [fields], or `none` if there is none. Capitals do not matter.
+export positional fn field(fields: [u8], name: [u8]) -> [u8]? {
+  let r = stack(Texts.Cursor(rest = fields))
+  let one = stack(Field)
+  while r.rest != "" bound greatest(u32) {
+    if not read_field(&r, &one) { return none }
+    if Texts.is_same_word(a = one.name, b = name) { return one.value }
+  }
+  return none
+}
+
+/// Returns the number that a `Content-Length` says, or `none` if [value] is anything but decimal digits without zeros
+/// in front, or more than a `u64` holds.
+export positional fn content_length(value: [u8]) -> u64? { return Texts.parse_u64(text = value) }
+
+// Checks all [fields] and reads what they say of a body. Without a word about it that is none.
+positional fn read_body(fields: [u8], is_1_0: bool, to: &Body) -> Fault {
+  to = Body()
+  let r = stack(Texts.Cursor(rest = fields))
+  let one = stack(Field)
+  var fault = Fault.none
+  while r.rest != "" bound greatest(u32) {
+    if not read_field(&r, &one) { return .field_line }
+    let is_length = Texts.is_same_word(a = one.name, b = "content-length")
+    if not is_length and not Texts.is_same_word(a = one.name, b = "transfer-encoding") { continue }
+    if to.framing != .none { fault = .body_length }
+    if is_length {
+      to.framing = .length
+      to.length = content_length(one.value) else 0
+      if content_length(one.value) == none { fault = .body_length }
+    } else {
+      to.framing = .chunked
+      if is_1_0 or not Texts.is_same_word(a = one.value, b = "chunked") { fault = .body_length }
+    }
+  }
+  return fault
+}
+
+// Takes the empty line from the end of [rest], behind the first line of a head.
+positional fn without_end(rest: [u8]) -> [u8]? {
+  if not Texts.ends_with(text = rest, end = "\r\n") { return none }
+  return rest[0..sat(length(rest) - 2)]
+}
+
+/// Reads the head of a request, which ends with its empty line. After [Fault.body_length] all but the body is there. A
+/// body without a length is none, and whether that will do is up to the method.
+export positional fn read_request_head(head: [u8], to: &RequestHead) -> Fault {
+  to = RequestHead()
+  let r = stack(Texts.Cursor(rest = head))
+  let line = stack(Texts.Cursor)
+  line.rest = read_line(&r) else { return .first_line }
+  to.method = line.read_until(' ') else { return .first_line }
+  to.target = line.read_until(' ') else { return .first_line }
+  if not is_token(to.method) or to.target == "" or any(for c in to.target { c <= ' ' or c > 126 }) {
+    return .first_line
+  }
+  to.is_1_0 = line.rest == "HTTP/1.0"
+  if not to.is_1_0 and line.rest != "HTTP/1.1" { return .first_line }
+  to.fields = without_end(r.rest) else { return .field_line }
+  return read_body(to.fields, to.is_1_0, &to.body)
+}
+
+/// Reads the head of a response, which ends with its empty line. [was_head] says that the request was a `HEAD`, whose
+/// response has the length of a body and none.
+export positional fn read_response_head(head: [u8], was_head: bool, to: &ResponseHead) -> Fault {
+  to = ResponseHead()
+  let r = stack(Texts.Cursor(rest = head))
+  let line = stack(Texts.Cursor)
+  line.rest = read_line(&r) else { return .first_line }
+  to.is_1_0 = line.consume_prefix("HTTP/1.0 ")
+  if not to.is_1_0 and not line.consume_prefix("HTTP/1.1 ") { return .first_line }
+  let digits = line.read_bytes(3) else { return .first_line }
+  // Many servers leave out the blank behind the status if no words follow.
+  if line.rest != "" and not line.consume_prefix(" ") { return .first_line }
+  let status = Texts.parse_u64(text = digits) else { return .first_line }
+  if status < 100 or status > 599 { return .first_line }
+  to.status = u32(status)
+  to.fields = without_end(r.rest) else { return .field_line }
+  let fault = read_body(to.fields, to.is_1_0, &to.body)
+  if fault != .none { return fault }
+  if was_head or status < 200 or status == 204 or status == 304 {
+    to.body = Body()
+  } else if to.body.framing == .none {
+    to.body.framing = .until_close
+  }
+  return .none
+}
+
+/// Returns whether the real response stands behind this one, which only says that it is under way (RFC 9110, section
+/// 15.2). A client passes over [most_interim] of them. The status 101 is none of these: behind it the connection speaks
+/// something else, which nobody asked for who did not send `Upgrade`.
+export positional fn is_interim(head: &ResponseHead) -> bool { return head.status < 200 and head.status != 101 }
+
+/// How many responses with [is_interim] a client passes over before it gives up.
+export const most_interim: u32 = 8
+
+// ---- The answers that were decided
+
+positional struct Decided { head: [u8] fault: Fault status: u32 framing: Framing length: u64 }
+
+// What the two readers that were here before this one took differently, and what matters with a stranger.
+const decided: [Decided] = [
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", .none, 200, .length, 5),
+  ("HTTP/1.1 200\r\nCONTENT-LENGTH:5\r\n\r\n", .none, 200, .length, 5),
+  ("HTTP/1.1 200 OK\r\ncontent-length:\t5 \r\n\r\n", .none, 200, .length, 5),
+  // The first line.
+  ("Content-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 20 OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 2000 OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 200OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 099 A\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 600 A\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n", .none, 200, .length, 5),
+  ("HTTP/1.2 200 OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.x 200 OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/2 200 OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("http/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 200 O\0K\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  // The length.
+  ("HTTP/1.1 200 OK\r\n\r\n", .none, 200, .until_close, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5, 5\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: +5\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: -5\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5 6\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 05\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: \r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551615\r\n\r\n", .none, 200, .length, 0xFFFFFFFFFFFFFFFF),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 18446744073709551616\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nTRANSFER-ENCODING: CHUNKED\r\n\r\n", .none, 200, .chunked, 0),
+  ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 5\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n", .body_length, 200, .none, 0),
+  ("HTTP/1.0 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", .body_length, 200, .none, 0),
+  // The end of a line.
+  ("HTTP/1.1 200 OK\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 200 OK\rA: b\r\nContent-Length: 5\r\n\r\n", .first_line, 0, .none, 0),
+  ("HTTP/1.1 200 OK\r\nA: b\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\n\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\rA: b\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r", .field_line, 200, .none, 0),
+  // Fields.
+  ("HTTP/1.1 200 OK\r\nA: b\r\n c: d\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length : 6\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding : chunked\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\n: b\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nA\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nA(b: c\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nA\u{E9}: b\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nA: \u{E9}\r\nContent-Length: 5\r\n\r\n", .none, 200, .length, 5),
+  ("HTTP/1.1 200 OK\r\nA: b\0c\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  ("HTTP/1.1 200 OK\r\nA: b\u{7F}c\r\nContent-Length: 5\r\n\r\n", .field_line, 200, .none, 0),
+  // Responses without a body.
+  ("HTTP/1.1 100 Continue\r\n\r\n", .none, 100, .none, 0),
+  ("HTTP/1.1 204 No Content\r\nContent-Length: 5\r\n\r\n", .none, 204, .none, 0),
+  ("HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\n\r\n", .none, 304, .none, 0),
+  ("HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: chunked\r\n\r\n", .none, 304, .none, 0),
+  ("HTTP/1.1 304 Not Modified\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n", .body_length, 304, .none, 0),
+  ("HTTP/1.1 304 Not Modified\r\nTransfer-Encoding: gzip\r\n\r\n", .body_length, 304, .none, 0)
+]
+
+property(n: u32 in 0..length(decided)) {
+  let one = decided[n]
+  let head = stack(ResponseHead)
+  let fault = read_response_head(one.head, false, &head)
+  fault == one.fault and head.status == one.status
+  fault != .none or (head.body.framing == one.framing and head.body.length == one.length)
+}
+
+// ---- Drawn heads
+
+// What a field line says of the body.
+enum Says { nothing five six wrong chunked nonsense }
+
+positional struct Line { text: [u8] says: Says }
+
+// Two lines in three leave the head good, so that one with several of them is as often taken as refused.
+const lines: [Line] = [
+  ("", .nothing),
+  ("Server: a\r\n", .nothing),
+  ("X-Up_1.2~: \t b:c \r\n", .nothing),
+  ("ETag:\r\n", .nothing),
+  ("A: \u{E9}\u{FF}\r\n", .nothing),
+  ("Content-Length2: 7\r\n", .nothing),
+  ("X-Transfer-Encoding: chunked\r\n", .nothing),
+  ("Content-Length: 5\r\n", .five),
+  ("cONTENT-lENGTH:5\t\r\n", .five),
+  ("Content-Length: 6\r\n", .six),
+  ("Content-Length: 0x5\r\n", .wrong),
+  ("Transfer-Encoding: chunked\r\n", .chunked),
+  ("transfer-encoding:Chunked\r\n", .chunked),
+  ("Transfer-Encoding: identity\r\n", .wrong),
+  ("Content-Length: 5\n", .nonsense),
+  ("Content-Length: 5\r", .nonsense),
+  (" Content-Length: 6\r\n", .nonsense),
+  ("\tb\r\n", .nonsense),
+  ("Content-Length : 6\r\n", .nonsense),
+  ("Content-Length\r\n", .nonsense),
+  ("\0: a\r\n", .nonsense)
+]
+
+// A head of three such lines, against what they say one by one. The faults of lines come before those of lengths.
+property(
+  a: u32 in 0..length(lines),
+  b: u32 in 0..length(lines),
+  c: u32 in 0..length(lines),
+  is_request: bool,
+  is_1_0: bool,
+) {
+  let w = stack(Texts.Writer(to = stack([u8; 160])))
+  let version = if is_1_0 then "HTTP/1.0" else "HTTP/1.1"
+  if is_request { w.write("PUT /a ") }
+  w.write(version)
+  w.write(if is_request then "\r\n" else " 200 OK\r\n")
+  var lengths: u32 = 0
+  var codings: u32 = 0
+  var said: u64 = 0
+  var is_wrong = false
+  var is_nonsense = false
+  for at in stack([a, b, c]) {
+    let one = lines[at] else { return false }
+    w.write(one.text)
+    if one.says == .five or one.says == .six {
+      lengths = sat(lengths + 1)
+      said = if one.says == .five then 5 else 6
+    }
+    if one.says == .chunked { codings = sat(codings + 1) }
+    if one.says == .wrong { is_wrong = true }
+    if one.says == .nonsense { is_nonsense = true }
+  }
+  w.write("\r\n")
+  let text = w.written() else { return false }
+  let request = stack(RequestHead)
+  let response = stack(ResponseHead)
+  let fault = if is_request then read_request_head(text, &request) else read_response_head(text, false, &response)
+  if is_nonsense { return fault == .field_line }
+  if is_wrong or lengths + codings > 1 or (is_1_0 and codings > 0) { return fault == .body_length }
+  let body = if is_request then request.body else response.body
+  let wanted: Framing = if lengths > 0 then .length
+      else if codings > 0 then .chunked
+      else if is_request then .none
+      else .until_close
+  find_head(text, 160) == .complete(length(text))
+  fault == .none and body.framing == wanted and (lengths == 0 or body.length == said)
+}
+
+// Whatever comes, what is taken for a head has no byte in it that others could take for the end of a line.
+property(text: [u8; 24], at: u32 in 0..24, was_head: bool) {
+  let w = stack(Texts.Writer(to = stack([u8; 80])))
+  w.write("HTTP/1.1 200 ")
+  w.write(text[0..at])
+  w.write("\r\nA: ")
+  w.write(text[at..])
+  w.write("\r\n\r\n")
+  let head = stack(ResponseHead)
+  let all = w.shortened()
+  let fault = read_response_head(all, was_head, &head)
+  let is_clean = is_line_text(text)
+  let are_ends = all(for i in 0..length(all) {
+    is_line_text(all[i..i + 1])
+        or (all[i] == '\r' and (all[i + 1] else 0) == '\n')
+        or (all[i] == '\n' and i > 0 and all[sat(i - 1)] == '\r')
+  })
+  fault != .none or are_ends
+  not is_clean or fault == .none
+}
+
+example {
+  let head = stack(RequestHead)
+  read_request_head("GET /a?b HTTP/1.1\r\nHost: c\r\n\r\n", &head) == .none
+  head.method == "GET" and head.target == "/a?b" and not head.is_1_0 and head.body.framing == .none
+  (field(head.fields, "HOST") else "") == "c" and field(head.fields, "a") == none
+  read_request_head("PUT /a HTTP/1.1\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n", &head) == .body_length
+  (field(head.fields, "content-length") else "") == "5"
+  for wrong in stack([
+    "GET /a\r\n\r\n",
+    "GET  HTTP/1.1\r\n\r\n",
+    "GET /a b HTTP/1.1\r\n\r\n",
+    "GET /a HTTP/2.0\r\n\r\n",
+    "G(T /a HTTP/1.1\r\n\r\n",
+    "GET /a HTTP/1.1\n\r\n\r\n",
+    "\r\n\r\n",
+    "",
+  ]) {
+    read_request_head(wrong, &head) == .first_line
+  }
+}
+
+example {
+  let head = stack(ResponseHead)
+  read_response_head("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", true, &head) == .none
+  head.body.framing == .none and (field(head.fields, "Content-Length") else "") == "5"
+  read_response_head("HTTP/1.1 103 Early Hints\r\nLink: a\r\n\r\n", false, &head) == .none and is_interim(&head)
+  read_response_head("HTTP/1.1 101 A\r\n\r\n", false, &head) == .none and not is_interim(&head)
+}

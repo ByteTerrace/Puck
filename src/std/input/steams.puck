@@ -91,7 +91,7 @@ positional fn heavy(value: i16) -> fixed64 in -2..=2 { return clamp(fixed64(valu
 // ---- The Steam Controller of 2015
 
 // What [GamepadReports.Device.flags] says of it.
-const has_pad: u32 = 1        // The left touchpad was touched, and is told in turns with the stick.
+const has_touchpad: u32 = 1   // The left touchpad was touched, and is told in turns with the stick.
 
 /// Takes one report. Returns whether it told what the controls do. Reports begin with a version, and some systems put
 /// the number of the report before it.
@@ -125,13 +125,13 @@ export positional fn hear_first(d: &GamepadReports.Device, ring: &Devices.Ring, 
   let shared = b[16..20]
   if is_touched {
     d.now.touch_left = finger(shared, 65535)
-    d.flags = d.flags | has_pad
+    d.flags = d.flags | has_touchpad
     if not takes_turns { d.now.left = 0 }
   } else {
     d.now.left = stick(shared)
     if not takes_turns {
       d.now.touch_left = GamepadReports.Touch()
-      d.flags = d.flags & ~has_pad
+      d.flags = d.flags & ~has_touchpad
     }
   }
   // Older firmware says that the stick is pressed where nobody touches the touchpad.

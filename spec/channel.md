@@ -9,8 +9,10 @@ Keep it on a trusted LAN. Clients verify object names and [signatures](release.m
   header limit (`431`, `CHN07`). A malformed first line (`CHN02`) or header
   line (`CHN03`) gets `400`. Paths use lowercase hex digests, and an unknown one gets `404` (`CHN05`). A wrong method gets
   `405` with `Allow` (`CHN06`).
+- One [reader](../src/std/net/httpmessages.puck) takes the heads of both sides, and refuses what two readers could understand
+  in two ways: a CR or LF alone, a folded line, two lengths. The stub passes over responses with 1xx.
 - Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
-  A missing required or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
+  A missing required, repeated or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
 - The server refuses bodies over 1 MiB for manifests, associations and reports or 4 GiB by default for object uploads
   (`413` before reading). Text uses `text/plain; charset=us-ascii`. All `/o/` objects use `application/octet-stream`.
 - Connections persist. On refusal with unread bytes the server sends `Connection: close`, shuts down its write half
@@ -48,7 +50,7 @@ against the new parent.
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
 | `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
 
-The [stub](../src/stub/http.puck) accepts objects up to 2³² − 1 bytes,
+The [stub](../src/stub/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
 one byte below the server's default upload limit.
 
 - Connect, send and receive share 10 s per request. Charge at most 100 ms

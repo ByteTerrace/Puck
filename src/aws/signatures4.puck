@@ -5,6 +5,7 @@
 /// The key goes to the library of the system alone ([Surroundings.hmac]). The published suite of signed requests stands
 /// in the trials of this folder.
 module Signatures4
+import Http
 import Lists
 import Jobs
 import Secrets
@@ -13,7 +14,6 @@ import Surroundings
 import Texts
 import Urls
 import Views
-import Wires
 
 /// The name of the way.
 export const algorithm: [u8] = "AWS4-HMAC-SHA256"
@@ -112,7 +112,7 @@ positional fn recoded(j: &Jobs.Job, text: [u8]) -> [u8] {
 }
 
 /// Returns the names of [headers] in the order of the alphabet, with a `;` between them.
-export positional fn signed_names(j: &Jobs.Job, headers: [Wires.Header]) -> [u8] {
+export positional fn signed_names(j: &Jobs.Job, headers: [Http.Header]) -> [u8] {
   let names = stack(Lists.List([u8]))
   for one in headers {
     let name = lowered(&j, one.name)
@@ -134,7 +134,7 @@ export positional fn canonical_request(
   path: [u8],
   how: Path,
   query: [u8],
-  headers: [Wires.Header],
+  headers: [Http.Header],
   body: [u8],
 ) -> [u8] {
   let all = stack(Lists.List(u8))

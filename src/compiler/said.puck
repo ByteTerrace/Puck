@@ -526,13 +526,16 @@ const rules: [[u8]; Code] = [
   N013 = "What modules import or name forms no cycle, and a module neither imports nor names itself.",
   N014 = "A module that implements an interface exports exactly the interface's functions, in its order.",
   N015 = "A module implements an interface that is declared among the sources.",
-  R001 = "An integer or `unit64` result cannot be proved to fit its type.",
+  R001 = """
+  sum: An integer or `unit64` result cannot be proved to fit its type.
+  name: A `let` or `var` without a type takes no formula of `unit64` that may pass an end of that type. Write the type or `sat` for the end, or `fixed64` for the whole number.
+  """,
   R002 = "A divisor may be zero.",
   R003 = "A signed division may divide the minimum value by `-1`, whose quotient overflows.",
   R004 = "A shift count may fall outside `0` to one less than the width of the type.",
   R005 = "An index into a fixed array may fall outside it.",
   R006 = "The lower bound of `clamp` may exceed its upper bound.",
-  R007 = "Rounding a fixed-point or floating-point value may exceed the target integer type.",
+  R007 = "Rounding a fixed-point or floating-point value may exceed the target integer type, and a quotient or a root of `unit64` that type.",
   R008 = "A stack buffer, array, view, struct or stack frame is larger than its limit.",
   R009 = "A loop may exceed its `bound`, or a counted loop without one may take more than 4,294,967,295 iterations.",
   R011 = "A view index, slice end or byte range of `load` or `store` may fall outside the view.",

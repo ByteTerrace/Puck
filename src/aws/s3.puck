@@ -18,7 +18,8 @@ import Base64
 import Crcs
 import Credentials
 import Dates
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import Lists
 import Signatures4
@@ -26,7 +27,6 @@ import Storage
 import Texts
 import Trusted
 import Urls
-import Wires
 import Xml
 
 /// How a bucket is reached.
@@ -116,7 +116,9 @@ fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
 
 // ---- A request
 
-struct Sent { headers: Lists.List(Wires.Header) ask: Exchanges.Ask reply: Exchanges.Reply what: [u8] }
+struct Sent {
+  headers: Lists.List(Http.Header) request: HttpRequests.Request response: HttpRequests.Response what: [u8]
+}
 
 positional fn encoded(j: &Jobs.Job, text: [u8], slashes: bool) -> [u8] {
   let all = stack(Lists.List(u8))
@@ -130,7 +132,7 @@ positional fn address_of(j: &Jobs.Job, s: &Service, name: [u8], query: [u8]) -> 
 }
 
 positional fn put_header(j: &Jobs.Job, q: &Sent, name: [u8], value: [u8]) {
-  if value != "" { j.room.push(&q.headers, Wires.Header(name = name, value = value)) }
+  if value != "" { j.room.push(&q.headers, Http.Header(name = name, value = value)) }
 }
 
 // The CRC-64 of a body in Base64, its highest byte first.
@@ -142,25 +144,30 @@ positional fn sum_of(j: &Jobs.Job, bytes: [u8]) -> [u8] {
 }
 
 positional fn prepare(j: &Jobs.Job, s: &Service, q: &Sent, what: [u8], method: [u8], url: [u8]) {
-  q = Sent(headers = Lists.List(memory = []), ask = Exchanges.Ask(), reply = Exchanges.Reply(), what = what)
-  q.ask.request.method = method
-  q.ask.request.url = url
-  q.ask.request.is_empty = method == "PUT" or method == "POST"
+  q = Sent(
+    headers = Lists.List(memory = []),
+    request = HttpRequests.Request(),
+    response = HttpRequests.Response(),
+    what = what,
+  )
+  q.request.message.method = method
+  q.request.message.url = url
+  q.request.message.sends_zero_length = method == "PUT" or method == "POST"
 }
 
 // Gives [q] the body [bytes] of an object, with its checksum, and signed as the box says.
 positional fn put_body(j: &Jobs.Job, s: &Service, q: &Sent, bytes: [u8]) {
   let sum = sum_of(&j, bytes)
   if s.in_pieces {
-    q.ask.plain = bytes
-    q.ask.trailer = sum
+    q.request.plain = bytes
+    q.request.trailer = sum
     put_header(&j, &q, "Content-Encoding", "aws-chunked")
     put_header(&j, &q, "x-amz-decoded-content-length", j.room.decimal(length(bytes)))
     put_header(&j, &q, "x-amz-trailer", "x-amz-checksum-crc64nvme")
     put_header(&j, &q, "x-amz-content-sha256", Signatures4.pieces_and_trailer)
     return
   }
-  q.ask.request.body = bytes
+  q.request.message.body = bytes
   put_header(&j, &q, "x-amz-checksum-crc64nvme", sum)
 }
 
@@ -187,25 +194,25 @@ positional fn put_metadata(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
 positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
   let has_way = any(for one in q.headers.used() { one.name == "x-amz-content-sha256" })
   if not has_way {
-    let body = if s.is_secret and length(q.ask.request.body) > 0 then Signatures4.unsigned
-        else Signatures4.digest(&j, q.ask.request.body)
+    let body = if s.is_secret and length(q.request.message.body) > 0 then Signatures4.unsigned
+        else Signatures4.digest(&j, q.request.message.body)
     put_header(&j, &q, "x-amz-content-sha256", body)
   }
   if j.room.short { return j.short() }
-  q.ask.headers = q.headers.used()
+  q.request.headers = q.headers.used()
   let want = stack(Credentials.Want(scope = "s3", origin = s.origin, region = s.region))
-  if not Credentials.send(&j, &s.who, &want, &q.ask, &q.reply) { return false }
-  if q.reply.status < 300 { return true }
+  if not Credentials.send(&j, &s.who, &want, &q.request, &q.response) { return false }
+  if q.response.status < 300 { return true }
   return refuse(&j, &s, &q)
 }
 
 positional fn refuse(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
   let d = stack(Xml.Document)
-  let is_read = q.reply.body != "" and d.read(q.reply.body, &j.room)
+  let is_read = q.response.body != "" and d.read(q.response.body, &j.room)
   let code = if is_read then d.text_of(0, "Code") else ""
-  let _ = Exchanges.refuse(&j, &q.reply, q.what, code, if is_read then d.text_of(0, "Message") else "")
-  let region = Exchanges.header(&q.reply, "x-amz-bucket-region")
-  if (q.reply.status == 301 or q.reply.status == 400) and region != "" and region != s.region {
+  let _ = HttpRequests.fail_with_status(&j, &q.response, q.what, code, if is_read then d.text_of(0, "Message") else "")
+  let region = HttpRequests.header(&q.response, "x-amz-bucket-region")
+  if (q.response.status == 301 or q.response.status == 400) and region != "" and region != s.region {
     j.why = .wrong
     j.add(". The bucket is in the region ")
     j.add_foreign(region)
@@ -218,12 +225,12 @@ positional fn text_after(text: [u8], front: [u8]) -> [u8] {
   return text[length(front)..] else ""
 }
 
-positional fn describe(j: &Jobs.Job, reply: &Exchanges.Reply, t: &Storage.Thing) {
-  t.etag = Exchanges.header(&reply, "ETag")
-  t.modified = Dates.read_http(text = Exchanges.header(&reply, "Last-Modified")) else 0
-  t.version = Exchanges.header(&reply, "x-amz-version-id")
+positional fn describe(j: &Jobs.Job, response: &HttpRequests.Response, t: &Storage.Thing) {
+  t.etag = HttpRequests.header(&response, "ETag")
+  t.modified = Dates.read_http(text = HttpRequests.header(&response, "Last-Modified")) else 0
+  t.version = HttpRequests.header(&response, "x-amz-version-id")
   let all = stack(Lists.List(Storage.Pair))
-  for one in reply.headers {
+  for one in response.headers {
     let name = text_after(one.name, "x-amz-meta-")
     if name != "" { j.room.push(&all, Storage.Pair(name = name, value = one.value)) }
   }
@@ -249,7 +256,7 @@ positional fn put(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   put_conditions(&j, &q, &c.how)
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
   let t = &Storage.thing_of(&c)[0]
-  describe(&j, &q.reply, &t)
+  describe(&j, &q.response, &t)
   t.size = length(c.bytes)
   t.kind = c.how.kind
   t.metadata = c.how.metadata
@@ -268,40 +275,16 @@ positional fn get(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   put_header(&j, &q, "Range", j.room.joined(["bytes=", j.room.decimal(c.from), "-", j.room.decimal(last)]))
   put_header(&j, &q, "x-amz-checksum-mode", "ENABLED")
   put_conditions(&j, &q, &c.how)
-  q.ask.into = c.into
+  q.request.into = c.into
   let is_there = send(&j, &s, &q)
+  if not Storage.take_range(&j, &c, &q.response, is_there, "reading an object") { return false }
+  if not is_there { return true }
   let t = &Storage.thing_of(&c)[0]
-  let range = Exchanges.header(&q.reply, "Content-Range")
-  let total = Texts.parse_u64(text = Texts.nth_part(range, '/', 1)) else greatest(u64)
-  if not is_there {
-    if q.reply.status == 416 {
-      j.clear()
-      c.got = 0
-      if total != greatest(u64) { t.size = total }
-      return true
-    }
-    return false
-  }
-  describe(&j, &q.reply, &t)
-  t.kind = Exchanges.header(&q.reply, "Content-Type")
-  c.got = length(q.reply.body)
-  if q.reply.status == 206 {
-    if not Texts.starts_with(text = range, front = j.room.joined(["bytes ", j.room.decimal(c.from), "-"]))
-        or total == greatest(u64) {
-      return j.fail(.failed, ["reading an object: the service gave another range than the one asked for"])
-    }
-    t.size = total
-    if c.got != min(length(c.into), sat(total - c.from)) {
-      return j.fail(.failed, ["reading an object: the answer is shorter than it said"])
-    }
-  } else {
-    t.size = c.got
-    if c.from != 0 { return j.fail(.failed, ["reading an object: the service gave all of it and not the range"]) }
-  }
+  describe(&j, &q.response, &t)
   // The checksum is that of the whole object. One with a `-` in it is made of those of its parts.
-  let sum = Exchanges.header(&q.reply, "x-amz-checksum-crc64nvme")
+  let sum = HttpRequests.header(&q.response, "x-amz-checksum-crc64nvme")
   let is_whole = c.from == 0 and c.got == t.size
-  if is_whole and sum != "" and Texts.find(text = sum, part = "-") == none and sum != sum_of(&j, q.reply.body) {
+  if is_whole and sum != "" and Texts.find(text = sum, part = "-") == none and sum != sum_of(&j, q.response.body) {
     return j.fail(.failed, ["reading an object: its checksum is another one than the service kept"])
   }
   return true
@@ -314,9 +297,9 @@ positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   put_conditions(&j, &q, &c.how)
   if not send(&j, &s, &q) { return false }
   let t = &Storage.thing_of(&c)[0]
-  describe(&j, &q.reply, &t)
-  t.kind = Exchanges.header(&q.reply, "Content-Type")
-  t.size = Texts.parse_u64(text = Exchanges.header(&q.reply, "Content-Length")) else {
+  describe(&j, &q.response, &t)
+  t.kind = HttpRequests.header(&q.response, "Content-Type")
+  t.size = Texts.parse_u64(text = HttpRequests.header(&q.response, "Content-Length")) else {
     return j.fail(.failed, ["looking at an object: the service does not say how large it is"])
   }
   return true
@@ -344,10 +327,10 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   }
   let q = stack(Sent)
   prepare(&j, &s, &q, "listing a bucket", "GET", address_of(&j, &s, "", query.used()))
-  q.ask.most = 1 << 26
+  q.request.most = 1 << 26
   if not send(&j, &s, &q) { return false }
   let d = stack(Xml.Document)
-  if not d.read(q.reply.body, &j.room) or d.name_of(0) != "ListBucketResult" {
+  if not d.read(q.response.body, &j.room) or d.name_of(0) != "ListBucketResult" {
     return j.fail(.failed, ["listing a bucket: the answer is no list"])
   }
   let all = d.nodes.used()
@@ -396,7 +379,7 @@ positional fn note(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
   let d = stack(Xml.Document)
   // The service can say so late that it did not work.
-  if not d.read(q.reply.body, &j.room) or d.name_of(0) != "CopyObjectResult" { return refuse_late(&j, &q, &d) }
+  if not d.read(q.response.body, &j.room) or d.name_of(0) != "CopyObjectResult" { return refuse_late(&j, &q, &d) }
   t.etag = d.text_of(0, "ETag")
   t.metadata = c.how.metadata
   return true
@@ -409,7 +392,7 @@ positional fn refuse_late(j: &Jobs.Job, q: &Sent, d: &Xml.Document) -> bool {
     [q.what, ": the service began to answer and then failed: "],
   )
   j.add_foreign(code)
-  j.note(q.reply.status, code)
+  j.note(q.response.status, code)
   return false
 }
 
@@ -417,7 +400,7 @@ positional fn make(j: &Jobs.Job, s: &Service) -> bool {
   let q = stack(Sent)
   prepare(&j, &s, &q, "making a bucket", "PUT", address_of(&j, &s, "", ""))
   if s.region != "us-east-1" {
-    q.ask.request.body = j.room.joined([
+    q.request.message.body = j.room.joined([
       "<CreateBucketConfiguration xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><LocationConstraint>", s.region,
       "</LocationConstraint></CreateBucketConfiguration>"
     ])
@@ -439,7 +422,7 @@ positional fn begin(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   put_header(&j, &q, "x-amz-checksum-type", "FULL_OBJECT")
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
   let d = stack(Xml.Document)
-  let _ = d.read(q.reply.body, &j.room)
+  let _ = d.read(q.response.body, &j.room)
   c.upload = d.text_of(0, "UploadId")
   return c.upload != "" or j.fail(.failed, ["beginning an upload: the answer does not name it"])
 }
@@ -450,7 +433,7 @@ positional fn part(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   prepare(&j, &s, &q, "putting a part", "PUT", address_of(&j, &s, c.name, query))
   put_body(&j, &s, &q, c.bytes)
   if not send(&j, &s, &q) { return false }
-  c.part = Storage.Part(number = c.number, etag = Exchanges.header(&q.reply, "ETag"), sum = sum_of(&j, c.bytes))
+  c.part = Storage.Part(number = c.number, etag = HttpRequests.header(&q.response, "ETag"), sum = sum_of(&j, c.bytes))
   return c.part.etag != "" or j.fail(.failed, ["putting a part: the service gave no tag for it"])
 }
 
@@ -468,18 +451,18 @@ positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let q = stack(Sent)
   let query = j.room.joined(["uploadId=", encoded(&j, c.upload, false)])
   prepare(&j, &s, &q, "putting the parts together", "POST", address_of(&j, &s, c.name, query))
-  q.ask.request.body = body.used()
+  q.request.message.body = body.used()
   put_header(&j, &q, "x-amz-checksum-type", "FULL_OBJECT")
   put_header(&j, &q, "x-amz-mp-object-size", j.room.decimal(c.size))
   put_conditions(&j, &q, &c.how)
   if not send(&j, &s, &q) { return false }
   let d = stack(Xml.Document)
   // It answers 200 at once, and says at the end of the answer whether it worked.
-  if not d.read(Texts.trimmed(q.reply.body), &j.room) or d.name_of(0) != "CompleteMultipartUploadResult" {
+  if not d.read(Texts.trimmed(q.response.body), &j.room) or d.name_of(0) != "CompleteMultipartUploadResult" {
     return refuse_late(&j, &q, &d)
   }
   let t = &Storage.thing_of(&c)[0]
-  describe(&j, &q.reply, &t)
+  describe(&j, &q.response, &t)
   t.etag = d.text_of(0, "ETag")
   t.size = c.size
   t.kind = c.how.kind

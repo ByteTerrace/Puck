@@ -17,12 +17,12 @@
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, Cas, ChannelDownloads, Cpu, Faults, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+import ChannelDownloads
 import Os
 import Bytes
 import Cas
 import Cpu
-import Http
 import Plan
 import Map
 import Host
@@ -95,12 +95,14 @@ fn first_install() -> u32 {
   let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
   let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
   let own = stack([u8; 32])
-  if not Http.is_server(text = server) or not Texts.read_hex(text = digest, to = own) { return usage() }
-  if not Http.is_channel(text = channel) {
+  if not ChannelDownloads.is_server_address(text = server) or not Texts.read_hex(text = digest, to = own) {
+    return usage()
+  }
+  if not ChannelDownloads.is_channel_name(text = channel) {
     Terminal.say(text = "refused REL05\n")
     return u32(Exit.refused)
   }
-  Http.set_server(at = address(server))
+  ChannelDownloads.set_server(at = address(server))
   let good = Terminal.enter(create = true, who = "the launcher's first install")
       and Updates.install(channel = channel, own = own)
   return u32(if good then Exit.good else Exit.refused)
@@ -127,7 +129,7 @@ fn read_asked(to: &Asked) -> bool {
       to.flags = to.flags | flag
       continue
     }
-    if at == 3 and Http.is_server(text = word) {
+    if at == 3 and ChannelDownloads.is_server_address(text = word) {
       Views.copy(to = to.server, from = word) else { return false }
       continue
     }
@@ -219,9 +221,9 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
-  Http.set_server(at = address(asked.server))
+  ChannelDownloads.set_server(at = address(asked.server))
   // A trial runs the release it was staged with rather than updating to a newer channel head.
-  if length(Http.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
+  if length(ChannelDownloads.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
     return u32(Exit.restart)
   }
   let found = r.read()
@@ -248,7 +250,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   Team.limit(cores = asked.cores)
   let accepted = stack(Texts.Cursor)
-  if Http.open(name = l.manifest, most = Http.text_most, to = &accepted) != .got {
+  if ChannelDownloads.open_or_download(name = l.manifest, most = ChannelDownloads.text_most, to = &accepted) != .got {
     return refused(
       text = "refused PKM20: the accepted manifest is not in the store, verified\n",
       plain = Terminal.no_files,
@@ -556,7 +558,7 @@ fn explain_node(line: [u8]) {
 // Loads, validates, and maps the node plan named by l.node; returns null after logging any refusal.
 fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   let opened = stack(Texts.Cursor)
-  if Http.open(name = l.node, most = Http.object_most, to = &opened) != .got {
+  if ChannelDownloads.open_or_download(name = l.node, most = ChannelDownloads.object_most, to = &opened) != .got {
     Terminal.say_name(
       before = "refused PKM20: the node plan ",
       name = l.node,

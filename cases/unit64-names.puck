@@ -1,0 +1,101 @@
+// A formula of `unit64` is exact, and a name rounds it and stops at the end of its type. So a name says which of the two
+// is meant: the end of the type by the type itself, by `sat` or by `clamp`, or the whole number by `fixed64`.
+module Unit64Names
+
+fn formula(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return a * (w * 3) }
+fn typed(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let s: unit64 = w * 3
+  return a * s
+}
+fn cut(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let s = sat(w * 3)
+  return a * s
+}
+fn limited(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let s = clamp(w * 3, 0, 1.5)
+  return a * s
+}
+fn converted(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let s = fixed64(w) * 3
+  return a * s
+}
+fn wide(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let s: fixed64 = w * 3
+  return a * s
+}
+
+example { formula(a = 100, w = 1) == 300 and converted(a = 100, w = 1) == 300 and wide(a = 100, w = 1) == 300 }
+example { typed(a = 100, w = 1) == 200 and cut(a = 100, w = 1) == 200 and limited(a = 100, w = 1) == 150 }
+example { typed(a = 100, w = 0.25) == 75 and cut(a = 100, w = 0.25) == 75 and limited(a = 100, w = 0.25) == 75 }
+
+// A place of which the type is written stops at the end, and says nothing.
+fn same(w: unit64) -> unit64 { return w }
+fn tripled(w: unit64 in 0..=1) -> unit64 { return w * 3 }
+struct Kept { w: unit64 }
+fn added(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  var s = w
+  s += w * 2
+  return a * s
+}
+fn cut_added(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  var s = w
+  sat(s += w * 2)
+  return a * s
+}
+fn handed(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return a * same(w = w * 3) }
+fn returned(a: fixed64, w: unit64 in 0..=1) -> fixed64 { return a * tripled(w = w) }
+fn member(a: fixed64, w: unit64 in 0..=1) -> fixed64 {
+  let kept = Kept(w = w * 3)
+  return a * kept.w
+}
+
+example { added(a = 100, w = 1) == 200 and cut_added(a = 100, w = 1) == 200 and handed(a = 100, w = 1) == 200 }
+example { returned(a = 100, w = 1) == 200 and member(a = 100, w = 1) == 200 }
+
+// So do the lanes of a vector.
+fn dot(a: unit64xN, b: unit64xN) -> unit64 where N in 2..=4 { return sum(a * b) }
+fn squares(v: unit64x2) -> fixed64 { return fixed64(sum(v * v)) }
+fn squares_named(v: unit64x2) -> fixed64 {
+  let s = sum(fixed64(v) * fixed64(v))
+  return s
+}
+fn squares_cut(v: unit64x2) -> fixed64 {
+  let s = sat(sum(v * v))
+  return fixed64(s)
+}
+fn lanes(a: fixed64, v: unit64x2) -> fixed64x2 {
+  let s: unit64x2 = v * 3
+  return a * s
+}
+fn lanes_cut(a: fixed64, v: unit64x2) -> fixed64x2 {
+  let s = sat(v * 3)
+  return a * s
+}
+fn lanes_whole(a: fixed64, v: unit64x2) -> fixed64x2 {
+  let s = fixed64(v) * 3
+  return a * s
+}
+
+example { squares(v = (1.5, 1.5)) == 4.5 and squares_named(v = (1.5, 1.5)) == 4.5 }
+example { squares_cut(v = (1.5, 1.5)) == 2 and fixed64(dot(a = (1.5, 1.5), b = (1.5, 1.5))) == 2 }
+example { lanes(a = 100, v = (1, -0.5)) == (200, -150) and lanes_cut(a = 100, v = (1, -0.5)) == (200, -150) }
+example { lanes_whole(a = 100, v = (1, -0.5)) == (300, -150) }
+
+// `sat` around a sum, a product, a sign or a size of `unit64` is the end of the type, before the rest goes on.
+fn ends(a: fixed64, w: unit64) -> fixed64x4 {
+  return (a * sat(w + w + w), a * sat(1 - w * 4), a * sat(-w), a * sat(abs(w * 3)))
+}
+fn end_lanes(a: fixed64, v: unit64x2) -> fixed64x2 { return a * sat(-v) + a * sat(abs(v * 3)) }
+
+example { ends(a = 100, w = 1) == (200, -200, -100, 200) }
+example { ends(a = 100, w = -2) == (-200, 200, 200, 200) }
+example { end_lanes(a = 100, v = (-2, 0.5)) == (400, 100) }
+
+// What the ranges hold within the type needs no word.
+fn held(w: unit64 in 0..=0.5) -> unit64 {
+  let s = w * 3
+  let t = 1 - w
+  return s * t
+}
+
+example { held(w = 0.5) == 0.75 }

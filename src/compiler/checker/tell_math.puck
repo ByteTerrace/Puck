@@ -5,6 +5,7 @@ import Checking
 import Kinds
 import Pir
 import TellRanges
+import Views
 
 // A place may give the sum or short clamp its type on the next attempt.
 positional fn asks(c: &Checking.Checking, node: u32, clamp_: bool) -> bool {
@@ -311,6 +312,66 @@ export positional fn past_unit(c: &Checking.Checking, node: u32, like: Checking.
     )
   }
   return like
+}
+
+// The `let` or `var` whose name takes what [node] gives, or [Pir.nowhere] if that goes somewhere else first.
+positional fn binding_of(c: &Checking.Checking, node: u32) -> u32 {
+  var at = c.tree.parent(node)
+  while at != Pir.nowhere bound Views.most {
+    match c.kind(at) {
+      Let, Var { return if c.kind(c.first(at)) == .Bindings then Pir.nowhere else at }
+      Value, Block, Arm, Match, Group, Instead { at = c.tree.parent(at) }
+      else { return Pir.nowhere }
+    }
+  }
+  return Pir.nowhere
+}
+
+/// Tells `R001` for [node], a formula of `unit64` that lies in [got], in steps of a `fixed64`, and goes to a name of
+/// which nobody wrote the type. It has that many [lanes].
+export positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range, lanes: u32) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  let b = &c.told.book
+  let type = if lanes > 1 then c.kept.joined(["unit64x", c.kept.decimal(lanes)]) else "unit64"
+  b.tell(.R001, at.start, at.end, "Cannot prove that {a} fits `{b}`", TellRanges.quote(&c, at, "this value"), type)
+  b.c = TellRanges.show(&c, .fixed64, got.saturate(Bounds.full(.fixed64)))
+  b.more(0, 0, "\nnote: The inferred range is {c}, and nobody wrote the type of what takes it.")
+  var inner = node
+  while c.kind(inner) == .Group bound Views.most { inner = c.first(inner) }
+  // Of a lane the parts of the vector become `fixed64`, and what takes the lane stays behind them.
+  var takes = ""
+  if c.kind(inner) == .Select or c.kind(inner) == .Element {
+    let whole = c.tree.span(inner)
+    inner = c.first(inner)
+    takes = b.source[c.tree.span(inner).end..whole.end] else ""
+    while c.kind(inner) == .Group and c.count(inner) == 1 bound Views.most { inner = c.first(inner) }
+  }
+  let op = if c.kind(inner) == .Binary then c.own(inner) else ""
+  let is_sum = op == "+" or op == "-"
+  let name = binding_of(&c, node)
+  if op == "" {
+    b.c = "make its parts `fixed64`, as in `fixed64(w) * 3`"
+  } else {
+    let left = c.tree.span(c.part(inner, 0))
+    let right = c.tree.span(c.part(inner, 1))
+    let one = b.source[left.start..left.end] else ""
+    let two = b.source[right.start..right.end] else ""
+    b.c = c.kept.joined([
+      if takes == "" then "write `fixed64(" else "write `(fixed64(", one, ") ", op, if is_sum then " fixed64(" else " ",
+      two, if is_sum then ")" else "", if takes == "" then "`" else c.kept.joined([")", takes, "`"])
+    ])
+  }
+  b.d = if name == Pir.nowhere then "`sat(...)` around it stops"
+      else c.kept.joined(["`let s: ", type, " = ...` or `sat(...)` around it stops"])
+  b.more(0, 0, "\nhelp: For the whole number {c}. {d} at the ends of `unit64`.")
+  b.c = type
+  if name != Pir.nowhere {
+    let end = c.tree.tokens.token(sat(c.tree.node(name).first + 1)).end
+    b.more(end, end, "\nplaceholder: : {c}")
+  } else {
+    b.more(at.start, at.end, "\nplaceholder: sat({})")
+  }
 }
 
 export positional fn root(

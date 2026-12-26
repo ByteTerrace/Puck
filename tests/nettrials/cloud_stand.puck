@@ -4,6 +4,7 @@
 raw module CloudStand
 import Crcs
 import Dates
+import Http
 import JsonRooms
 import JsonTrees
 import Judges
@@ -13,7 +14,6 @@ import Texts
 import ThingStand
 import Urls
 import Views
-import Wires
 import Xml
 
 /// The lasting key of a user.

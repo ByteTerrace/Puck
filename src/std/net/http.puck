@@ -1,0 +1,454 @@
+/// A client for HTTP/1.1 (RFC 9112): one request at a time over a connection of the system, under its TLS, or by the
+/// `fetch` of a page, which speaks for itself. Take [HttpRequests] to send something: that reads whole responses and
+/// tries again.
+///
+///     if not c.send_request(&request, &room) or not c.read_response_head(false, &room) { return c.error }
+///     let count = c.read_body(&part) else { return c.error }
+///     c.finish_response()
+///
+/// What comes is taken as from a stranger. A head has at most [most_head] bytes, and [HttpMessages] reads it, which
+/// refuses all that others could read differently. A redirect is a response like any other, and nobody follows it here.
+/// The module is raw because it moves what has come within its room.
+raw module Http
+import Bytes
+import HttpMessages
+import Lists
+import Surroundings
+import Supplies
+import Texts
+import Trusted
+import Urls
+
+/// A line of a head.
+export struct Header { name: [u8] = "" value: [u8] = "" }
+
+/// What is asked for.
+export struct Request {
+  method: [u8] = ""
+  url: [u8] = ""               /// All of it, encoded.
+  headers: [Header] = []       /// Without `Host`, `Content-Length` and `Connection`, which are made here.
+  body: [u8] = ""
+  /// Whether it says a length of 0 where it has no body, as a `PUT` or a `POST` has to.
+  sends_zero_length: bool = false
+  idle_timeout: u32 = 100000   /// How long (ms) nothing may come or go.
+  connect_timeout: u32 = 30000  /// How long (ms) it may take to reach the host.
+  pin: [u8] = ""               /// The thumbprint of [Surroundings.secure], for the one kind of host that has it.
+  proxy: [u8] = ""             /// `http://host:port` of a proxy, or nothing. It never gets a request without TLS.
+}
+
+/// Why something did not work.
+export enum Error {
+  none
+  bad_url
+  tls_required         /// It would go without TLS to where that is not allowed ([Trusted]).
+  bad_header           /// The method or a header has a byte that cannot stand there, such as one that ends a line.
+  unknown_host
+  unreachable
+  proxy_failed
+  tls_unavailable
+  tls_failed
+  untrusted_certificate
+  wrong_certificate_host
+  expired_certificate
+  wrong_certificate_pin
+  connection_lost      /// The connection ended too soon.
+  timed_out            /// Nothing came or went for too long.
+  malformed_response   /// The response is no HTTP, or one that can be read in two ways.
+  head_too_long
+  out_of_memory
+  /// A page got no response: the browser does not say whether the host or its CORS rules are the reason.
+  fetch_refused
+}
+
+/// Says [why] in words.
+export positional fn describe(why: Error) -> [u8] {
+  return match why {
+    none { "nothing is wrong" }
+    bad_url { "the address is not one that a request can go to" }
+    tls_required { "it would go without TLS to a host that is not this machine" }
+    bad_header { "a header has a name or a value that no header can have" }
+    unknown_host { "nobody knows the name of the host" }
+    unreachable { "the host does not answer" }
+    proxy_failed { "the proxy does not let it through" }
+    tls_unavailable { "the system has no library for TLS" }
+    tls_failed { "the handshake of TLS broke off" }
+    untrusted_certificate { "the system trusts no authority behind the certificate of the host" }
+    wrong_certificate_host { "the certificate is for another host" }
+    expired_certificate { "the certificate of the host is out of date" }
+    wrong_certificate_pin { "the certificate has another thumbprint than the one that was given" }
+    connection_lost { "the connection broke off" }
+    timed_out { "nothing came in time" }
+    malformed_response { "the response is not well-formed HTTP" }
+    head_too_long { "the head of the response is too long" }
+    out_of_memory { "there is no memory" }
+    fetch_refused { "the browser gave no response: the host is not there, or its CORS rules do not name this page" }
+  }
+}
+
+/// The most bytes of a head.
+export const most_head: u64 = 65536
+
+const capacity: u64 = 131072
+const origin_bytes: u32 = 320
+
+/// A connection, and what came over it. Keep it where it is while it is open. [initialize] gives it its room.
+export struct Connection {
+  link: u64 = 0
+  is_secret: bool = false
+  origin: [u8; origin_bytes]   // Whom it is connected with, to use it once more.
+  origin_count: u32 in 0..=origin_bytes = 0
+  room: &[u8]                  // What has come and was not read, from [at] to [filled].
+  at: u64 = 0
+  filled: u64 = 0
+  idle_timeout: u32 = 100000
+  left: u64 = 0                // What is left of the body, or of the chunk of it.
+  is_chunked: bool = false
+  is_first_chunk: bool = false
+  ends_with_connection: bool = false   // The body goes on to the end of the connection.
+  is_complete: bool = false
+  is_persistent: bool = false          // Whether the connection stays open behind this response.
+  status: u32 = 0              /// The status of the response.
+  headers: Lists.List(Header)  /// Its head.
+  error: Error = .none         /// Why the last call said `false` or `none`.
+}
+
+/// The bytes of the room that [initialize] takes.
+export const buffer_bytes: u64 = capacity
+
+/// Has [c] put what comes into [room], of [buffer_bytes] bytes.
+export positional fn initialize(c: &Connection, room: &[u8]) {
+  c = Connection(room = room, headers = Lists.List(memory = []))
+}
+
+positional fn fail(c: &Connection, why: Error) -> bool {
+  if c.error == .none { c.error = why }
+  return false
+}
+
+/// Lets go of the connection, and wipes what came over it.
+export positional fn close(c: &Connection) {
+  if Surroundings.is_page() { Surroundings.fetch_end(c.link) } else { Surroundings.hang_up(c.link) }
+  c.link = 0
+  c.is_secret = false
+  c.origin_count = 0
+  c.at = 0
+  c.filled = 0
+  c.is_persistent = false
+  Bytes.fill(to = address(c.room), value = 0, count = length(c.room))
+}
+
+positional fn in_time(milliseconds: u32) -> u64 { return sat(Surroundings.now() + u64(milliseconds) * 1000000) }
+
+positional fn send(c: &Connection, bytes: [u8]) -> bool {
+  let until = in_time(c.idle_timeout)
+  if Surroundings.send(c.link, bytes, until) { return true }
+  return fail(&c, if Surroundings.now() >= until then .timed_out else .connection_lost)
+}
+
+// What has come and was not read.
+positional fn come(c: &Connection) -> [u8] { return c.room[c.at..c.filled] else "" }
+
+// Has more come into the room, whose front it uses again. Returns 0 at the end of the connection.
+positional fn more(c: &Connection) -> u64? {
+  if c.at > 0 {
+    let rest = come(&c)
+    Bytes.copy(to = address(c.room), from = address(rest), count = length(rest))
+    c.at = 0
+    c.filled = length(rest)
+  }
+  let until = in_time(c.idle_timeout)
+  let to = &c.room[c.filled..] else { return none }
+  if length(to) == 0 {
+    let _ = fail(&c, .head_too_long)
+    return none
+  }
+  let got = Surroundings.receive(c.link, &to, until) else {
+    let _ = fail(&c, if Surroundings.now() >= until then .timed_out else .connection_lost)
+    return none
+  }
+  c.filled = min(sat(c.filled + got), length(c.room))
+  return got
+}
+
+positional fn told(met: Surroundings.Met) -> Error {
+  return match met {
+    there { .none }
+    unknown_name { .unknown_host }
+    nobody_there { .unreachable }
+    no_tls { .tls_unavailable }
+    broken_tls { .tls_failed }
+    untrusted { .untrusted_certificate }
+    other_name { .wrong_certificate_host }
+    expired { .expired_certificate }
+    other_pin { .wrong_certificate_pin }
+  }
+}
+
+// Goes through [proxy] to the host [shown], by CONNECT of RFC 9110, section 9.3.6.
+positional fn open_tunnel(c: &Connection, proxy: [u8], shown: [u8], room: &Supplies.Supply, until: u64) -> bool {
+  let at = stack(Urls.Url)
+  if not Urls.read(text = proxy, to = &at) or not Urls.has_scheme(url = &at, scheme = "http") {
+    return fail(&c, .proxy_failed)
+  }
+  let why = stack([Surroundings.Met.there])
+  c.link = Surroundings.connect(at.host, at.port, until, why)
+  if c.link == 0 { return fail(&c, .proxy_failed) }
+  if not send(&c, room.joined(["CONNECT ", shown, " HTTP/1.1\r\nHost: ", shown, "\r\n\r\n"])) { return false }
+  let head = stack(HttpMessages.ResponseHead)
+  let is_good = receive_head(&c, 8192, false, &head) and head.status == 200
+  // Nothing may stand behind that: the host behind the proxy speaks only once it is spoken to.
+  if is_good and c.at == c.filled { return true }
+  c.error = .proxy_failed
+  return false
+}
+
+// Whether the connection that is there goes to [origin] and is as quiet as one that waits.
+positional fn is_same(c: &Connection, origin: [u8]) -> bool {
+  return c.link != 0
+      and c.is_persistent
+      and c.is_complete
+      and c.at == c.filled
+      and c.origin[0..c.origin_count] == origin
+      and Surroundings.is_calm(c.link)
+}
+
+/// Sends [request], over the connection of the request before if that goes to the same place and was kept.
+export positional fn send_request(c: &Connection, request: &Request, room: &Supplies.Supply) -> bool {
+  c.error = .none
+  c.status = 0
+  c.headers = Lists.List(memory = [])
+  c.idle_timeout = request.idle_timeout
+  let url = stack(Urls.Url)
+  if not Urls.read(text = request.url, to = &url) or url.port == 0 { return fail(&c, .bad_url) }
+  if not Trusted.may_go(&url) { return fail(&c, .tls_required) }
+  if not HttpMessages.is_token(request.method) { return fail(&c, .bad_header) }
+  for one in request.headers {
+    if not HttpMessages.is_token(one.name) or not HttpMessages.is_line_text(one.value) { return fail(&c, .bad_header) }
+  }
+  if Surroundings.is_page() { return send_fetch(&c, &request, &room) }
+  let is_secret = Urls.has_scheme(url = &url, scheme = "https")
+  let host = if url.is_v6 then room.joined(["[", url.host, "]"]) else url.host
+  let whole = room.joined([host, ":", room.decimal(url.port)])
+  let shown = if url.port == (if is_secret then 443 else 80) then host else whole
+  let head = stack(Lists.List(u8))
+  for text in stack([request.method, " ", if url.path == "" then "/" else url.path]) { room.push_all(&head, text) }
+  if url.query != "" {
+    room.push(&head, '?')
+    room.push_all(&head, url.query)
+  }
+  room.push_all(&head, " HTTP/1.1\r\nHost: ")
+  room.push_all(&head, shown)
+  if length(request.body) != 0 or request.sends_zero_length {
+    room.push_all(&head, "\r\nContent-Length: ")
+    room.push_number(&head, length(request.body))
+  }
+  for one in request.headers { for text in stack(["\r\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
+  room.push_all(&head, "\r\n\r\n")
+  let origin = room.joined([if is_secret then "s" else "p", shown, "/", room.hex(request.pin), "/", request.proxy])
+  if room.short { return fail(&c, .out_of_memory) }
+  if not is_same(&c, origin) {
+    close(&c)
+    let until = in_time(request.connect_timeout)
+    if request.proxy != "" and is_secret and not Trusted.is_near(url.host) {
+      if not open_tunnel(&c, request.proxy, whole, &room, until) { return false }
+    } else {
+      let why = stack([Surroundings.Met.there])
+      c.link = Surroundings.connect(url.host, url.port, until, why)
+      if c.link == 0 { return fail(&c, told(why[0])) }
+    }
+    if is_secret {
+      let met = Surroundings.secure(c.link, url.host, request.pin, until)
+      if met != .there { return fail(&c, told(met)) }
+    }
+    if length(origin) <= origin_bytes {
+      for i in 0..length(origin) { c.origin[i] = origin[i] }
+      c.origin_count = u32(length(origin))
+    }
+  }
+  c.is_complete = false
+  c.is_persistent = false
+  // A small body goes with the head in one piece.
+  if length(request.body) <= 16384 {
+    room.push_all(&head, request.body)
+    if room.short { return fail(&c, .out_of_memory) }
+    return send(&c, head.used())
+  }
+  return send(&c, head.used()) and send(&c, request.body)
+}
+
+positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supply) -> bool {
+  close(&c)
+  let head = stack(Lists.List(u8))
+  for text in stack([request.method, " ", request.url]) { room.push_all(&head, text) }
+  for one in request.headers { for text in stack(["\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
+  if room.short { return fail(&c, .out_of_memory) }
+  c.is_complete = false
+  c.link = Surroundings.fetch(head.used(), request.body, request.idle_timeout)
+  return c.link != 0 or fail(&c, .fetch_refused)
+}
+
+positional fn read_fetch_head(c: &Connection, was_head: bool, room: &Supplies.Supply) -> bool {
+  let count = Surroundings.fetched(c.link, &c.room) else { return fail(&c, .fetch_refused) }
+  let r = stack(Texts.Cursor(rest = c.room[0..count] else ""))
+  c.status = u32(Texts.parse_u64(text = r.read_part('\n')) else 0) else 0
+  if c.status < 200 or c.status > 599 { return fail(&c, .malformed_response) }
+  while r.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = r.read_part('\n')))
+    let name = line.read_until(':') else { return fail(&c, .malformed_response) }
+    room.push(&c.headers, Header(name = room.copy(name), value = room.copy(Texts.trimmed(line.rest))))
+  }
+  if room.short { return fail(&c, .out_of_memory) }
+  c.is_complete = was_head or c.status == 204 or c.status == 304
+  return true
+}
+
+/// Returns the value of the first of [headers] that is called [name], or an empty text. Capitals do not matter.
+export positional fn header_of(headers: [Header], name: [u8]) -> [u8] {
+  return first(for one in headers where Texts.is_same_word(a = one.name, b = name) { one.value }) else ""
+}
+
+/// Returns the value of the header [name] of the response, or an empty text. Of several with that name it is the first.
+export positional fn header(c: &Connection, name: [u8]) -> [u8] { return header_of(c.headers.used(), name) }
+
+// Receives a head and reads it. Its texts lie in the room, and stay until more comes.
+positional fn receive_head(c: &Connection, most: u64, was_head: bool, head: &HttpMessages.ResponseHead) -> bool {
+  while true unbounded {
+    let text = come(&c)
+    match HttpMessages.find_head(text, most) {
+      incomplete {
+        let got = more(&c) else { return false }
+        if got == 0 { return fail(&c, .connection_lost) }
+      }
+      too_long { return fail(&c, .head_too_long) }
+      complete(bytes) {
+        c.at = min(sat(c.at + bytes), c.filled)
+        let fault = HttpMessages.read_response_head(text[0..bytes] else "", was_head, &head)
+        return fault == .none or fail(&c, .malformed_response)
+      }
+    }
+  }
+  return false
+}
+
+/// Waits for the response and reads its head. [was_head] says that the request was a `HEAD`, whose response has the
+/// length of a body and none.
+export positional fn read_response_head(c: &Connection, was_head: bool, room: &Supplies.Supply) -> bool {
+  if Surroundings.is_page() { return read_fetch_head(&c, was_head, &room) }
+  let head = stack(HttpMessages.ResponseHead)
+  for _ in 0..=HttpMessages.most_interim {
+    if not receive_head(&c, most_head, was_head, &head) { return false }
+    if not HttpMessages.is_interim(&head) { break }
+  }
+  // Behind all others below 200 nobody speaks HTTP, or never comes to the point.
+  if head.status < 200 { return fail(&c, .malformed_response) }
+  c.status = head.status
+  c.headers = Lists.List(memory = [])
+  let r = stack(Texts.Cursor(rest = head.fields))
+  let one = stack(HttpMessages.Field)
+  while r.rest != "" bound greatest(u32) {
+    if not HttpMessages.read_field(&r, &one) { return fail(&c, .malformed_response) }
+    room.push(&c.headers, Header(name = room.copy(one.name), value = room.copy(one.value)))
+  }
+  if room.short { return fail(&c, .out_of_memory) }
+  c.is_chunked = head.body.framing == .chunked
+  c.is_first_chunk = c.is_chunked
+  c.ends_with_connection = head.body.framing == .until_close
+  c.left = head.body.length
+  c.is_complete = c.left == 0 and not c.is_chunked and not c.ends_with_connection
+  c.is_persistent = not head.is_1_0 and not Texts.is_same_word(a = header(&c, "connection"), b = "close")
+  return true
+}
+
+// Reads the line that says how long the next chunk is (section 7.1).
+positional fn read_chunk_size(c: &Connection) -> bool {
+  while true unbounded {
+    let text = come(&c)
+    let r = stack(Texts.Cursor(rest = text))
+    if c.is_first_chunk or r.consume_prefix("\r\n") {
+      if let line = r.read_until('\n') {
+        if not Texts.ends_with(text = line, end = "\r") { return fail(&c, .malformed_response) }
+        let number = Texts.trimmed(Texts.nth_part(line, ';', 0))
+        if number == "" or length(number) > 15 { return fail(&c, .malformed_response) }
+        let size = Texts.parse_hexadecimal(text = number) else { return fail(&c, .malformed_response) }
+        let used = length(text) - length(r.rest) else 0
+        c.at = min(sat(c.at + used), c.filled)
+        c.left = u64(size) else { return fail(&c, .malformed_response) }
+        c.is_first_chunk = false
+        return size != 0 or read_trailers(&c)
+      }
+    } else if length(text) >= 2 {
+      return fail(&c, .malformed_response)
+    }
+    if length(text) > 4096 { return fail(&c, .malformed_response) }
+    let got = more(&c) else { return false }
+    if got == 0 { return fail(&c, .connection_lost) }
+  }
+  return false
+}
+
+// Passes over what stands behind the last chunk, up to an empty line.
+positional fn read_trailers(c: &Connection) -> bool {
+  while true unbounded {
+    let text = come(&c)
+    var end: u64 = 0
+    if Texts.starts_with(text = text, front = "\r\n") {
+      end = 2
+    } else if let at = Texts.find(text = text, part = "\r\n\r\n") {
+      end = at + 4
+    }
+    if end > 0 {
+      c.at = min(sat(c.at + end), c.filled)
+      c.is_complete = true
+      return true
+    }
+    if length(text) > 8192 { return fail(&c, .malformed_response) }
+    let got = more(&c) else { return false }
+    if got == 0 { return fail(&c, .connection_lost) }
+  }
+  return false
+}
+
+/// Reads what is next of the body into [to]. Returns how much that is, 0 at its end, or `none` if it broke off.
+export positional fn read_body(c: &Connection, to: &[u8]) -> u64? {
+  if length(to) == 0 { return none }
+  if c.is_complete { return 0 }
+  if Surroundings.is_page() {
+    let got = Surroundings.fetch_read(c.link, &to) else {
+      let _ = fail(&c, .connection_lost)
+      return none
+    }
+    c.is_complete = got == 0
+    return got
+  }
+  if c.is_chunked and c.left == 0 {
+    if not read_chunk_size(&c) { return none }
+    if c.is_complete { return 0 }
+  }
+  if c.at == c.filled {
+    let got = more(&c) else { return none }
+    if got == 0 {
+      if c.ends_with_connection {
+        c.is_complete = true
+        return 0
+      }
+      let _ = fail(&c, .connection_lost)
+      return none
+    }
+  }
+  let there = come(&c)
+  let some = min(min(length(there), length(to)), if c.ends_with_connection then length(there) else c.left)
+  Bytes.copy(to = address(to), from = address(there), count = some)
+  c.at = min(sat(c.at + some), c.filled)
+  if not c.ends_with_connection {
+    c.left = sat(c.left - some)
+    if c.left == 0 and not c.is_chunked { c.is_complete = true }
+  }
+  return some
+}
+
+/// Ends with this response. The connection stays for the next request if all of the response was read.
+export positional fn finish_response(c: &Connection) {
+  if Surroundings.is_page() or not c.is_complete or not c.is_persistent or c.ends_with_connection or c.error != .none {
+    close(&c)
+  }
+}

@@ -4,7 +4,7 @@
 /// take addresses.
 raw module DatagramServing
 import Base64
-import Connections
+import HttpConnections
 import Datagrams
 import Os
 import Sha1
@@ -34,7 +34,7 @@ example {
 /// Answers the request [h], which asks for a WebSocket, and carries datagrams until the page goes. A page of another
 /// place cannot use it: its browser says in `Origin` where it comes from. Returns 0, or the status with which to refuse
 /// it (§4.2.2).
-export positional fn serve(c: &Connections.Connection, h: &Connections.Head) -> u32 {
+export positional fn serve(c: &HttpConnections.Connection, h: &HttpConnections.Head) -> u32 {
   if (h.header("Sec-WebSocket-Version") else "") != "13" { return 426 }
   // 16 bytes in base 64.
   let key = h.header("Sec-WebSocket-Key") else ""
@@ -45,7 +45,7 @@ export positional fn serve(c: &Connections.Connection, h: &Connections.Head) -> 
   here.write("http://")
   here.write(host)
   if origin == "" or origin != here.shortened() or not is_near(host) { return 403 }
-  let query = Texts.nth_part(h.second, '?', 1)
+  let query = Texts.nth_part(h.target, '?', 1)
   let near = Texts.ends_with(text = query, end = "&near")
   let port = Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(query, '=', 1), '&', 0)) else 0
   if port == 0 or port > 65535 { return 400 }
@@ -206,7 +206,7 @@ const most: u64 = 4096
 // What has come of a message whose frames are not all there.
 struct Message { goes_on: bool = false count: u64 in 0..=most_message = 0 bytes: [u8; most_message] }
 
-positional fn send_control(c: &Connections.Connection, kind: u8, bytes: [u8]) -> bool {
+positional fn send_control(c: &HttpConnections.Connection, kind: u8, bytes: [u8]) -> bool {
   let w = stack(Texts.Writer(to = stack([u8; 135])))
   let front = stack([u8; 10])
   w.write(front[0..write_front(front, kind, min(length(bytes), 125))])
@@ -215,14 +215,20 @@ positional fn send_control(c: &Connections.Connection, kind: u8, bytes: [u8]) ->
 }
 
 // Says why this end closes. The caller then ends the connection, and reads nothing more from it.
-positional fn end(c: &Connections.Connection, code: u32 in 1000..5000) {
+positional fn end(c: &HttpConnections.Connection, code: u32 in 1000..5000) {
   let bytes = stack([u8; 2])
   store(u16, bytes, bswap(u16(code)))
   let _ = send_control(&c, close_frame, bytes)
 }
 
 // Takes one whole frame, already without its mask. Returns the reason to end the connection, from 1000 on, or 0.
-positional fn take(c: &Connections.Connection, datagrams: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
+positional fn take(
+  c: &HttpConnections.Connection,
+  datagrams: u64,
+  m: &Message,
+  f: Front,
+  bytes: [u8],
+) -> u32 in 0..5000 {
   if f.kind == ping_frame { return if send_control(&c, pong_frame, bytes) then 0 else goes_away }
   if f.kind == pong_frame { return 0 }
   if f.kind == text_frame { return wrong_type }
@@ -245,7 +251,7 @@ positional fn take(c: &Connections.Connection, datagrams: u64, m: &Message, f: F
   return 0
 }
 
-positional fn carry(c: &Connections.Connection, datagrams: u64) {
+positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
   let room = stack([u8; most])
   // What came right behind the request.
   let early: [u8] = c.buffer[c.at..c.filled] else ""

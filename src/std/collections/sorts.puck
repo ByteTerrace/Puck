@@ -20,7 +20,7 @@ const first_run: u64 = 8
 // takes what they gain, by wrong guesses that the price model does not see, and there may be too few questions left of
 // those that [sort] promises.
 const enough_to_cut: u64 = 128
-// Behind a run in order, one new element in so many of all goes to its place by itself. A choice.
+// Use insertion for one trailing element or up to one in 32 on longer inputs.
 const few_behind: u64 = 32
 
 // The tests sort up to this many elements.
@@ -221,6 +221,31 @@ property(seed: u64, n: u32 in 1..=most_asked, rising: u32 in 0..=most_asked) {
   questions(seed = seed, n = n, rising = rising) <= n * (bits(u32) - lzcnt(n - 1))
 }
 
+// Rotating consecutive values puts a break between two ordered runs, even for a one-element tail.
+property(n: u32 in 2..=most_asked, prefix: u32 in 1..=most_asked, descending: bool) {
+  let split = min(prefix, n - 1)
+  let items = stack([u32; most_asked])
+  for i in 0..n {
+    let value = (n - split + i) % n
+    items[i] = if descending then n - 1 - value else value
+  }
+  var asked: u32 = 0
+  sort(items = items[0..n], room = stack([u32; most_asked]), less = (a, b) {
+    wrap(asked += 1)
+    a < b
+  })
+  for i in 0..n { items[i] == i }
+  asked <= n * (bits(u32) - lzcnt(n - 1))
+}
+
+example {
+  // Seven prefix comparisons plus a fresh eight-element sort used to cost 25 instead of at most 24.
+  property(n = 8, prefix = 7, descending = false)
+  property(n = 16, prefix = 14, descending = false)
+  property(n = 32, prefix = 30, descending = false)
+  property(n = 32, prefix = 14, descending = true)
+}
+
 // Sorts [items] in memory for as many in [room]: the runs of eight that [eights] makes go together two by two, from one
 // memory to the other, until one is left. Only the last run of a level can be shorter.
 fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= length(room) {
@@ -234,10 +259,12 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
     done = i
     break
   }
-  // None that falls equals the one before it, so that no equals change places.
-  if falls and done > n / 2 { turn_around(items = &items[0..done]) }
+  let ready = done - done % first_run
+  // Strict descent excludes ties, so reversing the prefix preserves stability. Normalize it
+  // whenever we can reuse a whole run or finish by insertion.
+  if falls and (ready > 0 or done > n / 2) { turn_around(items = &items[0..done]) }
   if done == n { return }
-  if n - done <= n / few_behind and (done > n / 2 or not falls) {
+  if n - done <= max(n / few_behind, 1) {
     for i in done..n {
       let one = items[i]
       let at = Views.partition_point(items = items[0..i], before = (it) { not before(a = one, b = it) })
@@ -253,7 +280,10 @@ fn merged(items: &[T], room: &[T], before: fn(a: T, b: T) -> bool) where T in an
   let other = if ends_here then room else items
   let first = &start[0..n] else { return }
   let second = &other[0..n] else { return }
-  eights(from = items, by = second, to = first, before = before)
+  // Reuse complete runs found by the scan. Each saves 18 comparisons for eight already scanned
+  // elements. Keep the partial run with the tail so every merge still starts on a run boundary.
+  if ready > 0 and not ends_here { Views.copy_items(to = first, from = items[0..ready]) }
+  eights(from = items[ready..], by = &second[ready..], to = &first[ready..], before = before)
   if levels == 0 { return }
   merge_first(from = first, to = second, before = before)
   var width = 2 * first_run
