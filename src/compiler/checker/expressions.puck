@@ -816,7 +816,7 @@ positional fn maybe_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if Opens.is_open(&c, of) {
     var around = c.tree.parent(node)
     while is_type(c.kind(around)) bound Checking.most_nested { around = c.tree.parent(around) }
-    if c.kind(around) != .Member { TellTypes.optional_open(&c, node) }
+    if c.kind(around) != .Member { TellTypes.optional_open(&c, node, of) }
   }
   return Checking.Said(type = Payloads.optional_type(&c, of, node))
 }
@@ -5483,6 +5483,9 @@ positional fn sized(c: &Checking.Checking, first: u32, node: u32) -> Checking.Fo
   }
   if found.gives != .place { return TellTypes.unplaced(&c, node, first, found) }
   Counts.drop(&c, from)
+  if Opens.is_open(&c, found.type) {
+    return Addresses.size(&c, c.number(.u64, 1, c.draft.here()), found.type)
+  }
   return c.number(.u64, c.row(found.type).bytes, c.draft.here())
 }
 

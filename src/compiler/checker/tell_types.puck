@@ -183,7 +183,7 @@ export positional fn open_copy(c: &Checking.Checking, node: u32) {
     &c,
     node,
     .T049,
-    "An array whose length is left open is not copied, filled or compared as a whole\nhelp: Go over its elements, or hand it to `Views.copy` or `Views.fill` as a view.",
+    "How long this is hangs on a type or a number left open, so it is not copied or filled as a whole\nhelp: Write its members, and go over its elements or hand them to `Views.copy_items` or `Views.fill` as a view.",
   )
 }
 
@@ -2539,13 +2539,26 @@ export positional fn packed(c: &Checking.Checking, node: u32) {
     &c,
     node,
     .T049,
-    "The size of this optional value depends on a type left open\nhelp: Give the type before reading the value, or keep the payload and a `bool` separately.",
+    "This optional value hangs on a type or a number left open\nhelp: Give that before reading the value, or keep the payload and a `bool` separately.",
   )
 }
 
-export positional fn optional_open(c: &Checking.Checking, node: u32) {
+export positional fn optional_open(c: &Checking.Checking, node: u32, of: u32) {
   if not start(&c, node) { return }
   let at = c.tree.span(node)
+  if c.row(of).is.form == .plain {
+    // Its size is known, and which numbers it can be is not.
+    c.told.book.tell(
+      .T049,
+      at.start,
+      at.end,
+      "`{a}` ends at a number left open, so only a result or a member can be one of it or `none`\nhelp: Keep it without the range, and ask again where it is read.",
+      c.tree.text_of(c.first(node)),
+      "",
+    )
+    c.told.book.more(at.start, at.end, c.kept.joined(["\nsuggestion: ", c.row(of).is.kind.name(), "?"]))
+    return
+  }
   c.told.book.tell(
     .T049,
     at.start,

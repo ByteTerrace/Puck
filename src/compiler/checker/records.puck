@@ -351,6 +351,9 @@ positional fn nested_bitwise(c: &Checking.Checking, type: u32) -> bool depth Che
   for one in c.members(type) {
     let is_so = nested_bitwise(&c, one.type) else false
     if not is_so { return false }
+    // Behind an array with a length that is left open no bytes lie between only if it ends where any member can begin.
+    let own = c.row(one.type)
+    if own.traits & .open != .none and own.align != row.align { return false }
     wrap(bytes += c.row(one.type).bytes)
   }
   return bytes == row.bytes

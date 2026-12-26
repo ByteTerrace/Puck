@@ -681,6 +681,8 @@ state { orders: Queue(Order, 32) }
 - Arguments determine `N` by the lengths and limits in their types, then the expected result (`T041`). A number outside
   its range is refused at the call (`R015`), also one that the caller has left open itself.
 - An array whose length is left open is written one element at a time (`T049`): no copy, no fill and no constructor.
+  `==` compares two of them as it does any others. A `u32 in 0..N?` is a result or a member, and code that leaves `N`
+  open keeps a `u32?` in its place (`T049`).
 - A property stands for `N = 100`, or the nearest number that is allowed. Each number has [code of its
   own](../src/compiler/closed.puck).
 

@@ -30,3 +30,37 @@ example {
   is_new(of = &row, at = 1) and not is_new(of = &row, at = 3) and not is_new(of = &row, at = 1 << 40)
   below(of = row, at = 2) == 2 and below(of = row, at = 3) == none and below(of = row, at = greatest(u32)) == none
 }
+
+// Two with the same number are compared as a whole.
+fn same(a: Row(N), b: Row(N)) -> bool where N in 1..=700 { return a == b and a.of == b.of }
+
+struct Sheet { cells: [[u32; N]; 2] sum: u32 rest: [u32; N] } where N in 1..=50
+
+fn same_sheets(a: Sheet(N), b: Sheet(N)) -> bool where N in 1..=50 { return a == b }
+
+fn same_rows(a: [Row(N)], b: [Row(N)]) -> bool where N in 1..=700 { return a == b }
+
+// And its size is that of its own number, and not that of the greatest one.
+fn size_of(a: Row(N)) -> u64 where N in 1..=700 { return size(a) + size(a.of) }
+
+example {
+  let a = stack(Row(70))
+  let b = stack(Row(70))
+  put(of = &a, at = 69, x = 1)
+  not same(a = a, b = b)
+  put(of = &b, at = 69, x = 1)
+  same(a = a, b = b) and size_of(a = a) == 140
+  let rows = stack([Row(9); 3])
+  let more = stack([Row(9); 3])
+  same_rows(a = rows, b = more) and not same_rows(a = rows, b = more[0..2])
+  put(of = &more[2], at = 8, x = 1)
+  let sheet = stack(Sheet(3))
+  sheet.cells[1][2] = 4
+  let other = stack(Sheet(3))
+  not same_sheets(a = sheet, b = other)
+  other = sheet
+  same_sheets(a = sheet, b = other)
+  other.rest[2] = 1
+  not same_sheets(a = sheet, b = other)
+  not same_rows(a = rows, b = more) and same_rows(a = rows[0..2], b = more[0..2])
+}

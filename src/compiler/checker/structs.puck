@@ -323,7 +323,15 @@ positional fn member(c: &Checking.Checking, node: u32) -> Types.Part {
   }
   let open = Expressions.open_amount(&c, value)
   if open != 0 or not c.goes_on() {
-    return if c.goes_on() then begins_by(&c, value, own, open) else own
+    let made = if c.goes_on() then begins_by(&c, value, own, open) else own
+    if c.why == .fault {
+      let first = c.retell()
+      let again = Expressions.open_amount(&c, value)
+      if c.goes_on() { let _ = begins_by(&c, value, own, again) }
+      c.told_at(first)
+      let _ = c.is_done(0, false)
+    }
+    return made
   }
   let found = Expressions.fitted(&c, value, type)
   // An invalid initial value does not hide the field's type from the functions that write it.

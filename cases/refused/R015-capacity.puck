@@ -23,3 +23,9 @@ fn keeps(r: &Rows(N), n: u32) -> u32 in 0..N where N in 2..=64 {
 struct Empty { at: u32 in 1..N = 1 } where N in 1..=64
 // says R015
 struct Tight { at: u32 in 0..N = 5 of: [u8; N] } where N in 1..=64
+// says R015
+struct Middle { at: u32 in 0..N = N / 2 of: [u8; N] } where N in 1..=64
+// says R015
+struct Below { at: u32 in 0..=3 = N of: [u8; N] } where N in 1..=64
+// says R015
+struct Truth { at: bool = N of: [u8; N] } where N in 1..=64
