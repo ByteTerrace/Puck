@@ -459,7 +459,7 @@ export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
 
-export fn rename(host: Host, os: &[u8; 65536], title: [u8]) {
+export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) {
   let set = user(host, "SetWindowTextW")
   let text = stack([u16; 256])
   if set == null or length(title) > 255 { return }

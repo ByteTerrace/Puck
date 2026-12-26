@@ -24,7 +24,7 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
 export fn rest(host: Host, os: &[u8; 65536]) { }
 
 /// Does nothing. A node without a window reports what it waits for in its log alone.
-export fn rename(host: Host, os: &[u8; 65536], title: [u8]) { }
+export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) { }
 
 /// Returns 0 to indicate that there is no drawable area.
 export fn size(os: [u8; 65536]) -> u64 { return 0 }

@@ -127,7 +127,7 @@ export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr, waits: Refusa
   if waits != a.waits or gave_up != a.gave_up {
     a.waits = waits
     a.gave_up = gave_up
-    Os.rename(host = host, os = a.os, title = title_of(waits, gave_up))
+    Os.retitle(host = host, os = a.os, title = title_of(waits, gave_up))
   }
   let moved = Os.pump(host = host, os = a.os, ring = ring, requests = requests)
   let now = Os.size(os = a.os)

@@ -926,7 +926,7 @@ export fn rest(host: Host, os: &[u8; 65536]) {
   let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
 }
 
-export fn rename(host: Host, os: &[u8; 65536], title: [u8]) {
+export fn retitle(host: Host, os: &[u8; 65536], title: [u8]) {
   let w = &Block(address(os))
   set_title(host = host, w = &w, title = title)
   xcb_flush(at = w.fn_flush, c = w.conn)
