@@ -1137,9 +1137,10 @@ the declared range. Lengths, ranges and constants cannot depend on the input. No
 ### Data
 
 `data book` in a world binds the input `book: [u8]` of an instance (`Reader(book = book)`) to a file or words that the
-player gives, such as a level or a font. It is read-only and the same on every tick of a run, and empty if nothing is given.
-[Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
-of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
+player gives, such as a level or a font. It is read-only and empty if nothing is given. It stays the same while a run
+lasts, and the next run can be given something else. [Tick inputs](input.md#2-tickinput) name it by its digest, so a
+replay needs the same bytes, and [is refused without them](input.md#data-of-a-replay). State cannot hold a view of it.
+Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
 
 An element of data is a number of which every bit pattern is a value: `u8` or `i8`, and no `bool` or
 `u8 in 0..=3` ([`T031`](../cases/refused/T031-data.puck)). A [plan](plan.md) has no layout for data, so nothing

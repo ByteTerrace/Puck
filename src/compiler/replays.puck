@@ -400,13 +400,7 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
   let r = stack(Readers.Reader)
   r.rest = tape[size(Identities.ReplayHead)..] else ""
   while length(r.rest) > 0 bound nowhere {
-    let one = stack(Record)
-    if not h.take_record(&r, &one) { return false }
-    if one.tick != u64(h.records.count) + 1 {
-      return h.refuse(["Tick ", h.scratch.decimal(one.tick), " of the replay is out of sequence."])
-    }
-    if one.is_failed and length(r.rest) > 0 { return h.refuse(["A replay ends with a tick that failed."]) }
-    h.room.push(&h.records, one)
+    if not h.take_record(&r, u64(h.records.count) + 1) { return false }
   }
   h.has_tape = true
   if h.records.count < until {
@@ -420,24 +414,25 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
 export positional fn take_input(h: &History, bytes: [u8]) -> bool {
   let r = stack(Readers.Reader)
   r.rest = bytes
-  let one = stack(Record)
-  if not h.take_record(&r, &one) { return false }
+  if not h.take_record(&r, Views.read_number(bytes, 0, 8, 0u64)) { return false }
   if length(r.rest) > 0 { return h.refuse(["The stored input has more than one tick."]) }
-  h.room.push(&h.records, one)
   return true
 }
 
-positional fn take_record(h: &History, r: &Readers.Reader, to: &Record) -> bool {
-  to.tick = r.long()
-  let flags = r.byte()
-  to.is_failed = flags & Identities.tick_failed != 0
-  if flags & Identities.tick_switches != 0 {
-    return h.refuse(["The replay takes another plan at tick ", h.scratch.decimal(to.tick), "."])
+// Takes tick [t], and refuses what the node refuses.
+positional fn take_record(h: &History, r: &Readers.Reader, t: u64) -> bool {
+  let one = stack(Identities.Tick)
+  let found = Identities.next_tick(r = &r, t = t, to = &one)
+  let nth = h.scratch.decimal(t)
+  match found {
+    none { }
+    cut { return h.refuse(["The replay is cut off at tick ", nth, "."]) }
+    number { return h.refuse(["Tick ", nth, " of the replay is out of sequence."]) }
+    flags { return h.refuse(["Tick ", nth, " of the replay has flags that say nothing."]) }
+    switches { return h.refuse(["The replay takes another plan at tick ", nth, "."]) }
+    late { return h.refuse(["A replay ends with a tick that failed, and tick ", nth, " is not its last."]) }
   }
-  let from = r.rest
-  Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
-  if r.cut { return h.refuse(["The replay is cut off."]) }
-  to.lists = from[0..sat(length(from) - length(r.rest))]
+  h.room.push(&h.records, Record(tick = t, is_failed = one.failed, lists = one.lists))
   return true
 }
 
@@ -820,15 +815,6 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   // What was wrong with a tick before lies there.
   h.fault = ""
   h.trouble = ""
-  let previous = h.plan.previous
-  if length(previous) > 0 {
-    let was = h.memory[0..h.arena_bytes] else { return .broken }
-    let copies = h.scratch.copy(was)
-    for one in previous {
-      h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
-      h.stamp(one.to, one.bytes)
-    }
-  }
   let lists = h.input_of(h.now)
   if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(&s, lists) }
   for one in h.seated.used() { h.put_long(sat(one.env + TickEnvs.tick_at()), h.now) }

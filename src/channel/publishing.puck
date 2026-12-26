@@ -33,10 +33,20 @@ export struct Publisher {
   connection: HttpConnections.Connection
 }
 
-struct Answer { status: u32 tag: [u8] body: [u8] }
+/// What the server answered: the status, the `ETag` or an empty text, and the body.
+export struct Answer { status: u32 tag: [u8] body: [u8] }
 
-// Asks the server once, over the connection that is open or a new one. Returns false once it said why it got no answer.
-fn ask(p: &Publisher, m: &Shell.Shell, method: [u8], target: [u8], headers: [u8], body: [u8], to: &Answer) -> bool {
+/// Asks the server once, over the connection that is open or a new one. Returns `false` once it said why it got no
+/// answer.
+export fn ask(
+  p: &Publisher,
+  m: &Shell.Shell,
+  method: [u8],
+  target: [u8],
+  headers: [u8],
+  body: [u8],
+  to: &Answer,
+) -> bool {
   let text = stack(Lists.List(u8))
   m.room.push_all(&text, method)
   m.room.push_all(&text, " ")
@@ -80,8 +90,8 @@ positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Ans
   return true
 }
 
-// Says which request failed, and how.
-positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) -> bool {
+/// Says which request failed, and how. Returns `false`.
+export positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) -> bool {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, "puck-channel: `")
   m.room.push_all(&to, method)
@@ -139,15 +149,18 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
     let own = stack(Release.Manifest)
     let wrong = Release.manifest(text = text, m = &own)
     if wrong != .none { return refused(Papers.told(wrong)) }
-    for i in 0..length(products) { if not p.upload(&m, products[i].digits, products[i].bytes) { return false } }
-    if not p.upload(&m, m.room.hex(own.signer), p.certificate) { return false }
-
     let condition = if head.status == 404 then "If-None-Match: *\r\n"
         else m.room.joined(["If-Match: \"", m.room.hex(parent_name), "\"\r\n"])
     let headers = m.room.joined(["Content-Type: text/plain; charset=us-ascii\r\n", condition])
+    // Only the server knows what it has: it tells nobody of an object that no head names. So the head goes first. If the
+    // server lacks the certificate, the answer says only that, and the next one what else is missing.
     let swap = stack(Answer)
-    if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
-      return false
+    for turn in 0..3 {
+      if not p.ask(m = &m, method = "PUT", target = head_path, headers = headers, body = text, to = &swap) {
+        return false
+      }
+      if swap.status != 409 or turn == 2 { break }
+      if not p.supply(&m, products, m.room.hex(own.signer), swap.body) { return false }
     }
     let name = stack([u8; 32])
     Sha256.hash(data = text, out = name)
@@ -171,12 +184,20 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
   return refused("others changed the head eight times in a row")
 }
 
-// Gives the server an object unless it has it.
+// Gives the server what the lines of [missing] name, of [products] and the certificate, whose hash is [signer].
+positional fn supply(p: &Publisher, m: &Shell.Shell, products: &[Product], signer: [u8], missing: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = missing))
+  while length(r.rest) > 0 bound 1048576 {
+    let digits = r.read_part('\n')
+    var bytes = if digits == signer then p.certificate else ""
+    for i in 0..length(products) { if products[i].digits == digits { bytes = products[i].bytes } }
+    if not p.upload(&m, digits, bytes) { return false }
+  }
+  return true
+}
+
 positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) -> bool {
   let path = m.room.joined(["/o/", digits])
-  let there = stack(Answer)
-  if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return false }
-  if there.status != 404 { return true }
   let put = stack(Answer)
   let kind = "Content-Type: application/octet-stream\r\n"
   if not p.ask(m = &m, method = "PUT", target = path, headers = kind, body = bytes, to = &put) { return false }

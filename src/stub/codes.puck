@@ -1,6 +1,6 @@
-/// Which code table goes with a plan here (`spec/release.md` §4). A plan has no code in it, so a store has for each a
-/// file that names the table for this processor. Nothing is trusted because such a file says it: the table has to have
-/// that digest, and to name the plan and the processor itself ([Plan.read]).
+/// Which plans may give this process code, and the code table of each (`spec/release.md` §4). A store holds more than
+/// was signed: a save, a replay or an argument can name a plan of anybody. So [find] is asked before a plan is opened
+/// or fetched, and it goes only from the release that runs to what came before.
 raw module Codes
 import ContentStore
 import DurableFiles
@@ -16,33 +16,39 @@ import Views
 struct State {
   // The digest of the manifest of the release that runs, or null.
   release: ptr
+  // Whether an author follows this launch, so that the files that `puckc` wrote lead to the code tables.
+  follows: bool
+  // A Found, or null if the system gave no memory for one.
+  last: ptr
 }
 cell state
 
+// What [find] gave last. A world that missed releases asks for one plan after the other on the way back.
+struct Found { kind: [u8; 8] family: [u8; 64] table: [u8; 32] }
+
 // The folders of the store with the files that lead to a code table for this processor, and to a plan.
 fn of_code() -> [u8] { return if Os.system == "web" then "/code/web/" else "/code/x86-64/" }
+example { size(State) <= 64 }      // A cell has no more.
 const of_rules = "/rules/"
 
-// Where in a code table its plan stands, then the table before it, and what comes behind that (`spec/plan.md` §3).
+// Where in a code table the digest of its plan stands, and what comes behind that of the table before it
+// (`spec/plan.md` §3).
 const plan_at: u64 = 16
-const before_at: u64 = 48
 const after_names: u64 = 80
 
-/// Has the plans and code tables of the release [text], whose digest is at [name], be found by [find] from here on, and
-/// its worlds by their rules. Returns `false` after recording the error if the store cannot keep that. [name] stays.
-export fn note_release(text: [u8], name: ptr) -> bool {
-  State(address(state)).release = name
+/// Has [find] go from the release [text], whose digest is at [name], from here on. Where an author [follows] the
+/// launch, it takes what `puckc` made instead. Has the worlds of the release be found by their rules, and returns
+/// `false` after recording the error if the store cannot keep that. [name] stays.
+export fn take_release(text: [u8], name: ptr, follows: bool) -> bool {
+  let s = &State(address(state))
+  s.release = name
+  s.follows = follows
+  if s.last == null { s.last = Os.reserve(bytes = size(Found)) }
   let lines = stack(Texts.Cursor(rest = text))
-  let line = stack(Release.Listed)
   let plan = stack([u8; 32])
-  let made = stack([u8; 32])
-  while Release.next_listed(r = &lines, to = &line) bound 1048576 {
-    if line.kind == "world" and Texts.read_hex(text = line.digits, to = plan) {
-      if not note_rules(plan = plan) { return false }
-    }
-    if line.kind != "code" or line.name != Release.own_name() { continue }
-    if not Texts.read_hex(text = line.plan, to = plan) or not Texts.read_hex(text = line.digits, to = made) { continue }
-    if not note(folder = of_code(), from = plan, to = made) { return false }
+  while true bound 1048576 {
+    let _ = Release.next_plan(r = &lines, kind = "world", plan = plan) else { return true }
+    if not note_rules(plan = plan) { return false }
   }
   return true
 }
@@ -54,21 +60,14 @@ fn note_rules(plan: [u8; 32]) -> bool {
   let rules = stack([u8; 32])
   PlanDigests.rules(plan = opened.rest, out = rules)
   FileAccess.drop(file = opened.rest)
-  return note(folder = of_rules, from = rules, to = plan)
-}
-
-// Writes that [from] leads to [to], unless the file says so already.
-fn note(folder: [u8], from: [u8; 32], to: [u8; 32]) -> bool {
   let there = stack([u8; 32])
-  if leads(folder = folder, from = from, to = there) and there == to { return true }
-  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  if leads(folder = of_rules, from = rules, to = there) and there == plan { return true }
+  let path = StorePaths.path_of(after = of_rules, name = rules, out = stack([u8; 1024]))
   let text = stack([u8; 65])
   let w = stack(Texts.Writer(to = text))
-  w.write_hex(to)
+  w.write_hex(plan)
   w.write("\n")
-  let has_folder = if folder == of_rules then StorePaths.make_folder("/rules", "")
-      else StorePaths.make_folder("/code", "") and StorePaths.make_folder(folder[0..sat(length(folder) - 1)], "")
-  return has_folder and DurableFiles.write_file(path = path, bytes = text, runs = false)
+  return StorePaths.make_folder("/rules", "") and DurableFiles.write_file(path = path, bytes = text, runs = false)
 }
 
 fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
@@ -80,50 +79,103 @@ fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
   return good
 }
 
-/// Writes the digest of the last plan of this store with the [rules] to [plan]. Returns `false` if there is none.
+/// Writes the digest of the last plan of this store with the [rules] to [plan]. Returns `false` if there is none. It is
+/// only a hint, which [find] has to bear out.
 export fn plan_of(rules: [u8; 32], plan: &[u8; 32]) -> bool { return leads(folder = of_rules, from = rules, to = plan) }
 
-/// Writes the digest of the code table that this processor runs of [plan] to [to]. One that the store has no name for
-/// can be of a release that this machine never had: then each code table of the release that runs leads to the one
-/// before it. Returns `false` if there is none.
-export fn find(plan: [u8; 32], to: &[u8; 32]) -> bool {
-  if leads(folder = of_code(), from = plan, to = to) { return true }
-  let release = State(address(state)).release
-  if release == null { return false }
-  let manifest = stack(Texts.Cursor)
-  let name = view_from_pointer([u8], release, 32)
-  if ContentStore.open_object(folder = .objects, name = name, to = &manifest) != .good { return false }
-  let lines = stack(Texts.Cursor(rest = manifest.rest))
-  let line = stack(Release.Listed)
-  var found = false
-  while not found and Release.next_listed(r = &lines, to = &line) bound 1048576 {
-    if line.kind == "code" and line.name == Release.own_name() and Texts.read_hex(text = line.digits, to = to) {
-      found = walk(plan = plan, to = to)
+/// Asks whether the release that runs vouches for [plan]: whether it is its plan of [kind] and [family], or that one
+/// leads back to it by `before`. Writes the digest of the code table that this processor runs of it to [to].
+///
+/// The code tables say it, each of which names its plan and the table before it, and the manifest names the first. So
+/// only what was signed is opened or fetched on the way, and [plan] itself is not. Returns `none` if the release does
+/// not go back to it, and what else than `.got` if a table on the way cannot be had. One thread asks at a time.
+export fn find(kind: [u8], family: [u8], plan: [u8; 32], to: &[u8; 32]) -> ChannelDownloads.Outcome? {
+  let s = &State(address(state))
+  if s.follows { return if leads(folder = of_code(), from = plan, to = to) then .got else .not_found }
+  let w = stack(Way)
+  let last = if s.last == null then stack(Found) else &Found(s.last)
+  if Texts.nth_part(last.kind, '\0', 0) == kind and Texts.nth_part(last.family, '\0', 0) == family {
+    w.table = last.table
+    if walk(w = &w, plan = plan, most = 2, next = () { read(w = &w) }) == .got {
+      last.table = w.table
+      to = w.table
+      return .got
     }
   }
+  if s.release == null { return none }
+  let manifest = stack(Texts.Cursor)
+  let had = ChannelDownloads.open_or_download(
+    name = view_from_pointer(&[[u8; 32]], s.release, 1)[0],
+    most = ChannelDownloads.text_most,
+    to = &manifest,
+  )
+  if had != .got { return had }
+  let newest = stack([u8; 32])
+  let is_listed = Release.plan_of(text = manifest.rest, kind = kind, name = family, plan = newest)
+      and Release.table_of(text = manifest.rest, plan = newest, table = w.table)
   FileAccess.drop(file = manifest.rest)
-  // It works without the file too, only slower.
-  if found { let _ = note(folder = of_code(), from = plan, to = to) }
+  if not is_listed { return none }
+  let found = walk(w = &w, plan = plan, most = 65536, next = () { read(w = &w) }) else { return none }
+  if found == .got {
+    to = w.table
+    last = Found(table = to)
+    Views.copy(to = last.kind, from = kind) else { last = Found() }
+    Views.copy(to = last.family, from = family) else { last = Found() }
+  }
   return found
 }
 
-// Goes back from the table [to] until that is the one of [plan].
-fn walk(plan: [u8; 32], to: &[u8; 32]) -> bool {
-  let table = stack(Texts.Cursor)
-  for _ in 0..65536 {
-    if Views.is_zero(of = to)
-        or ChannelDownloads.open_or_download(name = to, most = ChannelDownloads.object_most, to = &table) != .got {
-      return false
-    }
-    let is_it = plan_of_table(table = table.rest) == plan[..]
-    let before = table.rest[before_at..after_names] else ""
-    let goes_on = not is_it and length(before) == 32
-    if length(before) == 32 and goes_on { Views.copy(to = to, from = before) }
-    FileAccess.drop(file = table.rest)
-    if not goes_on { return is_it }
+// A code table on the way back, and the plan and the table before it that it names.
+struct Way { table: [u8; 32] plan: [u8; 32] before: [u8; 32] }
+
+fn read(w: &Way) -> ChannelDownloads.Outcome {
+  let opened = stack(Texts.Cursor)
+  let had = ChannelDownloads.open_or_download(name = w.table, most = ChannelDownloads.object_most, to = &opened)
+  if had != .got { return had }
+  // One that is too short leads nowhere. [Host.open_table] says so of it.
+  Views.clear(of = w.plan)
+  Views.clear(of = w.before)
+  if let names = opened.rest[plan_at..after_names] {
+    Views.copy(to = w.plan, from = names[0..32])
+    Views.copy(to = w.before, from = names[32..64])
   }
-  return false
+  FileAccess.drop(file = opened.rest)
+  return .got
+}
+
+// Goes back from the table of [w] until that is the one of [plan]. Returns `none` if none of [most] tables is.
+fn walk(w: &Way, plan: [u8; 32], most: u32, next: fn() -> ChannelDownloads.Outcome) -> ChannelDownloads.Outcome? {
+  for _ in 0..most {
+    if Views.is_zero(of = w.table) { return none }
+    let had = next()
+    if had != .got { return had }
+    if w.plan == plan { return .got }
+    w.table = w.before
+  }
+  return none
+}
+
+// Goes from the table [from] to that of [plan], of three releases whose tables 3, 2 and 1 name the plans 13, 12 and 11.
+// The store also has table 4 of somebody else. Its plan 14 says of itself that it comes after plan 13. Returns the last
+// table that was opened, or 0 if the way does not lead to the plan. The table [lost] cannot be had.
+fn walked(plan: u8, from: u8, lost: u8) -> u8 {
+  let w = stack(Way)
+  let of = stack([u8; 32])
+  w.table[0] = from
+  of[0] = plan
+  let found = walk(w = &w, plan = of, most = 8, next = () {
+    w.plan[0] = min(w.table[0], 4) + 10
+    w.before[0] = sat(w.table[0] - 1)
+    if w.table[0] == lost { .unsent } else { .got }
+  }) else { return 0 }
+  return if (found == .unsent) == (w.table[0] == lost) then w.table[0] else 0
+}
+example {
+  walked(plan = 13, from = 3, lost = 0) == 3
+  walked(plan = 11, from = 3, lost = 0) == 1
+  walked(plan = 14, from = 3, lost = 0) == 0
+  walked(plan = 11, from = 3, lost = 2) == 2
 }
 
 /// The digest of the plan that a code table says it is of, or nothing.
-export fn plan_of_table(table: [u8]) -> [u8] { return table[plan_at..before_at] else "" }
+export fn plan_of_table(table: [u8]) -> [u8] { return table[plan_at..plan_at + 32] else "" }
