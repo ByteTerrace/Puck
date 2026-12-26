@@ -1,0 +1,237 @@
+/// How Antigravity is driven: `agy acp`, its server for the Agent Client Protocol, which speaks JSON-RPC 2.0 over
+/// standard input and output. A `session/prompt` begins a turn. One that comes while a turn runs steers it: Antigravity
+/// answers the one before it at once, and goes on under the new one. `--input-format stream-json` has nothing for that.
+module AgyTalks
+import AgyEvents
+import Json
+import Readings
+import Supplies
+import Talks
+
+const version: [u8] = "\"jsonrpc\":\"2.0\","
+
+// The requests in front of the prompt, in their order.
+const initialize: u32 = 1
+const session: u32 = 2
+const model: u32 = 3
+const effort: u32 = 4
+const mode: u32 = 5
+const running: u32 = 6
+
+/// Begins the turn.
+export positional fn begin(t: &Talks.Talk, spare: &Supplies.Supply) {
+  t.request(
+    version,
+    "initialize",
+    "{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":\"agents\",\"version\":\"1\"}}",
+    &spare,
+  )
+  t.step = initialize
+}
+
+positional fn session_params(t: &Talks.Talk, spare: &Supplies.Supply) -> [u8] {
+  let o = t.order
+  return spare.joined([
+    "{",
+    if o.session == "" then "" else spare.joined(["\"sessionId\":", Talks.quoted(o.session, &spare), ","]),
+    "\"cwd\":",
+    Talks.quoted(o.folder, &spare),
+    ",\"mcpServers\":[]}"
+  ])
+}
+
+positional fn option_params(t: &Talks.Talk, name: [u8], value: [u8], spare: &Supplies.Supply) -> [u8] {
+  let own = Talks.quoted(t.reading.session.used(), &spare)
+  return spare.joined([
+    "{\"sessionId\":",
+    own,
+    ",\"configId\":\"",
+    name,
+    "\",\"value\":",
+    Talks.quoted(value, &spare),
+    "}"
+  ])
+}
+
+/// Writes the message [number].
+export positional fn tell(t: &Talks.Talk, number: u32, text: [u8], spare: &Supplies.Supply) {
+  let own = Talks.quoted(t.reading.session.used(), &spare)
+  let said = Talks.quoted(text, &spare)
+  let params = spare.joined(["{\"sessionId\":", own, ",\"prompt\":[{\"type\":\"text\",\"text\":", said, "}]}"])
+  t.request(version, "session/prompt", params, &spare)
+  t.behind = t.prompt
+  t.prompt = t.serial
+  t.expect(number)
+}
+
+// Asks for what comes behind the step that is done: what the user chose, the mode, and then the prompt.
+positional fn go_on(t: &Talks.Talk, spare: &Supplies.Supply) {
+  let o = t.order
+  if t.step < model and o.model != "" {
+    t.step = model
+    t.request(version, "session/set_config_option", option_params(&t, "model", o.model, &spare), &spare)
+    return
+  }
+  if t.step < effort and o.effort != "" {
+    t.step = effort
+    t.request(version, "session/set_config_option", option_params(&t, "thought_level", o.effort, &spare), &spare)
+    return
+  }
+  if t.step < mode and t.mode.count > 0 {
+    t.step = mode
+    t.request(version, "session/set_config_option", option_params(&t, "mode", t.mode.used(), &spare), &spare)
+    return
+  }
+  t.step = running
+  tell(&t, 0, o.prompt, &spare)
+}
+
+// A session begins in the mode that asks before each edit, and nobody is here to answer. So it gets the one that a
+// headless run of Antigravity has, unless the user's settings chose another.
+positional fn choose_mode(t: &Talks.Talk, options: Json.Value, spare: &Supplies.Supply) {
+  let own = AgyEvents.option_of(options, "mode", &spare)
+  if Readings.text(own.member("currentValue"), &spare) != "default" { return }
+  for wanted in stack(["accept-edits", "auto"]) {
+    let all = stack(own.member("options").items())
+    while all.next() bound 64 {
+      if Readings.text(all.value.member("value"), &spare) == wanted { Readings.set(&t.mode, wanted, &t.more) }
+    }
+  }
+}
+
+/// Takes the line [v] of Antigravity.
+export positional fn hear(t: &Talks.Talk, v: Json.Value, spare: &Supplies.Supply) {
+  AgyEvents.fold(&t.reading, v, &t.more, &spare)
+  let method = Readings.text(v.member("method"), &spare)
+  if method != "" {
+    if v.member("id").is_there() {
+      t.answer(version, v, if method == "session/request_permission" then refusal_of(v, &spare) else "")
+    }
+    if method == "session/update" and t.waits and t.behind == 0 and t.prompt != 0 and is_work(v, &spare) {
+      t.acknowledge()
+    }
+    return
+  }
+  let id = Readings.count(v.member("id")) else { return }
+  let is_refused = not v.member("result").is_there()
+  if t.step == running {
+    // Behind the answer to the one before it, a prompt that steers has the turn.
+    if id == t.behind { t.behind = 0 }
+    if id != t.prompt { return }
+    t.prompt = t.behind
+    if not is_refused { t.acknowledge() } else if t.waits { t.refuse() } else { t.gave_up = true }
+    return
+  }
+  if id != t.serial { return }
+  // A session works without another mode, and only not as well.
+  if is_refused and t.step != mode {
+    t.gave_up = true
+    return
+  }
+  if t.step == initialize {
+    t.request(
+      version,
+      if t.order.session == "" then "session/new" else "session/resume",
+      session_params(&t, &spare),
+      &spare,
+    )
+    t.step = session
+    return
+  }
+  if t.step == session {
+    // The answer to `session/resume` does not name it.
+    if t.order.session != "" { Readings.set(&t.reading.session, t.order.session, &t.more) }
+    choose_mode(&t, v.member("result").member("configOptions"), &spare)
+  }
+  go_on(&t, &spare)
+}
+
+// Whether the update [v] shows that the agent works, and is not only about the session.
+positional fn is_work(v: Json.Value, spare: &Supplies.Supply) -> bool {
+  let sort = Readings.text(v.member("params").member("update").member("sessionUpdate"), &spare)
+  return sort == "agent_message_chunk"
+      or sort == "agent_thought_chunk"
+      or sort == "tool_call"
+      or sort == "tool_call_update"
+      or sort == "plan"
+}
+
+// The answer that denies what the request [v] asks for, by the choice that it offers for that, so that the agent hears
+// it and goes on.
+positional fn refusal_of(v: Json.Value, spare: &Supplies.Supply) -> [u8] {
+  let all = stack(v.member("params").member("options").items())
+  while all.next() bound 64 {
+    let kind = Readings.text(all.value.member("kind"), &spare)
+    if kind != "reject_once" { continue }
+    let id = all.value.member("optionId").written_as()
+    return spare.joined(["{\"outcome\":{\"outcome\":\"selected\",\"optionId\":", id, "}}"])
+  }
+  return "{\"outcome\":{\"outcome\":\"cancelled\"}}"
+}
+
+const made: [u8] = "{\"jsonrpc\":\"2.0\",\"result\":{\"sessionId\":\"s\",\"configOptions\":[{\"id\":\"mode\",\"currentValue\":\"default\",\"options\":[{\"value\":\"default\"},{\"value\":\"accept-edits\"},{\"value\":\"auto\"},{\"value\":\"plan\"}]}]},\"id\":2}"
+const works: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call\",\"kind\":\"execute\",\"title\":\"ls\"}}}"
+const asks: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s\",\"options\":[{\"optionId\":\"a\",\"kind\":\"allow_once\"},{\"optionId\":\"n\",\"kind\":\"reject_once\"}]},\"id\":9}"
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(prompt = "hi", folder = "/a", model = "m", effort = "low"))
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  t.said() != ""
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":1}"), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"session/new\",\"params\":{\"cwd\":\"/a\",\"mcpServers\":[]}}\n"
+  hear(&talk, Json.look(made), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/set_config_option\",\"params\":{\"sessionId\":\"s\",\"configId\":\"model\",\"value\":\"m\"}}\n"
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":3}"), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"session/set_config_option\",\"params\":{\"sessionId\":\"s\",\"configId\":\"thought_level\",\"value\":\"low\"}}\n"
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":4}"), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"session/set_config_option\",\"params\":{\"sessionId\":\"s\",\"configId\":\"mode\",\"value\":\"auto\"}}\n"
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-1,\"message\":\"no\"},\"id\":5}"), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"s\",\"prompt\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n"
+  not talk.is_open
+  hear(&talk, Json.look(works), &talk.more)
+  talk.takes_message()
+  hear(&talk, Json.look(asks), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":9,\"result\":{\"outcome\":{\"outcome\":\"selected\",\"optionId\":\"n\"}}}\n"
+  tell(&talk, 1, "more", &talk.more)
+  // What still comes for the prompt before says nothing of this one.
+  hear(&talk, Json.look(works), &talk.more)
+  talk.waits
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{\"stopReason\":\"end_turn\"},\"id\":6}"), &talk.more)
+  talk.waits and not talk.is_over()
+  hear(&talk, Json.look(works), &talk.more)
+  talk.taken.used() == stack([0u32, 1]) and not talk.is_over()
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{\"stopReason\":\"end_turn\"},\"id\":7}"), &talk.more)
+  talk.is_over() and talk.reading.is_good and not talk.more.short
+}
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(prompt = "hi", session = "s", folder = "/a"))
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":1}"), &talk.more)
+  t.said() != ""
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":2}"), &talk.more)
+  t.said() == "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"s\",\"prompt\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n"
+  // A turn that ends with an error behind its first steps is over.
+  hear(&talk, Json.look(works), &talk.more)
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"broke\"},\"id\":3}"), &talk.more)
+  talk.is_over() and not talk.reading.is_good and talk.reading.error.used() == "broke"
+}
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(Talks.Order(prompt = "hi", folder = "/a", model = "nope"))
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":1}"), &talk.more)
+  hear(&talk, Json.look(made), &talk.more)
+  hear(
+    &talk,
+    Json.look("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32602,\"message\":\"Unknown model\"},\"id\":3}"),
+    &talk.more,
+  )
+  talk.gave_up and talk.reading.error.used() == "Unknown model"
+}

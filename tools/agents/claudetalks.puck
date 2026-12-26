@@ -1,0 +1,73 @@
+/// How Claude Code is driven: `claude --print` with `stream-json` both ways. A line on its standard input is a message
+/// of the user. One that comes while a turn runs is read in that turn, as soon as the tools that run are done, or opens
+/// the next one in the same process. `--replay-user-messages` sends each back once Claude has read it, by its `uuid`.
+module ClaudeTalks
+import ClaudeEvents
+import Json
+import Readings
+import Supplies
+import Talks
+import Uuids
+
+/// Begins the turn.
+export positional fn begin(t: &Talks.Talk, spare: &Supplies.Supply) { tell(&t, 0, t.order.prompt, &spare) }
+
+// The name of the message [number], which no other message of the session has.
+positional fn name_of(t: &Talks.Talk, number: u32, spare: &Supplies.Supply) -> [u8] {
+  let made = Uuids.version_4_of(t.order.chance ^ number, t.order.more_chance) else Uuids.last
+  return spare.copy(Uuids.write(made, stack([u8; Uuids.size_of_text])))
+}
+
+/// Writes the message [number].
+export positional fn tell(t: &Talks.Talk, number: u32, text: [u8], spare: &Supplies.Supply) {
+  t.write([
+    "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":",
+    Talks.quoted(text, &spare),
+    "},\"parent_tool_use_id\":null,\"uuid\":\"",
+    name_of(&t, number, &spare),
+    "\"}\n"
+  ])
+  t.expect(number)
+}
+
+/// Takes the line [v] of Claude.
+export positional fn hear(t: &Talks.Talk, v: Json.Value, spare: &Supplies.Supply) {
+  ClaudeEvents.fold(&t.reading, v, &t.more, &spare)
+  if not t.waits { return }
+  let sort = Readings.text(v.member("type"), &spare)
+  let own = name_of(&t, t.number, &spare)
+  if sort == "user" and Readings.is_true(v.member("isReplay")) and Readings.text(v.member("uuid"), &spare) == own {
+    t.acknowledge()
+  }
+}
+
+const order: Talks.Order = Talks.Order(prompt = "a \"b\"", chance = 5, more_chance = 6)
+const replay: [u8] = "{\"type\":\"user\",\"isReplay\":true,\"uuid\":"
+const ends: [u8] = "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"x\"}"
+
+example {
+  let t = stack(Talks.Trial)
+  t.begin(order)
+  let talk = &t.talk
+  begin(&talk, &talk.more)
+  let first = name_of(&talk, 0, &talk.more)
+  t.said() == talk.more.joined([
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"a \\\"b\\\"\"},\"parent_tool_use_id\":null,\"uuid\":\"",
+        first, "\"}\n"
+      ])
+  // Another message, such as the result of a tool, acknowledges nothing.
+  hear(&talk, Json.look("{\"type\":\"user\",\"uuid\":\"other\",\"isReplay\":true}"), &talk.more)
+  not talk.is_open
+  hear(&talk, Json.look(talk.more.joined([replay, "\"", first, "\"}"])), &talk.more)
+  talk.is_open and talk.takes_message()
+  tell(&talk, 2, "more", &talk.more)
+  let second = name_of(&talk, 2, &talk.more)
+  second != first
+  // The turn ended before Claude read it, and goes on with it.
+  hear(&talk, Json.look(ends), &talk.more)
+  not talk.is_over()
+  hear(&talk, Json.look(talk.more.joined([replay, "\"", second, "\"}"])), &talk.more)
+  not talk.is_over() and talk.taken.used() == stack([0u32, 2])
+  hear(&talk, Json.look(ends), &talk.more)
+  talk.is_over() and not talk.more.short
+}

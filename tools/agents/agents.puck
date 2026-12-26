@@ -1,0 +1,680 @@
+/// `puck-agents`: runs Claude Code, Codex and Antigravity without a terminal, and writes down what they do in a store
+/// that all worktrees of a repository share. See the [README](README.md).
+raw module Agents takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Letters, Memory, Os, Pages, Processes, Shell, Stores, Supervising
+import Children
+import Clis
+import JsonRooms
+import Lists
+import Os
+import Paths
+import Processes
+import Readings
+import Records
+import Shell
+import Spellings
+import Stores
+import Supervising
+import Texts
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+const usage: [u8] = """
+puck-agents start --cli <claude|codex|agy> (--prompt <text> | --brief <file or ->) [--worktree <folder>] [--name <id>]
+                  [--model <model>] [--effort <effort>] [--timeout-minutes <n>] [--wait] [-- <arguments for the CLI>]
+puck-agents send <id> (--prompt <text> | --brief <file or ->) [--timeout-minutes <n>] [--wait]
+puck-agents wait <id> [--seconds <n>]
+puck-agents status <id>
+puck-agents list [--running]
+puck-agents stop <id>
+puck-agents probe
+
+Each takes --json and then answers with one line of JSON. The runs lie in .claude/agents of the main checkout.
+
+start    Begins a run and returns. The agent works in <folder>, or in the worktree that you are in.
+send     Hands a message to the turn that runs, or goes on with the session in a new turn if none does.
+wait     Waits for the end of a run, or for <n> seconds.
+stop     Ends the turn that runs, with all that the agent started.
+probe    Tells which CLIs are installed and signed in, and which runs go on or ended last.
+
+Exit codes: 0 the run succeeded, or what you asked for was done. 1 the run failed, was refused by the provider, took too
+long or was lost. 2 nothing was done, and the message says why. 3 the run still goes on. 6 the run was stopped.
+"""
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) {
+    Shell.warn("puck-agents: the system gives no memory\n")
+    return Records.refused
+  }
+  let all = m.arguments() else { return Records.refused }
+  let verb = (all[0] else Shell.Path()).text
+  if verb == "supervise" {
+    let turn = Texts.parse_u64(text = (all[3] else Shell.Path()).text) else 0
+    let store = (all[1] else Shell.Path()).text
+    let id = (all[2] else Shell.Path()).text
+    if turn == 0 or turn > greatest(u32) { return Records.refused }
+    return Supervising.supervise(&m, store, id, u32(turn))
+  }
+  let w = stack(Wish)
+  let code = done(&m, &w, verb, all[1..] else [])
+  if m.lacks() {
+    Shell.warn("puck-agents: the system had no memory for something, so do not trust the answer\n")
+    return Records.refused
+  }
+  return code
+}
+
+// What the user asked for.
+struct Wish {
+  id: [u8]
+  cli: [u8]
+  worktree: [u8]
+  prompt: [u8]
+  has_prompt: bool
+  brief: [u8]
+  model: [u8]
+  effort: [u8]
+  name: [u8]
+  minutes: [u8]
+  seconds: [u8]
+  waits: bool
+  only_running: bool
+  json: bool
+  others: Lists.List(Shell.Path)   // The arguments behind `--`.
+}
+
+// Says why nothing is done.
+positional fn refuse(m: &Shell.Shell, w: &Wish, parts: [[u8]]) -> u32 {
+  let why = JsonRooms.as_text(m.room.joined(parts), &m.room)
+  if w.json {
+    say_line(JsonRooms.text_of(value = Records.Refusal(refused = why), indent = 0, more = &m.room) else "")
+  } else {
+    Shell.warn(m.room.joined(["puck-agents: ", why, "\n"]))
+  }
+  return Records.refused
+}
+
+positional fn say_line(text: [u8]) {
+  Shell.say(text)
+  Shell.say("\n")
+}
+
+const verbs: [u8] = "start send wait status list stop probe help"
+
+// The words that each verb takes.
+struct Verb { name: [u8] takes: [u8] }
+const known: [Verb] = [
+  Verb(
+    name = "start",
+    takes = "--cli --worktree --prompt --brief --model --effort --name --timeout-minutes --wait --json --",
+  ),
+  Verb(name = "send", takes = "<id> --prompt --brief --timeout-minutes --wait --json"),
+  Verb(name = "wait", takes = "<id> --seconds --json"),
+  Verb(name = "status", takes = "<id> --json"),
+  Verb(name = "list", takes = "--running --json"),
+  Verb(name = "stop", takes = "<id> --json"),
+  Verb(name = "probe", takes = "--json")
+]
+
+positional fn done(m: &Shell.Shell, w: &Wish, verb: [u8], words: [Shell.Path]) -> u32 {
+  for one in words { if one.text == "--json" { w.json = true } else if one.text == "--" { break } }
+  if verb == "help" or verb == "--help" {
+    Shell.say(usage)
+    return 0
+  }
+  if verb == "" {
+    Shell.warn(usage)
+    return Records.refused
+  }
+  let own = first(for one in known where one.name == verb { one.takes }) else ""
+  if own == "" {
+    let near = Spellings.nearest(verb, verbs)
+    return refuse(
+      &m,
+      &w,
+      [
+        "there is no `", verb, "`", if near == "" then "" else ". Did you mean `", near, if near == "" then "" else "`?"
+      ],
+    )
+  }
+  let wrong = read_words(&m, &w, own, words)
+  if wrong != "" { return refuse(&m, &w, [wrong]) }
+  let home = Stores.home_of(&m, "")
+  if home.top == "" and verb != "probe" {
+    return refuse(&m, &w, ["`", m.here, "` lies in no Git repository, so there is no store"])
+  }
+  let store = Stores.store_of(&m, home)
+  if verb == "start" { return start(&m, &w, home, store) }
+  if verb == "list" { return list(&m, &w, store) }
+  if verb == "probe" { return probe(&m, &w, if home.top == "" then "" else store) }
+  let seen = stack(Stores.Seen)
+  if w.id == "" { return refuse(&m, &w, ["`", verb, "` needs the id of a run"]) }
+  if not Stores.is_name(w.id) or not Stores.see(&m, store, w.id, &seen) {
+    let ids = stack(Lists.List(Shell.Path))
+    let near = nearest_run(&m, store, w.id, &ids)
+    return refuse(
+      &m,
+      &w,
+      [
+        "there is no run `", w.id, "` in `", store, "`", if near == "" then "" else ". Did you mean `", near,
+        if near == "" then "" else "`?"
+      ],
+    )
+  }
+  if verb == "send" { return send(&m, &w, store, &seen) }
+  if verb == "wait" { return wait(&m, &w, store) }
+  if verb == "stop" { return stop(&m, &w, store, &seen) }
+  tell(&m, &w, seen.status)
+  return 0
+}
+
+// The run whose id comes nearest to [id], or nothing.
+positional fn nearest_run(m: &Shell.Shell, store: [u8], id: [u8], ids: &Lists.List(Shell.Path)) -> [u8] {
+  m.list(store, true, &ids)
+  let best = stack(Spellings.Closest(word = id))
+  for one in ids.used() { best.offer(Paths.name_of(one.text)) }
+  return best.name
+}
+
+// Reads [words] into [w], of which the verb takes [own]. Returns nothing, or what is wrong with them.
+positional fn read_words(m: &Shell.Shell, w: &Wish, own: [u8], words: [Shell.Path]) -> [u8] {
+  var at: u64 = 0
+  while at < length(words) bound 1024 {
+    let word = words[at].text
+    at += 1
+    if not Texts.starts_with(text = word, front = "--") {
+      if not Texts.has_word(own, "<id>") or w.id != "" { return m.room.joined(["nobody asked for `", word, "`"]) }
+      w.id = word
+      continue
+    }
+    if not Texts.has_word(own, word) {
+      let near = Spellings.nearest(word, own)
+      return m.room.joined([
+        "this takes no `", word, "`", if near == "" then "" else ". Did you mean `", near,
+        if near == "" then "" else "`?"
+      ])
+    }
+    if word == "--" {
+      m.room.push_all(&w.others, words[at..])
+      break
+    }
+    if word == "--json" { continue }
+    if word == "--wait" {
+      w.waits = true
+      continue
+    }
+    if word == "--running" {
+      w.only_running = true
+      continue
+    }
+    let value = (words[at] else Shell.Path()).text
+    if at >= length(words) { return m.room.joined(["`", word, "` needs something behind it"]) }
+    at += 1
+    if word == "--prompt" {
+      w.prompt = value
+      w.has_prompt = true
+    }
+    if word == "--brief" { w.brief = value }
+    if word == "--cli" { w.cli = value }
+    if word == "--worktree" { w.worktree = value }
+    if word == "--model" { w.model = value }
+    if word == "--effort" { w.effort = value }
+    if word == "--name" { w.name = value }
+    if word == "--timeout-minutes" { w.minutes = value }
+    if word == "--seconds" { w.seconds = value }
+  }
+  return ""
+}
+
+// Reads what the agent is to be told into [w.prompt]. Returns nothing, or why there is none.
+positional fn read_prompt(m: &Shell.Shell, w: &Wish) -> [u8] {
+  if w.has_prompt and w.brief != "" { return "take `--prompt` or `--brief`, and not both" }
+  if not w.has_prompt and w.brief == "" { return "say what to do with `--prompt <text>` or `--brief <file>`" }
+  if w.brief == "-" {
+    w.prompt = read_input(&m)
+  } else if w.brief != "" {
+    w.prompt = m.read(w.brief) else { return m.room.joined(["cannot read `", w.brief, "`: ", m.why()]) }
+  }
+  if Texts.trimmed(w.prompt) == "" { return "the prompt is empty" }
+  return ""
+}
+
+// All that comes on standard input.
+positional fn read_input(m: &Shell.Shell) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let some = stack([u8; 65536])
+  while true unbounded {
+    let count = Os.read(file = Os.input(), to = some) else 0
+    if count == 0 { break }
+    let new: [u8] = some[0..count] else ""
+    m.room.push_all(&all, new)
+  }
+  return all.used()
+}
+
+// The limit that the user gave, or nothing if that is none.
+struct Limit { is_right: bool = true minutes: u64? = none }
+
+positional fn limit_of(text: [u8]) -> Limit {
+  if text == "" { return Limit() }
+  let minutes = Texts.parse_u64(text = text) else 0
+  return Limit(is_right = minutes > 0 and minutes <= 525600, minutes = minutes)
+}
+
+const wrong_limit = "`--timeout-minutes` takes a whole number from 1 to 525600"
+
+// ---- start
+
+positional fn start(m: &Shell.Shell, w: &Wish, home: Stores.Home, store: [u8]) -> u32 {
+  if w.cli == "" { return refuse(&m, &w, ["say which CLI with `--cli claude`, `--cli codex` or `--cli agy`"]) }
+  let cli = Clis.named(w.cli) else {
+    return refuse(&m, &w, ["there is no CLI `", w.cli, "`: take `claude`, `codex` or `agy`"])
+  }
+  let limit = limit_of(w.minutes)
+  if not limit.is_right { return refuse(&m, &w, [wrong_limit]) }
+  let unsaid = read_prompt(&m, &w)
+  if unsaid != "" { return refuse(&m, &w, [unsaid]) }
+  if w.name != "" and not Stores.is_name(w.name) {
+    return refuse(&m, &w, ["`", w.name, "` is no name for a run: take up to 64 small letters, digits and `-`"])
+  }
+  let worktree = if w.worktree == "" then home.top else m.whole(w.worktree)
+  if not Shell.is_folder(worktree) { return refuse(&m, &w, ["there is no folder `", worktree, "`"]) }
+  let other = Stores.home_of(&m, worktree)
+  if other.common != home.common or other.common == "" {
+    return refuse(
+      &m,
+      &w,
+      ["`", worktree, "` is no worktree of the repository at `", home.main, "`, whose store you would ask for the run"],
+    )
+  }
+  if Supervising.find_program(&m, Clis.name_of(cli)) == "" { return refuse(&m, &w, [Supervising.missing(&m, cli)]) }
+  let id = made_run(&m, &w, store, Clis.name_of(cli))
+  if id == "" {
+    if w.name != "" and Shell.is_folder(m.room.joined([store, "/", w.name])) {
+      return refuse(&m, &w, ["there is a run `", w.name, "` already"])
+    }
+    return refuse(&m, &w, ["cannot make a folder for the run in `", store, "`: ", m.why()])
+  }
+  let p = Stores.place_of(&m, store, id)
+  let now = Os.unix_seconds()
+  let run = Records.Run(
+    id = id,
+    cli = cli,
+    worktree = worktree,
+    model = w.model,
+    effort = w.effort,
+    arguments = texts_of(&m, w.others.used()),
+    base = Stores.commit_of(&m, other),
+    created = now,
+  )
+  let claim = Records.Turn(created = now, minutes = limit.minutes)
+  if not Stores.write_run(&m, p, run) or not Stores.claim(&m, p, 1, claim, w.prompt) {
+    return refuse(&m, &w, ["cannot write the records of the run in `", p.folder, "`: ", m.why()])
+  }
+  return begin(&m, &w, store, id, 1)
+}
+
+positional fn texts_of(m: &Shell.Shell, all: [Shell.Path]) -> [[u8]] {
+  let to = stack(Lists.List([u8]))
+  for one in all { m.room.push(&to, one.text) }
+  return to.used()
+}
+
+// Makes the folder of a new run in [store], and returns its id: the name that the user gave, or one of the CLI and the
+// time. Returns nothing if there is such a run or the folder cannot be made.
+positional fn made_run(m: &Shell.Shell, w: &Wish, store: [u8], cli: [u8]) -> [u8] {
+  if w.name != "" { return if m.make_folder(m.room.joined([store, "/", w.name])) then w.name else "" }
+  let at = Texts.decimal(Os.unix_seconds(), stack([u8; Texts.longest_number]))
+  for nth in 0..100 {
+    let end = if nth == 0 then "" else m.room.joined(["-", m.room.decimal(nth + 1)])
+    let id = m.room.joined([cli, "-", at, end])
+    let path = m.room.joined([store, "/", id])
+    if m.make_folder(path) { return id }
+    if not Shell.is_folder(path) { return "" }
+  }
+  return ""
+}
+
+// Starts the supervisor of the turn [turn], which is claimed, and answers with what the run is then.
+positional fn begin(m: &Shell.Shell, w: &Wish, store: [u8], id: [u8], turn: u32) -> u32 {
+  let told = Supervising.launch(&m, store, id, turn)
+  if told != "" { Shell.warn(m.room.joined(["puck-agents: ", told, "\n"])) }
+  w.id = id
+  if w.waits { return wait(&m, &w, store) }
+  let seen = stack(Stores.Seen)
+  let _ = Stores.see(&m, store, id, &seen)
+  if w.json {
+    tell(&m, &w, seen.status)
+  } else {
+    // Only the id goes to standard output, for a script that keeps it.
+    say_line(id)
+    if seen.status.state != .running { tell_state(&m, seen.status) }
+  }
+  let is_begun = seen.status.state == .running or seen.status.state == .succeeded
+  return if is_begun then Records.good else Records.bad
+}
+
+// ---- send
+
+positional fn send(m: &Shell.Shell, w: &Wish, store: [u8], seen: &Stores.Seen) -> u32 {
+  let limit = limit_of(w.minutes)
+  if not limit.is_right { return refuse(&m, &w, [wrong_limit]) }
+  let unsaid = read_prompt(&m, &w)
+  if unsaid != "" { return refuse(&m, &w, [unsaid]) }
+  let p = Stores.place_of(&m, store, w.id)
+  let lock = Stores.lock(&m, p)
+  if lock == 0 { return refuse(&m, &w, ["the run `", w.id, "` is locked: ", m.why()]) }
+  // What was true before the lock can be over.
+  let is_seen = Stores.see(&m, store, w.id, &seen)
+  let s = seen.status
+  let left = stack(Lists.List(u32))
+  let number = sat(Stores.waiting(&m, p, &left) + 1)
+  let path = Stores.message_file(&m, p, number, ".txt")
+  if is_seen and s.state == .running {
+    let is_put = m.write(path, w.prompt, false)
+    Os.close(file = lock)
+    if not is_put { return refuse(&m, &w, ["cannot write `", path, "`: ", m.why()]) }
+    if w.waits { return wait(&m, &w, store) }
+    let _ = Stores.see(&m, store, w.id, &seen)
+    if w.json {
+      tell(&m, &w, seen.status)
+    } else {
+      say_line(m.room.joined([
+        "message ",
+        m.room.decimal(number),
+        " waits for turn ",
+        m.room.decimal(s.turn),
+        " of ",
+        w.id
+      ]))
+    }
+    return 0
+  }
+  var wrong: [u8] = ""
+  if not is_seen { wrong = "its record is gone" }
+  if wrong == "" and s.session == "" {
+    wrong = "it never began a session, so there is nothing to go on with. Start another one"
+  }
+  if wrong == "" and not Shell.is_folder(s.worktree) {
+    wrong = m.room.joined(["its worktree `", s.worktree, "` is gone"])
+  }
+  if wrong == "" and Supervising.find_program(&m, Clis.name_of(s.cli)) == "" { wrong = Supervising.missing(&m, s.cli) }
+  if wrong != "" {
+    Os.close(file = lock)
+    return refuse(&m, &w, ["cannot go on with `", w.id, "`: ", wrong])
+  }
+  // The messages that no turn took come first.
+  m.room.push(&left, number)
+  let turn = sat(s.turn + 1)
+  let claim = Records.Turn(
+    created = Os.unix_seconds(),
+    session = s.session,
+    minutes = if limit.minutes == none then seen.claim.minutes else limit.minutes,
+    messages = left.used(),
+  )
+  let is_claimed = m.write(path, w.prompt, false)
+      and Stores.claim(&m, p, turn, claim, Stores.texts_of(&m, p, left.used()))
+  Os.close(file = lock)
+  if not is_claimed { return refuse(&m, &w, ["cannot write the records of the turn: ", m.why()]) }
+  return begin(&m, &w, store, w.id, turn)
+}
+
+// ---- wait
+
+const each_look: u32 = 250
+
+positional fn wait(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
+  var most: u64 = greatest(u64)
+  if w.seconds != "" {
+    most = Texts.parse_u64(text = w.seconds) else { return refuse(&m, &w, ["`--seconds` takes a whole number"]) }
+  }
+  let began = Shell.now()
+  while true unbounded {
+    let mark = m.arena.mark()
+    let seen = stack(Stores.Seen)
+    if not Stores.see(&m, store, w.id, &seen) { return refuse(&m, &w, ["the run `", w.id, "` is gone"]) }
+    let is_late = sat(Shell.now() - began) / 1000000000 >= most
+    if seen.status.state != .running or is_late {
+      tell(&m, &w, seen.status)
+      return Records.code_of(seen.status.state)
+    }
+    m.arena.reset(mark)
+    Os.sleep_ms(milliseconds = each_look)
+  }
+  return Records.bad
+}
+
+// ---- stop
+
+positional fn stop(m: &Shell.Shell, w: &Wish, store: [u8], seen: &Stores.Seen) -> u32 {
+  let p = Stores.place_of(&m, store, w.id)
+  let lock = Stores.lock(&m, p)
+  if lock == 0 { return refuse(&m, &w, ["the run `", w.id, "` is locked: ", m.why()]) }
+  let is_there = Stores.see(&m, store, w.id, &seen)
+  let turn = seen.status.turn
+  if not is_there or seen.status.state != .running or turn == 0 {
+    Os.close(file = lock)
+    return refuse(&m, &w, ["`", w.id, "` does not run: it ", said(seen.status.state)])
+  }
+  let is_asked = Stores.write_noted(&m, Stores.turn_file(&m, p, turn, ".stop.json"), turn)
+  Os.close(file = lock)
+  if not is_asked { return refuse(&m, &w, ["cannot ask for the end: ", m.why()]) }
+  let end = Stores.turn_file(&m, p, turn, ".end.json")
+  for _ in 0..200 {
+    if Shell.is_file(end) { break }
+    Os.sleep_ms(milliseconds = 100)
+  }
+  if not Shell.is_file(end) {
+    // Its supervisor does not hear, or is gone. The CLI goes with it.
+    Stores.end_process(&m, p, turn, ".supervisor.json")
+    Stores.end_process(&m, p, turn, ".process.json")
+    let again = Stores.lock(&m, p)
+    let it = Records.End(
+      reason = .stopped,
+      detail = "somebody asked for its end, and its supervisor did not answer",
+      ended = Os.unix_seconds(),
+    )
+    let is_ended = Shell.is_file(end) or Stores.write_end(&m, p, turn, it)
+    if again != 0 { Os.close(file = again) }
+    if not is_ended { return refuse(&m, &w, ["cannot write the end of the turn: ", m.why()]) }
+  }
+  let _ = Stores.see(&m, store, w.id, &seen)
+  tell(&m, &w, seen.status)
+  return 0
+}
+
+// What a run did that is in [state], behind its name.
+positional fn said(state: Records.State) -> [u8] {
+  return match state {
+    running { "goes on" }
+    succeeded { "succeeded" }
+    failed { "failed" }
+    exhausted { "was refused by the provider" }
+    stopped { "was stopped" }
+    timed_out { "took too long" }
+    lost { "was lost" }
+  }
+}
+
+// ---- What a run is
+
+positional fn tell(m: &Shell.Shell, w: &Wish, s: Records.Status) {
+  if w.json {
+    say_line(JsonRooms.text_of(value = s, indent = 0, more = &m.room) else "")
+    return
+  }
+  tell_state(&m, s)
+  if s.message != "" {
+    Shell.say("\n")
+    say_line(Texts.trimmed(s.message))
+  }
+}
+
+positional fn line(m: &Shell.Shell, name: [u8], parts: [[u8]]) {
+  let text = m.room.joined(parts)
+  if text != "" { Shell.say(m.room.joined(["  ", name, text, "\n"])) }
+}
+
+positional fn tell_state(m: &Shell.Shell, s: Records.Status) {
+  Shell.say(m.room.joined([
+    s.id,
+    " ",
+    said(s.state),
+    " (",
+    Clis.product_of(s.cli),
+    ", turn ",
+    m.room.decimal(s.turn),
+    ", ",
+    spent(&m, s),
+    ")\n"
+  ]))
+  line(&m, "error     ", [s.error])
+  if s.state == .running { line(&m, "does      ", [s.activity]) }
+  if s.waiting > 0 { line(&m, "messages  ", [m.room.decimal(s.waiting), " wait"]) }
+  line(&m, "model     ", [s.model])
+  line(&m, "session   ", [s.session])
+  line(&m, "worktree  ", [s.worktree])
+  line(&m, "tokens    ", [tokens(&m, s.tokens)])
+  line(&m, "events    ", [s.events])
+}
+
+positional fn tokens(m: &Shell.Shell, t: Readings.Tokens) -> [u8] {
+  if t == Readings.Tokens() { return "" }
+  return m.room.joined([
+    number(&m, t.input),
+    " in, ",
+    number(&m, t.cache_reads),
+    " from the cache, ",
+    number(&m, t.cache_writes),
+    " into it, ",
+    number(&m, t.output),
+    " out"
+  ])
+}
+
+positional fn number(m: &Shell.Shell, n: u64?) -> [u8] {
+  let own = n else { return "?" }
+  return m.room.decimal(own)
+}
+
+// How long the turn took, or goes on.
+positional fn spent(m: &Shell.Shell, s: Records.Status) -> [u8] {
+  let seconds = sat((if s.ended == 0 then Os.unix_seconds() else s.ended) - s.began)
+  if seconds < 120 { return m.room.joined([m.room.decimal(seconds), " s"]) }
+  return m.room.joined([m.room.decimal(seconds / 60), " min"])
+}
+
+// Puts the runs of [store] behind [to], the latest first. [only_running] leaves out those that ended.
+positional fn all_runs(m: &Shell.Shell, store: [u8], only_running: bool, to: &Lists.List(Records.Status)) {
+  let folders = stack(Lists.List(Shell.Path))
+  if store != "" { m.list(store, true, &folders) }
+  for one in folders.used() {
+    let seen = stack(Stores.Seen)
+    if not Stores.see(&m, store, Paths.name_of(one.text), &seen) { continue }
+    if only_running and seen.status.state != .running { continue }
+    m.room.push(&to, seen.status)
+  }
+  let found = to.used()
+  m.room.sort(
+    items = &found,
+    less = (a, b) { a.began > b.began or (a.began == b.began and a.id != b.id and is_before(a.id, b.id)) },
+  )
+}
+
+positional fn is_before(a: [u8], b: [u8]) -> bool {
+  let n = Texts.shared_prefix_length(a = a, b = b)
+  return (a[n] else 0) < (b[n] else 0)
+}
+
+positional fn tell_line(m: &Shell.Shell, s: Records.Status) {
+  let what = if s.state == .running then s.activity else if s.error != "" then s.error else s.message
+  let own = Texts.trimmed(what)
+  let short = m.room.copy(own[0..Readings.cut(own, 80)])
+  for i in 0..length(short) { if short[i] < ' ' { short[i] = ' ' } }
+  Shell.say(m.room.joined([
+    s.id,
+    "  ",
+    Records.word_of(s.state),
+    "  ",
+    Clis.name_of(s.cli),
+    "  turn ",
+    m.room.decimal(s.turn),
+    "  ",
+    spent(&m, s),
+    "  ",
+    short,
+    "\n"
+  ]))
+}
+
+positional fn list(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
+  let all = stack(Lists.List(Records.Status))
+  all_runs(&m, store, w.only_running, &all)
+  if w.json {
+    say_line(JsonRooms.text_of(value = Records.Statuses(runs = all.used()), indent = 0, more = &m.room) else "")
+    return 0
+  }
+  for one in all.used() { tell_line(&m, one) }
+  if all.count == 0 { Shell.say(if w.only_running then "no run goes on\n" else "there is no run\n") }
+  return 0
+}
+
+// ---- probe
+
+// How long a CLI may take to say what it is.
+const patience: u32 = 30000
+
+// How many of the runs that ended [probe] tells.
+const most_ended: u32 = 5
+
+struct Said { text: [u8] = "" code: u32 = greatest(u32) }
+
+// What the program at [path] says to [words], and what it ends with.
+positional fn asked(m: &Shell.Shell, path: [u8], words: [u8]) -> Said {
+  let to: &[u8] = m.room.zeros(65536)
+  let code = stack(8)
+  let count = Processes.run(m.room.joined(["\"", path, "\" ", words]), &to, patience, code)
+  if count < 0 { return Said() }
+  return Said(text = Texts.trimmed(to[0..count] else ""), code = load(u32, code))
+}
+
+positional fn probe(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
+  let clis = stack(Lists.List(Records.Found))
+  for nth in 0..Clis.count {
+    let cli = Clis.nth(nth)
+    let it = stack(Records.Found(cli = cli, product = Clis.product_of(cli)))
+    it.path = Supervising.find_program(&m, Clis.name_of(cli))
+    it.is_installed = it.path != ""
+    if it.is_installed {
+      let version = asked(&m, it.path, "--version")
+      it.version = JsonRooms.as_text(Texts.nth_part(version.text, '\n', 0), &m.room)
+      // What it says of the account is nobody's business here.
+      it.is_signed_in = asked(&m, it.path, Clis.sign_in_of(cli)).code == 0
+    }
+    m.room.push(&clis, it)
+  }
+  let running = stack(Lists.List(Records.Status))
+  let ended = stack(Lists.List(Records.Status))
+  let all = stack(Lists.List(Records.Status))
+  all_runs(&m, store, false, &all)
+  for one in all.used() {
+    if one.state == .running {
+      m.room.push(&running, one)
+    } else if ended.count < most_ended {
+      m.room.push(&ended, one)
+    }
+  }
+  if w.json {
+    let it = Records.Probe(clis = clis.used(), running = running.used(), ended = ended.used())
+    say_line(JsonRooms.text_of(value = it, indent = 0, more = &m.room) else "")
+    return 0
+  }
+  for one in clis.used() {
+    let state = if not one.is_installed then "is not installed"
+        else m.room.joined([one.version, if one.is_signed_in then ", signed in" else ", not signed in", "  ", one.path])
+    Shell.say(m.room.joined([Clis.name_of(one.cli), "  ", state, "\n"]))
+  }
+  for one in running.used() { tell_line(&m, one) }
+  for one in ended.used() { tell_line(&m, one) }
+  return 0
+}

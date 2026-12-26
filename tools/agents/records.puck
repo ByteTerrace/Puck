@@ -1,0 +1,209 @@
+/// What the store keeps of a run and its turns, and what follows from it: the state of a turn, and the exit code that
+/// `wait` gives for that. A record can gain members: who reads one passes by those that he does not know. All times are
+/// seconds since 1970.
+module Records
+import Clis
+import Readings
+
+/// What a run was started with.
+export struct Run {
+  id: [u8] = ""
+  cli: Clis.Cli = .claude
+  worktree: [u8] = ""            /// The folder that the agent works in.
+  model: [u8] = ""
+  effort: [u8] = ""
+  arguments: [[u8]] = []         /// What the user gave for the CLI itself.
+  base: [u8] = ""                /// The commit that the worktree was at.
+  created: u64 = 0
+}
+
+/// The claim of a turn, which its launcher writes first.
+export struct Turn {
+  created: u64 = 0
+  session: [u8] = ""             /// The session that it goes on with.
+  minutes: u64? = none as "timeout_minutes"
+  messages: [u32] = []           /// The messages that its prompt is made of.
+}
+
+/// A process, and when it began by the clock of its system, so that a later one with the same number is not taken for
+/// it.
+export struct Process {
+  process: u32 = 0
+  started: u64 = 0
+  system: [u8] = ""              /// The system that counts it, since others can read the store too.
+  program: [u8] = ""
+}
+
+/// What the supervisor made of the events up to a byte. It is the sign that it lives too.
+export struct Summary {
+  beat: u64 = 0                  /// When it was written,
+  last_event: u64 = 0            /// when the last line came, or 0,
+  through: u64 = 0               /// and how many bytes of the events [reading] has read.
+  reading: Readings.Told = Readings.Told()
+}
+
+/// Why a turn is over.
+export enum Reason: u8 {
+  exited = 0                     /// The CLI ended, or was ended behind its own end of the turn.
+  stopped = 1
+  timed_out = 2 as "timed-out"
+  not_started = 3 as "not-started"
+}
+
+/// How a turn ended.
+export struct End {
+  reason: Reason = .exited
+  code: u32? = none as "exit_code"
+  detail: [u8] = ""
+  ended: u64 = 0
+}
+
+/// Which turn took a message, or that somebody asked for the end of one.
+export struct Noted { turn: u32 = 0 at: u64 = 0 }
+
+/// The states of a turn, and so of its run.
+export enum State: u8 {
+  running = 0
+  succeeded = 1
+  failed = 2
+  exhausted = 3
+  stopped = 4
+  timed_out = 5 as "timed-out"
+  lost = 6
+}
+
+/// How old a sign of life can be, and
+export const fresh: u64 = 90
+/// how long a launch can take.
+export const launch: u64 = 120
+
+/// What is known of a turn beside its events.
+export struct Seen {
+  created: u64
+  beat: u64 = 0                  /// The time of its last summary, or 0.
+  is_alive: bool = false         /// Whether one of its recorded processes lives.
+  has_end: bool = false
+  reason: Reason = .exited
+  code: u32? = none
+}
+
+/// The state of a turn at [now], by what is known of it and what its events say. [is_refused] tells whether the
+/// provider refused the account for a quota or a rate.
+export positional fn state_of(s: Seen, is_good: bool, is_refused: bool, now: u64) -> State {
+  if not s.has_end {
+    let is_heard = s.beat != 0 and sat(now - s.beat) <= fresh
+    return if is_heard or s.is_alive or sat(now - s.created) <= launch then .running else .lost
+  }
+  return match s.reason {
+    stopped { .stopped }
+    timed_out { .timed_out }
+    not_started { .failed }
+    exited {
+      if is_good and s.code == 0 then .succeeded else if is_refused and not is_good then .exhausted else .failed
+    }
+  }
+}
+
+example {
+  let s = Seen(created = 1000)
+  // A launch has its time, and then something has to show that the turn lives.
+  state_of(s, false, false, 1120) == .running and state_of(s, false, false, 1121) == .lost
+  let heard = Seen(created = 1000, beat = 5000)
+  state_of(heard, false, false, 5090) == .running and state_of(heard, false, false, 5091) == .lost
+  // What the CLI said of its end does not end the turn.
+  state_of(heard, true, false, 9000) == .lost
+  state_of(Seen(created = 1000, beat = 5000, is_alive = true), false, false, 99999) == .running
+  // A clock that was set back makes nothing old.
+  state_of(heard, false, false, 10) == .running
+}
+
+example {
+  let well = Seen(created = 1, has_end = true, code = 0)
+  state_of(well, true, false, 9) == .succeeded and state_of(well, false, false, 9) == .failed
+  // A warning that a quota is near its end is no failure, and only a failure is one of the quota.
+  state_of(well, true, true, 9) == .succeeded and state_of(well, false, true, 9) == .exhausted
+  let ill = Seen(created = 1, has_end = true, code = 1)
+  state_of(ill, true, false, 9) == .failed and state_of(ill, true, true, 9) == .failed
+  state_of(Seen(created = 1, has_end = true, reason = .stopped, code = 0), true, false, 9) == .stopped
+  state_of(Seen(created = 1, has_end = true, reason = .timed_out), false, true, 9) == .timed_out
+  state_of(Seen(created = 1, has_end = true, reason = .not_started), false, false, 9) == .failed
+}
+
+/// The exit codes of the program.
+export const good: u32 = 0
+export const bad: u32 = 1
+export const refused: u32 = 2
+export const late: u32 = 3
+export const ended_by_stop: u32 = 6
+
+/// The exit code that tells [state].
+export positional fn code_of(state: State) -> u32 {
+  return match state {
+    succeeded { good }
+    running { late }
+    stopped { ended_by_stop }
+    failed, exhausted, timed_out, lost { bad }
+  }
+}
+
+example {
+  code_of(.succeeded) == 0 and code_of(.running) == 3 and code_of(.stopped) == 6
+  code_of(.failed) == 1 and code_of(.exhausted) == 1 and code_of(.timed_out) == 1 and code_of(.lost) == 1
+}
+
+/// The word for [state].
+export positional fn word_of(state: State) -> [u8] {
+  return match state {
+    running { "running" }
+    succeeded { "succeeded" }
+    failed { "failed" }
+    exhausted { "exhausted" }
+    stopped { "stopped" }
+    timed_out { "timed-out" }
+    lost { "lost" }
+  }
+}
+
+/// What a run is, as `status --json` and the others tell it.
+export struct Status {
+  id: [u8] = ""
+  state: State = .running
+  cli: Clis.Cli = .claude
+  turn: u32 = 0
+  worktree: [u8] = ""
+  model: [u8] = ""
+  effort: [u8] = ""
+  session: [u8] = ""
+  message: [u8] = ""             /// The last message of the agent, whole.
+  activity: [u8] = ""            /// Its latest step.
+  error: [u8] = ""               /// Why the turn did not succeed.
+  tokens: Readings.Tokens = Readings.Tokens()   /// What the turn used.
+  cost: fixed64? = none as "session_cost_usd"
+  waiting: u32 = 0               /// How many messages no turn has taken yet.
+  created: u64 = 0               /// When the run was started,
+  began: u64 = 0                 /// the turn began,
+  last_event: u64 = 0            /// the CLI said something last, or 0,
+  ended: u64 = 0                 /// and the turn ended, or 0.
+  exit_code: u32? = none
+  base: [u8] = ""
+  events: [u8] = ""              /// The file with all that the CLI sent in the turn.
+}
+
+/// A few of the runs, or all.
+export struct Statuses { runs: [Status] = [] }
+
+/// Why nothing was done.
+export struct Refusal { refused: [u8] = "" }
+
+/// A CLI as `probe` finds it.
+export struct Found {
+  cli: Clis.Cli = .claude
+  product: [u8] = ""
+  is_installed: bool = false as "installed"
+  path: [u8] = ""
+  version: [u8] = ""
+  is_signed_in: bool = false as "signed_in"
+}
+
+/// What `probe` finds.
+export struct Probe { clis: [Found] = [] running: [Status] = [] ended: [Status] = [] }
