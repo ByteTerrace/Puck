@@ -1,4 +1,4 @@
-// puckc run --headless --fresh --out out/scripts-behind --replay cases/scripts-alone.replay
+// puckc run --headless --fresh --out out/own --replay cases/scripts-alone.replay
 /// The same as [without the block](scripts-without-a-tick.puck).
 module Order
 struct Car { km: u32 = 0 }

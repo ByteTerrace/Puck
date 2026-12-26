@@ -36,6 +36,8 @@ const mends: [u8] = "// edits mend it"
 const most_rounds: u32 = 12
 const command: [u8] = "// puckc "
 const fails: [u8] = " fails "
+// What a command calls the folder that nobody else has, so that two runs of the cases in one checkout never meet there.
+const own_folder: [u8] = "out/own"
 
 /// The command that says the message of a case.
 export enum By: u8 { check = 0 compose = 1 measure = 2 }
@@ -577,12 +579,18 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     put(&m, &to, m.room.joined(["cannot write `", copy, "` for its edits: ", m.why(), "\n"]))
     return
   }
+  // Its name is short, since the paths in a store are long. What the case before left there is gone.
+  let own = m.room.joined([folder, "/o"])
+  let before = stack(Lists.List(Shell.Path))
+  m.list_all(own, "", &before)
+  for one in before.used() { Shell.remove(one.text) }
   for one in asked.used() {
     Shell.remove(log)
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
     let end: u64 = Texts.find(text = one, part = fails) else length(one)
     let wanted = Texts.trimmed(one[end + length(fails)..] else "")
-    let words = m.room.joined([split(&m, one[0..end] else one), copy, "\0--cache-read-only\0", m.held()])
+    let line = with_folder(&m, one[0..end] else one, own)
+    let words = m.room.joined([split(&m, line), copy, "\0--cache-read-only\0", m.held()])
     let code: u32 = Os.run_program_into(
       path = address(m.room.joined([m.own_path(), "\0"])),
       arguments = words,
@@ -615,6 +623,20 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     put(&m, &to, m.room.joined([copy, ":", m.room.decimal(number), "\n", line, "\n"]))
     return
   }
+}
+
+// The words of [line] with [folder] for each [own_folder].
+positional fn with_folder(m: &Shell.Shell, line: [u8], folder: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = line))
+  while true bound greatest(u32) {
+    let at = Texts.find(text = rest.rest, part = own_folder) else { break }
+    put(&m, &made, rest.rest[0..at] else "")
+    put(&m, &made, folder)
+    rest.rest = rest.rest[at + length(own_folder)..] else ""
+  }
+  put(&m, &made, rest.rest)
+  return made.used()
 }
 
 // The words of [line] as a program takes them, with a zero behind each. One in double quotes can have spaces.

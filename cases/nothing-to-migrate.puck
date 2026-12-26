@@ -1,6 +1,6 @@
 // A `migrate` with no state before it, or one that every world went through, is passed over, and the plan is made
 // without it.
-// puckc compose --out out/edited/nothing-to-migrate
+// puckc compose --out out/own
 module Tank
 
 state { millilitres: u64 = 0 }
