@@ -1,0 +1,48 @@
+/// What a place expects of a product with a literal reaches it in each way of a choice, also where an `else` stands
+/// behind all that can fail there: a `unit64` beside a literal takes `fixed64` in front of the `else` as it does
+/// without one.
+module ExpectedProducts
+
+positional fn quotient(w: unit64, a: fixed64, c: bool) -> fixed64 {
+  return fixed64(if c then w * 0.5 else (w * 0.5) / a) else 9
+}
+positional fn quotient_first(w: unit64, a: fixed64, c: bool) -> fixed64 {
+  return fixed64(if c then (w * 0.5) / a else w * 0.5) else 9
+}
+positional fn arm(w: unit64, a: fixed64, n: u32) -> fixed64 {
+  return fixed64(match n {
+    0 { w * 0.5 }
+    1 { w * 3 }
+    else { (w * 0.5) / a }
+  }) else 9
+}
+positional fn literal(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then 0.5 else w / u) else 9 }
+positional fn literal_last(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w / u else 0.5) else 9 }
+
+example { quotient(1, 0.125, true) == 0.5 }
+example { quotient(1, 0.125, false) == 4 }
+example { quotient(1, 0, false) == 9 }
+example {
+  quotient_first(1, 0.125, true) == 4 and quotient_first(1, 0, true) == 9 and quotient_first(1, 0, false) == 0.5
+}
+// Three is outside of a `unit64` and inside of a `fixed64`.
+example { arm(1, 0.125, 0) == 0.5 and arm(1, 0.125, 1) == 3 and arm(1, 0.125, 2) == 4 and arm(1, 0, 2) == 9 }
+example { literal(1, 1, true) == 0.5 and literal(1, 1, false) == 1 and literal(1, 0, false) == 9 }
+example { literal_last(1, 1, true) == 1 and literal_last(1, 0, true) == 9 and literal_last(1, 0, false) == 0.5 }
+
+// The same beside an integer, which is a `fixed64` there.
+positional fn counted(w: unit64, n: i32, c: bool) -> fixed64 { return fixed64(if c then n else w * 0.5) }
+positional fn counted_last(w: unit64, n: i32, c: bool) -> fixed64 { return fixed64(if c then w * 0.5 else n) }
+positional fn summed(w: unit64, n: i32) -> fixed64 { return n + w * 0.5 }
+
+example { counted(1, 7, true) == 7 and counted(1, 7, false) == 0.5 and summed(1, 7) == 7.5 }
+property(w: unit64, n: i32, c: bool) { counted(w, n, c) == counted_last(w, n, not c) }
+
+positional fn halved(w: unit64) -> fixed64 { return w * 0.5 }
+positional fn divided(w: unit64, a: fixed64) -> fixed64 { return (w * 0.5) / a else 9 }
+
+// Each way by itself gives the same, whichever stands first.
+property(w: unit64, a: fixed64, c: bool) {
+  let own = if c then halved(w) else divided(w, a)
+  quotient(w, a, c) == own and quotient_first(w, a, not c) == own
+}

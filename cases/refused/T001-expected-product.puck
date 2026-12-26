@@ -1,5 +1,6 @@
 /// A product with a literal takes the type that its place expects, and a `unit64` by itself keeps its own. So a
-/// conversion around an `if` can give its ways two types, and nothing converts one of them unasked.
+/// conversion around an `if` can give its ways two types, and nothing converts one of them unasked. Which of them
+/// stands first changes nothing.
 module ExpectedProduct
 
 fn opposite(w: unit64, u: unit64, c: bool) -> fixed64 {
@@ -16,6 +17,42 @@ fn whole(w: unit64, u: unit64, n: i32, c: bool) -> fixed64 {
 
 fn factor(a: fixed64, w: unit64, u: unit64, c: bool) -> fixed64 {
   return a * (if c then w * 0.5 else u)  // says T001 placeholder "`fixed64` and `unit64`" "Convert one side"
+}
+
+fn opposite_first(w: unit64, u: unit64, c: bool) -> fixed64 {
+  return fixed64(if c then -u else w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+}
+
+fn whole_last(w: unit64, u: unit64, n: i32, c: bool) -> fixed64 {
+  return fixed64(if c then u else w * n)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+}
+
+fn within(w: unit64, u: unit64, c: bool, d: bool) -> fixed64 {
+  return fixed64(if c then u else if d then 0.5 else w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`"
+}
+
+fn factor_last(a: fixed64, w: unit64, u: unit64, c: bool) -> fixed64 {
+  return a * (if c then u else w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+}
+
+fn sum(a: fixed64, w: unit64, u: unit64) -> fixed64 {
+  return a * (u + w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+}
+
+fn lesser(a: fixed64, w: unit64, u: unit64) -> fixed64 {
+  return a * min(u, w * 0.5)  // says T001 placeholder "`unit64` and `fixed64`" "Convert one side"
+}
+
+fn arms(w: unit64, u: unit64, n: u32) -> fixed64 {
+  return fixed64(match n {  // says T001 placeholder "`unit64` and `fixed64`"
+    0 { u }
+    else { w * 0.5 }
+  })
+}
+
+fn divided(w: unit64, u: unit64, c: bool) -> fixed64 {
+  // The quotient itself has two types, and no `else` is for that.
+  return fixed64(if c then -u else (w * 0.5) / u) else 9  // says T001 placeholder "`fixed64` and `unit64`"
 }
 
 fn converted(w: unit64, u: unit64, c: bool) -> fixed64 { return fixed64(if c then w * 0.5 else fixed64(-u)) }
