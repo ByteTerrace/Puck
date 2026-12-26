@@ -56,6 +56,10 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
       upper = true
       continue
     }
+    if word == "--reveals" {
+      m.tells_reveals = true
+      continue
+    }
     at = sat(at + 1)
     if word == "--platform" {
       platform = next
@@ -378,6 +382,13 @@ export positional fn program(
   if let file = w.write(who = &who, window = window, cache = &b.begin_program(name)[0], told = &told) {
     tell_work(&m, &s, &w, "writing the file")
     made = m.room.copy(file)
+    if m.tells_reveals {
+      // Each call that makes a secret public, so that whoever answers for the program can read them all.
+      let all = w.linker.reveals.used()
+      Shell.say(if length(all) == 0 then "No secret becomes public in this program.\n"
+          else "A secret becomes public in:\n")
+      Shell.say(all)
+    }
     if m.reports_cache {
       let l = &w.linker
       Shell.warn(m.room.joined([

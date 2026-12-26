@@ -44,6 +44,8 @@ export enum Code: u8 {
   T040 = 152 T041 = 153 T042 = 154 T043 = 155 T044 = 156 T045 = 157 T046 = 158 T047 = 159
   T049 = 160 T050 = 161 X001 = 162 X002 = 163 X003 = 164 X004 = 165 X005 = 166 X007 = 167
   X008 = 168 X009 = 169 X010 = 170 X011 = 171 E019 = 172 X012 = 173 A014 = 174 BUD07 = 175
+  SEC01 = 176 SEC02 = 177 SEC03 = 178 SEC04 = 179 SEC05 = 180 SEC06 = 181 SEC07 = 182 SEC08 = 183
+  SEC09 = 184
 }
 
 /// How far an edit is trusted: shown only, proposed, or made by `--fix`.
@@ -432,6 +434,15 @@ const code_names: [[u8]] = [
   "X012",
   "A014",
   "BUD07",
+  "SEC01",
+  "SEC02",
+  "SEC03",
+  "SEC04",
+  "SEC05",
+  "SEC06",
+  "SEC07",
+  "SEC08",
+  "SEC09",
 ]
 
 /// The code as the author reads it, such as `N001`.
@@ -665,6 +676,18 @@ const rules: [[u8]; Code] = [
   W010 = "A node starts at an `entry` instance whose module exports `run`.",
   W011 = "A node states how many worlds it holds and how many retiring plans it keeps, each from 1 to 65536.",
   W012 = "A world that calls an interface instantiates exactly one module that implements it.",
+  SEC01 = "No secret decides what runs: an `if`, `while`, `for` or `match` as a statement asks none, and none ends a loop or a function early.",
+  SEC02 = "No secret says which memory is read or written: an index, the end of a slice and an address are public.",
+  SEC03 = "A secret is worked on only by operations that take the same time for all numbers: not `/` or `%` by a number that is not written out, a shift by a secret count, `sqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` or a product of vectors.",
+  SEC04 = "A secret stays in places whose type says `secret`: a parameter, a result, a variable and memory. `reveal(...)` is the one way to make it public.",
+  SEC05 = """
+  type: Only a whole number of up to 128 bits or a truth value is `secret`. Arrays, views and structs are secret by what they hold.
+  place: A state, a constant, a shader, a value that may be missing and the payload of an enum hold no secret, and no struct, array or state keeps a view or a reference of secrets.
+  """,
+  SEC06 = "A choice by a secret, `if c then a else b` or `c and d`, runs both sides, so each side can run where the other is meant: it writes nothing, calls nothing that does, and cannot fail.",
+  SEC07 = "A function that leaves a type open and decides by `==`, `rank` or `hash` of its values is given no secret for that type.",
+  SEC08 = "`erase` takes a view that can be written, of whole numbers or of structs of them, and `reveal` a whole number of up to 64 bits, a truth value or a view of whole numbers.",
+  SEC09 = "A function that holds a secret calls no function by its address.",
   W013 = "A world runs no `raw` module, and a node entry runs only the raw modules it allows.",
   W014 = "An owner input binds an earlier instance of the module it names, never the instance itself or a later one.",
   W015 = "A world that a port starts with `new` lives for one question, and only that port and the worlds that it starts name it.",

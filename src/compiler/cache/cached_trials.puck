@@ -136,7 +136,7 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
 }
 
 // The words of a result.
-const told_words: u32 = 15
+const told_words: u32 = 18
 
 /// What the blocks run as.
 export enum Side: u8 { native = 0 web = 1 }
@@ -208,11 +208,12 @@ positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: Trial
     host.native,
     host.invites,
     host.web != null,
-    host.passes != null
+    host.passes != null,
+    host.asks != null
   ]) {
     room.push(&to, if is then 1 else 0)
   }
-  for n in stack([host.stack, host.steps]) { room.push_all(&to, [wrap(u32(n)), wrap(u32(n >> 32))]) }
+  for n in stack([host.stack, host.steps, host.traces]) { room.push_all(&to, [wrap(u32(n)), wrap(u32(n >> 32))]) }
   // By its address nobody knows what makes these.
   if host.passes != null { put_text(&room, &to, OwnCode.passes) }
   host.answers.put(&room, &to)
@@ -296,6 +297,9 @@ positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
   to.long = words[12]
   to.unpassed = words[13]
   to.idle = words[14]
+  to.hidden = words[15]
+  to.twice = words[16]
+  to.twice_cut = words[17]
   return true
 }
 
@@ -321,7 +325,10 @@ export positional fn put(held: &ResultCaches.Cache, key: [u8], told: Tried.Told)
           | (if told.stepped then 8 else 0),
       told.long,
       told.unpassed,
-      told.idle
+      told.idle,
+      told.hidden,
+      told.twice,
+      told.twice_cut
     ],
   )
 }
@@ -448,7 +455,7 @@ example {
   )
   let was = stack(Lists.List(u32))
   put_host(&room, &was, host)
-  for k in 0..19 {
+  for k in 0..21 {
     var other = host
     if k == 0 { other.call = null }
     if k == 1 { other.stack = 1 << 27 }
@@ -469,6 +476,8 @@ example {
     if k == 16 { other.steps = 1 }
     if k == 17 { other.passes = ptr(8) }
     if k == 18 { other.invites = true }
+    if k == 19 { other.traces = 1 }
+    if k == 20 { other.asks = ptr(8) }
     let now = stack(Lists.List(u32))
     put_host(&room, &now, other)
     now.used() != was.used()
@@ -515,6 +524,9 @@ example {
     long = 10,
     unpassed = 11,
     idle = 12,
+    hidden = 13,
+    twice = 14,
+    twice_cut = 15,
   )
   let now = stack(Tried.Told)
   not find(&held, key, &now)

@@ -246,52 +246,58 @@ export enum Op: u8 {
   /// Reads for whoever comes later what can be reached from an address. So no store in front of it is left out, though
   /// nobody seems to read what it wrote.
   keep_stores = 115
+  /// Writes zeros over as many bytes at the first operand as the second says. No pass leaves it out or moves a read of
+  /// those bytes behind it, whoever reads them afterwards: what was a secret there is gone (`spec/secrets.md`).
+  erase = 116
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
-  exchange = 116
-  exchange_add = 117      /// Adds the second there, and gives what was there.
+  exchange = 117
+  exchange_add = 118      /// Adds the second there, and gives what was there.
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
-  stamp = 118
+  stamp = 119
   /// Reads at an address and [Step.number] bytes a word of 1, 2, 4 or 8 bytes that threads share. Every later load and
   /// store of the thread comes after it. If it reads what an [Op.store_release] or a step that changes such a word in
   /// one go wrote, the thread sees all that the writer stored before that (`spec/pir.md` §3.4).
-  load_acquire = 119
+  load_acquire = 120
   /// Writes the second at the first and [Step.number] bytes, a word of 1, 2, 4 or 8 bytes that threads share. Every
   /// earlier load and store of the thread comes before it.
-  store_release = 120
-  exchange_if = 121       /// Writes the third there if the second was there, and gives what was.
+  store_release = 121
+  exchange_if = 122       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 122
-  push = 123              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 124           /// Ends a fragment without a colour.
-  shown = 125             /// Reads a word of the snapshot.
-  computed = 126          /// Reads an element of what a compute stage wrote.
-  lookup = 127            /// Reads an element of the table [Step.symbol].
-  address = 128           /// Gives the address of [Step.symbol].
+  offset = 123
+  push = 124              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 125           /// Ends a fragment without a colour.
+  shown = 126             /// Reads a word of the snapshot.
+  computed = 127          /// Reads an element of what a compute stage wrote.
+  lookup = 128            /// Reads an element of the table [Step.symbol].
+  address = 129           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 129
-  index = 130             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 131              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 132      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 130
+  index = 131             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 132              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 133      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 133
-  branch = 134            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 134
+  branch = 135            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 135
-  pause = 136             /// Lets a little time pass and leaves the core to the thread beside this one.
-  fault = 137             /// Ends the program with the message at an address.
-  yield = 138             /// Ends a region of a [Op.branch] with its results.
+  loop = 136
+  pause = 137             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 138             /// Ends the program with the message at an address.
+  yield = 139             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 139
-  leave = 140             /// Ends the function with its results.
+  next = 140
+  leave = 141             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 141
+  rank = 142
   /// Runs one of its regions, from [Step.region] over [Region.beside] to [Step.other]: that whose number stands at
   /// [Step.extra] in [Body.numbers] at the place that the operand names, or the last one for a number past those.
   /// [Crossroads] makes it of branches, behind all other passes.
-  switch = 142
+  switch = 143
+  /// Gives its operand, which is a secret, as a value that all may know: the one step by which a secret stops being
+  /// one. The back end makes a call of each, so that every place where a program does it stands in its code.
+  reveal = 144
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.
@@ -393,7 +399,10 @@ export struct Step {
   other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or the last one of a [Op.switch], or 0.
   symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
   member: u32 = 0  /// The member of a push block, in the module's [Module.symbols].
-  shape: u32 = 0  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0.
+  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0. Of a [Op.stack] it says how what the
+  /// source keeps there lies if some of it is secret, by the leaves that [Shape.secret] says, or 0: a buffer of the
+  /// frame that has such a shape is erased before the function returns.
+  shape: u32 = 0
   /// The bytes that can be read behind the address that it gives, or 0 where nothing says how many.
   holds: u32 = 0
   buffer: u32 = 0  /// The buffer that the address read by a [Op.load] lies in, from 1, or 0.
@@ -476,10 +485,19 @@ export struct Param {
   top: Top = Top()
   second_top: Top = Top()  /// Another one, if there is a [top].
   ends: Ends = Ends()      /// Between which numbers it lies. Each call is asked for that too.
+  /// Whether it is a secret: nothing that an observer of time can see may depend on it (`spec/secrets.md`).
+  secret: bool = false
+  /// Of an address, how what lies behind it is laid out if some of that is secret, in [Module.shapes], or 0 where all
+  /// of it is public. The leaves that [Shape.secret] says are the secret ones. Where the address leads further than the
+  /// shape is long, as that of a view does, the shape is that of each element.
+  hides: u32 = 0
+  /// Of an address, whether the function only reads what lies behind it. Then it leaves no secret there, so public
+  /// bytes that it was handed as secret ones are public still when it returns.
+  reads: bool = false
 }
 
-/// A result of a function.
-export struct Outcome { type: Type = Type() binding: Binding = Binding() }
+/// A result of a function. [secret] and [hides] say of it what those of a [Param] say.
+export struct Outcome { type: Type = Type() binding: Binding = Binding() secret: bool = false hides: u32 = 0 }
 
 /// What [Verifier] found out about a function, as it is.
 export enum Sound: u8 {
@@ -565,6 +583,7 @@ export struct Shape {
   count: u32 = 0  /// How many elements.
   parts: Spans.Span = Spans.Span()  /// The shapes of the parts, in [Module.parts].
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
+  secret: bool = false  /// Whether the one value is a secret, where the shape says how secrets lie ([Param.hides]).
 }
 
 /// Where a step comes from: a step of what the module was made of, by a number that only who gave it reads.
@@ -690,6 +709,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 positional fn shape_hash(like: Shape, parts: [u32], seed: u64) -> u64 {
   var hash = hash(like.each, hash(like.type, seed))
   hash = hash(like.align, hash(like.count, hash))
+  if like.secret { hash = hash(1u32, hash) }
   for i in 0..length(parts) { hash = hash(parts[i], hash) }
   return hash
 }
@@ -711,6 +731,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
             and other.each == like.each
             and other.count == like.count
             and other.align == like.align
+            and other.secret == like.secret
             and (other.parts.of(of.parts.used()) else []) == parts
       } else {
         false

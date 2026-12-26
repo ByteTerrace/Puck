@@ -1333,6 +1333,7 @@ positional fn emit_all(k: &Walk, made: &Made, is_last: bool, from: &Memory.Sourc
   let w = &k.w
   w.f = f
   w.notes.broad = Registers.is_broad(f.shapes)
+  w.notes.hides = f.hides
   // Instructions of old SSE behind vectors of 32 bytes make some processors of Intel stop for more than a hundred
   // nanoseconds, so all functions have VEX. Those for SHA-256 and SHA-1 have no form with it. A function with these clears the upper
   // halves where it begins, and has VEX only if it has such vectors itself.
@@ -1606,6 +1607,24 @@ positional fn tell(
       called = o.called,
     )
     n.supply.push(&made.fixups, item)
+  }
+  if k.w.f.hides {
+    // What the check of a function with secrets is told of its frame ([Leaks]).
+    n.supply.push(&made.told, Told(at = 0, mark = .secrets, number = 0))
+    let buffers = k.w.f.buffers
+    for b in 0..length(buffers) {
+      let down = u64(clamp(k.w.buffers[b] else 0, 0, 1 << 31))
+      n.supply.push(&made.told, Told(at = 0, mark = .buffer, number = (down << 32) | buffers[b]))
+    }
+    for one in k.w.f.hidden {
+      let number = (u64(one.buffer) << 48) | (u64(one.from & 0xFFFFFF) << 24) | (one.to & 0xFFFFFF)
+      n.supply.push(&made.told, Told(at = 0, mark = .hidden, number = number))
+    }
+    for i in 0..length(notes) {
+      let one = notes[i]
+      if one.buffer == 0 or one.what != .instruction { continue }
+      n.supply.push(&made.told, Told(at = (placed[i] else end).at, mark = .reaches, number = one.buffer - 1))
+    }
   }
   made.fault = .none
   k.stand_all(&made, placed)

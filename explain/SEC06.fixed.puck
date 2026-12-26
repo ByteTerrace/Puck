@@ -1,0 +1,5 @@
+module Picks
+fn pick(first: secret bool, words: [secret u32], at: u64) -> secret u32 {
+  let word = words[at] else 0
+  return if first then word else 5
+}

@@ -1,0 +1,7 @@
+// What a local that is declared `secret` holds goes into no place that is public.
+module Shown
+// says SEC04 "a result that is public"
+fn shown(public: u32) -> u32 {
+  let key: secret u32 = wrap(public + 1)
+  return key
+}

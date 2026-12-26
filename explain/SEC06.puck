@@ -1,0 +1,4 @@
+module Picks
+fn pick(first: secret bool, words: [secret u32], at: u64) -> secret u32 {
+  return if first then (words[at] else 0) else 5  // says SEC06
+}
