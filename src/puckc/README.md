@@ -391,6 +391,10 @@ all that `check` does, and for the first inputs of each block it runs the instru
 memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is kept
 apart too.
 
+A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
+inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have to be the same.
+That takes as long for each instruction, and nothing for a block without secrets.
+
 `check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
 A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
 before a merge.
