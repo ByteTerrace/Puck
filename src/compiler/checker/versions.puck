@@ -653,7 +653,7 @@ export positional fn settle(c: &Checking.Checking, by: &Choice, is_wanted: bool)
     let own = row(&c, c.test.function)
     keep(&c, &by, (at) {
       let it = row(&c, at)
-      it.kind == own.kind and it.lanes == own.lanes and it.why == .none
+      it.kind == own.kind and it.hides == own.hides and it.lanes == own.lanes and it.why == .none
     })
     if is_done(by) { return }
   }
