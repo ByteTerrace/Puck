@@ -717,7 +717,8 @@ export positional fn run(m: &Machine, s: &State, i: &Instructions.Step, f: Cores
     done = wrap(at + f.latency)
     if uses & .later != .nothing { let _ = free(&s, core.high_places, done, core.high_holds, core.levels) }
   }
-  var whole: i64 = wrap(done + (if uses & .later != .nothing then 1 else 0))
+  let is_division = uses & .divides != .nothing and uses & .dx_out != .nothing
+  var whole: i64 = wrap(done + (if uses & .later != .nothing then 1 else if is_division then core.divide_rest else 0))
   if stores {
     place.ready = done
     s.kept[s.stored % core.kept] = place
@@ -1048,6 +1049,19 @@ example {
   read_about([0xC4, 0xE1, 0xFB, 0x92, 0xC8], 14)
   read_about([0xC4, 0xE1, 0xFB, 0x93, 0xC1], 20)
   read_about([0xC4, 0xE1, 0xF8, 0x98, 0xC9], 10)
+}
+
+// What follows for divisions of 32 bits by 1 from `divided`, `left_over` and `divided_apart` of spec/shapes.puck, which a
+// Steam Deck took (2026-12-25): one can begin some 30 cycles after the last one did, and what is left over comes 26 after
+// its division began, 12 before the end of four products that wait for it.
+example {
+  // xor edx, edx; div esi
+  took_about([0x31, 0xD2, 0xF7, 0xF6], 300)
+  // xor edx, edx; div esi; and four times imul edx, edx; mov eax, edx
+  took_about(
+    [0x31, 0xD2, 0xF7, 0xF6, 0x0F, 0xAF, 0xD2, 0x0F, 0xAF, 0xD2, 0x0F, 0xAF, 0xD2, 0x0F, 0xAF, 0xD2, 0x89, 0xD0],
+    380,
+  )
 }
 
 // Loads that stores before them cover in part, timed on a Steam Deck on 2026-12-24 as copies in a row.

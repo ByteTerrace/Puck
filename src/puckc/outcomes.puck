@@ -92,12 +92,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say(world_of(one.text))
     Shell.say(" is gone\n")
   }
-  // The same worlds with what a page would run of them.
+  // The same worlds with what a page would run of them. Which of the two is right nobody knows, so none is kept.
+  var apart: u32 = 0
   for k in 0..length(forms) {
     for one in pages[k].used() {
       let native = found(now.used(), world_of(one.text))
       if native == one.text { continue }
-      wrap(differ += 1)
+      wrap(apart += 1)
       for text in stack([
         world_of(one.text),
         " ends",
@@ -111,6 +112,14 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         Shell.say(text)
       }
     }
+  }
+  if apart != 0 {
+    if not keep { return 1 }
+    return Workspace.refuse(
+      first = "worlds end in another state as WebAssembly, so spec/states.txt stays as it is",
+      second = "",
+      third = "",
+    )
   }
   if keep {
     let all = stack(Lists.List(u8))

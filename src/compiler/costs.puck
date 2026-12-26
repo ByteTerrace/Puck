@@ -2065,6 +2065,28 @@ export positional fn chained(c: &Cost, place: u32, count: u32 in 0..64) -> u64 {
   return if all == greatest(u64) then all else all / in_chain
 }
 
+/// The picoseconds that a turn takes of the loop that is the function at [place], usually or at the longest: what
+/// [many] turns take more than [few], by each. Where that loop makes a call and none waits for another, they overlap,
+/// and this is what a clock finds that times many of them. What such a turn takes until it has retired is [time], which
+/// is longer by about all that the processor has under way at once.
+export positional fn overlapped(c: &Cost, place: u32, longest: bool) -> u64 {
+  let loops = c.graph(place).loops
+  let took = stack([u64; 2])
+  for k in 0..2 {
+    c.renew(elements = 0, turns = 0)
+    for nth in 0..loops.count {
+      if let one = &c.loops.used()[u64(loops.at) + nth] {
+        one.turns = if k == 0 then few else many
+        // No case went through this loop, which says nothing of its turns.
+        one.usual = Operations.unknown
+      }
+    }
+    took[k] = c.time(place, longest)
+    if took[k] == greatest(u64) { return took[k] }
+  }
+  return sat(took[1] - took[0]) / (many - few)
+}
+
 /// The usual picoseconds with every guess right, from one place in the first cycle: a tenth more or less, but at once.
 export positional fn about(c: &Cost, place: u32) -> u64 {
   c.longest = false

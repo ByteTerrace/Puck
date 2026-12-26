@@ -304,7 +304,7 @@ const lines: [Line] = [
   (
     "times",
     true,
-    "                                          which are slower than spec/times.txt. Exit 1 if any are slower."
+    "                                          which are slower than spec/times.txt. Exit 1 if one is slower or has no line there."
   ),
   ("times", true, "                                          --keep writes the new times instead."),
   (
@@ -341,14 +341,33 @@ const lines: [Line] = [
   (
     "proofs",
     true,
-    "puckc proofs <path>...                    List each line with `=>` of an `identity` in these sources and in what they use, or without a"
+    "puckc proofs <path>... [--calls]          List each line with `=>` of an `identity` in these sources and in what they use, or without a"
   ),
   (
     "proofs",
     true,
     "                                          path of the library behind the rules: how it was shown, what both sides cost, how many calls use"
   ),
-  ("proofs", true, "                                          it and how many do not. Exit 1 if one costs too much."),
+  (
+    "proofs",
+    true,
+    "                                          it and how many do not. Exit 1 if one costs too much. Then count"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          the calls of each function with such a line, by version, and by the reason why a call stays"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          as it is. --calls lists them: where each stands, what is known of its numbers, which condition"
+  ),
+  (
+    "proofs",
+    true,
+    "                                          of the line that came furthest is not known, or both prices."
+  ),
   ("edits", true, "puckc edits [<path>...] [--count n] [--seed n] [--only <kind>]"),
   (
     "edits",
@@ -615,7 +634,7 @@ const lines: [Line] = [
   ),
   ("prices", true, "                                          target (Zen 4), and print the difference."),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
-  ("measure", false, "              [--baseline] [--tsc] [--near] [--seed n] [--budget s] [--json]"),
+  ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
     "measure",
     false,
@@ -661,7 +680,22 @@ const lines: [Line] = [
     false,
     "                                          few calls that what they read stays in the first cache, as the model"
   ),
-  ("measure", false, "                                          has it, if one call does. --seed n draws other cases"),
+  (
+    "measure",
+    false,
+    "                                          has it, if one call does. The time of a row is the mean over"
+  ),
+  (
+    "measure",
+    false,
+    "                                          n places of its code, its records and its stack (--places, 1 to 16,"
+  ),
+  (
+    "measure",
+    false,
+    "                                          8 without it), beside how far another run may lie by how far these"
+  ),
+  ("measure", false, "                                          are apart. --seed n draws other cases and places"),
   (
     "measure",
     false,

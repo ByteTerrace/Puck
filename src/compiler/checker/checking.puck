@@ -828,8 +828,8 @@ export enum Goes: u8 {
   typed = 34
   /// [Flow.to] is the address of the element that [Flow.from] is: the code that makes the one does the same.
   alike = 35
-  /// The memory [Flow.from] became [Flow.to], which a [room] gave for it from the source at [Flow.by]. If that frees what
-  /// it moves, no other view of it is one any more.
+  /// The memory [Flow.from] became [Flow.to], which a [room] gave for it from the source at [Flow.by]. If that frees
+  /// what it moves, no other view of it is one any more.
   replaced = 36
 }
 
@@ -905,8 +905,8 @@ export enum Does: u8 {
   takes = 1    /// Memory from the source at [Told.from] is shown at [Told.into].
   ends = 2     /// What was taken from the source at [Told.from] was given back,
   /// or what the view at [Told.from] showed, but not what that leads to if its [Spot.within] is [moved]. If then the
-  /// [Spot.key] of [Told.into] names a parameter, that is so only if the source which lies [Spot.within] behind what that
-  /// shows frees what it moves.
+  /// [Spot.key] of [Told.into] names a parameter, that is so only if the source which lies [Spot.within] behind what
+  /// that shows frees what it moves.
   drops = 3
   renews = 4   /// The view at [Told.into] is another one now.
   spoils = 5   /// The view at [Told.into] shows memory that was given back.
@@ -932,10 +932,10 @@ export struct Told {
   from: Spot = Spot()
   into: Spot = Spot()
   /// For [Does.ends] and [Does.drops], 1 more than the [Spot.key] of the number that says since when, or 0, or
-  /// [by_blocks] if only that ended which was taken by what the function was given to run. For what
-  /// stands at [into], 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to
-  /// hold. What ends has that in the [Spot.at] of [into], and [Does.late] and [Does.lost], for which this is what it is
-  /// for the end, in the [Spot.within].
+  /// [by_blocks] if only that ended which was taken by what the function was given to run. For what stands at [into],
+  /// 0, or 2 more than twice the key of the truth value that has to be so, and 1 more if it has to hold. What ends has
+  /// that in the [Spot.at] of [into], and [Does.late] and [Does.lost], for which this is what it is for the end, in the
+  /// [Spot.within].
   when: u32 = 0
   /// Whether that is so while the function runs what it was given, and not in the end.
   during: bool = false

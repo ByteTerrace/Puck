@@ -22,6 +22,7 @@ import Evaluator
 import Lists
 import Pir
 import Spans
+import Spreads
 
 const nowhere: u32 = Pir.nowhere
 
@@ -78,9 +79,10 @@ positional fn long_and_apart(c: &Edited.Code, l: &Apart.Loop) -> u32 {
   let last = c.append(Pir.Step(op = .yield), [none], c.no_values(), yes)
   let _ = c.append(Pir.Step(op = .yield), [none], c.no_values(), no)
   let made = c.fresh(truth, nowhere, "^a", wrap(c.values.count))
-  let mean = c.step(at).mean
-  let often: fixed64 = if mean == 0 then 0 else if mean - 1 >= few then 2 else 1
-  let row = Pir.Step(op = .branch, region = yes, other = no, mark = c.step(at).mark, mean = often)
+  let runs = stack(Spreads.Runs)
+  runs.read(c.step(at))
+  let (often, wrong) = runs.asked((turns) { turns >= few })
+  let row = Pir.Step(op = .branch, wrong = wrong, region = yes, other = no, mark = c.step(at).mark, mean = often)
   let around = c.add(row, [enough], [made], at)
   for region in stack([yes, no]) { if let one = &c.regions.used()[region] { one.owner = around } }
   // What asks stands in front of the step that hands the answer on.
@@ -433,14 +435,16 @@ positional fn by_one(c: &Edited.Code, l: &Apart.Loop, firsts: [u32]) -> u32 {
     c.room.push(&m.places, Ahead.put(&c, row, [own.near.base], Pir.single(kind = .ptr), at))
   }
   let made = c.region(nowhere)
-  let row = Pir.Step(
+  var row = Pir.Step(
     op = .loop,
     traits = .ends,
-    wrong = step.wrong,
     mark = step.mark,
     number = if step.number > 0 then min(step.number * count, nowhere) else step.number,
-    mean = if step.mean == 0 then 0 else fixed64(clamp(i64(floor(step.mean)), 0, 1 << 24) * count),
   )
+  let runs = stack(Spreads.Runs)
+  runs.read(step)
+  runs.become((turns) { sat(turns * u32(count)) })
+  row = runs.noted(row)
   wrap(c.copies += 1)
   let loop = c.append(row, [zero], [c.fresh(word, nowhere, "^w", c.copies)], made)
   m.body = c.region(loop)
