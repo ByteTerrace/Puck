@@ -51,7 +51,9 @@ printed [PIR](pir.md) including the function's push block, and what it calls. Th
 name appears in fault messages.
 
 Bodies travel into callers unless the module is raw, implements an interface, has a
-cell or calls code whose body cannot travel.
+cell or calls code whose body cannot travel. A module that takes a
+[secret](secrets.md) from a caller or gives it one goes along also where it calls such
+code, since no secret goes to another image. It calls that code in its own image.
 
 [PUCKIFC v20](../src/compiler/interfaces.puck) writes the module name,
 a flags byte, dependency-ordered types, inputs, exports, optional scripts, generics,

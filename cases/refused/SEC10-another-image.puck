@@ -1,0 +1,15 @@
+// A `raw` module keeps its code in an image of its own, so nobody hands it a secret there. `link` puts all modules of a
+// program into one, and takes this.
+// puckc build --out out/edited/SEC10-another-image fails "SEC10 The steps of `opens` hand a secret to `Vault.is_right`"
+raw module Vault
+
+/// Whether [pin] is the one that opens the vault.
+export positional fn is_right(pin: secret u32) -> bool { return reveal(pin == 1234) }
+
+module Door
+import Vault
+
+/// Whether [pin] opens the door.
+export positional fn opens(pin: secret u32) -> bool { return Vault.is_right(pin) }
+
+example { opens(1234) and not opens(4321) }
