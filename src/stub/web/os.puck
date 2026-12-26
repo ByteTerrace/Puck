@@ -471,6 +471,9 @@ export fn sleep_ms(milliseconds: u32) {
   let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
 }
 
+/// Would let another thread run on this processor. A page has no way to say so.
+export fn step_aside() { }
+
 // ---- Threads
 
 // Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
