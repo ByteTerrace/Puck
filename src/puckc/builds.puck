@@ -1355,6 +1355,34 @@ positional fn is_all_there(
   return true
 }
 
+// The names of what the plan has by its place alone in the instance number [nth]: the inputs, to which a world gives
+// something, the numbers among them, and the functions and scripts that other worlds ask for. With another order each
+// place is of something else, and the plan would not say so.
+positional fn order_of(b: &Build, realm: &Sessions.Realm, nth: u32) -> [[u8]] {
+  let order = stack(Lists.List([u8]))
+  let instance = realm.work.world.instances.used()[nth] else { return [] }
+  let known = realm.work.known
+  let face = &known[instance.module].face else { return [] }
+  for one in face.inputs { b.room.push(&order, one.name) }
+  for one in face.numbers { b.room.push(&order, one.name) }
+  let exports = realm.work.world.exports.used()
+  for i in 0..length(face.functions) {
+    let one = face.functions[i] else { break }
+    let is_asked = any(for it in exports {
+      it.of.instance == instance.key and it.of.is == .function and it.of.number == i
+    })
+    if is_asked { b.room.push(&order, one.name) }
+  }
+  for i in 0..length(face.scripts) {
+    let one = face.scripts[i] else { break }
+    let is_asked = any(for it in exports {
+      it.of.instance == instance.key and it.of.is == .script and it.of.number == i
+    })
+    if is_asked { b.room.push(&order, one.name) }
+  }
+  return order.used()
+}
+
 // The digest of what the source says of the ticks of the world [realm], or of its passes.
 positional fn source_of(b: &Build, s: &Sessions.Session, realm: &Sessions.Realm, passes: bool) -> [u8] {
   let w = stack(SourceDigests.Walk)
@@ -1385,7 +1413,12 @@ positional fn source_of(b: &Build, s: &Sessions.Session, realm: &Sessions.Realm,
     if not passes and realm.work.world.plan.kind == .node {
       for face in part.face { for f in face.functions { b.room.push(&roots, f.name) } }
     }
-    w.begin(part.name, (realm.numbers.get(k) else Sessions.Numbers(given = "")).given, roots.used())
+    w.begin(
+      module = part.name,
+      numbers = (realm.numbers.get(k) else Sessions.Numbers(given = "")).given,
+      order = b.order_of(&realm, k),
+      names = roots.used(),
+    )
     if passes { w.begin_all(.Pass) }
   }
   let digest: &[u8] = b.room.zeros(Pens.digest_bytes)
