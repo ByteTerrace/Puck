@@ -375,14 +375,6 @@ Evdevs.hear                                           27.5                27.5  
 Evdevs.open                                           30.3                30.3                -
 Evdevs.reload                                         19373.1             19373.1             -
 Evdevs.report_of                                      78.6                124.4               -
-Exchanges.header                                      2142.3 at 100 each  2142.3 at 100 each  guess by 64/guess
-Exchanges.host_of                                     130.5 + 4.98 each   130.5 + 4.98 each   turn by 128/guess
-Exchanges.may_pass                                    2.80                2.80                -
-Exchanges.once                                        70706007.0 at 100 each  70706007.0 at 100 each  turn by 128/guess
-Exchanges.pause                                       6944.8 at 100 each  6945.0 at 100 each  turn by 128/guess
-Exchanges.refuse                                      27884.3 + 13.8 each  27884.3 + 13.8 each  turn by 128/guess
-Exchanges.send                                        no limit known      no limit known      turn by 128
-Exchanges.wanted_pause                                6923.8 at 100 each  6924.0 at 100 each  turn by 128/guess
 Fingerprints.begin                                    12.3                12.3                -
 Fingerprints.of_state                                 204.5 at 100 each   204.5 at 100 each   guess by 4096/guess
 Fingerprints.page_count                               0.57                0.57                -
@@ -1511,14 +1503,6 @@ Wholes.power_of_two                                   42.3 + 0.00 each    42.3 +
 Wholes.smaller                                        146.8               146.8               guess
 Wholes.subtract                                       716.5 + 5.66 each   716.5 + 5.66 each   turn/guess
 Wholes.value                                          6.57                6.57                -
-Wires.answer                                          5376890.7 at 100 each  5376890.7 at 100 each  turn by 128/guess
-Wires.begin                                           1677426.2 at 100 each  1677426.2 at 100 each  turn by 128/guess
-Wires.close                                           11.4 + 0.01 each    11.4 + 0.01 each    guess by 32/guess
-Wires.finish                                          14.2 + 0.01 each    14.2 + 0.01 each    guess by 32/guess
-Wires.header                                          2142.2 at 100 each  2142.2 at 100 each  guess by 64/guess
-Wires.open                                            9.71                9.71                -
-Wires.read                                            627591.5 at 100 each  627591.5 at 100 each  turn by 128/guess
-Wires.words_of                                        8.86                8.86                -
 Xml.child                                             919.7 at 100 each   919.7 at 100 each   turn by 64/guess
 Xml.child_behind                                      919.7 at 100 each   919.7 at 100 each   turn by 64/guess
 Xml.find                                              832.9 at 100 each   832.9 at 100 each   guess by 64/guess

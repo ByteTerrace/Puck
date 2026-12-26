@@ -222,7 +222,13 @@ positional fn end(c: &HttpConnections.Connection, code: u32 in 1000..5000) {
 }
 
 // Takes one whole frame, already without its mask. Returns the reason to end the connection, from 1000 on, or 0.
-positional fn take(c: &HttpConnections.Connection, datagrams: u64, m: &Message, f: Front, bytes: [u8]) -> u32 in 0..5000 {
+positional fn take(
+  c: &HttpConnections.Connection,
+  datagrams: u64,
+  m: &Message,
+  f: Front,
+  bytes: [u8],
+) -> u32 in 0..5000 {
   if f.kind == ping_frame { return if send_control(&c, pong_frame, bytes) then 0 else goes_away }
   if f.kind == pong_frame { return 0 }
   if f.kind == text_frame { return wrong_type }
