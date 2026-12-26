@@ -58,6 +58,7 @@ import Picks
 import Places
 import Reals
 import Shading
+import Sources
 import SnapshotReads
 import Raws
 import Records
@@ -6429,6 +6430,7 @@ positional fn made(c: &Checking.Checking, type: u32, all: u32, argued: bool, nod
     if c.count(all) > length(c.members(type)) { return TellCalls.extra_member(&c, all, type) }
   }
   if not c.in_constant() and Entries.holds(&c, type) { return TellTypes.element(&c, node) }
+  if Loans.is_source(&c, type) and argued { Sources.made(&c, all) }
   let first = c.given.count
   let outer = c.cuts
   c.cuts = false
@@ -7595,6 +7597,7 @@ positional fn nested_initial(
   let members = c.members(type)
   let values: &[Checking.Found] = c.kept.zeros(length(members))
   let all = c.part(node, 1)
+  if Loans.is_source(&c, type) { Sources.made(&c, all) }
   let positional = is_by_order(&c, type)
   var idx: u32 = 0
   var part = c.first(all)

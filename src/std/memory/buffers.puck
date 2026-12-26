@@ -191,6 +191,7 @@ fn watch(of: &Watch, room: &[u8], buffer: &[u8]) {
     resize = address(watched_resize),
     of = address(of),
     secret = 7,
+    keeps = true,
   )
 }
 

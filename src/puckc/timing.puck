@@ -6,6 +6,7 @@ import Builds
 import Columns
 import Commands
 import Lists
+import Measuring
 import Messages
 import Os
 import Paths
@@ -102,7 +103,7 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   m.room.push_all(&written, " of the ")
   m.room.push_number(&written, Os.threads())
   m.room.push_all(&written, " threads of ")
-  m.room.push_all(&written, processor(&m.room))
+  m.room.push_all(&written, Measuring.brand(&m.room))
   m.room.push_all(&written, "\n# the least of ")
   m.room.push_number(&written, runs)
   m.room.push_all(&written, " builds with nothing kept from before, then with what that build kept\n")
@@ -187,19 +188,6 @@ export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say(" of spec/times.txt gone, were compared with nothing: `puckc times --keep` writes those of today\n")
   }
   return if slower == 0 and new == 0 and gone == 0 then 0 else 1
-}
-
-// The name that the processor gives itself.
-positional fn processor(r: &Supplies.Supply) -> [u8] {
-  if cpuid(leaf = 0x80000000, subleaf = 0).x < 0x80000004 { return "a processor without a name" }
-  let text: &[u8] = r.zeros(48)
-  for k in 0..3u32 {
-    let words = cpuid(leaf = 0x80000002 + k, subleaf = 0)
-    let four = stack([words.x, words.y, words.z, words.w])
-    for nth in 0..4u32 { Views.write_number(&text, 16 * k + 4 * nth, 4, four[nth]) }
-  }
-  let end = first_position(for it in text where it == 0) else length(text)
-  return Texts.trimmed(text[0..end] else "")
 }
 
 positional fn is_slower(now: u64, before: u64) -> bool {

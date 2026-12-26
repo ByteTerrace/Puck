@@ -3,7 +3,7 @@
 /// author.
 ///
 ///     session.open(by = &by)
-///     session.give(path = "game.puck", text = text, standard = false)
+///     session.give(path = "game.puck", text = text, standard = false, named = true)
 ///     session.check()
 ///     for one in session.messages.used() { ... }
 ///     session.close()

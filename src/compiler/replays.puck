@@ -1129,7 +1129,10 @@ export positional fn explain(
       if node.site.line != 0 and any(for x in told.used() { x.tick == key.tick and x.cause == item.cause }) {
         if not is_shown(shown.used(), mark) {
           h.room.push(&shown, mark)
-          say(&room, &to, [indent(depth), node.text, " (shown above)"])
+          // Two members that one write gave their values lead there both, and the second time says nothing new.
+          let line = h.room.joined([node.text, " (shown above)"])
+          if item.cause == cause and Texts.find(text = to.used(), part = line) != none { continue }
+          say(&room, &to, [indent(depth), line])
           lines = sat(lines - 1)
         }
         continue

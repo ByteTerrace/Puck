@@ -6328,12 +6328,8 @@ positional fn moves(c: &Checking.Checking, one: Thing, at: u32) -> Moves {
   let all = c.members(around)
   let offsets = c.offsets(around)
   for k in 0..length(all) {
-    if (offsets[k] else nowhere) != from or all[k].type != source or all[k].start == 0 { continue }
-    let said = c.text(all[k].start)
-    let own = c.members(source)
-    for n in 0..length(own) {
-      if c.text(own[n].name) == "frees" { return if (said[16 * n] else 0) != 0 then .frees else .keeps }
-    }
+    if (offsets[k] else nowhere) != from or all[k].type != source { continue }
+    if Loans.begins(&c, all[k]) == .frees { return .frees }
   }
   return .keeps
 }
