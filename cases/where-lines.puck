@@ -1,0 +1,56 @@
+// puckc build
+// The right side of a line can call a function with a `where` that the left side does not have. What the line knows by its
+// `when` goes along to where it is used.
+module Lines
+
+export fn gap(a: u64, b: u64) -> u64 where a <= b {
+  var left = b - a
+  var n: u64 = 0
+  while left != 0 bound 12 else { return n } {
+    if left >= 64 {
+      wrap(n += 64)
+      wrap(left -= 64)
+    } else if left >= 8 {
+      wrap(n += 8)
+      wrap(left -= 8)
+    } else {
+      wrap(n += left)
+      left = 0
+    }
+  }
+  return n
+}
+
+// The same, and slower.
+export fn span(a: u64, b: u64) -> u64 {
+  var here = a
+  var first: u64 = 0
+  while here < b bound 200 else { return first } {
+    wrap(here += 1)
+    wrap(first += 1)
+  }
+  var left = sat(b - a)
+  var n: u64 = 0
+  while left != 0 bound 12 else { return n } {
+    if left >= 64 {
+      wrap(n += 64)
+      wrap(left -= 64)
+    } else if left >= 8 {
+      wrap(n += 8)
+      wrap(left -= 8)
+    } else {
+      wrap(n += left)
+      left = 0
+    }
+  }
+  return min(n, first)
+}
+
+identity(a: u64 in 0..=100, b: u64 in 0..=100) { span(a = a, b = b) => gap(a = a, b = b) when a <= b }
+
+export fn asked(x: u64 in 0..=100, y: u64 in 0..=100) -> u64 {
+  if x <= y { return span(a = x, b = y) }
+  return 7
+}
+
+example { asked(x = 3, y = 90) == 87 and asked(x = 9, y = 3) == 7 }
