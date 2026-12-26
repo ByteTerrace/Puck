@@ -13,9 +13,12 @@ interface DatagramSockets platform {
   /// batch's `port` is the source port and the port for subsequent calls to [receive]. Each entry gives its own
   /// destination address and port. Port 0 on the batch disables both sending and receiving.
   ///
+  /// Set `near = true` to send and receive only on the same machine. This binds [socket] to the loopback address
+  /// `127.0.0.1`. To reach other machines, set `near = false`, which also allows reception on all local IPv4
+  /// interfaces. On the web, the local machine is the page's server.
+  ///
   /// Even an empty batch configures [socket]. For example, to listen on `127.0.0.1:5029` without sending anything, set
-  /// `port = 5029`, `near = true` and `count = 0`. Set `near = false` to listen on all local IPv4 interfaces. On the
-  /// web, both choices refer to the server's machine.
+  /// `port = 5029`, `near = true` and `count = 0`.
   ///
   /// Changing the port or `near` can discard queued datagrams. The call borrows [batch] only until it returns and
   /// reports neither binding failures nor individual send failures.

@@ -120,8 +120,10 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
   write_at(at = w.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height)
 }
 
-// The page wakes this when something happens. So it is not asked in between, as other systems are for the gamepads, and
-// only what the program asks for can change without a word.
+/// Waits for the page to signal an event with a timeout of 20 ms. Returns immediately if [pump] filled its event buffer
+/// so the next call can collect any remaining events.
+// The page signals device events, including gamepad input. The timeout lets us pick up changes to the
+// program's requests even when the player is idle.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let w = &Block(address(os))
   if w.has_more { return }
