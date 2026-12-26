@@ -176,6 +176,7 @@ positional fn call_of(
   roots[0] = f.name
   let b = stack(Priced.Bench)
   b.linker.rules = rules
+  b.by_limits = true
   var time: u64 = 0
   if b.open(&by, false) and b.weave(&m, roots, false, &store) and b.link(&by, &m, roots, &store) {
     b.cost.renew(elements = unsaid, turns = 0)

@@ -5,10 +5,11 @@
 /// A module has one file for each path of its source, whatever the text says, so the files do not grow in number. The
 /// file says what the module followed from, and [Sessions.offer] takes it only where that is still so. Three files more
 /// are for every module and every session: `lines` says which lines with `=>` hold and what they cost ([KeptProofs]),
-/// `trials` which modules had blocks that passed, by the code of these ([KeptTrials]), and `wholes` the same by the
-/// texts of the modules ([KeptWholes]). All have their results by their keys ([KeptResults]), and a command puts its
-/// own to those that are there when it ends. That of `wholes` is a file of its own since each edit makes new ones of
-/// many modules, and those would push what holds for longer out of `trials`.
+/// and what a call costs beside a copy of what it calls ([Invited]), `trials` which modules had blocks that passed, by
+/// the code of these ([KeptTrials]), and `wholes` the same by the texts of the modules ([KeptWholes]). All have their
+/// results by their keys ([KeptResults]), and a command puts its own to those that are there when it ends. That of
+/// `wholes` is a file of its own since each edit makes new ones of many modules, and those would push what holds for
+/// longer out of `trials`.
 ///
 /// In a folder that several checkouts share ([Shell.kept_in]) they would write over the files of each other. There a
 /// module has files for each compiler and each text, and for each text up to [most_alike], since what it imports can be
@@ -23,6 +24,7 @@ import KeptDigests
 import KeptModules
 import KeptResults
 import KeptTrials
+import Linker
 import Lists
 import Os
 import OwnCode
@@ -360,6 +362,48 @@ export positional fn write_lines(m: &Shell.Shell, path: [u8]) -> bool {
   let kept = &Commands.kept_of(&m)[0]
   let bytes = kept.lines.write("", &m.room)
   return bytes != "" and m.write(path, bytes, false)
+}
+
+/// The results in which whoever makes code finds what calls cost ([Linker.Linker.prices]), or null.
+export positional fn prices(m: &Shell.Shell) -> ptr {
+  let kept = &Commands.kept_of(&m)[0]
+  return if kept.lines.is_open then address(kept.lines) else null
+}
+
+/// What the price model did with the [left] calls that the limits of the inliner left, a line for whoever asks: how
+/// many it [weighed], how many of these are worth a copy of what they call, and how many got one.
+export positional fn said_of_calls(r: &Supplies.Supply, left: u32, weighed: u32, worth: u32, invited: u32) -> [u8] {
+  let share: u32 = clamp(u64(sat(left - weighed)) * 100 / max(left, 1))
+  return r.joined([
+    "copies in the place of calls: of ",
+    r.decimal(left),
+    " that the limits left ",
+    r.decimal(weighed),
+    " were weighed, ",
+    r.decimal(worth),
+    " are worth it and ",
+    r.decimal(invited),
+    " have room; nobody asked about ",
+    r.decimal(sat(left - weighed)),
+    " (",
+    r.decimal(share),
+    " %)\n"
+  ])
+}
+
+/// Puts what [asked] says to those, once nobody makes code any more.
+export positional fn take_prices(m: &Shell.Shell, asked: [Linker.Price]) {
+  let kept = &Commands.kept_of(&m)[0]
+  for one in asked {
+    // Who only finds one has used it.
+    if length(one.words) == 0 { let _ = kept.lines.find(one.key) } else { kept.lines.put(one.key, one.words) }
+  }
+}
+
+/// Puts all of them where the next command finds them, if [check] said where that is.
+export positional fn give_prices(m: &Shell.Shell) {
+  let kept = &Commands.kept_of(&m)[0]
+  if kept.lines.folder != "" { give_results(&m, &kept.lines, "lines") }
 }
 
 /// Has [s] take what is kept of the blocks of its modules, of which nothing is wrong so far. The folder is that of
