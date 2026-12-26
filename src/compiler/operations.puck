@@ -50,6 +50,12 @@ export enum Code: u8 {
   accumulate = 30      /// Adds the product of its last two operands to the pair before them, or takes it away.
   bits = 31            /// Does [Operation.bit].
   clear = 32           /// Gives 0, with neither a carry nor an overflow in the flags.
+  pause = 33           /// Lets a little time pass.
+  /// Goes to the way behind it that the table [Operation.number] has for its operand, a number below that of its rows.
+  choose = 34
+  /// A way of the [choose] in front of it: goes on at the label [Operation.number], or at the next way.
+  way = 35
+  last_way = 36        /// The same for the last of them, behind which nothing goes on.
 }
 
 /// What a [Code.bits] gives of its first operand. Numbers of 4 bytes or fewer, and the result, have zeros above them.
@@ -91,6 +97,7 @@ export enum Vector: u8 {
   complement = 19
   swap_bytes = 20
   load = 21
+  /// With a number the lower part of each half of 32 bytes side by side, of which that is the bytes.
   store = 22
   lane = 23            /// Lane [Operation.number].
   insert = 24          /// The first operand with the second in that lane.
@@ -164,12 +171,25 @@ export enum Vector: u8 {
   /// operand is the greatest root, and that for 32 bytes a third one, 2^52.
   roots_of_words = 81
   halves_turned = 83   /// The two halves of 32 bytes in each other's places.
-  widened = 85         /// Each `u32` of 16 bytes as a `u64`.
+  /// Each number of a row of them in a lane that is wider: those of 1 byte in 2, 4 or 8, those of 2 in 4 or 8, or those
+  /// of 4 in 8, as [Operation.number] says from 0 on, and 6 more with their sign. With [from_word] they are a word.
+  widened = 85
+  /// The lower part of each half of 32 bytes side by side, in 16 bytes: 8 of them, or of each two `u32` the first.
+  shortened = 88
+  shortened_word = 89  /// The same with 4 or 2 bytes of each, in a general register.
+  /// A step of SHA-1 or AES, by the place of its step of PIR behind the first of them ([Pir.Op.sha1_choose]).
+  cipher = 90
   words_turned = 86    /// The four words of 32 bytes from the last to the first, on the upper target,
   named_lanes = 87     /// or of each number in the first operand the lane of the second one that it names.
   bits_turned = 84     /// The bits of each byte from the last to the first, by the matrix that the second operand is.
   less_if_over = 82    /// Each word of the second, less one if its square is more than the word of the first.
 }
+
+/// The last number of a [Vector.cipher] that is a step of SHA-1.
+export const last_of_sha: i32 = 6
+
+/// In the number of a [Vector.widened]: the numbers lie in a general register, or in the memory for one.
+export const from_word: i32 = 16
 
 /// In the number of a [Vector.compare]: a mask is its last operand, and only the lanes of that can have the answer.
 export const among: i32 = 256
@@ -283,6 +303,13 @@ export struct Call {
   through: bool = false          /// Whether the address of the target lies at the symbol.
 }
 
+/// Which way a [Code.choose] goes for each number from 0 on, by their places behind it.
+export struct Table {
+  ways: [u32]
+  arms: u32            /// How many ways there are.
+  by_bytes: bool       /// Whether bytes say which way it is, and not each number has a distance of its own.
+}
+
 /// A function: its operations with their operands, the shapes of its values, and what these speak of by number.
 export struct Function {
   operations: [Operation]
@@ -291,12 +318,20 @@ export struct Function {
   calls: [Call]
   places: [Place]
   buffers: [u32]       /// The bytes of each buffer, a multiple of 16.
+  tables: [Table]
+  /// Whether it has to do with secrets (`spec/secrets.md`). Then its code says which buffer each instruction names
+  /// ([Notes.Mark.reaches]), for the check of its bytes.
+  hides: bool
+  hidden: [Hidden]     /// The secret bytes of its buffers, as the source declares them.
   labels: u32          /// Its labels have the numbers below this one.
   outgoing: u32        /// The most slots that a call takes for its operands.
   ordered: bool        /// Whether other threads see the order of its reads.
   outside: bool        /// Whether code of others calls it.
   upper: bool          /// Whether it is for the upper target.
 }
+
+/// Secret bytes of the buffer [buffer] of the frame, as its type declares them: from [from] up to [to].
+export struct Hidden { buffer: u32 from: u32 to: u32 }
 
 /// The values that `o` defines, as operands.
 export positional fn defined(o: Operation, f: &Function) -> [Operand] {
@@ -313,7 +348,8 @@ export positional fn used(o: Operation, f: &Function) -> [Operand] {
 export positional fn what_of(code: Code) -> Machine.What {
   return if code == .label then .label
       else if code == .jump then .jump
-      else if code == .jump_unless then .branch
+      else if code == .jump_unless or code == .way then .branch
+      else if code == .last_way then .jump
       else if code == .turn then .turn
       else if code == .leave then .leave
       else if code == .fault then .stop
@@ -322,6 +358,9 @@ export positional fn what_of(code: Code) -> Machine.What {
       else if code == .call then .call
       else .plain
 }
+
+/// Whether an operation can go on at the label that its number is.
+export positional fn is_jump(code: Code) -> bool { return Machine.jumps(what_of(code)) }
 
 /// What the operation compares.
 export positional fn compares(o: Operation) -> Kinds.Kind { return if o.code == .select then o.from else o.kind }

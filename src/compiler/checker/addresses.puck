@@ -47,6 +47,30 @@ export positional fn bare(c: &Checking.Checking, found: Checking.Found, node: u3
   return Records.leaf(&c, found, 0)
 }
 
+// How many bytes a cell has, wherever a program runs (`spec/abi.md` §7). What lies behind them is another cell.
+const cell_bytes: i64 = 64
+
+/// Stops the checker if a cell begins at [at], or so many bytes before it, and [bytes] of [type] go past its end. Only
+/// an address of which this function shows that is known: one that it was given, or that it read, can be any.
+export positional fn in_cell(c: &Checking.Checking, at: Checking.Found, bytes: i64, type: u32, node: u32) {
+  if not c.goes_on() or at.gives != .value { return }
+  var end = bytes
+  var value = at.value
+  for _ in 0..16 {
+    let maker = c.draft.code.maker(value)
+    let step = c.draft.code.step(maker)
+    if step.op == .address {
+      if end > cell_bytes and any(for name in c.module.cells.used() { name == step.symbol }) {
+        TellTypes.past_cell(&c, node, type, u32(clamp(end, 0, greatest(u32))))
+      }
+      return
+    }
+    if step.op != .offset { return }
+    end = sat(end + step.number)
+    value = c.draft.code.read_at(maker, 0)
+  }
+}
+
 /// The address [by] bytes behind [at], or before it if it [is_before].
 export positional fn past(
   c: &Checking.Checking,
@@ -117,12 +141,10 @@ positional fn place(c: &Checking.Checking, at: Checking.Found, type: u32) -> Che
 // Whether [all] is a view of whole numbers that is proved to hold a [type], of which all bits are a value.
 positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> bool {
   let of = c.row(all.of).is
-  let is = c.row(type).is
   if of.form != .plain or of.lanes != 1 or of.low != 0 or not of.kind.is_integer() {
     c.stop(.view_of_whole_numbers, node)
   }
-  let is_total = if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
-  if not is_total { TellTypes.raw_bits(&c, node, type) }
+  if not Records.is_total(&c, type) { TellTypes.raw_bits(&c, node, type, false) }
   if not c.goes_on() { return false }
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
@@ -158,7 +180,12 @@ export positional fn loaded(
 export positional fn lies(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> Places.Seen {
   if not c.goes_on() { return all }
   let checks = c.checks.count
-  if all.of == 0 { reach(&c, node) } else if not holds(&c, all, type, node) { return all }
+  if all.of == 0 {
+    reach(&c, node)
+    in_cell(&c, all.at, c.row(type).bytes, type, node)
+  } else if not holds(&c, all, type, node) {
+    return all
+  }
   var own = all
   if all.is_kept or c.checks.count != checks { own.at.fresh = false }
   return own
@@ -168,7 +195,11 @@ export positional fn lies(c: &Checking.Checking, all: Places.Seen, type: u32, no
 export positional fn stored(c: &Checking.Checking, all: Places.Seen, type: u32, found: Checking.Found, node: u32) {
   if all.of != 0 and not all.at.writes { TellNames.store_needs_writable(&c, node) }
   if not c.goes_on() { return }
+  let publics = c.draft.publics.count
   Places.write(&c, place(&c, all.at, type), found)
+  // Whether the memory keeps a secret is what the view says of its numbers: [type] says how many bytes go there.
+  let of = c.row(all.of).is
+  if of.form == .plain and of.marks & .secret != .none { c.draft.publics.truncate(publics) }
   // It may lie where a place of another type does.
   Places.forget(&c)
 }
@@ -233,6 +264,11 @@ export positional fn view(
     TellRanges.capacity(&c, c.first(c.part(c.part(node, 1), 2)), length, ends.high.near())
   }
   if not c.goes_on() { return Checking.Found() }
+  if not Opens.is_open(&c, of) {
+    let most = u32(clamp(c.range(length).high.near(), 0, Records.most_elements(&c, of)))
+    in_cell(&c, at, i64(sat(most * Records.stride(&c, of))), of, node)
+    if not c.goes_on() { return Checking.Found() }
+  }
   let type = c.entered(Types.Type(form = .view, marks = if writes then .writes else .none, of = of))
   var from = at
   from.writes = writes
@@ -240,7 +276,8 @@ export positional fn view(
 }
 
 /// What a step like [op] does in one go to the number of [type] at [at], which threads share, with [one], and what was
-/// there before. If there is a number that it has to be, [was], it only changes from that.
+/// there before. If there is a number that it has to be, [was], it only changes from that. A `load_acquire` only reads
+/// the number, which can have 1 or 2 bytes too, and a `store_release` only writes [one] and gives nothing.
 export positional fn shared(
   c: &Checking.Checking,
   op: Pir.Op,
@@ -256,7 +293,10 @@ export positional fn shared(
   let leaves = if Enums.is_choice(&c, type.type) then Records.leaves(&c, type.type) else Spans.Span()
   let is_choice = leaves.count == 1 and op != .exchange_add
   let kind = if is_choice then (c.numbers.get(leaves.at) else Checking.Said()).kind else type.kind
-  if kind != .u32 and kind != .u64 { TellTypes.atomic(&c, node) }
+  let is_short = (kind == .u8 or kind == .u16) and (op == .load_acquire or op == .store_release)
+  if kind != .u32 and kind != .u64 and not is_short { TellTypes.atomic(&c, node) }
+  if not c.goes_on() { return Checking.Found() }
+  in_cell(&c, at, kind.bytes(), type.type, node)
   if not c.goes_on() { return Checking.Found() }
   let to = Operators.held(&c, at)
   let y = Operators.held(&c, if is_choice and was.gives == .parts then Records.leaf(&c, was, 0) else was)
@@ -265,7 +305,12 @@ export positional fn shared(
   let step = Pir.Step(op = op)
   let is = Pir.single(kind = kind)
   let full = Bounds.full(kind)
-  let value = if was.gives == .nothing then c.draft.put(step, [to.value, x.value], is, full, c.name("was"))
+  if op == .store_release {
+    let _ = c.draft.code.append(step, [to.value, x.value], c.draft.code.no_values(), c.draft.region)
+    return Checking.Found()
+  }
+  let value = if op == .load_acquire then c.draft.put(step, [to.value], is, full, c.name("seen"))
+      else if was.gives == .nothing then c.draft.put(step, [to.value, x.value], is, full, c.name("was"))
       else c.draft.put(step, [to.value, y.value, x.value], is, full, c.name("was"))
   if is_choice { return Records.given(&c, type, [value], c.draft.code.maker(value)) }
   var own = c.value(value, type.type, c.draft.code.maker(value))

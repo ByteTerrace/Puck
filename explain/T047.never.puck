@@ -1,1 +1,2 @@
-module Fields fn span(low: u32, high: u32) -> u32 where low < high and high < low { return low }
+module Fields
+fn span(low: u32, high: u32) -> u32 where low < high and high < low { return low }  // says T047

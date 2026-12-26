@@ -1,0 +1,11 @@
+// A tick that is played again would take the same nonce for other data. What refuses it is that a cipher works with
+// the instructions that a processor has for it.
+module Leaky
+import Aes
+state { ok: bool = false }
+tick {
+  let key = stack(Aes.Key)
+  let block = stack([secret u8; 16])
+  // says E002 "cannot call `Aes.encrypt`"
+  ok = Aes.encrypt(key = key, block = block)
+}

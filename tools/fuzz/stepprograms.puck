@@ -26,6 +26,18 @@ export enum Does: u8 {
   quotient = 11  // These three round.
   root = 12
   turned = 13    // A `unit64` as a `fixed64`.
+  stored = 14    // A `unit64` that goes to a place by [Node.way] before the rest goes on with it.
+  taken = 15     // [Node.a] as a lane of the same formula of pairs: `.x`, `.y` or an index, as [Node.b] says.
+}
+
+// How a formula of `unit64` is stored. Those of which the type is written stop at its ends.
+export enum Way: u8 {
+  typed = 0     // `let s: unit64 = ...`
+  cut = 1       // `let s = sat(...)`
+  handed = 2    // `kept(w = ...)`
+  added = 3     // `var s = w`, and then `s += ...` or `s -= ...`.
+  untyped = 4   // `let s = ...`
+  changing = 5  // `var s = ...`
 }
 
 export enum Kind: u8 { fixed = 0 unit = 1 whole = 2 }
@@ -42,6 +54,12 @@ export struct Node {
   over: u32 = 1
   bits: u32 = 0
   is_guard: bool = false   // Whether it was made to be no 0.
+  is_turned: bool = false  // Whether a choice asks `d > c`.
+  // A quotient or a root of `unit64`: whether `sat` stops it at the ends, or it lies between them, or nothing does.
+  is_cut: bool = false
+  is_held: bool = false
+  is_open: bool = false
+  way: Way = .typed
 }
 
 // A number as it is written: [k] of 1 / (2^[frac] * [over]).
@@ -72,7 +90,9 @@ const divisors: [Constant] = [
 
 export enum Form: u8 { returned = 0 nearest = 1 under = 2 steps = 3 low = 4 asked = 5 }
 
-const most_nodes: u32 = 128
+const most_nodes: u32 = 256
+// From so many on only names are drawn: what a place says makes the nodes of a formula anew.
+const many_nodes: u32 = 128
 const params: u32 = 6
 const names: [[u8]] = ["a", "b", "c", "u", "w", "n"]
 const calls: u32 = 12
@@ -92,9 +112,12 @@ export struct Program {
   compares: u32         // and how.
   can_fail: bool        // Whether a divisor can be 0.
   is_far: bool
-  in_row: bool          // Whether names are elements of rows now.
+  open_by: [u8]         // The code of what may lie past the end of a `unit64` in it, which a compiler refuses, or nothing.
+  stored: u32           // The node that is [Does.stored], or [nowhere].
+  in_row: bool          // Whether names are elements of rows now,
+  pair: u32 in 0..=2    // and whether they are the first or the second lane of a pair.
   given: [u64; params]
-  held: [u32; 1024]
+  held: [u32; most_nodes * 8]
   desk: WideNumbers.Desk
   all: [u64; 72]        // The numbers of every call,
   wants: [u64; calls]   // and what it gives.
@@ -129,10 +152,13 @@ positional fn bits_of(k: u32) -> u32 {
   return n
 }
 
+positional fn constant_node(kind: Kind, at: u32) -> Node {
+  let one = constants[at] else Constant()
+  return Node(does = .constant, kind = kind, a = at, frac = one.frac, over = one.over, bits = bits_of(one.k))
+}
+
 positional fn numbered(p: &Program, kind: Kind, is_small: bool) -> u32 {
-  let at = p.drawn.below(if is_small then small_constants else length(constants))
-  let one = constants[at]
-  return put(&p, Node(does = .constant, kind = kind, a = at, frac = one.frac, over = one.over, bits = bits_of(one.k)))
+  return put(&p, constant_node(kind, p.drawn.below(if is_small then small_constants else length(constants))))
 }
 
 // The least number that both divide, or one that is too large for any node.
@@ -194,7 +220,11 @@ positional fn rounded(p: &Program, does: Does, kind: Kind, a: u32, b: u32) -> u3
 }
 
 // A divisor that is never 0, or one that can be.
-positional fn draw_divisor(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 9 - level - level bound 100000 {
+positional fn draw_divisor(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 19
+    - level
+    - level
+    - level
+    - level bound 100000 {
   let q = p.drawn.below(8)
   let own = if p.drawn.is_so(25) and level < 4 then draw(&p, kind, level + 1) else draw_name(&p, kind)
   // An `else` stands for a name that is 0, and not for a formula or a lane that is.
@@ -211,12 +241,54 @@ positional fn draw_divisor(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 
   return gives
 }
 
+// Whether the formula [at] is made of operators that a vector has as well. Of a pair one name at least has two lanes.
+positional fn can_take(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
+  if level == 20 { return false }
+  let one = node(&p, at)
+  match one.does {
+    name { return one.kind != .whole }
+    constant, choice, quotient, root, turned, stored, taken { return false }
+    opposite, size, over { return can_take(&p, one.a, level + 1) }
+    sum, difference, product, smaller, greater { }
+  }
+  let second = node(&p, one.b)
+  let is_plain = second.does == .constant or (second.does == .name and second.kind == .whole and one.does == .product)
+  if not can_take(&p, one.a, level + 1) { return false }
+  // A pair that is written beside another one has to be of its type, also as a factor.
+  return is_plain or (node(&p, one.a).kind == second.kind and can_take(&p, one.b, level + 1))
+}
+
+// The formula [at] as a lane of one of pairs, where it can be one.
+positional fn taken(p: &Program, at: u32) -> u32 {
+  if p.lanes != 1 or not can_take(&p, at, 0) { return at }
+  var one = node(&p, at)
+  one.does = .taken
+  one.a = at
+  one.b = p.drawn.below(4)
+  one.is_guard = false
+  return put(&p, one)
+}
+
 // A formula of [kind], which begins with one that is no constant.
-positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10 - level - level bound 100000 {
+positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 21
+    - level
+    - level
+    - level
+    - level bound 100000 {
+  let one = drawn(&p, kind, level)
+  return if p.lanes == 1 and p.drawn.is_so(8) then taken(&p, one) else one
+}
+
+positional fn drawn(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 20
+    - level
+    - level
+    - level
+    - level bound 100000 {
   let q = p.drawn.below(20)
-  if level == 4 or q < 2 + 3 * level { return draw_name(&p, kind) }
+  if level == 4 or q < 2 + 3 * level or p.nodes.count > many_nodes { return draw_name(&p, kind) }
   let one = draw(&p, kind, level + 1)
   if q < 9 {
+    if kind == .fixed and p.drawn.is_so(15) { return with_told(&p, one, level + 1) }
     let two = if p.drawn.is_so(25) then numbered(&p, kind, kind == .unit)
         else if kind == .fixed and p.drawn.is_so(10) then draw_name(&p, .whole)
         else draw(&p, kind, level + 1)
@@ -225,7 +297,7 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
   if q < 13 {
     let by = p.drawn.below(10)
     let two = if by < 5 then draw(&p, kind, level + 1)
-        else if by < 7 then beside(&p, kind, draw(&p, .unit, level + 1))
+        else if by < 7 then (if kind == .fixed then told(&p, scaled(&p, level + 1)) else draw(&p, .unit, level + 1))
         else if by == 7 then draw_name(&p, .whole)
         else numbered(&p, kind, false)
     if not p.drawn.is_so(30) { return joined(&p, .product, one, two) }
@@ -250,35 +322,165 @@ positional fn draw(p: &Program, kind: Kind, level: u32 in 0..=4) -> u32 depth 10
       if divides(&p, whole, node(&p, left).a, 0) { left = named(&p, (node(&p, left).a + 1) % 3) }
     }
     if divides(&p, whole, node(&p, left).a, 0) { return one }
-    let right = if p.drawn.is_so(50) then draw_name(&p, .fixed) else draw(&p, .fixed, level + 1)
+    let hears = if p.drawn.is_so(30) then told(&p, scaled(&p, level + 1)) else left
+    let right = if hears != left and node(&p, hears).kind == .fixed then hears
+        else if p.drawn.is_so(50) then draw_name(&p, .fixed)
+        else draw(&p, .fixed, level + 1)
     let asked = joined(&p, .difference, left, right)
     if whole == one or asked == left { return one }
     if let own = &p.nodes.used()[whole] {
       own.c = left
       own.d = right
+      own.is_turned = p.drawn.is_so(50)
     }
     return whole
   }
   if q < 19 {
     // The numerator is exact, and the divisor rounds first.
+    if kind == .unit and p.drawn.is_so(30) { return held_quotient(&p, one) }
     let by = draw_divisor(&p, kind, level)
-    let from = node(&p, one)
-    if from.bits + 2 * fraction_of(kind) > most_bits + from.frac or from.bits > 180 { return one }
-    return rounded(&p, .quotient, kind, one, by)
+    let whole = over_name(&p, kind, one, by)
+    return if whole == nowhere then one else cut(&p, whole)
   }
-  if kind == .fixed and p.drawn.is_so(20) { return rounded(&p, .turned, .fixed, draw(&p, .unit, level + 1), 0) }
+  if kind == .fixed and p.drawn.is_so(40) {
+    let own = if p.drawn.is_so(50) then scaled(&p, level + 1) else draw(&p, .unit, level + 1)
+    return rounded(&p, .turned, .fixed, told(&p, own), 0)
+  }
   let square = p.drawn.below(3)
   let own = if square == 0 then single(&p, .size, one) else named_square(&p, kind)
   let sum = if square == 2 then joined(&p, .sum, own, named_square(&p, kind)) else own
   // What a division leaves can lie above the middle to the next root where the whole number below does not.
-  let all = if p.drawn.is_so(30) then divided(&p, sum, p.drawn.below(length(divisors))) else sum
+  // The root of the size of a name lies within its type, and so does that of a number up to 1.
+  let is_least = kind == .unit and p.drawn.is_so(30)
+  let under = if is_least then joined(&p, .smaller, sum, numbered(&p, .unit, true)) else sum
+  let is_divided = p.drawn.is_so(30)
+  let whole = rooted(&p, kind, if is_divided then divided(&p, under, p.drawn.below(length(divisors))) else under)
+  if node(&p, whole).does != .root { return one }
+  let is_name = square == 0 and node(&p, one).does == .name and not is_divided
+  return if (is_least and under != sum) or is_name then held(&p, whole) else cut(&p, whole)
+}
+
+// The quotient or the root [at], which `sat` stops at the ends if it is one of `unit64`.
+positional fn cut(p: &Program, at: u32) -> u32 {
+  if let one = &p.nodes.used()[at] { one.is_cut = one.kind == .unit }
+  return at
+}
+
+// The same of one that lies between the ends by what its parts say.
+positional fn held(p: &Program, at: u32) -> u32 {
+  if let one = &p.nodes.used()[at] { one.is_held = one.kind == .unit }
+  return at
+}
+
+// A part of the `unit64` [one] over a number that is never below half: `min(abs(one), 0.3) / max(abs(u), 0.5)`.
+positional fn held_quotient(p: &Program, one: u32) -> u32 {
+  let part = 1 + p.drawn.below(3)
+  let own = single(&p, .size, one)
+  let small = put(&p, constant_node(.unit, part))
+  let above = joined(&p, .smaller, own, small)
+  let name = draw_name(&p, .unit)
+  let size = single(&p, .size, name)
+  let by = joined(&p, .greater, size, put(&p, constant_node(.unit, p.drawn.below(2))))
+  if above == own or by == size { return one }
+  if let guard = &p.nodes.used()[by] { guard.is_guard = true }
+  let whole = over_name(&p, .unit, above, by)
+  return if whole == nowhere then one else held(&p, whole)
+}
+
+// A formula with a quotient or a root of `unit64` in it that nothing keeps between the ends, which goes on in a
+// `fixed64`. It gives the whole number there, or the compiler refuses it.
+positional fn draw_open(p: &Program) -> u32 {
+  let name = draw_name(&p, .unit)
+  let other = draw_name(&p, .unit)
+  var own = nowhere
+  if p.drawn.is_so(50) {
+    let by = if p.lanes == 1 and p.drawn.is_so(40) then other
+        else joined(&p, .greater, single(&p, .size, other), numbered(&p, .unit, true))
+    if node(&p, by).does != .name { if let guard = &p.nodes.used()[by] { guard.is_guard = true } }
+    own = put(&p, Node(does = .quotient, kind = .unit, a = name, b = by, frac = 62, bits = 126, is_open = true))
+  } else {
+    // Its size is below 16 in any case, and so the root below 4.
+    let sum = joined(&p, .product, joined(&p, .sum, name, other), draw_name(&p, .unit))
+    own = put(&p, Node(does = .root, kind = .unit, a = single(&p, .size, sum), frac = 62, bits = 64, is_open = true))
+  }
+  let q = p.drawn.below(3)
+  let a = draw_name(&p, .fixed)
+  let whole = if q == 0 then rounded(&p, .turned, .fixed, own, 0)
+      else if q == 1 then joined(&p, .product, a, own)
+      else joined(&p, .product, own, a)
+  return if p.drawn.is_so(40) then joined(&p, .sum, whole, draw_name(&p, .fixed)) else whole
+}
+
+// A formula of `unit64` that goes to a name or an argument, and a formula of `fixed64` that goes on with that. A place of
+// which the type is written stops at the ends. One without a type gives the whole number, or the compiler refuses it.
+positional fn draw_stored(p: &Program) -> u32 {
+  let one = draw_name(&p, .unit)
+  let q = p.drawn.below(6)
+  var own = one
+  if q == 0 { own = joined(&p, .sum, one, draw_name(&p, .unit)) }
+  if q == 1 {
+    own = joined(&p, .difference, one, joined(&p, .product, draw_name(&p, .unit), numbered(&p, .unit, true)))
+  }
+  if q == 2 { own = joined(&p, .product, joined(&p, .sum, one, draw_name(&p, .unit)), numbered(&p, .unit, false)) }
+  if q == 3 { own = joined(&p, .sum, named_square(&p, .unit), named_square(&p, .unit)) }
+  if q == 4 { own = draw(&p, .unit, 2) }
+  if q == 5 { own = joined(&p, .product, one, numbered(&p, .unit, false)) }
+  // What goes on with it has room for so much more than a `unit64` holds, and an `else` stands around the whole.
+  let from = node(&p, own)
+  if from.bits > from.frac + 60 or can_fail_in(&p, own, 0) { own = single(&p, .opposite, one) }
+  if p.drawn.is_so(40) { own = taken(&p, own) }
+  let by = p.drawn.below(10)
+  var way: Way = if by < 5 then .untyped
+      else if by == 5 then .changing
+      else if by == 6 then .typed
+      else if by == 7 then .cut
+      else if by == 8 then .handed
+      else .added
+  if way == .added {
+    let does: Does = if p.drawn.is_so(50) then .sum else .difference
+    let start = draw_name(&p, .unit)
+    let whole = joined(&p, does, start, own)
+    if whole == start { way = .typed } else { own = whole }
+  }
+  let does = node(&p, own).does
+  let has_end = does == .sum or does == .difference or does == .product or does == .opposite or does == .taken
+  if way == .cut and not has_end { way = .typed }
+  // One that its parts keep within the type is stored as it is, and a compiler that refuses it is wrong.
+  let is_held = (way == .untyped or way == .changing) and p.drawn.is_so(20)
+  if is_held { own = joined(&p, .smaller, single(&p, .size, own), put(&p, constant_node(.unit, 1 + p.drawn.below(3)))) }
+  let is_open = (way == .untyped or way == .changing) and node(&p, own).does != .smaller
+  let made = rounded(&p, .stored, .unit, own, own)
+  if let it = &p.nodes.used()[made] {
+    it.way = way
+    it.is_open = is_open
+    if is_open { it.bits = 126 }
+  }
+  p.stored = made
+  if is_open { p.open_by = "R001" }
+  let a = draw_name(&p, .fixed)
+  let to = p.drawn.below(3)
+  let whole = if to == 0 then rounded(&p, .turned, .fixed, made, 0)
+      else if to == 1 then joined(&p, .product, a, made)
+      else joined(&p, .product, made, a)
+  return if p.drawn.is_so(40) then joined(&p, .sum, whole, draw_name(&p, .fixed)) else whole
+}
+
+// The quotient of [a] and [by] as a [kind], or [nowhere] where it gets too large.
+positional fn over_name(p: &Program, kind: Kind, a: u32, by: u32) -> u32 {
+  let from = node(&p, a)
+  if from.bits + 2 * fraction_of(kind) > most_bits + from.frac or from.bits > 180 { return nowhere }
+  return rounded(&p, .quotient, kind, a, by)
+}
+
+// The root of [all] as a [kind], or [all] where that gets too large.
+positional fn rooted(p: &Program, kind: Kind, all: u32) -> u32 {
   let from = node(&p, all)
   let twice = 2 * fraction_of(kind)
   let is_small = from.over < 1024
       and from.frac <= twice + 70
       and from.bits + twice <= from.frac + 240
       and from.bits <= 200
-  return if is_small then rounded(&p, .root, kind, all, 0) else one
+  return if is_small then rounded(&p, .root, kind, all, 0) else all
 }
 
 // Whether the node [at] divides by the name [own] itself.
@@ -288,7 +490,7 @@ positional fn divides(p: &Program, at: u32, own: u32, level: u32 in 0..=20) -> b
   match one.does {
     name, constant { return false }
     sum, difference, product, smaller, greater { }
-    opposite, size, root, turned, over { return divides(&p, one.a, own, level + 1) }
+    opposite, size, root, turned, over, stored, taken { return divides(&p, one.a, own, level + 1) }
     quotient {
       let by = node(&p, one.b)
       if by.does == .name and by.a == own { return true }
@@ -305,31 +507,114 @@ positional fn can_fail_in(p: &Program, at: u32, level: u32 in 0..=20) -> bool de
   match one.does {
     name, constant { return false }
     sum, difference, product, smaller, greater { }
-    opposite, size, root, turned, over { return can_fail_in(&p, one.a, level + 1) }
+    opposite, size, root, turned, over, stored, taken { return can_fail_in(&p, one.a, level + 1) }
     quotient { if not node(&p, one.b).is_guard { return true } }
     choice { if can_fail_in(&p, one.c, level + 1) or can_fail_in(&p, one.d, level + 1) { return true } }
   }
   return can_fail_in(&p, one.a, level + 1) or can_fail_in(&p, one.b, level + 1)
 }
 
-// The `unit64` [own], or a name, as it can stand beside one of [kind]. A constant beside a `unit64` counts as a `fixed64`
-// where one is expected, so that what is rounded there depends on the order.
-positional fn beside(p: &Program, kind: Kind, own: u32) -> u32 {
-  return if kind == .unit or not has_mixed(&p, own, 0) then own else draw_name(&p, .unit)
+// [one] and a `unit64` that is a `fixed64` beside it, in either order.
+positional fn with_told(p: &Program, one: u32, level: u32 in 1..=4) -> u32 depth 23
+    - level
+    - level
+    - level
+    - level bound 100000 {
+  let two = told(&p, scaled(&p, level))
+  if node(&p, two).kind != .fixed { return one }
+  let by = p.drawn.below(5)
+  let does: Does = if by < 2 then .sum else if by == 2 then .difference else if by == 3 then .smaller else .greater
+  let is_first = p.drawn.is_so(50)
+  let whole = if is_first then joined(&p, does, two, one) else joined(&p, does, one, two)
+  return if whole == two then one else whole
 }
 
-// Whether a product in the node [at] has a part that is a constant or no fixed-point number.
-positional fn has_mixed(p: &Program, at: u32, level: u32 in 0..=20) -> bool depth 21 - level bound 100000 {
-  if level == 20 { return true }
+// A `unit64` that hangs on what its place expects: the product with a constant, the root of one, or two of them.
+positional fn scaled(p: &Program, level: u32 in 1..=4) -> u32 depth 22 - level - level - level - level bound 100000 {
+  let one = scaled_by(&p, draw(&p, .unit, level))
+  return if p.drawn.is_so(25) then joined(&p, .product, one, scaled_by(&p, draw_name(&p, .unit))) else one
+}
+
+positional fn scaled_by(p: &Program, own: u32) -> u32 {
+  let is_root = p.drawn.is_so(50)
+  let by = numbered(&p, .unit, false)
+  let product = joined(&p, .product, if is_root then single(&p, .size, own) else own, by)
+  return if is_root then rooted(&p, .unit, product) else product
+}
+
+// The `unit64` [own], or a name, as it is where the place expects a `fixed64`: beside one, or in a conversion to one. A
+// product of a `unit64` with a constant or an integer is a `fixed64` there, and so is what is made of that product. Two
+// sides that differ in type then are refused, and are not drawn.
+positional fn told(p: &Program, own: u32) -> u32 {
+  let made = retold(&p, own, 0)
+  return if made == nowhere or p.nodes.count > many_nodes then draw_name(&p, .unit) else made
+}
+
+// The node [at] with these types, made anew, or [nowhere] where it is refused.
+positional fn retold(p: &Program, at: u32, level: u32 in 0..=20) -> u32 depth 21 - level bound 100000 {
+  if level == 20 { return nowhere }
   let one = node(&p, at)
-  if one.does == .name or one.does == .constant { return false }
-  if one.does == .product {
-    let a = node(&p, one.a)
-    let b = node(&p, one.b)
-    if a.does == .constant or b.does == .constant or a.kind == .whole or b.kind == .whole { return true }
+  // What stands in a conversion was told already, and so were the two sides of a condition.
+  if one.does == .name or one.does == .constant or one.does == .turned or one.does == .stored { return at }
+  // `sat` means the end of a `unit64`, whatever the place expects.
+  if one.is_cut { return at }
+  let a = retold(&p, one.a, level + 1)
+  if a == nowhere { return nowhere }
+  if one.does == .opposite or one.does == .size { return single(&p, one.does, a) }
+  if one.does == .taken {
+    if not can_take(&p, a, 0) { return nowhere }
+    var own = node(&p, a)
+    own.does = .taken
+    own.a = a
+    own.b = one.b
+    own.is_guard = false
+    return put(&p, own)
   }
-  let is_single = one.does == .over or one.does == .root or one.does == .turned
-  return has_mixed(&p, one.a, level + 1) or (not is_single and has_mixed(&p, one.b, level + 1))
+  if one.does == .over {
+    let made = divided(&p, a, one.b)
+    return if made == a then nowhere else made
+  }
+  if one.does == .root {
+    let made = rooted(&p, node(&p, a).kind, a)
+    if made == a { return nowhere }
+    if node(&p, made).kind == .fixed { return made }
+    // What the root is of has no `fixed64` in it, so that it is the same with `sat` around it.
+    return if one.is_held then held(&p, made) else cut(&p, made)
+  }
+  let b = retold(&p, one.b, level + 1)
+  if b == nowhere { return nowhere }
+  let left = type_of(&p, a, 0)
+  let right = type_of(&p, b, 0)
+  let is_mixed = left != right and left != .whole and right != .whole
+  if one.does == .product {
+    let made = joined(&p, .product, a, b)
+    if made == a { return nowhere }
+    if left != right { if let own = &p.nodes.used()[made] { own.kind = .fixed } }
+    return made
+  }
+  if is_mixed { return nowhere }
+  let kind = if left == .whole then right else left
+  if one.does == .quotient {
+    let made = over_name(&p, kind, a, b)
+    return if made == nowhere then made else if one.is_held then held(&p, made) else cut(&p, made)
+  }
+  let made = joined(&p, one.does, a, b)
+  if made == a { return nowhere }
+  if let own = &p.nodes.used()[made] {
+    own.kind = kind
+    own.c = one.c
+    own.d = one.d
+    own.is_guard = one.is_guard
+    own.is_turned = one.is_turned
+  }
+  return made
+}
+
+// The type that the node [at] has, where `whole` also stands for a constant, which takes that of the other side.
+positional fn type_of(p: &Program, at: u32, level: u32 in 0..=20) -> Kind depth 21 - level bound 100000 {
+  let one = node(&p, at)
+  if one.does == .constant { return .whole }
+  return if one.does == .opposite and level < 20 then type_of(&p, one.a, level + 1) else one.kind
 }
 
 positional fn named_square(p: &Program, kind: Kind) -> u32 {
@@ -339,14 +624,43 @@ positional fn named_square(p: &Program, kind: Kind) -> u32 {
 
 // ---- Writing
 
+positional fn spell_name(p: &Program, at: u32) {
+  p.sheet.put(names[at] else "a")
+  if p.in_row { p.sheet.put("[i]") }
+}
+
 positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level - level bound 100000 {
   if level == 20 { return }
   let one = node(&p, at)
   let to = &p.sheet
+  if one.is_cut { to.put("sat(") }
   match one.does {
     name {
-      to.put(names[one.a] else "a")
-      if p.in_row { to.put("[i]") }
+      // The other lane of a pair is another name of the same type.
+      let other: u32 = if one.a < 3 then (one.a + 1) % 3 else 7 - min(one.a, 7)
+      let is_pair = p.pair != 0 and one.kind != .whole
+      if is_pair { to.put("(") }
+      if is_pair and p.pair == 2 {
+        spell_name(&p, other)
+        to.put(", ")
+      }
+      spell_name(&p, one.a)
+      if is_pair and p.pair == 1 {
+        to.put(", ")
+        spell_name(&p, other)
+      }
+      if is_pair { to.put(")") }
+    }
+    taken {
+      p.pair = if one.b & 1 == 0 then 1 else 2
+      spell_part(&p, one.a, level + 1)
+      p.pair = 0
+      to.put(match one.b {
+        0 { ".x" }
+        1 { ".y" }
+        2 { "[at(k = 0)]" }
+        else { "[at(k = 1)]" }
+      })
     }
     constant { if let own = constants[one.a] { to.put(own.text) } }
     sum, difference, product {
@@ -380,26 +694,39 @@ positional fn spell(p: &Program, at: u32, level: u32 in 0..=20) depth 41 - level
       to.put(" / ")
       spell_part(&p, one.b, level + 1)
     }
+    stored {
+      if one.way == .handed {
+        to.put("kept(w = ")
+        spell(&p, one.a, level + 1)
+        to.put(")")
+      } else {
+        to.put("s")
+      }
+    }
     choice {
       to.put("if ")
-      spell_part(&p, one.c, level + 1)
-      to.put(" < ")
-      spell_part(&p, one.d, level + 1)
+      spell_part(&p, if one.is_turned then one.d else one.c, level + 1)
+      to.put(if one.is_turned then " > " else " < ")
+      spell_part(&p, if one.is_turned then one.c else one.d, level + 1)
       to.put(" then ")
       spell_part(&p, one.a, level + 1)
       to.put(" else ")
       spell_part(&p, one.b, level + 1)
     }
   }
+  if one.is_cut { to.put(")") }
 }
 
 positional fn spell_part(p: &Program, at: u32, level: u32 in 0..=20) depth 42 - level - level bound 100000 {
   let does = node(&p, at).does
-  let is_whole = does == .name
+  let is_whole = node(&p, at).is_cut
+      or does == .name
       or does == .constant
       or does == .size
       or does == .root
       or does == .turned
+      or does == .stored
+      or does == .taken
       or does == .smaller
       or does == .greater
   if not is_whole { p.sheet.put("(") }
@@ -422,6 +749,40 @@ positional fn put_result(p: &Program) {
 positional fn is_whole(p: &Program) -> bool { return p.form == .nearest or p.form == .under or p.form == .steps }
 
 positional fn kind_of(at: u32) -> Kind { return if at < 3 then .fixed else if at < 5 then .unit else .whole }
+
+// Writes the statements that give the name `s` what it stands for, if the program has one, each behind [front].
+positional fn put_stored(p: &Program, front: [u8]) {
+  if p.stored == nowhere { return }
+  let to = &p.sheet
+  let one = node(&p, p.stored)
+  if one.way == .handed { return }
+  to.put(front)
+  match one.way {
+    typed {
+      to.put("let s: ")
+      put_type(&p, .unit, false)
+      to.put(" = ")
+      spell(&p, one.a, 0)
+    }
+    cut {
+      to.put("let s = sat(")
+      spell(&p, one.a, 0)
+      to.put(")")
+    }
+    added {
+      let own = node(&p, one.a)
+      to.put("var s = ")
+      spell(&p, own.a, 0)
+      to.put(front)
+      to.put(if own.does == .sum then "s += " else "s -= ")
+      spell(&p, own.b, 0)
+    }
+    untyped, changing, handed {
+      to.put(if one.way == .changing then "var s = " else "let s = ")
+      spell(&p, one.a, 0)
+    }
+  }
+}
 
 positional fn put_formula(p: &Program, whole: u32) {
   let to = &p.sheet
@@ -602,7 +963,7 @@ positional fn root_of(p: &Program, at: u32, to: u32 in 0..=62) -> u64 {
     // Of two that are as near, the even one.
     if not p.desk.is_less(exact) and not (is_equal and next & 1 == 1) { q = next }
   }
-  return min(q, (1 << 63) - 1)
+  return q
 }
 
 // Works out the node [at]. Returns `false` where a divisor is 0.
@@ -662,6 +1023,7 @@ positional fn run_one(p: &Program, one: Node) -> bool {
       }
       p.desk.work(.product, exact)
     }
+    taken { load(&p, one.a, from) }
     opposite, size {
       load(&p, one.a, from)
       let is_under = WideNumbers.is_high(p.desk.to)
@@ -700,14 +1062,23 @@ positional fn run_one(p: &Program, one: Node) -> bool {
         step,
         .nearest,
       )
-      spread(&p.desk.to, stopped(&p, one.kind))
+      if not one.is_open { spread(&p.desk.to, stopped(&p, one.kind)) }
     }
-    root { spread(&p.desk.to, root_of(&p, one.a, fraction_of(one.kind))) }
+    root {
+      let root = root_of(&p, one.a, fraction_of(one.kind))
+      spread(&p.desk.to, if one.is_open then root else min(root, (1 << 63) - 1))
+      if one.is_open { for i in 2..8u32 { p.desk.to[i] = 0 } }
+    }
     turned {
       // The `unit64` rounds once, to a step of the other.
       load(&p, one.a, from)
       round_to(&p, from.frac, from.over, 1, false, 16, .nearest)
       spread(&p.desk.to, stopped(&p, .fixed))
+    }
+    stored {
+      load(&p, one.a, from)
+      round_to(&p, from.frac, from.over, 1, false, 62, .nearest)
+      if not one.is_open { spread(&p.desk.to, stopped(&p, .unit)) }
     }
     name, constant, choice { }
   }
@@ -817,13 +1188,19 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   p.lanes = if p.drawn.is_so(25) then 2 + p.drawn.below(3) else 1
   let sort = p.drawn.below(20)
   p.is_far = not p.drawn.is_so(25)
-  var whole = draw(&p, p.kind, 0)
+  p.stored = nowhere
+  p.pair = 0
+  p.open_by = ""
+  let is_apart = p.kind == .fixed and sort < 12 and p.drawn.is_so(20)
+  let is_open = is_apart and p.drawn.is_so(50)
+  if is_open { p.open_by = "R007" }
+  var whole = if is_open then draw_open(&p) else if is_apart then draw_stored(&p) else draw(&p, p.kind, 0)
   if sort >= 17 and p.lanes == 1 and p.drawn.is_so(25) {
     // Half of a number against another, which takes one bit more than a word.
     let half = put(&p, Node(does = .constant, kind = p.kind, a = 1, frac = 1, bits = 1))
     whole = joined(&p, .product, draw_name(&p, p.kind), half)
   }
-  if sort < 2 {
+  if sort < 2 and not is_apart {
     // Squares added up, which at the ends of the type take more than 128 bits.
     whole = named_square(&p, p.kind)
     for _ in 0..1 + p.drawn.below(3) { whole = joined(&p, .sum, whole, named_square(&p, p.kind)) }
@@ -843,11 +1220,27 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
   }
   p.can_fail = can_fail_in(&p, whole, 0) or (p.form == .asked and can_fail_in(&p, p.other, 0))
   let to = &p.sheet
-  to.put("/// Drawn by tools/fuzz.\nmodule Made\n\nfn one")
+  if p.open_by != "" {
+    to.put("// Right as well: ")
+    to.put(p.open_by)
+    to.put("\n")
+  }
+  to.put("/// Drawn by tools/fuzz.\nmodule Made\n\n")
+  to.put("fn at(k: u32 in 0..2) -> u32 in 0..2 { return k }\n")
+  if p.stored != nowhere and node(&p, p.stored).way == .handed {
+    to.put("fn kept(w: ")
+    put_type(&p, .unit, false)
+    to.put(") -> ")
+    put_type(&p, .unit, false)
+    to.put(" { return w }\n")
+  }
+  to.put("fn one")
   put_params(&p, false)
   to.put(") -> ")
   put_result(&p)
-  to.put(" {\n  return ")
+  to.put(" {")
+  put_stored(&p, "\n  ")
+  to.put("\n  return ")
   put_formula(&p, whole)
   to.put("\n}\nfn far")
   put_params(&p, false)
@@ -865,8 +1258,10 @@ export positional fn draw_all(p: &Program, room: Supplies.Supply) {
     put_result(&p)
     to.count("; ", calls)
     to.count("])\n  for i in 0..", calls)
-    to.put(" { all[i] = ")
     p.in_row = true
+    to.put(" {")
+    put_stored(&p, "\n    ")
+    to.put(if p.stored == nowhere then " all[i] = " else "\n    all[i] = ")
     put_formula(&p, whole)
     p.in_row = false
     to.count(" }\n  var wrong: u32 = 0\n  for i in 0..", calls)

@@ -5,16 +5,16 @@ input speed: u32 = 3
 tick { speed = 4 }
 
 module Seat
-export struct Pad { n: u32 = 0 }
-input pad: Pad
+export struct Gamepad { n: u32 = 0 }
+input gamepad: Gamepad
 // says N011 placeholder
-tick { pad.n = 3 }
+tick { gamepad.n = 3 }
 
 module Places
-export struct Pad { n: u32 = 0 }
-input pads: [Pad?; 2]
+export struct Gamepad { n: u32 = 0 }
+input gamepads: [Gamepad?; 2]
 // says N011 placeholder
-tick { pads[0] = none }
+tick { gamepads[0] = none }
 
 module Array
 input sea: [fixed64; 4]?

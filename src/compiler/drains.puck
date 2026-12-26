@@ -225,6 +225,7 @@ positional fn split(c: &Edited.Code, at: u32, drain: Drain, copies: &Lists.List(
     if let own_row = &c.steps.used()[at] {
       own_row.mean = 2
       own_row.wrong = 0
+      own_row.spread = Pir.Spread()
     }
   }
   let around = c.add(row, [holds], mids.used(), at)

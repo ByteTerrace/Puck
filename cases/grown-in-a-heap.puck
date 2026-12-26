@@ -1,0 +1,51 @@
+// Lists that grow in a heap, and views of other memory beside them.
+module Gh
+import Arenas
+import Growable
+import Heaps
+import Lists
+import Maps
+import Pages
+struct D { list: Lists.List(u32) names: Lists.List([u8]) heap: Heaps.Heap a: Arenas.Arena v: [u32] n: u32 }
+fn add(d: &D, x: u32) { let _ = Growable.push(to = &d.list, item = x, from = &d.heap.source) }
+fn good1(d: &D) -> u32 {
+  for i in 0..100u32 { add(d = &d, x = i) }
+  add(d = &d, x = 1)
+  return d.list.get(0) else 0
+}
+fn good2(d: &D) -> u32 {
+  var s: u32 = 0
+  for i in 0..100u32 {
+    if not Growable.push(to = &d.list, item = i, from = &d.heap.source) { return d.list.get(0) else 0 }
+    for x in d.list.used() { wrap(s += x) }
+  }
+  return s
+}
+// Views in the elements stay.
+fn good3(d: &D) -> u8 {
+  let text = room([u8; 4], &d.heap.source) else { return 0 }
+  let _ = Growable.push(to = &d.names, item = text, from = &d.heap.source)
+  let one = d.names.get(0) else ""
+  let _ = Growable.push(to = &d.names, item = "x", from = &d.heap.source)
+  return one[0] else text[0]
+}
+fn good4(d: &D) -> u32 {
+  let _ = Growable.push(to = &d.list, item = 1, from = &d.a.source)
+  let view = d.list.used()
+  let _ = Growable.push(to = &d.list, item = 1, from = &d.a.source)
+  return view[0] else 0
+}
+fn good5(d: &D) -> u32 {
+  let map = stack(Maps.Map(u32, u32))
+  for i in 0..100u32 { let _ = Growable.put(into = &map, key = i, value = i, from = &d.heap.source) }
+  let n = map.get(3) else 0
+  Growable.free_map(of = &map, from = &d.heap.source)
+  return n
+}
+// Another list grows.
+fn good6(d: &D) -> u32 {
+  let other = stack(Lists.List(u32))
+  let view = d.list.used()
+  let _ = Growable.push(to = &other, item = 1, from = &d.heap.source)
+  return view[0] else 0
+}

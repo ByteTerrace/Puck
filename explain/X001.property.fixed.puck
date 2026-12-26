@@ -1,1 +1,4 @@
-module M fn f() {} property(x: u8) { true } example { property(x = 1) }
+module M
+fn f() { }
+property(x: u8) { true }
+example { property(x = 1) }

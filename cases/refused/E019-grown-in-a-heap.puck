@@ -1,0 +1,47 @@
+// A heap gives the old place of a list that grew to whoever asks next.
+module Hbad
+import Arenas
+import Growable
+import Heaps
+import Lists
+import Maps
+import Memory
+struct D { list: Lists.List(u32) heap: Heaps.Heap v: [u32] n: u32 }
+fn add(d: &D, x: u32) { let _ = Growable.push(to = &d.list, item = x, from = &d.heap.source) }
+fn more(to: &Lists.List(u32), from: &Memory.Source) { let _ = Growable.push(to = &to, item = 1, from = &from) }
+fn b1(d: &D) -> u32 {
+  let view = d.list.used()
+  add(d = &d, x = 1)
+  return view[0] else 0  // says E019
+}
+fn b2(d: &D) -> u32 {
+  let view = d.list.used()
+  more(to = &d.list, from = &d.heap.source)
+  return view[0] else 0  // says E019
+}
+fn b3(d: &D) -> u32 {
+  var s: u32 = 0
+  for x in d.list.used() {  // says E019
+    let _ = Growable.push(to = &d.list, item = 1, from = &d.heap.source)
+    wrap(s += x)
+  }
+  return s
+}
+fn b4(d: &D) -> u32 {
+  d.v = d.list.used()
+  add(d = &d, x = 1)
+  return d.v[0] else 0  // says E019
+}
+fn b5(d: &D) -> u32 {
+  let map = stack(Maps.Map(u32, u32))
+  let _ = Growable.put(into = &map, key = 1, value = 1, from = &d.heap.source)
+  let view = map.used()
+  let _ = Growable.put(into = &map, key = 2, value = 1, from = &d.heap.source)
+  let one = view[0] else { return 0 } // says E019
+  return one.value
+}
+fn b6(d: &D) -> u32 {
+  let block = room([u32; 8], &d.heap.source) else { return 0 }
+  Growable.free_room(block = block, from = &d.heap.source)
+  return block[0]  // says E019
+}

@@ -4,4 +4,4 @@ fn last(x: u32) -> u32 {
   while left > 1 bound 3 { left -= 1 }
   return left
 }
-workload(x: u32 in 8..10) { last(x = x) }
+workload(x: u32 in 8..10) { last(x = x) }  // says X010 by measure

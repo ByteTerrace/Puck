@@ -1,4 +1,0 @@
-raw module Lib
-foreign c {
-  fn pointer(x: u32) -> u32
-}

@@ -19,7 +19,6 @@ import Purposes
 import Reserves
 import Spans
 import Supplies
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 
@@ -185,6 +184,19 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32, re
     made.version = g.symbol(Pir.text(of = &m, symbol = one.version))
     made.takes = g.types(&m, one.takes)
     made.gives = g.types(&m, one.gives)
+    made.params.at = g.to.params.count
+    for each in one.params.each(m.params.used()) {
+      var param = each
+      param.behind = n.shapes[each.behind] else 0
+      param.hides = n.shapes[each.hides] else 0
+      g.room.push(&g.to.params, param)
+    }
+    made.outcomes.at = g.to.outcomes.count
+    for each in one.outcomes.each(m.outcomes.used()) {
+      var outcome = each
+      outcome.hides = n.shapes[each.hides] else 0
+      g.room.push(&g.to.outcomes, outcome)
+    }
     g.room.push(&g.to.externals, made)
   }
   for one in m.cells.used() {
@@ -278,11 +290,15 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     var param = one
     param.binding = g.binding(&m, one.binding)
     param.behind = n.shapes[one.behind] else 0
+    param.hides = n.shapes[one.hides] else 0
     g.room.push(&g.to.params, param)
   }
   made.params.count = f.params.count
   for one in f.gives.each(m.outcomes.used()) {
-    g.room.push(&g.to.outcomes, Pir.Outcome(type = one.type, binding = g.binding(&m, one.binding)))
+    var outcome = one
+    outcome.binding = g.binding(&m, one.binding)
+    outcome.hides = n.shapes[one.hides] else 0
+    g.room.push(&g.to.outcomes, outcome)
   }
   made.gives.count = f.gives.count
   for one in f.takes.each(m.openings.used()) {

@@ -1,52 +1,52 @@
-/// A map from keys to values.
+/// A hash map associates each key with one value and iterates in insertion order until a swap removal.
 ///
 ///     let prices = stack(Maps.Map(Item, u32))
 ///     if not Growable.put(into = &prices, key = .Pear, value = 7, from = &arena.source) { return none }
 ///     let price = prices.get(item) else 0
-///     if not Growable.update(into = &sold, key = item, first = 0, next = (n) { sat(n + 1) }, from = &arena.source) { ... }
+///     if not Growable.update(into = &sold, key = item, first = 0, next = (n) { sat(n + 1) }, from = &arena.source) {
+///       return none
+///     }
 ///     for entry in prices.used() { sat(sum += entry.value) }
 ///
-/// A key is a number, a vector, a `bool`, an enum or a struct of these. The map asks `==` which key is meant and `hash`
-/// where to look for it, so nobody hands it either. A value is any of these, a view, or a struct that holds some.
+/// Keys can be numbers, vectors, booleans, enums or structs of these. The map uses `==` and the built-in `hash`. Values
+/// can also be views or structs containing views. For text keys, keep the views in a list and use [Indexes.Index]
+/// because `hash` cannot hash views.
 ///
-/// The entries of a map are a list without gaps, in the order in which their keys came, as in Python's dictionaries
-/// since 3.6 and in Rust's indexmap. [used] shows them. No hash decides the order, so neither another hash nor another
-/// seed can change what a simulation does.
+/// [used] exposes a dense list of entries, as in Python dictionaries since 3.6 and Rust's indexmap. Hashes and seeds
+/// never determine iteration order, so changing either cannot reorder a simulation.
 ///
-/// There are three ways to take entries out. [remove] keeps the order, and moves every entry that follows.
-/// [swap_remove] moves only the last entry, into the gap. For many at a time, [remove_where] goes once over all.
+/// [remove] preserves order by shifting the suffix. [swap_remove] fills one gap with the last entry. [remove_where]
+/// filters in a single pass over the entries.
 ///
-/// [Indexes] takes the slot from the highest bits and reads only the high 32 bits of the hash. Limit how many keys a
-/// stranger can send. Even with a secret [Indexes.Index.seed], a search can pass every key.
+/// [Indexes] selects a slot from the highest bits and compares only the high 32 hash bits before checking keys. Limit
+/// untrusted input because even a secret [Indexes.Index.seed] cannot prevent a search through every key.
 ///
-/// Like a list of the module Lists, a map takes the memory that its owner gives: a view of entries, and a view of slots
-/// for the index. The functions here say `false` or `none` where that is full. Those of the module Growable take more
-/// from a source of memory instead. A map lies outside the state.
-///
-/// A text is a view, so the built-in `hash` cannot take it. Keep the texts in a list, and find them by an
-/// [Indexes.Index].
+/// Supply storage for both the entry list and the index slots, or use [Growable] to allocate them. Inserting a new key
+/// fails with `false` or `none` when either fills. Like [Lists.List], a map contains views and cannot be stored in
+/// state.
 module Maps
 import Indexes
 import Lists
 
-// The slots of a tested map and how many numbers these hold, and how many keys its steps draw from.
+// Test slot count, index capacity and key range.
 const tried: u32 = 8
 const tried_most: u32 = 6
 const tried_keys: u32 = 10
 
 /// A key and its value in a [Map].
 export struct Entry {
-  /// The key, by which `==` finds the entry.
+  /// The key compared by `==`.
   key: K
-  /// What the key stands for.
+  /// The value associated with this key.
   value: V
 } where K in any, V in any
 
-/// A map from keys to values.
+/// A dense entry list with a hash index for key lookup. Copies share the backing storage. Pass the map by reference to
+/// modify it.
 export struct Map {
-  /// The entries in the order in which their keys came. Only this module may change a key or the order.
+  /// Entries in iteration order. Change values in place, but leave keys and ordering to map operations.
   entries: Lists.List(Entry(K, V))
-  /// The places of the entries, by the hash of the key of each under [Indexes.Index.seed].
+  /// Maps each key to its entry position using [Indexes.Index.seed].
   index: Indexes.Index
 } where K in any, V in any
 
@@ -61,13 +61,13 @@ fn hash_at(entries: [Entry(K, V)], at: u32, seed: u64) -> u64 where K in any, V 
   return hash(entry.key, seed)
 }
 
-/// Returns the entries in the order in which their keys came. The view holds until the map next changes.
+/// Returns a read-only view in insertion order as modified by [swap_remove]. Refresh it after any map change.
 export fn used(of: &Map(K, V)) -> [Entry(K, V)] where K in any, V in any { return of.entries.used() }
 
 /// Returns how many keys the map holds.
 export fn count(of: &Map(K, V)) -> u32 where K in any, V in any { return of.entries.count }
 
-/// Returns the place of [key] among the entries, or `none` if the map does not hold it.
+/// Returns the zero-based position of [key] in [used], or `none` if absent. Removal can change positions.
 export fn place_of(of: &Map(K, V), key: K) -> u32? where K in any, V in any {
   let entries = of.entries.used()
   return of.index.find(hash = (seed) { hash(key, seed) }, same = (n) { is_key(entries = entries, at = n, key = key) })
@@ -85,13 +85,16 @@ export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
-/// Gives [key] the value [value]. A key that is there keeps its place in the order, and a new one comes last. Returns
-/// `false`, and changes nothing, if a new key finds the map full.
+/// Stores [value] under [key], returning `false` without changes if a new key cannot fit. Existing keys keep their
+/// position even when full. New keys go last.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
   return into.update(key = key, first = value, next = (_) { value })
 }
 
-/// Gives [key] what [next] makes of its value, or of [first] if the map does not hold it. Otherwise it is as [put].
+/// Updates [key] by applying [next] to its value or to [first], returning `false` if a new entry cannot fit. Starting
+/// at zero and adding one stores one on the first call. A new key goes last as in [put]. The entry already exists when
+/// [next] runs. Leave the map unchanged inside the callback because the result goes back to that position. A failed
+/// insertion skips the callback.
 export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> bool where K in any, V in any {
   let at = into.find_or_put(key = key, first = first) else { return false }
   let entries = into.entries.used()
@@ -99,8 +102,8 @@ export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> b
   return true
 }
 
-/// Returns the place of [key] among the entries, where a part of a large value can be changed by itself. A key that is
-/// not there comes last, with the value [first]. Returns `none`, and changes nothing, if a new key finds the map full.
+/// Returns the position of [key], or `none` without changes if a new entry cannot fit. Appends a missing key with value
+/// [first]. Use the position to edit part of a large value in place.
 export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
   let entries = into.entries.used()
   let at = into.entries.count
@@ -113,7 +116,7 @@ export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any
   return place
 }
 
-// Takes [key] out of the index and returns its place, where its entry still is.
+// Remove the index record for [key] first. The caller still needs the entry at its old position.
 fn forget(from: &Map(K, V), key: K) -> u32? where K in any, V in any {
   let entries = from.entries.used()
   return from.index.remove(
@@ -122,8 +125,8 @@ fn forget(from: &Map(K, V), key: K) -> u32? where K in any, V in any {
   )
 }
 
-/// Takes [key] out and returns its value. This costs more the more entries follow, as each moves one place forward: the
-/// order stays. Returns `none` if the map does not hold [key].
+/// Removes [key] and returns its value, or `none` if absent. Preserves order by shifting every following entry one
+/// place toward the front and repairing its index.
 export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = from.forget(key) else { return none }
   let entries = from.entries.used()
@@ -134,12 +137,12 @@ export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
-/// Takes [key] out and returns its value. The last entry takes its place, so this costs the same however large the map
-/// is, and the order changes. Returns `none` if the map does not hold [key].
+/// Removes [key] and returns its value, or `none` if absent. The last entry fills the gap, so order can change. At most
+/// one entry moves, though hash collisions can still lengthen the search.
 export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = from.forget(key) else { return none }
   let entry = from.entries.swap_remove(at) else { return none }
-  // The count is now the number that the last entry had. If that was the one to go, the index has forgotten it.
+  // The new count was the last entry's index. Renumber it only if it survived the removal.
   let entries = from.entries.used()
   let last = from.entries.count
   if at < last {
@@ -152,8 +155,8 @@ export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
-/// Takes out every entry that the rule [predicate] picks, and returns how many those were. It goes once over all
-/// entries, however many it takes out, and the others keep their order.
+/// Removes matching entries and returns the number removed. Calls [predicate] once per entry in order and preserves the
+/// order of survivors. Leave the map unchanged inside the callback.
 ///
 ///     let gone = prices.remove_where((it) { it.value == 0 })
 export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool) -> u32 where K in any, V in any {
@@ -166,7 +169,7 @@ export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool)
       let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i })
     } else {
       if kept < i {
-        // No entry has the number `kept`: the one that had it was taken out, or has moved forward before this one.
+        // Position `kept` is free because its previous occupant was removed or already moved forward.
         let _ = index.renumber(hash = (seed) { hash(entry.key, seed) }, from = i, to = kept)
         entries[kept] = entry
       }
@@ -177,14 +180,14 @@ export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool)
   return length(entries) - kept
 }
 
-/// Takes all keys out. The capacity and the seed stay.
+/// Removes all entries, retaining capacity and seed.
 export fn clear(of: &Map(K, V)) where K in any, V in any {
   of.entries.clear()
   of.index.clear()
 }
 
-// A map does what a plain row of pairs does, in which every search begins at the front. Each step takes one of ten
-// keys. The map is full at [capacity] entries, or at the six numbers that eight slots hold.
+// Compare against a linear search over pairs drawn from ten keys. Either the entry limit [capacity] or the six-entry
+// limit of eight slots can fill the map first.
 property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
   let map = stack(Map(u32x2, u32))
   map.entries = Lists.List(memory = &stack([Entry(u32x2, u32); tried])[0..capacity])
@@ -224,7 +227,7 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
       map.clear()
       row.clear()
     }
-    // The entries are the row, each key is found at its place, and the index holds nothing else.
+    // Verify entry order, every indexed position and the absence of extra index records.
     let entries = map.used()
     let pairs = row.used()
     length(entries) == length(pairs) and map.count() == row.count and map.index.count == row.count

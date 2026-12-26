@@ -1,0 +1,163 @@
+/// What two runs with other secrets show of code that tells of one, and of code that does not ([TwoRuns]). The
+/// functions are those of [LeakTrials], which the checks refuse: here each is made all the same, with the checks
+/// switched off, and runs twice. The two runs differ in the way that fits the fault. The functions that the checks
+/// accept run the same twice.
+///
+/// A block cannot make memory executable, and nobody tells it what the processor did behind an instruction. So it asks
+/// whoever tries it to run the code that it made ([TrialCode.ask]). Only a host that runs machine code one instruction
+/// at a time answers: in the interpreter and as WebAssembly these blocks have nothing to show, and hold.
+raw module TwoRunTrials
+import Arenas
+import Cpu
+import LeakTrials
+import Linker
+import PassTrials
+import Supplies
+import TrialCode
+import TwoRuns
+
+// The function that runs, by which [given] knows what it takes.
+enum Which: u8 { jumps = 0 looks = 1 leaves = 2 divides = 3 counts = 4 same = 5 kept = 6 }
+
+// Where the memory of a run has what the functions reach by an address: a table of all bytes, two tags or rows of
+// words, and a word that a function writes.
+const first_at: u64 = 256
+const second_at: u64 = 288
+const written_at: u64 = 320
+const memory_bytes: u64 = 328
+// The most instructions of a run that are written down. No function here has as many.
+const most: u64 = 512
+
+// Has [memory] hold what the function [which] reads for the secret [secret], and returns the four numbers that it is
+// given. A secret number is [secret] itself. Two tags or two rows are the same up to the byte or the word with that
+// number, and differ from there on.
+positional fn given(which: Which, secret: u64, memory: &[u8; memory_bytes]) -> u64x4 {
+  let at = u64(address(memory))
+  for k in 0..256u64 { memory[k] = wrap(u8(k)) }
+  for k in 0..32u64 {
+    let stride: u64 = if which == .same then 8 else 1
+    memory[first_at + k] = 7
+    memory[second_at + k] = if k / stride >= secret then 9 else 7
+  }
+  let first = wrap(at + first_at)
+  let second = wrap(at + second_at)
+  return match which {
+    jumps { (secret, wrap(at + written_at), 0, 0) }
+    looks { (secret & 255, at, 0, 0) }
+    leaves { (first, second, 0, 0) }
+    divides { (secret, 3, 0, 0) }
+    counts, kept { (secret, 0, 0, 0) }
+    same { (first, second, 4, 0) }
+  }
+}
+
+// Whether somebody runs code for this block.
+fn is_hosted() -> bool { return TrialCode.ask(&stack(TrialCode.Asked(asks = .release))) }
+
+// What two runs of a function show: whether there were two, how many instructions the first one had, and how they
+// differ.
+struct Shown { ran: bool = false count: u64 = 0 found: TwoRuns.Found = TwoRuns.Found() }
+
+// Makes the code of the function [name] of the module [text], for the upper target if [upper] and with the [fault], and
+// has the host run it twice, with the secrets [first] and [second].
+positional fn shown(
+  text: [u8],
+  name: [u8],
+  which: Which,
+  fault: PassTrials.Fault,
+  upper: bool,
+  first: u64,
+  second: u64,
+) -> Shown {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&kept.source)
+  let linked = stack(Linker.Linked)
+  let enters = PassTrials.link_alone(
+    text,
+    name,
+    fault,
+    upper,
+    &room,
+    stack([u8; PassTrials.link_bytes]),
+    &linked,
+  ) else {
+    return Shown()
+  }
+  let code = linked.text.used()
+  let asked = stack(TrialCode.Asked(asks = .place, code = address(code), count = length(code)))
+  if not TrialCode.ask(&asked) or asked.at == null { return Shown() }
+  let memory = stack([u8; memory_bytes])
+  let runs = stack([u64; 2 * most * TwoRuns.record_words])
+  let counts = stack([u64; 2])
+  var ran = true
+  // Both runs are called from here, so they have the same stack.
+  for k in 0..2u64 {
+    let numbers = given(which, if k == 0 then first else second, &memory)
+    asked.asks = .run
+    asked.enters = enters
+    asked.given[0] = numbers.x
+    asked.given[1] = numbers.y
+    asked.given[2] = numbers.z
+    asked.given[3] = numbers.w
+    asked.records = address(runs) + 8 * k * most * TwoRuns.record_words
+    asked.room = most
+    let _ = TrialCode.ask(&asked)
+    counts[k] = asked.recorded
+    ran = ran and asked.returned and asked.recorded != 0 and asked.recorded < most
+  }
+  asked.asks = .release
+  let _ = TrialCode.ask(&asked)
+  if not ran { return Shown() }
+  let all: [u64] = runs
+  let before = all[0..counts[0] * TwoRuns.record_words] else { return Shown() }
+  let from = most * TwoRuns.record_words
+  let after = all[from..from + counts[1] * TwoRuns.record_words] else { return Shown() }
+  let found = TwoRuns.compare(TwoRuns.Code(bytes = code, base = u64(asked.at)), before, after)
+  return Shown(ran = true, count = counts[0], found = found)
+}
+
+// Whether this processor runs the code of the target: every one runs that of the lower one.
+positional fn runs(upper: bool) -> bool { return not upper or Cpu.isa_level() == 2 }
+
+// Each fault shows in the two runs, in its own way: the jump, the comparison that leaves early and the loop that
+// counts go on at other instructions, the table is read at another address, and the division gets another number.
+property(upper: bool) {
+  if not is_hosted() or not runs(upper) { return true }
+  let jumps = shown(LeakTrials.told, "jumps", .jumps, .unguarded, upper, 2, 3)
+  jumps.ran and jumps.found.what == .way
+  let looks = shown(LeakTrials.told, "looks", .looks, .unguarded, upper, 5, 200)
+  looks.ran and looks.found.what == .address
+  let leaves = shown(LeakTrials.told, "leaves", .leaves, .unguarded, upper, 16, 3)
+  leaves.ran and leaves.found.what == .way
+  let divides = shown(LeakTrials.told, "divides", .divides, .unguarded, upper, 1000, 7)
+  divides.ran and divides.found.what == .operand
+  let counts = shown(LeakTrials.told, "counts", .counts, .unguarded, upper, 2, 5)
+  counts.ran and counts.found.what == .way
+}
+
+// With the same secret twice no run differs from the other, whatever the code is.
+property(upper: bool) {
+  if not is_hosted() or not runs(upper) { return true }
+  let jumps = shown(LeakTrials.told, "jumps", .jumps, .unguarded, upper, 3, 3)
+  jumps.ran and jumps.found.what == .nothing and jumps.found.compared == jumps.count
+  let leaves = shown(LeakTrials.told, "leaves", .leaves, .unguarded, upper, 3, 3)
+  leaves.ran and leaves.found.what == .nothing and leaves.found.compared == leaves.count
+}
+
+// The functions that the checks accept run the same for two secrets, to their last instruction.
+property(upper: bool) {
+  if not is_hosted() or not runs(upper) { return true }
+  let same = shown(LeakTrials.guarded, "same", .same, .none, upper, 4, 1)
+  same.ran and same.found.what == .nothing and same.found.compared == same.count
+  let kept = shown(LeakTrials.guarded, "kept", .kept, .none, upper, 1, 2)
+  kept.ran and kept.found.what == .nothing and kept.found.compared == kept.count
+}
+
+// Without the guards the passes let the loop of the first one leave at the first difference, and the two runs show it.
+property(upper: bool) {
+  if not is_hosted() or not runs(upper) { return true }
+  let same = shown(LeakTrials.guarded, "same", .same, .unguarded, upper, 4, 1)
+  same.ran and same.found.what == .way
+}

@@ -126,7 +126,7 @@ positional fn only_jump(r: &Revisions.Revision, at: u32) -> u32? {
   var found: u32? = none
   for k in 0..r.operations.count {
     let o = r.at(k)
-    if (o.code != .jump and o.code != .jump_unless and o.code != .turn) or o.number != label.number { continue }
+    if not Operations.is_jump(o.code) or o.number != label.number { continue }
     if found != none or k > at { return none }
     found = k
   }

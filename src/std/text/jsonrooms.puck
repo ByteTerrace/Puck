@@ -66,6 +66,78 @@ workload(n: u32 in 2..=20) {
   read_name(&stack(Json.Reader(text = text)), 0, &more)
 }
 
+/// Goes past the value at [at] as [Json.pass] does, with room of [more] for as many names as it has.
+export positional fn pass(r: &Json.Reader, at: u64, more: &Supplies.Supply) -> u64 {
+  var end = r.pass(at)
+  while gives_names(&r, &more) bound 32 { end = r.pass(at) }
+  return end
+}
+
+/// Goes past the value of a member that the type has not as [Json.unknown] does, with room of [more] for its names.
+export positional fn unknown(
+  r: &Json.Reader,
+  name: [u8],
+  from: u64,
+  at: u64,
+  names: [u8],
+  more: &Supplies.Supply,
+) -> u64 {
+  var end = r.unknown(name, from, at, names)
+  while gives_names(&r, &more) bound 32 { end = r.unknown(name, from, at, names) }
+  return end
+}
+
+/// Goes past an object with one member as [Json.only_tag] does, with room of [more] for the names of others.
+export positional fn only_tag(r: &Json.Reader, at: u64, name: [u8], more: &Supplies.Supply) -> u64 {
+  let deep = r.deep
+  var end = r.only_tag(at, name)
+  while gives_names(&r, &more) bound 32 {
+    r.deep = deep
+    end = r.only_tag(at, name)
+  }
+  return end
+}
+
+/// Returns whether all names of an object differ as [Json.names_differ] does, with room of [more] for as many as it
+/// has.
+export positional fn names_differ(r: &Json.Reader, from: u64, more: &Supplies.Supply) -> bool {
+  var is_so = r.names_differ(from)
+  while gives_names(&r, &more) bound 32 { is_so = r.names_differ(from) }
+  return is_so
+}
+
+/// Does what [Json.keep_last] does, with room of [more] for as many entries as there are.
+export positional fn keep_last(
+  r: &Json.Reader,
+  to: &Lists.List(Json.Entry(T)),
+  from: u64,
+  more: &Supplies.Supply,
+) -> bool where T in any {
+  var is_done = r.keep_last(&to, from)
+  while gives_names(&r, &more) bound 32 { is_done = r.keep_last(&to, from) }
+  return is_done
+}
+
+/// Returns whether the rest of the text is one value and nothing else, as [Json.check] does, with room of [more] for as
+/// many names as it has.
+export positional fn check(r: &Json.Reader, more: &Supplies.Supply) -> bool {
+  let at = r.begin() else { return false }
+  let end = pass(&r, at, &more)
+  if more.short { r.runs_short(at) }
+  return r.finish(end, true)
+}
+
+// Gives [r] more room for names if it stopped for want of that. All is then done again from the start. As the room is
+// four times as large each time, that adds up to a third of the last time.
+positional fn gives_names(r: &Json.Reader, more: &Supplies.Supply) -> bool {
+  if r.fault != .many { return false }
+  let names: &[u64] = more.zeros(4 * max(length(r.names), 2 * Json.most_names))
+  if length(names) == 0 { return false }
+  r.names = names
+  r.fault = .none
+  return true
+}
+
 // Has [r] write texts with escapes into as much room as the text at [at] can take, since each escape is longer than what
 // it says. What it wrote before stays where it is.
 positional fn give_room(r: &Json.Reader, at: u64, more: &Supplies.Supply) {
@@ -197,7 +269,7 @@ const usual_text: u64 = 512
 ///
 ///     pieces.add(bytes, &supply)
 ///     while true bound Views.most {
-///       let one = pieces.next() else { break }
+///       let one = pieces.next(false) else { break }
 ///       let r = stack(Json.Reader(text = one))
 ///       ...
 ///     }

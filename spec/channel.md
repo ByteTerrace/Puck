@@ -6,10 +6,14 @@ Keep it on a trusted LAN. Clients verify object names and [signatures](release.m
 ## 1. Messages
 
 - Clients send `Host`. Header names ignore case. Lines end in CRLF and the blank line counts toward the 8 KiB
-  header limit (`431`, `CHN07`). Paths use lowercase hex digests (`404` otherwise). A wrong method gets `405` with `Allow`.
+  header limit (`431`, `CHN07`). A malformed first line (`CHN02`) or header
+  line (`CHN03`) gets `400`. Paths use lowercase hex digests, and an unknown one gets `404` (`CHN05`). A wrong method gets
+  `405` with `Allow` (`CHN06`).
+- One [reader](../src/std/net/httpmessages.puck) takes the heads of both sides, and refuses what two readers could understand
+  in two ways: a CR or LF alone, a folded line, two lengths. The stub passes over responses with 1xx, but refuses `101`.
 - Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
-  A missing required or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
-- The server refuses bodies over 1 MiB for manifests, associations and reports or 4 GiB by default for object uploads
+  A missing required, repeated or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
+- The server refuses bodies over 1 MiB for manifests, associations and reports or over 2³² − 1 bytes for object uploads
   (`413` before reading). Text uses `text/plain; charset=us-ascii`. All `/o/` objects use `application/octet-stream`.
 - Connections persist. On refusal with unread bytes the server sends `Connection: close`, shuts down its write half
   and drains for up to 5 s so a reset cannot erase the answer. The client stops sending and takes that answer.
@@ -31,9 +35,10 @@ Without a wait, a matching tag gives `304` immediately.
 | initial manifest with `If-None-Match: *` | `201 Created` with `ETag: "<new>"` when the channel has no head, else `412` |
 | neither precondition | `428` |
 | invalid syntax, channel, lineage, product size, certificate or signature | `422` with the refusal text |
-| missing products or signer certificate | `409` listing missing hashes, one per line |
+| missing signer certificate | `409` with its hash |
+| missing products | `409` listing missing hashes, one per line, once certificate and signature are found good |
 
-On `409` supply missing objects. On `412` compare the returned tag with the
+Put the head first: only the server knows what it has, and the `409` says what to supply. Then put it again. On `412` compare the returned tag with the
 proposed head. An exact match already counts as success. Otherwise rebuild
 against the new parent.
 
@@ -41,13 +46,30 @@ against the new parent.
 
 | Request | Response |
 |---|---|
-| `GET` | `200` with bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`, or `404` |
+| `GET` of an object that is given out | `200` with bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`, or `404` |
 | `GET` with one `Range: bytes=<first>-<last>` | `206` with `Content-Range: bytes <first>-<end>/<length>` (inclusive, omitted or oversized last clips to EOF), or `416` with `bytes */<length>` if first is past the last byte |
 | `HEAD` | `200` with `Content-Length` and no body, or `404` |
-| `PUT` | hashes the body: `201` stored, `200` already present, `422` hash mismatch, `413` over limit |
+| any of these for one that no head names | `404`, also while it waits |
+| `PUT` | hashes the body: `200` already given out, else `201`, also if it waits already, `422` hash mismatch, `413` over limit |
 
-The [stub](../src/stub/http.puck) accepts objects up to 2³² − 1 bytes,
-one byte below the server's default upload limit.
+Anybody can put an object, so the server gives out only what somebody with a key of the channel signed for:
+
+- An object is **given out** once an accepted head, one of its parents or a [build association](#5-build-associations-dbuild_key)
+  names it, or the certificate of one of these. Those lie in `objects/` of the server's store. What a head named stays, since
+  a client that skipped releases needs their [plans and code tables](release.md#which-plans-a-machine-takes).
+- What was put and is named by none **waits** in `waiting/`, and no answer gives a byte of it. A `PUT` of an object that is
+  given out repairs that in its place.
+- To accept a head or a build, the server first checks all of it. Then it moves what that names from
+  `waiting/` to `objects/`, syncs both folders, and writes the record. If it ends in between, it has given out only what was
+  signed, and the same request goes on from there.
+- Only who has a key of the channel learns what waits: the server checks certificate and signature before it lists what is
+  missing. Before that it says at most that it lacks the certificate. An object that is no certificate counts as missing
+  there, and a certificate is no secret, since the heads and builds that it signs name it.
+- The two folders are all that it knows, so a restart changes nothing. An upload that was cut off goes on with what the next
+  `409` lists. `waiting/` can be emptied while nobody publishes.
+
+The [stub](../src/stub/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
+as the server does.
 
 - Connect, send and receive share 10 s per request. Charge at most 100 ms
   per poll across suspension. Credit received bytes at 4 KiB/s up to 10 s.

@@ -1,0 +1,82 @@
+/// What the program in a window asks of the system for its players: which devices it wants to itself, what the gamepads
+/// are to do, and where somebody writes. One thread writes it, and the thread that has the window reads it, each time
+/// that it asks the system what happened (`Os.pump`).
+// Raw: two threads share the words.
+raw module InputRequests
+import Haptics
+import TextInput
+
+/// What is asked for. Zeros ask for nothing.
+export struct Requests {
+  some: u32                    /// [keys], [mouse], [motion] and [text].
+  version: u32                 // A number that is odd while what follows is written.
+  devices: [u32; 4]            // The device that each player has, or 0.
+  haptics: [Haptics.Effects; 4]
+  haptics_at: [u64; 4]         // When that was said last for each player, in nanoseconds of the system.
+  writing: TextInput.Writing     /// Where somebody writes.
+}
+/// Set if the program hears the keyboard, and not only the keys that stand for a gamepad.
+export const keys: u32 = 1
+/// Set if it wants to have the mouse for itself.
+export const mouse: u32 = 2
+/// Set if it asks how the gamepads are held.
+export const motion: u32 = 4
+/// Set if somebody writes text, so that an input method may take the keys.
+export const text: u32 = 8
+
+// Whoever says nothing more lets go of the motors after this.
+const lasts: u64 = 250000000
+
+/// Says what is asked for.
+export positional fn request(r: &Requests, some: u32) {
+  if r.some != some { let _ = atomic_exchange(u32, address(r.some), some) }
+}
+
+/// Returns what is asked for.
+export positional fn requested(r: &Requests) -> u32 { return atomic_add(u32, address(r.some), 0) }
+
+/// Says what the gamepads are to do from [now] on: for each player the device, and what it does. Where [haptics] has
+/// none, what was said of that player before goes on, and ends when it would have ended.
+// Several worlds say this, each for its own players. So each player has a time, or a world that ticks would keep alive
+// what one said that has stopped.
+export fn set_haptics(r: &Requests, devices: [u32; 4], haptics: &[Haptics.Effects?; 4], now: u64) {
+  let _ = atomic_add(u32, address(r.version), 1)
+  r.devices = devices
+  for k in 0..4 {
+    let own = haptics[k] else { continue }
+    r.haptics[k] = own
+    r.haptics_at[k] = now
+  }
+  let _ = atomic_add(u32, address(r.version), 1)
+}
+
+/// Writes to [to] what [device] is to do at [now]. Returns the player who has it, or `none` if nobody does, or if it is
+/// just being said.
+export fn haptics_of(r: &Requests, device: u32, now: u64, to: &Haptics.Effects) -> u32 in 0..4? {
+  let turn = atomic_add(u32, address(r.version), 0)
+  if turn & 1 != 0 or device == 0 { return none }
+  let k: u32 in 0..4 = first(for i in 0u32..4 where r.devices[i] == device) else { return none }
+  let own = r.haptics[k]
+  let said_at = r.haptics_at[k]
+  let is_over = now > said_at and now - said_at > lasts
+  if atomic_add(u32, address(r.version), 0) != turn { return none }
+  to = if is_over then Haptics.at_rest(k) else own
+  return k
+}
+
+example {
+  let r = stack(Requests)
+  let to = stack(Haptics.Effects)
+  let haptics = stack([Haptics.Effects?; 4])
+  haptics[2] = Haptics.Effects(low = 200)
+  set_haptics(r = &r, devices = stack([5u32, 0, 7, 0]), haptics = &haptics, now = 1000000000)
+  haptics_of(r = &r, device = 7, now = 1100000000, to = &to) == 2
+  to.low == 200
+  // The world has stopped: nothing rumbles any more, and the light still says whose gamepad it is.
+  haptics_of(r = &r, device = 7, now = 1300000000, to = &to) == 2
+  to == Haptics.at_rest(2)
+  haptics_of(r = &r, device = 9, now = 1100000000, to = &to) == none
+      and haptics_of(r = &r, device = 0, now = 0, to = &to) == none
+  r.request(keys | mouse)
+  r.requested() == 3
+}

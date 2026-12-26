@@ -1,0 +1,344 @@
+/// What a world shows, handed from the tick thread to frame threads without either waiting (`spec/layout.md` §10). A
+/// region has 2, 3 or 4 slots, as whoever makes it says ([make]). Keep the byte count per half fixed.
+///
+/// No reader sees a half that changes under it, or a slot of another publication than the one that it asks for. The
+/// writer takes the number of a slot away and then looks for pins, and a reader pins and then looks for the number.
+/// These steps have one order for all threads: either the writer sees the pin and leaves the slot, or the reader sees
+/// that the number is gone and leaves it. A number is given once, behind the data that it stands for, and readers learn
+/// of it only then, so none asks for one that is still being written. The count has no part in this: it says how often
+/// the writer finds a slot, and how long the publication before the newest stays.
+///
+/// The writer tries the slots upwards from the newest. A reader looks downwards from there, and pins only the newest
+/// and the one before it. So beside a lone reader and with 3 slots the writer skips a tick only if the reader lags,
+/// mostly by two publications, and so holds the writer's first slot, and then lets go of it, copies the newest and pins
+/// the second, all between the two looks of the writer.
+raw module PresentBuffers
+import Bytes
+import Integers
+
+/// The most slots of a region.
+export const most_slots: u64 = 4
+/// The slots of a region for which nobody has a reason to take more or fewer. The composer counts the memory of these.
+export const default_slots: u64 = 3
+// The low bits of a publication's word name a slot.
+const slot_bits: u64 = 2
+const in_slot: u64 = (1 << slot_bits) - 1
+// Slots begin at a multiple of this.
+const cache_line: u64 = 64
+
+/// Region header; the slots follow. One of zeros is not made yet: the writer finds no slot in it, and readers nothing.
+export struct Region {
+  latest: u64          /// publication number in bits `2..=63`, slot in `0..=1`, initially zero
+  slots: u64 in 0..=most_slots  /// how many slots follow, which [make] sets once
+  reserved: [u64; 6]
+}
+/// Slot header; pre-tick and post-tick presentation blocks follow.
+export struct Slot {
+  publication: u64     // cleared before checking pins; set once slot data is written
+  tick: u64 schema: [u8; 32]
+  pins: u32            // active frame-thread readers
+  flags: u32           /// bit 0: pre-tick half is prior tick under same schema
+  zero: u64
+}
+
+/// Returns the bytes that a half of [count] bytes takes: [count] rounded up to a multiple of 8. The post-tick half
+/// begins so far behind the pre-tick one.
+export fn half_bytes(count: u32) -> u64 in 0..=greatest(u32) + 7 { return Integers.align_down(x = count + 7, to = 8) }
+
+fn stride(count: u32) -> u64 in 0..=3 << bits(u32) {
+  return Integers.align_down(x = size(Slot) + half_bytes(count = count) + count + (cache_line - 1), to = cache_line)
+}
+
+/// Returns the size in bytes of a region of [slots] slots with [count] bytes per half, including headers and padding.
+export fn region_bytes(slots: u64 in 0..=most_slots, count: u32) -> u64 {
+  return size(Region) + stride(count = count) * slots
+}
+
+/// Makes a region of [slots] slots from zeros. Do it before another thread can see the region, and never again.
+export fn make(region: ptr, slots: u64 in 2..=most_slots) { Region(region).slots = slots }
+
+// The slot [i], which is below twice the count, counted around.
+fn around(i: u64, slots: u64) -> u64 { return if i < slots then i else wrap(i - slots) }
+
+// The slot that a reader tries as number [k], from 1 on, for the publication before the one in [newest]: the last that
+// the writer would take comes first. The publication before lies there unless a pin has held the writer up.
+fn downwards(newest: u64, k: u64, slots: u64) -> u64 { return around(i = wrap(newest + slots - k), slots = slots) }
+
+fn slot_at(region: ptr, i: u64, count: u32) -> ptr { return region + size(Region) + wrap(i * stride(count = count)) }
+
+/// Returns [slot]'s [count] pre-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
+/// Pin for reading.
+export fn previous_state(slot: ptr, count: u32) -> &[u8] { return view_from_pointer(&[u8], slot + size(Slot), count) }
+
+/// Returns both [count]-byte halves of pinned [slot] with intervening padding, capped at 2^32 - 1 bytes total. Check
+/// the schema first. Release the pin after reading.
+export fn both_states(slot: ptr, count: u32) -> [u8] {
+  return view_from_pointer([u8], slot + size(Slot), min(half_bytes(count = count) + count, greatest(u32)))
+}
+
+/// Returns [slot]'s [count] post-tick bytes. Write between [try_acquire_write_slot] and [publish] on the tick thread.
+/// Pin for reading.
+export fn current_state(slot: ptr, count: u32) -> &[u8] {
+  return view_from_pointer(&[u8], slot + size(Slot) + half_bytes(count = count), count)
+}
+
+// ---- tick thread
+
+/// Claims an unpinned slot other than the newest for the tick thread, or returns `null` to skip publication. Clears
+/// each candidate's publication before checking pins, even if busy.
+export fn try_acquire_write_slot(region: ptr, count: u32) -> ptr {
+  let newest = Region(region).latest & in_slot
+  let slots = Region(region).slots
+  for k in 1..slots {
+    let slot = slot_at(region = region, i = around(i = newest + k, slots = slots), count = count)
+    // The exchange and pin increment share one order: either the writer sees the pin or the reader misses the old publication.
+    let _ = atomic_exchange(u64, address(Slot(slot).publication), 0)
+    if load(u32, address(Slot(slot).pins)) == 0 { return slot }
+  }
+  return null
+}
+
+/// Publishes written [slot] in [region] as newest for tick [t], [schema], and [flags].
+export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], flags: u32) {
+  let next = (Region(region).latest >> slot_bits) + 1
+  let to = &Slot(slot)
+  to.tick = t
+  to.schema = schema
+  to.flags = flags
+  store(u64, address(to.publication), next)
+  let i = index_of(region = region, slot = slot, count = count)
+  Region(region).latest = (next << slot_bits) | (i & in_slot)
+}
+
+// Which slot of the region [slot] is, without a division.
+fn index_of(region: ptr, slot: ptr, count: u32) -> u64 in 0..most_slots {
+  let past = wrap(u64(slot) - u64(region) - size(Region))
+  let each = stride(count = count)
+  return (if past >= each then 1 else 0) + (if past >= 2 * each then 1 else 0) + (if past >= 3 * each then 1 else 0)
+}
+
+// ---- frame thread
+
+/// Pins slot [i], which the region has, for nonzero publication [n], or returns `null`. Both halves stay unchanged
+/// until [unpin].
+export fn try_pin_slot(region: ptr, i: u64, n: u64, count: u32) -> ptr {
+  let slot = slot_at(region = region, i = i, count = count)
+  let _ = atomic_add(u32, address(Slot(slot).pins), 1)
+  if n != 0 and load(u64, address(Slot(slot).publication)) == n { return slot }
+  unpin(slot = slot)
+  return null
+}
+
+/// Pins and returns the slot seen as newest in [region], or `null` before publication or after three misses. Call
+/// [unpin] after reading.
+export fn pin_latest(region: ptr, count: u32) -> ptr {
+  for attempt in 0..3 {
+    let newest = Region(region).latest
+    if newest >> slot_bits == 0 { return null }
+    let slot = try_pin_slot(region = region, i = newest & in_slot, n = newest >> slot_bits, count = count)
+    if slot != null { return slot }
+  }
+  return null
+}
+
+/// What [copy_for_time] found: nothing, or a slot of another schema, or one that it copied.
+export enum Read { nothing whole mismatched }
+
+/// The slot that [copy_for_time] copied: whether its pre-tick half is the tick before under the same schema, and its
+/// tick.
+export struct Copied { read: Read = .nothing previous: bool = false tick: u64 = 0 }
+
+/// Copies both halves of the slot in [region] that covers the time [at], in steps of 2^-16 ticks, to the memory [into],
+/// which has room for [both_states] of [count] bytes. That of tick t holds the world at t - 1 and at t, and serves the
+/// times from t to t + 1. If the newest one is later than [at], the one before serves, unless it is gone, as it is in a
+/// region of 2 slots while the tick thread writes the next one. Of a slot with another [schema] it copies nothing.
+export fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u64, into: ptr, found: &Copied) {
+  found = Copied()
+  if region == null or into == null { return }
+  for attempt in 0..3 {
+    let newest = Region(region).latest
+    let n = newest >> slot_bits
+    if n == 0 { return }
+    copy_slot(region = region, schema = schema, count = count, i = newest & in_slot, n = n, into = into, found = &found)
+    if found.read == .whole and at >> 16 < found.tick {
+      let slots = Region(region).slots
+      for k in 1..slots {
+        let i = downwards(newest = newest & in_slot, k = k, slots = slots)
+        let there = slot_at(region = region, i = i, count = count)
+        // This one load is deliberately plain, on ARM64 too, since it is only a hint and needs no order of its own. One
+        // that sees an old number makes the reader pass over a slot that it could have had, or pin one that the re-check
+        // then refuses, and neither lets it read a half that changes.
+        if load(u64, address(Slot(there).publication)) != n - 1 { continue }
+        let before = stack(Copied)
+        copy_slot(region = region, schema = schema, count = count, i = i, n = n - 1, into = into, found = &before)
+        if before.read == .whole {
+          found = before
+          break
+        }
+      }
+    }
+    if found.read != .nothing { return }
+  }
+}
+
+fn copy_slot(region: ptr, schema: [u8; 32], count: u32, i: u64, n: u64, into: ptr, found: &Copied) {
+  found = Copied()
+  let pinned = try_pin_slot(region = region, i = i, n = n, count = count)
+  if pinned == null { return }
+  copy_pinned(slot = pinned, schema = schema, count = count, into = into, found = &found)
+  unpin(slot = pinned)
+}
+
+/// Copies both halves of [slot], which the caller has pinned, as [copy_for_time] does.
+export fn copy_pinned(slot: ptr, schema: [u8; 32], count: u32, into: ptr, found: &Copied) {
+  found = Copied()
+  if into == null { return }
+  let from = &Slot(slot)
+  if from.schema != schema {
+    found.read = .mismatched
+    return
+  }
+  let halves = both_states(slot = slot, count = count)
+  Bytes.copy(to = into, from = address(halves), count = length(halves))
+  found = Copied(read = .whole, previous = from.flags & 1 != 0, tick = from.tick)
+}
+
+/// Releases one reader pin held on [slot].
+export fn unpin(slot: ptr) {
+  let _ = atomic_add(u32, address(Slot(slot).pins), greatest(u32))  // -1
+}
+
+example {
+  for slots in stack([2u64, 3, 4]) {
+    let room = stack([u8; 1024])
+    let region = address(room) + (64 - u64(address(room)) % 64) % 64
+    let schema = stack([u8; 32])
+    schema[0] = 7
+    region_bytes(slots = min(slots, most_slots), count = 8) <= 1024 - 64
+    let into = stack([u8; 16])
+    let found = stack(Copied)
+    // Nobody finds anything in zeros.
+    try_acquire_write_slot(region = region, count = 8) == null and pin_latest(region = region, count = 8) == null
+    make(region = region, slots = clamp(slots, 2, most_slots))
+    copy_for_time(region = region, schema = schema, count = 8, at = 0, into = address(into), found = &found)
+    found.read == .nothing
+    for t in 1u64..4 {
+      let slot = try_acquire_write_slot(region = region, count = 8)
+      store(u64, address(previous_state(slot = slot, count = 8)), 10 * t - 10)
+      store(u64, address(current_state(slot = slot, count = 8)), 10 * t)
+      publish(region = region, slot = slot, count = 8, t = t, schema = schema, flags = 1)
+    }
+    copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
+    found == Copied(read = .whole, previous = true, tick = 3)
+    load(u64, into) == 20 and load(u64, into[8..]) == 30
+    // Between tick 2 and tick 3 the slot before serves.
+    let between: u64 = (2 << 16) + 9
+    copy_for_time(region = region, schema = schema, count = 8, at = between, into = address(into), found = &found)
+    found.tick == 2 and load(u64, into) == 10
+    // With 2 slots it is gone once the next tick is written there.
+    try_acquire_write_slot(region = region, count = 8) != null
+    copy_for_time(region = region, schema = schema, count = 8, at = between, into = address(into), found = &found)
+    found.tick == (if slots == 2 then 3 else 2)
+    schema[0] = 8
+    copy_for_time(region = region, schema = schema, count = 8, at = 5 << 16, into = address(into), found = &found)
+    found.read == .mismatched
+  }
+}
+
+// With a pin on each slot but the newest the writer gets none, and with one of them released it gets that one.
+property(slots: u64 in 2..=most_slots, free: u64 in 1..most_slots) {
+  let room = stack([u8; 1024])
+  let region = address(room) + (64 - u64(address(room)) % 64) % 64
+  make(region = region, slots = slots)
+  for t in 1..=slots {
+    let slot = try_acquire_write_slot(region = region, count = 8)
+    publish(region = region, slot = slot, count = 8, t = t, schema = stack([u8; 32]), flags = 0)
+  }
+  // Nothing held the writer up, so the first slot that a reader tries has the publication before. The newest is in 0.
+  let first = slot_at(region = region, i = downwards(newest = 0, k = 1, slots = slots), count = 8)
+  Slot(first).publication == slots - 1
+  // Each publication took the slot behind that of the one before it, from slot 1 on.
+  for i in 1..slots { try_pin_slot(region = region, i = i, n = i, count = 8) != null }
+  try_acquire_write_slot(region = region, count = 8) == null
+  let own = min(free, slots - 1)
+  unpin(slot = slot_at(region = region, i = own, count = 8))
+  try_acquire_write_slot(region = region, count = 8) == slot_at(region = region, i = own, count = 8)
+}
+
+// A reader tries the slots of the writer in the opposite order, so with 3 of them it comes from the writer's first to
+// its second only over the newest.
+property(slots: u64 in 2..=most_slots, newest: u64 in 0..most_slots, k: u64 in 1..most_slots) {
+  if newest >= slots or k >= slots { return true }
+  downwards(newest = newest, k = k, slots = slots) == (newest + slots - k) % slots
+  downwards(newest = newest, k = slots, slots = slots) == newest
+}
+
+// After any order of steps on one thread each slot has the number and the pins that a plain account of them has, and
+// the writer never gets the newest slot or a pinned one.
+property(slots: u64 in 2..=most_slots, steps: [u32]) {
+  let room = stack([u8; 1024])
+  let region = address(room) + (64 - u64(address(room)) % 64) % 64
+  make(region = region, slots = slots)
+  let numbers = stack([u64; 4])
+  let pins = stack([u32; 4])
+  var newest: u64 in 0..most_slots = 0
+  var last: u64 = 0
+  var held: u64 in 0..=most_slots = most_slots          // the slot that the writer has, or none
+  for step in steps {
+    let i = u64(step >> 2) % slots
+    match step % 5 {
+      0 {
+        if held < most_slots { continue }
+        for k in 1..slots {
+          let next = (newest + k) % slots
+          numbers[next] = 0
+          if pins[next] == 0 {
+            held = next
+            break
+          }
+        }
+        let slot = try_acquire_write_slot(region = region, count = 8)
+        slot == (if held < most_slots then slot_at(region = region, i = held, count = 8) else null)
+        held != newest
+      }
+      1 {
+        let own: u64 in 0..most_slots = held else { continue }
+        sat(last += 1)
+        let slot = slot_at(region = region, i = own, count = 8)
+        publish(region = region, slot = slot, count = 8, t = last, schema = stack([u8; 32]), flags = 0)
+        numbers[own] = last
+        newest = own
+        held = most_slots
+      }
+      2 {
+        let n = sat(last - (step >> 4) % 3)
+        let is_there = n != 0 and numbers[i] == n
+        (try_pin_slot(region = region, i = i, n = n, count = 8) != null) == is_there
+        if is_there { wrap(pins[i] += 1) }
+      }
+      3 {
+        // The time of the tick before the newest: that one serves if a slot still has it.
+        let into = stack([u8; 16])
+        let found = stack(Copied)
+        let at = sat(last - 1) << 16
+        let schema = stack([u8; 32])
+        copy_for_time(region = region, schema = schema, count = 8, at = at, into = address(into), found = &found)
+        let is_kept = last > 1 and any(for k in 0..slots { numbers[k] == last - 1 })
+        found.read == (if last == 0 then .nothing else .whole)
+        found.tick == (if is_kept then sat(last - 1) else last)
+      }
+      else {
+        if pins[i] == 0 { continue }
+        unpin(slot = slot_at(region = region, i = i, count = 8))
+        wrap(pins[i] -= 1)
+      }
+    }
+    for k in 0..slots {
+      let slot = &Slot(slot_at(region = region, i = k, count = 8))
+      slot.publication == numbers[k] and slot.pins == pins[k]
+    }
+    let slot = pin_latest(region = region, count = 8)
+    slot == (if last == 0 then null else slot_at(region = region, i = newest, count = 8))
+    if slot != null { unpin(slot = slot) }
+  }
+}

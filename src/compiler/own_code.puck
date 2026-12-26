@@ -1,6 +1,6 @@
-/// Which code of the compiler a kept result follows from, beside what it is a result of. A proof is good as long as the
-/// prover is the same, whatever else of the compiler changes. So its key has the digest of the prover's own code, and
-/// not that of the whole program.
+/// Which code of the compiler a cached result follows from, beside what it is a result of. A proof is good as long as
+/// the prover is the same, whatever else of the compiler changes. So its key has the digest of the prover's own code,
+/// and not that of the whole program.
 ///
 /// Whoever links a program knows its code. So each digest has a place in the program that waits for it: a text that
 /// begins with [mark] and goes on with the name of a function. [fill] puts the digest of the code of that function, and
@@ -16,13 +16,14 @@
 ///
 /// That one has a place of its own ([program]), which gets the digest of the whole file as it is with the mark there.
 /// So a compiler knows which one it is without a look at any file: another one can lie at its path by the time that it
-/// looks, and what it keeps would then count as made by that one. It is the digest of what was linked. Whoever changes
+/// looks, and what it caches would then count as made by that one. It is the digest of what was linked. Whoever changes
 /// a byte of the file afterwards has a program that takes itself for the one that it was made of.
 module OwnCode
 import Arenas
-import KeptCode
-import KeptDigests
-import KeptSteps
+import BuildCaches
+import CachedCode
+import CacheDigests
+import CachedSteps
 import Lists
 import Pages
 import Pir
@@ -30,7 +31,6 @@ import PirText
 import Pens
 import Selection
 import Spans
-import KeptStores
 import Supplies
 import Texts
 
@@ -49,11 +49,22 @@ export const trial: [u8] = "puckc puts a digest here, for > Tried.try_nth"
 export const host: [u8] = "puckc puts a digest here, for > Runs.host"
 /// What makes the WebAssembly of a trial, which [Tried.make] knows by its address alone,
 export const web: [u8] = "puckc puts a digest here, for > TrialWeb.make"
-/// what makes the code that it gets, but for the price on this processor by which that takes one side of a line with
-/// `=>` or the other ([Swaps]),
+/// what makes the steps for `check --passes`, in the same way,
+export const passes: [u8] = "puckc puts a digest here, for > TrialPasses.make"
+/// and what makes the code that both get: the versions, the lines with `=>`, small functions in those that call them,
+/// and blocks handed over ([Programs.weave_apart]). Of [Swaps] it is what reads a line, finds where it fits and puts
+/// the other side there. Which of the two sides that takes hangs on their prices, and so on all that makes machine
+/// code: a change of that has only the other side of a trial made again.
 export const versions: [u8] = "puckc puts a digest here, for > Supplied.run"
 export const inliner: [u8] = "puckc puts a digest here, for > Inliner.run"
-/// and what the blocks give in the interpreter.
+export const blocks: [u8] = "puckc puts a digest here, for > Blocks.run"
+export const lines: [u8] = "puckc puts a digest here, for > Swaps.read_lines"
+export const line_fits: [u8] = "puckc puts a digest here, for > Swaps.stands"
+export const line_put: [u8] = "puckc puts a digest here, for > Swaps.put"
+export const line_ends: [u8] = "puckc puts a digest here, for > Swaps.drop_unread"
+/// What says whether a call gets a copy of what it calls ([Invited]), and with it all that makes and prices code.
+export const invited: [u8] = "puckc puts a digest here, for > Invited.run"
+/// What the blocks give in the interpreter.
 export const interpreter: [u8] = "puckc puts a digest here, for > Interpreter.go"
 /// The whole program. No function has such a name, so [fill] leaves this alone, and [fill_program] fills it.
 export const program: [u8] = "puckc puts a digest here, for > the program"
@@ -69,7 +80,10 @@ export positional fn digest_of(of: [u8], whole: [u8]) -> [u8] {
 
 example {
   length(mark) == Pens.digest_bytes
-  for one in stack([proof, price, maker, trial, host, web, versions, inliner, interpreter, program]) {
+  for one in stack([
+    proof, price, maker, trial, host, web, versions, lines, line_fits, line_put, line_ends, inliner, blocks, invited,
+    interpreter, program
+  ]) {
     digest_of(one, "whole") == "whole" and length(one) > length(mark)
   }
   digest_of("a digest of thirty-two bytes, or.Settled.decide", "whole") == "a digest of thirty-two bytes, or"
@@ -77,11 +91,11 @@ example {
 
 // The digest of the function [root] of [m] and of all that it reaches, or nothing if there is no such function or
 // something of that has no text. [k] names what it is.
-positional fn reached(k: &KeptSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: [u8]) -> [u8] {
+positional fn reached(k: &CachedSteps.Keys, m: &Pir.Module, what: [Selection.Entry], root: [u8]) -> [u8] {
   let symbol = Pir.find(of = &m, name = root) else { return "" }
   if (what[symbol] else Selection.Entry()).what != .function { return "" }
   k.begin(.maker)
-  if not KeptCode.put_reached(&k, &m, what, symbol) { return "" }
+  if not CachedCode.put_reached(&k, &m, what, symbol) { return "" }
   return k.done()
 }
 
@@ -94,7 +108,7 @@ export positional fn waits(m: &Pir.Module) -> bool {
 /// the table with the symbol `k` begins at the byte `at[k]`, counted from 1. Returns `false` if one has no such place.
 export positional fn fill_program(m: &Pir.Module, at: [u32], constants: &[u8], file: [u8]) -> bool {
   let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash(file, digest)
+  CacheDigests.hash(file, digest)
   for one in m.tables.used() {
     if root_of(&m, one) != whole_program { continue }
     let start = at[one.name] else 0
@@ -131,9 +145,9 @@ positional fn root_of(m: &Pir.Module, one: Pir.Table) -> [u8] {
 
 positional fn fill_in(m: &Pir.Module, work: &Supplies.Supply, room: &Supplies.Supply, told: &Lists.List(u8)) -> bool {
   let what = Selection.index(&work, &m)
-  let k = stack(KeptSteps.Keys)
+  let k = stack(CachedSteps.Keys)
   k.room.open(&work.from)
-  k.open(&m, stack(KeptStores.Store))
+  k.open(&m, stack(BuildCaches.Cache))
   // No digest is of what another one was put into.
   let all = stack(Lists.List(Filled))
   for at in 0..m.tables.count {
@@ -155,7 +169,7 @@ positional fn fill_in(m: &Pir.Module, work: &Supplies.Supply, room: &Supplies.Su
 
 // Says behind [told] what the last key of [k] is of.
 positional fn tell(
-  k: &KeptSteps.Keys,
+  k: &CachedSteps.Keys,
   m: &Pir.Module,
   what: [Selection.Entry],
   root: [u8],
@@ -280,7 +294,7 @@ example {
   not fill_program(&m, at, &constants[0..39], "a file")
   fill_program(&m, at, &constants, "a file")
   let digest = stack([u8; Pens.digest_bytes])
-  KeptDigests.hash("a file", digest)
+  CacheDigests.hash("a file", digest)
   constants[8..40] == digest and all(for k in 0..64 { (k >= 8 and k < 40) or constants[k] == 0 })
   // Another file has another digest.
   fill_program(&m, at, &constants, "a File") and constants[8..40] != digest

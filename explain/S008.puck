@@ -1,2 +1,3 @@
 module Logic
-fn inside(n: i32) -> bool { return 0 < n < 3 }
+fn inside(n: i32) -> bool { return 0 < n < 3 } // says S008
+// edits mend it

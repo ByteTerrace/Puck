@@ -1,0 +1,74 @@
+// Memory from an arena over a `stack` buffer ends with the function that made the buffer, as the buffer does.
+module Lent
+import Arenas
+import Buffers
+import Growable
+import Heaps
+import Lists
+struct Box { view: [u8] }
+struct Desk { view: &[u8] arena: Arenas.Arena }
+fn a1() -> [u8] {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let v = room([u8; 4], &arena.source) else { return "" }
+  return v  // says E011
+}
+fn a2(to: &Box) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let v = room([u8; 4], &arena.source) else { return }
+  to.view = v  // says E011
+}
+fn a3(to: &Box) {
+  let arena = stack(Arenas.Arena)
+  let buffer = stack([u8; 1024])
+  Arenas.over(of = &arena, room = buffer)
+  to.view = room([u8; 4], &arena.source) else { return }  // says E011
+}
+fn a4(d: &Desk) {
+  d.arena.over(stack([u8; 1024]))  // says E011
+}
+fn make(from: &Arenas.Arena) -> [u8] {
+  let v = room([u8; 4], &from.source) else { return "" }
+  return v
+}
+fn a5() -> [u8] {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  return make(from = &arena)  // says E011
+}
+fn a6(list: &Lists.List(u8)) {  // says E011
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let _ = Growable.push(to = &list, item = 1, from = &arena.source)
+}
+fn a7() -> [u8] {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let list = stack(Lists.List(u8))
+  let _ = Growable.push(to = &list, item = 1, from = &arena.source)
+  return list.used()  // says E011
+}
+
+struct Tool { heap: Heaps.Heap }
+
+fn in_a_buffer(tool: &Tool) -> [u8] {
+  let buffer = stack(Buffers.Buffer)
+  buffer.over(room = stack([u8; 64]), next = &tool.heap.source)
+  let new = room([u8; 4], &buffer.source) else { return "" }
+  return new  // says E011
+}
+
+fn in_a_desk(to: &Box) {
+  let desk = stack(Desk)
+  desk.arena.over(stack([u8; 64]))
+  to.view = make(from = &desk.arena)  // says E011
+}
+
+fn in_a_part(to: &Box) {
+  let bytes = stack([u8; 64])
+  let arena = stack(Arenas.Arena)
+  arena.over(&bytes[16..])
+  let new = room([u8; 4], &arena.source) else { return }
+  if length(to.view) == 0 { to.view = new[1..] }  // says E011
+}

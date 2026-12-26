@@ -168,12 +168,7 @@ positional fn hold(c: &Checking.Checking, cycle: u32, count: u32) {
   if not c.goes_on() { return }
   let open = opened(&c, cycle, parts)
   if any(for k in 0..count { at(&c, k).cycle == cycle and deepest(&c, parts, parts[k] else 0) > most_open }) {
-    TellTypes.stop(
-      &c,
-      node,
-      .E017,
-      "Calls through a table count twice, and at most 65536 can be open\nhelp: State a smaller depth.",
-    )
+    TellRecursion.table(&c, node)
     return
   }
   let levels = if counted == 0 then open else if counted == members then u64(most) else sat(open * (u64(most) + 1))

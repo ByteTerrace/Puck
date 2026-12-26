@@ -1,0 +1,30 @@
+/// `tests/instants`: worlds that tick together, to time how a node puts the ticks of an instant on the cores
+/// (`run_instant` in `src/node/scheduler.puck`, `each` in `src/stub/team.puck`).
+///
+///     puckc run tests/instants/work.puck tests/instants/first4.puck --text us=20 --fresh --seed 7 --ticks 1500 --cores 8
+///
+/// `first4.puck` has 4 worlds, `to16.puck` 12 more and `to64.puck` another 48. `split.puck` adds one whose tick is a
+/// loop for several cores, 300 us long, and `whole.puck` one of 300 us that has none. A tick takes `us` microseconds,
+/// or none if the run gives none, on a core for which a turn takes 2.5 ns: the lines at the end of the run say what it
+/// took. They also say how many instants went to several cores, how long the caller waited and how many helpers were
+/// woken. Without `--cores` or with another number the worlds have to end in the same states.
+module InstantsWork
+import Texts
+
+export const turns_of_us: u32 = 400
+
+export fn worked(x: u64, turns: u32 in 0..=1000000) -> u64 {
+  var y = x
+  for k in 0..turns { y = hash(y, k) }
+  return y
+}
+
+/// The turns of a tick of as many microseconds as [us] says, up to 1000.
+export fn turns_of(us: [u8]) -> u32 in 0..=400000 {
+  return u32(min(Texts.parse_u64(text = us) else 0, 1000)) * turns_of_us
+}
+
+example {
+  turns_of(us = "20") == 8000 and turns_of(us = "") == 0 and turns_of(us = "5000") == 400000
+  worked(x = 1, turns = 0) == 1 and worked(x = 1, turns = 2) == hash(hash(1u64, 0u32), 1u32)
+}

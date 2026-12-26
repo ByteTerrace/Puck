@@ -1,0 +1,572 @@
+/// The digest of what the source of a program says of some of its functions: of each declaration that they lead to, in
+/// whichever module (`spec/plan.md` §2). It is what a world is known by on every machine, so nothing in it follows from
+/// the system or the processor, from the checker, or from any other compiler: the grammar and the names decide alone.
+///
+///     w.open(&from)
+///     w.add(Module(name = "Tide", tree = u64(address(tree)), node = 1))
+///     w.begin(module = "Tide", numbers = "", order = [], names = ["state", "tick"])
+///     let digest = w.finish()
+///
+/// Without the types nobody knows here which function `value.name(...)` calls. But it is one of a module that declares
+/// the type of the value, and no value has a type that no declaration names on the way to it. So this takes the
+/// function of that name in each such module: one too many at times, and never one too few.
+///
+/// The module is raw because it reaches trees by their addresses.
+raw module SourceDigests
+import Arenas
+import Grammar
+import Lists
+import Memory
+import Names
+import Pens
+import Sha256
+import Supplies
+import Views
+import Words
+
+const nowhere: u32 = Grammar.nowhere
+
+/// What a digest begins with. Another way to make it gets another number.
+export const tag = "puck.source.v2\0"
+
+/// A file that constants of a module name as [name], with what it has.
+export struct Neighbour { name: [u8] = "" text: [u8] = "" }
+
+/// A module or an interface: the address of the [Grammar.Tree] that has it, and its node there. [implements] names the
+/// interface that it implements where the world takes this module for that.
+export struct Module {
+  name: [u8] = ""
+  implements: [u8] = ""
+  tree: u64 = 0
+  node: u32 = 0
+  files: [Neighbour] = []
+}
+
+/// How much of a declaration counts. Of a function of another world that an input asks, that is what it takes and
+/// gives.
+export enum Extent: u8 { nothing = 0 head = 1 whole = 2 }
+
+/// A declaration, by its module and its name.
+export struct Item { module: u32 = 0 node: u32 = 0 name: u32 = 0 next: u32 = 0 extent: Extent = .nothing }
+/// What is known of a module: whether its items are listed, and whether it declares a type that was met.
+export struct Known { is_listed: bool = false is_home: bool = false }
+/// A module whose ticks count, with the numbers that a world gives it. [order] has what a plan names by a number alone:
+/// the inputs, and the functions that others ask for.
+export struct Instance { module: [u8] = "" numbers: [u8] = "" order: [[u8]] = [] }
+
+/// A way through the source. It is for one digest.
+export struct Walk {
+  room: Supplies.Supply
+  modules: Lists.List(Module)
+  known: Lists.List(Known)
+  names: Names.Names
+  items: Lists.List(Item)
+  first: Lists.List(u32)      // By name 1 + the first item that has it, and so on by [Item.next].
+  waiting: Lists.List(u32)    // The items that were met, with those once more of which more counts now.
+  homes: Lists.List(u32)      // The modules that declare a type which was met.
+  behind: Lists.List(u32)     // The names behind a dot, each once,
+  is_behind: Lists.List(bool)  // and by name whether it is one.
+  instances: Lists.List(Instance)
+}
+
+/// Opens [w], whose memory is from [from].
+export positional fn open(w: &Walk, from: &Memory.Source) {
+  let empty = stack(Walk)
+  w = empty
+  w.room.open(&from)
+}
+
+/// Adds a module that the program has. All of them have to be there before [begin].
+export positional fn add(w: &Walk, one: Module) {
+  let number = w.number(one.name)
+  // The place of a module is that of its name, as no two have the same.
+  while w.modules.count <= number and not w.room.short bound nowhere {
+    w.room.push(&w.modules, Module())
+    w.room.push(&w.known, Known())
+  }
+  let _ = w.modules.set(index = number, item = one)
+}
+
+positional fn number(w: &Walk, text: [u8]) -> u32 {
+  let made = w.names.number(text, &w.room.from)
+  if made == Names.nowhere { w.room.mark_short() }
+  while w.first.count < w.names.texts.count and not w.room.short bound nowhere {
+    w.room.push(&w.first, 0)
+    w.room.push(&w.is_behind, false)
+  }
+  return made
+}
+
+positional fn tree_of(w: &Walk, module: u32) -> &[Grammar.Tree] where length(result) <= 1 {
+  let at = (w.modules.get(module) else Module()).tree
+  return view_from_pointer(&[Grammar.Tree], ptr(at), if at == 0 then 0 else 1)
+}
+
+// The number of the module [name], or [nowhere].
+positional fn module_of(w: &Walk, name: [u8]) -> u32 {
+  let number = w.names.find(name) else { return nowhere }
+  return if (w.modules.get(number) else Module()).tree != 0 then number else nowhere
+}
+
+// Whether what a node of this kind declares can count. What tests a module or says how to make its code does nothing in
+// a tick, and `migrate` only says how an older state comes here.
+positional fn counts(kind: Grammar.SyntaxKind) -> bool {
+  return kind != .Import
+      and kind != .Example
+      and kind != .Identity
+      and kind != .Rules
+      and kind != .Migrate
+      and kind != .Error
+}
+
+// Has the items of a module be known by their names.
+positional fn list(w: &Walk, module: u32) {
+  let own = &w.known.used()[module] else { return }
+  if own.is_listed { return }
+  own.is_listed = true
+  let tree = &w.tree_of(module)[0] else { return }
+  let whole = (w.modules.get(module) else Module()).node
+  let end = tree.node(whole).next
+  var at = sat(whole + 1)
+  while at < end bound nowhere {
+    let kind = tree.kind(at)
+    // The items of such a block stand by themselves.
+    if kind == .Foreign {
+      at = sat(at + 1)
+      continue
+    }
+    if counts(kind) {
+      let name = tree.titled(at)
+      if name != "" {
+        let number = w.number(name)
+        let next = w.first.get(number) else 0
+        let made = w.room.put(&w.items, Item(module = module, node = at, name = number, next = next))
+        let _ = w.first.set(index = number, item = wrap(made + 1))
+      }
+    }
+    at = tree.node(at).next
+  }
+}
+
+// Whether it is something that can be called behind the dot of a value.
+positional fn runs(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Function or kind == .Script or kind == .ForeignFunction or kind == .InterfaceFunction
+}
+
+positional fn kind_of(w: &Walk, one: Item) -> Grammar.SyntaxKind {
+  let tree = &w.tree_of(one.module)[0] else { return .Error }
+  return tree.kind(one.node)
+}
+
+// Has [extent] of what the module [module] declares as [name] count. Returns whether it declares that.
+positional fn meet(w: &Walk, module: u32, name: u32, extent: Extent, only_functions: bool) -> bool {
+  w.list(module)
+  var is_there = false
+  var at = w.first.get(name) else 0
+  while at != 0 bound nowhere {
+    let k = wrap(at - 1)
+    let one = &w.items.used()[k] else { break }
+    at = one.next
+    if one.module != module { continue }
+    let kind = w.kind_of(one)
+    if only_functions and not runs(kind) { continue }
+    is_there = true
+    let wanted = if kind == .Function or kind == .Script then extent else Extent.whole
+    if u8(wanted) > u8(one.extent) {
+      one.extent = wanted
+      w.room.push(&w.waiting, k)
+    }
+    if kind == .Struct or kind == .Enum or kind == .State { w.settle_in(module) }
+  }
+  return is_there
+}
+
+// Notes that a value can have a type of the module.
+positional fn settle_in(w: &Walk, module: u32) {
+  let own = &w.known.used()[module] else { return }
+  if not own.is_home { w.room.push(&w.homes, module) }
+  own.is_home = true
+}
+
+// Has what the module [module] shows as [text] count, and of an interface what implements it here.
+positional fn meet_in(w: &Walk, module: u32, text: [u8], extent: Extent) {
+  let name = w.number(if text == "State" then "state" else text)
+  if not w.meet(module, name, extent, false) { let _ = w.meet(module, w.number("state"), .whole, false) }
+  let own = (w.modules.get(module) else Module()).name
+  for k in 0..w.modules.count {
+    let other = w.modules.get(k) else { break }
+    if other.implements != own or other.tree == 0 { continue }
+    let _ = w.meet(k, w.number("state"), .whole, false)
+    let _ = w.meet(k, name, extent, false)
+  }
+}
+
+// Where the words of [one] end that count.
+positional fn end_of(w: &Walk, tree: &Grammar.Tree, one: Item) -> u32 {
+  let whole = tree.node(one.node)
+  if one.extent == .whole { return whole.end }
+  let body = tree.child(one.node, .Block)
+  return if body == nowhere then whole.end else tree.node(body).first
+}
+
+positional fn all_functions(w: &Walk, module: [u8]) {
+  let of = w.module_of(module)
+  if of == nowhere { return }
+  w.list(of)
+  for k in 0..w.items.count {
+    let one = w.items.get(k) else { break }
+    if one.module == of { let _ = w.meet(of, one.name, .whole, true) }
+  }
+}
+
+// Goes on to all that the item [k] names.
+positional fn follow(w: &Walk, k: u32) {
+  let one = w.items.get(k) else { return }
+  let tree = &w.tree_of(one.module)[0] else { return }
+  let tokens = &tree.tokens
+  // What an input asks is code of another world.
+  let extent = if tree.kind(one.node) == .Input then Extent.head else .whole
+  for at in tree.node(one.node).first..w.end_of(&tree, one) {
+    let kind = tokens.kinds[at] else { break }
+    let next = tokens.kinds[at + 1] else .End
+    if kind == .Semicolon and (next == .Inclusive or next == .Range) { w.all_functions("Populations") }
+    if kind != .Name { continue }
+    let text = tokens.text(at)
+    let is_behind = at != 0 and (tokens.kinds[wrap(at - 1)] else .End) == .Dot
+    if is_behind {
+      if at >= 2 and w.is_module(&tree, wrap(at - 2)) { continue }
+      let name = w.number(text)
+      let was = w.is_behind.get(name) else true
+      if was { continue }
+      let _ = w.is_behind.set(index = name, item = true)
+      w.room.push(&w.behind, name)
+      for n in 0..w.homes.count {
+        let home = w.homes.get(n) else { break }
+        let _ = w.meet(home, name, .whole, true)
+      }
+      continue
+    }
+    if next == .Dot and w.is_module(&tree, at) { w.meet_in(w.module_of(text), tokens.text(wrap(at + 2)), extent) }
+    let _ = w.meet(one.module, w.number(if text == "State" then "state" else text), extent, false)
+    if text == "hash" and next == .OpenParen {
+      let of = w.module_of("MulCrc")
+      if of != nowhere { let _ = w.meet(of, w.number("fold_word"), .whole, false) }
+    }
+  }
+}
+
+// Whether the token [at] is the name of a module, and no member that has the same.
+positional fn is_module(w: &Walk, tree: &Grammar.Tree, at: u32) -> bool {
+  if at != 0 and (tree.tokens.kinds[wrap(at - 1)] else .End) == .Dot { return false }
+  return (tree.tokens.kinds[at] else .End) == .Name and w.module_of(tree.tokens.text(at)) != nowhere
+}
+
+/// Has what the module [module] declares as each of [names] count, with the numbers that a world gives it, and the
+/// names in [order] ([Instance]) as they stand there. The order of the calls counts too.
+export fn begin(w: &Walk, module: [u8], numbers: [u8], order: [[u8]], names: [[u8]]) {
+  w.room.push(&w.instances, Instance(module = module, numbers = numbers, order = order))
+  let of = w.module_of(module)
+  if of == nowhere { return }
+  for one in names { let _ = w.meet(of, w.number(one), .whole, false) }
+}
+
+/// Has all items of the kind [kind] of the module count that [begin] named last.
+export positional fn begin_all(w: &Walk, kind: Grammar.SyntaxKind) {
+  let last = w.instances.used()[wrap(w.instances.count - 1)] else { return }
+  let of = w.module_of(last.module)
+  if of == nowhere { return }
+  w.list(of)
+  for k in 0..w.items.count {
+    let one = w.items.get(k) else { break }
+    if one.module != of or w.kind_of(one) != kind { continue }
+    let _ = w.meet(of, one.name, .whole, false)
+  }
+}
+
+// In front of each statement: without it a line that begins with a sign would be the same as one that goes on.
+const statement: u32 = greatest(u32)
+// The bits of a length that say what it is of: the value of a text in quotes, or a file.
+const of_value: u32 = 1 << 31
+const of_file: u32 = 1 << 30
+
+positional fn put_word(to: &Lists.List(u8), room: &Supplies.Supply, text: [u8], bit: u32) {
+  let four = stack([u8; 4])
+  store(u32, four, clamp(u32(min(length(text), of_file - 1)) | bit))
+  room.push_all(&to, four)
+  room.push_all(&to, text)
+}
+
+positional fn put_number(to: &Lists.List(u8), room: &Supplies.Supply, number: u32) {
+  let four = stack([u8; 4])
+  store(u32, four, number)
+  room.push_all(&to, four)
+}
+
+// The words of an item, which `export` and a comma before a closing bracket are none of.
+positional fn words_of(w: &Walk, one: Item) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let tree = &w.tree_of(one.module)[0] else { return "" }
+  let tokens = &tree.tokens
+  let whole = tree.node(one.node)
+  let begins: &[bool] = w.room.zeros(sat(whole.end - whole.first))
+  for block in one.node..max(one.node, whole.next) {
+    if tree.kind(block) != .Block { continue }
+    var at = sat(block + 1)
+    while at < tree.node(block).next bound nowhere {
+      let place: u32 = wrap(tree.node(at).first - whole.first)
+      if place < length(begins) { begins[place] = true }
+      at = tree.node(at).next
+    }
+  }
+  let files = (w.modules.get(one.module) else Module()).files
+  let first = if tree.is_exported(one.node) then sat(whole.first + 1) else whole.first
+  for at in first..w.end_of(&tree, one) {
+    let is_first = begins[wrap(at - whole.first)] else false
+    if is_first { put_number(&to, &w.room, statement) }
+    let kind = tokens.kinds[at] else { break }
+    let next = tokens.kinds[at + 1] else .End
+    if kind == .Comma and (next == .CloseParen or next == .CloseBracket or next == .CloseBrace) { continue }
+    if kind != .String {
+      put_word(&to, &w.room, tokens.text(at), 0)
+      continue
+    }
+    let value = tokens.value(at)
+    put_word(&to, &w.room, value, of_value)
+    if at < 2 or tokens.text(wrap(at - 2)) != "file" { continue }
+    for near in files { if near.name == value { put_word(&to, &w.room, near.text, of_file) } }
+  }
+  return to.used()
+}
+
+positional fn put_text(p: &Lists.List(u8), room: &Supplies.Supply, text: [u8]) {
+  let two = stack([u8; 2])
+  store(u16, two, wrap(length(text)))
+  room.push_all(&p, two)
+  room.push_all(&p, text)
+}
+
+// Whether [one] is of a kind that a module goes through in the order of the text: the scripts of a tick, whether the state
+// has them or a struct, and the passes of a picture.
+positional fn runs_in_order(w: &Walk, one: Item) -> bool {
+  let kind = w.kind_of(one)
+  return kind == .Script or kind == .Pass
+}
+
+/// Writes the digest of all that counts to [out]. Returns `false` if there was too little memory.
+export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
+  var next: u32 = 0
+  var home: u32 = 0
+  while (next < w.waiting.count or home < w.homes.count) and not w.room.short bound nowhere {
+    if home < w.homes.count {
+      // The functions that some value was asked for before.
+      let module = w.homes.get(home) else { break }
+      home += 1
+      for k in 0..w.behind.count {
+        let name = w.behind.get(k) else { break }
+        let _ = w.meet(module, name, .whole, true)
+      }
+      continue
+    }
+    w.follow(w.waiting.get(next) else 0)
+    next += 1
+  }
+  let all = stack(Lists.List(Item))
+  for one in w.items.used() { if one.extent != .nothing { w.room.push(&all, one) } }
+  let names = &w.names
+  let sorted = &all.used()
+  // What runs one behind the other stays in the order of the text, behind all else of its module. So do two of one name,
+  // such as the functions of a `foreign` block for each system.
+  w.room.sort(items = sorted, less = (a, b) {
+    let x = names.text(a.module)
+    let y = names.text(b.module)
+    let runs = w.runs_in_order(a)
+    let other = w.runs_in_order(b)
+    if a.module != b.module then Views.is_less(a = x, b = y)
+        else if runs != other then other
+        else if not runs and a.name != b.name then Views.is_less(a = names.text(a.name), b = names.text(b.name))
+        else a.node < b.node
+  })
+  let h = stack(Sha256.Hasher(u8))
+  let part = stack(Lists.List(u8))
+  h.update(tag)
+  put_number(&part, &w.room, w.instances.count)
+  for one in w.instances.used() {
+    put_text(&part, &w.room, one.module)
+    put_text(&part, &w.room, one.numbers)
+    put_number(&part, &w.room, clamp(length(one.order)))
+    for name in one.order { put_text(&part, &w.room, name) }
+  }
+  put_number(&part, &w.room, all.count)
+  for one in sorted {
+    put_text(&part, &w.room, names.text(one.module))
+    put_text(&part, &w.room, names.text(one.name))
+    let words = w.words_of(one)
+    put_number(&part, &w.room, clamp(length(words)))
+    w.room.push_all(&part, words)
+    h.update(part.used())
+    part.count = 0
+  }
+  h.update(part.used())
+  h.finish(out)
+  return not w.room.short
+}
+
+/// Whether the module [module] declares a function [name] that does not count. A function that no source declares, such
+/// as one that the checker makes for an input, is not left out.
+export positional fn leaves_out(w: &Walk, module: [u8], name: [u8]) -> bool {
+  let of = w.module_of(module)
+  let number = w.names.find(name) else { return of != nowhere and w.declares(of, name) }
+  var at = w.first.get(number) else 0
+  while at != 0 bound nowhere {
+    let one = w.items.get(wrap(at - 1)) else { break }
+    if one.module == of { return one.extent == .nothing }
+    at = one.next
+  }
+  return of != nowhere and w.declares(of, name)
+}
+
+// Whether the module [module], whose items may not be listed, declares [name].
+positional fn declares(w: &Walk, module: u32, name: [u8]) -> bool {
+  w.list(module)
+  return any(for one in w.items.used() { one.module == module and w.names.text(one.name) == name })
+}
+
+// ---- Trials
+
+// The digest of the ticks of the module `Game` in [text], which has a module `Lib` behind it.
+positional fn digest_of(text: [u8], arena: &Arenas.Arena, out: &[u8; Sha256.digest_bytes]) -> bool {
+  let scanned = stack(Words.Scanned)
+  let parsed = stack(Grammar.Parsed)
+  if not Words.scan(source = text, to = &scanned, from = &arena.source) { return false }
+  if not Grammar.parse(scanned = &scanned, to = &parsed, from = &arena.source) { return false }
+  let w = stack(Walk)
+  w.open(&arena.source)
+  let tree = &parsed.tree
+  var at: u32 = 1
+  while at < tree.node(0).next bound nowhere {
+    if tree.kind(at) == .Module { w.add(Module(name = tree.own_name(at, 1), tree = u64(address(tree)), node = at)) }
+    at = tree.node(at).next
+  }
+  w.begin(module = "Game", numbers = "", order = [], names = ["state", "begin", "tick"])
+  return w.finish(out)
+}
+
+const game = """
+module Game
+import Lib
+state { count: u32 = 0 at: Lib.Place = Lib.Place(x = 0) }
+fn next(of: u32) -> u32 { return of + Lib.step }
+fn unused(of: u32) -> u32 { return of }
+tick {
+  let old = count
+  count = next(of = old)
+  at.move(by = 1)
+}
+module Lib
+export struct Place { x: i32 }
+export const step: u32 = 1
+export const other: u32 = 1
+export fn move(p: &Place, by: i32) { p.x = wrap(p.x + by) }
+export fn stay(p: &Place) { p.x = p.x }
+
+"""
+
+// The same with other spaces, comments, a comma more, another order, a test, and changes of what no tick reaches.
+const alike = """
+/// A game.
+module Game
+import Lib
+tick {
+  let old = count      // what it was
+  count = next(
+    of = old,
+  )
+  at.move(by = 1)
+}
+example { next(of = 1) == 2 }
+fn unused(of: u32) -> u32 { return of * 2 }
+fn next(of: u32) -> u32 { return of + Lib.step }
+state { count: u32 = 0 at: Lib.Place = Lib.Place(x = 0) }
+migrate { count = 7 }
+module Lib
+export const other: u32 = 5
+const step: u32 = 1
+export fn stay(p: &Place) { p.x = 0 }
+export fn move(p: &Place, by: i32) { p.x = wrap(p.x + by) }
+export struct Place { x: i32 }
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let one = stack([u8; Sha256.digest_bytes])
+  let other = stack([u8; Sha256.digest_bytes])
+  digest_of(game, &arena, one)
+  digest_of(alike, &arena, other)
+  one == other
+}
+
+// A script that starts behind the dot of the state counts too.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let one = stack([u8; Sha256.digest_bytes])
+  let other = stack([u8; Sha256.digest_bytes])
+  digest_of("module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 1 tick }\n", &arena, one)
+  digest_of("module Game\nstate { a: u32 = 0 }\ntick { state.rest() }\nscript rest() { wait 2 ticks }\n", &arena, other)
+  one != other
+}
+
+// Scripts and passes go on one after the other, so their order counts, whoever has them. That of all else does not.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let one = stack([u8; Sha256.digest_bytes])
+  let other = stack([u8; Sha256.digest_bytes])
+  digest_of(
+    "module Game\nbegin {\nb()\na[0].c()\n}\nscript b() { x = 1 }\nfn f() {}\nscript c(a: &A) {\nx = 2\nf()\n}\nstate { a: [A; 1] }\n",
+    &arena,
+    one,
+  )
+  digest_of(
+    "module Game\nbegin {\nb()\na[0].c()\n}\nscript c(a: &A) {\nx = 2\nf()\n}\nfn f() {}\nscript b() { x = 1 }\nstate { a: [A; 1] }\n",
+    &arena,
+    other,
+  )
+  one != other
+  digest_of(
+    "module Game\nstate { a: [A; 1] }\nfn f() {}\nscript b() { x = 1 }\nscript c(a: &A) {\nx = 2\nf()\n}\nbegin {\nb()\na[0].c()\n}\n",
+    &arena,
+    other,
+  )
+  one == other
+}
+
+// What a tick reaches counts: its own words, a function by its value, a constant of another module, how a state begins,
+// and a line that no longer goes on.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let one = stack([u8; Sha256.digest_bytes])
+  let other = stack([u8; Sha256.digest_bytes])
+  digest_of("module Game\nstate { a: u32 = 0 }\ntick { a = n }\nconst n: u32 = 1\n", &arena, one)
+  digest_of("module Game\nstate { a: u32 = 0 }\ntick { a = n }\nconst n: u32 = 2\n", &arena, other)
+  one != other
+  digest_of("module Game\nstate { a: u32 = 1 }\ntick { a = n }\nconst n: u32 = 1\n", &arena, other)
+  one != other
+  digest_of("module Game\ntick { let a = b\n(c) }\n", &arena, one)
+  digest_of("module Game\ntick { let a = b(c) }\n", &arena, other)
+  one != other
+  digest_of(
+    "module Game\nstate { p: Lib.P }\ntick { p.go() }\nmodule Lib\nstruct P { x: u8 }\nfn go(p: &P) { p.x = 1 }\n",
+    &arena,
+    one,
+  )
+  digest_of(
+    "module Game\nstate { p: Lib.P }\ntick { p.go() }\nmodule Lib\nstruct P { x: u8 }\nfn go(p: &P) { p.x = 2 }\n",
+    &arena,
+    other,
+  )
+  one != other
+}

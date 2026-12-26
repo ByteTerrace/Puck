@@ -5,7 +5,8 @@ raw module Cpu
 /// Optional extensions of the processor beyond the instruction sets of [isa_level].
 export flags Features: u64 {
   none = 0
-  sha = 1              /// x86 SHA extensions (`SHA256RNDS2` and related instructions)
+  sha = 1              /// x86 SHA extensions (`SHA256RNDS2`, `SHA1RNDS4` and related instructions)
+  aes = 2              /// AES instructions: each processor with ISA 1 has them, and a page of the web has not
 }
 
 // The words of CPUID that say what the processor has, by the leaf and the register of its answer: which of them, and
@@ -29,6 +30,7 @@ positional struct Need { name: [u8] isa: u32 word: Word bit: u32 }
 // All that `spec/abi.md` §1 asks for (Intel SDM, Volume 2, CPUID; AMD CPUID Specification for the extended leaf).
 const needs: [Need] = [
   ("PCLMULQDQ", 1, .one_ecx, 1 << 1),
+  ("AES", 1, .one_ecx, 1 << 25),
   ("SSE3", 1, .one_ecx, 1 << 0),
   ("SSSE3", 1, .one_ecx, 1 << 9),
   ("FMA", 1, .one_ecx, 1 << 12),
@@ -61,6 +63,8 @@ const needs: [Need] = [
 
 // The bit of `.seven_ebx` for [Features.sha].
 const sha_bit: u32 = 1 << 29
+// And that of `.one_ecx` for [Features.aes].
+const aes_bit: u32 = 1 << 25
 
 // The registers that a system can save when it changes threads, as bits of XCR0: XMM and the upper halves of YMM, which
 // AVX needs, and for AVX-512 also the opmasks, the upper halves of ZMM0 to ZMM15, and ZMM16 to ZMM31 (Intel SDM,
@@ -153,7 +157,8 @@ fn answers() -> u64 {
   let words = read_words()
   // [missing_baseline_feature] found OSXSAVE, which makes XGETBV valid.
   let isa = isa_level_from_cpuid(ebx = words.seven_ebx, ecx = words.seven_ecx, saved = xcr0())
-  let found: Features = if words.seven_ebx & sha_bit != 0 then .sha else .none
+  let sha: Features = if words.seven_ebx & sha_bit != 0 then .sha else .none
+  let found = if words.one_ecx & aes_bit != 0 then sha | .aes else sha
   let all = (u64(found) << features_at) | (if isa == 2 then upper else 0) | asked
   // Another thread may have called [limit_isa] since the load. Its choice stands.
   let before = atomic_compare_exchange(u64, at = at, expected = 0, value = all)

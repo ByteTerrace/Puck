@@ -1,0 +1,9 @@
+raw module Main
+entry(start: ptr) -> u32 {
+  let buffer = stack(64)
+  // says T024 placeholder
+  store_release(i32, buffer, 7)
+  // says T024
+  let seen = load_acquire(u128, buffer)
+  return u32(seen & 255)
+}

@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "puck": {
+      "command": "bootstrap/seed/puckc",
+      "args": ["mcp"]
+    }
+  }
+}

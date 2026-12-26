@@ -12,15 +12,16 @@ import Os
 import Paths
 import Programs
 import Resources
+import SessionCache
 import Sessions
 import Shell
-import Shelves
 import Systems
 import Texts
 import Workspace
 
 const names: [[u8]] = ["/puckc.exe", "/puckc"]
-// What that compiler finds out of the lines with `=>` of its sources, which a checkout takes from there ([Shelves]).
+// What that compiler finds out of the lines with `=>` of its sources, and what calls in them, in the library, the worlds,
+// the node and the launcher cost, which a checkout takes from there ([SessionCache]).
 const known: [u8] = "/lines"
 // What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
 const replaced: [u8] = "old-"
@@ -120,6 +121,74 @@ positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
   return code
 }
 
+// Makes the images of the library, the node and the worlds of the checkout, and the launcher, of which nobody takes any:
+// so whoever plays one of these worlds first finds what the calls in all of that cost. [to] is the folder of what [make]
+// writes.
+positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  m.room.push(&paths, Shell.Path(text = m.room.joined([home, "/src/std"])))
+  let images = weigh_images(&m, paths.used(), to)
+  if images != 0 { return images }
+  paths.count = 0
+  Systems.node(&m, home, &paths)
+  let node = weigh_images(&m, paths.used(), to)
+  if node != 0 { return node }
+  let worlds = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([home, "/worlds"]), true, &worlds)
+  for one in worlds.used() {
+    let code = weigh_images(&m, [one], to)
+    if code != 0 { return code }
+  }
+  for system in stack([Programs.System.windows, .linux]) {
+    paths.count = 0
+    Systems.launcher(&m, home, system, &paths)
+    let l = stack(Workspace.Library)
+    Workspace.open_library(&m, &l)
+    let s = stack(Sessions.Session)
+    let code = checked(&m, &l, &s, paths.used())
+    if code != 0 { return code }
+    let who = stack(Resources.Identity)
+    let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), system, false, false, &who)
+    s.close()
+    if file == "" { return 1 }
+  }
+  return 0
+}
+
+// Checks what [paths] name in [s], which knows only the lines that this command has found out. Returns the exit code.
+positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, paths: [Shell.Path]) -> u32 {
+  if not s.open(by = &m.system) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  SessionCache.hold_lines(&m, &s)
+  if not s.check() {
+    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+  }
+  return if Messages.say(&m, &s) then 1 else 0
+}
+
+// Makes the images of all that [paths] name.
+positional fn weigh_images(m: &Shell.Shell, paths: [Shell.Path], to: [u8]) -> u32 {
+  let l = stack(Workspace.Library)
+  Workspace.open_library(&m, &l)
+  let s = stack(Sessions.Session)
+  s.makes = true
+  let b = stack(Builds.Build)
+  let code = checked(&m, &l, &s, paths)
+  if code != 0 { return code }
+  if not b.open(&m, to, m.room.joined([to, "/o"])) {
+    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  // An image that was cached would ask for no price.
+  b.is_lean = true
+  let is_done = b.make_all(&s)
+  Shell.warn(b.told.used())
+  b.close()
+  s.close()
+  return if is_done then 0 else 1
+}
+
 // Writes the compiler for both systems to the folder [to], and what the compiler that runs found out of its lines.
 positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   for name in names {
@@ -129,16 +198,8 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)
-    if not s.open(by = &m.system) {
-      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-    }
-    if not Workspace.give(&m, &l, &s, paths.used()) { return 2 }
-    Linking.tell(&m, &s, "reading")
-    Shelves.hold_lines(&m, &s)
-    if not s.check() {
-      return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
-    }
-    if Messages.say(&m, &s) { return 1 }
+    let code = checked(&m, &l, &s, paths.used())
+    if code != 0 { return code }
     Linking.tell(&m, &s, "checking")
     let who = stack(Resources.Identity)
     let file = Linking.program(&m, &s, stack(Builds.Build), "", Linking.entry_of(&s), system, false, false, &who)
@@ -147,8 +208,10 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     let path = m.room.joined([to, name])
     if not m.write(path, file, true) { return Workspace.cannot(&m, "write", path) }
   }
+  let failed = weigh_others(&m, home, to)
+  if failed != 0 { return failed }
   let lines = m.room.joined([to, known])
-  if not Shelves.write_lines(&m, lines) {
+  if not SessionCache.write_lines(&m, lines) {
     return Workspace.cannot(&m, "write", lines)
   }
   return 0

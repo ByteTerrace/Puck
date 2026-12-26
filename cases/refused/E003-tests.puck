@@ -1,0 +1,20 @@
+module Refused
+// `floor` of a `float32` is an instruction of shaders. What calls it is one for them, and nothing else can run that: no
+// tick, and no block that tests. Each is told at the call, whether the function names a type or leaves it open.
+state { cell: i32 = 0 }
+fn whole(x: float32) -> i32 { return sat(floor(x)) }
+fn half(x: T) -> i32 where T in fixed64, float32 { return sat(floor(x / 2)) }
+fn plain(x: u32) -> u32 { return x }
+// says E003 "Cannot run `whole(x = 0.5float32)`"
+example { whole(x = 0.5float32) == 0 }
+// says E003 "Cannot run `whole(x = 1.5float32)`"
+property(x: u32) { plain(x = x) == x and whole(x = 1.5float32) == 1 }
+// says E003 "Cannot run `half(x = 0.5float32)`"
+example { half(x = 0.5float32) == 0 }
+example { half(x = 0.5fixed64) == 0 }
+// says E003 "Cannot run `whole(x = 2.5float32)`"
+identity(x: u32) { plain(x = x) == x + 0 * u32(clamp(whole(x = 2.5float32), 0, 1)) }
+// says E003 "Cannot run `whole(x = 3.5float32)`"
+workload(x: u32) { plain(x = u32(clamp(whole(x = 3.5float32), 0, 9))) }
+// says E003 "Cannot run `whole(x = 0.5float32)`"
+tick { cell = whole(x = 0.5float32) }

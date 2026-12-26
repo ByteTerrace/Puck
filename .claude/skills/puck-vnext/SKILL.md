@@ -24,11 +24,17 @@ run `puckc edits`.
 Before a merge, `puckc check --web` tries the blocks as WebAssembly too, which a plain
 `check` leaves out. After a change of the checker `puckc check --why` checks
 the sources as `puckc why` plays them too, which nothing else does.
+`puckc explain --check` runs each program that `puckc explain` shows, and names a code
+that has none.
 `puckc states` compares each world's final state with
-[states.txt](../../../spec/states.txt) and saves into running worlds,
+[states.txt](../../../spec/states.txt), plays the
+[replays beside the worlds](../../../spec/input.md#a-test-of-a-world) and saves into running worlds,
 a mistake among the saves. For an intended change,
 use `puckc states --keep` and explain why in the commit. Trace unexpected changes
 with [puckc why](../../../src/puckc/README.md#asking-why).
+
+After a change to a module that threads share without a lock, link and run
+[threadtrials](../../../tests/threadtrials/threadtrials.puck), whose head has the commands.
 
 Run no suite unless the owner asks. This includes records, the price board,
 planted mistakes, timings and a second platform, even at merge or in the background.

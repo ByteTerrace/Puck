@@ -1,0 +1,65 @@
+/// What a source of memory says of the old place of a block that moves as it grows (`Memory.Source`): that the block
+/// stays there as it was, that others can get the place, or nothing. The checker reads it to know which views are over
+/// ([Spent]), so whoever writes an allocator has to say one of the two.
+module Sources
+import Checking
+import Leads
+import Loans
+import Pir
+import Records
+import TellFlow
+import Types
+
+const nowhere: u32 = Pir.nowhere
+
+// What the argument [name] of the source that the parts of [all] make is, or [nowhere] if it is not there.
+positional fn argument(c: &Checking.Checking, all: u32, name: [u8]) -> u32 {
+  var part = c.first(all)
+  while part != nowhere bound nowhere {
+    if c.tree.own_token(part) != none and c.word(part, 0) == name { return c.first(part) }
+    part = c.after(all, part)
+  }
+  return nowhere
+}
+
+positional fn is_given(c: &Checking.Checking, value: u32, less: [u8]) -> bool {
+  return value != nowhere and c.tree.text_of(value) != less
+}
+
+/// Refuses the new source that the parts of [all] make if it has a function that resizes and does not say what that
+/// does with the old place.
+export positional fn made(c: &Checking.Checking, all: u32) {
+  let resize = argument(&c, all, "resize")
+  if not is_given(&c, resize, "null") { return }
+  if is_given(&c, argument(&c, all, "keeps"), "false") or is_given(&c, argument(&c, all, "frees"), "false") { return }
+  TellFlow.silent_source(&c, resize, false)
+}
+
+/// Refuses the assignment [node] if it gives a source a function that resizes, or a whole source that frees, and the
+/// struct around does not say that of the member.
+export positional fn put(c: &Checking.Checking, node: u32, last: u32) {
+  let target = c.target(node)
+  if c.kind(target) != .Select { return }
+  // Few assignments are one of the two, and only of those it is asked what they are of.
+  let resizes = Records.selected(&c, target) == "resize" and is_given(&c, last, "null")
+  let frees = c.kind(last) == .Invoke and is_given(&c, argument(&c, c.part(last, 1), "frees"), "false")
+  if not resizes and not frees { return }
+  let base = c.first(target)
+  let type = Leads.led(&c, Leads.before(&c, base))
+  if type == 0 { return }
+  if Loans.is_source(&c, type) {
+    if not resizes { return }
+    let around = if c.kind(base) == .Select then Leads.led(&c, Leads.before(&c, c.first(base))) else 0
+    if around != 0 and says(&c, around, Records.selected(&c, base)) != .nothing { return }
+    TellFlow.silent_source(&c, target, true)
+    return
+  }
+  let own = Records.member(&c, type, Records.selected(&c, target)) else { return }
+  if not frees or not Loans.is_source(&c, own.type.type) { return }
+  if says(&c, type, Records.selected(&c, target)) != .frees { TellFlow.silent_source(&c, target, true) }
+}
+
+// What the struct [type] says of its member [name].
+positional fn says(c: &Checking.Checking, type: u32, name: [u8]) -> Loans.Says {
+  return Loans.begins(&c, first(for one in c.members(type) where c.text(one.name) == name) else Types.Part())
+}

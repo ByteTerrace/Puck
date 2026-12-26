@@ -34,6 +34,27 @@ export positional fn left(c: &Checking.Checking, node: u32, how: Checking.Goes) 
   }
 }
 
+/// The same of memory that a source gave which has it from a local buffer.
+export positional fn lent(c: &Checking.Checking, node: u32) {
+  let b = &c.told.book
+  b.source = c.tree.tokens.source
+  let at = c.tree.span(node)
+  b.tell(
+    .E011,
+    at.start,
+    at.end,
+    "Memory from a source over a local `stack` buffer may be left behind when the function returns",
+    "",
+    "",
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The allocator hands out parts of the buffer, which ends when this function returns.\nhelp: Take the memory from a source that the caller has, or copy the elements into storage of the caller.",
+  )
+  if c.kind(node) != .Function { b.more(at.start, at.end, "\nplaceholder: ") }
+}
+
 /// The same bits that prove a call can keep a view identify the source parameter and how far through it the view lies.
 export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checking.Tie) {
   let to = c.functions.get(one.by) else { left(&c, one.node, .called) return }
@@ -84,8 +105,9 @@ export positional fn kept(c: &Checking.Checking, one: Checking.Flow, tie: Checki
 }
 
 /// How a view is used that shows nothing any more: something is read or written through it or it is handed on, it is
-/// given as the result, or the function that is called reads through one that it finds in what it is given.
-export enum Late: u8 { through = 0 given = 1 inside = 2 }
+/// given as the result, or the function that is called reads through one that it finds in what it is given. Or it is no
+/// use: memory from a source over a local buffer is left behind.
+export enum Late: u8 { through = 0 given = 1 inside = 2 lent = 3 }
 
 /// Tells that [node] uses the view [name] after the call [by] gave its memory back, or calls the function [name] that
 /// uses the one that it finds at [place]. What memory shows is known by what all functions tell of it, so where an
@@ -143,6 +165,23 @@ export positional fn made_again(c: &Checking.Checking, node: u32, by: u32, name:
   )
   b.more(0, 0, "\nhelp: Make the buffer before the loop, or copy what is needed into memory that stays.")
   b.more(end.start, end.end, "\nplace: Each turn makes it again here")
+}
+
+/// Tells that a source gets a function that resizes at [node], and nothing says what that does with the old place of a
+/// block. If it [is_put] into a source that is there, the member of the struct around has to say it.
+export positional fn silent_source(c: &Checking.Checking, node: u32, is_put: bool) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .E019,
+    at.start,
+    at.end,
+    if is_put
+        then "This source can resize a block, and its struct does not say what becomes of the old place\nhelp: Say it in what the member begins with: `source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)` where others can get that place, or `keeps = true` where it stays as it was."
+        else "This source can resize a block and does not say what becomes of the old place\nhelp: Write `keeps = true` if the block stays there as it was, as in an arena, or `frees = true` if others can get that place, as in a heap.",
+    "",
+    "",
+  )
 }
 
 /// Tells that the clause [node] names nothing that memory can be given back of, or no number, by its word at [word].

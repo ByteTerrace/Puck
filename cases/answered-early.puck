@@ -114,8 +114,8 @@ fn moves(was: [T; 80], from: u32, n: u32, by: u32 in 0..=9) -> bool where T in i
   for i in 0..80u32 {
     let raised = i >= i64(from) + by and i < past + by
     let lowered = i >= sat(u32(i64(from) - by)) and i < 80 - by
-    fits = fits and one[i] == (if raised then was[i - by] else was[i] else 0)
-    fits = fits and two[i] == (if lowered then was[i + by] else was[i] else 0)
+    fits = fits and one[i] == (if raised then was[i - by] else (was[i] else 0))
+    fits = fits and two[i] == (if lowered then was[i + by] else (was[i] else 0))
     let start = max(from, by)
     let place = if i < start or by == 0 then i else start - by + (i - start) % by
     fits = fits and three[i] == (was[place] else 0)

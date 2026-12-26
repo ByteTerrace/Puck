@@ -4,7 +4,7 @@
 ///
 ///     input keys: Keys                       // the state of the module Keys
 ///     input speed: u32 in 0..=9 = 3          // a number, which is 3 where the world says nothing
-///     input pads: [Gamepads.Gamepad?; 2]     // a seat with two places
+///     input gamepads: [Gamepads.Gamepad?; 2]     // a seat with two places
 ///     input level: [u8]                      // the bytes of a file that is given at the start
 module Feeds
 import Asks
@@ -120,6 +120,10 @@ positional fn typed(c: &Checking.Checking, one: &Checking.Input) {
     let of = c.row(row.is.of).is
     let is_bytes = of.form == .plain and row.is.marks & (.writes | .sized) == .none and c.row(row.is.of).bytes == 1
     if not is_bytes { TellTypes.input_type(&c, c.first(one.node)) }
+    // Whoever gives the file writes any byte, and a plan has no layout for data that could hold it to a range.
+    if c.goes_on() and not Records.is_total(&c, row.is.of) {
+      TellTypes.raw_bits(&c, c.first(one.node), row.is.of, true)
+    }
     return
   }
   // A seat gives zeros where nobody plays, and a port gives nothing until the value is there.

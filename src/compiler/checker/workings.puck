@@ -594,7 +594,11 @@ positional fn reaches_memory(c: &Checking.Checking, entry: u32) -> bool {
   let last = c.module.functions.get(entry) else { return false }
   let steps = last.steps.of(c.module.steps.used()) else { return false }
   return any(for step in steps {
-    step.op.within(.load, .index) and step.op != .lookup and step.op != .address and step.op != .index
+    step.op.within(.load, .index)
+        and step.op != .lookup
+        and step.op != .address
+        and step.op != .index
+        and (step.op != .offset or step.holds == 0)
   })
 }
 

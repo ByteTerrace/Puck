@@ -338,7 +338,8 @@ export fn handover(host: Host, s: &Block, how: Ask) {
   atomic_exchange(Ask, address(s.go), how)
   host.wake(word = address(s.go), count = 1)
   for i in 0..10 {
-    if s.turn == .frame { return }
+    // The worker wrote `pending` and the new chain before it gave the turn back, and they are seen behind this.
+    if load_acquire(Turn, address(s.turn)) == .frame { return }
     let _ = host.wait(word = address(s.turn), expected = u32(Turn.worker), timeout = Pacer.timeout)
   }
 }

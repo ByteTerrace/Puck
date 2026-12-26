@@ -1,23 +1,23 @@
 /// A page of the web as Os. Its canvas is the window, which is there before the program and stays behind it. What the
-/// player does there the page tells ([WebHands]), and what it does for the player this asks of it (`spec/web.md` §5).
+/// player does there the page tells ([WebInput]), and what it does for the player this asks of it (`spec/web.md` §5).
 raw module Web implements Os
 import Devices
 import Stages
 import Texts
-import Typings
-import WebHands
-import Wishes
+import TextInput
+import WebInput
+import InputRequests
 
 foreign c {
   fn find(name: ptr) -> ptr
-  // Says which keys the page is to take from the browser: their names and places, each with a blank behind it. [wishes]
-  // is what the world wants of the player ([Wishes.Wishes.some]).
-  fn use_keys(names: ptr, count: u64, wishes: u32)
+  // Says which keys the page is to take from the browser: their names and places, each with a blank behind it.
+  // [requests] is what the world wants of the player ([InputRequests.Requests.some]).
+  fn use_keys(names: ptr, count: u64, requests: u32)
   // Says where somebody writes, in 1/65,535 of the picture: x and the height in the lower halves, y in the upper one.
   fn write_at(place: u32, height: u32)
-  // Has the motors of a pad go: the large and the small one, and those of its triggers, a byte for each.
-  fn feel(pad: u32, motors: u32)
-  // Writes up to [most] things that the player did, each a [WebHands.Heard], and returns how many. After them the page
+  // Has the motors of a gamepad go: the large and the small one, and those of its triggers, a byte for each.
+  fn rumble(gamepad: u32, motors: u32)
+  // Writes up to [most] things that the player did, each a [WebInput.Heard], and returns how many. After them the page
   // adds one to [bell] and wakes it as soon as there are more.
   fn take_events(to: ptr, most: u32, bell: ptr) -> u32
   // How many samples the page takes now, 0 while the browser lets it play nothing.
@@ -31,14 +31,14 @@ const most_heard: u32 = 32
 
 // What the thread keeps that has the window.
 struct Block {
-  take_events: ptr use_keys: ptr write_at: ptr feel: ptr
+  take_events: ptr use_keys: ptr write_at: ptr rumble: ptr
   bell: u32            // The page adds to it when the player does something,
   rung: u32            // and this is what it was before the last pump.
   has_more: bool       // Whether that pump left something.
-  wishes: u32          // What the program in the window wanted last, and where somebody wrote then.
-  writing: Typings.Writing
+  requests: u32        // What the program in the window wanted last, and where somebody wrote then.
+  writing: TextInput.Writing
   size: u64
-  hands: WebHands.Hands
+  told: WebInput.State
 }
 
 // The function of the page that finds the others.
@@ -57,21 +57,21 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
   w.take_events = find(at = all, name = "take_events")
   w.use_keys = find(at = all, name = "use_keys")
   w.write_at = find(at = all, name = "write_at")
-  w.feel = find(at = all, name = "feel")
+  w.rumble = find(at = all, name = "rumble")
   w.tell_keys(0)
   return true
 }
 
-// Has the page take the keys that a program with these wishes uses.
-positional fn tell_keys(w: &Block, wishes: u32) {
+// Has the page take the keys that a program with these requests uses.
+positional fn tell_keys(w: &Block, requests: u32) {
   let names = stack(Texts.Writer(to = stack([u8; 2048])))
-  WebHands.names(wishes = wishes, w = &names)
-  use_keys(at = w.use_keys, names = address(names.to), count = names.used, wishes = wishes)
+  WebInput.names(requests = requests, w = &names)
+  use_keys(at = w.use_keys, names = address(names.to), count = names.used, requests = requests)
 }
 
 // The page writes what it tells by these places, and all that is kept has room in the window.
 example {
-  let heard = stack([WebHands.Heard; 2])
+  let heard = stack([WebInput.Heard; 2])
   address(heard[0].x) == address(heard) + 16 and address(heard[0].device) == address(heard) + 36
   address(heard[1]) == address(heard) + 40
   let kept = stack([Block; 2])
@@ -80,12 +80,12 @@ example {
 
 export fn surface(host: Host, os: &[u8; 65536], instance: ptr, gipa: ptr) -> u64? { return none }
 
-export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
+export fn pump(host: Host, os: &[u8; 65536], ring: ptr, requests: ptr) -> bool {
   let w = &Block(address(os))
   let to = &Devices.Ring(ring)
-  if wishes != null { w.follow(&Wishes.Wishes(wishes)) }
+  if requests != null { w.follow(&InputRequests.Requests(requests)) }
   w.rung = atomic_add(u32, address(w.bell), 0)
-  let all = stack([WebHands.Heard; most_heard])
+  let all = stack([WebInput.Heard; most_heard])
   let count = min(
     take_events(at = w.take_events, to = address(all), most = most_heard, bell = address(w.bell)),
     most_heard,
@@ -95,33 +95,33 @@ export fn pump(host: Host, os: &[u8; 65536], ring: ptr, wishes: ptr) -> bool {
   for k in 0..count {
     let one = all[k]
     if one.sort == .size { w.size = (u64(max(one.x, 0)) << 32) | u64(max(one.y, 0)) }
-    w.hands.hear(one, &to, to.time_at(now))
+    w.told.hear(one, &to, to.time_at(now))
   }
-  if wishes == null { return count != 0 }
-  for k in 0u32..WebHands.pads_most {
-    if not w.hands.next_feel(k, &Wishes.Wishes(wishes), now) { continue }
-    let it = w.hands.feels[k]
+  if requests == null { return count != 0 }
+  for k in 0u32..WebInput.gamepads_most {
+    if not w.told.next_haptics(k, &InputRequests.Requests(requests), now) { continue }
+    let it = w.told.haptics[k]
     let motors = it.low | (u32(it.high) << 8) | (u32(it.left) << 16) | (u32(it.right) << 24)
-    feel(at = w.feel, pad = k, motors = motors)
+    rumble(at = w.rumble, gamepad = k, motors = motors)
   }
   return count != 0
 }
 
-// Tells the page what is wished, if that is something else than before.
-positional fn follow(w: &Block, wishes: &Wishes.Wishes) {
-  let some = Wishes.wished(&wishes)
-  if w.wishes != some {
-    w.wishes = some
+// Tells the page what is asked for, if that is something else than before.
+positional fn follow(w: &Block, requests: &InputRequests.Requests) {
+  let some = InputRequests.requested(&requests)
+  if w.requests != some {
+    w.requests = some
     w.tell_keys(some)
   }
-  let writing = wishes.writing
-  if some & Wishes.text == 0 or writing == w.writing { return }
+  let writing = requests.writing
+  if some & InputRequests.text == 0 or writing == w.writing { return }
   w.writing = writing
   write_at(at = w.write_at, place = (u32(writing.y) << 16) | writing.x, height = writing.height)
 }
 
-// The page wakes this when something happens. So it is not asked in between, as other systems are for the pads, and only
-// what the program wishes can change without a word.
+// The page wakes this when something happens. So it is not asked in between, as other systems are for the gamepads, and
+// only what the program asks for can change without a word.
 export fn rest(host: Host, os: &[u8; 65536]) {
   let w = &Block(address(os))
   if w.has_more { return }

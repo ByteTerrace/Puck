@@ -86,6 +86,7 @@ positional fn same_shape(m: &Pir.Module, x: u32, n: &Pir.Module, y: u32) -> bool
   let a = m.shapes.get(x) else { return false }
   let b = n.shapes.get(y) else { return false }
   if a.type != b.type or a.count != b.count or a.align != b.align or a.parts.count != b.parts.count { return false }
+  if a.secret != b.secret { return false }
   if a.each != 0 and not (same_shape(&m, a.each, &n, b.each) else false) { return false }
   if a.each == 0 and b.each != 0 { return false }
   let first = a.parts.each(m.parts.used())
@@ -107,6 +108,7 @@ positional fn bare(m: &Pir.Module, step: Pir.Step) -> Pir.Step {
   s.mark = 0
   s.mean = 0
   s.wrong = 0
+  s.spread = Pir.Spread()
   s.shape = 0
   s.symbol = 0
   if step.member != 0 {
@@ -156,8 +158,13 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
     let q = y.params[k] else { return false }
     if p.holds != q.holds
         or p.times != q.times
+        or p.top != q.top
+        or p.second_top != q.second_top
+        or p.ends != q.ends
+        or p.secret != q.secret
         or not same_binding(&m, p.binding, &n, q.binding)
-        or not (same_shape(&m, p.behind, &n, q.behind) else false) {
+        or not (same_shape(&m, p.behind, &n, q.behind) else false)
+        or not (same_shape(&m, p.hides, &n, q.hides) else false) {
       return false
     }
   }
@@ -165,6 +172,7 @@ export positional fn same_body(m: &Pir.Module, a: &Known, i: u32, n: &Pir.Module
   for k in 0..length(gives) {
     let p = f.gives.each(m.outcomes.used())[k] else { return false }
     if p.type != gives[k].type or not same_binding(&m, p.binding, &n, gives[k].binding) { return false }
+    if p.secret != gives[k].secret or not (same_shape(&m, p.hides, &n, gives[k].hides) else false) { return false }
   }
   let opens = g.takes.each(n.openings.used())
   for k in 0..length(opens) {

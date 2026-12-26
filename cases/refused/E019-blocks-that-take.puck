@@ -1,0 +1,65 @@
+// What a block takes is over where the function that runs it goes back to a mark that it made itself before.
+module Bad
+import Arenas
+struct D { v: [u8] n: u64 }
+fn around(a: &Arenas.Arena, n: u32, do: fn()) {
+  let m = a.mark()
+  for _ in 0..n {
+    do()
+    a.reset(m)
+  }
+}
+fn passes(a: &Arenas.Arena, n: u32, do: fn()) { around(a = &a, n = n, do = do) }
+fn wraps(a: &Arenas.Arena, n: u32, do: fn()) { around(a = &a, n = n, do = () { do() }) }
+fn zero(a: &Arenas.Arena, n: u32, do: fn()) { for _ in 0..n { do() a.reset(0) } }
+fn some(a: &Arenas.Arena, n: u32, do: fn()) {
+  let m = a.mark()
+  do()
+  if n > 3 { a.reset(m) }
+}
+fn reads(a: &Arenas.Arena, d: &D, do: fn()) -> u8 {
+  let m = a.mark()
+  do()
+  a.reset(m)
+  return d.v[0] else 0
+}
+fn zero_first(a: &Arenas.Arena, n: u32, do: fn()) { a.reset(0) passes(a = &a, n = n, do = do) }
+fn b1(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  passes(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  return d.v[0] else 0  // says E019
+}
+fn b2(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  wraps(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  return d.v[0] else 0  // says E019
+}
+fn b3(a: &Arenas.Arena, d: &D, n: u32) {
+  zero(a = &a, n = n, do = () {
+    d.n = u64(d.v[0] else 0)  // says E019
+    d.v = room([u8; 4], &a.source) else []
+  })
+}
+fn b4(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  some(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  return d.v[0] else 0  // says E019
+}
+fn b5(a: &Arenas.Arena, d: &D) -> u8 {
+  return reads(a = &a, d = &d, do = () { d.v = room([u8; 4], &a.source) else [] })  // says E019
+}
+fn b6(a: &Arenas.Arena, n: u32) -> u64 {
+  let v = room([u8; 4], &a.source) else { return 0 }
+  var s: u64 = 0
+  zero_first(a = &a, n = n, do = () { s = u64(v[0]) })  // says E019
+  return s
+}
+fn b7(a: &Arenas.Arena, d: &D, n: u32) {
+  wraps(a = &a, n = n, do = () {
+    d.n = u64(d.v[0] else 0)  // says E019
+    d.v = room([u8; 4], &a.source) else []
+  })
+}
+fn b8(a: &Arenas.Arena, d: &D, n: u32) {
+  passes(a = &a, n = n, do = () {
+    d.n = u64(d.v[0] else 0)  // says E019
+    d.v = room([u8; 4], &a.source) else []
+  })
+}

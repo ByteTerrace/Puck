@@ -1,6 +1,6 @@
 /// Signs the visitor of a page in and puts what they typed into a container, as them. [index.html](index.html) runs it,
 /// with the names of the account in its first lines.
-raw module PageUpload takes Arenas, AzureBlobs, AzureSignatures, Bytes, Cpu, Credentials, Entra, Exchanges, Faults, Gates, Heaps, Jobs, Jwts, Memory, Os, PageSide, Pages, Pkce, Secrets, Storage, Surroundings, Wires
+raw module PageUpload takes Arenas, AzureBlobs, AzureSignatures, Bytes, Cpu, Credentials, Entra, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, Memory, Os, PageSide, Pages, Pkce, Secrets, Storage, Surroundings
 import AzureBlobs
 import Credentials
 import Entra

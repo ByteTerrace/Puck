@@ -255,10 +255,10 @@ positional fn draw(d: &Dice, w: &Texts.Writer, errs: u32 in 1..=1000) {
   }
 }
 
-// What each way of reading says of [text] is what the grammar says.
+// What each way of reading says of [text] is what the grammar says, which takes a name twice.
 positional fn agrees(text: [u8], most_deep: u32 in 0..=64) -> bool {
   let is_right = is_json(text = text, most_deep = most_deep)
-  let r = stack(Json.Reader(text = text, most_deep = most_deep))
+  let r = stack(Json.Reader(text = text, allows = .repeated_names, most_deep = most_deep))
   if r.check() != is_right { return false }
   // A fault has a place in the text and words.
   if not is_right { return r.fault_at <= length(text) and r.message(stack([u8; 200])) != "" }

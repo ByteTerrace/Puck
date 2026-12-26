@@ -194,7 +194,7 @@ property(random: [u8; size_of_bytes * most_tried], n: u32 in 0..=most_tried, bro
   let is_whole = version_4_all(&row[0..n], bytes)
   is_whole == (broken >= n)
   for i in 0..most_tried {
-    let own = if not is_whole then empty else version_4(bytes[size_of_bytes * i..][0..size_of_bytes]) else empty
+    let own = if not is_whole then empty else (version_4(bytes[size_of_bytes * i..][0..size_of_bytes]) else empty)
     row[i] == (if i < n then own else last)
     not is_whole or i >= n or (row[i] != empty and is_version_4(row[i]))
   }

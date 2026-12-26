@@ -1,0 +1,37 @@
+// Where a struct has its supply opened by one function, the others know over what it is.
+raw module Opened
+import Arenas
+import Heaps
+import Lists
+import Memory
+import Pages
+import Supplies
+
+struct Desk { heap: Heaps.Heap arena: Arenas.Arena room: Supplies.Supply calm: Supplies.Supply list: Lists.List(u32) }
+
+export fn begin(d: &Desk, by: &Pages.System) {
+  d.heap.open(&by)
+  d.room.open(&d.heap.source)
+  d.calm.open(&d.arena.source)
+}
+
+export fn begin_only(d: &Desk) { d.room.open(&d.heap.source) }
+
+export fn later(d: &Desk) -> u32 {
+  let view = d.list.used()
+  d.room.push(&d.list, 1)
+  return view[0] else 0  // says E019
+}
+
+export fn right(d: &Desk) -> u32 {
+  let view = d.list.used()
+  d.calm.push(&d.list, 1)
+  return view[0] else 0
+}
+
+export fn both(d: &Desk, by: &Pages.System) -> u32 {
+  begin(d = &d, by = &by)
+  let view = d.list.used()
+  d.room.push(&d.list, 1)
+  return view[0] else 0  // says E019
+}

@@ -1,0 +1,6 @@
+// A comparison of two tags that leaves at the first difference tells how many bytes were right.
+module Tags
+fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
+  for i in 0..16 { if a[i] != b[i] { return false } }  // says SEC01
+  return true
+}

@@ -1,0 +1,27 @@
+/// A call on `(a else b)` may give none like any other, and the `else` behind it is for that, also where the place asks
+/// for a view.
+module ElseBehindAnElse
+
+struct Piece { at: u32 = 0 count: u32 = 0 }
+
+positional fn part(of: Piece, text: [u8]) -> [u8]? { return text[of.at..u64(of.at) + of.count] else none }
+
+positional fn size_of(items: [T]) -> u64 where T in any { return length(items) }
+
+positional fn bytes_of(text: [u8]) -> u64 { return length(text) }
+
+fn either(all: [Piece], text: [u8], at: u32) -> u64 {
+  return bytes_of((all[at] else Piece(count = 1)).part(text) else "none")
+}
+
+fn first_of(all: [Piece], text: [u8], at: u32) -> u64 {
+  return size_of((all[at] else all[0] else Piece()).part(text) else "")
+}
+
+example {
+  let all = stack([Piece(at = 1, count = 2), Piece(at = 9, count = 1)])
+  either(all = all, text = "abc", at = 0) == 2
+  either(all = all, text = "abc", at = 1) == 4
+  either(all = all, text = "abc", at = 2) == 1
+  first_of(all = all, text = "abc", at = 5) == 2
+}

@@ -1,2 +1,3 @@
 module Words
-const if: u32 = 1
+const if: u32 = 1 // says S003
+// edits mend it

@@ -13,7 +13,9 @@ import Os
 import Texts
 import TrialCode
 import TrialPages
+import TrialPasses
 import TrialWeb
+import TwoRuns
 
 // How often the thread that looks does so, and for how many times one call may be there before it is ended. It counts
 // its looks and asks no clock, so a computer that slept has not used up the time.
@@ -96,14 +98,23 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     windows = Os.system == "win",
     native = not is_page,
     steps = 0,
+    invites = false,
     web = null,
+    passes = null,
     answers = Answered.told(asked()),
+    traces = if is_page or not Faults.steps_alone() then 0 else most_steps,
+    asks = if is_page or not Faults.steps_alone() then null else address(answer),
   )
   return true
 }
 
-// How many instructions of a call run one at a time.
+// How many instructions of a call run one at a time. As many are written down of a call that is compared with another
+// one ([TwoRuns]): the system takes a few µs to stop behind each, so a call that goes on for longer is compared up to
+// here.
 const most_steps: u64 = 20000
+
+// What [Faults] writes down of an instruction is what [TwoRuns] reads.
+example { Faults.record_bytes == 8 * TwoRuns.record_words }
 
 // Leaves 7 below the stack pointer and gives back what is there two instructions later.
 const probe: [u8] = [
@@ -161,6 +172,11 @@ fn asked() -> Answered.Answers {
 // [host] does not lead here, so nothing that is kept of machine code follows from it.
 fn make_web(work: ptr, told: ptr) -> u32 { return TrialWeb.make(work, told) }
 
+fn make_passed(work: ptr, told: ptr) -> u32 { return TrialPasses.make(work, told) }
+
+/// Has [to] run what the passes make of the blocks in the interpreter too.
+export fn try_passes(to: &TrialCode.Host) { if to.native { to.passes = address(make_passed) } }
+
 fn place(bytes: ptr, count: u64, executable: u64) -> ptr {
   let at = Os.reserve(bytes = count)
   if at == null { return null }
@@ -216,14 +232,41 @@ positional fn tell_stack(w: &Texts.Writer, fault: &Faults.Call, low: u64, high: 
   return true
 }
 
+// Does what a block asks of whoever tries it ([TrialCode.Asked]): the thread that calls this is in a call of [call],
+// and the code of that call made machine code of its own.
+fn answer(asked: ptr) {
+  let to = &view_from_pointer(&[TrialCode.Asked], asked, 1)[0]
+  match to.asks {
+    place { to.at = place(bytes = to.code, count = to.count, executable = to.count) }
+    release { if to.at != null { release(copy = to.at) } }
+    run {
+      let into = stack(Faults.Recorded(to = to.records, room = to.room, count = 0))
+      let gave: u64? = Faults.run_inside(
+        thread = Os.thread_id(),
+        target = to.at + to.enters,
+        a = to.given[0],
+        b = to.given[1],
+        c = to.given[2],
+        d = to.given[3],
+        count = to.room,
+        into = address(into),
+      )
+      to.recorded = into.count
+      to.returned = gave != none
+      to.gave = gave else 0
+    }
+  }
+}
+
 fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
   let to = &view_from_pointer(&[TrialCode.Ended], ended, 1)[0]
   let seat = to.seat % Faults.ranges
   let s = &Seat(seat_at(seat))
+  let into = stack(Faults.Recorded)
   let needed = if to.steps == 0 or to.stack == 0 then to.stack else sat(to.stack + step_stack)
   if to.is_first or needed >= s.laid { let _ = lay_stack(&s, needed) }
   to.is_first = false
-  let high = if s.laid == 0 then 0 else u64(s.space) + (space_bytes - behind_stack) else 0
+  let high = if s.laid == 0 then 0 else (u64(s.space) + (space_bytes - behind_stack) else 0)
   let low = sat(high - s.laid)
   // The other thread may end the call after the one that it meant. That is then made again.
   for _ in 0..100 {
@@ -231,6 +274,10 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     atomic_exchange(u32, address(s.number), number)
     atomic_exchange(u32, address(s.busy), 1)
     let is_stepped = to.steps != 0 and Faults.step(place = seat, count = to.steps)
+    if is_stepped and to.records != null {
+      into = Faults.Recorded(to = to.records, room = to.steps, count = 0)
+      Faults.record(place = seat, into = address(into))
+    }
     let made: u32? = Faults.run_trial(
       place = seat,
       thread = Os.thread_id(),
@@ -242,6 +289,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     )
     atomic_exchange(u32, address(s.busy), 0)
     let fault = &Faults.Call(Faults.last(place = seat))
+    to.recorded = into.count
     to.is_cut = is_stepped and made != none and fault.left == 0
     if let there = made { return there }
     if fault.cause == .thread {

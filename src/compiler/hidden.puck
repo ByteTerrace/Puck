@@ -1,0 +1,158 @@
+/// Where the secrets of a function lie (`spec/secrets.md`): which bytes of a shape are secret, and whether a function
+/// has to do with secrets at all. A function without any is compiled as if there were none in the language: every pass
+/// and every check that knows of secrets asks first whether a function has any ([is_signed]).
+///
+/// A parameter, a result and a buffer of the frame say how secrets lie behind them by a shape whose leaves are secret
+/// or not ([Pir.Shape.secret]). [ranges] turns such a shape into the bytes that it hides.
+module Hidden
+import Arenas
+import Lists
+import Pir
+import Supplies
+
+/// Secret bytes: from [from] up to [to], which is not one of them.
+export struct Range { from: u64 to: u64 }
+
+/// How much of something is secret.
+export enum Much: u8 { nothing = 0 some = 1 all = 2 }
+
+// How long a shape is, and what it lies on a multiple of.
+struct Extent { bytes: u64 = 0 align: u64 = 1 }
+
+// The elements of an array up to which each gets ranges of its own. A longer one of elements with public parts counts
+// as secret from its first secret byte to its last.
+const most_each: u32 = 4096
+
+positional fn up(bytes: u64, align: u64) -> u64 {
+  let to = max(align, 1)
+  let rest = bytes % to
+  return if rest == 0 then bytes else sat(bytes + (to - rest))
+}
+
+// The size of the shape [number], as the layout of state has it (`spec/layout.md` §2).
+positional fn extent(m: &Pir.Module, number: u32) -> Extent depth 64 bound 1 << 20 {
+  let shape = m.shapes.get(number) else { return Extent() }
+  if shape.type.kind != .none {
+    let bytes: u64 = shape.type.kind.bytes()
+    return Extent(bytes = bytes * max(shape.type.lanes, 1), align = max(bytes, 1))
+  }
+  if shape.each != 0 {
+    let each = extent(&m, shape.each)
+    return Extent(bytes = sat(max(up(each.bytes, each.align), 1) * shape.count), align = each.align)
+  }
+  var made = Extent(align = max(shape.align, 1))
+  for part in shape.parts.each(m.parts.used()) {
+    let one = extent(&m, part)
+    made.bytes = sat(up(made.bytes, one.align) + one.bytes)
+    made.align = max(made.align, one.align)
+  }
+  made.bytes = up(made.bytes, made.align)
+  return made
+}
+
+/// The bytes of the shape [number] of [m].
+export positional fn bytes(m: &Pir.Module, number: u32) -> u64 { return extent(&m, number).bytes }
+
+// Puts the bytes `from..to` behind [list], as part of the last range there if they touch it.
+positional fn put(room: &Supplies.Supply, list: &Lists.List(Range), from: u64, to: u64) {
+  if from >= to { return }
+  if let last = &list.used()[u64(list.count) - 1] {
+    if last.to == from {
+      last.to = to
+      return
+    }
+  }
+  room.push(&list, Range(from = from, to = to))
+}
+
+/// Puts the secret bytes of the shape [number] of [m], which begins at the byte [at], behind [to], in their order.
+/// Those that touch each other are one range.
+export positional fn ranges(
+  m: &Pir.Module,
+  room: &Supplies.Supply,
+  number: u32,
+  at: u64,
+  to: &Lists.List(Range),
+) depth 64 bound 1 << 20 {
+  let shape = m.shapes.get(number) else { return }
+  if number == 0 { return }
+  if shape.type.kind != .none {
+    if shape.secret { put(&room, &to, at, sat(at + extent(&m, number).bytes)) }
+    return
+  }
+  if shape.each != 0 {
+    let each = extent(&m, shape.each)
+    let stride = max(up(each.bytes, each.align), 1)
+    let much = much(&m, shape.each)
+    if much == .nothing { return }
+    if much == .all or shape.count > most_each {
+      put(&room, &to, at, sat(at + sat(stride * shape.count)))
+      return
+    }
+    for k in 0..shape.count { ranges(&m, &room, shape.each, sat(at + sat(stride * k)), &to) }
+    return
+  }
+  var here = at
+  for part in shape.parts.each(m.parts.used()) {
+    let one = extent(&m, part)
+    here = sat(at + up(here - at, one.align))
+    ranges(&m, &room, part, here, &to)
+    here = sat(here + one.bytes)
+  }
+}
+
+/// How much of the shape [number] of [m] is secret. Bytes that no part has, between two parts, count for neither.
+export positional fn much(m: &Pir.Module, number: u32) -> Much depth 64 bound 1 << 20 {
+  let shape = m.shapes.get(number) else { return .nothing }
+  if number == 0 { return .nothing }
+  if shape.type.kind != .none { return if shape.secret then .all else .nothing }
+  if shape.each != 0 { return much(&m, shape.each) }
+  var some = false
+  var every = true
+  for part in shape.parts.each(m.parts.used()) {
+    let one = much(&m, part)
+    some = some or one != .nothing
+    every = every and one == .all
+  }
+  return if not some then .nothing else if every then .all else .some
+}
+
+/// Whether [f] says in what it takes and gives that it has to do with a secret.
+export positional fn is_signed(m: &Pir.Module, f: Pir.Function) -> bool {
+  return any(for one in f.params.each(m.params.used()) { one.secret or one.hides != 0 })
+      or any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+}
+
+/// The same of [e], a function of another module whose code is not here: its interface says it.
+export positional fn is_signed_outside(e: Pir.External) -> bool { return e.params.count != 0 or e.outcomes.count != 0 }
+
+// The secret bytes of a struct of eight secret words, two public numbers and 64 secret bytes, as a hasher is one.
+fn of_hasher(to: &Lists.List(Range)) -> Much {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  let m = stack(Pir.Module)
+  var found = Much.nothing
+  let fits = room.run(from = &arena.source, work = () {
+    let from = &arena.source
+    let word = m.shape(like = Pir.Shape(type = Pir.single(kind = .u32), secret = true), parts = [], from = &from) else 0
+    let byte = m.shape(like = Pir.Shape(type = Pir.single(kind = .u8), secret = true), parts = [], from = &from) else 0
+    let words = m.shape(like = Pir.Shape(each = word, count = 8), parts = [], from = &from) else 0
+    let total = m.shape(like = Pir.Shape(type = Pir.single(kind = .u64)), parts = [], from = &from) else 0
+    let count = m.shape(like = Pir.Shape(type = Pir.single(kind = .u32)), parts = [], from = &from) else 0
+    let block = m.shape(like = Pir.Shape(each = byte, count = 64), parts = [], from = &from) else 0
+    let all = m.shape(like = Pir.Shape(align = 1), parts = [words, total, count, block], from = &from) else 0
+    let own = stack(Lists.List(Range))
+    ranges(&m, &room, all, 0, &own)
+    for one in own.used() { let _ = to.push(one) }
+    found = if bytes(&m, all) == 112 and much(&m, words) == .all and much(&m, total) == .nothing then much(&m, all)
+        else .nothing
+  })
+  return if fits then found else .nothing
+}
+
+example {
+  let list = stack(Lists.List(memory = stack([Range; 8])))
+  of_hasher(to = &list) == .some
+  list.used() == stack([Range(from = 0, to = 32), Range(from = 44, to = 108)])
+}

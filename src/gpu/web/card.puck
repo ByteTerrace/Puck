@@ -8,7 +8,7 @@
 raw module WebCard implements Cards
 import FramePrograms
 import Integers
-import PresentSlots
+import PresentBuffers
 import Refusals
 import Texts
 
@@ -86,7 +86,7 @@ export fn room() -> u32 in 0..=1 << 30 { return size(Block) + most_shown }
 export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   let b = &Block(card)
   let all = host.sym(library = "page", symbol = "find")
-  if all == null { return u32(Refusals.Why.no_gpu) }
+  if all == null { return u32(Refusals.Why.no_web_gpu) }
   b.page = Page(
     program = find(at = all, name = "program"),
     pipeline = find(at = all, name = "pipeline"),
@@ -97,7 +97,7 @@ export fn open(host: Host, card: ptr, os: &[u8; 65536], free: bool) -> u32 {
   )
   let has = begin_card(at = find(at = all, name = "begin"))
   b.blind = has == 2
-  return u32(if has == 0 then Refusals.Why.no_gpu else .none)
+  return u32(if has == 0 then Refusals.Why.no_web_gpu else .none)
 }
 
 export fn draws(card: ptr) -> bool { return not Block(card).blind }
@@ -150,7 +150,7 @@ positional fn take(p: &Prepared, host: Host, page: Page, which: u32, program: pt
   begin_program(
     at = page.program,
     which = which,
-    shown = PresentSlots.half(count = p.fields) + p.fields,
+    shown = PresentBuffers.half_bytes(count = p.fields) + p.fields,
     work = u64(needs.words) * 4,
   )
   for i in 0..p.passes {
@@ -199,8 +199,8 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
   let b = &Block(card)
   let p = &b.programs[which & 1]
   if p.program == null { return 0 }
-  let copy = stack(PresentSlots.Copied)
-  PresentSlots.copy_covering(
+  let copy = stack(PresentBuffers.Copied)
+  PresentBuffers.copy_for_time(
     region = region,
     schema = p.schema,
     count = p.fields,
@@ -209,7 +209,7 @@ export fn draw(host: Host, card: ptr, which: u32, region: ptr, at: u64) -> u64 {
     found = &copy,
   )
   let is_whole = copy.read == .whole
-  let half = PresentSlots.half(count = p.fields)
+  let half = PresentBuffers.half_bytes(count = p.fields)
   let from = wrap(copy.tick << 16)
   let alpha = u32(min(sat(at - from), 65536))
   var count: u32 in 0..=2 * FramePrograms.most_passes = 0
@@ -261,6 +261,12 @@ export fn show(host: Host, card: ptr) -> bool {
   wrap(b.busy += sat(host.now_ns() - b.began))
   return true
 }
+
+// The page has no way to ask for the pixels yet, and nobody opens a console there.
+export fn begin_still(host: Host, card: ptr) -> bool { return false }
+export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 { return 2 }
+export fn read_still(card: ptr, out: &[u64; 4]) { out[0] = 0 }
+export fn end_still(host: Host, card: ptr) { }
 
 // How long the card takes for a pass a browser tells only coarsely, if at all.
 export fn tell(host: Host, card: ptr, which: u32) {

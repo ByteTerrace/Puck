@@ -380,7 +380,10 @@ export positional fn add(c: &Checking.Checking, q: &Query, value: Checking.Found
     none, all, first, position { return value }
     less, more {
       let is_first = Numbers.joined(&c, .complement, q.seen, Checking.Found())
-      let own = Operators.held(&c, value)
+      // The answer reads it too, so that the question takes it as it is stored and not as the formula that it was.
+      var own = Operators.held(&c, value)
+      own.is_formula = false
+      own.fresh = false
       let cmp: Pir.Op = if q.way == .less then .less else .greater
       let is_nearer = if kind.is_fixed() then Fixed.compared(&c, cmp, own, q.into, q.node)
           else Numbers.compared(&c, cmp, own, q.into, q.node)

@@ -12,7 +12,6 @@ module Octaves
 import Lattices
 import Noise
 import Perlin
-import Vectors
 
 /// The most octaves. The cells of the last are 2^15 times as fine as the first ones.
 export const most = 16

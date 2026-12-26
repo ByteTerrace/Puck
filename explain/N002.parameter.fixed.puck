@@ -1,1 +1,2 @@
-module M fn f(a: u8, b: u8) {}
+module M
+fn f(a: u8, b: u8) { }

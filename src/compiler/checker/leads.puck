@@ -22,6 +22,8 @@ export positional fn before(c: &Checking.Checking, node: u32) -> u32 { return ne
 positional fn nested_before(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound Views.most {
   let kind = c.kind(node)
   if kind == .Group and c.count(node) == 1 { return before(&c, c.part(node, 0)) }
+  // The last value of `a else b` says what comes out.
+  if kind == .Instead { return before(&c, c.part(node, 1)) }
   let what = if kind == .Name or kind == .Select then c.meant(node) else Checking.Meaning()
   if what.means == .local { return (c.locals.get(what.at) else Checking.Local()).type }
   if what.means == .constant { return (c.constants.get(what.at) else Checking.Constant()).type.type }

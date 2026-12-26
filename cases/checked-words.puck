@@ -156,7 +156,7 @@ fn nested_words_right(a: T, b: T, c: T) -> bool where T in u8, u32, i32, u64, i6
   return is_right(made = sum_of_product(a = a, b = b, c = c), whole = wrap(x * y + c))
       and is_right(made = sum_in_product(a = a, b = b), whole = wrap(x * (y + 1)))
       and is_right(made = as_u32(a = a, b = b), whole = at)
-      and read(all = all, a = a, b = b) == (if at < 0 or at > 3 then 77 else all[whole] else 77)
+      and read(all = all, a = a, b = b) == (if at < 0 or at > 3 then 77 else (all[whole] else 77))
 }
 
 property(a: u8, b: u8, first: u8, second: u8, third: u8, way: u32 in 0..4) {

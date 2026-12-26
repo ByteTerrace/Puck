@@ -1,5 +1,6 @@
 interface Dice {
   fn roll(seed: u32) -> u32
 }
-module Fair implements Die
+module Fair implements Die  // says N015
 export fn roll(seed: u32) -> u32 { return seed }
+// edits mend it

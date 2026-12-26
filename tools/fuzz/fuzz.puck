@@ -1,8 +1,8 @@
 /// `fuzz`: programs that chance makes, each with the answer that it has to give, to try a compiler with. See the
 /// [README](README.md).
 ///
-///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
-raw module Fuzz takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Judging, Memory, Os, Pages, Shell
+///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
+raw module Fuzz takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Verdicts, Memory, Os, Pages, Shell
 import Arenas
 import ChoicePrograms
 import ClosingPrograms
@@ -10,7 +10,7 @@ import Decisions
 import EdgePrograms
 import FieldPrograms
 import FloatPrograms
-import Judging
+import Verdicts
 import Lists
 import MachinePrograms
 import NumberPrograms
@@ -30,11 +30,11 @@ import Xxh128
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
 const usage: [u8] = """
-fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
+fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
 
 Draws <n> programs of <kind> from the seed <s> and writes them under <dir>/<kind>-<s> (out/fuzz). The same seed
 gives the same bytes on each system. With --puckc that compiler checks them, and what it gets wrong is told. With --web
-it runs them as WebAssembly too, and with --scribble as `check` does it. --only draws the program <k> alone, and --shrink then makes it as small as it can while
+it runs them as WebAssembly too, and with --invited and --scribble as `check` does it. --only draws the program <k> alone, and --shrink then makes it as small as it can while
 the compiler fails in the same way.
 
 structs   Whole structs of many shapes: copied, changed, swapped, chosen, lent, in rows, optional and in enums.
@@ -142,6 +142,14 @@ positional fn understood(m: &Shell.Shell, wish: &Wish) -> bool {
     }
     if word == "--web" {
       wish.words = m.room.joined([wish.words, "--web\0"])
+      continue
+    }
+    if word == "--passes" {
+      wish.words = m.room.joined([wish.words, "--passes\0"])
+      continue
+    }
+    if word == "--invited" {
+      wish.words = m.room.joined([wish.words, "--invited\0"])
       continue
     }
     if word == "--scribble" {
@@ -335,12 +343,12 @@ positional fn clear(m: &Shell.Shell, folder: [u8]) {
   for file in files.used() { if Texts.ends_with(text = file.text, end = ".puck") { Shell.remove(file.text) } }
 }
 
-positional fn tell(path: [u8], verdict: &Judging.Verdict) {
+positional fn tell(path: [u8], verdict: &Verdicts.Verdict) {
   Shell.say(Paths.name_of(path))
   Shell.say(": ")
-  if Judging.is_whole(&verdict) {
+  if Verdicts.is_whole(&verdict) {
     Shell.say(if verdict.line == "" then "the compiler says no reason" else verdict.line)
-  } else if verdict.code == Judging.broken {
+  } else if verdict.code == Verdicts.broken {
     Shell.say("the compiler did not come to its end")
   } else {
     Shell.say("the compiler ends with the code ")
@@ -354,27 +362,32 @@ positional fn tell(path: [u8], verdict: &Judging.Verdict) {
 positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 {
   let said = m.room.joined([wish.out, "/said.txt"])
   let alone = m.room.joined([wish.out, "/alone.txt"])
-  let all = stack(Judging.Verdict)
-  let one = stack(Judging.Verdict)
-  let _ = Judging.check(&m, wish.puckc, m.room.joined([wish.words, "--each\0"]), wish.out, said, &all)
+  let all = stack(Verdicts.Verdict)
+  let one = stack(Verdicts.Verdict)
+  let _ = Verdicts.check(&m, wish.puckc, m.room.joined([wish.words, "--each\0"]), wish.out, said, &all)
   let text = m.read(said) else ""
   var wrong: u32 = 0
-  if Judging.is_whole(&all) and text != "" {
+  if Verdicts.is_whole(&all) and text != "" {
     let files = stack(Lists.List(Shell.Path))
-    Judging.told(&m, text, &files)
+    Verdicts.told(&m, text, &files)
+    var refused: u32 = 0
     for file in files.used() {
-      if Judging.check(&m, wish.puckc, wish.words, m.whole(file.text), alone, &one) {
+      if Verdicts.may_say(m.read(file.text) else "", Verdicts.word_of(Verdicts.told_of(text, file.text))) {
+        refused = sat(refused + 1)
+        continue
+      }
+      if Verdicts.check(&m, wish.puckc, wish.words, m.whole(file.text), alone, &one) {
         // The compiler stopped on it, which can be for want of memory where many run at a time.
         Shell.say(Paths.name_of(file.text))
         Shell.say(": right alone, but not among the others: ")
-        Shell.say(Judging.told_of(text, file.text))
+        Shell.say(Verdicts.told_of(text, file.text))
         Shell.say("\n")
       } else {
         tell(file.text, &one)
       }
       wrong = sat(wrong + 1)
     }
-    if wrong == 0 and not Judging.is_right(&all) {
+    if wrong == 0 and refused == 0 and not Verdicts.is_right(&all) {
       Shell.say(text)
       wrong = 1
     }
@@ -382,7 +395,8 @@ positional fn judged(m: &Shell.Shell, wish: &Wish, first: u32, end: u32) -> u32 
     Shell.say("the compiler did not get through all programs, so each is checked by itself\n")
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-      if Judging.check(&m, wish.puckc, wish.words, path, alone, &one) { continue }
+      if Verdicts.check(&m, wish.puckc, wish.words, path, alone, &one) { continue }
+      if Verdicts.may_say(m.read(path) else "", one.word) { continue }
       tell(path, &one)
       wrong = sat(wrong + 1)
     }
@@ -401,9 +415,9 @@ positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
   let said = m.room.joined([wish.out, "/said.txt"])
   let whole = m.room.joined([name_of(&m, &wish, wish.only), ".puck"])
   let small = m.room.joined([name_of(&m, &wish, wish.only), "-small.puck"])
-  let before = stack(Judging.Verdict)
-  let after = stack(Judging.Verdict)
-  if Judging.check(&m, wish.puckc, wish.words, whole, said, &before) {
+  let before = stack(Verdicts.Verdict)
+  let after = stack(Verdicts.Verdict)
+  if Verdicts.check(&m, wish.puckc, wish.words, whole, said, &before) {
     Shell.say("the compiler gets it right, so there is nothing to make smaller\n")
     return 1
   }
@@ -418,15 +432,15 @@ positional fn shrunk(m: &Shell.Shell, wish: &Wish, desk: &Desk) -> u32 {
     let size = length(text)
     let is_found = best.is_smaller(&desk.drawn, size)
         and m.replace(small, text)
-        and not Judging.check(&m, wish.puckc, wish.words, small, said, &after)
-        and Judging.is_same(&after, &before)
+        and not Verdicts.check(&m, wish.puckc, wish.words, small, said, &after)
+        and Verdicts.is_same(&after, &before)
     if is_found then size else 0
   })
   desk.begin()
   desk.drawn.begin_again(desk.room, best.given.used())
   let text = draw(&desk, wish.kind.kind)
   if not m.replace(small, text) { return unwritten(&m, small) }
-  let _ = Judging.check(&m, wish.puckc, wish.words, small, said, &after)
+  let _ = Verdicts.check(&m, wish.puckc, wish.words, small, said, &after)
   tell(small, &after)
   Shell.say_number(from)
   Shell.say(" bytes became ")

@@ -3,9 +3,12 @@
 ///
 ///     let text = Base64.encode(bytes = digest, to = &room, form = .plain) else { return false }
 ///     let bytes = Base64.decode(text = text, to = &room, form = .plain) else { return false }
+///     let count = Base64.decode_secret(text = letters, to = &key, form = .plain) else { return false }
 ///
-/// Keys and tokens go through here. So no jump and no address hangs on the value of a byte, only on how many there are,
-/// and on whether the text is one at all.
+/// A key goes through [encode_secret] and [decode_secret], whose bytes and letters are `secret` by their types. There
+/// the compiler holds the code to it that no jump and no address hangs on the value of a byte, only on how many there
+/// are, and whether a text is one at all is told once, when all of it was looked at. [encode] and [decode] are for what
+/// all may read: [decode] stops where it finds a byte that is no letter.
 module Base64
 
 /// Which alphabet: `plain` has `+` and `/` and fills up with `=`, `url` has `-` and `_` and does not.
@@ -54,12 +57,56 @@ positional fn six_of(c: u32 in 0..=255, form: Form) -> u32 {
       | (~known & 0x100)
 }
 
+// How many bytes a turn takes, and the letters for them. It reads one word past the third, so a turn needs two bytes more.
+const bytes_per_turn: u64 = 24
+const letters_per_turn: u64 = 32
+
+// The six bits of each of the next 32 letters, a byte for each, from the first 24 of [bytes].
+fn split(bytes: [B; 26], to: &[B; 32]) where B in u8, secret u8 {
+  let four: u64x4 = (
+    load(u64, bytes[0..8]),
+    load(u64, bytes[6..14]),
+    load(u64, bytes[12..20]),
+    load(u64, bytes[18..26])
+  )
+  // Each half of a word gets three bytes, the first of them lowest, and then its four numbers a byte each.
+  let x = (four & u64x4(0xFFFFFF)) | ((four << 8) & u64x4(0x00FFFFFF00000000))
+  let first = (x >> 2) & u64x4(0x0000003F0000003F)
+  let second = ((x << 12) & u64x4(0x0000300000003000)) | ((x >> 4) & u64x4(0x00000F0000000F00))
+  let third = ((x << 10) & u64x4(0x003C0000003C0000)) | ((x >> 6) & u64x4(0x0003000000030000))
+  let fourth = (x << 8) & u64x4(0x3F0000003F000000)
+  store(secret_as(B, u64x4), to, first | second | third | fourth)
+}
+
+// The letters of 32 numbers below 64, all at once and by no table: each limit that a number reaches moves it on.
+fn letters(six: [B; 32], to: &[B; 32], form: Form) where B in u8, secret u8 {
+  let next_last: u8 = if form == .url then '-' else '+'
+  let last: u8 = if form == .url then '_' else '/'
+  for i in 0..32 {
+    let n = six[i]
+    let small: u8 = if n >= 26 then 'a' - 26 - 'A' else 0
+    let digit: u8 = if n >= 52 then wrap(u8('0' - 52 - ('a' - 26))) else 0
+    let one = wrap(n + 'A' + small + digit)
+    to[i] = if n == 62 then next_last else if n == 63 then last else one
+  }
+}
+
 /// Writes [bytes] as text to the front of [to] and returns it, or `none` if [to] is shorter than [encoded_length].
 export fn encode(bytes: [u8], to: &[u8], form: Form) -> [u8]? {
   let count = length(bytes)
   let size = encoded_length(count, form)
   if size > length(to) { return none }
-  for k in 0..(count + 2) / 3 {
+  var turns: u64 = 0
+  let six = stack([u8; 32])
+  while turns * bytes_per_turn + 26 <= count bound greatest(u32) {
+    let from = turns * bytes_per_turn
+    let at = turns * letters_per_turn
+    split(bytes = bytes[from..from + 26], to = &six)
+    let place = &to[at..at + 32] else { return none }
+    letters(six = six, to = &place, form = form)
+    turns += 1
+  }
+  for k in turns * 8..(count + 2) / 3 {
     let a: u32 = bytes[k * 3]
     let b: u32 = bytes[k * 3 + 1] else 0
     let c: u32 = bytes[k * 3 + 2] else 0
@@ -76,6 +123,53 @@ export fn encode(bytes: [u8], to: &[u8], form: Form) -> [u8]? {
   return to[0..size]
 }
 
+workload usual(n: u32 in 20..=60, seed: u64) {
+  let bytes = stack([u8; 60])
+  for i in 0..60 { bytes[i] = u8(hash(i, seed) >> 56) }
+  encode(bytes = bytes[0..n], to = &stack([u8; 80]), form = .plain)
+}
+
+workload long(n: u32 in 2900..=3000, seed: u64) {
+  let bytes = stack([u8; 3000])
+  for i in 0..3000 { bytes[i] = u8(hash(i, seed) >> 56) }
+  encode(bytes = bytes[0..n], to = &stack([u8; 4000]), form = .plain)
+}
+
+// What each of 32 letters stands for, or 255 for one that is no letter of this form.
+fn values(text: [B; 32], to: &[B; 32], form: Form) where B in u8, secret u8 {
+  let next_last: u8 = if form == .url then '-' else '+'
+  let last: u8 = if form == .url then '_' else '/'
+  for i in 0..32 {
+    let c = text[i]
+    let capital = wrap(c - 'A')
+    let small = wrap(c - 'a')
+    let digit = wrap(c - '0')
+    let one = if capital < 26 then capital else if small < 26 then wrap(small + 26) else 255
+    let two = if digit < 10 then wrap(digit + 52) else one
+    to[i] = if c == next_last then 62 else if c == last then 63 else two
+  }
+}
+
+// What each of 32 letters stands for, and whether all of them are letters of this form.
+fn numbers(text: [u8; 32], to: &[u8; 32], form: Form) -> bool {
+  values(text = text, to = &to, form = form)
+  return positions(for n in to where n == 255) == 0
+}
+
+// The 24 bytes that 32 numbers below 64 stand for, and two more of zeros.
+fn join(six: [B; 32], to: &[B; 26]) where B in u8, secret u8 {
+  let x = load(u64x4, six)
+  let first = ((x << 2) & u64x4(0x000000FC000000FC)) | ((x >> 12) & u64x4(0x0000000300000003))
+  let second = ((x << 4) & u64x4(0x0000F0000000F000)) | ((x >> 10) & u64x4(0x00000F0000000F00))
+  let third = ((x << 6) & u64x4(0x00C0000000C00000)) | ((x >> 8) & u64x4(0x003F0000003F0000))
+  let threes = first | second | third
+  let four = (threes & u64x4(0xFFFFFF)) | ((threes >> 8) & u64x4(0xFFFFFF000000))
+  store(secret_as(B, u64), to[0..8], four.x)
+  store(secret_as(B, u64), to[6..14], four.y)
+  store(secret_as(B, u64), to[12..20], four.z)
+  store(secret_as(B, u64), to[18..26], four.w)
+}
+
 /// Writes the bytes that [text] stands for to the front of [to] and returns them, or `none` if [text] is not in this
 /// form or [to] is too short. Text of the form `plain` has its `=`, and that of the form `url` may have them. The bits
 /// that no byte takes have to be zero (section 3.5), so each value has one text.
@@ -90,8 +184,18 @@ export fn decode(text: [u8], to: &[u8], form: Form) -> [u8]? {
   if some == 1 { return none }
   let count = end / 4 * 3 + (if some == 0 then 0 else some - 1)
   if count > length(to) { return none }
+  var turns: u64 = 0
+  let sixes = stack([u8; 32])
+  while turns * bytes_per_turn + 26 <= count and turns * letters_per_turn + 32 <= end bound greatest(u32) {
+    let from = turns * letters_per_turn
+    let at = turns * bytes_per_turn
+    if not numbers(text = text[from..from + 32], to = &sixes, form = form) { return none }
+    let place = &to[at..at + 26] else { return none }
+    join(six = sixes, to = &place)
+    turns += 1
+  }
   var wrong: u32 = 0
-  for k in 0..(end + 3) / 4 {
+  for k in turns * 8..(end + 3) / 4 {
     var all: u32 in 0..=0xFFFFFF = 0
     for i in 0..4 {
       let at = k * 4 + i
@@ -145,4 +249,196 @@ property(bytes: [u8], is_url: bool) {
 property(text: [u8; 8]) {
   let bytes = decode(text = text, to = &stack([u8; 8]), form = .plain) else { return true }
   (encode(bytes = bytes, to = &stack([u8; 8]), form = .plain) else "") == text
+}
+
+// Long enough for several turns, with one letter of the first part exchanged for any byte.
+property(seed: u64, count: u32 in 60..=200, at: u32 in 0..64, c: u8, is_url: bool) {
+  let form = if is_url then Form.url else .plain
+  let bytes = stack([u8; 200])
+  for i in 0..200 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let to = stack([u8; 272])
+  let text = encode(bytes = bytes[0..count], to = &to, form = form) else { return false }
+  let size = length(text)
+  let back = stack([u8; 208])
+  if (decode(text = text, to = &back, form = form) else "") != bytes[0..count] { return false }
+  to[at] = c
+  let is_letter = six_of(c, form) < 64
+  let again = decode(text = to[0..size], to = &back, form = form) else { return not is_letter }
+  let twice = encode(bytes = again, to = &stack([u8; 272]), form = form) else { return false }
+  is_letter and twice == to[0..size]
+}
+
+workload usual(n: u32 in 20..=60, seed: u64) {
+  let bytes = stack([u8; 60])
+  for i in 0..60 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let text = encode(bytes = bytes[0..n], to = &stack([u8; 80]), form = .plain) else { return }
+  decode(text = text, to = &stack([u8; 60]), form = .plain)
+}
+
+workload long(n: u32 in 2900..=3000, seed: u64) {
+  let bytes = stack([u8; 3000])
+  for i in 0..3000 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let text = encode(bytes = bytes[0..n], to = &stack([u8; 4000]), form = .plain) else { return }
+  decode(text = text, to = &stack([u8; 3000]), form = .plain)
+}
+
+// ---- Secret bytes
+//
+// A turn takes 24 bytes or 32 letters as above. A last turn of fewer has zeros behind them, so every turn is the same
+// work and nothing but the lengths says how many there are.
+
+/// Writes the secret [bytes] as text to the front of [to] and returns how many letters that is, which is
+/// [encoded_length], or `none` if [to] is shorter. The letters of a secret are one too.
+export fn encode_secret(bytes: [secret u8], to: &[secret u8], form: Form) -> u64? where result <= length(to) {
+  let count = length(bytes)
+  let size = encoded_length(count, form)
+  if size > length(to) { return none }
+  let part = stack([secret u8; 26])
+  let six = stack([secret u8; 32])
+  let made = stack([secret u8; 32])
+  var done: u64 = 0
+  var at: u64 = 0
+  while done < count and at < size bound greatest(u32) {
+    for i in 0..bytes_per_turn { part[i] = bytes[done + i] else 0 }
+    split(bytes = part, to = &six)
+    letters(six = six, to = &made, form = form)
+    let more = min(size - at, letters_per_turn)
+    for i in 0..more { to[at + i] = made[i] else { return none } }
+    done += bytes_per_turn
+    at += more
+  }
+  if form == .plain {
+    let short = (3 - count % 3) % 3
+    for i in 0..short { to[size - 1 - i] = '=' else { return none } }
+  }
+  return size
+}
+
+workload key(seed: u64) {
+  let bytes = stack([secret u8; 64])
+  for i in 0..64 { bytes[i] = u8(hash(i, seed) >> 56) }
+  encode_secret(bytes = bytes, to = &stack([secret u8; 88]), form = .plain)
+}
+
+/// Writes the bytes that the secret [text] stands for to the front of [to] and returns how many they are, or `none` if
+/// [text] is not in this form or [to] is too short, by the rules of [decode]. Whether every byte of [text] is a letter
+/// is told once, when all of them were looked at, and not which one is none. How many `=` stand at its end is told as
+/// soon as it is known: that says how many bytes there are, which the answer says too. What was written to [to] before
+/// the answer is `none` stays there.
+export fn decode_secret(text: [secret u8], to: &[secret u8], form: Form) -> u64? where result <= length(to) {
+  var end = length(text)
+  if end % 4 == 0 {
+    for _ in 0..2 { if end > 0 and reveal(text[end - 1] == '=') { end -= 1 } }
+  } else if form == .plain {
+    return none
+  }
+  let some = end % 4
+  if some == 1 { return none }
+  let count = end / 4 * 3 + (if some == 0 then 0 else some - 1)
+  if count > length(to) { return none }
+  let part = stack([secret u8; 32])
+  let six = stack([secret u8; 32])
+  let made = stack([secret u8; 26])
+  var wrong: secret u8 = 0
+  var at: u64 = 0
+  var done: u64 = 0
+  while at < end and done <= count bound greatest(u32) {
+    // An `A` stands for six zeros.
+    for i in 0..letters_per_turn { part[i] = if at + i < end then text[at + i] else 'A' }
+    values(text = part, to = &six, form = form)
+    for i in 0..letters_per_turn { wrong = wrong | (six[i] & 0xC0) }
+    join(six = six, to = &made)
+    let more = min(count - done, bytes_per_turn)
+    for i in 0..bytes_per_turn {
+      // The bits that no byte takes have to be zero.
+      if i < more { to[done + i] = made[i] else { return none } } else { wrong = wrong | made[i] }
+    }
+    at += letters_per_turn
+    done += more
+  }
+  if reveal(wrong != 0) { return none }
+  return count
+}
+
+// The examples of section 10, and what is no text of this form, as above.
+example {
+  let bytes = stack([secret u8; 16])
+  let room = stack([secret u8; 16])
+  let back = stack([secret u8; 16])
+  let texts = stack(["", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"])
+  for i in 0..6 { bytes[i] = "foobar"[i] }
+  for n in 0..7 {
+    let size = encode_secret(bytes = bytes[0..n], to = &room, form = .plain) else { return false }
+    if reveal(room[0..size]) != texts[n] { return false }
+    let count = decode_secret(text = room[0..size], to = &back, form = .plain) else { return false }
+    if count != n or reveal(back[0..count]) != "foobar"[0..n] { return false }
+  }
+  decode_secret(text = "Zg", to = &back, form = .plain) == none
+  decode_secret(text = "Zg", to = &back, form = .url) == 1 and reveal(back[0]) == 'f'
+  decode_secret(text = "Zh==", to = &back, form = .plain) == none
+  decode_secret(text = "Zm9_", to = &back, form = .plain) == none
+  decode_secret(text = "Z", to = &back, form = .url) == none
+  decode_secret(text = "Zm9/", to = &back, form = .url) == none
+  decode_secret(text = "Zm=v", to = &back, form = .plain) == none
+  decode_secret(text = "====", to = &back, form = .plain) == none
+  decode_secret(text = "Zm9vYmFy", to = &back[0..5], form = .plain) == none
+  encode_secret(bytes = "foobar", to = &room[0..7], form = .plain) == none
+}
+
+// Secret bytes get the letters that public ones get, for any number of turns.
+property(seed: u64, count: u32 in 0..=200, is_url: bool) {
+  let form = if is_url then Form.url else .plain
+  let bytes = stack([u8; 200])
+  let hidden = stack([secret u8; 200])
+  for i in 0..200 {
+    bytes[i] = u8(hash(i, seed) >> 56)
+    hidden[i] = bytes[i]
+  }
+  let text = encode(bytes = bytes[0..count], to = &stack([u8; 272]), form = form) else { return false }
+  let room = stack([secret u8; 272])
+  let size = encode_secret(bytes = hidden[0..count], to = &room, form = form) else { return false }
+  size == encoded_length(count, form) and reveal(room[0..size]) == text
+}
+
+// And any text stands for the same secret bytes as for public ones, or for none: text of several turns with one
+// letter exchanged for any byte, and cut anywhere.
+property(seed: u64, count: u32 in 0..=200, at: u32 in 0..272, c: u8, cut: u32 in 0..4, is_url: bool) {
+  let form = if is_url then Form.url else .plain
+  let bytes = stack([u8; 200])
+  for i in 0..200 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let room = stack([u8; 272])
+  let text = encode(bytes = bytes[0..count], to = &room, form = form) else { return false }
+  let whole = length(text)
+  if at < whole { room[at] = c }
+  let size = min(whole - min(cut, whole), 272)
+  let hidden = stack([secret u8; 272])
+  for i in 0..272 { hidden[i] = room[i] }
+  let back = stack([secret u8; 208])
+  let right = decode(text = room[0..size], to = &stack([u8; 208]), form = form) else {
+    return decode_secret(text = hidden[0..size], to = &back, form = form) == none
+  }
+  let got = decode_secret(text = hidden[0..size], to = &back, form = form) else { return false }
+  got == length(right) and reveal(back[0..got]) == right
+}
+
+// Any eight bytes too, most of which are no text.
+property(text: [u8; 8], is_url: bool) {
+  let form = if is_url then Form.url else .plain
+  let hidden = stack([secret u8; 8])
+  for i in 0..8 { hidden[i] = text[i] }
+  let back = stack([secret u8; 8])
+  let right = decode(text = text, to = &stack([u8; 8]), form = form) else {
+    return decode_secret(text = hidden, to = &back, form = form) == none
+  }
+  let got = decode_secret(text = hidden, to = &back, form = form) else { return false }
+  got == length(right) and reveal(back[0..got]) == right
+}
+
+// A key of 64 bytes, as a service gives one out.
+workload key(seed: u64) {
+  let bytes = stack([secret u8; 64])
+  for i in 0..64 { bytes[i] = u8(hash(i, seed) >> 56) }
+  let text = stack([secret u8; 88])
+  let _ = encode_secret(bytes = bytes, to = &text, form = .plain)
+  decode_secret(text = text, to = &stack([secret u8; 64]), form = .plain)
 }

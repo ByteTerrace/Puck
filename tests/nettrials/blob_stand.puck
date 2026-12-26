@@ -3,6 +3,7 @@
 raw module BlobStand
 import Dates
 import EntraStand
+import Http
 import JsonRooms
 import JsonTrees
 import Judges
@@ -12,7 +13,6 @@ import Texts
 import ThingStand
 import Urls
 import Views
-import Wires
 import Xml
 
 /// The account. As with other stand-ins on one machine it is the first part of the path.
@@ -252,6 +252,13 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
   }
   if (d.amount_of("serial") else 0) <= s.revoked {
     Stands.tally(&t, "turned down")
+    if Stands.text_of(&s, "busy behind a refusal") != "" {
+      let next = &Stands.count_of(&s, j.room.joined(["fail", j.room.decimal(u32(t.door))]))
+      if length(next) > 0 {
+        next[0].count = 1
+        next[0].text = "503"
+      }
+    }
     let claims = Stands.base64(&t, "{\"access_token\":{\"nbf\":{\"essential\":true,\"value\":\"1604106651\"}}}")
     Stands.put_header(
       &t,

@@ -1,18 +1,24 @@
 /// `puckc states`: plays every world of the checkout and names those that end in another state than `spec/states.txt`
 /// says, once with their machine code and once with each form of what a page would run of them, which goes through
 /// WebAssembly and back ([WasmReader]). A mistake in what the worlds use is a number like any other, and only this
-/// comparison hears it. It also saves into worlds that run ([Followed]).
+/// comparison hears it. Then it plays each `*.replay` that lies beside a world in the same three ways, and holds it to
+/// the states that it says itself (`spec/input.md` §10). It also asks whether each is one world for all of them
+/// ([OneWorld]), saves into worlds that run ([Followed]), and looks at what a replay leaves that somebody watches
+/// ([Watched]).
 raw module Outcomes
 import Arenas
 import Coverage
 import Followed
 import Lists
+import OneWorld
 import Os
 import Paths
 import Running
 import Shell
 import Supplies
 import Texts
+import Usage
+import Watched
 import Workspace
 
 // Ten minutes at 60 ticks a second.
@@ -27,17 +33,21 @@ const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly wit
 /// `puckc states`.
 export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var keep = false
+  var only_one = false
   for word in words {
-    if word.text != "--keep" {
-      let _ = Workspace.refuse(first = "states takes `--keep` or nothing, not `", second = word.text, third = "`")
-      return 2
+    if word.text == "--keep" {
+      keep = true
+    } else if word.text == "--one" {
+      only_one = true
+    } else {
+      return Usage.unknown(command = "states", option = word.text)
     }
-    keep = true
   }
   let home = Workspace.home(&m)
   if home == "" {
     return Workspace.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
   }
+  if only_one { return if OneWorld.holds(&m, home) then 0 else 1 }
   let folders = stack(Lists.List(Shell.Path))
   m.list(m.room.joined([home, "/worlds"]), true, &folders)
   m.sort_paths(&folders.used())
@@ -57,7 +67,11 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if is_whole { is_whole = play(&m, folders.used(), m.room.joined([out, "/", form.word]), form, &kept, &pages[k]) }
   }
   if Os.times_asked() != 0 { return ended() }
-  let takes_saves = Followed.holds(&m, home)
+  let replays_hold = play_replays(&m, folders.used(), out, keep)
+  if Os.times_asked() != 0 { return ended() }
+  let is_one = OneWorld.holds(&m, home)
+  if Os.times_asked() != 0 { return ended() }
+  let takes_saves = Watched.leaves_nothing(&m, home) and Followed.holds(&m, home)
   if Os.times_asked() != 0 { return ended() }
   Coverage.report(.worlds, now.count, 0, 0, false)
   m.sort_paths(&now.used())
@@ -92,12 +106,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Shell.say(world_of(one.text))
     Shell.say(" is gone\n")
   }
-  // The same worlds with what a page would run of them.
+  // The same worlds with what a page would run of them. Which of the two is right nobody knows, so none is kept.
+  var apart: u32 = 0
   for k in 0..length(forms) {
     for one in pages[k].used() {
       let native = found(now.used(), world_of(one.text))
       if native == one.text { continue }
-      wrap(differ += 1)
+      wrap(apart += 1)
       for text in stack([
         world_of(one.text),
         " ends",
@@ -112,6 +127,14 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       }
     }
   }
+  if apart != 0 {
+    if not keep { return 1 }
+    return Workspace.refuse(
+      first = "worlds end in another state as WebAssembly, so spec/states.txt stays as it is",
+      second = "",
+      third = "",
+    )
+  }
   if keep {
     let all = stack(Lists.List(u8))
     m.room.push_all(&all, head)
@@ -119,14 +142,105 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push_all(&all, one.text)
       m.room.push(&all, '\n')
     }
-    if m.write(file, all.used(), false) { return if takes_saves then 0 else 1 }
+    if m.write(file, all.used(), false) { return if takes_saves and is_one and replays_hold then 0 else 1 }
     return Workspace.cannot(&m, "write", file)
   }
   if differ != 0 { return 1 }
   Shell.say("all ")
   Shell.say_number(now.count)
   Shell.say(" worlds end in the state that spec/states.txt says, as machine code and as both forms of WebAssembly\n")
-  return if takes_saves then 0 else 1
+  return if takes_saves and is_one and replays_hold then 0 else 1
+}
+
+// Plays each replay beside the worlds in [folders], in the three ways, and returns whether all come to the states that
+// they say. To [keep] writes the states of now into them. What the players do stays as somebody wrote it.
+positional fn play_replays(m: &Shell.Shell, folders: [Shell.Path], out: [u8], keep: bool) -> bool {
+  var is_good = true
+  var count: u32 = 0
+  for folder in folders {
+    let files = stack(Lists.List(Shell.Path))
+    m.list_all(folder.text, ".replay", &files)
+    m.sort_paths(&files.used())
+    for file in files.used() {
+      let mark = m.arena.mark()
+      wrap(count += 1)
+      if not play_replay(&m, folder.text, file.text, m.room.joined([out, "/replays"]), keep) { is_good = false }
+      m.arena.reset(mark)
+      if Os.times_asked() != 0 { return false }
+    }
+  }
+  if is_good {
+    Shell.say_number(count)
+    Shell.say(" replays come to the states that they say, as machine code and as both forms of WebAssembly\n")
+  }
+  return is_good
+}
+
+positional fn play_replay(m: &Shell.Shell, folder: [u8], file: [u8], out: [u8], keep: bool) -> bool {
+  var native: [u8] = ""
+  for k in 0..length(forms) + 1 {
+    let form = if k == 0 then Form("", "") else forms[k - 1]
+    let place = m.room.joined([out, "/", if k == 0 then "own" else form.word])
+    let all = stack(Lists.List(Shell.Path))
+    for word in stack([folder, "--fresh", "--headless", "--replay", file, "--out", place]) {
+      m.room.push(&all, Shell.Path(text = word))
+    }
+    if k != 0 { for word in stack(["--end", form.word]) { m.room.push(&all, Shell.Path(text = word)) } }
+    let told = stack(Lists.List(u8))
+    let code = Running.play_with(&m, all.used(), &told)
+    let held = lines_of(&m, told.used(), "held ")
+    if k == 0 { native = held }
+    // 1 is also what a run gives whose replay says something else, which `--keep` is for.
+    if held == native and (code == 0 or (keep and code == 1 and held != "")) { continue }
+    Shell.say(m.room.joined([m.shown(file), " does not come to what it says", form.said, "\n"]))
+    return false
+  }
+  let text = m.read(file) else ""
+  let now = with_states(&m, text, native)
+  if now == text { return true }
+  if keep { return m.write(file, now, false) or Workspace.cannot(&m, "write", file) == 0 }
+  Shell.say(m.room.joined([m.shown(file), " does not say yet what its worlds hold: `puckc states --keep` writes it\n"]))
+  return false
+}
+
+// The lines of [text] that begin with [front].
+positional fn lines_of(m: &Shell.Shell, text: [u8], front: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if Texts.starts_with(text = line, front = front) { m.room.push_all(&all, m.room.joined([line, "\n"])) }
+  }
+  return all.used()
+}
+
+// The replay [text] with the states of [held] behind each `holds`, whose lines are `held <world> <tick> <state>`.
+positional fn with_states(m: &Shell.Shell, text: [u8], held: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = text))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    let words = stack(Texts.Cursor(rest = line))
+    let tick = words.read_part(' ')
+    words.rest = Texts.trimmed(words.rest)
+    let is_holds = words.read_part(' ') == "holds"
+    let world = Texts.trimmed(words.rest)
+    let long = first_position(for c in world where c == ' ' or c == '#') else length(world)
+    let name = world[0..min(long, length(world))]
+    let front = m.room.joined(["held ", name, " ", tick, " "])
+    let state = lines_of(&m, held, front)[length(front)..][0..32] else ""
+    if not is_holds or state == "" {
+      m.room.push_all(&all, line)
+      m.room.push(&all, '\n')
+      continue
+    }
+    let end = min(sat(length(line) - length(world)) + length(name), length(line))
+    let behind = line[end..]
+    let mark = min(first_position(for c in behind where c == '#') else length(behind), length(behind))
+    let remark = behind[mark..]
+    m.room.push_all(&all, m.room.joined([line[0..end], " ", state, if remark == "" then "" else "  ", remark, "\n"]))
+  }
+  return all.used()
 }
 
 // Plays the worlds of each of [folders] with a store under [out], and puts a line for each behind [to], in memory of

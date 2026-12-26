@@ -45,9 +45,8 @@
 /// `Checking.valued` until the statement takes it, behind what asks whether the function was left.
 ///
 /// A new sort of type gets a module of its own beside `Fixed`, what it is made of a form in [Types], and its operators
-/// a line where `Natives.operated` asks for the kind. A new kind of node gets a line in [Expressions] or [Statements],
-/// and its line in the table there of what is not done yet goes. What proves something asks `Learned`, and what cannot
-/// be proved says so with `Checking.unproved` and nowhere else.
+/// a line where `Natives.operated` asks for the kind. A new kind of node gets a line in [Expressions] or [Statements].
+/// What proves something asks `Learned`, and what cannot be proved says so with `Checking.unproved` and nowhere else.
 module Checker
 import Looks
 import Afresh
@@ -79,6 +78,7 @@ import Grammar
 import Faces
 import Feeds
 import Handed
+import Hides
 import Hosts
 import Imports
 import Limbs
@@ -92,6 +92,7 @@ import SnapshotReads
 import Pir
 import TellEffects
 import TellResults
+import TellSecrets
 import Populated
 import Plays
 import Places
@@ -115,6 +116,7 @@ import TellNames
 import TellTypes
 import Versions
 import Types
+import Vouched
 import Wides
 import Witnesses
 import Workings
@@ -532,7 +534,21 @@ positional fn module(c: &Checking.Checking, named: [[u8]], lent: [u8], given: [u
   Passes.frames(&c, functions)
   enter_all(&c)
   Handed.place(&c)
+  if c.stops.count == 0 { keep_places(&c, functions) }
   return ""
+}
+
+// The compiler writes the functions that leave a type open as data for each type, in the module that asks ([Derived]).
+// Here they have no code, but others can name them, so each keeps its place among the exports of an image.
+positional fn keep_places(c: &Checking.Checking, functions: u32) {
+  for k in 0..functions {
+    let one = c.functions.get(k) else { break }
+    if not one.is_exported or one.whole != nowhere or one.versions.count != 0 or not Derived.is_one(&c, one) {
+      continue
+    }
+    let named = Pir.Function(name = c.symbol(one.name))
+    c.kept.push(&c.module.functions, Closed.hollow(&c.kept, &c.module, named))
+  }
 }
 
 // Whether the parser could not read all of [node], and has told so.
@@ -616,6 +632,7 @@ positional fn enter(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.draft.code.set_params(0, params)
   Wides.split(&c)
   if not c.goes_on() { return }
+  Vouched.settle(&c, own, false)
   c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
   if not c.draft.code.write(0, &to) { return }
   put(&c, own, &to, own.name)
@@ -1142,6 +1159,8 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
       let is_taken = is_list and not to.has_library and c.word(one, 0) == "at"
       if is_taken {
         TellDeclared.foreign_at_param(&c, one, to.node)
+      } else if Raws.is_secret(&c, type) {
+        TellSecrets.kept(&c, if is_list then c.first(one) else one, TellSecrets.no_outside)
       } else if not Raws.crosses(&c, type, not is_list) {
         if Raws.crosses(&c, type, false) {
           TellTypes.foreign_range(&c, one)
@@ -1334,6 +1353,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
       let _ = Records.fresh(&c, param.type, param.name, true)
     }
   }
+  Hides.begin(&c, own)
   if own.is_test {
     c.test.report = c.draft.value(Pir.single(kind = .ptr), Bounds.any, c.name("example.report"))
     c.kept.push(&c.args, c.test.report)
@@ -1441,6 +1461,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   d.end(0, Pir.Step(op = .leave), Checking.args_of(&c, end, c.args.count))
   d.code.set_params(0, params)
   if c.learned.is_surprised { c.stop(.write_that_a_turn_did_not_say, 0) }
+  Hides.check(&c, own)
   Escapes.note(&c)
   Repeats.check(&c)
   if c.witness and c.goes_on() { Witnesses.write(&c) }
@@ -1448,6 +1469,7 @@ positional fn function(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Carries.all(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
+  Vouched.settle(&c, own, Rounds.is_counted(Rounds.of(&c, at)))
   d.finish(0, 0, params[0] else 0, d.code.params(0), &c.names)
   if not c.migrates { Feeds.settle(&c) }
   if not d.code.write(0, &to) { return }
@@ -1498,6 +1520,7 @@ positional fn unwritten(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   Escapes.note(&c)
   Wides.split(&c)
   if not c.goes_on() { return }
+  Vouched.settle(&c, own, is_through and Rounds.is_counted(Rounds.of(&c, at)))
   c.draft.finish(0, 0, params[0] else 0, c.draft.code.params(0), &c.names)
   if not c.draft.code.write(0, &to) { return }
   let row = &c.functions.used()[at] else { return }
@@ -1552,6 +1575,7 @@ positional fn clear(c: &Checking.Checking, at: u32, to: &Edited.Written) {
   c.returned.count = 0
   c.exits.count = 0
   c.roomed.count = 0
+  c.grown.count = 0
   c.valued.count = 0
   c.typed.count = 0
   c.checks.count = 0
@@ -1611,7 +1635,9 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
       }
     }
     let own = c.functions.get(test.function) else { break }
-    if c.goes_on() and Examples.reaches(&c, test.function) { TellDeclared.test_cannot_run(&c, test) }
+    if c.goes_on() and not shades(&c, own) and Examples.reaches(&c, test.function) {
+      TellDeclared.test_cannot_run(&c, test)
+    }
     if c.goes_on() and is_whole { Escapes.again(&c, test.function) }
     c.test = Checking.Test()
     c.forget(meanings)
@@ -1621,6 +1647,8 @@ positional fn examine(c: &Checking.Checking, only_used: bool) {
       if is_whole {
         ask_more(&c, test.function, &to)
         let _ = add(&c, test.function, 0, c.functions.count)
+        let known = c.functions.get(test.function) else own
+        if c.goes_on() and known.needs_gpu and shades(&c, known) { c.module.functions.truncate(count) }
       }
       let effect = (c.functions.get(test.function) else own).effect
       for k in count..max(count, end) {
@@ -1729,25 +1757,11 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   }
   row.takes.count = sat(own.opens.count + Handed.open(&c, name))
   let first = m.params.count
-  for param in c.params_of(own.params) {
-    let is = c.row(param.type.type).is
-    let at = sat(m.params.count - first)
-    let all = Records.leaves(&c, param.type.type)
-    for nth in 0..all.count {
-      c.kept.push(&m.params, if nth == 0 then Places.behind(&c, is, sat(at + 1)) else Pir.Param())
-      let kind = (c.numbers.get(all.at + nth) else param.type).kind
-      for _ in 1..Limbs.count(kind) { c.kept.push(&m.params, Pir.Param()) }
-    }
-  }
-  if own.is_test { c.kept.push(&m.params, Pir.Param()) }
-  let at_cycle = if name == own.name then 0 else own.cycle
-  let cycle = c.cycles.get(at_cycle - 1) else Checking.Cycle()
-  let others = m.params.used()[first..max(first, m.params.count)] else []
-  let is_said = any(for one in others {
-    one.holds != 0 or one.times != nowhere or one.behind != 0
-  })
-  if cycle.depth > 0 { c.kept.push(&m.params, Pir.Param()) }
-  if cycle.total > 0 { c.kept.push(&m.params, Pir.Param(holds = if is_said then 4 else 0)) }
+  let outcomes = m.outcomes.count
+  let is_again = name != own.name
+  let cycle = if is_again then (c.cycles.get(own.cycle - 1) else Checking.Cycle()) else Checking.Cycle()
+  Vouched.list(&c, own, cycle, if is_again then .all else .asked, &m.params)
+  if own.claims.count != 0 { if let params = &m.params.used()[first..] { Claims.note(&c, own, &params) } }
   row.params.count = sat(m.params.count - first)
   let gives = Records.leaves(&c, own.gives.type)
   for nth in 0..gives.count {
@@ -1758,6 +1772,7 @@ positional fn put(c: &Checking.Checking, own: Checking.Function, to: &Edited.Wri
   }
   if c.kind(own.node) == .Migrate { c.kept.push(&m.outcomes, Pir.Outcome(type = Pir.single(kind = .u32))) }
   row.gives.count = sat(m.outcomes.count - row.gives.at)
+  if own.stage == .none { Hides.sign(&c, own, first, outcomes) }
   if own.stage != .none { Passes.bind(&c, own.stage, own.node, &row) }
   let spare = stack(Handed.Spare(fillers = [], distances = []))
   if c.blocks.count > 0 {
@@ -1791,6 +1806,20 @@ positional fn leaving(c: &Checking.Checking, node: u32) -> u32 {
   return nowhere
 }
 
+// Tells it if [own], which no shader runs, calls what only a shader can, at that call. Returns whether it did.
+positional fn shades(c: &Checking.Checking, own: Checking.Function) -> bool {
+  for nth in 0..own.calls.count {
+    let at: u32 = wrap(own.calls.at + nth)
+    let to = c.functions.get(c.calls.get(at) else nowhere) else { continue }
+    if not to.needs_gpu and to.effect != .gpu { continue }
+    let node = c.called_at.get(at) else 0
+    TellEffects.shaded(&c, if node == 0 then own.node else node)
+    let _ = c.is_done(own.name, false)
+    return true
+  }
+  return false
+}
+
 // Adds to each of the [count] functions of the module what those that it calls do, and why no shader can run them.
 positional fn effects(c: &Checking.Checking, count: u32) {
   var changed = true
@@ -1806,6 +1835,7 @@ positional fn effects(c: &Checking.Checking, count: u32) {
     let row = &c.module.functions.used()[k] else { break }
     let own = c.functions.get(k) else { break }
     row.effect = own.effect
+    if own.needs_gpu and is_played(&c, own) and shades(&c, own) { continue }
     if (own.stage != .none or own.needs_gpu) and (own.effect != .gpu or own.outside != "") {
       TellEffects.shader(&c, k)
       let _ = c.is_done(own.name, false)

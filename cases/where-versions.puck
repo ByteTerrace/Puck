@@ -1,0 +1,19 @@
+// puckc build
+// A version for a number that a call gives has other parameters, and what its `where` says of them moves along.
+module Versions
+
+fn twice(k: u32 in 0..=9) -> u32 { return 2 * k }
+
+fn part(k: u32 in 0..=9, a: [u32], b: [u32], limit: u64) -> u32 where length(a) <= length(b) {
+  let mask = twice(k = k)
+  var sum: u32 = 0
+  for i in 0..length(a) { if i < limit { wrap(sum += (a[i] ^ b[i]) & mask) } }
+  return sum
+}
+
+export fn outer(a: [u32], b: [u32], limit: u64) -> u32 {
+  if length(a) <= length(b) { return part(k = 3, a = a, b = b, limit = limit) }
+  return 0
+}
+
+example { outer(a = [1, 2, 3], b = [4, 5, 6, 7], limit = 2) == 10 }

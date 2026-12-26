@@ -1,6 +1,7 @@
 /// What every storage service has to do behind the interface of [Storage], whatever let the program in.
 raw module StorageTrials
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import Lists
 import Sha256
@@ -9,7 +10,6 @@ import Storage
 import Surroundings
 import Texts
 import TrialRuns
-import Wires
 
 const names: [[u8]] = [
   "a/one.txt",
@@ -142,43 +142,43 @@ positional fn conditions(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
 }
 
-positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], reply: &Exchanges.Reply) -> bool {
-  let headers = j.room.copy(stack([Wires.Header(name = "x-ms-blob-type", value = "BlockBlob")]))
+positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], response: &HttpRequests.Response) -> bool {
+  let headers = j.room.copy(stack([Http.Header(name = "x-ms-blob-type", value = "BlockBlob")]))
   // S3 signs no other header into a link than the host, and does not mind this one.
-  let ask = stack(Exchanges.Ask(
-    request = Wires.Request(method = method, url = url, body = body, is_empty = method != "GET"),
+  let request = stack(HttpRequests.Request(
+    message = Http.Request(method = method, url = url, body = body, sends_zero_length = method != "GET"),
     headers = headers,
   ))
-  return Exchanges.send(&j, &ask, &reply)
+  return HttpRequests.send(&j, &request, &response)
 }
 
 positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
-  let reply = stack(Exchanges.Reply)
+  let response = stack(HttpRequests.Response)
   let reads = stack(Storage.Link(may = .read, seconds = 600))
   let link = Storage.link(&j, &box, "a b/ü + 100% & 'more'.txt", &reads)
-  let is_read = link != "" and fetch(&j, "GET", link, "", &reply)
-  TrialRuns.works(&r, &j, "a link lets anybody read", is_read and reply.status == 200 and reply.body == names[2])
-  let _ = fetch(&j, "DELETE", link, "", &reply)
-  TrialRuns.hold(&r, "and do nothing else", link != "" and reply.status == 403, "")
+  let is_read = link != "" and fetch(&j, "GET", link, "", &response)
+  TrialRuns.works(&r, &j, "a link lets anybody read", is_read and response.status == 200 and response.body == names[2])
+  let _ = fetch(&j, "DELETE", link, "", &response)
+  TrialRuns.hold(&r, "and do nothing else", link != "" and response.status == 403, "")
   let _ = fetch(
     &j,
     "GET",
     j.room.joined([Texts.nth_part(link, '?', 0), "x?", Texts.nth_part(link, '?', 1)]),
     "",
-    &reply,
+    &response,
   )
-  TrialRuns.hold(&r, "nor for another name", link != "" and reply.status == 403, "")
+  TrialRuns.hold(&r, "nor for another name", link != "" and response.status == 403, "")
   let writes = stack(Storage.Link(may = .write, seconds = 600))
   let up = Storage.link(&j, &box, "by-link", &writes)
-  let is_written = up != "" and fetch(&j, "PUT", up, "written by link", &reply) and reply.status < 300
+  let is_written = up != "" and fetch(&j, "PUT", up, "written by link", &response) and response.status < 300
   let to: &[u8] = j.room.zeros(64)
   let count = Storage.get(&j, &box, "by-link", 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else 0
   TrialRuns.works(&r, &j, "a link lets anybody write", is_written and is_text(to, count, "written by link"))
   let short = stack(Storage.Link(may = .read, seconds = 60))
   let soon = Storage.link(&j, &box, "plain", &short)
   TrialRuns.step(&r, &j, 120)
-  let _ = fetch(&j, "GET", soon, "", &reply)
-  TrialRuns.hold(&r, "a link ends when it said", soon != "" and reply.status == 403, "")
+  let _ = fetch(&j, "GET", soon, "", &response)
+  TrialRuns.hold(&r, "a link ends when it said", soon != "" and response.status == 403, "")
 }
 
 positional fn trouble(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: Stands.Door) {
@@ -292,7 +292,7 @@ export positional fn large_file(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.B
 /// Writes the SHA-256 of the file [path] to [to], and returns how many bytes it has.
 export positional fn digest_file(j: &Jobs.Job, path: [u8], to: &[u8; 32]) -> u64 {
   let file = Surroundings.open_file(j.room.joined([path, "\0"]), .reads)
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   Sha256.begin(h = &h)
   let part: &[u8] = j.room.zeros(1 << 20)
   var place: u64 = 0

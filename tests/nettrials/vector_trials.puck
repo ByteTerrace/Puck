@@ -1,9 +1,11 @@
-/// The published examples of signatures, worked out with the cipher of the system: the suite of Signature Version 4,
+/// The published examples of signatures, worked out with [Hmac] in a linked program: the suite of Signature Version 4,
 /// the examples in the documents of S3, RFC 4231, and the text that Shared Key signs.
 raw module VectorTrials
 import AwsCredentials
 import AzureSignatures
 import Credentials
+import Http
+import Hmac
 import Jobs
 import Lists
 import Signatures4
@@ -12,7 +14,6 @@ import Surroundings
 import Texts
 import TrialRuns
 import Urls
-import Wires
 
 /// Runs them all.
 export positional fn all(r: &TrialRuns.Run) {
@@ -25,33 +26,25 @@ export positional fn all(r: &TrialRuns.Run) {
   TrialRuns.end_job(&j)
 }
 
-// RFC 4231, section 4: cases 1, 2, 4 and 6.
+// RFC 4231, section 4: cases 1, 2, 4 and 6. [Hmac] has all seven beside it, where `puckc check` tries them.
 positional fn macs(r: &TrialRuns.Run, j: &Jobs.Job) {
   let key: &[u8] = j.room.zeros(131)
-  let mac = stack([u8; 32])
+  let mac = stack([u8; Hmac.mac_bytes])
   var good: u32 = 0
   for i in 0..min(length(key), 20) { key[i] = 0x0B }
-  if Surroundings.hmac(key[0..20] else "", "Hi There", &mac)
-      and j.room.hex(mac) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" {
-    good = sat(good + 1)
-  }
-  if Surroundings.hmac("Jefe", "what do ya want for nothing?", &mac)
-      and j.room.hex(mac) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" {
-    good = sat(good + 1)
-  }
+  Hmac.mac_revealed(key[0..20] else "", "Hi There", &mac)
+  if j.room.hex(mac) == "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7" { good = sat(good + 1) }
+  Hmac.mac_revealed("Jefe", "what do ya want for nothing?", &mac)
+  if j.room.hex(mac) == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843" { good = sat(good + 1) }
   let data: &[u8] = j.room.zeros(50)
   for i in 0..length(data) { data[i] = 0xCD }
   for i in 0..min(length(key), 25) { key[i] = u8(i + 1) }
-  if Surroundings.hmac(key[0..25] else "", data, &mac)
-      and j.room.hex(mac) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b" {
-    good = sat(good + 1)
-  }
+  Hmac.mac_revealed(key[0..25] else "", data, &mac)
+  if j.room.hex(mac) == "82558a389a443c0ea4cc819899f2083a85f0faa3e578f8077a2e3ff46729665b" { good = sat(good + 1) }
   for i in 0..length(key) { key[i] = 0xAA }
-  if Surroundings.hmac(key, "Test Using Larger Than Block-Size Key - Hash Key First", &mac)
-      and j.room.hex(mac) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54" {
-    good = sat(good + 1)
-  }
-  TrialRuns.hold(&r, "HMAC-SHA-256 of the system: 4 cases of RFC 4231", good == 4, "a case differs")
+  Hmac.mac_revealed(key, "Test Using Larger Than Block-Size Key - Hash Key First", &mac)
+  if j.room.hex(mac) == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54" { good = sat(good + 1) }
+  TrialRuns.hold(&r, "HMAC-SHA-256 of the library: 4 cases of RFC 4231", good == 4, "a case differs")
 }
 
 positional fn sign(
@@ -63,8 +56,8 @@ positional fn sign(
   region: [u8],
   service: [u8],
 ) -> [u8] {
-  let key = stack([u8; 32])
-  if not Signatures4.signing_key(&j, secret, time, region, service, &key) { return "" }
+  let key = stack([secret u8; 32])
+  Signatures4.signing_key(secret, time, region, service, &key)
   return Signatures4.signature(&j, key, Signatures4.string_to_sign(&j, time, scope, request))
 }
 
@@ -84,27 +77,27 @@ positional fn suite(r: &TrialRuns.Run, j: &Jobs.Job) {
     let target = first[length(method) + 1..sat(length(first) - 9)] else ""
     let path = Texts.nth_part(target, '?', 0)
     let query = target[length(path) + 1..] else ""
-    let headers = stack(Lists.List(Wires.Header))
+    let headers = stack(Lists.List(Http.Header))
     var name = ""
     while lines.rest != "" bound 1000 {
       let line = lines.read_part('\n')
       if Texts.is_blank(c = line[0] else 'a') {
         // Folded lines are one value with blanks between.
         let last = headers.pop() else { break }
-        j.room.push(&headers, Wires.Header(name = name, value = j.room.joined([last.value, " ", Texts.trimmed(line)])))
+        j.room.push(&headers, Http.Header(name = name, value = j.room.joined([last.value, " ", Texts.trimmed(line)])))
         continue
       }
       name = Texts.nth_part(line, ':', 0)
-      j.room.push(&headers, Wires.Header(name = name, value = line[length(name) + 1..] else ""))
+      j.room.push(&headers, Http.Header(name = name, value = line[length(name) + 1..] else ""))
     }
     let digest = Signatures4.digest(&j, body)
     let how = if row.normalizes then Signatures4.Path.encoded else .encoded_alone
     let plain = headers.count
     if true {
-      j.room.push(&headers, Wires.Header(name = "X-Amz-Date", value = time))
-      if row.signs_body { j.room.push(&headers, Wires.Header(name = "x-amz-content-sha256", value = digest)) }
+      j.room.push(&headers, Http.Header(name = "X-Amz-Date", value = time))
+      if row.signs_body { j.room.push(&headers, Http.Header(name = "x-amz-content-sha256", value = digest)) }
       if row.token != "" and not row.omits_token {
-        j.room.push(&headers, Wires.Header(name = "X-Amz-Security-Token", value = row.token))
+        j.room.push(&headers, Http.Header(name = "X-Amz-Security-Token", value = row.token))
       }
       let request = Signatures4.canonical_request(&j, method, path, how, query, headers.used(), digest)
       let signature = sign(&j, scope, time, request, SigningSuite.secret, "us-east-1", "service")
@@ -198,14 +191,14 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
   let scope = Signatures4.scope_of(&j, time, "us-east-1", "s3")
   var good: u32 = 0
   for row in requests {
-    let headers = stack(Lists.List(Wires.Header))
+    let headers = stack(Lists.List(Http.Header))
     let digest = Signatures4.digest(&j, row.body)
-    j.room.push(&headers, Wires.Header(name = "Host", value = "examplebucket.s3.amazonaws.com"))
-    j.room.push(&headers, Wires.Header(name = "x-amz-date", value = time))
-    j.room.push(&headers, Wires.Header(name = "x-amz-content-sha256", value = digest))
-    if row.name != "" { j.room.push(&headers, Wires.Header(name = row.name, value = row.value)) }
+    j.room.push(&headers, Http.Header(name = "Host", value = "examplebucket.s3.amazonaws.com"))
+    j.room.push(&headers, Http.Header(name = "x-amz-date", value = time))
+    j.room.push(&headers, Http.Header(name = "x-amz-content-sha256", value = digest))
+    if row.name != "" { j.room.push(&headers, Http.Header(name = row.name, value = row.value)) }
     if row.method == "PUT" {
-      j.room.push(&headers, Wires.Header(name = "x-amz-storage-class", value = "REDUCED_REDUNDANCY"))
+      j.room.push(&headers, Http.Header(name = "x-amz-storage-class", value = "REDUCED_REDUNDANCY"))
     }
     let request = Signatures4.canonical_request(&j, row.method, row.path, .as_is, row.query, headers.used(), digest)
     if sign(&j, scope, time, request, example_secret, "us-east-1", "s3") == row.signature { good = sat(good + 1) }
@@ -218,8 +211,8 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
   // 65 KiB of the letter a, in pieces of 64 KiB, without and with a trailer.
   let bytes: &[u8] = j.room.zeros(66560)
   for i in 0..length(bytes) { bytes[i] = 'a' }
-  let key = stack([u8; 32])
-  let _ = Signatures4.signing_key(&j, example_secret, time, "us-east-1", "s3", &key)
+  let key = stack([secret u8; 32])
+  Signatures4.signing_key(example_secret, time, "us-east-1", "s3", &key)
   let plain = Signatures4.in_pieces(
     &j,
     key,
@@ -272,8 +265,8 @@ positional fn buckets(r: &TrialRuns.Run, j: &Jobs.Job) {
 positional fn shared_key(r: &TrialRuns.Run, j: &Jobs.Job) {
   let url = stack(Urls.Url)
   let headers = stack([
-    Wires.Header(name = "x-ms-version", value = "2015-02-21"),
-    Wires.Header(name = "x-ms-date", value = "Fri, 26 Jun 2015 23:39:12 GMT")
+    Http.Header(name = "x-ms-version", value = "2015-02-21"),
+    Http.Header(name = "x-ms-date", value = "Fri, 26 Jun 2015 23:39:12 GMT")
   ])
   let _ = Urls.read(
     text = "https://myaccount.blob.core.windows.net/mycontainer?comp=metadata&restype=container&timeout=20",

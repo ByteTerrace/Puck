@@ -1,2 +1,3 @@
 module Loop
-const stride: u32 = stride + 1
+const stride: u32 = stride + 1  // says N006
+// edits mend it

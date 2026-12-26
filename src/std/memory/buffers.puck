@@ -34,7 +34,7 @@ import SplitMix64
 /// A buffer, and the source that gives what does not fit into it.
 export struct Buffer {
   /// Pass this source to `room`. It points back to the buffer, so keep the buffer at a fixed address.
-  source: Memory.Source
+  source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
   /// The blocks that lie in the buffer.
   first: Arenas.Arena
   /// The source of all other blocks.
@@ -47,7 +47,13 @@ export fn over(of: &Buffer, room: &[u8], next: &Memory.Source) {
   of.first.over(room)
   of.next = next
   // Tables hash their keys from the same secret wherever they lie.
-  of.source = Memory.Source(take = address(take), resize = address(resize), of = address(of), secret = next.secret)
+  of.source = Memory.Source(
+    take = address(take),
+    resize = address(resize),
+    of = address(of),
+    secret = next.secret,
+    frees = true,
+  )
 }
 
 /// Allocates [bytes] zeroed bytes on a 16-byte boundary for `room`, in the buffer if they fit there. Returns `null` if
@@ -185,6 +191,7 @@ fn watch(of: &Watch, room: &[u8], buffer: &[u8]) {
     resize = address(watched_resize),
     of = address(of),
     secret = 7,
+    keeps = true,
   )
 }
 

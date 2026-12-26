@@ -5,9 +5,11 @@
 /// All that it knows is made up, and good for nothing anywhere else. It answers a page of any origin (CORS), since that
 /// is what the rules of a real account have to allow the page, and shows how much: see [cross].
 ///
-/// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`.
+/// The control address `/stand/` of each door sets what a trial needs: `fail`, `cut`, `clock`, `revoke` and `count`. A
+/// `drip` is answered at once, but one byte at a time.
 raw module Stands
 import Base64
+import Http
 import Jobs
 import JsonRooms
 import JsonTrees
@@ -18,7 +20,6 @@ import Supplies
 import Surroundings
 import Texts
 import Urls
-import Wires
 import Xml
 
 /// The services, each with an address of its own. The number of the door is what is added to the first port.
@@ -57,7 +58,7 @@ export struct Thing {
   etag: [u8]
   kind: [u8]
   modified: u64
-  metadata: [Wires.Header]
+  metadata: [Http.Header]
   sum: [u8]
   is_there: bool
 }
@@ -91,11 +92,11 @@ export struct Talk {
   target: [u8]
   path: [u8]
   query: [u8]
-  headers: [Wires.Header]
+  headers: [Http.Header]
   body: [u8]
   status: u32
   out: Lists.List(u8)
-  heads: Lists.List(Wires.Header)
+  heads: Lists.List(Http.Header)
 }
 
 struct Visitor { stand: ptr door: Door link: u64 }
@@ -150,7 +151,7 @@ export positional fn now(t: &Talk) -> u64 { return job_of(&t)[0].now() }
 
 /// Puts a header on the answer.
 export positional fn put_header(t: &Talk, name: [u8], value: [u8]) {
-  job_of(&t)[0].room.push(&t.heads, Wires.Header(name = name, value = value))
+  job_of(&t)[0].room.push(&t.heads, Http.Header(name = name, value = value))
 }
 
 /// Puts [parts] behind the body of the answer.
@@ -452,12 +453,12 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
   ))
   t.path = Texts.nth_part(t.target, '?', 0)
   t.query = t.target[length(t.path) + 1..] else ""
-  let headers = stack(Lists.List(Wires.Header))
+  let headers = stack(Lists.List(Http.Header))
   while lines.rest != "" bound 1000 {
     let line = Texts.trimmed(lines.read_part('\n'))
     if line == "" { continue }
     let name = Texts.nth_part(line, ':', 0)
-    j.room.push(&headers, Wires.Header(name = name, value = Texts.trimmed(line[length(name)..][1..] else "")))
+    j.room.push(&headers, Http.Header(name = name, value = Texts.trimmed(line[length(name)..][1..] else "")))
   }
   t.headers = headers.used()
   let size = Texts.parse_u64(text = header(&t, "Content-Length")) else 0
@@ -500,8 +501,22 @@ positional fn attend_one(s: &Stand, door: Door, link: u64, j: &Jobs.Job) -> bool
     let whole = t.out.used()
     j.room.push_all(&answer, if is_whole then whole else whole[0..length(whole) / 2])
   }
+  if t.path == drip { return give_slowly(link, answer.used(), t.out.count) }
   let is_out = Surroundings.send(link, answer.used(), sat(Surroundings.now() + patience))
   return is_out and is_whole and kept != "close"
+}
+
+const drip: [u8] = "/stand/drip"
+
+// Sends the last [slow] bytes of [answer] one after the other, a tenth of a second apart.
+positional fn give_slowly(link: u64, answer: [u8], slow: u64) -> bool {
+  let front = sat(length(answer) - slow)
+  if not Surroundings.send(link, answer[0..front], sat(Surroundings.now() + patience)) { return false }
+  for i in front..length(answer) {
+    Surroundings.sleep(100)
+    if not Surroundings.send(link, answer[i..i + 1], sat(Surroundings.now() + patience)) { return false }
+  }
+  return true
 }
 
 // Answers [t], and returns `false` if the connection has to break in the middle of the body.
@@ -573,6 +588,11 @@ positional fn control(s: &Stand, t: &Talk) {
       row[0].count = times
       row[0].text = keep(&s, j.room.joined([asked(&t, "status"), " ", asked(&t, "after")]))
     }
+  } else if act == "drip" {
+    let body: &[u8] = j.room.zeros(100)
+    for i in 0..length(body) { body[i] = '.' }
+    let _ = answer(&t, 200, "text/plain", body)
+    return
   } else if act == "clock" {
     base_of(&s)[0].ahead = i64(Texts.parse_u64(text = asked(&t, "ahead")) else 0) else 0
   } else if act == "revoke" {

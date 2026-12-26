@@ -1,11 +1,17 @@
 /// Parses canonical release manifests and signer certificates (`spec/release.md` §1 and §2). Validates formatting,
 /// ordering, and key/signature encodings; signature verification belongs to Heads.
 raw module Release
-import Http
+import ChannelDownloads
 import Os
 import P384
+import Processors
 import Texts
 import Views
+
+/// Whom the code is for that runs here.
+export const processor: Processors.Processor = if Os.system == "web" then .web else .x86_64
+/// What a manifest and the store call it.
+export fn own_name() -> [u8] { return Processors.names[u32(processor)] }
 
 /// Why a channel head is not taken. Values below 100 are the numeric REL codes.
 export enum Refusal: u32 {
@@ -21,7 +27,7 @@ export enum Refusal: u32 {
   damaged = 120
   /// Channel did not supply a required object.
   missing = 200
-  /// Local store could not read or store a required object; inspect the failure that Cas recorded.
+  /// Local store could not read or store a required object; inspect the failure that ContentStore recorded.
   store = 211
   /// First-install manifest stub digest does not match the pinned launcher digest.
   other_stub = 230
@@ -176,25 +182,59 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
   }
 }
 
-// Parses sorted "object <hash> <size>" lines and rejects any digest that is already in one of the role lines in roled.
-fn objects(l: &Lines, roled: [u8]) {
+// Whether [digits] is the hash of a line in [roled], or if [only_plans] of one that has a plan.
+fn is_listed(roled: [u8], digits: [u8], only_plans: bool) -> bool {
+  let r = stack(Texts.Cursor(rest = roled))
+  let one = stack(Listed)
+  var found = false
+  while not found and next_listed(r = &r, to = &one) bound 1048576 {
+    let counts = not only_plans or one.kind == "node" or one.kind == "world"
+    if counts and one.digits == digits { found = true }
+  }
+  return found
+}
+
+// Parses "code <processor> <plan> <hash> <size>" lines, sorted by the first two, each for a plan of the role lines in roled.
+fn codes(l: &Lines, roled: [u8]) {
   let hash = stack([u8; 32])
-  var previous: [u8] = ""
-  var twice = false
-  while l.is_next("object ") bound 1048576 {
-    l.take("object ")
+  var before: [u8] = ""
+  var plan: [u8] = ""
+  while l.is_next("code ") bound 1048576 {
+    l.take("code ")
+    let name = l.word()
+    let of = l.word()
     let digits = l.word()
     let bytes = l.last()
+    if Processors.named(name) == .none { l.refuse(.platform) }
+    if not Texts.read_hex(text = of, to = hash) or not Texts.read_hex(text = digits, to = hash) { l.refuse(.hash) }
+    let _ = l.number(bytes)
+    let follows = Views.is_less(a = before, b = name) or (before == name and Views.is_less(a = plan, b = of))
+    let is_ours = is_listed(roled = roled, digits = of, only_plans = true)
+    if not follows or not is_ours { l.refuse(.unsorted) }
+    before = name
+    plan = of
+  }
+}
+
+// Parses "object <for> <hash> <size>" lines, sorted by the first two, and rejects any digest that is already in one of
+// the lines in roled.
+fn objects(l: &Lines, roled: [u8]) {
+  let hash = stack([u8; 32])
+  var before: [u8] = ""
+  var previous: [u8] = ""
+  while l.is_next("object ") bound 1048576 {
+    l.take("object ")
+    let who = l.word()
+    let digits = l.word()
+    let bytes = l.last()
+    if who != "all" and Processors.named(who) == .none { l.refuse(.platform) }
     if not Texts.read_hex(text = digits, to = hash) { l.refuse(.hash) }
     let _ = l.number(bytes)
-    if not Views.is_less(a = previous, b = digits) { l.refuse(.unsorted) }
+    let follows = Views.is_less(a = before, b = who) or (before == who and Views.is_less(a = previous, b = digits))
+    if not follows or is_listed(roled = roled, digits = digits, only_plans = false) { l.refuse(.unsorted) }
+    before = who
     previous = digits
-    let r = stack(Texts.Cursor)
-    let role = stack(Listed)
-    r.rest = roled
-    while next_listed(r = &r, to = &role) bound 1048576 { if role.digits == digits { twice = true } }
   }
-  if twice { l.refuse(.unsorted) }
 }
 
 /// Parses a manifest from [text] into [m]. Returned views borrow from [text].
@@ -202,7 +242,7 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   let l = stack(Lines)
   l.open(text = text, title = "puck-release 1")
   m.channel = l.one("channel ")
-  if not Http.is_channel(text = m.channel) { l.refuse(.channel) }
+  if not ChannelDownloads.is_channel_name(text = m.channel) { l.refuse(.channel) }
   let sequence = l.one("sequence ")
   m.sequence = l.number(sequence)
   let parent = l.one("parent ")
@@ -214,7 +254,9 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   l.roles(key = "node ", m = &m)
   l.roles(key = "world ", m = &m)
   let roled = l.so_far(lines)
-  l.objects(roled)
+  l.codes(roled)
+  let listed = l.so_far(lines)
+  l.objects(listed)
   m.listed = l.so_far(lines)
   let signer = l.one("signer ")
   if not Texts.read_hex(text = signer, to = m.signer) { l.refuse(.hash) }
@@ -232,7 +274,7 @@ export fn certificate(text: [u8], c: &Certificate) -> Refusal {
   let r = stack(Texts.Cursor(rest = c.channels))
   while length(r.rest) > 0 bound 4294967295 {
     let channel = r.read_part(',')
-    if not Http.is_channel(text = channel) { l.refuse(.channel) }
+    if not ChannelDownloads.is_channel_name(text = channel) { l.refuse(.channel) }
     if not Views.is_less(a = previous, b = channel) { l.refuse(.unsorted) }
     previous = channel
   }
@@ -251,7 +293,7 @@ export fn association(text: [u8], is_body: bool, b: &Association) -> Refusal {
   let l = stack(Lines)
   l.open(text = text, title = "puck-build 1")
   b.channel = l.one("channel ")
-  if not Http.is_channel(text = b.channel) { l.refuse(.channel) }
+  if not ChannelDownloads.is_channel_name(text = b.channel) { l.refuse(.channel) }
   let key = l.one("key ")
   if not Texts.read_hex(text = key, to = b.key) { l.refuse(.hash) }
   let lines = l.after.rest
@@ -291,8 +333,9 @@ export fn may_sign(c: &Certificate, channel: [u8]) -> bool {
   return false
 }
 
-/// The words of a line that lists a product. Only a role has a [name].
-export struct Listed { kind: [u8] name: [u8] digits: [u8] size: [u8] }
+/// The words of a line that lists a product. [name] is that of a role, or for a code table and an object the processor
+/// that it is for, or `all`. Only a code table has a [plan].
+export struct Listed { kind: [u8] name: [u8] plan: [u8] digits: [u8] size: [u8] }
 
 /// Reads the next line of an accepted text into [to], `""` for each word that it lacks. Returns `false` after the last
 /// line.
@@ -301,7 +344,10 @@ export fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
   line.rest = r.read_until('\n') else { return false }
   to.kind = line.read_until(' ') else ""
   to.name = ""
-  if to.kind == "stub" or to.kind == "node" or to.kind == "world" { to.name = line.read_until(' ') else "" }
+  to.plan = ""
+  let is_role = to.kind == "stub" or to.kind == "node" or to.kind == "world"
+  if is_role or to.kind == "code" or to.kind == "object" { to.name = line.read_until(' ') else "" }
+  if to.kind == "code" { to.plan = line.read_until(' ') else "" }
   to.digits = line.read_until(' ') else ""
   to.size = line.rest
   return true
@@ -330,12 +376,55 @@ export fn plan_of(text: [u8], kind: [u8], name: [u8], plan: &[u8; 32]) -> bool {
   return false
 }
 
+/// Writes the digest of the code table that the accepted manifest [text] has of [plan] for the processor of this
+/// program to [table]. Returns `false` if it has none.
+export fn table_of(text: [u8], plan: [u8; 32], table: &[u8; 32]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  let line = stack(Listed)
+  let of = stack([u8; 32])
+  while next_listed(r = &lines, to = &line) bound 1048576 {
+    if line.kind != "code" or line.name != own_name() { continue }
+    if Texts.read_hex(text = line.plan, to = of) and of == plan {
+      return Texts.read_hex(text = line.digits, to = table)
+    }
+  }
+  return false
+}
+
+example {
+  let named = "11111111111111111111111111111111111111111111111111111111111111"
+  let text = stack(Texts.Writer(to = stack([u8; 512])))
+  text.write("world slice ab")
+  text.write(named)
+  text.write(" 7\ncode ")
+  text.write(own_name())
+  text.write(" ab")
+  text.write(named)
+  text.write(" cd")
+  text.write(named)
+  text.write(" 9\n")
+  let plan = stack([u8; 32])
+  let table = stack([u8; 32])
+  plan_of(text = text.shortened(), kind = "world", name = "slice", plan = plan)
+  table_of(text = text.shortened(), plan = plan, table = table)
+  table[0] == 0xCD
+  not table_of(text = text.shortened(), plan = table, table = plan)
+}
+
+// Whether this machine needs what [line] lists: all worlds, the stub and the node of its system, and what is for its
+// processor or for all.
+fn is_needed(line: &Listed) -> bool {
+  if line.kind == "world" { return true }
+  if line.kind == "stub" or line.kind == "node" { return line.name == Os.system }
+  return line.name == own_name() or line.name == "all"
+}
+
 /// Returns the byte size of the next artifact in [Manifest.listed] that this platform requires, writing its digest to
 /// [hash], or `none` when no more entries remain.
 export fn next_needed(r: &Texts.Cursor, hash: &[u8; 32]) -> u64? {
   let line = stack(Listed)
   while next_listed(r = &r, to = &line) bound 1048576 {
-    if line.kind != "object" and line.kind != "world" and line.name != Os.system { continue }
+    if not is_needed(line = &line) { continue }
     if not Texts.read_hex(text = line.digits, to = hash) { return none }
     return Texts.parse_u64(text = line.size)
   }

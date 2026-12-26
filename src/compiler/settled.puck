@@ -7,18 +7,16 @@
 /// line with `=>` is a mistake: whoever wrote it believes that it is used. With `==` it is tried and changes nothing.
 ///
 /// The answer is that of the code as written, the same for every session ([is_needed]). Once a line holds it is not
-/// asked about again until something that this follows from changes ([KeptProofs]).
+/// asked about again until something that this follows from changes ([CachedProofs]).
 module Settled
 import Arenas
 import BitProofs
+import CachedProofs
 import Checking
 import Claimed
 import Drawn
 import Edited
-import Equations
 import Folders
-import KeptProofs
-import KeptResults
 import Lists
 import Merged
 import OperatorRules
@@ -27,6 +25,7 @@ import Pir
 import Proofs
 import Questions
 import Reserves
+import ResultCaches
 import Rules
 import Spans
 import Steps
@@ -69,7 +68,7 @@ export struct Line {
   row: u32
   key: [u8]                        // The keys of its proof and of its price, and what is known of these.
   price: [u8]
-  was: KeptProofs.Fact
+  was: CachedProofs.Fact
   is_known: bool
   is_priced: bool
   is_settled: bool                 /// Whether nothing is left to find out.
@@ -144,14 +143,14 @@ export positional fn take_module(b: &Bench, m: &Pir.Module) -> bool {
 }
 
 /// Puts the lines of [c] behind [lines], with what [held] knows of them. [m] is its code with that of all it calls, as
-/// far as others may take that, and without anything left open. With [proves] all of it is found out again.
+/// far as others may take that, and without anything left open. With [verifies] all of it is found out again.
 export positional fn list(
   c: &Checking.Checking,
   m: &Pir.Module,
   room: &Supplies.Supply,
-  proves: bool,
-  held: &KeptResults.Results,
-  proofs: &KeptProofs.Proofs,
+  verifies: bool,
+  held: &ResultCaches.Cache,
+  proofs: &CachedProofs.Proofs,
   lines: &Lists.List(Line),
 ) {
   let rows = Merged.by_symbol(&room, &m)
@@ -166,12 +165,12 @@ export positional fn list(
     one.row = row - 1
     one.key = room.copy(proofs.key_of(&m, (m.functions.get(row - 1) else Pir.Function()).name, &i, &room))
     one.price = room.copy(proofs.price_key(one.key, &room))
-    // Whoever doubts what is kept has another word of the first one that is taken, and that is alone.
-    if proves { for key in stack([one.key, one.price]) { let _ = held.find(key) } }
-    one.is_known = KeptProofs.holds(&held, one.key, &one.was)
-    one.is_priced = one.is_known and KeptProofs.has_price(&held, one.price, &one.was)
-    one.is_settled = one.is_known and one.is_priced and not proves
-    if one.is_known and not proves {
+    // Where the cache makes a fault on purpose it changes a word of the first one that is taken, and of that alone.
+    if verifies { for key in stack([one.key, one.price]) { let _ = held.find(key) } }
+    one.is_known = CachedProofs.holds(&held, one.key, &one.was)
+    one.is_priced = one.is_known and CachedProofs.has_price(&held, one.price, &one.was)
+    one.is_settled = one.is_known and one.is_priced and not verifies
+    if one.is_known and not verifies {
       one.comes = Comes(holds = true, is_proved = one.was.is_proved)
       let sides = stack(Lists.List(Side))
       room.push(&sides, Side(at = test.line, of = test.function))
@@ -184,7 +183,7 @@ export positional fn list(
 
 /// Finds out what is not known of [line] of [c], with [b], which has [take_module]. The interpreter alone tries the
 /// inputs, with what the source says. [before] is its proof from the last time, or nothing, and one with more than
-/// [most] bytes is of no use to anyone. [folder] gets the questions, if somebody wants to read them. With [proves] a
+/// [most] bytes is of no use to anyone. [folder] gets the questions, if somebody wants to read them. With [verifies] a
 /// price that is known is worked out again. Returns `false` if the system gives no memory.
 export positional fn settle(
   b: &Bench,
@@ -192,7 +191,7 @@ export positional fn settle(
   line: &Line,
   before: [u32],
   most: u64,
-  proves: bool,
+  verifies: bool,
   folder: Folders.Folder,
   by: &Pages.System,
 ) -> bool {
@@ -201,7 +200,7 @@ export positional fn settle(
   let work = stack(Supplies.Supply)
   work.open(&b.line.source)
   let m = &b.module
-  if not line.is_known or proves {
+  if not line.is_known or verifies {
     let i = stack(Drawn.Inputs)
     Drawn.list(&c, &i, &work, test.function, Tried.numbers(&m, &work, b.rows, line.row))
     let log = stack(Lists.List(u32))
@@ -242,7 +241,7 @@ export positional fn settle(
     }
     line.failures = own
   }
-  if line.comes.holds and (not line.is_priced or proves) {
+  if line.comes.holds and (not line.is_priced or verifies) {
     line.both = weigh(&m, &work, &b.terms, &b.keeps, &by, line.row)
     line.is_weighed = true
   } else {
@@ -253,13 +252,13 @@ export positional fn settle(
 }
 
 /// Puts together what came of the [lines] of [c], all of which are settled: marks the functions of those that hold in
-/// [own], the code of the module, and has [proofs] and [facts] have what is known of them ([KeptProofs.put_fact]).
+/// [own], the code of the module, and has [proofs] and [facts] have what is known of them ([CachedProofs.put_fact]).
 /// [failures] gets what is wrong. [room] keeps all that.
 export positional fn join(
   c: &Checking.Checking,
   own: &Pir.Module,
   room: &Supplies.Supply,
-  proofs: &KeptProofs.Proofs,
+  proofs: &CachedProofs.Proofs,
   facts: &Lists.List(u32),
   lines: [Line],
   failures: &Lists.List(Tried.Failure),
@@ -285,7 +284,7 @@ export positional fn join(
       Tried.put_failure(&c, &room, &failures, .dear, test.line, dearer(&room, version(name), line.both))
       continue
     }
-    let fact = stack(KeptProofs.Fact)
+    let fact = stack(CachedProofs.Fact)
     fact.is_proved = line.comes.is_proved
     fact.both = line.both
     put_fact(&c, &room, test, name, &fact, &facts)
@@ -296,7 +295,7 @@ export positional fn join(
 
 /// Has [held] know what was found out of [line], and lets it have nothing that is not so. [known] counts how the lines
 /// came out, and gets whether something was not what it was known as.
-export positional fn note(held: &KeptResults.Results, known: &KeptProofs.Lines, line: &Line, room: &Supplies.Supply) {
+export positional fn note(held: &ResultCaches.Cache, known: &CachedProofs.Lines, line: &Line, room: &Supplies.Supply) {
   // Those that are used stay in the file.
   for key in stack([line.key, line.price]) { let _ = held.find(key) }
   if line.is_decided {
@@ -313,17 +312,17 @@ export positional fn note(held: &KeptResults.Results, known: &KeptProofs.Lines, 
     wrap(known.found += 1)
   }
   if not line.comes.holds { return }
-  let fact = stack(KeptProofs.Fact)
+  let fact = stack(CachedProofs.Fact)
   fact.is_proved = line.comes.is_proved
   fact.both = line.both
-  if line.is_decided { KeptProofs.put_holds(&held, line.key, &fact) }
+  if line.is_decided { CachedProofs.put_holds(&held, line.key, &fact) }
   if not line.is_weighed { return }
   wrap(known.priced += 1)
   if line.is_priced and line.both != line.was.both {
     held.drop(line.price)
     known.differs = true
   }
-  if worth_of(line.both) == .fine { KeptProofs.put_priced(&held, line.price, &fact, &room) }
+  if worth_of(line.both) == .fine { CachedProofs.put_priced(&held, line.price, &fact, &room) }
 }
 
 // What is known of one version of a line, which has a function of its own: whether it can be used, and what came of it.
@@ -352,7 +351,7 @@ example {
   arena.over(stack([u8; 65536]))
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
-  let held = stack(KeptResults.Results)
+  let held = stack(ResultCaches.Cache)
   held.room.open(&arena.source)
   held.is_open = true
   let left = Weighed.Weight(usual = 900, longest = 900, bytes = 20)
@@ -362,8 +361,8 @@ example {
     right = Weighed.Weight(usual = 9000, longest = 9000, bytes = 20),
     is_known = true,
   )
-  let known = stack(KeptProofs.Lines)
-  let was = stack(KeptProofs.Fact)
+  let known = stack(CachedProofs.Lines)
+  let was = stack(CachedProofs.Fact)
   let line = stack(Line)
   line.key = "a digest of thirty-two bytes, or"
   line.price = "and another one of just as many."
@@ -371,27 +370,27 @@ example {
   line.is_decided = true
   line.is_weighed = true
   line.both = dear
-  // What costs too much is not kept, and what is good is. That the line holds is so in any case.
+  // What costs too much does not stay, and what is good is. That the line holds is so in any case.
   note(&held, &known, &line, &room)
-  not KeptProofs.has_price(&held, line.price, &was)
-  KeptProofs.holds(&held, line.key, &was) and was.is_proved
+  not CachedProofs.has_price(&held, line.price, &was)
+  CachedProofs.holds(&held, line.key, &was) and was.is_proved
   line.both = good
   note(&held, &known, &line, &room)
-  KeptProofs.has_price(&held, line.price, &was) and was.both == good and known.priced == 2 and known.anew == 2
+  CachedProofs.has_price(&held, line.price, &was) and was.both == good and known.priced == 2 and known.anew == 2
   // Where all is found out again and something is not what it was known as, that goes.
   line.is_known = true
   line.is_priced = true
   line.was = was
   line.was.is_proved = true
   note(&held, &known, &line, &room)
-  not known.differs and KeptProofs.has_price(&held, line.price, &was)
+  not known.differs and CachedProofs.has_price(&held, line.price, &was)
   line.both = dear
   note(&held, &known, &line, &room)
-  known.differs and not KeptProofs.has_price(&held, line.price, &was) and KeptProofs.holds(&held, line.key, &was)
+  known.differs and not CachedProofs.has_price(&held, line.price, &was) and CachedProofs.holds(&held, line.key, &was)
   known.differs = false
   line.comes.is_proved = false
   note(&held, &known, &line, &room)
-  known.differs and KeptProofs.holds(&held, line.key, &was) and not was.is_proved
+  known.differs and CachedProofs.holds(&held, line.key, &was) and not was.is_proved
 }
 
 /// What came of a line: whether it holds, whether that was proved or every input was tried, and whether the proof from
@@ -490,13 +489,13 @@ positional fn put_fact(
   room: &Supplies.Supply,
   test: Checking.Test,
   name: [u8],
-  fact: &KeptProofs.Fact,
+  fact: &CachedProofs.Fact,
   facts: &Lists.List(u32),
 ) {
   fact.name = name
   fact.start = c.start(test.line)
   fact.end = c.tree.tokens.token(sat(c.tree.node(test.line).end - 1)).end
-  KeptProofs.put_fact(&room, &facts, &fact)
+  CachedProofs.put_fact(&room, &facts, &fact)
 }
 
 // What both sides of the line in the row [row] of [m] cost where it is written. Nothing is taken as known of its

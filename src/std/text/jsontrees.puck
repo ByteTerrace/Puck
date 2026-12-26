@@ -14,16 +14,13 @@
 /// a node with the name stands before each value. A node takes 16 bytes and shows the bytes of the text, and only a
 /// text with escapes is written anew.
 ///
-/// Of a name that an object has twice the last one counts, if the reader allows that at all.
+/// Of a name that an object has twice the last member stays, if the reader allows that at all, and no function here
+/// gives the others.
 module JsonTrees
 import Arenas
-import Decimals
-import Growable
-import Indexes
 import Json
 import JsonRooms
 import Lists
-import Sorts
 import Supplies
 import Texts
 import Views
@@ -32,7 +29,8 @@ import Views
 export const nowhere: u32 = greatest(u32)
 
 /// What a node is. [length] bytes from [at] on are the text that it is, or its number as it is written. An object and a
-/// list begin at [at], and [length] is the number of their members or elements.
+/// list begin at [at], and [length] is the number of their members or elements. A name whose kind is
+/// [Json.Kind.nothing] and its value stay among the nodes, but another member of the same name took their place.
 export struct Node {
   kind: Json.Kind = .nothing
   is_apart: bool = false      /// Whether its text lies in [Tree.texts], since it had escapes.
@@ -66,13 +64,13 @@ export positional fn read(t: &Tree, r: &Json.Reader, more: &Supplies.Supply) -> 
   let start = r.begin() else { return false }
   // Most texts have a node for eight bytes or more.
   more.reserve(&t.nodes, length(r.text) / 8 + 4)
-  let names = stack(Indexes.Index)
+  let names = stack(Lists.List(u64))
   let end = read_all(&t, &r, start, &names, &more)
   if more.short { r.runs_short(start) }
   return r.finish(end, true)
 }
 
-positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Indexes.Index, more: &Supplies.Supply) -> u64 {
+positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Lists.List(u64), more: &Supplies.Supply) -> u64 {
   let open = stack(Lists.List(memory = stack([Open; usual_depth])))
   let first = r.deep
   var at = from
@@ -108,10 +106,8 @@ positional fn read_all(t: &Tree, r: &Json.Reader, from: u64, names: &Indexes.Ind
       if let node = &t.nodes.used()[own.node] {
         node.length = own.count
         node.end = t.nodes.count
-        if own.is_doubtful and r.allows & .repeated_names == .none {
-          if is_doubled(&t, own.node, &names, &more) { return r.again("", at) }
-        }
       }
+      if own.is_doubtful and not settle(&t, &r, own.node, &names, &more) { return 0 }
       at = r.out_of(at)
       if more.short { return 0 }
       if r.deep <= first or open.count == 0 { return at }
@@ -195,32 +191,50 @@ positional fn read_single(t: &Tree, r: &Json.Reader, at: u64, more: &Supplies.Su
 // The most members whose digests are compared one with another.
 const most_compared: u32 = 64
 
-// Whether two members of the object [at] have one name. A stranger can send any number of names, and the index is made
-// so that these take no more time each.
-positional fn is_doubled(t: &Tree, at: u32, names: &Indexes.Index, more: &Supplies.Supply) -> bool {
-  let own = node(&t, at)
-  if own.length <= most_compared and not has_same_digests(&t, at, own.length) { return false }
+// Looks for names that the object [at] has twice. If [r] does not allow them it tells of the first one and returns
+// `false`. If it does, only the last member of each name stays. [names] is room that all objects share.
+positional fn settle(t: &Tree, r: &Json.Reader, at: u32, names: &Lists.List(u64), more: &Supplies.Supply) -> bool {
+  let count = node(&t, at).length
+  if count <= most_compared and not has_same_digests(&t, at, count) { return true }
+  more.reserve(&names, 2 * u64(count))
+  let half = length(names.memory) / 2
+  if count > half {
+    more.mark_short()
+    return false
+  }
+  let words = &names.memory[0..count]
+  let room = &names.memory[half..half + count]
   var one = first_of(&t, at)
-  names.clear()
-  names.seed = more.from.secret
-  while one != nowhere and not more.short bound Views.most {
-    let own_name = one - 1 else { return false }
-    let name = text_at(&t, own_name)
-    let number = min(own_name, Indexes.most)
-    let found = Growable.find_or_insert_text(
-      into = &names,
-      text = name,
-      number = number,
-      same = (n) { text_at(&t, n) == name },
-      from = &more.from,
-    ) else {
-      more.mark_short()
-      return false
-    }
-    if found != number { return true }
+  for k in 0..count {
+    words[k] = Json.numbered(name_of(&t, one), one)
     one = next(&t, at, one)
   }
-  return false
+  let is_strict = r.allows & .repeated_names == .none
+  var first = nowhere
+  var gone: u32 = 0
+  Json.each_twice(
+    all = words,
+    room = room,
+    is_before = (a, b) { Json.is_plain_before(name_of(&t, a), name_of(&t, b)) },
+    twice = (a, b) {
+      first = min(first, b)
+      gone = sat(gone + 1)
+      if not is_strict { drop(&t, a) }
+    },
+  )
+  if is_strict and first != nowhere {
+    let name = first - 1 else { return false }
+    let _ = r.again(text_at(&t, name), place_of(&t, name))
+    return false
+  }
+  if let own = &t.nodes.used()[at] { own.length = sat(own.length - gone) }
+  return true
+}
+
+// Has the member whose value is [one] be passed over.
+positional fn drop(t: &Tree, one: u32) {
+  let name = one - 1 else { return }
+  if let own = &t.nodes.used()[name] { own.kind = .nothing }
 }
 
 // Whether two of the first [count] names of the object [at] have the same digest.
@@ -326,14 +340,26 @@ export positional fn truth(t: &Tree, at: u32) -> bool? {
 export positional fn first_of(t: &Tree, at: u32) -> u32 {
   let own = node(&t, at)
   if count_of(&t, at) == 0 { return nowhere }
-  return sat(at + (if own.kind == .object then 2 else 1))
+  return if own.kind == .object then next_kept(&t, sat(at + 1), own.end) else sat(at + 1)
+}
+
+// The value of the first member from the name [name] on that no other one took the place of, in an object that ends at
+// [end], or [nowhere].
+positional fn next_kept(t: &Tree, name: u32, end: u32) -> u32 {
+  var at = name
+  while at < end bound Views.most {
+    if node(&t, at).kind != .nothing { return sat(at + 1) }
+    at = max(node(&t, sat(at + 1)).end, sat(at + 1))
+  }
+  return nowhere
 }
 
 /// Returns the value behind [one] in the object or the list [at], or [nowhere] if it is the last.
 export positional fn next(t: &Tree, at: u32, one: u32) -> u32 {
   let own = node(&t, at)
   let end = node(&t, one).end
-  return if end <= one or end >= own.end then nowhere else sat(end + (if own.kind == .object then 1 else 0))
+  if end <= one or end >= own.end { return nowhere }
+  return if own.kind == .object then next_kept(&t, end, own.end) else end
 }
 
 /// Returns the name of the member whose value is [one].
@@ -343,13 +369,12 @@ export positional fn name_of(t: &Tree, one: u32) -> [u8] { return text_at(&t, on
 export positional fn member(t: &Tree, at: u32, name: [u8]) -> u32 {
   if kind(&t, at) != .object { return nowhere }
   let digest = digest_of(name)
-  var found = nowhere
   var one = first_of(&t, at)
   while one != nowhere bound Views.most {
-    if node(&t, one - 1 else nowhere).digest == digest and name_of(&t, one) == name { found = one }
+    if node(&t, one - 1 else nowhere).digest == digest and name_of(&t, one) == name { return one }
     one = next(&t, at, one)
   }
-  return found
+  return nowhere
 }
 
 workload(n: u32 in 0..=20, seed: u64) {
@@ -382,23 +407,22 @@ workload(n: u32 in 0..=20, seed: u64) {
 
 /// Returns the bytes of [at] as they stand in the source, a text with its quotes, or nothing if it is not there.
 export positional fn written(t: &Tree, at: u32) -> [u8] {
-  let own = node(&t, at)
-  if own.kind == .nothing { return "" }
-  var from: u64 = own.at
-  if own.kind == .text {
-    if own.is_apart {
-      from = load(u32, t.texts.used()[sat(own.at - 4)..][0..4]) else { return "" }
-    } else {
-      from = sat(own.at - 1)
-    }
-  }
-  return Json.written_as(Json.Value(text = t.source, at = from))
+  if kind(&t, at) == .nothing { return "" }
+  return Json.written_as(Json.Value(text = t.source, at = place_of(&t, at)))
 }
 
 workload(n: u32 in 0..=20, seed: u64) {
   let own = stack(Tried)
   let _ = own.tree.read_from(put_example(&own, stack([u8; 4096]), stack([u8; 120]), n, seed), &own.more)
   written(&own.tree, own.tree.member(0, "at"))
+}
+
+// The byte of the source where the node [at] begins, a text with its `"`.
+positional fn place_of(t: &Tree, at: u32) -> u64 {
+  let own = node(&t, at)
+  if own.kind != .text { return own.at }
+  if own.is_apart { return load(u32, t.texts.used()[sat(own.at - 4)..][0..4]) else length(t.source) }
+  return sat(own.at - 1)
 }
 
 /// Returns the whole number that [at] is, also if it is written as a text of digits, or `none`. A part behind a point
@@ -469,13 +493,12 @@ workload(n: u32 in 0..=20, seed: u64) {
 positional fn member_of(t: &Tree, at: u32, part: [u8]) -> u32 {
   if first_position(for c in part where c == '~') == none { return member(&t, at, part) }
   if kind(&t, at) != .object { return nowhere }
-  var found = nowhere
   var one = first_of(&t, at)
   while one != nowhere bound Views.most {
-    if Json.is_part(name_of(&t, one), part) { found = one }
+    if Json.is_part(name_of(&t, one), part) { return one }
     one = next(&t, at, one)
   }
-  return found
+  return nowhere
 }
 
 // ---- Writing
@@ -517,7 +540,6 @@ positional fn put(
     }
     more.sort(items = order, less = (a, b) { Json.is_name_before(name_of(&t, a), name_of(&t, b)) })
     for k in 0..length(order) {
-      if k > 0 and name_of(&t, order[k]) == name_of(&t, order[k - 1]) { w.fault = .repeated }
       end = w.put_name(end, k == 0, name_of(&t, order[k]))
       end = put(&t, order[k], &w, end, &more, left - 1)
     }

@@ -12,7 +12,6 @@ import Merged
 import Pir
 import PirText
 import Spans
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 const deepest: u32 = 256
@@ -480,6 +479,10 @@ positional fn version(
       var param = body.params[was] else Pir.Param()
       if f.stage == .none { param.binding = Pir.Binding() }
       if param.times != nowhere and param.times >= at { param.times = wrap(param.times + carried.count) }
+      if param.top.of != nowhere and param.top.of >= at { param.top.of = wrap(param.top.of + carried.count) }
+      if param.second_top.of != nowhere and param.second_top.of >= at {
+        param.second_top.of = wrap(param.second_top.of + carried.count)
+      }
       c.rows.push(&m.params, param)
     }
     made.params.count = all.count

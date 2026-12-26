@@ -85,7 +85,7 @@ export const browser_stack: u64 = 768 << 10
 
 // What the browser keeps of a call: a word for each local, each parameter and result, and a few more. Nobody says how
 // large these frames are, so this is above what the engines of 2026 use for code of either of their compilers.
-positional fn kept_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
+positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) }
 
 const nowhere: u32 = Pir.nowhere
 const cell_bytes: u32 = 64
@@ -336,6 +336,10 @@ positional fn put_functions(
       l.tell_endless(Pir.text(of = &m, symbol = f.name), &told)
       return false
     }
+    if l.bench.is_broken {
+      l.tell_broken(Pir.text(of = &m, symbol = f.name), &told)
+      return false
+    }
     WasmCode.write(&c, f, &body, &w.codes)
     if c.refusal != "" {
       told.write("WEB01 Function `@")
@@ -382,7 +386,7 @@ positional fn note_stacks(w: &Work, m: &Pir.Module, k: u32, f: Pir.Function, num
   // A local of 128 bits is as long as two.
   let doubles = count(for one in c.locals.used() where one == u8(WasmBytes.Type.v128))
   var kept = own
-  kept.bytes = kept_of(sat(numbers + (u64(c.locals.count) + doubles)))
+  kept.bytes = caches_of(sat(numbers + (u64(c.locals.count) + doubles)))
   w.kept[k] = kept else { return }
 }
 

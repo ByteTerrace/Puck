@@ -13,7 +13,6 @@ import Kinds
 import Lists
 import Pir
 import Spans
-import Supplies
 
 // Of how many words at most it is said that the same operands give the same.
 const most_alike: u32 = 24

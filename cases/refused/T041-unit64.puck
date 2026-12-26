@@ -1,0 +1,8 @@
+// edits mend it
+// A vector of `unit64` can be longer than any `unit64`, so these take none, and the help says what to write.
+module Lengths
+import Vectors
+// says T041 placeholder "as in `fixed64(v)`"
+fn long(v: unit64x2) -> fixed64 { return Vectors.magnitude(v = v) }
+// says T041 placeholder "as in `fixed64(v)`"
+fn apart(v: unit64x3, w: unit64x3) -> fixed64 { return Vectors.distance(a = v * 0.5, b = w) }

@@ -17,7 +17,6 @@
 module Edited
 import Arenas
 import Evaluator
-import Growable
 import Holders
 import Lists
 import Pir
@@ -482,12 +481,12 @@ export positional fn next(c: &Code, walk: Walk) -> Walk {
   if not walk.done { return c.shown(c.ends(step.region).first) }
   let place = c.place(walk.at)
   if place.after != nowhere { return c.shown(place.after) }
-  // The region ends here: its step goes on with the other one, or is done.
-  let owner = (c.regions.get(place.region) else Pir.Region(owner = nowhere)).owner
+  // The region ends here: its step goes on with the next one, or is done.
+  let region = c.regions.get(place.region) else Pir.Region(owner = nowhere)
+  let owner = region.owner
   if owner == nowhere { return Walk(at = nowhere, done = true) }
-  let above = c.step(owner)
-  if above.other != 0 and above.other != place.region { return c.shown(c.ends(above.other).first) }
-  return Walk(at = owner, done = true)
+  let behind = Pir.next_region(c.step(owner), place.region, region)
+  return if behind != 0 then c.shown(c.ends(behind).first) else Walk(at = owner, done = true)
 }
 
 /// Whether the step [at] stands in [region], or in one within.
@@ -556,8 +555,34 @@ export positional fn known(c: &Code, value: u32) -> [u128] {
 /// Where [known] has them in [Code.numbers].
 export positional fn known_at(c: &Code, value: u32) -> Spans.Span {
   let noted = c.note(value).known
-  let step = c.step(c.maker(value))
-  return if noted.count == 0 and step.op == .constant and not c.type(value).kind.is_float() then step.extra else noted
+  if noted.count != 0 or c.type(value).kind.is_float() { return noted }
+  let own = c.maker(value)
+  var at = own
+  // A proof says less of a number than the number does, so all are looked through. One stays in the code where a call
+  // needs what it says of another value.
+  while c.step(at).op == .prove bound nowhere { at = c.maker(c.read_at(at, 0)) }
+  let step = c.step(at)
+  if step.op != .constant { return noted }
+  // But a number that a proof excludes is not what it gives: no way leads there, and [settle_claim] has it give another.
+  at = own
+  while c.step(at).op == .prove bound nowhere {
+    if not c.allows(at, step.extra) { return noted }
+    at = c.maker(c.read_at(at, 0))
+  }
+  return step.extra
+}
+
+// Whether each of the numbers [known] lies where the `Op.prove` at [at] claims it.
+positional fn allows(c: &Code, at: u32, known: Spans.Span) -> bool {
+  let least = c.claimed(at, 0)
+  let most = c.claimed(at, 1)
+  let nonzero = c.step(at).traits & .nonzero == .nonzero
+  let kind = c.type(c.read_at(at, 0)).kind
+  for bits in known.each(c.numbers.used()) {
+    let number = Evaluator.number(kind, bits)
+    if number < least or number > most or (number == 0 and nonzero) { return false }
+  }
+  return true
 }
 
 /// The least number that the `Op.prove` at [at] claims, for 0 as [nth], or the greatest, for 1.
@@ -583,11 +608,7 @@ export positional fn settle_claim(c: &Code, at: u32) {
   let nonzero = step.traits & .nonzero == .nonzero
   let from = c.read_at(at, 0)
   let kind = c.type(from).kind
-  var holds = true
-  for lane in c.known(from) {
-    let number = Evaluator.number(kind, lane)
-    if number < least or number > most or (number == 0 and nonzero) { holds = false }
-  }
+  var holds = c.allows(at, c.known_at(from))
   let before = c.maker(from)
   if c.step(before).op == .prove {
     let low = c.claimed(before, 0)
@@ -596,10 +617,30 @@ export positional fn settle_claim(c: &Code, at: u32) {
   }
   if holds { return }
   let bits = Evaluator.bits(kind, if least == 0 and nonzero then 1 else least)
-  c.become(at, Pir.Step(op = .constant, extra = c.lanes_of(bits, c.type(c.result(at)))), c.no_values())
+  let settled = Pir.Step(op = .constant, extra = c.lanes_of(bits, c.type(c.result(at))))
+  if step.operands.count == 1 {
+    c.become(at, settled, c.no_values())
+    return
+  }
+  // A call may need what else it says.
+  let number = c.fresh(c.type(from), from, "'settled", at)
+  let _ = c.add(settled, c.no_values(), [number], at)
+  c.operands.used()[u64(step.operands.at)] = number else { return }
 }
 
-/// The same for all of the code, once a pass has put constants or other values in the place of what steps read.
+/// Has each `Op.prove` say only between which numbers its operand lies. What it says it is at most is for the passes
+/// that ask [Facts], and would otherwise be worked out for nobody.
+export positional fn untie(c: &Code) {
+  for at in c.order(0) {
+    let step = &c.steps.used()[at] else { continue }
+    if step.op != .prove or step.operands.count < 2 { continue }
+    step.operands.count = 1
+    step.number = 0
+  }
+}
+
+/// The same as [settle_claim] for all of the code, once a pass has put constants or other values in the place of what
+/// steps read.
 export positional fn settle_claims(c: &Code) {
   c.begin()
   for at in c.order(0) { c.settle_claim(at) }
@@ -624,7 +665,9 @@ export positional fn work_out(c: &Code, at: u32) {
     if count != type.lanes { return }
   } else {
     let first = operands[0] else { return }
-    let second = operands[1] else first
+    // What a proof says that a number is at most need not be known.
+    var second = operands[1] else first
+    if step.op == .prove { second = first }
     let third = operands[2] else first
     let a = stack(Evaluator.Known)
     a.type = c.type(first)
@@ -867,7 +910,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     var step = s
     wrap(step.results.at += runs)
     wrap(step.operands.at += reads)
-    if s.op == .constant or s.op == .prove { wrap(step.extra.at += numbers) }
+    if s.op == .constant or s.op == .prove or s.op == .switch { wrap(step.extra.at += numbers) }
     if s.region != 0 { wrap(step.region += regions) }
     if s.other != 0 { wrap(step.other += regions) }
     c.room.push(&c.steps, step)
@@ -877,6 +920,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
     var region = r
     wrap(region.params.at += runs)
     region.owner = if r.owner == nowhere then owner else wrap(r.owner + steps)
+    if r.beside != 0 { wrap(region.beside += regions) }
     let made = c.room.put(&c.regions, region)
     c.room.push(&c.sides, Ends())
     c.room.push(&c.twins, 0)
@@ -928,11 +972,19 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
       let params = c.numbered(was.params, nowhere, number, &values, &to)
       let above = regions[c.place(owner).region] else 0
       let new = if owner == nowhere then nowhere else (steps[owner] else 0)
-      let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above)
+      let one = Pir.Region(params = params, first = here, end = 0, owner = new, parent = above, often = was.often)
       c.room.push(&to.regions, one)
       if owner != nowhere {
         let up = &to.steps.used()[new] else { return false }
-        if c.step(owner).region == place.region { up.region = number } else { up.other = number }
+        if c.step(owner).region == place.region {
+          up.region = number
+        } else {
+          if up.op == .switch {
+            let before = if up.other != 0 then up.other else up.region
+            if let last = &to.regions.used()[before] { last.beside = number }
+          }
+          up.other = number
+        }
       }
     }
     var made = row
@@ -953,6 +1005,21 @@ export positional fn write(c: &Code, root: u32, to: &Written) -> bool {
     walk = c.next(walk)
   }
   return not c.room.short
+}
+
+/// Puts behind [to], for each of the steps [of] that stand in [root], the row that [write] gives it among the steps
+/// that it writes.
+export positional fn written_at(c: &Code, root: u32, of: [u32], to: &Lists.List(u32)) {
+  var walk = c.walk(root)
+  var here: u32 = 0
+  while walk.at != nowhere bound nowhere {
+    // A step with regions is written where the walk comes to it first.
+    if c.step(walk.at).region == 0 or not walk.done {
+      if any(for one in of { one == walk.at }) { c.room.push(&to, here) }
+      wrap(here += 1)
+    }
+    walk = c.next(walk)
+  }
 }
 
 // Gives the values of a list their numbers, one after another.
@@ -1099,9 +1166,9 @@ positional fn pack(c: &Code, functions: &[Pir.Function], part: Part, list: &List
     set_part(&f, part, span)
     end = max(end, wrap(span.at + span.count))
   }
-  // The memory behind them goes back. A long list grows again where it lies.
-  let stays = Growable.shrink_room(block = list.memory, count = end, from = &c.rows.from)
-  list = Lists.List(memory = stays, count = u32(min(end, length(stays))))
+  // The memory behind them stays with the list, which soon grows there again. Given back, it would end the views of each
+  // copy of the module for the checker, which does not know that only the [Code.holder] comes here.
+  list.truncate(end)
 }
 
 /// Takes the rows out of [m] that belong to none of its functions, such as those that a function had before a pass

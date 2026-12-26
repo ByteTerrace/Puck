@@ -1,8 +1,9 @@
 /// [Arenas] and [Heaps] use [reserve] to set aside virtual addresses and [commit] to make pages accessible on demand.
 /// [decommit] discards page contents but keeps the reservation. [release] returns the range to the operating system.
 ///
-/// This module calls the functions whose addresses are in a [System]. `WinPaging` and `LinuxPaging` in src/os find them
-/// through the host, and `Shell.open` takes them for the compiler.
+/// This module calls the functions whose addresses are in a [System]. `Os.open_memory` puts them there, for the
+/// compiler in `Shell.open` and for a program with `Surroundings` in `Surroundings.give_memory`, which draws the secret
+/// too.
 ///
 ///     let system = stack(Pages.System)
 ///     system.windows(virtual_alloc = alloc, virtual_free = free)

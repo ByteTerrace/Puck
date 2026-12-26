@@ -10,6 +10,14 @@
 /// A block can only reach what its inputs lead to. The interpreter ends one that leaves a view, and so does the machine
 /// code: each input whose block gets something by an address runs twice there, once with all of that at the end of
 /// pages that nothing lies behind, and once at the beginning of them.
+///
+/// A `property` whose parameters have secrets (`secret u8`, an array or a view of such, a struct with one) says with
+/// them what a function may not tell. So its machine code runs twice more for each of its first inputs, one instruction
+/// at a time: once with the input, and once with the same input but for its secrets, which are others
+/// ([Drawn.with_other_secrets]). The two runs have to be the same in all that somebody could see who measures time or
+/// watches memory ([TwoRuns]). The checks of the compiler prove that of all inputs, and this tries the checks: a
+/// difference is a fault of `puckc`. It takes a host that can stop behind each instruction ([TrialCode.Host.traces]),
+/// so neither the interpreter nor WebAssembly is tried this way, and [Told.twice] counts the blocks that were.
 module Tried
 import Checking
 import Claimed
@@ -29,6 +37,8 @@ import Supplies
 import Swaps
 import Texts
 import TrialCode
+import TrialPasses
+import TwoRuns
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -60,6 +70,11 @@ const enough: u32 = 32
 // For how many the instructions of a block run one at a time, if they do. The same code runs for most of the others.
 const most_stepped: u64 = 4
 const most_drawn: u64 = 64 * Drawn.cases
+// How many inputs of a block that takes secrets run twice, with other secrets the second time. Each is two calls for
+// each instruction set, every instruction of which the system stops behind, so a few have to do: one for each way in
+// which the secrets become others. A function that lets a bit of a secret decide shows it for half of them, and one
+// that leaves a comparison at the first difference shows it where all secrets are the same number.
+const most_twice: u32 = Drawn.other_ways
 
 // How many inputs met each condition of an `identity`, and which of them no input can meet.
 struct Met {
@@ -78,13 +93,18 @@ export struct Told {
   inputs: u64      /// On how many inputs they were tried.
   cut: u32         /// How many of these two were tried on fewer inputs than there are for them, since they take long
   cut_inputs: u64  /// in the interpreter and have no machine code, and on how many inputs these were tried.
-  no_sha: u32      /// Blocks left to the interpreter because they can call SHA instructions.
+  no_sha: u32      /// Blocks left to the interpreter because they run SHA instructions, which the processor has not.
   coded: u32       /// How many of the blocks ran as machine code too.
   low: bool        /// Whether that was machine code for every processor,
   upper: bool      /// also the code for the upper target,
   web: bool        /// and WebAssembly.
   stepped: bool    /// Whether instructions of it ran one at a time ([TrialCode.Host.steps]),
   long: u32        /// and how many blocks had more of them than did.
+  unpassed: u32    /// How many blocks did not run with the steps that the passes made, where they should have,
+  idle: u32        /// and of how many some input ended there at a claim that says nothing ([is_idle_claim]).
+  hidden: u32      /// How many of the blocks take secrets,
+  twice: u32       /// how many of these ran twice as machine code, with other secrets the second time ([TwoRuns]),
+  twice_cut: u32   /// and of how many of them a run had more instructions than were written down.
 }
 
 /// Adds what [more] counts to [to].
@@ -103,6 +123,11 @@ export positional fn add(to: &Told, more: Told) {
   to.web = to.web or more.web
   to.stepped = to.stepped or more.stepped
   to.long = sat(to.long + more.long)
+  to.unpassed = sat(to.unpassed + more.unpassed)
+  to.idle = sat(to.idle + more.idle)
+  to.hidden = sat(to.hidden + more.hidden)
+  to.twice = sat(to.twice + more.twice)
+  to.twice_cut = sat(to.twice_cut + more.twice_cut)
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -111,7 +136,8 @@ export positional fn add(to: &Told, more: Told) {
 /// never takes the place of the left one, or [About.unproved], where nothing shows that it could ([Settled]), and
 /// [About.partly], where that is so only for some versions of a function, and [About.dear], where that would cost more
 /// ([Weighed]). A block is [About.scarce] if too few inputs were found that its types allow. Nothing is known of the
-/// blocks of a module that is [About.unmade], which `puckc` cannot make the machine code of.
+/// blocks of a module that is [About.unmade], which `puckc` cannot make the machine code of. One whose machine code
+/// runs differently for two secrets [About.differs] ([TwoRuns]).
 export enum About: u8 {
   example = 0
   property = 1
@@ -125,6 +151,7 @@ export enum About: u8 {
   scarce = 9
   unmade = 10
   dear = 11
+  differs = 12
 }
 
 /// A block that failed: the bytes [start]..[end] of its source where, and what the message says beside that.
@@ -147,7 +174,30 @@ export struct Trial {
   nth: u32
   lent: Lists.List(Spans.Span)  // For [Interpreter.Run.lent].
   is_long: bool                 // Whether some call had more instructions than run one at a time.
+  // The same block with the steps that the passes made ([TrialCode.Code.passed]): the place of its function there, from
+  // 1, or 0 where they are not tried, and how the last call ended.
+  passed: Interpreter.Run
+  passed_upper: Interpreter.Run  // The same for the upper target.
+  passed_row: u32
+  passed_stop: Interpreter.Stop
+  passed_line: u32
+  // Whether the block can reach SHA instructions and the processor has none. Code that asks first is told so
+  // ([Answered.tell]) and runs none, so such a block runs as machine code until the interpreter meets one ([leaves]).
+  lacks_sha: bool
+  is_left: bool   // Whether it met one, so that the interpreter alone tries the block.
+  is_apart: bool  // Whether the steps of the passes went where only a processor can ([passed_fails]).
+  is_idle: bool  // Whether some input of the block ended there at a claim that says nothing ([is_idle_claim]).
+  // Whether the block takes secrets and its machine code can run twice for them, on how many inputs it did, and
+  // whether a run had more instructions than were written down.
+  hides: bool
+  twice: u32
+  is_cut_twice: bool
+  first: &[u64]                 // Room for the instructions of the two runs ([TwoRuns.record_words] words each).
+  second: &[u64]
 }
+
+// The numbers of these steps among the images of machine code, one for each target from this one on.
+const passed_image: u32 = nowhere - TrialPasses.targets
 
 /// A block that is to be tried: its place in the tests of its module, that of its function in the code, and its number
 /// in the machine code, from 1, or 0 where there is none.
@@ -213,22 +263,41 @@ export positional fn try_nth(
   t.line = 0
   t.nth = block.nth
   t.is_long = false
-  if used.sha and not host.sha and has_code(&t, &code, 0) {
-    sat(told.no_sha += 1)
-    t.nth = 0
+  t.passed_row = if block.nth == 0 then 0 else (code.passed_rows[block.nth - 1] else 0)
+  t.is_idle = false
+  t.is_apart = false
+  t.run.asks_processor = false
+  if TrialCode.tries_passes(host) and t.passed_row == 0 { sat(told.unpassed += 1) }
+  let is_coded = has_code(&t, &code, 0)
+  // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
+  if not is_coded { t.nth = 0 }
+  t.lacks_sha = is_coded and used.sha and not host.sha
+  t.is_left = false
+  let hides = i.items.count != 0 and Drawn.hides(&c, &i)
+  if hides { sat(told.hidden += 1) }
+  t.hides = hides and t.nth != 0 and host.native and host.traces != 0
+  t.twice = 0
+  t.is_cut_twice = false
+  if t.hides and length(t.first) == 0 {
+    let words = min(host.traces, 1 << 20) * TwoRuns.record_words
+    t.first = room.zeros(words)
+    t.second = room.zeros(words)
   }
-  if has_code(&t, &code, 0) {
+  try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
+  if t.is_left {
+    sat(told.no_sha += 1)
+  } else if is_coded {
     sat(told.coded += 1)
     told.low = told.low or host.native
     told.upper = told.upper or host.upper
     told.web = told.web or TrialCode.tries_web(host)
     told.stepped = told.stepped or host.steps != 0
-  } else {
-    // This thread has no stack for it, so nothing runs of what the interpreter gives up on.
-    t.nth = 0
   }
-  try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
   if t.is_long { sat(told.long += 1) }
+  if t.is_idle { sat(told.idle += 1) }
+  if t.is_apart { sat(told.unpassed += 1) }
+  if t.twice != 0 { sat(told.twice += 1) }
+  if t.is_cut_twice { sat(told.twice_cut += 1) }
 }
 
 /// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
@@ -237,6 +306,20 @@ export positional fn open(room: &Supplies.Supply, m: &Pir.Module, t: &Trial) -> 
   t.run.base = base
   t.run.weight = 1
   return t.run.open(from = &room.from)
+}
+
+/// Opens [t] for calls of what the passes made of the same functions, if [code] has that. Returns `false` if the system
+/// gives no memory.
+export positional fn open_passed(room: &Supplies.Supply, code: &TrialCode.Code, t: &Trial) -> bool {
+  if length(code.passed_rows) == 0 { return true }
+  return open_run(&room, code.passed.low, &t.passed) and open_run(&room, code.passed.upper, &t.passed_upper)
+}
+
+positional fn open_run(room: &Supplies.Supply, m: Pir.Module, r: &Interpreter.Run) -> bool {
+  r.module = m
+  r.base = base
+  r.weight = 1
+  return r.open(from = &room.from)
 }
 
 /// The place of the function of [test] in [m], from 1, or 0 where there is nothing to try.
@@ -307,7 +390,7 @@ positional fn inspect(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32], firs
         met[row - 1] = true else { continue }
         room.push(&open, row - 1)
       }
-      if step.op.within(.sha_rounds, .sha_second) { sha = true }
+      if step.op.within(.sha_rounds, .sha1_msg2) { sha = true }
       if step.op != .constant { continue }
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
@@ -369,6 +452,7 @@ positional fn lend(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial) {
 /// Calls the function [f] with what the frame of [t] holds, and says whether it fails.
 export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, f: u32, takes_report: bool) -> bool {
   lend(&room, &i, &t)
+  t.run.meets_sha = false
   var stop = set_out(&room, &i, &t, f, takes_report)
   if stop == .full {
     sat(t.spent += 1)
@@ -390,6 +474,15 @@ export positional fn fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, 
   return stop != .tired
 }
 
+// Whether the last call in the interpreter met an SHA instruction that the processor has not. Then the machine code of the
+// block runs no more, and what it did for that input says nothing.
+positional fn leaves(t: &Trial) -> bool {
+  if not t.lacks_sha or not t.run.meets_sha { return false }
+  t.is_left = true
+  t.nth = 0
+  return true
+}
+
 // Calls the machine code in [image] of the block, and says whether it fails.
 positional fn code_fails(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now: &Drawn.Input, image: u32) -> bool {
   let frame = &code.frame
@@ -409,12 +502,78 @@ positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, ima
   return false
 }
 
+// Runs the steps that the passes made of the block for the target [on] with [now], and says whether it fails. What they take says nothing of
+// how long the block takes in the interpreter.
+//
+// They know what the processor answers, as the machine code does ([Answered.tell]), and those that the checker made get no
+// answer. So where a block asks, the two can go different ways. One that leads to memory that is not there says nothing
+// then: raw code may look at a place that only machine code has, such as what a call left below the frame.
+positional fn passed_fails(
+  room: &Supplies.Supply,
+  i: &Drawn.Inputs,
+  t: &Trial,
+  now: &Drawn.Input,
+  on: u32 in 0..TrialPasses.targets,
+) -> bool {
+  let run = stack(t.run)
+  let spent = t.spent
+  let tired = t.tired
+  let stop = t.stop
+  let line = t.line
+  if on == 0 { t.run = t.passed } else { t.run = t.passed_upper }
+  let failed = t.fails_with(&room, &i, &now, t.passed_row - 1 else 0)
+  t.passed_stop = t.stop
+  t.passed_line = t.line
+  let is_idle = failed and t.stop == .refused and is_idle_claim(&t.run)
+  if on == 0 { t.passed = t.run } else { t.passed_upper = t.run }
+  t.run = run
+  t.is_idle = t.is_idle or is_idle
+  let is_apart = failed and t.stop == .astray and run.asks_processor
+  t.is_apart = t.is_apart or is_apart
+  t.spent = spent
+  t.tired = tired
+  t.stop = stop
+  t.line = line
+  return failed and not is_idle and not is_apart
+}
+
+// Whether [r] stopped at a claim by which no jump spares its comparison. A pass can move one out of the arm where it
+// holds, or keep it for all lanes where each has an arm of its own, if nobody reads there what does not hold. So that
+// says nothing against the code, and nothing for it either: what the machine code does is asked as always.
+positional fn is_idle_claim(r: &Interpreter.Run) -> bool {
+  // Not by [Lists.get]: with a few calls more that is too much code to go into all of its callers ([Inliner]), of which
+  // each pass has many, and a link takes a tenth longer.
+  let step = r.module.steps.used()[r.step] else { return false }
+  let f = r.module.functions.get(r.now.function) else { return false }
+  if step.op != .prove { return false }
+  return not any(for one in f.steps.each(r.module.steps.used()) {
+    one.op == .switch and r.module.operands.get(u64(f.operands.at) + one.operands.at) == step.results.at
+  })
+}
+
+// The target whose steps [image] stands for, or none for machine code.
+positional fn passed_target(image: u32) -> u32 in 0..TrialPasses.targets? {
+  if image < passed_image or image == nowhere { return none }
+  return min(image - passed_image, TrialPasses.targets - 1)
+}
+
 positional fn has_code(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
   return t.nth != 0 and code.runs(image, sat(t.nth - 1))
 }
 
 // The first image whose code fails for [now], or [nowhere].
-positional fn wrong_code(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, now: &Drawn.Input) -> u32 {
+positional fn wrong_code(
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+) -> u32 {
+  for on in 0..TrialPasses.targets {
+    // One that is the same for both has no functions for the upper one.
+    if on == 1 and code.passed.upper.functions.count == 0 { break }
+    if t.passed_row != 0 and passed_fails(&room, &i, &t, &now, on) { return passed_image + on }
+  }
   for image in 0..code.images.count {
     if has_code(&t, &code, image) and code_fails(&t, &code, &i, &now, image) { return image }
   }
@@ -433,6 +592,8 @@ positional fn shows(
 ) -> bool {
   let fails = t.fails_with(&room, &i, &now, f)
   if image == nowhere { return fails }
+  if let on = passed_target(image) { return not fails and passed_fails(&room, &i, &t, &now, on) }
+  if t.lacks_sha and t.run.meets_sha { return false }
   return not fails and code_fails(&t, &code, &i, &now, image)
 }
 
@@ -617,10 +778,16 @@ positional fn try_one(
 ) -> u32 {
   t.failed = is_run and t.fails_with(&room, &i, &now, f)
   if t.failed { return nowhere }
-  if is_run { met.note_met(t.run.memory) }
-  let image = wrong_code(&t, &code, &i, &now)
+  if is_run {
+    met.note_met(t.run.memory)
+    let _ = leaves(&t)
+  }
+  let image = wrong_code(&room, &t, &code, &i, &now)
   // The interpreter may not have seen this one. Where it fails too, that is what is told.
-  if image != nowhere { t.failed = t.fails_with(&room, &i, &now, f) }
+  if image != nowhere {
+    t.failed = t.fails_with(&room, &i, &now, f)
+    if leaves(&t) { return nowhere }
+  }
   return image
 }
 
@@ -647,13 +814,22 @@ export positional fn try_block(
   }
   t.run.clear_cells()
   code.clear_cells()
+  if t.passed_row != 0 {
+    let own: &[u8] = room.zeros(i.bytes)
+    t.passed.memory = &own
+    t.passed.clear_cells()
+    t.passed_upper.memory = &own
+    t.passed_upper.clear_cells()
+  }
   code.ended.steps = code.host.steps
   let now = stack(Drawn.Input)
   if i.items.count == 0 {
     sat(told.examples += 1)
     // One that the interpreter gives up on, and that has no machine code, was not tried at all.
-    let failed = t.fails_with(&room, &i, &now, f) or (t.tired and t.nth == 0)
-    let image = if failed then nowhere else wrong_code(&t, &code, &i, &now)
+    let fails = t.fails_with(&room, &i, &now, f)
+    let _ = leaves(&t)
+    let failed = fails or (t.tired and t.nth == 0)
+    let image = if failed then nowhere else wrong_code(&room, &t, &code, &i, &now)
     if failed or image != nowhere { tell(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures) }
     return
   }
@@ -672,7 +848,10 @@ export positional fn try_block(
   var is_cut = false
   // How many inputs the interpreter tried. The machine code goes on where that would take too long.
   var ran: u64 = 0
-  while place < count and not failed and image == nowhere bound greatest(u32) {
+  // Whether the machine code ran differently for two secrets, which is told already.
+  var differs = false
+  let other = stack(Drawn.Input)
+  while place < count and not failed and image == nowhere and not differs bound greatest(u32) {
     let is_made = if is_few then Drawn.nth(&i, &room, place, &now) else Drawn.make(&i, &room, place, &now)
     sat(place += 1)
     if is_made {
@@ -686,6 +865,20 @@ export positional fn try_block(
       image = try_one(&room, &t, &code, &i, &now, f, is_run, &met)
       failed = t.failed
       if t.tired and t.nth == 0 { is_cut = true } else { sat(met.tried += 1) }
+      if t.hides and t.twice < most_twice and not failed and image == nowhere {
+        let came = try_twice(&c, &room, &t, &code, &i, &now, &other, test, &failures)
+        differs = came.differs
+        if came.fails != nowhere {
+          // The block fails for the input with the other secrets, which nobody has tried yet.
+          image = came.fails
+          Edited.empty(&now.numbers, true)
+          Edited.empty(&now.runs, true)
+          room.push_all(&now.numbers, other.numbers.used())
+          room.push_all(&now.runs, other.runs.used())
+          failed = t.fails_with(&room, &i, &now, f)
+          if leaves(&t) { image = nowhere }
+        }
+      }
     } else if not is_few {
       is_missing = true
       if place == count and met.tried > 0 and met.tried < enough and count < most_drawn { sat(count += Drawn.cases) }
@@ -694,7 +887,7 @@ export positional fn try_block(
     if place == count and not is_few and count < most_drawn and met.is_lacking(enough) { sat(count += Drawn.cases) }
   }
   var is_all = is_few and not is_cut
-  if not failed and image == nowhere and not is_few and not is_cut {
+  if not failed and image == nowhere and not is_few and not is_cut and not differs {
     // All of them too where they are quick by what the drawn ones took. That counts steps, so every machine tries the
     // same.
     let each = t.spent / max(ran, 1)
@@ -725,9 +918,10 @@ export positional fn try_block(
         // The interpreter has not seen this one.
         image = k
         failed = t.fails_with(&room, &i, &now, f)
+        if leaves(&t) { image = nowhere }
         break
       }
-      is_all = true
+      is_all = not t.is_left
     }
   }
   let tried = met.tried
@@ -738,6 +932,7 @@ export positional fn try_block(
   if is_identity { sat(told.identities += 1) } else { sat(told.properties += 1) }
   sat(told.inputs += tried)
   if is_all { sat(told.whole += 1) }
+  if differs { return }
   if failed { image = nowhere }
   if not failed and image == nowhere {
     if is_missing and tried < enough {
@@ -751,6 +946,84 @@ export positional fn try_block(
     return
   }
   tell_least(&c, &m, &room, &t, &code, &i, &now, test, f, image, &failures)
+}
+
+// What came of two runs of a block: whether they differ, which is told then, or the image in which the block fails
+// for the input with the other secrets, else [nowhere].
+struct Twice { differs: bool = false fails: u32 = nowhere }
+
+// Runs the machine code of the block twice in each image, one instruction at a time: with [now], for which it holds,
+// and with [other], which becomes [now] with other secrets. The two runs have to be the same ([TwoRuns]).
+positional fn try_twice(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  t: &Trial,
+  code: &TrialCode.Code,
+  i: &Drawn.Inputs,
+  now: &Drawn.Input,
+  other: &Drawn.Input,
+  test: Checking.Test,
+  failures: &Lists.List(Failure),
+) -> Twice {
+  // An input whose secrets cannot be others has nothing to compare.
+  if not Drawn.with_other_secrets(&c, &i, &room, &now, t.twice, &other) { return Twice() }
+  let nth = sat(t.nth - 1)
+  var is_tried = false
+  for image in 0..code.images.count {
+    if not has_code(&t, &code, image) or code.isa(image) == TrialCode.web_isa { continue }
+    let frame = &code.frame
+    Drawn.write(&i, &now, &frame)
+    code.lend(&i, .end)
+    let before = code.run_recorded(image, nth, &t.first)
+    // Where nothing is written down the host cannot do it, and what only fails one instruction at a time says nothing
+    // of the secrets.
+    if before == 0 or code.ended.line != 0 or code.ended.way != .returned { continue }
+    let is_cut = code.ended.is_cut
+    Drawn.write(&i, &other, &frame)
+    code.lend(&i, .end)
+    let after = code.run_recorded(image, nth, &t.second)
+    if code.ended.line != 0 or code.ended.way != .returned { return Twice(fails = image) }
+    is_tried = true
+    t.is_cut_twice = t.is_cut_twice or is_cut or code.ended.is_cut
+    let text = code.text_of(image)
+    let first = t.first[0..before * TwoRuns.record_words] else { continue }
+    let second = t.second[0..after * TwoRuns.record_words] else { continue }
+    let found = TwoRuns.compare(text, first, second)
+    if found.what == .nothing { continue }
+    tell_twice(&c, &room, &code, &now, &other, test, image, text, found, &failures)
+    t.twice = sat(t.twice + 1)
+    return Twice(differs = true)
+  }
+  if is_tried { t.twice = sat(t.twice + 1) }
+  return Twice()
+}
+
+// Tells that the machine code in [image] does not run the same for [now] and for [other], which has other secrets.
+positional fn tell_twice(
+  c: &Checking.Checking,
+  room: &Supplies.Supply,
+  code: &TrialCode.Code,
+  now: &Drawn.Input,
+  other: &Drawn.Input,
+  test: Checking.Test,
+  image: u32,
+  text: TwoRuns.Code,
+  found: TwoRuns.Found,
+  failures: &Lists.List(Failure),
+) {
+  let to = stack(Lists.List(u8))
+  room.push_all(&to, "First input: `")
+  Drawn.write_input(&c, &room, &to, &now, test.function)
+  room.push_all(&to, "`. Second input, with other secrets: `")
+  Drawn.write_input(&c, &room, &to, &other, test.function)
+  room.push_all(&to, "`. The machine code")
+  let isa = code.isa(image)
+  if isa != 0 { room.push_all(&to, if isa == 1 then " for ISA 1 (Zen 2)" else " for ISA 2 (Zen 4)") }
+  room.push_all(&to, " does not run the same for both: ")
+  let around = code.around(image, found.at)
+  TwoRuns.write(&room, &to, text, found, around.name, around.begins)
+  room.push(&to, '.')
+  room.push(&failures, failure(&c, .differs, c.child(test.node, .Parameters), to.used()))
 }
 
 // Tells that [now] fails, or a smaller one that fails too, which says more. One without an end takes too long to look
@@ -971,9 +1244,12 @@ positional fn tell(
       and t.stop == .done
       and t.nth != 0
       and code.images.count > 0
-      and wrong_code(&t, &code, &i, &now) == nowhere
+      and wrong_code(&room, &t, &code, &i, &now) == nowhere
   var memory: [u8] = t.run.memory
-  if image != nowhere {
+  if passed_target(image) != none {
+    memory = t.passed.memory
+    t.line = t.passed_line
+  } else if image != nowhere {
     memory = code.frame
     t.line = if code.ended.line != 0 then code.ended.line else Views.read_number(memory, 0, 4, 0u32)
   }
@@ -986,8 +1262,24 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    write_code(&c, &room, &to, &code, &i, test.function, code.isa(image), t.tired)
-    if code.ended.way == .returned { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
+    if let on = passed_target(image) {
+      room.push_all(
+        &to,
+        if on == 0 then "The steps that the passes make of it for every processor "
+            else "The steps that the passes make of it for the upper target ",
+      )
+      room.push_all(&to, if t.passed_stop == .done then "fail in the interpreter" else "stop in the interpreter (")
+      if t.passed_stop != .done {
+        room.push_all(&to, why(t.passed_stop))
+        if on == 0 { write_claim(&room, &to, &t.passed) } else { write_claim(&room, &to, &t.passed_upper) }
+        room.push(&to, ')')
+      }
+      room.push_all(&to, " and those that the checker makes do not, which is a fault of `puckc`.")
+    } else {
+      write_code(&c, &room, &to, &code, &i, test.function, code.isa(image), t.tired)
+    }
+    let is_done = if passed_target(image) != none then t.passed_stop == .done else code.ended.way == .returned
+    if is_done { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")
     if let out = beyond(&t, &i) {
@@ -1006,6 +1298,29 @@ positional fn tell(
   }
   let is_answer = about(&c, test) == .identity and (memory[Reports.answer_at] else 0) != 0
   room.push(&failures, failure(&c, if is_answer then .answer else about(&c, test), at, to.used()))
+}
+
+// Writes in which function [r] stopped, and at which claim if it was one.
+positional fn write_claim(room: &Supplies.Supply, to: &Lists.List(u8), r: &Interpreter.Run) {
+  let m = &r.module
+  let f = m.functions.get(r.now.function) else { return }
+  let step = m.steps.used()[r.step] else { return }
+  if step.op == .prove {
+    room.push_all(&to, ": ")
+    for one in r.handed() {
+      room.push_all(&to, room.decimal(one))
+      room.push(&to, ' ')
+    }
+    room.push_all(&to, "is claimed to be from ")
+    for k in 0..step.extra.count {
+      let at = u64(f.numbers.at) + step.extra.at + k
+      if k != 0 { room.push_all(&to, " to ") }
+      room.push_all(&to, room.decimal(m.numbers.get(at) else 0))
+    }
+  }
+  room.push_all(&to, ", in `")
+  room.push_all(&to, Pir.text(of = &m, symbol = f.name))
+  room.push(&to, '`')
 }
 
 // Writes what the machine code did, for which the block held in the interpreter.

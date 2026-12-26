@@ -3,8 +3,8 @@
 `import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
-Keep host and OS calls outside this tree. [Paging](../os/paging.puck)
-supplies system function addresses to [Pages](memory/pages.puck).
+Keep host and OS calls outside this tree. `Os.open_memory` of
+[the stub](../stub/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
@@ -13,8 +13,31 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
 [digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
 [frame program](contracts/frameprograms.puck) is and the [head of a module](contracts/moduleheads.puck) of WebAssembly.
+A plan has its [bytes](contracts/blueprints.puck), the [bytes of the code table](contracts/codetables.puck) of each of the
+[processors](contracts/processors.puck), its [layouts](contracts/layouts.puck) with the
+[sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
+[boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
+[fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
+it shows. The [console](contracts/consoles.puck) has its steps and outcomes, and its
+[messages](contracts/consolewires.puck) on the way.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
+
+[Aes](crypto/aes.puck) keeps messages secret and shows whether anybody changed one: `begin` a key, `seal`, `open` and
+`wipe`. A key and a message that is not sealed are `secret` by their types, and what is sealed is public. No nonce may
+come twice, and a tick can, so take none there: the checker refuses these calls in a tick, since they work with the
+instructions that a processor has for the cipher. [Its head](crypto/aes.puck) says where to take nonces from.
+
+[Hmac](crypto/hmac.puck) shows that a message is from somebody with the same key and that nobody changed it: `mac` for a
+whole one, `mac_revealed` for a signature that is sent, or `begin`, `update` and `finish` for pieces. A key is
+`[secret u8]`, and so is a MAC until somebody says `reveal`: the compiler holds the code to a time that says nothing of
+either, and erases what a frame held of them. Compare a MAC that somebody sent with `same` of
+[Secrets](net/secrets.puck), or as secrets with `==`.
+
+A digest of secret bytes is a secret too: `hash_secret` of [Sha256](hashing/sha256.puck) and of
+[Sha1](hashing/sha1.puck), with `Sha256.Hasher(secret u8)` and its `update_secret` and `finish_secret` for pieces, and
+`hash` of [Sha384](hashing/sha384.puck), which takes bytes of either kind. `Views.copy` copies secret bytes, and
+`Views.equal_secret` compares them.
 
 Which of two neighbours to take:
 
@@ -41,7 +64,8 @@ Which of two neighbours to take:
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
   values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
   [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
-  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
+  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before, and
+  [JsonMessages](text/jsonmessages.puck) has what each of these takes for messages of 44 to 300 bytes.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
@@ -51,35 +75,60 @@ Which of two neighbours to take:
 - [Readers](readers.puck) for numbers and texts in a layout of bytes that another program wrote, also numbers in
   groups of 7 bits (LEB128), which [Supplies](collections/supplies.puck) writes, and [Pens](pens.puck) for a record
   that is both written and read here, so that its order is said once.
-- An arena for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
+- An [arena](memory/arenas.puck) for what dies together, a [heap](memory/heaps.puck) for what is freed one by one,
   a [reserve](memory/reserves.puck) for lists that die together and grow long,
   and a [buffer](memory/buffers.puck) for what is mostly short, begins on the stack and goes on in one of the two.
-  [Spaces](memory/spaces.puck) are for a system whose memory only grows.
+  [Spaces](memory/spaces.puck) are for a system whose memory only grows. Generic code takes any of them as a
+  [source](memory/memory.puck), and one that frees the old block on a resize says so there.
 - [OperatorRules](maths/operatorrules.puck) for what an expression with the operators can become, such as `x * 8` with
   `x << 3`. The compiler makes all code simpler by these rules, so nobody imports them to calculate. What a function
   gives, such as `gcd(a = a, b = 0) => a`, is an `identity` behind that function.
 - [Solver](maths/solver.puck) for whether bits can be such that some clauses hold: it gives the bits or a proof that there
   are none, and `holds` reads that proof without any search. [Circuits](maths/circuits.puck) makes the gates of what is
   worked out from numbers whose bits nobody knows, and finds where two ways give the same bit.
-- [Samples](maths/samples.puck) for what somebody measured several times: the middle, and between which two numbers it
-  lies.
+- [Samples](maths/samples.puck) for what somebody measured several times: the middle, between which two numbers it
+  lies, whether two rows of numbers are apart by more than chance, and which of many such answers count.
+  [Fits](maths/fits.puck) finds what each part of a whole costs, by many wholes of which the parts are known.
 - `hash(key, seed)` and [MulCrc.hash](hashing/mul_crc.puck) for table lookups. Maps and Indexes take the highest bits
   for the slot and read only the high 32 bits. Compare the keys. Limit how many keys a stranger can send.
   The hash may change with std. For files and states, take [Xxh128](hashing/xxh128.puck). Where someone could gain
-  by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck).
+  by a collision, take [Sha256](hashing/sha256.puck). For a P-384 signature, take [Sha384](hashing/sha384.puck), and
+  [Sha1](hashing/sha1.puck) only for names that a protocol fixed long ago.
   For a test, [`SplitMix64.at`](procedural/splitmix64.puck) gives the numbers of its cases, a `SplitMix64.Stream` one
   after the other, and [Fnv](hashing/fnv.puck) one number for a long result.
+  [Multipliers](hashing/multipliers.puck) has the factors that several of these share.
 - For what chance decides in a world, [Random](procedural/random.puck) makes numbers, fractions, bell curves and a dealt
   hand of the words of its `random` sources. Something that carries luck of its own keeps a
   [Pcg32.Stream](procedural/pcg32.puck). [Weights](procedural/weights.puck) choose what is to come more often,
   [Permutations](procedural/permutations.puck) deal without a deck, and [Sequences](procedural/sequences.puck) take the
   place of draws where these should lie evenly. [Philox](procedural/philox.puck) is the function behind the sources.
 - For what a place decides, [Lattices](procedural/lattices.puck) has a number for each cell of a grid.
-  [Noise](procedural/noise.puck) says which of the smooth fields to take, and [Octaves](procedural/octaves.puck) and
+  [Noise](procedural/noise.puck) says which of the smooth fields to take, [Perlin](procedural/perlin.puck),
+  [Simplex](procedural/simplex.puck) or [Cellular](procedural/cellular.puck), and [Octaves](procedural/octaves.puck) and
   [Flows](procedural/flows.puck) what to make of them. All of these are the same in a tick and in a shader.
-  [BlueNoise](procedural/bluenoise.puck) strews things over a plane without an end by a density,
+  [BlueNoise](procedural/bluenoise.puck) strews things over a plane without an end by a density
+  ([its tiles](procedural/bluetiles.puck)),
   [Scatters](procedural/scatters.puck) fills a rectangle so that nothing touches, and
   [Directions](procedural/directions.puck) are for round things. [Wilds](../../worlds/wilds/wilds.puck) shows most of them.
+- For places and directions, [Vectors](maths/vectors.puck), [Rotations](maths/rotations.puck) as unit quaternions and
+  [Transforms](maths/transforms.puck) for a frame within another. [Angles](maths/angles.puck) count in full turns, and
+  [Headings](maths/headings.puck) are directions in the plane. [Rates](maths/rates.puck) divide a change per second among
+  ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
+- For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
+  permutes, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
+  factors 64 bits. [BigIntegers](maths/bigintegers.puck) calculates with long numbers in the memory of its caller, and
+  [Wholes](maths/wholes.puck) with signed ones as if they were small.
+- For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
+  may touch, [Contacts](physics/contacts.puck) how far two convex solids are apart or in each other, by their
+  [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.
+  [Segments](physics/segments.puck) and [Cylinders](physics/cylinders.puck) have the exact nearest places.
+  [Springs](physics/springs.puck) follow a target, [Flocks](physics/flocks.puck) steer in a swarm, and a
+  [SpatialGrid](physics/spatialgrid.puck) finds the neighbours of one.
+- [Datagrams](datagrams.puck) for datagrams between games on several machines.
+- [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
+  [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
+  compiler calls for a population, and no author needs it.
+- [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the stub, not for a world.
 - [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
   one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
@@ -88,10 +137,6 @@ Which of two neighbours to take:
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
-- For results that last from one run of a program to the next, found by the digest of all that they follow from:
-  [KeptStores](kept/keptstores.puck) keeps in a pack what its last build asked for, and [KeptResults](kept/keptresults.puck) has one
-  file for many commands, from which the ones go that nobody took for the longest time. Neither opens a file.
-  [KeptDigests](kept/keptdigests.puck) gives their keys, and says of a file who wrote it and whether it is whole.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A queue holds 32, and two in which the same things wait have the same bytes and so the same hash. For that `pop`
   moves the others up. A ring has any size, in memory that its owner gives, and nothing in it moves. The call says what
@@ -105,12 +150,27 @@ Which of two neighbours to take:
 - [Growable](collections/growable.puck) reports allocation failure at each operation.
   [Supplies](collections/supplies.puck) lets a job check once at the end, and hands out copies, joined texts and the
   places where the lines of a text begin.
-- For what players do, take the seat that says it best: a [pad](hands/gamepads.puck) whatever somebody holds,
-  [everything at hand](hands/desks.puck), the [commands](hands/bindings.puck) of a world by a table that can change, or
-  [text](hands/typings.puck). [Glyphs](hands/glyphs.puck) names and draws a control as the maker of the device does, and
-  [Feels](hands/feels.puck) says what the device does. A program with a window of its own reads [Devices](hands/devices.puck).
-- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
-  changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
+- For what players do, take the seat that says it best: a [gamepad](input/gamepads.puck) whatever somebody holds,
+  [all devices of a player](input/playerdevices.puck), the [commands](input/bindings.puck) of a world by a table that can
+  change, or [text](input/textinput.puck). [Glyphs](input/glyphs.puck) names and draws a control as the maker of the device
+  does, and [Haptics](input/haptics.puck) says what the device does. A program with a window of its own reads
+  [Devices](input/devices.puck). [HitTests](input/hittests.puck) says which pixel of a picture lies under a point.
+  [Controls](input/controls.puck) has the names of all that a player can touch, [GamepadModels](input/gamepadmodels.puck)
+  the kinds of devices, [Motion](input/motion.puck) how somebody holds a gamepad, [InputRequests](input/inputrequests.puck)
+  what a window asks of the system, and [Focus](input/focus.puck) which of several programs has the focus.
+  [ReplayFiles](input/replayfiles.puck) reads a [replay](../../spec/input.md#10-replays) that people write, and
+  [ReplayedDevices](input/replayeddevices.puck) does what its players do, with devices that nobody holds.
+- [Drivers](input/drivers.puck) reads the reports of gamepads for whoever has a device open. Behind it are
+  [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
+  [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
+  [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
+- [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, which rows
+  changed, or which places are taken, of which `first_absent` gives the first free one. They go over their numbers up
+  and down, take or ask many that follow each other, and unite, intersect, subtract and compare whole sets, several words
+  at a time. What would put a number where there is no word for it needs an `else`.
+- [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
+  walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
+  `first_absent` for the least number that is not in the set.
 - [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
   the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
   `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the
@@ -119,11 +179,19 @@ Which of two neighbours to take:
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
 - [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
   [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
-- For requests to services, [Exchanges](net/exchanges.puck) with [Jobs](net/jobs.puck); for who may send them,
+- For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that
   [`src/net`](../net/README.md) fills, name no vendor, and are not for a world. [Azure](../azure/README.md) and
   [AWS](../aws/README.md) have sections of their own.
+  Behind them are [Http](net/http.puck), the client for HTTP/1.1, and [Trusted](net/trusted.puck), which says where TLS may
+  be missing. [HttpMessages](net/httpmessages.puck) reads the head of a request or a response for clients and servers of
+  any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
+  [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
+  [Jwts](net/jwts.puck) for a sign-in.
+- [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
+  for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
-  [Xml](text/xml.puck). [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
+  [Xml](text/xml.puck). A key goes through `Base64.encode_secret` and `Base64.decode_secret`, which take and give
+  `secret` bytes. [Crcs](hashing/crcs.puck) is for a checksum that a service asks for, and
   [Sha1](hashing/sha1.puck) only for the names that a protocol makes with it: it is no longer safe for anything else.

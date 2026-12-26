@@ -153,9 +153,6 @@ left 116444736000000000 : the ticks from 1601 to 1970, which no source names
 file windows src/os/win/win.puck
 struct Class = WNDCLASSW : style=style procedure=lpfnWndProc extra=cbClsExtra instance=hInstance icon=hIcon cursor=hCursor background=hbrBackground menu=lpszMenuName name=lpszClassName
 struct Posted = MSG : window=hwnd message=message wide=wParam long=lParam time=time x=pt.x y=pt.y
-struct Pad = XINPUT_GAMEPAD : buttons=wButtons triggers=bLeftTrigger axes=sThumbLX
-struct PadState = XINPUT_STATE : packet=dwPacketNumber pad=Gamepad
-struct Abilities = XINPUT_CAPABILITIES : type=Type subtype=SubType flags=Flags pad=Gamepad motors=Vibration
 struct MonitorInfo = MONITORINFOEXW : size=cbSize whole=rcMonitor work=rcWork flags=dwFlags device=szDevice
 struct Path = DISPLAYCONFIG_PATH_INFO : adapter=sourceInfo.adapterId source=sourceInfo.id place=sourceInfo.modeInfoIdx kind=targetInfo.outputTechnology turned=targetInfo.rotation scaled=targetInfo.scaling rate=targetInfo.refreshRate.Numerator rate_of=targetInfo.refreshRate.Denominator order=targetInfo.scanLineOrdering available=targetInfo.targetAvailable status=targetInfo.statusFlags flags=flags
 struct Mode = DISPLAYCONFIG_MODE_INFO : head=infoType across=targetMode.targetVideoSignalInfo.activeSize.cx shown=targetMode.targetVideoSignalInfo.activeSize.cy whole_across=targetMode.targetVideoSignalInfo.totalSize.cx lines=targetMode.targetVideoSignalInfo.totalSize.cy standard=targetMode.targetVideoSignalInfo.videoStandard order=targetMode.targetVideoSignalInfo.scanLineOrdering
@@ -208,11 +205,9 @@ number SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE : flags = <0x16>
 number VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR : info.type = <1000009000>
 number PM_REMOVE : window = s.window, remove = <1>)
 number PM_NOREMOVE : window = null, remove = <0>)
-number VK_LSHIFT : if code >= <0xA0>
-number VK_RMENU : and code <= <0xA5>
+number VK_SHIFT : if code >= <0x10>
+number VK_MENU : and code <= <0x12>
 number SC_KEYMENU : wide & 0xFFF0 == <0xF100>
-number XINPUT_DEVTYPE_GAMEPAD : return can.type == <1>
-number XINPUT_GAMEPAD_A : can.pad.buttons & <0x1000>
 number MONITOR_DEFAULTTONEAREST : window = s.window, otherwise = <2>)
 number sizeof(MONITORINFOEXW) : info.size = <104>
 number QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE : flags = <0x12>
@@ -226,8 +221,37 @@ function nvidia_display = none, NVIDIA's header is not on this PC
 function nvidia_refresh = none, NVIDIA's header is not on this PC
 left Varying : NVIDIA's header is not on this PC
 
-file windows src/os/win/paging.puck
-number BCRYPT_USE_SYSTEM_PREFERRED_RNG : count = 8, flags = <2>)
+file windows src/os/win/wingamepads.puck
+struct XGamepad = XINPUT_GAMEPAD : buttons=wButtons triggers=bLeftTrigger axes=sThumbLX
+longer XState = XINPUT_STATE : packet=dwPacketNumber gamepad=Gamepad
+function list_size = CM_Get_Device_Interface_List_SizeW
+function list = CM_Get_Device_Interface_ListW
+function create_file = CreateFileW; CreateFileA
+function close_handle = CloseHandle
+function create_event = CreateEventW
+function read_file = ReadFile
+function write_file = WriteFile
+function result = GetOverlappedResult
+function last_error = GetLastError
+function variable = GetEnvironmentVariableA
+function hid_ids = HidD_GetAttributes
+function hid_data = HidD_GetPreparsedData
+function hid_free = HidD_FreePreparsedData
+function hid_sizes = HidP_GetCaps
+function hid_buffers = HidD_SetNumInputBuffers
+function hid_text = HidD_GetSerialNumberString
+function hid_feature = HidD_SetFeature; HidD_GetFeature
+function gamepad_state = XInputGetState
+function gamepad_battery = XInputGetBatteryInformation
+function gamepad_shake = XInputSetState
+function make_input = none, of GameInput, whose header is not among those that are read
+function reading = none, of GameInput, whose header is not among those that are read
+function device_of = none, of GameInput, whose header is not among those that are read
+function gamepad_of = none, of GameInput, whose header is not among those that are read
+function info_of = none, of GameInput, whose header is not among those that are read
+function shake = none, of GameInput, whose header is not among those that are read
+function release = none, of GameInput, whose header is not among those that are read
+left XState.rest : the word that the function 100 of XInput writes behind the state, which no source names
 
 file windows src/std/memory/pages.puck
 function virtual_alloc = VirtualAlloc
@@ -416,8 +440,6 @@ number O_RDONLY | O_CLOEXEC : address(path.to), flags = <0x80000>)
 number _DRM_VBLANK_RELATIVE : ask.type = <1> |
 number _DRM_VBLANK_HIGH_CRTC_SHIFT : (w.pipe & 31) << <1>)
 left what goes over the wire of X11 : xproto.h and randr.h of xcb are not on this PC
-
-file linux src/os/linux/paging.puck
 
 file linux src/std/memory/pages.puck
 function virtual_alloc = none, a function of Windows

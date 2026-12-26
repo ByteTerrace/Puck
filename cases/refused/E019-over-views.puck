@@ -1,0 +1,186 @@
+// A view that was read out of what other views show ends with its memory, over up to four of them.
+module Yards
+import Arenas
+import Lists
+
+struct Shelf { size: u32 a: Arenas.Arena names: Lists.List([u8]) text: [u8] rows: &[[u8]] }
+struct Hall { size: u32 all: &[Shelf] }
+struct Yard { size: u32 halls: &[Hall] }
+
+positional fn push_to(own: &Shelf) {
+  let new = room([u8; 4], &own.a.source) else { return }
+  let _ = own.names.push(new)
+}
+positional fn write_to(own: &Shelf) { own.text = room([u8; 4], &own.a.source) else { return } }
+positional fn row_to(own: &Shelf) {
+  let new = room([u8; 4], &own.a.source) else { return }
+  own.rows[0] = new else { return }
+}
+
+export positional fn param_text(there: &Shelf) -> u8 {
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn param_text_fine(there: &Shelf) -> u64 {
+  let name = there.text
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn param_rows(there: &Shelf) -> u8 {
+  let name = there.rows[0] else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn param_rows_fine(there: &Shelf) -> u64 {
+  let name = there.rows[0] else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn param_names(there: &Shelf) -> u8 {
+  let name = there.names.get(0) else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn param_names_fine(there: &Shelf) -> u64 {
+  let name = there.names.get(0) else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn row_text(h: &Hall) -> u8 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn row_text_fine(h: &Hall) -> u64 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn row_rows(h: &Hall) -> u8 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.rows[0] else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn row_rows_fine(h: &Hall) -> u64 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.rows[0] else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn row_names(h: &Hall) -> u8 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.names.get(0) else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn row_names_fine(h: &Hall) -> u64 {
+  let there = &h.all[0] else { return 0 }
+  let name = there.names.get(0) else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn rowk_text(h: &Hall, k: u32) -> u8 {
+  let there = &h.all[k] else { return 0 }
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn rowk_text_fine(h: &Hall, k: u32) -> u64 {
+  let there = &h.all[k] else { return 0 }
+  let name = there.text
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn rowk_rows(h: &Hall, k: u32) -> u8 {
+  let there = &h.all[k] else { return 0 }
+  let name = there.rows[0] else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn rowk_rows_fine(h: &Hall, k: u32) -> u64 {
+  let there = &h.all[k] else { return 0 }
+  let name = there.rows[0] else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn rowk_names(h: &Hall, k: u32) -> u8 {
+  let there = &h.all[k] else { return 0 }
+  let name = there.names.get(0) else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn rowk_names_fine(h: &Hall, k: u32) -> u64 {
+  let there = &h.all[k] else { return 0 }
+  let name = there.names.get(0) else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn yard_text(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn yard_text_fine(y: &Yard) -> u64 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.text
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn yard_rows(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.rows[0] else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn yard_rows_fine(y: &Yard) -> u64 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.rows[0] else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}
+
+export positional fn yard_names(y: &Yard) -> u8 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.names.get(0) else ""
+  there.a.reset(0)
+  return name[0] else 0  // says E019
+}
+export positional fn yard_names_fine(y: &Yard) -> u64 {
+  let h = &y.halls[0] else { return 0 }
+  let there = &h.all[0] else { return 0 }
+  let name = there.names.get(0) else ""
+  let far = length(name)
+  there.a.reset(0)
+  return far
+}

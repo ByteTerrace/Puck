@@ -63,7 +63,7 @@ Nested pools use the parent’s number plus its incremented `made` count.
 After 2³² − 1 children, `add` fails permanently. Restore checks the child
 numbers against the parent. Local pools use zero and cannot nest.
 
-Growth zero-extends the pool. [Migration](plan.md#6-migration-programs)
+Growth zero-extends the pool. [Migration](plan.md#7-migration-programs)
 refuses to discard live slots (`shrink`) and clears handles into the
 removed range (`nullh`) so they cannot revive on regrowth.
 
@@ -124,6 +124,11 @@ For canonical bytes (`LAY99`), visit members in declaration order and emit each 
 first post-order visit. Every type index points backward (`LAY03`). Sort each enum list by number and use §2's
 sizes, alignments and offsets (`LAY05`).
 
+A layout has one name only if it has one form, so that form is the duty of the [writer](../src/compiler/layout_writer.puck).
+The [release tool](../src/channel/channel.puck) holds a plan to it: it writes each layout that the plan names again and
+refuses the release if other bytes come out. A node checks what a layout says before it uses it, but not that form: it
+[takes no plan](release.md#which-plans-a-machine-takes) that no release goes back to.
+
 ## 5. Field identity and lineage
 
 Keys contain 1 to 64 ASCII characters from `[A-Za-z0-9_]` (`LAY11`).
@@ -148,15 +153,14 @@ in that order, sorted within each group by key. Prefix keys with `seat_`,
   port renames. Asks follow [export renames](lang.md#ports).
 - A seat contains `record` (the command visible to modules) and `players`
   (a [mark](input.md#where-a-player-is) per place).
-- `prev_<i>` shadows follow in plan order with their source field's path
-  as name and its type. All `_world` defaults are zero.
+- All `_world` defaults are zero.
 
 Module instances follow in plan order at 64-byte boundaries.
 
 ## 7. Zeroing, and what migrations derive
 
 Zero padding, gaps, free slots and unused occupancy bits at tick boundaries.
-Derive [migration steps](plan.md#6-migration-programs) by matching module
+Derive [migration steps](plan.md#7-migration-programs) by matching module
 instances, state fields and members by key or `was`.
 
 - Copy unchanged values even when moved. Missing
@@ -165,7 +169,7 @@ instances, state fields and members by key or `was`.
   without `from` (`LAY07`), as it can be a rename that would lose the rows.
 - Carry values into a containing range. Narrowing a range or shortening
   an array requires an authored migration (`LAY08`). For local play,
-  [`puckc run`](plan.md#6-migration-programs) can clamp values and keep
+  [`puckc run`](plan.md#7-migration-programs) can clamp values and keep
   the array prefix.
 - Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
@@ -219,8 +223,9 @@ Seats must accept all zeros.
   admits all bits and `snorm16` excludes −32768.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
-- Enforce §7’s zeros, including padding inside live slots. Occupied slots
-  require nonzero generation.
+- Enforce §7’s zeros, including padding inside live slots and the four bytes
+  between the generations of a pool and its number where `N` is odd.
+  Occupied slots require nonzero generation.
 
 ## 9. The state hash
 
@@ -230,16 +235,19 @@ of 4096 bytes. Hash only the bytes present in the last page.
 and the default secret. Encode each digest in big-endian order, high word first.
 
 ```
-state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ sim_plan[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
+state_t = XXH3-128(tag("puck.state.v2") ‖ world[32] ‖ u64 t ‖ rules[32] ‖ u32 n ‖ block_hash[0] ‖ … ‖ block_hash[n-1])
 ```
+
+`rules` is the [digest of what the world does](plan.md#the-rules) in the plan that ran tick `t`. So the hash is the same for
+every system, processor and compiler. With zeros for the world and the rules it says only what the world holds.
 
 Verify a fetched snapshot by its SHA-256 name before checking this fingerprint.
 
 ## 10. Present blocks and snapshot tags
 
-A world's present region is `64 + 3 × stride` bytes (64-aligned, `stride = round(64 + round(P, 8) + P, 64)`):
-`u64 latest = (publication << 2) | slot` at offset 0 (zero before the first publish), followed by three slots at
-`64 + k × stride`:
+A world's present region has a count `S` of 2, 3 or 4 slots and is `64 + S × stride` bytes (64-aligned,
+`stride = round(64 + round(P, 8) + P, 64)`). It begins with `u64 latest = (publication << 2) | slot` at offset 0 (zero
+before the first publish) and `u64 S` at offset 8, and 48 zero bytes follow. Slot `k` lies at `64 + k × stride`:
 
 ```
 off              size  field
@@ -253,11 +261,34 @@ off              size  field
 64 + round(P, 8) P     current: present fields after tick
 ```
 
-Zero the region initially. With `n = latest >> 2`, the tick thread tries the two slots following `latest & 3` cyclically.
-Exchange `publication` with zero before checking pins. Skip pinned slots and skip publication if both are pinned.
+Whoever makes the region zeros it and then writes `S`, before another thread can see it. `S` never changes. A region
+whose `S` is 0 is not made: it has no slot to write and nothing to read.
+
+With `n = latest >> 2`, the tick thread tries the `S − 1` slots following `latest & 3` cyclically.
+Exchange `publication` with zero before checking pins. Skip pinned slots and skip publication if all are pinned.
 Write both halves from the arena before and after the tick, the tick number, schema and flags. Clear bit 0 on
 schema change. Release-store `publication = n + 1`, then `latest = ((n + 1) << 2) | s`. Simulation never waits.
 The reader acquire-loads `latest` and stops if `n = 0`. Pin slot `s` atomically before rechecking `publication == n`.
 The exchange and pin are sequentially consistent so either the writer sees the pin or the reader sees the closure.
 Copy both halves only on a matching schema (`FRM09`) and release the pin on every path. Try up to three times.
-For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6).
+For an earlier frame time try publication `n − 1` under the same protocol (`frame.md` §6), from the slot before
+`latest & 3` cyclically downwards. It lies in the first of these unless a pin has held the writer up. Pass over a slot
+whose `publication` is not `n − 1` without pinning it. That look is a plain load, since it decides nothing: the pin and
+the recheck follow.
+
+What a reader copies is whole for any `S`. The count decides how often a tick is not published and how long publication
+`n − 1` stays:
+
+| `S` | The writer finds a slot | Publication `n − 1` |
+|---|---|---|
+| 2 | unless a reader has a pin on the only other slot | stays between ticks, and is gone from the start of the next one |
+| 3 | beside one reader | stays while the next one is written, unless the other slot has a pin |
+| 4 | beside two readers | stays while the next one is written, unless both other slots have pins |
+
+A reader has one pin at a time. With 3 slots a tick beside one reader is not published only if that reader lags and
+holds the first slot that the writer tries, mostly because that was the newest two publications ago. It then has to
+release that, copy the newest and pin the second, all between the writer's looks at the two. With 4 slots two readers
+can do so too.
+
+The [node](../src/node/scheduler.puck) says how many slots its worlds have: 3, for which the [composer](budget.md)
+counts the memory too.

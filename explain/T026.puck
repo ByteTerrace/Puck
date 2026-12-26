@@ -1,2 +1,2 @@
 module Count
-fn bump(n: &u32) { }
+fn bump(n: &u32) { }  // says T026

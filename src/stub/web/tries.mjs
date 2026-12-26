@@ -212,10 +212,59 @@ const exact = {
   float_u128: a => [real(pair(...a))],
   float_s128: a => { const n = d(pair(...a)); return [n < 0n ? real(-n) | 0x80000000n : real(n)]; },
 };
+// SHA-1 by RFC 3174 and AES by FIPS 197, with four words of 32 bits for a vector. The first word of a state of SHA-1 and
+// of its schedule is the top lane, and a state of AES has its columns from the lowest lane on.
+const w = x => bits(32, x), rol = (x, n) => w(x << n | w(x) >> 32n - n);
+const four_rounds = (f, k) => x => {
+  let [d, c, b, a] = x, e = 0n;
+  for (const t of [7, 6, 5, 4]) [a, b, c, d, e] = [w(rol(a, 5n) + f(b, c, d) + e + x[t] + k), a, rol(b, 30n), c, d];
+  return [d, c, b, a];
+};
+const parity = (b, c, d) => b ^ c ^ d;
+const times_in = (a, b) => {
+  let made = 0n;
+  for (let k = 7n; k >= 0n; k--) made = made << 1n ^ (made >> 7n ? 0x11bn : 0n) ^ (b >> k & 1n ? a : 0n);
+  return made;
+};
+const box = Array.from({ length: 256 }, (_, k) => {
+  const x = BigInt(k), y = BigInt(Array.from({ length: 256 }, (_, n) => n).find(n => times_in(x, BigInt(n)) === 1n) ?? 0);
+  return [0n, 1n, 2n, 3n, 4n].reduce((all, n) => all ^ (y << n | y >> 8n - n) & 255n, 0x63n);
+});
+const unbox = box.map((_, k) => BigInt(box.indexOf(BigInt(k))));
+const byte = (words, column, row) => Number(words[column & 3] >> 8n * BigInt(row) & 255n);
+const columns = of => [0, 1, 2, 3].map(c => [0, 1, 2, 3].reduce((all, r) => all | of(c, r) << 8n * BigInt(r), 0n));
+const mixed = (words, by) => columns((c, r) => (
+  [0, 1, 2, 3].reduce((all, k) => all ^ times_in(BigInt(byte(words, c, k)), by[k - r & 3]), 0n)));
+const there = x => columns((c, r) => box[byte(x, c + r, r)]), back = x => columns((c, r) => unbox[byte(x, c - r, r)]);
+const on = [2n, 3n, 1n, 1n], off = [14n, 11n, 13n, 9n];
+const keyed = (made, x) => made.map((one, k) => one ^ x[k + 4]);
+const steps = {
+  sha1_choose: four_rounds((b, c, d) => b & c | w(~b) & d, 0x5a827999n),
+  sha1_parity: four_rounds(parity, 0x6ed9eba1n),
+  sha1_majority: four_rounds((b, c, d) => b & c | b & d | c & d, 0x8f1bbcdcn),
+  sha1_parity_late: four_rounds(parity, 0xca62c1d6n),
+  sha1_next_e: x => [x[4], x[5], x[6], w(x[7] + rol(x[3], 30n))],
+  // The words t - 16 and t - 14 of the schedule, and then t - 3, of which the last is the first one made.
+  sha1_msg1: x => [x[0] ^ x[6], x[1] ^ x[7], x[2] ^ x[0], x[3] ^ x[1]],
+  sha1_msg2: x => {
+    const [c, b, a] = [rol(x[1] ^ x[4], 1n), rol(x[2] ^ x[5], 1n), rol(x[3] ^ x[6], 1n)];
+    return [rol(x[0] ^ a, 1n), c, b, a];
+  },
+  aes_round: x => keyed(mixed(there(x), on), x), aes_last_round: x => keyed(there(x), x),
+  aes_inverse_round: x => keyed(mixed(back(x), off), x), aes_inverse_last_round: x => keyed(back(x), x),
+  aes_key_words: x => [x[1], x[3]].flatMap(one => {
+    const made = [0, 1, 2, 3].reduce((all, r) => all | box[byte([one], 0, r)] << 8n * BigInt(r), 0n);
+    return [made, rol(made, 24n)];
+  }),
+  aes_inverse_mix: x => mixed(x, off),
+};
+Object.assign(exact, steps);
 // What only stands in a helper that is held here, what needs the memory of a program, and the steps of SHA-256, which
 // the library has examples for.
 const unheld = new Set([
   'next_word', 'guard', 'crc32', 'sha_round', 'sha_rounds', 'sha_early', 'sha_late', 'sha_first', 'sha_second',
+  'sha1_mix', 'sha1_turn', 'sha1_four', 'aes_double', 'aes_times', 'aes_square', 'aes_invert', 'aes_turn', 'aes_box',
+  'aes_unbox', 'aes_boxes', 'aes_unboxes', 'aes_pick', 'aes_mix', 'aes_unmix', 'aes_rows', 'aes_unrows',
 ]);
 
 // ---- Inputs
@@ -272,7 +321,7 @@ for (const { name, takes, gives } of helps) {
   count++;
   for (let k = 0; k < times; k++) {
     const given = [...takes].map((type, at) => {
-      if (type === 'i') return BigInt(pick(2));
+      if (type === 'i') return steps[name] ? bits(32, chance()) : BigInt(pick(2));
       return shifts.has(`${name} ${at}`) ? BigInt(pick(128)) : word();
     });
     const expected = exact[name](given);

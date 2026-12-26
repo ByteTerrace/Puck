@@ -1,0 +1,26 @@
+// What a function was given that takes addresses and no views is nothing that the next call is given.
+raw module Bare
+import Arenas
+
+struct Desk { arena: Arenas.Arena }
+
+fn is_there(path: ptr) -> bool { return path != null }
+
+fn clear(d: &Desk) { d.arena.reset(0) }
+
+fn read_late(d: &Desk, path: [u8]) -> u8 {
+  let new = room([u8; 4], &d.arena.source) else { return 0 }
+  let _ = is_there(path = address(path))
+  clear(d = &d)
+  return new[0]  // says E019
+}
+
+fn in_a_loop(d: &Desk, path: [u8]) -> u8 {
+  var last: [u8] = ""
+  for i in 0..length(path) {
+    last = room([u8; 4], &d.arena.source) else { return 0 }
+    let _ = is_there(path = address(last))
+  }
+  clear(d = &d)
+  return last[0] else 0  // says E019
+}

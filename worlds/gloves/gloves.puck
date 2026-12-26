@@ -1,31 +1,31 @@
-/// Shows everything that the players of a machine have in their hands, lets it be felt, and says at the end what it has
-/// seen: for whoever has a device that nobody has tried yet.
+/// Shows all input of the players of a machine, lets the haptics be felt, and says at the end what it has seen: for
+/// whoever has a device that nobody has tried yet.
 ///
 ///     puckc run worlds/gloves --fresh
 ///
 /// Press each button once, push each stick all around, pull each trigger, and draw along the edges of each touchpad.
-/// Lay the pad flat on a table, turn it a quarter to the left, and lift its far edge: around y that is +90 degrees, and
-/// around x it is positive. While they are held the button A lets the large motor go, B the small one, X and Y those of
-/// the triggers, L1 stiffens L2, R1 makes a gun of R2, and a press of a touchpad clicks in it. The sticks change the
-/// light. Tab begins and ends writing. View and Menu together for a second end it, or Escape, and then the terminal has
-/// all of it in words.
+/// Lay the gamepad flat on a table, turn it a quarter to the left, and lift its far edge: around y that is +90 degrees,
+/// and around x it is positive. While they are held the button A lets the large motor go, B the small one, X and Y
+/// those of the triggers, L1 stiffens L2, R1 makes a gun of R2, and a press of a touchpad clicks in it. The sticks
+/// change the light. Tab begins and ends writing. View and Menu together for a second end it, or Escape, and then the
+/// terminal has all of it in words.
 module Gloves
 import Controls
-import Desks
-import Feels
+import PlayerDevices
+import Haptics
 import Gamepads
 import Glyphs
-import PadFamilies
+import GamepadModels
 import Texts
-import Typings
+import TextInput
 
-input desks: [Desks.Desk?; 4]
-input words: Typings.Words
+input players: [PlayerDevices.State?; 4]
+input words: TextInput.Text
 
 // What was seen of one player, and what is shown.
 export struct Seen {
-  family: PadFamilies.Family = .none
-  shows: PadFamilies.Family = .none        // Whose signs stand on the buttons.
+  family: GamepadModels.Family = .none
+  shows: GamepadModels.Family = .none      // Whose signs stand on the buttons.
   buttons: Gamepads.Buttons = .none
   now: Gamepads.Buttons = .none
   left: fixed64x2 = (0, 0)
@@ -40,7 +40,7 @@ export struct Seen {
   went: fixed64x3 = fixed64x3(0)           // and how far that was in all.
   pull: fixed64x3 = fixed64x3(0)
   pose: unit64x4 = (0, 0, 0, 1)
-  power: PadFamilies.Power = .unknown
+  power: GamepadModels.Power = .unknown
   charge: u8 in 0..=100 = 0
   presses: u32 = 0
   fingers: u32 = 0                         // How many touches began on a touchpad or on the screen,
@@ -58,9 +58,9 @@ export struct Seen {
 export state {
   seen: [Seen; 4]
   looks: [Glyphs.Look; 128]
-  feel: [Feels.Feel; 4]
+  haptics: [Haptics.Effects; 4]
   motion: bool = true
-  writing: Typings.Writing = Typings.Writing()
+  writing: TextInput.Writing = TextInput.Writing()
   over: bool = false
   leaving: u32 = 0
   letters: Glyphs.Letters
@@ -75,33 +75,34 @@ tick {
   over = false
   var ends = false
   for k in 0..4 {
-    if let desk = desks[k] {
-      seen[k].take(desk = desk)
+    if let devices = players[k] {
+      seen[k].take(devices = devices)
       // A key or a finger has no buttons of its own to show.
-      let is_pad = desk.took != .keys and desk.took != .touch
-      if desk.took != .none and seen[k].shows != desk.took and (is_pad or seen[k].shows == .none) {
-        seen[k].shows = desk.took
+      let is_gamepad = devices.took != .keys and devices.took != .touch
+      if devices.took != .none and seen[k].shows != devices.took and (is_gamepad or seen[k].shows == .none) {
+        seen[k].shows = devices.took
         for nth in 0..32 {
-          looks[k * 32 + nth] = Glyphs.look(control = Controls.first_button + nth, family = desk.took)
+          looks[k * 32 + nth] = Glyphs.look(control = Controls.first_button + nth, family = devices.took)
         }
       }
-      feel[k] = felt(desk = desk, before = feel[k])
+      haptics[k] = effects_of(devices = devices, before = haptics[k])
       if k == 0 {
-        letters.learn(desk.letter)
-        if Desks.is_struck(desk = desk, key = 15) { writing.on = not writing.on }       // Tab
-        if Desks.is_struck(desk = desk, key = 1) { over = true }                        // Escape
+        letters.learn(devices.letter)
+        if PlayerDevices.is_struck(devices = devices, key = 15) { writing.on = not writing.on }  // Tab
+        if PlayerDevices.is_struck(devices = devices, key = 1) { over = true }          // Escape
         writing.x = 32767
         writing.y = 60000
         writing.height = 2000
       }
       ends = ends
-          or (Gamepads.is_down(pad = desk.pad, some = .back) and Gamepads.is_down(pad = desk.pad, some = .start))
+          or (Gamepads.is_down(gamepad = devices.gamepad, some = .back)
+              and Gamepads.is_down(gamepad = devices.gamepad, some = .start))
     }
   }
-  // Both small buttons of a pad for a second end it too.
+  // Both small buttons of a gamepad for a second end it too.
   leaving = if ends then min(leaving + 1, leave_after) else 0
   if leaving == leave_after { over = true }
-  for c in Typings.typed(words = words) {
+  for c in TextInput.typed(text = words) {
     if typed_count < 64 {
       typed[typed_count] = c
       typed_count += 1
@@ -110,31 +111,33 @@ tick {
   if over { tell(own = &state) }
 }
 
-fn take(s: &Seen, desk: Desks.Desk) {
-  let pad = desk.pad
-  if desk.took != .none and desk.took != .keys and desk.took != .touch { s.family = desk.took }
-  s.now = pad.buttons
-  s.buttons = s.buttons | pad.pressed | pad.buttons
-  s.left = pad.left_stick
-  s.right = pad.right_stick
-  s.least_left = min(s.least_left, pad.left_stick)
-  s.most_left = max(s.most_left, pad.left_stick)
-  s.least_right = min(s.least_right, pad.right_stick)
-  s.most_right = max(s.most_right, pad.right_stick)
-  s.pulls = (pad.left_trigger, pad.right_trigger)
+fn take(s: &Seen, devices: PlayerDevices.State) {
+  let gamepad = devices.gamepad
+  if devices.took != .none and devices.took != .keys and devices.took != .touch { s.family = devices.took }
+  s.now = gamepad.buttons
+  s.buttons = s.buttons | gamepad.pressed | gamepad.buttons
+  s.left = gamepad.left_stick
+  s.right = gamepad.right_stick
+  s.least_left = min(s.least_left, gamepad.left_stick)
+  s.most_left = max(s.most_left, gamepad.left_stick)
+  s.least_right = min(s.least_right, gamepad.right_stick)
+  s.most_right = max(s.most_right, gamepad.right_stick)
+  s.pulls = (gamepad.left_trigger, gamepad.right_trigger)
   s.most_pulls = max(s.most_pulls, s.pulls)
-  s.turned = s.turned + desk.motion.turned
-  s.went = s.went + abs(desk.motion.turned)
-  s.pull = desk.motion.pull
-  if desk.motion.pose != 0 { s.pose = desk.motion.pose }
-  if desk.power != .unknown {
-    s.power = desk.power
-    s.charge = desk.charge
+  s.turned = s.turned + devices.motion.turned
+  s.went = s.went + abs(devices.motion.turned)
+  s.pull = devices.motion.pull
+  if devices.motion.pose != 0 { s.pose = devices.motion.pose }
+  if devices.power != .unknown {
+    s.power = devices.power
+    s.charge = devices.charge
   }
-  for nth in 0..Desks.presses_most { if Desks.press(desk = desk, nth = nth) != none { s.presses = sat(s.presses + 1) } }
+  for nth in 0..PlayerDevices.presses_most {
+    if PlayerDevices.press(devices = devices, nth = nth) != none { s.presses = sat(s.presses + 1) }
+  }
   s.touches = false
-  for nth in 0..Desks.touches_most {
-    let one = Desks.touch(desk = desk, nth = nth) else { break }
+  for nth in 0..PlayerDevices.touches_most {
+    let one = PlayerDevices.touch(devices = devices, nth = nth) else { break }
     if one.sort == .mouse { continue }
     if one.began { s.fingers = sat(s.fingers + 1) }
     s.hardest = max(s.hardest, one.force)
@@ -143,39 +146,39 @@ fn take(s: &Seen, desk: Desks.Desk) {
     s.least_touch = min(s.least_touch, s.touch)
     s.most_touch = max(s.most_touch, s.touch)
   }
-  s.keys = s.keys | desk.struck
-  s.moved = (sat(s.moved.x + abs(i64(desk.moved.x))), sat(s.moved.y + abs(i64(desk.moved.y))))
-  s.clicks = s.clicks | desk.clicked
-  s.wheel = sat(s.wheel + abs(i64(desk.wheel)))
+  s.keys = s.keys | devices.struck
+  s.moved = (sat(s.moved.x + abs(i64(devices.moved.x))), sat(s.moved.y + abs(i64(devices.moved.y))))
+  s.clicks = s.clicks | devices.clicked
+  s.wheel = sat(s.wheel + abs(i64(devices.wheel)))
 }
 
 // What a player feels: each of the four buttons has a motor, the shoulders let the triggers push back, and a press of a
 // touchpad clicks. The light follows the sticks.
-fn felt(desk: Desks.Desk, before: Feels.Feel) -> Feels.Feel {
-  let pad = desk.pad
-  var to = Feels.Feel()
-  if Gamepads.is_down(pad = pad, some = .south) { to.low = 255 }
-  if Gamepads.is_down(pad = pad, some = .east) { to.high = 255 }
-  if Gamepads.is_down(pad = pad, some = .west) { to.left = 255 }
-  if Gamepads.is_down(pad = pad, some = .north) { to.right = 255 }
-  if Gamepads.is_down(pad = pad, some = .left_shoulder) {
-    to.left_pull = Feels.Trigger(pull = .stiff, from = 2, strength = 8)
+fn effects_of(devices: PlayerDevices.State, before: Haptics.Effects) -> Haptics.Effects {
+  let gamepad = devices.gamepad
+  var to = Haptics.Effects()
+  if Gamepads.is_down(gamepad = gamepad, some = .south) { to.low = 255 }
+  if Gamepads.is_down(gamepad = gamepad, some = .east) { to.high = 255 }
+  if Gamepads.is_down(gamepad = gamepad, some = .west) { to.left = 255 }
+  if Gamepads.is_down(gamepad = gamepad, some = .north) { to.right = 255 }
+  if Gamepads.is_down(gamepad = gamepad, some = .left_shoulder) {
+    to.left_pull = Haptics.Trigger(pull = .stiff, from = 2, strength = 8)
   }
-  if Gamepads.is_down(pad = pad, some = .right_shoulder) {
-    to.right_pull = Feels.Trigger(pull = .gun, from = 3, to = 6, strength = 8)
+  if Gamepads.is_down(gamepad = gamepad, some = .right_shoulder) {
+    to.right_pull = Haptics.Trigger(pull = .gun, from = 3, to = 6, strength = 8)
   }
-  let red = u32(floor(clamp(abs(pad.left_stick.x) * 255, 0, 255)))
-  let green = u32(floor(clamp(abs(pad.left_stick.y) * 255, 0, 255)))
-  let blue = u32(floor(clamp(abs(pad.right_stick.x) * 255, 0, 255)))
+  let red = u32(floor(clamp(abs(gamepad.left_stick.x) * 255, 0, 255)))
+  let green = u32(floor(clamp(abs(gamepad.left_stick.y) * 255, 0, 255)))
+  let blue = u32(floor(clamp(abs(gamepad.right_stick.x) * 255, 0, 255)))
   to.light = if red + green + blue < 48 then 0x202020 else (red << 16) | (green << 8) | blue
   to.left_tap = before.left_tap
   to.right_tap = before.right_tap
-  let tap = Feels.Tap(play = .pulses, first = 2000, second = 2000, count = 12)
-  if Gamepads.is_pressed(pad = pad, some = .touchpad_left) {
+  let tap = Haptics.Tap(play = .pulses, first = 2000, second = 2000, count = 12)
+  if Gamepads.is_pressed(gamepad = gamepad, some = .touchpad_left) {
     to.left_tap = tap
     to.left_tap.turn = wrap(before.left_tap.turn + 1)
   }
-  if Gamepads.is_pressed(pad = pad, some = .touchpad) {
+  if Gamepads.is_pressed(gamepad = gamepad, some = .touchpad) {
     to.right_tap = tap
     to.right_tap.turn = wrap(before.right_tap.turn + 1)
   }
@@ -198,11 +201,11 @@ fn tell(own: &State) {
     w.write("player ")
     w.write_number(k + 1)
     w.write(": ")
-    w.write(PadFamilies.name(family = if s.family != .none then s.family else s.shows))
+    w.write(GamepadModels.name(family = if s.family != .none then s.family else s.shows))
     w.write(", ")
     w.write_number(s.presses)
     w.write(" presses\n")
-    if s.family != .none { tell_pad(w = &w, s = s) }
+    if s.family != .none { tell_gamepad(w = &w, s = s) }
     if s.fingers != 0 {
       w.write("  touches: ")
       w.write_number(s.fingers)
@@ -248,7 +251,7 @@ fn tell(own: &State) {
   }
 }
 
-fn tell_pad(w: &Texts.Writer, s: Seen) {
+fn tell_gamepad(w: &Texts.Writer, s: Seen) {
   for turn in 0..2 {
     w.write(if turn == 0 then "  seen:" else "  not seen:")
     for nth in 0u32..32 {
@@ -296,7 +299,7 @@ fn tell_pad(w: &Texts.Writer, s: Seen) {
   })
 }
 
-// ---- The picture: a row for each player with all buttons, the sticks, the triggers and how the pad is held
+// ---- The picture: a row for each player with all buttons, the sticks, the triggers and how the gamepad is held
 
 const columns: u32 = 16
 
@@ -378,11 +381,11 @@ pass sticks: graphics(screen, blend = over) {
 
 world gloves {
   rate 60
-  seat desk
+  seat players
   seat words
-  Gloves(desks = desk, words = words)
+  Gloves(players = players, words = words)
   export motion = Gloves.motion
-  export feel = Gloves.feel
+  export haptics = Gloves.haptics
   export writing = Gloves.writing
   export over = Gloves.over
   export parting = Gloves.parting

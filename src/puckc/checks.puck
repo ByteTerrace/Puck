@@ -10,16 +10,23 @@ import Lists
 import Messages
 import PageBuilds
 import Paths
+import SessionCache
 import Sessions
 import Shell
-import Shelves
-import Texts
 import Tried
 import Usage
 import Workspace
 
 // [worker] is the file for the records of a process that `--each` started ([Each.work]), which nobody else asks for.
-struct Options { fix: bool json: bool each: bool say: bool why: bool pages: [u8] worker: [u8] }
+struct Options {
+  fix: bool = false
+  json: bool = false
+  each: bool = false
+  say: bool = false
+  why: bool = false
+  pages: [u8] = ""
+  worker: [u8] = ""
+}
 
 const most_rounds: u32 = 20
 
@@ -29,7 +36,7 @@ positional fn count_of(number: u64, one: [u8], many: [u8]) {
   Shell.say(if number == 1 then one else many)
 }
 
-positional fn praise(told: Tried.Told) {
+positional fn praise(told: Tried.Told, passes: bool) {
   Shell.say("All checks passed.")
   if told.examples == 0 and told.properties == 0 and told.identities == 0 {
     Shell.say(" No tests to run.\n")
@@ -76,6 +83,7 @@ positional fn praise(told: Tried.Told) {
     if told.web { Shell.say(" and") }
   }
   Shell.say(if told.web then " as WebAssembly." else ".")
+  if passes { say_passed(told, all) }
   if told.stepped {
     Shell.say(" The memory below the stack was overwritten behind each instruction")
     if told.long > 0 {
@@ -85,7 +93,62 @@ positional fn praise(told: Tried.Told) {
     }
     Shell.say(".")
   }
+  if told.hidden > 0 {
+    // A block that takes secrets says what its code may not tell, which two runs with other secrets try.
+    Shell.say(" ")
+    Shell.say_number(told.twice)
+    Shell.say(" of ")
+    count_of(told.hidden, "block that takes secrets", "blocks that take secrets")
+    Shell.say(" ran twice more, one instruction at a time and with other secrets the second time")
+    if told.twice > 0 { Shell.say(": both runs took the same way and reached the same memory") }
+    if told.twice_cut > 0 {
+      Shell.say(", in ")
+      count_of(told.twice_cut, "block", "blocks")
+      Shell.say(" as far as the first instructions of a run say")
+    }
+    Shell.say(".")
+  }
   Shell.say("\n")
+}
+
+// What `--passes` ran of [all] blocks, and what it did not.
+positional fn say_passed(told: Tried.Told, all: u32) {
+  Shell.say(" The interpreter also ran what the passes make of ")
+  if told.unpassed == 0 {
+    Shell.say("them for both targets")
+  } else {
+    count_of(sat(all - told.unpassed), "of them", "of them")
+    Shell.say(" for both targets, and not of ")
+    Shell.say_number(told.unpassed)
+  }
+  if told.idle != 0 {
+    Shell.say(". In ")
+    count_of(told.idle, "block", "blocks")
+    Shell.say(" it stopped for some inputs at a claim that no jump rests on, and compared nothing behind that")
+  }
+  Shell.say(".")
+}
+
+// Why no check does all that [options] ask for, or nothing if one does.
+positional fn unmatched(options: Options) -> [u8] {
+  if options.say and options.fix {
+    return "`--say` writes down what is wrong with a file, and `--fix` would mend that: take one of them"
+  }
+  if not options.each and not options.say { return "" }
+  // The files can have modules of one name.
+  if options.pages != "" {
+    return "`--reference` writes the pages of one program, and with `--each` or `--say` each file is one of its own"
+  }
+  if options.why { return "`--why` checks one program: leave out `--each` and `--say`" }
+  // Several processes check the files, and a case among them keeps its mistakes.
+  if options.fix { return "`--fix` writes the files of one program: leave out `--each`" }
+  return ""
+}
+
+example {
+  unmatched(Options(each = true)) == "" and unmatched(Options(fix = true, why = true)) == ""
+  unmatched(Options(fix = true, each = true)) != "" and unmatched(Options(fix = true, say = true)) != ""
+  unmatched(Options(each = true, why = true)) != "" and unmatched(Options(say = true, pages = "a")) != ""
 }
 
 /// Does the command with the words behind its name. Returns the exit code.
@@ -112,6 +175,10 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       options.json = true
     } else if word == "--web" {
       m.tries_web = true
+    } else if word == "--passes" {
+      m.tries_passes = true
+    } else if word == "--invited" {
+      m.invites = true
     } else if word == "--scribble" {
       m.scribbles = true
     } else if word == "--why" {
@@ -130,13 +197,12 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if options.worker != "" and options.each and paths.count == 0 and not is_folder and not options.say {
     return Each.work(&m, options.worker, options.json)
   }
-  // The programs of `--each` can have modules of one name, and their pages would lie in the place of each other.
-  if paths.count == 0
-      or is_folder
-      or is_worker
-      or options.worker != ""
-      or (options.pages != "" and (options.each or options.say))
-      or (options.why and (options.each or options.say)) {
+  let why = unmatched(options)
+  if why != "" {
+    let _ = Workspace.refuse(first = why, second = "", third = "")
+    return 2
+  }
+  if paths.count == 0 or is_folder or is_worker or options.worker != "" {
     return Usage.tell("check")
   }
   // The workers read the library, each for itself.
@@ -153,7 +219,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
   for _ in 0..most_rounds {
     let s = stack(Sessions.Session)
     if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
-    if not Shelves.check_here(&m, &s, false) or not s.check_comments() { return false }
+    if not SessionCache.check_here(&m, &s, false) or not s.check_comments() { return false }
     s.settle()
     var is_changed = false
     for k in 0..s.sources.count {
@@ -187,7 +253,7 @@ positional fn is_lost(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return true }
   s.asked = Sessions.noted
-  if not Shelves.check_here(&m, &s, false) {
+  if not SessionCache.check_here(&m, &s, false) {
     let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
     return true
   }
@@ -229,6 +295,10 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     if not Workspace.give(&m, &l, &plain, paths) { return 2 }
   }
   Linking.tell(&m, &s, "reading")
+  let text = (first(for one in s.sources.used() where one.named and Cases.speaks(one.text) { one.text }) else "")
+  var by = Cases.By.check
+  for one in s.sources.used() { if one.named and by == .check { by = Cases.by_of(&m, one.text) } }
+  if by == .compose { s.makes = true }
   if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text, "out/before") {
     return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
   }
@@ -236,12 +306,13 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not Cases.try_all(&m, &s, false, &told) {
     return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
   }
+  let _ = Cases.go_on(&m, &s, by, "out/before")
   Coverage.tests(told, options.json)
   let let_go = stack(Lists.List(u8))
   s.put_let_go(&m.room, &let_go)
   Coverage.let_go(let_go.used(), options.json)
   Linking.tell(&m, &s, "trying the tests")
-  if any(for one in s.sources.used() { one.named and Cases.speaks(one.text) }) {
+  if text != "" {
     let said = stack(Lists.List(u8))
     Cases.differences(&m, &s, &said)
     if said.count > 0 {
@@ -261,7 +332,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   if not has_pages and not r.write_one() { return 1 }
   if not options.json {
     if options.pages != "" { r.say_index() }
-    praise(told)
+    praise(told, s.host.passes != null)
   }
   return 0
 }

@@ -7,7 +7,6 @@ module WasmFolds
 import Arenas
 import Lists
 import Readers
-import Spans
 import Supplies
 import WasmBytes
 import WasmRules
@@ -96,7 +95,7 @@ export positional fn fold(
 
 // The local that [number] of the code is.
 positional fn home_of(takes: u32, taken: [u32], number: u32) -> u32 {
-  return if number < takes then number else taken[number - takes] else 0
+  return if number < takes then number else (taken[number - takes] else 0)
 }
 
 // How far the code is copied, and how many hints were moved.
@@ -185,6 +184,10 @@ positional fn read_all(w: &Work, room: &Supplies.Supply, code: [u8], effects: [E
         if n.op == .end { let _ = w.opened.pop() }
       }
       br, leave, unreachable { w.is_dead = true }
+      br_table {
+        w.take(1)
+        w.is_dead = true
+      }
       br_if, drop, global_set { w.take(1) }
       global_get { w.height = sat(w.height + 1) }
       select {

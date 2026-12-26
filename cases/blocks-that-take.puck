@@ -1,0 +1,74 @@
+// Blocks that take memory which the function that runs them gives back, and leave nothing of it behind.
+module Good
+import Arenas
+import Growable
+import Lists
+struct D { v: [u8] n: u64 list: Lists.List(u32) }
+fn around(a: &Arenas.Arena, n: u32, do: fn()) {
+  let m = a.mark()
+  for _ in 0..n {
+    do()
+    a.reset(m)
+  }
+}
+fn first(a: &Arenas.Arena, n: u32, do: fn()) {
+  let m = a.mark()
+  a.reset(m)
+  for _ in 0..n { do() }
+}
+// The block uses its memory only itself.
+fn inside(a: &Arenas.Arena, d: &D, n: u32) -> u64 {
+  around(a = &a, n = n, do = () {
+    let v: &[u8] = room([u8; 4], &a.source) else []
+    if length(v) > 0 { v[0] = 1 }
+    d.n = u64(v[0] else 0)
+  })
+  return d.n
+}
+// It takes memory of another arena, which stays.
+fn other(a: &Arenas.Arena, b: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  around(a = &a, n = n, do = () { d.v = room([u8; 4], &b.source) else [] })
+  return d.v[0] else 0
+}
+// What was there before the call stays.
+fn before(a: &Arenas.Arena, n: u32) -> u8 {
+  let v = room([u8; 4], &a.source) else { return 0 }
+  var s: u8 = 0
+  around(a = &a, n = n, do = () { s = v[0] })
+  return v[0]
+}
+// It is put away before the block ends.
+fn away(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  around(a = &a, n = n, do = () {
+    d.v = room([u8; 4], &a.source) else []
+    d.n = u64(d.v[0] else 0)
+    d.v = ""
+  })
+  return d.v[0] else 0
+}
+// Each turn begins with its own.
+fn fresh(a: &Arenas.Arena, d: &D, n: u32) {
+  around(a = &a, n = n, do = () {
+    d.v = room([u8; 4], &a.source) else []
+    d.n = u64(d.v[0] else 0)
+  })
+}
+// The function ends nothing behind the block.
+fn kept(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  first(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  return d.v[0] else 0
+}
+// Taken anew behind it.
+fn anew(a: &Arenas.Arena, d: &D, n: u32) -> u8 {
+  around(a = &a, n = n, do = () { d.v = room([u8; 4], &a.source) else [] })
+  d.v = room([u8; 4], &a.source) else []
+  return d.v[0] else 0
+}
+fn deeper(a: &Arenas.Arena, n: u32, do: fn()) { around(a = &a, n = n, do = () { do() }) }
+fn twice(a: &Arenas.Arena, d: &D, n: u32) -> u64 {
+  deeper(a = &a, n = n, do = () {
+    let v: [u8] = room([u8; 4], &a.source) else []
+    d.n = length(v)
+  })
+  return d.n
+}

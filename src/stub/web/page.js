@@ -30,6 +30,9 @@ const done_of = ask => new Promise((done, fail) => {
 // Files by their paths in IndexedDB, which each browser has. All that one turn changed goes in one step, so what is
 // there is what the files were at one moment.
 class Kept {
+  // What the browser has not said it keeps: by path, the path with its bytes, or with null for a file that is gone.
+  waiting = new Map();
+
   static async open() {
     const kept = new Kept();
     // Two pages of one game would write over each other's saves: the second one keeps nothing.
@@ -62,33 +65,44 @@ class Kept {
     return names.map((name, k) => [name, all[k]]);
   }
 
-  change(work) {
-    if (!this.mine) return;
+  change(work, then) {
     const change = this.base.transaction('files', 'readwrite', { durability: 'relaxed' });
     work(change.objectStore('files'));
     change.commit?.();
+    change.oncomplete = then;
     change.onabort = () => say(wrong, `The browser kept no save: ${change.error?.message}\n`);
   }
 
+  // A step that the browser gives up, as where there is no room, has files that a later one can name. So each step has all
+  // that waits.
   write(all) {
+    if (!this.mine) return;
+    for (const one of all) this.waiting.set(one[0], one);
+    const step = [...this.waiting.values()];
     this.change(files => {
-      for (const [path, bytes] of all) if (bytes) files.put(bytes, path); else files.delete(path);
+      for (const [path, bytes] of step) if (bytes) files.put(bytes, path); else files.delete(path);
+    }, () => {
+      for (const one of step) if (this.waiting.get(one[0]) === one) this.waiting.delete(one[0]);
     });
   }
 
-  clear(front) { this.change(files => files.delete(this.range(front))); }
+  clear(front) {
+    if (!this.mine) return;
+    for (const path of [...this.waiting.keys()]) if (path.startsWith(front)) this.waiting.delete(path);
+    this.change(files => files.delete(this.range(front)));
+  }
 }
 
 // ---- What the player does
 
-// What the page tells of, as `WebHands.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
-// else there is to say of a pad.
-const sorts = { key: 1, touch: 2, pad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
+// What the page tells of, as `WebInput.Heard` has it: what it is, how it goes on, its number, when it was, where, and what
+// else there is to say of a gamepad.
+const sorts = { key: 1, touch: 2, gamepad: 3, leave: 4, mouse: 5, text: 6, compose: 7, letter: 8, size: 9 };
 const begins = 0, moves = 1, ends = 2, turns = 3, cancels = 4, places = 5, every_key = 0xffffffff;
 const heard = [], heard_words = 10;
-// What the world wants of the player, as `Wishes.Wishes` has it.
+// What the world wants of the player, as `InputRequests.Requests` has it.
 const wants_keys = 1, wants_mouse = 2, wants_text = 8;
-let bells = [], keys = new Map(), wishes = 0;
+let bells = [], keys = new Map(), requests = 0;
 const tell = (sort, way, id = 0, x = 0, y = 0, { more = 0, buttons = 0, triggers = 0, device = 0, at = performance.now() } = {}) => {
   heard.push([sort, way, id, at, x, y, more, buttons, triggers, device]);
   for (const [program, word] of bells.splice(0)) if (!program.dead) program.ring(word);
@@ -139,17 +153,17 @@ const write_at = (x, y, height) => {
   });
 };
 const steers = target => target === canvas || target === writer || target === document.body;
-const focus = () => (wishes & wants_text ? writer : canvas).focus({ preventScroll: true });
+const focus = () => (requests & wants_text ? writer : canvas).focus({ preventScroll: true });
 
 const press = (event, way) => {
   const key = keys.get(event.code);
   // With a seat for the keyboard, Ctrl and Alt are keys as the others are.
-  const is_command = event.metaKey || (!(wishes & wants_keys) && (event.ctrlKey || event.altKey));
+  const is_command = event.metaKey || (!(requests & wants_keys) && (event.ctrlKey || event.altKey));
   if (!steers(event.target) || is_command || !key) return;
   // An input method has taken it.
   if (event.isComposing || event.key === 'Process') return;
   // What a key writes is left to the field.
-  const writes = wishes & wants_text && !event.ctrlKey && (event.key.length === 1 || event.key === 'Dead');
+  const writes = requests & wants_text && !event.ctrlKey && (event.key.length === 1 || event.key === 'Dead');
   if (!writes) event.preventDefault();
   if (event.repeat) return;
   if (way === begins) speaker.wake();
@@ -172,22 +186,22 @@ const tell_letters = async () => {
 let escaped = 0, gives_back = false;
 const has_mouse = () => document.pointerLockElement === canvas;
 const take_mouse = () => {
-  if (!(wishes & wants_mouse) || has_mouse()) return;
+  if (!(requests & wants_mouse) || has_mouse()) return;
   // Not every browser gives the way of the mouse as it is.
   canvas.requestPointerLock({ unadjustedMovement: true })?.catch?.(() => canvas.requestPointerLock()?.catch?.(() => {}));
 };
 document.addEventListener('pointerlockchange', () => {
   const key = keys.get('Escape'), was_told = performance.now() - escaped < 100;
-  if (!has_mouse() && !gives_back && wishes & wants_mouse && document.hasFocus() && !was_told) {
+  if (!has_mouse() && !gives_back && requests & wants_mouse && document.hasFocus() && !was_told) {
     tell(sorts.key, begins, key);
     setTimeout(() => tell(sorts.key, ends, key), 60);
   }
   gives_back = false;
 });
 const use_keys = (names, wants) => {
-  const had = wishes;
+  const had = requests;
   keys = new Map(Array.from({ length: names.length >> 1 }, (_, k) => [names[2 * k], Number(names[2 * k + 1])]));
-  wishes = wants;
+  requests = wants;
   tell_size();
   if (wants & wants_keys && !(had & wants_keys)) tell_letters();
   if ((had ^ wants) & wants_text && steers(document.activeElement)) {
@@ -211,7 +225,7 @@ canvas.addEventListener('mousemove', event => {
 // A wheel that tells lines or pages has three lines, or one page, to a step, and one that tells pixels has 100.
 let wheel_x = 0, wheel_y = 0;
 canvas.addEventListener('wheel', event => {
-  if (!(wishes & wants_keys)) return;
+  if (!(requests & wants_keys)) return;
   event.preventDefault();
   const step = [100, 3, 1][event.deltaMode] ?? 100;
   wheel_x += event.deltaX / step * 120;
@@ -224,7 +238,7 @@ canvas.addEventListener('wheel', event => {
 const click = way => event => {
   event.preventDefault();
   focus();
-  if (wishes & wants_mouse && !has_mouse()) {
+  if (requests & wants_mouse && !has_mouse()) {
     if (way === begins) take_mouse();
     return;
   }
@@ -257,30 +271,30 @@ canvas.addEventListener('pointerup', point(ends));
 canvas.addEventListener('pointercancel', point(cancels));
 for (const sort of ['touchstart', 'touchend']) canvas.addEventListener(sort, event => event.preventDefault(), { passive: false });
 
-// A browser says nothing when a pad changes, so it is asked often while there is one. It says neither how a pad is held
-// nor what its battery has, and shows a pad only once one of its buttons was pressed.
-const pads = new Map();
+// A browser says nothing when a gamepad changes, so it is asked often while there is one. It says neither how a gamepad is held
+// nor what its battery has, and shows a gamepad only once one of its buttons was pressed.
+const gamepads = new Map();
 const device_of = id => {
   const [, vendor, product] = /vendor:\s*([0-9a-f]{4})\s*product:\s*([0-9a-f]{4})/i.exec(id) ?? /^([0-9a-f]{1,4})-([0-9a-f]{1,4})-/i.exec(id) ?? [];
   return vendor ? (parseInt(vendor, 16) << 16) | parseInt(product, 16) : 0;
 };
 const poll = () => {
-  for (const pad of navigator.getGamepads?.() ?? []) {
-    if (!pad?.connected) continue;
-    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((pad.axes[k] ?? 0) * 32767));
-    const pressed = pad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
-    const [left, right] = [6, 7].map(k => Math.round((pad.buttons[k]?.value ?? 0) * 32767));
+  for (const gamepad of navigator.getGamepads?.() ?? []) {
+    if (!gamepad?.connected) continue;
+    const [x, y, u, v] = [0, 1, 2, 3].map(k => Math.round((gamepad.axes[k] ?? 0) * 32767));
+    const pressed = gamepad.buttons.reduce((all, one, k) => (one.pressed && k < 32 ? all | 1 << k : all), 0);
+    const [left, right] = [6, 7].map(k => Math.round((gamepad.buttons[k]?.value ?? 0) * 32767));
     const more = (u & 0xffff) | v << 16, now = `${x} ${y} ${more} ${pressed} ${left} ${right}`;
-    if (pads.get(pad.index) !== now) {
-      const at = Math.min(performance.now(), pad.timestamp || Infinity);
-      tell(sorts.pad, begins, pad.index, x, y, { more, buttons: pressed, triggers: left | right << 16, device: device_of(pad.id), at });
+    if (gamepads.get(gamepad.index) !== now) {
+      const at = Math.min(performance.now(), gamepad.timestamp || Infinity);
+      tell(sorts.gamepad, begins, gamepad.index, x, y, { more, buttons: pressed, triggers: left | right << 16, device: device_of(gamepad.id), at });
     }
-    pads.set(pad.index, now);
+    gamepads.set(gamepad.index, now);
   }
-  if (pads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
+  if (gamepads.size) setTimeout(poll, 4); else requestAnimationFrame(poll);
 };
 addEventListener('gamepaddisconnected', ({ gamepad }) => {
-  if (pads.delete(gamepad.index)) tell(sorts.pad, ends, gamepad.index);
+  if (gamepads.delete(gamepad.index)) tell(sorts.gamepad, ends, gamepad.index);
 });
 // The motors stop by themselves after 5 seconds, so whoever goes on is told again before that.
 const shaking = new Map();
@@ -333,25 +347,26 @@ const speaker = {
 };
 addEventListener('pointerdown', () => speaker.wake());
 
-// ---- Letters
+// ---- Datagrams
 
-// What a world sends and gets (`Mails.Box`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
-// Only `?network` lets a world do that. A box has 8 bytes and then 16 letters of 128, whose first 8 say whom and how long.
-const letters_most = 16, letter_bytes = 128, bytes_most = 120, again_after = 1000;
-const mail = {
+// What a world sends and gets (`Datagrams.Batch`) goes by a WebSocket to the server of the page, which has a UDP socket for it.
+// Only `?network` lets a world do that, once the player took it. A batch has 8 bytes and then 16 datagrams of 128, whose first
+// 8 say whom and how long.
+const datagrams_most = 16, datagram_bytes = 128, bytes_most = 120, again_after = 1000;
+const datagrams = {
   came: [], asked: '',
-  post(box) {
-    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), port = view.getUint16(0, true);
+  send(batch) {
+    const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), port = view.getUint16(0, true);
     const asked = port ? `port=${port}${view.getUint8(2) ? '&near' : ''}` : '', now = performance.now();
     const is_gone = asked && this.socket?.readyState === WebSocket.CLOSED && now - this.since > again_after;
     if (asked !== this.asked || is_gone) this.open(asked, now);
     if (this.socket?.readyState !== WebSocket.OPEN) return 0;
-    for (let k = 0; k < Math.min(view.getUint32(4, true), letters_most); k++) {
-      const from = 8 + letter_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
+    for (let k = 0; k < Math.min(view.getUint32(4, true), datagrams_most); k++) {
+      const from = 8 + datagram_bytes * k, long = Math.min(view.getUint16(from + 6, true), bytes_most);
       const one = new Uint8Array(6 + long), head = new DataView(one.buffer);
       head.setUint32(0, view.getUint32(from, true));
       head.setUint16(4, view.getUint16(from + 4, true));
-      one.set(box.subarray(from + 8, from + 8 + long), 6);
+      one.set(batch.subarray(from + 8, from + 8 + long), 6);
       this.socket.send(one);
     }
     return 1;
@@ -360,18 +375,18 @@ const mail = {
     this.socket?.close();
     Object.assign(this, { asked, since: now, came: [], socket: null });
     if (!asked) return;
-    this.socket = new WebSocket(`ws://${location.host}/mail?${asked}`);
+    this.socket = new WebSocket(`ws://${location.host}/datagrams?${asked}`);
     this.socket.binaryType = 'arraybuffer';
     this.socket.onmessage = ({ data }) => { if (this.came.length < 256) this.came.push(new Uint8Array(data)); };
   },
-  collect(box) {
-    const view = new DataView(box.buffer, box.byteOffset, box.byteLength), some = this.came.splice(0, letters_most);
+  receive(batch) {
+    const view = new DataView(batch.buffer, batch.byteOffset, batch.byteLength), some = this.came.splice(0, datagrams_most);
     some.forEach((one, k) => {
-      const to = 8 + letter_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
+      const to = 8 + datagram_bytes * k, head = new DataView(one.buffer, one.byteOffset, one.byteLength);
       view.setUint32(to, head.getUint32(0), true);
       view.setUint16(to + 4, head.getUint16(4), true);
       view.setUint16(to + 6, one.length - 6, true);
-      box.set(one.subarray(6), to + 8);
+      batch.set(one.subarray(6), to + 8);
     });
     view.setUint32(4, some.length, true);
     return some.length;
@@ -417,7 +432,7 @@ class Player {
     this.files = files;
     this.root = '/out/run/' + name;
     this.shows = shows;
-    if (shows) files.listeners.push(all => kept.write(all.filter(([path]) => !is_passing(path))));
+    if (shows && !asks.has('replay')) files.listeners.push(all => kept.write(all.filter(([path]) => !is_passing(path))));
   }
 
   start(words) {
@@ -425,7 +440,7 @@ class Player {
     const program = this.program = new Program(this.files, ['puck', ...words], {
       say, most: 4096, shared: isolated && !asks.has('alone'), low: asks.has('low'),
       events: this.shows ? events : undefined, keys: use_keys, write_at, shake, sound: this.shows ? speaker : undefined,
-      mail: asks.has('network') ? mail : undefined,
+      datagrams: is_networked() ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
     this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
@@ -449,11 +464,14 @@ class Player {
 
 // ---- What the player gives a world (`spec/release.md` §4)
 
-// The names of the data that the world in the store at [root] asks for, each with the digest of what it has.
-const data_of = (files, root) => {
-  const lines = decode(files.get(root + 'data') ?? new Uint8Array()).split('\n').filter(line => line);
+// A file of lines that have a name, a blank and what belongs to it.
+const pairs_of = bytes => {
+  const lines = decode(bytes ?? new Uint8Array()).split('\n').filter(line => line);
   return new Map(lines.map(line => line.split(' ')));
 };
+const lines_of = pairs => encode([...pairs].map(one => one.join(' ') + '\n').join(''));
+// The names of the data that the world in the store at [root] asks for, each with the digest of what it has.
+const data_of = (files, root) => pairs_of(files.get(root + 'data'));
 const digest_of = async bytes => {
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return [...digest].map(one => one.toString(16).padStart(2, '0')).join('');
@@ -461,31 +479,36 @@ const digest_of = async bytes => {
 async function give(files, root, name, bytes) {
   const names = data_of(files, root), digest = bytes.length ? await digest_of(bytes) : '';
   names.set(name, digest);
-  const all = [[root + 'data', encode([...names].map(one => one.join(' ') + '\n').join(''))]];
+  const all = [[root + 'data', lines_of(names)]];
   if (digest) all.push([`${root}objects/${digest}`, bytes]);
   files.take(all);
-  kept.write(all);
+  // A replay leaves nothing in the browser, and so does what it was given.
+  if (!asks.has('replay')) kept.write(all);
 }
 
-// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name.
-const ask = (text, names, press) => new Promise(done => {
+// Shows a panel with [text] and a field for each of [names], and resolves to what was chosen: bytes by name. The fields
+// begin with the words that [offered] has for them. With [other] there is a second button to say no, for which this
+// resolves to null, and Enter presses that one.
+const ask = (text, names, press, offered = new Map(), other = '') => new Promise(done => {
   const panel = at('panel'), form = document.createElement('form'), button = document.createElement('button');
+  const no = document.createElement('button');
   const rows = names.map(name => {
     const row = document.createElement('label'), file = document.createElement('input');
     const words = document.createElement('input');
     Object.assign(file, { type: 'file', name });
-    Object.assign(words, { name: name + '.words', placeholder: 'or words' });
+    Object.assign(words, { name: name + '.words', placeholder: 'or words', value: offered.get(name) ?? '' });
     row.append(name, file, words);
     return { name, row, file, words };
   });
   button.textContent = press;
-  form.append(text, ...rows.map(one => one.row), button);
+  Object.assign(no, { type: 'button', textContent: other });
+  form.append(text, ...rows.map(one => one.row), button, ...(other ? [no] : []));
   panel.replaceChildren(form);
   panel.hidden = false;
-  button.focus();
-  const end = async more => {
-    const chosen = new Map(more);
-    for (const { name, file, words } of rows) {
+  (other ? no : button).focus();
+  const end = async (more, is_no = false) => {
+    const chosen = is_no ? null : new Map(more);
+    for (const { name, file, words } of is_no ? [] : rows) {
       if (file.files[0]) chosen.set(name, new Uint8Array(await file.files[0].arrayBuffer()));
       else if (words.value) chosen.set(name, encode(words.value));
     }
@@ -499,6 +522,10 @@ const ask = (text, names, press) => new Promise(done => {
     speaker.wake();
     end();
   };
+  no.onclick = () => {
+    speaker.wake();
+    end([], true);
+  };
   // A file that is dropped is the first one.
   panel.ondragover = event => event.preventDefault();
   panel.ondrop = async event => {
@@ -507,6 +534,22 @@ const ask = (text, names, press) => new Promise(done => {
     if (file && names.length) end([[names[0], new Uint8Array(await file.arrayBuffer())]]);
   };
 });
+
+// ---- What a link says
+
+// Anybody can write a link, so what it says of the world beside its data is asked for too, unless the player took the same
+// before. After a no the page goes on as if the link had not said it. What the player took lies beside the world as the
+// file `link`.
+const taken_by = async (text, press, other, name) => {
+  if (await ask(`The link that you followed ${text}`, [], press, undefined, other)) return true;
+  asks.delete(name);
+  return false;
+};
+// Whether worlds send and get datagrams. A replay has its own, and sends none.
+const is_networked = () => asks.has('network') && !asks.has('replay');
+const is_seed = text => /^[0-9a-f]{1,32}$/i.test(text);
+// Zeros behind a seed say nothing.
+const seed_of = text => text.toLowerCase().replace(/0+$/, '');
 
 // ---- Authoring
 
@@ -544,7 +587,7 @@ async function start() {
   // What an older release kept of its work says nothing to this one. The saves stay.
   const was = decode((await kept.read('/version'))[0]?.[1] ?? new Uint8Array()), is_new = was !== version;
   if (is_new) {
-    kept.clear('/out/c/');
+    kept.clear('/out/cache/');
     kept.write([['/version', encode(version)]]);
   }
   // Edits of the sources that the browser kept.
@@ -569,13 +612,16 @@ async function start() {
   // Has `puckc run` build the world, and give it to the one that plays or start it. It takes every edit from then on.
   const author = async (...more) => {
     const mine = turn, own = player, { files } = await author_parts();
-    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/c/')];
+    const all = [...files.list(), ...edits, ...own.files.list(), ...await kept.read('/out/cache/')];
     if (mine !== turn) return;
-    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...(card ? [] : ['--headless'])];
+    // The worlds of a store that plays here take edits of what plays.
+    if (own.program && !own.over) more.push('--joins');
+    const how = [...(is_networked() ? ['--network'] : []), ...(card ? [] : ['--headless'])];
+    const words = ['run', '/worlds/' + folder, '--out', '/out', ...more, ...how];
     const made = await puckc(words, all, own, changed => {
       const of_store = changed.filter(([path]) => path.startsWith(own.root));
       own.files.take(of_store);
-      kept.write(changed.filter(([path]) => path.startsWith('/out/c/')));
+      kept.write(changed.filter(([path]) => path.startsWith('/out/cache/')));
       kept.write(of_store.filter(([path]) => !path.endsWith('/running')));
     });
     if (mine !== turn) { made.worker.terminate(); return; }
@@ -592,25 +638,59 @@ async function start() {
     if (mine !== turn) return;
     folder = next;
     const name = worlds.get(folder), root = `/out/run/${name}/`;
+    const files = unpack(await load(`play/${folder}`)), was_there = await kept.read(root);
+    let saved = fresh ? [] : was_there;
     if (fresh) kept.clear(root);
-    const files = unpack(await load(`play/${folder}`)), saved = fresh ? [] : await kept.read(root);
+    const replay = asks.get('replay'), took = pairs_of(was_there.find(([path]) => path === root + 'link')?.[1]);
+    const has_save = saved.some(([path]) => path.startsWith(root + 'saves/'));
+    let seed = replay ? null : asks.get('seed');
+    if (seed && !is_seed(seed)) {
+      say(wrong, `\`${seed}\` is no seed, which has 1 to 32 hexadecimal digits, so nothing begins again.\n`);
+      seed = null;
+    }
+    if (seed && has_save) {
+      const text = `begins ${name} again with the seed ${seed}. What you played of it is gone then.`;
+      if (took.get('seed') === seed_of(seed) || !await taken_by(text, 'Begin again', 'Go on', 'seed')) seed = null;
+      if (mine !== turn) return;
+    }
+    if (is_networked() && !took.has('network')) {
+      const text = `lets ${name} send datagrams to other machines and get theirs.`;
+      if (await taken_by(text, 'Allow', 'Play without', 'network')) took.set('network', 'yes');
+      if (mine !== turn) return;
+    }
+    // The save goes in one step with the word that the player took this. The data of the world stays.
+    const stays = ([path]) => !seed || path === root + 'data' || path.startsWith(root + 'objects/');
+    if (seed) took.set('seed', seed_of(seed)); else if (fresh) took.delete('seed');
+    const gone = saved.filter(one => !stays(one)).map(([path]) => [path, null]);
+    kept.write([...gone, [root + 'link', took.size ? lines_of(took) : null]]);
+    saved = saved.filter(stays);
     files.take(saved);
-    const names = [...data_of(files, root).keys()], open = names.filter(one => !asks.has(one));
-    for (const one of names) if (asks.has(one)) await give(files, root, one, encode(asks.get(one)));
+    const has = data_of(files, root), names = [...has.keys()], offered = new Map();
+    // Anybody can write a link. What it brings for the world is only offered, unless the player took the same before.
+    for (const one of names) {
+      const words = asks.get(one);
+      if (words && await digest_of(encode(words)) !== has.get(one)) offered.set(one, words);
+    }
     // A world is asked for once, unless the author wants to give it something else.
-    if (asks_data || (open.length && open.every(one => !data_of(files, root).get(one)))) {
-      const chosen = await ask(`${name} takes these from you. They stay in this browser.`, open, 'Play');
+    const is_asked = asks_data || offered.size > 0 || (names.length && names.every(one => !has.get(one)));
+    if (is_asked) {
+      const by_link = offered.size ? ` The link that you followed brings ${[...offered.keys()].join(' and ')}.` : '';
+      const stays = asks.has('replay') ? 'They are gone after the replay.' : 'They stay in this browser.';
+      const chosen = await ask(`${name} takes these from you. ${stays}${by_link}`, names, 'Play', offered);
       for (const [one, bytes] of chosen) await give(files, root, one, bytes);
     }
     if (mine !== turn) return;
     at('data').hidden = !names.length;
     const own = player = new Player(name, files, true);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
-    const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`)), seed = asks.get('seed');
-    if (seed) await author('--fresh', '--seed', seed);
-    else if ((saved.length && is_new) || is_changed) await author();
+    // A replay plays apart from the world that the browser keeps, and leaves that as it is.
+    const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`));
+    if (seed) await author('--seed', seed);
+    else if (!replay && ((saved.length && is_new) || is_changed)) await author();
     else {
-      const words = ['run', `/out/run/${name}`, '--follow', ...(asks.has('network') ? ['--network'] : [])];
+      const how = replay ? ['--replay', `${root}replays/${replay}.replay`]
+        : ['--follow', ...(is_networked() ? ['--network'] : [])];
+      const words = ['run', `/out/run/${name}`, ...how];
       // A world that ends by itself can be played again.
       player.start(words).then(async () => {
         if (mine !== turn || own.stopped || session) return;

@@ -1,0 +1,35 @@
+// Blocks that give back memory which the function that runs them does not read behind that.
+module Sgood
+import Arenas
+import Sorts
+struct D { a: Arenas.Arena b: Arenas.Arena v: [u8] s: u64 }
+fn each(v: [u8], do: fn(x: u8)) { for x in v { do(x = x) } }
+fn late(v: [u8], do: fn()) -> u8 { let x = v[0] else 0 do() return x }
+fn g1(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  each(v = v, do = (x) { d.b.reset(0) })
+}
+fn g2(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  each(v = v, do = (x) {
+    let m = d.a.mark()
+    let w: [u8] = room([u8; 8], &d.a.source) else []
+    d.s = length(w)
+    d.a.reset(m)
+  })
+}
+fn g3(d: &D) -> u8 {
+  let v = room([u8; 8], &d.a.source) else { return 0 }
+  return late(v = v, do = () { d.a.reset(0) })
+}
+fn g4(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  let spare = stack([u8; 8])
+  var n: u32 = 0
+  Sorts.sort(items = &v, room = &spare, less = (x, y) { wrap(n += 1) x < y })
+  d.a.reset(0)
+}
+fn g5(d: &D) {
+  let v = room([u8; 8], &d.a.source) else { return }
+  each(v = "abc", do = (x) { d.a.reset(0) })
+}

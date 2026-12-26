@@ -1,1 +1,3 @@
-module M fn f() -> u32x2 { return [1, 2] }
+module M
+fn f() -> u32x2 { return [1, 2] }  // says T011
+// edits mend it

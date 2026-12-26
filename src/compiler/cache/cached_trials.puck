@@ -1,0 +1,541 @@
+/// That the blocks of a module passed, for the next time that somebody tries them ([ResultCaches]). One trial of a
+/// module is one result: its blocks are tried on one interpreter, their machine code is made at once, and what a small
+/// function becomes in one of them follows from who else calls it.
+///
+/// The key has all that the trial reads ([key_of]):
+///
+/// - what makes it: the code that tries blocks and that makes and runs their machine code ([OwnCode]), and the number
+///    that indexes hash from ([front_of]),
+/// - what runs it: whether machine code runs at all, on how much stack, for which system, which instruction sets and
+///    which processor. Two processors of one maker and model give the same floating-point numbers, others need not. All
+///    that code is told that asks the processor is part of this ([Answered]),
+/// - the text of the module, which has what no code has: what is said behind `when` and `via`, and what else is tested,
+/// - of each block its name, its sort, how many conditions it has, and its inputs ([Drawn.put_key]),
+/// - all code that is linked for it, by name, with that of other modules ([Reached]), and whether something of that is
+///    not there, since then no machine code is made.
+///
+/// Some modules have no key and are tried each time ([Why]). A block reaches no file and no clock: what a system gives
+/// is not there in a trial. Whoever gives blocks a file puts the digest of that file into the key, one for the whole
+/// file and not for what a block takes of it.
+///
+/// A block can reach a cell, such as the one in which `Cpu` keeps what the processor answered. No key says what a cell
+/// has, and none needs to: a cell of a trial is memory of that trial alone, no other thread and no system writes there,
+/// and it is zeros when a block begins ([Tried.try_block]). So all that is ever in it comes from the code of the block,
+/// its inputs in their order, and what the code is told of the processor, which are in the key.
+///
+/// The machine code of this processor and the WebAssembly are two results ([Side]), each with the code of its own back
+/// end in the key. That of the WebAssembly has neither the code generator of the processor on which it was read back
+/// nor what draws the inputs: a pass says that the two sides of the writer agreed, which no change of those takes back.
+///
+/// Only a pass is cached, with its counts ([Tried.Told]). A block that fails is told each time, with the input that
+/// shows it. One that takes too long on the clock fails, so a pass never hangs on how busy a machine was.
+///
+/// One thing can stay unseen, as it does where nothing is cached: a fault of the compiler by which machine code reads
+/// bytes of the stack that nobody wrote. These are zeros where a block begins, or what the block left there itself
+/// ([TrialCode]), so it is no matter of luck: trying the block again shows the same.
+///
+/// The module is raw because a [TrialCode.Host] has addresses.
+raw module CachedTrials
+import Answered
+import Arenas
+import CacheDigests
+import CachedSteps
+import Checking
+import Claimed
+import Drawn
+import Lists
+import Merged
+import OwnCode
+import Pens
+import Pir
+import PirText
+import Reached
+import ResultCaches
+import Supplies
+import Texts
+import TrialCode
+import TrialPages
+import Tried
+
+/// Why the blocks of a module have no key.
+export enum Why: u8 {
+  none = 0        /// They have one.
+  uncached = 1    /// Nobody caches results here.
+  asks = 2        /// They reach a step that asks for the time, or for something of the processor that no key has.
+  lost = 3        /// Something has no digest, such as two functions with one name.
+}
+
+/// The digest that stands for a trial, or nothing and why there is none.
+export struct Key { digest: [u8] = "" why: Why = .none }
+
+/// How the modules with blocks came out, and how many blocks they have.
+export struct Counts {
+  whole: u32         /// Modules that are known by the texts of all that they are made of ([CachedWholes]),
+  whole_blocks: u32
+  checked: u32       /// and those that were checked with their blocks instead.
+  merged: u32        /// Those whose code was put together with all that it calls, to try it or for the key of that.
+  found: u32         /// Modules that are known to pass,
+  found_blocks: u32
+  tried: u32         /// and those that were tried.
+  tried_blocks: u32
+  asks: u32          /// Of these the ones without a key, by the reason ([Why]).
+  lost: u32
+  remarked: u32      /// Modules that passed, and are not known by their texts since something was said of them,
+  open: u32          /// or since these texts do not say all ([CachedWholes]).
+}
+
+/// Counts a module that is known by its texts, with the blocks in [told].
+export positional fn count_whole(to: &Counts, told: Tried.Told) {
+  sat(to.whole += 1)
+  sat(to.whole_blocks += sat(sat(told.examples + told.properties) + told.identities))
+}
+
+/// Counts a module with the blocks in [told].
+export positional fn count(to: &Counts, is_found: bool, why: Why, told: Tried.Told) {
+  let blocks = sat(sat(told.examples + told.properties) + told.identities)
+  if is_found {
+    sat(to.found += 1)
+    sat(to.found_blocks += blocks)
+    return
+  }
+  sat(to.tried += 1)
+  sat(to.tried_blocks += blocks)
+  if why == .asks { sat(to.asks += 1) }
+  if why == .lost { sat(to.lost += 1) }
+}
+
+/// What [of] has, for whoever asks.
+export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
+  return room.joined([
+    "blocks: ",
+    room.decimal(of.whole_blocks),
+    " of ",
+    room.decimal(of.whole),
+    " modules known by their texts, ",
+    room.decimal(of.checked),
+    " checked with their blocks and ",
+    room.decimal(of.merged),
+    " put together; ",
+    room.decimal(of.found_blocks),
+    " of ",
+    room.decimal(of.found),
+    " modules known by their keys, ",
+    room.decimal(of.tried_blocks),
+    " of ",
+    room.decimal(of.tried),
+    " tried; of these modules without a key: ",
+    room.decimal(of.asks),
+    " ask for the processor or the time, ",
+    room.decimal(of.lost),
+    " have code without a digest; not cached by their texts: ",
+    room.decimal(of.remarked),
+    " with a remark, ",
+    room.decimal(of.open),
+    " whose texts do not say all"
+  ])
+}
+
+// The words of a result.
+const told_words: u32 = 18
+
+/// What the blocks run as.
+export enum Side: u8 { native = 0 web = 1 }
+
+/// What all keys of one [Side] have in common: the code of this compiler that tries blocks as that, where [compiler] is
+/// the digest of the whole program, and the number [secret] that its indexes hash from.
+export positional fn front_of(side: Side, compiler: [u8], secret: u64, room: &Supplies.Supply) -> [u8] {
+  if compiler == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.word(u32(side))
+  match side {
+    native {
+      let _ = p.digest(OwnCode.digest_of(OwnCode.maker, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.trial, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.host, compiler))
+    }
+    web {
+      let _ = p.digest(OwnCode.digest_of(OwnCode.web, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.versions, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.inliner, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.blocks, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.lines, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.line_fits, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.line_put, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.line_ends, compiler))
+      let _ = p.digest(OwnCode.digest_of(OwnCode.interpreter, compiler))
+    }
+  }
+  let _ = p.long(secret)
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
+}
+
+/// The key of the trial of [host] on one side, whose keys begin with [front]. [code] is that of [key_of].
+export positional fn key_on(front: [u8], host: TrialCode.Host, code: [u8], room: &Supplies.Supply) -> [u8] {
+  if front == "" or code == "" { return "" }
+  let p = stack(Pens.Pen)
+  p.write(&room.from)
+  let _ = p.digest(front)
+  let _ = p.list(items = host_words(&room, host), each = (one) { p.word(one) })
+  let _ = p.digest(code)
+  return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
+}
+
+// Puts [bytes] behind [to], and how many there are.
+positional fn put_text(room: &Supplies.Supply, to: &Lists.List(u32), bytes: [u8]) {
+  room.push(&to, wrap(u32(length(bytes))))
+  for k in 0..(length(bytes) + 3) / 4 {
+    var word: u32 = 0
+    for n in 0..4u32 { word = word | (u32(bytes[4 * k + n] else 0) << (8 * n)) }
+    room.push(&to, word)
+  }
+}
+
+/// What of [host] counts for a key, in memory of [room].
+export positional fn host_words(room: &Supplies.Supply, host: TrialCode.Host) -> [u32] {
+  let made = stack(Lists.List(u32))
+  put_host(&room, &made, host)
+  return made.used()
+}
+
+positional fn put_host(room: &Supplies.Supply, to: &Lists.List(u32), host: TrialCode.Host) {
+  for is in stack([
+    TrialCode.is_there(host),
+    TrialCode.is_page(host),
+    host.sha,
+    host.upper,
+    host.windows,
+    host.native,
+    host.invites,
+    host.web != null,
+    host.passes != null,
+    host.asks != null
+  ]) {
+    room.push(&to, if is then 1 else 0)
+  }
+  for n in stack([host.stack, host.steps, host.traces]) { room.push_all(&to, [wrap(u32(n)), wrap(u32(n >> 32))]) }
+  // By its address nobody knows what makes these.
+  if host.passes != null { put_text(&room, &to, OwnCode.passes) }
+  host.answers.put(&room, &to)
+}
+
+// Puts what [Tried.make] and [Tried.try_nth] read of the blocks of [c] beside their code in [m].
+positional fn put_blocks(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, to: &Lists.List(u32)) {
+  let rows = Merged.by_symbol(&room, &m)
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    let row = Tried.row_of(&c, &m, rows, test)
+    if row == 0 { continue }
+    put_text(&room, &to, c.names.text((c.functions.get(test.function) else Checking.Function(outside = "")).name))
+    // Which of them are versions of one block.
+    let first = first_position(for one in c.tests.used() where one.node == test.node) else 0
+    let about = Tried.about(&c, test)
+    let asked = if about == .identity then Tried.conditions(&c, test) else 0
+    room.push_all(&to, [u8(about), asked, wrap(u32(first))])
+    let i = stack(Drawn.Inputs)
+    Drawn.list(&c, &i, &room, test.function, Tried.numbers(&m, &room, rows, row - 1))
+    Drawn.put_key(&i, &room, &to)
+  }
+}
+
+/// Has [to] be the key of the blocks of [c], for [key_on]. [m] is the code of these with that of all it calls, and
+/// [text] the digest of the source of the module.
+export positional fn key_of(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply, text: [u8], to: &Key) {
+  if text == "" {
+    to.why = .lost
+    return
+  }
+  let words = stack(Lists.List(u32))
+  put_text(&room, &words, text)
+  put_blocks(&c, &m, &room, &words)
+  to = key_with(&m, &room, words.used())
+}
+
+// The key of [words] and of the code [m].
+positional fn key_with(m: &Pir.Module, room: &Supplies.Supply, words: [u32]) -> Key {
+  if Answered.has_open(&m) { return Key(why = .asks) }
+  let w = stack(Reached.Walk)
+  w.open(&room.from, false)
+  w.is_named = true
+  w.put(stack([u32(CachedSteps.Of.trial)]))
+  w.put(words)
+  // Without all of the code no block runs as machine code.
+  w.put(stack([if any(for one in m.externals.used() { one.convention == .puck }) then 1u32 else 0]))
+  w.join(Pir.text(of = &m, symbol = m.name), &m, stack(Reached.Known), &room.from)
+  for f in m.functions.used() { w.root(Pir.text(of = &m, symbol = f.name), true) }
+  let made = w.key(true)
+  return if made == "" then Key(why = .lost) else Key(digest = made)
+}
+
+/// Whether [held] knows that the trial with [key] passed. Then [to] gets its counts.
+export positional fn find(held: &ResultCaches.Cache, key: [u8], to: &Tried.Told) -> bool {
+  let words = held.find(key) else { return false }
+  return read_told(words, &to)
+}
+
+/// The same for several threads at a time ([ResultCaches.look]).
+export positional fn look(held: &ResultCaches.Cache, key: [u8], to: &Tried.Told) -> bool {
+  let words = held.look(key) else { return false }
+  return read_told(words, &to)
+}
+
+positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
+  if length(words) != told_words { return false }
+  to.examples = words[0]
+  to.properties = words[1]
+  to.identities = words[2]
+  to.whole = words[3]
+  to.inputs = u64(words[4]) | (u64(words[5]) << 32)
+  to.cut = words[6]
+  to.cut_inputs = u64(words[7]) | (u64(words[8]) << 32)
+  to.no_sha = words[9]
+  to.coded = words[10]
+  to.low = words[11] & 1 != 0
+  to.upper = words[11] & 2 != 0
+  to.web = words[11] & 4 != 0
+  to.stepped = words[11] & 8 != 0
+  to.long = words[12]
+  to.unpassed = words[13]
+  to.idle = words[14]
+  to.hidden = words[15]
+  to.twice = words[16]
+  to.twice_cut = words[17]
+  return true
+}
+
+/// Notes that the trial with [key] passed with the counts [told].
+export positional fn put(held: &ResultCaches.Cache, key: [u8], told: Tried.Told) {
+  held.put(
+    key,
+    [
+      told.examples,
+      told.properties,
+      told.identities,
+      told.whole,
+      wrap(u32(told.inputs)),
+      wrap(u32(told.inputs >> 32)),
+      told.cut,
+      wrap(u32(told.cut_inputs)),
+      wrap(u32(told.cut_inputs >> 32)),
+      told.no_sha,
+      told.coded,
+      (if told.low then 1 else 0)
+          | (if told.upper then 2 else 0)
+          | (if told.web then 4 else 0)
+          | (if told.stepped then 8 else 0),
+      told.long,
+      told.unpassed,
+      told.idle,
+      told.hidden,
+      told.twice,
+      told.twice_cut
+    ],
+  )
+}
+
+/// Whether nothing is wrong with the form of the blocks of [c], which hangs on what the checker says of names and not
+/// on what the blocks do ([Claimed]). A trial that passed did not find anything either, unless a name led elsewhere.
+export positional fn are_told(c: &Checking.Checking, m: &Pir.Module, room: &Supplies.Supply) -> bool {
+  let rows = Merged.by_symbol(&room, &m)
+  for k in 0..c.tests.count {
+    let test = c.tests.used()[k] else { break }
+    if Tried.row_of(&c, &m, rows, test) == 0 or Tried.about(&c, test) != .identity { continue }
+    let faults = stack(Lists.List(Claimed.Fault))
+    Claimed.list(&c, &m, &room, test, &faults)
+    if faults.count != 0 { return false }
+  }
+  return true
+}
+
+const sample: [u8] = """
+module m
+
+table @t u32 [1, 2, 3]
+
+fn @f'example(%at: ptr 576) -> (u32) effect sim {
+  %a = const u32 7
+  %b = call @Other.own(%a) -> (u32)
+  %c = lookup u32, @t, %b
+  return %c
+}
+
+fn @Other.own(%n: u32) -> (u32) effect pure {
+  %a = const u32 9
+  %b = add.wrap %n, %a
+  %c = const u32 1
+  %d = and %b, %c
+  return %d
+}
+
+fn @Other.next(%n: u32) -> (u32) effect pure {
+  %b = add.wrap %n, %n
+  return %b
+}
+
+"""
+
+// The key of the trial with [words] of [sample] with [now] for each [was].
+positional fn key_for(room: &Supplies.Supply, was: [u8], now: [u8], words: [u32]) -> Key {
+  let source = stack(Lists.List(u8))
+  var rest = sample
+  while length(rest) > 0 bound greatest(u32) {
+    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
+    room.push_all(&source, if is_there then now else rest[0..1])
+    rest = rest[if is_there then length(was) else 1..] else ""
+  }
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return Key(why = .uncached) }
+  return key_with(&m, &room, words)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let first = key_for(&room, "", "", [1, 2])
+  let key = first.digest
+  key != "" and first.why == .none
+  key_for(&room, "", "", [1, 2]).digest == key
+  // What the block says, a function that it reaches in another module, a constant and a table there, and which of two
+  // functions it calls.
+  for k in 0..5 {
+    let was: [u8] = if k == 0 then "u32 7"
+        else if k == 1 then "add.wrap %n, %a"
+        else if k == 2 then "u32 9"
+        else if k == 3 then "1, 2, 3"
+        else "call @Other.own"
+    let now: [u8] = if k == 0 then "u32 8"
+        else if k == 1 then "add.wrap %a, %a"
+        else if k == 2 then "u32 5"
+        else if k == 3 then "1, 2, 4"
+        else "call @Other.next"
+    let there = key_for(&room, was, now, [1, 2])
+    there.why == .none and there.digest != "" and there.digest != key
+  }
+  // Two names that change places: the code is the same, and what is said of it is not.
+  let named = key_for(&room, "@Other.own", "@Other.owm", [1, 2])
+  named.why == .none and named.digest != key
+  // What the caller says beside the code.
+  key_for(&room, "", "", [1, 3]).digest != key
+  key_for(&room, "", "", [1]).digest != key
+  // Only what the key has of the processor can be asked for: XCR0 and the leaf 7, but not its subleaf 9.
+  let asks = key_for(&room, "  %c = const u32 1", "  %c = const u32 7\n  %x = xcr0\n  %y = cpuid %c, %c", [1, 2])
+  asks.why == .asks and asks.digest == ""
+  let known = key_for(&room, "  %c = const u32 1", "  %c = const u32 0\n  %x = xcr0\n  %y = cpuid %c, %c", [1, 2])
+  known.why == .none and known.digest != "" and known.digest != key
+  // One name for two functions says of neither which it is.
+  key_for(&room, "@Other.next", "@Other.own", [1, 2]).why == .lost
+}
+
+// What the host can do counts, each part of it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let host = TrialCode.Host(
+    place = null,
+    release = null,
+    call = ptr(8),
+    enter = null,
+    browser = TrialPages.Browser(module = null, drop = null),
+    stack = 1 << 28,
+    seats = 1,
+    sha = true,
+    upper = true,
+    windows = false,
+    native = true,
+    steps = 0,
+    invites = false,
+    web = ptr(8),
+    passes = null,
+    answers = Answered.Answers(first = (1, 2, 3, 4), one = (5, 0, 0, 0), saved = 7),
+  )
+  let was = stack(Lists.List(u32))
+  put_host(&room, &was, host)
+  for k in 0..21 {
+    var other = host
+    if k == 0 { other.call = null }
+    if k == 1 { other.stack = 1 << 27 }
+    if k == 2 { other.stack = (1 << 28) + (1 << 32) }
+    if k == 3 { other.sha = false }
+    if k == 4 { other.upper = false }
+    if k == 5 { other.windows = true }
+    if k == 6 { other.answers.one.x = 1 }
+    if k == 7 { other.answers.first.x = 0 }
+    if k == 8 { other.answers.first.w = 0 }
+    if k == 9 { other.answers.seven.y = 1 << 29 }
+    if k == 10 { other.answers.extended.x = 1 }
+    if k == 11 { other.answers.more.z = 1 }
+    if k == 12 { other.answers.saved = 7 | (1 << 40) }
+    if k == 13 { other.web = null }
+    if k == 14 { other.native = false }
+    if k == 15 { other.browser.module = ptr(8) }
+    if k == 16 { other.steps = 1 }
+    if k == 17 { other.passes = ptr(8) }
+    if k == 18 { other.invites = true }
+    if k == 19 { other.traces = 1 }
+    if k == 20 { other.asks = ptr(8) }
+    let now = stack(Lists.List(u32))
+    put_host(&room, &now, other)
+    now.used() != was.used()
+  }
+  // Another place of the same functions does not.
+  var moved = host
+  moved.call = ptr(16)
+  let now = stack(Lists.List(u32))
+  put_host(&room, &now, moved)
+  now.used() == was.used()
+  // The digests of the code and the number to hash from come before all of them.
+  let front = front_of(.native, "a digest of thirty-two bytes, or", 0, &room)
+  front != "" and front_of(.native, "", 0, &room) == ""
+  front_of(.native, "a digest of thirty-two bytes, or", 1, &room) != front
+  front_of(.native, "and another one of just as many.", 0, &room) != front
+  // Each side has its own.
+  front_of(.web, "a digest of thirty-two bytes, or", 0, &room) != front
+  let code: [u8] = "a digest of thirty-two bytes, or"
+  key_on(front, host, code, &room) == key_on(front, moved, code, &room) and key_on("", host, code, &room) == ""
+  key_on(front, host, front, &room) != key_on(front, host, code, &room)
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let held = stack(ResultCaches.Cache)
+  held.room.open(&arena.source)
+  held.is_open = true
+  let key: [u8] = "a digest of thirty-two bytes, or"
+  let told = Tried.Told(
+    examples = 1,
+    properties = 2,
+    identities = 3,
+    whole = 4,
+    inputs = (1 << 40) + 5,
+    cut = 6,
+    cut_inputs = (1 << 50) + 7,
+    no_sha = 8,
+    coded = 9,
+    low = true,
+    upper = true,
+    web = true,
+    stepped = true,
+    long = 10,
+    unpassed = 11,
+    idle = 12,
+    hidden = 13,
+    twice = 14,
+    twice_cut = 15,
+  )
+  let now = stack(Tried.Told)
+  not find(&held, key, &now)
+  put(&held, key, told)
+  find(&held, key, &now) and now == told
+  let counts = stack(Counts)
+  counts.count(true, .none, told)
+  counts.count(false, .asks, told)
+  counts.found == 1 and counts.found_blocks == 6 and counts.tried_blocks == 6 and counts.asks == 1
+  counts.count_whole(told)
+  counts.whole == 1 and counts.whole_blocks == 6 and counts.found == 1
+}

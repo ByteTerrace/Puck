@@ -13,23 +13,30 @@ import Views
 const compared: u64 = 100
 const usual_width: u64 = 18
 
-const mark_width: u64 = 11
+const mark_width: u64 = 18
 // The marks as a line has them, in their order.
-const marks: [[u8]; CallTimes.Mark] = [counted = "-", guess = "guess", depth = "depth"]
+const marks: [[u8]; CallTimes.Mark] = [counted = "-", guess = "guess", depth = "depth", turn = "turn"]
+// Behind the mark, before how many elements a turn takes.
+const takes: [u8] = " by "
+// What the lines above those of the functions say since `each` is for an element. Before, it was for a turn.
+const for_an_element: [u8] = "`each` element that the caller gives"
 // Behind the mark, where a loop in the longest time has turns that nobody counted.
 const and_longest: [u8] = "/guess"
 
 /// The lines above those of the functions.
-export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element or `turn` of it, `at 100 each` for such loops in each other, or `no limit known`\n# each is a call by itself: calls behind each other overlap and take up to a few ns less. `usual` is for cases that the processor has not met before: a loop over the same cases guesses their jumps right\n# behind the two times: `-` where the turns, branches and calls of the usual one were counted, `guess` where a loop that nobody counted has 100 turns, 10 or its limit, `depth` where it calls itself as often as nobody knows, and behind a `/` the same of the longest one\n"
+export const head: [u8] = "# nanoseconds on the Steam Deck: usually, then at the longest\n# where nobody knows how often a loop turns: `each` element that the caller gives or `turn` of the loop, `at 100 each` for such loops in each other, or `no limit known`\n# each line is a call by itself: calls behind each other overlap and take up to a few ns less. `usual` is for cases that the processor has not met before: a loop over the same cases guesses their jumps right\n# behind the two times: `-` where the turns, branches and calls of the usual one were counted, `guess` where a loop that nobody counted has the turns of 100 elements, 10 or its limit, `by` how many of them a turn takes if that is more than one, `turn` where nobody knows that, so that `each` is a turn and no element, `depth` where it calls itself as often as nobody knows, and behind a `/` the same of the longest one\n"
 
-/// A line. [mark] says what is known of the usual time, and [said] is what stands behind that, such as the shares of a
-/// `workload`.
+/// A line. [mark] says what is known of the usual time, [taken] how many elements a turn of its loop takes if that is
+/// more than one, and [said] is what stands behind that, such as the shares of a `workload`. The board of one that
+/// [is_old] has for `each` a turn, however many elements that takes.
 export struct Line {
   name: [u8] = ""
   usual: CallTimes.Time = CallTimes.Time()
   longest: CallTimes.Time = CallTimes.Time()
   mark: CallTimes.Mark = .counted
+  taken: u32 = 0
   said: [u8] = ""
+  is_old: bool = false
 }
 
 /// The word that stands for [mark] on a board.
@@ -37,10 +44,18 @@ export positional fn word_of(mark: CallTimes.Mark) -> [u8] { return marks[mark] 
 
 // The mark that [text] is, or `none`.
 positional fn mark_of(text: [u8]) -> CallTimes.Mark? {
-  let all: [CallTimes.Mark] = [.counted, .guess, .depth]
+  let all: [CallTimes.Mark] = [.counted, .guess, .depth, .turn]
   // The other mark follows from the longest time itself.
-  let end = Texts.end_of_part(text, '/')
-  return first(for one in all where marks[one] == text[0..end] { one })
+  let own = text[0..Texts.end_of_part(text, '/')]
+  let end = Texts.find(text = own, part = takes) else length(own)
+  return first(for one in all where marks[one] == (own[0..end] else "") { one })
+}
+
+// The elements that a turn takes by the mark [text], or 0.
+positional fn taken_of(text: [u8]) -> u32 {
+  let own = text[0..Texts.end_of_part(text, '/')]
+  let at = Texts.find(text = own, part = takes) else { return 0 }
+  return u32(min((Texts.parse_u64(text = own[at + length(takes)..]) else 0), greatest(u32)))
 }
 
 // The first field of [text], which ends at two spaces, and where the next one begins.
@@ -51,6 +66,7 @@ positional fn field(text: [u8]) -> u64 {
 
 /// Reads the lines of [text] into [to].
 export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)) {
+  let is_old = Texts.find(text = text[0..min(length(text), 4096)], part = for_an_element) == none
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
@@ -65,8 +81,10 @@ export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)
     var said = Texts.trimmed(behind[longest..] else "")
     // A board from before the marks has none in this column. There the words behind the times say who counted.
     var mark: CallTimes.Mark = if said == "" and one.sort != .whole then .guess else .counted
+    var taken: u32 = 0
     if let own = mark_of(said[0..field(said)] else "") {
       mark = own
+      taken = taken_of(said[0..field(said)] else "")
       said = Texts.trimmed(said[field(said)..] else "")
     }
     r.push(
@@ -76,7 +94,9 @@ export positional fn read(r: &Supplies.Supply, text: [u8], to: &Lists.List(Line)
         usual = one,
         longest = if behind == "" then one else CallTimes.read(behind[0..longest] else ""),
         mark = mark,
+        taken = taken,
         said = said,
+        is_old = is_old,
       ),
     )
   }
@@ -125,6 +145,10 @@ export positional fn write(p: &Excerpts.Page, lines: [Line]) {
     p.write("  ")
     let at = p.text.count
     p.write(marks[one.mark])
+    if one.taken > 1 {
+      p.write(takes)
+      p.write_number(one.taken)
+    }
     if CallTimes.is_guess(one.longest) { p.write(and_longest) }
     if one.said != "" {
       Columns.pad(&p.room, &p.text, at, mark_width)
@@ -133,6 +157,14 @@ export positional fn write(p: &Excerpts.Page, lines: [Line]) {
     }
     p.write("\n")
   }
+}
+
+/// Whether the times of [now] and [was] say how long the same thing takes, so that one of them can be dearer: not where
+/// `each` is a turn that takes nobody knows how many elements, or where it is such a turn on an old board only.
+export positional fn is_comparable(now: Line, was: Line) -> bool {
+  if now.usual.each == 0 and was.usual.each == 0 and now.longest.each == 0 and was.longest.each == 0 { return true }
+  if now.mark == .turn or was.mark == .turn { return false }
+  return now.is_old == was.is_old or (now.taken <= 1 and was.taken <= 1)
 }
 
 /// What [dearer] says where a limit came or went, which is more than any number of percent.
@@ -176,7 +208,29 @@ example {
   let second = lines.get(1) else { return }
   second.usual == CallTimes.Time(call = 7500, each = 1400, sort = .turns)
   second.longest == CallTimes.endless
-  second.said == "jumps 0.02"
+  second.said == "jumps 0.02" and second.is_old
+}
+
+// A board says what it was written from.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let p = stack(Excerpts.Page)
+  p.room.open(&arena.source)
+  let each = CallTimes.Time(call = 7700, each = 1240, sort = .elements)
+  let wide = Line(name = "A.b", usual = each, longest = each, mark = .guess, taken = 4, said = "jumps 0.02")
+  let turned = Line(name = "A.c", usual = each, longest = each, mark = .turn)
+  write(&p, stack([wide, turned]))
+  let lines = stack(Lists.List(Line))
+  read(&p.room, p.text.used(), &lines)
+  let first = lines.get(0) else { return }
+  let second = lines.get(1) else { return }
+  first.taken == 4 and first.mark == .guess and first.said == "jumps 0.02" and not first.is_old
+  second.taken == 0 and second.mark == .turn
+  var before = first
+  before.is_old = true
+  before.taken = 0
+  is_comparable(first, first) and not is_comparable(first, before) and not is_comparable(second, second)
 }
 
 example {

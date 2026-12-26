@@ -643,8 +643,9 @@ positional fn run(p: &Program, at: u32 in 0..most_nodes, level: u32 in 0..=20) -
     }
     quotient {
       let from = node(&p, one.a)
-      let a = if from.does == .constant then u64(from.k) else p.given[from.a] else 0
-      let type = if from.does == .constant then WideNumbers.Type(bits = 64) else p.types[from.a] else WideNumbers.Type()
+      let a = if from.does == .constant then u64(from.k) else (p.given[from.a] else 0)
+      let type = if from.does == .constant then WideNumbers.Type(bits = 64)
+          else (p.types[from.a] else WideNumbers.Type())
       let b = p.given[one.b] else 0
       if b == 0 { return false }
       // In sizes, for a quotient goes towards 0.

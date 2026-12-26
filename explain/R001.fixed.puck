@@ -1,2 +1,0 @@
-module Sum
-fn add(a: u8, b: u8) -> u16 { return u16(a) + u16(b) }

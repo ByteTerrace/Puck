@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 19]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 20]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -74,6 +74,10 @@ export const is_optional: u32 = 4
 /// The marks of a [Form.view]: one that is written through, and one that stands for the one thing that it shows.
 export const is_written: u32 = 1
 export const is_one: u32 = 2
+/// The marks of a [Form.number] and of a [Form.ranged], which stand in the byte of the form: its numbers are secrets
+/// (`spec/secrets.md`), or they are just if those of the type [Type.of] are, which a struct leaves open.
+export const is_secret: u32 = 64
+export const follows: u32 = 128
 /// The mark of a [Form.exact] that is a whole number and no fraction, which takes other types.
 export const is_whole: u32 = 1
 
@@ -186,7 +190,8 @@ export struct Told {
 }
 /// What members of the struct [type] say of each other: the view at [to] shows what the one at [of] does, or memory
 /// from the source there if it [takes] that. Unless [within] has all bits, that is so of the views that lie there in
-/// what the one at [to] shows. The function [by] puts it there, for who is told of a mistake that follows.
+/// what the one at [to] shows, or if only its lowest bit is 0, the one at [to] shows the struct itself, [of] behind its
+/// start. The function [by] puts it there, for who is told of a mistake that follows.
 export struct Shown { type: u32 to: u32 within: u32 of: u32 takes: bool by: [u8] }
 
 export struct Function {
@@ -696,14 +701,17 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
   if is_record(it.form) and it.form != .given {
     beside = (it.marks & by_order) | (if length(it.facts) != 0 then with_facts else 0)
   }
+  if it.form == .number or it.form == .ranged { beside = it.marks & (is_secret | follows) }
   let first = p.byte(u32(it.form) | beside)
   let marked = first >= by_order
   it.form = Form(if marked then first & (by_order - 1) else first) else .none
   match it.form {
     none { spoil(&p) }
     number, ranged {
+      it.marks = first & (is_secret | follows)
       it.kind = p.byte(it.kind)
       it.count = p.byte(it.count)
+      if it.marks & follows != 0 { it.of = p.word(it.of) }
       if it.form == .ranged {
         let bytes = Measures.width(kind = it.kind)
         it.low = p.rows(count = bytes, items = it.low, each = (b) { wrap(p.byte(b)) })
@@ -768,7 +776,8 @@ positional fn some_type(p: &Pens.Pen, it: &Type, types: [Type]) {
       it.given = some_of(&p, it.given, clamp(length(types)))
     }
   }
-  if marked and not (is_record(it.form) and it.form != .given) { spoil(&p) }
+  let is_number = it.form == .number or it.form == .ranged
+  if marked and not is_number and not (is_record(it.form) and it.form != .given) { spoil(&p) }
   // Whoever has no such type has it at 0, which is there unless this is the first.
   need(&p, it.of < max(length(types), 1))
   if not p.is_whole() { return }

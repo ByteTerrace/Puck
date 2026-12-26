@@ -12,7 +12,6 @@
 /// here has to be right for a proof to count.
 module ChainProofs
 import Arenas
-import Bits
 import Circuits
 import Lists
 import Solver

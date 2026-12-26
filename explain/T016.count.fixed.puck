@@ -1,2 +1,2 @@
-module Primes
+module Rolls
 const primes: [u32; 3] = [2, 3, 5]

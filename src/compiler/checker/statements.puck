@@ -17,16 +17,11 @@ import Checking
 import Counts
 import Claims
 import Copies
-import Draft
-import Draws
-import Edited
 import Elses
 import Enums
 import Equations
-import Examples
 import Expressions
 import Gathers
-import Grammar
 import Handed
 import Heirs
 import Insides
@@ -38,7 +33,6 @@ import Lanes
 import Learned
 import Lists
 import Matches
-import Natives
 import Numbers
 import Peopled
 import Pir
@@ -54,7 +48,6 @@ import Rows
 import Repeats
 import Reports
 import Scripts
-import Shading
 import SnapshotReads
 import Stands
 import Operators
@@ -63,6 +56,7 @@ import Paces
 import Payloads
 import Optionals
 import Quotes
+import Sources
 import Spans
 import Tables
 import TellDeclared
@@ -1322,7 +1316,7 @@ positional fn local(c: &Checking.Checking, node: u32, changes: bool) {
   } else {
     if not changes and Expressions.is_sum(&c, last) and defers(&c, last, name) { return }
     if not c.goes_on() { return }
-    found = Expressions.valued(&c, last, Expressions.binding(&c, last))
+    found = Expressions.inferred(&c, last, Expressions.valued(&c, last, Expressions.binding(&c, last)))
     if found.gives == .sampled {
       if changes { TellEffects.immutable(&c, node, last) return }
       hand_over(&c)
@@ -1401,7 +1395,11 @@ positional fn split(c: &Checking.Checking, node: u32, changes: bool) {
   let is_match = c.kind(c.part(node, 1)) == .Match
   let is_given = c.kind(c.part(node, 2)) == .Block
   let found = if is_given or is_match then Matches.given(&c)
-      else Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true))
+      else Expressions.inferred(
+        &c,
+        c.part(node, 1),
+        Expressions.expression(&c, c.part(node, 1), Checking.Want(several = true)),
+      )
   if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) return }
   if c.count(node) != (if is_given then 3 else 2) or found.gives != .parts {
     if c.goes_on() and found.gives == .nothing { let _ = TellTypes.no_value(&c, c.part(node, 1)) }
@@ -1527,6 +1525,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   if TellNames.writes_script(&c, node) { return }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
+  Sources.put(&c, node, last)
   if to.locals.count == 0 {
     let own = c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)
     // The arms of a `match` ran behind the place, also where an `else` stands behind them.
@@ -1764,6 +1763,7 @@ positional fn asked_for(c: &Checking.Checking, node: u32) -> Asked {
   if own.type.type == 0 {
     Expressions.meets_type(&c, last, found)
     if Numbers.is_bare(found) { found = Numbers.settled(&c, found, .i32, last) }
+    found = Expressions.inferred(&c, last, found)
     own.type = Expressions.said_of(found)
   }
   if not c.goes_on() { return own }
@@ -1868,7 +1868,11 @@ positional fn refused(c: &Checking.Checking, of: u32, node: u32) {
     unused(&c, node)
     if not c.goes_on() { return }
   }
-  if own.type.type == 0 { own.type = Expressions.said_of(found) }
+  if own.type.type == 0 {
+    found = Expressions.inferred(&c, value, found)
+    if not c.goes_on() { return }
+    own.type = Expressions.said_of(found)
+  }
   if c.checks.count > wrap(from + 1) and own.there.gives == .nothing and not is_simple(&c, node) {
     // One block for all of them.
     found.range = c.noted(found)
@@ -2125,6 +2129,7 @@ positional fn work_out(c: &Checking.Checking, of: u32, node: u32, said: Checking
   let is_front = Matches.is_covered(&c, node)
   let is_covered = asks.fails or is_front
   own.is_said = own.type.type != 0
+  own.is_inferred = not own.is_said
   // In the middle of an expression the place only says the type of numbers without one.
   let is_part = said.node == node and not is_front and own.type.kind.is_integer()
   let found = if asks.exact and (is_part or not own.is_said) then tried_arms(&c, node, asks).there else Checking.Found()
@@ -2454,6 +2459,7 @@ positional fn end_arm(c: &Checking.Checking, node: u32) {
     // The place said nothing.
     own.found.fresh = true
   }
+  if own.is_inferred { found = Expressions.inferred(&c, value, found) }
   keep_in(&c, Locals.values_of(&c, own.into), found)
 }
 

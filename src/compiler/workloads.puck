@@ -4,11 +4,13 @@
 /// how its machine code usually goes.
 raw module Workloads
 import Arenas
+import BuildCaches
 import CallTimes
 import Checking
 import Costs
 import Drawn
 import Edited
+import Inliner
 import Interpreter
 import Lists
 import Memory
@@ -19,7 +21,6 @@ import Priced
 import Sessions
 import Sha256
 import Spans
-import KeptStores
 import Supplies
 import Texts
 import Views
@@ -617,10 +618,11 @@ positional fn price(
   let symbol = (m.functions.get(copy) else Pir.Function()).name
   let roots = roots_of(&r, &m, &from, [symbol])
   let b = stack(Priced.Bench)
-  var is_done = b.open(&by, upper) and b.weave(&m, roots, separate, stack(KeptStores.Store))
+  var is_done = b.open(&by, upper) and b.weave(&m, roots, separate, stack(BuildCaches.Cache))
   if is_done {
     let did = stack(Measured)
     let place = row_of(&m, text.used()) else nowhere
+    Inliner.end_early(&b.code, &b.made, &m)
     is_done = measure(&m, &r, place, &from, &did, r.zeros(0))
     if is_done and did.broken > 0 {
       b.close()
@@ -639,7 +641,7 @@ positional fn price(
       s.room.push_all(&kept, shares(&m, &r, &did, &from, place))
       block.shares = kept.used()
       let passed = passes(&m, &r, did.seen, did.led, [symbol], from.stacks.count)
-      is_done = b.link(&by, &m, roots, stack(KeptStores.Store))
+      is_done = b.link(&by, &m, roots, stack(BuildCaches.Cache))
       if is_done { b.cost.tell(passed) }
     }
   }

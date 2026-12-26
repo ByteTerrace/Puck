@@ -1,0 +1,24 @@
+// The first use behind a call is asked, also where the call was handed the same view.
+module Gf
+import Arenas
+fn h3(block: &[u32], n: u32) ends block { if n < length(block) { block[n] = 0 } }
+fn f3(a: &Arenas.Arena) -> u32 {
+  let block = room([u32; 8], &a.source) else { return 0 }
+  h3(block = block, n = 1)
+  return block[0]  // says E019
+}
+fn h4(block: &[u32]) ends block { }
+fn f4(a: &Arenas.Arena) -> u32 {
+  let block = room([u32; 8], &a.source) else { return 0 }
+  h4(block = block)
+  return block[0]  // says E019
+}
+fn f5(a: &Arenas.Arena, n: u32) -> u32 {
+  let block = room([u32; n], &a.source) else { return 0 }
+  h4(block = block)
+  return block[0] else 0  // says E019
+}
+fn f6(block: &[u32]) -> u32 {
+  h4(block = block)
+  return block[0] else 0  // says E019
+}

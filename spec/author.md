@@ -14,11 +14,11 @@ function puckc { bootstrap/seed/puckc.exe @args }
 
 In a Linux shell use `puckc() { bootstrap/seed/puckc "$@"; }`.
 
-Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), set `PUCK_KEPT_AT` to a
+Where [several agents share a machine](../src/puckc/README.md#several-agents-on-one-machine), set `PUCK_CACHE_AT` to a
 folder outside the worktrees, so that they build on what each other made.
 
 `check` tries the blocks of a module once and takes them as passing as long as nothing that they reach changes.
-`PUCK_KEPT=prove puckc check <path>` tries all of them again and compares.
+`puckc check <path> --cache-verify` tries all of them again and compares.
 
 ## The ferry
 
@@ -54,8 +54,8 @@ pass paint: graphics(screen, clear = (0.02, 0.12, 0.25, 1)) {
 
 world ferry {
   rate 60
-  seat pad
-  Ferry(helm = pad)
+  seat gamepad
+  Ferry(helm = gamepad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }
 ```
@@ -64,7 +64,7 @@ At full input the ferry reaches the bank on tick six. Two more ticks
 exercise [clamp](lang.md#built-ins) at the inclusive upper bound.
 With `..` in place of `..=`, it stops one [fixed-point step](arithmetic.md#1-notation) short.
 
-`Ferry(helm = pad)` binds the [seat](lang.md#3-seats) to this instance.
+`Ferry(helm = gamepad)` binds the [seat](lang.md#3-seats) to this instance.
 A module without inputs is written with empty parentheses, `Lamps()`.
 Only `tick` moves the ferry. The [pass](lang.md#passes) can draw several
 frames between ticks. `shown(x)` interpolates the two snapshots.
@@ -98,6 +98,6 @@ specific write with [`why`](../src/puckc/README.md#asking-why).
 
 Check the reported inputs before raising an iteration limit. A loop that
 makes no progress will fail again. Save the correction in the live run to
-[retry the tick](plan.md#a-tick-that-fails). A script still at `wait until`
-after 600 ticks can also appear in the end report. That wait suspends only
-the [script](lang.md#scripts).
+[retry the tick](plan.md#a-tick-that-fails). Asked for a
+[script](lang.md#scripts), `puckc why` says at which `wait` it is and since
+when. That wait suspends only the script.

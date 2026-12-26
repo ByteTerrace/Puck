@@ -33,6 +33,7 @@ import Lists
 import Memory
 import Pir
 import Spans
+import Spreads
 import SplitMix64
 import Views
 
@@ -74,6 +75,9 @@ export struct Seen {
   wrong: u64 = 0
   guesses: u64 = 0  // For each way that a condition went the last five times what to expect next, in two bits.
   before: u32 = 0   // That way.
+  least: u32 = 0    // The fewest turns that a loop took, and the most,
+  greatest: u32 = 0
+  spread: u256 = 0  // and how often it took fewer than each of [Spreads.lines] and no fewer than the one before, in 32 bits.
 }
 
 // What the jump alone suggests, by the ways that it went before (Yeh and Patt, Two-Level Adaptive Training Branch
@@ -123,7 +127,7 @@ export struct Row {
   gives: u32           // and how many a call has
   params: u32          // the first lane of what a loop carries
   yes: u32             // the step where a loop begins a turn, or a branch goes on if its condition holds
-  no: u32              // where a branch goes on if not
+  no: u32              // where a branch goes on if not, or a switch for a number past those in [sources]
   after: u32           // the step behind its regions
   owner: u32           // the branch or the loop whose region it ends
   target: u32          // the function that a call goes to, or [Pir.nowhere] for one that takes more than [goes_in]
@@ -131,7 +135,7 @@ export struct Row {
   is_deep: bool        // whether [broad] leaves the step to [deep]
   first_whole: bool    // and whether the first two operands have no sign there
   second_whole: bool
-  sources: Spans.Span    // the lanes that it reads, in [Run.sources]
+  sources: Spans.Span    // the lanes that it reads, or the steps where a switch goes on, in [Run.sources]
 }
 
 /// How [quick] runs a step. It does only what it surely does right: a step of another kind has [How.other], and one
@@ -190,6 +194,7 @@ export enum How: u8 {
   // apart from [Quick.a] and [Quick.b]: else every step would load both words.
   take_wide = 48       // of [Quick.c], as [How.take], with the upper words of both ends in [Quick.first] and [Quick.second]
   shift_down_wide = 49  // of [Quick.c], by [Quick.first]
+  switch = 50          // to one of the steps from [Quick.first] on
 }
 
 /// A step as [quick] reads it, in 64 bytes. [a], [b], [c] and [to] are lanes as in [Row]. Where a step leads elsewhere,
@@ -269,6 +274,8 @@ export struct Run {
   calls: &[u64]
   seen: &[Seen]
   claims: &[Claim]
+  asks_processor: bool         /// Whether a step asked something of the processor, which has no answer here.
+  meets_sha: bool              /// Whether a step ran that is an SHA instruction as machine code.
   /// For each step that calls through an address the row of the function that lay there, from 1, or [Pir.nowhere] where
   /// it was not always the same one. It has room if [seen] has.
   led: &[u32]
@@ -397,7 +404,8 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     let first = (values[(reads[0] else Pir.nowhere)] else Pir.Value(type = own)).type
     let second = (values[(reads[1] else Pir.nowhere)] else Pir.Value(type = first)).type
     let numbers = step.extra.of(b.numbers) else []
-    row.plan(step, if op == .store or op == .store_lanes then first else own, first, second, numbers)
+    let stored = if op == .store or op == .store_lanes then first else if op == .store_release then second else own
+    row.plan(step, stored, first, second, numbers)
     // One lane of a vector, or all of them but for one that comes from elsewhere, are lanes to copy.
     if op == .extract and own.lanes == 1 and step.number >= 0 and step.number < first.lanes {
       row.op = .vector
@@ -435,6 +443,23 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
       let is_indexed = step.traits & .indexed == .indexed
       row.b = if is_indexed then (places[region.params.at] else 0) else row.a
       row.params = places[u64(region.params.at) + (if is_indexed then 1 else 0)] else 0
+    } else if op == .switch {
+      let firsts = stack(Lists.List(u32))
+      var number = step.region
+      while number != 0 bound Pir.most_ways else { return false } {
+        let region = b.regions[number] else { return false }
+        if not Growable.push(to = &firsts, item = region.first, from = &from) { return false }
+        let last = &rows[wrap(region.end - 1)] else { return false }
+        last.owner = k
+        row.no = region.first
+        number = region.beside
+      }
+      row.sources.at = r.sources.count
+      for one in numbers {
+        let first_step = firsts.get(one) else { return false }
+        if not Growable.push(to = &r.sources, item = first_step, from = &from) { return false }
+      }
+      row.sources.count = wrap(r.sources.count - row.sources.at)
     } else if op == .next {
       // Without a condition it asks the count of the turns, which is not zero there.
       let owner = &rows[row.owner] else { return false }
@@ -457,7 +482,8 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
     // What is counted goes the other way.
     if length(r.seen) != 0 and (row.op == .nothing or row.op.within(.branch, .next) or row.op == .loop) { continue }
     let numbers = step.extra.of(b.numbers) else []
-    quick[k].plan_quick(&row, step, if step.op == .store then first else own, first, second, numbers)
+    let stored = if step.op == .store then first else if step.op == .store_release then second else own
+    quick[k].plan_quick(&row, step, stored, first, second, numbers)
     quick[k].plan_way(&row, rows, r.sources.used(), k)
   }
   size.quick = quick
@@ -621,10 +647,15 @@ positional fn plan_way(q: &Quick, row: &Row, rows: &[Row], sources: [u32], at: u
   let op = row.op
   let from = row.sources
   let owner = rows[row.owner] else { return }
-  if op != .vector and op != .yield and op != .branch and op != .loop and op != .next { return }
+  let leads = op == .branch or op == .switch or op == .loop or op == .next
+  if op != .vector and op != .yield and not leads { return }
   q.first = from.at
   q.second = from.count
-  if op == .branch {
+  if op == .switch {
+    q.how = .switch
+    q.a = row.a
+    q.to = row.no
+  } else if op == .branch {
     q.how = .branch
     q.a = row.a
     q.c = row.yes
@@ -892,6 +923,11 @@ positional fn quick(
         wrap(ran += 1)
         continue
       }
+      switch {
+        here = if x < row.second then (sources[row.first + x] else row.to) else row.to
+        wrap(ran += 1)
+        continue
+      }
       jump {
         here = row.c
         wrap(ran += 1)
@@ -981,6 +1017,11 @@ positional fn plan(row: &Row, step: Pir.Step, type: Pir.Type, a: Pir.Type, b: Pi
   row.first = top(a.kind)
   row.second = top(b.kind)
   if u8(op) >= u8(Pir.Op.vector) { return }
+  if op == .prove and step.operands.count > 1 {
+    // What a number is at most is asked on the long way.
+    row.op = .nothing
+    return
+  }
   let is_one = type.lanes == 1 and a.lanes == 1 and b.lanes == 1
   let is_each = type.lanes > 1
       and (a.lanes == type.lanes or a.lanes == 1)
@@ -1698,6 +1739,20 @@ positional fn saw(r: &Run, at: u32, part: u64) {
   seen.whole = wrap(seen.whole + r.weight)
 }
 
+// The loop at [at] ended after [turns].
+positional fn saw_turns(r: &Run, at: u32, turns: u64) {
+  let seen = &r.seen[u64(r.first()) + at] else { return }
+  if r.weight != 0 {
+    let own = u32(min(turns, greatest(u32)))
+    seen.least = if seen.whole == 0 then own else min(seen.least, own)
+    seen.greatest = max(seen.greatest, own)
+    if let line = first_position(for line in Spreads.lines where own < line) {
+      if seen.whole < greatest(u32) { seen.spread = wrap(seen.spread + (1u256 << (32 * line))) }
+    }
+  }
+  r.saw(at, turns)
+}
+
 // The current step calls the function in the row [there] through its address.
 positional fn saw_led(r: &Run, there: u32) {
   r.saw(r.now.at, 1)
@@ -1740,7 +1795,18 @@ export positional fn note(m: &Pir.Module, seen: [Seen]) {
     let mean: fixed64 = from_raw(i64(min(bits, 1 << 48)))
     step.mean = mean + 1
     step.wrong = u16(min(1 + u128(did.wrong) * 65534 / did.whole, 65535))
+    if step.op == .loop { step.spread = spread_of(did) }
   }
+}
+
+positional fn spread_of(did: Seen) -> Pir.Spread {
+  var made = Pir.Spread(least = did.least, greatest = did.greatest)
+  var fewer: u64 = 0
+  for k in 0..length(Spreads.lines) {
+    fewer = wrap(fewer + u64((did.spread >> (32 * k)) & greatest(u32)))
+    made.below = made.below | (u64(min(u128(fewer) * 255 / max(min(did.whole, greatest(u32)), 1), 255)) << (8 * k))
+  }
+  return made
 }
 
 // ---- Steps
@@ -1780,6 +1846,8 @@ positional fn passes(r: &Run, row: &Row) -> Stop {
   } else if op == .branch {
     if length(r.seen) != 0 { r.saw_condition(at, x != 0, true) }
     next = if x != 0 then row.yes else row.no
+  } else if op == .switch {
+    next = if x < row.sources.count then (sources[u64(row.sources.at) + x] else row.no) else row.no
   } else if op == .vector {
     copy(lanes, sources, row.sources, row.to)
   } else if op == .loop {
@@ -1811,7 +1879,7 @@ positional fn passes(r: &Run, row: &Row) -> Stop {
         }
         lanes[owner.b] = turns else { return .unknown }
       } else if length(r.seen) != 0 {
-        r.saw(row.owner, wrap(u64(turns)))
+        r.saw_turns(row.owner, wrap(u64(turns)))
       }
     }
     if not goes { copy(lanes, sources, row.sources, owner.to) }
@@ -1950,9 +2018,10 @@ example {
 // Runs the step that the current call stands at, the long way.
 positional fn run(r: &Run, from: &Memory.Source) -> Stop {
   let op = (r.body.steps[r.now.at] else Pir.Step()).op
-  if u8(op) >= u8(Pir.Op.call) { return r.leads(&from) }
+  if u8(op) >= u8(Pir.Op.call) and op != .pause and op != .reveal { return r.leads(&from) }
   let is_worked = u8(op) < u8(Pir.Op.load) and op != .constant and op != .disjoint
-  let stop = if is_worked then r.works() else r.reaches()
+  // No other thread is there to wait for.
+  let stop = if op == .pause then .none else if is_worked then r.works() else r.reaches()
   if stop == .none { wrap(r.now.at += 1) }
   return stop
 }
@@ -1968,15 +2037,20 @@ positional fn works(r: &Run) -> Stop {
   r.known(step, 2, &c)
   let type = (r.body.values[step.results.at] else Pir.Value()).type
   let proved = step.extra.of(r.body.numbers) else []
-  if step.op == .prove { r.claim(&a) }
+  if step.op == .prove {
+    r.claim(&a)
+    if step.operands.count > 1 and not is_below(&a, step.number, &b) { return .refused }
+  }
   let row = &r.rows[r.now.at] else { return .unknown }
   // The carry of a sum is the value behind it.
   let out = &r.own()[row.to..u64(row.to) + type.lanes + (if step.op.has_carry() then 1 else 0)] else { return .full }
   if step.op == .processor or step.op == .enabled_state {
     // No processor has anything that code could ask for.
+    r.asks_processor = true
     Views.fill(to = out, value = 0)
     return .none
   }
+  if step.op.within(.sha_rounds, .sha1_msg2) { r.meets_sha = true }
   var count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &c, proved = proved, to = &out)
   if count == 0 { count = Floats.evaluate(step = step, type = type, a = &a, b = &b, c = &c, to = &out) }
   if count == 0 { return .refused }
@@ -2006,6 +2080,11 @@ positional fn watch(r: &Run, step: Pir.Step, type: Pir.Type, a: &Evaluator.Known
           or (op >= u8(Pir.Op.equal) and op <= u8(Pir.Op.at_least) and not kind.is_float())) {
     r.saw_condition(at, (out[0] else 0) != 0, false)
   }
+}
+
+// Whether [a] and [less] more are at most [b], each one whole number.
+positional fn is_below(a: &Evaluator.Known, less: i64, b: &Evaluator.Known) -> bool {
+  return Evaluator.number(a.type.kind, a.bits_at(0)) + i256(less) <= Evaluator.number(b.type.kind, b.bits_at(0))
 }
 
 positional fn claim(r: &Run, a: &Evaluator.Known) {
@@ -2065,11 +2144,31 @@ positional fn reaches(r: &Run) -> Stop {
         return .astray
       }
     }
+  } else if op == .keep_stores {
+    // Every store is made here.
+  } else if op == .erase {
+    r.asked = x
+    let all = r.bytes(x, wrap(u64(y))) else { return .astray }
+    Views.fill(to = all, value = 0)
+  } else if op == .reveal {
+    for k in 0..u32(row.lanes) { lanes[u64(row.to) + k] = lanes[u64(row.a) + k] else 0 else { return .unknown } }
   } else if op == .stamp {
     // No processor has anything that code could ask for.
     r.asked = moved(x, row.number)
     if not r.writes(r.asked, &row, [0]) { return .astray }
     lanes[row.to] = 0 else { return .unknown }
+  } else if op == .load_acquire or op == .store_release {
+    // One thread runs here, so its loads and stores have their order already.
+    let to = moved(x, row.number)
+    r.asked = to
+    if op == .store_release {
+      let new: u128 = y
+      if not r.writes(to, &row, [new]) { return .astray }
+    } else {
+      let was = stack([u128; 1])
+      if not r.reads(to, &row, &was) { return .astray }
+      lanes[row.to] = was[0] else { return .unknown }
+    }
   } else if op == .exchange or op == .exchange_add or op == .exchange_if {
     let to = moved(x, row.number)
     r.asked = to

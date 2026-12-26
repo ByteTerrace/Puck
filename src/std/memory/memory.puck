@@ -19,10 +19,12 @@
 ///     Growable.free_room(block = longer, from = &from)
 ///
 /// A successful resize preserves the elements that fit and zeroes any new bytes. Use only the returned view, since the
-/// allocation may have moved. A count of zero frees it, which [Growable.free_room] says by its name. On failure the old
-/// view remains valid. Even a smaller count can move the view, since a heap may copy it to a smaller block, and it can
-/// fail where a block of more than [Heaps.largest] bytes shrinks to that or less. An empty old view asks for a new
-/// allocation, so a list can start with no memory.
+/// allocation may have moved. Behind a count that is not proved to be at least the old one the checker refuses the old
+/// view (`E019`), as what is behind a shorter block can be another one's at once, and else only if the source
+/// [Source.frees] what it moves. A count of zero frees the block, which [Growable.free_room] says by its name. On
+/// failure the old view remains valid. Even a smaller count can move the view, since a heap may copy it to a smaller
+/// block, and it can fail where a block of more than [Heaps.largest] bytes shrinks to that or less. An empty old view
+/// asks for a new allocation, so a list can start with no memory.
 ///
 /// Every element starts with all bytes zero, even in structs with nonzero defaults. A zeroed view is empty, so an
 /// element can contain views. The data they reference must live as long as the allocation. In a generic function, use
@@ -60,8 +62,18 @@ export struct Source {
   /// source hash their keys from it.
   secret: u64 = 0
   /// Whether a block that moves as it grows stays as it was in its old place, as in an arena. A view of that can still
-  /// be read then.
+  /// be read then. That is all it says: what is behind a block that shrinks, and a block that is freed, any source can
+  /// give to whoever asks next, so no view of the block from before can be used behind that.
   keeps: bool = false
+  /// Whether a block that moves as it grows can give its old place to whoever asks next, as in a heap. An allocator
+  /// says so in the default of its member, where the checker reads it, and then refuses a view of the old place
+  /// (`E019`):
+  ///
+  ///     source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)
+  ///
+  /// Whoever gives a source a [resize] has to say this or [keeps]. One that says neither is a copy, as a supply has it:
+  /// what that does the checker finds by where it was copied from, and refuses nothing where it does not see that.
+  frees: bool = false
   /// From how many bytes on a block usually grows where it lies, or zero where that is up to chance. A list with that
   /// much memory asks for little more than it needs, as nothing is copied. A reserve can still run out of ranges.
   stays_from: u64 = 0

@@ -1,0 +1,10 @@
+module Boxes
+const box: [u8; 4] = [7, 1, 4, 2]
+fn swapped(key: secret u8) -> secret u8 {
+  var found: secret u8 = 0
+  for i in 0..4 {
+    let one = box[i]
+    found = if key & 3 == i then one else found
+  }
+  return found
+}

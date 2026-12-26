@@ -12,12 +12,27 @@
 raw module Frames
 import Cards
 import Os
-import PresentSlots
+import PresentBuffers
 import Refusals
 import Scenes
 import Texts
 
 const report_every: u64 = 300
+
+/// Where a picture for the console is, from one thread to the next: the tick thread asks, the swapchain thread makes
+/// room, the frame thread draws, the swapchain thread stores what came of it, and the tick thread takes that.
+export enum Step: u32 { idle = 0 asked = 1 roomy = 2 drawing = 3 drawn = 4 stored = 5 failed = 6 }
+
+/// A picture beside the frames ([ask_still]). Whoever has it at its [step] writes that last.
+export struct Still {
+  step: u32
+  number: u64          /// The scene that it is of,
+  slot: ptr            /// and the present slot that it shows, which the tick thread has pinned.
+  width: u32
+  height: u32
+  digest: [u8; 32]     /// The object of the store with its pixels, 4 bytes each,
+  has_blue_first: bool  /// and in which order.
+}
 
 enum Window: u32 { unopened = 0 open = 1 failed = 2 closed = 3 }
 
@@ -45,6 +60,7 @@ struct Area {
   drawn: u64
   last: Shown
   tally: Tally
+  still: Still
 }
 
 // The last frame that was shown: when it began, the time that it was to show, and that of the world in it, or 0.
@@ -72,7 +88,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
   a.size_seen = Os.size(os = a.os)
   let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
   if why != 0 {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
     Os.close(host = host, os = a.os)
     atomic_exchange(Window, address(a.opened), .failed)
     return Refusals.Why(why) else .gpu_refused
@@ -83,9 +99,9 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
 }
 
 /// Puts what happened in the window into [ring], tells the card of another size, and waits for more. The
-/// [Wishes.Wishes] at [wishes] are those of the world in front. Returns `true` if something happened.
-export fn platform(host: Host, a: &Area, ring: ptr, wishes: ptr) -> bool {
-  let moved = Os.pump(host = host, os = a.os, ring = ring, wishes = wishes)
+/// [InputRequests.Requests] at [requests] are those of the world in front. Returns `true` if something happened.
+export fn platform(host: Host, a: &Area, ring: ptr, requests: ptr) -> bool {
+  let moved = Os.pump(host = host, os = a.os, ring = ring, requests = requests)
   let now = Os.size(os = a.os)
   if now != a.size_seen {
     a.size_seen = now
@@ -107,7 +123,8 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
   var asked_quit = false
   var ended_ = false
   for i in 0..1000000 {
-    let done = a.left
+    // The last stores of a thread that ended are seen behind this.
+    let done = load_acquire(u32, address(a.left))
     if done >= helpers {
       ended_ = true
       break
@@ -121,7 +138,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     let limit = if asked_quit then sat(longest + sat(a.slowest_step * 2)) else longest
     if wrap(host.now_ns() - since) > limit { break }
     if not asked_quit { Cards.stop(card = card(&a)) }
-    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
     let _ = host.wait(word = address(a.left), expected = done, timeout = 4000000)
   }
   if not ended_ {
@@ -132,7 +149,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     return false
   }
   if not Cards.close(host = host, card = card(&a)) {
-    let _ = Os.pump(host = host, os = a.os, ring = ring, wishes = null)
+    let _ = Os.pump(host = host, os = a.os, ring = ring, requests = null)
     return false
   }
   for bytes in a.programs { if bytes != null { host.release(object = bytes) } }
@@ -150,10 +167,90 @@ export fn swapchain(host: Host, a: &Area) -> bool {
   let began = host.now_ns()
   let seen = a.asks
   if not Cards.lost(card = card(&a)) { prepare(host = host, a = &a) }
+  serve_still(host = host, a = &a)
   Cards.work(host = host, card = card(&a), asks = address(a.asks), seen = seen)
   let took = wrap(host.now_ns() - began)
   if took > a.slowest_step { atomic_exchange(u64, address(a.slowest_step), took) }
   return true
+}
+
+/// Has the picture of the scene [number] be drawn as the pinned present slot at [slot] has it. [take_still] says when
+/// it is there. Only one can be on its way.
+export fn ask_still(host: Host, a: &Area, number: u64, slot: ptr) {
+  a.still.number = number
+  a.still.slot = slot
+  atomic_exchange(u32, address(a.still.step), u32(Step.asked))
+  a.ask(host)
+}
+
+/// Where the picture is. Once it is [Step.stored] or [Step.failed], [to] has it and the next one can be asked for.
+export fn take_still(a: &Area, to: &Still) -> Step {
+  let step = Step(atomic_add(u32, address(a.still.step), 0)) else .failed
+  if step != .stored and step != .failed { return step }
+  to.width = a.still.width
+  to.height = a.still.height
+  to.has_blue_first = a.still.has_blue_first
+  to.digest = a.still.digest
+  atomic_exchange(u32, address(a.still.step), u32(Step.idle))
+  return step
+}
+
+/// Whether [take_still] has something new.
+export fn has_still(a: &Area) -> bool { return atomic_add(u32, address(a.still.step), 0) >= u32(Step.stored) }
+
+// Does the part of the swapchain thread: the memory of the picture, and the way to the store, which can take a while.
+fn serve_still(host: Host, a: &Area) {
+  let still = &a.still
+  let step = Step(atomic_add(u32, address(still.step), 0)) else .idle
+  let is_there = Cards.draws(card = card(&a))
+      and not Cards.lost(card = card(&a))
+      and a.scene.refused != still.number
+      and a.scene.number <= still.number
+  if step == .asked {
+    let is_made = is_there and Cards.begin_still(host = host, card = card(&a))
+    atomic_exchange(u32, address(still.step), u32(if is_made then Step.roomy else .failed))
+  } else if step == .roomy and not is_there {
+    if atomic_compare_exchange(
+      u32,
+      at = address(still.step),
+      expected = u32(Step.roomy),
+      value = u32(Step.failed),
+    ) == u32(Step.roomy) {
+      Cards.end_still(host = host, card = card(&a))
+    }
+  } else if step == .drawn {
+    let told = stack([u64; 4])
+    Cards.read_still(card = card(&a), out = told)
+    still.width = wrap(told[1])
+    still.height = wrap(told[2])
+    still.has_blue_first = told[3] != 0
+    let bytes = wrap(told[1] * told[2]) * 4 else 0
+    let is_kept = told[0] != 0
+        and still.slot != null
+        and host.store(bytes = ptr(told[0]), length = bytes, digest = address(still.digest)) == 0
+    Cards.end_still(host = host, card = card(&a))
+    atomic_exchange(u32, address(still.step), u32(if is_kept then Step.stored else .failed))
+  }
+}
+
+// Does the part of the frame thread, between two frames.
+fn draw_still(host: Host, a: &Area) {
+  let still = &a.still
+  if atomic_add(u32, address(still.step), 0) != u32(Step.roomy) or a.scene.number != still.number { return }
+  // From here on it is this thread's, so the other one cannot give it back.
+  if atomic_compare_exchange(
+    u32,
+    at = address(still.step),
+    expected = u32(Step.roomy),
+    value = u32(Step.drawing),
+  ) != u32(Step.roomy) {
+    return
+  }
+  let done = Cards.still(host = host, card = card(&a), which = a.scene.drawing, slot = still.slot)
+  let next = if done == 0 then Step.roomy else .drawn
+  if done == 2 { still.slot = null }
+  atomic_exchange(u32, address(still.step), u32(next))
+  if done != 0 { a.ask(host) }
 }
 
 // Makes the program that is asked for, once no frame has the one in its place any more.
@@ -229,6 +326,7 @@ export fn frame(
     let _ = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
     return scene.held
   }
+  draw_still(host = host, a = &a)
   let start = Cards.next(host = host, card = card(&a))
   let began = host.now_ns()
   if not Cards.begin(host = host, card = card(&a)) { return scene.held }
@@ -282,9 +380,12 @@ positional fn count(a: &Area, host: Host, now: Shown, region: ptr, present: u32,
 positional fn add(t: &Tally, last: Shown, now: Shown, tick_time: u64) {
   let gap = sat(now.began - last.began)
   if now.world != 0 and last.world != 0 {
-    let stepped = min(wrap(now.world - last.world), greatest(u32)) * min(tick_time, 1000000000) / 65536
+    // A world goes back where all of them are delayed (`turn` in `scheduler.puck`).
+    let is_back = now.world < last.world
+    let ticks = if is_back then sat(last.world - now.world) else sat(now.world - last.world)
+    let stepped = min(ticks, greatest(u32)) * min(tick_time, 1000000000) / 65536
     let passed = wrap(now.start - last.start)
-    let off = max(sat(stepped - passed), sat(passed - stepped))
+    let off = if is_back then sat(stepped + passed) else max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)
     if off > 1000000 { wrap(t.uneven_count += 1) }
   }
@@ -310,6 +411,21 @@ example {
   t.uneven == 16666666 and t.uneven_count == 1 and t.total == 49999998
 }
 
+// The worlds came 300 ms late and are delayed by that, so their first tick counts as due 300 ms later. The next frame
+// comes 20 ms after the last and shows the world 280 ms before that one: 300 ms off, and not 65,536 ticks.
+example {
+  let t = stack(Tally)
+  let before = Scenes.world_time(now = 2003000000, origin = 0, rate = 50)
+  let after = Scenes.world_time(now = 2023000000, origin = 300000000, rate = 50)
+  before == 100 << 16 and after == 86 << 16
+  t.add(
+    Shown(began = 2003000000, start = 2003000000, world = before),
+    Shown(began = 2023000000, start = 2023000000, world = after),
+    20000000,
+  )
+  t.uneven == 300000000 and t.uneven_count == 1 and t.longest == 20000000
+}
+
 // Writes how the frames came, the newest tick with the first two numbers that its world shows, and how evenly the world
 // went on.
 fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
@@ -332,18 +448,18 @@ fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
 
 // Pins the newest slot of what the world shows while it reads there (`spec/layout.md` §10).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
-  let slot = PresentSlots.pin_latest(region = region, count = present)
+  let slot = PresentBuffers.pin_latest(region = region, count = present)
   var tick: u64 = 0
   var x: i64 = 0
   var y: i64 = 0
   if slot != null {
-    tick = PresentSlots.Slot(slot).tick
-    let shown = PresentSlots.current_state(slot = slot, count = present)
+    tick = PresentBuffers.Slot(slot).tick
+    let shown = PresentBuffers.current_state(slot = slot, count = present)
     if length(shown) >= 16 {
       x = load(i64, shown)
       y = load(i64, shown[8..])
     }
-    PresentSlots.unpin(slot = slot)
+    PresentBuffers.unpin(slot = slot)
   }
   w.write_number(tick)
   w.write(" pos ")

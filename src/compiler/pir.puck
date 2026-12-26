@@ -37,6 +37,9 @@ export const nowhere: u32 = greatest(u32)
 /// How many types can stand in each other, a number in a struct in an array and so on.
 export const most_nested: u32 = 64
 
+/// The most numbers that a [Op.switch] tells apart.
+export const most_ways: u32 = 65519
+
 /// The type of a value.
 export struct Type {
   kind: Kinds.Kind = .none  /// The kind of each lane, `none` where there is no type.
@@ -103,6 +106,8 @@ export flags Traits: u8 {
   /// The [Op.loop] reaches memory, is one of a function that is not for nodes, and was taken into its caller. No other
   /// thread has to do with what it reads and writes while it runs, as none has while that function does.
   quiet = 64
+  /// The [Op.call] stays one, which only who weighs a decision of the inliner asks for ([Inliner.Order]).
+  apart = 128
 }
 
 /// What a step does. Its [Step.operands] are named here in their order, and stand in one list whatever they are for.
@@ -161,102 +166,164 @@ export enum Op: u8 {
   lanes_roots = 45  /// Gives the square root of each lane, rounded down.
   lanes_reversed = 46  /// Puts the lanes in the order from the last to the first.
   lanes_bits_turned = 47  /// Puts the bits of each byte in the order from the last to the first.
-  lanes_widened = 48  /// Gives each `u32` of 16 bytes as a `u64`.
-  lanes_spread = 49  /// Puts a zero behind each bit of the lower half of each `u64`, in the place of the upper half.
+  /// Gives each of as many whole numbers as the result has lanes, which lie side by side in a `u32x4`, a `u64` or a
+  /// `u32` from the lowest bits on, in a lane that is wider, with zeros above,
+  lanes_widened = 48
+  lanes_widened_signed = 49  /// or with its sign.
+  lanes_narrowed = 50  /// Puts the low bits of each lane side by side, into a `u32x4`, a `u64` or a `u32`.
+  lanes_spread = 51  /// Puts a zero behind each bit of the lower half of each `u64`, in the place of the upper half.
   /// Says whether bytes at an address and bytes at another have none in common: address, count, address, count.
-  disjoint = 50
-  checksum = 51          /// Takes eight bytes into a CRC-32C.
-  negate = 52            /// Changes the sign.
-  absolute = 53          /// Drops the sign.
-  root = 54              /// Gives the nearest square root.
-  whole_root = 55        /// Gives the square root rounded down.
-  complement = 56        /// Turns every bit, or a truth value.
-  swap_bytes = 57        /// Turns the order of the bytes.
-  count_ones = 58        /// Counts the set bits.
-  leading_zeros = 59     /// Counts the zero bits from the top.
-  trailing_zeros = 60    /// Counts the zero bits from the bottom.
-  direction = 61         /// Gives the vector of length 1 that points the same way.
-  sha_rounds = 62        /// Runs two rounds of SHA-256.
-  sha_first = 63         /// Prepares four words of its schedule.
-  sha_second = 64        /// Finishes them.
-  enabled_state = 65     /// Reads the register XCR0.
-  processor = 66         /// Asks CPUID for a leaf and a subleaf.
-  equal = 67             /// Compares two values.
-  unequal = 68           /// Compares two values.
-  less = 69              /// Compares two values.
-  at_most = 70           /// Compares two values.
-  greater = 71           /// Compares two values.
-  at_least = 72          /// Compares two values.
-  hash_values = 73       /// Hashes values, from the seed at the end if [Traits.optional] says so.
-  select = 74            /// Gives the second if the first holds, else the third.
-  clamp = 75             /// Holds the first between the second and the third.
-  shade_root = 76        /// The square root of a shader.
-  shade_sine = 77        /// The sine.
-  shade_cosine = 78      /// The cosine.
-  shade_angle = 79       /// The angle of two sides.
-  shade_power = 80       /// The first to the power of the second.
-  shade_exponential = 81  /// The natural exponential.
-  shade_fraction = 82    /// What lies above the whole number below.
-  shade_smoothstep = 83  /// The smooth step from the first to the second at the third.
-  shade_floor = 84       /// The whole number below.
-  shade_nearest = 85     /// The nearest whole number.
-  convert = 86           /// Gives the same number in another type.
-  round = 87             /// Gives the nearest whole number.
-  floor = 88             /// Gives the whole number below.
-  narrow = 89            /// Gives the nearest number of a smaller type.
-  wrap = 90              /// Gives the low bits.
-  raw = 91               /// Gives the same bits as another type.
-  prove = 92             /// Gives its operand, which lies between the two numbers at [Step.extra].
-  vector = 93            /// Gives a vector of its operands.
-  extract = 94           /// Gives lane [Step.number].
-  insert = 95            /// Gives the first with the second in lane [Step.number].
-  load = 96              /// Reads at an address and [Step.number] bytes, and [Step.extra] in [Body.distances].
+  disjoint = 52
+  checksum = 53          /// Takes eight bytes into a CRC-32C.
+  negate = 54            /// Changes the sign.
+  absolute = 55          /// Drops the sign.
+  root = 56              /// Gives the nearest square root.
+  whole_root = 57        /// Gives the square root rounded down.
+  complement = 58        /// Turns every bit, or a truth value.
+  swap_bytes = 59        /// Turns the order of the bytes.
+  count_ones = 60        /// Counts the set bits.
+  leading_zeros = 61     /// Counts the zero bits from the top.
+  trailing_zeros = 62    /// Counts the zero bits from the bottom.
+  direction = 63         /// Gives the vector of length 1 that points the same way.
+  sha_rounds = 64        /// Runs two rounds of SHA-256.
+  sha_first = 65         /// Prepares four words of its schedule.
+  sha_second = 66        /// Finishes them.
+  sha1_choose = 67             /// Runs four of the first 20 rounds of SHA-1.
+  sha1_parity = 68             /// The same of the next 20,
+  sha1_majority = 69           /// of those behind them,
+  sha1_parity_late = 70        /// and of the last 20.
+  sha1_next_e = 71             /// Adds the fifth word of the state to the first of four words of its schedule.
+  sha1_msg1 = 72               /// Prepares four words of its schedule.
+  sha1_msg2 = 73               /// Finishes them.
+  aes_round = 74               /// Runs a round of AES.
+  aes_last_round = 75          /// Runs the last one.
+  aes_inverse_round = 76       /// Runs a round of the way back.
+  aes_inverse_last_round = 77  /// Runs its last one.
+  aes_key_words = 78           /// Mixes the second and the fourth word of a key, each as it is and turned.
+  aes_inverse_mix = 79         /// Turns the key of a round into that of the way back.
+  enabled_state = 80     /// Reads the register XCR0.
+  processor = 81         /// Asks CPUID for a leaf and a subleaf.
+  equal = 82             /// Compares two values.
+  unequal = 83           /// Compares two values.
+  less = 84              /// Compares two values.
+  at_most = 85           /// Compares two values.
+  greater = 86           /// Compares two values.
+  at_least = 87          /// Compares two values.
+  hash_values = 88       /// Hashes values, from the seed at the end if [Traits.optional] says so.
+  select = 89            /// Gives the second if the first holds, else the third.
+  clamp = 90             /// Holds the first between the second and the third.
+  shade_root = 91        /// The square root of a shader.
+  shade_sine = 92        /// The sine.
+  shade_cosine = 93      /// The cosine.
+  shade_angle = 94       /// The angle of two sides.
+  shade_power = 95       /// The first to the power of the second.
+  shade_exponential = 96  /// The natural exponential.
+  shade_fraction = 97    /// What lies above the whole number below.
+  shade_smoothstep = 98  /// The smooth step from the first to the second at the third.
+  shade_floor = 99       /// The whole number below.
+  shade_nearest = 100     /// The nearest whole number.
+  convert = 101           /// Gives the same number in another type.
+  round = 102             /// Gives the nearest whole number.
+  floor = 103             /// Gives the whole number below.
+  narrow = 104            /// Gives the nearest number of a smaller type.
+  wrap = 105              /// Gives the low bits.
+  raw = 106               /// Gives the same bits as another type.
+  /// Gives its first operand, which lies between the two numbers at [Step.extra]. With a second operand, that one and
+  /// [Step.number] more are at most the second.
+  prove = 107
+  vector = 108            /// Gives a vector of its operands.
+  extract = 109           /// Gives lane [Step.number].
+  insert = 110            /// Gives the first with the second in lane [Step.number].
+  load = 111              /// Reads at an address and [Step.number] bytes, and [Step.extra] in [Body.distances].
   /// Reads the lanes in which the mask, its second operand, holds, at an address and [Step.number] bytes. The others
   /// are zero, and their places need not be there.
-  load_lanes = 97
+  load_lanes = 112
   /// Writes the first at the second and [Step.number] bytes, and [Step.extra] in [Body.distances].
-  store = 98
+  store = 113
   /// Writes the lanes of the first in which the mask, its third operand, holds, at the second and [Step.number] bytes.
   /// It does not touch the places of the others.
-  store_lanes = 99
+  store_lanes = 114
+  /// Reads for whoever comes later what can be reached from an address. So no store in front of it is left out, though
+  /// nobody seems to read what it wrote.
+  keep_stores = 115
+  /// Writes zeros over as many bytes at the first operand as the second says. No pass leaves it out or moves a read of
+  /// those bytes behind it, whoever reads them afterwards: what was a secret there is gone (`spec/secrets.md`).
+  erase = 116
   /// Writes the second at the first and [Step.number] bytes, and gives what was there, in one step.
-  exchange = 100
-  exchange_add = 101      /// Adds the second there, and gives what was there.
+  exchange = 117
+  exchange_add = 118      /// Adds the second there, and gives what was there.
   /// Reads a counter of the processor, the one that the second operand numbers, writes it at the first and
   /// [Step.number] bytes, and gives it.
-  stamp = 102
-  exchange_if = 103       /// Writes the third there if the second was there, and gives what was.
+  stamp = 119
+  /// Reads at an address and [Step.number] bytes a word of 1, 2, 4 or 8 bytes that threads share. Every later load and
+  /// store of the thread comes after it. If it reads what an [Op.store_release] or a step that changes such a word in
+  /// one go wrote, the thread sees all that the writer stored before that (`spec/pir.md` §3.4).
+  load_acquire = 120
+  /// Writes the second at the first and [Step.number] bytes, a word of 1, 2, 4 or 8 bytes that threads share. Every
+  /// earlier load and store of the thread comes before it.
+  store_release = 121
+  exchange_if = 122       /// Writes the third there if the second was there, and gives what was.
   /// Gives an address and [Step.number] bytes, and [Step.extra] in [Body.distances]. The second operand counts
   /// [Step.holds].
-  offset = 104
-  push = 105              /// Reads the member [Step.member] of the push block [Step.symbol].
-  discard = 106           /// Ends a fragment without a colour.
-  shown = 107             /// Reads a word of the snapshot.
-  computed = 108          /// Reads an element of what a compute stage wrote.
-  lookup = 109            /// Reads an element of the table [Step.symbol].
-  address = 110           /// Gives the address of [Step.symbol].
+  offset = 123
+  push = 124              /// Reads the member [Step.member] of the push block [Step.symbol].
+  discard = 125           /// Ends a fragment without a colour.
+  shown = 126             /// Reads a word of the snapshot.
+  computed = 127          /// Reads an element of what a compute stage wrote.
+  lookup = 128            /// Reads an element of the table [Step.symbol].
+  address = 129           /// Gives the address of [Step.symbol].
   /// Gives [Step.number] bytes of the frame, of which as many are zeroed as the operand says, or all.
-  stack = 111
-  index = 112             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
-  call = 113              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
-  call_pointer = 114      /// Calls the function at the first operand by [Step.convention] with the others.
+  stack = 130
+  index = 131             /// Gives the address of an element: [Step.number] bytes for each, or those of [Step.shape].
+  call = 132              /// Calls [Step.symbol], with [Step.extra] in [Body.fillers] for what that leaves open.
+  call_pointer = 133      /// Calls the function at the first operand by [Step.convention] with the others.
   /// Runs [Step.symbol] over the steps of a loop on several cores, [Step.number] steps at a time.
-  split = 115
-  branch = 116            /// Runs [Step.region] if its operand holds, else [Step.other].
+  split = 134
+  branch = 135            /// Runs [Step.region] if its operand holds, else [Step.other].
   /// Runs [Step.region] up to [Step.number] times, or without a limit for 0. The operands are the first values of what
   /// it carries.
-  loop = 117
-  fault = 118             /// Ends the program with the message at an address.
-  yield = 119             /// Ends a region of a [Op.branch] with its results.
+  loop = 136
+  pause = 137             /// Lets a little time pass and leaves the core to the thread beside this one.
+  fault = 138             /// Ends the program with the message at an address.
+  yield = 139             /// Ends a region of a [Op.branch] with its results.
   /// Ends a turn of a [Op.loop] with what the next one gets, if the last operand, where there is one, holds.
-  next = 120
-  leave = 121             /// Ends the function with its results.
+  next = 140
+  leave = 141             /// Ends the function with its results.
   /// Gives a word that has the order of the values of the open type of its operand (`spec/arithmetic.md` §3).
-  rank = 122
+  rank = 142
+  /// Runs one of its regions, from [Step.region] over [Region.beside] to [Step.other]: that whose number stands at
+  /// [Step.extra] in [Body.numbers] at the place that the operand names, or the last one for a number past those.
+  /// [Crossroads] makes it of branches, behind all other passes.
+  switch = 143
+  /// Gives its operand, which is a secret, as a value that all may know: the one step by which a secret stops being
+  /// one. The back end makes a call of each, so that every place where a program does it stands in its code.
+  reveal = 144
 }
 
 /// Whether [op] is [first], [last] or one that [Op] has between them.
 export positional fn within(op: Op, first: Op, last: Op) -> bool { return u8(op) >= u8(first) and u8(op) <= u8(last) }
+
+/// How many bytes each lane of the vector [wide] of 32 bytes has in [narrow], which is a `u32x4`, a `u64` or a `u32`,
+/// or 0 where these are no two types of a step that changes the width of lanes.
+export positional fn narrow_bytes(wide: Type, narrow: Type) -> u32 in 0..=4 {
+  let holds: u32 = if narrow == vector(kind = .u32, lanes = 4) then 16
+      else if narrow == single(kind = .u64) then 8
+      else if narrow == single(kind = .u32) then 4
+      else 0
+  let lanes: u32 = max(wide.lanes, 1)
+  let is_full = wide.kind.sort() == .unsigned and wide.kind.bytes() * u32(wide.lanes) == 32
+  let each = holds / lanes
+  let fits = is_full and holds % lanes == 0 and each != 0 and each < wide.kind.bytes()
+  return if fits then min(each, 4) else 0
+}
+
+example {
+  narrow_bytes(vector(kind = .u32, lanes = 8), single(kind = .u64)) == 1
+  narrow_bytes(vector(kind = .u64, lanes = 4), vector(kind = .u32, lanes = 4)) == 4
+  narrow_bytes(vector(kind = .u64, lanes = 4), single(kind = .u32)) == 1
+  narrow_bytes(vector(kind = .u16, lanes = 16), single(kind = .u64)) == 0
+  narrow_bytes(vector(kind = .u32, lanes = 8), vector(kind = .u32, lanes = 4)) == 2
+}
 
 /// Whether [op] makes one number of two, by [Step.mode] where that says anything.
 export positional fn is_binary(op: Op) -> bool { return op.within(.add, .rotate_right) }
@@ -308,6 +375,10 @@ property(nth: u8 in u8(Op.equal)..=u8(Op.at_least), x: i8, y: i8 in -2..=2) {
   op.mirrored().holds(y, x) == op.holds(x, y)
 }
 
+/// How many turns a loop took in the runs that a `workload` counted: the fewest and the most, which are 0 where nobody
+/// counted, and in [below] a byte for each of [Spreads.lines], which says in how many of 255 runs there were fewer.
+export struct Spread { least: u32 = 0 greatest: u32 = 0 below: u64 = 0 }
+
 /// A step: one instruction. What it does not use is zero.
 export struct Step {
   op: Op = .nothing
@@ -318,17 +389,20 @@ export struct Step {
   /// The bytes behind what a [Traits.loose] step reads or writes that no member of the struct has. A read finds zeros
   /// there, or what a copy of the struct may take along, and a write may put such bytes there.
   gap: u8 = 0
-  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, in 65534ths and one
-  /// more, or 0 where nobody counted.
+  /// Beside [mean], how often a processor would not have foreseen the truth value or the turns, or which region a
+  /// [Op.switch] runs, in 65534ths and one more, or 0 where nobody counted.
   wrong: u16 = 0
   results: Spans.Span = Spans.Span()  /// The values that it defines.
   operands: Spans.Span = Spans.Span()  /// The values that it reads, in [Body.operands].
   extra: Spans.Span = Spans.Span()  /// What else belongs to it, in the table that its [op] names.
   region: u32 = 0  /// The first region that belongs to it, or 0: region 0 is the function's own.
-  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or 0.
+  other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or the last one of a [Op.switch], or 0.
   symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
   member: u32 = 0  /// The member of a push block, in the module's [Module.symbols].
-  shape: u32 = 0  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0.
+  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0. Of a [Op.stack] it says how what the
+  /// source keeps there lies if some of it is secret, by the leaves that [Shape.secret] says, or 0: a buffer of the
+  /// frame that has such a shape is erased before the function returns.
+  shape: u32 = 0
   /// The bytes that can be read behind the address that it gives, or 0 where nothing says how many.
   holds: u32 = 0
   buffer: u32 = 0  /// The buffer that the address read by a [Op.load] lies in, from 1, or 0.
@@ -338,11 +412,15 @@ export struct Step {
   /// Where it comes from: a number that only who gave it reads, or 0. In a module that passes take it is one of
   /// [Module.marks], and in one that the checker made it is the node of the statement.
   mark: u32 = 0
-  number: i64 = 0  /// The number that its [op] speaks of.
+  /// The number that its [op] speaks of. A [Op.branch] of which [Crossroads] is to make a [Op.switch] with others has
+  /// the first of these there, and one more, or less than 0 in a search in front, and 0 in all code that a pass is
+  /// given.
+  number: i64 = 0
   /// What a `workload` measured, and one more, or 0 where none did: the mean turns of a [Op.loop], how often the
   /// operand of a [Op.branch] or a truth value held, from 0 to 1, the bits of a quotient, the set bits of a mask, or
   /// the 16 bytes of a [Op.stack] that were cleared. Only the estimate of time asks.
   mean: fixed64 = 0
+  spread: Spread = Spread()  /// Beside [mean], the turns of a [Op.loop].
 }
 
 /// A value.
@@ -360,6 +438,10 @@ export struct Region {
   end: u32 = 0  /// The step after its last, or 0 while it is being written.
   owner: u32 = 0  /// The step that it belongs to, or [nowhere] for the function's own.
   parent: u32 = 0  /// The region that this step stands in.
+  beside: u32 = 0  /// The next region of the same [Op.switch], or 0.
+  /// Of a region of a [Op.switch] how often it runs, in parts of 2^31 and one more, or 0 where no `workload` counted.
+  /// Only the estimate of time asks.
+  often: u32 = 0
 }
 
 /// Bytes that hang on a type left open: over [nth] elements of a shape, or up to its part [nth].
@@ -386,23 +468,43 @@ export struct Binding {
   numbered: bool = false  /// Whether there is one.
 }
 
+/// That a whole number and [less] more are at most the parameter [of], or nothing for [nowhere].
+export struct Top { of: u32 = nowhere less: i32 = 0 }
+
+/// Between which numbers a whole number of at most 64 bits lies, as its type has their bits, if that [is_said].
+export struct Ends { is_said: bool = false low: u64 = 0 high: u64 = 0 }
+
 /// What is said of a parameter of a function, beside its value.
 export struct Param {
   binding: Binding = Binding()
   holds: u32 = 0  /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
   times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or [nowhere].
   behind: u32 = 0  /// The shape of what lies there, in [Module.shapes], where it hangs on a type left open, or 0.
+  /// What the number is at most. [Verifier] asks each call for it, so the function may rest on it. One that is called
+  /// from where nobody asks says nothing here.
+  top: Top = Top()
+  second_top: Top = Top()  /// Another one, if there is a [top].
+  ends: Ends = Ends()      /// Between which numbers it lies. Each call is asked for that too.
+  /// Whether it is a secret: nothing that an observer of time can see may depend on it (`spec/secrets.md`).
+  secret: bool = false
+  /// Of an address, how what lies behind it is laid out if some of that is secret, in [Module.shapes], or 0 where all
+  /// of it is public. The leaves that [Shape.secret] says are the secret ones. Where the address leads further than the
+  /// shape is long, as that of a view does, the shape is that of each element.
+  hides: u32 = 0
+  /// Of an address, whether the function only reads what lies behind it. Then it leaves no secret there, so public
+  /// bytes that it was handed as secret ones are public still when it returns.
+  reads: bool = false
 }
 
-/// A result of a function.
-export struct Outcome { type: Type = Type() binding: Binding = Binding() }
+/// A result of a function. [secret] and [hides] say of it what those of a [Param] say.
+export struct Outcome { type: Type = Type() binding: Binding = Binding() secret: bool = false hides: u32 = 0 }
 
 /// What [Verifier] found out about a function, as it is.
 export enum Sound: u8 {
   new = 0    /// Nothing yet.
   alone = 1  /// It is right by itself: in another module, or in another build.
   here = 2   /// It is right, and so is what it asks of the others that its module had then.
-  gone = 3   /// It was right in another build, and its steps are not here ([KeptSteps]).
+  gone = 3   /// It was right in another build, and its steps are not here ([CachedSteps]).
 }
 
 /// A function. Its code is the rows that the spans from [steps] on say, and region 0 is its body. The first values are
@@ -471,6 +573,11 @@ export struct External {
   version: u32 = 0  /// The version of the symbol, in [Module.symbols].
   takes: Spans.Span = Spans.Span()  /// The types of its parameters, in [Module.types].
   gives: Spans.Span = Spans.Span()  /// The types of its results, in [Module.types].
+  /// What the interface of its module says of secrets, if it says anything: a row of [Module.params] for each of
+  /// [takes] and one of [Module.outcomes] for each of [gives]. Without rows all that it takes and gives is public.
+  /// [Param.times] counts among [takes].
+  params: Spans.Span = Spans.Span()
+  outcomes: Spans.Span = Spans.Span()
 }
 
 /// How a type lies in memory (`spec/pir.md` §3.8): one value, elements in a row, or parts one after another. Equal
@@ -481,6 +588,7 @@ export struct Shape {
   count: u32 = 0  /// How many elements.
   parts: Spans.Span = Spans.Span()  /// The shapes of the parts, in [Module.parts].
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
+  secret: bool = false  /// Whether the one value is a secret, where the shape says how secrets lie ([Param.hides]).
 }
 
 /// Where a step comes from: a step of what the module was made of, by a number that only who gave it reads.
@@ -606,6 +714,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 positional fn shape_hash(like: Shape, parts: [u32], seed: u64) -> u64 {
   var hash = hash(like.each, hash(like.type, seed))
   hash = hash(like.align, hash(like.count, hash))
+  if like.secret { hash = hash(1u32, hash) }
   for i in 0..length(parts) { hash = hash(parts[i], hash) }
   return hash
 }
@@ -627,6 +736,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
             and other.each == like.each
             and other.count == like.count
             and other.align == like.align
+            and other.secret == like.secret
             and (other.parts.of(of.parts.used()) else []) == parts
       } else {
         false
@@ -772,6 +882,11 @@ export fn function(of: &Module, symbol: u32) -> Function? {
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {
   return step.operands.of(of.operands) else []
+}
+
+/// The region of [step] that comes behind its region [number], which is [region], or 0.
+export positional fn next_region(step: Step, number: u32, region: Region) -> u32 {
+  return if region.beside != 0 then region.beside else if step.other != number then step.other else 0
 }
 
 /// The step after [at] that stands in the same region: past the regions of the step at [at].

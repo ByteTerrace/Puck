@@ -5,6 +5,6 @@ input keys: Keys
 state { x: u8 = 0 }
 begin { x = keys.held }
 example {
-  let own = stack(State)
+  let own = stack(State)  // says X005
   own.x == 0
 }

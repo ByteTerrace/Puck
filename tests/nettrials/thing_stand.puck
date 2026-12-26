@@ -3,11 +3,11 @@
 raw module ThingStand
 import Crcs
 import Dates
+import Http
 import Lists
 import Stands
 import Texts
 import Views
-import Wires
 
 /// Returns the thing [name] in [box], as a view of one, or an empty one.
 export positional fn find(t: &Stands.Talk, box: [u8], name: [u8]) -> &[Stands.Thing] {
@@ -73,7 +73,7 @@ export positional fn put(
   name: [u8],
   pieces: [[u8]],
   kind: [u8],
-  metadata: [Wires.Header],
+  metadata: [Http.Header],
   sum: [u8],
 ) {
   let j = &Stands.job_of(&t)[0]
@@ -85,8 +85,8 @@ export positional fn put(
   for one in pieces { all = sat(all + length(one)) }
   let tag = j.room.joined(["\"0x", j.room.hex(stack([8u8, 0xDD])), j.room.decimal(sat(100000 + Stands.next(&t))), "\""])
   let now = Stands.now(&t)
-  let kept = stack(Lists.List(Wires.Header))
-  for one in metadata { room.push(&kept, Wires.Header(name = room.copy(one.name), value = room.copy(one.value))) }
+  let kept = stack(Lists.List(Http.Header))
+  for one in metadata { room.push(&kept, Http.Header(name = room.copy(one.name), value = room.copy(one.value))) }
   room.push(
     &s.things,
     Stands.Thing(
@@ -115,13 +115,13 @@ positional fn put_date(t: &Stands.Talk, seconds: u64) {
 }
 
 /// Returns the headers of the request whose names begin with [front], such as `x-ms-meta-`.
-export positional fn headers_of(t: &Stands.Talk, front: [u8]) -> [Wires.Header] {
+export positional fn headers_of(t: &Stands.Talk, front: [u8]) -> [Http.Header] {
   let j = &Stands.job_of(&t)[0]
-  let all = stack(Lists.List(Wires.Header))
+  let all = stack(Lists.List(Http.Header))
   for one in t.headers {
     let name = j.room.copy(one.name)
     for i in 0..length(name) { name[i] = Texts.lowercase(c = name[i]) }
-    if Texts.starts_with(text = name, front = front) { j.room.push(&all, Wires.Header(name = name, value = one.value)) }
+    if Texts.starts_with(text = name, front = front) { j.room.push(&all, Http.Header(name = name, value = one.value)) }
   }
   return all.used()
 }

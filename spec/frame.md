@@ -1,6 +1,7 @@
 # Frame
 
-A [world plan](plan.md#the-present-and-budget-sections) names one frame program per GPU code target.
+The [code table](plan.md#the-code-table) of a world names one frame program per GPU code target, and its
+[plan](plan.md#the-present-and-budget-sections) what all of them say.
 The [node](../src/node/frames.puck) draws it through [`Cards`](../src/gpu/cards.puck), which Vulkan implements as this
 page says, and a page of the web by [WebGPU](web.md#6-the-picture).
 
@@ -12,6 +13,7 @@ and `VK_KHR_present_wait2` together under FIFO only when both device and surface
 
 **Acquisition.** Use FIFO (or `IMMEDIATE` for a fixed frame count when supported, §7) and one present-wait semaphore per image. Reuse the
 semaphore only after reacquiring and waiting for that image. Serialize each queue.
+A chain has at most eight images. One for which the driver makes more is not used.
 
 **Replacement.** Recheck extent on resize. Rebuild on a changed extent,
 a suboptimal chain or an out-of-date result. Acquire, present and the pacing
@@ -50,7 +52,8 @@ and has finished using wait semaphores by queue or device idle.
 
 Target 1 uses SPIR-V 1.6, `Shader`, `Logical` addressing and `GLSL450`.
 List all referenced globals, including push constants, on the single entry
-`main`. Require `shaderInt64` for `Int64`. On refusal keep the running program.
+`main`. A push block has at most 128 bytes (`FRM03`). Require `shaderInt64` for `Int64`. A program that is refused, also
+for what follows, is logged (`FRM10`), and the one before it is drawn on.
 
 [Allowed instructions](../src/compiler/spirv.puck) exclude calls that can lose
 a device, function arrays that can spill and signed remainder instructions
@@ -140,7 +143,7 @@ and `ONE, ONE` for `add`.
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
-At prepare, check the header (up to 16 passes), compute pass extents and the start of each shown range.
+At prepare, check the header (up to 16 passes) and that no pass is cut off, compute pass extents and the start of each shown range.
 For signed releases, trust the composer’s remaining checks on the program
 identified by its digest. See [program lifetimes](../src/gpu/README.md#program-slots).
 
@@ -149,10 +152,11 @@ identified by its digest. See [program lifetimes](../src/gpu/README.md#program-s
 Keep pipeline and swapchain creation off the frame thread. Allow 100 ms each
 for a slot and acquisition. Skip on timeout and still service resizes.
 
-When the [present schema](plan.md#2-the-plans-bytes) matches, draw the new
+When the [present schema](plan.md#3-the-plans-bytes) matches, draw the new
 plan immediately with the current program. Otherwise draw the previous plan
-from its own region until the new program is ready. Skip draws that need
-missing fields.
+from its own region until the new program is ready. If the card refuses that
+program, the region is given back and the draws of the previous plan without
+fields go on. Skip draws that need missing fields.
 
 If recording or submission runs out of memory, retry with the acquired image
 and signalled semaphore. Do not acquire, wait on that fence or hand over the
@@ -164,6 +168,9 @@ the node stops and checkpoints. A submit returning device loss counts as submitt
 reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
 Drain before destruction even then. Device loss from the idle wait itself counts as completion.
 
+At the end the window waits for the frame thread and its helpers. If one has not ended within the longest that it can
+wait for something, the window stays open and asks again (`NOD19`).
+
 ## 6. Present timing and pacing
 
 Use `now_ns` for display times. Present IDs start at 1 and increase across
@@ -171,7 +178,7 @@ swapchains of one surface. Wait only on accepted presents on the current chain.
 Without present waits, acquisition bounds the queue.
 
 The [pacer](../src/gpu/vulkan/pacer.puck) needs the last refresh, cycle and variability
-of the window's display. See [Windows](../src/os/win/README.md#the-display).
+of the window's display. See [Windows](../src/os/win/win.puck).
 On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
 inaccessible display as an unknown clock.
 
@@ -184,7 +191,7 @@ An inaccurate cycle inside that range can still cost latency or refreshes.
   minimum lag to allow for compositor delay and polling uncertainty.
 - With variable refresh, space starts just beyond the shortest cycle.
   With no clock, start immediately. Present waits or acquisition set the pace
-  then, and tries that give no image wait 16 ms.
+  then, and tries after the first that give no image wait 16 ms.
 - Calibrate on an empty queue at each replacement. Then wait for `n − 2`
   or earlier as lag grows. Waiting for `n − 1` could delay the start of
   `n + 1`. With no clock use `n − 1`.
@@ -199,7 +206,8 @@ That extra tick of delay lets the frame interpolate between published states.
 
 [PassTimes](../src/gpu/vulkan/passtimes.puck) brackets each drawn pass and the
 whole frame with `ALL_COMMANDS` timestamps. The frame includes clears
-and barriers. Read the results after the frame fence signals. If the
+and barriers. Read the results after the frame fence signals, when a later
+frame takes the slot, so a fixed run leaves out its last two frames. If the
 queue lacks timestamps, report that once and omit timings.
 
 [Frame reports](../src/node/frames.puck) give the upper median, mean and longest

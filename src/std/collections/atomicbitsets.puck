@@ -1,0 +1,214 @@
+/// Threads can update and scan sets of integers from 0 through 4,095 without a lock. Use [clear] only when no other
+/// thread is modifying the set.
+///
+///     let seen = stack(AtomicBitSets.Set)        // or a field of what the threads share
+///     seen.add(70)
+///     if seen.contains(70) { ... }
+///     let walk = stack(AtomicBitSets.Walk)
+///     while seen.next(&walk) bound AtomicBitSets.most { ... walk.at ... }
+///
+/// A walk reads the shared set as it goes. Give each reader its own [Walk]. For example, if a walk has just yielded 70,
+/// adding 65 cannot make it go back, but adding 75 can affect the next step.
+///
+/// Writers retry when another thread changes the same word. They can fault if contention exhausts the loop bound of
+/// 4,294,967,295 attempts.
+///
+/// For single-threaded use, [BitSets] provides similar operations with caller-selected capacity, comparisons and set
+/// algebra. This module is `raw` because threads share its storage.
+raw module AtomicBitSets
+import BitSets
+
+const all: u64 = 0xffffffffffffffff
+// Retry a failed compare-and-exchange while another writer changes the same word. Use the largest u32 loop bound.
+const patience: u32 = 0xffffffff
+
+/// A set can contain up to 4,096 numbers, starting at zero. One summary word covers 64 words of 64 bits each.
+export const most: u32 = 4096
+
+/// A shared bit set that starts empty when zero-initialized. Use the operations here to access its fields.
+export struct Set {
+  /// One bit per word that has ever held a member. A set bit can indicate an empty word.
+  blocks: u64          // Never clear a summary bit. A racing add could otherwise become invisible to walks.
+  /// Membership bits. Number `n` occupies bit `n % 64` in word `n / 64`.
+  words: [u64; 64]
+}
+
+/// The position of one ascending scan. Start with a zeroed walk and keep a separate walk for each reader.
+export struct Walk {
+  at: u32 in 0..most       /// The member found by the last successful [next].
+  /// The first number still eligible for the scan, or [most] when exhausted.
+  from: u32 in 0..=most
+}
+
+fn bit(number: u32 in 0..most) -> u64 { return 1 << (number & 63) }
+
+/// Adds [number] and publishes prior writes to a reader that observes the addition. If the bit was already set, a
+/// reader cannot tell which addition it observed. Use separate synchronization to signal a fresh update in that case.
+export fn add(to: &Set, number: u32 in 0..most) {
+  gain(at = address(to.words[number >> 6]), bits = bit(number = number))
+  gain(at = address(to.blocks), bits = 1 << (number >> 6))
+}
+
+/// Removes [number] if present. If this call observes the addition, the removing thread sees the writes that preceded
+/// it.
+export fn remove(from: &Set, number: u32 in 0..most) {
+  let at = address(from.words[number >> 6])
+  var seen = atomic_add(u64, at, 0)
+  while seen & bit(number = number) != 0 bound patience {
+    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = seen & ~bit(number = number))
+    if was == seen { return }
+    seen = was
+  }
+}
+
+fn gain(at: ptr, bits: u64) {
+  var seen = atomic_add(u64, at, 0)
+  while seen & bits != bits bound patience {
+    let was = atomic_compare_exchange(u64, at = at, expected = seen, value = seen | bits)
+    if was == seen { return }
+    seen = was
+  }
+}
+
+/// Adds [number] when [on] is true and removes it otherwise.
+export fn put(to: &Set, number: u32 in 0..most, on: bool) {
+  if on { to.add(number) } else { to.remove(number) }
+}
+
+/// Tests whether [number] is present at the time its word is read.
+export fn contains(of: &Set, number: u32 in 0..most) -> bool {
+  // This load and those in [next] and [first_absent] rely on x86 ordering for aligned loads after atomic updates.
+  return of.words[number >> 6] & bit(number = number) != 0
+}
+
+/// Returns whether a scan found no members. Concurrent changes can affect different words at different times.
+export fn is_empty(of: &Set) -> bool {
+  let walk = stack(Walk)
+  return not of.next(&walk)
+}
+
+/// Advances [walk] in ascending order, returning `true` for each member and `false` at the end. Read `walk.at` only on
+/// success. Changes ahead of the cursor can affect the result. The scan never revisits earlier numbers or takes a
+/// snapshot.
+export fn next(of: &Set, walk: &Walk) -> bool {
+  let from: u32 in 0..most = walk.from else { return false }
+  var word: u32 in 0..64 = from >> 6
+  var rest = of.words[word] & (all << (from & 63))
+  var more = of.blocks & (all << word << 1)
+  while rest == 0 bound 64 {
+    if more == 0 {
+      walk.from = most
+      return false
+    }
+    word = tzcnt(more) & 63
+    rest = of.words[word]
+    more = more & (more - 1)
+  }
+  if rest == 0 { return false }
+  walk.at = word * 64 + (tzcnt(rest) & 63)
+  walk.from = walk.at + 1
+  return true
+}
+
+/// Returns the lowest number observed absent, or `none` if every word appeared full. This reserves nothing. Two threads
+/// can find the same number.
+export fn first_absent(of: &Set) -> u32 in 0..most? {
+  for k in 0..64 {
+    let left = ~of.words[k]
+    if left != 0 { return k * 64 + (tzcnt(left) & 63) }
+  }
+  return none
+}
+
+/// Removes all members. Ensure no other thread modifies the set during this call.
+export fn clear(of: &Set) {
+  let walk = stack(Walk)
+  while of.next(&walk) bound most { of.words[walk.at >> 6] = 0 }
+}
+
+// These tests are single-threaded. The program in `tests/threadtrials` exercises concurrent updates and scans.
+
+example {
+  let set = stack(Set)
+  set.is_empty()
+  (set.first_absent() else most - 1) == 0
+  set.add(0)
+  set.add(most - 1)
+  set.add(most - 1)
+  set.contains(0) and set.contains(most - 1) and not set.contains(1) and not set.is_empty()
+  (set.first_absent() else most - 1) == 1
+  set.put(number = 0, on = false)
+  set.put(number = 70, on = true)
+  let walk = stack(Walk)
+  set.next(&walk) and walk.at == 70
+  set.next(&walk) and walk.at == most - 1
+  not set.next(&walk) and not set.next(&walk)
+}
+
+// Changes ahead of the cursor affect the walk. It never backtracks.
+example {
+  let set = stack(Set)
+  set.add(5)
+  set.add(9)
+  let walk = stack(Walk)
+  set.next(&walk) and walk.at == 5
+  set.add(3)
+  set.remove(9)
+  set.add(700)
+  set.next(&walk) and walk.at == 700
+  not set.next(&walk)
+}
+
+example {
+  let set = stack(Set)
+  for number in 0..most { set.add(number) }
+  set.first_absent() == none
+  set.remove(1000)
+  (set.first_absent() else most - 1) == 1000
+  set.clear()
+  set.is_empty()
+}
+
+// Check ascending traversal of the surviving additions.
+property(a: u32 in 0..most, b: u32 in 0..most, gone: u32 in 0..most) {
+  let set = stack(Set)
+  set.add(gone)
+  set.add(a)
+  set.add(b)
+  set.remove(gone)
+  let walk = stack(Walk)
+  var found: u32 = 0
+  while set.next(&walk) bound 4 {
+    found += 1
+    (walk.at == a or walk.at == b) and walk.at != gone and set.contains(walk.at)
+  }
+  found == (if a == gone then 0 else 1) + (if b == gone or b == a then 0 else 1)
+  set.is_empty() == (found == 0)
+  (set.first_absent() else 0) == (if min(a, b) != 0 or gone == 0 then 0
+          else if max(a, b) == 1 and gone != 1 then 2
+          else 1)
+  set.clear()
+  set.is_empty()
+}
+
+// Compare arbitrary updates and the resulting walk with a single-threaded [BitSets] reference.
+property(steps: [u32]) {
+  let set = stack(Set)
+  let same = stack([u64; 64])
+  for step in steps {
+    // Reuse a small pool of numbers across all words so removals often hit.
+    let number = (step >> 1) % 128 * 37 % most
+    let on = step & 1 == 0
+    set.put(number = number, on = on)
+    BitSets.set(of = same, number = number, on = on)
+    set.contains(number) == on
+  }
+  set.is_empty() == BitSets.is_empty(of = same)
+  let walk = stack(Walk)
+  var wanted = BitSets.first(of = same) else most
+  while set.next(&walk) bound most {
+    walk.at == wanted
+    wanted = BitSets.next(of = same, after = walk.at) else most
+  }
+  wanted == most
+}

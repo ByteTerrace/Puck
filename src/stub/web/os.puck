@@ -13,7 +13,6 @@ import Cpu
 import Faults
 import Pages
 import Spaces
-import Texts
 
 foreign sysv "page" {
   fn say(kind: u32, text: ptr, count: u64)
@@ -119,6 +118,9 @@ export fn open_read(path: ptr) -> u64 { return opened(path, 0) }
 /// Creates a new file. Returns `0` if one is there.
 export fn open_new(path: ptr) -> u64 { return opened(path, 1) }
 
+/// The files of a page are nobody else's.
+export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
+
 /// Opens or creates a file and writes behind what it has.
 export fn open_append(path: ptr) -> u64 { return opened(path, 2) }
 
@@ -133,6 +135,9 @@ export fn marked(path: ptr) -> u64? { return none }
 
 /// Notes that a file is taken.
 export fn mark(path: ptr) { }
+
+/// Nothing: a page has no standard input.
+export fn input() -> u64 { return 0 }
 
 /// Reads into [to]. Returns how many bytes came.
 export fn read(file: u64, to: &[u8]) -> u64? {
@@ -472,6 +477,9 @@ export fn sleep_ms(milliseconds: u32) {
   let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
 }
 
+/// Would let another thread run on this processor. A page has no way to say so.
+export fn step_aside() { }
+
 // ---- Threads
 
 // Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
@@ -546,11 +554,29 @@ export fn cores() -> u32 in 1.. { return max(count_cores(), 1) }
 /// The same: a page is told of threads alone.
 export fn threads() -> u32 in 1.. { return cores() }
 
+/// A page is not told which threads share a core, nor where one runs: all seem to be on the first.
+export fn first_beside(thread: u32) -> u32 { return thread }
+export fn processor() -> u32 { return 0 }
+
+/// Does nothing: nobody looks at the threads of a page by their names.
+export fn name_thread(name: [u8]) { }
+
+/// The number of the process, of which a page has one.
+export fn process_id() -> u32 { return 1 }
+
 /// The number of the thread.
 export fn thread_id() -> u64 {
   let here = stack([u64; 1])
   return thread_with(at = address(here))
 }
+
+/// A page is not told of kinds of cores: all have the same rank.
+export fn rank(to: &[u32]) -> Ranks {
+  for i in 0..length(to) { to[i] = 1 }
+  return Ranks(least = 1, highest = 1)
+}
+
+export struct Ranks { least: u32 highest: u32 }
 
 /// It stays where it is.
 export fn pin_thread() -> i32 { return 0 }
@@ -572,11 +598,20 @@ export fn counter_number(page: ptr) -> u32 { return 0 }
 
 // ---- The end
 
-struct Quit { asked: u32 bell: ptr times: u32 }
+struct Quit { asked: u32 bell: ptr times: u32 console: u32 }
 cell quitting
 
 /// What says that the program is to end.
 export fn quit_cell() -> ptr { return address(quitting) }
+
+export const wants_console: u8 = 'c'
+
+/// A page has one program of each kind, without numbers or variables that it could set.
+export fn own_process() -> u32 { return 1 }
+export fn set_variable(name: ptr, value: ptr) -> bool { return false }
+
+/// Nobody opens a console here: a page has nowhere to listen.
+export fn console_cell() -> ptr { return address(Quit(address(quitting)).console) }
 
 /// The page asks both programs to end together.
 export fn follow_owner(bond: u64) -> bool { return true }
@@ -609,9 +644,9 @@ export fn end_sending(s: u64) { }
 export fn receive(s: u64, to: &[u8]) -> i64 { return -1 }
 export fn listen(at: ptr) -> u64 { return 0 }
 export fn accept(s: u64) -> u64 { return 0 }
-export fn open_letters(at: ptr) -> u64 { return 0 }
-export fn send_letter(s: u64, to: ptr, bytes: [u8]) { }
-export fn receive_letter(s: u64, from: ptr, to: &[u8]) -> i64 { return -1 }
+export fn open_datagrams(at: ptr) -> u64 { return 0 }
+export fn send_datagram(s: u64, to: ptr, bytes: [u8]) { }
+export fn receive_datagram(s: u64, from: ptr, to: &[u8]) -> i64 { return -1 }
 
 // ---- Arguments
 

@@ -22,7 +22,8 @@ import AzureChains
 import AzureSignatures
 import Credentials
 import Entra
-import Exchanges
+import Http
+import HttpRequests
 import Jobs
 import Jwts
 import JsonTrees
@@ -38,7 +39,6 @@ import Surroundings
 import Texts
 import TrialRuns
 import Urls
-import Wires
 
 /// Runs those for which the environment has what they need.
 export positional fn all(r: &TrialRuns.Run) {
@@ -169,21 +169,21 @@ positional fn forbidden(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.fails(&r, &j, "put where the condition does not hold", is_put, .refused, "AuthorizationPermissionMismatch")
 }
 
-positional fn fetch(j: &Jobs.Job, url: [u8], reply: &Exchanges.Reply) -> bool {
-  let ask = stack(Exchanges.Ask(request = Wires.Request(method = "GET", url = url)))
-  return url != "" and Exchanges.send(&j, &ask, &reply)
+positional fn fetch(j: &Jobs.Job, url: [u8], response: &HttpRequests.Response) -> bool {
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = url)))
+  return url != "" and HttpRequests.send(&j, &request, &response)
 }
 
 positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.begin(&r, "links by a user delegation")
-  let reply = stack(Exchanges.Reply)
+  let response = stack(HttpRequests.Response)
   let one = name_of(&j, "one")
   let link = Storage.link(&j, &box, one, &stack(Storage.Link(may = .read, seconds = 600)))
   TrialRuns.works(
     &r,
     &j,
     "read by a link, without a sign-in",
-    fetch(&j, link, &reply) and reply.status == 200 and reply.body == "1",
+    fetch(&j, link, &response) and response.status == 200 and response.body == "1",
   )
   let far = stack(AzureSignatures.Terms(
     blob = one,
@@ -191,21 +191,26 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
     addresses = "198.51.100.10",
     correlation = "66666666-6666-4666-8666-666666666666",
   ))
-  let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &far), &reply)
-  let code = Exchanges.header(&reply, "x-ms-error-code")
+  let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &far), &response)
+  let code = HttpRequests.header(&response, "x-ms-error-code")
   TrialRuns.hold(
     &r,
     j.room.joined(["a link for another address is refused: ", code]),
-    reply.status == 403 and code != "AuthenticationFailed",
+    response.status == 403 and code != "AuthenticationFailed",
     "",
   )
   let whom = stack(far)
   whom.addresses = ""
   whom.agent = "77777777-7777-4777-8777-777777777777"
-  let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &whom), &reply)
+  let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &whom), &response)
   // The service writes the agent into its logs and takes the word of whoever has the key for them.
-  let what = Exchanges.header(&reply, "x-ms-error-code")
-  TrialRuns.hold(&r, "a link that names whom it is for (`saoid`)", reply.status == 200 and reply.body == "1", what)
+  let what = HttpRequests.header(&response, "x-ms-error-code")
+  TrialRuns.hold(
+    &r,
+    "a link that names whom it is for (`saoid`)",
+    response.status == 200 and response.body == "1",
+    what,
+  )
 }
 
 positional fn tidy(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
@@ -308,13 +313,13 @@ positional fn aws(r: &TrialRuns.Run, j: &Jobs.Job) {
   things(&r, &j, &box)
   large(&r, &j, &box)
   forbidden(&r, &j, &box)
-  let reply = stack(Exchanges.Reply)
+  let response = stack(HttpRequests.Response)
   let link = Storage.link(&j, &box, name_of(&j, "one"), &stack(Storage.Link(may = .read, seconds = 600)))
   TrialRuns.works(
     &r,
     &j,
     "read by a signed address",
-    fetch(&j, link, &reply) and reply.status == 200 and reply.body == "1",
+    fetch(&j, link, &response) and response.status == 200 and response.body == "1",
   )
   tidy(&r, &j, &box)
   if not is_set(&r, &j, "PUCK_LIVE_SECRET") { return }

@@ -65,6 +65,7 @@ first, then blended passes back to front. See [blending](frame.md#4-the-frame-pr
 for premultiplied `over` and additive `add`.
 
 A vertex stage takes `i: vertex_index` and optionally `n: instance_index`.
+Both are an `i32`, so a `draw` counts up to 2,147,483,647 vertices and as many instances (`R008`).
 It returns `position` or a tuple such as `(position, ink: float32x3, cell: u32)`.
 Fragment inputs match extra outputs by name, order and type. Floats interpolate
 in perspective. Integers come from the first vertex. A fragment returns
@@ -110,11 +111,11 @@ migrate { millilitres = u64(old.litres) * 1000 }
 
 Read prior state through `old` (using old variant names). Assign each non-array field at most once; write array elements in place.
 Unassigned fields keep [derived values or defaults](layout.md#7-zeroing-and-what-migrations-derive), even on early return.
-Removing [`migrate`](plan.md#6-migration-programs) too soon lets older saves take those values silently.
+Removing [`migrate`](plan.md#7-migration-programs) too soon lets older saves take those values silently.
 
 ## 3. Seats
 
-Inputs bound to `seat pad` share a command type. Use an array-free state
+Inputs bound to `seat gamepad` share a command type. Use a state
 struct that accepts all zeros at rest, or an array of optional records
 for several players. See [device mappings](input.md#7-devices-and-players)
 and [player transfers](#ports).
@@ -126,6 +127,7 @@ and [player transfers](#ports).
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
+Statements and expressions nest up to 100 deep, and at most 1,000 lines of one block may leave it (`R013`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -133,8 +135,17 @@ Arrays, views, structs and enums stand in each other up to 64 deep, a number amo
 - What operators make of numbers without a type is exact, and is rounded once by the place that takes it: `10 * 0.21`
   goes to a `float32` [as the one nearest to 2.1](../cases/sums-without-a-type-as-floats.puck).
 - Bare integer expressions evaluate before checking that the result fits. Width-dependent `~`, `wrap`, and `sat` need a typed operand (`wrap(5u8 - 6)`).
-- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. In a product expected to yield `fixed64`, a literal or integer paired with `unit64` takes `fixed64`.
+- In a [fixed-point formula](arithmetic.md#fixed-formulas), a decimal beside an integer defaults to `fixed64`. A place that expects a `fixed64` says so to every product in it, and there a literal or integer paired with `unit64` takes `fixed64`. It reaches the product through signs, `+ - * /`, `abs`, `sqrt`, `min`, `max`, `clamp` and the ways of `if` and `match`, also where [a lane is taken](../cases/lanes-of-formulas.puck) of a vector of them or the `sum` of its lanes. Such a place is a result, an argument, a store, what `fixed64(...)` converts, and also what stands beside a `fixed64` in either order: the other side of a sum, a product, a quotient or a comparison, another value of `min`, or another way of a choice. So `a * sqrt(w * 9)` and `sqrt(w * 9) * a` are [one value](../cases/expected-products.puck), and so are `sqrt(w * 9)` and `fixed64(sqrt(w * 9))` as a result. `round`, `floor` and a `let` without a type expect none. Nothing else changes its type for what is expected: in `fixed64(if c then w * 0.5 else -u)` the first way is a `fixed64` and the second [still a `unit64`](../cases/refused/T001-expected-product.puck), so write `fixed64(-u)`.
+- Each factor of a product has its own type, also a vector that is written there: its lanes say the type, [as a name of the same vector does](../cases/written-factors.puck). So a `unit64` vector stands beside a `fixed64` one in either order, and lanes without a type take that of the other factor. The other side of a sum and what a vector is divided by [have the type of the first](../cases/refused/T001-written-factors.puck).
 - Integers convert implicitly to fixed-point if their inferred range fits, and to `float32` within ±2²⁴ (wider integers need `float32(...)`). Integer quotients require explicit conversion; bare integer division in fixed/float context must be exact (`8 / 2` is 4; write `7.0 / 2` for 3.5).
+
+`secret` before the type of a whole number of up to 128 bits or of a truth value says that
+[nothing may tell of it](secrets.md#1-in-a-source): `secret u8`, `[secret u8; 32]`, `[secret u8]`.
+Code that holds a secret takes the same time and touches the same memory whatever it is, which `puckc` checks of the
+source (`SEC01` to `SEC09`), of its steps and of the machine code. What is worked out of a secret is a secret.
+A public value goes where a secret is due, and only `reveal(x)` goes the other way. `secret_as(B, u32)` is a `u32`
+that is a secret if `B` is, for a [function for several types](#functions-for-several-types) such as
+`fn update(h: &Hasher(B), bytes: [B]) where B in u8, secret u8`.
 
 An untyped `const` stores its parenthesized expression and types at each use (`const third = 1.0 / 3` stays exact).
 A constant number has a type only if one is written, and any other value keeps its own. After `const n = tzcnt(u64(4096))`, `n` is the number 12 and fits wherever 12 does.
@@ -149,7 +160,9 @@ A declared range sets constant limits on an integer or fixed-point state field, 
 In types, loops, and slices, `a..b` excludes `b` and `a..=b` includes it. Declared ranges must be nonempty. Omitted ends use lane limits.
 An integer result's upper bound may be a parameter of the same type (`-> T in 0..b`), or for `u64` a view's length (`u64 in 0..length(items)?`).
 
-- The checker proves writes, arguments, and returns fit after [rounding](arithmetic.md#1-notation) unless code handles [failure](#failure).
+- The checker proves that writes, arguments and returns lie within a declared range after [rounding](arithmetic.md#1-notation) (`R015`), and that an integer lies within its type (`R001`), unless code handles [failure](#failure).
+- A `fixed64` without a declared range stops at the ends of its type in every place, and nothing is said. So does a `unit64` where its type is written: at a typed name, a write such as `+=`, an argument, a member and a return.
+- A `let` or `var` without a type [is refused](../cases/refused/R001-unit64-names.puck) (`R001`) where it takes a formula of `unit64` that may pass an end of the type, a vector and [a lane of one](../cases/refused/R001-unit64-lanes.puck) as a number: `a * (w * 3)` goes on with the whole, and a name would not. `let s: unit64 = w * 3` and `let s = sat(w * 3)` mean the end, `clamp` a nearer one, and `let s = fixed64(w) * 3` [the whole number](../cases/unit64-names.puck). The same holds for what a `min`, a `max` or a `first` over a loop takes.
 - Read-only views accept narrower element ranges; writable views and references require identical ranges. Atomics, `load`, and `store` use unrestricted words. Raw/foreign code must preserve declared ranges.
 - See [fixed point](arithmetic.md#2-fixed-point) for roots and divisors and
   [integers](arithmetic.md#3-integers) for shifts and overflow.
@@ -317,6 +330,7 @@ fn half(n: u32 in 1..) -> u32 where result < n { return n / 2 }
 ```
 
 Callers prove parameter facts (`R020`) or take `else` outside shaders.
+A fact counts at most four different names, a length among them.
 The callee assumes those facts and proves `result` facts at each `return`.
 Callers know the latter on return, for `T?` only when present.
 `-> u32 in 0..n` means `result < n`.
@@ -326,6 +340,12 @@ and view lengths with `< <= == >= >`. Join facts with `and`. Use
 `all(least <= greatest)` for vectors. The checker rejects unsatisfiable
 clauses (`T047`). Facts belong to the signature, after any type constraints
 in a separate `where`. External, foreign and question entries exclude them.
+
+What a clause says of two parameters, as `length(a) == length(b)`, `taken <= bag` or `i + 1 <= n`, the machine code
+rests on too ([PIR](pir.md#functions-that-rest-on-what-they-say-of-their-parameters)): a loop over `a` that reads `b` works in
+lanes without `if length(a) != length(b) { return false }` in front. So it does on what one says of a parameter and a
+number, as `length(a) >= 200`. A sum of two parameters, a multiple or a struct's own `where` helps the checker alone.
+Whoever calls an `export` of an image from outside of Puck is trusted: nothing asks the `where` there.
 
 A struct's `where` follows `}`. Defaults (including zero in `stack`),
 constructors and member writes must preserve it (`R021`). For `where low <= high`,
@@ -439,7 +459,7 @@ fn ceil_divide(a: T, b: T in 1..) -> T where T in integer {
 - Arguments determine `T` and must agree (`T001`). The expected result comes
   next, then literals. Decimals exclude integers. Bare numbers prefer
   `fixed64` to `unit64`. An ordinary call with only bare numbers needs a
-  result type. Ticks, migrations, examples, constants and properties exclude
+  result type. Ticks, `begin`, migrations, scripts, examples, constants and properties exclude
   `float32`. A numeric property covers each remaining type.
 
 `bits(T)` gives a bare integer usable in ranges. `least(T)` and `greatest(T)`
@@ -560,13 +580,15 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
   [memory ends](#functions-that-give-memory-back) and which views are kept. Functions that call back through the table
   [state a depth](#functions-that-call-themselves). Where they state formulas of the same
   parameters, a call through the table has the greatest of them. One past a depth that is counted ends the program, also before
-  an `else`.
+  an `else`. Where depths through a table are formulas, the step that chooses the function counts as a call too,
+  so they reach at most 32,768.
 - The table can be exported, also with functions that only its module can name. It cannot be exported if they take
   `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
 
-A call is a search among the elements, as in a [`match`](#match), with a call of each function at its end, so the
+A call asks which function it is as a [`match`](#match) asks for its arm, with a call of each function at its end, so the
 compiler can put short ones into the caller. Shaders have it too. Where few functions stand at many places a table of
-bytes says first which of them it is.
+bytes says first which of them it is. Of eight functions or more the place then goes to its call by
+[one jump](#many-ways-from-one-number), so 4,096 places for 32 functions take 8 KiB.
 
 ### A type left open
 
@@ -669,11 +691,57 @@ fn length_of(op: u8) -> u32 {
   of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
-- The order of the other arms changes nothing. The arm is searched with about as
-  many comparisons as the binary logarithm of the stretches of numbers. Up to 16
-  variants of an enum are tried in the order of the arms.
+- The order of the other arms changes nothing in what a `match` does. Its cost it can change over an enum of up to 16
+  variants that gets [no table](#many-ways-from-one-number): there the arms are asked for in their order, so the frequent
+  ones belong in front. Any other `match` is searched, or goes through a table.
 
 Text, `bool` and fixed-point numbers have no arms (`T030`).
+
+### Many ways from one number
+
+Code that goes one of many ways by a number is one jump through a table, or a few comparisons with a jump each,
+whichever [costs less](../src/compiler/crossroads.puck). It does not matter how it is written:
+
+```puck
+fn by_match(op: u8, x: u32) -> u32 {
+  match op & 7 {
+    0 { return x }
+    1 { return ~x }
+    2 { return x / 3 }
+    3 { return x / 5 }
+    4 { return x / 7 }
+    5 { return x / 9 }
+    6 { return x / 11 }
+    7 { return 0 }
+  }
+}
+fn by_chain(op: u8, x: u32) -> u32 {
+  let k = op & 7
+  if k == 0 { return x } else if k == 1 { return ~x } else if k == 2 { return x / 3 } else if k == 3 { return x / 5 }
+  else if k == 4 { return x / 7 } else if k == 5 { return x / 9 } else if k == 6 { return x / 11 }
+  return 0
+}
+```
+
+- It is a table where the comparisons tell eight stretches of numbers apart or more and ask three questions or more on the
+  way to an arm in the mean, whether a [`workload`](#what-a-function-usually-gets) counted them or not. All numbers between
+  two that are named are one stretch. With fewer, comparisons cost less: a processor learns them better than one jump to
+  many places.
+- Every question of such a search compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
+  and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
+  does a call, a write or a loop between two questions, and what stands behind that can be a search of its own.
+- A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
+  to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
+  that, the whole search stays comparisons, wherever these stand in the source.
+- A number that cannot lie outside of the table goes there without a comparison: `code[at]` of bytes with an arm for each
+  of the 256, `op >> 4` of a byte, `n & 7`. Any other one is compared once, also the number of a variant and one whose type
+  or function [states a range](#proofs-and-lifetimes): a [claim](pir.md#312-one-of-many-ways) leads no jump.
+- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants that
+  a search in front gives, the jump goes by the number behind that: one load or one search less. Nothing else is looked
+  through, and a search in front only if nobody else reads what it gives. Otherwise both stay comparisons.
+- A choice that only gives one of a few numbers has no jump at all.
+
+Shaders have comparisons alone.
 
 ### A match as a value
 
@@ -760,7 +828,14 @@ the place or from what stands beside it. With neither, as in
 `let bit = 1 << n`, it is an `i32` like any other bare number.
 
 `sat` saturates one operation to the type bounds. Its operands must fit.
-It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`.
+It accepts `+ - *`, `sum`, negation, `abs`, conversions, `round` and `floor`, and of `unit64` also a
+quotient and a `sqrt`. A `fixed64` has no `sat` (`T019`). Around a formula of `unit64` it rounds that and stops at the
+ends of the type before the rest goes on: `a * sat(w * 3)` is at most twice `a` in magnitude.
+A quotient and a root round inside of a formula. Where the ranges let one lie past
+[-2, 2) it is [refused](../cases/refused/R007-unit64.puck) (`R007`), as is any quotient by a `unit64`
+that can be next to 0: an `else` is for the divisor 0 alone. `sat(w / u)` gives the end of the type
+[instead](../cases/unit64-ends.puck), and `fixed64(w) / fixed64(u)` the whole. What the place expects
+does not reach into that `sat`.
 
 `wrap` truncates a scalar integer result to the destination width or the
 widest operand. Inner arithmetic stays exact until another wrap or
@@ -856,8 +931,9 @@ The compiler needs that module among its inputs (`N004`) even though `hash` need
 Shaders cannot hash (`E003`).
 
 `rank(x)` returns a `u64` with the order of the type of `x`: `a < b` exactly when `rank(a) < rank(b)`. It takes integers of
-up to 64 bits, `fixed64`, `unit64`, `bool`, enums without payload, by their numbers, and open types. The least value of
-a signed type has rank 0. Wider integers, floats, flags, structs and views have none (`T011`): there a function
+up to 64 bits, `fixed32`, `fixed64`, `unit64`, `bool`, enums without payload, by their numbers, and open types. The least
+signed integer and the least `unit64` have rank 0, but not the least [`fixed64` or `fixed32`](arithmetic.md#3-integers).
+Wider integers, floats, flags, structs and views have none (`T011`): there a function
 needs a rule, which it can [take as a block](#a-block-that-a-call-can-leave-out). Shaders have no `rank` (`E003`).
 
 For a table of 2^k slots take the highest k bits. Only the high 32 bits are mixed.
@@ -908,9 +984,8 @@ const largest: u32 = {
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
-  Unequal fixed lengths give `R011`. For a variable length or more than
-  [32 bytes](../src/compiler/checker/wordwise.puck), comparison needs
-  `Views.equal` from std even without an import.
+  Unequal fixed lengths give `R011`. The compiler [may call](../src/compiler/checker/alike.puck)
+  `Views.equal` from std for this, so that module has to be among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
   can differ in length across rows. Such a list can be [another
@@ -942,8 +1017,7 @@ and repeats across ticks and blocks. Receiver scripts use
 `next_random` with [separate counters](arithmetic.md#4-random-draws)
 for per-tick draws.
 
-Use one form per source. In [`T042`](../explain/says.txt), `next` means
-`next_random` and `draw` means `random_at`. Only `begin`, `tick` and scripts draw
+Use one form per source (`T042`). Only `begin`, `tick` and scripts draw
 (`E005`). A rename with `from` keeps the oldest name and thus the stream.
 Within a block the checker rejects possible index collisions (`R019`).
 It tracks linear combinations of constants and loop counters, treating
@@ -958,12 +1032,25 @@ Node entries must list all transitive raw modules and platform implementations i
 
 ### Memory and processors
 
-- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each; entire x86-64 frame must fit signed 32-bit bytes).
-- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`.
+- `ptr` converts to/from `u64`; `null` is 0. `p + n` and `p - n` move by `n` bytes (any integer type). `stack(64)` allocates a zeroed buffer (1 MiB max each, at most 64 in a function, `R013`; entire x86-64 frame must fit signed 32-bit bytes).
+- `Seat(p)` views struct at `p`; `address(w.name)` takes member address; `size(Seat)` returns [layout byte size](layout.md#2-sizes-and-alignment); the declaration `cell context` makes a [data cell](abi.md#7-the-data-import-cell), whose address is `address(context)`. It has 64 bytes, and what a function reads, writes or shows [from that address](../cases/refused/E020-cells.puck) ends within them (`E020`). Of an address that comes from a parameter, a `var` or memory the checker does not know this.
 - `atomic_exchange(u64, p, x)`, `atomic_add(u32, p, x)`, and `atomic_compare_exchange(u64, at = p, expected = e, value = x)` follow [PIR atomics](pir.md#34-words-that-threads-share).
+- `load_acquire(u32, p)` reads and `store_release(u32, p, x)` writes a word that threads share: an aligned `u8`, `u16`, `u32` or `u64`, or an enum or flags stored in one (`T024`). A writer fills its data with plain stores and then says so with `store_release` of one word; a reader that finds this with `load_acquire` sees the data behind it. [PIR](pir.md#34-words-that-threads-share) has what each step promises: a store with a load behind it that has to come later needs an atomic step. Both are `raw` only and make the function `node`.
 - `u32x4` loads/stores 16 unaligned little-endian bytes; operators and `bswap` are lane-wise.
 - CPU `u64x4` supports load/store, `+`, `^`, `&`, `|`, `~`, constant shifts, `clamp`, broadcast (`u64x4(n)`), lanes in another order (`(v.y, v.x, v.w, v.z)`) or cast one by one, and `*` (both inputs proved `< 2³²` per lane). Calls using `u64x4` must inline.
-Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const pad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
+`keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
+
+`erase(&v)` writes zeros over all that a view shows, in any module, and no pass leaves them out, whoever reads them
+afterwards. A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
+`reveal(x)` gives a secret as a public value, a whole number of up to 64 bits, a truth value or a view of whole numbers.
+It stays a call in the machine code, so each place where a secret becomes public can be found there.
+
+`pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`. In the interpreter and in WebAssembly [no time passes](pir.md#36-steps-not-every-processor-has).
+
+`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. The interpreter and a page of the web give 0.
+
+`core_cycles()` reads in the same way the counter of the cycles that the core ran (APERF, by `rdpru`), which a processor of AMD has from Zen 2 on: guard it with CPUID leaf 8000_0008h, `ebx` bit 4, since it faults elsewhere. Where the clock of a core slows down or speeds up, the time-stamp counter goes on as before and this one follows the core, so it tells what the core did and not how long that took.
+Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
 
 ### Foreign calls
 
@@ -1012,7 +1099,7 @@ State arrays `[T; N]` may nest and hold structs; arrays and structs containing t
 - Members may have [scripts](#scripts), hold arrays (making them non-copyable refs invalidated by removal or owner-input calls), and hold nested populations (one level deep, no scripts in inner members, `T048`).
 - Structs in state may hold populations (`Camp.army.Id`, `of: &Camp.army`; non-copyable whole, reset via `camps[i] = Camp()`; members may have scripts). Local populations (`var units: [Unit; ..=8]`) live on the stack with private ID type and no scripts (`T048`).
 - Functions accept populations by field name (`of: flock`, `of: &flock`). Handed blocks cannot add/remove in passed populations (`T036`).
-- Capacity is at most 131,072. Members cannot contain views. Cross-world
+- Capacity is at most 1,048,576. Members cannot contain views. Cross-world
   questions zero world-local IDs such as `Pond.fish.Id`.
 - See [pool migration](layout.md#3-pools-handles-generations) for resizing.
   `migrate` permits `add`, `remove`, `&flock[id]` and whole-population moves
@@ -1029,12 +1116,12 @@ for the additional `saves` pool.
 ## 8. Worlds
 
 Worlds and nodes share a namespace. A world declares a tick rate dividing 50,400, seats, module instances, and a [budget](budget.md).
-An instance is the name of a module with its inputs in parentheses, `Ferry(helm = pad)`, or `Lamps()` without any.
-Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = pad)`; rename with `from` to preserve state.
-`begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#4-one-tick-in-order).
+An instance is the name of a module with its inputs in parentheses, `Ferry(helm = gamepad)`, or `Lamps()` without any.
+Bind inputs by name; give repeated instances distinct names, as in `left: Lamp(on = gamepad)`; rename with `from` to preserve state.
+`begin` and `tick` see state, inputs, and constants; writes persist immediately. See [tick order](plan.md#5-one-tick-in-order).
 
-**For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over`, `mail`,
-`commands`, `feel` and more
+**For the machine.** The machine that shows a world reads what this exports as `sound`, `mouse`, `over`, `datagrams`,
+`commands`, `haptics` and more
 ([types and meaning](input.md#8-what-a-world-asks-of-the-machine), `W018`).
 
 **Owner inputs.** `input keys: Keys` binds an earlier instance. With
@@ -1051,9 +1138,14 @@ the declared range. Lengths, ranges and constants cannot depend on the input. No
 ### Data
 
 `data book` in a world binds the input `book: [u8]` of an instance (`Reader(book = book)`) to a file or words that the
-player gives, such as a level or a font. It is read-only and the same on every tick, and empty if nothing is given.
-[Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
-of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
+player gives, such as a level or a font. It is read-only and empty if nothing is given. It stays the same while a run
+lasts, and the next run can be given something else. [Tick inputs](input.md#2-tickinput) name it by its digest, so a
+replay needs the same bytes, and [is refused without them](input.md#data-of-a-replay). State cannot hold a view of it.
+Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
+
+An element of data is a number of which every bit pattern is a value: `u8` or `i8`, and no `bool` or
+`u8 in 0..=3` ([`T031`](../cases/refused/T031-data.puck)). A [plan](plan.md) has no layout for data, so nothing
+holds the bytes to a range where they arrive. Ask in the tick: `if c < 4 { ... }`.
 
 ### Scripts
 
@@ -1073,6 +1165,8 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - `where` clauses are proved at start and known until the first `wait` (pre-edit scripts breaking a tightened `where` do not start).
 - `wait n` suspends for `n` ticks (`n >= 1`). `wait n seconds` rounds to the
   nearest tick, ties up, with a minimum of one tick (60 Hz in examples).
+  A module does not know its rate, so seconds are checked at 50,400 ticks each: they go up to 85,217, less than
+  a day (`R015`). Ticks go up to 4,294,967,295.
   `wait until c` starts testing next tick.
 - `knock(at = 2)` (or `own.knock(...)` in `&State` fn) schedules start after this tick's `tick` block (or next tick if the turn of `knock` is over). Restarting resets it. `begin` may start scripts. Nothing else starts one, and the check remarks on a script that its module never starts (`E018`).
 - Due scripts run after `tick` (even on early return) in declaration order. `knock.stop()` stops externally; `return` stops internally. Scripts cannot start/stop themselves except population-member scripts (`E016`).
@@ -1099,7 +1193,7 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - One instance runs at a time. The wait point, deadline and live locals
   contribute to the state hash and survive saves and replay. Those locals need declared types (`A013`) and
   cannot hold views or references. State proofs expire across a wait.
-  Loop bounds count iterations per tick. Only scripts wait (`E015`),
+  Loop bounds count iterations per tick. A script has at most 254 waits (`R013`). Only scripts wait (`E015`),
   outside callees, `else`, population loops and handed blocks.
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
@@ -1143,7 +1237,7 @@ before [sleep](input.md#a-world-for-each-key).
 
 **Transfer.** [Meadow](../worlds/meadow/meadow.puck) freezes an object
 while waiting and drops it only on [acceptance](input.md#handing-a-thing-over).
-With `seat pads from enter`, a question can [bring a player](input.md#players-who-go-over).
+With `seat gamepads from enter`, a question can [bring a player](input.md#players-who-go-over).
 Seat and port lengths must match. The result is `bool` or `T?` (`W017`).
 
 **Edits.** `export fish = Tide.cast from cast` preserves asker IDs.
@@ -1231,7 +1325,8 @@ represent a valid `T` (`A003`), so a view starts empty even inside a struct.
 Stored views must outlive the function (`E011`). See [lifetimes](#proofs-and-lifetimes)
 for how calls retain them.
 
-`room([T; n], &source, old)` resizes a view from the same source. It keeps
+`room([T; n], &source, old)` resizes a view from the same source. `old` has to be the whole view
+that this gave, and neither a part of it nor other memory, such as a `stack` array. It keeps
 the common prefix and zeros any new tail. Zero length frees the view.
 Failure leaves `old` intact. A source that [gives its memory back](#functions-that-give-memory-back)
 ends every view of it.
@@ -1259,7 +1354,9 @@ Where no place says a type, as for [an operand](../cases/else-as-an-operand.puck
 operands takes `y` where the sum fits no `i8`. The type of `n` does not count, nor that of what a call takes.
 Operators without exact width need their operands in their type, so `(a + b) ^ c else 0` gives 0 if `a + b` does not fit.
 
-If a `match` or an `if ... then ... else` stands before `else`, as all of the value or
+An `if ... then ... else` is put in brackets before an `else` with a value, since the two could be read in two ways
+(`S010`): `(if a then b else c) else d` is for both ways, and `if a then b else (c else d)` for the last one.
+If a `match` or such an `if` stands before `else`, as all of the value or
 [as a part of it](../cases/else-behind-a-match.puck), the `else` is for the value that each arm or way ends in, to any
 depth. A number there is exact until the whole value has to fit, and whatever else fails there gives the fallback. That
 holds for what a `T?` can hold. In a view, a reference or a floating-point number each arm needs its own proof.
@@ -1295,14 +1392,19 @@ Beyond [ranges](#how-the-checker-infers-ranges), the checker tracks `a + k <= b`
 - Linear relations chain transitively and survive writes to intermediate names. Loop invariants hold if preserved across one iteration (including `break`/`continue` paths).
 - For `low <= high`, `low + (high - low) / 2` and nonnegative `(low + high) / 2` stay in `[low, high]` (and `< high` if `low < high`).
 - For `a, b >= 0`: `a / b`, `a % b`, `a >> n`, `a & b`, `a - b` are ≤ `a`; `a % b < b`; `(a & b) <= b`; `a / 2 < a` for `a > 0`; `(a * b) >> n <= b` when `a < 2ⁿ`.
-- Constant integer division obeys `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`; `>> 2` counts as `/ 4`).
+- For `x >= 0` and a constant `k > 0`: `k * (x / k) <= x` and leaves out less than `k`, so `x / 8 * 8..x` has at most 7 turns (`for k in 0..n / 64` proves `k * 64 + 64 <= n`, and `n < 64 * length(v)` that [`n / 64` is an index](../cases/quotients-below-lengths.puck) of `v`; `>> 2` counts as `/ 4`).
 - `let s = v[0..n]` gives `length(s) <= n` (slices keep length bounds for constant starts or same-base offsets like `v[n - 8..n]`). `wrap`/`sat` drop relations. `for` counters keep initial bounds inside the loop only.
 
 References and fixed-length views bind as parameters or inferred locals.
-Views can nest in structs within views. State, inputs, cells and foreign
-calls exclude views. [Constant tables](#built-ins) can supply static views.
+Views can nest in structs within views. State, cells, foreign calls and
+inputs exclude views, except an input that takes [data](#data) and what an array of a [port](#ports) shows.
+[Constant tables](#built-ins) can supply static views.
 
 Local buffers cannot escape through returns, stores or calls (`E011`).
+Memory that an [arena](../src/std/memory/arenas.puck) or a
+[buffer](../src/std/memory/buffers.puck) gives over such a buffer cannot either,
+and no allocator of a caller may be left over one. In a block that is not found:
+the memory counts as the function's until that returns.
 The checker follows each parameter and its nested views through calls,
 including cycles. It records which can reach a result, another parameter
 or room. A temporary list in `w.said(form = "$ of $", with = [a, b])`
@@ -1317,8 +1419,15 @@ the call, whatever the caller puts there behind it. What a function puts into a
 struct and gives back before it returns is over for its caller, and so is a
 view that it copies there from a place of the struct whose memory had ended.
 Memory that a function took counts from the call on: it ends with a reset to a
-mark from before the call, and not with one to a mark from behind it. A view
-that is copied onto itself, or elsewhere and back, stays the same view. In a
+mark from before the call, and not with one to a mark from behind it. What a
+block takes for a function that then goes back to a mark of its own ends in that
+call, and what the function was handed is over for it once a block gave that
+back. A view
+that is copied onto itself, or elsewhere and back, stays the same view. An
+element `all[k]` is known to be put back only by the reference that changed
+it: `let one = &all[k]`, then `one.text = new` and `one.text = was`
+([`E019`](../cases/refused/E019-put-back-by-number.puck)). A raw module answers
+for its numbers itself. In a
 loop a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
 finds in a struct counts as what the other functions of the module put there,
@@ -1353,11 +1462,32 @@ the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
 `puckc check` names each function where it let go of a view. It can lose track
-of a member, or of what lies more than two views deep in what a function is
-handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
-that to `check`.
-Nor does a [growing](../src/std/collections/growable.puck) list that moves end
-the views of its old block. An element that is put back into its list counts as
+of a member, or of what lies more than four views deep, or reach a limit on
+loops or calls. In what a function is handed, its callers tell places apart up to
+two views deep. What it puts further in counts as shown by the second view: when
+that memory ends, all that is reached by the second view is over
+([`E019`](../cases/refused/E019-deep-in-what-is-handed.puck)). `link`, `compose` and
+`run` leave that to `check`.
+A [growing](../src/std/collections/growable.puck) list ends the views of its old
+block where the struct around the source says in the default of that member that
+it [`frees`](../src/std/memory/memory.puck), as a
+[heap](../src/std/memory/heaps.puck) and a
+[buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
+`keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
+stay while the block grows. `room` with an old view ends it for any source,
+unless the new count is proved to be no smaller than the old one: what a shorter
+block gives back can be another one's at once
+([`E019`](../cases/refused/E019-shrunk-blocks.puck)). That ends each view of the
+block, also where only a part of it was handed over, and of the blocks that it
+grew from or that grew from it, since these can lie in one place. A call that
+gives a block back or shortens it does the same
+([`E019`](../cases/refused/E019-shrunk-by-a-call.puck)). Where there was no
+memory, the old view stays. A copy of a source, as a supply has it, does what the
+source does that it was made of ([`E019`](../cases/refused/E019-grown-in-a-supply.puck)), also where
+another function made it, if both lie in one struct
+([`E019`](../cases/refused/E019-opened-elsewhere.puck)) or the caller hands over
+the supply itself. Nothing is refused behind a copy of a source that is not
+known. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
 known to be a mark ends nothing.
 
@@ -1429,7 +1559,8 @@ makes the same inputs on every machine:
   what the code names. An element of a view can be any number of its type.
 
 In each of them a struct's `where` holds, so do not ask for it again. If fewer than 32 can be
-made, the block fails (`X004`). Steps of the interpreter say what is quick, so coverage does not
+made, the block fails (`X004`), except where all that there are were tried.
+Steps of the interpreter say what is quick, so coverage does not
 hang on the speed of the machine. Where these run out, the machine code goes on alone, and for a
 block without any `check` says after how many inputs it stopped.
 [Machine trials](../src/compiler/trial_code.puck) run
@@ -1442,6 +1573,16 @@ where nothing lies in front of them. An access one byte outside is a fault there
 answer, and the block fails with its address, how far outside it is and the parameter. A buffer that the
 block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
 [Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
+
+A `property` whose parameters have numbers of a `secret` type says what its functions may not tell. For its first
+four inputs the machine code runs twice more, one instruction at a time: with the input, and with the same input but
+for its secrets, which are drawn anew, then all the same number, all the least and all the greatest of their type.
+The [two runs](../src/compiler/two_runs.puck) must take the same instructions, reach memory at the same addresses,
+and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A difference
+fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks accepted the
+code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view, nothing is
+compared. Neither the interpreter nor WebAssembly is tried this way, and `check` says how many blocks were.
+[A case](../cases/secrets-run-twice.puck) has such blocks.
 
 ### What is the same
 
@@ -1552,7 +1693,7 @@ change. For that the difference has to grow past the margin, which a small corre
 not do to a line that pays.
 
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
-`compose`, `serve` and `link`. That a line holds is [kept](../src/puckc/README.md#what-a-save-does-again)
+`compose`, `serve` and `link`. That a line holds is [cached](../src/puckc/README.md#what-a-save-does-again)
 until its code or that of something it calls changes, whatever the names and the comments say.
 It goes by the source alone. The limits
 count steps and gates, never time, so every machine makes the same code.
@@ -1560,7 +1701,8 @@ count steps and gates, never time, so every machine makes the same code.
 `puckc proofs` asks the same of the rules of the built-in operators, and then lists the
 lines with `=>` of the library. `puckc proofs <path>...` lists those of these sources and
 those that they use: for each version whether it was proved or tried, what both sides cost,
-and how many calls have the right side now or keep the left one.
+and how many calls have the right side now or keep the left one. Then it counts all calls of the
+functions with these lines and says [why each stays](../src/puckc/README.md) as it is.
 
 What a line gives is what the code as written gives. `why`, the checker in constants and
 the trial of blocks run that code, and the machine code has the right sides in it.
@@ -1620,7 +1762,8 @@ type that fits, which no numbers of one type can show. It can also ask what no c
 something else uses a part of the expression, or what is known of a value.
 
 - The names stand in brackets behind the name of the block, without a type. One with `: const` is
-  a constant. The left side has each name that the rest of the line uses.
+  a constant. There is room for 11 constants and 15 values in a block, whose lines can share them. The left side has
+  each name that the rest of the line uses.
 - What is made of constants alone is worked out exactly. A rule whose result does not fit its type
   does not hold there.
 - What an operator joins on the left side is of one type. The right side joins only what is of one
@@ -1721,6 +1864,6 @@ distinct names.
 
 - `puckc check --fix` applies only [edits marked `fix`](words.md#messages); `--json` outputs JSON Lines (one per remaining diagnostic after `--fix`).
 - `also` groups uses of a missing name. Dependent diagnostics are suppressed until earlier errors are fixed.
-- `puckc explain` lists diagnostics. Give a code or `code.case` to see a
-  [rejected program and correction](../explain/says.txt).
+- `puckc explain` lists the codes, each with its rule in a sentence. In a checkout, give a code or
+  `code.case` to see a [rejected program and its correction](../cases/README.md#explanations).
 - `// says` marks a [diagnostic case](../cases/README.md). `--fix` leaves it untouched.

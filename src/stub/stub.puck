@@ -4,32 +4,38 @@
 /// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
 /// mapped code and builds raw ABI structures.
 ///
-///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
-///       [--end low] [--owner <bond>]
-///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
+///       [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
+///       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
-/// many, taken as fast as they come. --cores limits the cores that a tick uses. --play replays a family from a
-/// recording with optional scheduled switches and checkpoint resume. --owner has the worlds saved and the run ended
-/// when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher digest)
-/// and --trial for staged trial runs.
+/// many, taken as fast as they come. --cores limits the cores that a tick uses. --replay plays a replay
+/// (`spec/input.md` §10): a text plays all of its worlds, and one in bytes a world alone, with optional scheduled
+/// switches and checkpoint resume. A replay in the store can go by its digest. --follow is for `puckc run`: it takes
+/// plans that nobody signed, and is refused where a server is known or the selector started this program. --owner has
+/// the worlds saved and the run ended when the program that started this one is gone ([Os.follow_owner]), and that one
+/// can ask for the console later. --console opens it at once ([Endpoint]). With --paused no world ticks until the
+/// console says so. The selector adds --selected (launcher digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module Stub takes Boots, Bytes, Cas, Cpu, Faults, Gates, Heads, Host, Http, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, Team, Terminal, Updates
+raw module Stub takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, LauncherPrograms, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, Team, Terminal, Updates, Codes, ImageStamps
+import ChannelDownloads
+import FileAccess
 import Os
 import Bytes
-import Cas
+import Codes
 import Cpu
-import Http
+import Endpoint
 import Plan
 import Map
 import Host
 import Saves
+import StoreLocks
+import StorePaths
 import Team
 import Pool
-import Pkm
 import Release
 import Replays
 import Sorts
@@ -51,10 +57,12 @@ enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfi
 struct Asked {
   server: [u8; 64] selected: [u8; 32] flags: u32 ticks: u64 frames: u64 cores: u32 owner: u64
   played: u32 in 0..=16 plays: [Replays.Play; 16]
+  replay: [u8; 32]     // The digest of a text that plays all worlds.
 }
 
-// The flag of an Asked that --trial sets, beside those of [Boots].
+// The flags of an Asked that --trial and --console set, beside those of [Boots].
 const trying: u32 = 0x10000
+const consoled: u32 = 0x20000
 
 entry(start: ptr) -> u32 {
   if Terminal.lacks() { return u32(Exit.refused) }
@@ -69,6 +77,10 @@ entry(start: ptr) -> u32 {
   let asked = stack(Asked)
   if not asked.read_asked() { return usage() }
   if asked.owner != 0 and not Os.follow_owner(bond = asked.owner) { unheard = "the end of what started it" }
+  if asked.flags & consoled != 0 { Terminal.turn_aside() }
+  if (asked.owner != 0 or asked.flags & consoled != 0) and not Endpoint.begin(asked.flags & consoled != 0) {
+    unheard = "who asks for the console"
+  }
   let trial = asked.flags & trying != 0
   return ended(code = asked.launch(trial = trial, unheard = unheard), trial = trial)
 }
@@ -82,9 +94,9 @@ fn ended(code: u32, trial: bool) -> u32 {
 fn usage() -> u32 {
   Terminal.say(
     text = """
-    puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
-      [--end low] [--owner <bond>]
-      [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+    puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
+      [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
+      [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
   )
@@ -96,12 +108,14 @@ fn first_install() -> u32 {
   let channel = Terminal.argument(index = 4, to = stack([u8; 1024])) else { return usage() }
   let digest = Terminal.argument(index = 5, to = stack([u8; 1024])) else { return usage() }
   let own = stack([u8; 32])
-  if not Http.is_server(text = server) or not Texts.read_hex(text = digest, to = own) { return usage() }
-  if not Http.is_channel(text = channel) {
+  if not ChannelDownloads.is_server_address(text = server) or not Texts.read_hex(text = digest, to = own) {
+    return usage()
+  }
+  if not ChannelDownloads.is_channel_name(text = channel) {
     Terminal.say(text = "refused REL05\n")
     return u32(Exit.refused)
   }
-  Http.set_server(at = address(server))
+  ChannelDownloads.set_server(at = address(server))
   let good = Terminal.enter(create = true, who = "the launcher's first install")
       and Updates.install(channel = channel, own = own)
   return u32(if good then Exit.good else Exit.refused)
@@ -117,10 +131,12 @@ fn read_asked(to: &Asked) -> bool {
     let word = Terminal.argument(index = i, to = words) else { return false }
     let at = i
     wrap(i += 1)
-    let flag = if word == "--record" then Boots.recording
+    let flag = if word == "--record" then Boots.records
         else if word == "--follow" then Boots.following
         else if word == "--network" then Boots.networked
         else if word == "--beside" then Boots.beside
+        else if word == "--paused" then Boots.paused
+        else if word == "--console" then consoled
         else if word == "--trial" then trying
         else 0
     if flag != 0 {
@@ -128,19 +144,18 @@ fn read_asked(to: &Asked) -> bool {
       to.flags = to.flags | flag
       continue
     }
-    if at == 3 and Http.is_server(text = word) {
+    if at == 3 and ChannelDownloads.is_server_address(text = word) {
       Views.copy(to = to.server, from = word) else { return false }
       continue
     }
     let value = Terminal.argument(index = i, to = values) else { return false }
     wrap(i += 1)
-    let play = word == "--play"
-    if play or word == "--switch" {
+    if word == "--replay" {
+      if not add_play(path = value, to = &to) { return false }
+    } else if word == "--switch" {
       let name = Terminal.argument(index = i, to = names) else { return false }
       wrap(i += 1)
-      let good = if play then add_play(family = value, recording = name, to = &to)
-          else add_switch(tick = value, plan = name, to = &to)
-      if not good { return false }
+      if not add_switch(tick = value, plan = name, to = &to) { return false }
     } else if not set_option(word = word, value = value, to = &to) {
       return false
     }
@@ -148,17 +163,41 @@ fn read_asked(to: &Asked) -> bool {
   return to.flags & trying == 0 or not Views.is_zero(of = to.selected)
 }
 
-fn add_play(family: [u8], recording: [u8], to: &Asked) -> bool {
+fn add_play(path: [u8], to: &Asked) -> bool {
   let at = to.played
-  if at >= 16 or length(family) == 0 or length(family) > 64 { return false }
-  let play = &to.plays[at]
-  Views.copy(to = play.family, from = family)
-  if Replays.has_family(plays = &to.plays[0..at], family = play.family) { return false }
+  if at >= 16 or length(path) == 0 or length(path) > 1023 { return false }
+  Views.copy(to = to.plays[at].path, from = path)
   to.played = at + 1
-  return Texts.read_hex(text = recording, to = play.recording)
+  return true
 }
 
-// Adds a switch to the last --play. The ticks have to rise.
+// Reads the replays. Those in bytes stay in [asked.plays]. A text plays all worlds, so it is the only replay then.
+fn open_replays(asked: &Asked) -> bool {
+  for i in 0..asked.played {
+    let play = &asked.plays[i]
+    match play.open() {
+      none { return false }
+      bytes {
+        if not Replays.has_family(plays = &asked.plays[0..i], family = play.family) { continue }
+        Terminal.say(text = "refused: two replays are of worlds of one family\n")
+        return false
+      }
+      text {
+        if asked.played != 1 or play.switches != 0 or not Views.is_zero(of = play.from) {
+          Terminal.say(
+            text = "refused: a replay as a text plays all worlds from their first tick, so nothing goes beside it\n",
+          )
+          return false
+        }
+        asked.replay = play.replay
+      }
+    }
+  }
+  if not Views.is_zero(of = asked.replay) { asked.played = 0 }
+  return true
+}
+
+// Adds a switch to the last --replay. The ticks have to rise.
 fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   let play = &to.plays[wrap(to.played - 1)] else { return false }
   let k = play.switches
@@ -169,7 +208,7 @@ fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   return Texts.read_hex(text = plan, to = next.plan)
 }
 
-// Takes an option with one value. Each but --end is taken once, --from once for each --play.
+// Takes an option with one value. Each but --end is taken once, --from once for each --replay.
 fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
   if word == "--selected" { return Views.is_zero(of = to.selected) and read_name(text = value, to = to.selected) }
   if word == "--end" and value == "low" {
@@ -204,6 +243,8 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 // Launch parameters and world rows assembled for the boot record, in pages of its own.
 struct Launch {
   flags: u32 ticks: u64 frames: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
+  code: [u8; 32]       // The digest of the code table of the node.
+  replay: [u8; 32]
   worlds: u32 in 0..=Boots.worlds_most rows: [Boots.Entry; Boots.worlds_most]
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
@@ -220,9 +261,16 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
-  Http.set_server(at = address(asked.server))
+  let is_installed = not Views.is_zero(of = asked.server) or not Views.is_zero(of = asked.selected)
+  if is_installed and asked.flags & Boots.following != 0 {
+    return refused(
+      text = "refused: --follow is for `puckc run`, whose store has no server: it takes plans that nobody signed\n",
+      plain = "",
+    )
+  }
+  ChannelDownloads.set_server(at = address(asked.server))
   // A trial runs the release it was staged with rather than updating to a newer channel head.
-  if length(Http.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
+  if length(ChannelDownloads.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
     return u32(Exit.restart)
   }
   let found = r.read()
@@ -230,7 +278,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   let pages = Os.reserve(bytes = size(Launch))
   if pages == null { return refused(text = "refused: the launch's pages\n", plain = Terminal.no_memory) }
   let l = &Launch(pages)
-  l.flags = asked.flags & ~trying
+  l.flags = asked.flags & ~(trying | consoled)
   l.ticks = asked.ticks
   l.frames = asked.frames
   l.manifest = r.manifest
@@ -249,14 +297,18 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   Team.limit(cores = asked.cores)
   let accepted = stack(Texts.Cursor)
-  if Http.open(name = l.manifest, most = Http.text_most, to = &accepted) != .got {
+  if ChannelDownloads.open_or_download(name = l.manifest, most = ChannelDownloads.text_most, to = &accepted) != .got {
     return refused(
       text = "refused PKM20: the accepted manifest is not in the store, verified\n",
       plain = Terminal.no_files,
     )
   }
+  let follows = asked.flags & Boots.following != 0
+  if not Codes.take_release(text = accepted.rest, name = address(l.manifest), follows = follows) {
+    Terminal.say_failure(text = "the store could not keep which rules belong to which plan", after = "\n")
+  }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
-  Cas.drop(file = accepted.rest)
+  FileAccess.drop(file = accepted.rest)
   return if ready == .good then l.run_node(&asked.plays) else u32(ready)
 }
 
@@ -283,29 +335,60 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
     return .refused
   }
   // Validate replays before modifying the index.
+  let follows = asked.flags & Boots.following != 0
+  if not open_replays(asked = &asked) {
+    Terminal.explain(text = no_replay)
+    return .refused
+  }
+  l.replay = asked.replay
   let plays = &asked.plays[0..asked.played]
-  for i in 0..asked.played {
-    if not Replays.world(text = text, play = &asked.plays[i], to = &l.rows[i]) {
-      Terminal.explain(text = "That recording cannot be played here.\n")
+  if asked.played != 0 or (not Views.is_zero(of = l.replay) and not follows) {
+    // The worlds that are played here, and their saves, have nothing to do with a replay in bytes, or with one that
+    // somebody watches: it plays apart. An author has a text play the worlds of his store.
+    if not follows and asked.flags & Boots.records != 0 {
+      Terminal.say(
+        text = "refused: whoever watches a replay keeps nothing of it, so --record does not go with --replay\n",
+      )
       return .refused
     }
+    l.worlds = asked.played
+    var good = true
+    for i in 0..asked.played {
+      good = good and Replays.world(text = text, play = &asked.plays[i], followed = follows, to = &l.rows[i])
+    }
+    if asked.played == 0 { l.worlds = Replays.worlds(text = text, name = l.replay, to = &l.rows) }
+    if not good or l.worlds == 0 {
+      Terminal.explain(text = no_replay)
+      return .refused
+    }
+    l.flags = l.flags | Boots.apart
+    let resumes = any(for i in 0..l.worlds { not Views.is_zero(of = l.rows[i].newer) })
+    l.reason = if asked.flags & trying != 0 or resumes then 2 else 1
+    l.sort_rows()
+    return .good
   }
-  l.worlds = asked.played
-  // Every non-replayed world family in the release has its entry in the index before the node starts.
+  // Every world family in the release has its entry in the index before the node starts.
   let lasting = stack(Installs.List)
-  if not Updates.give_worlds(text = text, plays = &plays, after = "\n", to = &lasting) { return .refused }
-  let taken = l.take_worlds(worlds = lasting.worlds, text = text, plays = &plays)
+  if not Updates.give_worlds(text = text, after = "\n", to = &lasting) { return .refused }
+  let taken = l.take_worlds(worlds = lasting.worlds, text = text)
   lasting.drop()
   if taken != .good { return taken }
-  if not l.take_saves(played = asked.played, text = text, plays = &plays) { return .refused }
+  if not l.take_saves(text = text) { return .refused }
   let resumes = any(for i in 0..l.worlds { not Views.is_zero(of = l.rows[i].newer) })
   l.reason = if asked.flags & trying != 0 or resumes then 2 else 1
+  l.sort_rows()
+  return .good
+}
+
+const no_replay: [u8] = "That replay cannot be played here.\n"
+
+// The boot record has its worlds by their names.
+fn sort_rows(l: &Launch) {
   for i in 0..l.worlds { l.order[i] = i }
   let spare = stack([u32 in 0..Boots.worlds_most; Boots.worlds_most])
   Sorts.sort(items = &l.order[0..l.worlds], room = spare, less = (a, b) {
     l.rows[a].identity.is_less(&l.rows[b].identity)
   })
-  return .good
 }
 
 // Appends a row for the world of, or logs that the node has no place for it.
@@ -328,19 +411,18 @@ fn add_row(l: &Launch, of: &Installs.World, plan: [u8; 32]) -> bool {
   return true
 }
 
-// Locks and appends every non-replayed world that runs by itself and that the release manifest supports.
-fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8], plays: &[Replays.Play]) -> Exit {
+// Locks and appends every world that runs by itself and that the release manifest supports.
+fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8]) -> Exit {
   var elsewhere = false
-  let until = Cas.waits_until()
+  let until = FileAccess.waits_until()
   let id = stack([u8; 32])
   let plan = stack([u8; 32])
   for i in 0..length(worlds) {
     let of = &worlds[i].identity
-    if Replays.has_family(plays = &plays, family = of.family) { continue }
     let family = Identities.family(of = &of)
     if not Release.plan_of(text = text, kind = "world", name = family, plan = plan) { continue }
     of.world_id(id)
-    match Cas.take_world(id = id, until = until) {
+    match StoreLocks.take_world(id = id, until = until) {
       taken { }
       busy {
         say_world(
@@ -368,12 +450,12 @@ fn take_worlds(l: &Launch, worlds: &[Installs.World], text: [u8], plays: &[Repla
 
 // Reads the checkpoints of the taken worlds, and appends the worlds that their questions started, and those of these in
 // turn. Whoever has the lock of a world has also what it started. This comes after the locks, so that the latest save
-// from a prior owner is observed. A replayed world starts its own.
-fn take_saves(l: &Launch, played: u32, text: [u8], plays: &[Replays.Play]) -> bool {
+// from a prior owner is observed.
+fn take_saves(l: &Launch, text: [u8]) -> bool {
   let name = stack(Installs.Name)
   let plan = stack([u8; 32])
   let entry = stack(Installs.World)
-  for by in played..Boots.worlds_most {
+  for by in 0..Boots.worlds_most {
     if by >= l.worlds { break }
     let row = &l.rows[by]
     row.identity.world_id(name.id)
@@ -389,13 +471,7 @@ fn take_saves(l: &Launch, played: u32, text: [u8], plays: &[Replays.Play]) -> bo
     let worlds = started.worlds
     for i in 0..length(worlds) {
       let one = &worlds[i]
-      if Replays.has_family(plays = &plays, family = one.identity.family)
-          or not Release.plan_of(
-            text = text,
-            kind = "world",
-            name = Identities.family(of = &one.identity),
-            plan = plan,
-          ) {
+      if not Release.plan_of(text = text, kind = "world", name = Identities.family(of = &one.identity), plan = plan) {
         continue
       }
       let _ = l.add_row(of = &one, plan = plan)
@@ -437,6 +513,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.flags = l.flags
   b.ticks = l.ticks
   b.frames = l.frames
+  b.replay = l.replay
   for i in 0..count {
     let row = &l.rows[l.order[i]]
     let entry = &b.entries()[i] else { break }
@@ -456,9 +533,9 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
 // Reads which data the worlds of this store are given (`spec/release.md` §4): the file `data` has a line for each, with
 // its name and the digest of the object with its bytes. Returns how many there are, none without the file.
 fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_most {
-  let path = Cas.path_of(after = "/data", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/data", name = "", out = stack([u8; 1024]))
   let file = stack(Texts.Cursor)
-  if Cas.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
+  if FileAccess.read_file(path = path, most = 65536, to = &file) != .good { return 0 }
   var count: u32 in 0..=Boots.given_most = 0
   var left = file.rest
   for turn in 0..1024 {
@@ -473,14 +550,16 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
     Views.copy(to = one.name, from = line[0..blank]) else { continue }
     if Texts.read_hex(text = line[blank + 1..], to = one.digest) { count += 1 }
   }
-  Cas.drop(file = file.rest)
+  FileAccess.drop(file = file.rest)
   return count
 }
 
 // Runs the node and handles hot swaps: closes gates and parks workers (Host.swap_begin), maps the new plan, switches
 // execution (Host.swap_end), and only then unmaps the previous plan.
 fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
-  let host = Host.table(directory = address(Cas.root()))
+  let host = Host.table(directory = address(StorePaths.root()))
+  // The node runs its ticks on this thread, and gets others for the rest.
+  Os.name_thread(name = "ticks")
   if host == null { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }
   // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md` §6).
   var arena = null
@@ -523,7 +602,13 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
     let result = run(at = target, host = host, arena = block, boot = record)
     Os.release(at = record)
     if result != 1 {
+      Endpoint.finish()
       Saves.settle()
+      if l.ticks != 0 {
+        let w = stack(Texts.Writer(to = stack([u8; 2048])))
+        Team.tell(w = &w)
+        if w.used != 0 { Terminal.say_written(w = &w) }
+      }
       Os.quit_ended()
       let line = Host.last_line()
       if result == u32(Exit.unfit) { Terminal.because(plain = "", line = line) }
@@ -551,48 +636,33 @@ fn explain_node(line: [u8]) {
 
 // Loads, validates, and maps the node plan named by l.node; returns null after logging any refusal.
 fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
-  let opened = stack(Texts.Cursor)
-  if Http.open(name = l.node, most = Http.object_most, to = &opened) != .got {
+  if Codes.find(kind = "node", family = Os.system, plan = l.node, to = l.code) != .got {
     Terminal.say_name(
-      before = "refused PKM20: the node plan ",
+      before = "refused PKM20: the release gives no code table of the node plan ",
       name = l.node,
-      after = " is not in the store, verified\n",
+      after = "\n",
     )
     Terminal.explain(text = Terminal.no_files)
     return null
   }
-  var read = Plan.read(file = opened.rest, platform = Os.platform, plan = &plan)
-  if read == .good and not plan.node { read = .elsewhere }
-  if read != .good {
-    Terminal.say_number(
-      before = "refused: the node plan is not one this platform runs (",
-      number = u32(read),
-      after = ")\n",
-    )
-    return null
-  }
-  // Reserve the process-wide code pool from the first node plan before mapping any images.
-  if plan.code_pool == 0 or not Pool.init(bytes = plan.code_pool) {
-    Terminal.say(text = "refused: the node plan declares no code pool, or the OS refused it\n")
-    return null
-  }
   let mapping = stack(8)
-  let refusal = Host.map_code(file = opened.rest, plan = &plan, out = mapping)
+  var refusal = Host.open_table(name = l.code, plan = &plan)
+  if refusal == .none {
+    // Reserve the process-wide code pool from the first node plan before mapping any images.
+    let has_pool = plan.node and plan.code_pool != 0 and Pool.init(bytes = plan.code_pool)
+    if not has_pool {
+      Terminal.say(text = "refused: the node plan is none, declares no code pool, or the OS refused it\n")
+      Host.drop_files(plan = &plan)
+      return null
+    }
+    refusal = Host.map_code(plan = &plan, out = mapping)
+  }
   let code = u32(refusal)
   if refusal == .none { return load(ptr, mapping) }
   if refusal == .pages {
     Terminal.refuse(text = "refused: the OS refused the map's pages\n", plain = Terminal.no_memory)
   } else if refusal == .full {
-    Terminal.say_number(
-      before = "refused BUD04: the code pool has no room for the plan's code: ",
-      number = Pool.in_use(),
-      after = " of its ",
-    )
-    Terminal.say_number(
-      before = "",
-      number = Pool.size(),
-      after = " bytes are in use; retire a plan the node no longer uses, or raise the node's code pool\n",
-    )
+    Map.say_full()
   } else {
     Terminal.say_number(before = if code < 10 then "refused PKM0" else "refused PKM", number = code, after = "\n")
   }

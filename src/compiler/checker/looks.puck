@@ -172,6 +172,7 @@ export positional fn at(
     mode = want.mode,
     exact = want.exact,
     is_aside = want.is_aside,
+    yields = want.yields,
     spreads = c.spreads,
     weighs = c.weighs,
     chooses = c.chooses,

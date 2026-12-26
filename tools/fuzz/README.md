@@ -2,25 +2,28 @@
 
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
-It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too.
+It starts `puckc` through the [stub](../../src/stub/README.md). With `--web` that runs each program as WebAssembly too, and
+with `--passes` what the [passes](../../src/puckc/README.md) make of it in the interpreter.
+With `--invited` their code has the copies that the [price model](../../src/compiler/invited.puck) puts in the place of
+calls, as a linked program has it. Without it nothing tries those, so take it before a merge.
 
-    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web]] [--out <dir>] [--shrink [--tries <n>]]
+    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
 | `structs` | Copy, change, swap, choose and lend whole structs of many shapes, in rows, optional and in enums |
 | `blocks` | Hand large structs through functions of this and another module that leave the type open |
 | `turns` | Carry three or four large structs through loops, with swaps, moves by one member, branches and calls |
-| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, flags, and shifts by unknown counts |
+| `machines` | Interpret the code of small machines: a `match` with up to 100 arms over an enum or numbers in a loop, or a chain of as many questions, a number for each operation by a second `match` or a table of functions, an operation that a table of constants has, questions that ask in turns for that and for the number itself or for what another table has, flags, and shifts by unknown counts |
 | `bitops` | Set, clear and ask single bits, and cut masks and fields, of 8 to 256 bits |
 | `pressed` | Shift wide numbers often in loops, so that registers are short |
 | `checked` | Add, subtract and multiply numbers of 8 to 128 bits that may not fit their type, also in the arms of a `match` or the ways of an `if` with one `else` behind all |
 | `widecmp` | Compare wide numbers with each other and with constants |
 | `edges` | Ask whole and fixed-point numbers at the ends of the ranges that they have, one question behind the other, in branches and loops |
 | `choices` | Have a `match` or an `if` inside sums and products, whose ways can fail, with one `else` around it all. Each says the same in both spellings |
-| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. About one program in 9,000 is refused with `R016` |
-| `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`; read and store at places that a turn makes, such as `i % 7`, `(i >> 1) & 15` or `6 - i % 7`, from the same view, the other one or a row on the stack; take one of a few numbers by the lowest bits of the turn, such as `if (i & 3) == 1 then 5 else 9`. In half of them a `property` hands the same functions views at either end of a page |
-| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call |
+| `steps` | Work out exact formulas of `fixed64` and `unit64` that round once: quotients, roots, limits, choices, `round`, `floor`, `wrap`, vectors, loops over rows. The numbers lie between two steps and at the ends. A quotient or a root of `unit64` is written with `sat`, between numbers that keep it within its type, or plainly with no such numbers: `R007` is right there too, and else the whole number is. A formula of `unit64` also goes to a name with a type or without one, to `s += ...` or to an argument, and a formula of `fixed64` goes on with that: a written type stops at its ends, and for a name without one `R001` or the whole number is right. A formula of numbers is also written as a lane of one of pairs, by `.x`, `.y` or an index, and is the same number. About one program in 9,000 is refused with `R016`, or with `T032` where two conditions together prove that a divisor is not 0 |
+| `rows` | Go over views of 0 to 200 elements in larger buffers, and in one of seven programs of up to 2,400: look for something, count, copy and move, by loops of their own and by `Views`, `Lists`, `Queues` and `BitSets`; add, limit and multiply numbers with and without a sign, under one condition or two; shift and turn them by a count of their own, turn their bytes and bits round, halve sums, divide by constants, take roots, count the zeros in front, and fold a view by `&`, `\|` and `^`; read and store at places that a turn makes, such as `i % 7`, `(i >> 1) & 15` or `6 - i % 7`, from the same view, the other one or a row on the stack; take one of a few numbers by the lowest bits of the turn, such as `if (i & 3) == 1 then 5 else 9`; fill, add up and join rows of every other width, by low bits, by the nearest number of the type, or by a choice. In half of them a `property` hands the same functions views at either end of a page |
+| `shared` | Hand functions two references and three views that may lead to the same memory: read, write, copy, call and loop by both names, with stores on one side of a branch; write one place in each turn of a loop; read rows of the frame through a view that was chosen, joined, or given back by a call; read numbers of one width and write another over two parts of the same bytes. One in five asks an arena, a reserve or a heap for a block in place of another one, longer or shorter, and then [reads a view of the old one](roomprograms.puck): behind one that can be shorter the line says `E019`, and the check has to say so |
 | `fields` | Do one thing to all fields of a struct or to the words of a `u256`, or to all fields but one another way, by loops over up to 130 elements of rows that often lie over each other; a turn has up to three such statements, and a later one mostly reads what the one before it stored. Some numbers differ from field to field, and some structs hold each field below a limit of its own, which its type says or not. About one program in 2,500 is refused with `R011` |
 | `orders` | Do up to five things a turn, one after the other, to three rows of numbers or of structs, over up to 300 elements: store a whole element, one field or each field, some only where a number is odd, made of what the rows hold at that moment and of numbers, which can be another one in each field. Rows often lie over each other, and in some loops one goes back while the others go on |
 | `closing` | Go up with one count and down with another, of 8 to 64 bits, until they meet, over two rows that often lie over each other. They begin anywhere: at the ends of a row, around each other, at the ends of their type. The question adds something to one of them, and it and the steps go over an end by `wrap`, stay there by `sat`, or are plain |
@@ -51,6 +54,11 @@ change places while it works, so try the small program on the compiler that you 
 
 A change to a kind gives other programs for the same seed. Keep a program that found
 a fault as a file in [cases](../../cases), not as a seed and a number.
+For `rows` one more shape is such a change for every seed, since each program draws its
+first shape among all of them: the six for rows of two widths and the six for more of sets moved
+all seeds from before 27 December 2026. A program begins at one of the first 128 shapes, of which
+there are 118. Raise that limit in `draw_row` with the 129th, or the rest come only where none
+before them fits.
 
 ## Code that runs
 
@@ -218,6 +226,14 @@ In 6,000 programs `shared` finds these in [what a loop holds in a register](../.
 | A place is held though no turn may come to it | Seldom: 1, where a view has no memory |
 | A place is held though something reads or writes a part of it, or a limit of an index is taken for one less | No |
 
+Loops of [lanes](../../src/compiler/abreast.puck) over two rows of different widths have to ask whether these are apart.
+Of 553 that `shared` drew in 900 programs, 359 had lanes, and it finds these there:
+
+| Planted | Found |
+|---|---|
+| Each row ends as if its numbers were one byte wide | 8 in 900 |
+| The last number of a row does not count | Seldom: 1 in 3,900 |
+
 A function that gives its frame back too early reads below the stack pointer. What lies there is nearly always
 whole, so such a program gives what it should. It takes something that writes there: under a program that overwrites
 1 KiB below the stack pointer before each instruction, about one in 30 programs of `shared` was wrong with a compiler that
@@ -288,9 +304,14 @@ value as the machine code, since the steps were wrong already, so only a model c
 6,000 programs on that compiler about 440 stopped and 60 to 80 gave a wrong value.
 
 `steps` found that a choice with an `else` around it rounded each of its ways before the rest was worked
-out: `(if k == 0 then a / 2 else b / c) * 4 else 1` gave 8 steps for 3, not 6. It leaves out a constant beside
-a `unit64` behind a `fixed64`, as in `a * sqrt(w * 0.5)`: there the constant counts as a `fixed64`, and in
-`sqrt(w * 0.5) * a` it does not.
+out: `(if k == 0 then a / 2 else b / c) * 4 else 1` gave 8 steps for 3, not 6.
+
+In 750 programs `steps` finds 10 with a wrong value on a compiler in which a quotient or a root of `unit64`
+stops at 2 inside of a formula and nobody says so, and 19 that are refused on one in which the product in
+`a * sqrt(w * 9)` does not hear that its place expects a `fixed64`.
+In as many it finds 3 on one that takes a formula of `unit64` past the end of the type for a name
+without a type, one of them a lane. On one that rounds a lane where it is taken of a formula, and does
+not let the place say its type through it, it finds 6 with a wrong value and 3 that are refused.
 
 `steps` finds seven of ten mistakes in the rounding, in 6,000 programs:
 

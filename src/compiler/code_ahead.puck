@@ -1,16 +1,16 @@
-/// Makes the machine code of many functions at the same time. Each goes into the store as [Linker] keeps it, and so
-/// [Linker.link], which asks for one after the other, finds it there.
+/// Makes the machine code of many functions at the same time. Each goes into the cache as [Linker] puts it there, and
+/// so [Linker.link], which asks for one after the other, finds it there.
 raw module CodeAhead
 import Arenas
+import BuildCaches
 import Crews
 import Linker
 import Lists
 import Names
 import Pir
-import KeptStores
 import Supplies
 
-// A function whose code is wanted, the key for it, and once it is made what the store gets.
+// A function whose code is wanted, the key for it, and once it is made what the cache gets.
 struct Wanted { row: u32 steps: u32 key: [u8] text: [u8] = "" }
 
 // What the threads share: the module, whose names stay as they are meanwhile, and what is still to be made.
@@ -41,12 +41,12 @@ fn make_some(given: ptr) -> u32 {
   return 0
 }
 
-/// Makes the code of the functions of [m] that [l] will ask for and [store] does not have, if the crew of [l] has
+/// Makes the code of the functions of [m] that [l] will ask for and [cache] does not have, if the crew of [l] has
 /// threads and there is enough for them to do. Whatever cannot be made here [Linker.link] makes, and says what is
 /// wrong.
-export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &KeptStores.Store) {
+export positional fn run(l: &Linker.Linker, m: &Pir.Module, cache: &BuildCaches.Cache) {
   let crew = l.crew
-  if crew.call == 0 or crew.cores <= 1 or not store.is_open or store.proves { return }
+  if crew.call == 0 or crew.cores <= 1 or not cache.is_open or cache.verifies { return }
   Linker.prepare(&l, &m)
   let wanted = stack(Lists.List(Wanted))
   // Two versions can come out the same.
@@ -54,7 +54,7 @@ export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &KeptStores.S
   var steps: u64 = 0
   for row in 0..m.functions.count {
     let key = Linker.key_ahead(&l, &m, row)
-    if key == "" or store.find(key) != "" { continue }
+    if key == "" or cache.find(key) != "" { continue }
     if keys.number(key, &l.room.from) != wanted.count { continue }
     let count = (m.functions.get(row) else Pir.Function()).steps.count
     steps = sat(steps + count)
@@ -87,7 +87,7 @@ export positional fn run(l: &Linker.Linker, m: &Pir.Module, store: &KeptStores.S
   Crews.try_run(crew, address(make_some), all.used())
   for one in wanted.used() {
     if one.text == "" { continue }
-    store.put(one.key, one.text)
+    cache.put(one.key, one.text)
     Linker.note_ahead(&l, one.row)
   }
   for at in all.used() { view_from_pointer(&[Coder], ptr(at), 1)[0].arena.close() }

@@ -1,2 +1,2 @@
 module Lift
-fn up(height: fixed64, on: bool) -> fixed64 { return height + on }
+fn up(height: fixed64, on: bool) -> fixed64 { return height + on }  // says T006

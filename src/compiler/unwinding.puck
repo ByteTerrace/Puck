@@ -92,7 +92,7 @@ positional fn put_info(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step], 
       r.push_all(&codes, [at, 8 | (step.register << 4), u8((bytes / 16) & 0xFF), u8(((bytes / 16) >> 8) & 0xFF)])
     }
   }
-  let last = if count == 0 then 0 else behind[count - 1] else 0
+  let last = if count == 0 then 0 else (behind[count - 1] else 0)
   r.push_all(&to, [1, last, u8((codes.count / 2) & 0xFF), 0])
   r.push_all(&to, codes.used())
   if to.count % 4 != 0 { r.push_all(&to, [0, 0]) }

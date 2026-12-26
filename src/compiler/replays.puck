@@ -1,5 +1,6 @@
 /// Plays the ticks of a world again, in the interpreter, as the node played them: from its start or from a save, and
-/// with the inputs of a recording if there is one. [explain] then tells where a byte of its state got what it holds.
+/// with the inputs of a replay in bytes if there is one. [explain] then tells where a byte of its state got what it
+/// holds.
 ///
 ///     let h = stack(Replays.History)
 ///     if not h.open(&s, at, &plan, layouts, &identity, until) { ... h.trouble ... }
@@ -12,9 +13,9 @@
 raw module Replays
 import Arenas
 import Blueprints
+import CachedModules
 import Identities
 import Integers
-import KeptModules
 import Layouts
 import Lists
 import Located
@@ -182,7 +183,7 @@ positional fn list_units(h: &History, s: &Sessions.Session) {
     unit.name = part.name
     if part.made == 0 { continue }
     let source = s.sources.get(part.source) else Sessions.Source()
-    let checked = &KeptModules.made_at(part.made)[0]
+    let checked = &CachedModules.made_at(part.made)[0]
     unit.path = source.path
     unit.text = source.text
     unit.tree = s.file_of(k)[0].tree
@@ -216,7 +217,7 @@ positional fn list_areas(h: &History, s: &Sessions.Session, at: u32) -> bool {
     if not h.layout_of(b.layout, &area.layout) { return h.refuse(["the layout of `", b.key, "` is not there"]) }
     if let part = s.parts.get(area.part) {
       if part.made != 0 {
-        let checked = &KeptModules.made_at(part.made)[0]
+        let checked = &CachedModules.made_at(part.made)[0]
         area.scripts = Located.scripts(&h.room, checked.waits, &s.file_of(area.part)[0].tree)
         area.passes = checked.passes
       }
@@ -293,7 +294,8 @@ positional fn wire(h: &History, s: &Sessions.Session, at: u32, by: &Pages.System
   var env = envs
   for k in 0..length(blocks) {
     let b = blocks[k]
-    if b.code == Blueprints.none { continue }
+    // The first is that of the world itself, which no code belongs to.
+    if k == 0 { continue }
     let nth = instance(&realm, b.key)
     let part = part_of(&s, &realm, nth)
     let given = (realm.numbers.get(nth) else Sessions.Numbers(given = "")).given
@@ -361,7 +363,7 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   c.part = part
   c.given = given
   c.merge.marks = true
-  let own = &KeptModules.made_at(from)[0].module
+  let own = &CachedModules.made_at(from)[0].module
   let roots = stack(Lists.List([u8]))
   for f in own.functions.used() {
     let name = Pir.text(of = &own, symbol = f.name)
@@ -387,29 +389,23 @@ positional fn code_of(h: &History, s: &Sessions.Session, part: u32, given: [u8],
   return wrap(h.count - 1)
 }
 
-// ---- Recordings and saves
+// ---- Replays and saves
 
-/// Has the ticks of [tape], a recording, bring their inputs. Returns `false` if it is none, or not of this world, or
-/// ends before [until].
+/// Has the ticks of [tape], a replay in bytes, bring their inputs. Returns `false` if it is none, or not of this world,
+/// or ends before [until].
 export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
-  if not Identities.is_recording_of(bytes = tape, id = h.world) {
-    return h.refuse(["This is no recording of `", h.plan.family, "`."])
+  if not Identities.is_replay_of(bytes = tape, id = h.world) {
+    return h.refuse(["This is no replay of `", h.plan.family, "`."])
   }
   let r = stack(Readers.Reader)
-  r.rest = tape[size(Identities.RecordingHeader)..] else ""
+  r.rest = tape[size(Identities.ReplayHead)..] else ""
   while length(r.rest) > 0 bound nowhere {
-    let one = stack(Record)
-    if not h.take_record(&r, &one) { return false }
-    if one.tick != u64(h.records.count) + 1 {
-      return h.refuse(["Tick ", h.scratch.decimal(one.tick), " of the recording is out of sequence."])
-    }
-    if one.is_failed and length(r.rest) > 0 { return h.refuse(["A recording ends with a tick that failed."]) }
-    h.room.push(&h.records, one)
+    if not h.take_record(&r, u64(h.records.count) + 1) { return false }
   }
   h.has_tape = true
   if h.records.count < until {
     let last = h.scratch.decimal(h.records.count)
-    return h.refuse(["The recording ends at tick ", last, ". Choose an earlier tick."])
+    return h.refuse(["The replay ends at tick ", last, ". Choose an earlier tick."])
   }
   return true
 }
@@ -418,28 +414,29 @@ export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
 export positional fn take_input(h: &History, bytes: [u8]) -> bool {
   let r = stack(Readers.Reader)
   r.rest = bytes
-  let one = stack(Record)
-  if not h.take_record(&r, &one) { return false }
+  if not h.take_record(&r, Views.read_number(bytes, 0, 8, 0u64)) { return false }
   if length(r.rest) > 0 { return h.refuse(["The stored input has more than one tick."]) }
-  h.room.push(&h.records, one)
   return true
 }
 
-positional fn take_record(h: &History, r: &Readers.Reader, to: &Record) -> bool {
-  to.tick = r.long()
-  let flags = r.byte()
-  to.is_failed = flags & Identities.tick_failed != 0
-  if flags & Identities.tick_switches != 0 {
-    return h.refuse(["The recording takes another plan at tick ", h.scratch.decimal(to.tick), "."])
+// Takes tick [t], and refuses what the node refuses.
+positional fn take_record(h: &History, r: &Readers.Reader, t: u64) -> bool {
+  let one = stack(Identities.Tick)
+  let found = Identities.next_tick(r = &r, t = t, to = &one)
+  let nth = h.scratch.decimal(t)
+  match found {
+    none { }
+    cut { return h.refuse(["The replay is cut off at tick ", nth, "."]) }
+    number { return h.refuse(["Tick ", nth, " of the replay is out of sequence."]) }
+    flags { return h.refuse(["Tick ", nth, " of the replay has flags that say nothing."]) }
+    switches { return h.refuse(["The replay takes another plan at tick ", nth, "."]) }
+    late { return h.refuse(["A replay ends with a tick that failed, and tick ", nth, " is not its last."]) }
   }
-  let from = r.rest
-  Identities.skip_lists(r = &r, from = 0, to = Identities.tick_lists)
-  if r.cut { return h.refuse(["The recording is cut off."]) }
-  to.lists = from[0..sat(length(from) - length(r.rest))]
+  h.room.push(&h.records, Record(tick = t, is_failed = one.failed, lists = one.lists))
   return true
 }
 
-/// How many ticks the recording has, and whether the last of them failed.
+/// How many ticks the replay has, and whether the last of them failed.
 export positional fn taped(h: &History) -> u64 { return h.records.count }
 export positional fn ends_failed(h: &History) -> bool {
   return (h.records.get(h.records.count - 1) else Record(tick = 0, is_failed = false, lists = "")).is_failed
@@ -818,15 +815,6 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   // What was wrong with a tick before lies there.
   h.fault = ""
   h.trouble = ""
-  let previous = h.plan.previous
-  if length(previous) > 0 {
-    let was = h.memory[0..h.arena_bytes] else { return .broken }
-    let copies = h.scratch.copy(was)
-    for one in previous {
-      h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
-      h.stamp(one.to, one.bytes)
-    }
-  }
   let lists = h.input_of(h.now)
   if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(&s, lists) }
   for one in h.seated.used() { h.put_long(sat(one.env + TickEnvs.tick_at()), h.now) }
@@ -1129,7 +1117,10 @@ export positional fn explain(
       if node.site.line != 0 and any(for x in told.used() { x.tick == key.tick and x.cause == item.cause }) {
         if not is_shown(shown.used(), mark) {
           h.room.push(&shown, mark)
-          say(&room, &to, [indent(depth), node.text, " (shown above)"])
+          // Two members that one write gave their values lead there both, and the second time says nothing new.
+          let line = h.room.joined([node.text, " (shown above)"])
+          if item.cause == cause and Texts.find(text = to.used(), part = line) != none { continue }
+          say(&room, &to, [indent(depth), line])
           lines = sat(lines - 1)
         }
         continue

@@ -15,9 +15,7 @@ import Checking
 import Claims
 import Entries
 import Handed
-import Kinds
 import Operators
-import Optionals
 import Pir
 import Records
 import Rounds

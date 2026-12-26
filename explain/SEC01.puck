@@ -1,0 +1,6 @@
+module Steps
+fn walked(key: secret u32, steps: u32) -> secret u32 {
+  var all = steps
+  if key & 1 == 1 { all = wrap(all * 3 + 1) }  // says SEC01
+  return all
+}

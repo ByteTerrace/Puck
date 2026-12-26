@@ -126,13 +126,13 @@ example {
 struct Source { text: [u8] = "" count: u32 = 0 }
 struct Session { all: Lists.List(Source) turn: u32 = 0 }
 
-// An element is changed for a while and then put back, beside a push that may have moved the list.
+// An element is changed for a while and then put back by the same reference.
 positional fn with(s: &Session, at: u32, text: [u8]) {
-  let was = s.all.get(at) else { return }
-  if let one = &s.all.used()[at] { one.text = text }
+  let one = &s.all.used()[at] else { return }
+  let was = one.text
+  one.text = text
   s.turn = wrap(s.turn + 1)
-  let _ = s.all.push(Source())
-  let _ = s.all.set(index = at, item = was)
+  one.text = was
 }
 export positional fn put_back(s: &Session, b: &Arenas.Arena) -> u8 {
   let new = room([u8; 4], &b.source) else { return 0 }
@@ -175,7 +175,8 @@ positional fn in_turn(all: &[Desk]) -> u32 {
 
 example {
   let h = stack(Hall)
-  for k in 0..3 { h.desks[k].a.over(stack([u8; 64])) }
+  let rooms = stack([[u8; 64]; 3])
+  for k in 0..3 { h.desks[k].a.over(&rooms[k]) }
   other_desk(&h) == 5
   in_turn(&h.desks) == 6
 }

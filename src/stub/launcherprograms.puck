@@ -1,0 +1,38 @@
+/// Where the programs of the launcher lie in a store, each in a folder under `stubs/` that is named by its digest, how
+/// one gets there from the object that has it, and whether the system lets it follow the one that runs
+/// (`spec/release.md` §4).
+///
+/// This module is `raw` because it passes paths to OS calls.
+raw module LauncherPrograms
+import ContentStore
+import DurableFiles
+import FileErrors
+import Os
+import StorePaths
+import Texts
+
+/// Writes the path of the launcher with the digest [name] into [out] and returns `address(out)`.
+export fn path_of(name: [u8; 32], out: &[u8; 1024]) -> ptr {
+  return StorePaths.program_path(after = "/stubs/", name = name, end = "/puck", out = &out)
+}
+
+/// Installs launcher binary [program] under `stubs/<name>/` at [path_of].
+export fn place(name: [u8; 32], program: [u8]) -> bool {
+  let path = path_of(name = name, out = stack([u8; 1024]))
+  return StorePaths.make_folder("/stubs", "")
+      and StorePaths.make_folder("/stubs/", name)
+      and DurableFiles.write_file(path = path, bytes = program, runs = true)
+}
+
+/// Returns `true` if the OS allows the executable [name] in `objects/` to replace the running launcher. On `false`,
+/// [FileErrors.last] returns the recorded reason.
+export fn may_follow(name: [u8; 32]) -> bool {
+  let path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024]))
+  let status = Os.unfit_to_follow(path = path) else { return true }
+  let code = stack([u8; 4])
+  store(u32, code, bswap(status))
+  let w = stack(Texts.Writer(to = stack([u8; 64])))
+  w.write_hex(code)
+  w.write(" of its signature")
+  return FileErrors.note_why(what = "verify", path = path, why = ": Windows says 0x", more = w.shortened())
+}

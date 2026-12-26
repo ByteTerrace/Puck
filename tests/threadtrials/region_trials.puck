@@ -1,0 +1,221 @@
+/// One thread publishes ticks in a region of [PresentBuffers] as fast as it can, and others read there meanwhile. Each
+/// byte of both halves follows from the number of the tick, so a copy that was changed under its reader shows in its
+/// bytes. The module is `raw` because the region lies in memory that threads share.
+raw module RegionTrials
+import Crews
+import PresentBuffers
+
+/// The most bytes of a half.
+export const most_bytes: u32 = 1024
+const most_copied: u32 = 2 * most_bytes
+// The ticks of which [Trial.numbers] says with which number they were published: the last ones.
+const known: u64 = 4096
+const number_bits: u32 = 40
+const schema_bytes: [u8; 32] = "the schema of the trial, 32 long"
+const other_bytes: [u8; 32] = "another schema than the slots ha"
+
+/// What a thread did. The space keeps that of two threads in different cache lines.
+export struct Counts {
+  published: u64
+  skipped: u64        /// ticks for which each slot but the newest was pinned
+  pinned: u64         /// newest slots that were read under a pin
+  copied: u64
+  before: u64         /// copies that certainly are of the publication before the newest
+  late: u64           /// copies of a tick later than the time that was asked for, since the one before was gone
+  nothing: u64        /// times that a reader found no slot behind its first one, as the writer was faster three times
+  refused: u64        /// copies that another schema prevented
+  apart: [u64; 8]
+}
+
+/// What the threads of this trial share.
+export struct Trial {
+  crew: Crews.Crew
+  region: ptr         /// one of [slots] slots that is made and has nothing yet
+  slots: u64 in 0..=PresentBuffers.most_slots
+  count: u32          /// the bytes of a half
+  last: u64           // the last tick that was published
+  counts: [Counts; Crews.most]
+  numbers: [u64; known]     // by tick, the number of its publication, and above that `tick / known`
+}
+
+/// Starts the writer and [readers] threads that read. The trial begins as zeros but for its region, its slots and its
+/// count.
+export fn begin(t: &Trial, readers: u32 in 1..Crews.most, milliseconds: u32) -> bool {
+  return Crews.begin(
+    crew = &t.crew,
+    size = readers + 1,
+    shared = address(t),
+    work = address(work),
+    milliseconds = milliseconds,
+  )
+}
+
+/// Waits for the end and returns what was wrong, or an empty text. [all] gets what the threads did together.
+export fn end(t: &Trial, all: &Counts) -> [u8] {
+  let wrong = Crews.wait(crew = &t.crew)
+  for place in 0..Crews.most {
+    let one = &t.counts[place]
+    wrap(all.published += one.published)
+    wrap(all.skipped += one.skipped)
+    wrap(all.pinned += one.pinned)
+    wrap(all.copied += one.copied)
+    wrap(all.before += one.before)
+    wrap(all.late += one.late)
+    wrap(all.nothing += one.nothing)
+    wrap(all.refused += one.refused)
+  }
+  if wrong != "" { return wrong }
+  // Nobody writes any more, so the newest slot is there at once, and has the last tick.
+  let slot = PresentBuffers.pin_latest(region = t.region, count = t.count)
+  if slot == null { return "at the end no slot is published" }
+  if PresentBuffers.Slot(slot).tick != t.last { return "at the end the newest slot has another tick than the last" }
+  if PresentBuffers.Slot(slot).publication != all.published { return "at the end the publications are miscounted" }
+  PresentBuffers.unpin(slot = slot)
+  let stride = sat(PresentBuffers.region_bytes(slots = 1, count = t.count) - size(PresentBuffers.Region))
+  for k in 0..t.slots {
+    let one = &PresentBuffers.Slot(t.region + size(PresentBuffers.Region) + wrap(stride * k))
+    if one.pins != 0 { return "at the end a pin is left" }
+  }
+  return ""
+}
+
+fn work(given: ptr) -> u32 {
+  let seat = &Crews.Seat(given)
+  let t = &view_from_pointer(&[Trial], seat.shared, 1)[0]
+  let mine = &t.counts[seat.place % Crews.most]
+  if seat.place == 0 {
+    publish_all(t = &t, mine = &mine)
+  } else {
+    let what = read_all(t = &t, mine = &mine)
+    if what != "" { Crews.wrong(&t.crew, what) }
+  }
+  Crews.leave(crew = &t.crew)
+  return 0
+}
+
+// The eight bytes from `8 * i` on of the state after the tick t.
+fn word(t: u64, i: u64) -> u64 { return wrap((t + 1) * 0x9E3779B97F4A7C15 + i * 0xD6E8FEB86659FD93) }
+
+fn write_state(to: ptr, count: u32, t: u64) {
+  for i in 0..count / 8 { store(u64, to + u64(i) * 8, word(t = t, i = i)) }
+  let last = word(t = t, i = count / 8)
+  for i in 0..count % 8 { store(u8, to + (count / 8 * 8 + i), wrap(u8((last >> (i * 8)) & 255))) }
+}
+
+fn is_state(at: ptr, count: u32, t: u64) -> bool {
+  var different: u64 = 0
+  for i in 0..count / 8 { different = different | (load(u64, at + u64(i) * 8) ^ word(t = t, i = i)) }
+  let last = word(t = t, i = count / 8)
+  for i in 0..count % 8 {
+    different = different | (u64(load(u8, at + (count / 8 * 8 + i))) ^ ((last >> (i * 8)) & 255))
+  }
+  return different == 0
+}
+
+// Every fifth tick says that the half before it does not go with it, so that a head shows whose it is.
+fn flags_of(t: u64) -> u32 { return if t % 5 == 0 then 0 else 1 }
+
+fn publish_all(t: &Trial, mine: &Counts) {
+  let count = t.count
+  for tick in 1u64..greatest(u32) {
+    if tick % 64 == 0 { Crews.watch_clock(crew = &t.crew) }
+    if Crews.is_over(crew = &t.crew) { return }
+    let slot = PresentBuffers.try_acquire_write_slot(region = t.region, count = count)
+    if slot == null {
+      wrap(mine.skipped += 1)
+      continue
+    }
+    write_state(to = address(PresentBuffers.previous_state(slot = slot, count = count)), count = count, t = tick - 1)
+    write_state(to = address(PresentBuffers.current_state(slot = slot, count = count)), count = count, t = tick)
+    wrap(mine.published += 1)
+    t.numbers[tick % known] = ((tick / known) << number_bits) | mine.published
+    PresentBuffers.publish(
+      region = t.region,
+      slot = slot,
+      count = count,
+      t = tick,
+      schema = schema_bytes,
+      flags = flags_of(t = tick),
+    )
+    t.last = tick
+  }
+}
+
+// Reads until the time is over. Returns what was wrong, or an empty text.
+fn read_all(t: &Trial, mine: &Counts) -> [u8] {
+  let crew = &t.crew
+  let into = stack([u8; most_copied + 64])
+  let count = min(t.count, most_bytes)
+  let half = PresentBuffers.half_bytes(count = count)
+  var last: u64 = 0          // The last tick seen: no later look at the newest slot, and no later time, shows one before.
+  var held: u64 = 0          // The tick of what `into` has.
+  for turn in 0u64..greatest(u32) {
+    if Crews.is_over(crew = &crew) { break }
+    if turn % 2 == 0 {
+      let slot = PresentBuffers.pin_latest(region = t.region, count = count)
+      if slot == null {
+        if last != 0 { wrap(mine.nothing += 1) }
+      } else {
+        let newest = PresentBuffers.Slot(slot).tick
+        let before = address(PresentBuffers.previous_state(slot = slot, count = count))
+        let after = address(PresentBuffers.current_state(slot = slot, count = count))
+        let is_whole = is_state(at = before, count = count, t = wrap(newest - 1))
+            and is_state(at = after, count = count, t = newest)
+            and PresentBuffers.Slot(slot).flags == flags_of(t = newest)
+            and PresentBuffers.Slot(slot).tick == newest
+        PresentBuffers.unpin(slot = slot)
+        if not is_whole { return "a pinned slot changed under its reader" }
+        if newest < last { return "the newest slot has an earlier tick than one that was seen before" }
+        last = newest
+        wrap(mine.pinned += 1)
+      }
+    }
+    // Mostly the time of the tick that was seen last, so that the slot before the newest has to serve. A later one
+    // comes now and then, and takes the newest.
+    let at = if turn % 4 == 3 then greatest(u64) else (last << 16) | (turn & 0xFFFF)
+    let is_other = turn % 64 == 63
+    let number = PresentBuffers.Region(t.region).latest >> 2
+    let found = stack(PresentBuffers.Copied)
+    PresentBuffers.copy_for_time(
+      region = t.region,
+      schema = if is_other then other_bytes else schema_bytes,
+      count = count,
+      at = at,
+      into = address(into),
+      found = &found,
+    )
+    if found.read == .nothing {
+      if last != 0 { wrap(mine.nothing += 1) }
+      continue
+    }
+    if is_other {
+      if found.read != .mismatched { return "a slot of another schema was copied" }
+      if held != 0 and not is_state(at = address(into) + half, count = count, t = held) {
+        return "a slot of another schema was refused, and yet wrote to the copy"
+      }
+      wrap(mine.refused += 1)
+      continue
+    }
+    if found.read != .whole { return "a slot was refused although its schema is the right one" }
+    held = found.tick
+    if not is_state(at = address(into), count = count, t = wrap(held - 1)) {
+      return "the half before the tick is not whole in a copy"
+    }
+    if not is_state(at = address(into) + half, count = count, t = held) {
+      return "the half after the tick is not whole in a copy"
+    }
+    if found.previous != (flags_of(t = held) != 0) { return "a copy has the flags of another tick" }
+    if held < last { return "a copy for a later time has an earlier tick" }
+    last = held
+    wrap(mine.copied += 1)
+    // The newest one had `number` or a later one, so this is that one, or the one before it, or a later one.
+    let named = t.numbers[held % known]
+    if named >> number_bits == held / known {
+      let own = named & ((1 << number_bits) - 1)
+      if own + 1 < number { return "a copy is of an earlier publication than the two newest" }
+      if own < number { wrap(mine.before += 1) }
+    }
+    if held > at >> 16 { wrap(mine.late += 1) }
+  }
+  return ""
+}

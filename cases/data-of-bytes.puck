@@ -1,0 +1,24 @@
+// Data may be any whole numbers of one byte, with or without a sign. A tick asks itself for a range.
+module Bytes
+input map: [u8]
+input heights: [i8]
+state { grid: [u32; 4] least: i8 = 0 }
+tick {
+  for c in map { if c < 4 { grid[c] = 1 } }
+  least = 0
+  for h in heights { least = min(least, h) }
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own, map = "\u{3}a", heights = stack([5i8, -7, 2]))
+  own.grid[3] == 1 and own.grid[0] == 0 and own.least == -7
+}
+
+world bytes {
+  rate 60
+  data map
+  data heights
+  Bytes(map = map, heights = heights)
+  budget { cpu 1 MiB, gpu 0 }
+}

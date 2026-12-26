@@ -2,21 +2,28 @@
 /// threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value. This module is
 /// `raw` because calls exchange addresses across the launcher-node boundary.
 raw module Host
+import ChannelDownloads
+import ContentStore
+import FileAccess
 import Os
-import Cas
+import Codes
 import Map
 import Plan
 import Pkm
 import Readers
+import Release
+import Replays
 import Cpu
+import Endpoint
 import Boots
 import Bytes
 import Faults
-import Http
 import Gates
 import HostTables
 import Identities
 import Saves
+import Sha256
+import StorePaths
 import Team
 import Terminal
 import Texts
@@ -64,7 +71,7 @@ export fn table(directory: ptr) -> ptr {
   HostTables.digest(out = head.digest)
   head.version = HostTables.version
   head.platform = Os.platform
-  head.isa = 1
+  head.processor = u32(Release.processor)
   head.page_bytes = 4096
   head.capabilities = 1
   head.count = HostTables.count
@@ -73,7 +80,7 @@ export fn table(directory: ptr) -> ptr {
     entries[i] = entry(call = HostTables.Call(i))
   }
   if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
-  Cas.set_root(at = directory)
+  StorePaths.set_root(at = directory)
   let s = &State(address(state))
   s.next = t + 4096
   s.sealed = false
@@ -123,6 +130,8 @@ fn entry(call: HostTables.Call) -> ptr {
     attempt { address(attempt) }
     each { address(each) }
     recall { address(recall) }
+    code { address(code) }
+    console { address(console) }
   }
 }
 
@@ -134,10 +143,48 @@ export fn prepare_calls() -> bool {
   return Os.protect(at = memory, bytes = Faults.code_room, executable = true)
 }
 
-/// Maps code images for [plan] ([Map.map]). On [Pkm.Refusal.unverified], fetches the missing or corrupt images from the
-/// channel and retries once.
-export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
-  let refused = Map.map(file = file, plan = &plan, out = out)
+/// Opens the code table [name] and the plan that it is of, and reads both into [plan]. Fetches from the channel what is
+/// missing or damaged. On [Pkm.Refusal.none] the files stay open for [map_code].
+export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> Pkm.Refusal {
+  let table = stack(Texts.Cursor)
+  if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &table) != .got {
+    return .unverified
+  }
+  let file = stack(Texts.Cursor)
+  let digest = Codes.plan_of_table(table = table.rest)[0..32] else { return .slot }
+  if ChannelDownloads.open_or_download(name = digest, most = ChannelDownloads.object_most, to = &file) != .got {
+    FileAccess.drop(file = table.rest)
+    return .unverified
+  }
+  let read = Plan.read(
+    file = file.rest,
+    name = digest,
+    table = table.rest,
+    platform = Os.platform,
+    processor = Release.processor,
+    plan = &plan,
+  )
+  if read == .good { return .none }
+  drop_files(plan = &plan)
+  return .slot
+}
+
+/// Closes the files that [open_table] opened.
+export fn drop_files(plan: &Plan.Plan) {
+  FileAccess.drop(file = plan.file)
+  FileAccess.drop(file = plan.table)
+}
+
+/// Maps the images of [plan], which [open_table] opened ([Map.map]), and fetches once what is missing or damaged. On
+/// [Pkm.Refusal.none] the mapping has the files of the plan, and else they are closed.
+export fn map_code(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = map_images(plan = &plan, out = out)
+  if refused != .none { drop_files(plan = &plan) }
+  return refused
+}
+
+fn map_images(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+  let refused = Map.map(plan = &plan, out = out)
   if refused != .unverified { return refused }
   let codes = stack(Readers.Reader)
   codes.rest = plan.code
@@ -146,14 +193,17 @@ export fn map_code(file: [u8], plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   for i in 0..plan.codes {
     Plan.next_code(r = &codes, isa = Cpu.isa_level(), code = &code)
     let name = code.image[0..32] else { return refused }
-    if Http.open(name = name, most = Http.object_most, to = &bytes) != .got { return refused }
-    Cas.drop(file = bytes.rest)
+    if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &bytes) != .got {
+      return refused
+    }
+    FileAccess.drop(file = bytes.rest)
   }
-  return Map.map(file = file, plan = &plan, out = out)
+  return Map.map(plan = &plan, out = out)
 }
 
 // log: writes lines under 4,096 bytes with their trailing newline in one call so driver output does not interleave.
 fn log(bytes: ptr, count: u64) {
+  Endpoint.note(view_from_pointer([u8], bytes, min(count, greatest(u32))))
   let last = State(address(state)).last
   store(u64, last, min(count, 1024))
   Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
@@ -183,7 +233,7 @@ positional fn digest_at(p: ptr) -> [u8] where length(result) == 32 { return view
 
 // Hands the file of a store that was read to the node, which has it until release(). Returns 0, or what is wrong: 1
 // absent, 2 damaged, 4 unreadable.
-fn handed(result: Cas.Result, file: [u8], view: ptr, length: ptr) -> u32 {
+fn handed(result: FileAccess.Result, file: [u8], view: ptr, length: ptr) -> u32 {
   match result {
     good {
       store(ptr, view, address(file))
@@ -199,7 +249,7 @@ fn handed(result: Cas.Result, file: [u8], view: ptr, length: ptr) -> u32 {
 // object: opens a verified published object from the store, writes its byte length to *length, or returns null.
 fn object(digest: ptr, length: ptr) -> ptr {
   let opened = stack(Texts.Cursor)
-  if Cas.open_object(folder = .objects, name = digest_at(digest), to = &opened) != .good { return null }
+  if ContentStore.open_object(folder = .objects, name = digest_at(digest), to = &opened) != .good { return null }
   store(u64, length, length(opened.rest))
   return address(opened.rest)
 }
@@ -209,38 +259,61 @@ fn object(digest: ptr, length: ptr) -> ptr {
 // or 4 if the store cannot read or keep it.
 fn fetch(digest: ptr) -> u32 {
   let bytes = stack(Texts.Cursor)
-  let code = Http.open(name = digest_at(digest), most = Http.object_most, to = &bytes)
-  if code == .got { Cas.drop(file = bytes.rest) }
-  return if code == .got then 0
-      else if code == .absent then 1
-      else if code == .wrong then 2
-      else if code == .store then 4
+  let code = ChannelDownloads.open_or_download(
+    name = digest_at(digest),
+    most = ChannelDownloads.object_most,
+    to = &bytes,
+  )
+  if code == .got { FileAccess.drop(file = bytes.rest) }
+  return answer(to = code)
+}
+
+// What [fetch] and [code] return for an outcome.
+fn answer(to: ChannelDownloads.Outcome) -> u32 {
+  return if to == .got then 0
+      else if to == .not_found then 1
+      else if to == .wrong_digest then 2
+      else if to == .store_failed then 4
       else 3
 }
 
-// keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure.
+// keep: writes bytes durably under their SHA-256 digest in saves/; returns 0 on success, 1 on failure. Whoever watches a
+// replay is told the digest, and nothing is written.
 fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
   let all = view_from_pointer([u8], bytes, count) else { return 1 }
-  let made = Cas.put_own(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
+  if Saves.is_watched() {
+    Sha256.hash(data = all, out = view_from_pointer(&[[u8; 32]], digest, 1)[0])
+    return 0
+  }
+  let made = ContentStore.put_save(head = "", bytes = all, name = view_from_pointer(&[u8], digest, 32), flush = .now)
   return if made == .refused then 1 else 0
 }
 
 // release: frees a view returned by object(), saved() or edit().
-fn release(view: ptr) { Os.release(at = view) }
+fn release(view: ptr) { if not Replays.is_lent(view = view) { Os.release(at = view) } }
 
-// map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
-// Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
-fn map(plan: ptr, handle: ptr) -> u32 {
-  let opened = stack(Texts.Cursor)
-  if Http.open(name = digest_at(plan), most = Http.object_most, to = &opened) != .got {
-    return u32(Pkm.Refusal.unverified)
-  }
+// map: maps the code table with this digest, and the plan that it names, and writes the handle to *handle. Retains the
+// views of both files on success. Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101
+// if the code pool is full.
+fn map(table: ptr, handle: ptr) -> u32 {
   let read = stack(Plan.Plan)
-  let refused = if Plan.read(file = opened.rest, platform = Os.platform, plan = &read) == .good
-      then map_code(file = opened.rest, plan = &read, out = handle)
-      else .slot
-  if refused != .none { Cas.drop(file = opened.rest) }
-  return u32(refused)
+  let refused = open_table(name = digest_at(table), plan = &read)
+  return u32(if refused == .none then map_code(plan = &read, out = handle) else refused)
+}
+
+// code: asks whether the release goes back to the plan of this family, or of the node without one, and writes the digest
+// of the code table that this machine runs of it to *table ([Codes.find]). Returns 0, 5 if the release does not, or why
+// that cannot be told, as [fetch] does.
+fn code(family: ptr, count: u64, plan: ptr, table: ptr) -> u32 {
+  let of = view_from_pointer([u8], family, count) else { return 5 }
+  let is_node = length(of) == 0
+  let found = Codes.find(
+    kind = if is_node then "node" else "world",
+    family = if is_node then Os.system else of,
+    plan = digest_at(plan),
+    to = view_from_pointer(&[[u8; 32]], table, 1)[0],
+  ) else { return 5 }
+  return answer(to = found)
 }
 
 // unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).
@@ -376,6 +449,11 @@ fn worker_loop(record: ptr) -> u32 {
   let r = &Run(address(run))
   let w = &Worker(record)
   atomic_exchange(u64, address(w.thread), Os.thread_id())
+  // The plan has no names, and whoever made the node knows what its export of this number is called.
+  let name = stack(Texts.Writer(to = stack([u8; 16])))
+  name.write("export ")
+  name.write_number(w.ordinal)
+  Os.name_thread(name = name.shortened())
   for round in 0..4294967295 {
     see(record = record)
     let swaps = atomic_add(u32, address(r.swaps), 0)
@@ -465,8 +543,7 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 // install: unimplemented; always returns 1 (failure).
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are
-// mapped.
+// cpu: returns the flags of `Cpu.Features`, and from bit 32 the ISA whose images are mapped.
 fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa_level()) << 32) }
 
 // ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
@@ -480,11 +557,11 @@ fn save(worlds: ptr, count: u32, wanted: ptr) {
   Saves.save(worlds = view_from_pointer(&[Identities.Save], worlds, min(count, Boots.worlds_most)), wanted = wanted)
 }
 
-// saved: opens a local save or recording without network access. Sets *view and *length until release().
+// saved: opens a local save or replay without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
-  let opened = stack(Texts.Cursor)
-  let result = Saves.open(name = digest_at(digest), to = &opened)
+  let opened = stack(Texts.Cursor(rest = Replays.lent(name = digest_at(digest))))
+  let result = if opened.rest != "" then FileAccess.Result.good else Saves.open(name = digest_at(digest), to = &opened)
   return handed(result = result, file = opened.rest, view = view, length = length)
 }
 
@@ -500,12 +577,16 @@ fn recall(identity: ptr, place: u32, saves: ptr) -> u32 {
   }
 }
 
+// console: the desk at which channels ask the node ([Consoles.Desk]), or null as long as nobody has opened the console.
+// Whoever lays something there rings the bell of quit().
+fn console() -> ptr { return Endpoint.desk() }
+
 // edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
 fn edit(view: ptr, length: ptr) -> u32 {
-  let path = Cas.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
   let opened = stack(Texts.Cursor)
-  let result = Cas.read_file(path = path, most = 65536, to = &opened)
+  let result = FileAccess.read_file(path = path, most = 65536, to = &opened)
   return handed(
     result = if result == .wrong then .refused else result,
     file = opened.rest,
@@ -525,9 +606,9 @@ fn team(helpers: u32, stack: u64) -> u32 {
 const fault_text_most: u64 = 256
 
 // each: runs target(host, own, i) for every i below count, on the thread that called [run] and its helpers, and returns
-// once all have returned.
-fn each(count: u32, target: ptr, host: ptr, own: ptr) {
-  Team.each(count = count, target = target, host = host, own = own)
+// once all have returned. All of them but the longest take [rest] nanoseconds, about.
+fn each(count: u32, rest: u64, target: ptr, host: ptr, own: ptr) {
+  Team.each(count = count, rest = rest, target = target, host = host, own = own)
 }
 
 // attempt: runs target(context) in a protected call ([Faults]), on any thread with room on its stack for world code. No

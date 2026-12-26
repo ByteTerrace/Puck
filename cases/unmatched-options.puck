@@ -1,0 +1,9 @@
+// A command that does not do what an option asks for says so, and does nothing else.
+
+// puckc check --each --fix fails "leave out `--each`"
+// puckc check --say --fix fails "take one of them"
+// puckc check --each --why fails "`--why` checks one program"
+// puckc check --say --reference out/pages fails "each file is one of its own"
+// puckc serve --ticks 5 fails "`--ticks`"
+// puckc help nonsense fails "nonsense"
+module UnmatchedOptions

@@ -68,7 +68,7 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
   let b = &c.told.book
   let words: [u8] = match why {
     list {
-      "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`."
+      "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`. For a type of any kind, write `any` or `zeroed` alone."
     }
     repeated { "A type occurs twice in the same `where` clause" }
     group { "A type group must stand alone in `where`" }
@@ -235,8 +235,16 @@ export positional fn family(c: &Checking.Checking, node: u32, name: u32, type: u
   return Checking.Found()
 }
 
-/// The first surviving signature supplies a concrete type to show at the argument that could settle the choice.
-export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], result: u32, ambiguous: bool) {
+/// The first surviving signature supplies a concrete type to show at the argument that could settle the choice. Where
+/// one is a `unit64` that a signature takes as a `fixed64` ([is_unit]), it says how to write that.
+export positional fn choose(
+  c: &Checking.Checking,
+  node: u32,
+  types: [u32],
+  result: u32,
+  ambiguous: bool,
+  is_unit: bool,
+) {
   if not TellTypes.start(&c, node) { return }
   let at = c.tree.span(node)
   let b = &c.told.book
@@ -250,6 +258,7 @@ export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], resu
     c.tree.text_of(c.first(node)),
     "",
   )
+  if is_unit { b.more(0, 0, "\nhelp: It takes no `unit64` here. Convert that argument, as in `fixed64(v)`.") }
   for k in 0..min(c.count(args), length(types)) {
     if types[k] == 0 { continue }
     let arg = c.first(c.part(args, k))
@@ -264,6 +273,10 @@ export positional fn choose(c: &Checking.Checking, node: u32, types: [u32], resu
         "\nhelp: Choose a type for this argument, for example `{c}({d})`.\nplaceholder: {c}({d})",
       )
       return
+    }
+    if is_unit and c.row(type).is.kind == .fixed64 {
+      b.more(value.start, value.end, "\nplaceholder: fixed64({d})")
+      continue
     }
     b.more(value.start, value.end, "\nplaceholder: {c}(0)")
   }

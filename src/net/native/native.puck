@@ -15,7 +15,6 @@ import Processes
 import Sockets
 import Texts
 import Tls
-import Views
 
 struct Link { socket: u64 is_secret: bool tls: Tls.Tls }
 
@@ -52,7 +51,6 @@ export fn begin() {
   Surroundings.put(&t, .hang_up, address(hang_up))
   Surroundings.put(&t, .listen, address(listen))
   Surroundings.put(&t, .accept, address(accept))
-  Surroundings.put(&t, .hmac, address(hmac))
   Surroundings.put(&t, .sign, address(sign))
   Surroundings.put(&t, .certificates, address(certificates))
   Surroundings.put(&t, .protect, address(protect))
@@ -136,7 +134,7 @@ fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
   w.write("\0")
   let _ = w.written() else { return 0 }
   make_folders(own)
-  let file = Processes.open_private(address(w.to))
+  let file = Os.open_private(path = address(w.to))
   if file == 0 { return 0 }
   let is_written = Os.write(file = file, bytes = text(bytes, count))
   Os.close(file = file)
@@ -264,10 +262,6 @@ fn accept(door: u64, until: u64) -> u64 {
 }
 
 // ---- Ciphers and programs
-
-fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
-  return if Ciphers.hmac(text(key, key_count), text(data, count), to) then 1 else 0
-}
 
 fn sign(how: u32, key: ptr, to: ptr, space: u64) -> i64 {
   let way = Surroundings.Way(how) else { return -1 }

@@ -3,7 +3,7 @@
 [Scheduler](scheduler.puck) owns the world table. Publish each [handoff word](../../spec/pir.md#34-words-that-threads-share)
 last, then ring the receiving thread’s bell. Keep idle worlds out of the cost of an
 [instant](../../spec/input.md#5-ports). Each group of 64 places has a next deadline
-and [sets](worldsets.puck) of participants. Use `become` for a world, `hand` for its
+and [sets](../std/collections/atomicbitsets.puck) of participants. Use `become` for a world, `hand` for its
 candidate and `call_worker` for new work. Bypassing them can leave a world asleep.
 
 ## World and candidate states
@@ -14,7 +14,7 @@ candidate and `call_worker` for new work. Bypassing them can leave a world aslee
 | active | Tick thread | Tick when due |
 | dormant | Tick thread at end of replay | Keep the last state and scene |
 | stopped | Tick thread on [failure](../../spec/plan.md#a-tick-that-fails) | The worker must log the fault before an edit can resume the world |
-| stopped | Tick thread at startup if the save [cannot migrate](../../spec/plan.md#6-migration-programs) to the offered plan | The next edit retries migration (`catch_up`) |
+| stopped | Tick thread at startup if the save [cannot migrate](../../spec/plan.md#7-migration-programs) to the offered plan | The next edit retries migration (`catch_up`) |
 | pattern | Tick thread while a port [starts worlds](../../spec/input.md#a-question-that-starts-a-world) | Take edits without ticking |
 | leaving | Tick thread or worker when the question closes | The worker frees memory |
 | gone | Worker | The save thread removes the index entry and frees the place |
@@ -37,7 +37,7 @@ slots. Keep pool offsets in state. Migrate into a fresh arena so refusal needs n
 and the card from [Cards](../gpu/cards.puck), and the declaration of a node
 ([Windows](../os/win/node.puck), [Linux](../os/linux/node.puck), [web](../os/web/node.puck)) says whose these are.
 
-The [platform](../os/win/README.md) thread owns the window. It keeps pumping
+The [platform](../os/win/win.puck) thread owns the window. It keeps pumping
 through the last presentation and swapchain worker shutdown. Close the GPU
 before destroying the window. Treat external destruction or a lost X connection
 as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
@@ -48,6 +48,16 @@ all older scenes. A refused program can release them because the fallback owns
 its storage. Disable `watch` on the last release to wake the worker even if no
 further frame runs. The window follows the [first player](../../spec/input.md#where-a-player-is), so watch the
 world that it leaves until no frame reads it. Scene numbers count for the whole node. See [frame slots](../../spec/layout.md#10-present-blocks-and-snapshot-tags).
+
+## The console
+
+`serve_console` does what the [desk](../../spec/console.md#5-the-endpoint) asks for, on the tick thread and between two
+instants. It has little stack, so put a value together in the room of the desk. A question gets its row in
+`put_joins` and `put_questions` like that of a port. The answer is read in `collect`. End every open operation before
+the thread returns, or its channel waits for nothing.
+
+A picture pins the snapshot slots of its tick until the frame thread has read it back. That thread draws it
+between two frames.
 
 ## Quit and resume
 

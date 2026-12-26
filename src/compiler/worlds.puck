@@ -568,9 +568,9 @@ positional fn shared(w: &Work, home: u32, id: u32, report: bool) -> Shared {
     }
     return nothing
   }
-  // The machine takes the letters of a world as they lie, and no other world reads them.
-  let is_mail = of.tree.own_name(id, 1) == "mail" and w.type_text(shown) == "Mails.Box"
-  if what.form != .array and not is_mail and not Interfaces.is_kept(face.types, type) {
+  // The machine takes the datagrams of a world as they lie, and no other world reads them.
+  let is_batch = of.tree.own_name(id, 1) == "datagrams" and w.type_text(shown) == "Datagrams.Batch"
+  if what.form != .array and not is_batch and not Interfaces.is_kept(face.types, type) {
     if report {
       let say = "A world cannot export `{a}`\nnote: The other world reads it as an optional value, and `{a}` cannot be one.\nhelp: Export a number, vector, `bool`, enum, a struct of them, or an array. Make an array inside a struct its own state field."
       w.tell(.T009, at, say, [w.type_text(shown)])
@@ -806,7 +806,7 @@ positional fn export_(w: &Work, id: u32) {
     let say = "Export `{a}` of a state field has no use for an earlier name\nnote: An earlier name keeps the numbers of the askers of a function.\nhelp: Remove `from`. Worlds that read the field read it under its new name.\nsuggestion: "
     w.tell(.F001, w.tree.span(lineage), say, [named])
   }
-  w.check_wish(id, named, of)
+  w.check_request(id, named, of)
   if of.is != .state {
     w.check_key(id, of)
     w.enough(id, of)
@@ -818,13 +818,13 @@ positional fn export_(w: &Work, id: u32) {
 // number of the elements.
 positional struct ForNode { name: [u8] type: [u8] many: bool }
 const said_to_node: [ForNode] = [
-  ("sound", "[i16x2; ", true), ("mouse", "bool", false), ("over", "bool", false), ("mail", "Mails.Box", false),
-  ("parting", "[u8; ", true), ("motion", "bool", false), ("writing", "Typings.Writing", false),
-  ("commands", "[Bindings.Bind; ", true), ("feel", "Feels.Feel", false)
+  ("sound", "[i16x2; ", true), ("mouse", "bool", false), ("over", "bool", false),
+  ("datagrams", "Datagrams.Batch", false), ("parting", "[u8; ", true), ("motion", "bool", false),
+  ("writing", "TextInput.Writing", false), ("commands", "[Bindings.Bind; ", true), ("haptics", "Haptics.Effects", false)
 ]
 
 // Checks that an export which says something to the machine is of the type that the node reads (`spec/input.md` §8).
-positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
+positional fn check_request(w: &Work, id: u32, named: [u8], of: Shared) {
   let nth = first_position(for it in said_to_node where Views.equal(a = it.name, b = named)) else { return }
   let one = said_to_node[nth]
   let type = if of.is == .state then w.type_text(w.member_type(of.module, of.number)) else "a function"
@@ -832,9 +832,9 @@ positional fn check_wish(w: &Work, id: u32, named: [u8], of: Shared) {
     if Views.equal(a = type, b = one.type) { return }
     if one.many and Texts.starts_with(text = type, front = one.type) { return }
     // A seat with several places can have one for each.
-    if one.name == "feel" and Texts.starts_with(text = type, front = "[Feels.Feel; ") { return }
+    if one.name == "haptics" and Texts.starts_with(text = type, front = "[Haptics.Effects; ") { return }
   }
-  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `mail` that it sends, its `parting` words, its table of `commands`, what the devices `feel` like, whether it asks for their `motion`, and where somebody is `writing`.\nhelp: Export a field of that type, or choose another name."
+  let say = "Export `{a}` has to be `{b}`, but is `{c}`\nnote: The machine that shows the world reads what has this name: its `sound`, whether it wants the `mouse`, whether it is `over`, the `datagrams` that it sends, its `parting` words, its table of `commands`, the `haptics` of the devices, whether it asks for their `motion`, and where somebody is `writing`.\nhelp: Export a field of that type, or choose another name."
   let wanted = if one.many then w.text([one.type, "N]"]) else one.type
   w.tell(.W018, own_span(&w.tree, id, .Name, 1), say, [named, wanted, type])
 }
@@ -1149,7 +1149,7 @@ positional fn is_right(w: &Work, id: u32, asked: Wanted, named: [u8], value: u32
     for one in names.used() { if Spellings.closer(said, one, near) { near = one } }
     if near == "" and names.count == 1 { near = names.used()[0] else "" }
     let is_name = w.tree.kind(value) == .Name
-    w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "pad"])
+    w.tell(.W003, at, "Unknown seat or port `{}` in this world", [if is_name then said else "gamepad"])
     let help = "\nhelp: Declare a `seat`, `port` or `data` with this name before binding it.\nplaceholder: seat {a}\n  "
     w.offer(near, at, (all.start, all.start), help)
     return false
@@ -1265,7 +1265,7 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
     var value: [u8] = "0"
     if let input = of.face.inputs[i] {
       let type = of.face.types[input.type] else { continue }
-      value = if source == "" then "pad" else source
+      value = if source == "" then "gamepad" else source
       if type.form == .owner {
         let instances = w.world.instances.used()
         let owner = first_position(for it in instances where w.module_name(it.module) == type.name) else Blueprints.none
@@ -1288,7 +1288,7 @@ positional fn is_bound(w: &Work, id: u32, module: u32, all: [[u8]], bound_to: [[
   let what = if open.count == 1 then "input" else "inputs"
   let say = "Unbound {a} {b} on module `{c}`\nhelp: Give each a value, such as `{c}{d}`."
   w.tell(.W005, at, say, [what, w.list_text(open.used()), of.name, w.bound_text(all, bound_to, values)])
-  if needs_seat and source == "" { w.more((at.start, at.start), "\nplaceholder: seat pad\n  ") }
+  if needs_seat and source == "" { w.more((at.start, at.start), "\nplaceholder: seat gamepad\n  ") }
   w.more(w.tree.span(list), "\nplaceholder: {d}")
   return false
 }
@@ -1601,7 +1601,7 @@ positional fn check_all(w: &Work, own: u32) {
   }
   for id in w.parts(&w.tree, w.at, .Instance) { w.instance(id) }
   if let one = w.idle.get(0) {
-    let say = "Nothing binds `{a}`, so its type cannot be inferred\nhelp: Bind `{a}` to an instance input, such as `Board(pad = {a})`.\nplaceholder: "
+    let say = "Nothing binds `{a}`, so its type cannot be inferred\nhelp: Bind `{a}` to an instance input, such as `Board(gamepad = {a})`.\nplaceholder: "
     if w.is_clean() { w.tell(.W003, w.tree.span(one.at), say, [one.name]) }
   }
   let budget = w.single(the_budget)

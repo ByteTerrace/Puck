@@ -10,19 +10,20 @@
 /// The first module is the one that the roots are in, and those that it takes code of come in the order in which
 /// [Merged] gets them. A name leads into the module that has it, as it does there.
 ///
-/// The key has each function that is reached: its digest ([KeptSteps]), and for each name in it the number of what this
-/// stands for, counted as they are met. So it leaves out what private functions and tables are called. It also has the
-/// numbers of tables, what comes from outside, which functions the linker may take for twins, and each `identity` that
-/// may change the code of these functions ([Swaps]).
+/// The key has each function that is reached: its digest ([CachedSteps]), and for each name in it the number of what
+/// this stands for, counted as they are met. So it leaves out what private functions and tables are called. It also has
+/// the numbers of tables, what comes from outside, which functions the linker may take for twins, and each `identity`
+/// that may change the code of these functions ([Swaps]).
 ///
 /// The digest of a function stays with its module ([Known]), so one that was not checked again costs nothing here.
 ///
 /// The module is raw because it keeps modules by their addresses.
 raw module Reached
 import Arenas
+import BuildCaches
+import CacheDigests
+import CachedSteps
 import CodeKeys
-import KeptDigests
-import KeptSteps
 import Lists
 import Memory
 import Merged
@@ -30,7 +31,6 @@ import Pir
 import PirText
 import Selection
 import Spans
-import KeptStores
 import Supplies
 import Swaps
 import Texts
@@ -40,7 +40,7 @@ const nowhere: u32 = Pir.nowhere
 /// What is known of the functions of a module that does not change any more. It lies where the module does.
 export struct Known {
   is_open: bool
-  keys: KeptSteps.Keys
+  keys: CachedSteps.Keys
   what: [Selection.Entry]
   tests: Lists.List(u32)    // The rows of the functions that have an `identity`.
   is_double: bool           // Whether one name stands for two things. Then nobody can say what is reached.
@@ -80,7 +80,7 @@ export positional fn join(w: &Walk, name: [u8], m: &Pir.Module, known: &Known, f
   if not known.is_open {
     let room = &known.keys.room
     room.open(&from)
-    known.keys.open(&m, stack(KeptStores.Store))
+    known.keys.open(&m, stack(BuildCaches.Cache))
     known.what = Selection.index(&room, &m)
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }
@@ -233,7 +233,7 @@ positional fn describe(w: &Walk, own: Met) {
     return
   }
   known.keys.know(&m, f)
-  let code = known.keys.codes[f.name] else KeptSteps.Code()
+  let code = known.keys.codes[f.name] else CachedSteps.Code()
   if code.digest == "" { w.is_lost = true }
   w.room.push_all(&w.text, code.digest)
   let met = code.met
@@ -322,13 +322,26 @@ export positional fn key(w: &Walk, ordered: bool) -> [u8] {
   w.put(stack([w.met.count, if ordered then 1 else 0]))
   w.follow_tests(w.follow(0))
   if ordered { w.put_order() }
-  let made = KeptDigests.digest(&w.room, w.text.used())
+  let made = CacheDigests.digest(&w.room, w.text.used())
   return if w.is_lost or w.room.short then "" else made
 }
 
 /// By the symbols of the module number [at] the numbers of what was met there, or 0 for the others. What an image is
 /// made of is among them.
 export positional fn places(w: &Walk, at: u32) -> [u32] { return (w.joined.get(at) else Joined()).places }
+
+/// Goes on to all that the roots call and puts the functions among it behind [to], each by its module and its name
+/// there. What an `identity` may put in the place of a call is not met: that gives the same.
+export positional fn functions(w: &Walk, to: &Lists.List(Outside)) {
+  let _ = w.follow(0)
+  for own in w.met.used() {
+    let here = w.joined.get(own.module) else { break }
+    let one = known_at(here.known)[0].what[own.symbol] else { continue }
+    if one.what != .function { continue }
+    let name = Pir.text(of = &module_at(here.module)[0], symbol = own.symbol)
+    w.room.push(&to, Outside(library = here.name, name = name))
+  }
+}
 
 /// A function of a module that was not joined.
 export struct Outside { library: [u8] name: [u8] }
@@ -503,6 +516,8 @@ example {
     var own = it
     own.takes.at = 0
     own.gives.at = 0
+    own.params.at = 0
+    own.outcomes.at = 0
     own
   }) == 0
   unnoticed(&b, &m, key, &m.types.used(), size(Pir.Type), (it) { it }) == 0

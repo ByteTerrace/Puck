@@ -1,5 +1,5 @@
-/// World identities, checkpoints and recording headers (spec/input.md). Derive WorldId from the stored identity so the
-/// two cannot disagree.
+/// World identities, checkpoints and the heads of replays (spec/input.md). Derive WorldId from the stored identity so
+/// the two cannot disagree.
 module Identities
 import Readers
 import Sha256
@@ -11,7 +11,7 @@ export const worlds_most: u32 = 4096
 // What stands before the bytes of a record or of a hash, so that no two kinds have the same.
 const world_tag: [u8; 14] = "puck.world.v2\0"
 const checkpoint_tag: [u8; 20] = "puck.checkpoint.v5\0\0"
-const recording_tag: [u8; 18] = "puck.recording.v2\0"
+const replay_tag: [u8; 15] = "puck.replay.v1\0"
 const snapshot_tag: [u8; 13] = "puck.save.v1\0"
 
 /// Permanent 144-byte identity. WorldId hashes `"puck.world.v2\0"` followed by these bytes.
@@ -74,7 +74,7 @@ export fn write_snapshot_head(to: &[u8; snapshot_head_bytes], of: &Checkpoint) {
 
 /// Bit of the flags of a tick record (`spec/input.md` §2): the world took another plan before this tick.
 export const tick_switches: u8 = 1
-/// Bit of the flags of a tick record: the tick failed when it was recorded. No tick follows it in a recording.
+/// Bit of the flags of a tick record: the tick failed when it was recorded. No tick follows it in a replay.
 export const tick_failed: u8 = 2
 
 /// The lists of a tick record (`spec/input.md` §2): routes, players, commands, samples, new askers, questions and
@@ -100,12 +100,71 @@ export fn skip_lists(r: &Readers.Reader, from: u32, to: u32 in 0..=tick_lists) {
   }
 }
 
-/// 162-byte recording header preceding per-tick inputs.
-export struct RecordingHeader { tag: [u8; 18] identity: Identity }
+/// A tick of a replay in bytes: whether it failed when it was recorded, and its lists.
+export struct Tick { failed: bool lists: [u8] }
+
+/// What is wrong with a tick of a replay before anybody asks a plan about its lists.
+export enum Misplaced {
+  none
+  cut                  /// the replay ends inside of it (INP01)
+  number               /// it does not have the number that comes next (INP11)
+  flags                /// it has a flag that says nothing (INP02)
+  switches             /// it takes another plan (INP21)
+  late                 /// others follow it, but it failed (INP02)
+}
+
+/// Takes the next tick of a replay from [r], which has to be tick [t], into [to]. Whoever reads the ticks of a replay
+/// goes over them with this, so that all of them refuse the same ones.
+export fn next_tick(r: &Readers.Reader, t: u64, to: &Tick) -> Misplaced {
+  let number = r.long()
+  let flags = r.byte()
+  let from = r.rest
+  if r.cut { return .cut }
+  if number != t { return .number }
+  if flags & ~u32(tick_switches | tick_failed) != 0 { return .flags }
+  if flags & tick_switches != 0 { return .switches }
+  skip_lists(r = &r, from = 0, to = tick_lists)
+  if r.cut { return .cut }
+  to.failed = flags != 0
+  to.lists = from[0..sat(length(from) - length(r.rest))]
+  return if to.failed and length(r.rest) != 0 then .late else .none
+}
+
+// Two ticks without any lists: a number, the flags, and seven counts for each. Whatever is changed in the second one is
+// told by its name.
+property(first: u64, flags: u8, number: u64, last: u8, bytes: u32 in 0..=46) {
+  let ticks = stack([u8; 46])
+  let second = &ticks[23..]
+  store(u64, ticks, first)
+  ticks[8] = flags
+  store(u64, second, number)
+  second[8] = last
+  let r = stack(Readers.Reader)
+  r.open(ticks)
+  let one = stack(Tick)
+  let found = next_tick(r = &r, t = first, to = &one)
+  found == (if flags > 3 then .flags else if flags & 1 != 0 then .switches else if flags != 0 then .late else .none)
+  r.open(second)
+  next_tick(r = &r, t = wrap(number + 1), to = &one) == .number
+  r.open(second)
+  let end = next_tick(r = &r, t = number, to = &one)
+  end == (if last > 3 then .flags else if last & 1 != 0 then .switches else .none)
+  end != .none or (one.failed == (last == 2) and length(one.lists) == 14 and length(r.rest) == 0)
+  r.open(ticks[0..min(bytes, 22)])
+  let part = next_tick(r = &r, t = first, to = &one)
+  part == .cut or (bytes > 8 and flags & ~tick_failed != 0 and part != .none)
+}
+
+/// The 191 bytes before the inputs of the ticks in a replay of one world (`spec/input.md` §2).
+export struct ReplayHead {
+  tag: [u8; 15]
+  identity: Identity
+  rules: [u8; 32]      /// by which the world played (`PlanDigests.rules`)
+}
 
 /// Computes the 32-byte SHA-256 WorldId of [of] into [out].
 export fn world_id(of: &Identity, out: &[u8; 32]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update(world_tag)
   h.update(of.federation)
   h.update(of.maker)
@@ -132,7 +191,7 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
   store(u32, words[4..], place)
   store(u64, words[8..], number)
   let whole = stack([u8; Sha256.digest_bytes])
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.started.v1\0")
   h.update(maker)
   h.update(words)
@@ -144,7 +203,7 @@ export fn started(maker: [u8; 32], source: [u8], place: u32, number: u64, out: &
 /// Computes into [out] the nonce of the world of its family that has [key]. Whoever names this key finds that world.
 export fn keyed(key: [u8], out: &[u8; 16]) {
   let whole = stack([u8; Sha256.digest_bytes])
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update("puck.keyed.v1\0")
   h.update(key)
   h.finish(whole)
@@ -168,10 +227,11 @@ export fn init_checkpoint(to: &Checkpoint, of: &Identity) {
   to.identity = of
 }
 
-/// Sets the v2 recording tag and copies [of] to [to.identity].
-export fn init_recording(to: &RecordingHeader, of: &Identity) {
-  to.tag = recording_tag
+/// Writes the head of a replay of the world [of], which begins with a plan of these [rules] (`PlanDigests.rules`).
+export fn init_replay(to: &ReplayHead, of: &Identity, rules: [u8; 32]) {
+  to.tag = replay_tag
   to.identity = of
+  to.rules = rules
 }
 
 // Where the identity lies in a checkpoint: behind the tag, the epoch, and three numbers of ticks.
@@ -184,20 +244,20 @@ export fn is_checkpoint(bytes: [u8], id: [u8; 32]) -> bool {
       and names(identity = bytes[identity_at..identity_at + size(Identity)], id = id)
 }
 
-/// Checks that [bytes] starts with the v2 recording tag and has room for the identity.
-export fn is_recording(bytes: [u8]) -> bool {
-  return length(bytes) >= size(RecordingHeader) and bytes[0..length(recording_tag)] == recording_tag
+/// Checks that [bytes] start with the tag of a replay and have room for its head.
+export fn is_replay(bytes: [u8]) -> bool {
+  return length(bytes) >= size(ReplayHead) and bytes[0..length(replay_tag)] == replay_tag
 }
 
-/// Checks the v2 recording header and WorldId [id] in [bytes], leaving tick inputs unchecked.
-export fn is_recording_of(bytes: [u8], id: [u8; 32]) -> bool {
-  let identity = bytes[length(recording_tag)..size(RecordingHeader)] else { return false }
-  return is_recording(bytes = bytes) and names(identity = identity, id = id)
+/// Checks the head of a replay and the WorldId [id] in it, leaving tick inputs unchecked.
+export fn is_replay_of(bytes: [u8], id: [u8; 32]) -> bool {
+  let identity = bytes[length(replay_tag)..length(replay_tag) + size(Identity)] else { return false }
+  return is_replay(bytes = bytes) and names(identity = identity, id = id)
 }
 
 fn names(identity: [u8], id: [u8; 32]) -> bool {
   let own = stack([u8; 32])
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   h.update(world_tag)
   h.update(identity)
   h.finish(own)

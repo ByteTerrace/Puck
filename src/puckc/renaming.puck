@@ -80,26 +80,24 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   }
   put_comments(&w, every.used(), todo.used()[0..asks] else [])
   let _ = w.finish(&m)
-  if asked != "anyway" {
-    if not w.recheck(&m) {
-      Refactors.say("Refused (no files written): ", what, "")
-      return 1
-    }
-    let all = stack(Lists.List(Alterations.Renamed))
-    var has_members = false
-    for one in todo.used() {
-      t.room.push(&all, Alterations.Renamed(was = one.was, now = one.now))
-      if one.name.member != "" and not one.name.is_parameter { has_members = true }
-    }
-    let own = stack(Alterations.Names)
-    own.renamed = all.used()
-    own.has_members = has_members
-    let other = Alterations.changed(&t, &w.after, &own)
-    if other != "" {
-      Refactors.say("Refused (no files written): ", what, "")
-      Refactors.say("This rename would change more than names: `", other, "`")
-      return 1
-    }
+  if not w.recheck(&m) {
+    Refactors.say("Refused (no files written): ", what, "")
+    return 1
+  }
+  let all = stack(Lists.List(Alterations.Renamed))
+  var has_members = false
+  for one in todo.used() {
+    t.room.push(&all, Alterations.Renamed(was = one.was, now = one.now))
+    if one.name.member != "" and not one.name.is_parameter { has_members = true }
+  }
+  let own = stack(Alterations.Names)
+  own.renamed = all.used()
+  own.has_members = has_members
+  let other = Alterations.changed(&t, &w.after, &own)
+  if other != "" {
+    Refactors.say("Refused (no files written): ", what, "")
+    Refactors.say("This rename would change more than names: `", other, "`")
+    return 1
   }
   if not w.save(&m) or not rename_files(&w, &m, todo.used()) { return 1 }
   w.say_done(what, "")

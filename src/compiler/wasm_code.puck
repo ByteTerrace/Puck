@@ -10,8 +10,6 @@ import Kinds
 import Lists
 import Pir
 import Selection
-import Spans
-import Texts
 import WasmBytes
 import WasmDesk
 import WasmFolds
@@ -322,6 +320,38 @@ positional fn open_branch(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
   w.room.push(&w.opens, WasmDesk.Open(step = k))
 }
 
+// Each region of a switch stands behind the end of a block of its own, within one for all, and `br_table` leaves as many of
+// these as lead to the region. A function table would need a function for each region, and the browser would ask at each
+// call whether that has the type that is called.
+positional fn open_switch(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
+  for j in 0..step.results.count { w.own(wrap(step.results.at + j)) }
+  let count = step.extra.count
+  let index = w.operand(step, 0)
+  let place = w.lane_of(index, 0).low
+  var arms: u32 = 0
+  var region = step.region
+  while region != 0 bound Pir.most_ways {
+    sat(arms += 1)
+    region = Pir.next_region(step, region, w.body.regions[region] else Pir.Region())
+  }
+  for _ in 0..=min(arms, Pir.most_ways) { w.begin(.block) }
+  w.get(place)
+  if w.value_type(index).kind.bytes() == 8 {
+    // A number past 32 bits is one of the others.
+    w.op(.i32_wrap_i64)
+    w.word(wrap(i32(count)))
+    w.get(place)
+    w.long(count)
+    w.op(.i64_lt_u)
+    w.op(.select)
+  }
+  w.op_to(.br_table, count)
+  for one in step.extra.each(w.body.numbers) { w.number(clamp(one)) }
+  w.number(sat(arms - 1))
+  w.op(.end)
+  w.room.push(&w.opens, WasmDesk.Open(step = k, region = step.region))
+}
+
 positional fn close_region(w: &WasmDesk.Work, yielded: Pir.Step) {
   let place: u32 = sat(w.opens.count - 1)
   var open = w.opens.get(place) else { return }
@@ -334,7 +364,21 @@ positional fn close_region(w: &WasmDesk.Work, yielded: Pir.Step) {
       w.set(w.slot_of(to, i))
     }
   }
-  if step.other != 0 and not open.is_other {
+  if step.op == .switch and open.region != step.other {
+    // The way out leaves the blocks of all regions that are still to come.
+    open.region = (w.body.regions[open.region] else Pir.Region()).beside
+    var past: u32 = 0
+    var region = open.region
+    while region != 0 bound Pir.most_ways {
+      sat(past += 1)
+      region = (w.body.regions[region] else Pir.Region()).beside
+    }
+    let _ = w.opens.set(index = place, item = open)
+    w.op_to(.br, past)
+    w.op(.end)
+    return
+  }
+  if step.op == .branch and step.other != 0 and not open.is_other {
     open.is_other = true
     let _ = w.opens.set(index = place, item = open)
     w.op(.otherwise)
@@ -542,7 +586,7 @@ positional fn across(w: &WasmDesk.Work, step: Pir.Step) {
     WasmVectors.across_packed(&w, step)
     return
   }
-  if step.op == .lanes_widened {
+  if step.op == .lanes_widened or step.op == .lanes_widened_signed {
     WasmVectors.widened(&w, step)
     return
   }
@@ -638,6 +682,25 @@ positional fn exchange(w: &WasmDesk.Work, step: Pir.Step) {
   w.set(w.slot_of(v, 0))
 }
 
+// Reads a word that threads share so that all its thread reads and writes later comes after it, or writes one so that
+// all from before comes first (`spec/pir.md` §3.4). The instructions promise more: one order of all of them. The address
+// is a multiple of the size, or the page stops.
+positional fn in_order(w: &WasmDesk.Work, step: Pir.Step) {
+  let reads = step.op == .load_acquire
+  let v = if reads then step.results.at else w.operand(step, 1)
+  let bytes = w.value_type(v).kind.bytes()
+  let rest = get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
+  if not reads { w.get(w.lane_of(v, 0).low) }
+  let op: WasmRules.Op = if bytes == 1 then (if reads then .i32_atomic_load8_u else .i32_atomic_store8)
+      else if bytes == 2 then (if reads then .i32_atomic_load16_u else .i32_atomic_store16)
+      else if bytes == 4 then (if reads then .i32_atomic_load else .i32_atomic_store)
+      else if reads then .i64_atomic_load
+      else .i64_atomic_store
+  w.op_to(op, if bytes == 1 then 0 else if bytes == 2 then 1 else if bytes == 4 then 2 else 3)
+  w.number(rest)
+  if reads { w.set(w.slot_of(v, 0)) }
+}
+
 // An instruction on a word that threads share. It says the alignment as a power of two, which has to be the size.
 positional fn shared(w: &WasmDesk.Work, op: WasmRules.Op, is_word: bool, more: u64) {
   w.op_to(op, if is_word then 2 else 3)
@@ -684,6 +747,7 @@ positional fn take(w: &WasmDesk.Work, step: Pir.Step, k: u32) {
   match step.op {
     loop { open_loop(&w, step, k) }
     branch { open_branch(&w, step, k) }
+    switch { open_switch(&w, step, k) }
     yield { close_region(&w, step) }
     next { close_loop(&w, step) }
     leave { leave(&w, step) }
@@ -747,6 +811,7 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
       w.op(.unreachable)
     }
     exchange, exchange_add, exchange_if { exchange(&w, step) }
+    load_acquire, store_release { in_order(&w, step) }
     stamp {
       // No clock of the processor.
       let place = get_place(&w, w.lane_of(w.operand(step, 0), 0).low, step.number)
@@ -770,10 +835,36 @@ positional fn work_out(w: &WasmDesk.Work, step: Pir.Step) {
     }
     // There is no processor to ask: code that does takes the way without its instructions.
     processor, enabled_state { set_nothing(&w, step) }
+    // Nobody waits there for another thread, and no engine leaves out a store.
+    pause, keep_stores { }
+    erase {
+      // Zeros over so many bytes of the memory 0.
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      w.word(0)
+      w.get(w.lane_of(w.operand(step, 1), 0).low)
+      w.op_to(.memory_fill, 0)
+    }
+    reveal {
+      w.get(w.lane_of(w.operand(step, 0), 0).low)
+      w.set(w.slot_of(step.results.at, 0))
+    }
     // The processor says that it does not have them, so only a test asks for these.
     sha_rounds { by_whole(&w, step, "sha_rounds") }
     sha_first { by_whole(&w, step, "sha_first") }
     sha_second { by_whole(&w, step, "sha_second") }
+    sha1_choose { by_whole(&w, step, "sha1_choose") }
+    sha1_parity { by_whole(&w, step, "sha1_parity") }
+    sha1_majority { by_whole(&w, step, "sha1_majority") }
+    sha1_parity_late { by_whole(&w, step, "sha1_parity_late") }
+    sha1_next_e { by_whole(&w, step, "sha1_next_e") }
+    sha1_msg1 { by_whole(&w, step, "sha1_msg1") }
+    sha1_msg2 { by_whole(&w, step, "sha1_msg2") }
+    aes_round { by_whole(&w, step, "aes_round") }
+    aes_last_round { by_whole(&w, step, "aes_last_round") }
+    aes_inverse_round { by_whole(&w, step, "aes_inverse_round") }
+    aes_inverse_last_round { by_whole(&w, step, "aes_inverse_last_round") }
+    aes_key_words { by_whole(&w, step, "aes_key_words") }
+    aes_inverse_mix { by_whole(&w, step, "aes_inverse_mix") }
     // [Deposits] and [Packs] have made other steps of these.
     deposit, gather, lanes_squeeze { w.refuse(not_lowered) }
     root {
@@ -875,7 +966,7 @@ export positional fn write(w: &WasmDesk.Work, f: Pir.Function, body: &Pir.Body, 
   var asks = false
   for step in w.body.steps {
     if step.op == .stack { w.frame = wrap(w.frame + (clamp(step.number, 0, 1 << 40) + 15) / 16 * 16) }
-    if step.op.within(.exchange, .exchange_add) or step.op == .exchange_if { w.has_atomics = true }
+    if step.op.within(.exchange, .exchange_if) and step.op != .stamp { w.has_atomics = true }
     asks = asks or (step.op == .call and is_foreign(&w, step.symbol))
   }
   if asks or w.frame != 0 {
