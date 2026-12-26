@@ -395,17 +395,38 @@ export positional fn retype(d: &Draft, value: u32, kind: Kinds.Kind) {
 /// is not [always] is left out where the code runs before it is asked for. It goes behind the step [after], or behind
 /// all others where that is [nowhere].
 export positional fn prove(d: &Draft, value: u32, range: Bounds.Range, always: bool, after: u32) -> u32 {
+  let row = saying(&d, value, range, if always then 0 else optional)
   let known = d.known(value)[0]
   let type = d.code.type(value)
+  if after == nowhere { return d.put(row, [value], type, range, known.label) }
+  return d.code.result(d.put_after(after, row, [value], [d.value(type, range, known.label)]))
+}
+
+/// The same in front of the step [at].
+export positional fn prove_before(d: &Draft, value: u32, range: Bounds.Range, at: u32) -> u32 {
+  let made = d.value(d.code.type(value), range, d.known(value)[0].label)
+  let _ = d.code.add(saying(&d, value, range, 0), [value], [made], at)
+  return made
+}
+
+// The step that says that [value] lies in [range].
+positional fn saying(d: &Draft, value: u32, range: Bounds.Range, mark: u32) -> Pir.Step {
   let at = d.code.numbers.count
   d.code.room.push(&d.code.numbers, wrap(u128(range.low.at)))
   d.code.room.push(&d.code.numbers, wrap(u128(range.high.at)))
   let is_around = range.low.near() <= 0 and range.high.near() >= 0
   let traits: Pir.Traits = if is_around and range.excludes_zero() then .nonzero else .none
   let extra = Spans.Span(at = at, count = 2)
-  let row = Pir.Step(op = .prove, traits = traits, extra = extra, mark = if always then 0 else optional)
-  if after == nowhere { return d.put(row, [value], type, range, known.label) }
-  return d.code.result(d.put_after(after, row, [value], [d.value(type, range, known.label)]))
+  return Pir.Step(op = .prove, traits = traits, extra = extra, mark = mark)
+}
+
+/// [value] with a step behind it that says that it and [less] more are at most [top].
+export positional fn prove_top(d: &Draft, value: u32, top: u32, less: i32) -> u32 {
+  let made = d.prove(value, d.known(value)[0].range, true, nowhere)
+  let at = d.code.maker(made)
+  d.code.set_reads(at, [value, top])
+  if let step = &d.code.steps.used()[at] { step.number = less }
+  return made
 }
 
 /// Puts the steps behind the mark [from] that only make an address of another, for one of [reads], behind the last step

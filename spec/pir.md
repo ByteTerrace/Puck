@@ -34,6 +34,7 @@ Optional clauses follow in order, `stage` (with `local` for compute),
 `push`, `inbound`, `depth` with `calls`, and `takes`.
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
+A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).
 
 - `%own: ptr 777` gives known backing bytes; `%of: ptr 8 by %n` gives `8 × %n` bytes (`%n: u64 < 2^32`). `%q = offset %p + 0 holds 8 by %n` and `load ptr 777, %c + 8` propagate sizes. In `split` bodies, `load ptr 777 buffer 2, %c + 8` marks disjoint numbered buffers.
 - Comments start with `#`; apostrophes distinguish generated names; dots separate module and member.
@@ -140,6 +141,10 @@ each lane. The verifier checks types and `lo ≤ hi` (`PIR04`). It rejects
 claims that contradict known bounds (`PIR13`). Only constants and `prove`
 results supply bounds for the following checks.
 
+`%d = prove %b, lo, hi at most %c less 1` says too that `%b` and 1 more are at most `%c`; without `less`, that `%b` is.
+Both are whole numbers of up to 64 bits (`PIR04`). It is a claim of the checker as the bounds are. The interpreter
+holds it to both.
+
 A pass that puts a constant or a narrower value in the place of an operand can
 leave such a claim in an arm that is dead there, as `y` = 0 does in
 `if y != 0 then x / y else x`. Later passes trust claims without looking at the
@@ -159,6 +164,71 @@ bias when sizing fixed products before scaling.
 
 The front end and interpreter check `neg`, `abs`, `round`, `floor` and the
 order of `clamp` bounds (`FIX04` or `FIX06`).
+
+#### Functions that rest on what they say of their parameters
+
+```
+fn @same(%a: ptr 1 by %n, %n: u64 at most %m, %b: ptr 1 by %m, %m: u64 at most %n) -> (bool) effect sim { … }
+fn @nth(%i: u32 at most %n less 1, %n: u32) -> (u32) effect pure { … }
+fn @first(%a: ptr 1 by %n, %n: u64 in 200 to 4294967295) -> (u32) effect sim { … }
+```
+
+A parameter may be at most one or two others (`at most %m and %k less 1`), and two that are at most each other are
+equal. The checker writes it for what a [`where`](lang.md#facts) says of two parameters, a length among them. `in 200 to
+4294967295` says between which numbers one lies: what the `where` says of it beside a number, and its type. The passes
+start with all that as they do with a `prove`: so a loop over `%n` numbers of both rows of `@same` reads 32 bytes of each
+at once, and a loop over the first 200 of `@first` does.
+
+A check that a `where` makes needless goes, and what was known behind it stays: code with `where length(a) >= 200` is no
+worse than the same with `if length(a) < 200 { return … }` in front.
+
+The function may rest on it because **the verifier asks each call for it** (`PIR14`). For what is asked, it takes
+
+- numbers, and the bounds of types, of `prove` and of the caller's own parameters: they lie in the range that is asked,
+  or the highest of one is no more than the lowest of the other,
+- a `prove` of the lower argument that names the higher one,
+- the same value twice, or
+- what the caller's own parameters say.
+
+Of two that are said it joins no others: `%a` at most `%b`, and `%b` at most `%c`, is not that `%a` is at most `%c`, but
+`%a` at most `%b`, whose highest is 9, is at most 9. Whoever calls says what was found, with a `prove`. A pass that moves
+a call or its arguments keeps that `prove`. A call of a function in another module is asked when the two come together.
+
+It asks for the bytes behind a pointer too (`ptr 1 by %n`): the passes read ahead by them. For these it takes
+
+- a buffer of the frame, a table, a parameter, a loaded pointer or an `offset` that says how many there are, less what
+  `offset` and `index` go past the beginning, by the highest number that is known of an index,
+- the same number for each that the caller has, if no more of them go along,
+- both sides of an `if` or a `select` that show it, each for the number that this side gives, or
+- a number of none.
+
+For all else the checker puts `offset %p + 0 holds 1 by %n` in front of the call, from the type that the source gives the
+argument ([Vouched](../src/compiler/checker/vouched.puck)). Where that has a type left open, `holds of {open0, u32}`
+stands there until [Closed](../src/compiler/closed.puck) knows its size, and only then is the call asked for it.
+
+Where nobody asks, nothing is said:
+
+| Who calls | Why the function rests on nothing |
+|---|---|
+| a host or a page | `Programs.free_roots` takes it from every function that an image gives out. The entry of a program takes one address, of which it says nothing |
+| foreign code, a pointer to the function, a test | the checker takes no function with a `where`, and the verifier refuses the address of one (`PIR14`). The bytes behind its pointers the function claims itself, where it begins |
+| another module, for the `State` of the owner | it does not know the size: the function claims that itself |
+| the cores of a `split`, a filler, a stage of a shader, an `inbound` function | the verifier refuses one (`PIR14`) |
+
+**A root trusts whoever calls it.** What a function that an image gives out says of its parameters becomes a `prove` where
+its code begins, and nothing is compared at that door. The bytes behind its pointers could not be: a host gives what the
+types say. So a host that calls it with a number outside of its type, or against its `where`, may have it read outside of
+its memory. One that has numbers from outside asks them itself, or calls a function whose types allow all of them.
+
+Callers that the compiler makes say what the function that they call says: `puckc prices` and `ask --called` with
+parameters of the same kind, and the loops of `puckc measure` with a `prove`. These give what a `workload` gave, whose call
+was proved. `puckc ask std --code --called` makes one for each function of the library.
+
+What is not carried: a sum of parameters or a multiple, a lane, a third thing that one parameter is at most, a number of
+more than 64 bits or with a fixed or floating point, a parameter of an open type, a distance outside of `i32`, that a
+number is not one in the middle of its range, a struct's own `where`, the range of its members by their types, and what
+a `where` says of `result`. The checker alone knows those, and says of a value what a step needs with a `prove` there. Two functions that differ in what they
+rest on are not the same code: `Merged` and what is kept of a function take it as part of the parameter.
 
 ### 3.4 Words that threads share
 

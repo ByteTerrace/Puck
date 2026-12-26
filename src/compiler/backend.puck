@@ -170,6 +170,7 @@ positional fn turn_loops(b: &Bench, terms: &[Rules.Term], params: [Pir.Param], u
   let given = stack(Values.Given)
   given.rules = terms
   given.tables = b.tables.used()
+  given.params = params
   given.told = true
   Values.number(&c, &given, &l.counting, &l.facts)
   Unused.remove(&c)
@@ -238,7 +239,9 @@ positional fn pass(
   let given = stack(Values.Given)
   given.rules = terms
   given.tables = b.tables.used()
+  given.params = body.params
   Values.number(&c, &given, &found, &b.loop.facts)
+  c.untie()
   Unused.remove(&c)
   // Places are compared by their addresses, so equal ones have one name before this. What it leaves of buffers and of
   // structs is for the two behind it. Other threads may look at what code of a node writes, one word after the other.

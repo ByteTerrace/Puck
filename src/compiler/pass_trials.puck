@@ -1366,3 +1366,31 @@ example {
   not Linker.link(&of, &m, [round], &linked, &nothing, &told)
   told.shortened() == "RUL01 In `round` the rules of the operators do not come to an end: more than 100 could be used one after another on `(x & 340282366920938463463374607431768211451) | y`, which is `(x & 340282366920938463463374607431768211451) | y` now. The last ones were `x | y => y | x`. This is a fault of the rules and not of the program."
 }
+
+// Whether two rows hold the same bytes, where the turn ends that finds others. Several turns at once read both rows
+// further on than one does, so the second has to be as long as the first.
+const equal_rows: [[u8]; 3] = [
+  "module m\n\nfn @same(%a: ptr 1 by %n, %n: u64",
+  ", %b: ptr 1 by %m, %m: u64",
+  ") -> (bool) effect sim {\n  %zero = const u64 0\n  %one = const u64 1\n  %yes = const bool true\n  %some = lt %zero, %n\n  %all = if %some -> (bool) {\n    %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: bool = %yes) -> (u64, bool) {\n      %p = index %a, %i, 1\n      %q = index %b, %i, 1\n      %x = load u8, %p + 0\n      %y = load u8, %q + 0\n      %t = eq %x, %y\n      %r.2 = and %r, %t\n      %i.2 = add %i, %one\n      %more = lt %i.2, %n\n      next %i.2, %r.2 while %more\n    }\n    yield %r.3\n  } else {\n    yield %yes\n  }\n  return %all\n}\n",
+]
+
+// Whether 32 of them are compared at once, by `vpcmpeqb`, where the function says so of the two lengths.
+positional fn compares_in_lanes(first: [u8], second: [u8]) -> bool {
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 4096]))
+  let supply = stack(Supplies.Supply)
+  supply.open(&kept.source)
+  return has_code(supply.joined([equal_rows[0], first, equal_rows[1], second, equal_rows[2]]), [0xC5, 0xFD, 0x74])
+}
+
+example {
+  compares_in_lanes(" at most %m", " at most %n")
+  compares_in_lanes(" at most %m", "")
+  not compares_in_lanes("", "")
+  // It says nothing of the second row that it is at most as long as the first.
+  not compares_in_lanes("", " at most %n")
+  // Ranges say it too, if the highest of one is no more than the lowest of the other.
+  compares_in_lanes(" in 0 to 200", " in 200 to 4096")
+  not compares_in_lanes(" in 0 to 201", " in 200 to 4096")
+}

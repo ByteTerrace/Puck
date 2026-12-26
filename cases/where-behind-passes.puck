@@ -1,0 +1,14 @@
+// puckc proofs --passes
+// What a function says of its parameters is known to whoever asks whether the passes left what it gives: numbers that no
+// call can give show no mistake.
+module BehindPasses
+
+export fn above(a: u32, b: u32) -> u32 where a <= b { return if a > b then 7 else b - a }
+
+export fn held(a: u32 in 3..=9) -> u32 { return if a > 9 then 1 else a + 1 }
+
+export fn between(a: i32, b: u32) -> u32 where a >= 0 and a <= 4 and b >= 5 {
+  return if a > 4 or b < 5 then 99 else b - u32(a)
+}
+
+example { above(a = 3, b = 9) == 6 and held(a = 9) == 10 and between(a = 4, b = 5) == 1 }

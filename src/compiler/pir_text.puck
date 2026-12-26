@@ -701,6 +701,12 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
         s.numbers(&step, 2, s.operand_type(first).kind)
         let _ = s.marks(&step, ", nonzero", .nonzero)
       }
+      top {
+        if s.has(" at most ", left > 0) {
+          s.use()
+          step.number = s.less(step.number)
+        }
+      }
       distances { s.distances(&step) }
       room {
         if s.value_at(step.results.at).type.kind == .ptr {
@@ -709,8 +715,12 @@ positional fn parts(s: &Scribe, step: &Pir.Step, own: u32, form: [u8]) {
         }
       }
       times {
-        if s.has(" holds ", step.holds > 0) {
-          step.holds = s.number(step.holds)
+        if s.has(" holds ", step.holds > 0 or step.shape != 0) {
+          if s.has("of ", step.shape != 0) {
+            step.shape = s.shape(step.shape) else 0
+          } else {
+            step.holds = s.number(step.holds)
+          }
           if s.has(" by ", left > 0) { s.use() }
         }
       }
@@ -878,6 +888,41 @@ positional fn body(s: &Scribe) {
   }
 }
 
+// Goes over how much less than another number one is, or more for a number below 0.
+positional fn less(s: &Scribe, number: i64) -> i64 {
+  return if s.has(" less ", number != 0) then s.whole(number, least(i32), greatest(i32)) else 0
+}
+
+// Goes over a [top] of a parameter if [text] stands in front of one, or else gives none.
+positional fn top(s: &Scribe, text: [u8], top: Pir.Top) -> Pir.Top {
+  if not s.has(text, top.of != Pir.nowhere) { return Pir.Top() }
+  return Pir.Top(of = s.other_param(top.of), less = clamp(s.less(top.less)))
+}
+
+// Goes over the numbers between which a parameter of [kind] lies.
+positional fn ends(s: &Scribe, ends: Pir.Ends, kind: Kinds.Kind) -> Pir.Ends {
+  let low = s.literal(kind, ends.low)
+  s.says(" to ")
+  return Pir.Ends(is_said = true, low = wrap(u64(low)), high = wrap(u64(s.literal(kind, ends.high))))
+}
+
+// Goes over the name of the parameter [number]. It can be a later one, so where the name stands is noted until all are
+// known.
+positional fn other_param(s: &Scribe, number: u32) -> u32 {
+  if s.is_writing { return s.value(number) }
+  let there = s.at
+  s.says("%")
+  s.go(s.past(at = s.at, goes = is_name))
+  return there
+}
+
+// The parameter whose name was noted at [there] by [other_param].
+positional fn param_at(s: &Scribe, there: u32) -> u32 {
+  if there == Pir.nowhere { return there }
+  s.at = there
+  return s.value(0)
+}
+
 // Goes over parameter [number], whose row is [at].
 positional fn param(s: &Scribe, at: u32) {
   let number = next(at, s.function.params)
@@ -892,16 +937,10 @@ positional fn param(s: &Scribe, at: u32) {
       param.holds = s.holds(param.holds)
     }
   }
-  if s.has(" by ", param.times != Pir.nowhere) {
-    if s.is_writing {
-      let _ = s.value(param.times)
-    } else {
-      // It can be a later parameter, so where its name stands is noted until all are known.
-      param.times = s.at
-      s.says("%")
-      s.go(s.past(at = s.at, goes = is_name))
-    }
-  }
+  if s.has(" by ", param.times != Pir.nowhere) { param.times = s.other_param(param.times) }
+  if s.has(" in ", param.ends.is_said) { param.ends = s.ends(param.ends, s.value_at(number).type.kind) }
+  param.top = s.top(" at most ", param.top)
+  if param.top.of != Pir.nowhere { param.second_top = s.top(" and ", param.second_top) }
   param.binding = s.binding(param.binding)
   s.keep(&s.module.params, param)
 }
@@ -923,10 +962,9 @@ positional fn function(s: &Scribe, at: u32) {
     let here = s.at
     let params = s.module.params.used()
     for row in u64(f.params.at)..length(params) {
-      if params[row].times != Pir.nowhere {
-        s.at = params[row].times
-        params[row].times = s.value(0)
-      }
+      params[row].times = s.param_at(params[row].times)
+      params[row].top.of = s.param_at(params[row].top.of)
+      params[row].second_top.of = s.param_at(params[row].second_top.of)
     }
     s.at = here
   }

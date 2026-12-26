@@ -280,10 +280,13 @@ positional fn begin(
 ) -> bool {
   if not read(&c, &to, &m, &l, &w, f) { return false }
   l.facts.reach(c.values.count, &c.room)
-  for param in w.params {
+  for k in 0..length(w.params) {
+    let param = w.params[k] else { break }
+    let own = c.params(0)[k] else { break }
+    if let said = Facts.said(&c, own, param) { l.facts.narrow(&c, own, said) }
     if param.times != nowhere {
       // No view has more elements.
-      if let v = c.params(0)[param.times] { l.facts.lies(&c, v, Bounds.between(0, nowhere)) }
+      if let v = c.params(0)[param.times] { l.facts.narrow(&c, v, Bounds.between(0, nowhere)) }
     }
   }
   for at in c.order(0) {

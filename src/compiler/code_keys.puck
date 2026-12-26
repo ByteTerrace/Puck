@@ -199,6 +199,15 @@ export positional fn put_function(
         bit(one.binding.numbered),
         one.holds,
         one.times,
+        one.top.of,
+        wrap(u32(one.top.less)),
+        one.second_top.of,
+        wrap(u32(one.second_top.less)),
+        bit(one.ends.is_said),
+        wrap(u32(one.ends.low)),
+        wrap(u32(one.ends.low >> 32)),
+        wrap(u32(one.ends.high)),
+        wrap(u32(one.ends.high >> 32)),
         behind
       ]),
     )

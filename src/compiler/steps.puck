@@ -24,6 +24,7 @@ export enum Part: u8 {
   range = 'r'          // 0, 7 and , nonzero
   distances = 'd'      // past 2 of [open0, 4] and more of these
   room = 'h'           // 32 buffer 4, behind the type of an address
+  top = 'm'            // at most %a less 1, or nothing
   times = 'x'          // holds 8 by %a
   loose = 'l'          // loose, or nothing
   gap = 'g'            // gap 3, or nothing
@@ -219,7 +220,7 @@ export const all: [Row] = [
   ("narrow", .narrow, " t, v", .said, ".."),
   ("wrap", .wrap, " t, v", .said, ".."),
   ("raw", .raw, " t, v", .said, ".."),
-  ("prove", .prove, " v, r", .first, "X"),
+  ("prove", .prove, " v, rm", .first, "XI"),
   ("vec", .vector, " t, V", .said, "VE"),
   ("extract", .extract, " v, b", .lane, "Vl"),
   ("insert", .insert, " v, b, v", .first, "Vel"),
