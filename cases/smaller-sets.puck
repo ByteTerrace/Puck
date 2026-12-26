@@ -1,5 +1,7 @@
 // A `migrate` takes over the members of a set that still have a number, and a set that grew as it is.
 module Halls
+import BitSets
+import BitWords
 
 struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=1000
 struct Table { id: u32 = 0 seats: Set(70) }
@@ -8,6 +10,7 @@ state {
   t: u32 = 0
   seen: Set(70)
   open: Set(100)
+  marks: BitSets.Set(70)
   tables: [Table; 3]
   guests: [Table; ..=9]
 }
@@ -25,6 +28,9 @@ migrate {
   let fits = stack(Set(70))
   take(to = &fits, from = old.seen.words)
   seen = fits
+  let few = stack(BitSets.Set(70))
+  for number in 0..70 { few.set(number = number, on = BitWords.contains(of = old.marks.words, number = number)) }
+  marks = few
   for i in 0..3 {
     let some = stack(Set(70))
     take(to = &some, from = old.tables[i].seats.words)

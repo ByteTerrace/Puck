@@ -820,7 +820,7 @@ positional fn bits(w: &Work, o: Value, was: Type, n: Value, now: Type) -> bool {
       8,
       "",
       "",
-      "Field `&` uses $ bits now and used $ before, so a save can hold some from $ on that are lost. Keep $ or more, or add a `migrate` block that takes over those below $.",
+      "Field `&` uses $ bits now and used $ before, so a save can hold members from $ on that would be lost. Keep $ or more, or add a `migrate` block that takes over those below $.",
       [after, before, after, before, after],
     )
   }
