@@ -11,6 +11,7 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 | [lengths.js](lengths.js) | From how many elements on is a function faster than before, and what does it lose below that? |
 | [kept.sh](kept.sh) | Does a kept result notice an edit of what it follows from? |
 | [crash.ps1](crash.ps1) | What does a run say of a worker that is ended from outside? |
+| [memory](memory/README.md) | From what size on would a copy past the caches or a prefetch pay, and does anything here have so much? |
 | [json](json/speed.puck) | How many megabytes of JSON are read, checked and written in a second, by document and by way? |
 | [ends.js](listing/ends.js) | How many equal ends of blocks and jumps to an end does the code of a program have? |
 | [hot.js](listing/hot.js) | Which functions, and which instructions in one, take the time of a run? |
