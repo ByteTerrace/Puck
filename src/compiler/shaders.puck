@@ -201,7 +201,8 @@ positional fn unsigned(g: &ShaderCode.Graph, v: u32) -> u32 {
 }
 
 // The whole number of [type] below [a] or nearest to it. The conversion has no result for one out of range. NClamp makes
-// the lower end of what is no number, and the upper end here is the greatest `float32` that fits.
+// the lower end of what is no number, for which WGSL has no such function and no rule. The upper end here is the greatest
+// `float32` that fits.
 positional fn whole(g: &ShaderCode.Graph, op: Pir.Op, type: Pir.Type, a: u32) -> u32 {
   let from = g.type_of(a)
   let has_sign = ShaderCode.signed(type)

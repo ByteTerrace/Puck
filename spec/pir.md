@@ -364,4 +364,5 @@ Device rounding applies to `+ - ×` and integer conversion to float.
 Division is within 2.5 ulp for `|d| ∈ [2^-126, 2^126]`.
 Negation, absolute value, minimum, maximum and comparisons are exact.
 Subnormals may flush. Infinity and NaN results are unspecified.
+In WGSL `shade floor` and `shade nearest` of a NaN are unspecified too, since a browser may assume that there is none.
 Without `NoContraction`, devices may fuse or reassociate operations.
