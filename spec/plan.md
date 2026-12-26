@@ -334,7 +334,7 @@ targets 5 µs and at least 1/64 of the iterations, so the number of ranges tells
 the team what the loop takes. A loop of fewer than 4 wakes no helper: those that
 still look out take ranges, and without any the caller runs the loop as if it was
 not split. A longer loop wakes at most one helper for each two ranges.
-Overlap, a busy or absent [helper team](../src/stub/team.puck), or
+Overlap, a busy or absent [helper team](../src/host/team.puck), or
 `sat(to - from) / 2 <= grain` keeps the loop on one core.
 
 ### A tick that fails
@@ -419,5 +419,5 @@ A plan can come from elsewhere, so whoever opens one checks it again:
 
 - The [release tool](../src/channel/channel.puck) and the node open every plan with [Plans.open](../src/node/plans.puck),
   a node plan too: the one before it publishes a plan, the other before it prepares it, its own among them.
-- The launcher reads of a plan [what it needs to map it](../src/stub/plan.puck), and refuses that by itself, since it
+- The launcher reads of a plan [what it needs to map it](../src/host/plan.puck), and refuses that by itself, since it
   maps the plan of the node before there is a node.

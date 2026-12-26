@@ -1,10 +1,10 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/std src/stub/web/launcher/imagestamps.puck src/puckc/shell.puck src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/threadtrials.exe
+///     puckc link tests/threadtrials src/std src/host/web/host/imagestamps.puck src/puckc/shell.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
-/// command says. On Linux take `src/stub/linux` and `--platform linux`. An example runs on one thread, so nothing else
+/// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
 raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, ImageStamps, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell, StampTrials, WakeTrials
 import AtomicBitSets

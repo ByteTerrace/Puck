@@ -1,5 +1,5 @@
 // Trials of a helper of a page that catches up with images while the program places them and takes them away
-// (`catch_up` of src/stub/web/system.js, `enter` and `unmap` of src/stub/web/launcher/map.puck):
+// (`catch_up` of src/host/web/system.js, `enter` and `unmap` of src/host/web/host/map.puck):
 //
 //     node tests/imagetrials/imagetrials.mjs [milliseconds [another system.js]]
 //
@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const url = isMainThread
-  ? (process.argv[3] ? pathToFileURL(process.argv[3]).href : new URL('../../src/stub/web/system.js', import.meta.url).href)
+  ? (process.argv[3] ? pathToFileURL(process.argv[3]).href : new URL('../../src/host/web/system.js', import.meta.url).href)
   : workerData.url;
 const { Files, Program } = await import(url);
 

@@ -94,7 +94,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path]) -
   let launcher = Running.host(&m, &l, home, work, .web)
   if launcher == "" or not put(&m, m.room.joined([out, "/launcher.wasm"]), launcher) { return 1 }
   for name in own_files {
-    let from = m.room.joined([home, "/src/stub/web", name])
+    let from = m.room.joined([home, "/src/host/web", name])
     let text = m.read(from) else { return Workspace.cannot(&m, "read", from) }
     if not put(&m, m.room.joined([out, name]), text) { return 1 }
   }

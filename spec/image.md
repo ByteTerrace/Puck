@@ -57,7 +57,7 @@ The stub checks the rows and that each header has this room. What a header
 says is for the compiler to check, which reads the tables back.
 Linux uses frame pointers.
 
-When decoding an image, `host.map` returns the [stub's](../src/stub/pkm.puck)
+When decoding an image, `host.map` returns the [stub's](../src/host/pkm.puck)
 first failure in this order. Check records in file order, one at a time.
 
 | Read or check | Failures in order |
@@ -74,7 +74,7 @@ first failure in this order. Check records in file order, one at a time.
 | Text, padding, const | Short text or padding (`PKM01`), nonzero padding (`PKM10`), short const (`PKM01`) |
 | End of file | Trailing bytes (`PKM11`), invalid unwind table (`PKM09`) |
 
-The [stub](../src/stub/pkm.puck) checks header fields as it
+The [stub](../src/host/pkm.puck) checks header fields as it
 reads them, so `PKM03` can precede a later short read. It checks the
 exact signature of `split` when binding (`PKM23`).
 

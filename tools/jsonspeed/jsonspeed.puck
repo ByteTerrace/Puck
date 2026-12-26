@@ -2,10 +2,10 @@
 /// `citm_catalog.json` of github.com/miloyip/nativejson-benchmark, in a folder. Such a document is too large for a
 /// `workload`; what small ones take `puckc measure JsonMessages` tells.
 ///
-///     puckc link tools/jsonspeed src/puckc/shell.puck src/std src/stub/gates.puck src/stub/faults.puck src/stub/win --platform windows --out out/jsonspeed.exe
+///     puckc link tools/jsonspeed src/puckc/shell.puck src/std src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/jsonspeed.exe
 ///     out/jsonspeed.exe <folder> [twitter | tree | twitter/tree]
 ///
-/// For Linux it is `src/stub/linux` and `--platform linux`. Each line has the least time of many turns, by document and
+/// For Linux it is `src/host/linux` and `--platform linux`. Each line has the least time of many turns, by document and
 /// by way: how many megabytes in a second, and for the small ones the nanoseconds of one. A word behind the folder
 /// leaves only the lines of one document or of one way, and two with a stroke between only that one.
 raw module JsonSpeed takes Arenas, Boots, Bytes, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, Gates, Installs, Memory, Os, Pages, Root, Shell, StoreLocks, StorePaths, Terminal

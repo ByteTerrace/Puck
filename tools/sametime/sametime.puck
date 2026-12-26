@@ -15,13 +15,13 @@
 /// showed for its function when the row was written, with `--upper` for ISA 2: look again after a change of the
 /// compiler, which may make other instructions of the same source.
 ///
-///     bootstrap/seed/puckc link tools/sametime src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --out out/sametime
-///     bootstrap/seed/puckc link tools/sametime src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/linux --platform linux --upper --out out/sametime-upper
+///     bootstrap/seed/puckc link tools/sametime src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/sametime
+///     bootstrap/seed/puckc link tools/sametime src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --upper --out out/sametime-upper
 ///     out/sametime > sametime.txt
 ///
 /// The first is code for ISA 1, which every machine runs, and the second code for ISA 2, which only starts where the
 /// processor has that: a Steam Deck takes the first, and a Zen 4 both, since their instructions differ. For Windows it
-/// is `src/stub/win`, `--platform windows` and `out/sametime.exe`. A run takes a few minutes on one core, which the
+/// is `src/host/win`, `--platform windows` and `out/sametime.exe`. A run takes a few minutes on one core, which the
 /// program holds its thread to. Leave the machine alone meanwhile, on mains power.
 ///
 ///     out/sametime                    all tests

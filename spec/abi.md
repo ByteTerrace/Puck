@@ -63,7 +63,7 @@ Three things stand against it, and each sees what the others do not:
 
 Windows puts the state of the thread below `rsp` when it stops for an instruction, and writes only those parts of the
 vector registers that are in use: the others keep what was there. Linux leaves out 128 bytes.
-[What hears the step](../src/stub/faults.puck) overwrites all of that which holds nothing.
+[What hears the step](../src/host/faults.puck) overwrites all of that which holds nothing.
 
 ### Secrets
 
@@ -204,7 +204,7 @@ off        field
 Hash the entries below as ASCII including
 the final LF. [HostTables](../src/std/contracts/hosttables.puck) holds these fields, the
 entries and their digest. The [checker](../src/compiler/checker/hosts.puck) and
-[stub](../src/stub/host.puck) take them from there. Before calling even `log`,
+[stub](../src/host/host.puck) take them from there. Before calling even `log`,
 compare the digest to `host_interface_hash`, which is that of the compiler. Return 5 on mismatch (`ABI01`).
 
 ```
@@ -284,8 +284,8 @@ Each [save record](../src/std/contracts/identities.puck) has this layout.
 ```
 
 Read the bell before the quit word each turn to catch a simultaneous wake.
-[Linux](../src/stub/linux/os.puck) handles `SIGTERM`, `SIGINT` and `SIGHUP`.
-[Windows](../src/stub/win/os.puck) handles console interrupts, close,
+[Linux](../src/host/linux/os.puck) handles `SIGTERM`, `SIGINT` and `SIGHUP`.
+[Windows](../src/host/win/os.puck) handles console interrupts, close,
 logoff, shutdown, session end and `Local\puck-quit-<pid>`.
 With `--owner <bond>` both also read a pipe that the program which started the
 launcher holds open, and treat its end as one of these: the worlds are saved

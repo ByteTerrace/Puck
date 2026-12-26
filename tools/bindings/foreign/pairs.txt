@@ -13,7 +13,7 @@
 
 headers windows -UNICODE -SECURITY_WIN32 winsock2.h ws2tcpip.h windows.h bcrypt.h wintrust.h softpub.h xinput.h d3dkmthk.h vulkan/vulkan_core.h vulkan/vulkan_win32.h
 
-file windows src/stub/win/os.puck
+file windows src/host/win/os.puck
 function thread_start = LPTHREAD_START_ROUTINE
 function exception_raised = PVECTORED_EXCEPTION_HANDLER
 function console_quit = PHANDLER_ROUTINE
@@ -292,7 +292,7 @@ number ERROR_DISK_QUOTA_EXCEEDED : <1295> { no_quota }
 
 headers linux -_GNU_SOURCE=1 unistd.h fcntl.h errno.h dirent.h dlfcn.h poll.h pthread.h sched.h signal.h time.h ucontext.h stdio.h stdlib.h netinet/in.h sys/file.h sys/inotify.h sys/ioctl.h sys/mman.h sys/random.h sys/socket.h sys/stat.h sys/syscall.h sys/vfs.h sys/wait.h linux/futex.h linux/input.h linux/magic.h drm/drm.h drm/drm_mode.h vulkan/vulkan_core.h -xcb_connection_t=void -xcb_window_t=unsigned -xcb_visualid_t=unsigned vulkan/vulkan_xcb.h
 
-file linux src/stub/linux/os.puck
+file linux src/host/linux/os.puck
 function thread_start = void *(*)(void *)
 function quit_signal = __sighandler_t
 function fault_signal = void (*)(int, siginfo_t *, void *)

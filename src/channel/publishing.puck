@@ -288,7 +288,7 @@ positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
 /// one for Windows needs a manifest and a version to stamp. Says why not.
 export positional fn may_release(m: &Shell.Shell, platform: [u8], host: [u8]) -> bool {
   if Keys.has_test_root(host) {
-    return refused("REL22 the stub has the public test root. Link it with the owner's root (`src/stub/root.puck`)")
+    return refused("REL22 the stub has the public test root. Link it with the owner's root (`src/host/root.puck`)")
   }
   if platform == "win" and stamped(&m, host, "", "") == none {
     return refused("REL24 the stub is no program of `puckc link` with `--product`, `--company` and `--version`")

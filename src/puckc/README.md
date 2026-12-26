@@ -390,7 +390,7 @@ needs `--fresh`. A program
 is linked into `out/profile`, gets the words behind `--`, and runs to its end if nobody says a number of seconds.
 
 The table of threads says of how many looks each was at work in code, and in the system, where it works or waits.
-`ticks` is the thread of the ticks and `helper` one that takes steps of its loops ([Team](../stub/team.puck)). The others
+`ticks` is the thread of the ticks and `helper` one that takes steps of its loops ([Team](../host/team.puck)). The others
 have the names of the functions of the [scheduler](../node/scheduler.puck) that they run, such as `frame_thread`. The
 functions are listed for each of these by itself, and the lines for all together. A function that was put into another one has
 no samples of its own: the lines say where the code was written. What is not of Puck has the name of its file in brackets.
@@ -400,10 +400,10 @@ no samples of its own: the lines say where the code was written. What is not of 
 those that it waits for: look at what stands before it. The numbers of a few samples are chance. Of 100 there can as well
 have been 80 or 120.
 
-The [sampler](../stub/win/sampler.puck) is in `puckc` and looks from outside, so the launcher, the node and the images are the
+The [sampler](../host/win/sampler.puck) is in `puckc` and looks from outside, so the launcher, the node and the images are the
 files of any other run, to the byte, and a run without it costs nothing more. On Windows it holds a thread that worked since
 the last look for some microseconds. On a computer with other work a look waits until that thread gets a processor, and
-the first lines say how many looks there were. On [Linux](../stub/linux/sampler.puck) the kernel looks
+the first lines say how many looks there were. On [Linux](../host/linux/sampler.puck) the kernel looks
 (`perf_event_open`) and notes only threads that work. It allows that where `kernel.perf_event_paranoid` is at most 2.
 Then `puckc` makes the code once more that was met, which comes out the same, to know its lines.
 
@@ -490,8 +490,8 @@ The program is the seed, so an agent has what the checkout has. Each client look
 | Antigravity | [`.agents/mcp_config.json`](../../.agents/mcp_config.json) |
 
 [ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
-the library, [Shell](shell.puck), `src/stub/faults.puck`, `src/stub/gates.puck` and the folders `src/stub/<system>` and
-`src/stub/children/<system>`, and run it at the root.
+the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` and the folders `src/host/<system>` and
+`src/host/children/<system>`, and run it at the root.
 
 ## A page of the web
 

@@ -1,4 +1,4 @@
-/// Linux platform layer for the launcher and selector via libc (mirrors `stub/win/os.puck`). Paths and text are
+/// Linux platform layer for the launcher and selector via libc (mirrors `host/win/os.puck`). Paths and text are
 /// NUL-terminated UTF-8. File and socket handles encode `fd + 1` so `0` represents invalid/none. Raw module because OS
 /// calls take raw addresses.
 raw module Os

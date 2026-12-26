@@ -68,7 +68,7 @@ Anybody can put an object, so the server gives out only what somebody with a key
 - The two folders are all that it knows, so a restart changes nothing. An upload that was cut off goes on with what the next
   `409` lists. `waiting/` can be emptied while nobody publishes.
 
-The [stub](../src/stub/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
+The [stub](../src/host/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
 as the server does.
 
 - Connect, send and receive share 10 s per request. Charge at most 100 ms

@@ -1,6 +1,6 @@
 // Holds what `WasmHelps` and `WasmLanes` say against the engine of node, which is that of Chrome:
 //
-//     node src/stub/web/tries.mjs [inputs for each]
+//     node src/host/web/tries.mjs [inputs for each]
 //
 // Each helper is run beside exact arithmetic, and each twin beside the instruction whose place it takes, at the ends of
 // the types and at random. `puckc` runs its own WebAssembly by the twins, so only this finds one that is wrong in the

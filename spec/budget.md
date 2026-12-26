@@ -24,7 +24,7 @@ u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name; worl
 ```
 
 [Blueprints](../src/std/contracts/blueprints.puck) writes these fields in order.
-It reads the section too. The [stub](../src/stub/plan.puck)
+It reads the section too. The [stub](../src/host/plan.puck)
 skips to the pools, so even a node writes the unused fields.
 Node plans zero the world budgets, needs and target count. If the entry state
 has a `worlds` array, its length must match `max worlds` (`W011`).

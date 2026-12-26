@@ -10,7 +10,7 @@ that compiler found out. A
 [command](../../src/puckc/README.md) takes them from here and does not prove them again. It is as good as the
 compiler beside it and goes with it: without the file all of it is worked out anew.
 
-After a change to `src/compiler`, `src/puckc`, `src/std` or `src/stub`, `puckc seed`
+After a change to `src/compiler`, `src/puckc`, `src/std` or `src/host`, `puckc seed`
 makes the compiler of those sources, has it make itself, and puts both programs
 and `lines` here once the bytes repeat. The programs for both systems come from either one.
 Each step lies in `out/seed`, so that a mistake can be looked at there.

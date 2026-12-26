@@ -97,7 +97,7 @@ lies as `captures/<world>-<tick>-<digest>.png` in the store. Without a window no
 
 ## 5. The endpoint
 
-The launcher opens the [console](../src/stub/endpoint.puck) only if somebody asks: with `--console`, or with the byte `c`
+The launcher opens the [console](../src/host/endpoint.puck) only if somebody asks: with `--console`, or with the byte `c`
 through the pipe of `--owner` ([ABI §5](abi.md#5-the-hosttable-v1)), which `puckc run` holds. It listens on a TCP port of
 127.0.0.1 that the system chooses, and writes `<store>/console` with rights for the user alone:
 

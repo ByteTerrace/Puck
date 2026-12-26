@@ -1,5 +1,5 @@
 // The page: it loads the parts, keeps what is to stay in the browser, hands on what the player does, and shows what the
-// programs say. Playing is `puck run`, the launcher that `src/stub` is on every system, on the thread of the page. What
+// programs say. Playing is `puck run`, the launcher that `src/host` is on every system, on the thread of the page. What
 // an author does is `puckc`, in a worker for each command, and `puckc run` takes edits into the world that plays.
 
 import { Card } from './card.js';

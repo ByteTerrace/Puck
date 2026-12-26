@@ -1,6 +1,6 @@
 # Release
 
-[Canonical texts](../src/stub/release.puck) and [local records](../src/stub/installs.puck)
+[Canonical texts](../src/host/release.puck) and [local records](../src/host/installs.puck)
 share the [wire conventions](README.md#conventions) except where specified.
 
 ## 0. Signatures and names
@@ -68,7 +68,7 @@ It fetches and places no program of more than 256 MiB.
 
 ## 3. Accepting a head
 
-The [stub](../src/stub/heads.puck) checks a new head before launch.
+The [stub](../src/host/heads.puck) checks a new head before launch.
 
 1. Parse the canonical manifest and match the requested channel (`REL31`). A key can sign for several channels.
    On first install also match the pinned stub before fetching dependencies.
@@ -86,7 +86,7 @@ Publishing alone cannot [switch a running world](input.md#6-prepare-switch-and-r
 
 ## 4. The install record and the selector
 
-Each [store](../src/stub/README.md#limits-across-interfaces) holds a
+Each [store](../src/host/README.md#limits-across-interfaces) holds a
 344-byte record in both `install-a` and `install-b`.
 
 ```
@@ -134,7 +134,7 @@ or sleep flag inconsistent with its path as damage.
 A plan is code, and a save, a replay, a switch or a question can name any. That an object lies in the store says nothing
 of who made it. So a plan is taken only if it is the one of the release that runs for its family, or if that one leads
 back to it by `before`. That is asked before anything of the plan is opened or fetched, and [one
-function](../src/stub/codes.puck) answers it for the launcher and for the node (`host.code`).
+function](../src/host/codes.puck) answers it for the launcher and for the node (`host.code`).
 
 The [code tables](plan.md#the-code-table) show it. The signed manifest names the table of its plan for this processor, and
 each table names its plan and the table `before` it. The launcher goes back from one to the next until a table names the
@@ -218,7 +218,7 @@ On unsupported sync or locking, remove only the new lock file and empty director
 created by this launch. Linux `ENOLCK` can be temporary. Ordinary contention or
 a full disk tells nothing about lock support.
 
-On Linux a save [begins to write each file](../src/stub/store/durablefiles.puck) as soon as it
+On Linux a save [begins to write each file](../src/host/store/durablefiles.puck) as soon as it
 has its bytes, and syncs all files and then their directories before the next
 step that relies on them. So it waits for few flushes, and not for what other
 programs write, as `syncfs` would. Windows flushes each file by itself.
@@ -241,7 +241,7 @@ The install record relies on the following write order instead.
    to refuse the change (`REL23`). If that fails too, the outcome is unknown.
    Reading the bytes back cannot establish durability.
 
-[Readers](../src/stub/installs.puck) first try without `lock`. Accept a
+[Readers](../src/host/installs.puck) first try without `lock`. Accept a
 usable result or absence immediately. Retry other outcomes under `lock`.
 Retry held reads and writer contention every millisecond for up to 0.5 s.
 Refuse a timed-out write (`REL23`). Release `lock` before waiting for a child.
@@ -280,11 +280,11 @@ previous process's final save.
 Attempt periodic saves once a minute for device worlds. Capture one instant
 across worlds. The first tick to modify an uncopied page must copy it first.
 
-1. [Finish the previous round](../src/stub/installs.puck) under `lock`.
+1. [Finish the previous round](../src/host/installs.puck) under `lock`.
    A round already applied by this process can stay until replaced.
 2. Write snapshots and checkpoints to `saves/` and draft `round` in `tmp/`.
    Sync them together with the preceding index changes.
-   Before that, [sync the objects](../src/stub/store/contentstore.puck) that this process
+   Before that, [sync the objects](../src/host/store/contentstore.puck) that this process
    opened and has not synced yet, since `puckc run` writes plans without waiting.
    A world runs from no others, so every indexed save can be loaded.
 3. Under `lock`, recheck the predecessor of each entry. Retry on change.
@@ -377,7 +377,7 @@ Before launching the node, the stub stages a changed platform binary in `stubs/<
 `tried` together and returns 2 to the selector. Keep the active stub paired with its manifest until promotion
 because the new node may depend on the new stub.
 
-Link production stubs with the owner's `src/stub/root.puck` (`puck-channel root`). `puck-channel release` refuses
+Link production stubs with the owner's `src/host/root.puck` (`puck-channel root`). `puck-channel release` refuses
 the public test key anywhere in a stub (`REL22`) or a Windows stub lacking PE identity (`REL24`).
 See [PE subsystems and identity](executables.md#3-pe32-windows).
 

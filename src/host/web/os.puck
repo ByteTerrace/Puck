@@ -1,4 +1,4 @@
-/// What a program finds in a browser, in place of a system (mirrors `stub/linux/os.puck`). `spec/web.md` says what each
+/// What a program finds in a browser, in place of a system (mirrors `host/linux/os.puck`). `spec/web.md` says what each
 /// function of the page does ([page.js](page.js) has them).
 ///
 /// The page has the files, all in its memory, and keeps those of a game for the next visit. A file has a number from 1

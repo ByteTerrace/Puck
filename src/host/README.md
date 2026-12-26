@@ -19,7 +19,7 @@ and what is [named by its digest](store/contentstore.puck). The compiler, the ch
 too.
 
 A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
-for those of a disk ([Web](../../spec/web.md)). Its launcher takes a [map](web/launcher/map.puck) of its own for the one
+for those of a disk ([Web](../../spec/web.md)). Its launcher takes a [map](web/host/map.puck) of its own for the one
 here, since code there is placed in a table and not in memory.
 
 [Children](children/win/children.puck), with a twin [for Linux](children/linux/children.puck), starts programs with pipes

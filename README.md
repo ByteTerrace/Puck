@@ -8,7 +8,7 @@ module's exports or `puckc ask mul_wide` for a built-in. For a browsable index,
 in the run that makes the program.
 
 The [compiler](src/puckc/README.md) builds the [standard modules](src/std/README.md)
-and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src/stub/README.md).
+and the runtime. The [selector](src/selector/selector.puck) chooses a [stub](src/host/README.md).
 The stub loads the [node](src/node/README.md), which runs worlds and hands
 scenes to the [GPU](src/gpu/README.md).
 

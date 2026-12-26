@@ -7,12 +7,12 @@
 /// too. In the fifth ticks follow each other without a clock: a time is the mean of 20 of the loop and 30 us of work.
 /// Then come calls as a node makes them for the worlds of an instant ([Team.each]), so many of so many us each, after
 /// the same gaps; `one long` has one of 300 us more, which comes first. To try another constant of the team, change it
-/// in `src/stub/team.puck` and link this again.
+/// in `src/host/team.puck` and link this again.
 ///
-///     bootstrap/seed/puckc link tools/teamclock src/stub/team.puck src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/win --platform windows --out out/teamclock.exe
+///     bootstrap/seed/puckc link tools/teamclock src/host/team.puck src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/win --platform windows --out out/teamclock.exe
 ///     out/teamclock.exe 8
 ///
-/// For Linux it is `src/stub/linux` and `--platform linux`. The number is that of the threads, 8 without it. A second
+/// For Linux it is `src/host/linux` and `--platform linux`. The number is that of the threads, 8 without it. A second
 /// one says how long a step is, which is measured otherwise: give both of two runs the same.
 raw module TeamClock takes Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, Shell, Team, TeamClock
 import Faults
