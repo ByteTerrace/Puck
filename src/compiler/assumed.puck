@@ -50,6 +50,23 @@ export positional fn by(
   return all
 }
 
+/// The bit that says whether [x] and [less] more are at most [y]: whole numbers of at most 64 bits, with a sign if
+/// [x_signed] and [y_signed] say so.
+export positional fn at_most(
+  c: &Circuits.Circuit,
+  x: Spans.Span,
+  x_signed: bool,
+  less: i64,
+  y: Spans.Span,
+  y_signed: bool,
+) -> u32 {
+  // Neither the sum nor a number without a sign leaves so many bits.
+  let wide: u32 = 80
+  let more = Circuits.number(&c, wrap(u256(less)), wide)
+  let one = Circuits.sum(&c, Circuits.wide(&c, x, wide, x_signed), more, Circuits.no)
+  return Circuits.less(&c, Circuits.wide(&c, y, wide, y_signed), one, true) ^ 1
+}
+
 positional fn type_of(body: &Pir.Body, v: u32) -> Pir.Type { return (body.values[v] else Pir.Value()).type }
 
 // Lane [k] of the value [v]. One of a single lane stands for all.
@@ -82,7 +99,9 @@ positional fn in_lane(
       let is_past = if nth == 0 then Circuits.less(&c, x, end, has_sign) else Circuits.less(&c, end, x, has_sign)
       all = Circuits.both(&c, all, is_past ^ 1)
     }
-    return all
+    if step.operands.count < 2 { return all }
+    let is_signed = type_of(&body, reads[1] else nowhere).kind.has_sign()
+    return Circuits.both(&c, all, at_most(&c, x, has_sign, step.number, y, is_signed))
   }
   if op == .divide or op == .remainder {
     let is_there = Circuits.any_of(&c, y)
@@ -165,7 +184,8 @@ property(a: u128, b: u128, z: u128, which: u32 in 0..length(kinds), mode: Pir.Mo
       op = op,
       mode = mode,
       results = Spans.Span(at = 3, count = 1),
-      operands = Spans.Span(at = 0, count = 3),
+      // What a proof says beside its bounds is not asked of [Evaluator].
+      operands = Spans.Span(at = 0, count = if op == .prove then 1 else 3),
       extra = Spans.Span(at = 1, count = 2),
     )
     let body = stack(Pir.Body)
@@ -186,4 +206,30 @@ property(a: u128, b: u128, z: u128, which: u32 in 0..length(kinds), mode: Pir.Mo
     bit == (if count != 0 then Circuits.yes else Circuits.no)
     arena.reset(mark)
   }
+}
+
+property(a: u64, b: u64, first: u32 in 0..length(kinds), second: u32 in 0..length(kinds), less: i32, near: bool) {
+  let one = kinds[first]
+  let other = kinds[second]
+  if not one.is_integer() or not other.is_integer() or one.width() > 64 or other.width() > 64 { return true }
+  let x = u128(a) & (greatest(u128) >> (128 - clamp(one.width(), 1, 128)))
+  let more: i64 = if near then less % 4 else less
+  // Often the two are next to each other.
+  let own = if near then wrap(u128(Evaluator.number(one, x) + more)) else u128(b)
+  let y = own & (greatest(u128) >> (128 - clamp(other.width(), 1, 128)))
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 17]))
+  let c = stack(Circuits.Circuit)
+  c.room.open(&arena.source)
+  Circuits.begin(&c, 4000)
+  let bit = at_most(
+    &c,
+    Circuits.number(&c, x, one.width()),
+    one.has_sign(),
+    more,
+    Circuits.number(&c, y, other.width()),
+    other.has_sign(),
+  )
+  let holds = Evaluator.number(one, x) + more <= Evaluator.number(other, y)
+  bit == (if holds then Circuits.yes else Circuits.no)
 }

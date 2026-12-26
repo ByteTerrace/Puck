@@ -7,14 +7,15 @@
 ///     let told = p.ask(symbol, &desk, &room, &keeps)
 ///
 /// A trial runs both for some inputs. Here [BitProofs] goes through both with the same bits that nobody knows, and asks
-/// whether any input tells their results apart. What the steps claimed before the passes ([Assumed]) is known then: an
-/// input for which it does not hold is none. What those claim that the passes left has to follow, since whoever makes
-/// machine code of them trusts it.
+/// whether any input tells their results apart. What the steps claimed before the passes ([Assumed]) is known then, and
+/// what the function says of its parameters: an input for which it does not hold is none. What those claim that the
+/// passes left has to follow, since whoever makes machine code of them trusts it.
 ///
 /// Nothing is said of code that works with memory, or that calls what is not there. An input that seems to tell the two
 /// apart may be none ([BitProofs]). So the interpreter runs both with it, and only what that finds is told.
 module PassProofs
 import Arenas
+import Assumed
 import BitProofs
 import Circuits
 import Interpreter
@@ -143,7 +144,7 @@ positional fn given_up(w: &BitProofs.Walk) -> Told {
 }
 
 // Puts a word that nobody knows behind [args] for each parameter of the function [symbol], and its lanes into
-// [BitProofs.Walk.params].
+// [BitProofs.Walk.params]. What the function says of them is known: whoever calls it proved that.
 positional fn put_params(
   p: &Pair,
   symbol: u32,
@@ -164,6 +165,23 @@ positional fn put_params(
       // No fixed-point number is the least that its bits could be.
       let least = Circuits.number(&w.c, 1u256 << (sat(wide - 1) & 255), wide)
       Ways.say(&w.here, &w.c, .types, Circuits.same(&w.c, own, least) ^ 1)
+    }
+  }
+  for k in 0..f.params.count {
+    let own = p.was.params.get(u64(f.params.at) + k) else Pir.Param()
+    let word = args.get(k) else Spans.Span()
+    let signed = param(&p.was, f, k).kind.has_sign()
+    if own.ends.is_said {
+      let low = Circuits.number(&w.c, own.ends.low, word.count)
+      let high = Circuits.number(&w.c, own.ends.high, word.count)
+      Ways.say(&w.here, &w.c, .types, Circuits.less(&w.c, word, low, signed) ^ 1)
+      Ways.say(&w.here, &w.c, .types, Circuits.less(&w.c, high, word, signed) ^ 1)
+    }
+    for top in stack([own.top, own.second_top]) {
+      if top.of == nowhere { continue }
+      let other = args.get(top.of) else Spans.Span()
+      let is_signed = param(&p.was, f, top.of).kind.has_sign()
+      Ways.say(&w.here, &w.c, .types, Assumed.at_most(&w.c, word, signed, top.less, other, is_signed))
     }
   }
 }
@@ -205,7 +223,13 @@ positional fn run(
 
 // ---- Trials
 
-struct Case { was: [u8] now: [u8] came: Came why: BitProofs.Why = .none }
+struct Case {
+  was: [u8]
+  now: [u8]
+  came: Came
+  why: BitProofs.Why = .none
+  says: [u8] = ""  // What the function says of `%x`.
+}
 
 // The bodies of a function of the numbers `%x` and `%y`, which may be what a pass made one of the other.
 const cases: [Case] = [
@@ -230,6 +254,26 @@ const cases: [Case] = [
     was = "%c = const u32 7\n%r = min %x, %c\nreturn %r",
     now = "%c = const u32 7\n%n = prove %x, 0, 9\n%r = min %n, %c\nreturn %r",
     came = .breaks,
+  ),
+  // What a proof says of two numbers is known too, and has to follow behind the passes.
+  Case(
+    was = "%n = prove %x, 0, 4294967295 at most %y less 1\n%t = lt %n, %y\n%r = select %t, %x, %y\nreturn %r",
+    now = "%n = prove %x, 0, 4294967294 at most %y less 1\nreturn %n",
+    came = .same,
+  ),
+  Case(
+    was = "%n = prove %x, 0, 4294967295 at most %y\nreturn %n",
+    now = "%n = prove %x, 0, 4294967295 at most %y less 1\nreturn %n",
+    came = .breaks,
+  ),
+  // So is what the function says of its parameters.
+  Case(was = "%r = max %x, %y\nreturn %r", now = "return %y", came = .same, says = " at most %y"),
+  Case(was = "%r = max %x, %y\nreturn %r", now = "return %y", came = .differs, says = " in 3 to 9"),
+  Case(
+    was = "%c = const u32 9\n%r = min %x, %c\nreturn %r",
+    now = "%n = prove %x, 3, 9\nreturn %n",
+    came = .same,
+    says = " in 3 to 9",
   ),
   // A sum that fits on one way may wrap where both ways are gone through.
   Case(
@@ -279,8 +323,8 @@ const cases: [Case] = [
   )
 ]
 
-positional fn read(body: [u8], to: &Pir.Module, room: &Supplies.Supply) -> bool {
-  let head = "module m\n\nfn @f(%x: u32, %y: u32) -> (u32) effect sim {\n"
+positional fn read(body: [u8], says: [u8], to: &Pir.Module, room: &Supplies.Supply) -> bool {
+  let head = room.joined(["module m\n\nfn @f(%x: u32", says, ", %y: u32) -> (u32) effect sim {\n"])
   let told = stack(Texts.Writer(to = stack([u8; 256])))
   return PirText.read(source = room.joined([head, body, "\n}\n"]), to = &to, told = &told, from = &room.from)
 }
@@ -294,7 +338,7 @@ example {
     let room = stack(Supplies.Supply)
     room.open(&arena.source)
     let p = stack(Pair)
-    if not read(one.was, &p.was, &room) or not read(one.now, &p.now, &room) { return false }
+    if not read(one.was, one.says, &p.was, &room) or not read(one.now, one.says, &p.now, &room) { return false }
     p.index(&room)
     let symbol = Pir.find(of = &p.was, name = "f") else 0
     p.is_kept(symbol)
