@@ -30,12 +30,20 @@ A bundle has for each file a line `<path> <bytes>` and then its bytes.
 | `Content-Type: application/wasm` for modules | The compiler is compiled while it comes, and the browser keeps that code for the next visit. |
 | `Cache-Control: no-cache` and an `ETag` | A file that is still the same is not sent again. |
 
-The page opens the first world of `plays`. `?world=<folder>` opens another one with its sources, and `?play=<folder>` a
-world alone. `seed=<hex>` begins it again with that seed. `replay=<name>` shows the [replay](input.md#10-replays)
-`<name>.replay` that lies beside the world, apart from what the browser keeps of it. `alone` takes one thread and `low` the form of the code for
-every browser, as a check of both. A parameter with the name of a data input, such as `words=-warp+1+3`,
-offers the world these words: the page asks before it gives them, as for any other data, unless the player took the same
-ones before.
+The page opens the first world of `plays`. Its address can say more, and anybody can write a link. So what a link brings
+is offered and not given: the page shows it and asks, unless the player took the same before. It never takes the place of
+a save by itself. Once the player says no, the page goes on as if the link had not said it.
+
+| Parameter | What it does | Asks |
+|---|---|---|
+| `world=<folder>` | opens this world, with its sources | no: the world goes on from its save |
+| `play=<folder>` | opens this world alone | no, as above |
+| `seed=<hex>` | begins the world again with that seed. **Begin again** takes the seed too. | if there is a save |
+| `replay=<name>` | shows the [replay](input.md#10-replays) `<name>.replay` that lies beside the world. The browser keeps nothing of it, and `seed` and `network` say nothing then. | no |
+| a data input, such as `words=-warp+1+3` | gives the world these words, as [data](#9-what-a-player-gives) | yes, with the words in the field |
+| `network` | lets the world send and get [datagrams](#10-datagrams) | yes |
+| `alone` | takes one thread, as a check: the state is the same | no |
+| `low` | takes the form of the code for every browser (§4), as a check too | no |
 
 ## 2. Memory
 
@@ -226,10 +234,10 @@ and keeps them like a save, so nothing of them leaves the browser. **Data** besi
 ## 10. Datagrams
 
 A browser gives a page neither UDP nor a port that others can reach. WebRTC would need a server for each meeting and a
-protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server, and that
-has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine reaches. Each binary message is a
-[datagram](input.md#9-datagrams-between-machines): four bytes of the address and two of the port, the highest first, and
-then its bytes. The other side cannot tell such a player from one with a native node.
+protocol of its own on the other side. So a page that is opened with `?network` has a WebSocket to its server once the
+player allows it, and that has a UDP socket for it: `/datagrams?port=<n>`, with `&near` for one that only this machine
+reaches. Each binary message is a [datagram](input.md#9-datagrams-between-machines): four bytes of the address and two
+of the port, the highest first, and then its bytes. The other side cannot tell such a player from one with a native node.
 The server follows [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455): it puts messages together that come in parts and
 answers pings. It ends the connection with 1002 for a frame that breaks the rules, 1009 for a message longer than a
 datagram may be, 1008 for one shorter than an address and 1003 for text. A datagram that is longer is dropped where
@@ -240,10 +248,11 @@ its own that a browser on this machine shows.
 ## 11. What stays
 
 The page keeps the files under `/out/run/<store>` in IndexedDB (database `puck`, store `files`, by path), but for
-`running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were at
-one moment, and the [saves](release.md) hold as on a disk. It keeps the edited sources under `/worlds` and what the
-compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files at
-a time: a second one that is open plays, but keeps no saves and no edits, and says so.
+`running` and `log.txt`. What changed in one turn goes in one transaction, so the browser has the files as they were
+at one moment, and the [saves](release.md) hold as on a disk. The file `link` there has a line for what the player
+took of a link for that world, with its name and its words. It keeps the edited sources under `/worlds` and what the
+compiler made under `/out/cache`, which goes with another `version`. A lock with the name `puck` lets one page keep files
+at a time: a second one that is open plays, but keeps no saves and no edits, and says so.
 
 ## 12. Browsers
 

@@ -453,7 +453,9 @@ nothing and serves what is there. Folders of worlds that are not under `worlds` 
 The arrows or WASD are the stick, and the space bar, Enter, E, Q and both Shift keys are buttons. Gamepads, touch and
 the mouse work too. A world goes on from its save on the next visit. `?play=pinball` shows that world alone.
 
-A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The
+A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The page
+starts `puckc run` with the first change and gives it the word `--joins`, which only a page takes: the world plays already,
+and the edit begins from the plan that the [log](running.puck) says it plays, whether it has a save or not. The
 line below takes the commands of `puckc` over the sources in the page, such as `check --fix worlds/pinball`,
 `ask Lists`, `run worlds/slice --ticks 600` or `why worlds/slice shape.pos --tick 5 --seed 7`. `show <path>` prints a
 file that one of them wrote.
