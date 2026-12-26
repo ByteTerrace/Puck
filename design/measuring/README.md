@@ -6,11 +6,7 @@ or .NET, as their endings say, and write into `out/measuring` alone.
 
 | Script | Question |
 |---|---|
-| [times.sh](times.sh) | How long do a first link, a repeated link, a first check and a repeated check take, by each compiler? |
-| [cases.sh](cases.sh) | How long does `check --each cases` take, by the number of workers, with results kept and with none? |
-| [lengths.js](lengths.js) | From how many elements on is a function faster than before, and what does it lose below that? |
 | [memory](memory/README.md) | From what size on would a copy past the caches or a prefetch pay, and does anything here have so much? |
-| [sides.py](sides.py) | Which rows of `puckc measure` moved between two trees, by three processes a side in turns? |
 | [waiting](waiting/README.md) | What does a thread lose while another one waits on the same core? |
 | [ends.js](listing/ends.js) | How many equal ends of blocks and jumps to an end does the code of a program have? |
 | [hot.js](listing/hot.js) | Which functions, and which instructions in one, take the time of a run? |
@@ -32,8 +28,6 @@ The compiler of another commit is `git show <commit>:bootstrap/seed/puckc.exe > 
 - **Where the code lies.** Two compilers can differ by 2 % in a check only because the loop of the
   [interpreter](../../src/compiler/interpreter.puck) begins at another place of its cache line. Before calling one
   slower for less than that, link both with that function at the same place.
-- **One length for all calls.** The processor then guesses every jump, which hides what code with more of them costs.
-  `lengths.js` draws the length for each call unless told otherwise.
 - **Which processor.** Lines set by times of one that is no [target](../../spec/abi.md#1-the-puck-abi) need a
   second look on a target. On Intel processors before Ice Lake, `popcnt` waits for the old value of the register that
   it writes, which Zen does not.

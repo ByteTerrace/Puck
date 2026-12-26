@@ -4,6 +4,7 @@
 raw module Timing
 import Builds
 import Columns
+import CommandTimes
 import Commands
 import Lists
 import Measuring
@@ -67,6 +68,7 @@ const edits: [Edit] = [
 
 /// `puckc times`.
 export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  if any(for one in words { one.text == "--commands" }) { return CommandTimes.times(&m, words) }
   var keep = false
   var runs: u32 = 7
   var at: u64 = 0

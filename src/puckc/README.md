@@ -312,6 +312,12 @@ more than `--share` percent (5) are chance in the mean. What differs by less tha
 little. Runs that share what goes wrong, such as a machine that something else uses in all runs of one side, look like a
 difference: take the runs of both sides in turns.
 
+A function over many elements can be faster for long rows and slower for short ones. So give it a block for each range
+of lengths, with a length that is drawn, such as `workload to_8(n: u32 in 1..=8, seed: u64)` and
+`workload to_32(n: u32 in 9..=32, seed: u64)`. Each is a row, and `--judge` says from which on a side takes less, and
+what it takes more below that. With one length for all calls the processor guesses every jump, which hides what code with
+more of them costs.
+
 `--fit <run>...` takes files of `--json` from Linux on a processor that the model is of, and says what the clock has
 beside the model for each wrong guess, each line that a call waited for, each load that a store held up and each call,
 with how far that may be off. [Fits](../std/maths/fits.puck) works it out so that a few rows that are wrong by themselves
@@ -324,6 +330,30 @@ do not pull it along, and lists these. It takes 50 rows at least, and better som
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
 processor on one that has code of its own. `--json` prints a line of JSON for each row: `bytes` are those of the function
 alone, and `reached_bytes` those with all that it calls.
+
+## Timing the compiler
+
+`puckc times --commands` [times whole commands](commandtimes.puck) as whoever calls them waits for them, each in a
+process of its own from its start to its end:
+
+| Group | What runs |
+|---|---|
+| `link` | A first link of the compiler, and a link again |
+| `check` | A first `check src/std`, and a check again |
+| `cases` | `check --each cases` with 1, 2, 4 and more processes, each with nothing kept and then again |
+
+A first one has an empty folder for what is kept, so it finds nothing but the lines beside the
+[seed](../../bootstrap/seed/README.md). Those are the times that a landing message calls the cold link and the first
+check. Name the groups that you want: the cases take most of the time by far. Each time is of so many runs (`--runs`, 3)
+that take turns. Read the least one, and how far the others lie from it, since other work only makes a run longer.
+
+`--against <puckc>` has another compiler in turn with this one, such as that of `git show <commit>:bootstrap/seed/puckc.exe`,
+on the same sources, and says by [`--judge`](judging.puck) which takes less. `--json` prints a line for each run, and
+`puckc measure --judge <file> --against <file>` takes such files too. Two compilers can differ by 2 % in a check only
+because the loop of the [interpreter](../compiler/interpreter.puck) begins at another place of its line in the cache.
+
+`puckc times` without `--commands` times the stages of builds within one process, beside
+[times.txt](../../spec/times.txt).
 
 ## Playing worlds
 

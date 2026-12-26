@@ -323,6 +323,38 @@ const lines: [Line] = [
     "                                          which are slower than spec/times.txt. Exit 1 if one is slower or has no line there."
   ),
   ("times", true, "                                          --keep writes the new times instead."),
+  ("times", true, "puckc times --commands [link] [check] [cases] [--against <puckc>] [--runs n] [--json]"),
+  (
+    "times",
+    true,
+    "                                          Time whole commands as somebody waits for them, each in a process of its own:"
+  ),
+  (
+    "times",
+    true,
+    "                                          a link of the compiler and a check of std, first with nothing kept but"
+  ),
+  (
+    "times",
+    true,
+    "                                          what lies beside the seed and then again, and `check --each cases` by the"
+  ),
+  (
+    "times",
+    true,
+    "                                          number of its processes. Say the least, the middle and the most of n runs (3)."
+  ),
+  (
+    "times",
+    true,
+    "                                          Name groups to time only these. --against has another puckc in turn with this"
+  ),
+  (
+    "times",
+    true,
+    "                                          one, and says as `measure --judge` does which takes less. --json prints a"
+  ),
+  ("times", true, "                                          line for each run, which that takes too."),
   (
     "hashes",
     true,

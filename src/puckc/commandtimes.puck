@@ -1,0 +1,238 @@
+/// `puckc times --commands`: how long the commands of the compiler take for whoever waits for them, each as a process
+/// of its own from its start to its end: a first link of the compiler and a link again, a first check of the standard
+/// library and a check again, and `check --each cases` by the number of its processes.
+///
+/// A first one finds nothing that was kept but the lines beside the seed, which come with a checkout. So it is what
+/// somebody waits for who has just got one, or who changed the compiler. All commands run on the sources as they are
+/// now, and what they make and keep lies under `out/times`.
+///
+/// Other work on the computer makes a run longer and nothing makes one shorter, so of several runs the least says most
+/// of the compiler, and how far the others lie from it says how much to believe of that. With `--against` each run has
+/// both compilers in turn, and [Judging] says of which differences chance is no explanation.
+raw module CommandTimes
+import Columns
+import Judging
+import Lists
+import Os
+import Shell
+import Systems
+import Texts
+import Twice
+import Usage
+import Workspace
+
+// What is timed: what a table calls it, the group that a command line names it by, how many processes it gets, or 0
+// for as many as it takes, and whether it finds what the one before it kept.
+struct Row { name: [u8] group: Group workers: u32 = 0 again: bool = false }
+
+enum Group: u8 { link = 0 check = 1 cases = 2 }
+const groups: [[u8]] = ["link", "check", "cases"]
+
+// The numbers of processes for the cases, where the computer has as many threads.
+const workers: [u32] = [1, 2, 4, 8, 16]
+const usual_runs: u32 = 3
+
+struct Work {
+  home: [u8]
+  folder: [u8]                    // Where all goes that the commands make.
+  rows: Lists.List(Row)
+  programs: Lists.List([u8])      // The compilers, this one first.
+  took: &[u64]                    // Nanoseconds by run, compiler and row.
+  runs: u32
+}
+
+positional fn place(w: &Work, run: u32, program: u32, row: u32) -> u64 {
+  return sat(u64((u128(run) * w.programs.count + program) * w.rows.count + row))
+}
+
+/// Does `times --commands` with all words behind `times`. Returns the exit code.
+export positional fn times(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let w = stack(Work)
+  w.runs = usual_runs
+  let asked = stack([false, false, false])
+  var other: [u8] = ""
+  var is_json = false
+  var at: u64 = 0
+  while at < length(words) bound 4096 {
+    let word = words[at].text
+    let next = (words[at + 1] else Shell.Path()).text
+    at += 1
+    if word == "--commands" { continue }
+    if word == "--json" {
+      is_json = true
+      continue
+    }
+    if let group = first_position(for one in groups where one == word) {
+      asked[group] = true
+      continue
+    }
+    at = sat(at + 1)
+    let number = Texts.parse_u64(text = next) else 0
+    if word == "--runs" and number > 0 and number <= 64 {
+      w.runs = u32(number)
+    } else if word == "--against" and next != "" {
+      other = next
+    } else {
+      return Usage.unknown(command = "times", option = word)
+    }
+  }
+  w.home = Workspace.home(&m)
+  if w.home == "" {
+    return Workspace.refuse(first = "times needs the checkout, whose sources it builds", second = "", third = "")
+  }
+  w.folder = m.room.joined([w.home, "/out/times"])
+  let all = not any(for one in asked { one })
+  if all or asked[0] {
+    m.room.push(&w.rows, Row(name = "first link", group = .link))
+    m.room.push(&w.rows, Row(name = "link again", group = .link, again = true))
+  }
+  if all or asked[1] {
+    m.room.push(&w.rows, Row(name = "first check of src/std", group = .check))
+    m.room.push(&w.rows, Row(name = "check again", group = .check, again = true))
+  }
+  if all or asked[2] {
+    for count in workers {
+      if count > Os.threads() { break }
+      let name = m.room.joined(["cases, ", m.room.decimal(count), if count == 1 then " process" else " processes"])
+      m.room.push(&w.rows, Row(name = m.room.joined([name, ", nothing kept"]), group = .cases, workers = count))
+      m.room.push(&w.rows, Row(name = m.room.joined([name, ", kept"]), group = .cases, workers = count, again = true))
+    }
+  }
+  m.room.push(&w.programs, m.own_path())
+  if other != "" {
+    let path = m.whole(other)
+    if not Shell.is_file(path) { return Workspace.cannot(&m, "read", other) }
+    m.room.push(&w.programs, path)
+  }
+  if other != "" and w.runs < 2 {
+    return Workspace.refuse(first = "two compilers are compared by 2 runs or more", second = "", third = "")
+  }
+  w.took = m.room.zeros(place(&w, w.runs, 0, 0))
+  Twice.clear(&m, w.folder)
+  Shell.make_folders(m.room.joined([w.folder, "/"]))
+  for run in 0..w.runs {
+    for turn in 0..w.programs.count {
+      // Neither of two is always the one that comes behind the other.
+      let program = if run % 2 == 0 then turn else sat(sat(w.programs.count - turn) - 1)
+      for row in 0..w.rows.count { if not time(&m, &w, run, program, row) { return 1 } }
+    }
+  }
+  if w.programs.count == 1 {
+    if is_json { Shell.say(lines_of(&m, &w, 0)) } else { say(&m, &w) }
+    return 0
+  }
+  if not is_json { say(&m, &w) }
+  // [Judging] reads files of runs.
+  let judged = stack(Lists.List(Shell.Path))
+  for program in 0..2 {
+    let path = m.room.joined([w.folder, if program == 0 then "/first.json" else "/second.json"])
+    if not m.write(path, lines_of(&m, &w, program), false) { return Workspace.cannot(&m, "write", path) }
+    m.room.push(&judged, Shell.Path(text = if program == 0 then "--judge" else "--against"))
+    m.room.push(&judged, Shell.Path(text = path))
+  }
+  if is_json { m.room.push(&judged, Shell.Path(text = "--json")) } else { Shell.say("\n") }
+  return Judging.judge(&m, judged.used())
+}
+
+// Runs the command of a row once and notes how long it took. Returns `false` once it said that the command failed.
+positional fn time(m: &Shell.Shell, w: &Work, run: u32, program: u32, at: u32) -> bool {
+  let row = w.rows.get(at) else { return false }
+  let mark = m.arena.mark()
+  let path = w.programs.get(program) else ""
+  let name = m.room.decimal(program)
+  let kept = m.room.joined([w.folder, "/kept", name])
+  if not row.again { Twice.clear(&m, kept) }
+  let words = stack(Lists.List(u8))
+  let paths = stack(Lists.List(Shell.Path))
+  if row.group == .link {
+    m.room.push_all(&words, "link\0")
+    Systems.compiler(&m, w.home, Systems.own, &paths)
+  } else if row.group == .check {
+    m.room.push_all(&words, "check\0")
+    m.room.push(&paths, Shell.Path(text = m.room.joined([w.home, "/src/std"])))
+  } else {
+    m.room.push_all(&words, m.room.joined(["check\0--each\0--cores\0", m.room.decimal(row.workers), "\0"]))
+    m.room.push(&paths, Shell.Path(text = m.room.joined([w.home, "/cases"])))
+  }
+  // As short as somebody writes them.
+  for one in paths.used() { m.room.push_all(&words, m.room.joined([m.shown(one.text), "\0"])) }
+  if row.group == .link {
+    let out = m.room.joined([w.folder, "/puckc", name, Shell.suffix])
+    m.room.push_all(&words, m.room.joined(["--platform\0", Systems.word_of(Systems.own), "\0--out\0", out, "\0"]))
+  }
+  m.room.push_all(&words, m.room.joined(["--kept-at\0", kept, "\0"]))
+  let said = m.room.joined([w.folder, "/said.txt"])
+  Shell.remove(said)
+  let to = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  let began = Shell.now()
+  let code: u32 = Os.run_program_into(path = address(m.room.joined([path, "\0"])), arguments = words.used(), to = to)
+      else greatest(u32)
+  let took = sat(Shell.now() - began)
+  if to != 0 { Os.close(file = to) }
+  w.took[place(&w, run, program, at)] = took else { return false }
+  if code == 0 {
+    m.arena.reset(mark)
+    return true
+  }
+  Shell.warn(m.read(said) else "")
+  let _ = Workspace.refuse(
+    first = m.room.joined(["`", row.name, "` by `", path, "` ended with ", m.room.decimal(code)]),
+    second = ", so it has no time",
+    third = "",
+  )
+  return false
+}
+
+// The times of a row by a compiler in order.
+positional fn sorted(m: &Shell.Shell, w: &Work, program: u32, row: u32) -> &[u64] {
+  let own: &[u64] = m.room.zeros(w.runs)
+  for run in 0..length(own) { own[run] = w.took[place(&w, run, program, row)] else 0 }
+  m.room.sort(items = &own, less = (a, b) { a < b })
+  return &own
+}
+
+positional fn say(m: &Shell.Shell, w: &Work) {
+  let line = stack(Lists.List(u8))
+  for program in 0..w.programs.count {
+    if w.programs.count > 1 {
+      let path = w.programs.get(program) else ""
+      m.room.push_all(&line, m.room.joined([if program == 0 then "" else "\n", path, "\n"]))
+    }
+    Columns.put(&m.room, &line, m.room.joined(["seconds of ", m.room.decimal(w.runs), " runs"]), 36)
+    for head in stack([" least", "middle", "  most"]) { Columns.right(&m.room, &line, head, 9) }
+    m.room.push(&line, '\n')
+    for row in 0..w.rows.count {
+      let all = sorted(&m, &w, program, row)
+      Columns.put(&m.room, &line, (w.rows.get(row) else Row(name = "", group = .link)).name, 36)
+      for k in stack([0, length(all) / 2, sat(length(all) - 1)]) {
+        let one = all[k] else 0
+        Columns.right(&m.room, &line, m.room.copy(steps(one / 10000000, 2, stack([u8; Texts.longest_number]))), 9)
+      }
+      m.room.push(&line, '\n')
+    }
+  }
+  Shell.say(line.used())
+}
+
+positional fn steps(count: u64, places: u32 in 0..=9, to: &[u8; Texts.longest_number]) -> [u8] {
+  return Texts.decimal_steps(count, places, &to)
+}
+
+// The times of a compiler as lines of `measure --json`, one for each run of each row.
+positional fn lines_of(m: &Shell.Shell, w: &Work, program: u32) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for run in 0..w.runs {
+    for row in 0..w.rows.count {
+      let name = (w.rows.get(row) else Row(name = "", group = .link)).name
+      let time = steps((w.took[place(&w, run, program, row)] else 0) / 1000, 3, stack([u8; Texts.longest_number]))
+      m.room.push_all(
+        &all,
+        m.room.joined([
+          "{\"name\":\"", name, "\",\"unit\":\"milliseconds\",\"sides\":[{\"alone\":{\"middle\":", time,
+          ",\"empty\":0}}]}\n"
+        ]),
+      )
+    }
+  }
+  return all.used()
+}
