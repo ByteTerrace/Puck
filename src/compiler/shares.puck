@@ -8,9 +8,10 @@
 /// this is done only where nothing reads what the turns wrote: not a turn, which would find it written, and not what
 /// follows.
 ///
-/// Another core takes a range about 0.3 us after the loop opens if it is looking out for one, and 10 us if it sleeps
-/// (measured on a Ryzen 7 7800X3D). So a loop has to take [least] for the most turns that it allows, and a range about
-/// [range].
+/// Another core takes a range 0.27 us after the loop opens if it is looking out for one, 8.4 us if it sleeps, and 50 us
+/// if its core sleeps too (measured on a Steam Deck, Zen 2). Which it will be is known when the loop is reached, so the
+/// team decides there whom to wake (`src/stub/team.puck`). A loop has to take [least] for the most turns that it
+/// allows, which pays with helpers that look out, and a range about [range].
 module Shares
 import Apart
 import Bounds
@@ -27,8 +28,9 @@ import Spans
 
 const nowhere: u32 = Pir.nowhere
 
-/// The time in picoseconds that a loop takes on one core before several are worth waking, and that of one range.
-export const least: u64 = 40000000
+/// The time in picoseconds that a loop takes on one core before helpers that look out are worth it, and that of one
+/// range.
+export const least: u64 = 15000000
 export const range: u64 = 5000000
 // The most ranges of a loop. Claiming one takes a core some 100 ns, and 64 still leave eight for each of eight cores.
 const ranges: u64 = 64

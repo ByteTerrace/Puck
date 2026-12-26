@@ -703,8 +703,8 @@ export fn random(to: &[u8]) -> bool {
 
 export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
 
-/// Lets another thread that waits for this processor run on it, and returns at once where none does. A thread that
-/// wakes others is put off its processor by them here, and spinning ones kept it off for 50 us each.
+/// Lets another thread that waits for this processor run on it, and returns at once where none does. If one does, it
+/// can take milliseconds until this one runs again.
 export fn step_aside() { let _ = SwitchToThread() }
 
 /// Resolves exported symbol [name] from system library [library] (System32 only; rejects paths). Returns null on
@@ -1094,6 +1094,22 @@ export fn threads() -> u32 in 1.. {
   return max(popcount(load(u64, masks)), 1)
 }
 
+/// Returns the first hardware thread of the core of [thread], or [thread] where Windows does not say.
+export fn first_beside(thread: u32) -> u32 {
+  let rows = stack([Shared; 64 * 6])
+  let bytes = stack(4)
+  store(u32, bytes, u32(size(rows)))
+  if thread >= 64 or GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 { return thread }
+  let used = rows[0..load(u32, bytes) / u32(size(Shared))] else { return thread }
+  for i in 0..length(used) {
+    if used[i].relation == is_core and (used[i].threads >> thread) & 1 == 1 { return u32(tzcnt(used[i].threads)) }
+  }
+  return thread
+}
+
+/// Returns the hardware thread that the calling thread runs on now.
+export fn processor() -> u32 { return GetCurrentProcessorNumber() }
+
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
@@ -1421,9 +1437,13 @@ export fn quit_ended() {
   WakeByAddressAll(at = ended)
 }
 
-/// Wakes one thread waiting at [at] when [count] is `1`, or all waiters for any other value (including `0`).
+/// Wakes up to [count] threads waiting at [at], or all of them for `0` and for more than 64.
 export fn wake(at: ptr, count: u32) {
-  if count == 1 { WakeByAddressSingle(at = at) } else { WakeByAddressAll(at = at) }
+  if count == 0 or count > 64 {
+    WakeByAddressAll(at = at)
+    return
+  }
+  for i in 0..count { WakeByAddressSingle(at = at) }
 }
 
 // 64 Win64 gate trampolines (`spec/abi.md` §6). Unused argument registers/slots are ignored by the target.

@@ -80,6 +80,7 @@ struct Play {
   root: [u8]
   objects: [u8]
   launcher: [u8]
+  made_of: [u8]  // The first digits of the launcher's digest, and the folder with the stub that it was made of.
   arguments: Lists.List(u8)
   process: u32
   done: u32
@@ -975,7 +976,9 @@ positional fn make_store(
     }
   }
   if not give_data(&m, &p, o.given.used(), Sessions.data_of(&s), system == .web) { return 1 }
-  if not install(&m, &p, plan, &s, worlds.used(), Images.digest(&m.room, program), &b) {
+  let digest = Images.digest(&m.room, program)
+  p.made_of = m.room.joined([m.room.hex(digest[0..min(length(digest), 4)]), " of ", home])
+  if not install(&m, &p, plan, &s, worlds.used(), digest, &b) {
     return Workspace.refuse(first = "cannot write to `", second = p.root, third = "`")
   }
   return 0
@@ -1010,6 +1013,8 @@ positional fn play_in(
   }
   Shell.say("seed ")
   Shell.say(text[0..digits])
+  Shell.say(", launcher ")
+  Shell.say(p.made_of)
   Shell.say(", store ")
   Shell.say(p.root)
   Shell.say(if p.goes_on then " (goes on from its save; --fresh begins again)\n" else "\n")
