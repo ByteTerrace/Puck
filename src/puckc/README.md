@@ -186,6 +186,8 @@ instructions, for any processor: `puckc measure Shapes spec/shapes.puck`.
 [spec/signedloops.puck](../../spec/signedloops.puck) has loops over numbers with a sign, each with short lengths and with
 long ones, to time what several turns at once make of them.
 [spec/reversals.puck](../../spec/reversals.puck) has the same for rows that are turned around.
+[spec/lanes.puck](../../spec/lanes.puck) has loads and stores through a mask beside what the mask leaves out, and last turns
+that wait for their mask.
 
 [Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
