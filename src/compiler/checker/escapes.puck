@@ -974,6 +974,8 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
   let body = c.body_of(by)
   let callee = c.functions.get(body) else Checking.Function(outside = "")
   let has_views = any(for type in types { Loans.views(&c, type) })
+  // A call that nothing hangs on is not noted, and what it is given would be taken for that of the next one.
+  let counts = ties.count > 0 or has_views or is_given or any(for one in c.blocks.used() { one.call == at })
   var nth: u32 = 0
   for k in 0..length(all) {
     let own = n.next
@@ -996,7 +998,7 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
         let far = Spent.given(leaf.at, count)
         // An address by itself is no view: who takes one answers for what it reads there.
         if count != 0 { use(&c, &n, these[j]) }
-        give(&c, these[j], Spent.key(k, leaf.nth), far, has_views)
+        if counts { give(&c, these[j], Spent.key(k, leaf.nth), far, has_views) }
       }
       nth = sat(nth + values)
     }
@@ -1005,7 +1007,6 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
   let to = n.next
   n.next = sat(n.next + 1)
   let can_take = any(for type in types { takes(&c, type) })
-  var has_blocks = false
   let gives_views = Loans.views(&c, gives)
   let results = code.gives(at)[0..sat(code.give_count(at) - code.step(at).carried)] else []
   for value in results { put(&c, .same, if gives_views then to else n.elsewhere, value) }
@@ -1023,7 +1024,6 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
     // One that this function was given itself runs in whoever calls it.
     if one.region == nowhere {
       tell(&c, .runs, 0, nowhere, 0)
-      has_blocks = true
       continue
     }
     let params = Handed.params(&c, one)
@@ -1060,10 +1060,9 @@ positional fn reach(c: &Checking.Checking, n: &Notes, at: u32, by: u32, types: [
       for value in values { put(&c, .same, into, value) }
     }
     tell(&c, .runs, 0, b, 0)
-    has_blocks = true
   }
   // A block that this function was given may read what lies in place now, whatever it is handed.
-  if ties.count > 0 or has_views or has_blocks or is_given {
+  if counts {
     for k in 0..length(results) {
       let leaf = u32(k)
       let kind = code.type(results[k]).kind
