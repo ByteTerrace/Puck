@@ -58,7 +58,7 @@ export positional fn size_view(v: &View, blocks: i32, low: bool) {
   let wide: i32 in 1..=320 = max(if low then v.full_wide / 2 else v.full_wide, 1)
   v.wide = wide
   v.x = (320 - v.full_wide) / 2
-  v.y = if size >= 10 then 0 else (168 - v.tall) / 2 else 0
+  v.y = (if size >= 10 then 0 else (168 - v.tall) / 2) else 0
   v.center_y = v.tall / 2
   v.center_x = wide / 2
   let center: i32 = v.center_x * unit

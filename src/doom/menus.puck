@@ -57,7 +57,7 @@ export positional fn begin(m: &Menu) {
 /// Says how the saved game [slot] is called, or with nothing that there is none.
 export positional fn set_name(m: &Menu, slot: u32 in 0..6, name: [u8]) {
   let own = if name == "" then Sayings.texts[Sayings.EMPTYSTRING] else name
-  for i in 0..24 { m.names[slot][i] = if i < 23 then own[i] else 0 else 0 }
+  for i in 0..24 { m.names[slot][i] = (if i < 23 then own[i] else 0) else 0 }
 }
 
 // ---- What stands on each page
