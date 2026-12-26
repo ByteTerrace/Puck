@@ -28,6 +28,11 @@ import Views
 const nowhere: u32 = Pir.nowhere
 const base: u64 = 4096
 const most_steps: u64 = 10000000
+/// How many instructions the price model may run for a question of the board. No line takes a tenth of it, so what does
+/// is a mistake of the model, and the line has no price until that is mended.
+export const patience: u64 = 1000000000
+/// Why a line without a price for that has none.
+export const too_much: [u8] = "the price model ran a billion instructions for one question and gave up"
 /// The inputs that each estimate takes, of which at least one of two has to reach the call.
 export const cases: u32 = 1000
 
@@ -43,6 +48,8 @@ export struct Block {
   chained: u64 = 0
   shares: [u8] = ""
   refused: [u8] = ""
+  /// How many instructions the price model ran for it.
+  ran: u64 = 0
   start: u32 = 0
   end: u32 = 0
 }
@@ -645,15 +652,19 @@ positional fn price(
       if is_done { b.cost.tell(passed) }
     }
   }
+  b.cost.patience = patience
   if is_done {
     let usual = b.counted(symbol, false, 0)
     block.mark = b.mark()
     block.usual = if block.mark == .depth then CallTimes.deep else CallTimes.whole(usual)
+    let is_tired = b.cost.is_tired
     block.longest = CallTimes.whole(max(usual, b.counted(symbol, true, 0)))
+    if is_tired or b.cost.is_tired { block.refused = too_much }
     if only != "" {
       block.chained = b.chained(&m, m.functions.get(row_of(&m, text.used()) else nowhere) else Pir.Function())
     }
   }
+  block.ran = b.cost.ran_in_all()
   b.close()
   return is_done
 }
