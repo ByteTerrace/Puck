@@ -49,6 +49,9 @@ export enum Why {
 /// A setting that stands in the place of a variable of the system.
 export struct Setting { name: [u8] = "" value: [u8] = "" }
 
+// A job that was closed and can be taken again.
+export struct Idle { job: ptr = null }
+
 /// What the jobs of a program share.
 export struct Base {
   system: Pages.System
@@ -60,7 +63,7 @@ export struct Base {
   is_alone: bool                     /// Whether only [settings] count, and no variable of the system.
   ahead: i64                         /// How many seconds the clock of the services is ahead of that of the machine.
   agent: [u8]                        /// What requests say of who sends them.
-  spare: Lists.List(u64)             // The addresses of jobs that were closed.
+  spare: Lists.List(Idle)            // The jobs that were closed.
   word: u32                          // The lock: 0 free, 1 taken, 2 taken and others wait.
   file: [u8]                         /// Where grants are kept that last longer than the program, or nothing.
   is_open_file: bool                 /// Whether that file may be unsealed, where the system seals nothing.
@@ -176,9 +179,10 @@ positional fn moved_in(b: &Base, s: Secrets.Secret) -> Secrets.Secret {
 }
 
 positional fn moved_out(b: &Base, s: Secrets.Secret) {
-  if not Secrets.is_there(s) { return }
+  let bytes = Secrets.reveal(s)
+  if length(bytes) == 0 { return }
   Secrets.wipe(s)
-  b.heap.free(at = ptr(s.at), had = s.count)
+  b.heap.free(at = address(bytes), had = length(bytes))
 }
 
 /// Returns a copy of [grant] in the heap of [b]. The lock is held.
@@ -205,10 +209,10 @@ export positional fn at_address(at: ptr) -> &[Job] where length(result) == 1 { r
 /// ask for one.
 export positional fn open(b: &Base) -> &[Job] {
   lock(&b)
-  let at = b.spare.pop() else 0
-  if at != 0 {
+  let at = (b.spare.pop() else Idle()).job
+  if at != null {
     unlock(&b)
-    let own = &view_from_pointer(&[Job], ptr(at), 1)
+    let own = &view_from_pointer(&[Job], at, 1)
     if not start(&own[0], &b) { return [] }
     return own
   }
@@ -252,7 +256,7 @@ export positional fn close(j: &Job) {
   j.lasting.close()
   let b = &base_of(&j)[0]
   lock(&b)
-  b.room.push(&b.spare, u64(address(j)))
+  b.room.push(&b.spare, Idle(job = address(j)))
   unlock(&b)
 }
 
