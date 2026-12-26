@@ -478,6 +478,14 @@ export positional fn price(b: &Bench, symbol: u32) -> Price {
   return Price(usual = usual, longest = CallTimes.at_least(longest, usual), mark = mark)
 }
 
+/// Whether the function [symbol] has code of its own, and not a return alone, as one that stands only for what the
+/// compiler puts in its place.
+export positional fn has_code(b: &Bench, symbol: u32) -> bool {
+  let place = b.cost.place_of(symbol) else { return false }
+  let own = b.cost.placed[place] else { return false }
+  return length(own.piece.bytes) > 1
+}
+
 /// What is known of the time that [counted] gave last.
 export positional fn mark(b: &Bench) -> CallTimes.Mark {
   let c = &b.cost

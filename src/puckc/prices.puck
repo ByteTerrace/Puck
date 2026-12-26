@@ -405,7 +405,8 @@ positional fn price_module(
       return why
     }
     for row in rows.used() {
-      if not row.is_plain or row.symbol == 0 { continue }
+      // One that has no code of its own has no time either.
+      if not row.is_plain or row.symbol == 0 or not b.has_code(row.symbol) { continue }
       let price = b.price(row.symbol)
       m.room.push(&to, Boards.Line(name = row.line, usual = price.usual, longest = price.longest, mark = price.mark))
     }

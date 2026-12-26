@@ -157,6 +157,9 @@ time has such a loop. Marked times that rose or fell are listed behind the other
 without the fourth field can still be compared: there a time by turns or elements with nothing behind it counts as a
 guess.
 
+A function that has no code of its own has no line, such as one that stands only for what the compiler puts in its
+place.
+
 A function with a `workload` has no line without one, but for its versions for other types whose time the code says. The
 lines `by the worlds` come from the worlds that the command plays: each function of the library that one called is priced
 by the calls, branches and turns of that run, and of several worlds it is the mean over all calls.
