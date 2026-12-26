@@ -40,15 +40,22 @@ export struct Leaf { secret: bool = false hides: u32 = 0 }
 /// The number [nth] of a value of [type], whose numbers are [all] ([Records.leaves]).
 export positional fn leaf(c: &Checking.Checking, type: u32, all: Spans.Span, nth: u32) -> Leaf {
   let one = c.numbers.get(all.at + nth) else Checking.Said()
-  let is = c.row(type).is
+  var is = c.row(type).is
+  // A view that may be missing is its address and its length, as one that is there.
+  if is.form == .maybe { is = c.row(is.of).is }
   let leads = nth == 0 and (is.form == .view or is.form == .reference or is.form == .owner)
   return Leaf(secret = c.row(one.type).is.marks & .secret != .none, hides = if leads then shape(&c, is.of) else 0)
 }
 
+// Whether a value of [type] is a secret in some number, or leads to one: a view that may be missing as one that is there.
+positional fn tells(c: &Checking.Checking, type: u32) -> bool {
+  let is = c.row(type).is
+  return c.row(if is.form == .maybe then is.of else type).traits & (.hides | .leads) != .none
+}
+
 // Says of the [values], which are the numbers of a value of [type], what the type says of them.
 positional fn say(c: &Checking.Checking, type: u32, values: [u32]) {
-  let traits = c.row(type).traits
-  if traits & (.hides | .leads) == .none { return }
+  if not tells(&c, type) { return }
   let all = Records.leaves(&c, type)
   for nth in 0..all.count {
     let one = leaf(&c, type, all, nth)
@@ -240,7 +247,7 @@ export positional fn sign(c: &Checking.Checking, own: Checking.Function, params:
   for param in c.params_of(own.params) {
     let type = param.type.type
     let all = Records.leaves(&c, type)
-    let marks = c.row(type).traits & (.hides | .leads) != .none
+    let marks = tells(&c, type)
     // A view that cannot be written, and a struct that is read where it lies.
     let is = c.row(type).is
     let reads = (is.form == .view and is.marks & .writes == .none)
@@ -264,7 +271,7 @@ export positional fn sign(c: &Checking.Checking, own: Checking.Function, params:
     }
   }
   let type = own.gives.type
-  if c.row(type).traits & (.hides | .leads) == .none { return }
+  if not tells(&c, type) { return }
   let gives = Records.leaves(&c, type)
   var to = outcomes
   for nth in 0..gives.count {

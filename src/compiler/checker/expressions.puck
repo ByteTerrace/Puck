@@ -798,7 +798,8 @@ positional fn maybe_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if c.kind(node) != .MaybeType { return named_type(&c, node) }
   let of = named_type(&c, c.part(node, 0)).type
   if Entries.holds(&c, of) { TellTypes.no_function_here(&c, node) }
-  if c.goes_on() and c.row(of).traits & (.hides | .leads) != .none {
+  let is_view = Records.is_view(&c, of) and c.row(of).is.form == .view
+  if c.goes_on() and c.row(of).traits & (.hides | .leads) != .none and not is_view {
     TellSecrets.kept(&c, node, TellSecrets.no_place)
     return Checking.Said()
   }
@@ -918,7 +919,8 @@ positional fn secret_place(c: &Checking.Checking, node: u32) -> bool {
   while is_type(c.kind(c.tree.parent(at))) bound Checking.most_nested {
     at = c.tree.parent(at)
     shows = shows or c.kind(at) == .ViewType or c.kind(at) == .ReferenceType
-    misses = misses or c.kind(at) == .MaybeType
+    // A view that may be missing is no secret that may be missing: its length says whether it is there.
+    misses = misses or (c.kind(at) == .MaybeType and not shows)
   }
   let around = c.kind(c.tree.parent(at))
   let is_kept = around == .Member or around == .Field
@@ -4680,7 +4682,8 @@ positional fn revealed(c: &Checking.Checking, first: u32, node: u32) -> Checking
   if not c.goes_on() { return Checking.Found() }
   let is = c.row(found.type).is
   if found.gives == .place and is.form == .plain { found = read(&c, found, from) }
-  if is.form == .view {
+  // An array in memory is revealed as the view of all that it holds.
+  if is.form == .view or (found.gives == .place and is.form == .array) {
     let all = seen_in(&c, found, from, first)
     if not c.goes_on() { return Checking.Found() }
     var of = c.row(all.of).is
@@ -4688,7 +4691,7 @@ positional fn revealed(c: &Checking.Checking, first: u32, node: u32) -> Checking
     let at = Operators.held(&c, all.at)
     let shown = c.draft.put(Pir.Step(op = .reveal), [at.value], Pir.single(kind = .ptr), Bounds.any, c.labels.p)
     of.marks = of.marks & ~.secret
-    var view = is
+    var view = if is.form == .array then Types.Type(form = .view) else is
     view.of = c.entered(of)
     var address = at
     address.gives = .value
