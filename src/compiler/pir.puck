@@ -377,7 +377,10 @@ export struct Step {
   other: u32 = 0  /// The region that a [Op.branch] runs otherwise, or 0.
   symbol: u32 = 0  /// The function, table, cell or push block that it names, in the module's [Module.symbols].
   member: u32 = 0  /// The member of a push block, in the module's [Module.symbols].
-  shape: u32 = 0  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0.
+  /// What an element of [Op.index] is, in the module's [Module.shapes], or 0. Of a [Op.stack] it says how what the
+  /// source keeps there lies if some of it is secret, by the leaves that [Shape.secret] says, or 0: a buffer of the
+  /// frame that has such a shape is erased before the function returns.
+  shape: u32 = 0
   /// The bytes that can be read behind the address that it gives, or 0 where nothing says how many.
   holds: u32 = 0
   buffer: u32 = 0  /// The buffer that the address read by a [Op.load] lies in, from 1, or 0.
@@ -442,10 +445,16 @@ export struct Param {
   holds: u32 = 0  /// The bytes that can be read behind it for the whole call, or 0 where nothing says how many.
   times: u32 = nowhere  /// The parameter that these bytes are to be multiplied by, or [nowhere].
   behind: u32 = 0  /// The shape of what lies there, in [Module.shapes], where it hangs on a type left open, or 0.
+  /// Whether it is a secret: nothing that an observer of time can see may depend on it (`spec/secrets.md`).
+  secret: bool = false
+  /// Of an address, how what lies behind it is laid out if some of that is secret, in [Module.shapes], or 0 where all
+  /// of it is public. The leaves that [Shape.secret] says are the secret ones. Where the address leads further than
+  /// the shape is long, as that of a view does, the shape is that of each element.
+  hides: u32 = 0
 }
 
-/// A result of a function.
-export struct Outcome { type: Type = Type() binding: Binding = Binding() }
+/// A result of a function. [secret] and [hides] say of it what those of a [Param] say.
+export struct Outcome { type: Type = Type() binding: Binding = Binding() secret: bool = false hides: u32 = 0 }
 
 /// What [Verifier] found out about a function, as it is.
 export enum Sound: u8 {
@@ -531,6 +540,7 @@ export struct Shape {
   count: u32 = 0  /// How many elements.
   parts: Spans.Span = Spans.Span()  /// The shapes of the parts, in [Module.parts].
   align: u32 = 0  /// The least alignment of the whole in bytes, for one with parts.
+  secret: bool = false  /// Whether the one value is a secret, where the shape says how secrets lie ([Param.hides]).
 }
 
 /// Where a step comes from: a step of what the module was made of, by a number that only who gave it reads.
@@ -656,6 +666,7 @@ export fn symbol(of: &Module, name: [u8], from: &Memory.Source) -> u32? {
 positional fn shape_hash(like: Shape, parts: [u32], seed: u64) -> u64 {
   var hash = hash(like.each, hash(like.type, seed))
   hash = hash(like.align, hash(like.count, hash))
+  if like.secret { hash = hash(1u32, hash) }
   for i in 0..length(parts) { hash = hash(parts[i], hash) }
   return hash
 }
@@ -677,6 +688,7 @@ export fn shape(of: &Module, like: Shape, parts: [u32], from: &Memory.Source) ->
             and other.each == like.each
             and other.count == like.count
             and other.align == like.align
+            and other.secret == like.secret
             and (other.parts.of(of.parts.used()) else []) == parts
       } else {
         false

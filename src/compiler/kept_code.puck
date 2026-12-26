@@ -10,6 +10,7 @@
 module KeptCode
 import Arenas
 import CodeKeys
+import Hidden
 import KeptSteps
 import Lists
 import Merged
@@ -75,7 +76,11 @@ export positional fn begin(k: &Keys, m: &Pir.Module, room: &Supplies.Supply) {
   k.seen.pushes.count = 0
   k.seen.openings.count = 0
   room.reserve(&k.seen.functions, m.functions.count)
-  for f in m.functions.used() { room.push(&k.seen.functions, Pir.Function(effect = f.effect, inbound = f.inbound)) }
+  for f in m.functions.used() {
+    // What a function takes and gives is seen for the secrets in it alone, which [key_of] has in the key of a caller.
+    let row = Pir.Function(effect = f.effect, inbound = f.inbound, params = f.params, gives = f.gives)
+    room.push(&k.seen.functions, row)
+  }
 }
 
 /// Begins [k] to take the keys that [of] takes on another thread. Both read what is known of the steps of functions,
@@ -102,8 +107,27 @@ export positional fn key_of(k: &Keys, m: &Pir.Module, what: [Selection.Entry], f
     }
     let other = k.seen.functions.get(one.row) else { return "" }
     s.put(stack([u32(u8(one.what)), u8(other.effect), u8(other.inbound)]))
+    if Hidden.is_signed(&m, other) { put_secrets(&s, &m, other) }
   }
   return s.done()
+}
+
+// Puts what [f] takes and gives of secrets into the key under way in [s]: the code of whoever calls it follows from
+// that ([Backend]).
+positional fn put_secrets(s: &KeptSteps.Keys, m: &Pir.Module, f: Pir.Function) {
+  let to = &s.text
+  for one in f.params.each(m.params.used()) {
+    s.put(stack([if one.secret then 3u32 else 2, one.hides]))
+    if one.hides != 0 and not PirText.write_shape(to = &to, of = &m, number = one.hides, from = &s.room.from) {
+      s.room.mark_short()
+    }
+  }
+  for one in f.gives.each(m.outcomes.used()) {
+    s.put(stack([if one.secret then 5u32 else 4, one.hides]))
+    if one.hides != 0 and not PirText.write_shape(to = &to, of = &m, number = one.hides, from = &s.room.from) {
+      s.room.mark_short()
+    }
+  }
 }
 
 /// Puts what [symbol] is into the key under way in [s], if it is no function.

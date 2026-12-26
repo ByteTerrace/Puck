@@ -18,6 +18,17 @@ export enum Mark: u32 {
   usual = 7            /// The label of the operation [Said.number], whose usual turns are known.
   width = 8            /// The instruction takes as long as [Said.number] bits do.
   aside = 9            /// The code of the operation [Said.number] behind the function begins.
+  /// A buffer of the frame: [Said.number] has the bytes below rbp at which it begins above its 32 low bits, and in
+  /// those how long it is. The buffers stand in their order, before all other marks of these three.
+  buffer = 10
+  /// The instruction names memory of the buffer [Said.number], whatever its offset says.
+  reaches = 11
+  /// Secret bytes of a buffer, as its type declares them: [Said.number] has the buffer above its 48 low bits, and in
+  /// those where they begin and, in the lowest 24, where they end.
+  hidden = 12
+  /// The function has to do with secrets, and its bytes are checked for what they tell of them ([Leaks]). It stands
+  /// before the marks of its buffers.
+  secrets = 13
 }
 
 /// A mark in front of an instruction.
@@ -231,6 +242,7 @@ export struct Spot {
   symbol: u32 = 0
   at: At = .register
   register: u8 = 0     /// As in [Assembler]. For memory it is the base, or 255 with a symbol.
+  buffer: u8 = 0       /// The buffer of the frame that it lies in, from 1, where the function has to say ([Mark.reaches]).
 }
 
 /// The register `r`.
@@ -284,6 +296,7 @@ positional fn with_spot(note: Assembler.Note, s: Spot, k: u8) -> Assembler.Note 
   if s.at != .register {
     n.base = s.register
     n.disp = s.disp
+    if s.buffer != 0 { n.buffer = s.buffer }
   }
   return n
 }

@@ -22,7 +22,7 @@ export enum SyntaxKind {
   Fact Depth Bound Example Block Let Var Bindings Assign If For While Match Arm Otherwise Return Break Continue Discard
   Wait Call Value Name Number Text Unary Binary Conditional Instead Invoke Arguments Argument Select Element Part Group
   List Handed NamedType RangedType ArrayType ViewType ReferenceType MaybeType BehaviourType Missing Error Until Identity
-  Ends Rules Between
+  Ends Rules Between SecretType
 }
 
 /// One node of a tree: the number after the last node in it, and the tokens that it spans, [first] to before [end]. A
@@ -1363,6 +1363,26 @@ positional fn nested_type(p: &Parser, counts: bool) depth max_depth bound Views.
   } else if p.kind != .Name or is_reserved(p.word) {
     p.wants("a type", "fixed64")
     p.close(from, .Missing)
+  } else if p.word == "secret" and p.next == .Name {
+    // `secret u8`: a number that nothing may tell of.
+    p.take()
+    let inner = p.mark()
+    p.named_type()
+    p.close(inner, .NamedType)
+    if not counts and p.word == "in" {
+      p.declared_range()
+      p.close(inner, .RangedType)
+    }
+    p.close(from, .SecretType)
+  } else if p.word == "secret_as" and p.next == .OpenParen {
+    // `secret_as(B, u32)`: a `u32` that is a secret if a `B` is.
+    p.take()
+    p.take()
+    p.type_of(false)
+    p.need(.Comma)
+    p.type_of(false)
+    p.need(.CloseParen)
+    p.close(from, .SecretType)
   } else {
     p.named_type()
     p.close(from, .NamedType)
@@ -1451,6 +1471,7 @@ positional fn lacks_name(p: &Parser) -> bool {
   if p.kind == .Ampersand or p.kind == .OpenBracket { return true }
   // A word such as `let` is no type, and who took it for one would read nothing.
   if p.kind != .Name or p.next == .Colon or is_reserved(p.word) { return false }
+  if p.word == "secret" and p.next == .Name { return true }
   let first = p.word[0] else { return false }
   // A vector such as `u32x4` goes by the kind of its lanes.
   let kind = first(for k in 1..length(p.word) where p.word[k] == 'x' { p.word[0..k] }) else p.word

@@ -12,9 +12,13 @@ import Conventions
 import Crews
 import Depths
 import Emitter
+import Hidden
+import Instructions
 import KeptCode
 import Kinds
+import Leaks
 import Lists
+import Listing
 import Merged
 import Notes
 import Operations
@@ -133,6 +137,11 @@ export struct Linker {
   worth: u32
   clock: Clocks.Clock
   spent: u64                     /// How much of the time of [clock] the code of functions took.
+  /// Whether what the check of secrets finds in the bytes of a function is only listed in [said_leaks], and the
+  /// function taken all the same: for whoever asks what a pass does to code with secrets. [leaks] counts them.
+  leaks_told: bool
+  leaks: u32
+  said_leaks: Lists.List(u8)
   crew: Crews.Crew               /// The threads for [CodeAhead], if somebody lends some.
   ahead: &[bool]                 // Of each function, by its row, whether the store has it only since [CodeAhead].
 }
@@ -311,6 +320,10 @@ positional fn keep(l: &Linker, m: &Pir.Module, name: u32, made: &Emitter.Made, c
     if one.mark == .loop or one.mark == .seldom or one.mark == .guessed or one.mark == .width {
       l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
     }
+    // What the check of a function with secrets is told ([is_tight]).
+    if one.mark == .secrets or one.mark == .buffer or one.mark == .reaches or one.mark == .hidden {
+      l.room.push(&told, Told(at = one.at, mark = one.mark, number = one.number))
+    }
     if one.mark == .taken or one.mark == .untaken or one.mark == .usual {
       let of = made.function.operations[one.number] else Revisions.no_operation
       if of.share == Operations.unknown { continue }
@@ -365,6 +378,7 @@ positional fn make(l: &Linker, m: &Pir.Module, name: u32, told: &Texts.Writer) -
     var piece = l.keep(&m, name, &made, true, what.row + 1)
     piece.differs = b.differs
     piece.points = any(for step in f.steps.each(m.steps.used()) { step.op == .call_pointer })
+    if not l.admit(&m, piece, &told) { return none }
     return piece
   }
   b.emitting.reset(0)
@@ -694,6 +708,7 @@ positional fn found(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.St
     }
     let is_new = l.ahead[what.row] else false
     if is_new { wrap(l.made += 1) } else { wrap(l.kept += 1) }
+    if not l.admit(&m, one, &told) { return none }
     if not store.proves { return one }
   }
   if (m.functions.used()[what.row] else Pir.Function()).sound == .gone {
@@ -735,6 +750,229 @@ positional fn piece(l: &Linker, m: &Pir.Module, name: u32, store: &KeptStores.St
     enter(&l.room, &l.low_at, name, wrap(l.room.put(&l.low, made) + 1))
   }
   return made
+}
+
+// ---- Secrets
+
+// What the check of the bytes of one function is told beside them.
+struct Watch {
+  passed: Lists.List(Leaks.Passed)
+  calls: Lists.List(Leaks.Call)
+  buffers: Lists.List(Leaks.Buffer)
+  marks: Lists.List(Leaks.Mark)
+  ranges: Lists.List(Leaks.Range)
+}
+
+// The word [of], an address, with how the secrets lie behind it by the shape [hides] of them. [holds] bytes can be
+// reached behind it for sure if [alone], and else it shows any number of elements of that shape.
+positional fn hide(
+  l: &Linker,
+  m: &Pir.Module,
+  w: &Watch,
+  of: Leaks.Passed,
+  hides: u32,
+  holds: u32,
+  alone: bool,
+) -> Leaks.Passed {
+  var item = of
+  item.bytes = if alone then i64(holds) else 0
+  if hides == 0 { return item }
+  let much = Hidden.much(&m, hides)
+  item.hides = if much == .all then .all else if much == .some then .some else .nothing
+  item.bytes = i64(min(Hidden.bytes(&m, hides), 1 << 40))
+  item.repeats = not alone
+  if much != .some { return item }
+  let found = stack(Lists.List(Hidden.Range))
+  Hidden.ranges(&m, &l.room, hides, 0, &found)
+  let at = w.ranges.count
+  for one in found.used() {
+    let range = Leaks.Range(from = i64(min(one.from, 1 << 40)), to = i64(min(one.to, 1 << 40)))
+    l.room.push(&w.ranges, range)
+  }
+  item.ranges = Spans.since(at = at, end = w.ranges.count)
+  return item
+}
+
+// Lists the words that [f] takes, or those that it gives, where the convention has them, with what each says of
+// secrets. A function whose values cannot cross has none.
+positional fn pass(
+  l: &Linker,
+  m: &Pir.Module,
+  w: &Watch,
+  f: Pir.Function,
+  locator: &Conventions.Locator,
+  gives: bool,
+) -> Spans.Span {
+  let at = w.passed.count
+  let values = f.values.each(m.values.used())
+  let params = f.params.each(m.params.used())
+  let outcomes = f.gives.each(m.outcomes.used())
+  for k in 0..(if gives then length(outcomes) else length(params)) {
+    let param = params[k] else Pir.Param()
+    let outcome = outcomes[k] else Pir.Outcome()
+    let type = if gives then outcome.type else (values[k] else Pir.Value()).type
+    let word = word_of(type.kind) else { continue }
+    let each = if type.kind.is_integer() then max(type.kind.bytes() / 8, 1) else 1
+    for _ in 0..max(type.lanes, 1) * each {
+      let place = if gives then locator.give(word) else locator.take(.puck, word)
+      var item = Leaks.Passed(place = place, is_address = type.kind == .ptr)
+      item.secret = if gives then outcome.secret else param.secret
+      if item.is_address {
+        let alone = not gives and param.times == nowhere and param.holds > 0
+        item = l.hide(&m, &w, item, if gives then outcome.hides else param.hides, param.holds, alone)
+      }
+      l.room.push(&w.passed, item)
+    }
+  }
+  return Spans.since(at = at, end = w.passed.count)
+}
+
+// The same of a function that is known by its kinds alone, which takes and gives no secret.
+positional fn pass_kinds(
+  l: &Linker,
+  w: &Watch,
+  kinds: [Kinds.Kind],
+  locator: &Conventions.Locator,
+  gives: bool,
+) -> Spans.Span {
+  let at = w.passed.count
+  for kind in kinds {
+    let place = if gives then locator.give(kind) else locator.take(.puck, kind)
+    l.room.push(&w.passed, Leaks.Passed(place = place, is_address = kind == .ptr))
+  }
+  return Spans.since(at = at, end = w.passed.count)
+}
+
+// Whom the call [x] of a function with secrets calls, and what that takes and gives.
+positional fn callee(l: &Linker, m: &Pir.Module, w: &Watch, x: Fixup) -> Leaks.Call {
+  var made = Leaks.Call(at = x.at, callee = .outside, symbol = x.symbol)
+  let what = l.names[x.symbol] else Selection.Entry()
+  let text = Pir.text(of = &m, symbol = x.symbol)
+  let locator = stack(Conventions.Locator)
+  let s = stack(Conventions.Signature)
+  if what.what == .function {
+    let f = m.functions.used()[what.row] else { return made }
+    made.callee = .function
+    made.takes = l.pass(&m, &w, f, &locator, false)
+    locator.begin_results()
+    made.gives = l.pass(&m, &w, f, &locator, true)
+    return made
+  }
+  if Routines.is_one(name = text) {
+    made.callee = .routine
+    return made
+  }
+  if what.what == .external {
+    let one = m.externals.used()[what.row] else { return made }
+    if not signature_outside(&l.room, &m, one, &s) { return made }
+  } else if Texts.starts_with(text = text, front = "out ") {
+    read_signature(&l.room, text[4..] else "", &s)
+  } else {
+    return made
+  }
+  made.takes = l.pass_kinds(&w, s.takes, &locator, false)
+  locator.begin_results()
+  made.gives = l.pass_kinds(&w, s.gives, &locator, true)
+  return made
+}
+
+/// Whether the bytes of [one], the code of a function of [m], tell nothing of a secret (`spec/secrets.md`). It is asked
+/// of every function that has to do with one, each time its code goes into a program or an image, also where that code
+/// was kept from another build. What is wrong goes behind [found].
+export positional fn is_tight(l: &Linker, m: &Pir.Module, one: Piece, found: &Lists.List(Leaks.Finding)) -> bool {
+  found.count = 0
+  if one.row == 0 or not any(for x in one.told { x.mark == .secrets }) { return true }
+  let f = m.functions.used()[one.row - 1] else { return true }
+  let w = stack(Watch)
+  let code = stack(Leaks.Code(bytes = one.bytes))
+  let locator = stack(Conventions.Locator)
+  let takes = l.pass(&m, &w, f, &locator, false)
+  locator.begin_results()
+  let gives = l.pass(&m, &w, f, &locator, true)
+  for x in one.fixups { if x.called { l.room.push(&w.calls, l.callee(&m, &w, x)) } }
+  for x in one.told {
+    if x.mark == .buffer {
+      let item = Leaks.Buffer(at = -i64(x.number >> 32), bytes = i64(x.number & 0xFFFFFFFF))
+      l.room.push(&w.buffers, item)
+    } else if x.mark == .reaches {
+      l.room.push(&w.marks, Leaks.Mark(at = x.at, buffer = u32(x.number & 0xFFFFFFFF)))
+    }
+  }
+  // The secret bytes that the types of its buffers declare, buffer by buffer.
+  for b in 0..w.buffers.count {
+    let at = w.ranges.count
+    for x in one.told {
+      if x.mark != .hidden or x.number >> 48 != b { continue }
+      let range = Leaks.Range(from = i64((x.number >> 24) & 0xFFFFFF), to = i64(x.number & 0xFFFFFF))
+      l.room.push(&w.ranges, range)
+    }
+    if w.ranges.count == at { continue }
+    if let own = &w.buffers.used()[b] {
+      own.declared = true
+      own.ranges = Spans.since(at = at, end = w.ranges.count)
+      let whole = w.ranges.count == at + 1 and (w.ranges.get(at) else Leaks.Range(from = 0, to = 0)).to >= own.bytes
+      own.hides = if whole then .all else .some
+    }
+  }
+  code.takes = takes.each(w.passed.used())
+  code.gives = gives.each(w.passed.used())
+  code.calls = w.calls.used()
+  code.passed = w.passed.used()
+  code.buffers = w.buffers.used()
+  code.marks = w.marks.used()
+  code.ranges = w.ranges.used()
+  code.frame = one.frame
+  Leaks.check(code = &code, room = &l.room, found = &found)
+  return found.count == 0
+}
+
+/// Says what [found] is: the function, the place in its code, its instruction, and what that tells of a secret.
+export positional fn tell_leak(l: &Linker, m: &Pir.Module, one: Piece, found: Leaks.Finding, told: &Texts.Writer) {
+  told.write("SEC20 The machine code of `")
+  told.write(Pir.text(of = &m, symbol = one.name))
+  told.write("` would tell of a secret by the time that it takes: at byte ")
+  told.write_number(found.at)
+  if let i = Instructions.read(one.bytes, found.at) {
+    let text = stack(Lists.List(u8))
+    Listing.write(r = &l.room, to = &text, i = i, origin = 0, name = "")
+    told.write(", `")
+    told.write(text.used())
+    told.write("`")
+  }
+  told.write(match found.why {
+    jump { " is a jump that a secret decides" }
+    address { " reads or writes at an address that is made from a secret" }
+    timing { " takes a time that depends on its operands, and one of them is a secret" }
+    through { " calls or jumps where a register or memory says, which the check cannot follow" }
+    handed { " hands a secret to a function that takes it as public, or to code outside of this language" }
+    returned { " returns a secret as a public value" }
+    stored { " writes a secret into memory that is public" }
+    kept { " returns while a buffer of the frame still holds a secret" }
+    unknown { " is no instruction that the check knows" }
+    frame { " names a place of the frame that the check cannot follow" }
+    endless { ": the check came to no end" }
+  })
+  told.write(". The source was accepted, so this is a fault of puckc: a pass or the emitter made code that is not")
+  told.write(" constant-time (`spec/secrets.md`)")
+}
+
+// Whether [made] may go into a program or an image: what has to do with secrets is checked whenever it does, kept or
+// made. What is wrong goes to [told], or is only listed where [Linker.leaks_told] says so.
+positional fn admit(l: &Linker, m: &Pir.Module, made: Piece, told: &Texts.Writer) -> bool {
+  let leaks = stack(Lists.List(Leaks.Finding))
+  if l.is_tight(&m, made, &leaks) { return true }
+  wrap(l.leaks += leaks.count)
+  if not l.leaks_told {
+    l.tell_leak(&m, made, leaks.get(0) else Leaks.Finding(at = 0, why = .endless), &told)
+    return false
+  }
+  for one in leaks.used() {
+    let line = stack(Texts.Writer(to = stack([u8; 1024])))
+    l.tell_leak(&m, made, one, &line)
+    l.room.push_all(&l.said_leaks, line.shortened())
+    l.room.push(&l.said_leaks, '\n')
+  }
+  return true
 }
 
 // ---- Placing

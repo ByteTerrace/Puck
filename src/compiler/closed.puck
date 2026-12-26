@@ -261,6 +261,12 @@ positional fn rewrite(c: &Edited.Code, m: &Pir.Module, s: &Closer, body: &Pir.Bo
   let row = c.step(at)
   let result = if row.results.count == 0 then nowhere else c.result(at)
   let opens = result != nowhere and c.type(result).kind == .open
+  if row.op == .stack and row.shape != 0 {
+    // How the secrets of a buffer lie is known once the types are.
+    let shape = close(&c, &m, &s, row.shape)
+    if let step = &c.steps.used()[at] { step.shape = shape }
+    return
+  }
   if row.op == .constant and opens {
     let now = define(&c, &s, result, false)
     for k in 0..now.count {
@@ -714,6 +720,7 @@ positional fn version(
         param.behind = 0
       }
       if param.times != nowhere { param.times = places[param.times] else nowhere }
+      if param.hides != 0 { param.hides = close(&c, &m, &s, param.hides) }
       c.rows.push(&m.params, param)
     }
     made.params.count = wrap(m.params.count - made.params.at)
@@ -721,7 +728,9 @@ positional fn version(
     for k in 0..f.gives.count {
       let one = f.gives.each(m.outcomes.used())[k] else { break }
       if one.type.kind != .open {
-        c.rows.push(&m.outcomes, Pir.Outcome(type = one.type))
+        var outcome = Pir.Outcome(type = one.type, secret = one.secret)
+        if one.hides != 0 { outcome.hides = close(&c, &m, &s, one.hides) }
+        c.rows.push(&m.outcomes, outcome)
         continue
       }
       let leaves = s.own.get(one.type.open) else Spans.Span()

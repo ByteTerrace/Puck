@@ -1213,6 +1213,9 @@ export struct Checking {
   /// The argument that is worked out for a parameter whose type is left open: a name of a type in it says that one.
   says_type: u32
   chosen: u32                    /// Which instance is checked, or [nowhere].
+  /// The name of the type that the instance at hand has as a secret, as `B` in that for `secret u8` of a function
+  /// `where B in u8, secret u8`, or 0.
+  hides: u32
   span: Span
   order: Lists.List(u32)         /// The functions of the module in the order in which it has them.
   derived: [Derived]             /// The functions that [Derived] wrote for this module, which stand in its tree

@@ -66,6 +66,10 @@ export flags Marks: u32 {
   fails_zero = 16384   /// A struct of which zeros are not as its facts say.
   data = 32768         /// An open type for which the compiler writes the code of each function ([Derived]).
   ranked = 65536       /// An open type whose values have an order of their own.
+  /// A whole number or a truth value that is a secret: `secret u8` (`spec/secrets.md`).
+  secret = 131072
+  /// Numbers that are secret if those of `of` are: `secret_as(B, u32)` while `B` is left open.
+  follows = 262144
 }
 
 /// What follows for a type from what it is made of.
@@ -94,6 +98,8 @@ export flags Traits: u32 {
   stands = 1048576     /// It can stand for an open type.
   holds = 2097152      /// It is an enum with payloads.
   entries = 4194304    /// It is a function in a constant or holds one, so that nothing else can be of it.
+  hides = 8388608      /// Some number of it is a secret.
+  leads = 16777216     /// It is or holds a view or a reference of what hides a secret.
 }
 
 /// Which type it is. Two are the same if all of these are.
@@ -377,6 +383,8 @@ const of_any: Traits = .open
     | .floating
     | .broken
     | .entries
+    | .hides
+    | .leads
 const of_all: Traits = .can_start | .has_zero | .begins | .total | .constant | .fits
 
 // What nothing keeps from being zero has a value to begin with.
@@ -441,7 +449,10 @@ positional fn know(t: &Table, row: &Row) {
       if name == "unknown" { row.bytes = 1 }
       startable | when(name == "unknown", .broken)
     }
-    plain { t.know_plain(&row) }
+    plain {
+      // One that follows a type left open is as open as that.
+      t.know_plain(&row) | when(row.says(.secret), .hides) | when(row.says(.follows), of.traits & .open)
+    }
     open {
       t.leaf(.open, 1, wrap(u16(it.count)))
       row.bytes = 1
@@ -458,7 +469,7 @@ positional fn know(t: &Table, row: &Row) {
     }
     reference, owner {
       t.leaf(.ptr, 1, 0)
-      startable | (of.traits & .open)
+      startable | (of.traits & .open) | when(of.traits & (.hides | .leads) != .none, .leads)
     }
     view { t.know_view(&row, of) }
     behaviour {
@@ -512,7 +523,9 @@ positional fn know(t: &Table, row: &Row) {
   // Where it can be a part of another.
   let is_place = it.form == .reference or it.form == .owner or row.says(.sized)
   let is_passing = it.form == .maybe or it.form == .table or it.form == .behaviour or row.has(.entries)
-  let bars: Traits = .in_place | .holds_view | .addressed | .floating
+  // No constant holds a secret, and neither does what a state, an enum or a population keeps.
+  if row.traits & (.hides | .leads) != .none { row.traits = row.traits & ~(.constant | .run) }
+  let bars: Traits = .in_place | .holds_view | .addressed | .floating | .hides | .leads
   let kept = row.traits & bars == .none and not is_place and not is_passing
   let lodges = kept or (it.form == .record and row.has(.fits) and not row.says(.asks))
   let fits = if it.form == .population then of.has(.lodges) and not of.has(.peopled)
@@ -575,7 +588,8 @@ positional fn know_view(t: &Table, row: &Row, of: Row) -> Traits {
       and length(leaves) == 1
       and one.lanes == 1
       and one.kind != .ptr
-  return startable | .holds_view | (of.traits & (.open | .broken)) | when(is_run, .run | .constant)
+  let leads = of.traits & (.hides | .leads) != .none
+  return startable | .holds_view | (of.traits & (.open | .broken)) | when(is_run, .run | .constant) | when(leads, .leads)
 }
 
 positional fn know_record(t: &Table, row: &Row) -> Traits {

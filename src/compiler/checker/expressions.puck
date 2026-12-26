@@ -82,6 +82,7 @@ import TellDeclared
 import TellFlow
 import TellNames
 import TellRanges
+import TellSecrets
 import TellTypes
 import Texts
 import Tied
@@ -807,6 +808,7 @@ positional fn maybe_type(c: &Checking.Checking, node: u32) -> Checking.Said {
 }
 
 positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
+  if c.kind(node) == .SecretType { return secret_type(&c, node) }
   let ranged = c.kind(node) == .RangedType
   let named = if ranged then c.part(node, 0) else node
   let form = c.kind(named)
@@ -886,7 +888,45 @@ positional fn named_type(c: &Checking.Checking, node: u32) -> Checking.Said {
   if not is_number and (of.kind != .ptr or ranged) {
     if of.kind == .float32 { TellTypes.real_range(&c, node) } else { c.stop(.floats, node) }
   }
-  return plain_type(&c, node, of)
+  let made = plain_type(&c, node, of)
+  // In the instance of a function for a secret type, the name of that type means the secret one.
+  if c.hides == 0 or not is_word or not names_hidden(&c, c.word(named, 0)) { return made }
+  var is = c.row(made.type).is
+  is.marks = is.marks | .secret
+  return Records.said(&c, c.entered(is))
+}
+
+// Whether [text] is the name of the type that the instance at hand has as a secret, or a vector of it.
+positional fn names_hidden(c: &Checking.Checking, text: [u8]) -> bool {
+  let name = c.names.text(c.hides)
+  if text == name { return true }
+  let count = length(name)
+  return length(text) == count + 2 and text[0..count] == name and text[count] == 'x'
+}
+
+// The type that [node] says is a secret: `secret u8`, or `secret_as(B, u32)`, which is one if a `B` is.
+positional fn secret_type(c: &Checking.Checking, node: u32) -> Checking.Said {
+  let follows = c.count(node) == 2
+  let of = nested_said(&c, c.part(node, if follows then 1 else 0)) else Checking.Said()
+  if not c.goes_on() { return Checking.Said() }
+  var is = c.row(of.type).is
+  let can = is.form == .plain and (is.kind.is_integer() or is.kind == .bool) and is.marks & .follows == .none
+  if not can { return TellSecrets.no_secret_type(&c, node) }
+  if not follows {
+    is.marks = is.marks | .secret
+    return Records.said(&c, c.entered(is))
+  }
+  let like = (nested_said(&c, c.part(node, 0)) else Checking.Said()).type
+  if not c.goes_on() { return Checking.Said() }
+  let other = c.row(like)
+  if other.traits & .open != .none {
+    // What it is like is still left open: whoever says that type says this one.
+    is.marks = is.marks | .follows
+    is.of = like
+    return Records.said(&c, c.entered(is))
+  }
+  if other.traits & .hides != .none { is.marks = is.marks | .secret }
+  return Records.said(&c, c.entered(is))
 }
 
 // The type `unit(T)xN` that [named] says, in [node] maybe with limits.
@@ -4777,6 +4817,7 @@ export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
       or kind == .ReferenceType
       or kind == .MaybeType
       or kind == .BehaviourType
+      or kind == .SecretType
 }
 
 // The variant [name] of the enum [type] with the value that the call [node] gives it.

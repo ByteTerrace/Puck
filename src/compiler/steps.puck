@@ -35,6 +35,7 @@ export enum Part: u8 {
   convention = 'C'     // win64 variadic
   answers = 'a'        // guessed, mostly or apart
   loop = 'L'           // a loop from its counter to where its body begins
+  hides = 'H'          // hides {secret u32, u8}, or nothing
 }
 
 /// Which type the result of a step has.
@@ -239,7 +240,7 @@ export const all: [Row] = [
   ("computed", .computed, " t, v", .said, ".."),
   ("lookup", .lookup, " t, @, v", .said, ".I"),
   ("address", .address, " @", .pointer, ""),
-  ("stack", .stack, " zo", .pointer, "w1"),
+  ("stack", .stack, " zoH", .pointer, "w1"),
   ("index", .index, " v, v, e", .pointer, "pI1"),
   ("call", .call, " @AFT", .listed, "."),
   ("callptr", .call_pointer, " C vAT", .listed, "pS"),

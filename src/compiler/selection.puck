@@ -15,6 +15,7 @@ import Bounds
 import Conventions
 import Edited
 import Evaluator
+import Hidden
 import Integers
 import Kinds
 import Lists
@@ -158,6 +159,9 @@ struct Compared {
 
 struct Shuffled { vector: Operations.Vector number: i32 a: u32 b: u32 }
 
+/// A buffer that is erased before each return, and the step that makes it.
+export struct Erased { step: u32 buffer: u32 }
+
 /// The function that is being chosen for, and what was chosen.
 export struct Work {
   arena: Arenas.Arena
@@ -172,6 +176,13 @@ export struct Work {
   calls: Lists.List(Operations.Call)
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)
+  /// Whether the function has to do with secrets, which whoever begins it says ([Hidden.is_signed]).
+  hides: bool
+  hidden: Lists.List(Operations.Hidden)  /// The secret bytes of its buffers, as the source declares them.
+  /// The buffers that are erased before each return: those that the source declares to hold a secret, and the [kept]
+  /// ones, the steps that whoever begins it found a secret to go into.
+  erased: Lists.List(Erased)
+  kept: [u32]
   symbols: Lists.List(Symbol)
   pooled: Lists.List(Pooled)
   labels: u32
@@ -228,6 +239,8 @@ export fn show(s: &Work, ordered: bool, to: &Operations.Function) {
   to.calls = s.calls.used()
   to.places = s.places.used()
   to.buffers = s.buffers.used()
+  to.hides = s.hides
+  to.hidden = s.hidden.used()
   to.labels = s.labels
   to.outgoing = s.outgoing
   to.ordered = ordered
@@ -3325,7 +3338,35 @@ positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]
   return Spans.since(at = at, end = s.places.count)
 }
 
+// Gives each buffer that is erased before every return its number, before any operation is chosen: one whose type
+// declares secret bytes, and one of the steps [Work.kept]. A return can stand before the step that makes the buffer
+// and still run after it, in a later turn of a loop, so each return erases all of them.
+positional fn hide_buffers(s: &Work, m: &Pir.Module) {
+  for at: u32 in 0..length(s.b.steps) {
+    let step = s.b.steps[at] else { break }
+    if step.op != .stack { continue }
+    let found = stack(Lists.List(Hidden.Range))
+    Hidden.ranges(&m, &s.room, step.shape, 0, &found)
+    if found.count == 0 and not any(for kept in s.kept { kept == at }) { continue }
+    let number = s.room.put(&s.buffers, buffer_bytes(step))
+    for one in found.used() {
+      let from = u32(min(one.from, 0xFFFFFF))
+      s.room.push(&s.hidden, Operations.Hidden(buffer = number, from = from, to = u32(min(one.to, 0xFFFFFF))))
+    }
+    s.room.push(&s.erased, Erased(step = at, buffer = number))
+  }
+}
+
+// The bytes of the buffer that [step] makes, a multiple of 16.
+positional fn buffer_bytes(step: Pir.Step) -> u32 {
+  return wrap(u32((clamp(step.number, 0, 1 << 32) + 15) / 16 * 16))
+}
+
 positional fn leave(s: &Work, step: Pir.Step) {
+  // No secret outlives the function in a buffer of its frame: zeros go over each, as when it was made.
+  for one in s.erased.used() {
+    s.add(Operations.Operation(number = wrap(i32(one.buffer)), code = .buffer), [], [])
+  }
   let entry = s.b.regions[0] else { return }
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
@@ -4154,7 +4195,8 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
   if op == .stack {
     let bytes = (clamp(step.number, 0, 1 << 32) + 15) / 16 * 16
     if bytes > (1 << 31) - 17 { s.fault = .frame }
-    let number = s.room.put(&s.buffers, wrap(u32(bytes)))
+    let erased = first(for one in s.erased.used() where one.step == at { one.buffer }) else nowhere
+    let number = if erased != nowhere then erased else s.room.put(&s.buffers, wrap(u32(bytes)))
     let row = Operations.Operation(number = wrap(i32(number)), share = turns_of(step), code = .buffer)
     if step.operands.count == 0 {
       s.add(row, [], [])
@@ -4550,6 +4592,7 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
   s.find_shuffles()
   s.find_twins()
   s.parameters()
+  if s.hides { s.hide_buffers(&m) }
   s.region(&m, 0)
   var done: u32 = 0
   while done < s.later.count bound nowhere {

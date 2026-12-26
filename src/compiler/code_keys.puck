@@ -107,7 +107,7 @@ positional fn nested_shape(
   for part in one.parts.each(m.parts.used()) {
     room.push(&parts, nested_shape(&r, &room, &to, &m, part) else broken(&room))
   }
-  put(&room, &to, stack([word_of(one.type), each, one.count, one.align, one.parts.count]))
+  put(&room, &to, stack([word_of(one.type), each, one.count, one.align | (bit(one.secret) << 31), one.parts.count]))
   put(&room, &to, parts.used())
   room.push(&r.shaped, number)
   r.shapes[number] = r.shaped.count else { return 0 }
@@ -189,6 +189,11 @@ export positional fn put_function(
   for k in 0..f.params.count {
     let one = body.params[k] else { break }
     let behind = shape(&r, &room, &to, &m, one.behind)
+    // A parameter without a secret has the text that it had before there were any.
+    if one.secret or one.hides != 0 {
+      let hides = shape(&r, &room, &to, &m, one.hides)
+      put(&room, &to, stack([secrets, bit(one.secret), hides]))
+    }
     put(
       &room,
       &to,
@@ -205,6 +210,10 @@ export positional fn put_function(
   }
   for one in f.gives.each(m.outcomes.used()) {
     let name = named(&r, &room, one.binding.name)
+    if one.secret or one.hides != 0 {
+      let hides = shape(&r, &room, &to, &m, one.hides)
+      put(&room, &to, stack([secrets, bit(one.secret), hides]))
+    }
     put(&room, &to, stack([word_of(one.type), name, one.binding.number, bit(one.binding.numbered)]))
   }
   for one in f.takes.each(m.openings.used()) {
@@ -234,6 +243,9 @@ export positional fn put_function(
 
 // A number of a constant is small as a rule. This word says that all of it follows.
 const large: u32 = greatest(u32)
+
+// In front of the words of a parameter or a result: it is a secret, or shows some.
+const secrets: u32 = greatest(u32) - 1
 
 positional fn put_number(room: &Supplies.Supply, to: &Lists.List(u8), number: u128) {
   if number < large {
