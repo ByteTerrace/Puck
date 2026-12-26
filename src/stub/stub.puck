@@ -11,9 +11,10 @@
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
 /// many, taken as fast as they come. --cores limits the cores that a tick uses. --replay plays a replay
 /// (`spec/input.md` §10): a text plays all of its worlds, and one in bytes a world alone, with optional scheduled
-/// switches and checkpoint resume. A replay in the store can go by its digest. --owner has the worlds saved and the run
-/// ended when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher
-/// digest) and --trial for staged trial runs.
+/// switches and checkpoint resume. A replay in the store can go by its digest. --follow is for `puckc run`: it takes
+/// plans that nobody signed, and is refused where a server is known or the selector started this program. --owner has
+/// the worlds saved and the run ended when the program that started this one is gone ([Os.follow_owner]). The selector
+/// adds --selected (launcher digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
@@ -249,6 +250,13 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
   }
   let r = stack(Installs.Record)
   if Views.is_zero(of = asked.server) and r.read() == .whole { asked.server = r.server }
+  let is_installed = not Views.is_zero(of = asked.server) or not Views.is_zero(of = asked.selected)
+  if is_installed and asked.flags & Boots.following != 0 {
+    return refused(
+      text = "refused: --follow is for `puckc run`, whose store has no server: it takes plans that nobody signed\n",
+      plain = "",
+    )
+  }
   ChannelDownloads.set_server(at = address(asked.server))
   // A trial runs the release it was staged with rather than updating to a newer channel head.
   if length(ChannelDownloads.server()) > 0 and not trial and not Updates.update(selected = asked.selected) {
@@ -284,11 +292,9 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
       plain = Terminal.no_files,
     )
   }
-  if not Codes.note_release(text = accepted.rest, name = address(l.manifest)) {
-    Terminal.say_failure(text = "the store could not keep which code belongs to which plan", after = "\n")
-  }
-  if not Codes.note_release(text = accepted.rest, name = address(l.manifest)) {
-    Terminal.say_failure(text = "the store could not keep which code belongs to which plan", after = "\n")
+  let follows = asked.flags & Boots.following != 0
+  if not Codes.take_release(text = accepted.rest, name = address(l.manifest), follows = follows) {
+    Terminal.say_failure(text = "the store could not keep which rules belong to which plan", after = "\n")
   }
   let ready = l.prepare(asked = &asked, text = accepted.rest)
   Cas.drop(file = accepted.rest)
@@ -618,8 +624,12 @@ fn explain_node(line: [u8]) {
 
 // Loads, validates, and maps the node plan named by l.node; returns null after logging any refusal.
 fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
-  if not Codes.find(plan = l.node, to = l.code) {
-    Terminal.say_name(before = "refused PKM20: no code table of the node plan ", name = l.node, after = " is here\n")
+  if Codes.find(kind = "node", family = Os.system, plan = l.node, to = l.code) != .got {
+    Terminal.say_name(
+      before = "refused PKM20: the release gives no code table of the node plan ",
+      name = l.node,
+      after = "\n",
+    )
     Terminal.explain(text = Terminal.no_files)
     return null
   }

@@ -32,6 +32,7 @@ export enum Why: u32 {
   unfit = 6034
   // The scheduler says NOD35 itself: the file `edit` cannot be read.
   no_web_gpu = 6036    // A page without WebGPU.
+  unvouched = 6037
 }
 
 /// Returns true if it can go well a moment later without anybody doing something.
@@ -80,6 +81,9 @@ fn said(why: Why) -> [u8] {
     replay { " the replay is of another world; choose one of this world" }
     unpublished {
       " a required file is missing; publish every artifact that the plan needs, or restore a save from a backup"
+    }
+    unvouched {
+      " the plan is neither the release's nor one that the release goes back to, so nothing of it is opened; start the release that made the save, or restore a save from a backup"
     }
     network { " an artifact could not be fetched; check the connection to the server and try again" }
     family { " the plan belongs to another world family, or is not the plan of a world" }

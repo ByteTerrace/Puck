@@ -243,10 +243,9 @@ The two levels of a processor stand in one table: the [ABI](abi.md#1-the-puck-ab
 [web §4](web.md#4-modules) for a page. Another processor is another table and changes nothing that is there. A node refuses a
 table that names another plan, another processor or another number of blocks (`PLN06`).
 
-A machine finds the table of a plan by the file `code/<processor>/<plan digest>` in its [store](release.md#the-code-of-a-plan),
-which is written only for a table that a [signed manifest](release.md#1-the-manifest) named, or that `puckc` made. Of a plan
-that is older it finds it by `before`, from table to table. So each byte that runs is named by a digest in an object whose
-digest was signed. The table says for which plan it is, so none can stand in for another.
+A [signed manifest](release.md#1-the-manifest) names the table of each of its plans. A machine finds that of an older plan by
+`before`, from table to table, and takes [no other plan](release.md#which-plans-a-machine-takes). So each byte that runs is
+named by a digest in an object whose digest was signed. The table says for which plan it is, so none can stand in for another.
 
 ## 4. Arena, blocks and what an instance sees
 

@@ -654,7 +654,11 @@ positional fn misread(fault: Layouts.Fault) -> Refusals.Why {
 
 positional fn fetched(host: Host, node: &State, name: [u8]) -> Refusals.Why {
   if let _ = node.object_of(name) { return .none }
-  let answer = host.fetch(digest = address(name))
+  return refusal(host.fetch(digest = address(name)))
+}
+
+// What an answer of `host.fetch` or `host.code` refuses.
+positional fn refusal(answer: u32) -> Refusals.Why {
   return if answer == 0 then .none
       else if answer == 1 then .unpublished
       else if answer == 2 then .unverified
@@ -678,10 +682,24 @@ positional fn lost(host: Host, node: &State, name: [u8]) -> Refusals.Why {
   return if why == .none then .busy else why
 }
 
+// Asks the host whether the release goes back to the plan name of the family of w, and which code table it has.
+positional fn vouched(host: Host, w: &World, name: [u8; 32], table: &[u8; 32]) -> Refusals.Why {
+  let family = Identities.family(of = &w.identity)
+  let answer = host.code(
+    family = address(family),
+    length = length(family),
+    plan = address(name),
+    table = address(table),
+  )
+  return if answer == 5 then .unvouched else refusal(answer)
+}
+
 // Prepares plan name in the free generation g. The world runs [before], if any, meanwhile. On failure g is free again.
 //
 // A plan has the migration from the plan that it was composed against. If w [stands], g gets the newest plan on the way to
 // name that takes over what before has. Each plan names an earlier one by its digest, so the way ends.
+//
+// Whoever names a plan here can be a save, a replay or a question. So the host is asked for each before it is opened.
 positional fn prepare(
   host: Host,
   node: &State,
@@ -693,8 +711,12 @@ positional fn prepare(
   let next = stack([u8; 32])
   next = name
   for _ in 0..4294967295 {
+    let table = stack([u8; 32])
+    let refused = vouched(host, &w, next, table)
+    if refused != .none { return refused }
     let bytes = opened(host, &node, next) else { return lost(host, &node, next) }
     g.plan = next
+    g.code = table
     g.bytes = piece_of(bytes)
     let why = assemble(host, &node, &w, &g, bytes, before)
     if why == .none { break }
@@ -750,7 +772,6 @@ positional fn assemble(
   before: u32 in 0..3?,
 ) -> Refusals.Why {
   if length(bytes) > 0x1000000 { return .room }
-  if host.code(plan = address(g.plan), table = address(g.code)) != 0 { return .unpublished }
   let table = opened(host, &node, g.code) else { return lost(host, &node, g.code) }
   g.table = piece_of(table)
   // A first kit holds the plan alone and says how much the rest needs. The plan takes as much memory in the second one.
@@ -4052,7 +4073,7 @@ positional fn begin(host: Host, node: &State) -> [u8] {
     return "PKM20 the node's own plan is not in the store, verified; fetch it again"
   }
   // Without one the digest stays zero, which nothing has.
-  let _ = host.code(plan = address(boot.plan), table = address(node.code))
+  let _ = host.code(family = null, length = 0, plan = address(boot.plan), table = address(node.code))
   let table = product(host, &node, node.code) else {
     return "PKM20 the code table of the node's own plan is not in the store, verified; fetch it again"
   }

@@ -3,12 +3,14 @@
 /// plays a replay apart from the worlds of the store.
 ///
 /// The worlds of a case have a key, so a question wakes others that the store may have. Each replay names the store's
-/// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them.
+/// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
+/// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
 raw module Watched
 import Identities
 import KeptDigests
 import Lists
 import Os
+import Paths
 import Running
 import Shell
 import Systems
@@ -28,7 +30,8 @@ seed 7
 // A replay that is watched: its name, and whether the launcher takes it.
 positional struct Try { name: [u8] is_taken: bool }
 const tries: [Try] = [
-  ("junk", false), ("cut", false), ("text", true), ("left", true), ("dungeon", true), ("unfit", false)
+  ("junk", false), ("cut", false), ("text", true), ("left", true), ("dungeon", true), ("unfit", false),
+  ("stranger", true)
 ]
 
 /// Tries it with a store of its own under the checkout at [home]. Says what went wrong, and returns whether nothing
@@ -49,7 +52,8 @@ export positional fn leaves_nothing(m: &Shell.Shell, home: [u8]) -> bool {
 positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   let root = m.room.joined([home, "/out/watched"])
   let told = stack(Lists.List(u8))
-  if play(&m, home, m.room.joined([root, "/made"]), true, &told) != 0 { return "the worlds did not play" }
+  let world = m.room.joined([home, "/cases/keyed.puck"])
+  if play(&m, world, m.room.joined([root, "/made"]), true, &told) != 0 { return "the worlds did not play" }
   let folder = m.room.joined([root, "/files/"])
   Shell.make_folders(folder)
   let left = recorded(&m, told.used(), "left")
@@ -57,21 +61,30 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
   let unfit = m.room.copy(left)
   let first = size(Identities.ReplayHead)
   if first < length(unfit) { unfit[first] = 9 }
+  let dungeon = recorded(&m, told.used(), "dungeon")
+  if left == "" or dungeon == "" { return "the worlds recorded nothing" }
+  let theirs = m.room.joined([root, "/theirs"])
+  let other = m.room.joined([theirs, "/keyed.puck"])
+  let text_of = m.read(world) else ""
+  let at = Texts.find(text = text_of, part = "sat(rests + 1)") else { return "the world has no such line" }
+  let changed = m.room.joined([text_of[0..at], "sat(rests + 2)", text_of[at + 14..]])
+  if not m.write(other, changed, false) { return m.room.joined(["cannot write `", other, "`: ", m.why()]) }
+  if play(&m, other, theirs, false, stack(Lists.List(u8))) != 0 { return "the worlds of a stranger did not play" }
+  if play(&m, world, m.room.joined([root, "/own"]), false, stack(Lists.List(u8))) != 0 {
+    return "the worlds did not play"
+  }
+  let store = store_of(&m, m.room.joined([root, "/own"]))
+  let stranger = given(&m, store_of(&m, theirs), store)
+  if stranger.rules == "" { return "the stranger has no world of this name" }
   let all = stack([
     m.room.joined(["no replay, but what somebody wants kept"]),
     left[0..length(left) - min(length(left), 5)],
     text,
     left,
-    recorded(&m, told.used(), "dungeon"),
-    unfit
+    dungeon,
+    unfit,
+    m.room.joined(["world left\nrules left ", stranger.rules, "\nseed 7\n60 end\n"])
   ])
-  if left == "" or all[4] == "" { return "the worlds recorded nothing" }
-  if play(&m, home, m.room.joined([root, "/own"]), false, stack(Lists.List(u8))) != 0 {
-    return "the worlds did not play"
-  }
-  let stores = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([root, "/own/run"]), true, &stores)
-  let store = (stores.get(0) else Shell.Path()).text
   let before = held(&m, store)
   if before == "" { return "there is no store" }
   for k in 0..length(tries) {
@@ -91,12 +104,45 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
       return m.room.joined(["the one called `", one.name, "` changed the store `", store, "`"])
     }
   }
+  let log = m.read(m.room.joined([store, "/log.txt"])) else ""
+  let refusal = m.room.joined([" of the plan ", stranger.plan, ", which is neither this release's"])
+  if Texts.find(text = log, part = refusal) == none { return "the launcher took a plan that no release goes back to" }
   return ""
 }
 
-positional fn play(m: &Shell.Shell, home: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {
+// The store of the run in [out].
+positional fn store_of(m: &Shell.Shell, out: [u8]) -> [u8] {
+  let stores = stack(Lists.List(Shell.Path))
+  m.list(m.room.joined([out, "/run"]), true, &stores)
+  return (stores.get(0) else Shell.Path()).text
+}
+
+// The plan of the world `left` of a store and the rules of that, as text.
+struct Named { plan: [u8] = "" rules: [u8] = "" }
+
+// Puts all that leads to the worlds of the store [from] into the store [to].
+positional fn given(m: &Shell.Shell, from: [u8], to: [u8]) -> Named {
+  var named = Named()
+  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([from, "/edit"])) else ""))
+  while length(lines.rest) > 0 bound 64 {
+    let line = lines.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) == "left" { named.plan = Texts.nth_part(line, ' ', 1) }
+  }
+  for folder in stack(["/objects", "/rules", "/code"]) {
+    let files = stack(Lists.List(Shell.Path))
+    m.list_all(m.room.joined([from, folder]), "", &files)
+    for file in files.used() {
+      let bytes = m.read(file.text) else ""
+      let path = m.room.joined([to, (file.text[length(from)..] else "")])
+      if folder == "/rules" and (bytes[0..64] else "") == named.plan { named.rules = Paths.name_of(file.text) }
+      if not Shell.is_file(path) and not m.write(path, bytes, false) { return Named() }
+    }
+  }
+  return named
+}
+
+positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {
   let all = stack(Lists.List(Shell.Path))
-  let world = m.room.joined([home, "/cases/keyed.puck"])
   for word in stack([world, "--fresh", "--ticks", "30", "--seed", seed, "--out", out]) {
     m.room.push(&all, Shell.Path(text = word))
   }

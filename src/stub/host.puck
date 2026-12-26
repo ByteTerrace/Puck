@@ -260,10 +260,15 @@ fn fetch(digest: ptr) -> u32 {
     to = &bytes,
   )
   if code == .got { Cas.drop(file = bytes.rest) }
-  return if code == .got then 0
-      else if code == .not_found then 1
-      else if code == .wrong_digest then 2
-      else if code == .store_failed then 4
+  return answer(to = code)
+}
+
+// What [fetch] and [code] return for an outcome.
+fn answer(to: ChannelDownloads.Outcome) -> u32 {
+  return if to == .got then 0
+      else if to == .not_found then 1
+      else if to == .wrong_digest then 2
+      else if to == .store_failed then 4
       else 3
 }
 
@@ -291,10 +296,19 @@ fn map(table: ptr, handle: ptr) -> u32 {
   return u32(if refused == .none then map_code(plan = &read, out = handle) else refused)
 }
 
-// code: writes the digest of the code table that this machine runs of a plan to *table ([Codes.find]). Returns 0, or 1
-// if there is none.
-fn code(plan: ptr, table: ptr) -> u32 {
-  return if Codes.find(plan = digest_at(plan), to = view_from_pointer(&[u8], table, 32)) then 0 else 1
+// code: asks whether the release goes back to the plan of this family, or of the node without one, and writes the digest
+// of the code table that this machine runs of it to *table ([Codes.find]). Returns 0, 5 if the release does not, or why
+// that cannot be told, as [fetch] does.
+fn code(family: ptr, count: u64, plan: ptr, table: ptr) -> u32 {
+  let of = view_from_pointer([u8], family, count) else { return 5 }
+  let is_node = length(of) == 0
+  let found = Codes.find(
+    kind = if is_node then "node" else "world",
+    family = if is_node then Os.system else of,
+    plan = digest_at(plan),
+    to = view_from_pointer(&[[u8; 32]], table, 1)[0],
+  ) else { return 5 }
+  return answer(to = found)
 }
 
 // unmap: queues a mapped plan for deferred unmapping once every active worker observes this epoch (spec/abi.md §6).

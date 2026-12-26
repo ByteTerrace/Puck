@@ -598,9 +598,10 @@ elsewhere, and the first `holds` that is not so tells it, with those before it t
 its rules, and refuses bytes only if they fit its seats and ports no more. Then the launch ends with another code than 0
 and tells the player why, as for a wrong line of a text.
 
-- **Who watches a replay** gets it as it was. If the store [leads from the rules](release.md#the-code-of-a-plan) that the replay names to a plan, the launcher
-  plays with that and not with the one of the release, so a new release breaks no replay whose plan is still kept. Else it
-  says that the replay can come to something else.
+- **Who watches a replay** gets it as it was. If the store leads from the rules that the replay names to a plan, and the
+  [release goes back to that](release.md#which-plans-a-machine-takes), the launcher plays with it and not with the one of
+  the release, so a new release breaks no replay whose plan is still kept. Else it says that the replay can come to
+  something else. So a replay of a stranger never brings code of its own.
 - **Who works on the world** (`puckc run`, which passes `--follow`) gets the world as it is now, and is told that its
   rules are others. An edit during the replay is taken as always, and its players go on with what the replay says.
 
