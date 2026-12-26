@@ -2,9 +2,10 @@
 ///
 /// It takes loops of 10 to 320 us, in ranges of 5 as the compiler makes them, on one core and through the team, and
 /// tells the middle and the ninth tenth of the microseconds of each. Behind the loop come 50 us of work of the caller,
-/// which count too, since helpers that still look out hold it back. The helpers look out in the first block, sleep for
-/// some 100 us in the second, and in the third everybody has slept for a millisecond, so that cores sleep too. To try
-/// another `worth_waking` or `ranges_each`, change it in `src/stub/team.puck` and link this again.
+/// which count too, since helpers that still look out hold it back. The last loop was 3 us before in the first block,
+/// 30 in the second and 150 in the third, and in the fourth everybody has slept for a millisecond, so that cores sleep
+/// too. In the fifth ticks follow each other without a clock: a time is the mean of 20 of the loop and 30 us of work.
+/// To try another constant of the team, change it in `src/stub/team.puck` and link this again.
 ///
 ///     bootstrap/seed/puckc link tools/teamclock src/stub/team.puck src/std src/puckc/shell.puck src/stub/faults.puck src/stub/gates.puck src/stub/win --platform windows --out out/teamclock.exe
 ///     out/teamclock.exe 8
@@ -22,9 +23,14 @@ import Texts
 const most_rounds: u32 = 200
 const warm: u32 = 1000
 const behind: u32 = 500
+// Ticks in a row in the last block, and the steps of work in each beside the loop.
+const row: u32 = 20
+const between: u32 = 300
 // Nanoseconds between the loop that all helpers were woken for and the one that is timed.
-const gaps: [u64; 3] = [3000, 150000, 0]
-const names: [[u8]; 3] = ["looking", "asleep ", "idle   "]
+const gaps: [u64; 5] = [3000, 30000, 150000, 0, 0]
+const names: [[u8]; 5] = ["looking", "near   ", "asleep ", "idle   ", "in rows"]
+const idle: u32 = 3
+const in_rows: u32 = 4
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
@@ -76,37 +82,43 @@ fn command(start: ptr) -> u32 {
   Shell.say("\nhelpers  us  one core     team\n")
   let times = stack([u64; 2 * most_rounds])
   let room = stack([u64; most_rounds])
-  for state in 0..3 {
-    let rounds: u32 in 1..=most_rounds = if state == 2 then 60 else most_rounds
+  for state in 0..5 {
+    let rounds: u32 in 1..=most_rounds = if state >= idle then 60 else most_rounds
+    let ticks: u32 in 1..=row = if state == in_rows then row else 1
+    let rest = if state == in_rows then between else behind
     for us in stack([10u32, 15, 20, 25, 30, 40, 50, 60, 80, 120, 200, 320]) {
       let steps: u32 = wrap(us * 10)
       let grain = max(50, (steps + 63) / 64)
       for r in 0..rounds {
         for way in 0..2 {
-          let _ = loops(
-            at = Team.split_steps(),
-            context = context,
-            from = 0,
-            to = warm,
-            grain = 50,
-            body = address(body),
-          )
-          if state == 2 { Os.sleep_ms(milliseconds = 1) } else { busy(ns = gaps[state]) }
-          let before = Os.now_ns()
-          if way == 0 {
-            let _ = turns(at = address(body), context = context, from = 0, to = steps, place = 0)
-          } else {
+          if state != in_rows {
             let _ = loops(
               at = Team.split_steps(),
               context = context,
               from = 0,
-              to = steps,
-              grain = grain,
+              to = warm,
+              grain = 50,
               body = address(body),
             )
           }
-          let _ = turns(at = address(body), context = context, from = 0, to = behind, place = 0)
-          times[way * most_rounds + r] = wrap(Os.now_ns() - before)
+          if state == idle { Os.sleep_ms(milliseconds = 1) } else { busy(ns = gaps[state]) }
+          let before = Os.now_ns()
+          for _ in 0..ticks {
+            if way == 0 {
+              let _ = turns(at = address(body), context = context, from = 0, to = steps, place = 0)
+            } else {
+              let _ = loops(
+                at = Team.split_steps(),
+                context = context,
+                from = 0,
+                to = steps,
+                grain = grain,
+                body = address(body),
+              )
+            }
+            let _ = turns(at = address(body), context = context, from = 0, to = rest, place = 0)
+          }
+          times[way * most_rounds + r] = wrap(Os.now_ns() - before) / ticks
         }
       }
       Shell.say(names[state])
