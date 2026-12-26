@@ -7,9 +7,9 @@
 ///       if is_done(next) { let _ = orders.pop() }
 ///     }
 ///
-/// The oldest element occupies the first slot of [Queue.items]. Each unused slot holds its initial value. With the
-/// same initial values, queues with identical contents have identical bytes and hashes regardless of their history.
-/// Saves contain no leftover items.
+/// The oldest element occupies the first slot of [Queue.items]. Each unused slot holds its initial value. With the same
+/// initial values, queues with identical contents have identical bytes and hashes regardless of their history. Saves
+/// contain no leftover items.
 ///
 /// [pop] shifts the remaining elements forward, at most 31 moves. Every hash and save includes all 32 slots even when
 /// the queue is empty.
@@ -40,8 +40,8 @@ export struct Queue {
 ///
 ///     let busy = count(for order in orders.used() where order.cell == cell)
 ///
-/// The view keeps its original length and position. Refresh it after a push or pop, especially because [pop] shifts
-/// the remaining elements.
+/// The view keeps its original length and position. Refresh it after a push or pop, especially because [pop] shifts the
+/// remaining elements.
 export fn used(of: &Queue(T)) -> &[T] where T in any { return of.items[0..of.count] }
 
 /// Returns the element at [index] or `none` for a negative or out-of-range index. Index 0 is the oldest. Use

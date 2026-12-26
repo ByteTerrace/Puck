@@ -1,5 +1,5 @@
-/// Directed graphs represent connections between numbered vertices. Examples include function calls, module imports
-/// and doors between rooms.
+/// Directed graphs represent connections between numbered vertices. Examples include function calls, module imports and
+/// doors between rooms.
 ///
 ///     let edges = stack(Lists.List(Graphs.Edge))
 ///     ... push an edge for each door ...
@@ -14,9 +14,9 @@
 /// filters invalid endpoints. For hand-built graphs, supply valid destination numbers. [leads] exposes the stored
 /// numbers directly.
 ///
-/// The caller manages the source used for results and scratch space. An arena lets you reset or close it after the
-/// last use of the returned views. Searches use bounded stack space independent of graph size. Building and
-/// traversing a graph generally takes time proportional to vertices plus edges.
+/// The caller manages the source used for results and scratch space. An arena lets you reset or close it after the last
+/// use of the returned views. Searches use bounded stack space independent of graph size. Building and traversing a
+/// graph generally takes time proportional to vertices plus edges.
 module Graphs
 import Arenas
 import Lists
@@ -84,9 +84,9 @@ export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
   return to.join(edges = edges, count = count, from = &from)
 }
 
-/// Marks all vertices reachable from any initially marked vertex, keeping the original marks. A vertex outside
-/// [marks] cannot be marked or traversed. Requests 4 bytes per mark from [from]. Allocation failure returns `false`
-/// without changing any marks.
+/// Marks all vertices reachable from any initially marked vertex, keeping the original marks. A vertex outside [marks]
+/// cannot be marked or traversed. Requests 4 bytes per mark from [from]. Allocation failure returns `false` without
+/// changing any marks.
 export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
   let places = room([u32; length(marks)], &from) else { return false }
   let open = stack(Lists.List(memory = places))
@@ -105,14 +105,14 @@ export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
 }
 
 /// Returns a shortest path including both endpoints, an empty view if unreachable or `none` on resource failure. When
-/// [start] equals [goal], searches for the shortest nonempty cycle and includes the starting vertex twice. A
-/// self-loop therefore gives two equal entries.
+/// [start] equals [goal], searches for the shortest nonempty cycle and includes the starting vertex twice. A self-loop
+/// therefore gives two equal entries.
 ///
 /// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first path
 /// found wins ties.
 ///
-/// Requests 8 bytes per vertex plus 4 bytes from [from]. Returns `none` if allocation fails or the vertex count
-/// exceeds 4,294,967,295.
+/// Requests 8 bytes per vertex plus 4 bytes from [from]. Returns `none` if allocation fails or the vertex count exceeds
+/// 4,294,967,295.
 export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
   let n: u32 = length(of.ways) else { return none }
   // Store predecessor indices plus one so zero means unseen. Leave [start] unseen initially to detect cycles. It
@@ -148,8 +148,8 @@ export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]?
 }
 
 /// Returns all vertices in depth-first finishing order, or `none` on resource failure. Destinations precede their
-/// sources unless both belong to the same cycle of dependencies. For a graph without cycles this is reverse
-/// topological order.
+/// sources unless both belong to the same cycle of dependencies. For a graph without cycles this is reverse topological
+/// order.
 ///
 /// Search starts at each unvisited vertex in increasing number order and follows outgoing edges in stored order. The
 /// prefix ending at vertex 0 contains exactly 0 and the vertices reachable from it.
@@ -217,9 +217,9 @@ struct Node {
 /// Labels start at one in component completion order. The search starts at unvisited vertices in increasing number
 /// order and follows outgoing edges in stored order.
 ///
-/// Provide one output slot per vertex. Scratch space from [from] takes 28 bytes per vertex. A short output,
-/// allocation failure or a total of more than 4,294,967,295 vertices and edges returns `none`. Discard [numbers] on
-/// failure because it may be partly written.
+/// Provide one output slot per vertex. Scratch space from [from] takes 28 bytes per vertex. A short output, allocation
+/// failure or a total of more than 4,294,967,295 vertices and edges returns `none`. Discard [numbers] on failure
+/// because it may be partly written.
 export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
   let n: u32 = length(of.ways) else { return none }
   if length(numbers) < n { return none }

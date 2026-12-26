@@ -1,13 +1,13 @@
 /// Searches for bit offsets that pack a finite state machine into one 32-bit or 64-bit word per symbol.
 ///
-/// Use this when the fields from [StateMachines.plain_shift] do not fit or rejection complicates the layout. The
-/// search tries the state with the fewest remaining offsets first. It discards a candidate if any symbol cannot have
-/// a compatible word. Adjacent windows share all but one bit, so checking a word reduces to a walk through a de
-/// Bruijn graph, one bit at a time from the top.
+/// Use this when the fields from [StateMachines.plain_shift] do not fit or rejection complicates the layout. The search
+/// tries the state with the fewest remaining offsets first. It discards a candidate if any symbol cannot have a
+/// compatible word. Adjacent windows share all but one bit, so checking a word reduces to a walk through a de Bruijn
+/// graph, one bit at a time from the top.
 ///
 /// For a 12-state UTF-8 machine with rejection in 32 bits, see orlp's A Better UTF-8 Automaton
-/// (orlp.net/blog/utf8-dfa/, 2026). The search for Puck's former Utf8 table took 47,755,244 walks. Run the search
-/// once, keep the shifts beside the table and build the words with [StateMachines.pack_symbol].
+/// (orlp.net/blog/utf8-dfa/, 2026). The search for Puck's former Utf8 table took 47,755,244 walks. Run the search once,
+/// keep the shifts beside the table and build the words with [StateMachines.pack_symbol].
 module StatePacking
 import Bits
 import StateMachines
@@ -190,8 +190,8 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
 /// search.
 ///
 /// [patience] limits feasibility checks, each a walk over one word's bits for one symbol class. An exhaustive search
-/// can be expensive even for a few states. [Outcome.given_up] leaves the question open. Only [Outcome.impossible]
-/// rules out this width.
+/// can be expensive even for a few states. [Outcome.given_up] leaves the question open. Only [Outcome.impossible] rules
+/// out this width.
 export fn find_shifts(
   table: [u8],
   symbols: u32 in 1..=most_symbols,

@@ -1,5 +1,5 @@
-/// Bit sets store small nonnegative integers using one bit per possible value. Number `n` occupies bit `n % 64` of
-/// word `n / 64`.
+/// Bit sets store small nonnegative integers using one bit per possible value. Number `n` occupies bit `n % 64` of word
+/// `n / 64`.
 ///
 ///     let seen = stack([u64; 4])                 // for the numbers below 256
 ///     BitSets.add(to = seen, number = 70)
@@ -78,8 +78,8 @@ export fn first(of: [u64]) -> u32? {
 
 workload(which: u32 in 0..length(sizes)) { first(of = stack([u64; most_usual])[0..sizes[which]]) }
 
-/// Returns the smallest member strictly greater than [after], or `none` if there is none. Pair with [first] to pause
-/// or change the set between steps. Prefer [each] for a faster complete traversal.
+/// Returns the smallest member strictly greater than [after], or `none` if there is none. Pair with [first] to pause or
+/// change the set between steps. Prefer [each] for a faster complete traversal.
 export fn next(of: [u64], after: u32) -> u32? {
   let from = i64(after) + 1
   let at = from / word

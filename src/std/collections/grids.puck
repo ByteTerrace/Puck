@@ -8,9 +8,8 @@
 ///     BitSets.add(to = group, number = map.cell(row = 3, column = 15))
 ///     grid.flood(cells = group, through = open)
 ///
-/// After [flood], `group` contains the start and every cell reachable through `open`. Operations with a `to`
-/// parameter add to the destination. To trace both ways along a row, start with an empty set and accumulate two
-/// results.
+/// After [flood], `group` contains the start and every cell reachable through `open`. Operations with a `to` parameter
+/// add to the destination. To trace both ways along a row, start with an empty set and accumulate two results.
 ///
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.left)
 ///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
@@ -19,17 +18,17 @@
 /// existing cells. Use [complement] instead of `~` to exclude holes and padding. A [Shape] describes cells and their
 /// neighbors and lives outside saved state.
 ///
-/// For grids that fit in a `u64` or `u128`, functions ending in `_small` take and return integers. For example, on an
-/// 8 by 8 board, expand twice to reach cells within two steps.
+/// For grids that fit in a `u64` or `u128`, functions ending in `_small` take and return integers. For example, on an 8
+/// by 8 board, expand twice to reach cells within two steps.
 ///
 ///     let board = stack(Grids.Shape)
 ///     if not board.lay_out(rectangle = Grids.Rectangle(rows = 8, columns = 8), memory = stack([u64; 9])) { return }
 ///     let start: u64 = Grids.single_small(cell = 5 * 8 + 5)
 ///     let near = board.expand_small(board.expand_small(start))
 ///
-/// If the shape's cell mask is wider than the integer, these operations find no neighbors. Use `|`, `&` and
-/// `popcount` for union, intersection and counting. For rays from one cell on an 8 by 8 grid, [BitGrids] offers
-/// faster table lookups.
+/// If the shape's cell mask is wider than the integer, these operations find no neighbors. Use `|`, `&` and `popcount`
+/// for union, intersection and counting. For rays from one cell on an 8 by 8 grid, [BitGrids] offers faster table
+/// lookups.
 module Grids
 import Bits
 import BitSets
@@ -120,8 +119,8 @@ export struct Rectangle {
   joins_columns: bool = false
 }
 
-/// Computes the cell number for zero-based [row] and [column]. Check both coordinates against the rectangle first.
-/// This calculation does not validate them.
+/// Computes the cell number for zero-based [row] and [column]. Check both coordinates against the rectangle first. This
+/// calculation does not validate them.
 export fn cell(of: Rectangle, row: u32 in 0..longest_side, column: u32 in 0..longest_side) -> u32 {
   return row * of.columns + column
 }
@@ -149,9 +148,9 @@ fn span(size: u32 in 1..=longest_side, step: i32 in -1..=1, joined: bool) -> Spa
 }
 
 /// Builds a shape for [rectangle] in [memory], returning `false` without changes if the buffer is too short. Keep the
-/// buffer alive for the shape's lifetime. Allocate `words + directions * shifts * (words + 1)` words of 64 bits.
-/// Round the cell count up to whole words. Use one shift without wrapping, four when both axes wrap and there are
-/// more than four directions, and two otherwise.
+/// buffer alive for the shape's lifetime. Allocate `words + directions * shifts * (words + 1)` words of 64 bits. Round
+/// the cell count up to whole words. Use one shift without wrapping, four when both axes wrap and there are more than
+/// four directions, and two otherwise.
 export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
   let (rows, columns) = (rectangle.rows, rectangle.columns)
   let (joins_rows, joins_columns) = (rectangle.joins_rows, rectangle.joins_columns)
@@ -206,8 +205,8 @@ fn leave_out_landings(of: &Shape) {
 }
 
 /// Builds a hexagonal board containing every cell within [radius] steps of the center. Uses the numbering and storage
-/// of a six-direction [Rectangle] with side `2 * radius + 1`. The center has row and column [radius]. As in
-/// [lay_out], the shape borrows [memory] and a short buffer returns `false` without changes.
+/// of a six-direction [Rectangle] with side `2 * radius + 1`. The center has row and column [radius]. As in [lay_out],
+/// the shape borrows [memory] and a short buffer returns `false` without changes.
 export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory: &[u64]) -> bool {
   let side = 2 * radius + 1
   if not of.lay_out(rectangle = Rectangle(rows = side, columns = side, directions = 6), memory = memory) {
@@ -530,8 +529,7 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
 
 /// Adds rays from [cells] in [direction] to [to], including the first cell in [taken] on each ray. A ray stops at a
 /// missing neighbor or after returning to its start, which it then includes. Use separate output storage so writes
-/// cannot change the sources or blockers. Work includes scanning the source words and following each ray step by
-/// step.
+/// cannot change the sources or blockers. Work includes scanning the source words and following each ray step by step.
 export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) {
   var next: u32 = 0    // Next source word to load.
   var before: u64 = 0  // Cell number of the low bit in the current word.
@@ -726,8 +724,8 @@ property(of: [u64], i: u32 in 0..bits(T)) {
   ((cells >> i) % 2 == 1) == is_set(of = of, cell = i)
 }
 
-/// Returns a single bit for [cell], or zero if it lies outside the integer width. This does not check whether the
-/// cell exists on a grid.
+/// Returns a single bit for [cell], or zero if it lies outside the integer width. This does not check whether the cell
+/// exists on a grid.
 export fn single_small(cell: u32) -> T where T in u64, u128 { return if cell < bits(T) then T(1) << cell else 0 }
 
 property(cell: u32 in 0..2 * bits(T), i: u32 in 0..bits(T)) {

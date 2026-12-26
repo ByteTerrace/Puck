@@ -8,9 +8,9 @@
 ///     }
 ///     for entry in prices.used() { sat(sum += entry.value) }
 ///
-/// Keys can be numbers, vectors, booleans, enums or structs of these. The map uses `==` and the built-in `hash`.
-/// Values can also be views or structs containing views. For text keys, keep the views in a list and use
-/// [Indexes.Index] because `hash` cannot hash views.
+/// Keys can be numbers, vectors, booleans, enums or structs of these. The map uses `==` and the built-in `hash`. Values
+/// can also be views or structs containing views. For text keys, keep the views in a list and use [Indexes.Index]
+/// because `hash` cannot hash views.
 ///
 /// [used] exposes a dense list of entries, as in Python dictionaries since 3.6 and Rust's indexmap. Hashes and seeds
 /// never determine iteration order, so changing either cannot reorder a simulation.
@@ -21,9 +21,9 @@
 /// [Indexes] selects a slot from the highest bits and compares only the high 32 hash bits before checking keys. Limit
 /// untrusted input because even a secret [Indexes.Index.seed] cannot prevent a search through every key.
 ///
-/// Supply storage for both the entry list and the index slots, or use [Growable] to allocate them. Inserting a new
-/// key fails with `false` or `none` when either fills. Like [Lists.List], a map contains views and cannot be stored
-/// in state.
+/// Supply storage for both the entry list and the index slots, or use [Growable] to allocate them. Inserting a new key
+/// fails with `false` or `none` when either fills. Like [Lists.List], a map contains views and cannot be stored in
+/// state.
 module Maps
 import Indexes
 import Lists
@@ -41,8 +41,8 @@ export struct Entry {
   value: V
 } where K in any, V in any
 
-/// A dense entry list with a hash index for key lookup. Copies share the backing storage. Pass the map by reference
-/// to modify it.
+/// A dense entry list with a hash index for key lookup. Copies share the backing storage. Pass the map by reference to
+/// modify it.
 export struct Map {
   /// Entries in iteration order. Change values in place, but leave keys and ordering to map operations.
   entries: Lists.List(Entry(K, V))
@@ -91,9 +91,9 @@ export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in a
   return into.update(key = key, first = value, next = (_) { value })
 }
 
-/// Applies [next] to the value for [key] or, for a new key, to [first] and stores the result. For example,
-/// incrementing with an initial zero stores one on the first call. If insertion fails, returns `false` without
-/// calling [next]. Ordering follows [put].
+/// Applies [next] to the value for [key] or, for a new key, to [first] and stores the result. For example, incrementing
+/// with an initial zero stores one on the first call. If insertion fails, returns `false` without calling [next].
+/// Ordering follows [put].
 export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> bool where K in any, V in any {
   let at = into.find_or_put(key = key, first = first) else { return false }
   let entries = into.entries.used()
@@ -136,8 +136,8 @@ export fn remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
-/// Removes [key] and returns its value, or `none` if absent. The last entry fills the gap, so order can change. At
-/// most one entry moves, though hash collisions can still lengthen the search.
+/// Removes [key] and returns its value, or `none` if absent. The last entry fills the gap, so order can change. At most
+/// one entry moves, though hash collisions can still lengthen the search.
 export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   let at = from.forget(key) else { return none }
   let entry = from.entries.swap_remove(at) else { return none }
@@ -154,8 +154,8 @@ export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
-/// Removes matching entries and returns the number removed. Calls [predicate] once per entry in order and preserves
-/// the order of survivors. Leave the map unchanged inside the callback.
+/// Removes matching entries and returns the number removed. Calls [predicate] once per entry in order and preserves the
+/// order of survivors. Leave the map unchanged inside the callback.
 ///
 ///     let gone = prices.remove_where((it) { it.value == 0 })
 export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool) -> u32 where K in any, V in any {

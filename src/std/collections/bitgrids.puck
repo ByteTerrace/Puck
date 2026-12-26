@@ -2,9 +2,9 @@
 /// `8 * row + column` represents one cell, so the low byte is the first row. Each ray starts one step from its source
 /// and includes the first occupied cell, then stops.
 ///
-/// For one source, [reach_straight] and [reach_diagonal] look up each line by its occupied cells. For multiple
-/// sources, [reach_straight_from_all] and [reach_diagonal_from_all] combine the results with a fixed number of
-/// operations and no lookup table. Use [Grids] for other shapes.
+/// For one source, [reach_straight] and [reach_diagonal] look up each line by its occupied cells. For multiple sources,
+/// [reach_straight_from_all] and [reach_diagonal_from_all] combine the results with a fixed number of operations and no
+/// lookup table. Use [Grids] for other shapes.
 module BitGrids
 import Grids
 
@@ -161,8 +161,8 @@ property(a: u32 in 0..cell_count, b: u32 in 0..cell_count, taken: u64) {
               | reach_straight_from_all(cells = y, taken = taken)
 }
 
-/// Returns the union of diagonal rays from [cells], including the first blockers in [taken]. Include sources in
-/// [taken] if they should block other rays.
+/// Returns the union of diagonal rays from [cells], including the first blockers in [taken]. Include sources in [taken]
+/// if they should block other rays.
 export fn reach_diagonal_from_all(cells: u64, taken: u64) -> u64 {
   let free = ~taken
   return fill(cells = cells, free = free, by = above + right, inside = ~first_column, shift = up)

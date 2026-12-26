@@ -11,8 +11,7 @@
 /// Choose how to handle a full ring. [push] fails, [push_latest] drops the oldest element and [Growable.push_ring]
 /// requests more memory.
 ///
-/// When the queue wraps around the end of storage, [used] returns two consecutive parts in logical order, oldest
-/// first.
+/// When the queue wraps around the end of storage, [used] returns two consecutive parts in logical order, oldest first.
 ///
 ///     let parts = samples.used()
 ///     for sample in parts.first { ... }
@@ -38,21 +37,21 @@ import Views
 /// A circular queue with capacity equal to the length of [memory]. Related types include C++ `circular_buffer` and
 /// `ring_span` and Rust's `VecDeque` with growth disabled.
 ///
-/// Copies share storage but keep independent positions and counts. Appending to one can overwrite elements in
-/// another. Pass `&ring` to share one queue.
+/// Copies share storage but keep independent positions and counts. Appending to one can overwrite elements in another.
+/// Pass `&ring` to share one queue.
 ///
-/// The checker requires proof that the count fits the storage after each field assignment. To move the queue, provide
-/// a separate buffer at least [count] elements long. Otherwise [pop_into] leaves the excess in the old ring.
+/// The checker requires proof that the count fits the storage after each field assignment. To move the queue, provide a
+/// separate buffer at least [count] elements long. Otherwise [pop_into] leaves the excess in the old ring.
 ///
 ///     let count = ring.pop_into(more)
 ///     ring = Rings.Ring(memory = more, count = count)
 export struct Ring {
-  /// Backing storage, including free slots that may contain removed elements. Read through [used] because the queue
-  /// can start anywhere. For [Growable] on a heap, start empty or use storage from that heap. An arena accepts any
-  /// initial storage, including a stack array.
+  /// Backing storage, including free slots that may contain removed elements. Read through [used] because the queue can
+  /// start anywhere. For [Growable] on a heap, start empty or use storage from that heap. An arena accepts any initial
+  /// storage, including a stack array.
   memory: &[T]
-  /// Index of the oldest element, or the next insertion point if empty. A [head] at the end represents the start.
-  /// Ring operations use indices within [memory] or zero for zero capacity.
+  /// Index of the oldest element, or the next insertion point if empty. A [head] at the end represents the start. Ring
+  /// operations use indices within [memory] or zero for zero capacity.
   head: u32 = 0
   /// Number of elements starting at [head] and wrapping as needed.
   count: u32 = 0
@@ -110,8 +109,7 @@ export fn used(of: &Ring(T)) -> Parts(T) where T in any {
 /// Returns writable views of free slots in insertion order. Call [extend] to commit filled slots. Removing elements
 /// preserves these insertion positions until another insertion or [clear].
 ///
-/// Check for a full ring before reading a file. A read into zero slots can return zero bytes and look like end of
-/// file.
+/// Check for a full ring before reading a file. A read into zero slots can return zero bytes and look like end of file.
 ///
 /// To get one contiguous free region when the ring is empty, reset its start first.
 ///
@@ -238,8 +236,8 @@ workload(head: u32 in 0..32, held: u32 in 0..=32) {
 }
 
 /// Removes the oldest elements into [to] and returns the number written. Stops when the ring is empty or the
-/// destination is full. Copies in queue order, one pop and write at a time even with overlap. The unused suffix of
-/// [to] stays unchanged.
+/// destination is full. Copies in queue order, one pop and write at a time even with overlap. The unused suffix of [to]
+/// stays unchanged.
 ///
 ///     let came = ring.pop_into(samples)
 ///     Views.fill(to = &samples[came..], value = 0)

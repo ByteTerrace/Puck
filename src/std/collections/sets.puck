@@ -6,8 +6,8 @@
 ///
 /// A set works like a [Maps.Map] without values. Use keys that support `hash` and `==`. Supply storage for both keys
 /// and index slots or use [Growable]. Limit untrusted keys because collisions can force a scan of the entire set. See
-/// [Maps] for key types, ordering, removal options and storage requirements. A set contains views and cannot be
-/// stored in state.
+/// [Maps] for key types, ordering, removal options and storage requirements. A set contains views and cannot be stored
+/// in state.
 module Sets
 import Indexes
 import Lists
@@ -71,8 +71,8 @@ fn forget(from: &Set(K), key: K) -> u32? where K in any {
   return from.index.remove(hash = (seed) { hash(key, seed) }, same = (n) { is_key(keys = keys, at = n, key = key) })
 }
 
-/// Removes [key] in order, returning `false` if absent. Each following key moves one place toward the front and gets
-/// a new index position.
+/// Removes [key] in order, returning `false` if absent. Each following key moves one place toward the front and gets a
+/// new index position.
 export fn remove(from: &Set(K), key: K) -> bool where K in any {
   let at = from.forget(key) else { return false }
   let keys = from.keys.used()
@@ -82,8 +82,8 @@ export fn remove(from: &Set(K), key: K) -> bool where K in any {
   return from.keys.remove(at) != none
 }
 
-/// Removes [key] by moving the last key into its place, returning `false` if absent. Order can change. At most one
-/// key moves, though collisions can still lengthen the search.
+/// Removes [key] by moving the last key into its place, returning `false` if absent. Order can change. At most one key
+/// moves, though collisions can still lengthen the search.
 export fn swap_remove(from: &Set(K), key: K) -> bool where K in any {
   let at = from.forget(key) else { return false }
   let _ = from.keys.swap_remove(at)

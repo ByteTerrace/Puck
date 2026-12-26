@@ -1,12 +1,11 @@
-/// Assigns consecutive numbers starting at zero to distinct byte strings. This is called interning. Use the numbers
-/// to index a parallel list or compare names from the same table.
+/// Assigns consecutive numbers starting at zero to distinct byte strings. This is called interning. Use the numbers to
+/// index a parallel list or compare names from the same table.
 ///
 ///     let names = stack(Names.Names)
 ///     let key = names.number("width", &arena.source)
 ///     if key == Names.nowhere { return none }
 ///
-/// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the
-/// table.
+/// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the table.
 module Names
 import Arenas
 import Growable
@@ -84,6 +83,6 @@ export positional fn find(n: &Names, text: [u8]) -> u32? {
   return n.index.find_text(text = text, same = (k) { (n.texts.get(k) else "") == text })
 }
 
-/// Returns the stored byte view for [number], or an empty string for an unknown number. An interned empty string
-/// gives the same result.
+/// Returns the stored byte view for [number], or an empty string for an unknown number. An interned empty string gives
+/// the same result.
 export positional fn text(n: &Names, number: u32) -> [u8] { return n.texts.get(number) else "" }

@@ -79,8 +79,8 @@ export fn is_empty(of: &Set) -> bool {
   return not of.next(&walk)
 }
 
-/// Advances [walk] in ascending order, returning `true` for each member and `false` at the end. Read `walk.at` only
-/// on success. Changes ahead of the cursor can affect the result. The scan never revisits earlier numbers or takes a
+/// Advances [walk] in ascending order, returning `true` for each member and `false` at the end. Read `walk.at` only on
+/// success. Changes ahead of the cursor can affect the result. The scan never revisits earlier numbers or takes a
 /// snapshot.
 export fn next(of: &Set, walk: &Walk) -> bool {
   let from: u32 in 0..most = walk.from else { return false }
@@ -102,8 +102,8 @@ export fn next(of: &Set, walk: &Walk) -> bool {
   return true
 }
 
-/// Returns the lowest number observed absent, or `none` if every word appeared full. This reserves nothing. Two
-/// threads can find the same number.
+/// Returns the lowest number observed absent, or `none` if every word appeared full. This reserves nothing. Two threads
+/// can find the same number.
 export fn first_absent(of: &Set) -> u32 in 0..most? {
   for k in 0..64 {
     let left = ~of.words[k]

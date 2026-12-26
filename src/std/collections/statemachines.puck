@@ -1,23 +1,23 @@
 /// Runs a finite state machine with one word lookup and one shift per input byte.
 ///
-/// Write a transition table with one row per state and one column per symbol. Each entry gives the next state number
-/// or [reject]. There can be up to 64 states and 256 symbols. Packing assigns each state a bit offset called its
-/// shift. Each symbol gets one word containing the next shifts at those offsets. A 32-bit step looks like this.
+/// Write a transition table with one row per state and one column per symbol. Each entry gives the next state number or
+/// [reject]. There can be up to 64 states and 256 symbols. Packing assigns each state a bit offset called its shift.
+/// Each symbol gets one word containing the next shifts at those offsets. A 32-bit step looks like this.
 ///
 ///     running = words[symbol] >> (running & 31)
 ///
 /// In a shift-based deterministic finite automaton (DFA), the next load depends only on the symbol. The processor can
 /// issue later loads while earlier shifts run, leaving just the shift on the dependency path when loads keep up. See
-/// Per Vognsen, Shift-based DFAs (gist.github.com/pervognsen/218ea17743e1442e59bb60d29b1aa725). Only the low five
-/// bits of a 32-bit running value or six bits of a 64-bit value identify the current shift.
+/// Per Vognsen, Shift-based DFAs (gist.github.com/pervognsen/218ea17743e1442e59bb60d29b1aa725). Only the low five bits
+/// of a 32-bit running value or six bits of a 64-bit value identify the current shift.
 ///
 /// Rejection needs no extra table row. A rejecting transition selects an unused shift. In a machine with rejecting
 /// moves, every symbol maps every unused shift to another unused shift, so rejection persists. Use [mask_of] to
 /// identify valid shifts.
 ///
 /// [plain_shift] fits six nonoverlapping fields in 32 bits or ten in 64. For overlapping fields use [StatePacking] to
-/// search for compatible shifts. Save the shifts beside the table and use [pack_symbol] to build constant words
-/// without repeating the search. [fits] checks the whole assignment. Select [Width] to match the type used by [run].
+/// search for compatible shifts. Save the shifts beside the table and use [pack_symbol] to build constant words without
+/// repeating the search. [fits] checks the whole assignment. Select [Width] to match the type used by [run].
 module StateMachines
 import Bits
 
@@ -156,8 +156,8 @@ export fn fits(table: [u8], symbols: u32 in 1..=most_symbols, shifts: [u8], widt
   })
 }
 
-/// Converts the bit mask [states] to a bit mask of their shifts. Supply at most [most_states] valid offsets.
-/// Selecting every state gives the mask of nonrejecting shifts.
+/// Converts the bit mask [states] to a bit mask of their shifts. Supply at most [most_states] valid offsets. Selecting
+/// every state gives the mask of nonrejecting shifts.
 export fn mask_of(shifts: [u8], states: u64) -> u64 {
   var set: u64 = 0
   for state in 0..length(shifts) bound most_states {
@@ -166,8 +166,8 @@ export fn mask_of(shifts: [u8], states: u64) -> u64 {
   return set
 }
 
-/// Decodes [running] to a state number, returning [reject] if no shift matches. Supply the machine's distinct
-/// [shifts], at most [most_states]. Only the low bits of [running] matter.
+/// Decodes [running] to a state number, returning [reject] if no shift matches. Supply the machine's distinct [shifts],
+/// at most [most_states]. Only the low bits of [running] matter.
 export fn state_of(shifts: [u8], running: T) -> u8 where T in u32, u64 {
   for state in 0..length(shifts) bound most_states {
     if shifts[state] == running & (bits(T) - 1) { return u8(state) }
@@ -207,9 +207,9 @@ property(moves: u64, wide: bool, count: u32 in 1..=most_wide) {
 
 // ---- Running
 
-/// Processes [bytes] in order and returns the final running value. Initialize [running] with the starting state's
-/// shift or the result of an earlier call. Supply a packed word for each byte encountered. Only the low five or six
-/// bits select the next shift. Use [state_of] to decode the result.
+/// Processes [bytes] in order and returns the final running value. Initialize [running] with the starting state's shift
+/// or the result of an earlier call. Supply a packed word for each byte encountered. Only the low five or six bits
+/// select the next shift. Use [state_of] to decode the result.
 export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in u32, u64 {
   var state = running
   for i in 0..length(bytes) bound greatest(u32) { state = words[bytes[i]] >> (state & (bits(T) - 1)) }
@@ -217,9 +217,9 @@ export fn run(words: [T; most_symbols], running: T, bytes: [u8]) -> T where T in
 }
 
 /// Runs four equal-length byte streams against one 32-bit table, returning `none` for unequal lengths. Lanes of
-/// [running] correspond to [a], [b], [c] and [d] in order. Independent shifts let the processor overlap steps up to
-/// its load throughput. Split one stream only if the machine can synchronize each later chunk by starting a few
-/// symbols early in a suitable state.
+/// [running] correspond to [a], [b], [c] and [d] in order. Independent shifts let the processor overlap steps up to its
+/// load throughput. Split one stream only if the machine can synchronize each later chunk by starting a few symbols
+/// early in a suitable state.
 export fn run_four(words: [u32; most_symbols], a: [u8], b: [u8], c: [u8], d: [u8], running: u32x4) -> u32x4? {
   let n = length(a)
   if length(b) != n or length(c) != n or length(d) != n { return none }

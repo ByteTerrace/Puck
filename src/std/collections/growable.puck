@@ -8,9 +8,9 @@
 /// Use the same types and operations as [Lists], [Rings], [Maps], [Sets] and [Indexes]. An empty collection can start
 /// without storage. Lists, including map entries and set keys, normally double when full. Starting empty, repeated
 /// doubling copies fewer than two elements per append on average. An arena can extend its last allocation in place.
-/// Sources that usually grow large blocks in place can use smaller increments. If spare capacity is unavailable,
-/// lists and rings retry with just enough space. New indexes start with at least 16 slots and double for the next
-/// insertion when three quarters full.
+/// Sources that usually grow large blocks in place can use smaller increments. If spare capacity is unavailable, lists
+/// and rings retry with just enough space. New indexes start with at least 16 slots and double for the next insertion
+/// when three quarters full.
 ///
 /// An arena can copy existing storage, including a `stack` array, on growth. For a heap, start empty or use blocks
 /// allocated by that heap. Resizing may free the old block. The heap looks for a header up to 4 MiB below the address
@@ -29,8 +29,8 @@
 /// source.
 ///
 /// Growth can fail for lack of memory or because a view cannot exceed 4,294,967,295 bytes ([Views.most]). Failure
-/// preserves the contents, though an index may already have grown or acquired a seed. Use these functions in nodes
-/// and the compiler. A memory source cannot be part of state and worlds cannot import this module.
+/// preserves the contents, though an index may already have grown or acquired a seed. Use these functions in nodes and
+/// the compiler. A memory source cannot be part of state and worlds cannot import this module.
 module Growable
 import Arenas
 import Bits
@@ -68,15 +68,15 @@ export fn reserve(of: &Lists.List(T), least: u64, from: &Memory.Source) -> bool 
   return true
 }
 
-/// Returns [block], allocated by `room`, to its original source [from], ignoring empty views. Discard every view of
-/// the block and its predecessors. A heap can reuse the block immediately. An arena reclaims the tail immediately and
-/// other storage on reset.
+/// Returns [block], allocated by `room`, to its original source [from], ignoring empty views. Discard every view of the
+/// block and its predecessors. A heap can reuse the block immediately. An arena reclaims the tail immediately and other
+/// storage on reset.
 export fn free_room(block: &[T], from: &Memory.Source) where T in zeroed {
   if length(block) != 0 { let _ = room([T; 0], &from, block) }
 }
 
-/// Returns the first [count] elements of [block] and asks its `room` source [from] to reclaim the suffix. If [count]
-/// is at least the current length, returns the original block. After shortening, use only the returned view even if
+/// Returns the first [count] elements of [block] and asks its `room` source [from] to reclaim the suffix. If [count] is
+/// at least the current length, returns the original block. After shortening, use only the returned view even if
 /// reclamation failed. An arena can reclaim only its tail. A reserve can reclaim the tail of each large block.
 export fn shrink_room(block: &[T], count: u64, from: &Memory.Source) -> &[T] where T in zeroed {
   if count >= length(block) { return block }
@@ -215,8 +215,8 @@ property(seed: u64, steps: u32 in 0..=600, bytes: u32 in 0..=65536) {
 
 struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 
-/// Ensures the ring can hold [least] elements in queue order, returning `false` without changes on failure. Even if
-/// the last arena block grows in place, wrapped elements may move. Refresh both used and unused views.
+/// Ensures the ring can hold [least] elements in queue order, returning `false` without changes on failure. Even if the
+/// last arena block grows in place, wrapped elements may move. Refresh both used and unused views.
 export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
   let own = of
   let have = length(own.memory)
@@ -260,8 +260,8 @@ export fn free_ring(of: &Rings.Ring(T), from: &Memory.Source) ends of where T in
   of = Rings.Ring(memory = [])
 }
 
-/// Appends [item] to [to], returning `false` without changes if [from] cannot grow the ring. To cap memory and
-/// discard the oldest element when full, use [Rings.push_latest].
+/// Appends [item] to [to], returning `false` without changes if [from] cannot grow the ring. To cap memory and discard
+/// the oldest element when full, use [Rings.push_latest].
 export fn push_ring(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   return to.push(item) or (reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item))
 }
@@ -407,8 +407,8 @@ export fn free_numbers(of: &Indexes.Index, from: &Memory.Source) ends of {
   of.count = 0
 }
 
-/// Inserts [number] using [hash], returning `false` if [from] cannot grow the index. Like [Indexes.insert], this
-/// skips duplicate detection.
+/// Inserts [number] using [hash], returning `false` if [from] cannot grow the index. Like [Indexes.insert], this skips
+/// duplicate detection.
 export fn put_number(
   into: &Indexes.Index,
   hash: fn(seed: u64) -> u64,
@@ -493,8 +493,8 @@ export fn put(into: &Maps.Map(K, V), key: K, value: V, from: &Memory.Source) -> 
   return update(into = &into, key = key, first = value, next = (_) { value }, from = &from)
 }
 
-/// Applies [next] to the value for [key] or to [first] for a new key. Growth uses [from]. As in [Maps.update],
-/// failure returns `false` without changing entries or calling [next].
+/// Applies [next] to the value for [key] or to [first] for a new key. Growth uses [from]. As in [Maps.update], failure
+/// returns `false` without changing entries or calling [next].
 ///
 ///     if not Growable.update(into = &counts, key = word, first = 0, next = (n) { sat(n + 1) }, from = &from) {
 ///       return none
@@ -549,8 +549,8 @@ export fn free_map(of: &Maps.Map(K, V), from: &Memory.Source) ends of where K in
   free_numbers(of = &of.index, from = &from)
 }
 
-/// Adds [key] and returns `true` for a new key, `false` for a duplicate or `none` if growth fails. Growth uses
-/// [from]. As in [Sets.add], only insertion changes the keys.
+/// Adds [key] and returns `true` for a new key, `false` for a duplicate or `none` if growth fails. Growth uses [from].
+/// As in [Sets.add], only insertion changes the keys.
 export fn add(to: &Sets.Set(K), key: K, from: &Memory.Source) -> bool? where K in zeroed {
   if let is_new = to.add(key) { return is_new }
   if not reserve_one_more(of = &to.keys, index = &to.index, from = &from) { return none }

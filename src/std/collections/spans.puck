@@ -45,8 +45,8 @@ export fn of(span: Span, items: [T]) -> [T]? where T in any {
   return items[span.at..u64(span.at) + span.count] else none
 }
 
-/// Returns the elements of [span], or an empty view if the span does not fit. Use this for known valid spans. Use
-/// [of] to distinguish an invalid span from an empty one.
+/// Returns the elements of [span], or an empty view if the span does not fit. Use this for known valid spans. Use [of]
+/// to distinguish an invalid span from an empty one.
 export fn each(span: Span, items: [T]) -> [T] where T in any {
   return of(span = span, items = items) else items[0..0]
 }
@@ -57,16 +57,15 @@ export fn writable_of(span: Span, items: &[T]) -> &[T]? where T in any {
   return items[span.at..u64(span.at) + span.count] else none
 }
 
-/// Returns the element at relative [index], or `none` if outside [span] or [items]. Only that element must fit.
-/// Unlike `items[span.at + index]`, this cannot cross into the next group. As with [Lists.get], negative indices
-/// fail.
+/// Returns the element at relative [index], or `none` if outside [span] or [items]. Only that element must fit. Unlike
+/// `items[span.at + index]`, this cannot cross into the next group. As with [Lists.get], negative indices fail.
 export positional fn get(span: Span, items: [T], index: i64) -> T? where T in any {
   if index < 0 or index >= span.count { return none }
   return items[u64(span.at) + u64(index)] else none
 }
 
-/// Skips [count] elements of [span], returning an empty span if none remain. The start advances by the full amount
-/// even past the original end, saturating at the largest `u32`.
+/// Skips [count] elements of [span], returning an empty span if none remain. The start advances by the full amount even
+/// past the original end, saturating at the largest `u32`.
 export fn after(span: Span, count: u32) -> Span {
   return Span(at = sat(span.at + count), count = sat(span.count - count))
 }

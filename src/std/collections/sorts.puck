@@ -2,8 +2,8 @@
 /// custom comparison, such as ordering units by distance. A comparison merges sorted runs from both ends. The default
 /// uses numeric ranks and can switch to counting digits, typically faster beyond a few dozen elements.
 ///
-/// Choose [sort_by_number] for a computed `u64` key, [sort_by_key] for separate arrays of `u64` keys and `u32`
-/// indices, or [sort_places] to avoid a second buffer of large elements.
+/// Choose [sort_by_number] for a computed `u64` key, [sort_by_key] for separate arrays of `u64` keys and `u32` indices,
+/// or [sort_places] to avoid a second buffer of large elements.
 module Sorts
 import Multipliers
 import Views
@@ -32,9 +32,9 @@ const most_asked: u32 = 600
 // Generate a mixed sequence by hashing distinct indices.
 fn draw(seed: u64, to: &[u64]) { for i in 0..length(to) { to[i] = hash(i, seed) } }
 
-/// Stably sorts [items] in ascending order using [less] or the type's natural order. Return true from [less] only
-/// when the first argument belongs strictly before the second. Use a consistent ordering. Elements that compare
-/// neither way keep their original order.
+/// Stably sorts [items] in ascending order using [less] or the type's natural order. Return true from [less] only when
+/// the first argument belongs strictly before the second. Use a consistent ordering. Elements that compare neither way
+/// keep their original order.
 ///
 /// Without [less], [sort_by_number] uses `rank`. This works for integers up to 64 bits, `fixed64`, `unit64`, booleans
 /// and enums without payloads. Prefer it for numbers, especially beyond a few dozen elements. Supply a comparator for
@@ -147,9 +147,9 @@ workload some_new(seed: u64) {
 // Element type for the [sort_places] workload.
 struct Large { one: u64x4 other: u64x4 rank: u64 }
 
-/// Stably sorts up to 4,096 elements using stack space for indices instead of a second element buffer. Ordering
-/// follows [sort]. Each displaced element moves to its final slot once. Consider this for elements larger than about
-/// 64 bytes or of unknown size. Handle an unproved [most_places] limit with `else`.
+/// Stably sorts up to 4,096 elements using stack space for indices instead of a second element buffer. Ordering follows
+/// [sort]. Each displaced element moves to its final slot once. Consider this for elements larger than about 64 bytes
+/// or of unknown size. Handle an unproved [most_places] limit with `else`.
 export fn sort_places(
   items: &[T],
   less: fn(a: T, b: T) -> bool = none,
@@ -894,11 +894,11 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 /// Keep the previous tick's order when possible. Ordered input needs one scan. Nearly sorted input has taken about a
 /// fifth of the time of random input in prior measurements.
 ///
-/// After checking for ordered or nearly ordered input, the implementation uses [sort] for up to 36 pairs. Larger
-/// inputs use 8-bit radix digits, skipping constant bits. It can try the highest two useful digits (three above
-/// 16,384 keys) and finish by insertion. When at least three quarters share a prefix, it can sort by digits that
-/// distinguish that group and move outliers to either side. If these shortcuts fail or too many smaller groups share
-/// prefixes, it processes all necessary digits.
+/// After checking for ordered or nearly ordered input, the implementation uses [sort] for up to 36 pairs. Larger inputs
+/// use 8-bit radix digits, skipping constant bits. It can try the highest two useful digits (three above 16,384 keys)
+/// and finish by insertion. When at least three quarters share a prefix, it can sort by digits that distinguish that
+/// group and move outliers to either side. If these shortcuts fail or too many smaller groups share prefixes, it
+/// processes all necessary digits.
 export fn sort_by_key(keys: &[u64], ids: &[u32], room: &[u64], room_ids: &[u32]) where length(keys) == length(ids)
     and length(keys) <= length(room)
     and length(keys) <= length(room_ids) {
@@ -997,10 +997,10 @@ workload low_bits(seed: u64) {
   sort_by_key(keys = keys, ids = ids, room = stack([u64; 1000]), room_ids = stack([u32; 1000]))
 }
 
-/// Stably sorts [items] by the unsigned 64-bit key returned by [number]. The callback may run repeatedly for an
-/// element and must give consistent results. Supply disjoint [room] for at least as many elements, as for [sort]. The
-/// implementation compares keys for up to 72 elements and uses the adaptive radix strategy of [sort_by_key] above
-/// that threshold, where it is usually faster.
+/// Stably sorts [items] by the unsigned 64-bit key returned by [number]. The callback may run repeatedly for an element
+/// and must give consistent results. Supply disjoint [room] for at least as many elements, as for [sort]. The
+/// implementation compares keys for up to 72 elements and uses the adaptive radix strategy of [sort_by_key] above that
+/// threshold, where it is usually faster.
 ///
 ///     Sorts.sort_by_number(items = hits, room = stack([Hit; most]), number = (it) { raw_distance(it) })
 export fn sort_by_number(

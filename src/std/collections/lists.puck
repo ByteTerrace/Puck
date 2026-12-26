@@ -17,20 +17,20 @@ import Philox
 /// A contiguous list whose capacity is the length of [memory]. The first [count] elements form the list. Like a C#
 /// List, C++ vector or Rust Vec, it supports appending at the end and removing at any index.
 ///
-/// The list never allocates. When full, [push] returns `false` without changing anything. This keeps a tick within
-/// the same memory budget on every machine. To move to a larger array on the stack or in a pool, use
-/// `if larger.push_all(list.used()) { list = larger }` with an empty destination. A list contains a view, so it
-/// cannot be part of saved state.
+/// The list never allocates. When full, [push] returns `false` without changing anything. This keeps a tick within the
+/// same memory budget on every machine. To move to a larger array on the stack or in a pool, use `if
+/// larger.push_all(list.used()) { list = larger }` with an empty destination. A list contains a view, so it cannot be
+/// part of saved state.
 ///
 /// Copying a list shares its storage but copies the count. Appending to one copy can overwrite elements of the other.
 /// Pass `&list` to share one list or [used] to read its elements.
 ///
-/// The checker requires proof that [count] fits in [memory] after each assignment. To change both together, use
-/// `list = Lists.List(memory = more, count = n)`.
+/// The checker requires proof that [count] fits in [memory] after each assignment. To change both together, use `list =
+/// Lists.List(memory = more, count = n)`.
 export struct List {
-  /// Backing storage, including unused slots starting at [count] that may still contain removed elements. Read
-  /// through [used]. To grow on a heap, start empty or use storage from that heap. An arena can grow a stack-backed
-  /// list by copying it. See [Growable].
+  /// Backing storage, including unused slots starting at [count] that may still contain removed elements. Read through
+  /// [used]. To grow on a heap, start empty or use storage from that heap. An arena can grow a stack-backed list by
+  /// copying it. See [Growable].
   memory: &[T]
   /// The number of elements and the index of the next successful [push].
   count: u32 = 0
@@ -41,12 +41,12 @@ export struct List {
 ///     let unit = &units.used()[at] else { return }
 ///     unit.health = 0
 ///
-/// The view keeps its original length and location in [List.memory]. It can show removed or overwritten elements.
-/// Take a new view after the count changes and discard old views before [Growable] can free the storage.
+/// The view keeps its original length and location in [List.memory]. It can show removed or overwritten elements. Take
+/// a new view after the count changes and discard old views before [Growable] can free the storage.
 export fn used(of: &List(T)) -> &[T] where T in any { return of.memory[0..of.count] }
 
-/// Returns the element at [index], or `none` for a negative or out-of-range index. For example,
-/// `list.get(list.count - 1)` returns the last element or `none` for an empty list.
+/// Returns the element at [index], or `none` for a negative or out-of-range index. For example, `list.get(list.count -
+/// 1)` returns the last element or `none` for an empty list.
 export fn get(of: &List(T), index: i64) -> T? where T in any { return of.used()[index] else none }
 
 example {
@@ -146,8 +146,8 @@ workload(used: u32 in 0..=100, n: u32 in 1..=16) {
 }
 
 /// Inserts [item] at [index], shifting later elements one slot to the right. The cost is proportional to the number
-/// shifted. An index equal to [List.count] appends. A full list or an index outside `0..=count` returns `false`
-/// without changes.
+/// shifted. An index equal to [List.count] appends. A full list or an index outside `0..=count` returns `false` without
+/// changes.
 export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
   let own = to
   let count = own.count
@@ -178,8 +178,8 @@ export fn pop(from: &List(T)) -> T? where T in any {
   return from.memory[count - 1]
 }
 
-/// Removes and returns the element at [index], preserving order, or returns `none` for an invalid index. Each
-/// following element moves one slot to the left. Use [remove_where] to remove several elements in one pass.
+/// Removes and returns the element at [index], preserving order, or returns `none` for an invalid index. Each following
+/// element moves one slot to the left. Use [remove_where] to remove several elements in one pass.
 export fn remove(from: &List(T), index: i64) -> T? where T in any {
   let own = from
   let items = own.memory[0..own.count]
