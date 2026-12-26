@@ -1,65 +1,111 @@
 # Frame
 
-A [world plan](plan.md#the-present-and-budget-sections) names one frame program per GPU code target.
-The [node](../src/node/frames.puck) draws it through [`Cards`](../src/gpu/cards.puck), which Vulkan implements as this
-page says, and a page of the web by [WebGPU](web.md#6-the-picture).
+A **frame program** lists the work the GPU performs to draw a world once.
+A [world plan](plan.md#the-present-and-budget-sections) identifies one
+program per GPU code target. The [node](../src/node/frames.puck) submits
+the program through [Cards](../src/gpu/cards.puck). This page describes
+the Vulkan executor on Windows and Linux. The browser uses
+[WebGPU](web.md#6-the-picture).
+
+A simulation tick produces a snapshot. A frame samples two ticks and can
+draw the same pair several times at different points between them. The
+frame thread owns the current drawing operations. A worker prepares new
+programs and replaces the collection of display images, or **swapchain**.
 
 ## 1. The Vulkan executor
 
-Require Vulkan 1.3 with dynamic rendering, synchronization2, swapchain support
-and one graphics, compute and presentation queue. Enable `VK_KHR_present_id2`
-and `VK_KHR_present_wait2` together under FIFO only when both device and surface allow them (with `VK_KHR_get_surface_capabilities2`).
+Require Vulkan 1.3 with dynamic rendering, synchronization2, swapchain
+support and a single queue that supports graphics, compute and presentation.
+Serialize operations on each queue. Use first-in, first-out (FIFO)
+presentation unless [a fixed frame count](#7-gpu-timing-by-pass)
+requests `IMMEDIATE` and the surface supports it. Enable
+`VK_KHR_present_id2` and `VK_KHR_present_wait2` together, only under FIFO
+and only if both the device and surface allow them. The surface check
+requires `VK_KHR_get_surface_capabilities2`.
 
-**Acquisition.** Use FIFO (or `IMMEDIATE` for a fixed frame count when supported, §7) and one present-wait semaphore per image. Reuse the
-semaphore only after reacquiring and waiting for that image. Serialize each queue.
+### Acquire and present
 
-**Replacement.** Recheck extent on resize. Rebuild on a changed extent,
-a suboptimal chain or an out-of-date result. Acquire, present and the pacing
-wait can each report a stale chain or lost surface. Hand over only after
-submission or with no image held. A [handoff](../src/gpu/README.md#swapchain-handoff)
-timeout does not return ownership. Retry a zero extent or failed query.
+Acquisition reserves an image for drawing. A submission waits for that
+image to become available, executes recorded GPU work and signals a semaphore that
+presentation waits on. Use one such semaphore per image. Reuse it only
+after reacquiring and waiting for that same image.
+
+### Replace a swapchain
+
+Recheck the image dimensions (extent) on resize. Rebuild when the extent
+changes, the chain is suboptimal or an operation reports an out-of-date
+chain. Acquisition, presentation and the pacing wait can each detect a
+stale chain or lost surface. Retry a zero extent or failed query.
+
+Transfer ownership to the worker only after submission or while holding
+no image. A [handoff](../src/gpu/README.md#swapchain-handoff) timeout
+leaves ownership with the worker. The frame thread must wait for the
+worker to return it before using the chain again.
 
 [Creation retires the predecessor even on failure](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html).
 Retry without it. Recheck queue, format and present support on a replacement
 surface. Keep the old surface alive through destruction of its last chain.
 
-**Retirement.** A submission waits on acquisition. Its slot records that
-image's previous successful present ID, or zero on first use. Once the fence
-signals, that present has released its semaphore.
-[Queue order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html)
-covers earlier chains too. Publish that coverage even if the next acquire fails.
-Release an unused chain at handover.
+### Retire old images and semaphores
 
-Record the last present attempt even on failure. Out-of-date and surface-loss
-errors still enqueue a wait. Allocation failure can leave the image acquired.
-Block acquisition and present waits on that chain. Destroy released resources
-during handover or under the frame gate to keep layers from freeing state
-inside acquire or present.
+A fence tells the CPU when the GPU has finished a submission. In the
+submission's slot, record the image's **previous** successful present ID,
+or zero on first use. Once the fence signals, that previous presentation
+has released its semaphore. By
+[queue order](https://docs.vulkan.org/refpages/latest/refpages/source/vkQueuePresentKHR.html),
+this also covers earlier chains. Publish the completed ID even if the
+next acquisition fails. Release a chain that was never used at handover.
 
-**Drains.** With four occupied places and no further presentation possible, the worker waits for device idle to
-free the oldest retired chain. If the native window is still in use, it waits for queue idle during handover and
-the frame releases all chains. On shutdown consume any outstanding acquire and wait for device idle. If a drain
-fails, keep the resources and retry, except on device loss (§5).
+Record the last present attempt even on failure. Out-of-date and
+surface-loss errors still enqueue a wait. An allocation failure can
+leave the image acquired. Block further acquisition and present waits
+on that chain. Destroy released resources during handover or while
+holding the frame gate. The gate prevents a layer from freeing state
+during acquisition or presentation.
+
+### Drain pending work
+
+- When all four swapchain slots are occupied and further presentation is
+  impossible, the worker waits for the device to become idle before
+  freeing the oldest retired chain.
+- If the native window is still in use, the worker waits for the queue
+  to become idle during handover. The frame thread releases all chains.
+- On shutdown, consume any outstanding acquire signal and wait for the
+  device to become idle. If a drain fails, keep the resources and retry,
+  except on [device loss](#5-the-frame-thread).
+
 With no later acquire, assume the driver holds its own image references
 and has finished using wait semaphores by queue or device idle.
 [Vulkan does not guarantee this](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 
 ## 2. The GPU subset
 
-[ShaderRules](../src/compiler/shader_rules.puck) checks emitted modules (`FRM01`).
+A shader is a program that runs on the GPU. For target 1, emit SPIR-V
+1.6 with the `Shader` capability, `Logical` addressing and `GLSL450`
+memory model. The single entry point `main` must list all referenced
+globals, including push constants. A push block holds at most 128 bytes
+(`FRM03`). Shaders using the `Int64` capability require `shaderInt64`.
 
-Target 1 uses SPIR-V 1.6, `Shader`, `Logical` addressing and `GLSL450`.
-List all referenced globals, including push constants, on the single entry
-`main`. A push block has at most 128 bytes (`FRM03`). Require `shaderInt64` for `Int64`. A program that is refused, also
-for what follows, is logged (`FRM10`), and the one before it is drawn on.
+[ShaderRules](../src/compiler/shader_rules.puck) checks emitted modules
+(`FRM01`). The [instruction set](../src/compiler/spirv.puck) excludes
+function calls that can cause device loss, function-local arrays that
+can spill to memory and signed remainder instructions with unreliable
+results for negative operands. See [SPIR-V lowering](pir.md#6-lowering-to-spir-v).
 
-[Allowed instructions](../src/compiler/spirv.puck) exclude calls that can lose
-a device, function arrays that can spill and signed remainder instructions
-with unreliable negative operands. See [lowering](pir.md#6-lowering-to-spir-v).
+The executor logs a refused program (`FRM10`) and continues drawing with
+the previous program. The following restrictions also apply.
 
-Per lane, use a nonzero constant divisor (exclude signed −1), a signed maximum
-with a positive constant, a signed minimum with a constant below −1, or an unsigned maximum with a nonzero constant. Use a
-constant shift count below the lane width or mask with such a constant.
+For each lane, a divisor must take one of these forms.
+
+| Divisor | Constraint |
+|---|---|
+| Constant | Nonzero. A signed divisor also excludes −1. |
+| Signed maximum | One operand is a positive constant. |
+| Signed minimum | One operand is a constant below −1. |
+| Unsigned maximum | One operand is a nonzero constant. |
+
+A shift count must be a constant below the lane width or masked with
+such a constant. For example, `count & 31` stays within a 32-bit lane.
 
 At prepare, where statistics are available, refuse and destroy a pipeline reporting nonzero `Spilled SGPRs`,
 `Spilled VGPRs`, `Scratch size` or `Stack Size` (`FRM02`). Match names exactly. `Local Memory Size` can be nonzero on spill-free code.
@@ -72,22 +118,39 @@ and `firstInstance` zero, full positive-height viewport and linear RGBA.
 Bind `position` to clip position and `color0` to location 0. Extra vertex
 outputs take locations from 0 in declaration order. Integers use `Flat`.
 
-All three stages read [`shown` words](pir.md#6-lowering-to-spir-v) from one
-host-coherent storage buffer. Under the [pin](layout.md#10-present-blocks-and-snapshot-tags),
-copy both halves for this frame in flight. Read owner inputs from their
-module instances’ blocks in the same arena so all values span the same
-two ticks. Extract small integers from their word. `latest` joins both words with the low half first. For `shown`, convert pairs as follows.
+### Read snapshot fields
+
+Compute, vertex and fragment shaders read
+[`shown` words](pir.md#6-lowering-to-spir-v) from the same host-coherent
+storage buffer. While the snapshot is
+[pinned](layout.md#10-present-blocks-and-snapshot-tags), copy both halves
+into the slice for this frame. Pinning prevents reuse while the copy is
+in progress. Read owner inputs from their module instances' blocks in
+the same arena so every field spans the same two ticks.
+
+Extract small integers from the containing 32-bit word. For a 64-bit
+value, `latest` joins both words with the low word first. For `shown`,
+use the following conversions, where `low` and `high` are unsigned
+32-bit words and `i32` interprets their bits as signed.
 
 - `fixed64` gives `(i32(high) × 65536 + (low >> 16)) + (low & 65535) / 65536`.
   The first sum is exact below 2²⁴.
 - `unit64` gives `(i32(high) + (low >> 31)) / 2³⁰ + i32(low) / 2⁶²`
   to preserve small negatives.
 
-All pipelines push 24 bytes, `{u32 now, u32 before, float32 between, float32 width, float32 height, u32 work}`.
-The last word is the start of the next result in the device-local buffer at set 0, binding 1.
-Programs without kernels use only the first 20 bytes.
-Width and height are pixels. The first two words index the pass's fields
-in each half. Use the current offset for both if the previous half is invalid.
+### Push constants
+
+All pipelines push 24 bytes. Programs without kernels use only the
+first 20. These offsets are in bytes.
+
+| Offset | Type and name | Meaning |
+|---|---|---|
+| 0 | `u32 now` | First word of the pass's fields in the current half |
+| 4 | `u32 before` | First word in the previous half, or `now` if that half is invalid |
+| 8 | `float32 between` | Fraction of the interval from the previous tick to the current tick |
+| 12 | `float32 width` | Image width in pixels |
+| 16 | `float32 height` | Image height in pixels |
+| 20 | `u32 work` | Start of the next result in words in the device-local buffer at set 0, binding 1 |
 
 Unless [the source selects one tick](lang.md#passes), interpolate fixed-point
 numbers as `before + (now − before) × between` and take other values
@@ -97,6 +160,11 @@ the words with borrow and saturate to `fixed64` in each half before
 floating-point conversion.
 
 ## 4. The frame program
+
+[FramePrograms](../src/std/contracts/frameprograms.puck) defines a 32-byte
+header followed by `N` pass records of 84 bytes each.
+[Binary conventions](README.md#conventions) apply. The two counts in a
+pass have different meanings for graphics and compute.
 
 ```
 off  size    field
@@ -112,12 +180,17 @@ off  size    field
        u32 blend: 0 none, 1 over, 2 add
 ```
 
-Both counts must be positive. In compute mode the vertex digest names the kernel.
-The fragment digest and blend are zero. The counts give elements (at most 65,535
-groups of 64) and 32-bit words per element (1, 2, 3, 4, 6 or 8).
+Both counts must be positive. For graphics they specify vertices and
+instances. For compute, the vertex digest identifies the kernel. Set
+the fragment digest and blend to zero. The counts specify elements
+(at most 65,535 groups of 64) and 32-bit words per element (1, 2, 3, 4,
+6 or 8).
+
 Pack results in pass order, components consecutive and low word first.
-Use separate slices for the two frames in flight and a separate allocation per program slot.
-Each descriptor range is at most 128 MiB.
+Use separate slices for the two frames in flight and a separate allocation
+per program slot. Each descriptor range is at most 128 MiB.
+
+### Dispatch compute passes
 
 Before rendering, dispatch the kernels in pass order in groups of 64.
 A partial group must skip out-of-range invocations before the first read.
@@ -126,17 +199,28 @@ in compute, vertex and fragment stages with `vkCmdPipelineBarrier2`.
 If the program needs a snapshot and none matches, skip the compute chain
 and its draws to avoid reading stale results.
 
-Clear once, then draw in module instance order and pass order within
-each module instance, all in one rendering. Use the first declared clear colour or black.
+For example, a kernel with 100 elements runs in two groups of 64.
+Invocations 100 through 127 exit before reading. If each result uses
+three words, the next kernel starts 300 words after this one.
 
-At first depth use and on each swapchain replacement thereafter, the
-worker creates one shared swapchain-sized `D32_SFLOAT` image. Wait for
-the previous frame's depth, clear to zero and discard after use.
-Depth passes test `GREATER_OR_EQUAL` and write unless blending.
-A fragment position gives `z / w` as `FragDepth` clamped from zero to
-the triangle's depth. Declare `DepthLess` to allow early tests.
-For colour and alpha use `ONE, ONE_MINUS_SRC_ALPHA` for `over`
-and `ONE, ONE` for `add`.
+### Render graphics passes
+
+Clear once to the first declared clear color, or black by default.
+Within one rendering operation, draw in module instance order and then
+pass order within each instance.
+
+Depth passes use reverse depth. Larger values represent nearer fragments.
+On first use and each subsequent swapchain replacement, the worker creates
+one shared `D32_SFLOAT` depth image with the swapchain's dimensions. Wait
+for the previous frame's use to finish, clear depth to zero and discard
+it after use.
+
+- Test depth with `GREATER_OR_EQUAL`. Write depth unless blending.
+- A fragment that supplies a position writes `z / w` to `FragDepth`,
+  clamped between zero and the triangle's depth. Declare `DepthLess`
+  to allow early depth tests.
+- Use the same source and destination factors for color and alpha,
+  `ONE, ONE_MINUS_SRC_ALPHA` for `over` and `ONE, ONE` for `add`.
 
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
@@ -165,8 +249,9 @@ the node stops and checkpoints. A submit returning device loss counts as submitt
 reset that command buffer or wait on its acquire again. This applies to the wait-only submission at close too.
 Drain before destruction even then. Device loss from the idle wait itself counts as completion.
 
-At the end the window waits for the frame thread and its helpers. If one has not ended within the longest that it can
-wait for something, the window stays open and asks again (`NOD19`).
+At shutdown, keep the window open until the frame thread and its
+helpers finish. If a thread exceeds its wait limit, report `NOD19`
+and retry shutdown.
 
 ## 6. Present timing and pacing
 
@@ -174,10 +259,12 @@ Use `now_ns` for display times. Present IDs start at 1 and increase across
 swapchains of one surface. Wait only on accepted presents on the current chain.
 Without present waits, acquisition bounds the queue.
 
-The [pacer](../src/gpu/vulkan/pacer.puck) needs the last refresh, cycle and variability
-of the window's display. See [Windows](../src/os/win/win.puck).
-On Linux use the matching CRTC or the sole active one. Treat an ambiguous or
-inaccessible display as an unknown clock.
+The [pacer](../src/gpu/vulkan/pacer.puck) schedules a frame using the
+display's last refresh time, refresh interval (cycle) and variable
+refresh status. [Windows](../src/os/win/win.puck) supplies the timing
+for the window's display. On [Linux](../src/os/linux/linux.puck), use
+the matching display controller (CRTC) or the sole active one. Treat
+an ambiguous or inaccessible display as an unknown clock.
 
 Treat cycles outside 1–100 ms as unknown. A host wait can overrun by 1 ms,
 so shorter cycles could keep a core busy even with the window minimized.
@@ -193,13 +280,17 @@ An inaccurate cycle inside that range can still cost latency or refreshes.
   or earlier as lag grows. Waiting for `n − 1` could delay the start of
   `n + 1`. With no clock use `n − 1`.
 
-**Sample time.** Subtract the tick origin and 3 ms of publication time from
-frame start. Clamp to zero. Convert to units of 1/65,536 tick at the world
-rate capped at 1,000 Hz. [Slot](layout.md#10-present-blocks-and-snapshot-tags)
-`t` holds ticks `t − 1` and `t` and serves times from `t` to `t + 1`.
-That extra tick of delay lets the frame interpolate between published states.
+### Choose the simulation time to draw
 
-## 7. The time of each pass
+Subtract the tick origin and 3 ms of publication time from frame start.
+Clamp to zero. Convert to units of 1/65,536 tick at the world rate
+capped at 1,000 Hz. [Slot](layout.md#10-present-blocks-and-snapshot-tags)
+`t` holds ticks `t − 1` and `t` and serves times from `t` to `t + 1`.
+That extra tick of delay lets the frame interpolate between published
+states. For example, at sample time 60.25 ticks the frame uses slot 60
+and interpolates one quarter of the way from tick 59 to tick 60.
+
+## 7. GPU timing by pass
 
 [PassTimes](../src/gpu/vulkan/passtimes.puck) brackets each drawn pass and the
 whole frame with `ALL_COMMANDS` timestamps. The frame includes clears

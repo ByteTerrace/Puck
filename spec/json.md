@@ -1,19 +1,28 @@
 # JSON
 
-[Json](../src/std/text/json.puck) reads and writes JSON of RFC 8259 (2017), [JsonRooms](../src/std/text/jsonrooms.puck)
-does it with memory, [JsonTrees](../src/std/text/jsontrees.puck) keeps a document as a tree, and
-[Decimals](../src/std/text/decimals.puck) has the numbers. This page says what all of them promise.
+Puck provides several ways to read and write JSON (RFC 8259). Choose an
+interface based on how much of the document you need, whether you know
+its shape and who supplies the memory.
 
-- [Four programs](#four-programs)
-- [What is taken](#what-is-taken)
-- [Numbers](#numbers)
-- [How each type looks](#types)
-- [What is written](#what-is-written)
-- [Limits](#limits)
+| Task | Interface |
+|---|---|
+| Read a known type or write into a fixed buffer | [`Json.Reader` and `Json.Writer`](../src/std/text/json.puck) |
+| Extract a few fields from a large document | [`Json.look`](#input-syntax-and-validation) |
+| Allocate storage for variable-length lists, maps or decoded strings | [`JsonRooms.read_in`](../src/std/text/jsonrooms.puck) |
+| Explore an unfamiliar document or query it repeatedly | [`JsonTrees`](../src/std/text/jsontrees.puck) |
+| Embed a file as a typed constant | [`Json.constant`](#four-programs) |
+
+Start with the [examples](#four-programs), then check the [input rules](#input-syntax-and-validation),
+[numeric conversions](#numbers), [type mappings](#types), [output
+formats](#output-formats) and [resource limits](#limits).
 
 ## Four programs
 
-**Settings from a file.** The struct says what may stand there, and the message what does not.
+### Validate settings
+
+The destination type defines the allowed fields, ranges and defaults.
+This reader permits comments and trailing commas. A volume of 300 still
+fails the range check. The error identifies the location and the field.
 
 ```puck
 module Settings
@@ -37,8 +46,11 @@ example {
 }
 ```
 
-**The state of a world.** A `State` is data like any struct. It is written without memory, so a tick can do it, and
-the scripts and clocks in it are left out.
+### Write world state
+
+The writer uses the buffer supplied by the caller, so a tick can serialize
+a `State` without allocating memory. The JSON contains the world's data
+fields. It omits execution state such as scripts and clocks.
 
 ```puck
 module Pond
@@ -62,7 +74,13 @@ example {
 }
 ```
 
-**Three things out of a large document.** Nothing is made of the rest. It is passed by 64 bytes at a time.
+### Extract selected values
+
+This example reads two top-level members and the name in the first element
+of `granted`. It skips unrelated values without constructing a tree. The
+scanner can process 64 bytes at a time. The final lookup uses an empty
+decoding buffer, so a name that needs escape decoding takes the fallback
+path just as a missing name does.
 
 ```puck
 module Answers
@@ -90,8 +108,12 @@ example {
 }
 ```
 
-**A table in the program.** The file is read while the program is made. What is wrong with it is told at the constant, with
-the line and the column in the file.
+### Load a table at compile time
+
+The compiler reads [levels.json](vectors/levels.json) relative to the
+source file. The first level omits `seed`, so it uses the default of 7.
+If the file contains an invalid value, the diagnostic on the constant
+includes the line and column in the file.
 
 ```puck
 module Levels
@@ -103,140 +125,185 @@ const levels: [Level] = Json.constant(file("vectors/levels.json"))
 example { length(levels) == 2 and levels[0].name == "meadow" and levels[0].size == (8, 6) }
 ```
 
-Use `Json.Reader` where the shape is known and `Json.look` where a few things of a long text are. A
-[JsonTrees](../src/std/text/jsontrees.puck) tree is for a document whose shape nobody knows before, or that is asked
-often. What holds lists of any length, maps or texts with escapes is read by `JsonRooms.read_in`, which takes a
-supply.
+### Keep the source bytes alive
 
-A program that answers requests reads a message where it lies. A member of the type `Json.Value` keeps the bytes that
-stand there, so an `id` goes back as it came, and `member` and `items` of it look further. In a tree `written` gives the
-same bytes. An answer is a struct that `write` puts into a room, and `JsonRooms.push_text` puts one text behind a list that
-grows. [Small](../design/measuring/json/small.puck) has both for a message of an editor.
+A view can refer to the original input or to the buffer used to decode
+escapes. Keep that storage alive and unchanged for as long as the view is
+in use. Copy a value if it must survive reuse of that storage.
 
-## What is taken
+For example, a request handler can keep an `id` as a `Json.Value` and
+echo it in a normal response with its original spelling. Use `member` or
+`items` to inspect its contents. In a tree, `written` gives the original
+bytes. Use `write` for a response struct or `JsonRooms.push_text` to append
+a string to a growing list. The [editor message example](../design/measuring/json/small.puck)
+uses both techniques.
 
-A text is taken if it is one value of the grammar of RFC 8259 with nothing but blanks around it, and is UTF-8. The
-[public suite](../cases/json-suite.puck) of 318 files is a case. What the RFC leaves open is decided so:
+## Input syntax and validation
 
-| Text | What becomes of it |
+A complete document must be UTF-8 and contain exactly one JSON value.
+Only JSON whitespace (space, tab, carriage return and line feed) can
+surround it by default. The [public test cases](../cases/json-suite.puck)
+cover 318 inputs.
+
+Use `Json.look` for selective access. It follows quotes and brackets while
+skipping values and can miss an error in an unrelated field. Call `check`
+first if the entire document must be syntactically valid. Typed reads can
+impose additional constraints.
+
+| Input | Default behavior and options |
 |---|---|
 | A name twice in one object | Refused (`repeated`). With `Allows.repeated_names` the last one counts. `check` alone does not look for it, and `look` takes the first one |
-| Half of a surrogate pair, such as `"\ud83d"` | Refused. With `Allows.halves` it becomes U+FFFD, as for the messages of an editor |
-| Bytes that are no UTF-8, a byte order mark, UTF-16 | Refused |
-| Numbers of any length and size | Taken by `check` and by a tree. A type refuses what it does not hold |
-| Members that the type has not | Refused (`unknown`), with the nearest name that it has. With `Allows.unknown_names` they are checked and passed by |
-| Remarks, a comma behind the last element | Refused, unless `Allows.comments` and `Allows.trailing_commas` say otherwise |
+| Unpaired UTF-16 surrogate, such as `"\ud83d"` | Rejected. `Allows.halves` substitutes the replacement character U+FFFD. |
+| Invalid UTF-8, a byte order mark or UTF-16 input | Rejected |
+| Syntactically valid number | `check` and a tree accept any magnitude or digit count within the input limit. A typed read checks representability. |
+| Member absent from the destination type | Rejected (`unknown`) with a suggestion for the nearest name. `Allows.unknown_names` validates and skips the value. |
+| Comments or a comma after the final element | Rejected unless enabled with `Allows.comments` or `Allows.trailing_commas`, respectively. |
 
-A message has the line, the column (in units of UTF-16, as editors count), the JSON Pointer (RFC 6901) of the value and what
-is wrong: `3:14: /items/2/price: ` and so on. `Reader.fault` has the same as a value of `Json.Fault`, and
-`Reader.fault_at` the byte. Where something is wrong, what was read before that stays in the struct.
+### Diagnose a failed read
 
-`Json.look` does not check what it passes by: it goes by the quotes and the brackets. Whoever has to know that all of the
-text is JSON asks `check` first.
+An error message begins with the line and column followed by a JSON
+Pointer (RFC 6901). For example, in `3:14: /items/2/price:`, the failing
+value is the price of the third item. Columns count UTF-16 code units.
+For programmatic access, `Reader.fault` gives the `Json.Fault` code and
+`Reader.fault_at` gives the byte offset.
+
+A failed read can leave earlier assignments in the destination. If the
+previous settings must survive a failed edit, read into a temporary
+struct and replace the live settings only after success.
 
 ## Numbers
 
-A number is a decimal of any length, and one rule makes a value of it:
+[Decimals](../src/std/text/decimals.puck) converts a decimal according
+to the destination type. The input may contain arbitrarily many digits
+within the document size limit.
 
-- **Whole numbers** are exact, or the text is refused. `1.0`, `1e3` and `150e-1` are whole numbers, and `1.5` is none.
-- **`fixed64` and `unit64`** take the nearest value, and the even one of two that are as near, whatever the number of
-  digits is. That is how a literal in the source is read.
-- **`float32`** takes the nearest value by the rule of IEEE 754, ties to even. What rounds to infinity is refused. JSON has
-  nothing for infinity and for what is no number, so writing them is a fault.
-- A range that the type has holds behind the rounding: `fixed64 in 0..=1` refuses `1.00001` and takes `1.000001`.
+- **Integers** require an exact whole number. `1.0`, `1e3` and `150e-1`
+  represent 1, 1,000 and 15. A read of `1.5` fails.
+- **`fixed64` and `unit64`** round to the nearest representable step.
+  A tie goes to the even raw integer, as for a [source literal](arithmetic.md#conversions).
+- **`float32`** uses IEEE 754 rounding to nearest, ties to even. A number
+  that rounds to infinity is rejected. Writing infinity or NaN also fails.
 
-A value is written with the fewest digits that read back as the same value of its type: `0.1`, never
-`0.100006103515625`. There is no type with 64 bits and a floating point in the language. `Decimals.bits_of` and
-`Decimals.shortest_of` read and write its bits for the canonical form.
+Check declared ranges **after rounding**. For `fixed64 in 0..=1`,
+`1.000001` rounds to 1 and is accepted. `1.00001` rounds one step above
+1 and is rejected.
+
+Ordinary numeric output uses the fewest digits that read back as the
+same value of that type. For example, the `fixed64` value stored for
+`0.1` prints as `0.1` even though its exact value is `0.100006103515625`.
+Puck has no 64-bit floating-point type. For canonical output,
+`Decimals.bits_of` and `Decimals.shortest_of` operate on the bits of
+a binary64 value.
 
 ## Types
 
-A type is data if every part of it is one of these. Else the call that asks for it says which part is none (`T011`).
+A type belongs to the `data` group if all its components have supported
+representations. If a component is unsupported, the compiler identifies
+it at the call site (`T011`).
 
 | Type | In JSON |
 |---|---|
 | whole numbers of any width, `fixed64`, `unit64`, `float32` | a number |
-| vectors | a list of as many numbers |
+| vectors | an array with one number per lane |
 | `bool` | `true` or `false` |
-| `enum` | the name of the variant. One that holds something is `{"name": what it holds}` |
-| `enum E as "kind"` | an object whose member `kind` has the name, beside the members of what the variant holds |
-| `flags` | a list of the names that are set |
+| `enum` | the variant name as a string, or a single-member object such as `{"food":3}` for a variant with a payload |
+| `enum E as "kind"` | an object containing `kind` (the variant name) alongside the payload fields |
+| `flags` | an array of the names of the set flags |
 | `T?` | the value or `null` |
-| `[T; N]` | a list of exactly N |
-| `struct` | an object with a member for each |
-| `positional struct` | a list in the order of the members. The last ones can be missing if they begin with something |
-| `[u8]`, `Lists.List(u8)` | a text |
-| `[T]`, `Lists.List(T)` | a list of any length |
+| `[T; N]` | an array of exactly N elements |
+| `struct` | an object with a member for each field, subject to the omission rules below |
+| `positional struct` | an array in declaration order. Trailing fields with defaults may be omitted. |
+| `[u8]`, `Lists.List(u8)` | a JSON string |
+| `[T]`, `Lists.List(T)` | a variable-length array for other element types |
 | `Maps.Map(K, V)` with a whole number or an `enum` as K | an object |
-| `[Json.Entry(T)]`, or a list of them | an object whose names nobody knows before, in their order |
+| `[Json.Entry(T)]` or a list of entries | an object with dynamic member names in input order |
 | `Json.Value` | any value. It is checked, and stays as it stands in the text |
-| `Json.Perhaps(T)` | the value or `null`, for a T that holds views, of which there is no `T?` |
+| `Json.Perhaps(T)` | the value or `null` when `T` contains views and cannot be used in `T?` |
 | a population of a state | a list of its members, without their IDs |
 
-**Names.** `as "text"` as the last part of a member or a variant gives it another name: `by_id: u32 = 0 as "by-id"`.
+### Field names, defaults and constraints
 
-**What may be missing.** A member that begins with something, or whose type does, may be left out, and then stays as it
-was. A text or a list with such a beginning takes `null` for nothing. All others have to be there (`missing`).
+- **Rename a field or variant** by appending `as "text"`. For example,
+  `by_id: u32 = 0 as "by-id"` uses the JSON name `by-id`.
+- **On input**, a field with a default, including one supplied by its
+  type, may be absent. In that case it retains its current value. A
+  defaulted string or list also accepts `null` as empty. Other fields
+  are required (`missing`).
+- **On output**, omit a field if its default is `none`, an empty string
+  or an empty list and its current value equals that default. Always
+  write the data fields of a `State` because the destination may already
+  hold other values. Scripts, clocks and timers are never read or written.
+- **Validation** includes numeric ranges (`outside`) and relationships
+  between fields expressed by a struct's `where` clauses (`promise`).
 
-**What is left out.** A member that begins with `none`, or with an empty text or list, is not written while it is that.
-The members of a `State` are always written, since the state that reads them may hold something else.
+### Custom representations
 
-**What a type says of its values** holds for the text. A number outside of its range is refused (`outside`), and so is a
-struct whose members do not lie to each other as its `where` says (`promise`). So a value that was read is one that the
-program could have made itself, and nothing has to be asked again.
-
-**What belongs to the program** and not to the value is neither written nor read: the scripts, clocks and timers of a state.
-
-**A form of one's own.** A module can give a type of its own these two functions, and they stand for it wherever it is part
-of a value, also in other modules:
+A module can define these functions for its own type. They apply even
+when the type is nested in another module's data.
 
 ```text
 export positional fn read_json(r: &Json.Reader, to: &Colour, at: u64) -> u64
 export positional fn write_json(w: &Json.Writer, value: Colour, at: u64) -> u64
 ```
 
-The first reads the value that begins at the byte `at` of `r.text`, by the pieces of Json such as `read_text` and
-`read_whole`, and returns the place behind it, or 0 for a fault, which `outside` and `stop_in` note. The second writes
-at `at` with `put_text` and the like, and returns the place behind that. If such a function reads another value that
-can hold this one, it has to state a [`depth`](lang.md#functions-that-call-themselves).
+`read_json` starts at byte offset `at` in `r.text`. Use helpers such as
+`read_text` and `read_whole`. Return the offset immediately after the
+value on success. Report an error with `outside` or `stop_in` and return
+0 on failure. `write_json` uses helpers such as `put_text` and returns
+the offset after the bytes written. A reader that can indirectly call
+itself through a nested value must declare a
+[`depth`](lang.md#recursive-functions).
 
-The functions with an open type in `data` have no code in the library. The compiler writes a function of Puck for each type that
-a module asks for, behind the items of that module, and checks it as it checks all else. So it is proved, runs on every
-target and in a constant, and costs what the same code by hand does.
+For generic operations on `data`, the
+[compiler](../src/compiler/checker/derived.puck) generates Puck functions
+for the types requested by the calling module. It checks those functions
+like handwritten code. The same checks and target support apply, including
+constant evaluation, with the cost of the corresponding handwritten code.
 
-## What is written
+## Output formats
 
-- **Compact** without an indent: no blanks, members in the order of the declaration, and no more escapes than JSON
-  asks for. A `/` and all beyond ASCII stand as they are.
-- **In lines** with `Writer.indent`: each member and element on a line of its own, and a blank behind the colon.
-- **Canonical** by `write_canonical`, as RFC 8785 has it: the names in the order of their units of UTF-16 and the numbers as
-  JavaScript writes them, so that a digest or a signature can be made of it. A whole number that is not the same with 64 bits
+- **Compact output** uses no extra whitespace and writes fields in
+  declaration order. Escape only the characters JSON requires. Leave
+  `/` and non-ASCII characters unchanged.
+- **Indented output** uses `Writer.indent` to put each member and element
+  on its own line, with a space after the colon.
+- **Canonical output** uses `write_canonical` (RFC 8785). It sorts
+  member names by UTF-16 code units and formats numbers as JavaScript
+  does. Use this form when computing a digest or signing a document.
+  A whole number that is not the same with 64 bits
   and a floating point, such as 2^53 + 1, is a fault (`outside`), and so is one of more than 17 digits: they belong into a
   text. So no two values that a type tells apart have one form.
-- **JSON Lines** by `end_line` behind each value, and `read_next` until `is_done`.
+- **JSON Lines** stores one value per line. Call `end_line` after writing each value. Read with `read_next` until `is_done`.
 
 The same value gives the same bytes on every machine and target.
 
-A writer has a room of a fixed size. `written` gives `none` if the text did not fit, and `Writer.used` says how many bytes it
-takes. `JsonRooms.text_of` takes as much memory as it needs.
+### Buffers and streaming
 
-A text that arrives in pieces goes through a `JsonRooms.Pieces`, which gives each value once its end came, or through a
-`Json.Splitter`, which keeps no byte.
+A writer uses a fixed-size buffer. If the output doesn't fit, `written`
+returns `none` and `Writer.used` gives the required byte count.
+`JsonRooms.text_of` allocates space from the caller's supply.
+
+For input arriving in chunks, `JsonRooms.Pieces` assembles a value and
+returns it when complete. `Json.Splitter` detects boundaries without
+retaining the bytes.
 
 ## Limits
 
-A text comes from a stranger, so each of these has a number:
+Set limits before reading external input. Depth and length constrain
+different resources. A short document can be deeply nested, and a single
+string can occupy most of a large document.
 
-| Limit | Where | Usually |
+| Resource | Control | Default |
 |---|---|---|
-| How deep values stand in each other | `Reader.most_deep`, at most 1,024 | 64 |
-| How long the text is | `Reader.most_long`, at most 2^32 - 1 bytes | that |
-| How much memory a value takes | the supply of `JsonRooms` | what its owner gives |
-| Texts with escapes, without a supply | `Reader.room` | none |
+| Nested arrays and objects | `Reader.most_deep`, at most 1,024 | 64 |
+| Input length | `Reader.most_long`, at most 2³² − 1 bytes | 2³² − 1 bytes |
+| Allocated storage | Memory supply passed to `JsonRooms` | Caller-defined |
+| Decoding escapes without a supply | `Reader.room` | No buffer |
 
 Nothing calls itself, whatever the text is, and nothing reads past its end. Whether a name is there twice takes no more
 time for each name the more there are. The exception is `write_canonical` of a list of entries or a map: without memory to
 sort them in, it compares each with all others.
 
-A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part
-of a value there.
+A simulation can read and write JSON. The simulation path uses no clock,
+randomness or floating-point arithmetic. A value read or written in a
+simulation cannot contain `float32`.

@@ -1,9 +1,14 @@
 # Puck in one page
 
-For someone who knows other languages and is about to write Puck. The
-[language reference](lang.md) has every rule. `puckc check <path>` checks,
-`puckc ask Module.function` shows a declaration and its uses, and
-`puckc explain T011` shows what a message means and how to mend it.
+The `Shop` module demonstrates declarations, queries, mutation and tests. The
+tables below compare common programming tasks with their Puck equivalents.
+Use the [language reference](lang.md) for the full rules.
+
+| To do this | Run |
+|---|---|
+| Check a source file or directory and run its test blocks | `puckc check <path>` |
+| Find a declaration and its uses | `puckc ask Module.function` |
+| Understand a diagnostic and see a correction | `puckc explain T011` |
 
 ## A module
 
@@ -54,51 +59,62 @@ example {
 }
 ```
 
-`Lists.List` names what the module `Lists` exports, also without the `import`. A name that the module gives to
-something of its own wins there.
+The name `Lists.List` identifies an export of the `Lists` module. You can use
+this qualified name without an `import` if the module is available. A local
+declaration takes precedence over an implicit module name.
 
-Each line of an `example` that is a truth value must hold. A
-`property(a: u32, b: u32) { ... }` is tried with many inputs, and so is
-`identity(x: u32) { f(x = f(x = x)) == x when x > 0 }`, of which both sides must be the same.
-With `=>` the compiler puts the right side in the place of the left one. It refuses
-such a line unless it proves it, or has at most 65536 inputs to try. The line
-`g(x = f(x = x)) == x via slow(x)` also says another way to what `f` gives.
-What the operators themselves can become, such as `x * a => x << log(a) when power(a)`, stands in
-the `rules` of [OperatorRules](../src/std/maths/operatorrules.puck), and in no other module.
+In the example, `reduce` receives a writable view of the list. A 50% discount
+takes the price of the saw from 40 to 20. Integer division rounds the pie's
+discounted price down to 2, so only the saw counts toward `worth` at a
+minimum price of 3.
 
-## What differs from what you know
+| Block | What the compiler checks |
+|---|---|
+| `example` | Every Boolean assertion must hold for the supplied values. |
+| `property(a: u32, b: u32) { ... }` | The assertions must hold for generated inputs. |
+| `identity(x: u32) { f(x = f(x = x)) == x when x > 0 }` | Both sides must agree for the tested inputs that satisfy the condition. |
 
-| Not | But |
+An [identity with `=>`](lang.md#what-the-arrow-changes) authorizes the compiler
+to replace the left side with the right. It must prove the identity or test
+every input, up to 65,536. In `g(x = f(x = x)) == x via slow(x)`, `slow` also
+provides an independent way to calculate the result of `f`.
+Only [OperatorRules](../src/std/maths/operatorrules.puck) can define rewrites
+for operators themselves, such as `x * a => x << log(a) when power(a)`.
+
+## Common syntax
+
+| Familiar notation | Puck |
 |---|---|
 | `x: int`, `float`, `string`, `char` | `i32`, `u8` to `u256`, `fixed64`, `bool`, `[u8]` for text, `'a'` is a `u8` |
-| `let mut x`, `x++`, `x = y = 0` | `var x = 0`, `x += 1`, one assignment a statement |
+| `let mut x`, `x++`, `x = y = 0` | `var x = 0`, `x += 1`, one assignment per statement |
 | `a && b \|\| !c` | `a and b or not c` |
 | `c ? a : b` | `if c then a else b` |
 | `if (a) x = 1;` | `if a { x = 1 }`, always with braces and without semicolons |
 | `switch (op) { case 0: case 1: f(); break; default: g(); }` | `match op { 0, 1 { f() } 0x40..=0x7F { h() } else { g() } }`, where one arm runs |
 | `null`, `nil`, `Some(x)`, exceptions | `none` in a `T?`, and plain `x` |
 | `x!`, `x?.y`, `x ?? 0` | `x else 0`, `let y = x else { return }`, `if let y = x { ... }` |
-| `f(1, 2)` | `f(a = 1, b = 2)`, in the order of the declaration. The one before the dot and a last single one go without |
+| `f(1, 2)` | `f(a = 1, b = 2)` in declaration order. In `x.f(y)`, `x` supplies the first argument and the one remaining argument can omit its name. |
 | `struct S { a: u32, b: u32 }`, `S { a: 1 }` | members without commas, `S(a = 1, b = 2)` |
-| `[]T`, `Vec<T>`, `&mut T` | `[T]` to read, `&[T]` to write, `&T` for one thing to change |
+| `[]T`, `Vec<T>`, `&mut T` | `[T]` for a read-only view, `&[T]` for a writable view, `&T` for a writable reference |
 | `List<u32>` | `Lists.List(u32)` |
 | `fn f<T>(x: T)` | `fn f(x: T) where T in any`, or `in integer`, `in zeroed` ([groups](lang.md#functions-for-several-types)) |
-| `JSON.parse(text)`, `serde`, `#[serde(rename = "by-id")]` | `r.read(&item)` of a `Json.Reader`, by the type of `item` alone, and `by_id: u32 as "by-id"` ([JSON](json.md)) |
+| `JSON.parse(text)`, `serde`, `#[serde(rename = "by-id")]` | `r.read(&item)` on a `Json.Reader` uses the type of `item`. Use `by_id: u32 as "by-id"` to specify the [JSON](json.md) key. |
 | `include_str!("a.txt")` | `const text: [u8] = file("a.txt")`, and `Json.constant(file("a.json"))` for a value |
-| `fn sort(v, less = null)`, an overload | `less: fn(a: T, b: T) -> bool = none`, and `if let rule = less { ... } else { ... }` in it. Only a block can be left out, and `rank(x)` gives a `u64` in the order of the type |
+| `fn sort(v, less = null)`, an overload | Only callbacks can be optional. Declare `less: fn(a: T, b: T) -> bool = none` and test `if let rule = less { ... } else { ... }`. For types with a [rank](lang.md#built-ins), `rank(x)` preserves order in a `u64`. |
 | `items.map(x => x + 1)` | `[for x in items { x + 1 }]` in constants, a loop elsewhere |
 | `items.find(...)`, `indexOf`, `filter(...).length` | `first(for x in v where ...)`, `first_position(...)`, `count(...)`, `any(...)`, `all(for x in v { ... })` |
 | `_mm256_movemask_epi8(...)`, `_mm256_shuffle_epi8`, `vpcompressb` | `positions(for b in block where b == ',')`, `look_up(table, b & 15)`, `pack(to, block, chosen)` over [blocks](lang.md#blocks) |
-| `for (i = 0; i < n; i++)` | `for i in 0..n`, with `0..=n` for n too |
-| `while (true)` | `while c bound 100 { ... }`: a loop says its limit, or `unbounded` outside of worlds |
-| `"a" + b`, `` `${b}` `` | `Texts.Writer` puts pieces of text behind each other, and `written()` gives `none` if one did not fit |
+| `for (i = 0; i < n; i++)` | `for i in 0..n` excludes `n`. Use `0..=n` to include it. |
+| `while (true)` | `while c bound 100 { ... }` specifies an [iteration limit](lang.md#operators-and-loops). Node code can use `unbounded`. |
+| `"a" + b`, `` `${b}` `` | `Texts.Writer` appends text. `written()` returns `none` if any part failed to fit. |
 | `Action[] actions = { walk, fire };`, `actions[i](m)` | `const actions: [fn(m: &Monster); 2] = [walk, fire]`, `actions[i](m = &m)`. State keeps `i`, never the function |
 | `new`, `malloc` | `stack(S)` and `stack([u8; 64])`, or memory from an `Arenas.Arena` |
 
-## What the checker wants to know
+## Range checks and failure
 
-It proves that no index is out of range and no number too large. It refuses
-what it cannot prove, so say what happens then:
+The checker must prove that each index is valid and each integer result
+fits its destination. When it can't, specify what should happen. For example,
+at `n = 255`, `around` wraps to 0 and `capped` saturates at 255.
 
 ```puck
 fn third(v: [u32]) -> u32 { return v[2] else 0 }
@@ -112,26 +128,31 @@ fn low(n: u64) -> u32? {
 }
 ```
 
-- A condition proves things: behind `if i < length(v)`, `v[i]` needs no `else`.
-- A type can say it: `n: u32 in 1..=8`, `-> u32 in 0..n`, `where at <= length(v)`.
-- `else` stands for the whole expression before it, also for a failed conversion or a division by zero, and for the
-  value that each way of a `match` or an `if` in it ends in: `a + (match n { 0 { b + 1 } else { v[n] } }) else 0`.
-- A number changes its type by itself where it fits, else with `u32(x)`.
+- Inside `if i < length(v)`, the checker knows an unsigned `i` is a valid index for `v`.
+- Express bounds in declarations with `n: u32 in 1..=8`, `-> u32 in 0..n` or `where at <= length(v)`.
+- An [`else` fallback](lang.md#failure) can handle a failed conversion, division by zero or an invalid
+  index. In `a + (match n { 0 { b + 1 } else { v[n] } }) else 0` it covers the whole sum,
+  including each arm's final expression.
+- Integers convert implicitly when their range fits. Use an explicit conversion such as `u32(x)`
+  where required and handle failure if `x` might be out of range.
 
-## Things that surprise
+## Values, storage and simulation
 
-- `let a = stack(S)` makes a thing in place, and `a` stands for it. What holds
-  arrays is not copied or returned: pass `&a` for a function to fill.
-- `T?` holds numbers, truth values, enums and structs of these. A function can
-  give `[T]?`, but no `T?` of a struct with a view in it.
-- A view stays valid as long as its memory does. A function cannot return a
-  view of its own `stack`, and none is used after `arena.reset(mark)`. A
-  function that gives memory back says `ends of` or `ends of since to`.
-- `x.f(y)` calls `f(x, y)` from the module that declares the type of `x`.
-- A variant is written `.food(2)`, or `Sort.food(2)` where no type is known. `match` names every variant,
-  or takes the rest of them with an `else`, as it does of numbers.
-- `for x in v` gives values to read. To write, go by index: `for i in 0..length(v)`.
-- `==` compares what views hold, not where they lie.
-- `//` is for how, `///` for what an export does, with `[name]` as a link.
-- World code has no floats, clocks or chance of its own. Chance comes from
-  `random` sources, so each run with the same inputs ends the same.
+- `let a = stack(S)` allocates an `S` on the stack. The name `a` refers
+  to that storage. What holds arrays is not copied or returned: pass `&a`
+  for a function to fill.
+- [`T?`](lang.md#failure) represents a value or `none`. It can hold numbers, Booleans, enums and
+  structs of these. A function can return `[T]?`. An optional struct cannot contain a view.
+- A [view](lang.md#11-views) borrows memory. You cannot return a view of a function's local
+  stack buffer or use a view after `arena.reset(mark)` releases its storage.
+  A function declares which memory it releases with `ends of` or `ends of since to`.
+- `x.f(y)` looks up `f` in the module that declares the type of `x`.
+- Use `.food(2)` when the enum type is known and `Sort.food(2)` otherwise.
+  A [`match`](lang.md#match) must cover every possible variant or number. Use `else` for the remainder.
+- `for x in v` provides read-only values. To write, iterate over indices with `for i in 0..length(v)`.
+- View equality compares lengths and contents.
+- Use `//` for implementation notes and `///` for [documentation](lang.md#documentation).
+  In documentation, `[name]` links to a declaration.
+- Simulation uses [deterministic random sources](lang.md#random-draws) and excludes floats and clocks.
+  Replaying the same build with the same seed and tick inputs reproduces simulation state.
+  [Graphics passes](lang.md#passes) can use floating point.

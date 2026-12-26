@@ -1,16 +1,25 @@
 # Image
 
-[PKM](../src/compiler/images.puck) holds code for the stub to map.
-The OS loads the selector and stub as [executables](executables.md).
+A [PKM file](../src/compiler/images.puck) is a native module image. The
+operating system starts the selector and stub as [executables](executables.md).
+The stub loads PKM files into the process and connects their imports to
+other code or data. For WebAssembly modules, see [Web](web.md#4-modules).
 
-## 1. What an image is
+## 1. Image contents
 
-An image contains machine code and constants. Its [interface](plan.md#1-products-and-their-keys)
-and [shaders](frame.md) are separate products.
+An image contains machine code (**text**), read-only data (**const**) and
+tables of imports and exports. Its [interface](plan.md#1-products-and-their-keys)
+and [shaders](frame.md) are separate products. Each import requests a
+**binding slot**, an 8-byte location where the stub places the address
+the code will use. Slots exist only in the mapped image.
 
 ## 2. Layout of the file
 
 The file uses [fixed records](README.md#conventions) without strings.
+File offsets count bytes from the start of the file. A relative virtual
+address (RVA) counts bytes from the base of the image **in memory**.
+`round(size, alignment)` rounds up to the next multiple of the alignment,
+leaving an exact multiple unchanged.
 
 ```
 off  size  field
@@ -33,27 +42,36 @@ off  size  field
            text bytes (text size), zero padding to 16, const bytes (const size); file ends here
 ```
 
-Import `i` owns the slot at `binding RVA + 8i`. Each record holds
+### Imports and exports
+
+Import `i` owns the slot at `binding RVA + 8i`, counting from zero.
+Each 80-byte import record contains
 `D interface, D signature, u32 kind, u32 word0, u32 word1, u32 0`.
-The compiler emits these kinds in order.
+The compiler emits the following groups in table order.
 
 | Kind | Interface and [signature](abi.md#4-signatures-and-their-hashes) | Words |
 |---|---|---|
 | 1 function | Target interface and function signature | Ordinal, zero |
 | 3 platform | Zero and a nonzero `c` signature | System V and Win64 thunk RVAs, distinct and 16-aligned inside text |
-| 4 [split](abi.md#8-a-loop-on-several-cores) | Zero and the stub's `split` signature | Both zero |
+| 4 [split](abi.md#8-parallel-loops) | Zero and the stub's `split` signature | Both zero |
 | 2 [cell](abi.md#7-the-data-import-cell) | Both zero | Both zero |
 
 An export holds `u32 ordinal, u32 kind = 1, u32 offset, u32 size, D signature`.
 Ordinals count from zero. Each nonempty range starts on a 16-byte boundary
 and fits in text.
 
-Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
-`{u32 begin, u32 end, u32 unwind_info}` for the stretches of code with a
-[frame](executables.md#1-the-image). A chained `UNWIND_INFO` holds RVAs too.
-Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
-are 4-aligned in const with at least four bytes per unwind header.
-Linux uses frame pointers.
+### Unwind data
+
+Windows uses `RUNTIME_FUNCTION` rows to recover the caller's stack frame.
+Each row describes a [range with a frame](executables.md#1-the-image)
+as `{u32 begin, u32 end, u32 unwind_info}`. These three addresses and
+those in a chained `UNWIND_INFO` are RVAs. Sort the ranges by start
+address, require `begin < end ≤ text size` and forbid overlaps. Both the
+rows and the version-1 `UNWIND_INFO` records must be 4-byte aligned in
+const. Allow at least four bytes per unwind header. Linux uses frame
+pointers.
+
+### Validation order
 
 When decoding an image, `host.map` returns the [stub's](../src/stub/pkm.puck)
 first failure in this order. Check records in file order, one at a time.
@@ -84,31 +102,51 @@ exact signature of `split` when binding (`PKM23`).
 | `[const RVA, binding RVA)` | const, zero-filled to the page | R |
 | `[binding RVA, binding RVA + round(8m, 4096))` | `m` `u64` binding slots | R |
 
-Compute RVAs and table sizes in `u64` without wrapping. Only the mapped extent, `binding RVA + round(8m, 4096)`,
-must stay below `2^31 − 4096` (`PKM12`) for `rip`-relative reach. Mapping never patches text or const.
-No page is writable and executable at once.
+For example, 4,100 bytes of text, 20 bytes of constants and two imports
+require 8,192 bytes for text, one page for constants and one page for
+slots. The two slots start at RVAs 12,288 and 12,296. The mapped extent
+is 16,384 bytes. The import and export records take space in the file
+only.
+
+Compute RVAs and table sizes in `u64` without wrapping. Only the mapped
+extent, `binding RVA + round(8m, 4096)`, must stay below `2^31 − 4096`
+(`PKM12`) to keep addresses in range of `rip`-relative instructions.
+Mapping never patches text or const. No page is writable and executable
+at once.
 
 ## 4. Mapped bindings
 
-Instances share a mapped binding only by naming the same code entry. Each entry gets its own text, const,
-slots and cells even when another names the same image. The same code can thus call different implementations.
+Instances that refer to the same code entry in one plan mapping share
+its text, constants, slots and [cells](abi.md#7-the-data-import-cell).
+Two distinct entries get separate copies of all four, even if they name
+the same image. This lets the same compiled function call different
+implementations through its slots.
 
 ## 5. The two-phase map (`host.map`)
 
-Verify the plan digest and choose [one image per entry](abi.md#1-the-puck-abi).
-Check ISA, reject raw world images and match each import to a slot in order.
-Functions require a code entry and ordinal. Other kinds use the
-[sentinel targets](plan.md#the-sim-section-in-order).
+[The stub](../src/stub/map.puck) verifies the plan digest and selects
+[one image per entry](abi.md#1-the-puck-abi). Check the instruction set
+(ISA), reject raw images in world plans and match imports to plan slots
+in order. Function imports require a code entry and an ordinal. Other
+kinds use [sentinel targets](plan.md#the-sim-section-in-order).
 
-1. Reserve page-aligned extents. Commit RW and copy text and constants.
-2. Check interface and signature before binding a function to its export
-   address. Identical pointer signatures can hide incompatible layouts.
-   Bind cells, platform thunks and `split` as specified above.
-3. Apply §3 protections. On Windows flush the instruction cache and register
-   unwind data. Roll back the entire mapping on failure. Nothing may run
-   before sealing completes.
+1. **Place all images.** Reserve page-aligned extents, commit them with
+   read and write permission, and copy text and constants. Every export
+   now has an address, even if its image comes after the importing image.
+2. **Bind and seal.** For each entry, fill its slots, then apply the
+   [final permissions](#3-mapped-layout). On Windows, flush the instruction
+   cache and register unwind data.
 
-## 6. What the stub refuses
+For a function import, check the target interface and the export signature
+before writing its address. A signature alone can match pointers to
+incompatible data layouts. For a platform import, select the thunk for
+the current OS. For cells and `split`, see the [ABI](abi.md#7-the-data-import-cell).
+
+No mapped code may run until sealing succeeds for the entire plan.
+Roll back the entire mapping on failure. On success, the mapping retains
+the plan and image views until retirement.
+
+## 6. Loader errors
 
 `PKM20` means plan or image bytes could not be verified or obtained. `PKM21` covers invalid plans and slot or
 ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image
@@ -117,6 +155,12 @@ Status 101 means the code pool could not supply an extent (`BUD04`).
 
 ## 7. Retirement
 
-The node waits out GPU use before retiring the plan. Once workers have passed its epoch (`abi.md` §6), delete
-registered unwind rows (`RtlDeleteFunctionTable`), decommit and return the extents, release cell storage and
-drop object views. Never `MEM_RELEASE` a subrange of the reserved pool.
+The node must wait for GPU work that uses the plan to finish before
+retiring it. [Worker epochs](abi.md#6-gates-and-retirement-epochs)
+determine when the stub can safely reclaim the mapping.
+
+After the workers have passed the plan's epoch, delete registered
+unwind rows with `RtlDeleteFunctionTable` on Windows. Decommit and
+return the extents to the code pool, release the cell storage and drop
+the object views. Never use `MEM_RELEASE` on a subrange of the reserved
+pool.

@@ -1,5 +1,18 @@
 # Input
 
+A world's **authority** decides which input belongs to each simulation
+tick. It collects device commands, changes to connections, messages from
+other worlds and plan switches. It then **seals** the tick's input into
+a single record. Once sealed, the input stays fixed while the tick runs.
+
+The record lets a replay reproduce what the world observed, even when
+its peers and devices are absent. The [chain](#3-the-chain) identifies
+the history of successful ticks. A [checkpoint](#4-lease-and-checkpoint)
+also identifies the saved state needed to continue that history.
+
+The formats below use the [binary conventions](README.md#conventions).
+`D` denotes a 32-byte digest. `‖` concatenates byte sequences in order.
+
 ## 1. Identities
 
 ```
@@ -8,15 +21,26 @@ WorldId  = SHA-256(tag("puck.world.v2") ‖ identity)
 NodeId   = SHA-256(97-byte SEC1 P-384 public key)
 ```
 
-`federation` names the [root key](release.md#0-signatures-and-names). Pad the
-family (1 to 64 UTF-8 bytes without spaces) with zeros. A standalone world
-has a zero maker and draws its nonce once. See [questions](#a-question-that-starts-a-world)
-and [keys](#a-world-for-each-key) for derived identities.
+The [identity](../src/std/contracts/identities.puck) distinguishes
+instances of the same world family. `federation` names the
+[root key](release.md#0-signatures-and-names). The family name occupies
+1 to 64 UTF-8 bytes, contains no spaces and has zero padding to 64 bytes.
+
+A standalone world has an all-zero `maker`. It draws its `nonce` once,
+when it starts from **genesis** (the initial state), and retains it across
+restarts. Worlds created by [questions](#a-question-that-starts-a-world)
+or [keys](#a-world-for-each-key) derive their maker and nonce. Changing
+any identity byte changes the input to the `WorldId` hash.
 
 ## 2. `TickInput`
 
 Each tick has one record. Tick numbers start at 1. Reject truncation, trailing bytes,
 duplicates and entries out of order.
+
+The header gives the tick number, flags and optional switch digest.
+Seven lists follow, each with a `u16` count, even when the count is zero.
+For example, a tick without a switch or any list entries takes
+`8 + 1 + 7 × 2 = 23` bytes. A switch adds 32 bytes.
 
 ```
 u64  tick
@@ -40,38 +64,56 @@ u16  n, answers[n]           {u16 ask, u32 place, u64 number, u32 length, bytes}
                              bytes = the optional answer (INP07)
 ```
 
-[Data](lang.md#data) has a route in the first tick if it is given, and later in a tick where it changed.
+Indices start at zero. Number the sampled ports first, then the asking
+ports, then [data](lang.md#data). For data, the route's `world` field
+holds the data digest. Include a route on the first tick if the data was
+supplied, then only when it changes. Before copying any entry, check its
+index, kind and [payload](layout.md#8-restore) against the plan that
+applies to this tick.
 
-Indices start at zero. Check indices, kinds and [payloads](layout.md#8-restore)
-against the plan for this tick before copying.
+### Record and replay
 
-A **recording** begins at tick 1, has no gaps and excludes switches.
+A **recording** starts at tick 1, has no gaps and excludes switches.
 
 ```
 recording = tag("puck.recording.v2") ‖ identity[144] ‖ TickInput_1 ‖ TickInput_2 ‖ …
 ```
 
-A replay refuses a recording that holds a switch in itself (`INP21`): name each with `--switch`.
-`puck run --record` keeps whole ticks up to 16 MiB. [Playback](release.md#installed-worlds-and-replays)
-needs no peers. The recording supplies their samples, questions and answers.
-Replay with the same genesis plan, epoch and separately sealed switches to reproduce the chain.
+`puck run --record` keeps whole ticks up to 16 MiB.
+[Playback](release.md#installed-worlds-and-replays) requires no peers.
+The recorded lists supply the samples, questions and answers. A data
+route records the digest of the data rather than its contents. To
+reproduce the chain, supply the same genesis plan, epoch and switches.
+Specify each switch separately with `--switch`. Replay rejects a
+recording that contains a switch (`INP21`).
 
-Only the final record may mark failure. That tick adds no chain link.
-Stop there even if the tick succeeds on replay. A memory fault can depend on the machine.
+Only the final record may mark a failed tick. Replay must stop there
+even if the tick succeeds on the replay machine. A memory fault, for
+example, can depend on the machine. A failed tick adds no chain link.
 
 ## 3. The chain
+
+Each successful tick extends the chain by hashing the preceding digest
+together with the world ID, epoch, tick number, plan and sealed input.
+The [state hash](layout.md#9-the-state-hash) answers a different question.
+Two runs can reach the same state at a tick by different input histories.
 
 ```
 chain_0 = SHA-256(tag("puck.chain.genesis.v1") ‖ world[32] ‖ genesis plan[32])
 chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ plan_t[32] ‖ u32 n ‖ TickInput_t[n])
 ```
 
-`TickInput_t` begins with the expected nonzero successor tick t (`INP11`).
-`plan_t` is the [plan that ran](plan.md#4-one-tick-in-order).
+Here `n` is the byte length of the sealed input, including the switch
+digest if present. `TickInput_t` begins with the expected nonzero
+successor tick `t` (`INP11`). `plan_t` names the
+[plan that ran](plan.md#4-one-tick-in-order).
 
 ## 4. Lease and checkpoint
 
-The channel tool signs leases. Local resume uses only the checkpoint.
+A **lease** names the holder of a world's authority and the first tick
+it controls. Each transfer advances the **epoch**, a counter included in
+the chain. The channel tool signs leases. Local resume uses only the
+checkpoint.
 
 ```
 lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
@@ -84,49 +126,72 @@ Sign only the body. Hash the entire signed lease. Apply the
 The owner signs epoch 0 from tick 1 with zero checkpoint and previous lease.
 Only the previous holder signs epoch `e + 1`, naming its last checkpoint, previous lease and next tick.
 
-A checkpoint describes state after its tick. Reject other versions
-(`INP01`, `NOD16`). Hash `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`
-to name the snapshot. The 53-byte prefix separates identical arenas across
-worlds and ticks. The [state hash](layout.md#9-the-state-hash) excludes it.
-Two checkpoints of the same world at the same tick can still share a
-snapshot. See [safe deletion](release.md#installed-worlds-and-replays).
+A checkpoint describes the state after its tick. Reject other versions
+(`INP01`, `NOD16`). `tick` counts the world's completed ticks. `moment`
+locates the last one on the shared game clock at the world's rate.
+`quiet` is the [keyed world's](#a-world-for-each-key) inactivity count
+in ticks, or zero for other worlds.
 
-**Resume.** Load the [boot checkpoint](abi.md#entry-points), its plan and snapshot.
+A **snapshot** holds the arena and a 53-byte prefix. Its name is the
+SHA-256 digest of `tag("puck.save.v1") ‖ world[32] ‖ u64 tick ‖ arena`.
+The prefix distinguishes identical arenas from different worlds or ticks.
+The [state hash](layout.md#9-the-state-hash) excludes this prefix.
+Two checkpoints of the same world at the same tick can still share a
+snapshot, which matters for [safe deletion](release.md#installed-worlds-and-replays).
+
+### Resume a world
+
+Load the [boot checkpoint](abi.md#entry-points), its plan and its snapshot.
 Adopt its chain and epoch. Continue at `tick + 1`.
 
-- On damage, absence, a wrong world, an invalid arena, a state hash mismatch or a refused plan,
-  try `older`. Stop if no save restores. Never silently restart a played world.
-- On a held file, network failure or shortage of pages or pool space, retry for up to 15 s.
-  Then stop with both saves intact. Falling back on a transient error could fork the world.
-- A save [holds all worlds or none](release.md#installed-worlds-and-replays), so they resume at one
-  instant. If one falls back to `older`, roll back every world whose last tick came after that
-  instant, one save, to genesis if it has only its first save. Where that is not enough, log the
-  mismatch and continue.
-- The game clock counts nanoseconds of play. Moment `m` falls at
-  `(m − 1) / rate` seconds. Resume after the last saved instant. A new,
-  restarted or rate-changed world, or one behind that instant, takes the
-  first subsequent tick at its rate. Beyond 250 ms of lag delay all worlds equally.
-- Resume replay at the next record, skipping past scheduled switches. Each resumed device world with a changed boot plan migrates independently; a refusal leaves only that world stopped on its saved plan ([plan §6](plan.md#6-migration-programs)).
+| Restore failure | Required action |
+|---|---|
+| Missing or damaged save, wrong world, invalid arena, state hash mismatch or refused plan | Try `older`. Stop if neither save restores. Never silently restart a played world. |
+| Busy file, network failure or shortage of pages or pool space | Retry for up to 15 seconds. Then stop with both saves intact. Falling back after a transient error could create two histories for the same world. |
+
+A [save covers all worlds or none](release.md#installed-worlds-and-replays)
+so that they resume at one instant. If one world falls back to `older`,
+roll back each world whose last tick falls after that instant by one save.
+A world with only its first save rolls back to genesis. If a mismatch
+remains, log it and continue.
+
+The game clock counts nanoseconds of play. Moment `m` occurs at
+`(m − 1) / rate` seconds. For example, at 60 Hz, moment 1 falls at
+time zero and moment 61 falls at one second. Resume after the last saved
+instant. A new or restarted world, a world that changed rate, or one
+behind that instant takes the first subsequent tick at its own rate.
+When lag exceeds 250 ms, delay all worlds equally.
+
+Resume replay at the next record and skip scheduled switches that have
+already passed. Each resumed device world with a changed boot plan
+[migrates independently](plan.md#6-migration-programs). A refusal leaves
+only that world stopped on its saved plan.
 
 ## 5. Ports
 
-A port samples an [export](lang.md#ports) or asks for a function. Each authority
-copies what arrives into sealed input. Worlds share no mutable state.
+A port can sample a [state export](lang.md#ports) or ask a peer to run
+a function. The receiving authority copies the data into sealed input.
+Worlds share no mutable state.
 
-**Instants.** Seal all due worlds before ticking any. Each sees the last completed tick
-of its peers. A world exports nothing until its first tick. Fresh worlds start together.
+An **instant** is a time on the game clock when one or more worlds are
+due to tick. Seal input for every due world before ticking any of them.
+Each sees the last completed tick of its peers. A world exports nothing
+until it completes its first tick. Fresh worlds start together.
 A fixed run ends after the entire instant in which the first world reaches the requested count.
 
 Bind `W.x` to the first standalone `W` in [boot order](abi.md#entry-points).
-Use its export only if the name and layouts match, else the port gets nothing (`NOD30`). Omit unchanged routes and already sampled ticks.
-A [stopped](plan.md#a-tick-that-fails) sender clears a sampled port. An ask stays bound.
+Use its export only if the name and layouts match. Otherwise the port
+gets nothing (`NOD30`). Omit unchanged routes and ticks already sampled.
+A [stopped](plan.md#a-tick-that-fails) sender clears a sampled port.
+An asking port stays bound.
 
 Apply input in [tick order](plan.md#4-one-tick-in-order).
 
-1. Clear seats and last tick's answers.
-2. Apply routes. A changed binding clears the sampled record and `sender_tick`.
-   An open question follows its new route.
-3. Seat [players](#7-devices-and-players). Copy commands, samples with their ticks, askers, and answers.
+1. Clear the seats and the previous tick's answers.
+2. Apply routes. A changed binding clears the sampled record and
+   `sender_tick`. An outstanding question follows its new route.
+3. Seat [players](#7-devices-and-players). Copy commands, samples with
+   their ticks, asker assignments and answers.
 
 ### Reading a state field
 
@@ -138,10 +203,13 @@ For a field of type `T` and alignment `a`, [`_world`](layout.md#6-the-world-aren
 round(40, a)      T?   record       (`none` before the first sample; the value begins a bytes after the tag)
 ```
 
-### Asking for a function
+### Questions and answers
 
-Each declared place allows one open question. The deciding world has one
-row per value of the function's `asker` parameter.
+A **place** is a slot in an asking port. Each place can have one open
+question. The deciding world keeps one row for each possible value of
+the function's `asker` parameter. The row links an asking world and
+place to the last decision, so the node can deliver the answer even if
+the two worlds tick at different rates.
 
 ```
 ask, in the asking world                     row, in the deciding world
@@ -154,58 +222,78 @@ ask, in the asking world                     row, in the deciding world
   ..   Q?    question
 ```
 
-The row of a [script](lang.md#ports), which answers when it returns, has a `bool runs` at 44, before the answer.
+The offsets in the two columns are local to their respective records.
+A [script](lang.md#ports) answers when it returns. Its row has an
+additional `bool runs` at offset 44, before the answer.
 
-`Q` is a struct of the function's parameters after `&State` without the `asker`, and
-`R` its result. Without parameters or a result that member is absent, and its bytes in
-the input are empty.
+`Q` is a struct containing the parameters after `&State` except `asker`.
+`R` is the result type. If the function has no such parameters or no
+result, omit the corresponding member and use an empty payload for it
+in the input.
 
-The question number is the tick that asked it. It grows even across removal and
-redeclaration of a port.
+The tick that asked a question supplies its number. Numbers keep
+increasing even if an edit removes and later redeclares the port.
 
-1. `ask` returns false while `waits`. Otherwise store the question, set `waits`
-   and fill in `asked` at the end of the tick.
-2. At its next instant the deciding world takes questions with `asked > decided`,
-   grouped by function. Shuffle each group each tick so no asker always comes first.
-   Use Fisher–Yates with the first 8 bytes of the canonical big-endian XXH3-128 digest (read as little-endian `u64`, i.e., byte-swapped high 64 bits) over the deciding world's ID, tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
-3. A script takes only the first question while idle. Other questions wait even
-   if sealed together. Keep `runs` until the tick in which the script returns.
-   If an edit stops it, clear `runs` and set `decided` to the question number
-   minus one so the question comes again.
-4. At its next instant the asker accepts a matching decision (`decided == asked`)
-   with a result if required. Copy the number to `answered` and clear `waits`.
+1. **Ask.** While `waits` is true, `ask` returns false. Otherwise store
+   the question, set `waits` and fill in `asked` at the end of the tick.
+2. **Select and order questions.** At its next instant, the deciding
+   world takes questions with `asked > decided`. A new asker needs a row.
+   Its index becomes `asker`. If no row is available, the question waits.
+   Group questions by function. Shuffle each group on every tick so no
+   asker always comes first. Use Fisher–Yates with the first 8 bytes of
+   the canonical big-endian XXH3-128 digest over the deciding world's ID,
+   tick and list index (both numbers are `u64`). Read those 8 bytes as a
+   little-endian `u64`, the byte-swapped high 64 bits of the digest.
+3. **Decide.** An idle script takes only the first question. Others
+   wait even if sealed together. Keep `runs` set until the tick when
+   the script returns. If an edit stops it, clear `runs` and set
+   `decided` to the question number minus one so the question is eligible
+   again.
+4. **Deliver.** At its next instant, the asker accepts a matching
+   decision (`decided == asked`) with a result if required. Copy the
+   number to `answered` and clear `waits`. The answer is visible for
+   one tick.
 
-[Keep a row](../src/node/scheduler.puck) until delivery and while a player
-occupies that row's seat place. If the same port place asks again while
-the player remains, detach the row and assign another. Prefer a free row, then a departed
-world's row, then any releasable row. Clear its contents on reassignment.
-Record the choice in the input.
+The [scheduler](../src/node/scheduler.puck) keeps a row until delivery
+and while a player occupies its seat place. If the same port place asks
+again while the player remains, detach the row and assign another.
+Prefer a free row, then a departed world's row, then any releasable row.
+Clear the contents on reassignment and record the choice in the input.
 
-The next question acknowledges the last answer. At equal rates a question from tick `t`
-normally gets its answer at `t + 2`. A question waits across saves if the peer stops
-or is absent. A decision made before a stop still arrives.
+For example, at equal rates the asker sends a question in tick `t`.
+The peer normally decides it in `t + 1` and the answer reaches the asker
+in `t + 2`. This delay follows from sealing every input before any world
+ticks. The next question acknowledges the last answer. A question waits
+across saves if its peer stops or is absent. A decision made before a
+stop still arrives.
 
 ### A question that starts a world
 
-Each open [`new W.x`](lang.md#ports) question owns one world. It inherits the
-federation, family and initial plan of `W`. Its maker is the asking world's ID.
-Take the first 16 bytes of this digest for the nonce. `source` is the text `W.x`.
+Each open [`new W.x`](lang.md#ports) question owns one world. The
+standalone `W` is its **pattern**, supplying the federation, family
+and initial plan. The new world's maker is the asking world's ID.
+For its nonce, use the first 16 bytes of the following digest.
+`source` is the text `W.x`.
 
 ```
 SHA-256(tag("puck.started.v1") ‖ maker ‖ u32 length of source ‖ u32 place ‖ u64 number ‖ source)
 ```
 
-- While the world cannot start, the question waits and the log says why (`NOD33`).
-- The standalone `W` serves as a pattern. It takes edits with its instances
-  and resumes ticking when no port starts worlds from it.
-- The first tick comes with the [next instant](#4-lease-and-checkpoint) of its own rate. Fixed runs wait for preparation.
-  Live play follows [admission limits](budget.md#5-node-pools-and-admission).
-- Resolve ports and asks through the maker and its ancestors first, then standalone worlds.
-- Stop ticking on the answer. Remove the world and its descendants when the question closes,
-  and with them the questions that they have open.
+- If the world cannot start, keep the question open and log the reason
+  (`NOD33`).
+- Apply edits to the pattern and its instances together. The pattern
+  resumes ticking when no port starts worlds from it.
+- Schedule the first tick at the [next instant](#4-lease-and-checkpoint)
+  for the new world's rate. Fixed runs wait for preparation. Live play
+  follows the [admission limits](budget.md#5-node-pools-and-admission).
+- Resolve ports and asks through the maker and its ancestors first,
+  then through standalone worlds.
+- Stop ticking the new world when it answers. When the question closes,
+  remove the world, its descendants and all their open questions.
 
-The first save adds the world to the [index](release.md#4-the-install-record-and-the-selector).
-The save in which the maker no longer has the question takes it out.
+The first save adds the world to the
+[index](release.md#4-the-install-record-and-the-selector). The save
+in which the maker no longer has the question removes it.
 
 | Maker's save | Started world's save | On resume |
 |---|---|---|
@@ -217,50 +305,59 @@ If the maker cannot run, keep the saves and wait. A recording still plays alone.
 
 ### A world for each key
 
-A question to a world [with a key](lang.md#ports) goes to the world whose nonce is the
-first 16 bytes of this digest. The key is the parameter's bytes in the question. The
-maker is the standalone world of the family, which serves as a pattern as above.
+For a world [with a key](lang.md#ports), questions with the same key
+go to the same instance, even after it answers. The key consists of
+the parameter's bytes in the question. The maker is the standalone world
+of that family, which serves as the pattern. Use the first 16 bytes of
+the following digest as the nonce.
 
 ```
 SHA-256(tag("puck.keyed.v1") ‖ key)
 ```
 
-The first question starts the world. Later questions with the same key
-reach it even after it answers. The asker keeps no route.
+The first question starts the world. The asker keeps no route.
 
 The [scheduler](../src/node/scheduler.puck) resets the quiet count on each
 incoming question and every tick with a seated player. After the
-[delay](lang.md#ports) the world stops ticking unless it awaits an answer.
-Sleeping too soon could lose its row and repeat the question.
-A save can mark it asleep only once
-it has no children or recording buffer. After saving, the
-node can release its memory and table entry. Launch skips sleeping worlds.
+[delay](lang.md#ports), the world stops ticking unless it awaits an
+answer. Sleeping too soon could lose its asker row and cause a repeat.
+A save can mark a world asleep only when it has no children or recording
+buffer. Once saved, the node can release its memory and table entry.
+Launch skips sleeping worlds.
 
-The next question resumes the world at its next instant without counting
-time asleep. It may have lost its asker rows. Apply [missed edits](plan.md#6-migration-programs)
-before answering. If migration fails, keep the save and pending questions.
-Other worlds can still take their edits.
+The next question wakes the world at its next instant. Time asleep
+doesn't count as play, and the world may have lost its asker rows.
+Apply [missed edits](plan.md#6-migration-programs) before answering.
+If migration fails, keep the save and pending questions. Other worlds
+can still take their edits.
 
-Follow any rollback at launch (§4). If the newest save proves damaged on
-wake, use the older one. Peers keep answers they received after that save.
-If neither copy works, retain the index entry and leave questions pending.
+Follow any rollback at launch (§4). If the newest save proves damaged
+on wake, use the older one. Peers keep answers they received after that
+save. If neither copy works, retain the index entry and leave questions
+pending.
 
-### Handing a thing over
+### Transferring an item between worlds
 
-The row and question number suppress repeats, and both worlds [resume](#4-lease-and-checkpoint)
-at one instant. Independent rollback on two machines can still lose the thing
-handed over if the receiver has acknowledged it without saving.
+A row and question number suppress repeated decisions. A joint save
+also lets the two worlds [resume](#4-lease-and-checkpoint) at one instant.
+Independent rollback on two machines can still lose a transferred item.
+For example, a receiver might acknowledge an item before saving it. If
+the sender saves the removal and the receiver rolls back, neither saved
+state contains the item.
 
-### Under an edit
+### Pending questions during a plan change
 
-Drain decided answers before switching [co-running worlds](../src/puckc/README.md#playing-worlds)
-together. Decide no new questions during the drain. Running scripts do
-not delay it. Stopped worlds take answers on recovery unless the
-[question type changed](layout.md#7-zeroing-and-what-migrations-derive).
+Deliver outstanding decisions before switching
+[co-running worlds](../src/puckc/README.md#playing-worlds) together.
+Decide no new questions during this drain. Running scripts don't delay
+it. Stopped worlds take their answers on recovery unless the
+[question type changed](layout.md#7-zero-initialization-and-derived-migrations).
 
 ## 6. Prepare, switch and report
 
-The local node stores unsigned prepare and report bodies with node ID zero.
+A **prepare** acknowledgement records whether a candidate plan is ready.
+A **report** records the outcome of an offer. The local node stores
+unsigned prepare and report bodies with node ID zero.
 
 ```
 prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] ‖ predecessor[32] ‖ candidate[32] ‖
@@ -268,20 +365,26 @@ prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] �
 prepare      = prepare body ‖ str scheme ‖ u32 n ‖ sig[n]
 ```
 
-After [admission](budget.md#5-node-pools-and-admission) the worker stores a ready
-acknowledgement independently of [pipeline preparation](frame.md#5-the-frame-thread).
-A live offer names the earliest switch tick. A scheduled switch requires that exact tick
-(`NOD15`). Offers at the same time are one edit: if a world refuses its plan, the others refuse theirs
+After [admission](budget.md#5-node-pools-and-admission), the worker
+stores a ready acknowledgement independently of
+[pipeline preparation](frame.md#5-the-frame-thread). A live offer
+specifies the earliest switch tick. A scheduled switch requires that exact
+tick (`NOD15`).
+
+Offers at the same time are one edit: if a world refuses its plan, the others refuse theirs
 (`NOD01`), and all keep their current plans. See [plan §4](plan.md#4-one-tick-in-order)
 for migration refusal. A release naming the current plan gets its original activation tick.
 Rollback requires a later release.
 
-`puckc run` offers plans by the file `edit` in the store. While that is missing, cannot be read or lacks a plan for one
-of the worlds, they take no edits, and the log says so once (`NOD35`).
+`puckc run` offers plans through the store's `edit` file. If the file is
+missing, unreadable or incomplete for any world, no world takes an edit.
+The node logs the problem once (`NOD35`).
 
-The report signature covers the first seven ASCII lines including each LF.
-Hex is lowercase and decimal has no leading zeros. A refusal needs a nonempty
-printable ASCII reason (`0x20..0x7e`). Check bytes before decoding (`INP12`). The last line holds the signature (`INP17`).
+The report signature covers the first seven ASCII lines including each
+line feed (LF). Use lowercase hexadecimal digits and decimal numbers
+without leading zeros. A refusal requires a nonempty printable ASCII
+reason (`0x20..0x7e`). Validate the bytes before decoding (`INP12`).
+The last line contains the signature (`INP17`).
 
 ```
 puck-report 1
@@ -296,218 +399,353 @@ signature ecdsa-p384-sha384 <192 hex>
 
 ## 7. Devices and players
 
-All that players do is one stream of events, whatever the device and the system. The thread that has the window puts them
-into a ring ([`Devices`](../src/std/input/devices.puck)), and the tick thread takes them out. Up to there everything is
-presentation: clocks, drivers and layouts may differ. What goes into the input of a tick is numbers, and is recorded.
+The window thread collects keyboard, pointer, text and controller events
+in a single stream. It writes them to a circular buffer, the
+[`Devices.Ring`](../src/std/input/devices.puck). The tick thread reads
+the events, routes them to players and converts them to seat commands.
+Device clocks, drivers and keyboard layouts can differ across systems.
+The recording captures the resulting numeric input for each tick.
 
-The 64-aligned ring holds `u32 capacity` (4096, a power of two), four zero bytes, `u64 written`, `u64 read`, `bool leaves`
-(code 3 of a window came, and the reader sets it back), `u64 opened` at 32 (the host clock when it was opened) and 24 zero
-bytes. Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 device, i32 value, u32 microseconds}`.
-Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
-([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events, and a driver tells what it could
-not tell with the next report. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
-thing, as well as anybody knows: by the clock of the device, or by that of the kernel. The number of a device is the same
-whenever it comes. The keyboard, the mouse and the screen are 0.
+### Event buffer
+
+Align the ring to 64 bytes. The first 64 bytes form the header.
+
+| Offset | Type | Meaning |
+|---|---|---|
+| 0 | `u32` | `capacity`, 4,096 events (a power of two) |
+| 4 | 4 bytes | Zero |
+| 8 | `u64` | `written`, number of events published |
+| 16 | `u64` | `read`, number of events consumed |
+| 24 | `bool` | `leaves`, set on window event 3 and cleared by the reader |
+| 32 | `u64` | `opened`, host clock in nanoseconds when the ring opened |
+| 40 | 24 bytes | Zero |
+
+Event `n` occupies 16 bytes at offset `64 + 16 × (n mod capacity)`.
+For example, event 4,096 uses the slot that previously held event 0.
+
+```
+u16 kind, u16 code, u32 device, i32 value, u32 microseconds
+```
+
+Write the event before releasing `written`. Acquire that count before
+reading and release `read` after consumption. The
+[memory ordering rules](pir.md#34-words-that-threads-share) ensure the
+reader can see a complete event before the writer reuses the slot.
+A full ring drops ordinary events, and a driver tells what it could
+not tell with the next report.
+
+The timestamp counts microseconds since `opened`. It wraps after about
+71 minutes. Use the best available estimate of when the input occurred,
+from the device or kernel clock where available. The number of a device is the same
+whenever it comes. The keyboard, mouse and screen use device 0.
+
+### Event codes
 
 | Kind | Code | Value |
 |---|---|---|
-| 1 axis | `0, 1` left x/y, `3, 4` right x/y; `2, 5` triggers | axes `-32767..32767` (+y down); triggers `0..32767` |
-| 2 button | the bit of [`Gamepads.Buttons`](../src/std/input/gamepads.puck) | `1` down, `0` up |
-| 3 key | the place of the key as evdev numbers it (`KEY_*`, below 256) on every system | `1` down (once per press), `0` up |
-| 4 text | UTF-8 byte count `1..4` | one scalar in memory order, unused bytes zero |
-| 5 pointer / wheel | `0` client position; `1` vertical, `2` horizontal wheel; `3` motion, while the world has the mouse for itself (§8) | signed `x` low 16 and `y` high 16; signed wheel delta, 120 for a step |
+| 1 axis | `0, 1` left stick x/y, `3, 4` right stick x/y, `2, 5` left/right triggers | Sticks `-32767..32767` with positive y down, triggers `0..32767` |
+| 2 button | Bit index in [`Gamepads.Buttons`](../src/std/input/gamepads.puck) | `1` down, `0` up |
+| 3 key | Physical key position, using evdev `KEY_*` numbers below 256 on all systems | `1` down once per press, `0` up |
+| 4 text | UTF-8 byte count `1..4` | One Unicode scalar encoded in UTF-8 in memory order, unused bytes zero |
+| 5 pointer or wheel | `0` client position, `1` vertical wheel, `2` horizontal wheel, `3` relative motion with exclusive mouse access (§8) | Signed coordinates, x in the low 16 bits and y in the high 16 bits, or signed wheel delta with 120 units per step |
 | 6 pointer button | `1` left, `2` right, `3` middle, `4` X1, `5` X2, up to 16 | `1` down, `0` up |
-| 7 window | `1` size; `2` close; `3` it may not come back, so save now; `4` it has lost the keyboard, so let everything go | `width × 2^16 + height`; `0`; `1`; `0` |
-| 8 gamepad | its family ([`GamepadModels`](../src/std/input/gamepadmodels.puck)) | `1` it is there, `0` it has left |
-| 9 contact | number `0..5`, sort `6..9` (1 mouse, 2 finger, 3 pen, 4 right touchpad, 5 left one), phase `10..11` (begins, moves, ends, is taken away) | x low 16 and y high 16, in client pixels, or in 1/65,535 of a touchpad from its upper left corner on |
-| 10 force | that of the contact which comes next | up to 65,535 |
-| 11 motion | `0..4` | ten numbers of 16 bits in pairs: the turn since the last one around x, y and z in 1/2^18 of a turn, the pull along each in 1/4,096 g, and the pose as a quaternion in 1/32,767. X goes to the right, y up, z to the player. |
-| 12 power | 0 unknown, 1 battery, 2 charging, 3 charged, 4 plugged in and not charging | percent |
-| 13 composing | `0` begins anew; else as text | the byte of the caret; a scalar of what an input method has not decided |
-| 14 letter | the place of a key | the scalar that it writes on the layout of now |
+| 7 window | `1` resize, `2` close, `3` save now because the window might never resume, `4` lost keyboard focus, release all controls | Respectively `width × 2^16 + height`, `0`, `1`, `0` |
+| 8 gamepad | [Controller family](../src/std/input/gamepadmodels.puck) | `1` connected, `0` disconnected |
+| 9 contact | Contact number, kind and phase packed as described below | x in the low 16 bits and y in the high 16 bits, in client pixels or units of 1/65,535 of the touchpad's width and height from its upper left corner |
+| 10 force | Code of the contact that follows | Pressure up to 65,535 |
+| 11 motion | Pair index `0..4` | Two signed 16-bit components, as described below |
+| 12 power | `0` unknown, `1` battery, `2` charging, `3` charged, `4` plugged in without charging | Charge percentage |
+| 13 composing | `0` starts a new composition, other codes as for text | At code 0, byte offset of the caret. Otherwise, a scalar of the text the input method is still composing. |
+| 14 letter | Physical key position | Unicode scalar produced by that key on the current layout |
 
-### What each system gives
+**Contact codes.** Bits 0–5 hold the contact number. Bits 6–9 select
+mouse (1), finger (2), pen (3), right touchpad (4) or left touchpad (5).
+Bits 10–11 give the phase, from 0 to 3 in the order begin, move, end,
+cancel.
 
-| | Windows | Linux | A page |
+**Motion.** Read each pair low half first. The x-axis points right,
+y points up and z points toward the player. A quaternion is a
+four-component representation of orientation.
+
+| Code | Low 16 bits | High 16 bits |
+|---|---|---|
+| 0 | Rotation x | Rotation y |
+| 1 | Rotation z | Acceleration x |
+| 2 | Acceleration y | Acceleration z |
+| 3 | Quaternion x | Quaternion y |
+| 4 | Quaternion z | Quaternion w |
+
+Rotation measures the change since the previous sample in units of
+`2⁻¹⁸` turns. Acceleration uses units of 1/4,096 g. Quaternion components
+use units of 1/32,767.
+
+### Platform input drivers
+
+The platform layer opens the device and moves bytes. The
+[drivers](../src/std/input/drivers.puck) decode reports into events and
+prepare bytes to send back. They make no system calls. On Linux,
+[SteamInputs](../src/std/input/steaminputs.puck) selects a single input
+path for each controller and determines which commands Puck can send
+to a device managed by Steam.
+
+| Feature | Windows | Linux | Browser |
 |---|---|---|---|
-| DualSense and Edge, Switch Pro, Steam Controller, that of 2026 | HID | `hidraw` | what the browser maps |
-| Steam Deck | through Steam as an Xbox gamepad | `hidraw`; under Steam its gamepad and the motion of the raw reports | what the browser maps |
-| Xbox | XInput, and GameInput for the motors of the triggers | evdev | Gamepad interface |
-| other gamepads | those that speak XInput | those with `BTN_SOUTH` | those that are `standard` |
-| motion, touchpads, lights, trigger effects, battery | yes, with HID | yes, with `hidraw`; the battery also with evdev | none; the battery and the motion of a gamepad are not told |
-| rumble | yes | yes | `vibrationActuator`, with triggers in Chrome and Edge |
-| time of a press | the clock of the device, or 4 ms | the same, and the clock of the kernel for evdev | the time of the event, or 4 ms |
-| text | `WM_CHAR` | libxkbcommon with dead keys and the compose key | a field that nobody sees |
-| input methods | IMM32: what is not decided, and where the choices show | none (XIM and IBus are not spoken) | `composition*` |
-| letters of the layout | `MapVirtualKey` | libxkbcommon | Chrome and Edge |
-| fingers and pens | `WM_POINTER`, with force | fingers by XInput 2.2, without force | pointer events, with force |
+| DualSense and Edge, Switch Pro, Steam Controller (2015 and 2026) | Human Interface Device (HID) reports | `hidraw` | Browser mapping |
+| Steam Deck | Xbox gamepad through Steam | `hidraw`, or Steam's gamepad plus motion from raw reports | Browser mapping |
+| Xbox | XInput, plus GameInput for trigger motors | evdev | Gamepad API |
+| Other gamepads | XInput-compatible | Devices with `BTN_SOUTH` | Those that are `standard` |
+| Motion, touchpads, lights, trigger effects, battery | Through HID | Through `hidraw`, with battery also available through evdev | Unavailable |
+| Rumble | Yes | Yes | `vibrationActuator`, including triggers in Chrome and Edge |
+| Press timing | Device clock or 4 ms polling | As on Windows, plus the kernel clock for evdev | Event timestamp or 4 ms polling |
+| Text | `WM_CHAR` | libxkbcommon with dead keys and Compose | Hidden text field |
+| Input methods | IMM32 composition and candidate window placement | No XIM or IBus support | `composition*` events |
+| Letters on the current layout | `MapVirtualKey` | libxkbcommon | Chrome and Edge |
+| Finger and pen input | `WM_POINTER` with pressure | Fingers through XInput 2.2 without pressure | Pointer events with pressure |
 
-The [drivers](../src/std/input/drivers.puck) touch no system: bytes go in, events and bytes come out. A system layer opens
-devices and moves bytes. On Linux [one rule](../src/std/input/steaminputs.puck) says which of the ways to a controller is
-taken, so that each is there once, and what may be written to one that Steam has.
+For device trials, set `PUCK_INPUT` to a
+[scripted input file](../src/std/input/scripteddevices.puck) containing
+timed actions, or to `none` for no devices. The trial driver turns the
+actions into device reports. Either setting disables local player
+input. On Linux, `PUCK_DEVICES` names a directory to use in place of `/`
+for device discovery. It contains files in place of `/sys/class` entries
+and pipes in place of devices in `/dev`.
 
-For trials the variable `PUCK_INPUT` names a file that [plays all devices](../src/std/input/scripteddevices.puck) by the
-reports that real ones would send, or `none` for no device at all. Nothing that somebody does at the machine is heard then.
-On Linux `PUCK_DEVICES` names a folder that stands for `/` where devices are looked for, with files in the place of
-`/sys/class` and pipes in that of `/dev`.
+### Player input for each tick
 
-### What a tick gets
-
-A gamepad goes to the player who had it before if that place is free, else to the first free one of four. So a gamepad that
-sleeps and wakes finds its player. Each place is one local player, even without a device. The keyboard, the mouse, the
-screen and what is typed belong to the first one, who has a device once somebody uses them. With a window that one also has
-a seat for them before.
+There are four local player places. A returning gamepad gets its previous
+place if free, otherwise the first free place. A place still represents
+a player when no device is attached. The keyboard, mouse, screen and
+text input belong to the first player. Using them counts as having a
+device. In a window, that player can occupy a seat for keyboard input
+even before the first key press.
 Only recordings admit other seat types (`NOD03`).
 
-| Seat | What it is |
+| Seat record | Input for one tick |
 |---|---|
-| [`Gamepads.Gamepad`](../src/std/input/gamepads.puck) | A gamepad, whatever the player holds. For the first player the arrows and WASD are the left stick, the space bar, Enter, E and Q the buttons south, east, north and west, both Shift keys the shoulders, Z and C the triggers, Backspace and Escape the small buttons; a finger, or the mouse, is a stick around the place where it went down, a short tap is south and a second finger east. |
-| [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | All devices of the player as they are: keys, mouse, gamepad, fingers and pens, motion, the last eight presses with their time in the tick, a new letter of the layout, and which device the player took up. A finger still is a stick of its gamepad. |
-| [`Bindings.Given`](../src/std/input/bindings.puck) | What the player wants: up to 32 commands of the world by its table `commands` (§8), each with whether it is on, began or ended, and when in the tick it began. The first four can go in two directions. The recording has no key that somebody typed. |
-| [`TextInput.Text`](../src/std/input/textinput.puck) | What the first player writes, as text, and what an input method has not decided yet, as long as the world is `writing` (§8). No player sits there. |
-| [`Datagrams.Batch`](../src/std/datagrams.puck) | The datagrams that came (§9). No player sits there. |
+| [`Gamepads.Gamepad`](../src/std/input/gamepads.puck) | Sticks and buttons. The first player can also use the substitutes below. |
+| [`PlayerDevices.State`](../src/std/input/playerdevices.puck) | Keys, mouse, gamepad, fingers, pens, motion, the last eight presses with their time in the tick, a new letter from the keyboard layout and any change of active device. A finger still controls the virtual stick. |
+| [`Bindings.Given`](../src/std/input/bindings.puck) | Up to 32 commands mapped by the world's `commands` table (§8). Each reports whether it is active, began or ended, and when it began within the tick. The first four can express two-dimensional movement. This record stores commands without the original keystrokes. |
+| [`TextInput.Text`](../src/std/input/textinput.puck) | Committed text and text still being composed for the first player while `writing` is enabled (§8). No player occupies this seat. |
+| [`Datagrams.Batch`](../src/std/datagrams.puck) | Incoming datagrams (§9). No player occupies this seat. |
 
-The first three can also be `[T?; n]`, with one place for each of n players. A place without a player, or whose player has
-no device, gives `none`. A connected gamepad at rest is present. Omit the command of a single record that is all zeros, and
-that of optional ones if all are `none`. What went down since the last tick that took it counts, also if it is up again.
+The first three record types also support `[T?; n]` for `n` places. An
+empty place or a player without a device yields `none`. A connected
+gamepad at rest is present. Omit a command if the single record consists
+entirely of zeros, or if every element of the optional array is `none`.
+A press since the last tick that consumed input counts even if the player
+has already released the control.
 
-A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
-down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
-to be down, so Ctrl+S is no S. These times count in microseconds of the stream and not in ticks. When a world changes its
-table, all commands end, and what is still held goes on only if it says where something goes.
+**Gamepad substitutes for the first player**
 
-A program that is no world takes the same stream: it opens a window by [`Os`](../src/os/os.puck), gives its ring and its
-[requests](../src/std/input/inputrequests.puck) to `pump`, and reads `Connected` as the node does
-([`Devices`](../src/std/input/devices.puck)). [`Glyphs`](../src/std/input/glyphs.puck) has the word and the picture for a
-control on the device that the player holds.
+| Input | Gamepad control |
+|---|---|
+| Arrow keys or WASD | Left stick |
+| Space, Enter, E, Q | South, east, north, west buttons, respectively |
+| Left and right Shift | Corresponding shoulder buttons |
+| Z, C | Left and right triggers |
+| Backspace, Escape | Back and Start |
+| Finger or mouse drag | Stick centered where the drag began |
+| Short tap, second finger | South, east |
+
+**Bindings.** [`How`](../src/std/input/bindings.puck) selects an
+immediate press held until release (`held`), a short press (`tap`),
+a sustained press (`hold`), a second press (`double`) or a switch
+between on and off (`toggle`). Timing uses microseconds in the event
+stream, independent of the world's tick rate.
+
+If several bindings match one control, use those that require the most
+additional controls to be down. For example, Ctrl+S takes precedence
+over S alone. When the world changes its table, all commands end.
+Only held controls bound to directions can continue under the new table.
+
+Programs outside a world can use the same stream. Open a window through
+[`Os`](../src/os/os.puck), pass the ring and
+[`InputRequests`](../src/std/input/inputrequests.puck) to `pump`,
+and read [`Devices.Connected`](../src/std/input/devices.puck).
+[`Glyphs`](../src/std/input/glyphs.puck) supplies the name and icon for
+a control on the active device.
 
 ### Who has the focus
 
-A window can show several *parts*: worlds of the node, views of a program that is no world, and pictures of other
-programs. They are a tree. A chat in the corner of a world and a world in the corner of a chat are the same two parts after
-they have traded their places. One router per node ([`Focus`](../src/std/input/focus.puck), in `Connected.focus`) decides
-for all of them. It stands behind the ring and before every seat and every reader, so nothing goes around it.
+A window can contain a tree of **parts**. A part can be a world on this
+node, a program's view, the image of another program or an on-screen
+control. One [`Focus`](../src/std/input/focus.puck) router per node,
+in `Connected.focus`, sits between the event ring and all seats and
+readers.
 
-- Whoever draws the window calls `arrange` with the parts in the order in which they are drawn, the one in the main place
-  first: where each lies on what is around it, and which pixels its picture has. That is all it does for the router.
-  Reading back from the card is never needed: [`HitTests`](../src/std/input/hittests.puck) says in fixed point which pixel
-  of which part lies under a point.
-- Each player has the focus on one part at a time, with keyboard, gamepad, touch and text together. Players at one
-  window can have it on different ones.
-- The focus goes to another part by a press of the pointer on its picture, by a control of the player, or because the part
-  is not shown any more. A press beside every part gives it to the main place. No part can take it or ask for it.
+The drawing code calls `arrange` with the parts in drawing order, main
+part first. It supplies each part's position in its parent and the pixel
+dimensions of its picture. [`HitTests`](../src/std/input/hittests.puck)
+uses fixed-point arithmetic to find the part and pixel under a point
+without reading pixels back from the GPU.
 
-When the focus goes over, the part before gets neutral input from that tick on: a device at rest, or none if nobody holds
-one. The player keeps the place there. Its recording has that input, so a replay needs to know nothing of parts. The next
-part starts with nothing in it. What was held at that moment is let go for the one and does not count for the other until
-it is pressed anew, and a stick or a trigger counts again once it was near to its rest. The release of a key goes to nobody
-then.
+Each player has one focused part for keyboard, gamepad, touch and text
+together. Players sharing a window can focus different parts. Focus
+changes on a pointer press, a player control or the disappearance of
+the focused part. A press outside all parts selects the main part.
+A part cannot request or take focus.
 
-A part can ask for these by its exports (§8), or a view by its [`InputRequests`](../src/std/input/inputrequests.puck), and
-has them only while it has the focus: the pointer for itself, the motion of the gamepads, text with an input method, and
-what the gamepads do.
+**Changing focus.** From the tick of the change, the previous part gets
+neutral input. A connected device appears at rest, and an absent device
+remains absent. The player keeps the seat. The recording captures this
+neutral input, so replay doesn't need the window arrangement.
 
-These it can never get:
+The newly focused part starts with no held input. A control held across
+the change must be pressed again before it counts. Neither part receives
+its release. A stick or trigger must first return near its rest position.
+For example, holding a movement key while opening a chat doesn't send
+that held key to the chat.
 
-- the focus, or that a player does not get it back;
-- the controls of the player, below;
-- what is done on another part, or that there is one;
-- another program that is shown, if a world asks for that. Only a part that the player opened (`by_player`) can be one.
+**Limits on a part.** A focused part can request exclusive pointer
+access, gamepad motion, text input with an input method and device
+effects. Worlds use [exports](#8-device-requests-and-other-world-exports).
+Views use [`InputRequests`](../src/std/input/inputrequests.puck).
 
-The *controls of the player* are bound above all parts, on the keyboard, the buttons of a mouse and those of each gamepad,
-by a [table of the player](../src/std/input/focus.puck): `mute`, `deafen`, `talk`, `trade`, `arrange` and `back`, and 16
-more that a program can number. They work whoever has the focus. No part hears of a press or a release of them, also if the
-focus goes over in between. On a screen without keys a part of the sort `control` is one: pressed, it is that command, and
-the focus stays where it is. A control belongs to the player only while somebody answers its command (`answers`).
-Otherwise it is an ordinary one, so a world alone in its window has the button that would trade. Commands of the player
-go to the program that answers (`Devices.mine_of`) and never into a tick.
+No part can prevent the player from reclaiming focus, intercept a
+reserved player control or observe another part's input or presence.
+A world cannot open another program as a part. Only the player can
+authorize such a part (`by_player`).
 
-`back` returns the focus to the main place and the pointer from a part that has it for itself, which gets it again with the
-next press on it. `trade` lets the part with the focus, or the next one if the main one has it, change places with
-the main one, and gives the focus of all players to that. Both are done within the stream, so the next event goes to the
-right one. By default they are Ctrl+Alt+Escape, and Ctrl+Alt+Enter or a tap on the button with the sign of the maker.
+**Player controls.** The player's table binds `mute`, `deafen`, `talk`,
+`trade`, `arrange` and `back`, plus 16 program-defined commands. These
+bindings apply to keys, mouse buttons and gamepad buttons regardless
+of which part has focus. A command reserves a control only while a
+handler answers it (`answers`). For example, when a lone world has
+nothing to trade with, it receives the button normally.
 
-What lies under the pointer without having the focus is only for who draws it (`Devices.hover`), as is a wheel that turns
-over it. It never goes into a tick. A world that shows a picture on a surface of its own asks in its tick with
-`HitTests.on_surface` and a ray in fixed point.
+A reserved control's press and release never reach a part, even if
+focus changes between them. A part of kind `control` can provide the same
+command on a touchscreen without taking focus. Programs read their
+commands through `Devices.mine_of`. These commands never enter a tick.
 
-A player can sit in up to four worlds of the window, which the table below counts as different players: `slot` is
-`4 × n + the place at the machine` for the `n`th of these worlds. A place is given when the focus first comes there.
-[`puckc run --beside`](../src/puckc/README.md#playing-worlds) makes the first four worlds that run by themselves parts. The
-node shows the one in the main place, with its sound. It does not draw several at once.
+| Command | Default control | Effect |
+|---|---|---|
+| `back` | Ctrl+Alt+Escape | Return focus to the main part and release exclusive pointer access. The part can recapture the pointer on the next press on it. |
+| `trade` | Ctrl+Alt+Enter or tap the controller's logo button | Swap the focused part with the main part. If the main part has focus, swap with the next part. Give all players focus on the new main part. |
+
+The router applies these changes in event order, so the next event
+reaches the new focus. Only drawing code sees the pointer hovering
+over an unfocused part (`Devices.hover`) or a wheel event over it.
+Neither enters a tick. A world displaying a picture on its own surface
+can use `HitTests.on_surface` with a fixed-point ray during its tick.
+
+**Multiple worlds.** A local player can occupy seats in up to four
+worlds in one window. The player table treats them as distinct slots.
+In world `n`, numbered from zero, `slot = 4 × n + local player place`.
+The player receives a place when focus first reaches that world.
+
+[`puckc run --beside`](../src/puckc/README.md#playing-worlds) makes the
+first four standalone worlds parts. The node displays and plays audio
+from the main part alone.
 
 ### Where a player is
 
 A player keeps one seat place across device changes. Assign new players
 to free places in plan order in the first standalone world in
-[boot order](abi.md#entry-points). If full, wait for a place there.
-Other worlds receive players by transfer. The window follows slot 0,
-defaulting to that first world. A replay uses recorded players only and
-appears only in the absence of a standalone live world.
+[boot order](abi.md#entry-points). If it is full, wait for a place
+there. Other worlds receive players by transfer. The window follows
+slot 0, defaulting to that first world. A replay uses recorded players
+only and appears only in the absence of a standalone live world.
 
-`_world` stores one `u64` [mark](../src/node/players.puck) per [seat place](layout.md#6-the-world-arena).
+`_world` stores a `u64` [mark](../src/node/players.puck) for each
+[seat place](layout.md#6-the-world-arena). Zero means the place is
+empty. Otherwise use the following formula.
 
 ```
-mark = 256 × moves + 1 + slot, or zero for a place without a player
+mark = 256 × moves + 1 + slot
 ```
 
-Increment `moves` on assignment. After transfer or rollback, two worlds
-can claim one player. The larger mark wins. Clear the other in its next
-input. If no world claims the player, repeat initial assignment with
-`moves` one above the last known count.
+Increment `moves` on assignment. For example, slot 0 has mark 257
+after one assignment and 513 after two. After a transfer or rollback,
+two worlds might claim the same player. The greater mark wins. Clear
+the other claim in that world's next input. If no world claims the
+player, repeat initial assignment with `moves` one above the last known
+count.
 
-### Players who go over
+### Transferring a player between worlds
 
-`seat gamepads from enter` reserves one destination place `gamepads[who]` per asker.
+[`seat gamepads from enter`](../cases/seat.puck) reserves a destination
+place `gamepads[who]` for each asker. A world created by a `new` port
+ends as soon as it answers, so it cannot receive a player
+([`W017`](../cases/refused/W017-6.puck)).
 
-1. An asking world without a seat of the destination record type brings
-   nobody. Otherwise at least one such seat must match the port's place
-   count. A question at place `i` carries the player, if any, at place `i`
-   of the first matching seat.
+1. **Choose the player.** If the asking world has no seat of the
+   destination record type, the question carries no player. Otherwise
+   at least one seat of that type must match the port's place count. A question at place `i`
+   carries the player, if any, at place `i` of the first matching seat.
    The earliest open question at that place takes precedence.
-2. From the next tick until delivery, the asking world sees the device
-   at rest. A connected device supplies zeros. An absent device gives `none`.
-3. On `true` or a present `T?`, the deciding world sets the incremented mark
-   immediately and reads the device from its next tick. The asker loses it
-   on delivery. On `false` or `none`, the player stays with the asker.
+2. **Wait for delivery.** From the next tick until delivery, the asking
+   world sees the device at rest. A connected device supplies zeros.
+   An absent device gives `none`.
+3. **Apply the decision.** On `true` or a present `T?`, the deciding
+   world sets the incremented mark immediately and reads the device
+   from its next tick. The asker loses it on delivery. On `false` or
+   `none`, the player stays with the asker.
 
-The place stays occupied until another transfer. When all places are
-taken, the node answers `false` or `none` without calling the world.
+The destination place stays occupied until another transfer. When all
+places are taken, the node answers `false` or `none` without calling
+the world.
 
-## 8. What a world asks of the machine
+## 8. Device requests and other world exports
 
-The world in the window can ask for more than its picture, by [exports](lang.md#ports) with these names. The composer
-holds them to their types (`W018`), and the node reads them after each tick of that world.
+The node recognizes [exports](lang.md#ports) with the names below.
+The composer checks their types (`W018`). The node reads requests after
+each tick of the world in the window. Device effects also follow the
+players in other worlds.
 
 | Export | Type | Meaning |
 |---|---|---|
-| `sound` | `[i16x2; N]` | the samples of this tick for the left and the right loudspeaker. `N` times the rate of the world is their rate, 8,000 to 192,000 in a second. |
-| `mouse` | `bool` | whether the mouse is for the world alone: hidden, held in the window, and told by its motion. It takes a seat of [`PlayerDevices.State`](../src/std/input/playerdevices.puck) or `Bindings.Given`, and the focus. |
-| `commands` | `[Bindings.Bind; N]` | which control does what for a seat of [`Bindings.Given`](../src/std/input/bindings.puck). It is a part of the state, so binding anew is saved and replayed. |
-| `motion` | `bool` | whether the world asks how the gamepads are held. Without it a `PlayerDevices.State` says nothing of that. |
-| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | what the devices of its players do: motors, triggers that push back, lights, pulses of a touchpad. It goes on as long as the state says so, and ends 250 ms after the last tick. Each world does this for the players that it has. Without it a light shows whose gamepad it is. |
-| `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | whether somebody writes, and where the caret is. Only then an input method takes keys, and a phone shows its keyboard. |
-| `over` | `bool` | whether the game is over: the node saves and ends, as if the window was closed |
-| `datagrams` | [`Datagrams.Batch`](../src/std/datagrams.puck) | the datagrams that go out after this tick, and where the world wants to be reached (§9) |
-| `parting` | `[u8; N]` | what the world says last, as UTF-8 up to the first zero, with colors by `ESC [ ... m` if it wants. Not the node reads it but `puckc run`, which writes it to its terminal once the node has ended. |
+| `sound` | `[i16x2; N]` | Stereo samples for this tick, left channel first. The sample rate is `N × tick rate`, from 8,000 to 192,000 sample pairs per second. |
+| `mouse` | `bool` | Request exclusive mouse access. Hide the pointer, confine it to the window and report relative motion. Requires focus and a `PlayerDevices.State` or `Bindings.Given` seat. |
+| `commands` | `[Bindings.Bind; N]` | Map controls to commands for `Bindings.Given` seats. The table belongs to world state, so rebinding persists across saves and replay. |
+| `motion` | `bool` | Request gamepad motion and orientation. Without it, `PlayerDevices.State` omits that information. |
+| `haptics` | [`Haptics.Effects`](../src/std/input/haptics.puck), or `[Haptics.Effects; n]` for the places of its seat | Control motors, trigger resistance, lights and touchpad pulses for the world's players. Effects persist as requested and end 250 ms after the last tick. Without an effect, a light identifies the player. |
+| `writing` | [`TextInput.Writing`](../src/std/input/textinput.puck) | Enable text input and give the caret position. Only then can an input method receive keys or a phone display its keyboard. |
+| `over` | `bool` | End the game. The node saves and exits as if the window had closed. |
+| `datagrams` | [`Datagrams.Batch`](../src/std/datagrams.puck) | Specify where to receive datagrams and which ones to send after this tick (§9). |
+| `parting` | `[u8; N]` | Final UTF-8 message through the first zero byte, with optional `ESC [ ... m` color sequences. After the node exits, `puckc run` reads the message and writes it to the terminal. |
 
-The tick thread puts the samples into a ring of 16,384 ([`Stages`](../src/node/stages.puck)), and the sound thread takes
-them. Ticks go by the clock of the system and loudspeakers by their own, so it plays up to one part in 200 faster or
-slower. It goes by what is left in the ring once the device has all that it has room for, however much that takes at
-once: 8 to 16 ms are to be left just before the next tick. The device has another 25 ms ahead on Windows, 30 on Linux and
-80 in a page. If a tick is late, that shrinks before anything is heard: a tick can be about 15 ms late, or 8 for a device
-that takes 21 ms at once, and more in a page. From a tick to the loudspeaker a sample takes 45 to 60 ms, or 100 to 110
-in a page, and what the system adds. Without samples there is silence. Runs of a counted number of ticks and nodes
-without a window play nothing. What is heard never comes back into a tick.
+### Audio timing
+
+The tick thread writes stereo sample pairs into a
+[ring of 16,384 pairs](../src/node/stages.puck). The sound thread reads
+them. For example, 800 pairs per tick at 60 ticks per second supply
+48,000 pairs per second.
+
+The system clock schedules ticks and the audio device runs on its own
+clock. To keep the two in step, playback can speed up or slow down by
+up to one part in 200 (0.5%). The sound thread measures the samples
+remaining after filling all available space on the device. The target is
+8–16 ms of audio left in the ring just before the next tick.
+
+| Platform | Additional audio queued on the device | Typical tick-to-speaker delay, plus system latency |
+|---|---|---|
+| Windows | 25 ms | 45–60 ms |
+| Linux | 30 ms | 45–60 ms |
+| Browser | 80 ms | 100–110 ms |
+
+A late tick first consumes the reserve. A delay of about 15 ms can be
+inaudible, or about 8 ms for a device that takes 21 ms of audio at once.
+A browser can absorb a longer delay. Missing samples produce silence.
+Counted runs and nodes without a window play no audio. Playback timing
+never feeds back into simulation.
 
 ## 9. Datagrams between machines
 
-A world can send datagrams of up to 120 bytes to other machines and get theirs, 16 in a tick at most. They can get lost,
-come twice or out of order, and nobody proves who sent one, so a world treats them as untrusted. The world says in its
-`datagrams` at which UDP port it is to be reached, and whether by this machine alone. The node opens that port, and before a
-tick puts what came since the last one into the seat of the type `Datagrams.Batch`. So the datagrams are input like that of a
-player: a recording has them, and a replay sends and needs none.
+A **datagram** is a message sent as a unit. A world can send and receive
+up to 16 datagrams per tick, each with up to 120 payload bytes. Treat
+received messages as untrusted. They can be lost, duplicated or delivered
+out of order, and the sender's identity is unauthenticated.
 
-Only the world in the window can do this, or without a window the one that would be in it, and only if the node was
-started with `--network` ([`puckc run --network`](../src/puckc/README.md#playing-worlds), the flag 4 of the [boot record](../src/std/contracts/boots.puck)).
-A page has no UDP. There the server of the page [carries the datagrams](web.md#10-datagrams).
+The world's `datagrams` export specifies a UDP port and whether to accept
+traffic only from the local machine. The node opens that port. Before
+each tick it copies incoming messages since the previous tick into the
+[`Datagrams.Batch`](../src/std/datagrams.puck) seat. A recording
+includes these messages, and a replay sends and needs none.
+
+Only the world in the window can use this interface. Without a window,
+the same rule applies to the world that would be displayed. Start the node
+with [`--network`](../src/puckc/README.md#playing-worlds) to enable it
+(flag 4 in the [boot record](../src/std/contracts/boots.puck)).
+Browsers have no UDP interface. The [page server](web.md#10-datagrams)
+carries datagrams for them.
