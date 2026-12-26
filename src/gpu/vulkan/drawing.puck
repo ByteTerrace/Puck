@@ -124,7 +124,7 @@ export enum Outcome {
   ready
   absent                         // Store returned null.
   spills                         // FRM02: driver reported shader register spilling.
-  truncated                      // FRM04: program bytes shorter than header or pass table.
+  truncated                      // Program bytes shorter than header or pass table.
   not_a_program                  // FRM05: invalid magic, version, target, or pass field.
   unsupported                    // More than 16 passes.
   refused                        // Missing shader object, pipeline creation error, or allocation failure.

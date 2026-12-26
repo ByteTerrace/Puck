@@ -9,6 +9,7 @@ import Checking
 import Interfaces
 import Lists
 import Spans
+import Types
 import Views
 
 /// How many buffers of a function are told apart, of its own and of its parameters.
@@ -98,6 +99,24 @@ export positional fn is_source(c: &Checking.Checking, type: u32) -> bool {
     if k >= length(all) or c.text(all[k].name) != members[k] or all[k].type != c.plain(.ptr) { return false }
   }
   return true
+}
+
+/// What a source says of a block that moved as it grew: that it stays in its old place as it was, or that others can
+/// get that.
+export enum Says: u8 { nothing = 0 keeps = 1 frees = 2 }
+
+/// What the member [one], which is a source, says in what it begins with.
+export positional fn begins(c: &Checking.Checking, one: Types.Part) -> Says {
+  if one.start == 0 { return .nothing }
+  let said = c.text(one.start)
+  let own = c.members(one.type)
+  var made: Says = .nothing
+  for k in 0..length(own) {
+    if (said[16 * k] else 0) == 0 { continue }
+    if c.text(own[k].name) == "frees" { return .frees }
+    if c.text(own[k].name) == "keeps" { made = .keeps }
+  }
+  return made
 }
 
 // ---- What a function keeps

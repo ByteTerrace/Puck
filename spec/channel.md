@@ -6,7 +6,9 @@ Keep it on a trusted LAN. Clients verify object names and [signatures](release.m
 ## 1. Messages
 
 - Clients send `Host`. Header names ignore case. Lines end in CRLF and the blank line counts toward the 8 KiB
-  header limit (`431`, `CHN07`). Paths use lowercase hex digests (`404` otherwise). A wrong method gets `405` with `Allow`.
+  header limit (`431`, `CHN07`). A malformed first line (`CHN02`) or header
+  line (`CHN03`) gets `400`. Paths use lowercase hex digests, and an unknown one gets `404` (`CHN05`). A wrong method gets
+  `405` with `Allow` (`CHN06`).
 - Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
   A missing required or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
 - The server refuses bodies over 1 MiB for manifests, associations and reports or 4 GiB by default for object uploads

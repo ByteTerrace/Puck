@@ -167,6 +167,23 @@ export positional fn made_again(c: &Checking.Checking, node: u32, by: u32, name:
   b.more(end.start, end.end, "\nplace: Each turn makes it again here")
 }
 
+/// Tells that a source gets a function that resizes at [node], and nothing says what that does with the old place of a
+/// block. If it [is_put] into a source that is there, the member of the struct around has to say it.
+export positional fn silent_source(c: &Checking.Checking, node: u32, is_put: bool) {
+  if not c.fault(node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .E019,
+    at.start,
+    at.end,
+    if is_put
+        then "This source can resize a block, and its struct does not say what becomes of the old place\nhelp: Say it in what the member begins with: `source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)` where others can get that place, or `keeps = true` where it stays as it was."
+        else "This source can resize a block and does not say what becomes of the old place\nhelp: Write `keeps = true` if the block stays there as it was, as in an arena, or `frees = true` if others can get that place, as in a heap.",
+    "",
+    "",
+  )
+}
+
 /// Tells that the clause [node] names nothing that memory can be given back of, or no number, by its word at [word].
 export positional fn ends_nothing(c: &Checking.Checking, node: u32, word: u32) {
   let at = c.tree.span(node)

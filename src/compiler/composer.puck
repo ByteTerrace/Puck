@@ -931,7 +931,7 @@ positional fn place(w: &Work) {
 
 // ---- What the world shows
 
-// Operations of a frame for each pass (`spec/budget.md` §4).
+// Operations of a frame for each pass (`spec/budget.md` §2).
 const pass_operations: u64 = 5
 // The bits of 1 as a `float32`: a colour through which nothing is seen.
 const opaque: u32 = 0x3f800000

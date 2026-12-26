@@ -1,8 +1,7 @@
 /// The cases on which spec/best.txt timed each function of std, as `workload` blocks: one function a row, whose
-/// parameters are the fields its probe reads at the probe's types and whose body is the probe's own
-/// (design/best/steam/probes.py, branch best-known), and a block that draws what the probe's case maker drew. Its copy
-/// is the source the machines ran, compiled as today, so prices/measured prices it on their cases. Not std: the blocks
-/// say what the probes drew, not what callers give.
+/// parameters are the fields its probe reads at the probe's types and whose body is the probe's own, and a block that
+/// draws what the probe's case maker drew. Its copy is the source the machines ran, compiled as today, so
+/// prices/measured prices it on their cases. Not std: the blocks say what the probes drew, not what callers give.
 module Best
 
 import Angles

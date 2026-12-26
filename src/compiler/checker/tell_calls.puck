@@ -68,7 +68,7 @@ export positional fn choices(c: &Checking.Checking, part: u32, why: Problem) {
   let b = &c.told.book
   let words: [u8] = match why {
     list {
-      "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`."
+      "`{a}` is neither a numeric type nor a group of them\nhelp: The groups are `integer`, `signed`, `unsigned`, `fractional` and `number`. For a type of any kind, write `any` or `zeroed` alone."
     }
     repeated { "A type occurs twice in the same `where` clause" }
     group { "A type group must stand alone in `where`" }
