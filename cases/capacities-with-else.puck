@@ -64,3 +64,10 @@ example {
   not same_sheets(a = sheet, b = other)
   not same_rows(a = rows, b = more) and same_rows(a = rows[0..2], b = more[0..2])
 }
+
+// The number that a type takes is known in a call that is measured too.
+fn blank(of: &Row(N), at: u32, count: u32) where N in 1..=700 where at + count <= N {
+  for i in 0..count { of.of[at + i] = 0 }
+}
+
+workload(at: u32 in 0..300, count: u32 in 0..=200) { blank(of = &stack(Row(500)), at = at, count = count) }

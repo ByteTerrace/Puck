@@ -12,6 +12,7 @@ module Claims
 import Witnesses
 import Bounds
 import Amounts
+import Capacities
 import Checking
 import Edges
 import Elses
@@ -344,9 +345,17 @@ positional fn fill(
 }
 
 /// What the function that says [all] asks of the parameters [drawn], a bit for each, as a function asks it that has
-/// only those. Of the others [settled] has the numbers that are known. What it asks of the rest its own call proves.
-export positional fn asked_of(c: &Checking.Checking, all: Spans.Span, drawn: u64, settled: [i256?; 64]) -> Spans.Span {
+/// only those. Of the others [settled] has the numbers that are known, and [with] those that types take. What it asks of
+/// the rest its own call proves.
+export positional fn asked_of(
+  c: &Checking.Checking,
+  all: Spans.Span,
+  drawn: u64,
+  settled: [i256?; 64],
+  with: u32,
+) -> Spans.Span {
   let from = c.claims.count
+  let types = &c.types[0] else { return Spans.Span() }
   for nth in 0..all.count {
     let one = c.claims.get(all.at + nth) else { break }
     let own = stack(Checking.Claim(plus = one.plus, said = one.said))
@@ -360,7 +369,10 @@ export positional fn asked_of(c: &Checking.Checking, all: Spans.Span, drawn: u64
         sat(names += 1)
         continue
       }
-      let number: i256? = settled[name.of] else none
+      var number: i256? = settled[name.of] else none
+      if let open = types.types(with)[capacity_of(name)] {
+        if let count = Capacities.known(&c, open) { number = i256(count) }
+      }
       if let known = number { own.plus = own.plus + known * name.times else own.plus } else { is_all = false }
     }
     if is_all and names > 0 { c.kept.push(&c.claims, own) }
