@@ -741,6 +741,43 @@ const lines: [Line] = [
     "                                          Time both sides of each line that prices --weave --each --json"
   ),
   ("measure", false, "                                          wrote, and print JSON Lines."),
+  ("measure", false, "puckc measure --judge <run>... [--against <run>...] [--share <percent>] [--json]"),
+  (
+    "measure",
+    false,
+    "                                          Tell by several runs which side takes less: files that --decisions"
+  ),
+  (
+    "measure",
+    false,
+    "                                          printed, or those of --json from before and, behind --against, as"
+  ),
+  (
+    "measure",
+    false,
+    "                                          many from after a change. All questions are judged together, so"
+  ),
+  (
+    "measure",
+    false,
+    "                                          that no more than so many percent (5) of the answers are chance."
+  ),
+  ("measure", false, "puckc measure --fit <run>..."),
+  (
+    "measure",
+    false,
+    "                                          Tell by files of --json, from Linux on the processor that the model is"
+  ),
+  (
+    "measure",
+    false,
+    "                                          of, how many cycles it lacks for each wrong guess, each line waited"
+  ),
+  (
+    "measure",
+    false,
+    "                                          for, each load held up and each call, and which rows it leaves far off."
+  ),
   ("facts", true, "puckc facts [\"<condition>\"] [--by <column>] [--sizes] [--upper] [<path>...] [--most n]"),
   (
     "facts",

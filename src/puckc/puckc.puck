@@ -9,7 +9,9 @@ import Cpu
 import Editing
 import Explaining
 import Finding
+import Fitting
 import Formats
+import Judging
 import Keeping
 import LinkChecks
 import Linking
@@ -126,6 +128,8 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "uses" { return Using.uses(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "prices" { return Prices.prices(&m, rest) }
+  if word == "measure" and any(for one in rest { one.text == "--judge" }) { return Judging.judge(&m, rest) }
+  if word == "measure" and any(for one in rest { one.text == "--fit" }) { return Fitting.fit(&m, rest) }
   if word == "measure" { return Measuring.measure(&m, rest) }
   if word == "facts" { return Ranked.facts(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }

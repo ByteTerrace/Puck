@@ -286,8 +286,26 @@ time is that of a processor that knows them.
 
 `--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
 whatever the inliner's limits say, with the names that `puckc prices --weave --each` prints. `--decisions <file>` times
-both for each line of such a file, one right after the other, and prints a line of JSON for each. Run it three times,
-with another `--seed` each, and take two sides for different only if they are further apart than the runs of either.
+both for each line of such a file, one right after the other, and prints a line of JSON for each.
+
+`--judge <run>...` says of several such files, each of a run with another `--seed`, which side takes less. With
+`--against <run>...` it takes as many files of `--json` from either side of a change, such as those of two compilers.
+Take four runs a side: these find nearly all sides that are five times as far apart as a run is from the next. Three
+miss about a third of them where few of the questions differ, and find them where most do. For each question, a row in one of its two loops, [`Samples.chance`](../std/maths/samples.puck) says how often
+chance alone would have the means so far apart. A single question passes that at 5 in 100 for the same code on both
+sides, as do two rows of three numbers that do not overlap and whose means lie further apart than either is wide: of a
+hundred rows about five say something that is not so. So the questions are judged together, and of all answers no
+more than `--share` percent (5) are chance in the mean. What differs by less than 0.9 cycles or a hundredth is told as too
+little. Runs that share what goes wrong, such as a machine that something else uses in all runs of one side, look like a
+difference: take the runs of both sides in turns.
+
+`--fit <run>...` takes files of `--json` from Linux on a processor that the model is of, and says what the clock has
+beside the model for each wrong guess, each line that a call waited for, each load that a store held up and each call,
+with how far that may be off. [Fits](../std/maths/fits.puck) works it out so that a few rows that are wrong by themselves
+do not pull it along, and lists these. It takes 50 rows at least, and better some hundred that differ in what they do:
+
+    for s in 1 2 3 4; do puckc measure src/std --json --seed $s > run$s.json; done
+    puckc measure --fit run1.json run2.json run3.json run4.json
 
 `--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
