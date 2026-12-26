@@ -229,8 +229,8 @@ struct State {
   ended: u64
   took: Lists.List(u32)   // For each thing that was taken the row that did it, or that of a loop if that was in a turn before.
   overs: Lists.List(u32)  // For each of [Work.overs] the last row that did it, or 0.
-  // For each thing that was taken those that it was asked for in place of, and those before them: it may lie where
-  // they do ([kin]).
+  // For each thing its family, or 0: the things that may lie where one another do, since one was asked for in place of
+  // another ([bind]).
   grew: Lists.List(u64)
   ran: u32                // The last row in which a block that the function was given may have run, or 0.
   id: u32
@@ -310,6 +310,7 @@ struct Work {
   names: Lists.List(Checking.Spot)  // Where the block with each number is shown first,
   named: Lists.List(u32)           // and the things that have such a number.
   took: Lists.List(Block)          // What the call at hand takes,
+  took_ends: [ChainEnds; took_chains]  // by the numbers of the blocks,
   took_all: u64                    // the things that the first [took_some] of these are,
   took_some: u32
   ends: Lists.List(Ended)          // and what it ends, as far as it reads something behind that,
@@ -382,6 +383,7 @@ struct Work {
   called: Lists.List(Called)
   elem: Elem                       // The element that is stored to now, or none.
   only_back: bool                  // Whether what is put now counts only where it lay there before ([puts_back]).
+  owns: u64                        // The things that the function has itself.
   gap: Checking.Gap
 }
 
@@ -642,6 +644,7 @@ positional fn number(c: &Checking.Checking, w: &Work, one: Thing) -> u32 {
   put(&c, &w.things, one)
   w.slots[slot] = at + 1 else { return rest }
   if one.sort == .part { w.parts = w.sets.both(w.parts, bit(at)) }
+  if one.sort == .own { w.owns = w.sets.both(w.owns, bit(at)) }
   if one.sort == .taken {
     if let own = &w.things.used()[at] { own.sibling = w.takers[one.of] else 0 }
     w.takers[one.of] = at + 1 else { return rest }
@@ -2045,10 +2048,9 @@ positional fn meet(c: &Checking.Checking, w: &Work, to: &State, from: &State, wh
   }
   for k in 0..from.grew.count {
     let one = from.grew.get(k) else 0
-    let own = to.grew.get(k) else 0
-    if w.sets.is_in(one, own) { continue }
-    set_grew(&c, &to, k, w.sets.both(own, one))
-    more = true
+    if one == (to.grew.get(k) else 0) or one == 0 { continue }
+    let is_more = bind(&c, &w, &to, one)
+    more = more or is_more
   }
   for k in 0..max(to.overs.count, from.overs.count) {
     let own = to.overs.get(k) else 0
@@ -2176,42 +2178,57 @@ positional fn set_row(c: &Checking.Checking, to: &Lists.List(u32), k: u32, at: u
   let _ = to.set(index = k, item = at)
 }
 
-positional fn set_grew(c: &Checking.Checking, s: &State, k: u32, set: u64) {
-  for _ in s.grew.count..max(s.grew.count, sat(k + 1)) { put(&c, &s.grew, 0) }
-  let _ = s.grew.set(index = k, item = set)
+// Has the things [set] be kin in [s], with all that one of them is kin to. Returns whether that is new.
+positional fn bind(c: &Checking.Checking, w: &Work, s: &State, set: u64) -> bool {
+  if set == 0 or PlaceSets.alone(set) { return false }
+  let start = stack(PlaceSets.walk(set))
+  if w.sets.next(&start) and w.sets.is_in(set, s.grew.get(start.at) else 0) { return false }
+  have_family(&c, &w, &s, families_of(&w, &s, set))
+  return true
 }
 
-// Notes in [s] that the thing [made] was asked for in place of [had], and so of all that these were asked for in place
-// of. A buffer of the function is none of them: no source has that to give.
-positional fn grow(c: &Checking.Checking, w: &Work, s: &State, made: u32, had: u64) {
-  var all: u64 = 0
-  let left = stack(PlaceSets.walk(known(&w, whole(&w, had))))
+// Has each of the things [set] have these as its family in [s], or none if it is alone.
+positional fn have_family(c: &Checking.Checking, w: &Work, s: &State, set: u64) {
+  let left = stack(PlaceSets.walk(set))
   while w.sets.next(&left) bound nowhere {
-    if left.at == made or w.thing(left.at).sort == .own { continue }
-    all = w.sets.both(all, w.sets.both(bit(left.at), s.grew.get(left.at) else 0))
+    for _ in s.grew.count..max(s.grew.count, sat(left.at + 1)) { put(&c, &s.grew, 0) }
+    let _ = s.grew.set(index = left.at, item = if PlaceSets.alone(set) then 0 else set)
   }
-  all = w.sets.without(all, bit(made))
-  if all != 0 or (s.grew.get(made) else 0) != 0 { set_grew(&c, &s, made, all) }
+}
+
+// [set] and the families of these things in [s].
+positional fn families_of(w: &Work, s: &State, set: u64) -> u64 {
+  var all = set
+  let left = stack(PlaceSets.walk(set))
+  while w.sets.next(&left) bound nowhere {
+    let one = s.grew.get(left.at) else 0
+    if one == 0 { continue }
+    all = w.sets.both(all, one)
+    // The others of the family say the same.
+    left = PlaceSets.walk(w.sets.without(left.set, one))
+  }
+  return all
+}
+
+// Notes that one of the things [made] was asked for in place of [had]. A buffer of the function is none of them: no
+// source has that to give.
+positional fn grow(c: &Checking.Checking, w: &Work, made: u64, had: u64) {
+  let _ = bind(&c, &w, &w.now, w.sets.without(w.sets.both(known(&w, whole(&w, had)), made), w.owns))
+}
+
+// Has the thing [made] be kin to nothing any more.
+positional fn leave_kin(c: &Checking.Checking, w: &Work, made: u32) {
+  let family = w.now.grew.get(made) else 0
+  if family == 0 { return }
+  have_family(&c, &w, &w.now, w.sets.without(family, bit(made)))
+  have_family(&c, &w, &w.now, bit(made))
 }
 
 // [set] and all that may lie where some of that does: what it was asked for in place of, and what was asked for in place
 // of it. An arena has the longer block where the shorter one was, so what takes back the end of the one, or all of it,
 // takes it from views of the other too.
 positional fn kin(w: &Work, set: u64) -> u64 {
-  var all = set
-  var grows = w.now.grew.count != 0
-  while grows bound nowhere {
-    grows = false
-    for k in 0..w.now.grew.count {
-      let from = w.now.grew.get(k) else 0
-      if from == 0 or not (w.sets.has(all, k) or w.sets.overlap(all, from)) { continue }
-      let more = w.sets.both(from, bit(k))
-      if w.sets.is_in(more, all) { continue }
-      all = w.sets.both(all, more)
-      grows = true
-    }
-  }
-  return all
+  return if w.now.grew.count == 0 then set else families_of(&w, &w.now, set)
 }
 
 // Whether the thing [k], which was taken, was there before the row [since], where a mark was made. What a loop did in
@@ -4071,7 +4088,45 @@ struct Put {
 
 // The things that the block with the number [name] is of the call at hand: for the struct [only] of those that it is
 // handed if that is not [nowhere].
-struct Block { name: u32 set: u64 only: u32 = nowhere }
+struct Block { name: u32 set: u64 only: u32 = nowhere next: u32 = 0 }
+
+// How many chains the blocks that a call takes lie in, by the last bits of their numbers.
+const took_chains: u32 = 256
+
+// The first block of a chain and its last one, each one more than its index, or 0.
+struct ChainEnds { first: u32 = 0 last: u32 = 0 }
+
+// Has the call at hand have taken nothing yet.
+positional fn take_none(w: &Work) {
+  for one in w.took.used() { w.took_ends[one.name % took_chains] = ChainEnds() }
+  w.took.clear()
+  w.took_all = 0
+  w.took_some = 0
+}
+
+positional fn note_took(c: &Checking.Checking, w: &Work, one: Block) {
+  let at = w.took.count
+  put(&c, &w.took, one)
+  let ends = &w.took_ends[one.name % took_chains]
+  if ends.last == 0 {
+    ends.first = sat(at + 1)
+  } else if let before = &w.took.used()[ends.last - 1] {
+    before.next = sat(at + 1)
+  }
+  ends.last = sat(at + 1)
+}
+
+// The things that the block with the number [name] is of the call at hand.
+positional fn all_took(w: &Work, name: u32) -> u64 {
+  var all: u64 = 0
+  var next = w.took_ends[name % took_chains].first
+  while next != 0 bound nowhere {
+    let one = w.took.get(next - 1) else { break }
+    next = one.next
+    if one.name == name { all = w.sets.both(all, one.set) }
+  }
+  return all
+}
 
 // What the call at hand ends by the row for [does], [into], [ended] and [when]: what was taken from [pools], the things
 // [gone], and what the views at the places [shown] show. Callers of this function know it by [nears].
@@ -4181,9 +4236,7 @@ positional fn is_same_state(a: &State, b: &State) -> bool {
 // Does what the call of the function [by] does with memory.
 positional fn called(c: &Checking.Checking, w: &Work, by: u32) {
   let own = c.functions.get(by) else { return }
-  w.took.clear()
-  w.took_all = 0
-  w.took_some = 0
+  take_none(&w)
   w.is_aged = false
   w.ends.clear()
   if w.found.count() != 0 { w.found.clear() }
@@ -4585,21 +4638,13 @@ positional fn grow_all(c: &Checking.Checking, w: &Work) {
   for k in 0..w.grows.count {
     let first = w.grows.get(k) else { break }
     if any(for one in (w.grows.used()[0..k] else []) { one.name == first.name }) { continue }
-    // All that it was asked for in place of at once: in a ring each block can be kin to each other one.
+    // All that it was asked for in place of at once: a ring of functions tells of each block that a list may have.
     var had: u64 = 0
     for one in (w.grows.used()[k..] else []) {
       if one.name != first.name { continue }
-      had = w.sets.both(had, one.set)
-      for x in w.took.used() { if x.name == one.of { had = w.sets.both(had, x.set) } }
+      had = w.sets.both(had, if one.of == nowhere then one.set else all_took(&w, one.of))
     }
-    for x in w.took.used() {
-      if x.name != first.name { continue }
-      let made = stack(PlaceSets.walk(known(&w, x.set)))
-      while w.sets.next(&made) bound nowhere {
-        let own = w.now.grew.get(made.at) else 0
-        grow(&c, &w, &w.now, made.at, w.sets.both(had, own))
-      }
-    }
+    grow(&c, &w, known(&w, all_took(&w, first.name)), had)
   }
 }
 
@@ -4987,7 +5032,7 @@ positional fn take_for(c: &Checking.Checking, w: &Work, from: u64, one: Checking
   let made = take_new(&c, &w, from, one.from.within)
   let_be(&c, &w, made, type_there(&c, &w, one.into), true)
   let set = bit(made)
-  put(&c, &w.took, Block(name = one.from.within, set = set, only = only))
+  note_took(&c, &w, Block(name = one.from.within, set = set, only = only))
   return Seen(set = set)
 }
 
@@ -5037,8 +5082,6 @@ positional fn age(c: &Checking.Checking, w: &Work) {
   if w.is_aged { return }
   w.is_aged = true
   var made: u64 = 0
-  var grown: u64 = 0
-  for one in w.now.grew.used() { grown = w.sets.both(grown, one) }
   var next = w.takers[w.at] else 0
   while next != 0 bound nowhere {
     let k = next - 1
@@ -5046,7 +5089,7 @@ positional fn age(c: &Checking.Checking, w: &Work) {
     next = one.sibling
     // One with an odd number is such a thing itself.
     if one.at % 2 != 0 or end_of(&w.now, k).at != 0 or (w.now.took.get(k) else 0) == 0 { continue }
-    if has_some(&w, k) or w.sets.has(w.shown, k) or w.sets.has(grown, k) { made = w.sets.both(made, bit(k)) }
+    if has_some(&w, k) or w.sets.has(w.shown, k) { made = w.sets.both(made, bit(k)) }
   }
   if made == 0 { return }
   if w.found.count() != 0 { w.found.clear() }
@@ -5070,10 +5113,17 @@ positional fn age(c: &Checking.Checking, w: &Work) {
     to.set = w.sets.both(w.sets.without(whole(&w, to.set), shown), olders_of(&c, &w, shown))
     aged = w.sets.both(aged, shown)
   }
-  for k in 0..w.now.grew.count {
-    let one = w.now.grew.get(k) else 0
-    let there = w.sets.common(one, made)
-    if there != 0 { set_grew(&c, &w.now, k, w.sets.both(w.sets.without(one, there), olders_of(&c, &w, there))) }
+  // What was taken in an earlier turn may be in another family already.
+  let moved = stack(PlaceSets.walk(if w.now.grew.count == 0 then 0 else made))
+  while w.sets.next(&moved) bound nowhere {
+    let family = w.now.grew.get(moved.at) else 0
+    if family == 0 { continue }
+    let there = w.sets.common(family, made)
+    let others = w.sets.without(family, made)
+    have_family(&c, &w, &w.now, others)
+    let gone = stack(PlaceSets.walk(there))
+    while w.sets.next(&gone) bound nowhere { let _ = w.now.grew.set(index = gone.at, item = 0) }
+    let _ = bind(&c, &w, &w.now, w.sets.both(others, olders_of(&c, &w, there)))
   }
   let had = stack(Lists.List(Cell))
   let left = stack(PlaceSets.walk(made))
@@ -5088,11 +5138,6 @@ positional fn age(c: &Checking.Checking, w: &Work) {
       put(&c, &had, one)
     }
     let older = older_of(&c, &w, k)
-    let grew = w.now.grew.get(k) else 0
-    if grew != 0 {
-      let all = w.sets.both(grew, w.now.grew.get(older) else 0)
-      set_grew(&c, &w.now, older, w.sets.without(all, bit(older)))
-    }
     empty(&w, k)
     for one in had.used() {
       if older != rest { add_to(&c, &w, older, one.at, Seen(set = one.set, at = one.far, over = one.over)) }
@@ -5121,13 +5166,10 @@ positional fn take_new(c: &Checking.Checking, w: &Work, from: u64, name: u32) ->
     }
     if end_of(&w.now, made).at != 0 {
       empty(&w, made)
-      for k in 0..w.now.grew.count {
-        let one = if k == made then 0 else w.sets.without(w.now.grew.get(k) else 0, bit(made))
-        let _ = w.now.grew.set(index = k, item = one)
-      }
     } else {
       age(&c, &w)
     }
+    leave_kin(&c, &w, made)
   }
   set_row(&c, &w.now.took, made, w.at)
   return made
@@ -5208,8 +5250,10 @@ positional fn put_at(
   from: Checking.Spot,
 ) {
   if into.key == Checking.block_key {
-    for k in 0..w.took.count {
-      let one = w.took.get(k) else { break }
+    var next = w.took_ends[into.within % took_chains].first
+    while next != 0 bound nowhere {
+      let one = w.took.get(next - 1) else { break }
+      next = one.next
       if only != nowhere and one.only != nowhere and one.only != only { continue }
       if one.name == into.within { put_in(&c, &w, Elem(), one.set, plus(into.at, by), seen, from) }
     }
@@ -6283,9 +6327,7 @@ positional fn run(c: &Checking.Checking, w: &Work, by: u32) {
   c.draft.code.room.push_all(&runs, w.runs.used())
   // What the function has put in place by then, of which the call before ended nothing.
   w.gone = 0
-  w.took.clear()
-  w.took_all = 0
-  w.took_some = 0
+  take_none(&w)
   w.is_aged = false
   let tells = told_here(&c, &w, by)
   let puts = stack(Lists.List(Put))
@@ -6624,13 +6666,10 @@ positional fn taken(c: &Checking.Checking, w: &Work, one: Checking.Flow) {
     use(&c, &w, one.by, 0, .through)
     // What lay there lies here now.
     let had = w.leads[one.by] else Lead()
-    grow(&c, &w, &w.now, made, had.set)
+    grow(&c, &w, bit(made), had.set)
     // What the turn before took here goes by another number since.
     let older = seek(&w, Thing(sort = .taken, of = w.at, at = 1, from = source))
-    if older != nowhere and w.sets.has(whole(&w, had.set), made) {
-      let more = w.sets.both(bit(older), w.now.grew.get(older) else 0)
-      set_grew(&c, &w.now, made, w.sets.without(w.sets.both(w.now.grew.get(made) else 0, more), bit(made)))
-    }
+    if older != nowhere and w.sets.has(whole(&w, had.set), made) { grow(&c, &w, bit(made), bit(older)) }
     let left = stack(PlaceSets.walk(known(&w, had.set)))
     while w.sets.next(&left) bound nowhere {
       let k = left.at
@@ -7050,12 +7089,16 @@ positional fn note_held(c: &Checking.Checking, w: &Work, during: bool) {
   note_grown(&c, &w, during)
 }
 
-// Notes for each block that has a number which others it was asked for in place of, as far as callers know these.
+// Notes of each family in which blocks have numbers which others are in it, as far as callers know these: of the first
+// one, for which that says all.
 positional fn note_grown(c: &Checking.Checking, w: &Work, during: bool) {
-  if w.now.grew.count == 0 { return }
-  for k in w.named.used() {
-    let into = Checking.Spot(key = Checking.block_key, within = w.thing(k).named)
-    let left = stack(PlaceSets.walk(w.now.grew.get(k) else 0))
+  var told: u64 = 0
+  for first in w.named.used() {
+    let family = w.now.grew.get(first) else 0
+    if family == 0 or w.sets.has(told, first) { continue }
+    told = w.sets.both(told, family)
+    let into = Checking.Spot(key = Checking.block_key, within = w.thing(first).named)
+    let left = stack(PlaceSets.walk(family))
     while w.sets.next(&left) bound nowhere {
       let one = w.thing(left.at)
       let from = if one.sort == .taken and one.named != nowhere
