@@ -16,6 +16,12 @@ const usual_cores: u32 = 8
 // tick follow each other within that. A range behind the step that ended the loop may go on for as long before it is stopped.
 const patience: u64 = 50000
 
+// Near the end of a loop a claim takes this part of a range, once only so many ranges are left for each thread. The loop
+// ends with its last range, and a core of a slower kind, or one that shares, takes twice as long for a whole one: the
+// caller of nightshift's loop waited 5 us for it on an i7-1255U, up to 13, and waits 1.7 so. A claim takes some 100 ns.
+const last_part: u64 = 4
+const last_ranges: u64 = 2
+
 // SHA-256 of the signature fn(ptr,u32,u32,u32,ptr)->u32 of split (spec/abi.md §4).
 const split_signature: [u8; 32] = [
   249, 94, 235, 73, 1, 5, 226, 211, 116, 6, 6, 191, 13, 176, 195, 131, 117, 29, 163, 228, 218, 195, 19, 72, 208, 152,
@@ -165,10 +171,14 @@ fn take_calls() {
 fn work(place: u32 in 0..places, thread: u64) {
   let l = &Loop(address(loop))
   while load(u64, address(first)) == nothing unbounded {
-    let from = atomic_add(u64, address(next), l.grain)
+    // Others may claim in between. Then this range is a whole one a little later than it should be, and still its own.
+    let left = sat(l.to - load(u64, address(next)))
+    let is_near = left <= (u64(l.helpers) + 1) * l.grain * last_ranges
+    let size = if is_near then max(l.grain / last_part, 1) else l.grain
+    let from = atomic_add(u64, address(next), size)
     if from >= l.to { return }
-    let to = min(wrap(from + l.grain), l.to)
-    let left = Faults.run(
+    let to = min(wrap(from + size), l.to)
+    let ended = Faults.run(
       place = place,
       thread = thread,
       target = l.body,
@@ -180,7 +190,7 @@ fn work(place: u32 in 0..places, thread: u64) {
       if by_fault { happened(event = wrap(from * 32 + 16 + place)) }
       return
     }
-    if left < to { happened(event = wrap(u64(left) * 32)) }
+    if ended < to { happened(event = wrap(u64(ended) * 32)) }
   }
 }
 
@@ -249,6 +259,8 @@ fn opened(word: ptr, last: u32) -> u32 {
         if load(u32, word) != last { break }
         rest()
       }
+      // With fewer processors than threads the one that comes to the loops may wait for this one.
+      Os.step_aside()
       continue
     }
     atomic_add(u32, asleep, 1)
