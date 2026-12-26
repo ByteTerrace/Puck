@@ -24,7 +24,9 @@ import Arenas
 import Backend
 import Cores
 import Costs
+import Instructions
 import Interpreter
+import Listing
 import Lists
 import Memory
 import Merged
@@ -71,7 +73,8 @@ export struct Side {
   /// they overlap ([Costs.overlapped]), without what the loop around nothing takes,
   usual: u64 = 0
   chained: u64 = 0       /// where each call waits for the one before,
-  longest: u64 = 0       /// and at the longest, in the first loop. The greatest number says that nobody knows.
+  longest: u64 = 0       /// and at the longest, in the first loop. The greatest number says that nobody knows,
+  why: [u8] = ""         /// and this then says why, of the first of the three that has none.
   bytes: u32 = 0         /// The bytes of its code.
 }
 
@@ -534,6 +537,46 @@ positional fn turn_of(b: &Bench, block: u32, longest: bool) -> u64 {
   return if b.cost.is_endless or b.cost.is_wrong then nobody else took
 }
 
+// Why the price model just had no price: the instruction that has none, with its bytes, or what else.
+positional fn trouble(c: &Costs.Cost, r: &Supplies.Supply) -> [u8] {
+  return if c.lacks != 0 then without_price(&r, c.text, sat(c.lacks - 1))
+      else if c.is_wrong then "the system gives no memory for the price model"
+      else "a loop or a call has no limit that anybody knows"
+}
+
+// Says that the instruction at [at] of [code] has no price.
+positional fn without_price(r: &Supplies.Supply, code: [u8], at: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  var end: u32 = sat(at + 1)
+  if let step = Instructions.read(code, at) {
+    end = step.next
+    r.push(&to, '`')
+    Listing.write(r = &r, to = &to, i = step, origin = at, name = "")
+    r.push_all(&to, "` (")
+  } else {
+    r.push_all(&to, "what no instruction begins with (")
+  }
+  for k in at..end bound 16 {
+    let byte = code[k] else { break }
+    if k > at { r.push(&to, ' ') }
+    r.push_all(&to, stack([hex_digits[byte >> 4], hex_digits[byte & 15]]))
+  }
+  r.push_all(&to, ") has no price")
+  return to.used()
+}
+
+const hex_digits: [u8; 16] = "0123456789ABCDEF"
+
+// rdpmc, and a byte that 64 bits have no instruction for.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  without_price(&r, [0x90, 0x0F, 0x33], 1) == "`rdpmc` (0F 33) has no price"
+  without_price(&r, [0x06], 0) == "what no instruction begins with (06) has no price"
+}
+
 /// Makes the code. What each side does for the [cases] says how its code usually goes, as a `workload` says it to the
 /// price model, and [took] gets the steps that the first side took for each case, as far as it has room. With
 /// [baseline] the code is that for every processor, also where this one has code of its own. Returns `false`, and tells
@@ -595,6 +638,7 @@ export positional fn make(
   // The clock takes off what the loop around nothing takes, and so do the prices.
   let around = (b.sides.get(b.asked) else Side()).flood
   let empty = b.turn_of(around, false)
+  let around_why = if empty == nobody then trouble(&b.cost, &room) else ""
   let empty_longest = b.turn_of(around, true)
   for k in 0..b.asked {
     var made = b.sides.get(k) else { break }
@@ -603,14 +647,20 @@ export positional fn make(
     made.longest = nobody
     if let place = b.cost.place_of(made.name) {
       let usual = b.turn_of(made.flood, false)
+      made.why = if usual == nobody then trouble(&b.cost, &room) else around_why
       if usual != nobody and empty != nobody { made.usual = sat(usual - empty) }
       let longest = b.turn_of(made.flood, true)
+      if longest == nobody and made.why == "" { made.why = trouble(&b.cost, &room) }
       if longest != nobody and empty_longest != nobody and made.usual != nobody {
         made.longest = max(made.usual, sat(longest - empty_longest))
       }
       b.cost.renew(elements = 0, turns = 0)
       let chained = b.cost.chained(place, words)
-      if not b.cost.is_endless and not b.cost.is_wrong { made.chained = chained }
+      if not b.cost.is_endless and not b.cost.is_wrong {
+        made.chained = chained
+      } else if made.why == "" {
+        made.why = trouble(&b.cost, &room)
+      }
       if let one = b.cost.placed[place] { made.bytes = wrap(u32(min(length(one.piece.bytes), 1 << 30))) }
     }
     let _ = b.sides.set(index = k, item = made)
