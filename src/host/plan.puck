@@ -1,4 +1,4 @@
-/// Minimal parser of a plan and its code table for the launcher (`spec/plan.md` §3, `spec/budget.md` §2): extracts code
+/// Minimal parser of a plan and its code table for the host (`spec/plan.md` §3, `spec/budget.md` §2): extracts code
 /// images, block offsets, and pool capacities.
 module Plan
 import PlanDigests

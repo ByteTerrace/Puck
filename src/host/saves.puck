@@ -1,4 +1,4 @@
-/// Updates the install record for trial launcher promotion, and the index of worlds for their checkpoints
+/// Updates the install record as a host on trial is promoted, and the index of worlds for their checkpoints
 /// (`spec/release.md` §4 and §5). This module is raw because save state and atomic handshake words are shared across
 /// threads.
 raw module Saves
@@ -21,7 +21,7 @@ struct State {
   works: ptr           // A Work for each world of the save under way.
   files: ptr           // [per_world] Files for each place of a world.
   told: bool           // True after a failed save log message until a later save succeeds.
-  trial: bool          // True when this launcher started as the record's trial.
+  trial: bool          // True when this host started as the record's trial.
   ready: bool
   promotion: u32
   lock: u32
@@ -31,7 +31,7 @@ cell state
 // The Installs.Round of the save under way.
 cell round
 
-// The trial launcher and release digest observed at startup; no other trial may be promoted by this process.
+// The trial host and release digest observed at startup; no other trial may be promoted by this process.
 struct Trying { host: [u8; 32] release: [u8; 32] }
 cell trying
 
@@ -84,8 +84,8 @@ export fn is_watched() -> bool {
   return flags & Boots.apart != 0 and flags & Boots.following == 0
 }
 
-/// Marks this launcher as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only
-/// that pair can be promoted later.
+/// Marks this host as the trial candidate recorded in [record]. Saves [record.trial] and [record.tried] so only that
+/// pair can be promoted later.
 export fn mark_trial(record: &Installs.Record) {
   State(address(state)).trial = true
   let mine = &Trying(address(trying))
@@ -93,8 +93,8 @@ export fn mark_trial(record: &Installs.Record) {
   mine.release = record.tried
 }
 
-/// Promotes a healthy trial launcher to active on a dedicated thread so the tick thread performs no file I/O. Runs at
-/// most once per process; if the thread fails to start, [settle] retries promotion at exit.
+/// Promotes a healthy trial host to active on a dedicated thread so the tick thread performs no file I/O. Runs at most
+/// once per process; if the thread fails to start, [settle] retries promotion at exit.
 export fn ready() {
   let s = &State(address(state))
   if not s.trial or s.ready { return }
@@ -115,7 +115,7 @@ fn promoter(given: ptr) -> u32 {
         atomic_exchange(u32, address(s.promotion), 0)
       } else {
         Installs.refuse_change(
-          consequence = "; this stub stays a trial until the record can be replaced, and tries again while it runs\n",
+          consequence = "; this host stays a trial until the record can be replaced, and tries again while it runs\n",
         )
       }
     }
@@ -154,7 +154,7 @@ export fn settle() {
   stop_promoter()
   lock_record()
   if atomic_exchange(u32, address(State(address(state)).promotion), 0) != 0 and not promote() {
-    Installs.refuse_change(consequence = "; this stub is still a trial, so the next launch runs the active stub\n")
+    Installs.refuse_change(consequence = "; this host is still a trial, so the next launch runs the active host\n")
   }
   unlock_record()
 }
@@ -170,7 +170,7 @@ fn promote() -> bool {
     if r.read() != .whole { return false }
     if not promote_once(r = &r, mine = &mine) { return true }
     let code = r.replace()
-    if code == .kept { Terminal.say_name(before = "promoted the trial stub ", name = r.active, after = "\n") }
+    if code == .kept { Terminal.say_name(before = "promoted the trial host ", name = r.active, after = "\n") }
     if code != .changed { return code == .kept }
   }
   return false

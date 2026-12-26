@@ -1447,7 +1447,7 @@ positional fn budget(w: &Work, id: u32) {
 const systems: [[u8]] = ["", "windows", "linux", "web"]
 // The most worlds, or plans on their way out, that a node can have.
 const most_limit: u64 = 65536
-// What the launcher calls, by the kinds of its numbers.
+// What the host calls, by the kinds of its numbers.
 const run = "run(host: Host, arena: ptr, boot: ptr) -> u32"
 const run_signature = "fn(ptr,ptr,ptr)->u32"
 
@@ -1461,7 +1461,7 @@ positional fn limit(w: &Work, which: u32 in 0..length(once)) -> u32 {
   return 0
 }
 
-// The number of the function that the launcher can call, among those of a module, or [Blueprints.none].
+// The number of the function that the host can call, among those of a module, or [Blueprints.none].
 positional fn runs(face: &Interfaces.Interface) -> u32 {
   return first_position(for f in face.functions where f.name == "run" and f.signature == run_signature)
       else Blueprints.none
@@ -1502,7 +1502,7 @@ positional fn entry(w: &Work) {
   var able = Blueprints.none
   for i in 0..length(known) { if able == Blueprints.none and runs(&known[i].face) != Blueprints.none { able = i } }
   let example = known[able].name else {
-    let say = "Node has no module exporting a valid `run` entry\nnote: The launcher invokes `{a}` at startup (`spec/abi.md` §1).\nhelp: Include a module exporting `{a}`."
+    let say = "Node has no module exporting a valid `run` entry\nnote: The host invokes `{a}` at startup (`spec/abi.md` §1).\nhelp: Include a module exporting `{a}`."
     if not w.whole { return }
     w.tell(.W010, whole, say, [run])
     w.more(w.tree.span(w.at), "\nplaceholder: ")
@@ -1531,7 +1531,7 @@ positional fn entry(w: &Work) {
   plan.entry = 1
   plan.run = runs(&of.face)
   if plan.run != Blueprints.none { return }
-  let say = "Entry module `{a}` must export `{b}`\nnote: The launcher invokes this function at startup (`spec/abi.md` §1).\nhelp: Use an entry module that exports `{b}`, such as `{c}()`.\nsuggestion: {c}()"
+  let say = "Entry module `{a}` must export `{b}`\nnote: The host invokes this function at startup (`spec/abi.md` §1).\nhelp: Use an entry module that exports `{b}`, such as `{c}()`.\nsuggestion: {c}()"
   w.tell(.W010, w.tree.span(id), say, [of.name, run, example])
 }
 
@@ -1578,7 +1578,7 @@ positional fn check_all(w: &Work, own: u32) {
   plan.entry = Blueprints.none
   plan.run = Blueprints.none
   if w.tree.kind(w.at) == .Node {
-    // Any module can have the function that the launcher calls.
+    // Any module can have the function that the host calls.
     for i in 0..length(known) { w.open(i) }
     w.node()
     return

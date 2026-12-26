@@ -1,8 +1,8 @@
-/// Launcher executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the selector. Reads the install
+/// Host executable (`spec/executables.md`, `spec/release.md` §4 and §5) invoked by the selector. Reads the install
 /// record, fetches updates, maps the node plan ([Map]), builds the host table and boot record, and invokes [run] with
-/// the host table, arena, and boot record. When [run] returns `1`, the launcher hot-swaps to the next node plan; the
-/// launcher itself exits with `2` so the selector restarts into a staged launcher. This module is raw because it enters
-/// mapped code and builds raw ABI structures.
+/// the host table, arena, and boot record. When [run] returns `1`, the host hot-swaps to the next node plan; the host
+/// itself exits with `2` so the selector restarts into a staged host. This module is raw because it enters mapped code
+/// and builds raw ABI structures.
 ///
 ///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--console] [--paused]
 ///       [--ticks <n>] [--frames <n>] [--cores <k>] [--end low] [--owner <bond>]
@@ -15,12 +15,12 @@
 /// plans that nobody signed, and is refused where a server is known or the selector started this program. --owner has
 /// the worlds saved and the run ended when the program that started this one is gone ([Os.follow_owner]), and that one
 /// can ask for the console later. --console opens it at once ([Endpoint]). With --paused no world ticks until the
-/// console says so. The selector adds --selected (launcher digest) and --trial for staged trial runs.
+/// console says so. The selector adds --selected (host digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
 /// Performs a first install (also invoked by the selector).
-raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, StoredHosts, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, Team, Terminal, Updates, Codes, ImageStamps
+raw module HostProgram takes Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Endpoint, Faults, FileAccess, FileErrors, Gates, Heads, Host, Identities, Installs, Map, Os, Pages, Pictures, Pool, Release, Replays, Root, Saves, StoreLocks, StorePaths, StoredHosts, Team, Terminal, Updates, Codes, ImageStamps
 import ChannelDownloads
 import FileAccess
 import Os
@@ -49,7 +49,7 @@ import Installs
 
 foreign puck { fn run(host: ptr, arena: ptr, boot: ptr) -> u32 }
 
-// Launcher exit codes; node exit codes pass through unchanged. elsewhere: all worlds locked by another process.
+// Host exit codes; node exit codes pass through unchanged. elsewhere: all worlds locked by another process.
 // unshown and unfit come from the node, with details in its last log line.
 enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfit = 5 }
 
@@ -116,7 +116,7 @@ fn first_install() -> u32 {
     return u32(Exit.refused)
   }
   ChannelDownloads.set_server(at = address(server))
-  let good = Terminal.enter(create = true, who = "the launcher's first install")
+  let good = Terminal.enter(create = true, who = "the host's first install")
       and Updates.install(channel = channel, own = own)
   return u32(if good then Exit.good else Exit.refused)
 }
@@ -251,10 +251,10 @@ struct Launch {
 
 // [unheard] is what the OS took no handler for ([Os.listen_quit]). Only here is there a log that can say it.
 fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
-  if not Terminal.enter(create = false, who = "the launcher") { return u32(Exit.refused) }
+  if not Terminal.enter(create = false, who = "the host") { return u32(Exit.refused) }
   if length(unheard) > 0 {
     let w = stack(Texts.Writer(to = stack([u8; 256])))
-    w.write("the system does not let the launcher hear ")
+    w.write("the system does not let the host hear ")
     w.write(unheard)
     w.write("\n")
     Terminal.note(text = w.shortened())
@@ -287,7 +287,7 @@ fn launch(asked: &Asked, trial: bool, unheard: [u8]) -> u32 {
     if r.trial != asked.selected or r.attempts == 0 { return u32(Exit.restart) }
     began(selected = asked.selected)
     Saves.mark_trial(record = &r)
-    // Run the trial's staged manifest rather than the active launcher's manifest.
+    // Run the trial's staged manifest rather than the active host's manifest.
     if not Views.is_zero(of = r.tried) {
       l.manifest = r.tried
       l.sequence = r.tried_sequence
@@ -581,7 +581,7 @@ fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
       Terminal.say_number(
         before = " and this process has ",
         number = arena_bytes,
-        after = " for it; restart the stub into that plan\n",
+        after = " for it; restart the host into that plan\n",
       )
       return u32(Exit.refused)
     }

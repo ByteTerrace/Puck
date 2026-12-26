@@ -1,4 +1,4 @@
-/// Linux platform layer for the launcher and selector via libc (mirrors `host/win/os.puck`). Paths and text are
+/// Linux platform layer for the host and selector via libc (mirrors `host/win/os.puck`). Paths and text are
 /// NUL-terminated UTF-8. File and socket handles encode `fd + 1` so `0` represents invalid/none. Raw module because OS
 /// calls take raw addresses.
 raw module Os
@@ -522,7 +522,7 @@ export fn own_path(to: &[u8; 1024]) -> [u8]? {
   return to[0..n]
 }
 
-/// Returns `none` on Linux because no launcher signature policy is enforced.
+/// Returns `none` on Linux because no host signature policy is enforced.
 export fn unfit_to_follow(path: ptr) -> u32? { return none }
 
 /// Returns the thread-local errno masked to 31 bits.

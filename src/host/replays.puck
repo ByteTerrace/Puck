@@ -1,6 +1,6 @@
 /// Reads the replays that a launch is to play (`spec/input.md` §10), checks them, and makes the entries of the boot
-/// record for their worlds. It checks all files before the launcher modifies the index. This module is raw because
-/// replays are accessed directly in pages of the system.
+/// record for their worlds. It checks all files before the host modifies the index. This module is raw because replays
+/// are accessed directly in pages of the system.
 raw module Replays
 import Boots
 import ChannelDownloads

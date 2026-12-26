@@ -1,8 +1,8 @@
 /// Reads and writes the install record and the index of worlds (`spec/release.md` §4). The install record tracks the
-/// active launcher and release. The index has an entry for each world, filed under the world whose question started it,
-/// so that a launch reads no more of it than it runs. Those of worlds that are asleep lie apart, and are read when a
-/// question wakes them. Only the selector and the launcher modify them, through this module. Each is stored twice, with
-/// a number and a trailing SHA-256 digest, and overwritten in place, one copy after the other, so an interrupted write
+/// active host and release. The index has an entry for each world, filed under the world whose question started it, so
+/// that a launch reads no more of it than it runs. Those of worlds that are asleep lie apart, and are read when a
+/// question wakes them. Only the selector and the host modify them, through this module. Each is stored twice, with a
+/// number and a trailing SHA-256 digest, and overwritten in place, one copy after the other, so an interrupted write
 /// damages at most one. The entries that a save changes are first moved into the store together, as one file, a
 /// [Round]. From then on they count, and whoever finds that file moves them into the index if the one who wrote it did
 /// not get to it. This module is raw because records are copied verbatim to and from disk.

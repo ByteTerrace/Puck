@@ -400,7 +400,7 @@ no samples of its own: the lines say where the code was written. What is not of 
 those that it waits for: look at what stands before it. The numbers of a few samples are chance. Of 100 there can as well
 have been 80 or 120.
 
-The [sampler](../host/win/sampler.puck) is in `puckc` and looks from outside, so the launcher, the node and the images are the
+The [sampler](../host/win/sampler.puck) is in `puckc` and looks from outside, so the host, the node and the images are the
 files of any other run, to the byte, and a run without it costs nothing more. On Windows it holds a thread that worked since
 the last look for some microseconds. On a computer with other work a look waits until that thread gets a processor, and
 the first lines say how many looks there were. On [Linux](../host/linux/sampler.puck) the kernel looks
@@ -410,8 +410,8 @@ Then `puckc` makes the code once more that was met, which comes out the same, to
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
-The launcher and the node come from the checkout above the current folder, or else above the program. The first
-line of a run names that folder and the digest of the launcher, so start each side of a comparison in its own.
+The host and the node come from the checkout above the current folder, or else above the program. The first
+line of a run names that folder and the digest of the host, so start each side of a comparison in its own.
 Use separate output directories for unrelated runs with the same world names.
 Resume from the checkpoint’s plan. On edits migrate from what the node
 [actually runs](running.puck). A refused field never enters the lineage
@@ -434,7 +434,7 @@ start and puts its IPv4 address in the place of that word in what `--text` gives
 `--replay <file>` has the players of a [replay](../../spec/input.md#10-replays) play the worlds from their first tick on
 (`--fresh`). It names each state that is not as the replay says, and exits with 1. With `--headless` it runs as fast as it
 computes. `--record` keeps what each world was given as a replay in bytes in the folder `saves` of the store, as an
-installed game does with its launcher. It needs the first tick too. `puckc replay` checks a replay, and makes one that
+installed game does with its host. It needs the first tick too. `puckc replay` checks a replay, and makes one that
 people read of the bytes:
 
     puckc run worlds/stroll --fresh --record
@@ -498,7 +498,7 @@ the library, [Shell](shell.puck), `src/host/faults.puck`, `src/host/gates.puck` 
     puckc page --serve
 
 writes `out/page` and gives it to browsers of this machine at `http://127.0.0.1:8080/` (`--port` takes another port)
-until Ctrl+C. The page has the worlds of the checkout, the launcher and this compiler as WebAssembly, and the sources
+until Ctrl+C. The page has the worlds of the checkout, the host and this compiler as WebAssembly, and the sources
 that an author needs. [Web](../../spec/web.md) says what the files are and what a browser has to have. `--made` writes
 nothing and serves what is there. Folders of worlds that are not under `worlds` can be named, such as
 `puckc page mine --serve`. Any server of files can show the folder, but without the two headers of the

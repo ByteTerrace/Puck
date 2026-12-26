@@ -1,5 +1,5 @@
-/// The table of the host, by which the launcher gives a node what it needs of the system (`spec/abi.md` §5). A function
-/// that takes a `host: Host` can call what stands there:
+/// The table by which the host gives a node what it needs of the system (`spec/abi.md` §5). A function that takes a
+/// `host: Host` can call what stands there:
 ///
 ///     let now = host.now_ns()    // %now_ns = load ptr, %host + 64
 ///                                // %r = callptr puck %now_ns() -> (u64)

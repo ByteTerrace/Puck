@@ -1,5 +1,5 @@
-/// The table of the host, by which the launcher gives a node what it needs of the system (`spec/abi.md` §5): its head,
-/// and what each entry is. The compiler makes the calls of a node from it, and the launcher fills it.
+/// The table by which the host gives a node what it needs of the system (`spec/abi.md` §5): its head, and what each
+/// entry is. The compiler makes the calls of a node from it, and the host fills it.
 ///
 /// A new entry gets a row in [entries] and a name in [Call]. The digest is that of the rows, so a node made for another
 /// table ends before it calls anything.
@@ -10,7 +10,7 @@ import Texts
 
 /// What stands before the addresses of the entries.
 export struct Head {
-  digest: [u8; 32]     /// what [digest] gives in the launcher
+  digest: [u8; 32]     /// what [digest] gives where the host was made
   version: u32
   platform: u32        /// 1 Windows, 2 Linux
   processor: u32       /// whom code is for here ([Processors.Processor])

@@ -17,7 +17,7 @@ const localhost: u32 = 0x7F000001
 export struct Node {
   link: HttpConnections.Connection
   is_open: bool
-  process: u32                       /// The number of the launcher.
+  process: u32                       /// The number of the host.
   opened: u64                        /// When the console was opened, in seconds since 1970.
   heard: [u8; Consoles.message_most]
 }

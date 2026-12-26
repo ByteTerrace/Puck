@@ -29,7 +29,7 @@ export enum Refusal: u32 {
   missing = 200
   /// Local store could not read or store a required object; inspect the failure that ContentStore recorded.
   store = 211
-  /// First-install manifest stub digest does not match the pinned launcher digest.
+  /// On a first install the manifest names another host than the pinned one.
   other_host = 230
   /// Head digest matches the manifest already installed.
   known = 255
@@ -41,7 +41,7 @@ export struct Manifest {
   parent: [u8; 32]
   /// Raw role and object lines listing artifacts required by the release.
   listed: [u8]
-  /// Launcher digest for this platform when [has_host] is `true`.
+  /// Host digest for this platform when [has_host] is `true`.
   host: [u8; 32] has_host: bool
   /// Signer certificate digest and the signed manifest prefix slice.
   signer: [u8; 32] signed: [u8] signature: [u8; P384.signature_bytes]
@@ -156,7 +156,7 @@ fn signature(l: &Lines, to: &[u8; P384.signature_bytes]) -> Refusal {
   }
 }
 
-// Parses sorted "<key><name> <hash> <size>" lines and records this platform's stub digest.
+// Parses sorted "<key><name> <hash> <size>" lines and records this platform's host digest.
 fn roles(l: &Lines, key: [u8], m: &Manifest) {
   let hash = stack([u8; 32])
   let worlds = key == "world "
@@ -175,7 +175,7 @@ fn roles(l: &Lines, key: [u8], m: &Manifest) {
     let _ = l.number(bytes)
     if not Views.is_less(a = previous, b = name) { l.refuse(.unsorted) }
     previous = name
-    if key == "stub " and name == Os.system {
+    if key == "host " and name == Os.system {
       m.host = hash
       m.has_host = true
     }
@@ -250,7 +250,7 @@ export fn manifest(text: [u8], m: &Manifest) -> Refusal {
   if m.sequence == 0 or (m.sequence == 1) != Views.is_zero(of = m.parent) { l.refuse(.parent) }
   let lines = l.after.rest
   m.has_host = false
-  l.roles(key = "stub ", m = &m)
+  l.roles(key = "host ", m = &m)
   l.roles(key = "node ", m = &m)
   l.roles(key = "world ", m = &m)
   let roled = l.so_far(lines)
@@ -345,7 +345,7 @@ export fn next_listed(r: &Texts.Cursor, to: &Listed) -> bool {
   to.kind = line.read_until(' ') else ""
   to.name = ""
   to.plan = ""
-  let is_role = to.kind == "stub" or to.kind == "node" or to.kind == "world"
+  let is_role = to.kind == "host" or to.kind == "node" or to.kind == "world"
   if is_role or to.kind == "code" or to.kind == "object" { to.name = line.read_until(' ') else "" }
   if to.kind == "code" { to.plan = line.read_until(' ') else "" }
   to.digits = line.read_until(' ') else ""
@@ -411,11 +411,11 @@ example {
   not table_of(text = text.shortened(), plan = table, table = plan)
 }
 
-// Whether this machine needs what [line] lists: all worlds, the stub and the node of its system, and what is for its
+// Whether this machine needs what [line] lists: all worlds, the host and the node of its system, and what is for its
 // processor or for all.
 fn is_needed(line: &Listed) -> bool {
   if line.kind == "world" { return true }
-  if line.kind == "stub" or line.kind == "node" { return line.name == Os.system }
+  if line.kind == "host" or line.kind == "node" { return line.name == Os.system }
   return line.name == own_name() or line.name == "all"
 }
 

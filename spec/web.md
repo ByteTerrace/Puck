@@ -1,10 +1,10 @@
 # Web
 
-A page of the web is a system like Windows and Linux: the [launcher](../src/host/README.md) and the
+A page of the web is a system like Windows and Linux: the [host](../src/host/README.md) and the
 [node](../src/os/web/node.puck) run there as WebAssembly, with the files, threads, picture and input that the page gives
 them. The files lie as those of the other systems do: what a program finds in [`src/host/web`](../src/host/web/os.puck),
 the window, the sound and the datagrams in [`src/os/web`](../src/os/web/web.puck), and the card in
-[`src/gpu/web`](../src/gpu/web/card.puck). Another host can take the place of the [page](../src/host/web/page.js) if it
+[`src/gpu/web`](../src/gpu/web/card.puck). Something else can take the place of the [page](../src/host/web/page.js) if it
 does what this says.
 
 ## 1. What is served
@@ -15,12 +15,12 @@ place, and nothing else is.
 | File | Content |
 |---|---|
 | `index.html` `page.js` `system.js` `card.js` | the page: what is on it, what a program finds (§5), and the picture (§6) |
-| `launcher.wasm` | the launcher for every game |
+| `host.wasm` | the host for every game |
 | `plays` | a line for each folder of worlds: its name and the name of its store |
 | `play/<folder>` | the store of these worlds, a bundle. Its file `data` names the [data](lang.md#data) that they ask for. |
 | `worlds` | the sources of the worlds, a bundle |
 | `puckc.wasm` `sources` | for an author: the compiler, and a bundle with the sources of the library and the compiled objects of the node, which no page builds |
-| `version` | the digest of `puckc.wasm`, `launcher.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
+| `version` | the digest of `puckc.wasm`, `host.wasm`, `worlds` and `sources`: with another one the page drops what it kept of the compiler's work (§11) |
 
 A bundle has for each file a line `<path> <bytes>` and then its bytes.
 
@@ -59,7 +59,7 @@ to all modules in it. From the lowest:
 | the rest | what the program reserves, in [pieces](../src/std/memory/spaces.puck) of 65536 bytes. The memory grows by it. |
 
 Nothing there is reserved without being taken. So arenas begin small in a page and double
-([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A launcher gets at
+([pages](../src/std/memory/pages.puck)), and the node has [smaller pools](../src/os/web/node.puck). A host gets at
 most 256 MiB and a compiler at most 4 GiB, and the program says so when it needs more. A world of the checkout plays in
 160 MiB, of which 96 MiB are the pools, and the compiler takes 128 MiB to build it.
 

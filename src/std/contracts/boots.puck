@@ -1,4 +1,4 @@
-/// Defines and validates the boot header, world entries, and scheduled switches. The stub passes the node a pointer to
+/// Defines and validates the boot header, world entries, and scheduled switches. The host passes the node a pointer to
 /// the boot record (spec/abi.md §1), which stays read-only until the node returns.
 raw module Boots
 import Identities
@@ -60,19 +60,19 @@ export struct Given { name: [u8; 64] digest: [u8; 32] }
 /// The most of them.
 export const given_most: u32 = 16
 
-/// Returns the world entries, capped so their byte size fits in [Views.most]. Only the stub may write during setup.
+/// Returns the world entries, capped so their byte size fits in [Views.most]. Only the host may write during setup.
 export fn entries(boot: &Boot) -> &[Entry] {
   return view_from_pointer(&[Entry], address(boot) + size(Boot), min(boot.worlds, Views.most / u32(size(Entry))))
 }
 
-/// Returns the complete [Scheduled] records after the entries. Only the stub may write during setup.
+/// Returns the complete [Scheduled] records after the entries. Only the host may write during setup.
 export fn switches(boot: &Boot) -> &[Scheduled] {
   let at = size(Boot) + boot.worlds * size(Entry)
   let behind = size(Given) * min(boot.given, given_most)
   return view_from_pointer(&[Scheduled], address(boot) + at, sat(boot.bytes - (at + behind)) / size(Scheduled))
 }
 
-/// Returns what data is given, behind the switches. Only the stub may write during setup.
+/// Returns what data is given, behind the switches. Only the host may write during setup.
 export fn data(boot: &Boot) -> &[Given] {
   let count = min(boot.given, given_most)
   return view_from_pointer(&[Given], address(boot) + sat(boot.bytes - size(Given) * count), count)

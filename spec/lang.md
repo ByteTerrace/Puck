@@ -6,7 +6,7 @@
 [4. Values & control](#4-values-and-control) ([types](#types-and-literals), [ranges](#ranges), [facts](#facts),
 [recursion](#functions-that-call-themselves), [generics](#functions-for-several-types), [behaviours](#behaviour-handed-to-a-function),
 [tables of functions](#functions-in-constants), [open types](#a-type-left-open), [queries](#queries), [operators & loops](#operators-and-loops), [built-ins](#built-ins), [random](#random-draws)) ·
-[5. Node & stub](#5-node-and-stub-code) · [6. Arrays & populations](#6-arrays-and-references) · [7. Nodes](#7-nodes) ·
+[5. Node & host](#5-node-and-host-code) · [6. Arrays & populations](#6-arrays-and-references) · [7. Nodes](#7-nodes) ·
 [8. Worlds](#8-worlds) ([scripts](#scripts), [ports](#ports)) · [9. Interfaces](#9-interfaces) ·
 [10. Exports & enums](#10-exports-enums-and-flag-sets) · [11. Views](#11-views) ([room](#room-from-a-source), [failure](#failure), [proofs](#proofs-and-lifetimes)) ·
 [Form](#form) · [Documentation](#documentation) · [Diagnostics](#diagnostics)
@@ -1087,7 +1087,7 @@ block parameters as counters and ignoring conditions. Indices `4 * i + k`
 with `k in 0..4` share a Philox block, as do four aligned sequential draws. In examples and properties,
 `begin` uses tick 1 and successive ticks start at 1.
 
-## 5. Node and stub code
+## 5. Node and host code
 
 `ptr` expressions require a `raw module` (including implicit conversions from refs or `Host`, address math, derefs, `address`, `cell`, `view_from_pointer`, `foreign`, and `platform`).
 Node entries must list all transitive raw modules and platform implementations in `takes`. Worlds forbid raw modules.

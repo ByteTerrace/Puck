@@ -6,7 +6,7 @@
 [`system.js`](../host/web/system.js) and [`back.html`](web/back.html) where sign-ins come back to.
 
 A program calls `Native.begin()` or `PageSide.begin()` first. It is linked with one of the two folders, never both, and
-with the stub of its system:
+with the host of its system:
 
 ```
 puckc link src/azure src/net/native mine src/host/gates.puck src/host/faults.puck src/host/win --platform windows

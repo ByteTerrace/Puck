@@ -280,7 +280,7 @@ state {
 // The most data that is open at once. It is open as long as the node runs.
 const data_most: u32 = 64
 
-// What the threads find without the node's state. The launcher has 64 bytes for a cell, and the next one is behind that
+// What the threads find without the node's state. The host has 64 bytes for a cell, and the next one is behind that
 // (`spec/abi.md` §7).
 struct Shared {
   boot: ptr        // The boot record.
@@ -362,8 +362,8 @@ const most_worked: u64 = 75      // Percent.
 const most_edit: u64 = 65536
 // How often a node that follows edits looks for one, 5 ms: an edit waits for half of that on average.
 const follow_every: u64 = 5000000
-// Stack bytes of a helper. The code of a world gets [Processors.stack_most] of them. [run] is on the launcher's first
-// thread, which has 1 MiB on Windows too, and the frames of the launcher and the node below a tick take well under a
+// Stack bytes of a helper. The code of a world gets [Processors.stack_most] of them. [run] is on the host's first
+// thread, which has 1 MiB on Windows too, and the frames of the host and the node below a tick take well under a
 // quarter of that.
 const helper_stack: u64 = 1048576
 // Bytes for the index of the node's own plan ([Plans.room]).
@@ -1749,7 +1749,7 @@ positional fn find_all_data(host: Host, node: &State, w: &World, t: u64) -> Refu
     let one = &switches[k]
     if why != .none { break }
     if one.at <= t { continue }
-    // The launcher has seen that the plan is here, but others can start with this one.
+    // The host has seen that the plan is here, but others can start with this one.
     why = vouched(host, &w, one.plan, other.code)
     if why != .none { break }
     let bytes = product(host, &node, one.plan) else { return .unpublished }
@@ -1835,7 +1835,7 @@ positional fn put_samples(line: &Texts.Writer, node: &State, p: &Plans.Plan, sta
   }
 }
 
-// The console (`spec/console.md`). The launcher lays the operations of the channels on a desk, and the tick thread does
+// The console (`spec/console.md`). The host lays the operations of the channels on a desk, and the tick thread does
 // their steps between two instants: those of a session one after the other, and those of two sessions beside each other.
 
 // The desk, if there is one.
@@ -4921,7 +4921,7 @@ positional fn reserve(host: Host, p: &Plans.Plan, key: [u8]) -> Piece {
 positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   let boot = &Boots.Boot(boot())
   if not boot.is_valid() {
-    return "ABI06 the boot record is not one this node reads; restart into a stub of the same release"
+    return "ABI06 the boot record is not one this node reads; restart into a host of the same release"
   }
   if boot.reason == 3 { return "NOD09 this node does not take over from a running one yet; restart it" }
   let bytes = product(host, &node, boot.plan) else {
@@ -5010,7 +5010,7 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
   }
   // The worker runs the code of a world that it brings to another plan ([catch_up]).
   if host.thread(ordinal = wrap(boot.ordinal + 1), argument = 0, stack = sat(deepest + Processors.stack_most)) == 0 {
-    return "NOD11 the stub gave no thread for the node's worker"
+    return "NOD11 the host gave no thread for the node's worker"
   }
   // The platform thread owns the HWND for its entire life, including creation and destruction.
   if host.thread(ordinal = wrap(boot.ordinal + 3), argument = u64(boot.ordinal), stack = 1048576) == 0 {
@@ -5018,14 +5018,14 @@ positional fn begin(host: Host, node: &State, said: &[u8]) -> [u8] {
     if Os.windows() { give_up(host, &node, .no_thread) }
   }
   if host.thread(ordinal = wrap(boot.ordinal + 5), argument = 0, stack = 524288) == 0 {
-    log(host, "NOD11 the stub gave no thread for the node's saves; a world is saved only as the game ends")
+    log(host, "NOD11 the host gave no thread for the node's saves; a world is saved only as the game ends")
     pools.saves.bytes = 0
     let absent = atomic_add(u32, address(node.ended), 1)
   }
   if host.thread(ordinal = wrap(boot.ordinal + 6), argument = 0, stack = 524288) == 0 {
     let absent = atomic_add(u32, address(node.ended), 1)
   }
-  // As many as the launcher sees fit. Without any, a tick runs its loops alone. The launcher has 16 places for threads that
+  // As many as the host sees fit. Without any, a tick runs its loops alone. The host has 16 places for threads that
   // run the code of worlds: those of the helpers, that of the thread that ticks, and the worker's.
   let _ = host.team(helpers = 14, stack = helper_stack)
   host.seal()
@@ -5047,7 +5047,7 @@ positional fn place_of(node: &State, id: [u8]) -> u32 in 0..worlds_most? {
 
 // Returns 0 (healthy now) when every world that runs by itself completed a tick in this run, not counting worlds without a
 // valid save. If there are only such worlds, returns the deadline after which the node counts as healthy; otherwise never.
-// A healthy node promotes a trial launcher (`spec/release.md` §4).
+// A healthy node promotes a trial host (`spec/release.md` §4).
 positional fn judged(node: &State, count: u32, now: u64) -> u64 {
   var ticked = false
   for i in 0..min(count, worlds_most) {
@@ -5152,7 +5152,7 @@ export fn run(host: Host, node: &State, boot: ptr) -> u32 {
   store(ptr, quit + 8, null)
   if node.unshown == .none { node.unshown = node.unplayed }
   if node.unshown == .none { return 0 }
-  // Log what the player is told last so the launcher can show it without a console.
+  // Log what the player is told last so the host can show it without a console.
   log(host, explained(node.unshown, stack([u8; 512])))
   return 4
 }
@@ -5191,7 +5191,7 @@ positional fn is_over(node: &State, w: &World) -> bool {
 }
 
 // Adds the worlds that are over to the save, so that each leaves the index together with the question that started it. The
-// launcher finds a world only through the one that started it, so none leaves before all that it has started. A world with
+// host finds a world only through the one that started it, so none leaves before all that it has started. A world with
 // a key that is put away stays in the index.
 positional fn add_gone(node: &State) {
   let out = stack(AtomicBitSets.Set(worlds_most))

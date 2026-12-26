@@ -431,7 +431,7 @@ export class Program {
   // Places what the program has placed since the last time, in that order: an image calls only those before it. Only a
   // helper does this, and the program can take images away meanwhile and give back what they had. It waits for no helper,
   // so a helper takes copies, and takes them again if the count has moved by then: it moves before anything is given
-  // back (`unmap` of `launcher/map.puck`). From there on it reads nothing of an image, and writes nothing: the constants
+  // back (`unmap` of `host/map.puck`). From there on it reads nothing of an image, and writes nothing: the constants
   // are there already, and could be given back.
   catch_up() {
     if (!this.rows) return;

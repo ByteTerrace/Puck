@@ -97,7 +97,7 @@ lies as `captures/<world>-<tick>-<digest>.png` in the store. Without a window no
 
 ## 5. The endpoint
 
-The launcher opens the [console](../src/host/endpoint.puck) only if somebody asks: with `--console`, or with the byte `c`
+The host opens the [console](../src/host/endpoint.puck) only if somebody asks: with `--console`, or with the byte `c`
 through the pipe of `--owner` ([ABI §5](abi.md#5-the-hosttable-v1)), which `puckc run` holds. It listens on a TCP port of
 127.0.0.1 that the system chooses, and writes `<store>/console` with rights for the user alone:
 
@@ -105,11 +105,11 @@ through the pipe of `--owner` ([ABI §5](abi.md#5-the-hosttable-v1)), which `puc
 puck-console 1
 process <number>
 port <number>
-opened <ns by the clock of the launcher>
+opened <ns by the clock of the host>
 secret <64 hexadecimal digits>
 ```
 
-The file goes when the launcher ends. One of a launcher that was killed leads to a port where nobody can prove the secret.
+The file goes when the host ends. One of a host that was killed leads to a port where nobody can prove the secret.
 
 A message is a `u32` with the length of what follows, a byte with its [kind](../src/std/contracts/consoles.puck), and its
 bytes. The channel speaks first, and gets one answer for each message. Both ends **prove** that they know the secret before
@@ -132,13 +132,13 @@ program on the port nor one that read an earlier exchange learns the secret or g
 | `recent` | The operations that the node knows |
 
 The length is looked at before anything is stored: at most 64 KiB of steps, at most 256 KiB of outcomes, 64 steps and 16
-connections. An answer that has no room behind those before it is refused in its place. The launcher does all that with
+connections. An answer that has no room behind those before it is refused in its place. The host does all that with
 threads of its own. It and the node meet at the [desk](../src/std/contracts/consoles.puck), which entry 33 of the
 [HostTable](abi.md#5-the-hosttable-v1) returns, or null while the console is not open. The node looks at it between two instants, and an
 operation rings its bell.
 
 **Who asks** goes with each operation. Whoever proves the secret is the owner and may do all. `may` in the contract says
-what somebody else could: read and ask for what a world exports, and nothing of the host. No channel lets
+what somebody else could: read and ask for what a world exports, and nothing of the machine. No channel lets
 anybody else in today.
 
 ## 6. Channels

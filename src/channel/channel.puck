@@ -46,18 +46,18 @@ const usage: [[u8]] = [
   "    Sign the selector separately because releases do not carry it.",
   "puck-channel publish <ip:port> <channel> <secret-file> <certificate-file> <product>...",
   "    Publish the files and print the new head sequence and content digest.",
-  "    Use stub:<platform>=<file>, node:<platform>=<file>, world:<family>=<file>, code:<processor>=<file>",
+  "    Use host:<platform>=<file>, node:<platform>=<file>, world:<family>=<file>, code:<processor>=<file>",
   "    or object:<processor>=<file>. A processor is x86-64, arm64 or web, and an object can be for all.",
   "puck-channel release <ip:port> <channel> <secret-file> <certificate-file> <products-dir> <role>...",
-  "    Publish compiled plans and their dependencies. Use stub:<platform>=<file>,",
+  "    Publish compiled plans and their dependencies. Use host:<platform>=<file>,",
   "    node:<platform>=<plan> or world:<family>=<plan>. A plan is a file or a content digest.",
   "    Dependencies and plans named by digest are in <products-dir>/o/<digest>, and the code tables of a plan",
   "    in <products-dir>/code/<processor>/<digest>. Each processor that has any gets all worlds (REL32).",
   "    The channel must have each plan between its last one of a world and the new one, with its code (REL36).",
-  "    Stubs must omit the public test root (REL22). Windows stubs need a manifest and version (REL24).",
+  "    Hosts must omit the public test root (REL22). Windows hosts need a manifest and version (REL24).",
   "    For Windows add signing=<settings-file> or, for development only, unsigned.",
-  "    The stub gets the version of the release unless the one before can stay. Signing",
-  "    requires a trusted signature for that. An unsigned stub cannot replace a signed one.",
+  "    The host gets the version of the release unless the one before can stay. Signing",
+  "    requires a trusted signature for that. An unsigned host cannot replace a signed one.",
 ]
 
 positional fn tell_usage() {
@@ -313,7 +313,7 @@ positional fn read_role(word: [u8], to: &Role) -> bool {
     return false
   }
   to.name = of.rest
-  return any(for kind in stack(["stub", "node", "world", "code", "object"]) { to.kind == kind })
+  return any(for kind in stack(["host", "node", "world", "code", "object"]) { to.kind == kind })
 }
 
 positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
@@ -539,10 +539,10 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if Shell.is_file(role.value) {
       bytes = m.read(role.value) else { return cannot(&m, "read", role.value) }
     } else {
-      if role.kind == "stub" { return cannot(&m, "read", role.value) }
+      if role.kind == "host" { return cannot(&m, "read", role.value) }
       bytes = product(&m, folder, role.value) else { return 1 }
     }
-    if role.kind == "stub" {
+    if role.kind == "host" {
       if not Publishing.may_release(&m, role.name, bytes) { return 1 }
       if role.name == "win" { is_windows = true }
     } else if not collect(&m, folder, bytes, &needed, &tables) {
@@ -551,7 +551,7 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, bytes = bytes))
   }
   if is_windows and is_unsigned == stamping.signs {
-    Shell.warn("puck-channel: a Windows stub needs either `signing=<settings-file>` or `unsigned`\n")
+    Shell.warn("puck-channel: a Windows host needs either `signing=<settings-file>` or `unsigned`\n")
     return 2
   }
   if not is_complete(&m, products.used(), tables.used()) { return 1 }

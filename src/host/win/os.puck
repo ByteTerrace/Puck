@@ -1,4 +1,4 @@
-/// Windows 11 platform layer for the launcher and selector (mirrors `host/linux/os.puck`). Paths and text are
+/// Windows 11 platform layer for the host and selector (mirrors `host/linux/os.puck`). Paths and text are
 /// NUL-terminated UTF-8 using `/` separators. File and socket handles are integers where `0` means invalid/none. Raw
 /// module because OS calls take raw addresses.
 raw module Os
@@ -1109,8 +1109,8 @@ fn signature_of(path: ptr) -> u32 {
   return status
 }
 
-/// Returns `none` if [path] matches the launcher's offline WinVerifyTrust status, or the status code if rejected.
-/// Unsigned launchers (`0x800B0100`) permit any successor; see `spec/release.md` §5.
+/// Returns `none` if [path] matches the host's offline WinVerifyTrust status, or the status code if rejected. Unsigned
+/// hosts (`0x800B0100`) permit any successor; see `spec/release.md` §5.
 export fn unfit_to_follow(path: ptr) -> u32? {
   let own = own_path(to = stack([u8; 1024])) else { return 0x800B0003 }               // TRUST_E_SUBJECT_FORM_UNKNOWN
   let mine = signature_of(path = address(own))

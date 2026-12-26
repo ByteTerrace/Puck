@@ -572,7 +572,7 @@ it cannot read, no text is played (`INP22`).
 
 ### The text
 
-[`ReplayFiles`](../src/std/input/replayfiles.puck) reads it for `puckc`, the launcher and the node alike, and says of a
+[`ReplayFiles`](../src/std/input/replayfiles.puck) reads it for `puckc`, the host and the node alike, and says of a
 mistake in which line and place it is. A file ends in `.replay`.
 
 ```
@@ -629,7 +629,7 @@ its rules, and refuses bytes only if they fit its seats and ports no more. Then 
 and tells the player why, as for a wrong line of a text.
 
 - **Who watches a replay** gets it as it was. If the store leads from the rules that the replay names to a plan, and the
-  [release goes back to that](release.md#which-plans-a-machine-takes), the launcher plays with it and not with the one of
+  [release goes back to that](release.md#which-plans-a-machine-takes), the host plays with it and not with the one of
   the release, so a new release breaks no replay whose plan is still kept. Else it says that the replay can come to
   something else. So a replay of a stranger never brings code of its own.
 - **Who works on the world** (`puckc run`, which passes `--follow`) gets the world as it is now, and is told that its
@@ -656,8 +656,8 @@ tick and the line.
 
 ### What a watched replay may leave
 
-Nothing. Whoever watches a replay did not make it, and may have it from a stranger. So the launcher reads and checks the
+Nothing. Whoever watches a replay did not make it, and may have it from a stranger. So the host reads and checks the
 file, and hands it to the node without a copy in the store. All that the replay plays is apart: its worlds, and each
 world that one of these starts, whatever the seed and the maker that it names. None is saved, none finds a world that the
-player saved, and no world of the player runs beside them. The [launcher](release.md#installed-worlds-and-replays) alone
+player saved, and no world of the player runs beside them. The [host](release.md#installed-worlds-and-replays) alone
 writes to the store, and it holds to this for the whole launch. Only the log tells of it.

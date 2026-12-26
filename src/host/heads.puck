@@ -68,7 +68,7 @@ example {
 
 /// Parses [head] into [m], verifies its channel, signer, and lineage, and fetches all required objects into the store.
 /// On first install (when [pinned] is non-empty), skips [sequence] and lineage checks (though a head matching [last]
-/// still returns [Release.Refusal.known]) and requires [pinned] to match the manifest's stub digest for this platform.
+/// still returns [Release.Refusal.known]) and requires [pinned] to match the manifest's host digest for this platform.
 export fn accept(
   channel: [u8],
   head: [u8],
@@ -82,7 +82,7 @@ export fn accept(
   // Reject a validly signed head served for a different channel (REL31).
   if m.channel != channel { return .other_channel }
   let first = length(pinned) > 0
-  // Check the pinned launcher digest before downloading any objects.
+  // Check the pinned host digest before downloading any objects.
   if first and not (m.has_host and pinned == m.host[..]) { return .other_host }
   let signer = check_signer(m = &m)
   if signer != .none { return signer }

@@ -1,9 +1,10 @@
-# Stub
+# Host
 
-Link the stub with [std](../std/README.md), one OS module and one
-[release root](../../spec/release.md#0-signatures-and-names).
+Link the host with [std](../std/README.md), one OS module and one
+[release root](../../spec/release.md#0-signatures-and-names). [HostProgram](hostprogram.puck) is the program.
+[Host](host.puck) is the table that it gives the node, whose code calls it `host` too.
 
-The [selector](../selector/selector.puck) and stub share the
+The [selector](../selector/selector.puck) and host share the
 [install record](../../spec/release.md#4-the-install-record-and-the-selector).
 Match `--selected` to a marked trial before recording its start. `tried`
 can survive rollback. Keep file I/O off the thread calling `ready`.
@@ -19,11 +20,11 @@ and what is [named by its digest](store/contentstore.puck). The compiler, the ch
 too.
 
 A page of the web is one of the systems ([os.puck](web/os.puck)), with files that [page.js](web/page.js) has in memory
-for those of a disk ([Web](../../spec/web.md)). Its launcher takes a [map](web/host/map.puck) of its own for the one
+for those of a disk ([Web](../../spec/web.md)). Its host takes a [map](web/host/map.puck) of its own for the one
 here, since code there is placed in a table and not in memory.
 
 [Children](children/win/children.puck), with a twin [for Linux](children/linux/children.puck), starts programs with pipes
-and programs that outlive their starter. No stub needs it, so it lies apart: whoever does links the folder of the system.
+and programs that outlive their starter. No host needs it, so it lies apart: whoever does links the folder of the system.
 
 ## The console
 
@@ -45,7 +46,7 @@ and the index proves the checkpoint absent.
 ## Limits across interfaces
 
 - Allow 1,023 bytes plus a zero per argument. The selector has 2,048 bytes
-  for the stub command. Windows uses Microsoft C quoting.
+  for the host command. Windows uses Microsoft C quoting.
 - Reserve half of each 1,024-byte path for names below the store. Reject
   truncated Linux paths and invalid Windows paths before conversion.
   Windows extended paths have 1,024 UTF-16 units.

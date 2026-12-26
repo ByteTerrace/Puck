@@ -1,4 +1,4 @@
-/// Handles launcher and selector arguments, logging, error messages, and exit reporting. This module is raw because
+/// Handles host and selector arguments, logging, error messages, and exit reporting. This module is raw because
 /// argument pointers and paths are passed directly to OS calls.
 raw module Terminal
 import Bytes

@@ -8,11 +8,11 @@ import ContentStore
 import FileAccess
 import Heads
 import Installs
-import StoredHosts
 import Os
 import Release
 import Sha256
 import StoreLocks
+import StoredHosts
 import Terminal
 import Texts
 import Views
@@ -22,9 +22,9 @@ const goes_on = "; running the installed release\n"
 positional fn refuse_update(text: [u8]) { Terminal.say_failure(text = text, after = goes_on) }
 
 /// Checks the server for a newer release, verifies and fetches its required artifacts, and updates the install record.
-/// When [selected] is non-zero and differs from the active launcher, returns `false` so the selector restarts into the
-/// active one. Also returns `false` after staging a new trial launcher. Otherwise updates [selected] to the active
-/// launcher digest and returns `true`.
+/// When [selected] is non-zero and differs from the active host, returns `false` so the selector restarts into the
+/// active one. Also returns `false` after staging a new trial host. Otherwise updates [selected] to the active host
+/// digest and returns `true`.
 export fn update(selected: &[u8; 32]) -> bool {
   let r = stack(Installs.Record)
   if r.read() != .whole or Views.is_zero(of = r.trial) {
@@ -116,32 +116,32 @@ fn say_verdict(verdict: Release.Refusal, after: [u8]) {
     refuse(
       text = if verdict == .damaged then "refused PKM20"
           else if verdict == .missing then "refused: the channel gave no bytes for an object the head needs"
-          else "refused: the head's stub for this platform is not the pinned digest",
+          else "refused: the head's host for this platform is not the pinned digest",
       after = after,
     )
     if verdict == .missing { Terminal.explain(text = Terminal.no_files) }
   }
 }
 
-// Verifies and stages a new launcher binary where the selector can launch it.
+// Verifies and stages a new host binary where the selector can launch it.
 fn stage(name: [u8; 32]) -> bool {
   if not StoredHosts.may_follow(name = name) {
-    refuse_update("refused REL27: the new stub's signature is not as good as this one's")
+    refuse_update("refused REL27: the new host's signature is not as good as this one's")
     return false
   }
   let program = stack(Texts.Cursor)
   if ContentStore.open_object(folder = .objects, name = name, to = &program) != .good {
-    refuse_update("refused: the stub could not be read")
+    refuse_update("refused: the host could not be read")
     return false
   }
   let placed = StoredHosts.place(name = name, program = program.rest)
   FileAccess.drop(file = program.rest)
-  if not placed { refuse_update("refused: the stub could not be staged") }
+  if not placed { refuse_update("refused: the host could not be staged") }
   return placed
 }
 
 // Re-reads the install record before replacing so concurrent saves are preserved. If another process already changed
-// the active launcher, trial, or manifest, defers to that update.
+// the active host, trial, or manifest, defers to that update.
 fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [u8; 32], staged: bool) -> bool {
   if not staged {
     // Give the release its worlds first, so that a full disk cannot leave it without them. A world that no release has
@@ -174,7 +174,7 @@ fn replace_head(was: &Installs.Record, text: [u8], m: &Release.Manifest, name: [
   }
   Terminal.say_number(before = "accepted head ", number = m.sequence, after = " ")
   Terminal.say_name(before = "", name = name, after = "\n")
-  if staged { Terminal.say_name(before = "staged stub ", name = m.host, after = "; restarting into it\n") }
+  if staged { Terminal.say_name(before = "staged host ", name = m.host, after = "; restarting into it\n") }
   return not staged
 }
 
@@ -196,7 +196,7 @@ fn publish(
     fresh.tried = name
     fresh.tried_sequence = m.sequence
   } else {
-    // Clear any waiting trial when a non-stub release supersedes it.
+    // Clear any waiting trial when a non-host release supersedes it.
     fresh.trial = 0
     fresh.tried = 0
     fresh.tried_sequence = 0
@@ -294,9 +294,9 @@ fn make_world(family: [u8; 64], after: [u8]) -> bool {
   return false
 }
 
-/// Performs a first install by fetching and verifying the [channel] head against the embedded root key and pinned
-/// launcher digest [own]. Writes the install record only if the head is accepted; returns `false` after logging any
-/// refusal. Succeeds idempotently if the store already holds the exact same untouched install.
+/// Performs a first install by fetching and verifying the [channel] head against the embedded root key and pinned host
+/// digest [own]. Writes the install record only if the head is accepted; returns `false` after logging any refusal.
+/// Succeeds idempotently if the store already holds the exact same untouched install.
 export fn install(channel: [u8], own: [u8; 32]) -> bool {
   let head = stack(Texts.Cursor)
   let code = get_head(channel = channel, known = "", head = &head)

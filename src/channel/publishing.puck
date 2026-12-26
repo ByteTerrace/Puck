@@ -15,12 +15,12 @@ import Shell
 import Signing
 import Texts
 
-/// A file of a release: the [kind] `stub`, `node`, `world`, `code` or `object`. The [name] of code is the processor
+/// A file of a release: the [kind] `host`, `node`, `world`, `code` or `object`. The [name] of code is the processor
 /// that it is for, with the digest of its [plan] as text, and that of an object too, or `all`. [publish] works out the
 /// [digits] of its hash.
 export struct Product { kind: [u8] = "" name: [u8] = "" plan: [u8] = "" bytes: [u8] = "" digits: [u8] = "" }
 
-/// How the Windows stub gets the version of its release: not at all unless [stamps], and signed if [signs].
+/// How the Windows host gets the version of its release: not at all unless [stamps], and signed if [signs].
 export struct Stamping { stamps: bool = false signs: bool = false by: Signing.Settings }
 
 /// Who publishes where.
@@ -120,7 +120,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
   let key = stack([u8; P384.key_bytes])
   if not Keys.public_key(p.secret, key) or key != signer.key { return refused("the certificate is for another key") }
   let head_path = m.room.joined(["/c/", p.channel, "/head"])
-  // The stubs as they were given: the version of each try goes into them anew.
+  // The hosts as they were given: the version of each try goes into them anew.
   let given: &[Product] = m.room.zeros(length(products))
   for i in 0..length(products) { given[i] = products[i] else { break } }
   for _ in 0..8 {
@@ -137,7 +137,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
     }
     for i in 0..length(products) {
       let one = &products[i] else { break }
-      if stamping.stamps and one.kind == "stub" and one.name == "win" {
+      if stamping.stamps and one.kind == "host" and one.name == "win" {
         let was = given[i] else { break }
         one.bytes = p.host(&m, &parent, parent_name, was.bytes, &stamping) else { return false }
       }
@@ -204,7 +204,7 @@ positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) 
   return put.status == 200 or put.status == 201 or failed(&m, "PUT", path, &put)
 }
 
-const kinds: [[u8]] = ["stub", "node", "world", "code"]
+const kinds: [[u8]] = ["host", "node", "world", "code"]
 
 // Writes the signed manifest of [products] behind [parent], whose sequence is zero if there is none.
 positional fn manifest(
@@ -282,16 +282,16 @@ positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
   m.room.push_all(&to, "\n")
 }
 
-// ---- The Windows stub
+// ---- The Windows host
 
 /// Whether [host] may be released for [platform]: it must not have the test root, whose private key is no secret, and
 /// one for Windows needs a manifest and a version to stamp. Says why not.
 export positional fn may_release(m: &Shell.Shell, platform: [u8], host: [u8]) -> bool {
   if Keys.has_test_root(host) {
-    return refused("REL22 the stub has the public test root. Link it with the owner's root (`src/host/root.puck`)")
+    return refused("REL22 the host has the public test root. Link it with the owner's root (`src/host/root.puck`)")
   }
   if platform == "win" and stamped(&m, host, "", "") == none {
-    return refused("REL24 the stub is no program of `puckc link` with `--product`, `--company` and `--version`")
+    return refused("REL24 the host is no program of `puckc link` with `--product`, `--company` and `--version`")
   }
   return true
 }
@@ -305,7 +305,7 @@ export positional fn stamped(m: &Shell.Shell, host: [u8], version: [u8], text: [
   return made
 }
 
-// The Windows stub for the release behind [parent]. If only the version and the signature would differ from the one
+// The Windows host for the release behind [parent]. If only the version and the signature would differ from the one
 // before, that one stays, since a new one has every player start anew.
 positional fn host(
   p: &Publisher,
@@ -316,14 +316,14 @@ positional fn host(
   stamping: &Stamping,
 ) -> [u8]? {
   let last = stack([u8; 32])
-  if Release.plan_of(text = parent.listed, kind = "stub", name = "win", plan = last) {
+  if Release.plan_of(text = parent.listed, kind = "host", name = "win", plan = last) {
     let path = m.room.joined(["/o/", m.room.hex(last)])
     let held = stack(Answer)
     if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
     let name = stack([u8; 32])
     Sha256.hash(data = held.body, out = name)
     if held.status != 200 or name != last {
-      let _ = refused("REL26 the server does not give the Windows stub of the release before")
+      let _ = refused("REL26 the server does not give the Windows host of the release before")
       return none
     }
     let is_signed = Pe.is_signed(file = held.body)
@@ -332,7 +332,7 @@ positional fn host(
       if was == now and (not stamping.signs or (is_signed and Signing.is_trusted(&m, held.body))) { return held.body }
     }
     if is_signed and not stamping.signs {
-      let _ = refused("REL30 the Windows stub before is signed, so this one needs `signing=<settings-file>`")
+      let _ = refused("REL30 the Windows host before is signed, so this one needs `signing=<settings-file>`")
       return none
     }
   }
@@ -352,9 +352,9 @@ positional fn host(
   m.room.push_all(&text, ", parent ")
   m.room.push_all(&text, m.room.hex(parent_name[0..8]))
   let made = stamped(&m, given, version.used(), text.used()) else {
-    let _ = refused("REL24 the Windows stub takes no version")
+    let _ = refused("REL24 the Windows host takes no version")
     return none
   }
   if not stamping.signs { return made }
-  return Signing.sign(&m, "stub win", made, &stamping.by) else none
+  return Signing.sign(&m, "host win", made, &stamping.by) else none
 }

@@ -5,8 +5,8 @@ another one for calls ([modules](web.md#4-modules)), and the same entry points, 
 
 ## 1. The Puck ABI
 
-The stub, node and modules use the same calling convention across both
-instruction sets. The selector and stub start on baseline x86-64.
+The host, node and modules use the same calling convention across both
+instruction sets. The selector and host start on baseline x86-64.
 [Check CPU and OS support](../src/std/cpu.puck) before entering an image.
 Report the first missing baseline feature and exit 1.
 
@@ -47,7 +47,7 @@ makes no copy for it. No block address outlives the frame. Signature hashes neve
 ([blocks](../src/compiler/blocks.puck)), and both sides of such a call are always of one image.
 
 Views, references and tick state use implicit pointers. See
-[raw modules](lang.md#5-node-and-stub-code) for source restrictions and
+[raw modules](lang.md#5-node-and-host-code) for source restrictions and
 [mapping](image.md#5-the-two-phase-map-hostmap) for enforcement.
 
 ### Below the stack pointer
@@ -84,7 +84,7 @@ digest of that interface ([mapping](image.md#5-the-two-phase-map-hostmap)). No s
 | `begin` | `fn(ptr,ptr)->()` | same arguments as `tick` ([schedule](plan.md#5-one-tick-in-order)) |
 | `migrate` | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: read-only old block, new block with defaults and derived copies and `MigrateEnv`; returns 0 to accept or 1 with a reason in `env` to refuse |
 | `run` | `fn(ptr,ptr,ptr)->u32` | `run(host, entry_block, boot)` returns 0 to exit, 1 for `host.next`, 2 to restart selection, otherwise the exit code. Scheduler failures use 4 for the display, for a world that stopped in the window or for a replay that does not play, and 5 for any other startup ([reporting](release.md#what-the-player-is-told-and-the-log)). |
-| `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the stub (§6). |
+| `worker` | `fn(ptr,ptr,u64)->u32` | `worker(host, entry_block, arg)` returns 0 to end or 1 to park in the host (§6). |
 
 ```
 TickEnv, 8-aligned (only 'tick' changes between ticks)
@@ -108,7 +108,7 @@ MigrateEnv, 8-aligned
 [TickEnvs](../src/std/contracts/tickenvs.puck) holds `TickEnv` for the node, which fills it, and
 for the compiler, whose code reads it.
 
-The stub’s [boot record](../src/std/contracts/boots.puck) stays read-only until `run` returns.
+The host’s [boot record](../src/std/contracts/boots.puck) stays read-only until `run` returns.
 [Boots](../src/std/contracts/boots.puck) requires nonempty families and nonzero starting
 and scheduled plan hashes. On decode failure the node logs `ABI06` and returns 5.
 
@@ -183,7 +183,7 @@ For Puck alone, append ` = <arguments> ; <results> ; <preserved registers>`
 using [§1 locations](#1-the-puck-abi) separated by single spaces,
 `-` for an empty list. Hash the resulting text as
 `SHA-256(tag("puck.sig.v2") ‖ ASCII text)`.
-A mismatch [prevents linking](image.md#6-what-the-stub-refuses) (`PKM23`).
+A mismatch [prevents linking](image.md#6-what-the-host-refuses) (`PKM23`).
 
 ## 5. The HostTable, v1
 
@@ -204,7 +204,7 @@ off        field
 Hash the entries below as ASCII including
 the final LF. [HostTables](../src/std/contracts/hosttables.puck) holds these fields, the
 entries and their digest. The [checker](../src/compiler/checker/hosts.puck) and
-[stub](../src/host/host.puck) take them from there. Before calling even `log`,
+[host](../src/host/host.puck) take them from there. Before calling even `log`,
 compare the digest to `host_interface_hash`, which is that of the compiler. Return 5 on mismatch (`ABI01`).
 
 ```
@@ -251,7 +251,7 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `object`, `saved`, `edit`, `release` | Release every successful read-only view. `object` returns verified bytes or null. `saved` reads only local saves and replays. `edit` reads the atomically replaced list of `<family> <plan digest>` lines, up to 64 KiB. |
 | `fetch`, `saved`, `edit` | Return 0 for success, 1 for absence and 4 for store failure. `fetch` and `saved` return 2 for damage. `fetch` can contact the server and return 3 for network or response failure. Keep it off the frame thread. |
 | `store` | Write durably to `saves/` by SHA-256 and return 0, or 1 on failure. |
-| `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) the code table with this digest and the plan that it names. Return 0 or the [failure code](image.md#6-what-the-stub-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
+| `map`, `export`, `unmap` | [Map](image.md#5-the-two-phase-map-hostmap) the code table with this digest and the plan that it names. Return 0 or the [failure code](image.md#6-what-the-host-refuses). Resolve block and ordinal to an address or null. Defer reclamation until §6 permits it. |
 | `code` | Ask for a plan of a world family, or of the node without one, before anything of it is opened or fetched: whether the [release goes back to it](release.md#which-plans-a-machine-takes). Write the digest of its [code table](plan.md#the-code-table). Return 0, 5 if the release does not, or 1 to 4 as `fetch` does if that cannot be told. It can contact the server. |
 | `reserve`, `seal` | Reserve once per sorted pool index below 64. Return null for `code`, unknown pools, excess size, failure or after sealing. |
 | `commit`, `decommit` | Charge Windows commit or open Linux pages, which take memory only once they are touched. Return 0 on success or 1 on refusal. Decommit returns pages to the reservation. |
@@ -261,8 +261,8 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 | `stage_host`, `spawn`, `install` | Always fail with 1, 0 and 1 respectively. |
 | `cpu` | Bit 0 reports SHA extensions and bit 1 AES instructions. Bits 32–39 hold the selected ISA. |
 | `ready` | Signal [trial readiness](release.md#selection-and-trial) once. Promotion runs separately. |
-| `quit` | Termination sets the `u32` at offset 0. The stub increments and wakes the optional `u32*` bell at offset 8. |
-| `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The stub saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the stub writes 2 before committing. |
+| `quit` | Termination sets the `u32` at offset 0. The host increments and wakes the optional `u32*` bell at offset 8. |
+| `save` | Submit [one instant](release.md#installed-worlds-and-replays) as 400-byte records. The host saves only records with `answer == 0` on entry. The `wanted` pointer is null for the final save. Otherwise 1 requests a save, 0 withdraws it and the host writes 2 before committing. |
 | `recall` | Look up a 144-byte identity in the index, including sleeping worlds. Assign its save place and return two checkpoint digests, newer first. Return 0 if found, 1 if absent or 4 if unreadable. |
 | `console` | The [desk](console.md#5-the-endpoint) of the console, or null while it is not open. It never goes away again. |
 | `team`, `each` | Start helpers before sealing. Return the actual count, zero after sealing. Run `target(host, own, i)` of type `fn(ptr,ptr,u32)->()` for each index below `count` on the caller and helpers, which take them in that order. No call may depend on another. `rest` estimates the nanoseconds of all calls but the longest, and says how many helpers to wake. Join before returning (§8). |
@@ -271,9 +271,9 @@ compare the digest to `host_interface_hash`, which is that of the compiler. Retu
 Each [save record](../src/std/contracts/identities.puck) has this layout.
 
 ```
-0          bytes[304] body       the checkpoint; the stub fills in the last 32, the name of the snapshot
+0          bytes[304] body       the checkpoint; the host fills in the last 32, the name of the snapshot
 304        D from                the checkpoint that the run went on from, or zero for genesis
-336        D name                the stub writes the name of the checkpoint once it is in the store
+336        D name                the host writes the name of the checkpoint once it is in the store
 368        ptr state             arena, or null to remove the world from the index
 376        u64 length            arena bytes
 384        u32 place             unique below 4096 and stable while resident
@@ -288,38 +288,38 @@ Read the bell before the quit word each turn to catch a simultaneous wake.
 [Windows](../src/host/win/os.puck) handles console interrupts, close,
 logoff, shutdown, session end and `Local\puck-quit-<pid>`.
 With `--owner <bond>` both also read a pipe that the program which started the
-launcher holds open, and treat its end as one of these: the worlds are saved
+host holds open, and treat its end as one of these: the worlds are saved
 even if that program was killed. A byte `c` in the pipe opens the [console](console.md#5-the-endpoint).
 
 ## 6. Gates and retirement epochs
 
-Give the OS only permanent stub addresses for callbacks into replaceable code. There are 64 gates compiled into
-the stub. Class bits 0–3 give the integer or pointer argument count (0 to 6), bit 8 requests a result and all
+For callbacks into replaceable code give the OS only addresses in the host, which stay. There are 64 gates compiled into
+it. Class bits 0–3 give the integer or pointer argument count (0 to 6), bit 8 requests a result and all
 others are zero. Each entry, including a nested callback, pins the generation before checking the target.
 A closed or unregistered gate unpins and returns its closed value. Otherwise call the Puck target, unpin and
 restore foreign state (§2).
 
-The scheduler refuses node takeover (boot reason 3, `NOD09`). The stub
+The scheduler refuses node takeover (boot reason 3, `NOD09`). The host
 supports it when `run` returns 1. It closes gates, drains callback pins
 and waits for workers to leave the starting and running states. Returning 1
-parks a worker in the stub without a node return address. A worker in
+parks a worker in the host without a node return address. A worker in
 `host.wait` still holds one, so the node must park or end workers before
 returning 1.
 
-The stub maps the next plan, checks that its arena fits the first reservation
+The host maps the next plan, checks that its arena fits the first reservation
 and reuses those bytes without migration. It resets gates for registration,
 wakes parked workers at their old ordinals (missing exports end the thread),
 unmaps the old node and enters `run` with reason 3.
 
-On `unmap` ([image §7](image.md#7-retirement)), the stub advances the retirement epoch. Each running
-worker must have seen that epoch on return to the stub, in `quiescent` or at `wait`. Parked, ended and waiting
+On `unmap` ([image §7](image.md#7-retirement)), the host advances the retirement epoch. Each running
+worker must have seen that epoch on return to the host, in `quiescent` or at `wait`. Parked, ended and waiting
 workers hold no world code references and do not delay reclamation. The thread in `run`, which ticks the worlds, is no
 worker and does not delay it either: the node calls `unmap` only once no tick can run that code.
 
 ## 7. The data-import cell
 
 A callback without a user-data parameter reads its context from a PKM kind-2 data-import slot (`spec/image.md` §2),
-filled by `host.map` with the address of a stub-owned 64-byte, 64-aligned zeroed writable cell that lives until the
+filled by `host.map` with the address of a host-owned 64-byte, 64-aligned zeroed writable cell that lives until the
 mapped binding is unmapped.
 
 ## 8. A loop on several cores
@@ -347,7 +347,7 @@ Both return the earliest exit or the exclusive end.
 
 ## 9. A fault in the code of a world
 
-`attempt` protects world calls. The stub protects each [range](pir.md#39-steps-on-several-cores)
+`attempt` protects world calls. The host protects each [range](pir.md#39-steps-on-several-cores)
 separately. After joining, propagate the earliest outstanding fault to
 the enclosing protected call. Without one the process exits.
 

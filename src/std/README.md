@@ -3,12 +3,12 @@
 `import Vectors`, or just `Vectors.` in the code, resolves by module name anywhere under `src/std`.
 Folders group related sources. Name files after their modules.
 
-Keep host and OS calls outside this tree. `Os.open_memory` of
-[the stub](../host/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
+Keep calls of the host and the OS outside this tree. `Os.open_memory` of
+[the host](../host/win/os.puck) supplies system function addresses to [Pages](memory/pages.puck).
 Pass a [memory source](../../spec/lang.md#room-from-a-source) to code
 that needs to grow. Its owner controls the allocation lifetime.
 
-[Contracts](contracts/) say what two programs hand each other, such as the launcher and
+[Contracts](contracts/) say what two programs hand each other, such as the host and
 the node, or the compiler and the node: both sides take it from there. Such are the
 [table of the host](contracts/hosttables.puck), [what a tick gets](contracts/tickenvs.puck), the
 [digests of a plan](contracts/plandigests.puck), the [draw words](contracts/origins.puck), what a
@@ -128,7 +128,7 @@ Which of two neighbours to take:
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
   compiler calls for a population, and no author needs it.
-- [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the stub, not for a world.
+- [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the host, not for a world.
 - [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
   one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and

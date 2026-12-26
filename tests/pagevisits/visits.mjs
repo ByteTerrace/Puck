@@ -203,8 +203,8 @@ const version = () => {
   const greeting = readFileSync(new URL('reader/greeting.txt', import.meta.url), 'utf8');
   const has = read('worlds').includes(`/worlds/reader/greeting.txt ${greeting.length}\n${greeting}`);
   holds('the worlds of the page have the files that their constants name', has);
-  const whole = hex_of(Buffer.concat(['puckc.wasm', 'launcher.wasm', 'worlds', 'sources'].map(read)));
-  holds('the version is the digest of the compiler, the launcher, the worlds and the sources', read('version').toString() === whole);
+  const whole = hex_of(Buffer.concat(['puckc.wasm', 'host.wasm', 'worlds', 'sources'].map(read)));
+  holds('the version is the digest of the compiler, the host, the worlds and the sources', read('version').toString() === whole);
 };
 
 // ---- What an author changes

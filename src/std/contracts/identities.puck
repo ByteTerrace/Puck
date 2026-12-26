@@ -44,9 +44,9 @@ export enum Kept: u32 {
 
 /// One world in a save (`spec/abi.md` §5).
 export struct Save {
-  body: Checkpoint     /// what is saved; the launcher writes the digest of the snapshot
+  body: Checkpoint     /// what is saved; the host writes the digest of the snapshot
   from: [u8; 32]       /// the checkpoint from which the run went on, or zeros for none
-  name: [u8; 32]       /// digest of the checkpoint, which the launcher writes, or zeros while it is not in the store
+  name: [u8; 32]       /// digest of the checkpoint, which the host writes, or zeros while it is not in the store
   state: u64           /// address of the state, [bytes] bytes
   bytes: u64
   /// a number that the world keeps as long as it is in memory, and no other world has meanwhile

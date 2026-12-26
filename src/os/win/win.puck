@@ -315,7 +315,7 @@ export fn open(host: Host, os: &[u8; 65536], width: u32, height: u32, title: [u8
   s.fn_class_word = user(host, "GetClassWord")
   s.fn_monitor = user(host, "MonitorFromWindow")
   s.fn_scan = graphics(host, "D3DKMTGetScanLine")
-  s.fn_milliseconds = host.sym(library = "winmm.dll", symbol = "timeGetTime")      // ms clock matching stub waits (spec/abi.md §5)
+  s.fn_milliseconds = host.sym(library = "winmm.dll", symbol = "timeGetTime")      // ms clock matching host waits (spec/abi.md §5)
   s.fn_pointer_type = user(host, "GetPointerType")
   s.fn_touch = user(host, "GetPointerTouchInfo")
   s.fn_pen = user(host, "GetPointerPenInfo")

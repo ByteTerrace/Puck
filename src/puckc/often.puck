@@ -409,6 +409,6 @@ export positional fn say_how(c: &Counts, a: &Answers.Answer, ranked: [u8], unkno
   }
   if unknown > 0 and length(worlds) > 0 {
     a.say_count("Nobody counted ", unknown, " uses: those in shaders, in what a frame works out, and in the code of ")
-    a.say("the node, the launcher and the compiler. A dash says that this is so of all uses of one thing.\n")
+    a.say("the node, the host and the compiler. A dash says that this is so of all uses of one thing.\n")
   }
 }

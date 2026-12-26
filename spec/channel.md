@@ -10,7 +10,7 @@ Keep it on a trusted LAN. Clients verify object names and [signatures](release.m
   line (`CHN03`) gets `400`. Paths use lowercase hex digests, and an unknown one gets `404` (`CHN05`). A wrong method gets
   `405` with `Allow` (`CHN06`).
 - One [reader](../src/std/net/httpmessages.puck) takes the heads of both sides, and refuses what two readers could understand
-  in two ways: a CR or LF alone, a folded line, two lengths. The stub passes over responses with 1xx, but refuses `101`.
+  in two ways: a CR or LF alone, a folded line, two lengths. The host passes over responses with 1xx, but refuses `101`.
 - Send `Content-Length` (signed 64-bit range, nonnegative) on PUT, POST and every response except `204` and `304`.
   A missing required, repeated or malformed length, also one with zeros in front, gets `411` and `Transfer-Encoding` gets `501` (`CHN04`).
 - The server refuses bodies over 1 MiB for manifests, associations and reports or over 2³² − 1 bytes for object uploads
@@ -68,7 +68,7 @@ Anybody can put an object, so the server gives out only what somebody with a key
 - The two folders are all that it knows, so a restart changes nothing. An upload that was cut off goes on with what the next
   `409` lists. `waiting/` can be emptied while nobody publishes.
 
-The [stub](../src/host/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
+The [host](../src/host/channeldownloads.puck) accepts objects up to 2³² − 1 bytes,
 as the server does.
 
 - Connect, send and receive share 10 s per request. Charge at most 100 ms
@@ -84,8 +84,8 @@ as the server does.
 - Flush the temporary file before renaming. Keep a verified duplicate of an object and
   rename over a missing or corrupt one. A failed flush after rename fails the write even if the new
   bytes are readable. Set execute permission before publishing Linux programs
-  and again on launching a stored stub, since copying can lose the mode.
-- On Linux the stub and the server sync `tmp` then the destination directory up through the store root.
+  and again on launching a stored host, since copying can lose the mode.
+- On Linux the host and the server sync `tmp` then the destination directory up through the store root.
   Sync even on a verified duplicate. Another writer may have died immediately after rename.
 
 ## 5. Build associations: `/d/<build_key>`

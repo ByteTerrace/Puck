@@ -452,7 +452,7 @@ positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
 }
 
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. [switches]
-// says which plans it takes on the way, as the launcher is told.
+// says which plans it takes on the way, as the host is told.
 positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], switches: [[u8]]) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", (recorded[0] else Recorded()).ticks])

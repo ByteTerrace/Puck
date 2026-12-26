@@ -352,7 +352,7 @@ export fn decommit_pages(at: ptr, bytes: u64) { Bytes.fill(to = at, value = 0, c
 // ---- Other programs
 
 /// Runs the program at [path] with [arguments], each with a NUL behind it, until it ends. Returns its exit code, or
-/// `none` if the page starts none. The one that a page starts is the launcher of a game.
+/// `none` if the page starts none. The one that a page starts is the host of a game.
 export fn run_program(path: ptr, arguments: [u8]) -> u32? {
   return run_program_told(path = path, arguments = arguments, to = 0, started = null)
 }
@@ -402,7 +402,7 @@ cell finder
 /// Has [symbol] ask the function at [find], a `fn(library: ptr, name: ptr) -> ptr`.
 export fn find_symbols(find: ptr) { store(ptr, address(finder), find) }
 
-/// Finds a function of a library. Only the launcher of a game has some, for its node.
+/// Finds a function of a library. Only the host of a game has some, for its node.
 export fn symbol(library: ptr, name: ptr) -> ptr {
   let find = load(ptr, address(finder))
   return if find == null then null else finds(at = find, library = library, name = name)

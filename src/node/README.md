@@ -41,7 +41,7 @@ The [platform](../os/win/win.puck) thread owns the window. It keeps pumping
 through the last presentation and swapchain worker shutdown. Close the GPU
 before destroying the window. Treat external destruction or a lost X connection
 as a close. On [display failure](../../spec/frame.md#5-the-frame-thread),
-checkpoint and leave the diagnostic last for the stub.
+checkpoint and leave the diagnostic last for the host.
 
 Enable `watch` before reading scenes. Advance `drawn` only when the GPU releases
 all older scenes. A refused program can release them because the fallback owns

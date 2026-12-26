@@ -1,6 +1,6 @@
-/// Implements the host function table handed to the node (`spec/abi.md` §5), plus shared state for mapped code, worker
-/// threads, and deferred plan reclamation. Unimplemented entries return their contract's failure value. This module is
-/// `raw` because calls exchange addresses across the launcher-node boundary.
+/// The table that a node gets as its `Host` (`spec/abi.md` §5): what each call of `host` does, and shared state for
+/// mapped code, worker threads, and deferred plan reclamation. Unimplemented entries return their contract's failure
+/// value. This module is `raw` because calls exchange addresses across the host-node boundary.
 raw module Host
 import ChannelDownloads
 import ContentStore
@@ -443,7 +443,7 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   return n + 1
 }
 
-// Calls the current node's worker export by ordinal. Return value 1 parks in the launcher across a swap, with no
+// Calls the current node's worker export by ordinal. Return value 1 parks in the host across a swap, with no
 // return address into the old node; 0 (or missing export) exits the thread.
 fn worker_loop(record: ptr) -> u32 {
   let r = &Run(address(run))
@@ -546,7 +546,7 @@ fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 // cpu: returns the flags of `Cpu.Features`, and from bit 32 the ISA whose images are mapped.
 fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa_level()) << 32) }
 
-// ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).
+// ready: notifies the host that startup and the first tick succeeded (`spec/release.md` §4).
 fn ready() { Saves.ready() }
 
 // quit: returns the OS quit-signal cell address.

@@ -22,8 +22,8 @@ export struct Channel {
   start: ptr                 // Where the system put the arguments.
   root: ptr                  // The store, and how long its path is.
   root_bytes: u64
-  bond: u64                  // The end of the [Os.Bond] by which the launcher hears a wish.
-  is_open: bool              // Whether the launcher opens the console by itself.
+  bond: u64                  // The end of the [Os.Bond] by which the host hears a wish.
+  is_open: bool              // Whether the host opens the console by itself.
   is_json: bool
   lines: InputLines.Lines
   is_over: u32               // 1 once the worlds have ended,
@@ -33,7 +33,7 @@ export struct Channel {
 // The longest line. A longer one is refused.
 const line_most: u32 = 32768
 
-/// Begins to read lines for the worlds in [root], whose launcher holds [bond]. With [is_open] it opens the console by
+/// Begins to read lines for the worlds in [root], whose host holds [bond]. With [is_open] it opens the console by
 /// itself. [c] is all zeros. Returns `false` if the system gives no threads.
 export positional fn begin(c: &Channel, m: &Shell.Shell, root: [u8], bond: u64, is_open: bool, is_json: bool) -> bool {
   c.start = m.start
@@ -135,7 +135,7 @@ positional fn is_nothing(line: [u8]) -> bool {
 
 positional fn take(c: &Channel, w: &Work, line: [u8], is_over: bool) {
   if is_nothing(line) { return }
-  // The launcher may still be starting, or just be opening the console.
+  // The host may still be starting, or just be opening the console.
   let until = sat(Os.now_ns() + 30000000000)
   while Consoling.reach(&w.m, &w.place) != "" and Os.now_ns() < until unbounded {
     if is_over or atomic_add(u32, address(c.is_over), 0) != 0 { break }

@@ -1,6 +1,6 @@
 /// What puckc knows of each system that it makes programs for: what it is called, and which files of the checkout are
-/// its compiler, its launcher and its node. A page of the web is one of them. The module is raw because [Os] is, which
-/// says the system that puckc itself runs on.
+/// its compiler, its host and its node. A page of the web is one of them. The module is raw because [Os] is, which says
+/// the system that puckc itself runs on.
 raw module Systems
 import Lists
 import Os
@@ -84,7 +84,7 @@ export positional fn node_of(system: Programs.System) -> [u8] { return all[syste
 export positional fn windows_of(system: Programs.System) -> [u8] { return all[system].windows }
 export positional fn declared_of(system: Programs.System) -> [u8] { return all[system].declared }
 
-/// Puts the files of its launcher behind [to], from the checkout at [root].
+/// Puts the files of its host behind [to], from the checkout at [root].
 export positional fn host(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
   paths(&m, root, all[system].host, &to)
 }

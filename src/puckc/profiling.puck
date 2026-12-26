@@ -2,7 +2,7 @@
 /// started, and about once a millisecond somebody looks from outside where each thread is ([Sampler]). Behind the run
 /// the places become functions and lines by what this compiler knows of the code that it made ([CodeMaps]).
 ///
-/// The launcher, the node and the images are those of any other run, to the byte: nothing in them asks whether somebody
+/// The host, the node and the images are those of any other run, to the byte: nothing in them asks whether somebody
 /// looks. So whoever does not ask for a profile pays nothing for this.
 ///
 /// The address of a thread is that of the instruction that runs next. One that waits for the one before it, as for a
@@ -362,7 +362,7 @@ positional fn explain(
 ) {
   let w = stack(Work)
   if not w.begin(&m, &o, &l) { return }
-  // The launcher.
+  // The host.
   let program = stack(Program)
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, r.home, Systems.own, &paths)
@@ -370,7 +370,7 @@ positional fn explain(
   if file != "" and file == (m.read(r.host) else "") {
     w.find_program(&program)
   } else {
-    Shell.warn("puckc: the launcher comes out otherwise now, so its functions have no names here\n")
+    Shell.warn("puckc: the host comes out otherwise now, so its functions have no names here\n")
   }
   // The images of the node and of the worlds.
   let files = stack(Lists.List(Shell.Path))
@@ -608,7 +608,7 @@ positional fn code_of(file: [u8]) -> [u8] {
   return file[at..sat(at + load(u32, file[56..60]))] else ""
 }
 
-// Notes where in the process the code of the images lies. The launcher copies it there as it is, each at the start of a
+// Notes where in the process the code of the images lies. The host copies it there as it is, each at the start of a
 // page (`Map.place`), and one behind the other can be one range of memory.
 positional fn find_images(w: &Work, images: [Image]) {
   let m = &shell_of(&w)[0]

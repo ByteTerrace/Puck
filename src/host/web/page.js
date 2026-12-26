@@ -1,5 +1,5 @@
 // The page: it loads the parts, keeps what is to stay in the browser, hands on what the player does, and shows what the
-// programs say. Playing is `puck run`, the launcher that `src/host` is on every system, on the thread of the page. What
+// programs say. Playing is `puck run`, the host that `src/host` is on every system, on the thread of the page. What
 // an author does is `puckc`, in a worker for each command, and `puckc run` takes edits into the world that plays.
 
 import { Card } from './card.js';
@@ -401,7 +401,7 @@ const load = async path => {
   return new Uint8Array(await got.arrayBuffer());
 };
 const later = work => { let made; return () => made ??= work(); };
-const launcher_bytes = later(() => load('launcher.wasm'));
+const host_bytes = later(() => load('host.wasm'));
 // A browser keeps the code that it made of a module which it compiled as it came. Not every server says what it is.
 const compiler = () => WebAssembly.compileStreaming(fetch('puckc.wasm'))
   .catch(async () => WebAssembly.compile(await load('puckc.wasm')));
@@ -409,7 +409,7 @@ const compiler = () => WebAssembly.compileStreaming(fetch('puckc.wasm'))
 const author_parts = later(async () => {
   const [module, sources, worlds] = await Promise.all([compiler(), load('sources'), load('worlds')]);
   const files = unpack(worlds, unpack(sources));
-  files.put('/web/launcher.wasm', await launcher_bytes());
+  files.put('/web/host.wasm', await host_bytes());
   return { module, files };
 });
 
@@ -443,7 +443,7 @@ class Player {
       datagrams: is_networked() ? datagrams : undefined,
       imports: { gpu: drawn ? drawn.calls(() => program) : no_picture },
     });
-    this.ended = launcher_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
+    this.ended = host_bytes().then(bytes => program.run(bytes)).catch(error => { say_error(error); return 1; });
     this.ended.then(code => {
       this.over = true;
       if (code !== 0) say(wrong, `the world ended with ${code}\n`);

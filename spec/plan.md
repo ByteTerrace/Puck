@@ -309,7 +309,7 @@ the calling function dearer by more than 15 percent and by more than a cycle.
   calls of a world are weighed, and of a large program about one in twenty-five. A build says how many
   with `--cache-report`.
 - A price is cached under the code of both functions, for all commands and beside what is known of the lines with `=>`.
-  The [seed](../bootstrap/seed/README.md) has those of the library, the node, the launcher, the compiler and the worlds
+  The [seed](../bootstrap/seed/README.md) has those of the library, the node, the host, the compiler and the worlds
   of the checkout.
 - The copies add no more than about a hundredth to the code of an image or a program, and 1024 bytes more. Where that
   is not enough, those go in first that save the most cycles.
@@ -419,5 +419,5 @@ A plan can come from elsewhere, so whoever opens one checks it again:
 
 - The [release tool](../src/channel/channel.puck) and the node open every plan with [Plans.open](../src/node/plans.puck),
   a node plan too: the one before it publishes a plan, the other before it prepares it, its own among them.
-- The launcher reads of a plan [what it needs to map it](../src/host/plan.puck), and refuses that by itself, since it
+- The host reads of a plan [what it needs to map it](../src/host/plan.puck), and refuses that by itself, since it
   maps the plan of the node before there is a node.

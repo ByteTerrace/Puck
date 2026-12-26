@@ -10,7 +10,7 @@ import Texts
 // Threads that work on one loop, at most (Pir.Split.Places): the one that came to it at place 0, and the helpers.
 const places = 16
 
-// Cores that a tick takes unless the launcher was told a number. More would leave less to the frames for little gain.
+// Cores that a tick takes unless the host was told a number. More would leave less to the frames for little gain.
 const usual_cores: u32 = 8
 
 // Nanoseconds that a helper looks out for the next loop before it sleeps: about what it takes to wake one. One that looks
