@@ -47,7 +47,7 @@ The checker refuses, each with a message and a program in `puckc explain`:
 | SEC02 | An index, the end of a slice or an address that comes from a secret. |
 | SEC03 | `/` and `%` by a number that is not written out, a shift by a secret count, `sqrt`, `isqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` and a product of vectors, of a secret. |
 | SEC04 | A secret that goes into a parameter, a result or memory whose type is public. |
-| SEC05 | `secret` before another type. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
+| SEC05 | `secret` before another type, and in the declaration of a foreign function. A secret in a state, a constant, an input, a value that may be missing or the payload of an enum. A view or a reference of secrets in a struct. |
 | SEC06 | A side of a choice by a secret that cannot run where the other is meant. |
 | SEC07 | A secret for the open type of a function that decides by `==`, `rank` or `hash` of it. |
 | SEC08 | `erase` or `reveal` of something that it does not take. |
@@ -136,9 +136,9 @@ code does.
   it aside, stays there until something else comes. Only buffers are erased.
 - Whether a value is a secret at all is public: the lengths of views, the
   counts of loops, which function runs.
-- A function of the system or of a host takes no secret. A call that hands one
-  out is refused, as is one that hands it to a function of another image whose
-  interface calls that place public.
+- A function of the system or of a host takes no secret, and a declaration of
+  one says none (`SEC05`). A call that hands one out is refused, as is one that
+  hands it to a function of another image whose interface calls that place public.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
 - The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands

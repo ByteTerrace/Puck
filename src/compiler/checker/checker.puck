@@ -92,6 +92,7 @@ import SnapshotReads
 import Pir
 import TellEffects
 import TellResults
+import TellSecrets
 import Populated
 import Plays
 import Places
@@ -1158,6 +1159,8 @@ positional fn foreign_head(c: &Checking.Checking, at: u32) {
       let is_taken = is_list and not to.has_library and c.word(one, 0) == "at"
       if is_taken {
         TellDeclared.foreign_at_param(&c, one, to.node)
+      } else if Raws.is_secret(&c, type) {
+        TellSecrets.kept(&c, if is_list then c.first(one) else one, TellSecrets.no_outside)
       } else if not Raws.crosses(&c, type, not is_list) {
         if Raws.crosses(&c, type, false) {
           TellTypes.foreign_range(&c, one)
