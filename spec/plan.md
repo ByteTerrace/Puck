@@ -135,7 +135,7 @@ source, though it may do the same.
 
 ```
 off      size  field
-0        8     magic 50 55 43 4B 50 4C 4E 02 ("PUCKPLN", version 2; PLN02)
+0        8     magic 50 55 43 4B 50 4C 4E 03 ("PUCKPLN", version 3; PLN02)
 8        4     kind: 1 world plan, 2 node plan (PLN03)
 12       4     os (platform): 0 for a world plan; 1 Windows, 2 Linux or 3 a page of the web for a node plan (PLN03)
 16       4     rules section size R
@@ -168,7 +168,6 @@ u32 n   blocks              block 0 '_world' at offset 0 (no tick), then module 
           str key, u16 w, str was[w], D layout, u32 offset, u32 size, u32 tick,
           u32 n, u32 input[n] (TickEnv.input offsets)
 u32 n   schedule            each module instance block index once, in tick order (§5, PLN07)
-u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies into '_world' before each tick
 u32 n   seats               {str key, D command layout, u32 offset in '_world', u32 places (0 for one record that is not
                              optional), D layout of the record of one place, u32 offset of the marks of its
                              players, u32 answer whose askers bring players here (or 0xFFFFFFFF),
@@ -277,14 +276,12 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
    unless the worker already did so. If `migrate` refuses, keep the running plan and arena,
    [report refusal](input.md#6-prepare-switch-and-report) and seal without switching.
    Co-edited worlds switch atomically.
-2. Stage `prev` copies in a copy of `_world` and validate it. If a present slot is
-   free, copy the previous half before committing the staged bytes.
-3. Apply [sealed input](input.md#5-ports) to `_world`.
-4. Run all due `begin` calls in schedule order, decide arrived questions, then run
+2. If a present slot is free, copy the previous half. Then apply [sealed input](input.md#5-ports) to `_world`.
+3. Run all due `begin` calls in schedule order, decide arrived questions, then run
    scheduled ticks with their due [scripts](lang.md#scripts).
-5. Collect script answers, number new questions, hash the arena and extend the
+4. Collect script answers, number new questions, hash the arena and extend the
    chain with the running plan and sealed input.
-6. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
+5. Publish [both halves](layout.md#10-present-blocks-and-snapshot-tags) if a slot
    was available. Blending across a switch requires equal present schemas.
 
 ### Functions inside of others
@@ -332,8 +329,8 @@ Overlap, a busy or absent [helper team](../src/stub/team.puck), or
 
 ### A tick that fails
 
-A [fault](abi.md#9-a-fault-in-the-code-of-a-world) or invalid input or `prev`
-copy stops that world at its last completed tick. Other worlds continue.
+A [fault](abi.md#9-a-fault-in-the-code-of-a-world) or invalid input
+stops that world at its last completed tick. Other worlds continue.
 Ports reading it return `none`. Questions wait.
 
 The node backs up changed pages using [state digests](layout.md#9-the-state-hash).

@@ -80,7 +80,7 @@ export fn read(
   r.rest = file
   let magic = r.long()
   if r.cut { return .damaged }
-  if magic != 0x024E4C504B435550 { return .unknown }
+  if magic != 0x034E4C504B435550 { return .unknown }
   let kind = r.word()
   let made_for = r.word()
   let rule_bytes = r.word()

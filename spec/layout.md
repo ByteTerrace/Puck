@@ -148,8 +148,7 @@ in that order, sorted within each group by key. Prefix keys with `seat_`,
   port renames. Asks follow [export renames](lang.md#ports).
 - A seat contains `record` (the command visible to modules) and `players`
   (a [mark](input.md#where-a-player-is) per place).
-- `prev_<i>` shadows follow in plan order with their source field's path
-  as name and its type. All `_world` defaults are zero.
+- All `_world` defaults are zero.
 
 Module instances follow in plan order at 64-byte boundaries.
 

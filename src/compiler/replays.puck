@@ -820,15 +820,6 @@ positional fn advance(h: &History, s: &Slices.Slice) -> Went {
   // What was wrong with a tick before lies there.
   h.fault = ""
   h.trouble = ""
-  let previous = h.plan.previous
-  if length(previous) > 0 {
-    let was = h.memory[0..h.arena_bytes] else { return .broken }
-    let copies = h.scratch.copy(was)
-    for one in previous {
-      h.put(one.to, copies[one.from..u64(one.from) + one.bytes] else "")
-      h.stamp(one.to, one.bytes)
-    }
-  }
   let lists = h.input_of(h.now)
   if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(&s, lists) }
   for one in h.seated.used() { h.put_long(sat(one.env + TickEnvs.tick_at()), h.now) }

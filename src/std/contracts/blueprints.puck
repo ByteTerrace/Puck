@@ -111,7 +111,6 @@ export struct Plan {
   source: [u8]         /// The digest of what its source says (`SourceDigests` of the compiler).
   blocks: [Block]
   steps: [u32]
-  previous: [Copy]
   seats: [Seat]
   ports: [Port]
   exports: [Export]
@@ -166,7 +165,6 @@ positional fn rules(p: &Pens.Pen, it: &Plan) {
     )
   })
   it.steps = numbers(&p, it.steps)
-  it.previous = copies(&p, it.previous)
   it.seats = p.list(items = it.seats, each = (s) {
     Seat(
       key = p.string(s.key),
@@ -279,7 +277,7 @@ positional fn budget(p: &Pens.Pen, it: &Plan) {
 }
 
 // "PUCKPLN" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 2]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'P', 'L', 'N', 3]
 
 // Passes one of the parts with [each]. Its size stands before all of them: [said] of one that is read, and for one that
 // is written the bytes at [size_at].

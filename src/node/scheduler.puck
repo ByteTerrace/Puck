@@ -294,11 +294,10 @@ positional fn bind_wake(table: ptr) { Shared(address(shared)).wake = load(ptr, t
 struct Kit {
   plan: Plans.Plan
   program: [u8]    // Migration program from the previous arena; empty at genesis or when shape matches.
-  shadows: &[u8]   // World block copy holding previous-tick values (only when the plan uses prev).
   question: &[u8]  // Holds the question that is being decided, 16-byte aligned as compiled code reads it.
   picks: &[Pick]   // One for each row of each function, in order.
   begun: &[Begun]  // For each place whose questions start worlds.
-  beside: u64      // Total bytes for layouts, shadows, question, picks, and started worlds.
+  beside: u64      // Total bytes for layouts, question, picks, and started worlds.
 }
 // The world that question [number] of a place started, or whose key it names. Another one can have its place in the table by
 // now, with another id ([begun_by]).
@@ -887,14 +886,7 @@ positional fn lay_out(k: &Kit, at: u64) -> u64 {
     sat(askers += answers[i].askers)
     longest = max(longest, answers[i].question.bytes)
   }
-  var next = at
-  if length(p.previous) != 0 {
-    if let world = &p.blocks[0] {
-      k.shadows = view_from_pointer(&[u8], ptr(at), u64(world.bytes))
-      next = wrap(at + world.bytes)
-    }
-  }
-  next = Integers.align_down(x = wrap(next + 15), to = 16)
+  var next = Integers.align_down(x = wrap(at + 15), to = 16)
   k.picks = view_from_pointer(&[Pick], ptr(next), min(askers, 65535))
   wrap(next += length(k.picks) * size(Pick))
   k.begun = view_from_pointer(&[Begun], ptr(next), p.starts())
@@ -2109,15 +2101,6 @@ positional fn keep_replay(host: Host, w: &World) {
   say(host, &w, "recorded # ticks as %$$", w.kept.ticks, 0, name, failed, full)
 }
 
-positional fn shadows(g: &Generation) -> bool {
-  let k = view_from_pointer(&[Kit], kit(&g), 1)
-  let p = &k[0].plan
-  if length(p.previous) == 0 { return true }
-  let world = &p.blocks[0] else { return false }
-  let layout = view_from_pointer(&[Layouts.Layout], world.layout.view, 1)
-  return Plans.shadows(list = p.previous, state = arena(&g), world = &layout[0], to = k[0].shadows)
-}
-
 // The world code of a tick and what it works on. A protected call passes a single address on (`host.attempt`).
 struct Step { kit: ptr input: [u8] state: &[u8] tick: u64 }
 
@@ -2145,7 +2128,7 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   let t = wrap(w.tick + 1)
   let input = w.input.bytes_in()
   let g = &w.generations[w.current]
-  if length(input) == 0 or not shadows(&g) { return fault(&w, "its input or `prev` copies do not fit its plan") }
+  if length(input) == 0 { return fault(&w, "its input does not fit its plan") }
   let k = &view_from_pointer(&[Kit], kit(&g), 1)[0]
   let p = &k.plan
   let state = arena(&g)
@@ -2154,9 +2137,6 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
   let slot = PresentBuffers.try_acquire_write_slot(region = g.region(), count = g.present)
   if slot != null {
     Plans.copies(list = p.shown, source = state, to = PresentBuffers.previous_state(slot = slot, count = g.present))
-  }
-  if length(p.previous) != 0 {
-    Views.copy(to = state, from = k.shadows) else { return fault(&w, "its `prev` copies do not fit its plan") }
   }
   Inputs.apply(input = input, p = &p, arena = state)
   show_data(&w, &g, &p, state)
@@ -2762,7 +2742,7 @@ positional fn carry(host: Host, node: &State, w: &World, a: &Generation, b: &Gen
     w.candidate.reason_length = min(env.length, 256)
     if not moves.done { return false }
   }
-  if b.valid_state() and b.shadows() { return true }
+  if b.valid_state() { return true }
   w.note("the carried state does not fit the types of the plan; write a migrate block for the module", "")
   return false
 }
