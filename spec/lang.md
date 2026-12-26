@@ -1069,6 +1069,10 @@ player gives, such as a level or a font. It is read-only and the same on every t
 [Tick inputs](input.md#2-tickinput) name it by its digest, so a replay needs the same bytes. State cannot hold a view
 of it. Count the bytes that a tick reads as untrusted: `data[at..][0..4] else ...`.
 
+An element of data is a number of which every bit pattern is a value: `u8` or `i8`, and no `bool` or
+`u8 in 0..=3` ([`T031`](../cases/refused/T031-data.puck)). A [plan](plan.md) has no layout for data, so nothing
+holds the bytes to a range where they arrive. Ask in the tick: `if c < 4 { ... }`.
+
 ### Scripts
 
 A `script` is module code that suspends across ticks:

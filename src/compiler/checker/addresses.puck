@@ -117,12 +117,10 @@ positional fn place(c: &Checking.Checking, at: Checking.Found, type: u32) -> Che
 // Whether [all] is a view of whole numbers that is proved to hold a [type], of which all bits are a value.
 positional fn holds(c: &Checking.Checking, all: Places.Seen, type: u32, node: u32) -> bool {
   let of = c.row(all.of).is
-  let is = c.row(type).is
   if of.form != .plain or of.lanes != 1 or of.low != 0 or not of.kind.is_integer() {
     c.stop(.view_of_whole_numbers, node)
   }
-  let is_total = if is.form == .choice then is.marks & .set == .set else is.low == 0 and is.kind.is_integer()
-  if not is_total { TellTypes.raw_bits(&c, node, type) }
+  if not Records.is_total(&c, type) { TellTypes.raw_bits(&c, node, type, false) }
   if not c.goes_on() { return false }
   let stride = max(Records.stride(&c, all.of), 1)
   let count = (i256(c.row(type).bytes) + (stride - 1)) / stride
