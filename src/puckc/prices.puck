@@ -5,6 +5,7 @@ import Boards
 import CallTimes
 import Codes
 import Columns
+import Decided
 import Excerpts
 import Lists
 import Measured
@@ -26,6 +27,7 @@ const board: [u8] = "/spec/prices.txt"
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  if any(for one in words { one.text == "--each" }) { return Decided.list(&m, words) }
   var keeps = false
   var weaves = false
   var is_upper = false

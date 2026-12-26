@@ -187,6 +187,21 @@ A line can move though its code is not slower:
   stay apart by what else the module has.
 - A line for `by the worlds` and one for `usual` also follow what the worlds do and the cases of the block.
 
+### One decision at a time
+
+`puckc prices --weave --each` lists what [the inliner](../compiler/inliner.puck) decided for each `workload`, one line
+for all calls of one function in another ([Weavings](../compiler/weavings.puck)): where its limits have them, which
+limit that was, and what the model says of the block with these calls inside and with them apart. `--opposed` leaves the
+decisions that the model has elsewhere, by more than `--by` percent (25) of the cheaper side and more than a cycle.
+`--json` gives JSON Lines, which `puckc measure --decisions <file>` times both ways.
+
+All other calls stay where the limits have them. A call that is to stay does so in every copy of its caller, and what a
+function brings along that goes in is left to the limits. The program is that of one block, so a function is called
+from fewer places than in a large one, and `once` and `growth` let more in there. The bytes are those of that program: a
+large one has a copy for each caller. A decision has no price where the block has none, and one that the code itself
+asks for (`kept`, `recursive`, `buffers`, `wide`) has one side. A block runs as many of its cases as take four million
+steps together, and at least 64, so its price can differ a little from the board's.
+
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
@@ -267,6 +282,11 @@ table of many rows says them under a row that is far from the model.
 
 The longest cases are those that take the most steps in the interpreter. They are few and come again, so their
 time is that of a processor that knows them.
+
+`--inside <caller> <callee>` and `--apart <caller> <callee>` have the calls of one function in another go there,
+whatever the inliner's limits say, with the names that `puckc prices --weave --each` prints. `--decisions <file>` times
+both for each line of such a file, one right after the other, and prints a line of JSON for each. Run it three times,
+with another `--seed` each, and take two sides for different only if they are further apart than the runs of either.
 
 `--seed n` draws other cases, other places and another order, and the same `n` draws the same. `--budget s` gives each
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
