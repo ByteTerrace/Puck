@@ -75,9 +75,28 @@ fn erased(turned: u64, deep: u32 in 0..2) depth deep + 1 {
 
 const word: u64 = 0x1234567890ABCDEF
 
+// Reads the word at [at]. It calls itself, and so stays a call, and the word has to be written for it.
+fn told(at: ptr, deep: u32 in 0..2) -> u64 depth deep + 1 {
+  if deep > 0 { return told(at = at, deep = deep - 1) }
+  return load(u64, at)
+}
+
+// Writes [value] into a buffer of its own that a call reads, so that the store is made without `keep_stores`.
+fn marked(value: u64, deep: u32 in 0..2) -> u64 depth deep + 1 {
+  if deep > 0 { return marked(value = value, deep = deep - 1) }
+  let own = stack(16)
+  store(u64, own, value)
+  return told(at = own, deep = 1)
+}
+
 fn all_stay() -> bool {
   if not Cpu.is_there() { return true }
   let here = stack(16)
+  // Under `check --scribble` the memory below the stack is written over behind each instruction, so nothing that a
+  // call left there can be looked at, and this case has nothing to say: a word that a call wrote is gone at once.
+  let _ = marked(value = ~word, deep = 1)
+  if seen(here, word) == 0 { return true }
+  let _ = marked(value = 0, deep = 1)
   painted(deep = 1)
   let before = seen(here, word)
   written(turned = word, deep = 1)
