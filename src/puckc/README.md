@@ -386,6 +386,25 @@ that end together write one after the other and lose nothing of each other. A fi
 `proofs` keeps the rules of the operators that came out whole by themselves too, in `out/c/rules`: each by its text
 and the compiler. No other command asks for these.
 
+Behind the lines with `=>`, `proofs` counts the calls of the functions that have such a line, in the code that
+[Swaps](../compiler/swaps.puck) sees: each version of a function is there, and no function stands in another yet. That
+is the code of each module with all versions that it has, whether a program calls them or not, and without its blocks. A
+column says what became of a call: a line was `used`, it is `gone` with a call that read it, or why it stayed. Of
+several lines the one counts that came furthest:
+
+- `shape`: the call is not the left side of a line, as with a `b` that is no constant for `gcd(a = a, b = 0) => a`.
+- `version`: no line is for this version, since `when` leaves it out or its type is `float32`. `alone`: nothing in the
+  code calls the rest of the left side.
+- `read`: something else reads what the left side worked out, so no fewer calls would be left. `circle`: the right side
+  leads back to the function with the call. `deep`: the right side cannot be made there.
+- `unknown`: the call has the shape, and a condition is not known there.
+- `dear`: all holds, and the right side costs more with what is known there. `unpriced`: the model has no price.
+- `shader`: the call stands in code for shaders, which no line changes.
+
+The pass itself notes this while it decides, if [asked](../puckc/arrows.puck), so the count is what the compiler does.
+With `--calls` each call has a line with its place and with what the pass knows there, such as
+"needs `(b & (b - 1)) == 0`, known: `b` in 1..=4096".
+
 With `PUCK_PROOFS=<folder>`, `check` settles all lines again and writes there what was asked about each and the
 proof: [clauses as DIMACS](../compiler/questions.puck) in `.cnf`, and an LRAT proof beside them in `.lrat`, so
 that a checker that others wrote can judge both. The head of a file says how to read it, and the file names all
