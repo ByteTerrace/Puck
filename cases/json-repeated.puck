@@ -1,0 +1,453 @@
+/// A name that an object of JSON has twice, for each thing that a text is read into: refused, unless the reader allows
+/// it, and then the last one counts and nothing of those before it stays.
+module JsonRepeated
+import Arenas
+import Json
+import JsonRooms
+import JsonTrees
+import Lists
+import Maps
+import SplitMix64
+import Supplies
+import Texts
+
+struct Point { x: u32 = 0 y: u32 = 0 }
+struct Held { a: u32 = 0 p: Point = Point() raw: Json.Value = Json.Value() }
+struct Entries { all: Lists.List(Json.Entry(Point)) }
+struct Views { all: [Json.Entry(Point)] = [] }
+
+struct Tried { arena: Arenas.Arena more: Supplies.Supply room: &[u8] = [] }
+
+positional fn begin(t: &Tried, room: &[u8]) {
+  t.arena.over(&room)
+  t.more.open(&t.arena.source)
+}
+
+// What is said of [text], which is read by the type with and without a supply, and has to end the same for both.
+positional fn said_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let own = stack(Held)
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let is_right = r.read(&own)
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let other = stack(Held)
+  let s = stack(Json.Reader(text = text, allows = allows))
+  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
+  if own.a != other.a or own.p != other.p or r.fault != s.fault or r.fault_at != s.fault_at {
+    return "with a supply it is another"
+  }
+  return if is_right then "right" else r.message(&to)
+}
+
+// Values that stay as they stand there, that are passed by, and members that the type has not.
+example {
+  let to = stack([u8; 200])
+  said_of("{\"raw\":{\"b\":1,\"b\":2}}", .none, &to) == "1:15: /raw: `b` is there twice"
+  said_of(
+    "{\"raw\":[1,{\"c\":{\"b\":1,\"d\":[],\"\\u0062\":2}}]}",
+    .none,
+    &to,
+  ) == "1:30: /raw/1/c: `\\u0062` is there twice"
+  said_of("{\"raw\":{\"b\":{\"b\":{}},\"c\":[{\"b\":1},{\"b\":1}],\"d\":\"b\"}}", .none, &to) == "right"
+  said_of("{\"z\":{\"b\":1,\"b\":2}}", .unknown_names, &to) == "1:13: /z: `b` is there twice"
+  said_of("{\"z\":1,\"a\":2,\"z\":3}", .unknown_names, &to) == "1:14: `z` is there twice"
+  said_of("{\"z\":1,\"a\":2,\"\\u007A\":3}", .unknown_names, &to) == "1:14: `\\u007A` is there twice"
+  said_of("{\"p\":{\"z\":\"]\", \"\":{\"z\":1}, \"\":3}}", .unknown_names, &to) == "1:28: /p: `\"\"` is there twice"
+  said_of("{\"z\":1,\"y\":{\"z\":1,\"y\":2},\"a\":3}", .unknown_names, &to) == "right"
+  let all = Json.Allows.unknown_names | .repeated_names
+  said_of("{\"z\":1,\"z\":{\"b\":1,\"b\":2},\"raw\":[{\"b\":1,\"b\":2}],\"a\":3}", all, &to) == "right"
+  // A remark between them can hold what looks like a name or an end.
+  said_of("{\"z\":[1/*]*/],/*\"y\":1*/\"y\":2,\"z\":3}", .unknown_names | .comments, &to) == "1:30: `z` is there twice"
+}
+
+// The check alone, and halves of characters, which all say the same.
+example {
+  let twice = "[{\"a\":1,\"b\":2,\"a\":3}]"
+  let r = stack(Json.Reader(text = twice))
+  not r.check() and r.fault == .repeated and r.fault_at == 14
+  stack(Json.Reader(text = twice, allows = .repeated_names)).check()
+  let halves = "{\"x\\ud83d\":1,\"x\\ud83e\":2}"
+  let one = stack(Json.Reader(text = halves, allows = .halves))
+  not one.check() and one.fault == .repeated
+  let pairs = stack(Json.Reader(text = "{\"\\ud83d\\ude00\":1,\"\u{1F600}\":2}"))
+  not pairs.check() and pairs.fault == .repeated
+}
+
+// Writes an object of [n] names. All have the same length and the same eight bytes at both ends, from which alone the
+// hash of a name is made. If [again] is one of them, its name comes once more at the end.
+positional fn put_many(to: &[u8], n: u32, again: u32) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  w.write("{")
+  for i in 0..n {
+    w.write(if i == 0 then "\"beginning" else ",\"beginning")
+    w.write_number(100000 + u64(i))
+    w.write("the ending\":0")
+  }
+  if again < n {
+    w.write(",\"beginning")
+    w.write_number(100000 + u64(again))
+    w.write("the ending\":0")
+  }
+  w.write("}")
+  return w.written() else ""
+}
+
+// ---- Structs
+
+struct Line { spots: [Point; 2] = [Point(), Point()] p: Point = Point() n: u32 = 0 }
+struct Told { text: [u8] = "" list: [u32] = [] }
+
+// What a [Line] holds that had 9 in all of its numbers before [text] was read into it, or what is wrong.
+positional fn line_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let nine = Point(x = 9, y = 9)
+  let own = stack(Line)
+  own.p = nine
+  own.n = 9
+  own.spots[0] = nine
+  own.spots[1] = nine
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  if not r.read(&own) { return r.message(&to) }
+  let w = stack(Json.Writer(to = &to))
+  let _ = w.write(own)
+  return w.written() else ""
+}
+
+example {
+  let to = stack([u8; 200])
+  let loose = Json.Allows.repeated_names
+  // Nothing of the first value stays, and what the last one leaves out is as it was before both.
+  line_of(
+    "{\"p\":{\"x\":1},\"n\":3,\"p\":{\"y\":2}}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":9},{\"x\":9,\"y\":9}],\"p\":{\"x\":9,\"y\":2},\"n\":3}"
+  line_of(
+    "{\"p\":{\"x\":1},\"\\u0070\":{\"y\":3},\"p\":{}}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":9},{\"x\":9,\"y\":9}],\"p\":{\"x\":9,\"y\":9},\"n\":9}"
+  line_of(
+    "{\"spots\":[{\"x\":1},{\"y\":1}],\"spots\":[{\"y\":2},{\"y\":3,\"x\":4,\"x\":5}]}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":2},{\"x\":5,\"y\":3}],\"p\":{\"x\":9,\"y\":9},\"n\":9}"
+  // The one that is replaced has to be JSON and no more, and the last one has to be of the type.
+  line_of(
+    "{\"n\":\"no\",\"n\":1,\"p\":[],\"p\":{}}",
+    loose,
+    &to,
+  ) == "{\"spots\":[{\"x\":9,\"y\":9},{\"x\":9,\"y\":9}],\"p\":{\"x\":9,\"y\":9},\"n\":1}"
+  line_of("{\"n\":[1 2],\"n\":1}", loose, &to) == "1:9: /n/0: A `,` or the end has to follow a value"
+  line_of(
+    "{\"n\":1,\"n\":\"no\"}",
+    loose,
+    &to,
+  ) == "1:12: /n: `n` takes a whole number in 0..=4294967295, and this is \"no\""
+  // Without the option each is wrong.
+  line_of("{\"p\":{\"x\":1},\"n\":3,\"p\":{\"y\":2}}", .none, &to) == "1:20: `p` is there twice"
+  line_of("{\"p\":{\"x\":1,\"\\u0078\":1}}", .none, &to) == "1:13: /p: `x` is there twice"
+}
+
+// `null` is the last value too, of a text and a list that may be left out.
+example {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 1000]))
+  let own = stack(Told)
+  let text = "{\"text\":\"a\",\"list\":[1],\"text\":null,\"list\":null,\"list\":[2,3]}"
+  let r = stack(Json.Reader(text = text, allows = .repeated_names))
+  JsonRooms.read_in(r = &r, to = &own, more = &t.more) and own.text == "" and own.list == stack([2u32, 3])
+}
+
+// ---- Enums
+
+struct Step { by: u32 = 0 }
+enum Way { still go(Step) turn(u32) }
+enum Kind as "kind" { gone moved(Step) }
+struct Both { way: Way = .still kind: Kind = .gone n: u32 = 0 }
+
+// What is read from [text], or what is wrong, which has to be the same with a supply.
+positional fn both_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let own = stack(Both)
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let is_right = r.read(&own)
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let other = stack(Both)
+  let s = stack(Json.Reader(text = text, allows = allows))
+  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right or r.fault_at != s.fault_at or own != other {
+    return "with a supply it is another"
+  }
+  if not is_right { return r.message(&to) }
+  let w = stack(Json.Writer(to = &to))
+  let _ = w.write(own)
+  return w.written() else ""
+}
+
+example {
+  let to = stack([u8; 200])
+  both_of("{\"way\":{\"go\":{\"by\":1},\"go\":{}}}", .none, &to) == "1:23: /way: `go` is there twice"
+  both_of("{\"way\":{\"turn\":1,\"t\\u0075rn\":2}}", .none, &to) == "1:18: /way: `turn` is there twice"
+  both_of("{\"kind\":{\"kind\":\"gone\",\"kind\":\"moved\"}}", .none, &to) == "1:24: /kind: `kind` is there twice"
+  both_of(
+    "{\"kind\":{\"kind\":\"moved\",\"by\":1,\"k\\u0069nd\":\"gone\"}}",
+    .none,
+    &to,
+  ) == "1:32: /kind: `kind` is there twice"
+  both_of("{\"kind\":{\"z\":1,\"kind\":\"gone\",\"z\":2}}", .unknown_names, &to) == "1:30: /kind: `z` is there twice"
+  both_of("{\"kind\":{\"z\":1,\"kind\":\"moved\",\"z\":2}}", .unknown_names, &to) == "1:31: /kind: `z` is there twice"
+  // The last one says what it is, and the others hold for that.
+  let loose = Json.Allows.repeated_names
+  both_of(
+    "{\"way\":{\"go\":{\"by\":1},\"go\":{}}}",
+    loose,
+    &to,
+  ) == "{\"way\":{\"go\":{\"by\":0}},\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  both_of(
+    "{\"way\":{\"turn\":1,\"turn\":[],\"turn\":3}}",
+    loose,
+    &to,
+  ) == "{\"way\":{\"turn\":3},\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  both_of(
+    "{\"kind\":{\"kind\":\"gone\",\"by\":1,\"kind\":\"moved\",\"by\":2}}",
+    loose,
+    &to,
+  ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"moved\",\"by\":2},\"n\":0}"
+  both_of(
+    "{\"kind\":{\"kind\":\"moved\",\"kind\":\"gone\"}}",
+    loose,
+    &to,
+  ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  // Two names are still not one.
+  both_of(
+    "{\"way\":{\"turn\":1,\"go\":{},\"turn\":3}}",
+    loose,
+    &to,
+  ) != "{\"way\":{\"turn\":3},\"kind\":{\"kind\":\"gone\"},\"n\":0}"
+  // A remark in front of the tag hides nothing of it.
+  both_of(
+    "{\"kind\":{/*\"kind\":\"moved\"}*/\"kind\":\"gone\"},\"n\":1}",
+    .comments,
+    &to,
+  ) == "{\"way\":\"still\",\"kind\":{\"kind\":\"gone\"},\"n\":1}"
+}
+
+// ---- Trees
+
+// What a tree of [text] writes, or what is wrong.
+positional fn tree_of(text: [u8], allows: Json.Allows, is_canonical: bool, to: &[u8]) -> [u8] {
+  let t = stack(Tried)
+  begin(&t, stack([u8; 8192]))
+  let tree = stack(JsonTrees.Tree)
+  let r = stack(Json.Reader(text = text, allows = allows))
+  if not tree.read(&r, &t.more) { return r.message(&to) }
+  let w = stack(Json.Writer(to = &to, is_canonical = is_canonical))
+  let _ = tree.write(0, &w, &t.more)
+  return w.written() else ""
+}
+
+example {
+  let to = stack([u8; 200])
+  let text = "[{\"p\":{\"x\":1},\"n\":3,\"\\u0070\":{\"y\":2,\"y\":4},\"n\":[]}]"
+  tree_of(text, .none, false, &to) == "1:37: /0/\\u0070: `y` is there twice"
+  tree_of("{\"p\":1,\"n\":3,\"\\u0070\":2}", .none, false, &to) == "1:14: `p` is there twice"
+  let loose = Json.Allows.repeated_names
+  tree_of(text, loose, false, &to) == "[{\"p\":{\"y\":4},\"n\":[]}]"
+      and tree_of(text, loose, true, &to) == "[{\"n\":[],\"p\":{\"y\":4}}]"
+  let t = stack(Tried)
+  begin(&t, stack([u8; 8192]))
+  let tree = stack(JsonTrees.Tree)
+  tree.read(&stack(Json.Reader(text = text, allows = loose)), &t.more)
+  tree.find(0, "/0/p/x") == JsonTrees.nowhere and tree.whole(tree.find(0, "/0/p/y")) == 4
+  let all = tree.element(0, 0)
+  let first = tree.first_of(all)
+  let second = tree.next(all, first)
+  tree.count_of(all) == 2 and tree.name_of(first) == "p" and tree.name_of(second) == "n"
+  tree.next(all, second) == JsonTrees.nowhere
+}
+
+// ---- What else a reader compares
+
+// At the greatest depth that the reader takes.
+example {
+  let own = stack(Held)
+  let one = stack(Json.Reader(text = "{\"z\":1,\"y\":2,\"a\":3}", allows = .unknown_names, most_deep = 1))
+  one.read(&own) and own.a == 3
+}
+
+// ---- Lists of entries and maps
+
+// The names and members of [all], each as `name:x,y `.
+positional fn entries_say(all: [Json.Entry(Point)], to: &[u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  for one in all {
+    w.write(one.name)
+    w.write(":")
+    w.write_number(one.value.x)
+    w.write(",")
+    w.write_number(one.value.y)
+    w.write(" ")
+  }
+  return w.shortened()
+}
+
+// What a list of entries has that is read from [text] with and without a supply, or what is wrong.
+positional fn entries_of(text: [u8], allows: Json.Allows, to: &[u8]) -> [u8] {
+  let own = stack(Entries)
+  own.all = Lists.List(memory = stack([Json.Entry(Point); 8]))
+  let r = stack(Json.Reader(text = text, allows = allows, room = stack([u8; 100])))
+  let is_right = r.read(&own)
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let other = stack(Views)
+  let s = stack(Json.Reader(text = text, allows = allows))
+  if JsonRooms.read_in(r = &s, to = &other, more = &t.more) != is_right { return "with a supply it is another" }
+  if not is_right { return if r.fault_at == s.fault_at then r.message(&to) else "with a supply it is another" }
+  let said = entries_say(own.all.used(), &to)
+  return if said == entries_say(other.all, stack([u8; 200])) then said else "with a supply it is another"
+}
+
+example {
+  let to = stack([u8; 200])
+  let text = "{\"all\":{\"a\":{\"x\":1},\"b\":{\"x\":2},\"\\u0061\":{\"y\":3},\"\\\\\":{},\"a\":{\"y\":4},\"\\u005c\":{\"x\":5}}}"
+  entries_of(text, .none, &to) == "1:33: /all: `\\u0061` is there twice"
+  entries_of(text, .repeated_names, &to) == "b:2,0 a:0,4 \\:5,0 "
+  entries_of("{\"all\":{\"b\":{},\"a\":{\"x\":1}}}", .none, &to) == "b:0,0 a:1,0 "
+  entries_of("{\"all\":{}}", .repeated_names, &to) == ""
+}
+
+// A map that allows it holds the last one whole.
+struct Mapped { all: Maps.Map(u32, Point) }
+
+positional fn read_map(text: [u8], allows: Json.Allows, t: &Tried, to: &Mapped) -> bool {
+  return JsonRooms.read_in(r = &stack(Json.Reader(text = text, allows = allows)), to = &to, more = &t.more)
+}
+
+example {
+  let text = "{\"all\":{\"7\":{\"x\":1},\"8\":{},\"\\u0037\":{\"y\":3}}}"
+  let t = stack(Tried)
+  begin(&t, stack([u8; 4096]))
+  let own = stack(Mapped)
+  not read_map(text, .none, &t, &own)
+  read_map(text, .repeated_names, &t, &own) and own.all.count() == 2 and own.all.get(7) == Point(y = 3)
+}
+
+// ---- Many names
+
+// Writes [n] entries, of which the first half have the names of the others.
+positional fn put_entries(to: &[u8], n: u32) -> [u8] {
+  let w = stack(Texts.Writer(to = &to))
+  w.write("{\"all\":{")
+  for i in 0..n {
+    w.write(if i == 0 then "\"beginning" else ",\"beginning")
+    let name: u64 = 100000 + i % max(n / 2, 1)
+    w.write_number(name)
+    w.write("the ending\":{\"x\":")
+    w.write_number(i)
+    w.write("}")
+  }
+  w.write("}}")
+  return w.written() else ""
+}
+
+// Whether a list of entries that is read from what [put_entries] wrote has the last [n] of these.
+positional fn has_last_half(text: [u8], n: u32, t: &Tried) -> bool {
+  let own = stack(Views)
+  let r = stack(Json.Reader(text = text, allows = .repeated_names))
+  if not JsonRooms.read_in(r = &r, to = &own, more = &t.more) or length(own.all) != n { return false }
+  var next = n
+  for one in own.all {
+    if one.value != Point(x = next) { return false }
+    next = sat(next + 1)
+  }
+  return true
+}
+
+// Without memory there is a limit, and with it none but that.
+example {
+  let room = stack([u8; 320000])
+  let few = put_many(&room, Json.most_names - 1, greatest(u32))
+  stack(Json.Reader(text = few)).check()
+  let some = stack(Json.Reader(text = put_many(&room, Json.most_names - 2, 7)))
+  not some.check() and some.fault == .repeated
+  let text = put_many(&room, 9000, greatest(u32))
+  let r = stack(Json.Reader(text = text))
+  not r.check()
+      and r.message(stack([u8; 200])) == "1:61412: Too many names are open at once to compare them without more memory"
+  let t = stack(Tried)
+  let memory = stack([u8; 1000000])
+  begin(&t, memory)
+  JsonRooms.check(&stack(Json.Reader(text = text)), &t.more)
+  begin(&t, memory)
+  let text_of_twice = put_many(&room, 9000, 8999)
+  let twice = stack(Json.Reader(text = text_of_twice))
+  not JsonRooms.check(&twice, &t.more) and twice.fault == .repeated
+  begin(&t, stack([u8; 1000]))
+  let short = stack(Json.Reader(text = put_many(&room, 9000, 8999)))
+  not JsonRooms.check(&short, &t.more) and short.fault == .room
+  // So it is with entries, of which each name alone comes twice.
+  begin(&t, memory)
+  not stack(JsonTrees.Tree).read_from(text_of_twice, &t.more)
+  begin(&t, memory)
+  has_last_half(put_entries(&room, 6000), 3000, &t)
+  // Whoever reads without a supply can give the memory too.
+  stack(Json.Reader(text = put_many(&room, 9000, greatest(u32)), names = stack([u64; 20000]))).check()
+}
+
+// ---- Objects that are drawn
+
+const names: [[u8]; 8] = ["a", "\\u0061", "b", "\\u0062", "a long name\\n", "a long\\u0020name\\u000A", "", "\\u00e9"]
+
+// Writes lists and objects in each other, and returns whether one of these has a name twice.
+positional fn put_drawn(w: &Texts.Writer, seed: u64) -> bool {
+  // Which names each open object has, by what they say, and the names before it.
+  let has = stack([u8; 9])
+  let objects = stack([bool; 9])
+  let counts = stack([u32; 9])
+  var deep: u32 in 0..=8 = 0
+  var is_twice = false
+  w.write("[")
+  for i in 0..24u32 {
+    let draw = SplitMix64.at(seed = seed, index = i)
+    if draw & 3 == 0 and deep > 0 {
+      w.write(if objects[deep] then "}" else "]")
+      deep = sat(deep - 1)
+      continue
+    }
+    if counts[deep] != 0 { w.write(", ") }
+    counts[deep] = sat(counts[deep] + 1)
+    if objects[deep] {
+      let name: u32 in 0..8 = wrap(u32(draw >> 8)) & 7
+      let bit = 1u8 << (name / 2 + (if name == 7 then 1 else 0))
+      is_twice = is_twice or has[deep] & bit != 0
+      has[deep] = has[deep] | bit
+      w.write("\"")
+      w.write(names[name])
+      w.write("\":")
+    }
+    if draw & 12 == 0 or deep == 8 {
+      w.write("\"a\"")
+      continue
+    }
+    deep = sat(deep + 1)
+    objects[deep] = draw & 16 != 0
+    counts[deep] = 0
+    has[deep] = 0
+    w.write(if objects[deep] then "{" else "[")
+  }
+  while deep > 0 bound 8 {
+    w.write(if objects[deep] then "}" else "]")
+    deep -= 1
+  }
+  w.write("]")
+  return is_twice
+}
+
+property(seed: u64) {
+  let w = stack(Texts.Writer(to = stack([u8; 1000])))
+  let is_twice = put_drawn(&w, seed)
+  let text = w.written() else { return false }
+  let r = stack(Json.Reader(text = text))
+  r.check() != is_twice
+  r.fault == (if is_twice then .repeated else .none)
+  stack(Json.Reader(text = text, allows = .repeated_names)).check()
+}

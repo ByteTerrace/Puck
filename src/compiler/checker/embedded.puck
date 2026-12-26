@@ -18,6 +18,7 @@ import Derived
 import Edges
 import Expressions
 import Json
+import JsonRooms
 import Pir
 import Tables
 import TellTypes
@@ -106,7 +107,7 @@ positional fn constant(w: &Derived.Work, c: &Checking.Checking, node: u32) {
   let own = stack(Json.Reader(text = text))
   let from = w.text.count
   w.put(&c, [head])
-  if r.check() {
+  if JsonRooms.check(&r, &c.kept) {
     // A text that is right has a value.
     let at = own.begin() else { return }
     let _ = listed(&w, &c, &own, at, c.part(node, 0), "")

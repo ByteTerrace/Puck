@@ -13,4 +13,7 @@ const more: [u32; 2] = Json.constant("[1, 2, 3]")
 const text: [u8] = file("no-such-file.txt")
 // says N004 placeholder "from the folder of the source down"
 const other: [u8] = file("../T001-json-constants.puck")
+export enum Step as "kind" { gone }
+// says T001 placeholder "1:16: `kind` is there twice"
+const step: Step = Json.constant("{\"kind\":\"gone\",\"kind\":\"gone\"}")
 fn price() -> u32 { return things[0].price }
