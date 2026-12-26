@@ -186,3 +186,30 @@ property(upper: bool) {
   let writes = PassTrials.watched(turned, 1, .none, false, upper, "")
   not writes.is_broken and writes.leaks == 0 and writes.bytes > 0
 }
+
+// A buffer of public bytes that a function hands to one which takes them as secrets.
+const handed: [u8] = """
+module handed
+
+fn @sums(%from: ptr 16 hides [secret u8, 16]) -> (secret u8) effect sim {
+  %a = load u8, %from + 0
+  %b = load u8, %from + 15
+  %s = xor %a, %b
+  return %s
+}
+
+fn @hands(%n: u8) -> (secret u8) effect sim {
+  %own = stack 16
+  store %n, %own + 0
+  store %n, %own + 15
+  %s = call @sums(%own) -> (u8)
+  return %s
+}
+"""
+
+// Nothing says what the other function left in the buffer, so zeros go over it before the function returns, and the
+// check of the bytes finds no secret left in the frame.
+property(upper: bool) {
+  let hands = PassTrials.watched(handed, 1, .none, false, upper, "")
+  hands.read and not hands.is_broken and hands.leaks == 0 and hands.bytes > 0
+}

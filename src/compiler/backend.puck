@@ -78,6 +78,10 @@ export struct Bench {
   why: Secrecy.Why
   flow: Secrecy.Flow
   rows: Lists.List(u32)
+  /// The steps of the function, as the passes left them, that make a buffer which a secret may come to though no type
+  /// says so: public bytes of the frame that are handed to a function which takes them as secrets. Each is erased
+  /// before the function returns, as a buffer is whose type says `secret`.
+  kept: Lists.List(u32)
   members: Lists.List(Member)
   tables: Lists.List(Spans.Span)
 }
@@ -230,6 +234,18 @@ positional fn watch(b: &Bench, m: &Pir.Module, params: [Pir.Param], gives: [Pir.
   b.why = first.why
 }
 
+// Notes in [Bench.kept] the buffers of a function with secrets that a secret may come to though no type says so, by the
+// steps as they are now, which are the ones that get written.
+positional fn keep(b: &Bench, m: &Pir.Module, params: [Pir.Param]) {
+  if not b.hides or b.unguarded or b.is_broken { return }
+  let c = &b.code
+  b.flow.begin(&c.room)
+  b.flow.follow(&c, &m, params, b.rows.used())
+  let held = stack(Lists.List(u32))
+  b.flow.held(&c, &held)
+  Edited.written_at(&c, 0, held.used(), &b.kept)
+}
+
 // Runs all passes over [body], and shows in it what they made. Returns `false` if there is no room.
 //
 // A function with secrets gets no pass that makes a jump of a choice, leaves a loop early, joins what lies side by side
@@ -253,6 +269,7 @@ positional fn pass(
   Edited.empty(&b.members, false)
   Edited.empty(&b.tables, false)
   Edited.empty(&b.rows, false)
+  Edited.empty(&b.kept, false)
   c.read(&body)
   for k in 0..c.steps.count {
     let row = c.steps.used()[k] else { break }
@@ -337,6 +354,7 @@ positional fn pass(
   }
   Regions.count_reached(&c)
   b.watch(&m, body.params, gives, "Regions.group")
+  b.keep(&m, body.params)
   if not Edited.write(&c, 0, &b.written) { return false }
   body.steps = b.written.steps.used()
   body.values = b.written.values.used()
@@ -399,6 +417,7 @@ export positional fn make(
   }
   s.b = body
   s.hides = b.hides
+  s.kept = b.kept.used()
   s.unerased = b.unerased
   s.choose_shown(&m)
   if s.fault != .none { return }
