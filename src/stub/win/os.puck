@@ -46,6 +46,7 @@ foreign win64 "kernel32.dll" {
   fn GetCurrentProcess() -> ptr
   fn GetProcessAffinityMask(process: ptr, own: ptr, all: ptr) -> i32
   fn GetLogicalProcessorInformation(rows: ptr, size: ptr) -> i32
+  fn GetLogicalProcessorInformationEx(relation: u32, rows: ptr, size: ptr) -> i32
   fn RaiseException(code: u32, flags: u32, count: u32, values: ptr)
   fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u8
   fn RtlDeleteFunctionTable(rows: ptr) -> u8
@@ -1091,10 +1092,42 @@ export fn threads() -> u32 in 1.. {
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
-/// Keeps this thread on the processor that it runs on now, so that what it counts there is of one core. Returns the
+// The hardware threads among [own] whose cores are of the fastest kind there is among them, or all of them where the
+// system tells no kinds. In a row of `GetLogicalProcessorInformationEx` for a core its size stands at 4, its
+// `EfficiencyClass`, which is greater for a faster kind, at 9, and the mask of its threads at 32.
+fn fastest(own: u64) -> u64 {
+  let rows = stack([u8; 64 * 48])
+  let bytes = stack(4)
+  store(u32, bytes, u32(size(rows)))
+  if GetLogicalProcessorInformationEx(relation = is_core, rows = address(rows), size = bytes) == 0 { return own }
+  let used = rows[0..load(u32, bytes)] else { return own }
+  var left = used
+  var best: u8 = 0
+  var threads: u64 = 0
+  while length(left) >= 48 bound 64 {
+    let kind = left[9]
+    let there = load(u64, left[32..40]) & own
+    if there != 0 and (threads == 0 or kind > best) {
+      best = kind
+      threads = there
+    } else if there != 0 and kind == best {
+      threads = threads | there
+    }
+    left = left[max(load(u32, left[4..8]), 48)..] else { break }
+  }
+  return if threads == 0 then own else threads
+}
+
+/// Keeps this thread on one processor, so that what it counts there is of one core: the one that it runs on now, or,
+/// where that is of a slower kind than another one that the process may use, the first of the fastest kind. Returns the
 /// number of that processor, or -1 where the system does not let it.
 export fn pin_thread() -> i32 {
-  let number = GetCurrentProcessorNumber()
+  let here = GetCurrentProcessorNumber()
+  if here >= 64 { return -1 }
+  let masks = stack(16)
+  let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
+  let fast = fastest(own = load(u64, masks))
+  let number = if fast == 0 or fast & (1 << here) != 0 then here else u32(tzcnt(fast))
   if number >= 64 { return -1 }
   if SetThreadAffinityMask(thread = GetCurrentThread(), mask = 1 << number) == 0 { return -1 }
   return number
