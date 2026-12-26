@@ -1,4 +1,4 @@
-/// Datagrams by the sockets of libc.so.6.
+/// Implements [DatagramSockets] on Linux with a nonblocking IPv4 UDP socket from `libc.so.6`.
 raw module LinuxDatagramSockets implements DatagramSockets
 import Datagrams
 
@@ -12,12 +12,13 @@ foreign sysv {
 
 positional fn libc(host: Host, symbol: ptr) -> ptr { return host.sym(library = "libc.so.6", symbol = symbol) }
 
-// A socket for datagrams, and the port that it was opened for.
+// File descriptor 0 is valid, so the zeroed buffer needs a separate open flag.
 struct Socket { socket: i32 port: u32 near: bool is_open: bool }
+// Only the port and address use network byte order. The family stays in host byte order.
 struct Place { family: u16 port: u16 address: u32 zero: u64 }        // sockaddr_in
 
-// Closes what was opened for another port, and opens the one that is asked for. A port that is taken is asked for again
-// with the next tick.
+// Changing near also changes the bind address. Close first so the old socket releases the port for the new one.
+// Keep is_open false on failure so the next send retries even if the requested port is still the same.
 positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
   if b.port == port and b.near == near and (b.is_open or port == 0) { return }
   if b.is_open { libc_close(at = libc(host, "close"), fd = b.socket) }
@@ -39,6 +40,9 @@ positional fn open_port(host: Host, b: &Socket, port: u32, near: bool) {
   b.is_open = true
 }
 
+/// Opens or reuses [socket] and attempts each UDP send in batch order.
+/// The [Datagrams.Batch] at [batch] selects the local port. Port 0 closes the socket. If the port is busy,
+/// this call drops the batch and the next [send] tries again. A failed send does not skip later entries.
 export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   let b = &Socket(address(socket))
   let datagrams = &Datagrams.Batch(batch)
@@ -63,6 +67,10 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) {
   }
 }
 
+/// Reads available UDP datagrams from [socket] and returns `true` if it stored any in [batch].
+/// Clears the [Datagrams.Batch] at [batch] before polling, even if the socket is closed.
+/// Discarded oversized datagrams count toward the limit of 16 reads per call. The poll stops at the first
+/// read error or when the queue is empty.
 export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
   let b = &Socket(address(socket))
   let came = &Datagrams.Batch(batch)
@@ -72,7 +80,8 @@ export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> bool {
   for i in 0..Datagrams.datagrams_most {
     let place = stack(Place)
     let length = stack([16u32])
-    // One byte more than a datagram may have: what fills it is none, and [Datagrams.add] refuses it.
+    // recvfrom can return a truncated payload. With one extra byte, even a truncated datagram is too long for
+    // [Datagrams.add], so a valid maximum-length payload is distinguishable from the prefix of a larger one.
     let room = stack([u8; Datagrams.bytes_most + 1])
     let got = libc_recvfrom(
       at = from,
