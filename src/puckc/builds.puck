@@ -1369,13 +1369,19 @@ positional fn source_of(b: &Build, s: &Sessions.Session, realm: &Sessions.Realm,
     for near in s.files.used() {
       if near.source == one.source { b.room.push(&files, SourceDigests.Neighbour(name = near.name, text = near.text)) }
     }
-    w.add(SourceDigests.Module(
+    var own = SourceDigests.Module(
       name = one.name,
       implements = if is_placed then one.implements else "",
       tree = s.tree_at(one.source),
       node = one.node,
       files = files.used(),
-    ))
+    )
+    if one.made != 0 {
+      let made = &KeptModules.made_at(one.made)[0]
+      own.referents = made.referents
+      own.homes = made.homes
+    }
+    w.add(own)
   }
   for k in 0..length(instances) {
     let part = s.parts.get(names[instances[k].module] else nowhere) else { return "" }

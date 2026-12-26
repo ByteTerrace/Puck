@@ -48,6 +48,7 @@ import Pir
 import PirText
 import Purposes
 import References
+import Referents
 import Reserves
 import Said
 import Settled
@@ -1371,6 +1372,7 @@ positional fn made_from(s: &Session, from: &Checker.Checked, first: u64, cleans:
   if cleans and s.asked & .names != .none {
     made.names = room.copy(if s.tested.is_there then s.tested.names else References.write(&c))
   }
+  put_referents(&s, &made, &c, &room)
   put_constants(&s, &made, &room)
   made.lent = room.copy(s.lent)
   take_module(&s, &made.module, &from.checking.module, &room, cleans)
@@ -1427,6 +1429,17 @@ positional fn look_at_tests(s: &Session, at: u32, checked: u64) -> bool {
   s.tested.sees = new_lines(&s.room, own.used(), seen.used())
   hand_back(&s, place)
   return true
+}
+
+// Puts what only the checker knows of the names of the module beside [made], in memory of [room].
+positional fn put_referents(s: &Session, made: &KeptModules.Made, c: &Checking.Checking, room: &Supplies.Supply) {
+  let mark = s.arena.mark()
+  let all = stack(Lists.List(Referents.Referent))
+  let homes = stack(Lists.List(u8))
+  References.referents(&c, &all, &homes, &s.room)
+  made.referents = room.copy(all.used())
+  made.homes = room.copy(homes.used())
+  s.arena.reset(mark)
 }
 
 // Puts what the interface of [made] says of its constants beside it, in memory of [room].

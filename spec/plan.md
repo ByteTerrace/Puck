@@ -108,28 +108,68 @@ If two compilers, or the code for two processors, do compute something else from
 and never a second world. The rules say that the worlds are the same, the state hash differs from the first tick that
 differs, and [`puckc why --against`](../src/puckc/README.md#asking-why) finds it.
 
-[SourceDigests](../src/compiler/source_digests.puck) makes the digest of the source, by the grammar and the names alone and
-before anything is checked. It begins with the state, `begin` and `tick` of each instance and the functions that other
-worlds ask, and goes on to each declaration that these name, in whichever module, the library too:
+[SourceDigests](../src/compiler/source_digests.puck) makes the digest of the source: of the tokens as they are written and
+of what each name in them stands for, and of nothing else that the checker finds. It begins with the state, `begin` and
+`tick` of each instance and the functions that other worlds ask, and goes on to each declaration that these name, in
+whichever module, the library too:
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
   each module of the world that implements it.
-- `value.name(...)` leads to the function or the script of that name in each module that declares a type which was met,
-  for the type of the value is declared in one of them. So a function can count that is not called. None that is called is
-  left out, which [`puckc states`](../src/puckc/README.md) holds against what the checker found.
-- `hash` leads to `MulCrc.fold_word`, and a population to all functions of `Populations`, which the language calls.
+- `value.name(...)` leads to the function or the script of that name in the module that declares the type of the value.
+  Only the checker knows that type, so it [says which module](../src/compiler/referents.puck). Where it does not, each
+  module counts that declares a type which was met. No function that is called is left out, which
+  [`puckc states`](../src/puckc/README.md) holds against what the checker found.
+- `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
+  `write_json` of the types, which the language calls.
 - A constant from a [file](lang.md#data) counts with what the file has.
 
+**What a name counts for.** A world does the same whatever its source calls the things that only the source can see. So
+such a name counts as what it stands for: a variable by its number in the declaration that has it, and a declaration or a
+module by its number in the order in which they are met. That order begins with the names that the world gives, and no
+other name decides it. A new name for a variable, a parameter, a function, a constant, a type or a module leaves the world
+as it is. The same letters that now stand for something else make another one: a parameter that gets the name of the
+function that was handed on, or a call that goes to another module.
+
+A name that somebody else can know counts by its letters too:
+
+- what a state, a struct, an enum or a script has, and the types in a state, an input or a script: layouts and `migrate`
+  find it by its name;
+- the names of inputs, cells, scripts, passes and populations, and those in `was`;
+- the functions that other worlds ask, their parameters and the types that they take and give, for a question has them;
+- each `random` item, since [what it draws](arithmetic.md#4-random-draws) follows from its name;
+- the words of the language, and any name of which nothing here says what it stands for.
+
+A number counts by its value and the type that stands behind it, so `16` and `0x10` are one, as are `0.5` and `0.50`, but
+`1` and `1.0` are not, nor `1` and `1u32`. A number without a type takes it from where it stands, and that is the same
+wherever all other words are. A text in quotes is its value. Comments, spaces, line breaks, a comma before a closing
+bracket, the order of the declarations and the file of each do not count, nor does `export` before one.
+
 ```
-source = SHA-256(tag("puck.source.v1") ‖ u32 instances ‖ {str module, str numbers}* ‖ u32 declarations ‖
-                 {str module, str name, u32 bytes, words}*)          sorted by module and name
+source = SHA-256(tag("puck.source.v2") ‖ u32 instances ‖ {module, text numbers}* ‖ u32 roots ‖ {u32 instance, word, u32}* ‖
+                 {item, u32 module, u8 extent, words, end}* ‖ {u32 item, word}* ‖ end ‖ {u32 item, u32 variable, word}* ‖ end)
 ```
 
-`numbers` are the [number inputs](lang.md#8-worlds) that the world gives. The words of a declaration are its tokens as they
-are written, each with its length in 4 bytes, and `0xFFFFFFFF` before each statement. A text in quotes is its value. So
-comments, spaces, line breaks and a comma before a closing bracket do not count, nor `export` before a declaration, nor where
-in which file it stands. Another name of a variable does count, as does another way to write a number: that is another
-source, though it may do the same.
+`numbers` are the [number inputs](lang.md#8-worlds) that the world gives, and a root is one of the names above with the
+number that its declaration got. The declarations follow in the order in which they were met. Extent 1 is the head of a
+function alone, as an input asks for it, and 2 is all of it. Behind them come the letters that count of declarations and
+of variables. Each part of `words` begins with a byte:
+
+| | What it is | What follows |
+|---|---|---|
+| 0, 1 | a declaration; the end of its words or of a list | its number; nothing |
+| 2 | the start of a statement | nothing |
+| 3, 4 | a sign such as `+`; a name by its letters | the size, then the bytes |
+| 5, 6 | a text in quotes by its value; what a file has | the size, then the bytes |
+| 7 | a whole number | 32 bytes, then its type as a name |
+| 8 | a number with a point, without zeros that say nothing | the size, the digits, then its type as a name |
+| 9, 10 | a variable; the place where it gets its name | its number in the declaration |
+| 11 | a declaration | its number |
+| 12 | the name of an argument | the place of that parameter |
+| 13 | a module | its number |
+| 14 | a type and its lanes in one word such as `TxN` | both, each as 4 or 9 |
+
+What is still another world, though it does the same: statements in another order, `b + a` for `a + b`, or a function that
+was put in the place of its call.
 
 ## 3. The plan's bytes
 
