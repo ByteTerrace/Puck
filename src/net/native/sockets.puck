@@ -30,10 +30,11 @@ export fn ready(s: u64, sends: bool, until: u64) -> bool {
   return false
 }
 
-/// Sends all of [bytes]. [until] says when to give up if nothing goes.
+/// Sends all of [bytes], or returns `false` once the clock is at [until], also if the other end still takes some.
 export fn send(s: u64, bytes: [u8], until: u64) -> bool {
   var rest = bytes
   while length(rest) > 0 unbounded {
+    if Os.now_ns() >= until { return false }
     let done = Os.send(s = s, bytes = rest)
     if done > 0 {
       rest = rest[done..] else { return false }
@@ -45,9 +46,10 @@ export fn send(s: u64, bytes: [u8], until: u64) -> bool {
 }
 
 /// Receives what has come into [to], and waits for it until [until]. Returns how much that is, 0 at the end, or `none`
-/// if nothing came in time or the connection broke.
+/// if the connection broke or the clock is at [until]. Then it is `none` also where more has come: whoever sends
+/// without a pause gets no more time than the silent.
 export fn receive(s: u64, to: &[u8], until: u64) -> u64? {
-  while true unbounded {
+  while Os.now_ns() < until unbounded {
     let got = Os.receive(s = s, to = &to)
     if got >= 0 { return min(u64(got), length(to)) }
     if not Os.unfinished() or not ready(s = s, sends = false, until = until) { return none }
@@ -85,7 +87,9 @@ positional fn connect_v6(s: u64, to: ptr) -> bool {
 }
 
 /// Connects to [port] of [host], a name or an address, and tries up to 16 of the addresses that a name has. Writes the
-/// socket to [to].
+/// socket to [to]. No connection begins behind [until], but the lookup of the name is not cut short: `getaddrinfo` has
+/// no limit to set, and asks the name servers for as long as the settings of the system say. A thread of its own could
+/// be left behind with it, but that would be one more for each try while no name server answers.
 export fn connect(host: [u8], port: u32 in 1..=65535, until: u64, to: &[u64; 1]) -> Met {
   to[0] = 0
   // Winsock starts with the first socket of [Os].

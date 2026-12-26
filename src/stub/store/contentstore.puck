@@ -1,7 +1,7 @@
 /// Manages the local content-addressed store (`spec/channel.md` §4, `spec/abi.md` §5). Published artifacts live under
-/// objects/, and local saves and replays live under saves/ (never fetched from the network), each named by its
-/// lowercase hex SHA-256 content digest, which every read verifies. [DurableFiles] writes them, so readers never
-/// observe partial bytes.
+/// objects/, local saves and replays live under saves/ (never fetched from the network), and on the server of a channel
+/// waiting/ has what no head names yet, each named by its lowercase hex SHA-256 content digest, which every read
+/// verifies. [DurableFiles] writes them, so readers never observe partial bytes.
 ///
 /// This module is `raw` because it passes paths to OS calls and has a list in OS-reserved pages.
 raw module ContentStore
@@ -14,8 +14,9 @@ import StoreLocks
 import StorePaths
 import Texts
 
-/// Store subdirectory: published artifacts ([objects]) or machine-local saves and replays ([saves]).
-export enum Folder { objects saves }
+/// Store subdirectory: published artifacts ([objects]), machine-local saves and replays ([saves]), or on the server of
+/// a channel what somebody put there and no head names yet ([waiting]).
+export enum Folder { objects saves waiting }
 
 /// Outcome of storing machine-local bytes with [put_save].
 export enum Saved {
@@ -48,7 +49,12 @@ export fn enter(create: bool) -> StoreLocks.Joined {
 
 /// Formats the path of the file for [name] in [folder] into [out], as [StorePaths.path_of] does.
 export fn path_of(folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
-  return StorePaths.path_of(after = if folder == .saves then "/saves/" else "/objects/", name = name, out = &out)
+  let after: [u8] = match folder {
+    objects { "/objects/" }
+    saves { "/saves/" }
+    waiting { "/waiting/" }
+  }
+  return StorePaths.path_of(after = after, name = name, out = &out)
 }
 
 /// Returns `true` if the SHA-256 content digest of [bytes] equals [name].
@@ -192,16 +198,16 @@ export fn part(w: &Writer, bytes: [u8]) -> bool {
   return w.draft.part(bytes)
 }
 
-/// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into objects/. Removes the temporary
+/// Flushes and closes [w], verifies its SHA-256 matches [name], and installs it into [folder]. Removes the temporary
 /// file and returns [FileAccess.Result.wrong] on mismatch or [FileAccess.Result.refused] on I/O failure.
-export fn finish(w: &Writer, name: [u8; 32]) -> FileAccess.Result {
+export fn finish(w: &Writer, folder: Folder, name: [u8; 32]) -> FileAccess.Result {
   let digest = stack([u8; Sha256.digest_bytes])
   w.hash.finish(digest)
   if digest != name {
     w.abandon()
     return .wrong
   }
-  let is_there = w.draft.close(.now) and w.install(folder = .objects, name = name, flush = .now)
+  let is_there = w.draft.close(.now) and w.install(folder = folder, name = name, flush = .now)
   return if is_there then .good else .refused
 }
 
@@ -243,7 +249,23 @@ fn wrote(w: &Writer, bytes: [u8]) -> bool {
 /// Writes [bytes] durably into objects/ if their SHA-256 content digest equals [name].
 export fn put(name: [u8; 32], bytes: [u8]) -> FileAccess.Result {
   let w = stack(Writer)
-  return if w.wrote(bytes) then w.finish(name) else .refused
+  return if w.wrote(bytes) then w.finish(folder = .objects, name = name) else .refused
+}
+
+/// Moves the object [name] from waiting/ to objects/, unless it is there. [settle_published] makes that durable.
+/// Returns `false` after recording any error.
+export fn publish(name: [u8; 32]) -> bool {
+  if has(folder = .objects, name = name) { return true }
+  let from = path_of(folder = .waiting, name = name, out = stack([u8; 1024]))
+  let to = path_of(folder = .objects, name = name, out = stack([u8; 1024]))
+  return FileAccess.rename(from = from, to = to)
+}
+
+/// Puts on the disk what [publish] moved. Returns `false` after recording any error.
+export fn settle_published() -> bool {
+  let objects = StorePaths.path_of(after = "/objects", name = "", out = stack([u8; 1024]))
+  let waiting = StorePaths.path_of(after = "/waiting", name = "", out = stack([u8; 1024]))
+  return DurableFiles.sync_dir(path = objects, flush = .now) and DurableFiles.sync_dir(path = waiting, flush = .now)
 }
 
 /// Writes machine-local [bytes], which begin with [head], into saves/ under their SHA-256 digest, written to [name].

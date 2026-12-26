@@ -549,7 +549,8 @@ that asks for the time, or for something of the processor that the key does not 
 and so are cases. What a block finds in a cell needs no key: each begins with cells that are zeros, and only it writes
 there. Code that asks the processor [is told](../compiler/answered.puck) in a trial what the key says of that.
 
-With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. Their results are
+With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
+asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
 cached apart from those of the processor as it is, by the same key.
 
 The prover and what tries blocks are [parts of puckc](../compiler/own_code.puck): the linker puts a digest of the code
@@ -681,7 +682,8 @@ these while it is checked.
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
 WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
-watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store. It then asks whether a world is
+watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
+data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
 [one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed, after an edit
 that is undone and after new names that only the source has, other rules after an edit of what the world does, one chain

@@ -7,6 +7,12 @@
 ///     let walk = stack(AtomicBitSets.Walk)
 ///     while seen.next(&walk) bound AtomicBitSets.most { ... walk.at ... }
 ///
+/// A walk reads the shared set as it goes. Give each reader its own [Walk]. For example, if a walk has just yielded 70,
+/// adding 65 cannot make it go back, but adding 75 can affect the next step.
+///
+/// Writers retry when another thread changes the same word. They can fault if contention exhausts the loop bound of
+/// 4,294,967,295 attempts.
+///
 /// For single-threaded use, [BitSets] provides similar operations with caller-selected capacity, comparisons and set
 /// algebra. This module is `raw` because threads share its storage.
 raw module AtomicBitSets
@@ -36,13 +42,15 @@ export struct Walk {
 
 fn bit(number: u32 in 0..most) -> u64 { return 1 << (number & 63) }
 
-/// Adds [number] and publishes this thread's prior writes to a reader that observes the addition.
+/// Adds [number] and publishes prior writes to a reader that observes the addition. If the bit was already set, a
+/// reader cannot tell which addition it observed. Use separate synchronization to signal a fresh update in that case.
 export fn add(to: &Set, number: u32 in 0..most) {
   gain(at = address(to.words[number >> 6]), bits = bit(number = number))
   gain(at = address(to.blocks), bits = 1 << (number >> 6))
 }
 
-/// Removes [number] if present. A thread observing an addition here sees the writes that preceded it.
+/// Removes [number] if present. If this call observes the addition, the removing thread sees the writes that preceded
+/// it.
 export fn remove(from: &Set, number: u32 in 0..most) {
   let at = address(from.words[number >> 6])
   var seen = atomic_add(u64, at, 0)

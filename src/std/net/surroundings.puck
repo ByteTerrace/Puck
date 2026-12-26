@@ -126,14 +126,14 @@ foreign puck {
   fn asks_calm(link: u64) -> u32
   fn listens(port: u32, got: ptr) -> u64
   fn accepts(door: u64, until: u64) -> u64
-  fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32) -> u64
+  fn fetches(head: ptr, count: u64, body: ptr, body_count: u64, patience: u32, all: u32) -> u64
   fn reads_fetched(number: u64, to: ptr, room: u64) -> i64
   fn signs(how: u32, key: ptr, to: ptr, room: u64) -> i64
   fn lists(key: ptr, to: ptr, room: u64) -> i64
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
   fn runs(line: ptr, to: ptr, room: u64, patience: u32, code: ptr) -> i64
   fn shows(url: ptr) -> u32
-  fn visits(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64) -> i64
+  fn visits(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
   fn keeps_text(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
 }
 
@@ -370,8 +370,9 @@ export positional fn accept(door: u64, until: u64) -> u64 {
 
 // ---- Requests of a page
 
-/// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header.
-export positional fn fetch(head: [u8], body: [u8], patience: u32) -> u64 {
+/// Begins a `fetch`. [head] has the method, a blank and the address, and then a line for each header. It ends when
+/// nothing came for [patience] ms, and in any case once [all] ms are over, unless that is 0.
+export positional fn fetch(head: [u8], body: [u8], patience: u32, all: u32) -> u64 {
   let f = own(.fetch)
   if f == null { return 0 }
   return fetches(
@@ -381,6 +382,7 @@ export positional fn fetch(head: [u8], body: [u8], patience: u32) -> u64 {
     body = address(body),
     body_count = length(body),
     patience = patience,
+    all = all,
   )
 }
 
@@ -479,7 +481,8 @@ export positional fn show(url: [u8]) -> bool {
 }
 
 /// Has the page go to [url] and come [back], as [how] says, and writes the address that it came back with to [to].
-export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8]) -> u64? {
+/// Returns `none` if it did not come back, for a [Visit.window] or a [Visit.frame] once [patience] ms are over.
+export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8], patience: u32) -> u64? {
   let f = own(.ask)
   if f == null { return none }
   return told(
@@ -492,6 +495,7 @@ export positional fn visit(how: Visit, url: [u8], back: [u8], to: &[u8]) -> u64?
       back_count = length(back),
       to = address(to),
       room = length(to),
+      patience = patience,
     ),
     length(to),
   )

@@ -4148,7 +4148,10 @@ positional fn lane_of(c: &Checking.Checking, node: u32, want: Checking.Want) -> 
     c.lanes = lanes
     c.lane_kind = kind_of
     if not c.goes_on() { return Checking.Found() }
-    let is_whole = own.is_integer() and of.kind == .unit64 and (want.is_multiplied or want.kind == own)
+    // The low bits that a `wrap` takes are those of its own type.
+    let is_low = c.is_alone and (want.kind == .none or want.kind == own)
+    let is_beside = of.kind == .unit64 and (want.is_multiplied or want.kind == own)
+    let is_whole = own.is_integer() and (is_low or is_beside)
     let to = if own.is_fixed() or is_whole then Records.said(&c, c.plain(own)) else of
     return fitted(&c, c.part(node, nth), to)
   }
@@ -5775,8 +5778,9 @@ positional fn wrapped(
   let args = c.args.count
   // What only its place gives a type needs no other one tried.
   if place.is_integer() and waiting(&c, node) { return low(&c, node, place) }
-  let own = widest(&c, node)
   let outer = c.is_alone
+  if c.lane != 0 { c.is_alone = is_alone }
+  let own = widest(&c, node)
   c.is_alone = is_alone
   let found = low_of(&c, node, own, place, want, at, region, mark, args) else never(&c, .deep_expressions, node)
   c.is_alone = outer

@@ -1,0 +1,36 @@
+// puckc run --headless --fresh --out out/scripts-alone --replay cases/scripts-alone.replay
+/// Scripts go on in a module that has no `tick` block, as they do behind an empty one: those of the state, of an
+/// element and of a member of a population, which `begin` starts. The replay says what the world holds then, and it is
+/// the one of [the other program](scripts-behind-an-empty-tick.puck).
+module Order
+struct Car { km: u32 = 0 }
+struct Bee { hops: u32 = 0 }
+state { x: u32 in 0..=1000 = 1 cars: [Car; 2] bees: [Bee; ..=4] }
+begin {
+  double()
+  cars[1].add()
+  if let bee = bees.add(Bee()) { bees[bee].hop() }
+}
+script double() {
+  for turn in 0..3 {
+    x = clamp(x * 2, 0, 1000)
+    wait 1
+  }
+}
+script add(car: &Car) {
+  for turn in 0..3 {
+    x = clamp(x + 3, 0, 1000)
+    wait 1
+  }
+}
+script hop(bee: &Bee) {
+  for turn in 0..3 {
+    wrap(bee.hops += 1)
+    wait 1
+  }
+}
+world order {
+  rate 60
+  Order()
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
