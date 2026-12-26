@@ -29,6 +29,7 @@ import Supplies
 import Swaps
 import Texts
 import TrialCode
+import TrialPasses
 import Views
 
 const nowhere: u32 = Pir.nowhere
@@ -85,6 +86,8 @@ export struct Told {
   web: bool        /// and WebAssembly.
   stepped: bool    /// Whether instructions of it ran one at a time ([TrialCode.Host.steps]),
   long: u32        /// and how many blocks had more of them than did.
+  unpassed: u32    /// How many blocks did not run with the steps that the passes made, where they should have,
+  idle: u32        /// and of how many some input ended there at a claim that says nothing ([is_idle_claim]).
 }
 
 /// Adds what [more] counts to [to].
@@ -103,6 +106,8 @@ export positional fn add(to: &Told, more: Told) {
   to.web = to.web or more.web
   to.stepped = to.stepped or more.stepped
   to.long = sat(to.long + more.long)
+  to.unpassed = sat(to.unpassed + more.unpassed)
+  to.idle = sat(to.idle + more.idle)
 }
 
 /// What a block is that failed. A line of an `identity` can also be wrong behind its `via` in one of two ways: that is
@@ -150,13 +155,15 @@ export struct Trial {
   // The same block with the steps that the passes made ([TrialCode.Code.passed]): the place of its function there, from
   // 1, or 0 where they are not tried, and how the last call ended.
   passed: Interpreter.Run
+  passed_upper: Interpreter.Run  // The same for the upper target.
   passed_row: u32
   passed_stop: Interpreter.Stop
   passed_line: u32
+  is_idle: bool  // Whether some input of the block ended there at a claim that says nothing ([is_idle_claim]).
 }
 
-// The number of these steps among the images of machine code.
-const passed_image: u32 = nowhere - 1
+// The numbers of these steps among the images of machine code, one for each target from this one on.
+const passed_image: u32 = nowhere - TrialPasses.targets
 
 /// A block that is to be tried: its place in the tests of its module, that of its function in the code, and its number
 /// in the machine code, from 1, or 0 where there is none.
@@ -223,6 +230,8 @@ export positional fn try_nth(
   t.nth = block.nth
   t.is_long = false
   t.passed_row = if block.nth == 0 then 0 else (code.passed_rows[block.nth - 1] else 0)
+  t.is_idle = false
+  if TrialCode.tries_passes(host) and t.passed_row == 0 { sat(told.unpassed += 1) }
   if used.sha and not host.sha and has_code(&t, &code, 0) {
     sat(told.no_sha += 1)
     t.nth = 0
@@ -239,6 +248,7 @@ export positional fn try_nth(
   }
   try_block(&c, &m, &room, &t, &code, &i, test, block.row, &failures, &told)
   if t.is_long { sat(told.long += 1) }
+  if t.is_idle { sat(told.idle += 1) }
 }
 
 /// Opens [t] for calls of the functions of [m]. Returns `false` if the system gives no memory.
@@ -253,10 +263,14 @@ export positional fn open(room: &Supplies.Supply, m: &Pir.Module, t: &Trial) -> 
 /// gives no memory.
 export positional fn open_passed(room: &Supplies.Supply, code: &TrialCode.Code, t: &Trial) -> bool {
   if length(code.passed_rows) == 0 { return true }
-  t.passed.module = code.passed
-  t.passed.base = base
-  t.passed.weight = 1
-  return t.passed.open(from = &room.from)
+  return open_run(&room, code.passed.low, &t.passed) and open_run(&room, code.passed.upper, &t.passed_upper)
+}
+
+positional fn open_run(room: &Supplies.Supply, m: Pir.Module, r: &Interpreter.Run) -> bool {
+  r.module = m
+  r.base = base
+  r.weight = 1
+  return r.open(from = &room.from)
 }
 
 /// The place of the function of [test] in [m], from 1, or 0 where there is nothing to try.
@@ -429,21 +443,28 @@ positional fn runs_wrong(t: &Trial, code: &TrialCode.Code, i: &Drawn.Inputs, ima
   return false
 }
 
-// Runs the steps that the passes made of the block for [now], and says whether it fails. What they take says nothing of
+// Runs the steps that the passes made of the block for the target [on] with [now], and says whether it fails. What they take says nothing of
 // how long the block takes in the interpreter.
-positional fn passed_fails(room: &Supplies.Supply, i: &Drawn.Inputs, t: &Trial, now: &Drawn.Input) -> bool {
+positional fn passed_fails(
+  room: &Supplies.Supply,
+  i: &Drawn.Inputs,
+  t: &Trial,
+  now: &Drawn.Input,
+  on: u32 in 0..TrialPasses.targets,
+) -> bool {
   let run = stack(t.run)
   let spent = t.spent
   let tired = t.tired
   let stop = t.stop
   let line = t.line
-  t.run = t.passed
+  if on == 0 { t.run = t.passed } else { t.run = t.passed_upper }
   let failed = t.fails_with(&room, &i, &now, t.passed_row - 1 else 0)
   t.passed_stop = t.stop
   t.passed_line = t.line
-  t.passed = t.run
+  let is_idle = failed and t.stop == .refused and is_idle_claim(&t.run)
+  if on == 0 { t.passed = t.run } else { t.passed_upper = t.run }
   t.run = run
-  let is_idle = failed and t.passed_stop == .refused and is_idle_claim(&t.passed)
+  t.is_idle = t.is_idle or is_idle
   t.spent = spent
   t.tired = tired
   t.stop = stop
@@ -465,6 +486,12 @@ positional fn is_idle_claim(r: &Interpreter.Run) -> bool {
   })
 }
 
+// The target whose steps [image] stands for, or none for machine code.
+positional fn passed_target(image: u32) -> u32 in 0..TrialPasses.targets? {
+  if image < passed_image or image == nowhere { return none }
+  return min(image - passed_image, TrialPasses.targets - 1)
+}
+
 positional fn has_code(t: &Trial, code: &TrialCode.Code, image: u32) -> bool {
   return t.nth != 0 and code.runs(image, sat(t.nth - 1))
 }
@@ -477,7 +504,11 @@ positional fn wrong_code(
   i: &Drawn.Inputs,
   now: &Drawn.Input,
 ) -> u32 {
-  if t.passed_row != 0 and passed_fails(&room, &i, &t, &now) { return passed_image }
+  for on in 0..TrialPasses.targets {
+    // One that is the same for both has no functions for the upper one.
+    if on == 1 and code.passed.upper.functions.count == 0 { break }
+    if t.passed_row != 0 and passed_fails(&room, &i, &t, &now, on) { return passed_image + on }
+  }
   for image in 0..code.images.count {
     if has_code(&t, &code, image) and code_fails(&t, &code, &i, &now, image) { return image }
   }
@@ -496,7 +527,7 @@ positional fn shows(
 ) -> bool {
   let fails = t.fails_with(&room, &i, &now, f)
   if image == nowhere { return fails }
-  if image == passed_image { return not fails and passed_fails(&room, &i, &t, &now) }
+  if let on = passed_target(image) { return not fails and passed_fails(&room, &i, &t, &now, on) }
   return not fails and code_fails(&t, &code, &i, &now, image)
 }
 
@@ -715,6 +746,8 @@ export positional fn try_block(
     let own: &[u8] = room.zeros(i.bytes)
     t.passed.memory = &own
     t.passed.clear_cells()
+    t.passed_upper.memory = &own
+    t.passed_upper.clear_cells()
   }
   code.ended.steps = code.host.steps
   let now = stack(Drawn.Input)
@@ -1042,7 +1075,7 @@ positional fn tell(
       and code.images.count > 0
       and wrong_code(&room, &t, &code, &i, &now) == nowhere
   var memory: [u8] = t.run.memory
-  if image == passed_image {
+  if passed_target(image) != none {
     memory = t.passed.memory
     t.line = t.passed_line
   } else if image != nowhere {
@@ -1058,19 +1091,23 @@ positional fn tell(
   }
   if image != nowhere {
     if i.items.count > 0 { room.push(&to, ' ') }
-    if image == passed_image {
-      room.push_all(&to, "The steps that the passes make of it ")
+    if let on = passed_target(image) {
+      room.push_all(
+        &to,
+        if on == 0 then "The steps that the passes make of it for every processor "
+            else "The steps that the passes make of it for the upper target ",
+      )
       room.push_all(&to, if t.passed_stop == .done then "fail in the interpreter" else "stop in the interpreter (")
       if t.passed_stop != .done {
         room.push_all(&to, why(t.passed_stop))
-        write_claim(&room, &to, &t.passed)
+        if on == 0 { write_claim(&room, &to, &t.passed) } else { write_claim(&room, &to, &t.passed_upper) }
         room.push(&to, ')')
       }
       room.push_all(&to, " and those that the checker makes do not, which is a fault of `puckc`.")
     } else {
       write_code(&c, &room, &to, &code, &i, test.function, code.isa(image), t.tired)
     }
-    let is_done = if image == passed_image then t.passed_stop == .done else code.ended.way == .returned
+    let is_done = if passed_target(image) != none then t.passed_stop == .done else code.ended.way == .returned
     if is_done { write_observed(&c, &m, &room, &to, memory, test, f, at, true) }
   } else if t.stop != .done {
     room.push_all(&to, if i.items.count > 0 then " Execution stopped: " else "Execution stopped: ")

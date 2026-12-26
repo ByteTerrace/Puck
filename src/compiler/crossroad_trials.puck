@@ -5,6 +5,7 @@ module CrossroadTrials
 import Arenas
 import Backend
 import Crossroads
+import Edited
 import Evaluator
 import Interpreter
 import Kinds
@@ -14,6 +15,7 @@ import Pir
 import PirText
 import Rules
 import Selection
+import Spans
 import SplitMix64
 import Supplies
 import Texts
@@ -288,7 +290,9 @@ property(
   // One table has them all where they lie close together and nobody asked for none. In a search below zero the first
   // stretch has no least number that a table could begin with.
   switches == 0 or asked != .search
-  switches == 1 or front != .plain or asked == .search or wide or (s.signed and not chain) or count < 12 or arms < 12
+  let is_close = not wide and not (s.signed and not chain) and s.count >= 12 and arms >= 12
+  // So there is something to compare behind each front, too.
+  switches == 1 or asked == .search or not is_close or s.rereads
   var is_same = true
   for k in 0..s.count {
     for more in stack([-1i64, 0, 1, 2]) {
@@ -303,6 +307,137 @@ property(
     }
   }
   is_same
+}
+
+// ---- How long it takes
+
+// Writes a search over the constants from the one numbered [from] to before [end], which lie far apart, or a chain of them.
+positional fn put_far(w: &Texts.Writer, from: u32, end: u32, chain: bool) depth 420 bound 4096 {
+  if sat(end - from) <= 1 {
+    put(&w, "%a", from, " = const u32 ")
+    put(&w, "", from, "\n")
+    put(&w, "%b", from, " = div %x, %seven\n")
+    put(&w, "%d", from, " = xor ")
+    put(&w, "%a", from, ", ")
+    put(&w, "%b", from, "\n")
+    put(&w, "yield %d", from, "\n")
+    return
+  }
+  let half = if chain then from + 1 else from + sat(end - from) / 2
+  // Each middle is that of one part alone.
+  put(&w, "%c", half, " = const u32 ")
+  put(&w, "", wrap(half * 1000003), "\n")
+  put(&w, "%t", half, if chain then " = eq %k, " else " = lt %k, ")
+  put(&w, "%c", half, "\n")
+  put(&w, "%r", half, " = if guessed ")
+  put(&w, "%t", half, " -> (u32) {\n")
+  put_far(&w, from, half, chain)
+  w.write("} else {\n")
+  put_far(&w, half, end, chain)
+  w.write("}\n")
+  put(&w, "yield %r", half, "\n")
+}
+
+// A search that gets no table is not gone through again for each branch in it: with twice as many arms it is little more
+// than twice the work, though each half could have a table of its own.
+property(chain: bool) {
+  let made = stack([u64; 3])
+  for k in 0..3u32 {
+    let kept = stack(Arenas.Arena)
+    kept.over(stack([u8; 1048576]))
+    let supply = stack(Supplies.Supply)
+    supply.open(&kept.source)
+    let w = stack(Texts.Writer(to = supply.zeros(131072)))
+    w.write("module m\n\nfn @main(%k: u32, %x: u32) -> (u32) effect pure {\n%zero = const u32 0\n%seven = const u32 7\n")
+    w.write("%any = lt %k, %x\n%all = if %any -> (u32) {\n")
+    put_far(&w, 0, 50u32 << k, chain)
+    w.write("} else {\nyield %zero\n}\nreturn %all\n}\n")
+    let m = stack(Pir.Module)
+    let told = stack(Texts.Writer(to = stack([u8; 512])))
+    PirText.read(source = w.written() else "", to = &m, told = &told, from = &kept.source)
+    let c = stack(Edited.Code)
+    c.arena.over(stack([u8; 1048576]))
+    c.room.open(&c.arena.source)
+    let body = stack(Pir.Body)
+    Pir.show(of = &m, function = m.functions.get(0) else Pir.Function(), to = &body)
+    c.read(&body)
+    made[k] = Crossroads.effort(&c)
+    not c.is_short()
+  }
+  made[0] >= 50 and made[1] <= 3 * made[0] and made[2] <= 3 * made[1]
+}
+
+// ---- What spares a comparison
+
+struct Asked { type: [u8] kind: Kinds.Kind lines: [u8] asks: bool }
+
+// How a number from 0 to 15 is worked out, and whether a jump by it has to be compared: where a claim says that a number fits
+// its type, the step that cuts it is no instruction, so the register has all that came.
+const numbers: [Asked] = [
+  Asked(type = "u32", kind = .u8, lines = "%w = wrap u8, %k0\n%n = const u8 4\n%k = shr %w, %n\n", asks = false),
+  Asked(
+    type = "u32",
+    kind = .u8,
+    lines = "%p = prove %k0, 0, 255\n%w = wrap u8, %p\n%n = const u8 4\n%k = shr %w, %n\n",
+    asks = true,
+  ),
+  Asked(
+    type = "u64",
+    kind = .u8,
+    lines = "%p = prove %k0, 0, 255\n%w = wrap u8, %p\n%n = const u8 4\n%k = shr %w, %n\n",
+    asks = true,
+  ),
+  Asked(
+    type = "u32",
+    kind = .u16,
+    lines = "%p = prove %k0, 0, 65535\n%w = wrap u16, %p\n%n = const u16 12\n%k = shr %w, %n\n",
+    asks = true,
+  ),
+  Asked(type = "u32", kind = .u16, lines = "%w = wrap u16, %k0\n%n = const u16 12\n%k = shr %w, %n\n", asks = false),
+  Asked(type = "u32", kind = .u8, lines = "%p = prove %k0, 0, 15\n%k = wrap u8, %p\n", asks = true),
+  Asked(type = "u32", kind = .u32, lines = "%n = const u32 28\n%k = shr %k0, %n\n", asks = false),
+  Asked(type = "u64", kind = .u64, lines = "%n = const u64 60\n%k = shr %k0, %n\n", asks = false),
+  Asked(type = "u32", kind = .u32, lines = "%n = const u32 15\n%k = and %k0, %n\n", asks = false),
+  Asked(type = "u8", kind = .u8, lines = "%n = const u8 4\n%k = shr %k0, %n\n", asks = true)
+]
+
+property(which: u32 in 0..10, upper: bool) {
+  let one = numbers[which]
+  let supply = stack(Supplies.Supply)
+  let kept = stack(Arenas.Arena)
+  kept.over(stack([u8; 1048576]))
+  supply.open(&kept.source)
+  let s = stack(Search)
+  s.kind = one.kind
+  s.count = 16
+  s.arms = 16
+  s.chain = true
+  for k in 0..16 { s.starts[k] = k }
+  let w = stack(Texts.Writer(to = supply.zeros(16384)))
+  w.write("module m\n\nfn @main(%k0: ")
+  w.write(one.type)
+  w.write(", %x: u32) -> (u32) effect pure {\n%three = const u32 3\n")
+  w.write(one.lines)
+  s.put_search(&w, 0, 16, true)
+  w.write("}\n")
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = w.written() else "", to = &m, told = &told, from = &kept.source)
+  Verifier.verify(of = &m, told = &told, from = &kept.source)
+  let terms = stack(Lists.List(Rules.Term))
+  Rules.read(text = OperatorRules.table, to = &terms, from = &kept.source) == none
+  let bench = stack(Backend.Bench)
+  bench.code.arena.over(stack([u8; 786432]))
+  bench.code.room.open(&bench.code.arena.source)
+  bench.chosen.arena.over(stack([u8; 524288]))
+  bench.emitting.over(stack([u8; 524288]))
+  let target = Backend.Target(executable = false, platform = .win64, upper = upper)
+  let f = m.functions.get(0) else { return false }
+  bench.make(&m, Selection.index(&supply, &m), terms.used(), f, target)
+  bench.chosen.fault == .none
+  let all = bench.chosen.operations.used()
+  count(for row in all where row.code == .choose) == 1
+  any(for row in all { row.code == .jump_unless and row.kind == .u64 and row.op == .less }) == one.asks
 }
 
 // ---- The text of a switch
@@ -342,6 +477,35 @@ example {
     played(&m, k, 100, &arena) == wanted
   }
   played(&m, greatest(u32), 100, &arena) == 100 ^ 5
+}
+
+// The longest list there is, and one number more. The last region has its last number and all behind that.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1048576]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = switch_text, to = &m, told = &told, from = &arena.source)
+  let all = Pir.most_ways
+  let list = stack([u128; all + 17])
+  m.numbers.count <= 16
+  let had = min(m.numbers.count, 16)
+  for k in 0..had { list[k] = m.numbers.get(k) else 0 }
+  list[had + all - 2] = 1
+  list[had + all - 1] = 2
+  m.numbers = Lists.List(memory = list, count = had + all + 1)
+  let f = &m.functions.used()[0] else { return false }
+  let step = first_position(for one in m.steps.used() where one.op == .switch) else 0
+  let own = &m.steps.used()[step] else { return false }
+  for past in stack([true, false]) {
+    f.numbers.count = had + all + (if past then 1 else 0)
+    own.extra = Spans.Span(at = had, count = all + (if past then 1 else 0))
+    let says = stack(Texts.Writer(to = stack([u8; 512])))
+    let is_sound = Verifier.verify(of = &m, told = &says, from = &arena.source)
+    is_sound != past and (not past or Texts.starts_with(text = says.written() else "", front = "PIR07 "))
+  }
+  played(&m, all - 3, 100, &arena) == 0 and played(&m, all - 2, 100, &arena) == 105 ^ 5
+  played(&m, all - 1, 100, &arena) == 100 ^ 5 and played(&m, all, 100, &arena) == 100 ^ 5
 }
 
 // What no text can say: a list that lies outside of the numbers, and regions of which each leads to the next one and none

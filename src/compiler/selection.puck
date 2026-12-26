@@ -4200,12 +4200,40 @@ positional fn choice(s: &Work, m: &Pir.Module, step: Pir.Step) {
   s.mark(end, false)
 }
 
-// What the [Pir.Op.prove] [step] claims.
-positional fn range_of_claim(s: &Work, step: Pir.Step) -> Bounds.Range {
-  let kind = s.type_of(step.results.at).kind
-  let low = step.extra.get(s.b.numbers, 0) else { return Bounds.any }
-  let high = step.extra.get(s.b.numbers, 1) else { return Bounds.any }
-  return Bounds.between(Evaluator.number(kind, low), Evaluator.number(kind, high))
+// The greatest number that the register of [of] can hold, by the instructions that were written for it and nothing else.
+// The steps are not enough for that: one that cuts a number to a type is no instruction where a claim says that it fits
+// ([select_conversion]), and a claim can come from a type, of a number that nobody checked.
+positional fn written_most(s: &Work, of: Operations.Operand, left: u32 in 0..=8) -> u64 depth 9 bound 4096 {
+  if is_number(of) { return of.number }
+  if of.value < 0 or left == 0 { return greatest(u64) }
+  // One that is written in several places can have any number.
+  var from: u32? = none
+  for k in 0..s.operations.count {
+    let row = s.operations.get(k) else { break }
+    if any(for one in Spans.Span(at = row.first, count = row.defines).each(s.operands.used()) {
+      one.value == of.value
+    }) {
+      if from != none { return greatest(u64) }
+      from = k
+    }
+  }
+  let row = s.operations.get(from else nowhere) else { return greatest(u64) }
+  let less = left - 1
+  let bytes = row.kind.bytes()
+  let own = if bytes >= 8 then greatest(u64) else (1u64 << (8 * min(bytes, 7))) - 1
+  let is_plain = row.kind.is_integer() and not row.kind.is_signed() and row.defines == 1
+  if not is_plain or row.vector != .constant { return greatest(u64) }
+  let first = s.operands.get(row.first + row.defines) else no_operand
+  let second = s.operands.get(row.first + row.defines + 1) else no_operand
+  if row.code == .load and row.traits & .swapped == .none { return own }
+  if row.code == .convert and row.op == .wrap and row.from.is_integer() and not is_wide(row.from) { return own }
+  if row.code != .arithmetic { return greatest(u64) }
+  // The register is masked and moved as a whole, but for 4 bytes, whose upper half becomes zero.
+  let whole = s.written_most(first, less) else greatest(u64)
+  if row.op == .bits_and { return min(whole, s.written_most(second, less) else greatest(u64)) }
+  if row.op != .shift_right or not is_number(second) { return greatest(u64) }
+  return (if row.kind == .u32 then min(whole, own) else whole)
+      >> (second.number & (if row.kind == .u32 then 31 else 63))
 }
 
 // A number that is not proved to be in the table is compared with its length, and goes to the last way then.
@@ -4226,11 +4254,10 @@ positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
   let numbers = step.extra.of(s.b.numbers) else []
   for k in 0..min(length(ways), length(numbers)) { ways[k] = wrap(u32(numbers[k])) }
   let last = labels[i64(length(labels)) - 1] else end
-  // Only a claim on the index itself, which [Crossroads] makes of what is certain, spares the comparison. It takes the
-  // whole register: the jump reads the table with that, and a number of 32 bits was only claimed to leave the others zero.
-  let own = s.maker(index)
+  // Only instructions spare the comparison ([written_most]), whatever is claimed. It takes the whole register: the jump
+  // reads the table with that, and a number of 32 bits was only claimed to leave the others zero.
   var past: u32 = 0
-  if own.op != .prove or not s.range_of_claim(own).within(Bounds.between(0, i256(count) - 1)) {
+  if s.written_most(s.one(index), 8) >= count {
     // As often as the last region runs, though some of its numbers can stand in the list: nobody counted these apart. What
     // is guessed wrong stands at the jump through the table.
     let often = (s.b.regions[step.other] else Pir.Region()).often

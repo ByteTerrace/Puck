@@ -136,7 +136,7 @@ export positional fn said(of: &Counts, room: &Supplies.Supply) -> [u8] {
 }
 
 // The words of a result.
-const told_words: u32 = 13
+const told_words: u32 = 15
 
 /// What the blocks run as.
 export enum Side: u8 { native = 0 web = 1 }
@@ -293,6 +293,8 @@ positional fn read_told(words: [u32], to: &Tried.Told) -> bool {
   to.web = words[11] & 4 != 0
   to.stepped = words[11] & 8 != 0
   to.long = words[12]
+  to.unpassed = words[13]
+  to.idle = words[14]
   return true
 }
 
@@ -316,7 +318,9 @@ export positional fn put(held: &KeptResults.Results, key: [u8], told: Tried.Told
           | (if told.upper then 2 else 0)
           | (if told.web then 4 else 0)
           | (if told.stepped then 8 else 0),
-      told.long
+      told.long,
+      told.unpassed,
+      told.idle
     ],
   )
 }
@@ -506,6 +510,8 @@ example {
     web = true,
     stepped = true,
     long = 10,
+    unpassed = 11,
+    idle = 12,
   )
   let now = stack(Tried.Told)
   not find(&held, key, &now)

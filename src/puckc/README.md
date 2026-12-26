@@ -355,8 +355,13 @@ that, and so do `run --end web` and, for browsers with wide arithmetic, `run --e
 what passed as WebAssembly is [kept](../compiler/kept_trials.puck) apart, so a change of one back end tries only that.
 
 `check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
-with the calls that they put into others. It is for changes of the passes: a step whose claim does not hold is told as
-such, where the machine code may only go somewhere else, or do the right thing by chance.
+with the calls that they put into others, for both targets. It is for changes of the passes: a claim that a jump rests on
+and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.
+It says how many blocks did not run so. A claim that no jump rests on can be false on a way that is not taken, where nobody
+reads what it is about. The run of that input ends there, and nothing behind the claim is compared, which it says too: of
+all sources, worlds and cases that is so for the four blocks of
+[loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers.
+Without anything kept it takes many times as long as `check`.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
 all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that

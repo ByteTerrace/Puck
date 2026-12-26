@@ -83,7 +83,7 @@ positional fn praise(told: Tried.Told, passes: bool) {
     if told.web { Shell.say(" and") }
   }
   Shell.say(if told.web then " as WebAssembly." else ".")
-  if passes { Shell.say(" The interpreter also ran what the passes make of them.") }
+  if passes { say_passed(told, all) }
   if told.stepped {
     Shell.say(" The memory below the stack was overwritten behind each instruction")
     if told.long > 0 {
@@ -94,6 +94,24 @@ positional fn praise(told: Tried.Told, passes: bool) {
     Shell.say(".")
   }
   Shell.say("\n")
+}
+
+// What `--passes` ran of [all] blocks, and what it did not.
+positional fn say_passed(told: Tried.Told, all: u32) {
+  Shell.say(" The interpreter also ran what the passes make of ")
+  if told.unpassed == 0 {
+    Shell.say("them for both targets")
+  } else {
+    count_of(sat(all - told.unpassed), "of them", "of them")
+    Shell.say(" for both targets, and not of ")
+    Shell.say_number(told.unpassed)
+  }
+  if told.idle != 0 {
+    Shell.say(". In ")
+    count_of(told.idle, "block", "blocks")
+    Shell.say(" it stopped for some inputs at a claim that no jump rests on, and compared nothing behind that")
+  }
+  Shell.say(".")
 }
 
 // Why no check does all that [options] ask for, or nothing if one does.

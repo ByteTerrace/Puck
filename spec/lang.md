@@ -568,7 +568,7 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
 
 A call asks which function it is as a [`match`](#match) asks for its arm, with a call of each function at its end, so the
 compiler can put short ones into the caller. Shaders have it too. Where few functions stand at many places a table of
-bytes says first which of them it is. Of six functions or more the place then goes to its call by
+bytes says first which of them it is. Of eight functions or more the place then goes to its call by
 [one jump](#many-ways-from-one-number), so 4,096 places for 32 functions take 8 KiB.
 
 ### A type left open
@@ -685,25 +685,36 @@ whichever [costs less](../src/compiler/crossroads.puck). It does not matter how 
 
 ```puck
 fn by_match(op: u8, x: u32) -> u32 {
-  match op & 7 { 0 { return x } 1 { return ~x } 2 { return x / 3 } 3 { return x / 5 } 4 { return x / 7 } 5 { return x / 9 } else { return 0 } }
+  match op & 7 {
+    0 { return x }
+    1 { return ~x }
+    2 { return x / 3 }
+    3 { return x / 5 }
+    4 { return x / 7 }
+    5 { return x / 9 }
+    6 { return x / 11 }
+    7 { return 0 }
+  }
 }
 fn by_chain(op: u8, x: u32) -> u32 {
   let k = op & 7
-  if k == 0 { return x } else if k == 1 { return ~x } else if k == 2 { return x / 3 }
-  else if k == 3 { return x / 5 } else if k == 4 { return x / 7 } else if k == 5 { return x / 9 }
+  if k == 0 { return x } else if k == 1 { return ~x } else if k == 2 { return x / 3 } else if k == 3 { return x / 5 }
+  else if k == 4 { return x / 7 } else if k == 5 { return x / 9 } else if k == 6 { return x / 11 }
   return 0
 }
 ```
 
-- From about six arms on it is a table. The [price model](../src/compiler/costs.puck) of the lower target weighs that for
-  both, by how often each arm runs where a [`workload`](#what-a-function-usually-gets) says it, and else as if all were
-  alike. With fewer arms, or where the first question nearly always holds, comparisons cost less.
+- From about eight places to go to on it is a table, the one for all other numbers among them. The price of a guess on the
+  lower target weighs that for both, by how often each arm runs where a
+  [`workload`](#what-a-function-usually-gets) says it, and else as if all were alike. With fewer places, or where nearly all
+  numbers go one way, comparisons cost less.
 - A chain gets one if each of its questions compares the same whole number of up to 64 bits with constants, by `==`, `!=`,
   `<` and the like, also joined by `and`, `or` and `not`, and if nothing stands between two questions but what works out
   numbers for them. At a call, a write, a loop or a question about another number the chain ends. What is behind it can be
   a chain of its own.
-- Numbers that lie far apart are searched: a table has up to twelve places for each stretch of numbers, and may
-  always have 256. Where the halves of a search lie closer together, each can have a table.
+- Numbers that lie far apart are searched: a table has up to twelve entries for each stretch of numbers, and may
+  always have 256. The largest one has 65,519, so with twelve for each it is for 5,459 stretches. Where parts of a search
+  that have at most half of its arms lie closer together, each can have a table. A chain has one however many lines it has.
 - A number that cannot lie outside of the table goes there without a comparison: `code[at]` of bytes with an arm for each
   of the 256, `op >> 4` of a byte, `n & 7`. Any other one is compared once, also the number of a variant and one whose type
   or function [states a range](#proofs-and-lifetimes): a [claim](pir.md#312-one-of-many-ways) leads no jump.

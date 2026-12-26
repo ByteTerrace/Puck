@@ -97,6 +97,11 @@ export struct Ways {
   later: fixed64     /// How much later than an answer the place of such a jump is known: the load and the subtraction.
 }
 
+/// The same for both targets: a function has a table on both or on none, by the processor that has more to lose. The
+/// two numbers of a wrong guess that go with these are [Core.again] and [Core.wrong] of [low]. [Core.astray] and
+/// [Core.found] are for the price of the jump alone ([Pipelines.expect_way]).
+export const ways: Ways = Ways(asking = 1.3, jumping = 6, later = 5)
+
 /// A processor.
 export struct Core {
   picoseconds: u32     /// So many picoseconds
@@ -132,7 +137,6 @@ export struct Core {
   astray: u32          /// and for so many more if that went to an address and not to a place that it names.
   found: u32           /// Behind such a jump code arrives so many cycles later where it was foreseen.
   wrong: u32           /// How many of 100 jumps that data decides are guessed wrong.
-  ways: Ways           /// By what [Crossroads] weighs a table.
   pieces: u32 in 1..=1024       /// So many instructions of code arrive in a cycle, none from behind a taken jump
   line: u32            /// or behind the next multiple of so many bytes, or 0 where that does not matter,
   ahead: u32           /// and so many cycles ahead of where they are used.
@@ -222,7 +226,6 @@ export const low: Core = Core(
   astray = 8,
   found = 4,
   wrong = 30,
-  ways = Ways(asking = 1.3, jumping = 6, later = 5),
   pieces = 8,
   line = 64,
   ahead = 12,
@@ -288,7 +291,6 @@ export const high: Core = Core(
   astray = 3,
   found = 2,
   wrong = 30,
-  ways = Ways(asking = 1.3, jumping = 6, later = 5),
   pieces = 1024,
   line = 0,
   ahead = 0,

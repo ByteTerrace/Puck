@@ -311,16 +311,19 @@ V8 and SpiderMonkey take in a `br_table`. `gpu` code has no `switch` (`PIR08`).
 Only [Crossroads](../src/compiler/crossroads.puck) makes one, behind all other passes over a function. The checker writes
 an `if` for each question of a `match`, a chain or a call through a table of functions, and so do the inliner and all
 others. They thus know in each arm what the question said, and none of them has to follow a step with many regions.
-The pass reads off the branches which numbers lead to which arm: it asks them for a number, and what they
-answer holds up to the next constant that one of them compares with. It looks through a search that only gives the number
+The pass reads off the branches which numbers lead to which arm. Between two constants that some branch compares with all
+answers are the same, so it hands such stretches down from branch to branch, each of which it goes through once. It looks through a search that only gives the number
 of an arm, as for arms out of order, if nobody else asks for that. A function in which a search comes to no table is made
 once more without the attempt, so its code is what it would be without this pass. The interpreter runs the branches, so
-each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch too.
+each trial of machine code or of WebAssembly holds the switch against them, and `check --passes` has it run the switch of
+each target too.
 
-**An unchecked jump rests on instructions alone.** A comparison stands in front of the table unless the steps of the
-function make it certain that the number is in the list: the load of a `u8`, a mask, a shift or a remainder by a constant.
-A `prove` does not, and neither does a `convert` to fewer bits, which is a claim too. Both can come from a type, and what
-a type promises can come from outside of the function:
+**An unchecked jump rests on instructions alone.** A comparison stands in front of the table unless the instructions that
+are written for the number make it certain that it is in the list: the load of a `u8`, a move that cuts to 8, 16 or 32
+bits, a mask, or a shift by a constant. A `prove` does not, and no step does by itself. A `wrap` to `u8` is no instruction
+where a claim says that the number fits, and the register then has all that came. So it is
+[Selection](../src/compiler/selection.puck) that decides, by the operations and not by the steps. What a type promises can
+come from outside of the function:
 
 | Where a tag or a ranged number comes from | What is checked there |
 |---|---|

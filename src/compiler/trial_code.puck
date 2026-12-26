@@ -95,6 +95,9 @@ export positional fn is_page(host: Host) -> bool { return host.browser.module !=
 /// Whether [host] tries the WebAssembly.
 export positional fn tries_web(host: Host) -> bool { return host.web != null }
 
+/// Whether [host] has the interpreter run what the passes make.
+export positional fn tries_passes(host: Host) -> bool { return host.passes != null }
+
 /// How a call ended.
 export enum Way: u8 {
   returned = 0
@@ -196,9 +199,9 @@ export struct Code {
   /// Whether [web] has code of its own from the beginning on: that asks the processor, and in a page there is none.
   is_apart: bool
   behind: TrialDesks.Desk        // The same blocks for [passed], woven as a program is.
-  /// The module whose functions have the steps that all passes of [Backend] leave for the target of every processor, if
-  /// [Host.passes], and for each block the place of its function there, from 1.
-  passed: Pir.Module
+  /// The module whose functions have the steps that all passes of [Backend] leave, for each target, if [Host.passes],
+  /// and for each block the place of its function in both, from 1.
+  passed: TrialPasses.Modules
   passed_rows: [u32]
   images: Lists.List(Image)      /// One for each instruction set, or one for both. None until [make] has made them.
   frame: &[u8]                   /// What the next call reads, and its report. [take_places] takes it.
