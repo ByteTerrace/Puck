@@ -182,8 +182,9 @@ positional fn type_of(r: &Supplies.Supply, text: [u8]) -> [u8] {
   let rest = text[from..]
   let end = Texts.find(text = rest, part = " = ") else length(rest)
   let own = rest[0..end] else rest
-  let cut = Texts.find(text = own, part = " from ") else length(own)
-  return one_line(&r, own[0..cut] else own)
+  let cut = Texts.find(text = own, part = " bits ") else length(own)
+  let last = Texts.find(text = own, part = " from ") else length(own)
+  return one_line(&r, own[0..min(cut, last)] else own)
 }
 
 // [text] with one blank in the place of each run of them, and without remarks.
@@ -209,6 +210,7 @@ example {
   type_of(&r, "height: [fixed64; count] = 0") == ": [fixed64; count]"
   type_of(&r, "level: fixed64 = 0 from height") == ": fixed64"
   type_of(&r, "at: Place") == ": Place"
+  type_of(&r, "seen: [u64; 2] bits 100") == ": [u64; 2]"
   field_name("at: Place") == "at" and field_name("at") == ""
   one_line(&r, "a: u32,  // the first\n  b: u8") == "a: u32, b: u8"
 }

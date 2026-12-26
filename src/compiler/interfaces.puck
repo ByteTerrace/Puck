@@ -27,7 +27,7 @@ import Views
 const deepest: u32 = 2 * Pir.most_nested
 
 // "PUCKIFC" and the number of this order of bytes.
-const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 22]
+const magic: [u8] = ['P', 'U', 'C', 'K', 'I', 'F', 'C', 23]
 
 /// What kind of type a [Type] is, by the first byte of it.
 export enum Form: u32 {
@@ -41,7 +41,7 @@ export enum Form: u32 {
   reference = 7
   view = 8
   optional = 9         /// one that no state holds: that is a [named] with [is_optional]
-  begun = 10           /// a record of which a member says as what it begins
+  begun = 10           /// a record of which a member says as what it begins, or how many of its bits are used
   ranged = 11          /// a number with a range of its own
   owner = 12           /// another instance, whose state is read
   exact = 13           /// a constant without a type
@@ -119,6 +119,7 @@ export struct Member {
   lanes: [Lane] = []   /// that value, or those values
   called: [u8] = ""    /// what JSON calls it, if not by its name
   by: u32 = 0          /// 1 more than the number left open that it begins as, as a type, or 0
+  bits: u32 = 0        /// 1 more than the number of the bits of an array that are used, as a type, or 0
 }
 /// A variant of an enum, or a flag.
 export struct Variant {
@@ -211,6 +212,9 @@ export struct Function {
   effect: u32
   positional: bool     /// whether its arguments have no names
   extra: bool = false  /// whether callers may leave what it gives
+  /// 1 more than what it gives as a type that is a number ([Form.measure]), made of those that it takes, each a
+  /// [Form.amount] with its place as [Type.count], or 0 if it is no such formula
+  formula: u32 = 0
   names: [[u8]]        /// the names of its parameters
   outside: [u8]        /// why a shader cannot call it, if so
   facts: [Fact]
@@ -429,6 +433,12 @@ export positional fn type_text(p: &Pens.Pen, types: [Type], at: u32) depth deepe
       say(&p, "?")
     }
   }
+}
+
+/// How many of the bits of the array [of], a member of a record of [types], are used, or 0 if nothing says it.
+export positional fn used_bits(types: [Type], of: Member) -> u32 {
+  if of.bits == 0 { return 0 }
+  return types[of.bits - 1].count else 0
 }
 
 /// Where the member number [member] of the record [record] of [types] lies in it.
@@ -692,8 +702,9 @@ positional fn some_members(p: &Pens.Pen, form: Form, it: [Member], types: [Type]
     let lanes = some_lanes(&p, default_lanes(types, type, begins), m.lanes)
     let called = if form == .behaviour or form == .entry then "" else p.string(m.called)
     let by = if form == .begun then p.word(m.by) else 0
-    need(&p, by <= length(types))
-    Member(name = name, type = type, was = was, begins = begins, lanes = lanes, called = called, by = by)
+    let bits = if form == .begun then p.word(m.bits) else 0
+    need(&p, by <= length(types) and bits <= length(types))
+    Member(name = name, type = type, was = was, begins = begins, lanes = lanes, called = called, by = by, bits = bits)
   })
 }
 
@@ -886,6 +897,8 @@ positional fn some_function(p: &Pens.Pen, it: Function, asked: bool, count: u32)
     Kept(of = p.byte(k.of), deep = p.byte(k.deep), into = p.byte(k.into), at = p.byte(k.at))
   })
   if asked { one.asker = p.byte(it.asker) }
+  one.formula = if p.flag(it.formula != 0) then p.word(it.formula) else 0
+  need(&p, one.formula <= count)
   return one
 }
 

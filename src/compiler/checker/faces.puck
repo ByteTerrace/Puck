@@ -8,6 +8,7 @@ import Claims
 import Conforms
 import Edges
 import Entries
+import Expressions
 import Fixed
 import Interfaces
 import Kinds
@@ -348,6 +349,8 @@ positional fn function(c: &Checking.Checking, f: &Face, at: u32, to: &Interfaces
   to.effect = u8(of.effect)
   to.positional = of.is_positional
   to.extra = of.is_extra
+  let formula = if of.opens.count != 0 or of.whole != nowhere then 0 else Expressions.formula_of(&c, at)
+  if formula != 0 { to.formula = wrap(type(&c, &f, formula) + 1) }
   to.names = names
   to.outside = of.outside
   to.asker = of.asker
@@ -712,7 +715,7 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.members = members(&c, &f, row.is.parts)
     made.gone = Lineages.names(&c, row.is.retired)
     made.form = if row.is.marks & .asks != .none then .asking
-        else if any(for one in made.members where one.begins != 0) then .begun
+        else if any(for one in made.members where one.begins != 0 or one.bits != 0) then .begun
         else .record
     if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
     let says: &[Checking.Claim] = c.kept.zeros(Tied.count(&c, of))
@@ -842,6 +845,7 @@ positional fn members(c: &Checking.Checking, f: &Face, run: u32) -> [Interfaces.
       lanes = lanes(&c, parts[k].start),
       called = c.text(parts[k].called),
       by = if parts[k].by == 0 then 0 else wrap(type(&c, &f, parts[k].by) + 1),
+      bits = if parts[k].bits == 0 then 0 else wrap(type(&c, &f, parts[k].bits) + 1),
     )
   }
   return all

@@ -1,0 +1,26 @@
+// A length calls only a function that returns a formula of unsigned whole numbers, and with numbers that it takes.
+module Wrong
+fn half(count: u32 in 2..=100) -> u32 { return count / 2 }
+fn less(count: u32 in 9..=100) -> u32 { return count - 9 }
+fn masked(count: u32) -> u32 { return count & 7 }
+fn wrapped(count: u32) -> u32 { return wrap(count + 1) }
+fn in_steps(count: u32 in 0..=9) -> u32 {
+  let more = count + 1
+  return more
+}
+fn signed(count: i32 in 1..=9) -> u32 { return u32(count) }
+fn both(a: u32 in 0..=9, b: u32 in 0..=9) -> u32 { return a + b }
+fn itself(count: u32) -> u32 depth 9 { return itself(count = count) else 0 }
+struct A { of: [u8; half(N)] all: [u8; N] } where N in 1..=50  // says R015
+struct B { of: [u8; masked(N)] all: [u8; N] } where N in 1..=50  // says T040
+struct C { of: [u8; wrapped(N)] all: [u8; N] } where N in 1..=50  // says T040
+struct D { of: [u8; in_steps(N)] all: [u8; N] } where N in 1..=9  // says T040
+struct E { of: [u8; signed(N)] all: [u8; N] } where N in 1..=9  // says T040
+struct F { of: [u8; both(N, 1)] all: [u8; N] } where N in 1..=9  // says T040
+struct G { of: [u8; both(b = N, a = 1)] all: [u8; N] } where N in 1..=9  // says T040
+struct H { of: [u8; both(a = N)] all: [u8; N] } where N in 1..=9  // says T040
+struct I { of: [u8; itself(N)] all: [u8; N] } where N in 1..=9  // says T040
+struct J { of: [u8; less(N)] all: [u8; N] } where N in 9..=50  // says R008
+struct K { of: [u8; half(N)] } where N in 2..=50
+fn takes(of: &K(N), at: u32 in 0..half(N)) -> u8 where N in 2..=50 { return of.of[at] }
+fn past(of: &K(N), at: u32 in 0..=half(N)) -> u8 where N in 2..=50 { return of.of[at] }  // says R011

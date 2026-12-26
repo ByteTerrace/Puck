@@ -2,6 +2,7 @@
 /// says.
 module TellInvariants
 import Checking
+import Grammar
 import Pir
 import Said
 import TellRanges
@@ -149,7 +150,7 @@ export positional fn begins(c: &Checking.Checking, node: u32, type: u32, claim: 
       let where_ = c.tree.span(part)
       b.more(where_.start, where_.end, "\nplace: member declared here")
       let value = c.part(part, 1)
-      if value != nowhere and c.kind(value) != .Lineage {
+      if value != nowhere and not Grammar.is_clause(c.kind(value)) {
         let change = c.tree.span(value)
         b.more(change.start, change.end, "\nhelp: Choose defaults that satisfy the relation together.\nplaceholder: 0")
         return

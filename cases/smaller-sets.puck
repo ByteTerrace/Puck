@@ -1,0 +1,44 @@
+// A `migrate` takes over the members of a set that still have a number, and a set that grew as it is.
+module Halls
+
+struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=1000
+struct Table { id: u32 = 0 seats: Set(70) }
+
+state {
+  t: u32 = 0
+  seen: Set(70)
+  open: Set(100)
+  tables: [Table; 3]
+  guests: [Table; ..=9]
+}
+
+fn add(to: &Set(N), number: u32 in 0..N) where N in 1..=1000 {
+  to.words[number / 64] = to.words[number / 64] | (1u64 << (number % 64))
+}
+fn has(words: [u64], number: u32) -> bool { return ((words[number / 64] else 0) >> (number % 64)) & 1 != 0 }
+
+// Those below 70 of a set that had more.
+fn take(to: &Set(70), from: [u64]) { for n in 0..70 { if has(words = from, number = n) { to.add(n) } } }
+
+migrate {
+  open = old.open
+  let fits = stack(Set(70))
+  take(to = &fits, from = old.seen.words)
+  seen = fits
+  for i in 0..3 {
+    let some = stack(Set(70))
+    take(to = &some, from = old.tables[i].seats.words)
+    tables[i] = Table(id = old.tables[i].id, seats = some)
+  }
+  // The members are there already, with all that needs no `migrate`.
+  guests.clear()
+  for g in old.guests {
+    let some = stack(Set(70))
+    take(to = &some, from = g.seats.words)
+    guests.add(Table(id = g.id, seats = some))
+  }
+}
+
+tick { sat(t += 1) }
+
+world Hall { rate 60 Halls() budget { cpu 64 KiB, gpu 1 MiB } }

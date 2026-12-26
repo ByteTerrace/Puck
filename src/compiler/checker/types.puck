@@ -152,6 +152,8 @@ export struct Part {
   called: u32 = 0
   /// The number left open that it begins as, as a type, or 0. Then [start] is one that is not zero.
   by: u32 = 0
+  /// How many of the bits of an array are used, as a type that is a number ([UsedBits]), or 0 if nothing says it.
+  bits: u32 = 0
 }
 
 /// A type, and what is known of it.
@@ -633,6 +635,7 @@ positional fn know_record(t: &Table, row: &Row) -> Traits {
     fits = at != too_large
     t.put(&t.offsets, at)
     if p.by != 0 { some = some | (t.row(p.by).traits & .open) }
+    if p.bits != 0 { some = some | (t.row(p.bits).traits & .open) }
     for spot in t.types(part.spots) { t.put(&t.spots, sat(at + spot)) }
   }
   row.take(if fits then place.closed() else none)

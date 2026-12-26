@@ -1,0 +1,2 @@
+module Boards
+struct Seats { taken: [i64; 2] bits 100 }  // says T051

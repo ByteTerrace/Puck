@@ -84,8 +84,13 @@ export positional fn number(d: &Draft, kind: Layouts.Kind) -> Part {
 }
 
 /// Makes an array of [count] elements.
-export positional fn array(d: &Draft, of: Part, count: u32) -> Part {
-  d.put_kind(.array)
+export positional fn array(d: &Draft, of: Part, count: u32) -> Part { return d.used_array(of, count, 0) }
+
+// Makes an array that says how many of its bits are used, unless [bits] is 0.
+positional fn used_array(d: &Draft, of: Part, count: u32, bits: u32) -> Part {
+  let width = max(Measures.width(kind = of.lane), 1) * 8
+  let last = if bits == 0 then 0 else (bits - 1) % width + 1
+  d.put(u32(Layouts.Kind.array) | (last << Layouts.used_shift))
   d.put(of.number)
   d.put(count)
   return d.done(.array, 0, extent(of = of).array(count))
@@ -196,6 +201,10 @@ positional fn fact(d: &Draft, it: Interfaces.Fact, members: [Member]) {
 // which an enum counts.
 struct Step { type: u32 next: u32 = 0 whole: Part = Part() }
 
+// An array of which the member number [member] of the type [type] says how many bits are used: it is another type than
+// one that says nothing.
+struct Used { type: u32 member: u32 part: Part }
+
 // The type of the part number [next] of [of], or `none` where it has no more. A variant that holds nothing has
 // [Layouts.nothing].
 fn part_of(of: Interfaces.Type, next: u32) -> u32? {
@@ -213,6 +222,7 @@ fn part_of(of: Interfaces.Type, next: u32) -> u32? {
 export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Part {
   let made: &[Part] = d.zeros(length(types))
   let way = stack(Lists.List(Step))
+  let arrays = stack(Lists.List(Used))
   if not Growable.push(to = &way, item = Step(type = type), from = &d.pen.from) { d.pen.short = true }
   while way.count != 0 bound greatest(u32) {
     let step = &way.used()[way.count - 1] else { break }
@@ -222,7 +232,20 @@ export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Par
     }
     if step.next == 0 and of.form == .named { step.whole = d.number(Layouts.Kind(of.kind) else .none) }
     if let part = part_of(of = of, next = step.next) {
+      let member = step.next
       sat(step.next += 1)
+      let bits = Interfaces.used_bits(types, of.members[member] else Interfaces.Member(name = "", type = 0))
+      if bits != 0 {
+        // Its element comes before it, and is a number.
+        let is = types[part] else { break }
+        let each = made[is.of] else Part()
+        if each.kind == .none {
+          if let one = &made[is.of] { one = d.one(types, is.of, types[is.of] else is, made, Part(), []) }
+        }
+        let own = Used(type = step.type, member = member, part = d.used_array(made[is.of] else Part(), is.count, bits))
+        if not Growable.push(to = &arrays, item = own, from = &d.pen.from) { d.pen.short = true }
+        continue
+      }
       let known = made[part] else Part(kind = .named)
       if known.kind == .none {
         if not Growable.push(to = &way, item = Step(type = part), from = &d.pen.from) { d.pen.short = true }
@@ -230,14 +253,15 @@ export positional fn type(d: &Draft, types: [Interfaces.Type], type: u32) -> Par
       }
       continue
     }
-    if let one = &made[step.type] { one = d.one(types, step.type, of, made, step.whole) }
+    if let one = &made[step.type] { one = d.one(types, step.type, of, made, step.whole, arrays.used()) }
     if d.wrong { break }
     let _ = way.pop()
   }
   return made[type] else Part()
 }
 
-// Writes the record of the type [of], whose parts are [made].
+// Writes the record of the type [of], whose parts are [made]. Of its members, those in [arrays] say how many of their
+// bits are used.
 positional fn one(
   d: &Draft,
   types: [Interfaces.Type],
@@ -245,6 +269,7 @@ positional fn one(
   of: Interfaces.Type,
   made: [Part],
   whole: Part,
+  arrays: [Used],
 ) -> Part {
   let all = Interfaces.extent(types, type)
   if of.form == .number or of.form == .ranged {
@@ -290,7 +315,9 @@ positional fn one(
   let members: &[Member] = d.zeros(length(of.members))
   for i in 0..min(length(members), length(of.members)) {
     let m = of.members[i]
-    members[i] = Member(name = m.name, was = m.was, of = made[m.type] else Part())
+    let part = first(for one in arrays where one.type == type and one.member == i { one.part }) else made[m.type]
+        else Part()
+    members[i] = Member(name = m.name, was = m.was, of = part)
   }
   return d.whole_record(members, of.gone, of.facts)
 }

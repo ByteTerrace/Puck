@@ -1301,7 +1301,7 @@ positional fn say_members(a: &Answers.Answer, j: &Job, item: Place, folder: [u8]
     a.table.room.push(&meanings, meaning)
     if kind != .Enum {
       let value = tree.node(wrap(k + 1)).next
-      if value < tree.node(k).next and tree.kind(value) != .Lineage { defaults = true }
+      if value < tree.node(k).next and not Grammar.is_clause(tree.kind(value)) { defaults = true }
     }
   }
   if not any(for text in meanings.used() { text != "" }) { return false }
@@ -1328,10 +1328,15 @@ positional fn say_members(a: &Answers.Answer, j: &Job, item: Place, folder: [u8]
       a.say("` | `")
       let type = wrap(k + 1)
       a.say(cell(&a, tree.text_of(type)))
+      let bits = tree.child(k, .Bits)
+      if bits != nowhere {
+        a.say(" ")
+        a.say(cell(&a, tree.text_of(bits)))
+      }
       a.say("` | ")
       if defaults {
         let value = tree.node(type).next
-        if value < tree.node(k).next and tree.kind(value) != .Lineage {
+        if value < tree.node(k).next and not Grammar.is_clause(tree.kind(value)) {
           a.say("`")
           a.say(cell(&a, tree.text_of(value)))
           a.say("`")

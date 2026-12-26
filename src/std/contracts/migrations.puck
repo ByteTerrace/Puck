@@ -20,7 +20,7 @@ const word_bits: u32 = bits(u64)
 /// Operation kind for a migration instruction.
 export enum Act: u32 {
   none = 0 copy = 1 sext = 2 zext = 3 shrink = 4 nullh = 5 call = 7 begin = 8 unless = 9 put = 10 repeat = 11
-  hold = 12 gone = 13 mend = 14
+  hold = 12 gone = 13 mend = 14 fewer = 15
 }
 
 /// Decoded migration instruction. [next] resets [from], [to], and (outside a repeat body) [turns]; other unused fields
@@ -33,7 +33,7 @@ export struct Op {
   narrow: u32          /// source integer or clamped value size in bytes
   wide: u32            /// target integer size in bytes for [Act.sext] or [Act.zext]
   rest: u32            // Reserved padding field; must be zero.
-  limit: u32           /// new pool slot count ([Act.shrink]) or kept array length ([Act.gone])
+  limit: u32           /// new pool slot count ([Act.shrink]), kept array length ([Act.gone]) or bits ([Act.fewer])
   number: u64          /// expected source value for [Act.unless] to execute following operations
   /// payload written by [Act.put], default element bytes checked by [Act.gone], or facts of [Act.mend]
   bytes: [u8]
@@ -49,7 +49,7 @@ export struct Op {
   to_step: u32         /// byte offset added to the destination offset on each [Act.repeat] iteration
   living: u32          /// source offset of the bits of taken slots that [Act.repeat] goes by, or `property`
   block: u32           /// target block index for [Act.call] (`migrate`), [Act.begin] or [Act.nullh]
-  path: [u8]           /// field path for [Act.hold], [Act.gone], [Act.mend] or [Act.shrink]
+  path: [u8]           /// field path for [Act.hold], [Act.gone], [Act.mend], [Act.fewer] or [Act.shrink]
 }
 
 /// Says that a repeated part of a program is for every element, not only for the taken slots of a pool.
@@ -132,6 +132,13 @@ export fn next(r: &Readers.Reader, op: &Op) {
       op.low = r.long_text()
       op.bytes = r.long_text()
     }
+    fewer {
+      op.from = r.word()
+      op.to = r.word()
+      op.count = r.word()
+      op.limit = r.word()
+      op.path = r.string()
+    }
     call {
       op.block = r.word()
       op.from = r.word()
@@ -162,12 +169,16 @@ export fn writes(op: &Op, arena: u32) -> bool {
     repeat { op.count > 0 and op.ops > 0 }
     hold { is_size(bytes = op.narrow, most = Layouts.widest) and sat(to + count * op.narrow) <= arena }
     gone { length(op.bytes) > 0 }
+    fewer { op.limit < u64(op.count) * bits(u8) and sat(to + bytes_of(count = op.limit)) <= arena }
     mend { length(op.low) > 0 and length(op.bytes) > 2 and sat(to + length(op.low)) <= arena }
   }
 }
 
 // Returns whether a number has as many [bytes]: a power of two, and no more than [most].
 fn is_size(bytes: u32, most: u32) -> bool { return popcount(bytes) == 1 and bytes <= most }
+
+// The bytes in which [count] bits lie.
+fn bytes_of(count: u32) -> u64 { return Integers.ceil_divide(a = u64(count), b = u64(bits(u8))) }
 
 // The bytes of the bits, in words of 64, that say which of [slots] slots are taken.
 fn living_bytes(slots: u32) -> u64 { return Integers.ceil_divide(a = u64(slots), b = u64(word_bits)) * word }
@@ -196,7 +207,7 @@ export fn cuts(program: [u8]) -> bool {
   r.open(program)
   for i in 0..r.entries() {
     next(r = &r, op = &op)
-    if op.act == .hold or op.act == .gone or op.act == .mend { return true }
+    if op.act == .hold or op.act == .gone or op.act == .mend or op.act == .fewer { return true }
   }
   return false
 }
@@ -210,7 +221,7 @@ export fn reads(program: [u8], arena: u32) -> bool {
     next(r = &r, op = &op)
     if op.act == .repeat and op.living != every and op.living + living_bytes(slots = op.count) > arena { return false }
     let bytes: u64 = match op.act {
-      copy, call, unless { op.count }
+      copy, call, unless, fewer { op.count }
       sext, zext { op.count * op.narrow }
       shrink { living_bytes(slots = op.count) }
       gone { sat(op.count * length(op.bytes)) }
@@ -325,6 +336,18 @@ export fn run(
         }
         if count > 0 { notes.note(op = &op, count = count, was = "", now = "") }
       }
+      fewer {
+        let was = from[0..op.count] else { return false }
+        let whole = op.limit / bits(u8)
+        Views.copy(to = to, from = was[0..whole] else "") else { return false }
+        // The byte in which the last ones lie has the others beside them. All behind it are gone.
+        let part = was[whole] else 0
+        let mask: u8 = wrap((1u32 << (op.limit % bits(u8))) - 1)
+        if mask != 0 { to[whole] = part & mask else { return false } }
+        var count: u64 = popcount(part & ~mask)
+        for byte in (was[whole + 1..] else "") { count += popcount(byte) }
+        if count > 0 { notes.note(op = &op, count = count, was = "", now = "") }
+      }
       mend {
         let value = &to[0..length(op.low)] else { return false }
         if not Layouts.kept(facts = op.bytes, block = value) {
@@ -405,6 +428,35 @@ example {
   not reads(program = program, arena = 11)
 }
 
+// The first [kept] bits of an array of bytes go over, and each of the others that is set counts, whether it lies beside
+// one that stays or not. Where they would go stands nothing yet.
+property(bits: u64, kept: u32 in 0..64) {
+  let words = stack([1u32, 15, 1, 0, 8, kept])
+  let program = stack([u8; 27])
+  for i in 0..length(words) { store(u32, program[i * 4..], words[i]) }
+  program[24] = 1
+  program[26] = 's'
+  let before = stack([u8; 9])
+  store(u64, before[1..], bits)
+  let after = stack([u8; 9])
+  after[8] = 43
+  let told = stack(Texts.Writer(to = stack([u8; 64])))
+  reads(program = program, arena = 9) and not reads(program = program, arena = 8) and cuts(program = program)
+  run(program = program, before = before, after = after, told = &told, rest = (_, _, _) { false })
+  let mask = (1u64 << kept) - 1
+  load(u64, after) == bits & mask and after[8] == 43
+  let gone = popcount(bits & ~mask)
+  let line = stack(Texts.Writer(to = stack([u8; 64])))
+  if gone > 0 {
+    line.write("s: ")
+    line.write_number(gone)
+    line.write(if gone == 1 then " member from " else " members from ")
+    line.write_number(kept)
+    line.write(if gone == 1 then " on is gone" else " on are gone")
+  }
+  told.to[0..told.used] == line.to[0..line.used]
+}
+
 // Returns true if a turn is for a slot of a pool that nobody has.
 fn vacant(before: [u8], living: u32, place: u32) -> bool {
   if living == every { return false }
@@ -475,6 +527,10 @@ fn say_notes(w: &Texts.Writer, notes: &Notes) {
       if one.act == .mend {
         line.write(" started over, breaking ")
         line.write(one.within)
+      } else if one.act == .fewer {
+        line.write(if one.count == 1 then " member from " else " members from ")
+        line.write_number(one.kept)
+        line.write(if one.count == 1 then " on is gone" else " on are gone")
       } else if one.act != .gone {
         line.write(" held in ")
         line.write(one.within)

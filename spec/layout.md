@@ -82,10 +82,13 @@ off  size  field
              {u32 offset, u32 length, u32 count, u32 stride, bytes[length]}: the same bytes count times, each a stride after the last
 ```
 
-Each type record begins with `u8 kind` and three zero bytes except for kind 26 (`LAY01` on truncation).
+Each type record begins with `u8 kind` and three zero bytes except for kinds 26 and 17 (`LAY01` on truncation).
 - `1..14`: `bool u8 i8 u16 i16 u32 i32 u64 i64 fixed64 fixed32 snorm16 float16 float32` (no payload); `22, 23`: `u128`, `i128`; `25`: `unit64`; `28, 29`: `u256`, `i256`.
 - `26` bounded scalar replaces the header with `u8 26, u8 kind, u16 0`, then inclusive low and high in the integer or fixed-point representation. Declared ranges apply per lane and change layout and interface hashes without changing size or alignment.
 - `16` `TxN`, `17` `[T; N]`: `u32 element`, `u32 N`. A lane has at most 128 bits.
+  The header of kind 17 is `u8 17, u8 0, u16 used`. [`bits`](lang.md#a-number-that-a-type-takes) on a member gives in `used`
+  how many of the lowest bits of the last element count, from 1 to all of them. Then `T` is an unsigned whole number
+  without a range (`LAY05`). An array that does not say it has 0 there.
 - `19` `pool<T, N>`: `u32 element`, `u32 N`, `u32 length`, `bytes[length]`: what a member begins as, length 0 for all
   zeros. The default runs know no members, and a migration that adds a part to those that live takes its value from here.
 - `18` struct: `u32 F`, `F` members `{str key, str name, u32 type, u32 offset, u16 was_count, str was[]}`, `u16 retired_count, str retired[]`.
@@ -171,6 +174,10 @@ instances, state fields and members by key or `was`.
   an array requires an authored migration (`LAY08`). For local play,
   [`puckc run`](plan.md#7-migration-programs) can clamp values and keep
   the array prefix.
+- An array that says how many of its [bits](#4-the-layout-descriptor) are used keeps each bit under its number. As many
+  or more carry over, whatever becomes of the count of elements. Fewer are a shorter array: `LAY08`, or for local play
+  the bits past the new number go, and the run tells how many of these were 1. An edit that adds or drops the clause is
+  one from or to all bits of the array. Other elements require an authored migration.
 - Widen integers through 256 bits, keeping signedness or going unsigned
   to wider signed. Sign-extend `fixed32` to `fixed64`. Recurse through
   structs, equal-width vectors, nonshrinking arrays and pools (§3).
@@ -223,6 +230,7 @@ Seats must accept all zeros.
   admits all bits and `snorm16` excludes −32768.
 - A flag set admits every underlying integer. An enum requires a live or retired number.
   Validate its payload and treat the remaining space as padding.
+- A bit that an array does not use can be 1, since code can write it. No restore is refused for it.
 - Enforce §7’s zeros, including padding inside live slots and the four bytes
   between the generations of a pool and its number where `N` is odd.
   Occupied slots require nonzero generation.

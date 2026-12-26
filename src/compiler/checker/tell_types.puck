@@ -154,6 +154,84 @@ export positional fn no_capacity(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Tells that the clause [node] stands behind a member of the type [type], which has no bits to count.
+export positional fn uncounted(c: &Checking.Checking, node: u32, type: u32) {
+  if not start(&c, node) { return }
+  let at = c.tree.span(node)
+  c.told.book.tell(
+    .T051,
+    at.start,
+    at.end,
+    "`{}` counts the bits of an array of unsigned whole numbers without a range, and this is `{a}`\nhelp: Give the member such a type, as in `[u64; 2] bits 100`.",
+    name(&c, type),
+    "",
+  )
+}
+
+/// Tells that no number of bits stands behind `bits`.
+export positional fn no_number_of_bits(c: &Checking.Checking, node: u32) {
+  stop(
+    &c,
+    node,
+    .T051,
+    "`{}` is no constant whole number from 1 on, so it does not say how many bits are used\nhelp: Write a number, the name of a constant, or what is made of a number that the declaration leaves open.\nplaceholder: 1",
+  )
+}
+
+/// How many bits a member says that it uses, how many the array has, and how many elements the first take.
+export positional struct Bits { used: u64 has: u64 wanted: u64 }
+
+/// Tells that the array of the member [node] has other elements than its bits take, for the number that [whose] says.
+/// They are [said], in elements of [width] bits.
+export positional fn other_bits(c: &Checking.Checking, node: u32, bits: Bits, whose: [u8], said: [u8], width: u32) {
+  let clause = c.child(node, .Bits)
+  if not start(&c, clause) { return }
+  let at = c.tree.span(clause)
+  let b = &c.told.book
+  b.c = c.kept.decimal(bits.has)
+  b.d = c.kept.decimal(bits.wanted)
+  b.tell(
+    .T051,
+    at.start,
+    at.end,
+    if bits.used > bits.has then "`{}` says {a} bits{b}, and the array has {c}\nhelp: Give it more elements: {d}."
+        else "`{}` says {a} bits{b}, and the array has {c}, so whole elements are not used\nhelp: Give it fewer elements: {d}.",
+    c.kept.decimal(bits.used),
+    whose,
+  )
+  if whose == "" { suggest_length(&c, node, b.d) } else { suggest_length(&c, node, length_for(&c, said, width)) }
+}
+
+/// Tells that the array of the member [node] is not known to have just the elements that [said] bits take.
+export positional fn unproved_bits(c: &Checking.Checking, node: u32, said: [u8], width: u32) {
+  let clause = c.child(node, .Bits)
+  if not start(&c, clause) { return }
+  let at = c.tree.span(clause)
+  let length = length_for(&c, said, width)
+  c.told.book.tell(
+    .T051,
+    at.start,
+    at.end,
+    "Cannot prove that the array has just the elements that `{}` takes, for all numbers that the declaration allows\nhelp: Write its length as `{a}`.",
+    length,
+    "",
+  )
+  suggest_length(&c, node, length)
+}
+
+// How many elements of [width] bits hold [said] bits, as a source says it.
+positional fn length_for(c: &Checking.Checking, said: [u8], width: u32) -> [u8] {
+  let is_name = all(for byte in said { byte != ' ' })
+  let sum = if is_name then said else c.kept.joined(["(", said, ")"])
+  return c.kept.joined(["(", sum, " + ", c.kept.decimal(sat(width - 1)), ") / ", c.kept.decimal(width)])
+}
+
+positional fn suggest_length(c: &Checking.Checking, node: u32, length: [u8]) {
+  let at = c.tree.span(c.part(c.part(node, 0), 1))
+  c.told.book.c = length
+  c.told.book.more(at.start, at.end, "\nsuggestion: {c}")
+}
+
 /// Tells that a number that types take stands where a declaration has another value.
 export positional fn capacity_here(c: &Checking.Checking, node: u32) -> Checking.Found {
   return wrong(

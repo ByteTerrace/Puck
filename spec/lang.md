@@ -678,6 +678,9 @@ state { orders: Queue(Order, 32) }
 - In brackets stands a number, the name of a constant or, where a number is left open, a formula of these with
   `+ - * / %`, `min` and `max`: `Queue(T, 2 * N)`. It is worked out as the type is made, so nothing may come out below
   zero (`T040`).
+- Such a formula has a name if a function returns it and does nothing else, in any module, and takes unsigned whole
+  numbers: `words: [u64; BitWords.words_for(count = N)]`, and `at: u32 in 0..words_for(N)`. It is the formula itself, also
+  in code, so what is proved of one is known of the other.
 - The number can say how many elements an array has, a view shows or `stack` makes room for, where a range ends and how a
   member begins: `words: [u64; (N + 63) / 64]`, `of: [u8; N]`, `stack([u32; N])`, `number: u32 in 0..N`,
   `at: u32 in 0..N = N - 1`. In code and in facts `N` is a `u64` that nobody assigns.
@@ -690,6 +693,19 @@ state { orders: Queue(Order, 32) }
   open keeps a `u32?` in its place (`T049`).
 - A property stands for `N = 100`, or the nearest number that is allowed. Each number has [code of its
   own](../src/compiler/closed.puck).
+
+**Bits that are used.** A member of a struct can say how many bits of an array of unsigned whole numbers it uses, from the
+lowest one of the first element on:
+
+```puck
+export struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=4096
+```
+
+The array has just the elements that this many bits take, for every `N` that is allowed, and begins with no bit past them
+(`T051`). The clause stands behind the type and the value of a member, before `from` and `as`. It changes nothing for
+the code, which can write any bit. It is for a save: an edit from `Set(100)` to `Set(70)` keeps both words, and without
+the clause nobody would see that the numbers from 70 on are gone. With it that is a [shorter
+array](layout.md#7-zeroing-and-what-migrations-derive). In a `migrate` a struct that uses fewer bits is another type.
 
 ### Values as JSON
 

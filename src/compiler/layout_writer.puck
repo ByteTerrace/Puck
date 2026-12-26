@@ -301,8 +301,10 @@ positional fn one_type(s: &Work) -> Known {
     }
     return one
   }
-  if tag != kind { s.refuse(.form) }
-  if s.gpu and (kind == pool or kind == handle or kind == named or kind == factual) { s.refuse(.kind) }
+  // An array says how many bits of its last element are used.
+  let used = if kind == array then tag >> Layouts.used_shift else 0
+  if tag != kind | (used << Layouts.used_shift) { s.refuse(.form) }
+  if s.gpu and (kind == pool or kind == handle or kind == named or kind == factual or used != 0) { s.refuse(.kind) }
   if kind == vector or kind == array or kind == pool {
     one.of = s.carry_type()
     one.count = s.carry_word()
@@ -312,6 +314,8 @@ positional fn one_type(s: &Work) -> Known {
       one.all = taken(all = s.sized(extent(of = of.all).vector(lanes = one.count, gpu = s.gpu)))
     } else if kind == array {
       if one.count == 0 { s.refuse(.size) }
+      let can_use = Layouts.can_use(kind = Layouts.Kind(of.kind) else .none, used = used)
+      if used != 0 and (of.limited or not can_use) { s.refuse(.size) }
       one.all = taken(all = s.sized(extent(of = of.all).array(one.count)))
       one.makes = of.makes
     } else {
