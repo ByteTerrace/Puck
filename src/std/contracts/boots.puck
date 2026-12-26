@@ -86,6 +86,7 @@ export fn is_valid(boot: &Boot) -> bool {
       or boot.reason < 1
       or boot.reason > in_place
       or boot.given > given_most
+      or boot.zero != 0
       or boot.flags & ~(records | following | networked | beside | apart) != 0 {
     return false
   }
@@ -151,7 +152,7 @@ example {
 }
 
 // Each of these alone makes the record invalid.
-property(kind: u32 in 0..=16) {
+property(kind: u32 in 0..=17) {
   let room = stack([u64; tried_bytes / size(u64)])
   try(room = room)
   let boot = &Boot(address(room))
@@ -177,6 +178,7 @@ property(kind: u32 in 0..=16) {
   if kind == 14 { second.plan[0] = 0 }
   if kind == 15 { boot.given = 2 }
   if kind == 16 { boot.given = given_most + 1 }
+  if kind == 17 { boot.zero = 1 }
   not boot.is_valid()
 }
 
