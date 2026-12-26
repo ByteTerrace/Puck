@@ -1114,8 +1114,9 @@ export fn processor() -> u32 { return GetCurrentProcessorNumber() }
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
 
 /// Writes the rank of each hardware thread to its place in [to], which is greater for one on a faster core, and 0 for
-/// one that this process may not use. All are 1 where Windows tells no kinds of cores.
-export fn rank(to: &[u32]) {
+/// one that this process may not use. Returns the least and the highest that the machine has, with those that it may
+/// not use. All are 1 where Windows tells no kinds of cores.
+export fn rank(to: &[u32]) -> Ranks {
   let masks = stack(16)
   let _ = GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8)
   let own = load(u64, masks)
@@ -1123,18 +1124,28 @@ export fn rank(to: &[u32]) {
   let rows = stack([u8; 64 * 48])
   let bytes = stack(4)
   store(u32, bytes, u32(size(rows)))
-  if GetLogicalProcessorInformationEx(relation = is_core, rows = address(rows), size = bytes) == 0 { return }
+  if GetLogicalProcessorInformationEx(relation = is_core, rows = address(rows), size = bytes) == 0 {
+    return Ranks(least = 1, highest = 1)
+  }
   // In a row for a core its size stands at 4, its `EfficiencyClass`, which is greater for a faster kind, at 9, and the mask
   // of its threads at 32.
-  var left = rows[0..load(u32, bytes)] else { return }
+  var left = rows[0..load(u32, bytes)] else { return Ranks(least = 1, highest = 1) }
+  var least = greatest(u32)
+  var highest: u32 = 1
   while length(left) >= 48 bound 64 {
     let there = load(u64, left[32..40]) & own
+    let rank = u32(left[9]) + 1
+    least = min(least, rank)
+    highest = max(highest, rank)
     for thread in 0..64 {
-      if thread < length(to) and (there >> thread) & 1 == 1 { to[thread] = u32(left[9]) + 1 }
+      if thread < length(to) and (there >> thread) & 1 == 1 { to[thread] = rank }
     }
     left = left[max(load(u32, left[4..8]), 48)..] else { break }
   }
+  return Ranks(least = min(least, highest), highest = highest)
 }
+
+export struct Ranks { least: u32 highest: u32 }
 
 /// Keeps this thread on one processor, so that what it counts there is of one core: the one that it runs on now, or,
 /// where that is of a slower kind than another one that the process may use, the first of the fastest kind. Returns the
@@ -1143,7 +1154,7 @@ export fn pin_thread() -> i32 {
   let here = GetCurrentProcessorNumber()
   if here >= 64 { return -1 }
   let ranks = stack([u32; 64])
-  rank(to = ranks)
+  let _ = rank(to = ranks)
   var number: u32 in 0..64 = here
   for thread in 0..64 { if ranks[thread] > ranks[number] { number = thread } }
   if SetThreadAffinityMask(thread = GetCurrentThread(), mask = 1 << number) == 0 { return -1 }

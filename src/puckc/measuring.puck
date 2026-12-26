@@ -255,8 +255,8 @@ struct Work {
   board: bool          // Whether each row is one line.
   order: Order         // Which calls go elsewhere than the inliner has them.
   core: i32            // The processor that the thread stays on, or -1.
-  rank: u32            // Its rank by the system ([Os.rank]), and the lowest that there is.
-  lowest: u32
+  rank: u32            // Its rank by the system, and the least and the highest of the machine ([Os.rank]).
+  ranks: Os.Ranks
   is_preferred: bool
   // By event the address of what says its counter, and the number of that from 1 on, or 0 for one that nobody counts.
   pages: [u64; Probes.most_events]
@@ -1914,12 +1914,12 @@ positional fn target(isa: u32) -> [u8] {
 // Has the thread stay on a core of the highest rank.
 positional fn rank_core(w: &Work) {
   let ranks = stack([u32; 1024])
-  Os.rank(to = ranks)
+  let all = Os.rank(to = ranks)
+  w.ranks.least = all.least
+  w.ranks.highest = all.highest
   w.core = Os.pin_thread()
   let own = u64(max(w.core, 0))
   w.rank = ranks[own] else 1
-  w.lowest = w.rank
-  for rank in ranks { if rank != 0 { w.lowest = min(w.lowest, rank) } }
 }
 
 // What stands above the first row.
@@ -1930,11 +1930,13 @@ positional fn say_machine(w: &Work, p: &Excerpts.Page) {
   if w.core >= 0 {
     p.write(", on its processor ")
     p.write_number(wrap(u64(w.core)))
-    if w.lowest < w.rank {
+    if w.ranks.least < w.ranks.highest {
       p.write(", which the system ranks at ")
       p.write_number(w.rank)
-      p.write(" and the slowest at ")
-      p.write_number(w.lowest)
+      p.write(" where this machine has ")
+      p.write_number(w.ranks.least)
+      p.write(" to ")
+      p.write_number(w.ranks.highest)
     }
   } else {
     p.write(", on whichever processor the system gives")
@@ -2341,7 +2343,8 @@ struct ToldRow {
   name: [u8]
   cycles: [u8]        // Whether they are those of the core or were worked out from the time.
   processor: i32      // The one that the thread stayed on, or -1.
-  rank: u32           // The rank of that by the system, greater for a faster core, or 1 where it tells no difference.
+  rank: u32           // The rank of that by the system, greater for a faster core, or 1 where it tells no difference,
+  highest_rank: u32   // and the highest that the machine has.
   fits_model: bool    // Whether the model is that of this processor,
   is_far: bool?       // and whether it is more than a quarter from this row in both loops, beyond their spread.
   target: [u8]
@@ -2457,6 +2460,7 @@ positional fn say_json(w: &Work, p: &Excerpts.Page, row: &Row) {
       cycles = if w.counts then "core" else "time",
       processor = w.core,
       rank = w.rank,
+      highest_rank = w.ranks.highest,
       fits_model = w.fits,
       is_far = w.verdict_of(&row),
       target = if row.isa == 2 then "upper" else if row.isa == 1 then "baseline" else "both",

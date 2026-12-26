@@ -827,31 +827,30 @@ const rankings: [[u8]; 4] = [
 ]
 
 /// Writes the rank of each hardware thread to its place in [to], which is greater for one on a faster core, and 0 for
-/// one that this process may not use. All are 1 where the kernel tells no difference, as in a virtual machine.
-export fn rank(to: &[u32]) {
+/// one that this process may not use. Returns the least and the highest that the machine has, with those that it may
+/// not use. All are 1 where the kernel tells no difference, as in a virtual machine.
+export fn rank(to: &[u32]) -> Ranks {
   let own = stack([u64; most_threads / 64])
   let _ = sys_syscall(204, 0, most_threads / 8, address(own))      // sched_getaffinity
-  let most = min(length(to), most_threads)
   for source in rankings {
-    var least = greatest(u32)
-    var best: u32 = 0
+    let all = stack(Ranks(least = greatest(u32), highest = 0))
     for thread in 0..most_threads {
-      if thread >= most { break }
-      to[thread] = 0
-      if (own[thread / 64] >> (thread % 64)) & 1 == 0 { continue }
-      let rank = max(told(thread, source) else 0, 1)
-      to[thread] = rank
-      least = min(least, rank)
-      best = max(best, rank)
-      if rank == 1 { break }
+      // The kernel numbers them without a gap, but for those that somebody switched off.
+      let rank = told(thread, source) else { if thread >= length(to) { break } else { continue } }
+      if thread < length(to) { to[thread] = if (own[thread / 64] >> (thread % 64)) & 1 == 0 then 0 else max(rank, 1) }
+      all.least = min(all.least, max(rank, 1))
+      all.highest = max(all.highest, max(rank, 1))
     }
-    if least != 1 and least < best { return }
+    if all.least < all.highest { return Ranks(least = all.least, highest = all.highest) }
   }
   for thread in 0..most_threads {
-    if thread >= most { break }
+    if thread >= length(to) { break }
     to[thread] = u32((own[thread / 64] >> (thread % 64)) & 1)
   }
+  return Ranks(least = 1, highest = 1)
 }
+
+export struct Ranks { least: u32 highest: u32 }
 
 /// Returns the hardware thread that the calling thread runs on now.
 export fn processor() -> u32 { return u32(max(sys_sched_getcpu(), 0)) }
@@ -869,7 +868,7 @@ export fn pin_thread() -> i32 {
   let here = load(u32, place)
   if here >= most_threads { return -1 }
   let ranks = stack([u32; most_threads])
-  rank(to = ranks)
+  let _ = rank(to = ranks)
   var number: u32 in 0..most_threads = here
   for thread in 0..most_threads { if ranks[thread] > ranks[number] { number = thread } }
   let own = stack([u64; most_threads / 64])
