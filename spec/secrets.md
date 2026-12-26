@@ -9,8 +9,9 @@ validated by these tests. It is not a theorem.
 
 ## 1. In a source
 
-`secret` stands before the type of a whole number of up to 128 bits or of a
-truth value. Arrays, views and structs are secret by what they hold.
+`secret` stands before the type of a whole number of up to 128 bits, of a
+vector of such numbers or of a truth value. Arrays, views and structs are
+secret by what they hold.
 
 ```puck
 fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
@@ -78,6 +79,8 @@ in terms of the source and a fault of a pass is found at that pass:
 - The checker holds the source to [§1](#1-in-a-source) (`Hides`, `Secrecy`).
 - The back end follows the secrets through the steps of the function anew behind
   each pass, and names the pass that left a step which would tell of one (`SEC10`).
+  It follows what a callee writes into a buffer of the frame, and leaves memory
+  that the function was handed to the check of the bytes.
   A function with secrets gets no pass that makes a jump of a choice, leaves a
   loop early, joins neighbours in memory into one wider number or takes a buffer
   out of the frame, and it is never put into a caller: a call says which of its
@@ -110,7 +113,10 @@ code does.
    for an arena (`SEC04`). Public memory that is made up so may be read as
    something that it is not.
 3. **A `raw` module** says what lies behind an address. What it calls a secret
-   is one, and what it calls public is public.
+   is one, and what it calls public is public. A function that takes a view
+   which it cannot write, or a struct by its place, only reads there: public
+   bytes that it was handed as secret ones are public still when it returns,
+   and both later checks refuse a function that writes there all the same.
 4. **The system and other programs.** What the system does with the memory of
    a process, a page that is written to disk, a core dump and a debugger are
    outside.
@@ -128,6 +134,12 @@ code does.
   call that hands one out is refused.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
+- The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands
+  them out. What is held to this page begins where a function takes them as
+  `[secret u8]`: `Hmac`, `Signatures4.signing_key`, `Aes.begin`, the hashes
+  for secret bytes and `Base64.encode_secret`.
+- A function that takes secrets is never put into its callers, and gets fewer
+  passes. It can be slower for that than the same code for public bytes.
 - A number that a source calls `secret` though it was worked out of public
   ones is a secret for the checker. The two later checks know only what a
   function takes, gives and holds, and treat it as public.
@@ -179,6 +191,12 @@ store touches memory by its mask, so the mask is no secret.
   [`TwoRunTrials`](../src/compiler/two_run_trials.puck) runs the five faulty
   functions above, made with the checks switched off, and sees each differ in
   its way, and the good ones run the same.
+  [`cases/secrets-library.puck`](../cases/secrets-library.puck) takes
+  `Secrets.same`, `Sha256`, `Sha384`, `Sha1`, `Hmac`, `Aes` with `seal` and
+  `open`, and `Base64` through it.
+- **The library.** The published vectors of each of these stand as examples
+  beside their code, for public and for secret bytes, and the check of the
+  bytes accepts every function of them that holds a secret, for ISA 1 and ISA 2.
 - **Measurement.** `tools/sametime` times each instruction that the compiler
   emits, and the functions of the library that hold secrets, for a fixed
   operand against drawn ones (Welch's t-test, as dudect does), by the cycle

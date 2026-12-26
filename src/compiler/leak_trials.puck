@@ -225,8 +225,10 @@ fn @writes(%a: ptr 16, %k: secret u8) -> (u8) effect sim {
 property(upper: bool) {
   let reads = PassTrials.watched(handed, 3, .none, false, upper, "")
   reads.read and not reads.is_broken and reads.leaks == 0 and reads.bytes > 0
+  // Of memory that a function was handed, only the check of the bytes knows at each instruction what it holds: the
+  // back end follows the buffers of the frame so, and would call a number read before the call a secret too.
   let writes = PassTrials.watched(handed, 4, .none, false, upper, "")
-  writes.is_broken and writes.why == .handed and writes.bytes == 0
+  not writes.is_broken and writes.leaks > 0 and writes.leak == .handed and writes.bytes == 0
   let alone = PassTrials.watched(handed, 4, .unguarded, false, upper, "")
   not alone.is_broken and alone.leaks > 0 and alone.leak == .handed and alone.bytes == 0
 }
@@ -297,4 +299,24 @@ fn @joins(%a: secret u32x4, %b: secret u32x4) -> (secret u32x4) effect pure {
 property(upper: bool) {
   let joins = PassTrials.watched(halves, 0, .none, false, upper, "")
   joins.read and not joins.is_broken and joins.leaks == 0 and joins.bytes > 0
+}
+
+// A buffer too long for a few stores is erased by a loop, and one that ends where the frame begins has its end as a
+// copy of rbp: the check of the bytes knows that loop too.
+const long: [u8] = """
+module long
+
+fn @fills(%k: secret u64) -> (secret u64) effect sim {
+  %own = stack 1024 hides [secret u64, 128]
+  store %k, %own + 512
+  %back = load u64, %own + 512
+  return %back
+}
+"""
+
+property(upper: bool) {
+  let fills = PassTrials.watched(long, 0, .none, false, upper, "")
+  fills.read and not fills.is_broken and fills.leaks == 0 and fills.bytes > 0
+  let left = PassTrials.watched(long, 0, .unerased, false, upper, "")
+  left.leaks > 0 and left.leak == .kept and left.bytes == 0
 }

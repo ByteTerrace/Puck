@@ -395,6 +395,10 @@ positional fn look(f: &Flow, c: &Edited.Code, m: &Pir.Module, rows: [u32], at: u
       let to = f.known(&c, reads[k])
       if param.hides == 0 or param.reads or to.leads != .inside or f.strict { continue }
       let root = f.known(&c, to.root)
+      // Only a buffer of the frame is followed so. Of memory that the function was handed, the check of the bytes
+      // knows at each instruction what it holds, and this would call a number read before the call a secret too.
+      let maker = c.maker(to.root)
+      if maker == nowhere or c.step(maker).op != .stack { continue }
       if root.shape == 0 and not root.holds {
         var held = root
         held.holds = true

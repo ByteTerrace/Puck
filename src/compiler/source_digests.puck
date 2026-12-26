@@ -371,7 +371,7 @@ export positional fn finish(w: &Walk, out: &[u8; Sha256.digest_bytes]) -> bool {
         else if a.name != b.name then Views.is_less(a = names.text(a.name), b = names.text(b.name))
         else a.node < b.node
   })
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   let part = stack(Lists.List(u8))
   h.update("puck.source.v1\0")
   put_number(&part, &w.room, w.instances.count)

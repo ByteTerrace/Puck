@@ -337,7 +337,7 @@ export positional fn pass(p: &Pens.Pen, it: &Plan) -> bool {
 /// Writes the digest of the arena of [it] to [out], by which a plan knows from which arena a state comes: of what lies
 /// in it, and where.
 export fn arena_digest(it: &Plan, out: &[u8; Sha256.digest_bytes]) {
-  let h = stack(Sha256.Hasher)
+  let h = stack(Sha256.Hasher(u8))
   PlanDigests.begin_arena(h = &h, bytes = it.arena, count = wrap(length(it.blocks)))
   for one in it.blocks {
     PlanDigests.add_block(h = &h, key = one.key, layout = one.layout, offset = one.offset, bytes = one.bytes)

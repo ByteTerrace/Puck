@@ -51,7 +51,6 @@ export fn begin() {
   Surroundings.put(&t, .hang_up, address(hang_up))
   Surroundings.put(&t, .listen, address(listen))
   Surroundings.put(&t, .accept, address(accept))
-  Surroundings.put(&t, .hmac, address(hmac))
   Surroundings.put(&t, .sign, address(sign))
   Surroundings.put(&t, .certificates, address(certificates))
   Surroundings.put(&t, .protect, address(protect))
@@ -263,10 +262,6 @@ fn accept(door: u64, until: u64) -> u64 {
 }
 
 // ---- Ciphers and programs
-
-fn hmac(key: ptr, key_count: u64, data: ptr, count: u64, to: ptr) -> u32 {
-  return if Ciphers.hmac(text(key, key_count), text(data, count), to) then 1 else 0
-}
 
 fn sign(how: u32, key: ptr, to: ptr, space: u64) -> i64 {
   let way = Surroundings.Way(how) else { return -1 }
