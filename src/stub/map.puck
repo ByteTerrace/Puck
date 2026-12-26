@@ -11,6 +11,7 @@ import Plan
 import Pool
 import Readers
 import Team
+import Terminal
 import Texts
 
 // Header for a mapped plan stored in OS-reserved memory, followed immediately by one entry per code image.
@@ -168,6 +169,20 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
     }
   }
   return .none
+}
+
+/// Says what is used up if [map] refused a plan as [Pkm.Refusal.full].
+export fn say_full() {
+  Terminal.say_number(
+    before = "refused BUD04: the code pool has no room for the plan's code: ",
+    number = Pool.in_use(),
+    after = " of its ",
+  )
+  Terminal.say_number(
+    before = "",
+    number = Pool.size(),
+    after = " bytes are in use; retire a plan the node no longer uses, or raise the node's code pool\n",
+  )
 }
 
 /// Returns the mapped address of export [ordinal] in [code], or null if absent.
