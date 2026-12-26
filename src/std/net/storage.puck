@@ -29,8 +29,8 @@ import Texts
 /// A container, and how to reach it. The section of a service fills it. It lives as long as the base.
 export struct Box {
   name: [u8] = ""            /// The container.
-  does: u64 = 0              /// The address of a `fn(job, own, act: u32, call: ptr) -> u32`.
-  own: u64 = 0               /// What the service needs for it.
+  does: ptr = null            /// The address of a `fn(job, own, act: u32, call: ptr) -> u32`.
+  own: ptr = null             /// What the service needs for it.
 }
 
 /// A name and a value that a thing carries.
@@ -112,8 +112,8 @@ foreign puck { fn act_on(job: ptr, own: ptr, act: u32, call: ptr) -> u32 }
 
 positional fn does(j: &Jobs.Job, box: &Box, act: Act, call: &Call) -> bool {
   j.clear()
-  if box.does == 0 { return j.fail(.wrong, ["there is no container"]) }
-  return act_on(at = ptr(box.does), job = address(j), own = ptr(box.own), act = u32(act), call = address(call)) == 1
+  if box.does == null { return j.fail(.wrong, ["there is no container"]) }
+  return act_on(at = box.does, job = address(j), own = box.own, act = u32(act), call = address(call)) == 1
 }
 
 /// The call at [at], for a service.

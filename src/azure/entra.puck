@@ -273,9 +273,9 @@ positional fn make(
   let own: &[Setup] = room.copy(stack([setup]))
   to = Credentials.Credential(
     name = name,
-    gives = u64(gives),
-    hears = u64(address(hear)),
-    own = u64(address(own)),
+    gives = gives,
+    hears = address(hear),
+    own = address(own),
     key = key,
     lasts = options.lasts,
   )
@@ -348,7 +348,7 @@ export positional fn device_code(j: &Jobs.Job, to: &Credentials.Credential, app:
 
 /// Forgets the user of [who], so that the next request asks for a sign-in. The browser may still know them.
 export positional fn sign_out(j: &Jobs.Job, who: &Credentials.Credential) {
-  if who.own != 0 and who.key != "" { Credentials.forget(&j, refresh_name(&setup_at(ptr(who.own))[0])) }
+  if who.own != null and who.key != "" { Credentials.forget(&j, refresh_name(&setup_at(who.own)[0])) }
   Credentials.forget_all(&j)
 }
 
@@ -608,7 +608,7 @@ positional fn read_token(
 }
 
 /// The address of [hear], for [Credentials.Credential.hears].
-export fn hears() -> u64 { return u64(address(hear)) }
+export fn hears() -> ptr { return address(hear) }
 
 /// Hears a service that turned a token down. With `insufficient_claims` (continuous access evaluation) it wants a new
 /// one that has the claims of the challenge. Else it may name the tenant that its tokens come from.

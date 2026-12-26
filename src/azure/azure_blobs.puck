@@ -82,7 +82,7 @@ export positional fn open(
       who = who,
     )
   ]))
-  to = Storage.Box(name = room.copy(container), does = u64(address(act)), own = u64(address(own)))
+  to = Storage.Box(name = room.copy(container), does = address(act), own = address(own))
   return not room.short or j.short()
 }
 
@@ -481,11 +481,11 @@ positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
 /// [box], and it ends after seven days at the latest. An empty text once the job says why not.
 export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &AzureSignatures.Terms) -> [u8] {
   j.clear()
-  if box.does != u64(address(act)) {
+  if box.does != address(act) {
     let _ = j.fail(.wrong, ["a link: the box is none of Blob Storage"])
     return ""
   }
-  let s = &view_from_pointer(&[Service], ptr(box.own), 1)[0]
+  let s = &view_from_pointer(&[Service], box.own, 1)[0]
   let now = j.now()
   let own = stack(terms)
   own.account = s.account

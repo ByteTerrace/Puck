@@ -139,8 +139,8 @@ export positional fn pipelines(
   ]))
   let source = stack(Credentials.Credential(
     name = "Azure Pipelines",
-    gives = u64(address(give_job_token)),
-    own = u64(address(own)),
+    gives = address(give_job_token),
+    own = address(own),
     key = room.copy(connection),
     is_kept = false,
   ))

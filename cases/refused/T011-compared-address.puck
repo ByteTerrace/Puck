@@ -1,0 +1,16 @@
+// Where something lies says nothing of what it is, and differs from run to run. So no open function compares it.
+raw module Places
+
+export struct Place { at: ptr = null number: u32 = 0 }
+
+module Asks
+
+import Places
+
+fn is_same(a: T, b: T) -> bool where T in any { return a == b }
+
+// says T011 placeholder
+export fn twice(a: Places.Place, b: Places.Place) -> bool { return is_same(a = a, b = b) }
+
+// says T011 placeholder "MulCrc.hash"
+export fn number(a: Places.Place) -> u64 { return hash(a) }

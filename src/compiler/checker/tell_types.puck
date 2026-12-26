@@ -883,7 +883,7 @@ export positional fn requirement(c: &Checking.Checking, node: u32, open: u32, ty
       .T011,
       at.start,
       at.end,
-      "This call compares values of `{a}`, but `{b}` holds a view\nhelp: Compare the elements of the view instead.",
+      "This call compares values of `{a}`, but `{b}` holds a view or an address\nhelp: Compare what lies there instead.",
       parameter,
       name(&c, type),
     )
@@ -1075,7 +1075,12 @@ export positional fn needs_rule(c: &Checking.Checking, node: u32, open: u32, typ
 }
 
 export positional fn hash(c: &Checking.Checking, node: u32) {
-  stop(&c, node, .T011, "`hash` needs a type with no views\nhelp: To hash text, use `MulCrc.hash`.\nplaceholder: 0")
+  stop(
+    &c,
+    node,
+    .T011,
+    "`hash` needs a type with no views and no addresses\nhelp: To hash text, use `MulCrc.hash`.\nplaceholder: 0",
+  )
 }
 
 export positional fn parameter(c: &Checking.Checking, node: u32) {

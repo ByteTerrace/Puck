@@ -1,0 +1,44 @@
+// A struct with an address in it goes where a type is left open, so that a safe module can keep it in a list. Only a
+// `raw` module can make, read or change the address.
+raw module Handles
+import Lists
+import Views
+
+/// Something that lies somewhere, which only this module can say.
+export struct Handle { at: ptr = null }
+
+/// Something that a list keeps for each.
+export struct Row { number: u32 = 0 handle: Handle }
+
+/// What stands for the bytes [of].
+export fn handle(of: [u32; 1]) -> Handle { return Handle(at = address(of)) }
+
+/// The number that [h] stands for, or 0 for one that stands for nothing.
+export fn number(h: Handle) -> u32 { return if h.at == null then 0 else load(u32, h.at) }
+
+module Keeps
+import Handles
+import Lists
+import Views
+
+/// The sum of what all rows stand for.
+export fn total(rows: [Handles.Row]) -> u32 {
+  var sum: u32 = 0
+  for one in rows { wrap(sum += Handles.number(h = one.handle)) }
+  return sum
+}
+
+example {
+  let a = stack([u32; 1])
+  let b = stack([u32; 1])
+  a[0] = 7
+  b[0] = 30
+  let rows = stack(Lists.List(Handles.Row))
+  rows = Lists.List(memory = stack([Handles.Row; 4]))
+  let _ = rows.push(Handles.Row(number = 1, handle = Handles.handle(of = a)))
+  let _ = rows.push(Handles.Row(number = 2, handle = Handles.handle(of = b)))
+  let _ = rows.push(Handles.Row(number = 3))
+  Views.reverse(items = rows.used())
+  total(rows = rows.used()) == 37 and rows.count == 3
+  rows.pop() == none or total(rows = rows.used()) == 30
+}

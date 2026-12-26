@@ -57,9 +57,9 @@ positional fn make(j: &Jobs.Job, to: &Credentials.Credential, tool: Tool, option
   let own: &[Setup] = room.copy(stack([setup]))
   to = Credentials.Credential(
     name = name,
-    gives = u64(address(give)),
+    gives = address(give),
     hears = Entra.hears(),
-    own = u64(address(own)),
+    own = address(own),
     key = room.joined([options.tenant, "|", options.subscription, "|", options.program]),
   )
   return not room.short or j.short()

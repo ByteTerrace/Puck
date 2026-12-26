@@ -48,9 +48,9 @@ export positional fn user_assigned(j: &Jobs.Job, to: &Credentials.Credential, ki
   let own: &[Setup] = room.copy(stack([setup]))
   to = Credentials.Credential(
     name = "managed identity",
-    gives = u64(address(give)),
-    hears = u64(address(hear)),
-    own = u64(address(own)),
+    gives = address(give),
+    hears = address(hear),
+    own = address(own),
     key = room.joined([
       room.decimal(u32(match kind { system { 0 } client { 1 } object { 2 } resource { 3 } })),
       "|",

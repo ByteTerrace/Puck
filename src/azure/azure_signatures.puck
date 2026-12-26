@@ -136,9 +136,9 @@ export positional fn shared_key(j: &Jobs.Job, to: &Credentials.Credential, accou
   let own: &[Account] = base.copy(stack([Account(name = base.copy(account), key = Secrets.kept(key, &base))]))
   to = Credentials.Credential(
     name = "shared key",
-    gives = u64(address(give_key)),
-    applies = u64(address(apply_key)),
-    own = u64(address(own)),
+    gives = address(give_key),
+    applies = address(apply_key),
+    own = address(own),
     is_kept = false,
   )
   return true
@@ -154,12 +154,12 @@ fn give_key(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
 }
 
 /// Whether [who] signs with the key of an account.
-export positional fn is_shared_key(who: &Credentials.Credential) -> bool { return who.gives == u64(address(give_key)) }
+export positional fn is_shared_key(who: &Credentials.Credential) -> bool { return who.gives == address(give_key) }
 
 /// The name and the key of an account that [who] has, for a link that it signs.
 export positional fn key_of(who: &Credentials.Credential, key: &Secrets.Secret) -> [u8] {
   if not is_shared_key(&who) { return "" }
-  let own = &account_at(ptr(who.own))[0]
+  let own = &account_at(who.own)[0]
   key = own.key
   return own.name
 }
@@ -202,9 +202,9 @@ export positional fn handed_over(j: &Jobs.Job, to: &Credentials.Credential, sign
   let own: &[Account] = base.copy(stack([Account(name = "", key = Secrets.kept(bare, &base))]))
   to = Credentials.Credential(
     name = "shared access signature",
-    gives = u64(address(give_signature)),
-    applies = u64(address(apply_signature)),
-    own = u64(address(own)),
+    gives = address(give_signature),
+    applies = address(apply_signature),
+    own = address(own),
     is_kept = false,
   )
   return true
