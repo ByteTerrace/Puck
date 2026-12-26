@@ -104,6 +104,8 @@ export struct Block {
   share: u32 = Operations.unknown  // How often the jump is taken.
   wrong: u32 = 0           // How often it is guessed wrong ([Pir.Step.wrong]).
   number: u32 = 0          // That jump among those with a share, from 1.
+  ends: u32 = 0            // How often the loop [ends_of] ends by that jump, in parts of 2^31 of its runs and from 1, or
+  ends_of: u32 = 0         // 0 where nobody counted that. The loops are told from 1.
   opcode: u8 = 0
   asks: bool = false       // Whether it ends with a conditional jump,
   returns: bool = false
@@ -140,8 +142,8 @@ export struct Graph {
   lacks: u32 = 0
 }
 
-/// A way that leaves a loop or a function.
-export struct Exit { to: u32 way: u32 next: u32 }
+/// A way that leaves a loop or a function, and how often that is one of the ways of it ([Block.ends]), or 0.
+export struct Exit { to: u32 way: u32 next: u32 share: u32 = 0 }
 
 /// What a comparison said that may leave a loop.
 export struct Test {
@@ -536,19 +538,42 @@ positional fn joined(c: &Cost, a: u32, b: u32) -> u32 {
   return own
 }
 
-// Adds a way to those that leave, and returns the first of them.
-positional fn left(c: &Cost, first: u32, to: u32, way: u32) -> u32 {
+// Puts two ways together by which a loop ends, the first in [share] of the cases and the other in [others]: what comes
+// behind begins as late as it does in the mean.
+positional fn mixed(c: &Cost, a: u32, share: u32, b: u32, others: u32) -> u32 {
+  let is_later = c.cycles_of(b) > c.cycles_of(a)
+  let own = if is_later then a else b
+  let later = if is_later then b else a
+  let part = share_of(65536, if is_later then others else share, max(u64(share) + others, 1))
+  let more: u64 = sat(c.cycles_of(later) - c.cycles_of(own))
+  let weighed: u64 = sat(c.weighed_of(later) - c.weighed_of(own))
+  let x = &c.state(own)[0] else { return later }
+  let y = &c.state(later)[0] else { return later }
+  let spent = x.spent
+  Pipelines.count(&x, part_of(more, part, 16), part_of(weighed, part, 16))
+  Pipelines.meet(&c.machine, &x, &y)
+  if c.logs {
+    x.spent = c.room.put(&c.spent, Spent(cycles = 0, times = part, before = y.spent, line = 0, since = spent))
+  }
+  c.drop(later)
+  return own
+}
+
+// Adds a way to those that leave, which [share] of the cases take or 0 if nobody knows, and returns the first of them.
+positional fn left(c: &Cost, first: u32, to: u32, way: u32, share: u32) -> u32 {
   var at = first
   while at != 0 bound nowhere {
     let one = c.exits.get(at) else { break }
     if one.to == to {
-      let both = c.joined(one.way, way)
-      let _ = c.exits.set(index = at, item = Exit(to = to, way = both, next = one.next))
+      let is_mixed = one.share != 0 and share != 0 and one.way != 0 and one.way != way and way != 0
+      let both = if is_mixed then c.mixed(one.way, one.share, way, share) else c.joined(one.way, way)
+      let all: u32 = if is_mixed then sat(one.share + share) else 0
+      let _ = c.exits.set(index = at, item = Exit(to = to, way = both, next = one.next, share = all))
       return first
     }
     at = one.next
   }
-  let row = Exit(to = to, way = way, next = first)
+  let row = Exit(to = to, way = way, next = first, share = share)
   if let own = c.no_exits.pop() {
     let _ = c.exits.set(index = own, item = row)
     return own
@@ -909,6 +934,9 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
   let places = stack([u32; most_ends])
   let shares = stack([u64; most_ends])
   let open = stack([u32; most_ends])
+  // The jump without a share that most turns come to.
+  var rest: u32 = nowhere
+  var most_come: u32 = 0
   var count: u32 in 0..=most_ends = 0
   var said: u64 = 0
   var missed: u64 = 0
@@ -930,6 +958,10 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     let here = often[sat(own - loop.base)] else 0
     if b.number == 0 {
       open[at] = max(open[at], sat(here + 1))
+      if here >= most_come {
+        most_come = here
+        rest = own
+      }
       continue
     }
     let leaves = if jumps_in then always - min(b.share, always) else min(u64(b.share), always)
@@ -942,12 +974,14 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     }
     shares[at] = sat(shares[at] + part)
     said = sat(said + part)
+    c.ends_by(own, which, part)
   }
   if let to = &c.loops.used()[which] {
     to.is_said = said >= always - least
     to.missed = u32(min(missed, always))
   }
   if said == 0 { return }
+  if rest != nowhere { c.ends_by(rest, which, sat(always - said)) }
   var most: u32 in 0..most_ends = 0
   for k in 1..count { if shares[k] > shares[most] { most = k } }
   if let to = &c.loops.used()[which] { to.ends = places[most] }
@@ -968,6 +1002,13 @@ positional fn choose_end(c: &Cost, which: u32, loops: u32) {
     to.mostly = places[most]
     to.number = c.shares.count
   }
+}
+
+// Notes that the loop [which] ends by the jump of the block [at] in [part] of 2^31 runs.
+positional fn ends_by(c: &Cost, at: u32, which: u32, part: u64) {
+  let own = &c.blocks.used()[at] else { return }
+  own.ends = u32(min(part, always)) + 1
+  own.ends_of = sat(which + 1)
 }
 
 // Whether some of the ways from [first] on lead to [to], and others somewhere else.
@@ -1032,7 +1073,7 @@ positional fn walk(
         if parts and (one.to == ended.mostly) != is_usual {
           c.drop(one.way)
         } else if one.way != 0 {
-          c.go(&made, within, loop, one.to, one.way)
+          c.go(&made, within, loop, one.to, one.way, 0)
         }
       }
       continue
@@ -1040,15 +1081,15 @@ positional fn walk(
     let here = c.through(b, b.way)
     if c.is_enough { continue }
     if b.returns {
-      c.go(&made, within, loop, nowhere, here)
+      c.go(&made, within, loop, nowhere, here, 0)
       continue
     }
     let s = &c.state(here)[0] else { break }
     if not b.asks {
       if b.jumps != nowhere {
-        c.go(&made, within, loop, b.jumps, here)
+        c.go(&made, within, loop, b.jumps, here, 0)
       } else if b.falls != nowhere {
-        c.go(&made, within, loop, b.falls, here)
+        c.go(&made, within, loop, b.falls, here, 0)
       } else {
         c.drop(here)
       }
@@ -1105,20 +1146,21 @@ positional fn walk(
       made.dropped = true
     }
     if not jumps and not falls { c.drop(here) }
+    let ends = if within != 0 and b.ends_of == within and not c.longest then b.ends else 0
     if falls {
       let on = if jumps then c.copy(here) else here
       let other = &c.state(on)[0] else { break }
       Pipelines.learn(&other, b.opcode, false)
       let last = c.rows.get(wrap(b.first + b.count - 1)) else { break }
       Pipelines.falls(&c.machine, &other, last.step.at)
-      c.go(&made, within, loop, b.falls, on)
+      c.go(&made, within, loop, b.falls, on, ends)
     }
     if jumps {
       let own = &c.state(here)[0] else { break }
       Pipelines.learn(&own, b.opcode, true)
       let last = c.rows.get(wrap(b.first + b.count - 1)) else { break }
       Pipelines.goes(&c.machine, &own, last.step.at)
-      c.go(&made, within, loop, b.jumps, here)
+      c.go(&made, within, loop, b.jumps, here, ends)
     }
   }
   return made
@@ -1136,14 +1178,14 @@ positional fn leaves_with(c: &Cost, loop: Loop, first: u32, to: u32) -> bool {
   return true
 }
 
-positional fn go(c: &Cost, made: &Walked, within: u32, loop: Loop, to: u32, way: u32) {
+positional fn go(c: &Cost, made: &Walked, within: u32, loop: Loop, to: u32, way: u32, share: u32) {
   if within != 0 and to == loop.head {
     made.back = c.joined(made.back, way)
   } else if to != nowhere and (within == 0 or c.is_inside(loop, to)) {
     let both = c.joined(c.block(to).way, way)
     if let own = &c.blocks.used()[to] { own.way = both }
   } else {
-    made.exits = c.left(made.exits, to, way)
+    made.exits = c.left(made.exits, to, way, share)
   }
 }
 
@@ -1660,7 +1702,7 @@ positional fn rounds(
     // The usual way through a turn can miss the jump that ends the loop, which then stands on a rarer one. The loop ends
     // with that turn all the same.
     if exits == 0 and back != 0 and loop.is_said and not made.dropped and (after_whole or turn >= turns) {
-      exits = c.left(0, loop.ends, c.copy(back))
+      exits = c.left(0, loop.ends, c.copy(back), 0)
     }
     if after_whole {
       exits = c.between(exits, last_exits, last_on, last_spent, back, share)
@@ -1840,7 +1882,7 @@ positional fn between(c: &Cost, later: u32, last: u32, last_on: u32, last_spent:
       let one = Spent(cycles = 0, times = sat(share + 65536), before = own.spent, line = 0, since = last_spent)
       own.spent = c.room.put(&c.spent, one)
     }
-    made = c.left(made, key.to, way)
+    made = c.left(made, key.to, way, 0)
   }
   c.drop_exits(later)
   c.drop_exits(last)
@@ -2488,6 +2530,23 @@ example {
   }
   let wanted: [u32] = [3, 0, 3, 0]
   lacks == wanted
+}
+
+// A loop of long turns that is left at the head of one, in half of the cases at the first: what comes behind it waits as
+// long as it does in the mean, for 7 multiplications of 3 cycles, and not for as many turns as there are heads.
+example {
+  // xor ecx, ecx; again: test dil, 1; je end; imul rdi, rdi, eight times; add ecx, 1; cmp ecx, 3; jb again; end: ret
+  let code: [u8] = [
+    0x31, 0xC9, 0x40, 0xF6, 0xC7, 0x01, 0x74, 0x28, 0x48, 0x0F, 0xAF, 0xFF, 0x48, 0x0F, 0xAF, 0xFF, 0x48, 0x0F, 0xAF,
+    0xFF, 0x48, 0x0F, 0xAF, 0xFF, 0x48, 0x0F, 0xAF, 0xFF, 0x48, 0x0F, 0xAF, 0xFF, 0x48, 0x0F, 0xAF, 0xFF, 0x48, 0x0F,
+    0xAF, 0xFF, 0x83, 0xC1, 0x01, 0x83, 0xF9, 0x03, 0x72, 0xD2, 0xC3
+  ]
+  let took = alone(code, 0, [
+      Linker.Told(at = 2, mark = .loop, number = 3),
+      Linker.Told(at = 2, mark = .usual, number = 7 << 14),
+      Linker.Told(at = 6, mark = .taken, number = always / 2)
+    ])
+  took > 5000 and took < 7500
 }
 
 // The time of a function that calls another one, which stands behind it.

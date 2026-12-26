@@ -706,3 +706,15 @@ workload(n: u32 in 1..=60, seed: u8) {
   text[5] = seed
   read_behind(text = text, n = n)
 }
+
+/// A loop of long turns that is left at the head of a turn, half of the times at the first one.
+export fn left_at_head(n: u64) -> u64 {
+  var x = n
+  for _ in 0..3 {
+    if x & 1 == 0 { return x }
+    for _ in 0..40 { x = wrap((x ^ (x >> 7)) * (n | 1)) }
+  }
+  return x
+}
+
+workload(n: u64) { left_at_head(n = n) }
