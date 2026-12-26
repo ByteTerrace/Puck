@@ -99,11 +99,16 @@ export fn evaluate(
     return if a.across(op, &out) then count else 0
   }
   if op == .lanes_pairs { return if a.paired(&b, type.kind, &out) then count else 0 }
+  if op.within(.lanes_widened, .lanes_narrowed) { return if a.resized(op, type, &out) then count else 0 }
   if op.within(.lanes_first, .lanes_pack) { return if masked(op, &a, &b, &out) then count else 0 }
   if op.within(.lanes_lookup, .bytes_pack) { return if a.moved(&b, op, type.kind, &out) then count else 0 }
   if op == .sha_rounds or op == .sha_first or op == .sha_second {
     return if hashed(op, a.lanes, b.lanes, c.lanes, &out) then count else 0
   }
+  if op.within(.sha1_choose, .sha1_msg2) {
+    return if thumbed(op, a.lanes, b.lanes, &out) then count else 0
+  }
+  if op.within(.aes_round, .aes_inverse_mix) { return if ciphered(op, a.lanes, b.lanes, &out) then count else 0 }
   for k in 0..length(out) {
     if op == .select {
       // By a mask each lane is chosen for itself.
@@ -145,10 +150,6 @@ export fn evaluate(
         return 0
       }
       out[k] = bits(type.kind, x)
-      continue
-    }
-    if op == .lanes_widened {
-      out[k] = a.bits_at(k)
       continue
     }
     if op == .lanes_spread {
@@ -305,6 +306,50 @@ positional fn moved(of: &Known, by: &Known, op: Pir.Op, kind: Kinds.Kind, out: &
   return true
 }
 
+// What a step makes of whole numbers that become wider, or of lanes that become narrower.
+positional fn resized(of: &Known, op: Pir.Op, type: Pir.Type, out: &[u128]) -> bool {
+  let narrows = op == .lanes_narrowed
+  let bits: u32 = 8 * Pir.narrow_bytes(if narrows then of.type else type, if narrows then type else of.type)
+  if bits == 0 { return false }
+  let low: u128 = greatest(u128) >> (128 - bits)
+  let own: u32 = clamp(width(of.type.kind), 8, 64)
+  if narrows {
+    let each: u32 = clamp(width(type.kind), 8, 64) / bits
+    for k in 0..length(out) {
+      var made: u128 = 0
+      for i in 0..min(each, 8) { made = made | ((of.bits_at(wrap(u32(k) * each + i)) & low) << ((i * bits) & 127)) }
+      out[k] = made
+    }
+    return true
+  }
+  for k in 0..length(out) {
+    let at: u32 = wrap(u32(k) * bits)
+    let one = (of.bits_at(at / own) >> (at % own)) & low
+    let is_below = op == .lanes_widened_signed and one > low >> 1
+    out[k] = if is_below then bits(type.kind, i256(one) - i256(low) - 1) else one
+  }
+  return true
+}
+
+example {
+  let four_lanes = stack([0x80FF017Fu128])
+  let four = stack(Known(type = Pir.single(kind = .u32), lanes = four_lanes))
+  let made = stack([u128; 4])
+  four.resized(.lanes_widened, Pir.vector(kind = .u64, lanes = 4), &made)
+  let is1 = stack([0x7Fu128, 1, 0xFF, 0x80])
+  made == is1
+  four.resized(.lanes_widened_signed, Pir.vector(kind = .u64, lanes = 4), &made)
+  let is2 = stack([0x7Fu128, 1, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFF80])
+  made == is2
+  let wide_lanes = stack([0x12345u128, 0x100000006, 7, 0xFFFFFFFFFFFFFFFF])
+  let wide = stack(Known(type = Pir.vector(kind = .u64, lanes = 4), lanes = wide_lanes))
+  wide.resized(.lanes_narrowed, Pir.single(kind = .u64), &made[0..1])
+  made[0] == 0xFFFF000700062345
+  wide.resized(.lanes_narrowed, Pir.vector(kind = .u32, lanes = 4), &made)
+  let is3 = stack([0x12345u128, 6, 7, 0xFFFFFFFF])
+  made == is3
+}
+
 // The products of the lanes of two vectors, each two that lie beside each other added in a lane of [kind].
 positional fn paired(of: &Known, by: &Known, kind: Kinds.Kind, out: &[u128]) -> bool {
   for k in 0..length(out) {
@@ -358,6 +403,116 @@ positional fn hashed(op: Pir.Op, x: [u128], y: [u128], z: [u128], out: &[u128]) 
     made[3] = s[0]
   }
   for k in 0..4 { out[k] = made[k] else { return false } }
+  return true
+}
+
+// The steps of SHA-1 (`spec/pir.md` §3.6). The first word lies in the last lane.
+positional fn thumbed(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
+  if length(x) != 4 or length(y) != 4 or length(out) != 4 { return false }
+  let s = stack([u32; 4])
+  let w = stack([u32; 4])
+  for k in 0..4 {
+    s[k] = wrap(u32(x[3 - k]))
+    w[k] = wrap(u32(y[3 - k]))
+  }
+  let made = stack([u32; 4])
+  if op == .sha1_next_e {
+    made = w
+    made[0] = wrap(w[0] + rotl(s[0], 30))
+  } else if op == .sha1_msg1 {
+    for k in 0..4 { made[k] = s[k] ^ (if k < 2 then s[k + 2] else w[k - 2]) }
+  } else if op == .sha1_msg2 {
+    for k in 0..4 { made[k] = rotl(s[k] ^ (if k < 3 then w[k + 1] else made[0]), 1) }
+  } else {
+    let root: u32 = if op == .sha1_choose then 0x5A827999
+        else if op == .sha1_parity then 0x6ED9EBA1
+        else if op == .sha1_majority then 0x8F1BBCDC
+        else 0xCA62C1D6
+    made = s
+    // The first of the words has the fifth word of the state in it.
+    var e: u32 = 0
+    for k in 0..4 {
+      let (a, b, c, d) = (made[0], made[1], made[2], made[3])
+      let f = if op == .sha1_choose then (b & c) | (~b & d)
+          else if op == .sha1_majority then (b & c) | (b & d) | (c & d)
+          else b ^ c ^ d
+      made[0] = wrap(rotl(a, 5) + f + e + root + w[k])
+      made[1] = a
+      made[2] = rotl(b, 30)
+      made[3] = c
+      e = d
+    }
+  }
+  for k in 0..4 { out[k] = made[3 - k] else { return false } }
+  return true
+}
+
+// Twice the byte [x] in the field of AES (FIPS 197, 4.2.1), and the product of two.
+positional fn doubled(x: u32) -> u32 { return (x << 1) ^ (if x & 0x80 != 0 then 0x11B else 0) }
+positional fn product(a: u32, b: u32) -> u32 {
+  var all: u32 = 0
+  var x = a
+  for k in 0..8 {
+    if (b >> k) & 1 != 0 { all = all ^ x }
+    x = doubled(x) & 0xFF
+  }
+  return all
+}
+
+// What the cipher puts in the place of each byte (5.1.1): its inverse to the power 254, and that mixed with its own bits.
+const boxes: [u8; 256] = [for i in 0..256 {
+    var inverse: u32 = 1
+    for _ in 0..254 { inverse = product(inverse, i) }
+    var all = inverse
+    for k in 1..5 { all = all ^ (inverse << k) ^ (inverse >> (8 - k)) }
+    wrap(u8(all ^ 0x63))
+  }]
+
+// The way back.
+const unboxes: [u8; 256] = [for i in 0..256 {
+    var at: u8 = 0
+    for k in 0..256 { if boxes[k] == i { at = wrap(u8(k)) } }
+    at
+  }]
+
+// The steps of AES (`spec/pir.md` §3.6). The first byte is the lowest of the first lane.
+positional fn ciphered(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
+  if length(x) != 4 or length(out) != 4 { return false }
+  let is_back = op.within(.aes_inverse_round, .aes_inverse_last_round)
+  let has_key = op.within(.aes_round, .aes_inverse_last_round) and length(y) == 4
+  let from = stack([u32 in 0..256; 16])
+  for k in 0..16 { from[k] = wrap(u32(x[k / 4] >> (8 * (k % 4)))) & 0xFF }
+  let made = stack([u32 in 0..256; 16])
+  made = from
+  if op == .aes_key_words {
+    for k in 0..16 {
+      let lane = k / 4
+      made[k] = boxes[from[4 * (lane | 1) + (k + lane % 2) % 4]]
+    }
+  } else if op != .aes_inverse_mix {
+    for k in 0..16 {
+      let row = k % 4
+      let one = from[(k + (if is_back then 16 - 4 * row else 4 * row)) % 16]
+      made[k] = if is_back then unboxes[one] else boxes[one]
+    }
+  }
+  let is_mixed = op == .aes_round or op == .aes_inverse_round or op == .aes_inverse_mix
+  let there = stack([2u32, 3, 1, 1])
+  let back = stack([14u32, 11, 13, 9])
+  for lane in 0..4 {
+    var word: u32 = 0
+    for row in 0..4 {
+      var one = made[4 * lane + row]
+      if is_mixed {
+        one = 0
+        for k in 0..4 {
+          one = one ^ product(made[4 * lane + (row + k) % 4], if op == .aes_round then there[k] else back[k])
+        }
+      }
+      word = word | (one << (8 * row))
+    }
+    out[lane] = u128(word) ^ (if has_key then y[lane] else 0)
+  }
   return true
 }
 

@@ -465,8 +465,7 @@ fn spawn(product: ptr, arguments: ptr, length: u64) -> u32 { return 0 }
 // install: unimplemented; always returns 1 (failure).
 fn install(manifest: ptr, sequence: u64) -> u32 { return 1 }
 
-// cpu: returns detected CPU feature flags beyond the x86-64-v3 baseline, and from bit 32 the ISA whose images are
-// mapped.
+// cpu: returns the flags of `Cpu.Features`, and from bit 32 the ISA whose images are mapped.
 fn cpu() -> u64 { return u64(Cpu.features()) | (u64(Cpu.isa_level()) << 32) }
 
 // ready: notifies the launcher that startup and the first tick succeeded (`spec/release.md` §4).

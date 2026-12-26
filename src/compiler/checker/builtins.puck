@@ -57,6 +57,7 @@ export enum Does: u8 {
   pack = 41       /// Puts chosen elements of a block side by side.
   rank = 42       /// Gives a word that has the order of the values of a type.
   rest = 43       /// Lets a little time pass, for a thread that waits for another.
+  keep = 44       /// Says that somebody reads what was stored.
 }
 
 /// What the turns of a loop come to where one stands in the call: `sum(for b in boats { b.cargo })`.
@@ -153,10 +154,28 @@ export const rows: [Row] = [
   ),
   Row(text = "cpuid", words = "leaf subleaf", is = BuiltIn(does = .ask, op = .processor, takes = 2)),
   Row(text = "pause", is = BuiltIn(does = .rest, op = .pause, takes = 0)),
+  Row(text = "keep_stores", is = BuiltIn(does = .keep, op = .keep_stores, is_raw = true)),
   Row(text = "xcr0", is = BuiltIn(does = .ask, op = .enabled_state, takes = 0)),
   Row(text = "sha256_rnds2", words = "hgdc feba words", is = BuiltIn(does = .ask, op = .sha_rounds, takes = 3)),
   Row(text = "sha256_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha_first, takes = 2)),
   Row(text = "sha256_msg2", words = "words last", is = BuiltIn(does = .ask, op = .sha_second, takes = 2)),
+  Row(text = "sha1_choose", words = "abcd words", is = BuiltIn(does = .ask, op = .sha1_choose, takes = 2)),
+  Row(text = "sha1_parity", words = "abcd words", is = BuiltIn(does = .ask, op = .sha1_parity, takes = 2)),
+  Row(text = "sha1_majority", words = "abcd words", is = BuiltIn(does = .ask, op = .sha1_majority, takes = 2)),
+  Row(text = "sha1_parity_late", words = "abcd words", is = BuiltIn(does = .ask, op = .sha1_parity_late, takes = 2)),
+  Row(text = "sha1_next_e", words = "abcd words", is = BuiltIn(does = .ask, op = .sha1_next_e, takes = 2)),
+  Row(text = "sha1_msg1", words = "words next", is = BuiltIn(does = .ask, op = .sha1_msg1, takes = 2)),
+  Row(text = "sha1_msg2", words = "words last", is = BuiltIn(does = .ask, op = .sha1_msg2, takes = 2)),
+  Row(text = "aes_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_round, takes = 2)),
+  Row(text = "aes_last_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_last_round, takes = 2)),
+  Row(text = "aes_inverse_round", words = "state key", is = BuiltIn(does = .ask, op = .aes_inverse_round, takes = 2)),
+  Row(
+    text = "aes_inverse_last_round",
+    words = "state key",
+    is = BuiltIn(does = .ask, op = .aes_inverse_last_round, takes = 2),
+  ),
+  Row(text = "aes_key_words", words = "words", is = BuiltIn(does = .ask, op = .aes_key_words, takes = 1)),
+  Row(text = "aes_inverse_mix", words = "key", is = BuiltIn(does = .ask, op = .aes_inverse_mix, takes = 1)),
   Row(text = "next_random", is = BuiltIn(does = .draw)),
   Row(text = "random_at", is = BuiltIn(does = .draw_at, takes = 2)),
   Row(text = "hash", is = BuiltIn(does = .hash, more = true)),

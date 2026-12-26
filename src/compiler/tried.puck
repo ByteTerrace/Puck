@@ -307,7 +307,7 @@ positional fn inspect(m: &Pir.Module, room: &Supplies.Supply, rows: &[u32], firs
         met[row - 1] = true else { continue }
         room.push(&open, row - 1)
       }
-      if step.op.within(.sha_rounds, .sha_second) { sha = true }
+      if step.op.within(.sha_rounds, .sha1_msg2) { sha = true }
       if step.op != .constant { continue }
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }

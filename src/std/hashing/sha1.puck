@@ -1,14 +1,26 @@
 /// SHA-1 of FIPS 180-4. Two texts with the same digest can be made since 2017, so nothing rests on it here: it is for
 /// names that a protocol fixed long ago. Those are the thumbprint of a certificate (`x5t` of RFC 7515, and the search
 /// in the store of Windows) and the name of the file in which the tools of AWS keep a sign-in. For all else take
+/// [Sha256]. Such names are of short things that lie in memory as a whole, so there is no `Hasher` for pieces as in
 /// [Sha256].
 module Sha1
+import Cpu
 import Views
 
 /// Bytes of a digest.
 export const digest_bytes: u64 = 20
 
 const block_bytes: u64 = 64
+
+// Compresses the complete blocks of [data] into [state] and returns the tail.
+positional fn compress(state: &[u32; 5], data: [u8]) -> [u8] {
+  var rest = data
+  while length(rest) >= block_bytes bound Views.most {
+    mix(state, rest[0..block_bytes])
+    rest = rest[block_bytes..]
+  }
+  return rest
+}
 
 positional fn mix(state: &[u32; 5], block: [u8; block_bytes]) {
   let w = stack([u32; 80])
@@ -36,28 +48,195 @@ positional fn mix(state: &[u32; 5], block: [u8; block_bytes]) {
   wrap(state[4] += e)
 }
 
+// Four rounds: the words a to d of the state with a in the last lane, what they were four rounds ago, and the sixteen
+// words of the schedule from here on, of each four the first in the last lane.
+struct Working { abcd: u32x4 before: u32x4 w0: u32x4 w1: u32x4 w2: u32x4 w3: u32x4 }
+
+// The next four words, with what the state of four rounds ago gives of the fifth word.
+positional fn words(s: Working) -> u32x4 { return sha1_next_e(abcd = s.before, words = s.w0) }
+
+// Behind four rounds that made [abcd].
+positional fn moved(s: Working, abcd: u32x4) -> Working {
+  let next = sha1_msg2(words = sha1_msg1(words = s.w0, next = s.w1) ^ s.w2, last = s.w3)
+  return Working(abcd = abcd, before = s.abcd, w0 = s.w1, w1 = s.w2, w2 = s.w3, w3 = next)
+}
+
+// Sixteen bytes as four words, the first in the last lane.
+positional fn read(from: [u8]) -> u32x4 where length(from) >= 16 {
+  let x = bswap(load(u32x4, from))
+  return (x.w, x.z, x.y, x.x)
+}
+
+// Does the same with the SHA instructions of x86 (Gulley et al., Intel SHA Extensions, 2013). Check [Cpu.Features.sha]
+// first: a processor without them faults.
+positional fn compress_sha_ni(state: &[u32; 5], data: [u8]) -> [u8] {
+  var abcd: u32x4 = (state[3], state[2], state[1], state[0])
+  var e = state[4]
+  var rest = data
+  while length(rest) >= block_bytes bound Views.most {
+    // The state of four rounds ago gives its first word, turned by 30, as the fifth.
+    var s = Working(
+      abcd = abcd,
+      before = (0, 0, 0, rotl(e, 2)),
+      w0 = read(rest),
+      w1 = read(rest[16..]),
+      w2 = read(rest[32..]),
+      w3 = read(rest[48..]),
+    )
+    s = s.moved(sha1_choose(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_choose(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_choose(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_choose(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_choose(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_majority(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_majority(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_majority(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_majority(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_majority(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity_late(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity_late(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity_late(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity_late(abcd = s.abcd, words = s.words()))
+    s = s.moved(sha1_parity_late(abcd = s.abcd, words = s.words()))
+    e = sha1_next_e(abcd = s.before, words = (0, 0, 0, e)).w
+    wrap(abcd += s.abcd)
+    rest = rest[block_bytes..]
+  }
+  state[0] = abcd.w
+  state[1] = abcd.z
+  state[2] = abcd.y
+  state[3] = abcd.x
+  state[4] = e
+  return rest
+}
+
 /// Writes the SHA-1 digest of [data] to [out].
 export fn hash(data: [u8], out: &[u8; digest_bytes]) {
-  let state = stack([0x67452301u32, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0])
-  let whole = length(data) / block_bytes
-  for k in 0..whole { mix(&state, data[k * block_bytes..][0..block_bytes]) }
-  let rest = data[whole * block_bytes..]
+  if Cpu.features() & .sha != .none { digest_sha_ni(data, out) } else { digest(data, out) }
+}
+
+// The name of a file, the certificate of a server, and a long text.
+workload short(n: u32 in 20..=60) {
+  hash(data = stack([u8; 60])[0..n], out = stack([u8; digest_bytes]))
+}
+workload usual(n: u32 in 900..=1500) {
+  hash(data = stack([u8; 1500])[0..n], out = stack([u8; digest_bytes]))
+}
+workload long(n: u32 in 3900..=4096) {
+  hash(data = stack([u8; 4096])[0..n], out = stack([u8; digest_bytes]))
+}
+
+const start: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+
+// Each way is a function by itself. So whatever calls the first cannot come to an instruction of SHA, and is tried as
+// machine code also where there are none.
+positional fn digest(data: [u8], out: &[u8; digest_bytes]) {
+  let state = stack([u32; 5])
+  state = start
   let last = stack([u8; 2 * block_bytes])
-  Views.copy(to = last, from = rest)
-  last[length(rest)] = 0x80
-  let end = if length(rest) < 56 then block_bytes else 2 * block_bytes
-  store(u64, last[end - 8..], bswap(u64(length(data)) * 8))
-  mix(&state, last[0..block_bytes])
-  if end > block_bytes { mix(&state, last[block_bytes..]) }
+  let end = finished(last, compress(state, data), length(data))
+  let _ = compress(state, last[0..end])
+  write(out, state)
+}
+
+positional fn digest_sha_ni(data: [u8], out: &[u8; digest_bytes]) {
+  let state = stack([u32; 5])
+  state = start
+  let last = stack([u8; 2 * block_bytes])
+  let end = finished(last, compress_sha_ni(state, data), length(data))
+  let _ = compress_sha_ni(state, last[0..end])
+  write(out, state)
+}
+
+// Writes the last one or two blocks of a message of [count] bytes, of which [rest] is left, and returns how long they are.
+positional fn finished(last: &[u8; 2 * block_bytes], rest: [u8], count: u64) -> u64 in 0..=2 * block_bytes {
+  let used = length(rest) % block_bytes
+  Views.copy(to = last, from = rest[0..used])
+  last[used] = 0x80
+  let end = if used < 56 then block_bytes else 2 * block_bytes
+  store(u64, last[end - 8..], bswap(wrap(count * 8)))
+  return end
+}
+
+positional fn write(out: &[u8; digest_bytes], state: [u32; 5]) {
   for i in 0..5 { store(u32, out[i * 4..], bswap(state[i])) }
 }
 
+// Whether [out] has these words, the first byte of the digest the highest of the first word.
+fn is(out: [u8; digest_bytes], words: [u32]) -> bool {
+  return length(words) == 5 and all(for i in 0..5 { bswap(load(u32, out[i * 4..])) == words[i] })
+}
+
+struct Digest { bytes: u64 in 0..=640 words: [u32] }
+
+// The messages of RFC 3174, 7.3, but for the million letters of the third.
+const letters: [u8] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+const of_abc: [u32; 5] = [0xA9993E36, 0x4706816A, 0xBA3E2571, 0x7850C26C, 0x9CD0D89D]
+const of_letters: [u32; 5] = [0x84983E44, 0x1C3BD26E, 0xBAAE4AA1, 0xF95129E5, 0xE54670F1]
+const of_digits: [u32; 5] = [0xDEA356A2, 0xCDDD90C7, 0xA7ECEDC5, 0xEBB56393, 0x4F460452]
+
+// Messages whose byte i is 7 * i, about the lengths at which the end takes a block more. The numbers are of OpenSSL 3.6.5.
+const about_ends: [Digest] = [
+  Digest(bytes = 0, words = [0xDA39A3EE, 0x5E6B4B0D, 0x3255BFEF, 0x95601890, 0xAFD80709]),
+  Digest(bytes = 55, words = [0xAECD1643, 0xC9903B9B, 0xAE8CB94F, 0x53C50F8A, 0x4E18605B]),
+  Digest(bytes = 56, words = [0xF5D65C62, 0x1C02CC8E, 0x785159FE, 0xFF8088E3, 0x072DA1BC]),
+  Digest(bytes = 63, words = [0x4952F0FE, 0x097E4D64, 0x10AE9EAB, 0x4855AA83, 0x6CAF3BFF]),
+  Digest(bytes = 64, words = [0x1E17AE1F, 0xC093E5DA, 0xCA033553, 0xC97A5192, 0xCA164486]),
+  Digest(bytes = 119, words = [0xB4A4E690, 0x60D0B1E7, 0xE8EBBF70, 0x41A4211C, 0x63438B57]),
+  Digest(bytes = 120, words = [0xB651390C, 0x29964063, 0x36A3F664, 0x7E4B590C, 0x18CDD6F8])
+]
+
+// The message [nth] of all these, for which [data] is the room, and below whether a digest is that of it.
+positional fn message(nth: u32, data: &[u8; 640]) -> [u8] {
+  if nth == 0 { return "abc" }
+  if nth == 1 { return letters }
+  if nth == 2 {
+    for i in 0..640 { data[i] = u8(0x30 + i % 8) }
+    return data
+  }
+  for i in 0..640 { data[i] = u8((i * 7) & 255) }
+  return data[0..if nth - 3 < length(about_ends) then about_ends[nth - 3].bytes else 0]
+}
+fn gives(nth: u32, out: [u8; digest_bytes]) -> bool {
+  let words = if nth == 0 then of_abc[..]
+      else if nth == 1 then of_letters[..]
+      else if nth == 2 then of_digits[..]
+      else if nth - 3 < length(about_ends) then about_ends[nth - 3].words
+      else of_abc[0..0]
+  return is(out = out, words = words)
+}
+const messages = 3 + length(about_ends)
+
 example {
+  let data = stack([u8; 640])
   let out = stack([u8; digest_bytes])
-  hash(data = "abc", out = out)
-  load(u32, out) == bswap(0xA9993E36u32) and load(u32, out[16..]) == bswap(0x9CD0D89Du32)
-  hash(data = "", out = out)
-  load(u32, out) == bswap(0xDA39A3EEu32) and load(u32, out[16..]) == bswap(0xAFD80709u32)
-  hash(data = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", out = out)
-  load(u32, out) == bswap(0x84983E44u32) and load(u32, out[16..]) == bswap(0xE54670F1u32)
+  for nth in 0..messages {
+    digest(message(nth, data), out)
+    gives(nth = nth, out = out)
+  }
+}
+example {
+  let data = stack([u8; 640])
+  let out = stack([u8; digest_bytes])
+  for nth in 0..messages {
+    digest_sha_ni(message(nth, data), out)
+    gives(nth = nth, out = out)
+    hash(data = message(nth, data), out = out)
+    gives(nth = nth, out = out)
+  }
+}
+
+property(seed: u64, count: u32 in 0..=200) {
+  let data = stack([u8; 200])
+  for i in 0..200 { data[i] = u8(wrap(seed * (i + 1)) >> 56) }
+  let plain = stack([u8; digest_bytes])
+  let other = stack([u8; digest_bytes])
+  digest(data[0..count], plain)
+  digest_sha_ni(data[0..count], other)
+  plain == other
 }

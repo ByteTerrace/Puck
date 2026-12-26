@@ -294,6 +294,78 @@ fn sha_first iiiiiiii iiii _
 g0 g1 @sha_early +w g1 g2 @sha_early +w g2 g3 @sha_early +w g3 g4 @sha_early +w
 fn sha_second iiiiiiii iiii _
 g0 g6 @sha_late +w t0 g1 g7 @sha_late +w t1 g2 g0 @sha_late +w g3 g1 @sha_late +w
+// SHA-1, as the instructions of x86 take it apart, with the first word in the last lane: what a round does to three
+// words, a round, and four.
+fn sha1_mix iiiii i _
+g2 g0 g1 g2 ^w &w ^w g0 g1 ^w g2 ^w g0 g1 &w g0 g2 &w ^w g1 g2 &w ^w g3 ? g4 ?
+fn sha1_turn iiiiiiiii i _
+g0 27w >>>w g1 g2 g3 g7 g8 @sha1_mix +w g4 +w g5 +w g6 +w
+fn sha1_four iiiiiiiiiii iiii iiiiii
+g3 g2 g1 g0 0w g7 g8 g9 g10 @sha1_turn s11 g2 2w >>>w s12
+g11 g3 g12 g1 g0 g6 g8 g9 g10 @sha1_turn s13 g3 2w >>>w s14
+g13 g11 g14 g12 g1 g5 g8 g9 g10 @sha1_turn s15 g11 2w >>>w s16
+g16 g13 2w >>>w g15 g15 g13 g16 g14 g12 g4 g8 g9 g10 @sha1_turn
+fn sha1_choose iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0x5A827999w 0w 1w @sha1_four
+fn sha1_parity iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0x6ED9EBA1w 1w 0w @sha1_four
+fn sha1_majority iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0x8F1BBCDCw 0w 0w @sha1_four
+fn sha1_parity_late iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0xCA62C1D6w 1w 0w @sha1_four
+fn sha1_next_e iiiiiiii iiii _
+g4 g5 g6 g7 g3 2w >>>w +w
+fn sha1_msg1 iiiiiiii iiii _
+g0 g6 ^w g1 g7 ^w g2 g0 ^w g3 g1 ^w
+fn sha1_msg2 iiiiiiii iiii i
+g0 g3 g6 ^w 31w >>>w t8 ^w 31w >>>w g1 g4 ^w 31w >>>w g2 g5 ^w 31w >>>w g8
+// AES (FIPS 197) without a table: eight bytes at once in its field, their doubles, products and inverses, which are the
+// powers 254, and all bits of each byte turned by one.
+fn aes_double l l _
+g0 0x7f7f7f7f7f7f7f7f & 1 << g0 7 >>u 0x0101010101010101 & 27 * ^
+fn aes_times ll l ll
+block loop g3 8 = ?b1
+g1 g3 >>u 0x0101010101010101 & 255 * g0 & g2 ^ s2 g0 @aes_double s0 g3 1 + s3 b0 end end g2
+fn aes_square l l _
+g0 g0 @aes_times
+fn aes_invert l l lll
+g0 @aes_square s1 g1 g0 @aes_times s2 g2 @aes_square @aes_square s3
+g3 g2 @aes_times @aes_square @aes_square @aes_square @aes_square g3 @aes_times g1 @aes_times
+fn aes_turn l l _
+g0 0x7f7f7f7f7f7f7f7f & 1 << g0 7 >>u 0x0101010101010101 & |
+fn aes_box l l l
+g0 @aes_invert t1 g1 @aes_turn t1 ^ g1 @aes_turn t1 ^ g1 @aes_turn t1 ^ g1 @aes_turn ^ 0x6363636363636363 ^
+fn aes_unbox l l l
+g0 @aes_turn t1 g1 @aes_turn @aes_turn t1 ^ g1 @aes_turn @aes_turn @aes_turn ^ 0x0505050505050505 ^ @aes_invert
+// Columns: two of them through the box, one of the bytes of four, and one mixed.
+fn aes_boxes ii ii l
+g0 wide g1 wide 32 << | @aes_box t2 low g2 32 >>u low
+fn aes_unboxes ii ii l
+g0 wide g1 wide 32 << | @aes_unbox t2 low g2 32 >>u low
+fn aes_pick iiii i _
+g0 255w &w g1 0xff00w &w |w g2 0xff0000w &w |w g3 0xff000000w &w |w
+fn aes_mix i i i
+g0 g0 8w >>>w t1 ^w wide @aes_double low g1 ^w g0 16w >>>w ^w g0 24w >>>w ^w
+fn aes_unmix i i _
+g0 g0 g0 16w >>>w ^w wide @aes_double @aes_double low ^w @aes_mix
+fn aes_rows iiii iiii _
+g0 g1 g2 g3 @aes_pick g1 g2 g3 g0 @aes_pick @aes_boxes g2 g3 g0 g1 @aes_pick g3 g0 g1 g2 @aes_pick @aes_boxes
+fn aes_unrows iiii iiii _
+g0 g3 g2 g1 @aes_pick g1 g0 g3 g2 @aes_pick @aes_unboxes g2 g1 g0 g3 @aes_pick g3 g2 g1 g0 @aes_pick @aes_unboxes
+fn aes_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_rows s3 s2 s1 s0
+g0 @aes_mix g4 ^w g1 @aes_mix g5 ^w g2 @aes_mix g6 ^w g3 @aes_mix g7 ^w
+fn aes_last_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_rows s3 s2 s1 s0 g0 g4 ^w g1 g5 ^w g2 g6 ^w g3 g7 ^w
+fn aes_inverse_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_unrows s3 s2 s1 s0
+g0 @aes_unmix g4 ^w g1 @aes_unmix g5 ^w g2 @aes_unmix g6 ^w g3 @aes_unmix g7 ^w
+fn aes_inverse_last_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_unrows s3 s2 s1 s0 g0 g4 ^w g1 g5 ^w g2 g6 ^w g3 g7 ^w
+fn aes_key_words iiii iiii _
+g1 g3 @aes_boxes s3 s1 g1 g1 8w >>>w g3 g3 8w >>>w
+fn aes_inverse_mix iiii iiii _
+g0 @aes_unmix g1 @aes_unmix g2 @aes_unmix g3 @aes_unmix
 // Floating point
 fn float_u128 ll f _
 g1 eqz if g0 float return end

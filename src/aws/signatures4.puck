@@ -7,6 +7,7 @@
 module Signatures4
 import Lists
 import Jobs
+import Secrets
 import Sha256
 import Surroundings
 import Texts
@@ -217,7 +218,7 @@ export positional fn signing_key(
     if not Surroundings.hmac(key, part, &to) { return false }
     for i in 0..32 { key[i] = to[i] }
   }
-  Views.clear(of = key)
+  Secrets.erase_bytes(key)
   return true
 }
 

@@ -92,8 +92,8 @@ export struct Meeting { a: Span b: Span }
 export struct Crossing { up: Line down: Line bytes: u32 }
 
 /// Two rows that must not overlap over all turns, of which one goes back or begins at a place that is only known in
-/// front of the loop.
-export struct Rows { a: Line b: Line bytes: u32 }
+/// front of the loop. Each turn goes on or back in a row by what it touches there.
+export struct Rows { a: Line b: Line }
 
 /// What is known of the loop [at].
 export struct Loop {
@@ -912,13 +912,12 @@ positional fn clear(past: Bounds.Range, more: Bounds.Range, bytes: i256, others:
   return by.low.near() >= others or by.high.near() <= sat(0 - bytes)
 }
 
-// Whether each turn goes on or back in both by one number of one size, and at least in one of them otherwise than from a
-// known place on.
+// Whether each turn goes on or back in both by the number that it touches there, and at least in one of them otherwise
+// than from a known place on.
 positional fn are_rows(a: Access, b: Access) -> bool {
-  if not a.near.known or not b.near.known or a.bytes != b.bytes { return false }
-  let bytes: i64 = a.bytes
-  let is_one = a.near.turn == bytes or a.near.turn == -bytes
-  let is_other = b.near.turn == bytes or b.near.turn == -bytes
+  if not a.near.known or not b.near.known { return false }
+  let is_one = a.near.turn == a.bytes or a.near.turn == -i256(a.bytes)
+  let is_other = b.near.turn == b.bytes or b.near.turn == -i256(b.bytes)
   return is_one
       and is_other
       and (a.near.turn < 0 or b.near.turn < 0 or a.near.terms.count != 0 or b.near.terms.count != 0)
@@ -1029,7 +1028,7 @@ positional fn learn_ends(c: &Edited.Code, l: &Loop) {
 
 /// Whether what a step of [op] does depends on when it runs, or on who runs it.
 export positional fn is_ordered(op: Pir.Op) -> bool {
-  return op.within(.exchange, .exchange_if)
+  return op.within(.keep_stores, .exchange_if)
       or op == .call_pointer
       or op == .split
       or op == .enabled_state
@@ -1091,7 +1090,7 @@ positional fn reach_at(
       let is_there = any(for one in l.rows.used() {
         is_same(&c, &l, one.a, made.near) and is_same(&c, &l, one.b, other.near)
       })
-      if not is_there { c.room.push(&l.rows, Rows(a = made.near, b = other.near, bytes = bytes)) }
+      if not is_there { c.room.push(&l.rows, Rows(a = made.near, b = other.near)) }
       continue
     }
     if found == .open {
