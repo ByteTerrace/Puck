@@ -64,6 +64,7 @@ export struct Counts {
   called: Lists.List(Called)
   worlds: Lists.List([u8])         /// Those that played.
   silent: Lists.List([u8])         /// Why others did not.
+  unmade: u32                      /// How many of [silent] have no code, which is no way for a world to be.
   turn: u32
   keeps: bool                      /// Whether [histories] is wanted. Set it before [open].
   /// The address of the [Replays.History] of each of the last [worlds]. Each needs the session of its program. Whoever
@@ -174,7 +175,11 @@ positional fn play(
   let pen = &show.pen
   let plan = &show.plan
   let identity = &show.identity
-  if not build.compose(&s, at, true, &world) { return "no plan could be made of it" }
+  if not build.compose(&s, at, true, &world) {
+    sat(c.unmade += 1)
+    let why = Texts.trimmed(build.told.used())
+    return if why == "" then "no plan could be made of it" else c.room.joined(["no plan could be made of it: ", why])
+  }
   pen.read(world.plan, &m.room.from)
   if not Blueprints.pass(&pen, &plan) { return "its plan cannot be read" }
   // Any world of the family will do, but always the same.

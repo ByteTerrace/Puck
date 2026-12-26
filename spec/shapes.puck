@@ -649,3 +649,26 @@ export fn translated(to: &[u32], of: [u32], table: [u32]) where length(to) == 10
 }
 
 workload() { translated(to = stack([u32; 1024]), of = stack([u32; 1024]), table = stack([u32; 16])) }
+
+// ---- Divisions. The quotient comes first, what is left over two cycles later, and the divider is not free until some
+// time after that. The products wait for the answer, so that it cannot hide behind the call.
+
+fn products(a: u64) -> u64 { return wrap(wrap(wrap(wrap(a * (a | 1)) * (a | 3)) * (a | 5)) * (a | 7)) }
+
+/// A quotient of some two bits, and one of some 40.
+export fn divided(a: u64, b: u64 in 1..) -> u64 { return products(a = a / b) }
+
+workload short(a: u64, b: u64) { divided(a = a | (1 << 63), b = (b >> 1) | (1 << 62)) }
+workload long(a: u64, b: u64) { divided(a = a | (1 << 63), b = (b >> 40) | (1 << 23)) }
+
+/// What is left over, with the same quotients.
+export fn left_over(a: u64, b: u64 in 1..) -> u64 { return products(a = a % b) }
+
+workload short(a: u64, b: u64) { left_over(a = a | (1 << 63), b = (b >> 1) | (1 << 62)) }
+workload long(a: u64, b: u64) { left_over(a = a | (1 << 63), b = (b >> 40) | (1 << 23)) }
+
+/// Four divisions of which none waits for another.
+export fn divided_apart(a: u64, b: u64 in 1..) -> u64 { return (a / b) ^ ((a ^ 1) / b) ^ ((a ^ 2) / b) ^ ((a ^ 3) / b) }
+
+workload short(a: u64, b: u64) { divided_apart(a = a | (1 << 63), b = (b >> 1) | (1 << 62)) }
+workload long(a: u64, b: u64) { divided_apart(a = a | (1 << 63), b = (b >> 40) | (1 << 23)) }
