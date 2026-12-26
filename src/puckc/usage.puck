@@ -655,7 +655,7 @@ const lines: [Line] = [
     "                                          the model has elsewhere, by more than so many percent (25)."
   ),
   ("measure", false, "puckc measure <Module.function | Module | path>... [--against <Module.function>] [--lines]"),
-  ("measure", false, "              [--baseline] [--tsc] [--near] [--seed n] [--budget s] [--json]"),
+  ("measure", false, "              [--baseline] [--tsc] [--near] [--places n] [--seed n] [--budget s] [--json]"),
   (
     "measure",
     false,
@@ -701,7 +701,22 @@ const lines: [Line] = [
     false,
     "                                          few calls that what they read stays in the first cache, as the model"
   ),
-  ("measure", false, "                                          has it, if one call does. --seed n draws other cases"),
+  (
+    "measure",
+    false,
+    "                                          has it, if one call does. The time of a row is the mean over"
+  ),
+  (
+    "measure",
+    false,
+    "                                          n places of its code, its records and its stack (--places, 1 to 16,"
+  ),
+  (
+    "measure",
+    false,
+    "                                          8 without it), beside how far another run may lie by how far these"
+  ),
+  ("measure", false, "                                          are apart. --seed n draws other cases and places"),
   (
     "measure",
     false,
@@ -789,8 +804,8 @@ export positional fn is_command(name: [u8]) -> bool {
   return name != "" and any(for k in 0..length(lines) { lines[k].command == name })
 }
 
-/// Says what the command [name] takes, or that there is none.
-export positional fn say(name: [u8]) {
+/// Says what the command [name] takes, or that there is none. Returns whether there is one.
+export positional fn say(name: [u8]) -> bool {
   if is_command(name) {
     for k in 0..length(lines) {
       if lines[k].command != name { continue }
@@ -798,7 +813,7 @@ export positional fn say(name: [u8]) {
       Shell.say("\n")
     }
     Shell.say(always)
-    return
+    return true
   }
   Shell.say("puckc: there is no command `")
   Shell.say(name)
@@ -812,11 +827,12 @@ export positional fn say(name: [u8]) {
   }
   Shell.say("\n")
   all(false)
+  return false
 }
 
 /// Says what the command [name] takes to somebody who called it otherwise. Returns the exit code for that.
 export positional fn tell(name: [u8]) -> u32 {
-  say(name)
+  let _ = say(name)
   return 2
 }
 
@@ -827,6 +843,6 @@ export fn unknown(command: [u8], option: [u8]) -> u32 {
   Shell.warn("` for `")
   Shell.warn(command)
   Shell.warn("`\n")
-  say(command)
+  let _ = say(command)
   return 2
 }

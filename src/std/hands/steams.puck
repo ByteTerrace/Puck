@@ -27,8 +27,6 @@
 module Steams
 import Controls
 import Devices
-import PadFamilies
-import Feels
 import Gamepads
 import Pads
 

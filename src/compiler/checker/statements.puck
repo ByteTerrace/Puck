@@ -17,16 +17,11 @@ import Checking
 import Counts
 import Claims
 import Copies
-import Draft
-import Draws
-import Edited
 import Elses
 import Enums
 import Equations
-import Examples
 import Expressions
 import Gathers
-import Grammar
 import Handed
 import Heirs
 import Insides
@@ -38,7 +33,6 @@ import Lanes
 import Learned
 import Lists
 import Matches
-import Natives
 import Numbers
 import Peopled
 import Pir
@@ -54,7 +48,6 @@ import Rows
 import Repeats
 import Reports
 import Scripts
-import Shading
 import SnapshotReads
 import Stands
 import Operators
@@ -63,6 +56,7 @@ import Paces
 import Payloads
 import Optionals
 import Quotes
+import Sources
 import Spans
 import Tables
 import TellDeclared
@@ -1527,6 +1521,7 @@ positional fn assign(c: &Checking.Checking, node: u32) {
   if TellNames.writes_script(&c, node) { return }
   let to = Records.place(&c, c.target(node))
   let last = c.part(node, max(c.count(node), 1) - 1)
+  Sources.put(&c, node, last)
   if to.locals.count == 0 {
     let own = c.valued.get(c.valued.count - 1) else Checking.Valued(node = 0)
     // The arms of a `match` ran behind the place, also where an `else` stands behind them.

@@ -812,7 +812,7 @@ positional fn made_graph(
   return f
 }
 
-// Two stages as WGSL. The browser compiles this text: what changes it here has to be shown to one (`spec/web.md` §9).
+// Two stages as WGSL. The browser compiles this text: what changes it here has to be shown to one (`spec/web.md` §12).
 const sample: [u8] = """
 module m
 

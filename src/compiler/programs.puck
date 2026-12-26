@@ -6,13 +6,12 @@
 ///     work.begin("Game")
 ///     work.join("Lists")
 ///     session.hand_over(reached, &work.merge)
-///     let file = work.write(who = &who, window = false, told = &told)
+///     let file = work.write(who = &who, window = false, store = &store, told = &told)
 ///     work.close()
 ///
 /// With [require_upper] all code of the program is that of the upper target, and it does not start on a processor or a
 /// system that lacks what this needs.
 raw module Programs
-import Arenas
 import Backend
 import Blocks
 import CodeAhead

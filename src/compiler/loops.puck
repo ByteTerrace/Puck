@@ -10,6 +10,7 @@ import Kinds
 import Lists
 import Pir
 import Spans
+import Spreads
 
 const nowhere: u32 = Pir.nowhere
 
@@ -456,7 +457,10 @@ positional fn pair(c: &Edited.Code, at: u32) {
   let row = &c.steps.used()[at] else { return }
   row.region = made
   row.number = step.number / 2
-  if step.mean != 0 { row.mean = (step.mean + 1) / 2 }
+  let runs = stack(Spreads.Runs)
+  runs.read(step)
+  runs.become((turns) { turns / 2 + turns % 2 })
+  row = runs.noted(row)
   row.traits = step.traits & ~.indexed
 }
 

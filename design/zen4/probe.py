@@ -1,5 +1,5 @@
 # probe.py: what the Zen 4 price model (src/compiler/cores.puck) guesses, beside what the Steam Machine's core takes, in its own cycles.
-# Runs on the Deck's clock (branch deck-clock, design/clock): copy this file into that folder and run it there. README.md says how.
+# Needs the clock that README.md names: run it in that folder.
 # Each chain row is 48 copies against 16 of the same body, so what the ends of the chain cost goes out; a flood row is the same with nothing waiting.
 from clock import *
 c=Clock(); base='mov rax,[rdi]\n'

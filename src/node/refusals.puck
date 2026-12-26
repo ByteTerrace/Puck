@@ -30,6 +30,8 @@ export enum Why: u32 {
   no_swapchain = 6028 gpu_lost = 6029
   world_failed = 6032  // The world in the window stopped, and nobody is there to edit it.
   unfit = 6034
+  // The scheduler says NOD35 itself: the file `edit` cannot be read.
+  no_web_gpu = 6036    // A page without WebGPU.
 }
 
 /// Returns true if it can go well a moment later without anybody doing something.
@@ -73,7 +75,7 @@ fn said(why: Why) -> [u8] {
     }
     nested { " a type of the state holds others more than 16 deep; make it flatter" }
     seat {
-      " no input device can drive one of the seats; give the seat the type Gamepads.Gamepad or [Gamepads.Gamepad?; 4], or play a recording"
+      " nothing that players have in their hands can fill one of the seats; give the seat the type Gamepads.Gamepad, Desks.Desk, Bindings.Given, Typings.Words or Mails.Box, or play a recording"
     }
     recording { " the recording belongs to another world; choose a recording of this world" }
     unpublished {
@@ -114,6 +116,9 @@ fn said(why: Why) -> [u8] {
     no_surface { " could not connect Vulkan to the game window; update the graphics driver" }
     no_gpu {
       " could not find a compatible graphics device for this window. The game needs Vulkan 1.3; update the graphics driver"
+    }
+    no_web_gpu {
+      " could not find a graphics device in this browser. The game needs WebGPU; update the browser, or open the game in another one"
     }
     gpu_refused { " could not set up the graphics device for the game; update the graphics driver" }
     no_swapchain { " could not create the images for the game window; update the graphics driver" }
