@@ -22,7 +22,6 @@ import Spent
 import Structs
 import Tables
 import TellTypes
-import Texts
 import Tied
 import Types
 import Views

@@ -21,7 +21,9 @@ import Sessions
 import Shell
 import Shelves
 import Supplies
+import Swaps
 import Texts
+import Weighed
 import Workspace
 
 // A rule, and what came of it. Each is worked on by one thread, and what that finds lies in [own].
@@ -39,13 +41,18 @@ struct Task {
   domain: RuleDomains.Domain
 }
 
-/// `puckc proofs [<rule>]`, with the number of a rule or with one that somebody has in mind.
-export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+/// `puckc proofs [<rule>]`, with the number of a rule or with one that somebody has in mind, or with paths. With
+/// `--calls` each call of a function with lines is told.
+export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+  let own = stack(Lists.List(Shell.Path))
+  for one in given { if one.text != "--calls" { m.room.push(&own, one) } }
+  let words = own.used()
+  let has_places = length(words) != length(given)
   let asked = (words[0] else Shell.Path()).text
   // The rules are counted from 1.
   let only = Texts.parse_u64(text = asked) else 0
   let is_own = asked != "" and only == 0
-  if is_own and Texts.find(text = asked, part = "=>") == none { return lines(&m, words) }
+  if is_own and Texts.find(text = asked, part = "=>") == none { return lines(&m, words, has_places) }
   let table = if is_own then asked else OperatorRules.table
   let tasks = room([Task; count(for byte in table where byte == '\n') + 1], &m.room.from) else { return 1 }
   var some: u32 = 0
@@ -106,7 +113,7 @@ export positional fn proofs(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Shell.say("\n")
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = m.room.joined([root, "/src/std"]))
-  return lines(&m, paths)
+  return lines(&m, paths, has_places)
 }
 
 // The digest of what the answer follows from: the rule, and the compiler with all that it proves with.
@@ -176,7 +183,7 @@ const nowhere: u32 = greatest(u32)
 // ---- The lines of an `identity`
 
 // Lists each line with `=>` of the sources of [paths], and those of others that their code uses.
-positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
+positional fn lines(m: &Shell.Shell, paths: [Shell.Path], has_places: bool) -> u32 {
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   let s = stack(Sessions.Session)
@@ -190,7 +197,8 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
   let is_wrong = Messages.say(&m, &s)
   let r = &m.room
   let all = stack(Lists.List(Arrows.Row))
-  Arrows.list(&r, &s, &all)
+  let calls = stack(Lists.List(Arrows.Called))
+  Arrows.list(&r, &s, &all, &calls)
   var count: u64 = 0
   var last = nowhere
   for k in 0..all.count {
@@ -211,6 +219,136 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path]) -> u32 {
   }
   Shell.say_number(count)
   Shell.say(if count == 1 then " line with `=>`.\n" else " lines with `=>`.\n")
+  say_calls(&r, &s, all.used(), calls.used())
+  if has_places { say_places(&r, &s, all.used(), calls.used()) }
   s.close()
   return if is_wrong then 1 else 0
+}
+
+// ---- The calls
+
+// A column of the table: its head, and what that means.
+struct Column { why: Swaps.Stays is_left_out: bool = false head: [u8] says: [u8] }
+
+const columns = [
+  Column(why = .none, head = "used", says = "a line was used for it"),
+  Column(why = .gone, head = "gone", says = "it went, since a line was used for what read it"),
+  Column(why = .shape, head = "shape", says = "it is not the left side of any line"),
+  Column(
+    why = .absent,
+    is_left_out = true,
+    head = "version",
+    says = "no line is for this version, which `when` or its type leaves out",
+  ),
+  Column(why = .absent, head = "alone", says = "nothing in the code calls the rest of the left side"),
+  Column(why = .unknown, head = "unknown", says = "it has the shape, and what must hold is not known there"),
+  Column(why = .dear, head = "dear", says = "all holds, and the right side costs more there"),
+  Column(why = .unpriced, head = "unpriced", says = "all holds, and a side has no price there"),
+  Column(
+    why = .read,
+    head = "read",
+    says = "something else reads what the left side worked out, so no fewer calls would be left",
+  ),
+  Column(why = .circle, head = "circle", says = "the right side leads back to the function that has the call"),
+  Column(why = .deep, head = "deep", says = "the right side cannot be made there"),
+  Column(why = .shader, head = "shader", says = "it stands in code for shaders, which is not changed")
+]
+
+positional fn is_in(one: Arrows.Called, column: Column) -> bool {
+  return one.why == column.why and one.is_left_out == column.is_left_out
+}
+
+// Puts a row behind [to]: how many of the [calls] of [of] there are, or of all with nothing, how many in each column
+// that has some at all, and the [name] of the row.
+positional fn put_row(
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  calls: [Arrows.Called],
+  of: [u8],
+  version: [u8],
+  is_version: bool,
+  name: [u8],
+) {
+  let all = count(for one in calls where is_of(one, of, version, is_version))
+  Columns.put_right(&r, &to, r.decimal(all), 7)
+  for column in columns {
+    if column.why != .none and not any(for one in calls { is_in(one, column) }) { continue }
+    let some = count(for one in calls where is_of(one, of, version, is_version) and is_in(one, column))
+    Columns.put_right(&r, &to, r.decimal(some), 9)
+  }
+  r.push_all(&to, r.joined(["  ", name, "\n"]))
+}
+
+positional fn is_of(one: Arrows.Called, of: [u8], version: [u8], is_version: bool) -> bool {
+  return of == "" or (one.of == of and (not is_version or one.version == version))
+}
+
+// Counts the [calls] of each function of the lines in [rows], by its versions, and what became of them.
+positional fn say_calls(r: &Supplies.Supply, s: &Sessions.Session, rows: [Arrows.Row], calls: [Arrows.Called]) {
+  let text = stack(Lists.List(u8))
+  if length(calls) != 0 {
+    r.push_all(&text, "\nThe calls of the functions with these lines:\n")
+    Columns.put_right(&r, &text, "calls", 7)
+    for column in columns {
+      if column.why != .none and not any(for one in calls { is_in(one, column) }) { continue }
+      Columns.put_right(&r, &text, column.head, 9)
+    }
+    r.push(&text, '\n')
+  }
+  let without = stack(Lists.List(u8))
+  let met = stack(Lists.List([u8]))
+  for row in rows {
+    let name = Arrows.function_of(row)
+    if any(for it in met.used() { it == name }) { continue }
+    r.push(&met, name)
+    if not any(for one in calls { one.of == name }) {
+      let from = s.sources.get(row.source) else { continue }
+      if not from.named { continue }
+      if without.count != 0 { r.push_all(&without, ", ") }
+      r.push_all(&without, name)
+      continue
+    }
+    put_row(&r, &text, calls, name, "", false, name)
+    let versions = stack(Lists.List([u8]))
+    for one in calls {
+      if one.of != name or one.version == "" or any(for it in versions.used() { it == one.version }) { continue }
+      r.push(&versions, one.version)
+    }
+    for version in versions.used() { put_row(&r, &text, calls, name, version, true, r.joined(["  ", version])) }
+  }
+  if length(calls) != 0 {
+    put_row(&r, &text, calls, "", "", false, "all")
+    for column in columns {
+      if not any(for one in calls { is_in(one, column) }) { continue }
+      r.push_all(&text, "  ")
+      Columns.put(&r, &text, column.head, 9)
+      r.push_all(&text, column.says)
+      r.push(&text, '\n')
+    }
+  }
+  if without.count != 0 { r.push_all(&text, r.joined(["No call: ", without.used(), ".\n"])) }
+  Shell.say(text.used())
+}
+
+// Says of each of the [calls] where it stands, what became of it and why.
+positional fn say_places(r: &Supplies.Supply, s: &Sessions.Session, rows: [Arrows.Row], calls: [Arrows.Called]) {
+  Shell.say("\n")
+  for one in calls {
+    let from = s.sources.get(one.source) else { continue }
+    let place = if one.byte == 0 then "" else r.joined([":", r.decimal(Texts.line_of(from.text, one.byte))])
+    let version = if one.version == "" then "" else r.joined(["'", one.version])
+    let head = first(for column in columns where is_in(one, column) { column.head }) else ""
+    Shell.say(r.joined([from.path, place, "  ", one.of, version, " in ", one.from, ": ", head]))
+    if one.knows != "" { Shell.say(r.joined([", ", one.knows])) }
+    if one.why == .dear {
+      let left = Weighed.said(&r, one.both.left)
+      Shell.say(r.joined([", ", Weighed.said(&r, one.both.right), " for ", left]))
+    }
+    Shell.say("\n")
+    if let row = first(for row in rows where one.line != "" and row.name == one.line { row }) {
+      let file = s.sources.get(row.source) else { continue }
+      let line = file.text[row.start..row.end] else ""
+      Shell.say(r.joined(["    ", line, "\n"]))
+    }
+  }
 }

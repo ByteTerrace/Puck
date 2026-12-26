@@ -3,7 +3,6 @@
 /// thread of a page has a table of its own, so what lies where stands in rows that all of them read ([Image]), and each
 /// thread fills its table by them.
 raw module Map
-import Bytes
 import Cas
 import Cpu
 import ModuleHeads

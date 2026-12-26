@@ -18,7 +18,6 @@ module Reused
 import Arenas
 import Assembler
 import Instructions
-import Lists
 import Notes
 
 const rax: u8 = 0

@@ -1,0 +1,16 @@
+/// `Json.read` and what is like it have no code in Json: the compiler writes them for each type in the module that
+/// asks. The image of Json is made all the same.
+// puckc build --out out/edited/json-built
+module JsonBuilt
+import Json
+
+struct Item { id: u32 = 0 }
+
+export fn id_in(text: [u8]) -> u32 {
+  let r = stack(Json.Reader(text = text))
+  let item = stack(Item)
+  if not r.read(&item) { return 0 }
+  return item.id
+}
+
+example { id_in(text = "{\"id\": 7}") == 7 }

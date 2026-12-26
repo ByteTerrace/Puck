@@ -19,7 +19,6 @@ import Purposes
 import Reserves
 import Spans
 import Supplies
-import Texts
 
 const nowhere: u32 = Pir.nowhere
 

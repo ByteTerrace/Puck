@@ -1,7 +1,6 @@
 /// Collects what is known of the functions of programs as machine code, and what the worlds spend in them.
 raw module Gathered
 import Arenas
-import Codes
 import Growable
 import Indexes
 import KeptModules

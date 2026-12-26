@@ -1,4 +1,4 @@
-# divide.py: a divisor the code knows, beside one it does not. Runs on the Deck's clock (deck-clock, design/clock) as probe.py does, on the
+# divide.py: a divisor the code knows, beside one it does not. Runs on the clock that README.md names, as probe.py does, on the
 # Deck and on the Steam Machine. Each row: a chain through rax (the next case waits for the quotient), and a flood (nothing waits), 20
 # quiet rounds, cycles of one division. The divisors are 7 (the add fixup, 65-bit m), 10 (m of 64 bits) and 2^61 + 1 against u64 numbers.
 from clock import *

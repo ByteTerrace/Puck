@@ -5,7 +5,6 @@ import Crews
 import KeptResults
 import Os
 import OwnCode
-import Pages
 import Shell
 
 foreign puck { fn work(start: ptr) -> u32 }

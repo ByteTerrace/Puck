@@ -20,7 +20,7 @@ import Varied
 import Views
 import Workspace
 
-struct Options { count: u32 = 19 seed: u64 = 1 only: [u8] = "" }
+struct Options { count: u32 = 0 seed: u64 = 1 only: [u8] = "" }
 
 // What was made of a module or a world: its name, its interface and all of it, as bytes.
 struct Product { name: [u8] = "" interface: [u8] = "" bytes: [u8] = "" }
@@ -30,6 +30,7 @@ struct Name { text: [u8] = "" }
 // What a build came to: the messages, or what it made.
 struct Outcome {
   said: [u8] = ""
+  is_fault: bool = false  // Whether there is no code and no message says what is wrong with the program.
   products: [Product]
   codes: [Name]
   images: [Name]
@@ -93,6 +94,8 @@ export positional fn edits(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return Usage.unknown(command = "edits", option = word)
     }
   }
+  // Each kind once.
+  if o.count == 0 { o.count = wrap(u32(length(Varied.names))) }
   let home = Workspace.home(&m)
   if home == "" {
     return Workspace.refuse(first = "edits needs the checkout, of which it builds a program", second = "", third = "")
@@ -207,7 +210,10 @@ positional fn run(m: &Shell.Shell, t: &Test, o: Options, begun: [Varied.File]) -
     }
   }
   if t.wrong > 0 {
-    Shell.say(m.room.joined([m.room.decimal(t.wrong), " saves came to something else than a full build\n"]))
+    Shell.say(m.room.joined([
+      m.room.decimal(t.wrong),
+      " saves came to something else than a full build, or to no code without a message\n"
+    ]))
     return 1
   }
   Shell.say("each save came to what a full build makes\n")
@@ -255,8 +261,14 @@ positional fn save(m: &Shell.Shell, t: &Test, files: [Varied.File], how: How, to
   if not p.open(&m.system) { return false }
   if Messages.write_all(&m, &s, &p) {
     to.said = t.room.copy(p.text.used())
+    to.is_fault = s.stops.count > 0
   } else if not make(&t, &s, &b, &to) {
-    to.said = t.room.joined(["no code: ", b.told.used()])
+    // The plan of a world refuses some of what the checker takes, and has a message for that.
+    let is_refused = b.told.count == 0 and Messages.write_all(&m, &s, &p)
+    to.is_fault = not is_refused
+    to.said = t.room.joined([
+      if is_refused then "" else "no code: ", if is_refused then p.text.used() else b.told.used()
+    ])
   }
   p.arena.close()
   to.modules = count(for one in s.parts.used() where u8(one.sort) <= u8(Sessions.Sort.platform))
@@ -322,6 +334,14 @@ positional fn compare(m: &Shell.Shell, t: &Test, title: [u8], saved: &Outcome, f
   if saved.said != full.said {
     sat(t.wrong += 1)
     Shell.say(m.room.joined(["WRONG  ", title, ": the save says\n", saved.said, "and a full build\n", full.said]))
+    return
+  }
+  // Both agree, and still none of them says what the author did wrong.
+  if full.is_fault {
+    sat(t.wrong += 1)
+    Shell.say(m.room.joined([
+      "WRONG  ", title, ": there is no code, and no message for the author:\n", full.said, "\n"
+    ]))
     return
   }
   let one = saved.products

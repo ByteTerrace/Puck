@@ -13,7 +13,7 @@
 ///     b0 ?b0          goes to the block 0, always or if what is on the stack holds
 ///
 /// A number of 128 bits is two words, the low one first. Some browsers have instructions for wide arithmetic
-/// (`spec/web.md` §9). In code for those the helpers that [wide_code] names are one instruction each, wherever they are
+/// (`spec/web.md` §4). In code for those the helpers that [wide_code] names are one instruction each, wherever they are
 /// called.
 module WasmHelps
 import Lists

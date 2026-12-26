@@ -7,7 +7,6 @@
 module Closed
 import Edited
 import Integers
-import Kinds
 import Lists
 import Merged
 import Pir
