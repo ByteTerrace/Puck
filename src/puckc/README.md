@@ -14,6 +14,10 @@ or as many as `--cores` says. A fault that ends puckc on one file so ends one of
 that file fails with the code of the process and the line of the fault, the others are
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
 what that looks like.
+[Trials](../../tests/checktrials/checktrials.puck) start a `puckc`, end one of these processes and read what the run
+says, and they edit a program whose blocks passed to see that what is kept notices it. They also have
+[`profile`](#where-the-time-goes) name the hot line of a program that is known. Link and run them after a change of one of
+these.
 
 `puckc links` follows the links of the documents and of the comments in sources, and ends with 1 if one leads to no file
 or to no heading. Run it after a heading or a file gets another name. Without a path it takes the checkout, but for
@@ -309,6 +313,12 @@ more than `--share` percent (5) are chance in the mean. What differs by less tha
 little. Runs that share what goes wrong, such as a machine that something else uses in all runs of one side, look like a
 difference: take the runs of both sides in turns.
 
+A function over many elements can be faster for long rows and slower for short ones. So give it a block for each range
+of lengths, with a length that is drawn, such as `workload to_8(n: u32 in 1..=8, seed: u64)` and
+`workload to_32(n: u32 in 9..=32, seed: u64)`. Each is a row, and `--judge` says from which on a side takes less, and
+what it takes more below that. With one length for all calls the processor guesses every jump, which hides what code with
+more of them costs.
+
 `--fit <run>...` takes files of `--json` from Linux on a processor that the model is of, and says what the clock has
 beside the model for each wrong guess, each line that a call waited for, each load that a store held up and each call,
 with how far that may be off. [Fits](../std/maths/fits.puck) works it out so that a few rows that are wrong by themselves
@@ -321,6 +331,67 @@ do not pull it along, and lists these. It takes 50 rows at least, and better som
 row up to `s` seconds, of which it takes fewer once the intervals are narrow. `--baseline` times the code for every
 processor on one that has code of its own. `--json` prints a line of JSON for each row: `bytes` are those of the function
 alone, and `reached_bytes` those with all that it calls.
+
+## Timing the compiler
+
+`puckc times --commands` [times whole commands](commandtimes.puck) as whoever calls them waits for them, each in a
+process of its own from its start to its end:
+
+| Group | What runs |
+|---|---|
+| `link` | A first link of the compiler, and a link again |
+| `check` | A first `check src/std`, and a check again |
+| `cases` | `check --each cases` with 1, 2, 4 and more processes, each with nothing kept and then again |
+
+A first one has an empty folder for what is kept, so it finds nothing but the lines beside the
+[seed](../../bootstrap/seed/README.md). Those are the times that a landing message calls the cold link and the first
+check. They are of a compiler that `puckc seed` has put there: any other whose prover differs settles the lines of the
+library again, which takes a second or two of a first check. Name the groups that you want: the cases take most of the time by far. Each time is of so many runs (`--runs`, 3)
+that take turns. Read the least one, and how far the others lie from it, since other work only makes a run longer.
+
+`--against <puckc>` has another compiler in turn with this one, such as that of `git show <commit>:bootstrap/seed/puckc.exe`,
+on the same sources, and says by [`--judge`](judging.puck) which takes less. `--json` prints a line for each run, and
+`puckc measure --judge <file> --against <file>` takes such files too. Two compilers can differ by 2 % in a check only
+because the loop of the [interpreter](../compiler/interpreter.puck) begins at another place of its line in the cache.
+
+`puckc times` without `--commands` times the stages of builds within one process, beside
+[times.txt](../../spec/times.txt).
+
+## Where the time goes
+
+`puckc profile` [looks](profiling.puck) about every millisecond where each thread of a run is, and tells how often it met
+each function and each line of the source:
+
+    puckc profile worlds/nightshift
+    puckc profile worlds/nightshift --headless --seconds 30
+    puckc profile worlds/nightshift --frames 2000
+    puckc profile worlds/stroll --fresh --replay worlds/stroll/around.replay
+    puckc profile mine/program --code -- its words
+
+A world plays as `puckc run` plays it, with all of its options. If these do not say how, its ticks come as fast as they
+compute, for 10 seconds or as many as `--seconds` says. Then it is saved and ends. It takes no edits meanwhile.
+With `--replay` the world is played and not idle. Such a run is over with the replay, 600 ticks of a small world in a few
+milliseconds, so it begins again and again until the time is over, each round a run of its own from the first tick. That
+needs `--fresh`. A program
+is linked into `out/profile`, gets the words behind `--`, and runs to its end if nobody says a number of seconds.
+
+The table of threads says of how many looks each was at work in code, and in the system, where it works or waits.
+`ticks` is the thread of the ticks and `helper` one that takes steps of its loops ([Team](../stub/team.puck)). The others
+have the names of the functions of the [scheduler](../node/scheduler.puck) that they run, such as `frame_thread`. The
+functions are listed for each of these by itself, and the lines for all together. A function that was put into another one has
+no samples of its own: the lines say where the code was written. What is not of Puck has the name of its file in brackets.
+
+`--code` adds the machine code of each function with a tenth of all samples or more, with the share at each instruction, and
+`--function <Module.function>` that of one. A sample is at the instruction that runs next, so one that waits has the time of
+those that it waits for: look at what stands before it. The numbers of a few samples are chance. Of 100 there can as well
+have been 80 or 120.
+
+The [sampler](../stub/win/sampler.puck) is in `puckc` and looks from outside, so the launcher, the node and the images are the
+files of any other run, to the byte, and a run without it costs nothing more. On Windows it holds a thread that worked since
+the last look for some microseconds. On a computer with other work a look waits until that thread gets a processor, and
+the first lines say how many looks there were. On [Linux](../stub/linux/sampler.puck) the kernel looks
+(`perf_event_open`) and notes only threads that work. It allows that where `kernel.perf_event_paranoid` is at most 2.
+Then `puckc` makes the code once more that was met, which comes out the same, to know its lines.
 
 ## Playing worlds
 
@@ -346,8 +417,15 @@ nothing. `puckc page --serve --network` does the same for pages. `--find mate.lo
 start and puts its IPv4 address in the place of that word in what `--text` gives, also with a port behind it as in
 `mate.local:5030`. So a world, and a replay of it, knows only addresses.
 
-`--record` writes what the players do into a recording in the folder `saves` of the store, as an installed game does
-with its launcher. It needs the first tick, so begin with `--fresh`.
+`--replay <file>` has the players of a [replay](../../spec/input.md#10-replays) play the worlds from their first tick on
+(`--fresh`). It names each state that is not as the replay says, and exits with 1. With `--headless` it runs as fast as it
+computes. `--record` keeps what each world was given as a replay in bytes in the folder `saves` of the store, as an
+installed game does with its launcher. It needs the first tick too. `puckc replay` checks a replay, and makes one that
+people read of the bytes:
+
+    puckc run worlds/stroll --fresh --record
+    puckc replay out/run/stroll/saves/<digest> --out worlds/stroll/around.replay
+    puckc run worlds/stroll --fresh --replay worlds/stroll/around.replay
 
 `--beside` makes the first four worlds that run by themselves [parts](../../spec/input.md#who-has-the-focus) of the
 window, in the order of their names. Ctrl+Alt+Enter, or a tap on the button of a gamepad with the sign of its maker, trades
@@ -563,7 +641,8 @@ A module that was kept has no types and no shown interfaces any more: take what 
 step needs of these while it is checked.
 
 `puckc states` plays each world three times: as machine code, and as both [forms](../../spec/web.md#4-modules) of
-WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). It also saves into worlds that `puckc run` plays, since no build and no
+WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)). In the same three ways it plays
+each [replay beside a world](../../spec/input.md#a-test-of-a-world). It also saves into worlds that `puckc run` plays, since no build and no
 world alone shows whether a run outlives its edits. It starts itself with copies of
 `slice` and `harbor` under `out/saves`: two edits, a mistake that has to be refused, and
 its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
@@ -575,8 +654,8 @@ A run that dies or hangs is told with its exit code and what it said last. With
 Trace the sources that ran. A write counts even if it repeats a value.
 For loops, follow the last iteration that wrote the place. A save limits
 how far back the trace can go. Across migration keep the old sources and
-the switch tick. With no recording, seats are empty and peers send nothing.
-A recording gives the question and delivery ticks but omits the remote
+the switch tick. Without `--replay` seats are empty and peers send nothing. One that people read is played first, up to
+the tick that is asked about. A replay in bytes gives the question and delivery ticks but omits the remote
 decision tick.
 
 | Target | Interpretation |

@@ -12,7 +12,7 @@
 raw module Frames
 import Cards
 import Os
-import PresentSlots
+import PresentBuffers
 import Refusals
 import Scenes
 import Texts
@@ -333,18 +333,18 @@ fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
 
 // Pins the newest slot of what the world shows while it reads there (`spec/layout.md` §10).
 fn report_slot(w: &Texts.Writer, region: ptr, present: u32) {
-  let slot = PresentSlots.pin_latest(region = region, count = present)
+  let slot = PresentBuffers.pin_latest(region = region, count = present)
   var tick: u64 = 0
   var x: i64 = 0
   var y: i64 = 0
   if slot != null {
-    tick = PresentSlots.Slot(slot).tick
-    let shown = PresentSlots.current_state(slot = slot, count = present)
+    tick = PresentBuffers.Slot(slot).tick
+    let shown = PresentBuffers.current_state(slot = slot, count = present)
     if length(shown) >= 16 {
       x = load(i64, shown)
       y = load(i64, shown[8..])
     }
-    PresentSlots.unpin(slot = slot)
+    PresentBuffers.unpin(slot = slot)
   }
   w.write_number(tick)
   w.write(" pos ")

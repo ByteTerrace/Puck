@@ -93,6 +93,7 @@ foreign win64 "kernel32.dll" {
   fn AddVectoredExceptionHandler(first: u32, handler: ptr) -> ptr
   fn GetCurrentThread() -> ptr
   fn GetCurrentProcessorNumber() -> u32
+  fn SetThreadDescription(thread: ptr, name: ptr) -> i32
   fn SetThreadAffinityMask(thread: ptr, mask: u64) -> u64
   fn SetPriorityClass(process: ptr, class: u32) -> i32
   fn SetThreadPriority(thread: ptr, priority: i32) -> i32
@@ -1110,8 +1111,19 @@ export fn first_beside(thread: u32) -> u32 {
 /// Returns the hardware thread that the calling thread runs on now.
 export fn processor() -> u32 { return GetCurrentProcessorNumber() }
 
+/// Returns the number of this process, as [end_process] takes it.
+export fn process_id() -> u32 { return GetCurrentProcessId() }
+
 /// Returns the OS thread identifier for the calling thread.
 export fn thread_id() -> u64 { return GetCurrentThreadId() }
+
+/// Gives the calling thread a [name] of up to 15 bytes of ASCII, by which a debugger and `puckc profile` tell it from
+/// the others.
+export fn name_thread(name: [u8]) {
+  let units = stack([u16; 16])
+  for i in 0..15 { units[i] = name[i] else 0 }
+  let _ = SetThreadDescription(thread = GetCurrentThread(), name = address(units))
+}
 
 /// Writes the rank of each hardware thread to its place in [to], which is greater for one on a faster core, and 0 for
 /// one that this process may not use. All are 1 where Windows tells no kinds of cores.

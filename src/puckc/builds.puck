@@ -20,6 +20,7 @@ raw module Builds
 import Arenas
 import Blueprints
 import Clocks
+import CodeMaps
 import Commands
 import Composer
 import Drafts
@@ -145,6 +146,9 @@ export struct Build {
   program: [u8]        // The file of the pack of the program that is made, or nothing.
   system: Programs.System  /// Whom the images and the shaders are for: this system, if nobody says another.
   through: Images.Through  /// Whether the code of the images goes through WebAssembly first.
+  /// The address of the [CodeMaps.Asked] that wants to know what is where in some images, or null. These are made
+  /// again, also if they were kept.
+  asked: ptr
 }
 
 positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
@@ -603,7 +607,8 @@ export positional fn begin(b: &Build, s: &Sessions.Session, at: u32, given: [u8]
     p.read(o.kept, &b.room.from)
     pass_made(&p, &was)
     if not p.is_whole() or not b.is_whole(&was) { o.kept = "" }
-    if o.kept != "" and not b.proves { return b.room.put(&b.made, was) }
+    let is_asked = CodeMaps.is_wanted(b.asked, was.sheet.image) or CodeMaps.is_wanted(b.asked, was.sheet.upper)
+    if o.kept != "" and not b.proves and not is_asked { return b.room.put(&b.made, was) }
   }
   var from = part.made
   if given != "" {
@@ -828,7 +833,8 @@ positional fn begin_image(
     if is_there {
       wrap(b.counts.images_kept += 1)
       b.tell("image of ", name, true)
-      if not b.proves {
+      let is_asked = CodeMaps.is_wanted(b.asked, kept.image) or CodeMaps.is_wanted(b.asked, kept.upper)
+      if not b.proves and not is_asked {
         sheet.imports = kept.imports
         sheet.image = kept.image
         sheet.upper = kept.upper
@@ -864,7 +870,10 @@ positional fn join_image(
   o.has_image = true
   o.system = address(system)
   o.session = address(s)
-  let is_open = w.open(by = &system, system = b.system) and (b.is_lean or o.store.open(by = &system))
+  // Code that was kept says nothing of its lines.
+  let is_anew = b.is_lean or b.asked != null
+  let is_open = w.open(by = &system, system = b.system) and (is_anew or o.store.open(by = &system))
+  w.merge.marks = b.asked != null
   w.through = b.through
   if not is_open {
     b.close_open(&o)
@@ -878,11 +887,12 @@ positional fn join_image(
   w.begin(name)
   let others = parts[1..] else []
   for k in others { w.join((s.parts.get(k) else Sessions.Part()).name) }
-  w.add(&own, true, reached.places(0))
+  w.add(&own, true, parts[0] else 0, reached.places(0))
   for k in 0..length(others) {
-    w.add(&KeptModules.made_at(code_of(&s, others[k]))[0].module, false, reached.places(k + 1))
+    w.add(&KeptModules.made_at(code_of(&s, others[k]))[0].module, false, others[k], reached.places(k + 1))
   }
   w.gather(o.roots)
+  if b.asked != null { return true }
   o.store.own = b.own
   o.store.proves = b.proves
   o.pack = b.take_pack(&o.store, "functions", name)
@@ -935,7 +945,7 @@ positional fn write_image(b: &Build, o: &Open) -> bool {
     }
     return false
   }
-  b.put_pack(&o.store, o.pack)
+  if b.asked == null { b.put_pack(&o.store, o.pack) }
   wrap(b.counts.images += 1)
   wrap(b.counts.functions += w.linker.made)
   wrap(b.counts.functions_kept += w.linker.kept)
@@ -961,6 +971,7 @@ positional fn write_image(b: &Build, o: &Open) -> bool {
   }
   sheet.imports = taken.used()
   sheet.image = b.put(low)
+  b.tell_places(&o, sheet.image, false)
   sheet.upper = sheet.image
   b.room.push(&o.objects, sheet.image)
   sheet.functions = b.shown_only(w.functions(false, &b.room), roots)
@@ -969,9 +980,18 @@ positional fn write_image(b: &Build, o: &Open) -> bool {
   let again = stack(Lists.List(Composer.Import))
   let high = w.encode(true, &o.face, &again)
   sheet.upper = b.put(high)
+  b.tell_places(&o, sheet.upper, true)
   b.room.push(&o.objects, sheet.upper)
   sheet.more = b.shown_only(w.functions(true, &b.room), roots)
   return high != ""
+}
+
+// Says what is where in the image [digest] of [o], if somebody asks.
+positional fn tell_places(b: &Build, o: &Open, digest: [u8], upper: bool) {
+  let a = &CodeMaps.asked_at(b.asked)[0] else { return }
+  let s = &view_from_pointer(&[Sessions.Session], o.session, 1)[0]
+  let linked = if upper then &o.work.upper else &o.work.low
+  a.answer(digest, &s, &o.work.merge, &linked, o.made.sheet.name, upper)
 }
 
 // [all] without the names of functions that no other module calls. The names are no part of the image, and would keep

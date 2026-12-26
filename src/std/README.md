@@ -16,7 +16,8 @@ the node, or the compiler and the node: both sides take it from there. Such are 
 A plan has its [bytes](contracts/blueprints.puck), its [layouts](contracts/layouts.puck) with the
 [sizes in them](contracts/measures.puck), and the [migrations](contracts/migrations.puck) from another one. A run has the
 [boot record](contracts/boots.puck), the [identity](contracts/identities.puck) of a world, the
-[fingerprint](contracts/fingerprints.puck) of its state and the [slots](contracts/presentslots.puck) that it shows.
+[fingerprint](contracts/fingerprints.puck) of its state and the [buffers](contracts/presentbuffers.puck) of what
+it shows.
 
 Use [P384](crypto/p384.puck) only on public data. Its operations take variable time.
 
@@ -49,7 +50,8 @@ Which of two neighbours to take:
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
   values is what the text has to keep to. Its `look` takes a few things out of a long document without the rest.
   [JsonRooms](text/jsonrooms.puck) does the same with a supply, for lists and maps of any length, and takes a document that
-  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before.
+  arrives in pieces. [JsonTrees](text/jsontrees.puck) is for a document whose shape nobody knows before, and
+  [JsonMessages](text/jsonmessages.puck) has what each of these takes for messages of 44 to 300 bytes.
   [Decimals](text/decimals.puck) reads and writes the numbers of such texts exactly rounded, also the bits of a `float32`
   and of a number with 64 bits. [The contract](../../spec/json.md) has four short programs.
 - For many bytes at a time, `block_at` of [Views](memory/views.puck) gives a view in blocks of 64 with the last one filled
@@ -146,13 +148,17 @@ Which of two neighbours to take:
   [Controls](input/controls.puck) has the names of all that a player can touch, [GamepadModels](input/gamepadmodels.puck)
   the kinds of devices, [Motion](input/motion.puck) how somebody holds a gamepad, [InputRequests](input/inputrequests.puck)
   what a window asks of the system, and [Focus](input/focus.puck) which of several programs has the focus.
-  [ScriptedDevices](input/scripteddevices.puck) plays devices that nobody holds.
+  [ReplayFiles](input/replayfiles.puck) reads a [replay](../../spec/input.md#10-replays) that people write, and
+  [ReplayedDevices](input/replayeddevices.puck) does what its players do, with devices that nobody holds.
 - [Drivers](input/drivers.puck) reads the reports of gamepads for whoever has a device open. Behind it are
   [GamepadReports](input/gamepadreports.puck), which all share, [DualSenses](input/dualsenses.puck),
   [Steams](input/steams.puck), [Switches](input/switches.puck), and the [Descriptors](input/descriptors.puck) of HID.
   [Evdevs](input/evdevs.puck) and [SteamInputs](input/steaminputs.puck) are for Linux.
 - [Bit sets](collections/bitsets.puck) for sets of small numbers, one bit for each: what lies on a board, or which rows
   changed. They join, keep and drop, count what two share, and find the least number, several words at a time.
+- [Atomic bit sets](collections/atomicbitsets.puck) for a set of up to 4,096 small numbers that several threads change and
+  walk without a lock. It has the words of bit sets for one number, a walk that can run beside changes, and
+  `first_absent` for the least number that is not in the set.
 - [Sorts](collections/sorts.puck) for a stable order, in room for as many elements again. `sort(items, room)` goes by
   the order that numbers, `bool` and enums have of their own, `sort(items, room, less)` by a rule, and
   `sort_by_number(items, room, number)` by a `u64` that a block gives for each element. The first and the last are the

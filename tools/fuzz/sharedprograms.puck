@@ -5,6 +5,7 @@
 module SharedPrograms
 import Decisions
 import Lists
+import RoomPrograms
 import Sheets
 import Supplies
 
@@ -1234,6 +1235,11 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.sheet.begin(room)
   p.body.begin(room)
   p.own_ones.begin(room)
+  // One name for a block, and another one for what a source gives in place of it.
+  if p.drawn.is_so(20) {
+    RoomPrograms.draw(&p.drawn, &p.sheet)
+    return
+  }
   p.is_far = not p.drawn.is_so(25)
   p.spread = 1 + p.drawn.below(50)
   p.start = p.drawn.below(50)

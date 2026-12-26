@@ -27,7 +27,7 @@ import Linker
 import Lists
 import Memory
 import Pens
-import PresentSlots
+import PresentBuffers
 import Supplies
 import Said
 import Sha256
@@ -1243,7 +1243,12 @@ positional fn digests(plan: &Blueprints.Plan) -> u64 {
 // The bytes of the arena of a plan, of the state after the last tick with its digests, and of what readers may still
 // look at.
 positional fn resting(plan: &Blueprints.Plan) -> u64 {
-  return sat(sat(2 * u64(plan.arena) + digests(&plan)) + PresentSlots.region_bytes(count = plan.present))
+  return sat(sat(2 * u64(plan.arena) + digests(&plan)) + shown(&plan))
+}
+
+// The bytes of what readers may still look at. A node makes that with as many slots, unless it is told otherwise.
+positional fn shown(plan: &Blueprints.Plan) -> u64 {
+  return PresentBuffers.region_bytes(slots = PresentBuffers.default_slots, count = plan.present)
 }
 
 // What the plan before takes beside this one until the switch.
@@ -1264,7 +1269,7 @@ positional fn need(w: &Work) -> bool {
   plan.cpu_need = sat(w.running(&plan) + resting(&plan))
   if switches { sat(plan.cpu_need += w.beside()) }
   // Two frames of each of two programs, each with both halves of what is shown.
-  let halves = PresentSlots.half(count = plan.present) + plan.present
+  let halves = PresentBuffers.half_bytes(count = plan.present) + plan.present
   plan.gpu_need = if plan.present == 0 then 0 else 4 * Integers.align_down(x = halves + 63, to = 64)
   return switches
 }
@@ -1280,7 +1285,7 @@ example {
   w.plan.arena = 16064
   not w.need()
   let once = w.plan.cpu_need
-  once == 2 * 16064 + 4 * page_digest + least_input + PresentSlots.region_bytes(count = 0)
+  once == 2 * 16064 + 4 * page_digest + least_input + shown(&w.plan)
   w.before = w.plan
   not w.need() and w.plan.cpu_need == once
   w.plan.family = "Dale"
@@ -1305,7 +1310,7 @@ positional fn afford(w: &Work, switches: bool) {
           " bytes, once more for the last completed state, and ",
           c.number_text(digests(&plan)),
           " for the digests of that. What is shown takes ",
-          c.number_text(PresentSlots.region_bytes(count = plan.present)),
+          c.number_text(shown(&plan)),
           ", and the input of a tick up to ",
           c.number_text(w.running(&plan)),
           if switches then ". The program that runs now keeps " else "",

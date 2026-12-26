@@ -176,13 +176,13 @@ export positional fn write_ratio(p: &Excerpts.Page, part: u128, whole: u128, pla
 }
 
 /// The function that an instruction names: what it calls, or what lies outside of the code.
-export positional fn name_in(b: &Priced.Bench, m: &Pir.Module, i: Instructions.Step) -> [u8] {
-  for x in b.linked.fixups.used() {
+export positional fn name_in(linked: &Linker.Linked, m: &Pir.Module, i: Instructions.Step) -> [u8] {
+  for x in linked.fixups.used() {
     if x.at >= i.at and x.at < i.next and x.next == i.next { return Pir.text(of = &m, symbol = x.symbol) }
   }
   if not i.is_call() { return "" }
   let to = i.target()
-  for one in b.linked.functions.used() {
+  for one in linked.functions.used() {
     if i64(one.offset) == to { return Pir.text(of = &m, symbol = one.piece.name) }
   }
   return ""
@@ -438,6 +438,14 @@ positional fn say_listing(
       write_cycles(&p, cycles)
       p.write(")\n")
     }
-    Codes.write_step(&p, &b.core, i, placed.offset, name_in(&b, &s.merge.to, i), constants.used(), placed.piece.told)
+    Codes.write_step(
+      &p,
+      &b.core,
+      i,
+      placed.offset,
+      name_in(&b.linked, &s.merge.to, i),
+      constants.used(),
+      placed.piece.told,
+    )
   }
 }

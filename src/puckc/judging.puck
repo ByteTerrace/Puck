@@ -2,9 +2,10 @@
 /// `--decisions` and not by one.
 ///
 /// A run is a process of its own. What differs from one to the next, such as the pages that the system gave, differs in
-/// no other way, so the runs are what is counted here and not the samples of one. Of each question, a row in one of its
-/// two loops, there are as many numbers for either side as there are runs, and [Samples.chance] says how often chance
-/// alone would have them as far apart.
+/// no other way, so the runs are what is counted here and not the samples of one. A file is a run, or as many as it has
+/// lines of one row, as `puckc times --commands --json` writes them. Of each question, a row in one of its two loops,
+/// there are as many numbers for either side as there are runs, and [Samples.chance] says how often chance alone would
+/// have them as far apart.
 ///
 /// Of a hundred questions about the same code five have a chance under 5 in 100. So no question is judged by itself:
 /// [Samples.certain] takes all of them together, and of those it lets pass no more than the share that somebody asked
@@ -48,6 +49,7 @@ struct Line {
   function: [u8] = ""
   block: [u8] = ""
   target: [u8] = ""
+  unit: [u8] = ""
   caller: [u8] = ""
   callee: [u8] = ""
   inside: Clock = Clock()
@@ -79,6 +81,10 @@ struct Work {
   readings: Lists.List(Reading)
   is_decisions: bool   // Whether the lines have both sides, and else a file has one of them.
   is_rows: bool
+  unit: [u8]           // What the numbers count, or nothing for cycles.
+  runs: [u32; 2]       // How many runs the files read so far have, by the side that they are of,
+  most: u32            // and how many of these the one at hand has, by its row that comes most often.
+  met: Lists.List(u32)  // By question and side the number behind that of its last run.
 }
 
 /// Does `measure --judge` with the words behind `measure`. Returns the exit code.
@@ -108,23 +114,15 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&files[side], one)
     }
   }
-  let runs = files[0].count
   let has_other = files[1].count != 0
-  if runs == 0 { return Usage.tell("measure") }
-  if runs < 2 or runs > most_runs or (has_other and files[1].count != runs) {
-    return Workspace.refuse(
-      first = "--judge takes 2 to 64 runs, and behind --against as many of the other side",
-      second = "",
-      third = "",
-    )
-  }
+  if files[0].count == 0 { return Usage.tell("measure") }
   let w = stack(Work)
   for of in 0..2u32 {
     for run in 0..files[of].count {
       let path = files[of].get(run) else { break }
       let text = m.read(path) else { return Workspace.cannot(&m, "read", path) }
       let r = stack(Json.Reader(text = text))
-      if not w.take(&m.room, &r, of, run) {
+      if not w.take(&m.room, &r, of) {
         let line = stack([u8; 300])
         return Workspace.refuse(first = path, second = ":", third = r.message(&line))
       }
@@ -135,6 +133,14 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       first = if w.is_rows then "runs of `measure --json` need the runs of the other side behind --against"
           else if w.is_decisions then "a run of `measure --decisions` has both sides, so --against takes none"
           else "nothing was timed in these runs",
+      second = "",
+      third = "",
+    )
+  }
+  let runs = w.runs[0]
+  if runs < 2 or runs > most_runs or (has_other and w.runs[1] != runs) {
+    return Workspace.refuse(
+      first = "--judge takes 2 to 64 runs, and behind --against as many of the other side",
       second = "",
       third = "",
     )
@@ -156,8 +162,10 @@ positional fn unit_of(thousandths: u64) -> unit64 in 0..=1 {
 
 // ---- What the runs say
 
-// Takes the lines that [r] reads, which are of the run [run]. Lines that have one side are of the side [side].
-positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader, side: u32, run: u32) -> bool {
+// Takes the lines of a file that [r] reads. Lines that have one side are of the side [side].
+positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader, side: u32 in 0..2) -> bool {
+  let from = w.runs[side]
+  w.most = 1
   r.allows = .unknown_names
   while not r.is_done() bound Views.most {
     let line = stack(Line)
@@ -170,15 +178,17 @@ positional fn take(w: &Work, room: &Supplies.Supply, r: &Json.Reader, side: u32,
       ])
       for k in 0..2u32 {
         let own = if k == 0 then line.inside else line.apart
-        w.note(&room, name, false, k, run, own.alone)
-        w.note(&room, name, true, k, run, own.waiting)
+        w.note(&room, name, false, k, from, own.alone)
+        w.note(&room, name, true, k, from, own.waiting)
       }
     } else if let one = line.sides[0] {
       w.is_rows = true
-      w.note(&room, line.name, false, side, run, net_of(one.alone))
-      if let waiting = one.waiting.of[0] { w.note(&room, line.name, true, side, run, net_of(waiting)) }
+      if line.unit != "" { w.unit = room.copy(line.unit) }
+      w.note(&room, line.name, false, side, from, net_of(one.alone))
+      if let waiting = one.waiting.of[0] { w.note(&room, line.name, true, side, from, net_of(waiting)) }
     }
   }
+  w.runs[side] = sat(from + w.most)
   return true
 }
 
@@ -189,13 +199,20 @@ positional fn net_of(loop: Loop) -> fixed64? {
   return from_raw(sat(raw(middle) - raw(empty)))
 }
 
-positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], waits: bool, side: u32, run: u32, number: fixed64?) {
+// Notes a number of the side [side] of a question. The runs of the file that has it begin at [from], and each further
+// line of a row there is one more.
+positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], waits: bool, side: u32, from: u32, number: fixed64?) {
   let own = number else { return }
   let question = w.names.number(room.joined([name, if waits then ", waiting" else ""]), &room.from)
   if question == nowhere {
     room.mark_short()
     return
   }
+  let own_place = u32(min(u64(question) * 2 + side, nowhere))
+  while w.met.count <= own_place and not room.short bound nowhere { room.push(&w.met, 0) }
+  let run = max(w.met.get(own_place) else 0, from)
+  let _ = w.met.set(index = own_place, item = sat(run + 1))
+  w.most = max(w.most, sat(sat(run + 1) - from))
   room.push(&w.readings, Reading(question = question, side = side, run = run, number = raw(own)))
 }
 
@@ -293,7 +310,8 @@ positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share
     sat(counts[u8(one.verdict)] += 1)
     if one.verdict != .first and one.verdict != .second { continue }
     if counts[2] + counts[3] == 1 {
-      Columns.put(&p.room, &p.text, "cycles a call, and what takes less", 88)
+      let counts_what = if w.unit == "" then "cycles a call" else w.unit
+      Columns.put(&p.room, &p.text, p.room.joined([counts_what, ", and what takes less"]), 88)
       for head in stack([names[0], names[1], "", "chance"]) { cell(&p, head, 11) }
       p.write("\n")
     }
@@ -319,7 +337,9 @@ positional fn say(p: &Excerpts.Page, w: &Work, all: [Question], runs: u32, share
   p.write_number(counts[3])
   p.write(".\n")
   p.write_number(counts[1])
-  p.write(" differ by less than 0.9 cycles or a hundredth, and for ")
+  p.write(" differ by less than 0.9 ")
+  p.write(if w.unit == "" then "cycles" else w.unit)
+  p.write(" or a hundredth, and for ")
   p.write_number(counts[0])
   p.write(" it can be chance.\nOf those that differ no more than ")
   p.write_number(share / 10)
@@ -381,7 +401,7 @@ example {
   let w = stack(Work)
   for run in 0..u32(length(runs_of)) {
     let r = stack(Json.Reader(text = runs_of[run]))
-    w.take(&room, &r, 0, run)
+    w.take(&room, &r, 0)
   }
   let all = w.judged(&room, 3, 0.05)
   length(all) == 4 and w.is_decisions and not w.is_rows and not room.short
@@ -407,7 +427,7 @@ example {
   for side in 0..2u32 {
     for run in 0..2u32 {
       let r = stack(Json.Reader(text = row))
-      w.take(&room, &r, side, run)
+      w.take(&room, &r, side)
     }
   }
   w.is_rows and not w.is_decisions and w.names.texts.count == 2 and w.readings.count == 8
@@ -415,5 +435,23 @@ example {
   length(all) == 2 and all[0].first == raw(fixed64(10.5)) and all[0].chance == 1 and all[1].first == raw(fixed64(16))
   w.names.text(all[1].number) == "A.b usual, waiting"
   let bad = stack(Json.Reader(text = "{\"name\":7}"))
-  not w.take(&room, &bad, 0, 0)
+  not w.take(&room, &bad, 0)
+}
+
+// A file with several lines of a row has as many runs, and a row that a file lacks lacks it there.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 60000]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let w = stack(Work)
+  let one: [u8] = "{\"name\":\"link\",\"unit\":\"seconds\",\"sides\":[{\"alone\":{\"middle\":7,\"empty\":0}}]}\n"
+  let other: [u8] = "{\"name\":\"check\",\"sides\":[{\"alone\":{\"middle\":3,\"empty\":0}}]}\n"
+  for side in 0..2u32 {
+    let r = stack(Json.Reader(text = room.joined([one, other, one])))
+    w.take(&room, &r, side)
+  }
+  w.runs[0] == 2 and w.runs[1] == 2 and w.unit == "seconds"
+  let all = w.judged(&room, 2, 0.05)
+  length(all) == 2 and all[0].is_whole and not all[1].is_whole
 }

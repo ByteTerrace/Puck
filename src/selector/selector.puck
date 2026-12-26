@@ -7,6 +7,10 @@
 ///
 /// Launches the game from the selector's directory and the record's server unless overridden.
 ///
+///     selector <file>.replay
+///
+/// Launches the same game to show a replay (`spec/input.md` §10), also for a player who drops the file on the program.
+///
 ///     selector install <store> <server> <channel> <digest>
 ///
 /// Performs an initial install from a pinned launcher digest.
@@ -76,6 +80,11 @@ fn run_stub(trial: bool, program: [u8; 32], name: [u8; 32]) -> u32? {
   put(&w, Cas.root())
   if Terminal.given(index = 2) { put(&w, ChannelDownloads.server()) }
   if trial { put(&w, "--trial") }
+  let replay = replay_file(stack([u8; 1024]))
+  if replay != "" {
+    put(&w, "--replay")
+    put(&w, replay)
+  }
   // Guards against another selector promoting between this read and the child's own read.
   put(&w, "--selected")
   w.write_hex(name)
@@ -108,10 +117,17 @@ entry(start: ptr) -> u32 {
   return code
 }
 
+// The replay that is to be shown, if the first argument is the name of such a file.
+positional fn replay_file(to: &[u8; 1024]) -> [u8] {
+  if not Terminal.given(index = 1) or Terminal.given(index = 2) { return "" }
+  let first = Terminal.argument(index = 1, to = to) else { return "" }
+  return if Texts.ends_with(text = first, end = ".replay") then first else ""
+}
+
 fn begin() -> u32 {
   let store = stack([u8; 1024])
-  // With no arguments, use the selector's own directory as the store and the record's server.
-  if not Terminal.given(index = 1) {
+  // With no arguments, use the selector's own directory as the store and the record's server. A replay plays there too.
+  if not Terminal.given(index = 1) or replay_file(store) != "" {
     let own = own_directory(to = store) else {
       return refused(text = "refused: the selector cannot find its own directory")
     }

@@ -417,7 +417,7 @@ class Player {
     this.files = files;
     this.root = '/out/run/' + name;
     this.shows = shows;
-    if (shows) files.listeners.push(all => kept.write(all.filter(([path]) => !is_passing(path))));
+    if (shows && !asks.has('replay')) files.listeners.push(all => kept.write(all.filter(([path]) => !is_passing(path))));
   }
 
   start(words) {
@@ -606,11 +606,15 @@ async function start() {
     at('data').hidden = !names.length;
     const own = player = new Player(name, files, true);
     // A save of an older release goes over to this one by way of its sources, and so does one that an author changed.
-    const is_changed = [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`)), seed = asks.get('seed');
-    if (seed) await author('--fresh', '--seed', seed);
-    else if ((saved.length && is_new) || is_changed) await author();
+    // A replay plays apart from the world that the browser keeps, and leaves that as it is.
+    const replay = asks.get('replay');
+    const is_changed = !replay && [...edits.keys()].some(path => path.startsWith(`/worlds/${folder}/`)), seed = asks.get('seed');
+    if (seed && !replay) await author('--fresh', '--seed', seed);
+    else if (!replay && ((saved.length && is_new) || is_changed)) await author();
     else {
-      const words = ['run', `/out/run/${name}`, '--follow', ...(asks.has('network') ? ['--network'] : [])];
+      const how = replay ? ['--replay', `${root}replays/${replay}.replay`]
+        : ['--follow', ...(asks.has('network') ? ['--network'] : [])];
+      const words = ['run', `/out/run/${name}`, ...how];
       // A world that ends by itself can be played again.
       player.start(words).then(async () => {
         if (mine !== turn || own.stopped || session) return;

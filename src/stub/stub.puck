@@ -6,13 +6,14 @@
 ///
 ///     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
 ///       [--end low] [--owner <bond>]
-///       [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+///       [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 ///
 /// Launches installed worlds using the record's server unless overridden. --ticks and --frames end the run after so
-/// many, taken as fast as they come. --cores limits the cores that a tick uses. --play replays a family from a
-/// recording with optional scheduled switches and checkpoint resume. --owner has the worlds saved and the run ended
-/// when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher digest)
-/// and --trial for staged trial runs.
+/// many, taken as fast as they come. --cores limits the cores that a tick uses. --replay plays a replay
+/// (`spec/input.md` §10): a text plays all of its worlds, and one in bytes a world alone, with optional scheduled
+/// switches and checkpoint resume. A replay in the store can go by its digest. --owner has the worlds saved and the run
+/// ended when the program that started this one is gone ([Os.follow_owner]). The selector adds --selected (launcher
+/// digest) and --trial for staged trial runs.
 ///
 ///     puck first <store> <server> <channel> <own digest>
 ///
@@ -50,6 +51,7 @@ enum Exit: u32 { good = 0 refused = 1 restart = 2 elsewhere = 3 unshown = 4 unfi
 struct Asked {
   server: [u8; 64] selected: [u8; 32] flags: u32 ticks: u64 frames: u64 cores: u32 owner: u64
   played: u32 in 0..=16 plays: [Replays.Play; 16]
+  replay: [u8; 32]     // The digest of a text that plays all worlds.
 }
 
 // The flag of an Asked that --trial sets, beside those of [Boots].
@@ -83,7 +85,7 @@ fn usage() -> u32 {
     text = """
     puck run <store> [<server>] [--record] [--follow] [--network] [--beside] [--ticks <n>] [--frames <n>] [--cores <k>]
       [--end low] [--owner <bond>]
-      [--play <family> <recording> [--switch <tick> <plan>]... [--from <checkpoint>]]...
+      [--replay <file> [--switch <tick> <plan>]... [--from <checkpoint>]]...
 
     """,
   )
@@ -118,7 +120,7 @@ fn read_asked(to: &Asked) -> bool {
     let word = Terminal.argument(index = i, to = words) else { return false }
     let at = i
     wrap(i += 1)
-    let flag = if word == "--record" then Boots.recording
+    let flag = if word == "--record" then Boots.records
         else if word == "--follow" then Boots.following
         else if word == "--network" then Boots.networked
         else if word == "--beside" then Boots.beside
@@ -135,13 +137,12 @@ fn read_asked(to: &Asked) -> bool {
     }
     let value = Terminal.argument(index = i, to = values) else { return false }
     wrap(i += 1)
-    let play = word == "--play"
-    if play or word == "--switch" {
+    if word == "--replay" {
+      if not add_play(path = value, to = &to) { return false }
+    } else if word == "--switch" {
       let name = Terminal.argument(index = i, to = names) else { return false }
       wrap(i += 1)
-      let good = if play then add_play(family = value, recording = name, to = &to)
-          else add_switch(tick = value, plan = name, to = &to)
-      if not good { return false }
+      if not add_switch(tick = value, plan = name, to = &to) { return false }
     } else if not set_option(word = word, value = value, to = &to) {
       return false
     }
@@ -149,17 +150,41 @@ fn read_asked(to: &Asked) -> bool {
   return to.flags & trying == 0 or not Views.is_zero(of = to.selected)
 }
 
-fn add_play(family: [u8], recording: [u8], to: &Asked) -> bool {
+fn add_play(path: [u8], to: &Asked) -> bool {
   let at = to.played
-  if at >= 16 or length(family) == 0 or length(family) > 64 { return false }
-  let play = &to.plays[at]
-  Views.copy(to = play.family, from = family)
-  if Replays.has_family(plays = &to.plays[0..at], family = play.family) { return false }
+  if at >= 16 or length(path) == 0 or length(path) > 1023 { return false }
+  Views.copy(to = to.plays[at].path, from = path)
   to.played = at + 1
-  return Texts.read_hex(text = recording, to = play.recording)
+  return true
 }
 
-// Adds a switch to the last --play. The ticks have to rise.
+// Reads the replays. Those in bytes stay in [asked.plays]. A text plays all worlds, so it is the only replay then.
+fn open_replays(asked: &Asked) -> bool {
+  for i in 0..asked.played {
+    let play = &asked.plays[i]
+    match play.open() {
+      none { return false }
+      bytes {
+        if not Replays.has_family(plays = &asked.plays[0..i], family = play.family) { continue }
+        Terminal.say(text = "refused: two replays are of worlds of one family\n")
+        return false
+      }
+      text {
+        if asked.played != 1 or play.switches != 0 or not Views.is_zero(of = play.from) {
+          Terminal.say(
+            text = "refused: a replay as a text plays all worlds from their first tick, so nothing goes beside it\n",
+          )
+          return false
+        }
+        asked.replay = play.replay
+      }
+    }
+  }
+  if not Views.is_zero(of = asked.replay) { asked.played = 0 }
+  return true
+}
+
+// Adds a switch to the last --replay. The ticks have to rise.
 fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   let play = &to.plays[wrap(to.played - 1)] else { return false }
   let k = play.switches
@@ -170,7 +195,7 @@ fn add_switch(tick: [u8], plan: [u8], to: &Asked) -> bool {
   return Texts.read_hex(text = plan, to = next.plan)
 }
 
-// Takes an option with one value. Each but --end is taken once, --from once for each --play.
+// Takes an option with one value. Each but --end is taken once, --from once for each --replay.
 fn set_option(word: [u8], value: [u8], to: &Asked) -> bool {
   if word == "--selected" { return Views.is_zero(of = to.selected) and read_name(text = value, to = to.selected) }
   if word == "--end" and value == "low" {
@@ -205,6 +230,7 @@ fn read_name(text: [u8], to: &[u8; 32]) -> bool {
 // Launch parameters and world rows assembled for the boot record, in pages of its own.
 struct Launch {
   flags: u32 ticks: u64 frames: u64 reason: u32 sequence: u64 manifest: [u8; 32] node: [u8; 32]
+  replay: [u8; 32]
   worlds: u32 in 0..=Boots.worlds_most rows: [Boots.Entry; Boots.worlds_most]
   order: [u32 in 0..Boots.worlds_most; Boots.worlds_most]      // The rows as the boot record has them.
 }
@@ -284,10 +310,28 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
     return .refused
   }
   // Validate replays before modifying the index.
+  let follows = asked.flags & Boots.following != 0
+  if not open_replays(asked = &asked) {
+    Terminal.explain(text = no_replay)
+    return .refused
+  }
+  l.replay = asked.replay
+  if not Views.is_zero(of = l.replay) and not follows {
+    // Somebody watches it. The worlds that are played here, and their saves, have nothing to do with it.
+    l.worlds = Replays.worlds(text = text, name = l.replay, to = &l.rows)
+    if l.worlds == 0 {
+      Terminal.explain(text = no_replay)
+      return .refused
+    }
+    l.flags = l.flags | Boots.apart
+    l.reason = if asked.flags & trying != 0 then 2 else 1
+    l.sort_rows()
+    return .good
+  }
   let plays = &asked.plays[0..asked.played]
   for i in 0..asked.played {
-    if not Replays.world(text = text, play = &asked.plays[i], to = &l.rows[i]) {
-      Terminal.explain(text = "That recording cannot be played here.\n")
+    if not Replays.world(text = text, play = &asked.plays[i], followed = follows, to = &l.rows[i]) {
+      Terminal.explain(text = no_replay)
       return .refused
     }
   }
@@ -301,12 +345,19 @@ fn prepare(l: &Launch, asked: &Asked, text: [u8]) -> Exit {
   if not l.take_saves(played = asked.played, text = text, plays = &plays) { return .refused }
   let resumes = any(for i in 0..l.worlds { not Views.is_zero(of = l.rows[i].newer) })
   l.reason = if asked.flags & trying != 0 or resumes then 2 else 1
+  l.sort_rows()
+  return .good
+}
+
+const no_replay: [u8] = "That replay cannot be played here.\n"
+
+// The boot record has its worlds by their names.
+fn sort_rows(l: &Launch) {
   for i in 0..l.worlds { l.order[i] = i }
   let spare = stack([u32 in 0..Boots.worlds_most; Boots.worlds_most])
   Sorts.sort(items = &l.order[0..l.worlds], room = spare, less = (a, b) {
     l.rows[a].identity.is_less(&l.rows[b].identity)
   })
-  return .good
 }
 
 // Appends a row for the world of, or logs that the node has no place for it.
@@ -438,6 +489,7 @@ fn boot(l: &Launch, plays: &[Replays.Play; 16], ordinal: u32) -> ptr {
   b.flags = l.flags
   b.ticks = l.ticks
   b.frames = l.frames
+  b.replay = l.replay
   for i in 0..count {
     let row = &l.rows[l.order[i]]
     let entry = &b.entries()[i] else { break }
@@ -482,6 +534,8 @@ fn read_data(to: &[Boots.Given; Boots.given_most]) -> u32 in 0..=Boots.given_mos
 // execution (Host.swap_end), and only then unmaps the previous plan.
 fn run_node(l: &Launch, plays: &[Replays.Play; 16]) -> u32 {
   let host = Host.table(directory = address(Cas.root()))
+  // The node runs its ticks on this thread, and gets others for the rest.
+  Os.name_thread(name = "ticks")
   if host == null { return refused(text = "refused: the HostTable's pages\n", plain = Terminal.no_memory) }
   // Reserve the first plan's arena for process lifetime; swapped plans reuse it (`spec/abi.md` §6).
   var arena = null

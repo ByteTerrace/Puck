@@ -1,0 +1,586 @@
+/// `puckc replay`: checks a replay that people write, and writes one in bytes as people read it (`spec/input.md` §10).
+///
+/// The bytes have what each seat got in each tick. This says of it what the players did, plays that again with the code
+/// that the node hears devices with, and compares. Where a seat then gets something else, the text has its bytes.
+raw module Replaying
+import Building
+import Blueprints
+import Controls
+import Devices
+import GamepadModels
+import Gamepads
+import Identities
+import Lists
+import Paths
+import Pens
+import PlayerDevices
+import Readers
+import ReplayedDevices
+import ReplayFiles
+import Running
+import Sessions
+import Shell
+import TextInput
+import Texts
+import Views
+import Workspace
+
+const people: u32 = ReplayFiles.gamepads_most
+const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
+const every_device: [u8; 32] = layout(PlayerDevices.State)
+const words: [u8; 32] = layout(TextInput.Text)
+
+// Who has a place of a seat.
+struct Place { seat: u32 place: u32 person: u32 in 0..people }
+
+// What the text has said so far, and what comes of it.
+struct Writing {
+  seats: [Blueprints.Seat]
+  rate: u32
+  family: [u8]
+  text: Lists.List(u8)
+  places: Lists.List(Place)
+  gamepads: [Gamepads.Gamepad; people]
+  devices: [PlayerDevices.State; people]
+  is_there: [bool; people]
+  turns: [fixed64x3; people]       // How fast each turns.
+  models: [[u8]; people]           // What each holds, which a world hears of once somebody uses it.
+  ring: Devices.Ring
+  heard: Devices.Connected
+  replay: ReplayedDevices.Replay
+}
+
+// A seat that gets something else than what its players do comes to, by its tick.
+struct Apart { tick: u64 seat: u32 bytes: [u8] }
+
+/// `puckc replay`.
+export positional fn replay(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
+  var out: [u8] = ""
+  var file: [u8] = ""
+  var at: u64 = 0
+  while at < length(given) bound 4096 {
+    let word = given[at].text
+    at += 1
+    if word == "--out" {
+      out = (given[at] else Shell.Path()).text
+      at += 1
+      if out == "" { return refuse("`--out` takes a file", "", "") }
+    } else if file == "" and (word[0..2] else "") != "--" {
+      file = word
+    } else {
+      return refuse("`replay` takes a file and `--out`, and not `", word, "`")
+    }
+  }
+  if file == "" { return refuse("name the file of a replay", "", "") }
+  let bytes = m.read(file) else { return Workspace.cannot(&m, "read", file) }
+  if not Identities.is_replay(bytes = bytes) {
+    let head = stack(ReplayFiles.Head)
+    if not Running.is_right(&m, file, bytes, &head) { return 1 }
+    let r = stack(ReplayFiles.Reader)
+    let _ = r.check(bytes, stack(ReplayFiles.Head))
+    Shell.say(m.room.joined([m.shown(file), " is right: ", m.room.decimal(r.last_tick()), " ticks of"]))
+    for i in 0..head.count {
+      Shell.say(if i == 0 then " " else ", ")
+      Shell.say(head.worlds[i])
+    }
+    Shell.say(m.room.joined([" with the seed ", head.seed, if r.has_end() then "\n" else ", and no `end`\n"]))
+    return 0
+  }
+  let text = printed(&m, file, bytes) else { return 1 }
+  if out == "" {
+    Shell.say(text)
+    return 0
+  }
+  return if m.write(out, text, false) then 0 else Workspace.cannot(&m, "write", out)
+}
+
+positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
+  return Workspace.refuse(first = first, second = second, third = third)
+}
+
+// The replay [bytes] of the file [path] as a text, or `none` once it said why there is none. The plan of its world lies
+// in the store that has the file, or the one lies there that the store plays now.
+positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
+  let head = &Identities.ReplayHead(address(bytes))
+  let family = m.room.copy(Identities.family(of = &head.identity))
+  if head.identity.is_started() {
+    let _ = refuse("a question started `", family, "`, and a text plays worlds that run by themselves")
+    return none
+  }
+  let root = m.room.joined([Paths.folder_of(Paths.folder_of(m.whole(path)))])
+  let objects = m.room.joined([root, "/objects"])
+  let made = m.room.hex(head.rules)
+  let plan = stack([u8; 32])
+  Identities.plan_of(rules = head.rules, out = plan)
+  var digest = m.room.hex(plan)
+  if Building.lacking(&m, digest, objects) != "" {
+    let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, "/edit"])) else ""))
+    while length(lines.rest) > 0 bound greatest(u32) {
+      let line = lines.read_part('\n')
+      if Texts.nth_part(line, ' ', 0) == family { digest = Texts.nth_part(line, ' ', 1) }
+    }
+  }
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) or not Building.accept(&m, &s, family, digest, objects) {
+    s.close()
+    let _ = refuse(
+      "the plan of the world is not in the store beside the replay; `puckc run <path> --fresh --replay ",
+      path,
+      "` puts both into one",
+    )
+    return none
+  }
+  let text = written(&m, &s, &head, made, bytes[size(Identities.ReplayHead)..] else "")
+  s.close()
+  if text == "" {
+    let _ = refuse("the replay does not fit the plan of `", family, "`")
+    return none
+  }
+  return text
+}
+
+// The text, or nothing if the ticks do not fit the plan.
+
+positional fn written(
+  m: &Shell.Shell,
+  s: &Sessions.Session,
+  head: &Identities.ReplayHead,
+  made: [u8],
+  ticks: [u8],
+) -> [u8] {
+  let running = &s.running.used()[0] else { return "" }
+  let room: &[u64] = m.room.zeros(size(Writing) / 8 + 1)
+  let w = &view_from_pointer(&[Writing], address(room), 1)[0]
+  w.seats = running.plan.seats
+  w.rate = running.plan.rate
+  w.family = m.room.copy(running.plan.family)
+  let seed = m.room.hex(head.identity.nonce)
+  var digits = length(seed)
+  while digits > 1 bound 32 {
+    if seed[digits - 1] != '0' { break }
+    digits -= 1
+  }
+  m.room.push_all(
+    &w.text,
+    m.room.joined(["world ", w.family, "\nseed ", seed[0..digits], "\nrules ", w.family, " ", made, "\n"]),
+  )
+  let begins = w.text.count
+  find_models(&m, &w, ticks)
+  w.places = Lists.List(memory = [])
+  let is_whole = write_all(&m, &w, ticks, stack(Lists.List(Apart)).used())
+  if not is_whole { return "" }
+  // What the players do says most of it. The rest goes in as bytes.
+  let apart = stack(Lists.List(Apart))
+  compare(&m, &w, ticks, &apart)
+  if apart.count == 0 { return w.text.used() }
+  let all: [u8] = w.text.used()
+  let first = m.room.copy(all[0..begins] else "")
+  let again = stack(Lists.List(u8))
+  m.room.push_all(&again, first)
+  w.text = again
+  w.places = Lists.List(memory = [])
+  for k in 0..people {
+    w.gamepads[k] = Gamepads.Gamepad()
+    w.devices[k] = PlayerDevices.State()
+    w.is_there[k] = false
+    w.turns[k] = fixed64x3(0)
+  }
+  let _ = write_all(&m, &w, ticks, apart.used())
+  return w.text.used()
+}
+
+// Two lists of a tick.
+struct Tick { number: u64 players: Readers.Reader commands: Readers.Reader }
+positional fn next_tick(r: &Readers.Reader, to: &Tick) -> bool {
+  if length(r.rest) == 0 { return false }
+  to.number = r.long()
+  let _ = r.byte()
+  Identities.skip_lists(r = &r, from = 0, to = 1)
+  to.players.open(r.rest)
+  Identities.skip_lists(r = &r, from = 1, to = 2)
+  to.commands.open(r.rest)
+  Identities.skip_lists(r = &r, from = 2, to = Identities.tick_lists)
+  return not r.cut
+}
+
+// Notes who got a place with the players in [r] or lost one.
+positional fn move_players(m: &Shell.Shell, w: &Writing, r: &Readers.Reader) {
+  for i in 0..Readers.half(r = &r) {
+    let seat = r.half()
+    let place = r.word()
+    let mark = r.long()
+    if let k = first_position(for it in w.places.used() where it.seat == seat and it.place == place) {
+      let _ = w.places.remove(k)
+    }
+    if mark == 0 { continue }
+    m.room.push(&w.places, Place(seat = seat, place = place, person = u32((mark - 1) % 256 % people)))
+  }
+}
+
+// The bytes that the seat [nth] gets by the commands in [from], or zeros where they say nothing of it.
+positional fn command_of(m: &Shell.Shell, from: Readers.Reader, nth: u32, bytes: u64) -> [u8] {
+  let r = stack(from)
+  for i in 0..Readers.half(r = &r) {
+    let seat = r.half()
+    let command = r.string()
+    if seat == nth { return command }
+  }
+  let nothing: &[u8] = m.room.zeros(bytes)
+  return nothing
+}
+
+positional fn is(seat: Blueprints.Seat, record: [u8; 32]) -> bool { return seat.record == record[..] }
+
+// Where in the bytes of a seat the record of a place lies, and whether it says that a device is there.
+struct Held { bytes: [u8] here: bool }
+positional fn held(command: [u8], places: u32, place: u32, bytes: u64) -> Held {
+  if places == 0 { return Held(bytes = command, here = true) }
+  let step = length(command) / places
+  let own = command[place * step..][0..step] else { return Held(bytes = "", here = false) }
+  if step < bytes { return Held(bytes = "", here = false) }
+  return Held(bytes = own[step - bytes..], here = (own[0] else 0) != 0)
+}
+
+// ---- Lines
+
+positional fn line(m: &Shell.Shell, w: &Writing, tick: u64, parts: [[u8]]) { line_at(&m, &w, tick, 0, parts) }
+positional fn line_at(m: &Shell.Shell, w: &Writing, tick: u64, after: u32, parts: [[u8]]) {
+  m.room.push_number(&w.text, tick)
+  if after != 0 {
+    m.room.push(&w.text, '+')
+    m.room.push_number(&w.text, after)
+  }
+  for part in parts {
+    m.room.push(&w.text, ' ')
+    m.room.push_all(&w.text, part)
+  }
+  m.room.push(&w.text, '\n')
+}
+positional fn fraction(m: &Shell.Shell, value: fixed64) -> [u8] {
+  return m.room.copy(Texts.decimal_fixed64(value, stack([u8; Texts.longest_number])))
+}
+// The same to four places, for what a device measures.
+positional fn tidy(m: &Shell.Shell, value: fixed64) -> [u8] {
+  return m.room.copy(Texts.without_zeros(Texts.rounded_fixed64(value, 4, stack([u8; Texts.longest_number]))))
+}
+positional fn model_of(family: GamepadModels.Family) -> [u8] {
+  return match family {
+    dualsense { "dualsense" }
+    switch_pro { "switch" }
+    steam { "steam" }
+    triton { "triton" }
+    deck { "deck" }
+    else { "" }
+  }
+}
+positional fn whole(m: &Shell.Shell, value: i64) -> [u8] {
+  return m.room.copy(Texts.decimal(value, stack([u8; Texts.longest_number])))
+}
+
+// Looks up in all ticks which gamepad each player holds.
+positional fn find_models(m: &Shell.Shell, w: &Writing, ticks: [u8]) {
+  let r = stack(Readers.Reader)
+  r.open(ticks)
+  let one = stack(Tick)
+  let bytes = size(PlayerDevices.State)
+  while next_tick(&r, &one) bound greatest(u32) {
+    move_players(&m, &w, &one.players)
+    for of in w.places.used() {
+      if w.models[of.person] != "" { continue }
+      let seat = w.seats[of.seat] else { continue }
+      if not is(seat, every_device) { continue }
+      let command = command_of(&m, one.commands, of.seat, 0)
+      let own = held(command, seat.places, of.place, bytes)
+      if length(own.bytes) == bytes and own.here {
+        w.models[of.person] = model_of(PlayerDevices.State(address(own.bytes)).took)
+      }
+    }
+  }
+}
+
+// Writes all ticks, and with [apart] what only bytes can say.
+positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart]) -> bool {
+  let r = stack(Readers.Reader)
+  r.open(ticks)
+  let one = stack(Tick)
+  var next: u64 = 0
+  while next_tick(&r, &one) bound greatest(u32) {
+    while next < length(apart) bound greatest(u32) {
+      if apart[next].tick > one.number { break }
+      line(&m, &w, one.number, ["seat", w.family, whole(&m, apart[next].seat), m.room.hex(apart[next].bytes)])
+      next += 1
+    }
+    move_players(&m, &w, &one.players)
+    let seats = w.seats
+    for nth in 0..u32(min(length(seats), 65535)) {
+      let seat = seats[nth]
+      let is_gamepad = is(seat, gamepad)
+      if is(seat, words) {
+        let command = command_of(&m, one.commands, nth, size(TextInput.Text))
+        if length(command) != size(TextInput.Text) { continue }
+        let typed = TextInput.typed(text = TextInput.Text(address(command)))
+        if typed != "" and all(for c in typed { c >= ' ' }) { line(&m, &w, one.number, ["text", typed]) }
+        continue
+      }
+      if not is_gamepad and not is(seat, every_device) { continue }
+      let bytes = if is_gamepad then size(Gamepads.Gamepad) else size(PlayerDevices.State)
+      for of in w.places.used() {
+        if of.seat != nth { continue }
+        let command = command_of(&m, one.commands, nth, bytes * max(seat.places, 1))
+        let own = held(command, seat.places, of.place, bytes)
+        if length(own.bytes) != bytes and own.here { return false }
+        write_player(&m, &w, one.number, of.person, own, is_gamepad)
+      }
+    }
+  }
+  line(&m, &w, max(one.number, 1), ["end"])
+  return length(r.rest) == 0
+}
+
+positional fn write_player(
+  m: &Shell.Shell,
+  w: &Writing,
+  tick: u64,
+  person: u32 in 0..people,
+  own: Held,
+  is_gamepad: bool,
+) {
+  let name = whole(&m, person + 1)
+  if not own.here {
+    if w.is_there[person] { line(&m, &w, tick, ["leave", name]) }
+    w.is_there[person] = false
+    w.gamepads[person] = Gamepads.Gamepad()
+    return
+  }
+  let devices = stack(PlayerDevices.State)
+  if is_gamepad {
+    devices.gamepad = Gamepads.Gamepad(address(own.bytes))
+  } else {
+    devices = PlayerDevices.State(address(own.bytes))
+  }
+  // The keyboard alone gives a player no gamepad, but for one whose world knows of nothing else.
+  let by_keys = devices.took == .none or devices.took == .keys or devices.took == .touch
+  let has_gamepad = is_gamepad
+      or person != 0
+      or not by_keys
+      or devices.power != .unknown
+      or devices.motion != PlayerDevices.Motion()
+      or devices.gamepad != Gamepads.Gamepad()
+  if has_gamepad and not w.is_there[person] {
+    w.is_there[person] = true
+    // A world that sees all of a device sees also what only the model says: how it is held, and its battery.
+    let model = if is_gamepad then "" else w.models[person]
+    if model == "" { line(&m, &w, tick, ["gamepad", name]) } else { line(&m, &w, tick, ["gamepad", name, model]) }
+  }
+  let turned = devices.motion.turned * w.rate
+  let turns = w.turns[person]
+  let far = abs(turned - turns)
+  if not is_gamepad and max(far.x, far.y, far.z) > 0.004 + max(abs(turns.x), abs(turns.y), abs(turns.z)) * 0.3 {
+    let x = clamp(turned.x, -5, 5)
+    let y = clamp(turned.y, -5, 5)
+    let z = clamp(turned.z, -5, 5)
+    w.turns[person] = (x, y, z)
+    line(&m, &w, tick, ["turn", name, tidy(&m, x), tidy(&m, y), tidy(&m, z)])
+  }
+  if has_gamepad {
+    // A trigger that counts as pressed from this tick on is told with its time.
+    let before = stack(w.gamepads[person])
+    let later = triggers_in(devices)
+    if later & .left_trigger != .none { before.left_trigger = devices.gamepad.left_trigger }
+    if later & .right_trigger != .none { before.right_trigger = devices.gamepad.right_trigger }
+    write_gamepad(&m, &w, tick, name, before, devices.gamepad, is_gamepad)
+  }
+  w.gamepads[person] = devices.gamepad
+  if is_gamepad { return }
+  if person == 0 { write_desk(&m, &w, tick, w.devices[0], devices) }
+  write_presses(&m, &w, tick, name, devices)
+  w.devices[person] = devices
+}
+
+const pulled: Gamepads.Buttons = .left_trigger | .right_trigger
+
+// The triggers among the presses of a tick.
+positional fn triggers_in(now: PlayerDevices.State) -> Gamepads.Buttons {
+  var some: Gamepads.Buttons = .none
+  for nth in 0u32..PlayerDevices.presses_most {
+    let one = PlayerDevices.press(devices = now, nth = nth) else { break }
+    if one.control == Controls.first_button + 8 { some = some | .left_trigger }
+    if one.control == Controls.first_button + 9 { some = some | .right_trigger }
+  }
+  return some
+}
+
+// Says how a gamepad goes from what it was [before] to [now]. With [all] also which buttons went down. Else that is
+// told with its time.
+positional fn write_gamepad(
+  m: &Shell.Shell,
+  w: &Writing,
+  tick: u64,
+  name: [u8],
+  before: Gamepads.Gamepad,
+  now: Gamepads.Gamepad,
+  all: bool,
+) {
+  let ups = before.buttons & (~now.buttons | now.pressed) & ~pulled
+  if ups != .none { line(&m, &w, tick, ["release", name, buttons(&m, ups)]) }
+  if before.left_trigger != now.left_trigger {
+    line(&m, &w, tick, ["trigger", name, "left", fraction(&m, now.left_trigger)])
+  }
+  if before.right_trigger != now.right_trigger {
+    line(&m, &w, tick, ["trigger", name, "right", fraction(&m, now.right_trigger)])
+  }
+  if all {
+    let downs = (now.pressed | (now.buttons & ~before.buttons)) & ~pulled
+    if downs != .none { line(&m, &w, tick, ["press", name, buttons(&m, downs)]) }
+    if downs & ~now.buttons != .none { line(&m, &w, tick, ["release", name, buttons(&m, downs & ~now.buttons)]) }
+  }
+  if before.left_stick != now.left_stick {
+    line(&m, &w, tick, ["stick", name, "left", fraction(&m, now.left_stick.x), fraction(&m, now.left_stick.y)])
+  }
+  if before.right_stick != now.right_stick {
+    line(&m, &w, tick, ["stick", name, "right", fraction(&m, now.right_stick.x), fraction(&m, now.right_stick.y)])
+  }
+}
+
+positional fn buttons(m: &Shell.Shell, some: Gamepads.Buttons) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for nth in 0u32..32 {
+    if (u32(some) >> nth) & 1 == 0 { continue }
+    if all.count != 0 { m.room.push(&all, ' ') }
+    m.room.push_all(&all, ReplayFiles.button_name(nth))
+  }
+  return all.used()
+}
+
+// The keyboard and the mouse, but for what went down.
+positional fn write_desk(
+  m: &Shell.Shell,
+  w: &Writing,
+  tick: u64,
+  before: PlayerDevices.State,
+  now: PlayerDevices.State,
+) {
+  for key in 1u32..256 {
+    let was = PlayerDevices.is_down(devices = before, key = key)
+    let stays = PlayerDevices.is_down(devices = now, key = key)
+        and not PlayerDevices.is_struck(devices = now, key = key)
+    if was and not stays { line(&m, &w, tick, ["key", key_name(&m, key), "up"]) }
+  }
+  for nth in 0u32..5 {
+    let bit = 1u32 << nth
+    if before.buttons & bit != 0 and (now.buttons & bit == 0 or now.clicked & bit != 0) {
+      line(&m, &w, tick, ["click", ReplayFiles.click_name(nth), "up"])
+    }
+  }
+  if now.moved.x != 0 or now.moved.y != 0 {
+    line(&m, &w, tick, ["mouse", whole(&m, now.moved.x), whole(&m, now.moved.y)])
+  }
+  if now.wheel != 0 or now.wheel_across != 0 {
+    let up: fixed64 = fixed64(clamp(now.wheel, -24000, 24000)) / 120
+    let across: fixed64 = fixed64(clamp(now.wheel_across, -24000, 24000)) / 120
+    line(&m, &w, tick, ["wheel", fraction(&m, up), fraction(&m, across)])
+  }
+}
+
+positional fn key_name(m: &Shell.Shell, key: u32) -> [u8] {
+  let name = Controls.name(key)
+  return if name == "" then whole(&m, key) else name
+}
+
+// What went down, each with its time in the tick.
+positional fn write_presses(m: &Shell.Shell, w: &Writing, tick: u64, name: [u8], now: PlayerDevices.State) {
+  let span = ReplayedDevices.end_of(tick, w.rate) - ReplayedDevices.end_of(sat(tick - 1), w.rate) else 0
+  var last: u32 = 0
+  for nth in 0u32..PlayerDevices.presses_most {
+    let bits = if nth < 4 then now.presses[nth & 3] else now.presses_more[nth & 3]
+    if bits == 0 { break }
+    let control = bits & 511
+    last = max(last, u32(min((u64(bits >> 16) * min(span, 1000000) + 65535) / 65536, 999999)))
+    if control < Controls.keys_end {
+      line_at(&m, &w, tick, last, ["key", key_name(&m, control), "down"])
+      if not PlayerDevices.is_down(devices = now, key = control) {
+        line_at(&m, &w, tick, last, ["key", key_name(&m, control), "up"])
+      }
+    } else if control >= Controls.first_click and control < Controls.first_click + 5 {
+      let button = control - Controls.first_click
+      line_at(&m, &w, tick, last, ["click", ReplayFiles.click_name(button), "down"])
+      if now.buttons & (1u32 << button) == 0 {
+        line_at(&m, &w, tick, last, ["click", ReplayFiles.click_name(button), "up"])
+      }
+    } else if control >= Controls.first_button and control < Controls.first_button + 32 {
+      let button = Gamepads.Buttons(1u32 << (control - Controls.first_button))
+      if button & pulled != .none {
+        let is_left = button == .left_trigger
+        let far = if is_left then now.gamepad.left_trigger else now.gamepad.right_trigger
+        line_at(&m, &w, tick, last, ["trigger", name, if is_left then "left" else "right", fraction(&m, far)])
+        continue
+      }
+      line_at(&m, &w, tick, last, ["press", name, buttons(&m, button)])
+      if now.gamepad.buttons & button == .none { line_at(&m, &w, tick, last, ["release", name, buttons(&m, button)]) }
+    }
+  }
+}
+
+// ---- Compared
+
+// Plays the text again as the node does, and puts each seat behind [apart] that got something else in [ticks].
+positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.List(Apart)) {
+  w.places = Lists.List(memory = [])
+  w.ring.open(0)
+  w.heard.focus.bind_as_usual()
+  for k in 0u32..people { w.heard.entries[k].device = k + 1 }
+  if not w.replay.begin(w.text.used()) { return }
+  let r = stack(Readers.Reader)
+  r.open(ticks)
+  let one = stack(Tick)
+  while next_tick(&r, &one) bound greatest(u32) {
+    move_players(&m, &w, &one.players)
+    w.replay.play(&w.ring, one.number, w.rate)
+    let _ = w.ring.take(&w.heard)
+    let now = wrap(u32(ReplayedDevices.end_of(one.number, w.rate)))
+    for k in 0u32..people { let _ = w.heard.mine_of(player = k, now = now) }
+    let seats = w.seats
+    for nth in 0..u32(min(length(seats), 65535)) {
+      let given = command_of(&m, one.commands, nth, 0)
+      let is_same = if is(seats[nth], words) then gives_words(&m, &w, given) else gives(&m, &w, nth, given, now)
+      if is_same { continue }
+      // A seat that got nothing has no line of its own: its bytes are all zeros.
+      m.room.push(&apart, Apart(tick = one.number, seat = nth, bytes = given))
+    }
+  }
+}
+
+positional fn gives_words(m: &Shell.Shell, w: &Writing, given: [u8]) -> bool {
+  let made = stack(TextInput.Text)
+  if given == "" {
+    w.heard.forget_words()
+    return true
+  }
+  w.heard.words_of(words = &made)
+  return view_from_pointer([u8], address(made), size(TextInput.Text)) == given
+}
+
+positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u32) -> bool {
+  let seat = w.seats[nth] else { return true }
+  let is_gamepad = is(seat, gamepad)
+  if not is_gamepad and not is(seat, every_device) { return given == "" }
+  let bytes = if is_gamepad then size(Gamepads.Gamepad) else size(PlayerDevices.State)
+  var is_same = true
+  for of in w.places.used() {
+    if of.seat != nth { continue }
+    let none_given: &[u8] = m.room.zeros(bytes * max(seat.places, 1))
+    let nothing: [u8] = none_given
+    let own = held(if given == "" then nothing else given, seat.places, of.place, bytes)
+    let has = w.heard.has(player = of.person)
+    if seat.places != 0 and has != own.here { is_same = false }
+    let gamepad_now = stack(w.heard.gamepad_of(player = of.person, now = now, all = true))
+    // A world that asks how a gamepad is held has it in every tick.
+    let moves = not is_gamepad and own.here and PlayerDevices.State(address(own.bytes)).motion != PlayerDevices.Motion()
+    let devices_now = stack(w.heard.devices_of(player = of.person, now = now, moves = moves))
+    let made = if is_gamepad then view_from_pointer([u8], address(gamepad_now), bytes)
+        else view_from_pointer([u8], address(devices_now), bytes)
+    if own.here and made != own.bytes { is_same = false }
+    w.heard.rest(player = of.person, now = now)
+  }
+  return is_same
+}

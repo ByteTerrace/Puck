@@ -1386,8 +1386,16 @@ it [`frees`](../src/std/memory/memory.puck), as a
 [heap](../src/std/memory/heaps.puck) and a
 [buffer](../src/std/memory/buffers.puck) do. Whoever gives a source a `resize` says there that it frees, or that it
 `keeps` what lay there ([`E019`](../cases/refused/E019-a-silent-source.puck)). With an arena or a reserve they
-stay. A copy of a source, as a supply has it, does what the source does that it
-was made of ([`E019`](../cases/refused/E019-grown-in-a-supply.puck)), also where
+stay while the block grows. `room` with an old view ends it for any source,
+unless the new count is proved to be no smaller than the old one: what a shorter
+block gives back can be another one's at once
+([`E019`](../cases/refused/E019-shrunk-blocks.puck)). That ends each view of the
+block, also where only a part of it was handed over, and of the blocks that it
+grew from or that grew from it, since these can lie in one place. A call that
+gives a block back or shortens it does the same
+([`E019`](../cases/refused/E019-shrunk-by-a-call.puck)). Where there was no
+memory, the old view stays. A copy of a source, as a supply has it, does what the
+source does that it was made of ([`E019`](../cases/refused/E019-grown-in-a-supply.puck)), also where
 another function made it, if both lie in one struct
 ([`E019`](../cases/refused/E019-opened-elsewhere.puck)) or the caller hands over
 the supply itself. Nothing is refused behind a copy of a source that is not

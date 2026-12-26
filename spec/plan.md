@@ -72,7 +72,7 @@ A constant without a type stands there as two whole numbers in lowest terms, so 
 `0.3 + 0` give the same interface.
 
 Both [targets](abi.md#1-the-puck-abi) share import order, state layout,
-saves and recordings. [Instructions](../src/compiler/instructions.puck) says which has which.
+saves and replays. [Instructions](../src/compiler/instructions.puck) says which has which.
 Identical images need only ISA 1 in the code table.
 
 ## 2. The plan's bytes
@@ -301,7 +301,7 @@ clearing precede `call`. A pending `migrate` runs only on a layout change.
 The composer sets `before` to the predecessor plan digest. Equal arena digests
 allow a direct copy. Otherwise the plan needs a migration from the old arena.
 
-A sleeping world, save, boot schedule or recording can span several edits.
+A sleeping world, save, boot schedule or replay can span several edits.
 The worker follows `before` backwards to the newest plan that accepts the
 current arena, migrates a copy and repeats until it reaches the target.
 Intermediate plans never tick or answer. Their new instances run `begin`

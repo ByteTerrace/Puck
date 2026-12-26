@@ -463,6 +463,9 @@ positional fn count_lack(by: &Pages.System) { let _ = atomic_add(u64, address(by
 /// until [reset]. A new size of zero frees the block but reclaims space only at the mark. `room` uses this operation to
 /// resize views.
 ///
+/// What a block at the mark gives back belongs to the next one that is taken. So [Memory.Source.keeps] holds for a
+/// block that grows, and a view of a longer one is over when that shrinks.
+///
 /// A block from elsewhere, such as a `stack` array or another arena, moves here when it grows. Its owner keeps the old
 /// bytes, which stay as they are. An arena can do that because it never frees a block that it leaves. Bytes above the
 /// mark belong to nobody since the last [reset], so a block there is refused.

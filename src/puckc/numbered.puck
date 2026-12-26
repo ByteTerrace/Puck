@@ -120,7 +120,7 @@ positional fn compile(
   let w = stack(Images.Work)
   if not w.open(by = &m.system, system = Systems.own) { return false }
   w.begin(name)
-  w.add(&own, true, [])
+  w.add(&own, true, 0, [])
   let roots = stack(Lists.List([u8]))
   for f in own.functions.used() {
     // What leaves a type or a function open has no code of its own.

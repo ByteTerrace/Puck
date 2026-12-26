@@ -1,0 +1,21 @@
+/// A function has a list grow in a heap and runs a block behind that, twice in each turn of a loop. What the one call
+/// gave back counted as over while the block of the next one ran, and with it the new memory that this one had put into
+/// the list by then. So the list was refused as over (E019), although each call had left it whole.
+module GrownBehindABlock
+import Growable
+import Heaps
+import Lists
+import Memory
+
+fn put(to: &Lists.List(u32), item: u32, next: fn(x: u32) -> u32, from: &Memory.Source) -> bool {
+  if not Growable.push(to = &to, item = item, from = &from) { return false }
+  return next(x = item) > item
+}
+
+fn put_twice(to: &Lists.List(u32), times: u32 in 0..=100, from: &Heaps.Heap) -> u32 {
+  for i in 0..times {
+    let _ = put(to = &to, item = i, next = (x) { sat(x + 1) }, from = &from.source)
+    let _ = put(to = &to, item = i, next = (x) { sat(x + 2) }, from = &from.source)
+  }
+  return to.get(0) else 7
+}

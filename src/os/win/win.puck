@@ -487,8 +487,6 @@ fn time_now(s: &Block) -> u32 { return wrap(s.time + wrap(milliseconds(at = s.fn
 // Appends an event to the ring; returns false when no ring is active or the ring is full.
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
   if s.ring == null { return false }
-  // Where a text plays all devices, the window tells nothing but of itself.
-  if kind != .window and WinGamepads.is_played(s = &WinGamepads.State(address(s) + gamepads_at)) { return true }
   let time = s.time_now()
   return Devices.put(
     ring = &Devices.Ring(s.ring),
