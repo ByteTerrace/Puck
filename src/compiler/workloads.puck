@@ -9,6 +9,7 @@ import Checking
 import Costs
 import Drawn
 import Edited
+import Inliner
 import Interpreter
 import Lists
 import Memory
@@ -621,6 +622,7 @@ positional fn price(
   if is_done {
     let did = stack(Measured)
     let place = row_of(&m, text.used()) else nowhere
+    Inliner.end_early(&b.code, &b.made, &m)
     is_done = measure(&m, &r, place, &from, &did, r.zeros(0))
     if is_done and did.broken > 0 {
       b.close()
