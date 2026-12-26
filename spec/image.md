@@ -53,6 +53,8 @@ Windows registers sorted, disjoint `RUNTIME_FUNCTION` rows
 [frame](executables.md#1-the-image). A chained `UNWIND_INFO` holds RVAs too.
 Require `begin < end ≤ text size`. Rows and version-1 `UNWIND_INFO`
 are 4-aligned in const with at least four bytes per unwind header.
+The stub checks the rows and that each header has this room. What a header
+says is for the compiler to check, which reads the tables back.
 Linux uses frame pointers.
 
 When decoding an image, `host.map` returns the [stub's](../src/stub/pkm.puck)
@@ -113,7 +115,7 @@ Functions require a code entry and ordinal. Other kinds use the
 `PKM20` means plan or image bytes could not be verified or obtained. `PKM21` covers invalid plans and slot or
 ordinal mismatches. `PKM22` and `PKM23` distinguish interface and signature mismatches. `PKM24` rejects a raw image
 in a world plan. Status 100 means OS allocation, protection or registration failed, or the store refused a read.
-Status 101 means the code pool could not supply an extent (`BUD04`).
+Status 101 means the code pool could not supply an extent, or the system refused to commit it (`BUD04`).
 
 ## 7. Retirement
 
