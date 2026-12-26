@@ -1115,6 +1115,24 @@ positional fn cell(s: &Scribe, at: u32) {
   s.keep(&s.module.cells, name)
 }
 
+// Goes over what the external [e] takes, whose type has the row [at]: `secret u32`, or `ptr 1 hides secret u8 read by 1`,
+// which says that the second thing that it takes counts the elements there.
+positional fn outside_param(s: &Scribe, e: Pir.External, at: u32) {
+  var param = Pir.Param()
+  if s.is_writing and e.params.count != 0 {
+    param = s.module.params.get(wrap(e.params.at + (at - e.takes.at))) else param
+  }
+  param.secret = s.has("secret ", param.secret)
+  s.type_row(at)
+  if (s.module.types.get(at) else Pir.Type()).kind == .ptr {
+    param.holds = s.holds(param.holds)
+    if s.has(" hides ", param.hides != 0) { param.hides = s.shape(param.hides) else 0 }
+    param.reads = s.has(" read", param.reads)
+    if s.has(" by ", param.times != Pir.nowhere) { param.times = s.number(param.times) }
+  }
+  s.keep(&s.module.params, param)
+}
+
 positional fn external(s: &Scribe, at: u32) {
   var e = s.module.externals.get(at) else Pir.External()
   e.name = s.symbol(e.name)
@@ -1127,6 +1145,8 @@ positional fn external(s: &Scribe, at: u32) {
   e.versioned = s.has(" version ", e.versioned)
   if e.versioned { e.version = s.quoted(e.version) }
   s.says(" (")
+  let first = s.module.params.count
+  let given = s.module.outcomes.count
   e.takes = s.begun(e.takes, s.module.types.count, Spans.Span())
   let behind = wrap(e.takes.at + e.takes.count)
   let all = Spans.Span(at = e.takes.at, count = wrap(e.takes.count + (if e.variadic then 1 else 0)))
@@ -1134,12 +1154,34 @@ positional fn external(s: &Scribe, at: u32) {
     if s.has("...", row == behind) {
       e.variadic = true
     } else {
-      s.type_row(row)
+      s.outside_param(e, row)
     }
   })
   if not s.is_writing { e.takes.count = next(s.module.types.count, e.takes) }
   s.says(" -> (")
-  e.gives = s.types(e.gives)
+  e.gives = s.begun(e.gives, s.module.types.count, Spans.Span())
+  e.gives = s.list(span = e.gives, do = (row) {
+    var outcome = Pir.Outcome()
+    if s.is_writing and e.outcomes.count != 0 {
+      outcome = s.module.outcomes.get(wrap(e.outcomes.at + (row - e.gives.at))) else outcome
+    }
+    outcome.secret = s.has("secret ", outcome.secret)
+    s.type_row(row)
+    outcome.type = s.module.types.get(row) else Pir.Type()
+    if s.has(" hides ", outcome.hides != 0) { outcome.hides = s.shape(outcome.hides) else 0 }
+    s.keep(&s.module.outcomes, outcome)
+  })
+  if not s.is_writing {
+    let says = any(for one in (s.module.params.used()[first..] else []) { one.secret or one.hides != 0 })
+        or any(for one in (s.module.outcomes.used()[given..] else []) { one.secret or one.hides != 0 })
+    if says {
+      e.params = Spans.since(at = first, end = s.module.params.count)
+      e.outcomes = Spans.since(at = given, end = s.module.outcomes.count)
+    } else {
+      s.module.params.truncate(first)
+      s.module.outcomes.truncate(given)
+    }
+  }
   s.says(" effect ")
   e.effect = s.effect(e.effect)
   s.says("\n")

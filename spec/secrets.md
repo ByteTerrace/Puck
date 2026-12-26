@@ -65,7 +65,9 @@ For every function that takes, gives or holds a secret, in every image that
 2. No address of memory that is read or written is made from a secret.
 3. Every instruction that reads a secret is one whose time the table of
    `Instructions` calls the same for all operands ([§5](#5-the-instructions)).
-4. No function is called through an address.
+4. No function is called through an address. One of another image is called
+   through the slot that the node binds once by the interface of its module and
+   seals ([`image.md`](image.md#5-the-two-phase-map-hostmap)).
 5. A buffer of the frame that held a secret holds zeros when the function returns.
 
 The check that carries this reads the bytes of the function as they go into
@@ -79,6 +81,10 @@ in terms of the source and a fault of a pass is found at that pass:
 - The checker holds the source to [§1](#1-in-a-source) (`Hides`, `Secrecy`).
 - The back end follows the secrets through the steps of the function anew behind
   each pass, and names the pass that left a step which would tell of one (`SEC10`).
+  What a function of another image takes and gives, it reads in the interface of
+  the module of that function: a number given as a secret is one here, and a
+  secret goes only where that takes one. The check of the other image holds the
+  function to the same interface, and the node binds no image with another one.
   It follows what a callee writes into a buffer of the frame, and leaves memory
   that the function was handed to the check of the bytes.
   A function with secrets gets no pass that makes a jump of a choice, leaves a
@@ -130,8 +136,9 @@ code does.
   it aside, stays there until something else comes. Only buffers are erased.
 - Whether a value is a secret at all is public: the lengths of views, the
   counts of loops, which function runs.
-- A function of another image, of the system or of a host takes no secret. A
-  call that hands one out is refused.
+- A function of the system or of a host takes no secret. A call that hands one
+  out is refused, as is one that hands it to a function of another image whose
+  interface calls that place public.
 - A whole number of 256 bits, a fixed-point or a floating-point number is no
   secret. `P384.verify` works on public values and takes a time that depends on them.
 - The bytes of a `Secrets.Secret` are public bytes where `Secrets.reveal` hands
@@ -174,8 +181,10 @@ store touches memory by its mask, so the mask is no secret.
   turns as often as a secret says are written as steps, where the checker has
   no say. The back end refuses each. With the back end switched off, the check
   of the bytes refuses each by itself, for ISA 1 and ISA 2. A loop that the
-  pass `Loops.leave` would have leave early, and a buffer that is not erased,
-  are refused by the bytes too.
+  pass `Loops.leave` would have leave early, a search for a number that another
+  image gave as a secret and a buffer that is not erased are refused by the bytes
+  too. [`cases/secrets-of-other-images.puck`](../cases/secrets-of-other-images.puck)
+  is built as images that hand each other secrets.
 - **Hand-written bytes** in [`Leaks`](../src/compiler/leaks.puck): code that
   differs from good code in one instruction.
 - **Two runs.** `check` runs each `property` that takes secrets twice more as

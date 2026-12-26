@@ -301,6 +301,66 @@ property(upper: bool) {
   joins.read and not joins.is_broken and joins.leaks == 0 and joins.bytes > 0
 }
 
+// What a function of another image takes and gives stands in the interface of its module, and an `extern` says it. A
+// number that one gives as a secret is one here: the loop that looks for it goes over all elements. Where the back end
+// is switched off, the loop ends at the first that is equal, and the check of the bytes refuses that jump.
+const imported: [u8] = """
+module imported
+
+extern @Low.give puck "Low" "give" (u32) -> (secret u32) effect pure
+extern @Low.mix puck "Low" "mix" (ptr 32 hides [secret u8, 32], ptr 1 hides secret u8 read by 2, u64) -> () effect sim
+extern @Low.show puck "Low" "show" (u32) -> () effect sim
+
+fn @finds(%all: ptr 4 by %n, %n: u64, %x: u32) -> (bool) effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %no = const bool false
+  %k = call @Low.give(%x) -> (u32)
+  %some = lt %zero, %n
+  %is = if %some -> (bool) {
+    %i.3, %r.3 = loop bound 4294967295 ends carry(%i: u64 = %zero, %r: bool = %no) -> (u64, bool) {
+      %at = index %all, %i, 4
+      %v = load u32, %at + 0
+      %t = eq %v, %k
+      %r.2 = or %r, %t
+      %i.2 = add %i, %one
+      %more = lt %i.2, %n
+      next %i.2, %r.2 while %more
+    }
+    yield %r.3
+  } else {
+    yield %no
+  }
+  %shown = reveal %is
+  return %shown
+}
+
+fn @mixes(%s: ptr 32 hides [secret u8, 32], %a: ptr 1 hides secret u8 read by %n, %n: u64) -> () effect sim {
+  call @Low.mix(%s, %a, %n)
+  return
+}
+
+fn @hands(%k: secret u32) -> () effect sim {
+  call @Low.show(%k)
+  return
+}
+"""
+
+property(upper: bool) {
+  let finds = PassTrials.watched(imported, 0, .none, false, upper, "")
+  finds.read and not finds.is_broken and finds.leaks == 0 and finds.bytes > 0
+  let early = PassTrials.watched(imported, 0, .unguarded, false, upper, "")
+  early.leaks > 0 and early.leak == .jump and early.bytes == 0
+  // Secrets go where the other module takes them as secrets,
+  let mixes = PassTrials.watched(imported, 1, .none, false, upper, "")
+  not mixes.is_broken and mixes.leaks == 0 and mixes.bytes > 0
+  // and nowhere else, by the steps and by the bytes.
+  let hands = PassTrials.watched(imported, 2, .none, false, upper, "")
+  hands.is_broken and hands.named and hands.why == .handed and hands.bytes == 0
+  let alone = PassTrials.watched(imported, 2, .unguarded, false, upper, "")
+  alone.leaks > 0 and alone.leak == .handed and alone.bytes == 0
+}
+
 // A buffer too long for a few stores is erased by a loop, and one that ends where the frame begins has its end as a
 // copy of rbp: the check of the bytes knows that loop too.
 const long: [u8] = """

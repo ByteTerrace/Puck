@@ -137,6 +137,25 @@ export positional fn put_external(room: &Supplies.Supply, to: &Lists.List(u8), m
   for name in stack([one.library, one.symbol, one.version]) { put_text(&room, &to, Pir.text(of = &m, symbol = name)) }
   put_types(&room, &to, &m, one.takes)
   put_types(&room, &to, &m, one.gives)
+  // What it says of secrets, from which the code of its callers follows.
+  put(&room, &to, stack([one.params.count, one.outcomes.count]))
+  for param in one.params.each(m.params.used()) {
+    put(&room, &to, stack([bit(param.secret) | (bit(param.reads) << 1), param.holds, param.times]))
+    put_hidden(&room, &to, &m, param.hides)
+  }
+  for outcome in one.outcomes.each(m.outcomes.used()) {
+    put(&room, &to, stack([bit(outcome.secret)]))
+    put_hidden(&room, &to, &m, outcome.hides)
+  }
+}
+
+/// Puts how secrets lie behind an address, by the shape [number] of [m], behind [to] as a text, or that none do.
+export positional fn put_hidden(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, number: u32) {
+  let text = stack(Lists.List(u8))
+  if number != 0 and not PirText.write_shape(to = &text, of = &m, number = number, from = &room.from) {
+    room.mark_short()
+  }
+  put_text(&room, &to, text.used())
 }
 
 /// How much of [name] all versions of a function have: up to the first quotation mark.

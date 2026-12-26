@@ -323,6 +323,13 @@ fn @fold(%key: ptr 36 hides {u32, [secret u32, 8]}, %salt: secret u64) -> (secre
 %own = stack 64 hides [secret u8, 64]
 ```
 
+An `extern` of another module says the same of the function there, as the interface of that module has it. Its
+parameters have no names, so `by` counts them from 0:
+
+```
+extern @Sums.mix puck "Sums" "mix" (ptr 32 hides [secret u8, 32], ptr 1 hides secret u8 read by 2, u64) -> () effect sim
+```
+
 Nothing else in the steps says what is a secret: [Secrecy](../src/compiler/secrecy.puck) follows it from these marks
 through the steps as they are, behind each pass. So a function that takes or gives a secret stays a call
 ([Inliner](../src/compiler/inliner.puck)) and keeps its parameters as they are ([Blocks](../src/compiler/blocks.puck)),
