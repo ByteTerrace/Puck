@@ -7,6 +7,7 @@
 /// - Whether what is kept of blocks that passed notices an edit of what they follow from. Three modules pass, and then
 ///   each edit of one that the blocks of another reach has to fail, and to pass once it is taken back. A result that is
 ///   kept under a key that leaves something out would pass both times.
+/// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
@@ -55,6 +56,7 @@ fn command(start: ptr) -> u32 {
   m.list_all(r.folder, "", &before)
   for one in before.used() { Shell.remove(one.text) }
   try_edits(&r)
+  try_files(&r)
   try_ended(&r)
   try_profile(&r)
   Shell.say_number(r.good)
@@ -159,6 +161,24 @@ positional fn try_edits(r: &Run) {
     write(&r, "program/deep.puck", deep)
     passes(&r, "  and it passes once that is taken back", true)
   }
+}
+
+// ---- What the threads have
+
+const beside: [u8] = """
+module Named
+const said: [u8] = file("in/said.txt")
+example { said == "three" }
+
+"""
+
+// Several modules are checked at once, each by a thread with a session of its own. Each of them has to have the files.
+positional fn try_files(r: &Run) {
+  write(&r, "program/in/said.txt", "three")
+  write(&r, "program/named.puck", beside)
+  passes(&r, "a constant has the text of a file beside its source, with other modules", true)
+  write(&r, "program/in/said.txt", "four")
+  passes(&r, "another text in that file is noticed", false)
 }
 
 // ---- Where the time goes

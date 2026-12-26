@@ -61,7 +61,7 @@ A [`Box`](../src/std/net/storage.puck) has one function, `(job, own, act, call) 
 as `unmet`, a read of what did not change as `unchanged`, and a refusal as `refused`, once.
 
 A thing of more than a part goes up in parts and appears with the last step. A part has 8 MiB, or what
-`How.part_bytes` says from 5 MiB on, and more where there would be too many. Four go at a time, or as many as
+`How.part_bytes` says from 5 MiB to 1 GiB, and more where there would be too many. Four go at a time, or as many as
 `How.lanes` says, up to 16. `download_file` takes all ranges by
 the tag of the first answer. It writes to `<path>.part`, notes the parts in `<path>.parts`, and moves the file into its
 place at the end.

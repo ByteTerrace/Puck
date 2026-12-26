@@ -6,7 +6,7 @@
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/stub/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, ImageStamps, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell, StampTrials
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, ImageStamps, Memory, Os, Pages, PresentBuffers, RegionTrials, SetTrials, Shell, StampTrials, WakeTrials
 import AtomicBitSets
 import Crews
 import Os
@@ -16,6 +16,7 @@ import SetTrials
 import Shell
 import StampTrials
 import Texts
+import WakeTrials
 
 entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
 
@@ -35,6 +36,7 @@ fn command(start: ptr) -> u32 {
     }
   }
   for walkers in 1u32..=2 { if not set(walkers = walkers, milliseconds = milliseconds) { is_right = false } }
+  if not waking() { is_right = false }
   for readers in 1u32..=2 { if not stamps(readers = readers, milliseconds = milliseconds) { is_right = false } }
   Shell.say(if is_right then "All held.\n" else "Not all held.\n")
   return if is_right then 0 else 1
@@ -90,6 +92,14 @@ fn region(
   tell(all.nothing, " found nothing, ")
   tell(all.refused, " refused")
   return told(wrong = wrong, crew = &t.crew)
+}
+
+fn waking() -> bool {
+  let memory = Os.reserve(bytes = size(WakeTrials.Trial))
+  if memory == null { return false }
+  let t = &view_from_pointer(&[WakeTrials.Trial], memory, 1)[0]
+  tell(WakeTrials.waiters, " threads that wait for a word, with a wake of none and one of all")
+  return told(wrong = WakeTrials.run(t = &t), crew = &t.crew)
 }
 
 fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {

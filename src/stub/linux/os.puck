@@ -942,7 +942,10 @@ export fn stop(call: ptr) {
 }
 
 /// Wakes up to [count] threads waiting at [at] via `FUTEX_WAKE_PRIVATE` (`0xFFFFFFFF` wakes all).
-export fn wake(at: ptr, count: u32) { let _ = sys_syscall(futex, at, 129, min(count, 0x7FFFFFFF)) }
+export fn wake(at: ptr, count: u32) {
+  // The system wakes one for 0.
+  if count != 0 { let _ = sys_syscall(futex, at, 129, min(count, 0x7FFFFFFF)) }
+}
 
 const futex: i64 = 202
 

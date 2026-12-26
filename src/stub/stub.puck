@@ -652,16 +652,7 @@ fn map_node(l: &Launch, plan: &Plan.Plan) -> ptr {
   if refusal == .pages {
     Terminal.refuse(text = "refused: the OS refused the map's pages\n", plain = Terminal.no_memory)
   } else if refusal == .full {
-    Terminal.say_number(
-      before = "refused BUD04: the code pool has no room for the plan's code: ",
-      number = Pool.in_use(),
-      after = " of its ",
-    )
-    Terminal.say_number(
-      before = "",
-      number = Pool.size(),
-      after = " bytes are in use; retire a plan the node no longer uses, or raise the node's code pool\n",
-    )
+    Map.say_full()
   } else {
     Terminal.say_number(before = if code < 10 then "refused PKM0" else "refused PKM", number = code, after = "\n")
   }

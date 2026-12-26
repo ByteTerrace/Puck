@@ -1590,6 +1590,8 @@ positional fn give_data(m: &Shell.Shell, p: &Play, given: [Given], asked: [[u8]]
     if one.text == "" { continue }
     var bytes = one.text
     if one.is_file { bytes = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) == 0 } }
+    // To a world an empty file is nothing, and so it is to a page, which gives neither a digest.
+    if bytes == "" { continue }
     let name = m.room.hex(Images.digest(&m.room, bytes))
     let object = m.room.joined([p.objects, "/", name])
     if not Shell.is_file(object) and not m.write(object, bytes, false) {
