@@ -295,6 +295,8 @@ processor on one that has code of its own. `--json` prints a line of JSON for ea
 ## Playing worlds
 
 Worlds in a run share a store and [switch together](../../spec/lang.md#ports).
+The launcher and the node come from the checkout above the current folder, or else above the program. The first
+line of a run names that folder and the digest of the launcher, so start each side of a comparison in its own.
 Use separate output directories for unrelated runs with the same world names.
 Resume from the checkpoint’s plan. On edits migrate from what the node
 [actually runs](running.puck). A refused field never enters the lineage
