@@ -74,6 +74,8 @@ const in_chain: u32 = 24
 
 // Picoseconds until a helper that sleeps begins its part of a loop on several cores.
 const waking: u64 = 10000000
+// Those of a loop from which on it wakes them (`worth_waking` in `src/stub/team.puck`).
+const worth_waking: u64 = 20000000
 
 // The most calls within each other that are run. The time of a deeper one is not known.
 const most_open: u32 = 100
@@ -1383,7 +1385,8 @@ positional fn call(c: &Cost, step: Instructions.Step, way: u32) -> u32 depth dee
     c.drop(after)
     let wakes = waking * c.machine.core.cycles / max(c.machine.core.picoseconds, 1)
     let shared: u64 = sat(alone + part_of(wakes, sat(c.cores - 1), 0))
-    let took = min(alone, shared / max(c.cores, 1))
+    let short = worth_waking * c.machine.core.cycles / max(c.machine.core.picoseconds, 1)
+    let took = if alone < short then alone else min(alone, shared / max(c.cores, 1))
     c.waits(way, took, u64(min(u128(weighed) * took / max(alone, 1), greatest(u64))))
     return way
   }
