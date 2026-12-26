@@ -1317,7 +1317,10 @@ the call, whatever the caller puts there behind it. What a function puts into a
 struct and gives back before it returns is over for its caller, and so is a
 view that it copies there from a place of the struct whose memory had ended.
 Memory that a function took counts from the call on: it ends with a reset to a
-mark from before the call, and not with one to a mark from behind it. A view
+mark from before the call, and not with one to a mark from behind it. What a
+block takes for a function that then goes back to a mark of its own ends in that
+call, and what the function was handed is over for it once a block gave that
+back. A view
 that is copied onto itself, or elsewhere and back, stays the same view. In a
 loop a `stack` buffer ends when a later turn makes it again. A struct that the
 function makes shows nothing until something is put there. What a function
@@ -1356,8 +1359,10 @@ it can be memory of others, so a view that the caller holds beside that stays.
 of a member, or of what lies more than two views deep in what a function is
 handed, or reach a limit on loops or calls. `link`, `compose` and `run` leave
 that to `check`.
-Nor does a [growing](../src/std/collections/growable.puck) list that moves end
-the views of its old block. An element that is put back into its list counts as
+A [growing](../src/std/collections/growable.puck) list ends the views of its old
+block where the source is that of a [heap](../src/std/memory/heaps.puck). With an
+arena or a reserve they stay, and of a copy of a source, a buffer or a supply over a
+heap that is not known, so nothing is refused. An element that is put back into its list counts as
 the one that was there before. In a raw module, a reset to a number that is not
 known to be a mark ends nothing.
 
