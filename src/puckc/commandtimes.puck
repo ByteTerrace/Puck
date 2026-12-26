@@ -171,6 +171,9 @@ positional fn time(m: &Shell.Shell, w: &Work, run: u32, program: u32, at: u32) -
   if to != 0 { Os.close(file = to) }
   w.took[place(&w, run, program, at)] = took else { return false }
   if code == 0 {
+    // The cases take minutes, and the table comes only at the end.
+    let seconds = steps(took / 10000000, 2, stack([u8; Texts.longest_number]))
+    Shell.warn(m.room.joined(["run ", m.room.decimal(sat(run + 1)), ", ", row.name, ": ", seconds, " s\n"]))
     m.arena.reset(mark)
     return true
   }
