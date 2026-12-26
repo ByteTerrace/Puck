@@ -282,9 +282,12 @@ positional fn count(a: &Area, host: Host, now: Shown, region: ptr, present: u32,
 positional fn add(t: &Tally, last: Shown, now: Shown, tick_time: u64) {
   let gap = sat(now.began - last.began)
   if now.world != 0 and last.world != 0 {
-    let stepped = min(wrap(now.world - last.world), greatest(u32)) * min(tick_time, 1000000000) / 65536
+    // A world goes back where all of them are delayed (`turn` in `scheduler.puck`).
+    let is_back = now.world < last.world
+    let ticks = if is_back then sat(last.world - now.world) else sat(now.world - last.world)
+    let stepped = min(ticks, greatest(u32)) * min(tick_time, 1000000000) / 65536
     let passed = wrap(now.start - last.start)
-    let off = max(sat(stepped - passed), sat(passed - stepped))
+    let off = if is_back then sat(stepped + passed) else max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)
     if off > 1000000 { wrap(t.uneven_count += 1) }
   }
@@ -308,6 +311,21 @@ example {
     16666666,
   )
   t.uneven == 16666666 and t.uneven_count == 1 and t.total == 49999998
+}
+
+// The worlds came 300 ms late and are delayed by that, so their first tick counts as due 300 ms later. The next frame
+// comes 20 ms after the last and shows the world 280 ms before that one: 300 ms off, and not 65,536 ticks.
+example {
+  let t = stack(Tally)
+  let before = Scenes.world_time(now = 2003000000, origin = 0, rate = 50)
+  let after = Scenes.world_time(now = 2023000000, origin = 300000000, rate = 50)
+  before == 100 << 16 and after == 86 << 16
+  t.add(
+    Shown(began = 2003000000, start = 2003000000, world = before),
+    Shown(began = 2023000000, start = 2023000000, world = after),
+    20000000,
+  )
+  t.uneven == 300000000 and t.uneven_count == 1 and t.longest == 20000000
 }
 
 // Writes how the frames came, the newest tick with the first two numbers that its world shows, and how evenly the world
