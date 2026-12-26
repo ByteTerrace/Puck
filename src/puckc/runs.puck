@@ -96,6 +96,7 @@ export fn host(to: &TrialCode.Host, stack: u64) -> bool {
     windows = Os.system == "win",
     native = not is_page,
     steps = 0,
+    invites = false,
     web = null,
     answers = Answered.told(asked()),
   )
