@@ -9,6 +9,7 @@ import Map
 import Plan
 import Pkm
 import Readers
+import Replays
 import Cpu
 import Boots
 import Bytes
@@ -232,7 +233,7 @@ fn keep(bytes: ptr, count: u64, digest: ptr) -> u32 {
 }
 
 // release: frees a view returned by object(), saved() or edit().
-fn release(view: ptr) { Os.release(at = view) }
+fn release(view: ptr) { if not Replays.is_lent(view = view) { Os.release(at = view) } }
 
 // map: maps a plan's code for this platform and writes the handle to *handle; retains the plan file view on success.
 // Returns 0 on success, a PKM code on refusal, 100 on OS page or unwind failure, or 101 if the code pool is full.
@@ -497,8 +498,8 @@ fn save(worlds: ptr, count: u32, wanted: ptr) {
 // saved: opens a local save or replay without network access. Sets *view and *length until release().
 // Returns 0 if verified, 1 if absent, 2 if hash verification failed, or 4 if unreadable.
 fn saved(digest: ptr, view: ptr, length: ptr) -> u32 {
-  let opened = stack(Texts.Cursor)
-  let result = Saves.open(name = digest_at(digest), to = &opened)
+  let opened = stack(Texts.Cursor(rest = Replays.lent(name = digest_at(digest))))
+  let result = if opened.rest != "" then Cas.Result.good else Saves.open(name = digest_at(digest), to = &opened)
   return handed(result = result, file = opened.rest, view = view, length = length)
 }
 
