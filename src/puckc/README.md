@@ -359,8 +359,9 @@ with the calls that they put into others, for both targets. It is for changes of
 and that does not hold is told as such, where the machine code may only go somewhere else, or do the right thing by chance.
 It says how many blocks did not run so. A claim that no jump rests on can be false on a way that is not taken, where nobody
 reads what it is about. The run of that input ends there, and nothing behind the claim is compared, which it says too: of
-all sources, worlds and cases that is so for the four blocks of
-[loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers.
+all sources, worlds and cases that is so for seven blocks: four of
+[loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers, and three of
+[the price model](../compiler/costs.puck).
 Without anything kept it takes many times as long as `check`.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
