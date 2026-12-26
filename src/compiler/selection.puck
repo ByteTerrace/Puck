@@ -4084,6 +4084,8 @@ positional fn instruction(s: &Work, m: &Pir.Module, at: u32) depth deepest bound
     s.set(value, lanes.used())
     return
   }
+  // It asks for nothing but the stores, which stand in front of it.
+  if op == .keep_stores { return }
   if op == .load or op.within(.store, .exchange_if) {
     s.select_memory(step)
     return

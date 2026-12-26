@@ -82,6 +82,7 @@ const sorts: [Sort] = [
   (.load_lanes, "loadlanes", .memory, false),
   (.store, "store", .memory, true),
   (.store_lanes, "storelanes", .memory, false),
+  (.keep_stores, "keepstores", .node, false),
   (.exchange_if, "atomic", .node, false),
   (.offset, "offset", .memory, false),
   (.push, "pushload", .stage, false),
@@ -291,6 +292,7 @@ const refusals: [Refusal] = [
     "abcn",
     "requires 64 bytes, a `ptr`, a nonnegative byte offset and a mask over the lanes, found `{a}`, `{b}` and `{c}`"
   ),
+  (.keep_stores, .keep_stores, "a", "requires a `ptr` address"),
   (.exchange, .exchange_if, "an", needs_place),
   (.exchange, .exchange_if, "bc", "requires operands matching its result type `{r}`"),
   (.offset, .offset, "a", "requires a `ptr` address"),

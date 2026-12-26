@@ -1028,7 +1028,7 @@ positional fn learn_ends(c: &Edited.Code, l: &Loop) {
 
 /// Whether what a step of [op] does depends on when it runs, or on who runs it.
 export positional fn is_ordered(op: Pir.Op) -> bool {
-  return op.within(.exchange, .exchange_if)
+  return op.within(.keep_stores, .exchange_if)
       or op == .call_pointer
       or op == .split
       or op == .enabled_state

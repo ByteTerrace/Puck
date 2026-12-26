@@ -198,6 +198,7 @@ On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = 
 | `%x = aes.key %w` | `SubWord` of lanes 1 and 3 in lanes 0 and 2, and the same `rotr` 8 in lanes 1 and 3 |
 | `%x = aes.inverse.mix %key` | inverse of the mixing of columns |
 | `%x = cpuid %leaf, %subleaf` | `u32x4` `(eax, ebx, ecx, edx)` (interpreter: zeros) |
+| `keep.stores %p` | nothing: counts as a reader of all that can be reached from `%p`, so no store in front of it is left out, though nobody reads what it wrote. It takes no instruction |
 | `pause` | nothing: a little time passes, for loops that wait for another thread (interpreter, WebAssembly: no time) |
 | `%x = xcr0` | `u64` `XGETBV(0)` (check `OSXSAVE` first; interpreter: `0`) |
 | `%t = stamp u64, %p + n, %k` | reads counter `%k`, a constant, writes it at `%p + n` and gives it (interpreter: `0`) |

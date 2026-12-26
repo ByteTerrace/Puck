@@ -2095,6 +2095,8 @@ positional fn reaches(r: &Run) -> Stop {
         return .astray
       }
     }
+  } else if op == .keep_stores {
+    // Every store is made here.
   } else if op == .stamp {
     // No processor has anything that code could ask for.
     r.asked = moved(x, row.number)
