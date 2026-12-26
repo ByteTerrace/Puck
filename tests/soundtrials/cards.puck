@@ -144,7 +144,8 @@ export positional fn hear(c: &Card) -> float32 {
 /// Gives the ticks of a world that are due, of which one in 97 comes [late] nanoseconds late.
 export positional fn give_ticks(c: &Card, to: &SoundRings.Ring, nth: &[u64; 1], late: u64) {
   while true bound 1024 else { return } {
-    let due = sat(min(nth[0], 1 << 20) * c.tick * 1000000 / max(c.rate, 1) * 1000 + (if nth[0] % 97 == 96 then late else 0))
+    let due = sat(min(nth[0], 1 << 20) * c.tick * 1000000 / max(c.rate, 1) * 1000
+        + (if nth[0] % 97 == 96 then late else 0))
     if due > c.now { return }
     let samples = stack([u8; 16384])
     for i in 0..c.tick {

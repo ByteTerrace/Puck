@@ -35,7 +35,8 @@ foreign c {
 
 enum Entry: u32 {
   open = 0 set = 1 get = 2 avail = 3 write = 4 read = 5 state = 6 start = 7 recover = 8 close = 9 hints = 10 hint = 11
-  free_hints = 12 free = 13 process = 14 open_file = 15 drop = 16 set_size = 17 set_mode = 18 seek = 19 map = 20 unmap = 21
+  free_hints = 12 free = 13 process = 14 open_file = 15 drop = 16 set_size = 17 set_mode = 18 seek = 19 map = 20
+  unmap = 21
   close_file = 22
 }
 /// As in the module for Windows.
@@ -278,15 +279,9 @@ foreign puck {
     if who != 0 { is_good = is_good and set_size(at = entry(w, .set_size), file = file, bytes = bytes) == 0 }
     is_good = is_good and go_to(at = entry(w, .seek), file = file, by = 0, from = 2) >= bytes
     // PROT_READ | PROT_WRITE and MAP_SHARED.
-    let place = if is_good then map_file(
-          at = entry(w, .map),
-          near = null,
-          count = bytes,
-          how = 3,
-          flags = 1,
-          file = file,
-          from = 0,
-        ) else null
+    let place = if is_good
+        then map_file(at = entry(w, .map), near = null, count = bytes, how = 3, flags = 1, file = file, from = 0)
+        else null
     let _ = close_file(at = entry(w, .close_file), file = file)
     // MAP_FAILED is all ones.
     return if place == ptr(greatest(u64)) then null else place

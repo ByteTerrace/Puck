@@ -107,13 +107,7 @@ foreign puck {
       if count == 0 { break }
       for i in 0..count { some[i] = from.samples[wrap(from.read + i) % SoundRings.samples_most] }
       wrap(from.read += count)
-      let _ = page_give(
-        at = hands_on,
-        from = address(some),
-        count = u32(count),
-        rate = from.rate,
-        tick = from.tick,
-      )
+      let _ = page_give(at = hands_on, from = address(some), count = u32(count), rate = from.rate, tick = from.tick)
     }
     return 1
   }

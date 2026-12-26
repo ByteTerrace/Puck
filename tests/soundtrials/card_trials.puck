@@ -5,9 +5,9 @@
 ///         src/os/soundways.puck src/os/win/winsounds.puck src/std src/stub/gates.puck src/stub/faults.puck src/stub/win
 ///         --platform windows --out out/card_trials.exe
 ///
-/// and for Linux with `linux` in the place of `win`. No device of the machine is opened. It says how long the samples of a
-/// world and those of a voice take from where they are made to the card, in microseconds, and ends with 1 if one thing
-/// does not hold.
+/// and for Linux with `linux` in the place of `win`. No device of the machine is opened. It says how long the samples
+/// of a world and those of a voice take from where they are made to the card, in microseconds, and ends with 1 if one
+/// thing does not hold.
 raw module CardTrials takes Arenas, Bytes, Cards, CardStand, Cpu, Faults, Gates, LinuxSounds, Memory, Os, Pages, SoundWays, WinSounds
 import Bytes
 import Cards
@@ -150,7 +150,11 @@ positional fn plays(t: &Trial, talks: bool, one: Case) {
   // Between silence and sound a stamp is halved by nothing: the voices are there from the first to the last.
   if talks { check(&t, c.voice.count > 900000, "the voices are in all that is played") }
   check(&t, c.mic_opens == (if talks then 1 else 0), "only who talks opens the microphone")
-  check(&t, c.role == (if talks and Os.system == "win" then 2 else 0), "the device is that for talking, or that for all else")
+  check(
+    &t,
+    c.role == (if talks and Os.system == "win" then 2 else 0),
+    "the device is that for talking, or that for all else",
+  )
   SoundWays.end(&t.ways)
   check(&t, c.objects == 0, "all is given back")
 }
@@ -191,7 +195,11 @@ positional fn goes(t: &Trial) {
   let _ = SoundWays.take(&t.ways, &to)
   check(&t, not t.ways.speaker.is_open, "a device that goes away is let go")
   check(&t, not t.ways.mic.is_open, "the microphone too")
-  check(&t, c.opens > tries and sat(c.opens - tries) <= 20, "it is looked for about once a second, and not all the time")
+  check(
+    &t,
+    c.opens > tries and sat(c.opens - tries) <= 20,
+    "it is looked for about once a second, and not all the time",
+  )
   c.is_there = true
   turns(&t, true, 0, 2500)
   check(&t, t.ways.speaker.is_open and t.ways.mic.is_open, "it is taken again when it is back")
@@ -242,7 +250,11 @@ positional fn hands_on(t: &Trial) {
   let tick = stack([u8; 1280])
   for i in 0..320 { store(i16, tick[i * 4..][0..2], i16(i32(i))) }
   t.world.give(samples = tick, rate = 60)
-  check(&t, not SoundWays.give(&t.ways, &t.world, now) and t.world.read == 0, "without another program a node plays by itself")
+  check(
+    &t,
+    not SoundWays.give(&t.ways, &t.world, now) and t.world.read == 0,
+    "without another program a node plays by itself",
+  )
   SoundWays.mix_for(&t.other, CardStand.process())
   SoundWays.collect(&t.other, &t.far, now)
   now = min(now + 150000000, 1 << 60)

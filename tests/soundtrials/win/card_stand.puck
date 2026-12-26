@@ -18,7 +18,10 @@ enum Kind: u32 { all = 0 devices = 1 device = 2 store = 3 client = 4 speaker = 5
 const kinds: u32 = 7
 const table_most: u32 = 32
 
-struct Room { tables: [[ptr; table_most]; kinds] things: [Thing; 256] next: u32 names: [[u16; 24]; 2] frames: [float32x2; 4096] heard: [float32; 960] }
+struct Room {
+  tables: [[ptr; table_most]; kinds] things: [Thing; 256] next: u32 names: [[u16; 24]; 2] frames: [float32x2; 4096]
+  heard: [float32; 960]
+}
 cell room
 
 // Those that were given with the one that was asked for, by their names.

@@ -1,8 +1,8 @@
 /// The running part of the voice program without its picture: a circle with its connection in one thread, the sound of
 /// the room in another, and both kept on the disk. Whoever shows it holds [Engine.lock] while looking at the circle.
 ///
-/// The devices are those of [SoundWays], or in a trial those of [Stands]. What is heard is made in [Mixes], the voices and
-/// the sound of a world that is beside the circle.
+/// The devices are those of [SoundWays], or in a trial those of [Stands]. What is heard is made in [Mixes], the voices
+/// and the sound of a world that is beside the circle.
 ///
 /// The module is raw because threads share an engine by its address.
 raw module Engines

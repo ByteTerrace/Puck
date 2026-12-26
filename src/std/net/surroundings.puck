@@ -318,8 +318,8 @@ export positional fn make_file(path: [u8], bytes: [u8], code: &[u32; 1]) -> Made
   }
 }
 
-/// The number of the error for which a file was last not kept, moved, read or written, or a door not opened, by whatever
-/// thread.
+/// The number of the error for which a file was last not kept, moved, read or written, or a door not opened, by
+/// whatever thread.
 export positional fn why_not() -> u32 {
   let f = own(.why_not)
   return if f == null then 0 else says_why(at = f)
@@ -445,8 +445,8 @@ export positional fn accept(door: u64, until: u64) -> u64 {
 }
 
 /// Opens a door for connections that [accept] waits at, or a box for datagrams if [is_box], for IPv6 and IPv4, or for
-/// IPv4 alone where the system has no IPv6. For [port] 0 the system chooses one, and [got] has it. Other machines reach it
-/// unless it is [near]. If it returns 0, [why_not] has the number of the error.
+/// IPv4 alone where the system has no IPv6. For [port] 0 the system chooses one, and [got] has it. Other machines reach
+/// it unless it is [near]. If it returns 0, [why_not] has the number of the error.
 export positional fn open_door(is_box: bool, port: u32, near: bool, got: &[u32; 1]) -> u64 {
   let f = own(.open_door)
   if f == null { return 0 }
@@ -466,12 +466,11 @@ export positional fn address_of(link: u64, to: &[u8; 18]) -> bool {
   return f != null and finds_address(at = f, link = link, to = address(to)) == 1
 }
 
-/// Sends a datagram from [box] to the address [to]. It can get lost, and nobody hears of that. Returns `false` if none ever
-/// gets there: the box has IPv4 alone, and the address is one of IPv6.
+/// Sends a datagram from [box] to the address [to]. It can get lost, and nobody hears of that. Returns `false` if none
+/// ever gets there: the box has IPv4 alone, and the address is one of IPv6.
 export positional fn post(box: u64, to: [u8; 18], bytes: [u8]) -> bool {
   let f = own(.post)
-  return f != null
-      and posts(at = f, box = box, to = address(to), bytes = address(bytes), count = length(bytes)) != 0
+  return f != null and posts(at = f, box = box, to = address(to), bytes = address(bytes), count = length(bytes)) != 0
 }
 
 /// Takes the next datagram out of [box], waiting until [until], and writes who sent it to [from]. Returns `none` if

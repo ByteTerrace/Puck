@@ -1,7 +1,6 @@
 /// The functions of a page that a node asks for by their names: those of the picture, what the player did, letters and
-/// sound (`spec/web.md` §6 to §8 and §10). An image takes no function of the page itself, so each stands here
-/// once more, and its address leads there. `host.sym` gives the node the function `find` of `page`, which finds the
-/// others.
+/// sound (`spec/web.md` §6 to §8 and §10). An image takes no function of the page itself, so each stands here once
+/// more, and its address leads there. `host.sym` gives the node the function `find` of `page`, which finds the others.
 raw module Pictures
 import Bytes
 import PageSounds

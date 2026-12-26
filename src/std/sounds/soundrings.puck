@@ -1,5 +1,5 @@
-/// The samples of a world on their way to a mix (`spec/input.md` §8). Whoever has the world gives those of each tick, at
-/// the rate of the world, and whoever has the mix takes as many as its device plays, at 48,000 in a second.
+/// The samples of a world on their way to a mix (`spec/input.md` §8). Whoever has the world gives those of each tick,
+/// at the rate of the world, and whoever has the mix takes as many as its device plays, at 48,000 in a second.
 ///
 /// Ticks come by the clock of the system, and the sound card has one of its own. So [take] goes a little faster or
 /// slower than the samples say, by as much as keeps the same number of them waiting, and by never more than one in 200.
@@ -20,7 +20,8 @@ export const rate_most: u32 = 192000
 // So many of them stay after they were taken, for the ones behind them are made with these.
 const stay: u32 = 128
 
-/// What the thread that gives and the one that takes share. Whoever writes a word says so by the last one that it writes.
+/// What the thread that gives and the one that takes share. Whoever writes a word says so by the last one that it
+/// writes.
 export struct Ring {
   bell: u32            /// wakes the one who takes
   rate: u32            /// samples per second, or 0 while there was no sound
@@ -179,8 +180,8 @@ fn pace(s: &Ring, way: &Way, count: u64, hungry: u64, aim: u64 in 0..=65536) -> 
 /// Writes the next samples to [to], from -1 to 1 and 48,000 in a second, and returns how many, for a device that still
 /// has [ahead] to play and has room for [hungry] now, which can be more than [to] holds. [between] is how many it plays
 /// until somebody looks again. [spare] is how many are to be left here just before the next tick: what the device holds
-/// and these together are how late a tick may be. If too few wait, it gives those that there are as long as the device does not run dry by
-/// that, since a late tick can still come. Else, and before the first tick, it writes silence.
+/// and these together are how late a tick may be. If too few wait, it gives those that there are as long as the device
+/// does not run dry by that, since a late tick can still come. Else, and before the first tick, it writes silence.
 export fn take(
   s: &Ring,
   way: &Way,
@@ -195,7 +196,12 @@ export fn take(
   let own = rate_of(s)
   let far = beyond(own)
   let step = if s.rate == 0 or not filter.is_ready then 0
-      else s.pace(way = &way, count = of_world(length(to), own), hungry = of_world(hungry, own), aim = min(of_world(spare, own), 65536))
+      else s.pace(
+        way = &way,
+        count = of_world(length(to), own),
+        hungry = of_world(hungry, own),
+        aim = min(of_world(spare, own), 65536),
+      )
   var count: u64 = 0
   if step == 0 { way.begun = false }
   if step != 0 {
@@ -265,7 +271,8 @@ example {
   for i in 0..320 { store(i16, tick[i * 4..][0..2], 16384) }
   let out = stack([float32x2; 480])
   // Nobody has given any yet: silence.
-  s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480 and out[0].x == 0.0
+  s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480
+      and out[0].x == 0.0
   s.give(samples = tick, rate = 60)
   s.rate == 19200 and s.written == 320
   // 480 of the device are 192 of the world. One tick is too little to begin with, and with a second it goes.
@@ -274,7 +281,9 @@ example {
   s.give(samples = tick, rate = 60)
   s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480 and way.begun
   is_near(out[400].x, 0.5, 0.001) and out[400].y == 0.0
-  for i in 0..3 { let _ = s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 480, between = 0, spare = 375) }
+  for i in 0..3 {
+    let _ = s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 480, between = 0, spare = 375)
+  }
   // Fewer than 480 are left now. A device that still has enough gets those, and one that has nothing gets silence behind.
   let some = s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 1200, between = 0, spare = 375)
   some < 480 and way.begun
@@ -284,7 +293,8 @@ example {
   for i in 0..3 { s.give(samples = tick, rate = 60) }
   s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 0, between = 0, spare = 375) == 480 and way.begun
   s.empty()
-  s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 960, between = 0, spare = 375) == 480 and out[9].x == 0.0
+  s.take(way = &way, filter = f, to = &out, hungry = 480, ahead = 960, between = 0, spare = 375) == 480
+      and out[9].x == 0.0
 }
 
 // Nobody gives a world's sound that is none.
@@ -313,7 +323,8 @@ fn slope(rate: u32 in rate_least..=rate_most) -> bool {
   if got < 960 { return false }
   let each = 3.0 / 32768.0 * float32(rate) / 48000.0
   return all(for i in 100..900 {
-    is_near(out[i + 1].x - out[i].x, each, 0.0002) and is_near(out[i].x - out[100].x, each * float32(i32(i) - 100), 0.0004)
+    is_near(out[i + 1].x - out[i].x, each, 0.0002)
+        and is_near(out[i].x - out[100].x, each * float32(i32(i) - 100), 0.0004)
   })
 }
 example {
@@ -364,7 +375,15 @@ positional fn holes(
       let hungry = sat(ahead - waits)
       let count = min(hungry, 480)
       if count == 0 { break }
-      let got = s.take(way = &way, filter = f, to = &out[0..count], hungry = hungry, ahead = waits, between = between, spare = spare)
+      let got = s.take(
+        way = &way,
+        filter = f,
+        to = &out[0..count],
+        hungry = hungry,
+        ahead = waits,
+        between = between,
+        spare = spare,
+      )
       has = sat(has + got)
       if got < count { break }
     }

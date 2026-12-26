@@ -1,6 +1,7 @@
-/// Sockets that other machines reach: a door for connections and a box for datagrams, both for IPv6 and IPv4 at once, or
-/// for IPv4 alone where the system has no IPv6. An address is 18 bytes, the 16 of IPv6 and the port with its high byte first. One of IPv4 stands there as RFC 4291
-/// §2.5.5.2 maps it. The module is raw because sockets take addresses. A page has none of these.
+/// Sockets that other machines reach: a door for connections and a box for datagrams, both for IPv6 and IPv4 at once,
+/// or for IPv4 alone where the system has no IPv6. An address is 18 bytes, the 16 of IPv6 and the port with its high
+/// byte first. One of IPv4 stands there as RFC 4291 §2.5.5.2 maps it. The module is raw because sockets take addresses.
+/// A page has none of these.
 raw module Doors
 import Os
 
@@ -31,8 +32,8 @@ const family_v6: u32 = if is_win then 23 else 10
 
 // The family that is asked for first in a trial, or 0.
 cell first_family
-/// Has [open] ask for the sockets of [family] in the place of those of IPv6, or for those again with 0. A trial names one
-/// that no system has, and so it is told what a machine without IPv6 is told.
+/// Has [open] ask for the sockets of [family] in the place of those of IPv6, or for those again with 0. A trial names
+/// one that no system has, and so it is told what a machine without IPv6 is told.
 export fn ask_first(family: u32) { let _ = atomic_exchange(u32, address(first_family), family) }
 
 // Whether a socket of this program is for IPv4 alone, which [send] has to know. Nearly never one is.
@@ -72,7 +73,8 @@ positional fn socket_for(family: u32, kind: i32, protocol: i32, code: &[u32; 1])
     return 0
   }
   // SOCK_NONBLOCK | SOCK_CLOEXEC, then IPV6_V6ONLY off and SO_REUSEADDR.
-  let s = make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind | 0x80800, protocol = protocol) & 0xFFFFFFFF
+  let s = make_socket(at = makes, family = i32(family & 0xFFFF), kind = kind | 0x80800, protocol = protocol)
+      & 0xFFFFFFFF
   if s > 0x7FFFFFFF {
     code[0] = Os.last_error()
     return 0
@@ -83,8 +85,8 @@ positional fn socket_for(family: u32, kind: i32, protocol: i32, code: &[u32; 1])
 }
 
 /// Opens a door for connections, or a box for datagrams if [is_box], at [port], where 0 lets the system choose. Only
-/// this machine reaches it if [near]. Writes the port to [got]. Returns 0 if that cannot be, and [code] has the number of
-/// the error then. A system without IPv6 gives one for IPv4 alone.
+/// this machine reaches it if [near]. Writes the port to [got]. Returns 0 if that cannot be, and [code] has the number
+/// of the error then. A system without IPv6 gives one for IPv4 alone.
 export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1], code: &[u32; 1]) -> u64 {
   let asked = atomic_add(u32, address(first_family), 0)
   code[0] = 0
@@ -95,14 +97,7 @@ export positional fn open(is_box: bool, port: u32, near: bool, got: &[u32; 1], c
   return other
 }
 
-positional fn open_for(
-  family: u32,
-  is_box: bool,
-  port: u32,
-  near: bool,
-  got: &[u32; 1],
-  code: &[u32; 1],
-) -> u64 {
+positional fn open_for(family: u32, is_box: bool, port: u32, near: bool, got: &[u32; 1], code: &[u32; 1]) -> u64 {
   let s = if is_box then socket_for(family, 2, 17, &code) else socket_for(family, 1, 6, &code)
   if s == 0 { return 0 }
   let binds = net(name = "bind")

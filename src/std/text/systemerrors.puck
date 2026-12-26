@@ -1,5 +1,6 @@
-/// Why a system did not open, write, make, move or remove a file, or did not give a port, in a few words. Windows and Linux say it with a
-/// number, and somebody who reads a message should not have to look that up. Nothing here asks a system.
+/// Why a system did not open, write, make, move or remove a file, or did not give a port, in a few words. Windows and
+/// Linux say it with a number, and somebody who reads a message should not have to look that up. Nothing here asks a
+/// system.
 module SystemErrors
 import Texts
 
@@ -23,8 +24,7 @@ export positional fn why_no_port(code: u32, is_windows: bool, to: &[u8; longest]
         10050 { "the network is down" }
         10055 { no_memory }
         else { "" }
-      }
-      else match code {
+      } else match code {
         1, 13 { "no permission for that port" }
         12, 105 { no_memory }
         23, 24 { "too many files and connections are open" }

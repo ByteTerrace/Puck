@@ -2,9 +2,9 @@
 /// second, as many at once as the device wants. `WinSounds`, `LinuxSounds` and `WebSounds` do what is different in each
 /// system. A node gets its own from `Os.sounds`, and a program that is none has that module begin.
 ///
-/// One thread has the devices: it asks [wait] how long to rest, gives [play] as much as [hungry] says and has [take] hand
-/// it what the microphone heard. Another one may only [list], [choose] and [mix_for]. A device that goes away is looked
-/// for again every second: the one that was chosen, or else the usual one.
+/// One thread has the devices: it asks [wait] how long to rest, gives [play] as much as [hungry] says and has [take]
+/// hand it what the microphone heard. Another one may only [list], [choose] and [mix_for]. A device that goes away is
+/// looked for again every second: the one that was chosen, or else the usual one.
 ///
 /// The microphone stays closed unless [Ways.hears] is set, which no node does.
 ///
@@ -54,9 +54,11 @@ export struct Ways {
   own: ptr = null                              /// What else the module keeps,
   more: [u64; 4]
   begun: bool = false
-  hears: bool = false                          /// Whether the microphone is wanted. Then the devices are those for talking.
+  /// Whether the microphone is wanted. Then the devices are those for talking.
+  hears: bool = false
   target: u32 = 960                            /// How many frames the loudspeaker is to have ahead,
-  between: u32 = 0                             /// and how many it can play beyond a piece of its own before somebody looks.
+  /// and how many it can play beyond a piece of its own before somebody looks.
+  between: u32 = 0
   spare: u32 = 360                             /// How many of a world wait behind that ([SoundRings.take]).
   ahead: u32 = 0                               /// How many it had when [hungry] looked.
   is_silent: bool = false                      /// Whether nothing is to be opened at all.
@@ -98,7 +100,8 @@ positional fn does(w: Ways, task: Task) -> ptr { return w.functions[u32(task)] }
 /// Writes the name of the [nth] microphone or loudspeaker that is there to [to]. Returns `false` behind the last one.
 export positional fn list(w: &Ways, is_mic: bool, nth: u32, to: &Name) -> bool {
   let f = does(w, .name)
-  return f != null and names(at = f, ways = address(w), is_mic = if is_mic then 1 else 0, nth = nth, to = address(to)) != 0
+  return f != null
+      and names(at = f, ways = address(w), is_mic = if is_mic then 1 else 0, nth = nth, to = address(to)) != 0
 }
 
 /// Chooses devices by their names, or the usual ones with empty names. The next [wait] opens them.
@@ -206,8 +209,8 @@ export positional fn take(w: &Ways, to: &[float32; block]) -> bool {
 
 // ---- A world and the mix of another program
 
-/// Hands what waits in [from] on to the program that mixes it. Returns `false` if there is none, so that the sound is to
-/// be played here.
+/// Hands what waits in [from] on to the program that mixes it. Returns `false` if there is none, so that the sound is
+/// to be played here.
 export positional fn give(w: &Ways, from: &SoundRings.Ring, now: u64) -> bool {
   let f = does(w, .give)
   if f != null { return gives(at = f, ways = address(w), ring = address(from)) != 0 }

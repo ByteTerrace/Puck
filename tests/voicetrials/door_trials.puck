@@ -1,4 +1,5 @@
-/// Trials of the doors and boxes that a host opens ([Doors]), on a machine with IPv6 and without it, all on this machine:
+/// Trials of the doors and boxes that a host opens ([Doors]), on a machine with IPv6 and without it, all on this
+/// machine:
 ///
 ///     door_trials          as the system is
 ///     door_trials alone    as one is told that has no IPv6: a family that no system has is asked for first
@@ -123,7 +124,11 @@ entry(start: ptr) -> u32 {
   holds(&c, not (is_alone and has_v6), "a machine without IPv6 gives boxes for IPv4")
   let box = stack([u32; 1])
   let code = stack([u32; 1])
-  holds(&c, Doors.open(true, ports[1][0], true, box, code) == 0 and Doors.is_taken(code[0]), "a box that is taken is taken")
+  holds(
+    &c,
+    Doors.open(true, ports[1][0], true, box, code) == 0 and Doors.is_taken(code[0]),
+    "a box that is taken is taken",
+  )
   if Os.system == "linux" {
     // A port that only the administrator gets is no port that somebody has.
     if Doors.open(false, 1, true, box, code) == 0 {

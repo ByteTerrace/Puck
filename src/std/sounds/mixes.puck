@@ -1,6 +1,7 @@
 /// The one place where the sound of a world and the voices of friends become what a loudspeaker plays, 48,000 frames of
-/// two in a second. A node has a world and no voices, and the voice program has voices, and a world as well while one is
-/// beside the circle. Whatever has to know both, such as a world that is to be quieter while somebody speaks, belongs here.
+/// two in a second. A node has a world and no voices, and the voice program has voices, and a world as well while one
+/// is beside the circle. Whatever has to know both, such as a world that is to be quieter while somebody speaks,
+/// belongs here.
 module Mixes
 import SoundRings
 
@@ -36,8 +37,9 @@ export positional fn hush(m: &Mix) {
 }
 
 /// Writes what is to be heard next to [to] and returns how much of it is there, for a device that still has [ahead] to
-/// play and has room for [hungry], as [SoundRings.take] says. It ends where the voices do, and a little earlier if a tick of
-/// the world is late and the device can wait for it. It is not cut off at 1: the systems do that, for all programs alike.
+/// play and has room for [hungry], as [SoundRings.take] says. It ends where the voices do, and a little earlier if a
+/// tick of the world is late and the device can wait for it. It is not cut off at 1: the systems do that, for all
+/// programs alike.
 export fn next(
   m: &Mix,
   world: &SoundRings.Ring,

@@ -1,6 +1,6 @@
-/// The microphone and the loudspeaker of Windows for [SoundWays], by WASAPI (audioclient.h, mmdeviceapi.h). Both tell by
-/// one event when they want something, so nobody waits longer than the device does. Windows brings 48,000 samples in a
-/// second to the rate of a device that has another one.
+/// The microphone and the loudspeaker of Windows for [SoundWays], by WASAPI (audioclient.h, mmdeviceapi.h). Both tell
+/// by one event when they want something, so nobody waits longer than the device does. Windows brings 48,000 samples in
+/// a second to the rate of a device that has another one.
 // Raw: calls the functions in the tables of COM objects.
 raw module WinSounds
 import SoundLinks
@@ -103,8 +103,8 @@ const render_id: [u32; 4] = [for i in 0..4 { Uuids.guid("f294acfc-3146-4483-a7bf
 const capture_id: [u32; 4] = [for i in 0..4 { Uuids.guid("c8adbd64-e71e-48a0-a4de-185c395cd317", i) }]
 // PKEY_Device_FriendlyName with its number 14 behind it.
 const friendly_name: [u32; 5] = [for i in 0..5 {
-  if i == 4 then 14 else Uuids.guid("a45c254e-df1c-4efd-8020-67d146a850e0", i)
-}]
+    if i == 4 then 14 else Uuids.guid("a45c254e-df1c-4efd-8020-67d146a850e0", i)
+  }]
 
 const event_flags: u32 = 0x88040000        // AUTOCONVERTPCM, SRC_DEFAULT_QUALITY and EVENTCALLBACK.
 
@@ -361,12 +361,8 @@ foreign puck {
     write_name(if who == 0 then process_number(at = entry(w, .process)) else who, &name)
     // PAGE_READWRITE in the memory of the system, and FILE_MAP_READ | FILE_MAP_WRITE.
     let bytes = size(SoundLinks.Shared)
-    let mapping = if who == 0 then open_mapping(
-          at = entry(w, .open_mapping),
-          access = 6,
-          inherits = 0,
-          name = address(name),
-        )
+    let mapping = if who == 0
+        then open_mapping(at = entry(w, .open_mapping), access = 6, inherits = 0, name = address(name))
         else make_mapping(
           at = entry(w, .make_mapping),
           file = ptr(greatest(u64)),

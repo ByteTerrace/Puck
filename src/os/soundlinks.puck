@@ -1,9 +1,9 @@
-/// How the sound of a world comes into the mix of another program. While a world is beside the circle, the voice program
-/// plays both, so the node hands its samples on instead of playing them. Both have a [Shared] in memory of the system
-/// (`SoundWays.give` and `SoundWays.collect`).
+/// How the sound of a world comes into the mix of another program. While a world is beside the circle, the voice
+/// program plays both, so the node hands its samples on instead of playing them. Both have a [Shared] in memory of the
+/// system (`SoundWays.give` and `SoundWays.collect`).
 ///
-/// Whoever mixes makes it and says all the time that it is still there. As soon as it does not, because it let the world
-/// go, ended or hangs, the node plays by itself again. Neither believes a number that the other wrote.
+/// Whoever mixes makes it and says all the time that it is still there. As soon as it does not, because it let the
+/// world go, ended or hangs, the node plays by itself again. Neither believes a number that the other wrote.
 module SoundLinks
 import SoundRings
 
