@@ -898,3 +898,38 @@ export fn unless_done(n: u64) -> u64 {
 }
 
 workload(n: u64) { unless_done(n = n) }
+
+/// Two things that [foretold] asks.
+export struct Item { kind: u32 other: u32 }
+
+/// Asks two things of each item. Where [Item.other] is the same as [Item.kind] the first jump foretells the second one,
+/// and where it is drawn nothing does. Both jumps stay in the code though their sides only choose a number, so the
+/// count of wrong guesses must go by them.
+export fn foretold(of: [Item]) -> u32 {
+  var sum: u32 = 1
+  for item in of {
+    var rate: u32 = 0
+    if item.kind == 1 { rate = 9 } else { rate = 4 }
+    for _ in 0..4 { sum = wrap(sum * (rate | 1) + 7) }
+    if item.other == 1 { sum = wrap(sum + rate) } else { sum = sum ^ 0x5bd1 }
+  }
+  return sum
+}
+
+workload same(seed: u64) {
+  let of = stack([Item; 256])
+  for i in 0..256 {
+    let kind = u32(SplitMix64.at(seed = seed, index = i) >> 63)
+    of[i] = Item(kind = kind, other = kind)
+  }
+  foretold(of = of)
+}
+
+workload drawn(seed: u64) {
+  let of = stack([Item; 256])
+  for i in 0..256 {
+    let bits = SplitMix64.at(seed = seed, index = i)
+    of[i] = Item(kind = u32(bits >> 63), other = u32((bits >> 62) & 1))
+  }
+  foretold(of = of)
+}

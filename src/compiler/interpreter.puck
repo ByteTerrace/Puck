@@ -132,7 +132,6 @@ export struct Row {
   owner: u32           // the branch or the loop whose region it ends
   target: u32          // the function that a call goes to, or [Pir.nowhere] for one that takes more than [goes_in]
   ends: bool           // whether a loop must end before its bound
-  is_choice: bool      // whether a branch mostly gets no jump ([is_choice])
   is_deep: bool        // whether [broad] leaves the step to [deep]
   first_whole: bool    // and whether the first two operands have no sign there
   second_whole: bool
@@ -433,10 +432,7 @@ positional fn prepare(r: &Run, f: Pir.Function, size: &Size, from: &Memory.Sourc
         let last = &rows[wrap(end - 1)] else { return false }
         last.owner = k
       }
-      if op == .branch {
-        row.is_choice = length(r.seen) != 0 and is_choice(b, step)
-        continue
-      }
+      if op == .branch { continue }
       row.ends = step.traits & .ends == .ends
       row.a = size.lanes
       size.lanes = size.lanes + 1 else { return false }
@@ -1728,34 +1724,6 @@ positional fn saw_led(r: &Run, there: u32) {
   r.led[at] = if had == 0 or had == there + 1 then there + 1 else Pir.nowhere else { return }
 }
 
-// The most steps that both sides of a branch have together where it mostly becomes choices, as [Regions.choose] has it.
-const most_chosen: u32 = 5
-
-// Whether both sides of the branch [step] only work out a few numbers. Such a one becomes a choice, or lanes where it
-// stands in a loop over elements, and a processor sees no jump then. What it says must not help to foresee others: that
-// one of 64 bytes ends a line would tell whether the loop over the ends of lines behind them has a turn.
-positional fn is_choice(b: Pir.Body, step: Pir.Step) -> bool {
-  if step.other == 0 or step.results.count == 0 { return false }
-  var count: u32 = 0
-  for side in stack([step.region, step.other]) {
-    let region = b.regions[side] else { return false }
-    for one in (b.steps[region.first..region.end] else []) {
-      let op = one.op
-      if op == .yield or op == .constant or op == .prove { continue }
-      let is_free = op == .add or op == .subtract or op == .select or op == .clamp or op == .wrap or op == .convert
-      if not is_free
-          and not op.is_comparison()
-          and not op.within(.least, .bits_xor)
-          and not op.within(.complement, .trailing_zeros)
-          and not op.within(.shift_left, .rotate_right) {
-        return false
-      }
-      count = sat(count + 1)
-    }
-  }
-  return count <= most_chosen
-}
-
 // A condition held or not, by which a jump goes if [jumps].
 positional fn saw_condition(r: &Run, at: u32, held: bool, jumps: bool) {
   r.guess(at, held, jumps)
@@ -1839,7 +1807,7 @@ positional fn passes(r: &Run, row: &Row) -> Stop {
       return .astray
     }
   } else if op == .branch {
-    if length(r.seen) != 0 { r.saw_condition(at, x != 0, not row.is_choice) }
+    if length(r.seen) != 0 { r.saw_condition(at, x != 0, true) }
     next = if x != 0 then row.yes else row.no
   } else if op == .vector {
     copy(lanes, sources, row.sources, row.to)
