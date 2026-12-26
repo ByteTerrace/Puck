@@ -668,6 +668,11 @@ positional fn nested_type(c: &Checking.Checking, f: &Face, of: u32) -> u32 depth
     made.form = if row.is.low == 0 then .number else .ranged
     made.kind = u8(row.is.kind)
     made.count = row.is.lanes
+    if row.is.marks & .secret != .none { made.marks = made.marks | Interfaces.is_secret }
+    if row.is.marks & .follows != .none {
+      made.marks = made.marks | Interfaces.follows
+      made.of = type(&c, &f, row.is.of)
+    }
     if row.is.low != 0 {
       made.low = c.text(row.is.low)[0..row.is.kind.bytes()] else ""
       made.high = c.text(row.is.high)[0..row.is.kind.bytes()] else ""
